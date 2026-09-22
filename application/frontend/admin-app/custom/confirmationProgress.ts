@@ -23,8 +23,7 @@ function phaseLabel(value: unknown): string | null {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-// Render only the persisted confirmation snapshot; never derive a gap or
-// percentage from positions in the browser, since stale scanners freeze these values.
+// Only the persisted snapshot: a stale scanner freezes positions, so progress is never derived from them here.
 export function formatConfirmationProgress(record: ConfirmationRecord): ConfirmationProgress {
   const stale = record.scanner_stale === true || record.scanner_stale === "true";
   if (record.confirmation_mode === "count") {

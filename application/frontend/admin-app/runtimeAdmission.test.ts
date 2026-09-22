@@ -6,7 +6,6 @@ import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
 const VALID_TESTNET_URL =
   "postgresql://fiatless_admin:secret@database.example/fiatless";
 const VALID_MAINNET_URL = `${VALID_TESTNET_URL}?sslmode=verify-full`;
-// Comfortably over the length floor, high variety, no placeholder marker.
 const STRONG_SECRET = "Zq7Bn2Vk9Wr4Xd6Hy1Pu3Ls8Ct5Mj0Ge7Af2Nb4Kv6R";
 const environment = (extra: Record<string, string | undefined>) => ({
   ADMINFORTH_SECRET: STRONG_SECRET,
@@ -97,8 +96,7 @@ test("a weak or placeholder session secret is refused before the console starts"
     assert.throws(() => check("testnet", secret), /ADMINFORTH_SECRET/);
   }
 
-  // Every placeholder this repository actually ships. AdminForth accepts all of
-  // them: it only checks that the variable is non-empty.
+  // Every placeholder the repository ships; AdminForth itself accepts them all.
   for (const secret of [
     "local-development-secret-change-me",
     "local-development-session-secret-not-for-production",
@@ -114,13 +112,11 @@ test("a weak or placeholder session secret is refused before the console starts"
     });
   }
 
-  // Long but repetitive is not a secret.
   assert.throws(
     () => check("mainnet", "abababababababababababababababababababab"),
     /too little variety/,
   );
 
-  // A 20-character secret is fine on testnet and short for mainnet.
   const mediumSecret = "Zq7Bn2Vk9Wr4Xd6Hy1Pu";
   assert.deepEqual(check("testnet", mediumSecret), {
     mode: "testnet",
@@ -128,7 +124,6 @@ test("a weak or placeholder session secret is refused before the console starts"
   });
   assert.throws(() => check("mainnet", mediumSecret), /at least 32 characters/);
 
-  // And the strong one is accepted in both.
   assert.deepEqual(check("mainnet", STRONG_SECRET), {
     mode: "mainnet",
     databaseUrl: VALID_MAINNET_URL,

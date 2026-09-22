@@ -27,22 +27,15 @@ const rate: Rate = {
 const REFERENCE_READ = "custom:reference.read";
 const RATE_SOURCES = "custom:rate_sources.configure";
 
-/**
- * A session the way the authorize hook hands it to a gate: `permissions` is the
- * flat list of keys every gate reads, and `dbUser.role` is only what the audit
- * row records -- no gate looks at it any more.
- */
+// Gates read `permissions`; `dbUser.role` only feeds the audit row.
 const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
   dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role },
   permissions,
 });
 
-/** Holds the reference-feed key and nothing else. */
 const reader = session("observer", [REFERENCE_READ]);
-/** `*` is every key there is: the arm a fresh deployment's first account holds. */
 const wildcard = session("security_admin", ["*"]);
-/** Holds the source-configuration key, and the feed key its screen also reads. */
 const configurer = session("operator", [RATE_SOURCES, REFERENCE_READ]);
 
 test("an open rates screen stops presenting an expired snapshot as eligible", () => {
@@ -101,8 +94,6 @@ test("rates use the authorized console proxy and preserve exact prices and backe
     return { statusCode, result, headers };
   };
 
-  // The feed is gated on custom:reference.read. A session holding nothing, and
-  // one holding the other rates key but not this one, are both refused.
   for (const refused of [session("observer", []), session("operator", [RATE_SOURCES])]) {
     assert.equal((await invoke(refused)).statusCode, 403, JSON.stringify(refused.permissions));
   }
@@ -121,12 +112,7 @@ test("rates use the authorized console proxy and preserve exact prices and backe
   assert.equal(fetchMock.mock.callCount(), before);
 });
 
-/**
- * A price with more significant digits than an IEEE double can hold. If any
- * hand on this path reaches for Number, `2.9200000000000000001` collapses to
- * `2.92` and the assertion below says so. The venue that reported it is the
- * owner's example of a source that has to be excluded by hand.
- */
+// More digits than a double holds: any Number on the path collapses it to 2.92.
 const EXACT_PRICE = "2.9200000000000000001";
 
 const disabledSource = {
@@ -159,11 +145,9 @@ test("a disabled pair keeps reporting, and its evidence never passes through a f
     ],
   });
 
-  // Disabled first: the pair an operator came to look at is not below the fold.
   assert.deepEqual(rows.map((row) => `${row.coin_code}/${row.provider}`), ["btc/gemini", "trx/kraken"]);
 
   const [excluded, healthy] = rows;
-  // The evidence the backend recorded, digit for digit.
   assert.equal(excluded.observed?.exact, "4.95");
   assert.equal(excluded.median?.exact, EXACT_PRICE);
   assert.notEqual(EXACT_PRICE, String(Number(EXACT_PRICE)), "the fixture no longer detects a float");
@@ -173,14 +157,10 @@ test("a disabled pair keeps reporting, and its evidence never passes through a f
   assert.equal(excluded.reason, "outlier");
   assert.equal(excluded.changed_by, "collector");
 
-  // Still polled, still observed: that current price is what decides whether
-  // to re-admit it, so a disabled row must not go blank.
   assert.equal(excluded.reporting?.exact, "4.9500000000000000007");
   assert.equal(excluded.reporting_at, "2026-09-06T15:20:00Z");
 
-  // A pair that has never been disabled carries no evidence, and a provider
-  // with no observation for this coin reports nothing rather than borrowing
-  // another provider's price.
+  // A provider with no observation reports nothing, never another provider's price.
   assert.equal(healthy.observed, null);
   assert.equal(healthy.median, null);
   assert.equal(healthy.deviation_bps, null);
@@ -227,21 +207,13 @@ test("a mapped source that has never reported reads apart from one that is repor
   assert.equal(sourceState(reporting), "counting");
   assert.equal(sourceState(silent), "silent");
 
-  // Exclusion outranks silence in both directions: an excluded pair contributes
-  // nothing whether or not it is still quoting, so it never reads as a warning.
   assert.equal(sourceState({ ...silent, enabled: false }), "excluded");
   assert.equal(sourceState({ ...reporting, enabled: false }), "excluded");
 
-  // A pair the backend does not map at all is a hole, not a state of a source.
   assert.equal(sourceState(null), "unmapped");
 });
 
-/**
- * Eight mapped pairs over three coins and four providers, with real holes: BNB
- * has no Bitfinex market and TRX trades only on Kraken. Every count differs —
- * 8 mapped, 3 coins, 4 providers, 2 excluded, 3 silent — so a helper that
- * returns the wrong one of them cannot pass by coincidence.
- */
+// Fixture counts all differ, so a helper returning the wrong one cannot pass by coincidence.
 const mappedPairs = [
   pair("btc", "bitfinex", true),
   pair("btc", "coinranking", true),
@@ -261,8 +233,6 @@ const mappedQuotes = [
 test("the source grid lays coins down the side and providers across the top, holes included", () => {
   const grid = sourceGrid(sourceRows({ sources: mappedPairs, data: mappedQuotes }));
 
-  // Both axes are alphabetical. sourceRows hands over disabled pairs first, so
-  // a grid that kept its input order would start at btc/gemini, not bnb.
   assert.deepEqual(grid.providers, ["bitfinex", "coinranking", "gemini", "kraken"]);
   assert.deepEqual(grid.coins.map((row) => row.coin_code), ["bnb", "btc", "trx"]);
 
@@ -275,19 +245,14 @@ test("the source grid lays coins down the side and providers across the top, hol
     ],
   );
 
-  // A cell IS the row, so selecting one reaches the evidence that row carries
-  // rather than a coin and provider the panel would have to look up again.
   assert.equal(grid.coins[1].cells[2]?.coin_code, "btc");
   assert.equal(grid.coins[1].cells[2]?.provider, "gemini");
 
-  // The one-line summary is counted from the cells the grid draws, so it
-  // cannot disagree with the grid underneath it.
   assert.equal(grid.mapped, 8);
   assert.equal(grid.excluded, 2);
   // trx/kraken is excluded AND reporting nothing: counted once, as excluded.
   assert.equal(grid.silent, 3);
 
-  // No mapping at all is an empty grid rather than a row of empty columns.
   assert.deepEqual(sourceGrid([]), { providers: [], coins: [], mapped: 0, excluded: 0, silent: 0 });
 });
 
@@ -300,11 +265,8 @@ test("only the state the backend confirmed reaches the row", () => {
   assert.equal(admitted.length, 2, "the confirmed pair was appended instead of replaced");
   assert.deepEqual(current.map((source) => source.enabled), [false, false], "the caller's list was mutated");
 
-  // A pair this snapshot has never seen is added rather than dropped.
   assert.equal(applyConfirmedSource(current, { ...disabledSource, coin_code: "trx" }).length, 3);
 
-  // Anything that is not a source entry is a failed mutation, and a failed
-  // mutation must not leave the row showing what the operator asked for.
   for (const body of [
     null,
     undefined,
@@ -383,10 +345,6 @@ test("changing a source is audited under the console prefix before the backend i
     return { statusCode, result };
   };
 
-  // Configuring a source is gated on custom:rate_sources.configure, which the
-  // reference-feed key does not imply: a session that can read the rates screen
-  // and one that holds nothing are both refused before the audit row, let alone
-  // the backend.
   for (const refused of [reader, session("superadmin", [])]) {
     assert.equal((await invoke(refused)).statusCode, 403, JSON.stringify(refused.permissions));
   }

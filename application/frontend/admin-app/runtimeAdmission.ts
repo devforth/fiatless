@@ -14,13 +14,7 @@ export interface AdminRuntimeConfig {
 const DATABASE_POLICY_ERROR =
   "DATABASE_URL does not satisfy the AdminForth database identity/TLS policy.";
 
-/**
- * Session-secret rules. AdminForth checks only that ADMINFORTH_SECRET is
- * non-empty, which accepts every placeholder this repository ships, and the
- * secret signs the session cookie of a console that administers a money
- * system. Testnet keeps a low floor; mainnet demands length, variety and no
- * placeholder marker.
- */
+// AdminForth only checks that ADMINFORTH_SECRET is non-empty, yet it signs the session cookie; mainnet demands a real one.
 const SECRET_MINIMUM_LENGTH = { mainnet: 32, testnet: 16 } as const;
 const SECRET_MINIMUM_DISTINCT_CHARACTERS = 12;
 const SECRET_PLACEHOLDER_MARKERS = [
@@ -56,8 +50,6 @@ function assertStrongSessionSecret(
   }
   if (mode !== "mainnet") return;
 
-  // Markers first: "this looks like the example value" is the more actionable
-  // of the two messages.
   const normalized = secret.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (SECRET_PLACEHOLDER_MARKERS.some((marker) => normalized.includes(marker))) {
     throw new Error(

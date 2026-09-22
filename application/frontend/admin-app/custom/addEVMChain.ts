@@ -1,28 +1,15 @@
-/**
- * The pure half of AddEVMChain.vue: what the dialog sends to
- * POST /admin/api/blockchains and how it reads the answer. Kept out of the
- * component so `tsx --test` can exercise it; the component only wires inputs
- * to these and renders the result.
- */
+// Pure logic of AddEVMChain.vue, kept out of the component so tsx --test can reach it.
 
-/** One entry of GET /admin/api/blockchains/evm/available (chainid.network). */
 export type RegistryChain = {
   name: string;
   chain: string;
   chain_id: number;
   native_currency?: { name?: string; symbol?: string; decimals?: number } | null;
-  /**
-   * The registry's SLIP-44 entry, serialised by the backend as a plain
-   * number: `0` when the registry has none (Base, Arbitrum, OP), `966` for
-   * Polygon, `1` for every testnet. None of those is what an EVM wallet
-   * derives with, so it is shown for information and never used as the
-   * default — see DEFAULT_EVM_SLIP44.
-   */
+  /** Informational only: the registry's SLIP-44 (0 = none, 1 = testnet) is not what EVM wallets derive with. */
   slip44?: number | null;
   explorers?: string[] | null;
 };
 
-/** What the operator types: three catalog profile IDs and the coin type. */
 export type EVMChainSelection = {
   signer_profile: string;
   node_profile: string;
@@ -30,7 +17,6 @@ export type EVMChainSelection = {
   slip44: number;
 };
 
-/** The body POST /api/v1/blockchains decodes (CreateEVMChainRequestBody). */
 export type CreateEVMChainPayload = {
   name: string;
   symbol: string;
@@ -45,13 +31,7 @@ export type CreateEVMChainPayload = {
   indexer_profile: string;
 };
 
-/**
- * Coin type 60 on every EVM chain, which is what the built-in Ethereum and
- * BSC networks, `.env.example` and every EVM wallet use. The backend binds the
- * treasury address derived at this coin type immutably on the first restart,
- * so the dialog defaults to 60 rather than to the registry's per-chain value
- * (an absent entry arrives as 0, which is Bitcoin's coin type).
- */
+// 60 like every EVM wallet: the treasury derived at this coin type is bound immutably on the first restart.
 export const DEFAULT_EVM_SLIP44 = 60;
 
 /** Hardened-range bound the backend enforces: slip44 must be below 2^31. */
@@ -60,22 +40,15 @@ const MAX_SLIP44 = 2 ** 31;
 /** Native decimals dynamic EVM v1 supports; the registry's value must agree or be absent. */
 export const REQUIRED_NATIVE_DECIMALS = 18;
 
-/** The registry's native decimals, or null when the entry declares none. */
 export function nativeDecimalsOf(chain: RegistryChain | null | undefined): number | null {
   const decimals = chain?.native_currency?.decimals;
   return typeof decimals === "number" ? decimals : null;
 }
 
-/** The first explorer the backend accepts (absolute HTTPS), else none. */
 export function explorerUrlOf(chain: RegistryChain): string {
   return (chain.explorers ?? []).find((url) => typeof url === "string" && url.startsWith("https://")) ?? "";
 }
 
-/**
- * Builds the request body, or names the first reason it cannot be built.
- * Everything the backend validates is validated there too; this only refuses
- * what the dialog can see is wrong before a round trip, in the same words.
- */
 export function buildCreateEVMChainPayload(
   chain: RegistryChain | null | undefined,
   selection: EVMChainSelection,
@@ -114,12 +87,7 @@ export function buildCreateEVMChainPayload(
   };
 }
 
-/**
- * The sentence the operator reads after Save. 202 is the only success and it
- * is a staged row, not a live chain: nothing hot-loads, the backend has to be
- * restarted. Anything else quotes the backend's own reason, which names the
- * profile or field to fix.
- */
+// 202 is the only success, and it only stages the chain: the backend must be restarted.
 export function describeStagingResult(
   status: number,
   body: unknown,

@@ -10,9 +10,7 @@ import {
   type RegistryChain,
 } from "./addEVMChain.js";
 
-// Real entries from chainid.network as the backend serialises them: Base has
-// no slip44 in the registry, which arrives as 0 because EVMChain.Slip44 is a
-// plain uint32; Polygon lists 966; every testnet lists 1.
+// Real chainid.network entries as the backend serialises them: a missing slip44 arrives as 0 (a plain uint32).
 const base: RegistryChain = {
   name: "Base",
   chain: "ETH",
@@ -52,14 +50,11 @@ test("the payload is the backend's CreateEVMChainRequestBody, coin type 60 whate
     node_profile: "base-node",
     indexer_profile: "base-indexer",
   });
-  // The registry's 0 (absent) and 966 (Polygon) never leak into the request:
-  // the coin type is the operator's field, defaulted to 60.
   assert.equal(DEFAULT_EVM_SLIP44, 60);
   const forPolygon = buildCreateEVMChainPayload(polygon, profiles);
   assert.ok("payload" in forPolygon);
   assert.equal(forPolygon.payload.slip44, 60);
   assert.equal(forPolygon.payload.symbol, "POL", "chains.symbol is the native symbol, as for the built-ins");
-  // An explicit override is sent as typed.
   const overridden = buildCreateEVMChainPayload(polygon, { ...profiles, slip44: 966 });
   assert.ok("payload" in overridden);
   assert.equal(overridden.payload.slip44, 966);
@@ -98,8 +93,7 @@ test("what the dialog can see is wrong is refused before a round trip, and nothi
       error: "slip44 must be an integer between 0 and 2147483647.",
     });
   }
-  // The backend's own rules (reserved chain ids, profile existence, node
-  // identity) are not restated here: the dialog sends and shows the answer.
+  // The backend's own rules (reserved chain ids and so on) are not restated here.
   assert.ok("payload" in buildCreateEVMChainPayload({ ...base, chain_id: 1 }, profiles));
 });
 
@@ -127,7 +121,6 @@ test("202 pending_restart is staged-not-live, and every other answer quotes the 
     ok: false,
     message: "Base was not staged: Dynamic EVM configuration conflicts with the existing chain",
   });
-  // A 200 without pending_restart is not a success the dialog recognises.
   assert.equal(describeStagingResult(200, { id: "x" }, "Base").ok, false);
   assert.deepEqual(describeStagingResult(502, null, "Base"), { ok: false, message: "Base was not staged: HTTP 502" });
   assert.deepEqual(describeStagingResult(503, { error: "" }, "Base"), { ok: false, message: "Base was not staged: HTTP 503" });

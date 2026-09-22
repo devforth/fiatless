@@ -13,14 +13,11 @@ const TRON = "TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o";
 
 test("an address is shortened at both ends", () => {
   assert.equal(shortAddress(TRON), "TEYN11…mq9o");
-  // Both ends, not a prefix: this deployment's own addresses share a derivation
-  // prefix on several chains, so a leading run alone matches several of them.
   assert.ok(shortAddress(TRON).startsWith(TRON.slice(0, 6)));
   assert.ok(shortAddress(TRON).endsWith(TRON.slice(-4)));
 });
 
 test("a value short enough to show whole keeps its characters", () => {
-  // An ellipsis that saves nothing costs a character and reads as truncation.
   for (const value of ["", "T", "TEYN11aTrR9"]) {
     assert.equal(shortAddress(value), value);
   }
@@ -50,9 +47,6 @@ test("an address the hook did not claim is external, and carries no link", () =>
 });
 
 test("an unresolved lookup is neither ours nor external", () => {
-  // The failure that matters is calling one of our own wallets external: it
-  // invites reading a sweep into the treasury as a payout to a stranger. When
-  // the lookup could not run, the cell must say so instead of guessing.
   const identity = addressIdentity(
     { sender_address: TRON, [ADDRESSES_UNRESOLVED]: true },
     "sender_address",
@@ -79,18 +73,12 @@ test("a missing address is unknown rather than an empty external row", () => {
 });
 
 test("a column with no annotation key cannot be claimed as ours", () => {
-  // Only the two counterparty columns are annotated. Any other column asking
-  // this question gets "external", never a link built from a stray value.
   const identity = addressIdentity({ some_other_address: TRON, _sender_wallet_id: "w-1" }, "some_other_address");
   assert.equal(identity.kind, "external");
   assert.equal(identity.walletId, null);
 });
 
 test("a foreign-resource column yields its primary key in either shape", () => {
-  // AdminForth rewrites such a column to { label, pk } before an
-  // afterDatasourceResponse hook sees it. Reading it as a uuid returns
-  // undefined and annotates nothing -- silently, which is how the chain logo
-  // and the explorer link shipped empty once already.
   assert.equal(foreignKeyOf({ blockchain_id: "bc-1" }, "blockchain_id"), "bc-1");
   assert.equal(
     foreignKeyOf({ blockchain_id: { label: "🔗 Tron (NILE)", pk: "bc-1" } }, "blockchain_id"),
@@ -99,8 +87,6 @@ test("a foreign-resource column yields its primary key in either shape", () => {
 });
 
 test("a foreign key that is absent or malformed is null, never a label", () => {
-  // Returning the label would look like a uuid to a Map lookup and miss every
-  // time, which is the same silent nothing in a different costume.
   for (const record of [
     {},
     { blockchain_id: null },

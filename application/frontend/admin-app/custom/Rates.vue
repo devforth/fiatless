@@ -37,9 +37,7 @@
           <tbody class="divide-y divide-consoleLine">
             <tr v-for="rate in snapshot.data" :key="rate.coin_id">
               <th scope="row">{{ rate.coin_code.toUpperCase() }}/USD</th>
-              <!-- console-figure, not just tabular-nums: the decimal points
-                   only line up if the digits are MONO as well as tabular, and
-                   a column of prices is read by comparing them. -->
+              <!-- console-figure, not just tabular-nums: decimal points align only in a mono face. -->
               <td class="console-figure whitespace-nowrap" :title="formatAssetAmount(rate.price).exact">
                 {{ formatAssetAmount(rate.price).text
                 }}<span v-if="formatAssetAmount(rate.price).truncated" class="text-consoleWarning">…</span>
@@ -80,14 +78,7 @@
         </p>
         <p v-if="sourceError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">{{ sourceError }}</p>
 
-        <!--
-          The exceptional state gets the space. A disabled pair is the only
-          reason an operator opens this section, so it is spelled out in full
-          with the evidence the backend recorded, above the grid and without
-          anyone having to click. Re-admitting is the safe direction, so its
-          control sits here in the open; disabling does not, and lives behind
-          selecting one pair below.
-        -->
+        <!-- Re-admitting is the safe direction, so it sits in the open here; disabling needs a pair selected below. -->
         <div
           v-if="excluded.length"
           class="space-y-4 rounded border-2 border-pillNegativeEdge p-4"
@@ -177,12 +168,7 @@
           </table>
         </div>
 
-        <!--
-          The one place the destructive control exists: on the single pair the
-          operator selected, never repeated per row at rest.
-        -->
-        <!-- The container exists whether or not a pair is selected, so every
-             cell's aria-controls resolves to a real element. -->
+        <!-- Always rendered, so every cell's aria-controls resolves. -->
         <div id="source-detail">
           <div v-if="selected" class="space-y-3 rounded border border-consoleLine p-4 text-sm border-consoleLineStrong">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -191,8 +177,6 @@
               <p class="text-consoleTextDim">{{ cellWord[sourceState(selected)] }}</p>
               <a v-if="selectedProvider" :href="`#rate-provider-${selected.provider}`" class="text-consoleLink underline">Check provider →</a>
             </div>
-            <!-- Disable is destructive and Close is not; 8px apart they were
-                 separated by hue alone. -->
             <div class="flex gap-6">
               <Button
                 v-if="mayConfigure && selected.enabled"
@@ -347,9 +331,7 @@ import {
 } from "./rates";
 
 const route = useRoute();
-// A console page is routed, not injected, so no adminUser prop arrives: the
-// session comes from the same store AdminForth passes to the injections. The
-// console route and the backend enforce the same key; this only decides rendering.
+// A routed page gets no adminUser prop, so read the store; this only decides rendering, the route enforces the key.
 const coreStore = useCoreStore();
 const mayConfigure = computed(() => can(coreStore.adminUser, "custom:rate_sources.configure"));
 const testnet = computed(() => route.meta.mode !== "mainnet");
@@ -381,19 +363,13 @@ const silentProviders = computed(() => (snapshot.value?.providers ?? []).filter(
   const mapped = sources.value.filter((source) => source.provider === provider.provider);
   return mapped.length > 0 && mapped.every((source) => source.reporting === null);
 }));
-// sourceRows already sorts disabled pairs first, so this list is in its order.
 const excluded = computed(() => sources.value.filter((source) => !source.enabled));
 const pairOf = (source: { coin_code: string; provider: string }) => `${source.coin_code}/${source.provider}`;
 const hasEvidence = (source: SourceRow) =>
   Boolean(source.reason || source.detail || source.observed || source.median) ||
   source.deviation_bps !== null;
 
-/**
- * Each state carries a shape and a weight of its own, not only a colour: a
- * screenshot in greyscale and an operator who cannot separate red from green
- * both have to be able to read this grid. Excluded is the only filled cell,
- * so it is what the eye lands on first.
- */
+// Each state has its own glyph and weight, never colour alone.
 const legend: SourceState[] = ["counting", "silent", "excluded", "unmapped"];
 const cellGlyph: Record<SourceState, string> = {
   counting: "✓",
@@ -416,11 +392,7 @@ const cellWord: Record<SourceState, string> = {
 const cellLabel = (coin: string, provider: string, cell: SourceRow | null) =>
   `${coin.toUpperCase()} on ${provider}: ${cellWord[sourceState(cell)]}`;
 
-/**
- * The selected pair is held by key, never as a copied row, so the panel keeps
- * following the snapshot: after a refresh, or after the backend confirms a
- * change, it shows the state the backend last reported rather than a stale one.
- */
+// Held by key, not as a copied row, so the panel always shows the backend's latest state.
 const selectedPair = ref<string | null>(null);
 const selected = computed(() => sources.value.find((source) => pairOf(source) === selectedPair.value) ?? null);
 const selectedProvider = computed(() => snapshot.value?.providers.find((provider) => provider.provider === selected.value?.provider));
@@ -442,8 +414,6 @@ function askToDisable(source: SourceRow) {
   disableDialog.value?.open();
 }
 
-// A blank reason cannot be submitted: the operator's own words are the only
-// account of why evidence was removed, and "" would leave none.
 const disableButtons = computed(() => [
   {
     label: "Disable this source",
@@ -463,11 +433,7 @@ const disableButtons = computed(() => [
   },
 ]);
 
-/**
- * Nothing is applied optimistically. The row keeps showing the state the
- * backend last confirmed until the backend confirms another one, so a refused
- * or unreachable change reads as a failure rather than as the change.
- */
+// Never optimistic: a refused or unreachable change must read as a failure.
 async function setEnabled(
   source: { coin_code: string; provider: string },
   enabled: boolean,

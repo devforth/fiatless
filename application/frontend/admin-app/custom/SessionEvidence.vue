@@ -12,8 +12,7 @@ watch(() => core.adminUser, (user) => {
     if (evidence) {
       sessionStorage.setItem(SESSION_EVIDENCE_KEY, JSON.stringify(evidence));
     } else if (!expiredSession(sessionStorage.getItem(SESSION_EVIDENCE_KEY))) {
-      // An explicit logout or access revocation before expiry must not be
-      // presented as the session reaching its time limit.
+      // A logout or revocation before expiry must not read as the session timing out.
       sessionStorage.removeItem(SESSION_EVIDENCE_KEY);
     }
   } catch {

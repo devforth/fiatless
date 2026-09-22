@@ -3,21 +3,7 @@ import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
 
-/**
- * The sweep control plane: open a network's consolidation session now, set or
- * remove one asset's sweep policy, and read both back. Every mutation follows
- * the pattern in fiatless.ts — authorize, then the role matrix, then the
- * console's own audit row naming the human, then the proxy with the service
- * key. The reads carry `console.read`, so an observer can see what the lane is
- * doing.
- */
-
-/**
- * Opening a session early is the console reaching into the treasury lane, so
- * the row names the network and the human before the call goes out. No reason
- * field: the act is the tick the lane runs on its own every poll interval,
- * only sooner.
- */
+// No reason field: opening a session only runs the lane's own tick sooner.
 export function sweepSessionAudit(
   adminUser: IAdminUserExpressRequest["adminUser"],
   body: Record<string, unknown>,
@@ -32,7 +18,6 @@ export function sweepSessionAudit(
   };
 }
 
-/** A sweep policy decides what every future tick sweeps; its thresholds and the operator's words go on the row. */
 export function sweepPolicyAudit(
   adminUser: IAdminUserExpressRequest["adminUser"],
   chainAssetId: string,

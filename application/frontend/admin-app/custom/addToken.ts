@@ -1,18 +1,9 @@
-/**
- * The pure half of AddToken.vue and AssetsPanel.vue: what the dialog sends to
- * the token doors in api/assets.ts, how it reads the answers, and what the
- * network page shows for an admitted asset. Kept out of the components so
- * `tsx --test` can exercise it; the components wire inputs to these and
- * render the result.
- */
+// Pure logic of AddToken.vue and AssetsPanel.vue, kept out of the components so tsx --test can reach it.
 
-/** One row of GET /admin/api/networks. */
 export type NetworkRow = { id: string; name: string; network?: string | null; chain_code?: string | null };
 
-/** One row of GET /admin/api/coins (the backend's GetCoinResponse). */
 export type CoinRow = { id: string; code: string; name: string; symbol: string };
 
-/** GET /admin/api/blockchains/:id/tokens/describe: what the chain says about a contract. */
 export type TokenDescription = {
   blockchain_id: string;
   standard: string;
@@ -25,7 +16,6 @@ export type TokenDescription = {
   state: string | null;
 };
 
-/** One row of GET /admin/api/blockchains/:id/assets (the backend's assetResponse). */
 export type NetworkAsset = {
   id: string;
   coin_id: string;
@@ -57,18 +47,13 @@ export const REASON_MAX_LENGTH = 200;
 const COIN_CODE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COIN_CODE_RULE = "code must be 1-64 lowercase letters, digits, '-' or '_'";
 
-/**
- * A coin whose symbol is the chain's, case-insensitively. A suggestion and
- * nothing more: anyone can deploy a token called USDT, so the operator picks
- * the coin by hand after reading the warning that names this one.
- */
+// Only a suggestion: anyone can deploy a token called USDT, so the operator still picks the coin.
 export function suggestCoin(coins: CoinRow[], symbol: string): CoinRow | null {
   const wanted = symbol.trim().toLowerCase();
   if (wanted === "") return null;
   return coins.find((coin) => coin.symbol.trim().toLowerCase() === wanted) ?? null;
 }
 
-/** coins.code from the chain's symbol: lowercase, only [a-z0-9_-], starting with a letter or digit. */
 export function deriveCoinCode(symbol: string): string {
   return symbol
     .toLowerCase()
@@ -77,10 +62,7 @@ export function deriveCoinCode(symbol: string): string {
     .slice(0, 64);
 }
 
-/**
- * The dialog's state after a lookup: the suggestion, if any, an EMPTY coin
- * selection either way, and the new-coin fields prefilled from the chain.
- */
+// The coin selection starts empty even with a suggestion: the operator must choose it.
 export function prefillFor(coins: CoinRow[], described: TokenDescription) {
   const suggestion = suggestCoin(coins, described.symbol);
   return {
@@ -91,7 +73,6 @@ export function prefillFor(coins: CoinRow[], described: TokenDescription) {
   };
 }
 
-/** The operator's stated reason, or why it is not one. */
 export function reasonError(reason: string): string | null {
   const stated = reason.trim();
   if (stated === "") return "A reason is required.";
@@ -99,7 +80,6 @@ export function reasonError(reason: string): string | null {
   return null;
 }
 
-/** The body of POST /admin/api/blockchains/:id/assets, or the first reason it cannot be sent. */
 export function buildAdmitRequest(input: { contract: string; coin: string; decimals: unknown; reason: string }): Built<AdmitRequest> {
   const contract = input.contract.trim();
   const coin = input.coin.trim();
@@ -113,7 +93,6 @@ export function buildAdmitRequest(input: { contract: string; coin: string; decim
   return { ok: true, body: { contract, coin, decimals: input.decimals, reason: input.reason.trim() } };
 }
 
-/** The body of POST /admin/api/coins for a coin that does not exist yet. */
 export function buildCoinRequest(input: { code: string; name: string; symbol: string }): Built<CoinRequest> {
   const code = input.code.trim().toLowerCase();
   const name = input.name.trim();
@@ -124,7 +103,6 @@ export function buildCoinRequest(input: { code: string; name: string; symbol: st
   return { ok: true, body: { code, name, symbol, is_active: true, rate_sources: {} } };
 }
 
-/** The body of POST …/assets/:id/enable: at least one capability, and the operator's own words twice. */
 export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
   if (!input.deposit && !input.withdraw) {
     return { ok: false, error: "Enable at least one of deposit or withdraw." };
@@ -139,12 +117,6 @@ export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
   };
 }
 
-/**
- * What the operator reads when the backend says no. A 409 carries a stable
- * reason code and a sentence; both are shown, the reason first so the same
- * refusal always starts with the same words. Any other refusal is the
- * backend's `error` verbatim, and an answer with no words is its status.
- */
 export function describeErrorText(status: number, body: unknown): string {
   const record = (body ?? {}) as { reason?: unknown; message?: unknown; error?: unknown };
   if (status === 409 && (typeof record.reason === "string" || typeof record.message === "string")) {
@@ -157,14 +129,7 @@ export function describeErrorText(status: number, body: unknown): string {
   return `HTTP ${status}`;
 }
 
-/**
- * The sentence after Confirm. The backend writes it in the operator's terms —
- * the token and the network, never an allowlist revision number — and the
- * dialog shows it verbatim; the fallbacks below only cover an answer with no
- * sentence. 202 is an admission: `adopted` means the scanner already decodes
- * the token, `pending_restart` that this backend did not follow and needs a
- * restart. 200 is an asset that was already there.
- */
+// 202 is an admission ("adopted": already decoded; "pending_restart": needs a backend restart); 200 was already admitted.
 export function describeAdmitResult(status: number, body: unknown): { ok: boolean; message: string } {
   const record = (body ?? {}) as { already_admitted?: unknown; status?: unknown; message?: unknown };
   const said = typeof record.message === "string" && record.message.trim() !== "" ? record.message : null;
@@ -193,7 +158,6 @@ export function describeAdmitResult(status: number, body: unknown): { ok: boolea
   return { ok: false, message: describeErrorText(status, body) };
 }
 
-/** The contract, mint or issuer an asset's onchain_identity names, for the table. */
 export function identityOf(identity: unknown): string {
   let value = identity;
   if (typeof identity === "string") {

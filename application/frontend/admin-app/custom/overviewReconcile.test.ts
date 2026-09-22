@@ -4,9 +4,6 @@ import test from "node:test";
 import { overviewUsd, reconcile, treasuryExplorerUrl, unattributedShare } from "./overviewReconcile.js";
 import type { Rate } from "./rates.js";
 
-// The real numbers from the incident this function exists for: on 2026-09-16 a
-// Bitcoin treasury held 137,497 satoshi on chain while the ledger reported 0,
-// because ownership is attributed by sweep link and the links had been purged.
 const CHAIN = "0.00137497";
 const SETTLED = { historyComplete: true, historySyncStatus: "completed" };
 
@@ -19,8 +16,6 @@ test("agreement prints the figure and says nothing", () => {
   assert.equal(got.demoted, false);
   assert.equal(got.shortfall, null);
   assert.equal(got.compared, true);
-  // No tick, no "reconciled". A green mark reads identically whether the
-  // comparison ran or was skipped, so a passed check is reported by silence.
   assert.equal(got.reason, null);
 });
 
@@ -40,7 +35,6 @@ test("a treasury that runs higher names the shortfall and demotes the figure", (
     treasury: { confirmedAmount: CHAIN, ...SETTLED },
     ledger: { confirmed: "0" },
   });
-  // Both numbers survive. Neither is preferred, averaged, or hidden.
   assert.equal(got.headline, CHAIN);
   assert.equal(got.shortfall, CHAIN);
   assert.equal(got.demoted, true);
@@ -53,8 +47,7 @@ test("the shortfall is exact, not a rounded difference", () => {
     treasury: { confirmedAmount: "1.00000001", ...SETTLED },
     ledger: { confirmed: "1" },
   });
-  // One satoshi. A float subtraction here yields 1.0000000000287557e-8 and the
-  // page would print a shortfall that does not exist in any ledger.
+  // A float subtraction would give 1.0000000000287557e-8 here.
   assert.equal(got.shortfall, "0.00000001");
 });
 
@@ -67,7 +60,6 @@ test("an errored ledger is unknown, never zero and never agreement", () => {
   assert.equal(got.shortfall, null);
   assert.equal(got.demoted, true);
   assert.match(String(got.reason), /could not compare/);
-  // The failure must not read like the agreement case above, which is silent.
   assert.notEqual(got.reason, null);
 });
 
@@ -80,9 +72,6 @@ test("an unfinished treasury history withholds the amount entirely", () => {
     },
     ledger: { confirmed: CHAIN },
   });
-  // Not demoted, not footnoted: absent. A fragment of a history sums to a
-  // number that looks exactly like a balance, and one such fragment once read
-  // 32,000 TRX above the chain.
   assert.equal(got.withheld, true);
   assert.equal(got.headline, null);
   assert.match(String(got.reason), /history-resume/);
@@ -109,20 +98,12 @@ test("no effects yet is not a zero balance", () => {
 });
 
 test("the unattributed share follows the amount and never rounds it away", () => {
-  // The whole treasury is unattributed: the incident this page exists for.
   assert.equal(unattributedShare("0.00137497", "0.00137497"), "100%");
-  // 2,031.889039 of 2,061.889039 TRX — the Nile figure, 98.5%.
   assert.equal(unattributedShare("2061.889039", "2031.889039"), "98.5%");
-  // A real shortfall that rounds below a tenth of a percent must NOT print as
-  // "0%": on a ten-billion-token treasury that is millions of tokens, and a
-  // printed zero beside a non-zero amount is the page contradicting itself.
+  // Below 0.1% is "<0.1%", never "0%": a printed zero beside a non-zero shortfall contradicts itself.
   assert.equal(unattributedShare("10000000000", "1000"), "<0.1%");
-  // Nothing unattributed prints nothing at all rather than "0%", which would
-  // be a claim where silence is the truthful rendering.
   assert.equal(unattributedShare("1", "0"), "");
-  // A zero treasury cannot have a share of anything.
   assert.equal(unattributedShare("0", "0"), "");
-  // Garbage in is silence out, never a number.
   assert.equal(unattributedShare("not a number", "1"), "");
 });
 

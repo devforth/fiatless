@@ -1,6 +1,5 @@
 <template>
-  <!-- The show page's injected area inherits a dim default in dark mode; the
-       panel names its own text colour so headings and cells read. -->
+  <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. -->
   <section class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText" aria-labelledby="wallet-balances-heading">
     <div class="mb-3 flex items-baseline justify-between gap-3">
       <h2 id="wallet-balances-heading" class="text-lg font-semibold text-consoleText">Balances</h2>
@@ -31,9 +30,6 @@
       No recorded balances for this wallet.
     </p>
 
-    <!-- One row per balance, read off the valuation: `rows` is the balances in
-         the endpoint's order, each with its USD figure, so the figure sits with
-         the amount it values and no second list has to repeat the asset. -->
     <ul v-else class="divide-y divide-consoleLine">
       <li v-for="row in valuation.rows" :key="`${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`" class="grid grid-cols-[36px_minmax(0,1fr)] gap-x-3 gap-y-2 py-4 sm:grid-cols-[36px_minmax(0,1fr)_minmax(160px,auto)] sm:items-center">
         <img
@@ -78,11 +74,7 @@
             {{ confirmed(row.asset).text }}<span v-if="confirmed(row.asset).truncated" aria-hidden="true">…</span>
             <span class="ml-1 text-[13px] font-normal text-consoleTextDim">{{ row.asset.symbol }}</span>
           </div>
-          <!-- The USD figure under the amount it values, or "-" when there is no
-               eligible reference. The swatch is the colour of this asset's slice
-               in the chart below, so the two cards read together. The caveat
-               travels with the figure, not only in the caption: a row read on
-               its own must not look corroborated. -->
+          <!-- The caveat travels with the figure: a row read on its own must not look corroborated. -->
           <div class="mt-1 flex flex-wrap items-center justify-start gap-1.5 text-sm tabular-nums text-consoleText sm:justify-end">
             <span class="h-2.5 w-2.5 shrink-0 rounded-sm" :style="{ background: hueOf(row) }" aria-hidden="true" />
             <template v-if="row.usd !== null">
@@ -99,9 +91,6 @@
           >
             {{ pending(row.asset).text }}<span v-if="pending(row.asset).truncated" aria-hidden="true">…</span> pending
           </div>
-          <!-- A sum over a fragment of the ledger is not a balance. The marker
-               travels with the figure so a row read on its own cannot pass for
-               one. -->
           <div
             v-if="!row.asset.history_complete"
             class="mt-1 text-[13px] font-medium text-consoleWarning"
@@ -114,10 +103,7 @@
     </ul>
   </section>
 
-  <!-- Valued in USD. A card of its own, but the same component: it values
-       exactly the rows the card above fetched, and two components fetching the
-       same endpoint could disagree about what the wallet holds. Hidden in every
-       state where there are no rows to value. -->
+  <!-- Same component on purpose: a second fetch of the balances could disagree about what the wallet holds. -->
   <section
     v-if="!loading && !error && balances.length"
     class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText"
@@ -142,11 +128,6 @@
     <p v-if="partialNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ partialNote }}</p>
     <p v-if="provisionalNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ provisionalNote }}</p>
 
-    <!-- Only priced assets get a slice; an unvalued asset has no share to draw,
-         and inventing one would put a guess on the screen. The chart is read
-         without its colours too: the host's label carries every share as a
-         figure, the legend names every slice, and each asset's USD figure is
-         in the Balances rows beside the same swatch. -->
     <div v-if="valuation.segments.length > 1" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
       <PieChart :data="pieData" :options="pieOptions" />
     </div>
@@ -177,26 +158,19 @@ const error = ref("");
 
 const logoOf = (asset: AssetBalance) => chainLogoSrc(asset.logo_url);
 const initialOf = (asset: AssetBalance) => String(asset.symbol || "?").charAt(0).toUpperCase();
-// Record details show every digit, including variable-scale XRPL assets whose
-// catalog decimals is null. Input length is always enough for its fraction.
+// Every digit, even for XRPL assets with null decimals: the input's own length always covers its fraction.
 const confirmed = (asset: AssetBalance) => formatAssetAmount(asset.confirmed_amount, String(asset.confirmed_amount).length);
 const pending = (asset: AssetBalance) => formatAssetAmount(asset.pending_amount, String(asset.pending_amount).length);
 const hasPending = (asset: AssetBalance) => isNonZeroExactDecimal(asset.pending_amount);
 const activityAt = (asset: AssetBalance) => formatConsoleDateTime(asset.last_activity_at);
-// The state behind an incomplete history: pending, running or failed for a
-// wallet the lane tracks; "not tracked" for one it never enrolled.
 const historyWord = (asset: AssetBalance) => asset.history_sync_status ?? "not tracked";
 const transactionLabel = (asset: AssetBalance) =>
   `${asset.transaction_count} ${asset.transaction_count === "1" ? "transaction" : "transactions"}`;
-// Without a chain_asset_id there is nothing to filter the list by, so the count
-// stays plain text rather than becoming a link to every wallet's history.
+// No chain_asset_id, no link: an unfiltered link would open every wallet's history.
 const transactionsHref = (asset: AssetBalance) =>
   asset.chain_asset_id ? walletTransactionsHref(String(props.record?.id), asset.chain_asset_id) : "";
 
-// null means the rates request failed or answered something that is not a rates
-// snapshot. It is deliberately distinct from an empty list, which means the
-// service is up and prices nothing: the panel says "unreachable" for the first
-// and "unrated" for the second, and neither empties the balances above.
+// null = the rates request failed ("unreachable"); [] = the service is up but prices nothing ("unrated").
 const rates = ref<Rate[] | null>(null);
 const now = ref(Date.now());
 
@@ -204,8 +178,6 @@ const valuation = computed(() => valueWallet(balances.value, rates.value, now.va
 const totalUsd = computed(() => formatAssetAmount(valuation.value.total, USD_DECIMALS));
 const usdOf = (row: AssetValue) => formatAssetAmount(row.usd, USD_DECIMALS);
 const percent = (row: AssetValue) => `${(row.share * 100).toFixed(1)}%`;
-// An unvalued asset gets the neutral, not a ninth hue: it is not a category of
-// the total, it is the part of the wallet the total leaves out.
 const hueOf = (row: AssetValue) =>
   row.usd === null ? "var(--wallet-usd-unknown)" : `var(--wallet-usd-${row.hue})`;
 
@@ -217,8 +189,6 @@ const unvaluedNote = computed(() => {
     `${missing === 1 ? "is" : "are"} excluded from this total.`;
 });
 
-// A partial balance is among the unvalued, and the note above counts it; this
-// names it and says why, because the remedy is a history walk, not a rate.
 const partialNote = computed(() => {
   const count = valuation.value.partial.length;
   if (!count) return "";
@@ -227,9 +197,6 @@ const partialNote = computed(() => {
     `fragment of the ledger and is excluded from this total.`;
 });
 
-// A provisional figure is in the total, so the total has to admit it. Said
-// separately from the unvalued note: one is about what is missing, the other
-// about how much to trust what is there.
 const provisionalNote = computed(() => {
   const count = valuation.value.provisional.length;
   if (!count) return "";
@@ -238,19 +205,13 @@ const provisionalNote = computed(() => {
     `${count === 1 ? "is" : "are"} not an eligible reference.`;
 });
 
-// The pie carries no axis, so its label is the whole reading of it.
 const shareLabel = computed(() =>
   `Share of the valued total: ${valuation.value.segments
     .map((segment) => `${segment.asset.symbol} ${percent(segment)}`)
     .join(", ")}`,
 );
 
-/**
- * The chart takes concrete colours, so the palette is read back off the DOM
- * rather than duplicated here as a second list of hexes that could drift from
- * the validated one in this file's <style> block. `paletteEpoch` re-reads it
- * when AdminForth toggles the theme, which swaps every step.
- */
+// Apex needs concrete colours, so the palette is read off the DOM; paletteEpoch re-reads it on a theme toggle.
 const chartHost = ref<HTMLElement | null>(null);
 const paletteEpoch = ref(0);
 let themeWatcher: MutationObserver | null = null;
@@ -260,16 +221,14 @@ const hueHex = (row: AssetValue) => {
   const host = chartHost.value;
   const name = row.usd === null ? "--wallet-usd-unknown" : `--wallet-usd-${row.hue}`;
   const resolved = host ? getComputedStyle(host).getPropertyValue(name).trim() : "";
-  // Before mount there is nothing to read. Apex would fall back to its own
-  // palette, so hand it the neutral instead of a colour this panel never uses.
+  // Before mount: the neutral, not Apex's own palette.
   return resolved || "#c3c2b7";
 };
 
 const pieData = computed(() =>
   valuation.value.segments.map((segment) => ({
     label: segment.asset.symbol,
-    // Geometry only. The exact figure is in the tooltip and in the Balances
-    // rows, and never passes through this number.
+    // Geometry only; exact figures never pass through this number.
     amount: segment.share,
     color: hueHex(segment),
     usd: usdOf(segment).text,
@@ -279,15 +238,9 @@ const pieData = computed(() =>
 
 const pieOptions = computed(() => ({
   chart: { height: 240, type: "pie" as const },
-  // AdminForth's base options switch on the donut centre labels and format the
-  // value as `${value}k`. The values here are shares, so a single-asset wallet
-  // rendered "1k" across the middle of its own pie — a number that is not a
-  // quantity, not a price, and not true. There is no hole in a pie to put a
-  // label in anyway.
+  // AdminForth's defaults print the value as "<n>k" in the centre, which turns a share into a false "1k".
   plotOptions: { pie: { donut: { labels: { show: false } } } },
-  // Identity is never colour alone: the legend names every slice, the host's
-  // label spells out each share, and the Balances rows print each USD figure
-  // beside the same swatch.
+  // Never colour alone: the legend, the host's label and the Balances rows all name each slice.
   legend: { position: "bottom" as const, labels: { colors: ["#9ca3af"] } },
   stroke: { width: 2, colors: ["transparent"] },
   tooltip: {
@@ -320,9 +273,7 @@ async function loadBalances(walletId: string) {
   }
 }
 
-// A rates failure degrades to "Unknown" and never surfaces as an error: the
-// wallet's token balances are still true when the rate service is down, and
-// blanking the panel over a missing USD figure would hide them.
+// A rates failure only degrades USD to "Unknown": the balances are still true.
 async function loadRates() {
   try {
     const response = await fetch("/admin/api/rates", { cache: "no-store" });
@@ -337,8 +288,7 @@ async function loadRates() {
   }
 }
 
-// A reference expires in minutes, so a page left open would otherwise keep
-// presenting an expired snapshot as a valuation.
+// References expire in minutes; an open page must not keep valuing at a stale snapshot.
 let ratesTimer: ReturnType<typeof setInterval>;
 
 onMounted(() => {
@@ -351,9 +301,7 @@ onMounted(() => {
   void loadBalances(String(walletId));
   void loadRates();
   ratesTimer = setInterval(() => void loadRates(), 60000);
-  // AdminForth toggles the theme by putting `dark` on the root element, which
-  // swaps every step of the palette. The swatches follow through CSS; the chart
-  // holds resolved hexes and has to be told.
+  // AdminForth toggles the theme via the root's class; the chart holds resolved hexes, so it must be told.
   themeWatcher = new MutationObserver(() => (paletteEpoch.value += 1));
   themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 });
@@ -365,12 +313,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* Categorical hues for asset identity, in the fixed order walletValuation.ts
-   assigns. Both modes are selected steps of the same eight hues, validated with
-   the data-viz palette validator against this panel's own surfaces
-   (#ffffff light, Tailwind gray-900 #111827 dark). Three light steps sit below
-   3:1 against white, which is why every swatch sits beside its symbol and USD
-   figure in the Balances rows, and the chart's label spells out every share. */
+/* Slot order matches walletValuation.ts; some light steps are under 3:1, so no swatch appears without its label. */
 .wallet-usd {
   --wallet-usd-0: #2a78d6;
   --wallet-usd-1: #eb6834;

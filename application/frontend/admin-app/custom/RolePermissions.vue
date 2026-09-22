@@ -1,6 +1,5 @@
 <template>
-  <!-- The injected area supplies a dim default text colour in dark mode, so the
-       root names its own; every coloured element below carries a light+dark pair. -->
+  <!-- The injected area defaults to a dim text colour in dark mode, so the root names its own. -->
   <div class="role-permissions-editor w-full min-w-0 space-y-5 text-consoleText" :data-editable="editable">
     <div class="permission-summary">
       <div>
@@ -45,10 +44,7 @@
     </p>
 
     <div v-if="offerBasedOn && (roles.length > 0 || basedOnError)" class="space-y-1">
-      <!-- The caption is a sibling, not a parent: afcl Select renders its own
-           label per option, so an outer label nests labels and turns the
-           caption into a click target that toggles the dropdown. No `for`
-           either: Select's inner input carries a hardcoded, shared id. -->
+      <!-- Not a <label>: afcl Select renders its own per-option labels, and its input has a shared hardcoded id. -->
       <template v-if="roles.length > 0">
         <p class="block text-sm font-medium text-consoleText">Based on</p>
         <Select
@@ -89,14 +85,8 @@
         {{ section.note }}
       </p>
 
-      <!-- The box scrolls sideways only where it has to. An overflow-x
-           container is a scroll container on BOTH axes, which would anchor the
-           sticky header below to a box that never scrolls vertically and
-           silently do nothing; above `sm` the table fits its 34rem minimum. -->
+      <!-- Scrolls sideways only when it must: an overflow-x box scrolls on both axes and would disable the sticky header. -->
       <div class="permission-scroll overflow-x-auto" :tabindex="editable ? undefined : 0" :role="editable ? undefined : 'region'" :aria-label="editable ? undefined : `${section.title} permissions; scroll horizontally on small screens`">
-        <!-- Sized to its content, not to the band: stretched to 1900px the
-             Subject column took 1169px and left a section's single tick ~700px
-             from the label it belongs to, with nothing in between. -->
         <table class="permission-table min-w-[34rem] text-left text-sm text-consoleText" :class="{ 'permission-table-single': !editable && section.columns.length === 1 }">
           <caption v-if="!editable" class="sr-only">{{ section.title }}: {{ countOf(section.keys) }} of {{ section.keys.length }} permissions granted</caption>
           <thead class="sticky top-14 z-10 bg-consoleSurface text-xs uppercase text-consoleTextDim">
@@ -146,11 +136,7 @@
                   <span class="text-consoleTextDim" aria-hidden="true">—</span>
                   <span class="sr-only">{{ cell.title }}</span>
                 </template>
-                <!-- A native label around a native box, because the target has
-                     to be the cell and not the 16px tick: this is the form
-                     that decides who can move money, and afcl's Checkbox
-                     renders a `for` label of its own, which cannot be nested
-                     inside another one. The box keeps its 16px look. -->
+                <!-- Native label + checkbox so the whole cell is clickable; afcl's Checkbox brings a label that cannot nest. -->
                 <label
                   v-else-if="editable"
                   class="relative mx-auto flex h-8 w-8 cursor-pointer items-center justify-center rounded"
@@ -166,11 +152,6 @@
                   <span v-if="originalSelected.has(cell.key) !== selected.has(cell.key)" class="permission-change" :class="selected.has(cell.key) ? 'text-consolePositive' : 'text-consoleWarning'">{{ selected.has(cell.key) ? 'added' : 'removed' }}</span>
                 </label>
                 <template v-else>
-                  <!-- Read mode drew the high-risk tick in amber and the rest
-                       in green: one glyph, one size, one position, hue the only
-                       difference. The edit page already rings the high-risk
-                       cell; the same ring belongs on the grant an access review
-                       is reading. -->
                   <span
                     class="mx-auto flex h-7 w-7 items-center justify-center rounded"
                     :class="cell.high && selected.has(cell.key) ? HIGH_CHIP : ''"
@@ -214,17 +195,8 @@ import {
   selectionFrom,
 } from "./rolePermissions";
 
-/**
- * The permission matrix for one console role: sixty-odd keys as a grid of
- * checkboxes, one table per section, one row per subject, one column per action.
- *
- * The grid's SHAPE is not fetched. resources/admin_roles.ts derives it from the
- * live configuration at boot and hands it over in `meta.catalog`, so the editor
- * cannot disagree with the console it is editing, and a `null` cell means no
- * such key exists rather than "not granted".
- *
- * The same file serves show, create and edit; `meta.readonly` says which.
- */
+// The grid's shape arrives in meta.catalog, never fetched; a null cell means no such key, not "not granted".
+// One component serves show, create and edit: meta.readonly says which.
 
 type PermissionRisk = "normal" | "high";
 
@@ -241,9 +213,7 @@ interface CatalogSection {
   subjects: CatalogSubject[];
 }
 
-// The custom-field-component contract (ColumnValueInput.vue). Note that the
-// SHOW page renders custom components through ShowTable.vue, which passes
-// `record` and `meta` but NO `value` -- hence valueOf() below.
+// On the show page AdminForth passes record and meta but no value, hence valueOf().
 const props = defineProps<{
   column?: unknown;
   value?: unknown;
@@ -272,7 +242,6 @@ function valueOf(): unknown {
 }
 const rawValue = computed(() => valueOf());
 
-/** The template's whole vocabulary, so no lookup happens during render. */
 const grid = computed(() =>
   sections.value.map((section) => {
     const actions = Array.isArray(section.actions) ? section.actions : [];
@@ -309,10 +278,6 @@ const grid = computed(() =>
         keys: cells.filter((cell) => !cell.missing).map((cell) => cell.key),
       };
     });
-    // Twelve rows carrying one identical sentence is one sentence. The
-    // Sensitive fields section says the same thing under every row it has,
-    // which roughly doubles the height of the tallest section on a page that
-    // is already three screens long, and says nothing after the first read.
     const first = rows[0]?.description ?? "";
     const note = first !== "" && rows.every((row) => row.description === first) ? first : "";
     return {
@@ -342,14 +307,11 @@ const selectedHighRiskCount = computed(() => new Set(grid.value.flatMap((section
 const changedCount = computed(() => allKeys.value.filter((key) => originalSelected.value.has(key) !== selected.value.has(key)).length);
 const countOf = (keys: readonly string[]) => keys.filter((key) => selected.value.has(key)).length;
 
-// What we last emitted, so the value coming back through `record` is not read
-// as an outside change (which would clear the wildcard notice on first tick).
-// Null, not "", so that an empty incoming list is still a real first sync.
+// Our last emission, so its echo back through `record` is not taken as an outside change.
+// Null, not "", so an empty incoming list still counts as the first sync.
 let echo: string | null = null;
 
 function emitNow() {
-  // Null when nothing changed: see emissionFor in rolePermissions.ts, which is
-  // where the loop this prevents is documented and tested.
   const emission = emissionFor(selected.value, echo);
   if (!emission) return;
   echo = emission.echo;
@@ -367,10 +329,8 @@ function syncFrom(value: unknown): boolean {
   return true;
 }
 
-/** The stored value cannot be saved as it stands, so emit the grid's own list. */
 const needsRewrite = () =>
-  // Never rewrite against an empty catalog: every stored key would read as a
-  // stray and the emission would be [], wiping the role's grants on save.
+  // Never against an empty catalog: every key would read as a stray and the save would wipe the role's grants.
   allKeys.value.length > 0 && (wildcard.value || strays.value.length > 0);
 
 function toggle(key: string, event: Event) {
@@ -386,21 +346,14 @@ function apply(keys: readonly string[], on: boolean) {
   emitNow();
 }
 
-// The record may not have loaded yet on the edit page, so the incoming value is
-// watched rather than read once -- a snapshot taken too early would emit an
-// empty list over a real role's grants.
+// Watched, not read once: the record may load late, and an early snapshot would save an empty list.
 syncFrom(rawValue.value);
 watch(rawValue, (value) => {
-  // Only an outside change may trigger the rewrite. `wildcard` and `strays`
-  // stay set after it -- the notices above the grid depend on them -- so
-  // re-emitting whenever either is set re-emits forever.
+  // Only an outside change may trigger the rewrite; wildcard and strays stay set, so re-emitting on them loops forever.
   if (syncFrom(value) && needsRewrite() && editable.value) emitNow();
 });
 
-/* ---------------- Based on: start from an existing role ---------------- */
-
-// Create page or edit page, read once at setup: the name is typed by hand on
-// create, and a reactive check would make the control vanish mid-form.
+// Read once: on create the name is typed by hand, so a reactive check would hide this mid-form.
 const creating = !(props.record as { name?: unknown } | undefined)?.name;
 const offerBasedOn = computed(() => editable.value && creating);
 const roles = ref<{ label: string; value: string }[]>([]);
@@ -410,10 +363,7 @@ const basedOnError = ref("");
 
 async function loadRoles() {
   try {
-    // Same shape as RecentTransactions.vue: AdminForth's own list endpoint, so
-    // the resource's gates and hooks apply here too. `permissions` is returned
-    // even though it is hidden from the list page -- only backendOnly columns
-    // are stripped.
+    // AdminForth's list endpoint, so the resource's gates apply; it returns list-hidden columns and strips only backendOnly ones.
     const answer = await callAdminForthApi({
       path: "/get_resource_data",
       method: "POST",
@@ -455,19 +405,14 @@ function copyFrom(name: unknown) {
 }
 
 onMounted(() => {
-  // A wildcard role has to leave this editor as the explicit list the grid
-  // shows: the backend refuses `*` on save, so the expansion is emitted now
-  // rather than waiting for a tick that may never come. Stray keys are the
-  // same case -- validateGrants refuses them too, and the notice above the
-  // grid promises saving drops them.
+  // Emit the explicit list now: the backend refuses `*` and stray keys on save.
   if (needsRewrite() && editable.value) emitNow();
   if (offerBasedOn.value) void loadRoles();
 });
 </script>
 
 <style scoped>
-/* Only the resource group hosting this editor loses the vendor label/value
-   columns. The nested permission tables keep their own headers and labels. */
+/* Only the group hosting this editor drops the vendor label/value columns. */
 :global(.af-resource-parent div:has(> table > tbody > tr > td .role-permissions-editor)) { border:0; border-radius:0; overflow:visible; }
 :global(.af-resource-parent table:has(.role-permissions-editor)),
 :global(.af-resource-parent table:has(.role-permissions-editor) > tbody),
@@ -476,8 +421,7 @@ onMounted(() => {
 :global(.af-resource-parent table:has(.role-permissions-editor) > tbody > tr > td:first-child) { display:none; }
 :global(.af-resource-parent table:has(.role-permissions-editor) > tbody > tr > td:last-child) { display:block; width:100%; padding:0 !important; white-space:normal; }
 :global(.af-resource-parent:has(.role-permissions-editor) form > .flex > div:first-child) { max-width:800px; }
-/* Reposition the existing action bar; its native validation, save handler and
-   leave guard stay intact. Read-only role views retain their normal toolbar. */
+/* Moves the vendor action bar (keeping its save handler and leave guard) on editable views only. */
 :global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"])) { display:flex; flex-direction:column; }
 :global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child) { order:2; position:sticky; bottom:0; z-index:20; margin-top:20px; padding:12px 0; border-top:1px solid #2C3742; background:#0E1318; }
 :global(.af-resource-parent > .relative:has(.role-permissions-editor[data-editable="true"]) > div:first-child > div:first-child) { justify-content:flex-end; margin-bottom:0; }

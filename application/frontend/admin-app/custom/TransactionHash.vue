@@ -30,17 +30,7 @@ import { EXPLORER_TX_ANNOTATION } from "./addressDisplay";
 import { shortAddress } from "./addressDisplay";
 import { displayedHash } from "./explorerLink";
 
-// The transaction hash, short, linking out to the chain's own explorer.
-//
-// The URL is built server-side (resources/wallet_transactions.ts), because the
-// spelling each explorer wants differs per family and the stored "0x"+hex form
-// is right for only one of them. The cell prints that same spelling rather
-// than the stored one -- see displayedHash. A row whose chain has no usable
-// template renders plain text in the stored spelling: a hash is worth reading
-// even when it is not worth clicking.
-//
-// `@click.stop` because the list row is itself clickable -- without it, opening
-// the explorer would also navigate the console to the record behind it.
+// @click.stop: the list row is clickable too, and would navigate away as the explorer opens.
 const props = defineProps<{
   column: AdminForthResourceColumnCommon;
   record: Record<string, unknown>;
@@ -57,9 +47,7 @@ const explorerUrl = computed(() => {
   const url = props.record[EXPLORER_TX_ANNOTATION];
   return typeof url === "string" && url.length > 0 ? url : "";
 });
-// Display, tooltip and link all say the same string. The stored spelling is
-// the one the link builder deliberately does NOT use on five families out of
-// six, so printing it handed the operator a hash that finds nothing.
+// Display, tooltip and link share one spelling; the stored one finds nothing on most explorers.
 const display = computed(() => displayedHash(full.value, explorerUrl.value));
 const short = computed(() => shortAddress(display.value));
 </script>

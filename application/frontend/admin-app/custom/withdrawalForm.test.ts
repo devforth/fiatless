@@ -21,7 +21,6 @@ test("an amount is a plain positive decimal string, passed on untouched", () => 
   for (const amount of ["1", "0.000001", "125.500000", "12.5", "0.1", "1000000000000000000000000"]) {
     assert.deepEqual(validateAmount(amount), { ok: true, value: amount }, amount);
   }
-  // Float-shaped, signed, padded, zero, or not a string at all: refused, never coerced.
   for (const bad of [
     12.5, 1, "1e3", "1.5E-7", "Infinity", "NaN", "-1", "+1", "01", ".5", "1.", "12,5",
     " 12.5", "12.5 ", "0x10", "0", "0.0", "0.000", "", null, undefined, true, {}, ["1"],
@@ -37,7 +36,6 @@ test("an amount finer than the asset's decimals is refused with the number named
   assert.match(outcome.ok ? "" : outcome.error, /6 decimal places; 7 were given/);
   assert.equal(validateAmount("1.5", 0).ok, false);
   assert.equal(validateAmount("15", 0).ok, true);
-  // XRPL amounts have no fixed scale; the backend judges those.
   assert.equal(validateAmount("0.000000000001", null).ok, true);
 });
 
@@ -85,8 +83,6 @@ test("a submission is re-validated at the boundary and becomes exactly the contr
     fee_policy: "normal",
     reason: "payout batch 7",
   });
-  // The wire body: source added, the console's fields gone, the amount not
-  // normalized (the backend does that), the tag absent rather than null.
   assert.deepEqual(toCreateWithdrawalRequest(parsed.value), {
     source: "treasury",
     asset_id: submission.asset_id,

@@ -34,7 +34,6 @@ export function chainAge(value: unknown, now: number): string {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-/** A cached head stops claiming to describe the node after one minute. */
 export function chainHeadFresh(row: ChainRow, now: number): boolean {
   const at = chainTimestamp(row.node_heads_observed_at);
   return at !== null && at <= now + 5_000 && now - at <= 60_000;

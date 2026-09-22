@@ -16,8 +16,6 @@ import type {
 
 import { attemptsView } from "./withdrawalState";
 
-// "3 / 10" rather than a bare 3. The count alone says nothing without its
-// ceiling, and the ceiling is per withdrawal.
 const props = defineProps<{
   column: AdminForthResourceColumnCommon;
   record: Record<string, unknown>;

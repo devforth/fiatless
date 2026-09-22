@@ -22,15 +22,7 @@ function sink(result: { ok: boolean; error?: string } = { ok: true }) {
   };
 }
 
-/**
- * `permissions` is what the authorize hook attaches, and it is what every gate
- * reads -- `dbUser.role` survives only because the audit row records it as
- * `actor_role`. The wildcard is deliberate here: these tests are about the
- * evidence a mutation writes, so the actor has to be one the identity doors'
- * own guards (lockout.ts: no last-administrator lockout, no handing out more
- * than you hold) do not refuse first. Those refusals have their own tests in
- * permissions.test.ts.
- */
+// Wildcard on purpose: these tests are about evidence, so the lockout guards must not refuse the actor first.
 const humanSession = {
   pk: "9f6c1d20-0000-4000-8000-000000000001",
   dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" },
@@ -59,8 +51,7 @@ test("a console audit row names the human, not the service key", () => {
   assert.equal(row.before_state, null);
   assert.deepEqual(row.metadata, { actor_role: "operator" });
 
-  // The database stamps the time for this identity. Sending one would let a
-  // skewed admin container reorder the trail.
+  // The database stamps the time: a skewed container clock would reorder the trail.
   assert.ok(!("occurred_at" in row), "the console must not stamp occurred_at");
 });
 
@@ -95,13 +86,11 @@ test("an unattributable session is refused rather than recorded as nobody", () =
     );
   }
 
-  // A session with only a primary key is still a named human.
   assert.equal(actorOf({ pk: "pk-1", dbUser: {} }), "pk-1");
 });
 
 test("a row whose target cannot be named is refused, not written as \"undefined\"", () => {
-  // String(undefined) is "undefined", so trimming alone lets an absent id
-  // through and produces evidence pointing at a record that does not exist.
+  // String(undefined) is "undefined", so trimming alone would let an absent id through.
   for (const targetId of [undefined, null, "", "   "]) {
     assert.throws(
       () =>
@@ -134,7 +123,6 @@ test("secrets never reach the audit table", () => {
   assert.ok(!serialized.includes("argon2id"), "the password hash was written to the audit row");
   assert.equal((row.after_state as Record<string, unknown>).password, "[redacted]");
   assert.equal((row.before_state as Record<string, unknown>).password_hash, "[redacted]");
-  // The field NAMES survive — that is what makes the trail useful.
   assert.deepEqual((row.metadata as Record<string, unknown>).changed_fields, [
     "email",
     "password",
@@ -179,8 +167,6 @@ test("a mutation is refused when its evidence cannot be written", async () => {
   );
   assert.equal(accepting.rows.length, 1);
 
-  // And an unattributable session refuses the mutation instead of throwing
-  // through AdminForth's hook.
   const unattributed = await guardWithAudit(sink(), {
     adminUser: {} as never,
     action: "admin_users.create",
@@ -192,9 +178,7 @@ test("a mutation is refused when its evidence cannot be written", async () => {
 });
 
 test("every field of the row is a column the audit resource actually has", async () => {
-  // The connector maps by declared column. A key that is not one is dropped
-  // silently, which would turn "who did this" into NULL without any error —
-  // the exact failure this whole path exists to prevent.
+  // The connector silently drops keys that are not declared columns, which would blank "who did this".
   const auditResource = (await import("./resources/audit_events.js")).default;
   const columns = new Set((auditResource.columns ?? []).map((column) => column.name));
 
@@ -210,7 +194,6 @@ test("every field of the row is a column the audit resource actually has", async
   for (const field of Object.keys(row)) {
     assert.ok(columns.has(field), `audit_events has no column ${field}`);
   }
-  // And the columns the database fills for us are deliberately absent.
   for (const field of ["occurred_at", "created_at"]) {
     assert.ok(columns.has(field), `audit_events lost its ${field} column`);
     assert.ok(!(field in row), `the console must not send ${field}`);
@@ -245,8 +228,6 @@ test("network configuration records which network, without its credentials", () 
     node_profile: "base-sepolia-primary",
     indexer_profile: "base-sepolia-etherscan",
   });
-  // The unrecognised field is still evidenced by name, so an operator can see
-  // that something extra was submitted.
   assert.ok((entry.metadata.submitted_fields as string[]).includes("rpc_bearer_token"));
 });
 
@@ -254,16 +235,7 @@ test("the admin_users hooks refuse to mutate without writing evidence first", as
   const resource = (await import("./resources/adminuser.js")).default;
   const hooks = resource.hooks as any;
 
-  /**
-   * The world these hooks read: the audit sink they write to, plus the two
-   * tables the lockout guard counts role administrators over (lockout.ts). Any
-   * other resource id is a hook reaching somewhere this test does not model,
-   * and says so rather than returning an empty stub.
-   *
-   * `admin-id` holds `*` and no change below touches it, so every edit and
-   * delete here leaves a role administrator standing and the guard has nothing
-   * to refuse. The refusal arm belongs to lockout.ts's own tests.
-   */
+  // admin-id holds * and is never touched, so the lockout guard has nothing to refuse here.
   const fakeAdminforth = (sinkResult: { ok: boolean; error?: string }) => {
     const rows: Array<Record<string, unknown>> = [];
     const tables: Record<string, unknown[]> = {
@@ -298,11 +270,7 @@ test("the admin_users hooks refuse to mutate without writing evidence first", as
     };
   };
 
-  // create: the row lands, naming the human, and only then is the password hashed.
-  // The record is the one AdminForth actually hands the hook — the browser's
-  // body, with NO id: the id column is showIn.create=false and is filled by
-  // fillOnCreate, which the connector runs after this hook. The evidence must
-  // still name the account, so the hook claims the id itself.
+  // AdminForth hands create hooks the record without its id (fillOnCreate runs later), so the hook claims one for the evidence.
   {
     const { rows, adminforth } = fakeAdminforth({ ok: true });
     const record: any = { email: "new@example.com", role: "observer", password: "Str0ngPassw0rd!" };
@@ -318,12 +286,10 @@ test("the admin_users hooks refuse to mutate without writing evidence first", as
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
       "the audit row does not name the account that was created",
     );
-    // And that is the id the record keeps, so the trail joins to the row.
     assert.equal(record.id, rows[0].target_id);
     assert.ok(typeof record.password_hash === "string" && record.password_hash.length > 0);
   }
 
-  // create: the audit write fails, so the mutation does not happen at all.
   {
     const { adminforth } = fakeAdminforth({ ok: false, error: "permission denied" });
     const record: any = { id: "new-id", email: "new@example.com", role: "observer", password: "Str0ngPassw0rd!" };
@@ -334,7 +300,6 @@ test("the admin_users hooks refuse to mutate without writing evidence first", as
     assert.equal(record.password_hash, undefined, "the record was prepared despite refused evidence");
   }
 
-  // edit and delete record too, and edit still refuses a self role change first.
   {
     const { rows, adminforth } = fakeAdminforth({ ok: true });
     const outcome = await hooks.edit.beforeSave({

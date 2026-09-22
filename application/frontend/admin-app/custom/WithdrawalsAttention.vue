@@ -20,8 +20,7 @@ function showFailed() { list.updateFilter(failedFilter); }
 
 onMounted(async () => {
   try {
-    // The ordinary resource endpoint applies the same permissions and hooks as
-    // the list. Its total is authoritative; a page length is not a total.
+    // The list endpoint applies the list's own gates and hooks; its total is authoritative, a page length is not.
     const result = await callAdminForthApi({ path: "/get_resource_data", method: "POST", body: {
       resourceId: "withdrawals", source: "list", limit: 1, offset: 0,
       filters: [failedFilter], sort: [],

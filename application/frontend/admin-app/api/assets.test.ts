@@ -9,44 +9,25 @@ const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
 const CONTRACT = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
 
-/** The keys the six routes below are gated on, one per door. */
 const REFERENCE_READ = "custom:reference.read";
 const BLOCKCHAINS_SHOW = "blockchains:show";
 const CONFIGURE = "custom:blockchains.configure";
 const COIN_CREATE = "coins:create";
 
-/**
- * Sessions the way the authorize hook hands them to a gate: `permissions` is
- * the flat list of keys every gate reads, and `dbUser.role` is only what the
- * audit row records -- the actor_role assertions below are all that still read
- * it.
- */
 const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
   dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role },
   permissions,
 });
 
-/** Holds every key these six routes ask for. */
 const operator = session("operator", [REFERENCE_READ, BLOCKCHAINS_SHOW, CONFIGURE, COIN_CREATE]);
-/** Holds the two read keys and neither writer. */
 const observer = session("observer", [REFERENCE_READ, BLOCKCHAINS_SHOW]);
-/** A role whose grants are empty. */
 const unknown = session("auditor", []);
-/**
- * No `permissions` array at all -- a session that reached a gate without
- * passing the authorize hook. It holds nothing, rather than whatever the
- * default happens to be.
- */
 const unhooked = { pk: operator.pk, dbUser: { ...operator.dbUser, role: undefined } };
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
-/**
- * A recording express, as in sweeps.test.ts: routes are captured, not served,
- * so one handler is driven with a hand-built request while the order in which
- * the audit sink and the backend are reached is watched.
- */
+// Routes are captured, not served, and the order of the audit and backend calls is recorded.
 function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   const routes = new Map<string, Handler>();
   const order: string[] = [];
@@ -157,7 +138,6 @@ test("describing a contract is a read of the chain: no audit row, the address fo
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, described);
 
-  // The backend's refusal reaches the dialog with its reason and words intact.
   h.answer(409, { reason: "not_a_token", message: "No token contract answers at this address" });
   const refused = response();
   await withProxy(h.fetchStub as never, () =>
@@ -166,7 +146,6 @@ test("describing a contract is a read of the chain: no audit row, the address fo
   assert.equal(refused.captured.status, 409);
   assert.deepEqual(refused.captured.body, { reason: "not_a_token", message: "No token contract answers at this address" });
 
-  // No contract, or no network: refused here, the backend never asked.
   const calls = h.fetched.length;
   for (const req of [
     { adminUser: operator, params: { blockchainId: NETWORK }, query: {} },
@@ -184,9 +163,6 @@ test("describing a contract is a read of the chain: no audit row, the address fo
 
 test("each write door names its own key in the refusal, before anything is recorded or called", async () => {
   const h = harness();
-  // Creating a coin is gated on the coins resource's own create key; the other
-  // three are the network-configuration door. The key is named in the refusal
-  // because it is a thing an administrator can grant.
   for (const adminUser of [observer, unknown, unhooked]) {
     for (const [route, key, req] of [
       [DESCRIBE, CONFIGURE, { adminUser, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }],
@@ -203,10 +179,6 @@ test("each write door names its own key in the refusal, before anything is recor
   assert.deepEqual(h.order, []);
 });
 
-// The asset list is a read of the networks screen (blockchains:show); the coin
-// catalog is part of the reference feed (custom:reference.read). The observer
-// below holds exactly those two keys and no writer, so "only its read key" is
-// what is being pinned.
 test("the reads need only their read key and forward the network id with its paging", async () => {
   const h = harness();
   h.answer(200, { data: [], page: { next_cursor: null } });
@@ -260,7 +232,6 @@ test("creating a coin through the door is audited as the native hook's action, t
   assert.equal(captured.status, 201);
   assert.deepEqual(captured.body, created);
 
-  // A duplicate is the backend's 409 in its own words; the dialog decides what that means.
   h.answer(409, { error: 'coin "usdx" already exists', request_id: "r" });
   const duplicate = response();
   await withProxy(h.fetchStub as never, () => h.routes.get(CREATE_COIN)!({ adminUser: operator, body: coinBody }, duplicate.res));

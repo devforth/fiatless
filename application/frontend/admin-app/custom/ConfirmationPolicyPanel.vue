@@ -9,9 +9,7 @@
           What this network requires before a deposit is confirmed.
         </p>
       </div>
-      <!-- AdminForth's modal trigger wrapper is w-full (Modal.vue:4), which
-           drops the button out of this header row; inside an inline-flex it
-           shrinks to the button again. Same wrapper AddEVMChain.vue uses. -->
+      <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it shrinks back to the button. -->
       <span v-if="maySet" class="inline-flex">
       <Dialog
         class="w-[calc(100vw-2rem)] max-w-[520px]"
@@ -19,10 +17,7 @@
         :buttons="footerButtons"
         :closeByClickOutside="false"
       >
-        <!-- The TRIGGER SLOT, not a template ref. afcl Modal only opens from its
-             own trigger wrapper's click or from the exposed open() on a ref that
-             this build does not bind through Dialog's v-if -- every dialog in
-             this directory that actually opens uses this shape. -->
+        <!-- The trigger slot, not a ref: afcl Modal only opens from its trigger here (the ref is not bound through Dialog's v-if). -->
         <template #trigger>
           <Button variant="secondary" :disabled="loading" @click="openDialog">Change rule</Button>
         </template>
@@ -84,20 +79,10 @@ import { computed, onMounted, ref } from "vue";
 import { Button, Dialog, Input, Skeleton } from "@/afcl";
 import { can } from "./can";
 
-// The live rule for one network, and the door that changes it.
-//
-// The rule itself is NOT read from the database: confirmation_policies carries
-// no grant for the console's role, so the head row this page is built on names
-// a policy it cannot open. The backend already publishes the resolved policy
-// per network, and that is what this reads.
-//
-// `maySet` only hides a button. The console route and the backend both enforce
-// custom:confirmation_policy.configure; a session that reaches the endpoint
-// anyway gets a 403.
+// Read from the backend: the console's DB role has no grant on confirmation_policies. maySet only hides the button.
 const props = defineProps<{
   record: Record<string, unknown>;
   resource?: unknown;
-  // A session, not a role: can() reads adminUser.permissions (custom/can.ts).
   adminUser?: unknown;
   meta?: unknown;
 }>();
@@ -112,8 +97,6 @@ type Policy = {
 const policy = ref<Policy | null>(null);
 const loading = ref(true);
 const error = ref("");
-// afcl Dialog wraps Modal, whose visibility is its own `isModalOpen` ref:
-// mounting it does not open it, only the exposed open()/close() do.
 const nextCount = ref<string | number>("");
 const reason = ref("");
 const submitting = ref(false);
@@ -130,7 +113,6 @@ const blockchainId = computed(() => {
   return "";
 });
 
-// A grant a role may hold, not a role name; the mode half is a separate concern.
 const maySet = computed(
   () =>
     can(props.adminUser, "custom:confirmation_policy.configure") &&
@@ -153,20 +135,14 @@ const canSubmit = computed(() => {
   );
 });
 
-/**
- * The trigger wrapper opens the modal; this only resets what the form shows, so
- * a second visit does not inherit the last attempt's number, reason or error.
- */
+// The trigger opens the modal; this only resets the form so a second visit starts clean.
 function openDialog() {
   nextCount.value = policy.value?.required_confirmation_count ?? "";
   reason.value = "";
   submitError.value = "";
 }
 
-/**
- * afcl hands each footer button the dialog itself, which is how a successful
- * submit closes it -- there is no ref to call close() on.
- */
+// afcl passes each footer button the dialog; that is the only way to close it after a submit.
 const footerButtons = computed(() => [
   {
     label: `Activate version ${(policy.value?.version ?? 0) + 1}`,
@@ -223,8 +199,7 @@ async function submit(dialog: { hide: () => void }) {
     }
     dialog.hide();
     await load();
-    // The head row on screen is now a version behind; a reload is the honest
-    // way to show what the database holds rather than patching the row here.
+    // The head row on screen is now a version behind; reload rather than patch it.
     window.location.reload();
   } catch (cause: unknown) {
     console.error(`confirmation policy change failed: ${cause instanceof Error ? cause.message : String(cause)}`);

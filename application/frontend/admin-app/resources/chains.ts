@@ -7,8 +7,7 @@ import type {
 import ForeignInlineListPlugin from "@adminforth/foreign-inline-list";
 import { randomUUID } from "crypto";
 
-// Chains are the logical blockchain families (Tron, Ethereum, …). Their concrete
-// networks are the Blockchains resource, which links back here via chain_id.
+// Chains are blockchain families (Tron, Ethereum); their concrete networks are the Blockchains resource.
 export default {
   dataSource: "maindb",
   table: "chains",
@@ -21,8 +20,7 @@ export default {
       edit: false,
       delete: false,
     },
-    // A catalogue, so alphabetical. `chain` is the virtual cell that renders
-    // the logo and cannot be sorted on; `name` is the value behind it.
+    // Sorted by name: the virtual chain cell cannot be sorted on.
     defaultSort: { columnName: "name", direction: "asc" },
     showFieldGroups: [
       { groupName: "Chain family", columns: ["name", "symbol", "native_coin_id", "is_active"] },
@@ -118,14 +116,7 @@ export default {
       showIn: { list: false },
     },
     {
-      // The word an operator thinks in, not Yes/No, and deliberately not
-      // AdminForth's boolean cell: that one paints "No" in red-400 on the
-      // pill's own gray-700 (ValueRenderer.vue:62), which measures 3.73:1 --
-      // the failing half of the pair is the state that says a chain is
-      // switched off. The pill already carries its own background, so the fix
-      // is not another background; it is dropping a badge that cannot clear
-      // 4.5:1 from here and letting the cell read at the table's own contrast,
-      // where the word alone carries the state.
+      // Not AdminForth's boolean cell: its red "No" pill fails contrast and cannot be themed.
       name: "is_active",
       label: "Family status",
       type: AdminForthDataTypes.STRING,

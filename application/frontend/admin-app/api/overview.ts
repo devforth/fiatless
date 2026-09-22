@@ -3,21 +3,9 @@ import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
 import { sessionCan } from "../permissions.js";
 
-/**
- * Independent, uncached sources for the overview's treasury and work queues.
- *
- * The page answers one question — how much can this operator pay out on each
- * chain right now — and that question has two independent sources which must
- * stay independent: what the chain says is at the treasury address, and what
- * the ledger says is owned. custom/overviewReconcile.ts decides what
- * may be printed when they disagree; these routes only fetch, and neither one
- * ever substitutes for the other.
- *
- * Every route requires `wallets:show` and uses `no-store`; work queues also
- * require their own resource's list grant. Cached money has the wrong as-of time.
- */
+// Chain and ledger figures are fetched independently and never substitute for each other; overviewReconcile.ts judges.
+// Every route needs wallets:show and is no-store: cached money has the wrong as-of time.
 
-/** The chain side: one row per asset at each chain's own treasury address. */
 const TREASURY_SQL = `
   SELECT m.blockchain_id,
          chain.name                  AS chain_name,
@@ -54,7 +42,6 @@ const TREASURY_SQL = `
    ORDER BY chain.name, (b.standard <> 'native'), b.symbol
 `;
 
-/** Only completed, active deposit wallets belong to this population. */
 const UNSWEPT_SQL = `
   SELECT deposit.blockchain_id, balance.chain_asset_id, balance.coin_code,
          balance.symbol, balance.asset_name, balance.decimals,
@@ -77,8 +64,7 @@ const DEPOSIT_COUNTS_SQL = `
    GROUP BY blockchain_id
 `;
 
-// Retry updates are not state transitions. Use the recorded event timestamp
-// where one exists, and explicitly name request/case age where it does not.
+// A retry is not a state change: age comes from the recorded event time, or is labelled request/case age.
 const WITHDRAWALS_SQL = `
   SELECT pending.*, chain.name AS chain_name, chain.network
     FROM (
@@ -127,8 +113,7 @@ const FAILED_HISTORY_SQL = `
    ORDER BY chain.name
 `;
 
-// Match readiness.go's timeout grace and heartbeat budget. These are recorded
-// worker observations, not proof that a lane remains scheduled in this process.
+// Must match readiness.go's grace and heartbeat budget; a heartbeat row is an observation, not proof a lane still runs.
 const LANES_SQL = `
   SELECT health.task_name AS id, health.task_name, health.state,
          chain.id AS blockchain_id,
@@ -159,16 +144,7 @@ const LANES_SQL = `
    ORDER BY waiting_since, health.task_name
 `;
 
-/**
- * When each chain was last scanned, which is the as-of stamp every figure on
- * the page inherits. A balance without one is a claim about the present made
- * from data of unknown age.
- *
- * The live canonical stream only: a history backfill's checkpoint moves through
- * old blocks and would report a chain as freshly scanned while its live lane is
- * stalled. A chain with a treasury and NO row here is configured but not
- * composed in this process — the page says that rather than calling it stale.
- */
+// Live stream only: a history backfill's checkpoint would make a stalled chain look freshly scanned.
 const CHECKPOINT_SQL = `
   SELECT blockchain_id,
          last_successful_scan_at,
@@ -184,17 +160,8 @@ const CHECKPOINT_SQL = `
 export function initOverviewApi(app: express.Application, admin: AdminForth) {
   const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
 
-  /**
-   * The chain side. A LEFT JOIN, deliberately: a treasury with no effects yet
-   * returns one row with NULL amounts, which the page renders as "nothing seen
-   * yet". That is a different statement from 0, which claims effects exist and
-   * net out. An unresolved treasury also keeps its row, with a null wallet_id,
-   * so the page can name the configuration fault instead of losing the chain.
-   *
-   * ::text on every amount because @adminforth/connector-postgres mutates the
-   * global pg type parsers; without it a balance arrives as a JavaScript
-   * Number and an 18-decimal token loses its tail on the way in.
-   */
+  // LEFT JOIN: no effects yields NULL amounts ("nothing seen yet", not 0), and an unresolved treasury keeps its row.
+  // ::text on every amount: the connector mutates pg's global parsers, and a Number would drop an 18-decimal tail.
   app.get(
     `${CONSOLE_API_BASE}/overview/treasury`,
     admin.express.authorize(
@@ -210,15 +177,13 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
             treasuries: treasuries.rows.map((row: Record<string, unknown>) => ({
               ...row,
               address: sessionCan(req.adminUser, "field:wallets.address") ? row.address : null,
-              // The admin DB role cannot read chain_asset_states. A null gate
-              // is unknown; the separate sweeps/assets API can read it.
+              // The console's DB role cannot read chain_asset_states: null means unknown here.
               sweep_enabled: null,
             })),
             checkpoints: checkpoints.rows,
           });
         } catch (error: unknown) {
-          // The message can name columns and roles; the operator gets a state,
-          // the log gets the cause.
+          // DB errors can name columns and roles: log the cause, show the operator a state.
           console.error(
             `overview treasury query failed: ${error instanceof Error ? error.message : String(error)}`,
           );
@@ -275,12 +240,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
     ),
   );
 
-  /**
-   * The ledger side, proxied with the service key, which holds `ledger:read`.
-   * One network per call because that is the endpoint's own shape; the page
-   * fans out and treats a failure on one network as UNKNOWN for that network
-   * alone, never as zero and never as agreement.
-   */
+  // Ledger side, one network per call; a failure is unknown for that network only, never zero or agreement.
   app.get(
     `${CONSOLE_API_BASE}/overview/ledger`,
     admin.express.authorize(

@@ -1,6 +1,5 @@
 <template>
-  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
-       shrinks to the button, so two dialogs share the list page's button row. -->
+  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it shrinks back to the button. -->
   <span v-if="mayConfigure" class="inline-flex">
   <Dialog class="fiatless-stage-dialog w-[600px] max-w-[calc(100vw-32px)]" header="Add EVM chain" :buttons="dialogButtons">
     <template #trigger>
@@ -115,8 +114,6 @@ const isV1NativeAssetSupported = computed(
   () => selectedNativeDecimals.value === null || selectedNativeDecimals.value === REQUIRED_NATIVE_DECIMALS,
 );
 
-// Once staged there is nothing to save again; closing reloads the list so
-// the new row is on the screen the operator returns to.
 const dialogButtons = computed(() =>
   result.value?.ok
     ? [{ label: 'Close', onclick: () => window.location.reload() }]

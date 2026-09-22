@@ -1,9 +1,4 @@
-/**
- * The providers POST /api/v1/coins accepts, each labelled with the instrument
- * shape its adapter fetches (internal/rates/providers.go). The label is
- * guidance, not a second validator: the backend checks with the collector's
- * own patterns and its refusal names the provider.
- */
+// Mirrors internal/rates/providers.go; the labels are guidance only, the backend validates.
 export const RATE_PROVIDERS = [
   { name: "kraken", label: "Kraken — uppercase pair ending in USD", example: "XXBTZUSD" },
   { name: "bitfinex", label: "Bitfinex — t + symbol + USD", example: "tBTCUSD" },
@@ -12,12 +7,7 @@ export const RATE_PROVIDERS = [
   { name: "coinranking", label: "Coinranking — coin uuid", example: "Qwsogvtv82FCd" },
 ] as const;
 
-/**
- * The `meta` value the create form submits: `{ rate_sources: { provider:
- * instrument } }` with blank inputs omitted. Nothing is trimmed or re-cased —
- * a trimmed value is a different instrument, and the backend refuses what it
- * cannot fetch.
- */
+// Not trimmed or re-cased: that would be a different instrument.
 export function rateSourcesFromInputs(
   inputs: Record<string, string>,
 ): { rate_sources: Record<string, string> } {

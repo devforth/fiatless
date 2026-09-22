@@ -29,11 +29,10 @@ test("adds mixed-scale and very large values exactly", () => {
 test("multiplies a balance by a rate exactly, at full scale", () => {
   // The float answer to this one is 0.020000000000000004.
   assert.equal(multiplyExactDecimals("0.1", "0.2"), "0.02");
-  // A wallet's balance at a reference price. numeric arrives with its zeros.
+  // Postgres numeric arrives with trailing zeros.
   assert.equal(multiplyExactDecimals("163.000000", "0.9999"), "162.9837");
   assert.equal(multiplyExactDecimals("0.5", "100000.5"), "50000.25");
-  // An 18-decimal token at an 8-decimal price: scales ADD, and every digit of
-  // the product survives. A rounded multiply would answer 2521.87654321.
+  // Scales add: a rounded multiply would answer 2521.87654321.
   assert.equal(
     multiplyExactDecimals("1.000000000000000001", "2521.87654321"),
     "2521.87654321000000252187654321",
@@ -57,12 +56,10 @@ test("a USD figure stops at cents and still never rounds up", () => {
     exact: "3048.999",
     truncated: true,
   });
-  // A value too small to spell in cents is not zero, and must not read as zero.
   assert.equal(formatAssetAmount("0.004", USD_DECIMALS).text, "<0.01");
   assert.equal(formatAssetAmount("0.000000000000056185047", USD_DECIMALS).text, "<0.01");
   assert.equal(formatAssetAmount("50163.2337", USD_DECIMALS).text, "50,163.23");
   assert.equal(formatAssetAmount("0", USD_DECIMALS).text, "0");
-  // The default width is a token headline's and is unchanged by the parameter.
   assert.equal(formatAssetAmount("3048.999").text, "3,048.999");
   assert.equal(formatAssetAmount("0.004").text, "0.004");
 });
@@ -83,13 +80,11 @@ test("numeric approximation is isolated to chart weighting", () => {
 });
 
 test("a balance headline groups, trims and keeps the exact value beside it", () => {
-  // The treasury row on the owner's stack.
   assert.deepEqual(formatAssetAmount("37909.756215"), {
     text: "37,909.756215",
     exact: "37909.756215",
     truncated: false,
   });
-  // The deposit wallet's: numeric arrives with its trailing zeros.
   assert.deepEqual(formatAssetAmount("163.000000"), {
     text: "163",
     exact: "163",
@@ -119,7 +114,6 @@ test("a non-zero balance never renders as zero", () => {
   assert.equal(dust.exact, "0.000000000000000001");
   assert.equal(dust.truncated, true);
   assert.equal(formatAssetAmount("-0.000000000000000001").text, "-<0.00000001");
-  // A real zero still says zero.
   assert.equal(formatAssetAmount("0.000000000000000000").text, "0");
 });
 

@@ -262,8 +262,7 @@ function reloadList() {
   window.location.reload();
 }
 
-// These are independent sources: ledger availability also includes unswept
-// deposits, so it must never be labelled as the treasury's free balance.
+// Independent sources: ledger availability includes unswept deposits, so it is never the treasury's free balance.
 watch(assetId, async (id, _previous, onCleanup) => {
   treasury.value = null;
   ledger.value = null;
@@ -299,7 +298,6 @@ watch(assetId, async (id, _previous, onCleanup) => {
   }
 });
 
-/** Every page of a catalog collection, through the console's read-only proxy. */
 async function readAll(collection: "assets" | "networks"): Promise<unknown[]> {
   const items: unknown[] = [];
   let cursor: string | null = null;
@@ -345,15 +343,7 @@ async function openDialog() {
   }
 }
 
-/**
- * The submission id is minted HERE, once, when the operator moves to the
- * confirmation step, and it is the backend's Idempotency-Key from then on: a
- * double-click on Confirm and a retry after a lost response both send it
- * again, and the backend answers with the one withdrawal it already queued.
- * Going back to the form re-mints on the next Review, because a changed body
- * under the old key would be refused as a conflict. api/withdrawals.ts has the
- * full reasoning.
- */
+// Minted once per review: retries reuse it, and going back re-mints, since a changed body under the old key is a 409.
 function review() {
   if (!formValid.value || reason.value.trim() === "") return;
   submissionId.value = mintSubmissionId();
@@ -392,8 +382,7 @@ async function submit() {
       body: JSON.stringify(body),
     });
   } catch {
-    // Nothing came back, so the backend may have queued it. The operator
-    // checks the list first; Retry re-sends this submission under its key.
+    // No answer: the backend may have queued it, so Retry resends under the same key.
     failure.value = "The request did not complete.";
     step.value = "unknown";
     sending.value = false;
@@ -402,14 +391,12 @@ async function submit() {
   const payload = await response.json().catch(() => null);
   sending.value = false;
   if (response.status === 502 || response.status === 504) {
-    // The console (502) or a proxy in front of it (504) lost the backend
-    // mid-call: the same uncertainty as a fetch that threw.
+    // 502/504: the backend was lost mid-call, as uncertain as a fetch that threw.
     failure.value = errorMessageOf(payload, response.status);
     step.value = "unknown";
     return;
   }
   if (!response.ok) {
-    // A refusal, in the backend's (or the console's) words, unchanged.
     failure.value = errorMessageOf(payload, response.status);
     step.value = "confirm";
     return;

@@ -13,16 +13,11 @@ export default {
       delete: false,
       create: false,
     },
-    // A catalogue, so alphabetical, and a network holds its row across
-    // reloads.
     defaultSort: { columnName: "name", direction: "asc" },
     showFieldGroups: [
       { groupName: "Network", columns: ["name", "chain_id", "network", "symbol", "explorer_url"] },
       { groupName: "Registry details", columns: ["id", "created_at"] },
     ],
-    // Every slot here takes one declaration or an array of them
-    // (adminforth/dist/types/Common.d.ts, pageInjections); the arrays render
-    // in order.
     pageInjections: {
       list: {
         beforeActionButtons: ['@@/AddEVMChain.vue', '@@/AddToken.vue'],

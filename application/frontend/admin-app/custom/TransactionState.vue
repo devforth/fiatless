@@ -20,9 +20,6 @@ import type {
 
 import { transactionStateSummary } from "./transactionState";
 
-// Where a transaction is on its way to being money. The colours and the
-// wording live in custom/transactionState.ts so this cell, the Transactions
-// list and the recent-transaction panels cannot drift apart.
 const props = defineProps<{
   column: AdminForthResourceColumnCommon;
   record: Record<string, unknown>;
@@ -31,8 +28,6 @@ const props = defineProps<{
   adminUser?: AdminUser;
 }>();
 
-// The whole record, not just the cell's own value: the progress that
-// qualifies a state lives in sibling columns, and a list request fetches
-// every declared column whatever its showIn says.
+// The whole record: progress lives in sibling columns, which a list request fetches whatever showIn says.
 const badge = computed(() => transactionStateSummary(props.record));
 </script>

@@ -3,11 +3,7 @@ import type { AdminForthResourceInput } from "adminforth";
 import { sensitiveColumn } from "../permissions.js";
 import { auditSentence } from "../custom/auditEvents.js";
 
-// Operator read model. AdminForth connects as fiatless_admin, which holds
-// SELECT and INSERT on this table — the console writes its own evidence here.
-// Nothing can edit or delete a row: the audit_events_append_only trigger
-// rejects UPDATE and DELETE outright, so the read-only options below are a UI
-// courtesy — the database is what enforces it.
+// Append-only: the audit_events_append_only trigger rejects UPDATE and DELETE; the action flags below are only UI.
 export default {
   dataSource: "maindb",
   table: "audit_events",
@@ -23,8 +19,6 @@ export default {
       { groupName: "Request context", columns: ["request_id", "source_ip", "user_agent"] },
       { groupName: "Record details", columns: ["id", "created_at"] },
     ],
-    // A log that only grows, read backwards from now. It rendered
-    // oldest-first, so the operator landed on the first page ever written.
     defaultSort: { columnName: "occurred_at", direction: "desc" },
   },
   columns: [
@@ -70,11 +64,7 @@ export default {
       label: "Record ID",
       type: AdminForthDataTypes.STRING,
     },
-    // The three payload columns carry, verbatim, whatever the hook that wrote
-    // the row put in them -- a withdrawal's destination address, a role's whole
-    // grant list -- so each is gated like the columns it re-serves. Without
-    // this, withholding a column from a role and then letting that role open
-    // this screen withholds nothing. See SENSITIVE_FIELDS in permissions.ts.
+    // Payloads repeat withheld values verbatim, so each is gated like the columns it re-serves.
     {
       name: "before_state",
       label: "Before state",

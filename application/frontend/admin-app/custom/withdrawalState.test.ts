@@ -4,8 +4,6 @@ import test from "node:test";
 import { attemptsView, withdrawalView } from "./withdrawalState.js";
 
 test("exhausted attempts report the lane's absence proof without denying broadcasts", () => {
-  // FailExhausted also handles broadcasts accepted by a node and subsequently
-  // proven expired without inclusion; 'nothing was sent' would be false.
   const view = withdrawalView({ status: "failed", failure_code: "attempts_exhausted" });
   assert.equal(view.label, "Failed");
   assert.equal(view.tone, "negative");
@@ -17,9 +15,7 @@ test("exhausted attempts report the lane's absence proof without denying broadca
 });
 
 test("an unknown send outcome is never reported as 'never broadcast'", () => {
-  // send_outcome_unknown means the node did not answer, so the bytes may be on
-  // the network. Telling an operator nothing was sent is how the same payout
-  // goes out twice.
+  // The node never answered, so the bytes may be on chain; "not sent" would invite a second payout.
   const view = withdrawalView({ status: "failed", failure_code: "send_outcome_unknown" });
   assert.match(view.chainProof, /May be on chain/);
   assert.match(view.why, /Check chain inclusion before submitting another payout/);
@@ -38,8 +34,6 @@ test("a hash is evidence to inspect, not proof of chain inclusion", () => {
 });
 
 test("a failure code this console does not know is printed verbatim", () => {
-  // Never a familiar sentence for an unfamiliar code: that would be asserting
-  // something about money nobody checked.
   const view = withdrawalView({ status: "failed", failure_code: "some_new_code" });
   assert.match(view.why, /'some_new_code'/);
   assert.match(view.why, /does not have a description/);
@@ -69,16 +63,13 @@ test("attempts read as a fraction and flag the exhausted case", () => {
     text: "10 / 10",
     exhausted: true,
   });
-  // A missing denominator is not a zero denominator: "3 / 0" would be a claim
-  // that no attempt was ever allowed.
+  // A missing ceiling is not zero: "3 / 0" would claim no attempt was ever allowed.
   assert.deepEqual(attemptsView({ attempt_count: 3 }), { text: "—", exhausted: false });
   assert.deepEqual(attemptsView({}), { text: "—", exhausted: false });
 });
 
 test("every described failure has a short form, and it fits a list cell", () => {
-  // The list renders shortWhy and the record page renders why. A code with a
-  // sentence but no clause would render nothing at all in the list — the cell
-  // would go silent on exactly the rows that need it.
+  // The list renders shortWhy: a code with only a sentence would leave its list cell blank.
   const codes = [
     "attempts_exhausted", "insufficient_balance", "signing_failed",
     "rejected_before_send", "node_rejected", "protocol_execution_failed",
@@ -89,15 +80,12 @@ test("every described failure has a short form, and it fits a list cell", () => 
     const view = withdrawalView({ status: "failed", failure_code: code });
     assert.ok(view.shortWhy.length > 0, `${code} has no short form`);
     assert.ok(view.why.length > 0, `${code} has no sentence`);
-    // 48 characters is about what fits on one line of a list column at 12px;
-    // beyond that the row grows and the list stops being a list.
+    // About one line of a list column at 12px.
     assert.ok(view.shortWhy.length <= 48, `${code}: "${view.shortWhy}" is ${view.shortWhy.length}`);
   }
 });
 
 test("a row with nothing wrong says nothing", () => {
-  // Silence is the rendering for "this worked". A cell that always prints
-  // something trains the eye to skip it.
   const view = withdrawalView({ status: "confirmed", tx_hash: "0xabc" });
   assert.equal(view.why, "");
   assert.equal(view.shortWhy, "");

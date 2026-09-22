@@ -11,13 +11,10 @@ test("rateSourcesFromInputs omits blank providers and forwards the rest untouche
       gemini: "",
       coinranking: "Qwsogvtv82FCd",
     }),
-    // " btcusd " is not trimmed: a trimmed value is a different instrument,
-    // and the backend's refusal names the provider.
     { rate_sources: { kraken: "XXBTZUSD", bitstamp: " btcusd ", coinranking: "Qwsogvtv82FCd" } },
   );
   assert.deepEqual(rateSourcesFromInputs({}), { rate_sources: {} });
   assert.deepEqual(rateSourcesFromInputs({ kraken: "", gemini: "" }), { rate_sources: {} });
-  // Provider keys are kept as given; the backend decides which names it supports.
   assert.deepEqual(rateSourcesFromInputs({ Kraken: "XXBTZUSD" }), { rate_sources: { Kraken: "XXBTZUSD" } });
 });
 

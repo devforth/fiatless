@@ -6,7 +6,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 const props = defineProps<{ record: Record<string, any>; column: { name: string } }>();
-// A UTXO transaction has no single sender or recipient. The full transaction
-// section also describes unavailable node evidence without inventing a party.
+// A UTXO transaction has no single sender or recipient, so none is invented.
 const bitcoin = computed(() => props.record._chain_code === 'bitcoin' || /^Bitcoin\b/i.test(String(props.record.blockchain_id?.label ?? '')));
 </script>

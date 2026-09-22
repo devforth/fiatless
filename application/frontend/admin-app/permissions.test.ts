@@ -41,7 +41,6 @@ import * as frontend from "./custom/can.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** The live configuration, which is what the console actually enforces. */
 async function liveConfig() {
   const { admin } = await import("./index.js");
   return (admin as unknown as { config: never }).config;
@@ -52,14 +51,9 @@ const session = (permissions: string[]) => ({
   permissions,
 });
 
-/* ------------------------------------------------------------------ *
- * Resolution
- * ------------------------------------------------------------------ */
-
 test("a session resolves to exactly the keys it carries, and nothing else", () => {
   assert.equal(sessionCan(session(["wallets:list"]), "wallets:list"), true);
   assert.equal(sessionCan(session(["wallets:list"]), "wallets:show"), false);
-  // The old model's shape: a role name on dbUser grants nothing by itself.
   assert.equal(sessionCan({ dbUser: { role: "security_admin" } }, "wallets:list"), false);
 });
 
@@ -84,7 +78,6 @@ test("every malformed session holds nothing, rather than defaulting", () => {
     assert.equal(permissionsOf(broken).size, 0, JSON.stringify(broken));
     assert.equal(sessionCan(broken, "wallets:list"), false, JSON.stringify(broken));
   }
-  // A list with junk in it keeps the strings and drops the rest.
   assert.deepEqual([...permissionsOf({ permissions: ["a", 1, "", null, "b"] })], ["a", "b"]);
 });
 
@@ -109,11 +102,6 @@ test("a role name with no row resolves to no permissions", async () => {
   assert.deepEqual(await permissionsForRole(store, 7), []);
 });
 
-/**
- * The console's Vue bundle cannot import the module above it, so custom/can.ts
- * restates the lookup. This is the pin that keeps the restatement honest: the
- * two are asked the same questions and must answer identically.
- */
 test("the frontend copy of the check agrees with the server's on every arm", () => {
   const cases: { session: unknown; key: string }[] = [
     { session: session(["wallets:list"]), key: "wallets:list" },
@@ -139,20 +127,7 @@ test("the frontend copy of the check agrees with the server's on every arm", () 
   assert.equal(frontend.canAny(session([]), []), false);
 });
 
-/* ------------------------------------------------------------------ *
- * The seeded roles: the second, hand-written statement of the policy
- * ------------------------------------------------------------------ */
-
-/**
- * Deliberately NOT derived from seedRoles.ts -- a test that recomputes the
- * table it is checking passes for any table. These two lists were read off the
- * derivation once, reviewed, and written down. If they disagree with the rules
- * in seedRoles.ts, a human decides which is wrong.
- *
- * What a diff here means, concretely: a resource was added and nobody decided
- * whether an observer may read it, or a key was renamed and a seeded role
- * quietly stopped holding a door.
- */
+// Hand-written on purpose: a list derived from seedRoles.ts would pass for any rules.
 const SEEDED_OBSERVER = [
   "audit_events:filter", "audit_events:list", "audit_events:show",
   "blockchains:filter", "blockchains:list", "blockchains:show",
@@ -163,9 +138,7 @@ const SEEDED_OBSERVER = [
   "confirmation_policy_heads:filter", "confirmation_policy_heads:list", "confirmation_policy_heads:show",
   "custom:reference.read",
   "deposit_wallets:filter", "deposit_wallets:list", "deposit_wallets:show",
-  // No field: key at all. `wallets.address` was briefly here; it is the HD
-  // derivation table, so it carries every customer deposit address and was a
-  // superset of the key two lines of seedRoles.ts deliberately withhold.
+  // No field: key: wallets.address would expose every customer deposit address (see seedRoles.ts).
   "outbound_canonical_reorg_cases:filter", "outbound_canonical_reorg_cases:list", "outbound_canonical_reorg_cases:show",
   "outbound_reconciliation_cases:filter", "outbound_reconciliation_cases:list", "outbound_reconciliation_cases:show",
   "page:/overview",
@@ -183,8 +156,6 @@ const SEEDED_OPERATOR = [
   "custom:rate_sources.configure",
   "custom:sweeps.run",
   "custom:withdrawals.create",
-  // The audit trail re-serves every gated value, so its payload columns are
-  // gated too -- an observer reads who did what, not what was in it.
   "field:audit_events.after_state",
   "field:audit_events.before_state",
   "field:audit_events.metadata",
@@ -204,12 +175,7 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds.map((role) => role.name), ["observer", "operator"]);
   assert.deepEqual(seeds[0].permissions, SEEDED_OBSERVER);
   assert.deepEqual(seeds[1].permissions, SEEDED_OPERATOR);
-  // 45 since 2026-09-16: page:/overview. An observer SHOULD see the
-  // payout-readiness board — it is the read that answers "is money moving",
-  // and every figure on it is separately gated by wallets:show anyway.
   assert.equal(SEEDED_OBSERVER.length, 45, "an observer read was added or removed without a decision");
-  // 62 since 2026-09-16: SEEDED_OPERATOR spreads SEEDED_OBSERVER, so it
-  // inherits page:/overview. An operator sees everything an observer does.
   assert.equal(SEEDED_OPERATOR.length, 62, "an operator grant was added or removed without a decision");
 });
 
@@ -237,12 +203,10 @@ test("duties stay separated: neither seeded role administers identity", async ()
       }
     }
   }
-  // And the one door the operator is deliberately not given.
   const operator = new Set(seeds[1].permissions);
   assert.equal(can(operator, doorKey("confirmation_policy.configure")), false);
   assert.equal(can(operator, doorKey("withdrawals.create")), true);
 
-  // Observer is strictly smaller than operator, and reads only.
   const observer = new Set(seeds[0].permissions);
   assert.ok([...observer].every((key) => operator.has(key)));
   assert.ok(observer.size < operator.size);
@@ -252,9 +216,6 @@ test("duties stay separated: neither seeded role administers identity", async ()
       `observer holds the write ${key}`,
     );
   }
-  // The point of the field gate: an auditor reads the flow, not the
-  // counterparties. The treasury's own address is the one exception, because
-  // withholding it leaves the Wallets screen with nothing but timestamps.
   const observerFields: string[] = [];
   for (const field of SENSITIVE_FIELDS) {
     const subject = `${field.resourceId}.${field.column}`;
@@ -267,10 +228,6 @@ test("duties stay separated: neither seeded role administers identity", async ()
   }
   assert.equal(SENSITIVE_FIELDS.length, 12);
 });
-
-/* ------------------------------------------------------------------ *
- * Exhaustiveness: nothing the console offers is outside the matrix
- * ------------------------------------------------------------------ */
 
 test("every registered resource action is either off or bound to its own key", async () => {
   const config = (await liveConfig()) as unknown as {
@@ -285,7 +242,6 @@ test("every registered resource action is either off or bound to its own key", a
     for (const action of RESOURCE_ACTIONS) {
       const gate = allowed[action];
       if (gate === false) {
-        // Off for everybody. No key exists, so the matrix offers no cell.
         assert.ok(!every.has(resourceKey(id, action)), `${id}:${action} is off but has a key`);
         continue;
       }
@@ -323,14 +279,11 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  // Overview operations and the two wallet catalogues reuse existing grants;
-  // wallet balance details still require wallets:show inside the list route.
   assert.equal(routes, 26, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
-  // Annotated, or TypeScript infers `{ delete: boolean }` for the whole
-  // allowedActions and the indexed reads below will not compile.
+  // Explicit type argument, or TS infers { delete: boolean } and the indexed reads below do not compile.
   const gated = withPermissionGates<ResourceShape>([
     { resourceId: "widgets", options: { allowedActions: { delete: false } } },
     { table: "gadgets" },
@@ -339,7 +292,6 @@ test("a resource cannot be registered without gates, and a declared false surviv
   for (const action of ["list", "show", "filter", "create", "edit"]) {
     assert.equal(typeof gated[0].options?.allowedActions?.[action], "function", action);
   }
-  // resourceId defaults to the table, the way AdminForth defaults it.
   for (const action of RESOURCE_ACTIONS) {
     assert.equal(typeof gated[1].options?.allowedActions?.[action], "function", action);
   }
@@ -353,10 +305,6 @@ test("gateableActions reports what the matrix may offer", () => {
     ["list", "show", "filter"],
   );
 });
-
-/* ------------------------------------------------------------------ *
- * The sidebar
- * ------------------------------------------------------------------ */
 
 test("a sidebar entry is hidden from a session that cannot open it", () => {
   const menu = withMenuVisibility([
@@ -374,8 +322,6 @@ test("a sidebar entry is hidden from a session that cannot open it", () => {
   assert.deepEqual(visible(session(["admin_users:list"])), [false, false, false, true, true]);
   assert.deepEqual(visible(session([])), [false, false, false, false, false]);
   assert.deepEqual(visible(session([WILDCARD])), [true, true, true, true, true]);
-  // A heading over nothing is not rendered; this is the regression that made
-  // every role see "Users" and learn it was refused by clicking.
   assert.equal(menu[3].visible?.(session(["wallets:list"])), false);
 });
 
@@ -397,25 +343,19 @@ test("every menu entry in the live console resolves through a real key", async (
   assert.ok(entries >= 14, `only ${entries} menu entries were checked`);
 });
 
-/* ------------------------------------------------------------------ *
- * Sensitive fields
- * ------------------------------------------------------------------ */
-
 test("a sensitive column is withheld from a session without its key, values and all", () => {
   const { backendOnly, showIn } = sensitiveColumn("wallets", "address");
   const key = fieldKey("wallets", "address");
   const holder = { adminUser: session([key]) };
   const stranger = { adminUser: session([]) };
 
-  // backendOnly is the one that matters: it decides whether the value is sent.
   assert.equal(backendOnly(holder), false);
   assert.equal(backendOnly(stranger), true);
   for (const page of ["list", "show", "filter"] as const) {
     assert.equal((showIn[page] as (c: unknown) => boolean)(holder), true, page);
     assert.equal((showIn[page] as (c: unknown) => boolean)(stranger), false, page);
   }
-  // A page the column was already off is still off for everybody -- gating a
-  // column must never widen where it appears.
+  // Gating never widens where a column appears.
   const narrowed = sensitiveColumn("chain_transactions", "sender_address", { list: false });
   const senderHolder = { adminUser: session([fieldKey("chain_transactions", "sender_address")]) };
   assert.equal(narrowed.showIn.list, false);
@@ -437,8 +377,6 @@ test("every declared sensitive field is a real column, and is actually gated", a
     assert.ok(resource, `${field.resourceId} is not a registered resource`);
     const column = resource.columns?.find((candidate) => candidate.name === field.column);
     assert.ok(column, `${field.resourceId} has no column ${field.column}`);
-    // A declared sensitive field whose column forgot the gate is the silent
-    // failure this catches: the matrix offers the tick, the value ships anyway.
     assert.equal(
       typeof column.backendOnly,
       "function",
@@ -446,10 +384,6 @@ test("every declared sensitive field is a real column, and is actually gated", a
     );
   }
 });
-
-/* ------------------------------------------------------------------ *
- * The catalog
- * ------------------------------------------------------------------ */
 
 test("the catalog covers every registered resource and reads in sidebar order", async () => {
   const sections = catalogOf(catalogInputFromConfig(await liveConfig()));
@@ -465,7 +399,6 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     assert.ok(covered.has(id), `${id} is registered but absent from the permission matrix`);
   }
 
-  // Every cell that exists names a key; every subject has at least one.
   for (const section of sections) {
     assert.ok(section.subjects.length > 0, `${section.title} is empty`);
     for (const subject of section.subjects) {
@@ -478,7 +411,6 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  // 75 since 2026-09-16: page:/overview, the payout-readiness landing page.
   assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 75,
     "the permission vocabulary changed size without a decision");
 });
@@ -492,7 +424,6 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
     assert.equal(subject.cells.access?.key, doorKey(subject.id));
     assert.ok(subject.description, `${subject.id} has no description for the matrix`);
   }
-  // Money and finality are marked; the read-only feed is not.
   const risk = (door: string) =>
     doors.subjects.find((subject) => subject.id === door)?.cells.access?.risk;
   assert.equal(risk("withdrawals.create"), "high");
@@ -523,10 +454,6 @@ test("a role's list-page summary names the wildcard instead of counting it", () 
   assert.equal(roleSummary(null, 74), "No permissions");
 });
 
-/* ------------------------------------------------------------------ *
- * What the roles resource refuses
- * ------------------------------------------------------------------ */
-
 test("the roles editor refuses a key nothing checks, and the wildcard", async () => {
   const adminforth = { config: await liveConfig() } as never;
 
@@ -549,10 +476,6 @@ test("the roles editor refuses a key nothing checks, and the wildcard", async ()
   assert.deepEqual(validateGrants(adminforth, undefined), { ok: true, permissions: [] });
 });
 
-/* ------------------------------------------------------------------ *
- * Self-lockout
- * ------------------------------------------------------------------ */
-
 const view = (
   users: { id: string; role?: unknown }[],
   roles: { name: string; permissions?: unknown }[],
@@ -571,7 +494,6 @@ test("a change that would leave nobody able to edit roles is refused", async () 
 
   assert.equal(await roleAdministratorsAfter(accounts), 1);
 
-  // Editing the administering role down to nothing.
   assert.equal(
     await roleAdministratorsAfter(accounts, { role: { name: "security_admin", permissions: ["wallets:list"] } }),
     0,
@@ -585,7 +507,6 @@ test("a change that would leave nobody able to edit roles is refused", async () 
   assert.match(refused!.error, /no account able to edit roles/);
   assert.match(refused!.error, new RegExp(ROLE_ADMINISTRATION_KEY.replace(":", ":")));
 
-  // Keeping the key is fine, even while removing everything else.
   assert.equal(
     await refuseIfLastAdministrator(
       accounts,
@@ -595,10 +516,8 @@ test("a change that would leave nobody able to edit roles is refused", async () 
     null,
   );
 
-  // Moving the only administrator to another role, and deleting them.
   assert.equal(await roleAdministratorsAfter(accounts, { user: { id: "boss", role: "operator" } }), 0);
   assert.equal(await roleAdministratorsAfter(accounts, { user: { id: "boss", role: null } }), 0);
-  // Moving somebody who was not an administrator changes nothing.
   assert.equal(await roleAdministratorsAfter(accounts, { user: { id: "ops", role: null } }), 1);
 });
 
@@ -630,18 +549,10 @@ test("a role nobody holds administers nothing, so counting is over accounts", as
     ],
   );
   assert.equal(await roleAdministratorsAfter(accounts), 0);
-  // An account whose role has no row holds nothing.
   assert.equal(await roleAdministratorsAfter(view([{ id: "x", role: "ghost" }], [])), 0);
   assert.equal(await roleAdministratorsAfter(view([{ id: "x" }], [])), 0);
 });
 
-/* ------------------------------------------------------------------ *
- * The seams themselves, invoked. Everything above tests the functions;
- * these test that the console is actually wired to them -- which is the
- * half that was missing when three real holes got through a green suite.
- * ------------------------------------------------------------------ */
-
-/** The hooks of a registered resource, however AdminForth normalised them. */
 function hooksOf(config: unknown, resourceId: string, action: string, phase: string) {
   const resource = (config as { resources: { resourceId?: string; table?: string; hooks?: never }[] })
     .resources.find((candidate) => (candidate.resourceId ?? candidate.table) === resourceId);
@@ -655,7 +566,6 @@ function hooksOf(config: unknown, resourceId: string, action: string, phase: str
   return list;
 }
 
-/** An adminforth whose two identity tables and audit sink are in memory. */
 function fakeAdminforth(
   config: unknown,
   users: { id: string; email?: string; role?: unknown }[],
@@ -718,16 +628,11 @@ test("the authorize hook turns a role name into the session's permissions", asyn
   };
 
   assert.deepEqual((await resolve("operator")).permissions, ["wallets:list", "wallets:show"]);
-  // Every arm that must resolve to nothing, because this is the one place a
-  // bypass would be invisible: a version of this hook attaching ["*"] to every
-  // session passed the entire suite before this test existed.
   for (const role of ["empty", "broken", "deleted_role", "", undefined, null, 7, {}]) {
     assert.deepEqual((await resolve(role)).permissions, [], JSON.stringify(role));
   }
-  // It resolves, it does not judge: an account that may do nothing still logs in.
   assert.equal((await resolve("empty")).allowed, true);
   assert.equal((await resolve("deleted_role")).allowed, true);
-  // And with no context there is nothing to attach, which is also nothing held.
   assert.equal((await hook(undefined)).allowed, true);
   assert.equal((await hook({})).allowed, true);
 });
@@ -753,10 +658,7 @@ test("every sensitive column's registered gate actually withholds its value", as
     const gate = column.backendOnly as (ctx: { adminUser: unknown }) => boolean;
     assert.equal(typeof gate, "function", `${key} is not gated`);
 
-    // INVOKED, not type-checked. A gate built with a mistyped resource or
-    // column name is still a function, and still returns a boolean -- it just
-    // answers about a key nobody holds, so it withholds from everybody, or
-    // (with the holder's key) from nobody. Both directions are asserted.
+    // Invoked, not type-checked: a gate on a mistyped key is still a function that returns a boolean.
     assert.equal(gate({ adminUser: session([key]) }), false, `${key} withholds from its holder`);
     assert.equal(gate({ adminUser: session([]) }), true, `${key} is sent without its key`);
     assert.equal(
@@ -781,7 +683,6 @@ test("the identity doors are wired to the lockout and amplification guards", asy
   ];
   const wildcardSession = { dbUser: { id: "boss", role: "security_admin" }, permissions: [WILDCARD] };
 
-  // admin_users.edit: moving the only administrator to a weaker role.
   {
     const { adminforth } = fakeAdminforth(config, sole, roles);
     const outcome = await runHooks(hooksOf(config, "admin_users", "edit", "beforeSave"), {
@@ -794,7 +695,6 @@ test("the identity doors are wired to the lockout and amplification guards", asy
     assert.match(outcome.error ?? "", /no account able to edit roles/);
   }
 
-  // admin_users.delete: deleting the only administrator.
   {
     const { adminforth } = fakeAdminforth(config, sole, roles);
     const outcome = await runHooks(hooksOf(config, "admin_users", "delete", "beforeSave"), {
@@ -806,7 +706,6 @@ test("the identity doors are wired to the lockout and amplification guards", asy
     assert.match(outcome.error ?? "", /no account able to edit roles/);
   }
 
-  // admin_roles.edit: editing the administering role down to nothing.
   {
     const { adminforth } = fakeAdminforth(config, sole, roles);
     const outcome = await runHooks(hooksOf(config, "admin_roles", "edit", "beforeSave"), {
@@ -819,9 +718,7 @@ test("the identity doors are wired to the lockout and amplification guards", asy
     assert.match(outcome.error ?? "", /no account able to edit roles/);
   }
 
-  // The positive half: with a second administrator, each of those is allowed
-  // and writes its evidence. Without this the three above would also pass if
-  // the doors refused everything.
+  // Positive half: without it the refusals above would pass for doors that refuse everything.
   {
     const two = [...sole, { id: "deputy", email: "deputy@example.com", role: "grantor" }];
     const withGrantor = [...roles, { name: "grantor", permissions: [...ROLE_ADMINISTRATION_KEYS] }];
@@ -847,14 +744,12 @@ test("an identity door refuses to hand out more than the actor holds", async () 
     { id: "boss", email: "boss@example.com", role: "security_admin" },
     { id: "help", email: "help@example.com", role: "helpdesk" },
   ];
-  // A helpdesk session: it may edit accounts, and nothing else.
   const helpdesk = {
     dbUser: { id: "help", role: "helpdesk" },
     permissions: roles[1].permissions,
   };
 
-  // The takeover it must not have: move the boss's account to a role it cannot
-  // hold, or edit that account at all (password is writable on edit).
+  // Editing a stronger account is a takeover too: password is writable on edit.
   for (const [what, ctx] of [
     [
       "raising an account into a stronger role",
@@ -881,7 +776,6 @@ test("an identity door refuses to hand out more than the actor holds", async () 
     assert.match(outcome.error ?? "", /your own role does not hold|cannot change your own role/);
   }
 
-  // Creating one is the same move with no old record.
   {
     const { adminforth } = fakeAdminforth(config, users, roles);
     const outcome = await runHooks(hooksOf(config, "admin_users", "create", "beforeSave"), {
@@ -908,9 +802,7 @@ test("an identity door refuses to hand out more than the actor holds", async () 
 });
 
 test("every console route registration carries a gate", async () => {
-  // The earlier test asserts every KEY a route names is in the catalog. That
-  // only fires in the safe direction: a route with no requireAction at all is
-  // invisible to it. This counts the registrations themselves.
+  // Counts registrations, not keys: a route with no requireAction at all names no key to check.
   const files = (await readdir(path.join(here, "api")))
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
   let registrations = 0;
@@ -919,9 +811,7 @@ test("every console route registration carries a gate", async () => {
     const body = await readFile(path.join(here, "api", file), "utf8");
     registrations += [...body.matchAll(/\bapp\.(get|post|put|patch|delete)\s*\(/g)].length;
     gates += [...body.matchAll(/requireAction\(\s*"/g)].length;
-    // Bitcoin evidence has one route for two allowlisted record resources.
-    // Its gate is selected from that record's resource; the API tests exercise
-    // both show grants and reject cross-resource permission substitution.
+    // bitcoinFlow.ts gates its one route by the record's own resource, so it is checked by pattern instead.
     if (file === "bitcoinFlow.ts") {
       assert.match(body, /const permission = resourceKey\(resource, "show"\)/);
       assert.match(body, /if \(!sessionCan\(req.adminUser, permission\)\)/);
@@ -936,29 +826,10 @@ test("every console route registration carries a gate", async () => {
   assert.equal(registrations, 27, "a console route was added or removed without a permission decision");
 });
 
-/**
- * The SQL side of ROLE_ADMINISTRATION_KEYS is asserted in Go, not here.
- *
- * Migration 19 enforces the last-administrator invariant in a trigger, because
- * the console's built-in bulk delete evaluates every record's hook concurrently
- * and no application-level count can see the other deletes -- so those two keys
- * are the one piece of this vocabulary the schema knows, and the two spellings
- * have to be compared somewhere.
- *
- * It cannot be compared HERE: the admin image copies only api/, custom/,
- * resources/ and the root *.ts files, so `../../backend/migrations` does not
- * exist inside the container that runs `npm test` during the image build. A
- * test that read it would pass on a developer's machine and fail the build --
- * which is exactly what it did. `TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys`
- * in internal/repositories reads both files from the repository, where both
- * exist.
- */
+// The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin
+// image has no backend/migrations, so a test here reading it would fail the image build.
 
 test("a gated column cannot be filtered or sorted on either", async () => {
-  // A withheld value is not a withheld answer: `destination_address eq T...`
-  // comes back with the row or without it, which is a yes/no oracle over a
-  // column the role was not given. AdminForth checks filtered columns against
-  // backendOnly on /aggregate and NOT on the list path, so the console checks.
   const config = (await liveConfig()) as unknown as {
     resources: {
       resourceId?: string;
@@ -989,7 +860,6 @@ test("a gated column cannot be filtered or sorted on either", async () => {
 
   const key = fieldKey("withdrawals", "destination_address");
   for (const phase of ["list", "show"]) {
-    // A session without the key cannot ask about the column...
     const refused = await run(
       "withdrawals",
       phase,
@@ -999,7 +869,6 @@ test("a gated column cannot be filtered or sorted on either", async () => {
     assert.equal(refused.ok, false, `${phase} accepted a filter on a withheld column`);
     assert.match(refused.error ?? "", /may not filter or sort by destination_address/);
 
-    // ...nor sort by it, nor hide it inside a nested filter tree.
     assert.equal(
       (await run("withdrawals", phase, { sort: [{ field: "destination_address", direction: "asc" }] }, session([])))
         .ok,
@@ -1017,8 +886,7 @@ test("a gated column cannot be filtered or sorted on either", async () => {
       `${phase} accepted a nested filter on a withheld column`,
     );
 
-    // The holder may, and so may the wildcard: a guard that refused everybody
-    // would pass the three assertions above.
+    // Holders pass: a guard that refused everybody would satisfy the assertions above.
     assert.equal(
       (await run("withdrawals", phase, { filters: [{ field: "destination_address", operator: "eq", value: "x" }] }, session([key]))).ok,
       true,
@@ -1029,7 +897,6 @@ test("a gated column cannot be filtered or sorted on either", async () => {
       true,
       `${phase} refused the wildcard`,
     );
-    // And an ungated column is nobody's business to block.
     assert.equal(
       (await run("withdrawals", phase, { filters: [{ field: "status", operator: "eq", value: "queued" }] }, session([]))).ok,
       true,
@@ -1037,9 +904,7 @@ test("a gated column cannot be filtered or sorted on either", async () => {
     );
   }
 
-  // Every resource with a sensitive column carries the guard, and the hook a
-  // resource declared for itself survives beside it: wallet_transactions' own
-  // network fence is load bearing.
+  // The resource's own hook must survive beside the guard: wallet_transactions' network fence is load-bearing.
   const resourcesWithFields = [...new Set(SENSITIVE_FIELDS.map((field) => field.resourceId))];
   assert.equal(resourcesWithFields.length, 6);
   for (const resourceId of resourcesWithFields) {
@@ -1056,34 +921,19 @@ test("a gated column cannot be filtered or sorted on either", async () => {
 test("amplification is what the actor would be granting beyond itself", () => {
   const held = (keys: string[]) => new Set(keys);
 
-  // Nothing beyond what the actor holds.
   assert.deepEqual(amplification(held(["a", "b"]), ["a"]), []);
   assert.deepEqual(amplification(held(["a", "b"]), ["a", "b"]), []);
   assert.deepEqual(amplification(held(["a"]), []), []);
 
-  // Everything else is named, sorted and deduplicated, so the message is stable.
   assert.deepEqual(amplification(held(["a"]), ["b", "c", "b"]), ["b", "c"]);
 
-  // The wildcard, both ways round: holding it amplifies nothing, and handing it
-  // out is the largest amplification there is.
   assert.deepEqual(amplification(held([WILDCARD]), ["anything", WILDCARD]), []);
   assert.deepEqual(amplification(held(["a"]), [WILDCARD]), [WILDCARD]);
-  // An actor holding nothing may hand out nothing.
   assert.deepEqual(amplification(held([]), ["a"]), ["a"]);
   assert.deepEqual(amplification(held([]), []), []);
 });
 
 test("the foreign-key dropdown cannot be filtered or sorted on a withheld column", async () => {
-  // The list path refuses this (test above); /get_resource_foreign_data is a
-  // SECOND way to the same values and did not, because it never runs the target
-  // resource's list hooks. It checks `list` against the SOURCE resource, then
-  // applies the caller's filters and sort to the TARGET, offering only
-  // `column.foreignResource.hooks.dropdownList` (restApi.js:1667-1678).
-  //
-  // Not hypothetical: from the seeded observer -- which holds no `field:` grant
-  // at all -- 301 requests naming `sender_address` with a `like '<prefix>%'`
-  // filter recovered a withheld address a character at a time, and sorting by
-  // it returned exactly `ORDER BY sender_address`, verified against the database.
   const config = (await liveConfig()) as unknown as {
     resources: {
       resourceId?: string;
@@ -1115,8 +965,6 @@ test("the foreign-key dropdown cannot be filtered or sorted on a withheld column
     return { ok: true as const };
   };
 
-  // EVERY foreign key pointing at a resource that declares a sensitive column
-  // must carry the guard -- the point is that one added later is covered too.
   const targetsOf = (foreign: NonNullable<NonNullable<(typeof config.resources)[number]["columns"]>[number]["foreignResource"]>) =>
     foreign.resourceId
       ? [foreign.resourceId]
@@ -1142,13 +990,7 @@ test("the foreign-key dropdown cannot be filtered or sorted on a withheld column
       for (const field of sensitive) {
         const key = fieldKey(field.resourceId, field.column);
 
-        // STRIPPED, not refused -- and the difference is load bearing. This
-        // endpoint cannot deliver a refusal: its hook loop runs inside
-        // `new Promise(async (resolve) => ...)` and answers an error by
-        // returning from the executor without resolving, so the request hangs
-        // until the client gives up. Verified against the running console: the
-        // refusing version left the browser waiting and was aborted at 6s.
-        // So the offending node is removed and the query proceeds without it.
+        // Stripped, not refused: this endpoint hangs instead of delivering a refusal.
         const legitimate = { field: "tx_hash", operator: "like", value: "9820" };
         const query = {
           filters: [{ ...legitimate }, { field: field.column, operator: "like", value: "T%" }],
@@ -1163,8 +1005,7 @@ test("the foreign-key dropdown cannot be filtered or sorted on a withheld column
         );
         assert.deepEqual(query.sort, [], `${where} did not strip the sort naming ${field.column}`);
 
-        // With the key, the same query is left exactly as sent -- so the guard
-        // is a gate and not a wall, and holders keep a working dropdown.
+        // Holders keep the query untouched, so the dropdown still works for them.
         const held = {
           filters: [{ ...legitimate }, { field: field.column, operator: "like", value: "T%" }],
           sort: [{ field: field.column, direction: "asc" }],
@@ -1184,12 +1025,7 @@ test("the foreign-key dropdown cannot be filtered or sorted on a withheld column
 });
 
 test("a role cannot be given permissions the actor does not hold", async () => {
-  // The account resource already refuses moving somebody INTO a role stronger
-  // than the actor's (refuseIfAmplifying, four call sites in adminuser.ts).
-  // Without the same ceiling on the role resource that guard is one step of
-  // indirection from useless: instead of raising the ACCOUNT, hold
-  // `admin_roles:edit` and raise the account's own ROLE. `*` is refused
-  // separately, but `*` is only shorthand -- the catalog can be ticked by hand.
+  // Otherwise admin_roles:edit could raise the actor's own role instead of the account.
   const adminforth = { config: await liveConfig() } as never;
 
   const modest = session(["wallets:list", "wallets:show"]);
@@ -1203,15 +1039,11 @@ test("a role cannot be given permissions the actor does not hold", async () => {
     (seizing as { error: string }).error,
     /permissions your own role does not hold/,
   );
-  // It names what was seized, so the refusal is actionable.
   assert.match((seizing as { error: string }).error, /admin_roles:edit/);
 
-  // A gate, not a wall: granting a subset of what the actor holds is fine...
   const within = validateGrants(adminforth, ["wallets:list"], modest);
   assert.equal(within.ok, true, "an actor could not grant a permission it holds");
 
-  // ...and a `*` holder amplifies nothing, so the seeded security_admin is
-  // unaffected and can still build any role.
   const wildcardHolder = validateGrants(
     adminforth,
     ["admin_roles:edit", "admin_users:edit"],
@@ -1219,7 +1051,5 @@ test("a role cannot be given permissions the actor does not hold", async () => {
   );
   assert.equal(wildcardHolder.ok, true, "a `*` holder was refused by its own ceiling");
 
-  // And with no actor the pure validator still works, which is what the
-  // existing shape/catalog tests above rely on.
   assert.equal(validateGrants(adminforth, ["wallets:list"]).ok, true);
 });

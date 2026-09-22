@@ -1,4 +1,4 @@
-/** Complete node transaction data. Amounts are integer satoshi strings. */
+/** Amounts are integer satoshi strings. */
 export type BitcoinFlowEntry = {
   index: number;
   value_sats: string | null;
@@ -59,7 +59,6 @@ export function formatSatoshis(value: string | null, unit: 'BTC' | 'sat'): strin
   return `${group((amount / 100000000n).toString())}.${(amount % 100000000n).toString().padStart(8, '0')}`;
 }
 
-/** A bounded preview, preserving transaction order and the exact hidden total. */
 export function flowPreview(entries: BitcoinFlowEntry[]) {
   const visible = entries.length > 4 ? entries.slice(0, 3) : entries;
   return [

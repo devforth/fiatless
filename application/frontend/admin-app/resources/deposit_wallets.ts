@@ -2,9 +2,7 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 import { sensitiveColumn } from "../permissions.js";
 
-// Operator read model. AdminForth connects as fiatless_admin, which holds
-// SELECT and nothing else on this table, so the read-only options below are a
-// UI courtesy — the database is what enforces it.
+// The console's DB role may only SELECT this table; the action flags below are only UI.
 export default {
   dataSource: "maindb",
   table: "deposit_wallets",
@@ -24,11 +22,6 @@ export default {
   },
   columns: [
     {
-      // Off the list, with failure_code below. Twelve columns
-      // overflowed the table by 137px -- "Created At" was cut mid-value -- and
-      // three raw uuids wrapped every row to four lines, 113px each, for the
-      // same data the wallet screen's panel renders at 40px. The row opens the
-      // record; the uuid was paying for a quarter of the table width.
       name: "id",
       label: "Deposit wallet ID",
       primaryKey: true,
@@ -36,8 +29,6 @@ export default {
       showIn: { show: true, list: false, filter: true },
     },
     {
-      // "Bitcoin (SIGNET)", as the same field already reads on Transactions
-      // and Canonical Transactions. It was the one screen showing a uuid.
       name: "blockchain_id",
       label: "Blockchain",
       type: AdminForthDataTypes.STRING,
@@ -57,8 +48,7 @@ export default {
     {
       name: "address",
       type: AdminForthDataTypes.STRING,
-      // A deposit address links one customer to everything they have ever
-      // sent.
+      // A deposit address links one customer to everything they ever sent.
       ...sensitiveColumn("deposit_wallets", "address"),
     },
     {
@@ -79,9 +69,7 @@ export default {
       showIn: { show: true, list: false, filter: false },
     },
     {
-      // The four values deposit_wallets_status_check allows, and a dropdown in
-      // the filter panel instead of a box you have to type the exact string
-      // into.
+      // Mirrors deposit_wallets_status_check.
       name: "status",
       type: AdminForthDataTypes.STRING,
       enum: [
@@ -92,8 +80,7 @@ export default {
       ],
     },
     {
-      // Not cosmetic: six sweep queries require 'completed', so a wallet stuck
-      // at 'pending' is a wallet whose deposits are never swept.
+      // Not cosmetic: sweeps require 'completed', so a wallet stuck at 'pending' is never swept.
       name: "history_sync_status",
       label: "History sync",
       type: AdminForthDataTypes.STRING,
@@ -129,10 +116,6 @@ export default {
       showIn: { show: true, list: false, filter: false },
     },
     {
-      // "-" on every row, next to history_sync_failure_code which is already
-      // show-only. A column that is empty until an allocation fails belongs on
-      // the record, beside the message that explains it -- not in the list,
-      // where it clipped Created At off the right edge.
       name: "failure_code",
       label: "Allocation failure code",
       type: AdminForthDataTypes.STRING,

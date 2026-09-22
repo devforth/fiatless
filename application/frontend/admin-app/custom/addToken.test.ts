@@ -129,14 +129,10 @@ test("a refusal is the stable reason then the backend's words verbatim; anything
 });
 
 test("202 is an admission in the backend's own words, 200 an asset already there, and everything else a refusal", () => {
-  // The backend's sentence names the token and the network; the dialog shows
-  // it verbatim and never invents a revision number.
   assert.deepEqual(
     describeAdmitResult(202, { chain_asset_id: "a", revision: 7, asset_count: 3, already_admitted: false, status: "adopted", message: "DFCN is admitted on Tron (NILE) and the scanner already decodes it." }),
     { ok: true, message: "DFCN is admitted on Tron (NILE) and the scanner already decodes it." },
   );
-  // A 202 with no sentence still reads as the status says: adopted needs no
-  // restart, pending_restart does.
   const adopted = describeAdmitResult(202, { chain_asset_id: "a", revision: 7, status: "adopted" });
   assert.equal(adopted.ok, true);
   assert.doesNotMatch(adopted.message, /estart|evision/);
@@ -156,7 +152,6 @@ test("202 is an admission in the backend's own words, 200 an asset already there
     message: "decimals_mismatch: the contract reports 18",
   });
   assert.deepEqual(describeAdmitResult(400, { error: "unknown coin" }), { ok: false, message: "unknown coin" });
-  // A 200 that does not say already_admitted is not a success the dialog recognises.
   assert.equal(describeAdmitResult(200, { chain_asset_id: "a" }).ok, false);
 });
 

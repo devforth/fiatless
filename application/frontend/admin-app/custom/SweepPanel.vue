@@ -1,6 +1,5 @@
 <template>
-  <!-- The show page's injected area inherits a dim default in dark mode; the
-       panel names its own text colour so headings, cells and symbols read. -->
+  <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. -->
   <section class="mt-6 space-y-4 text-consoleText" aria-labelledby="sweeping-heading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>

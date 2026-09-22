@@ -1,6 +1,4 @@
-// Exact decimal helpers shared by server-side AdminForth endpoints and browser
-// components. Values never pass through JavaScript Number for validation,
-// totals, labels, or API payloads.
+// Exact decimals as strings and BigInt: no amount passes through Number for validation, totals, labels or payloads.
 
 const MAX_DIGITS = 512;
 
@@ -67,17 +65,7 @@ export function addExactDecimals(left: unknown, right: unknown): string {
   return formatParts({ coefficient: aCoefficient + bCoefficient, scale });
 }
 
-/**
- * An exact product. Used to value a token balance at a USD rate: both operands
- * are decimal strings and so is the answer, so no part of the arithmetic passes
- * through a JavaScript Number.
- *
- * The result is exact rather than rounded — scales ADD, so an 18-decimal
- * balance times an 8-decimal price is a 26-decimal product. That is the whole
- * point: rounding belongs at the moment of display, where formatAssetAmount
- * cuts the tail and says it cut it, and never in the arithmetic that a total is
- * summed from.
- */
+// Exact: scales add (18 + 8 = 26 places). Rounding happens only at display, never in arithmetic.
 export function multiplyExactDecimals(left: unknown, right: unknown): string {
   const a = parseExactDecimal(left);
   const b = parseExactDecimal(right);
@@ -101,39 +89,20 @@ export function isPositiveExactDecimal(value: unknown): boolean {
   }
 }
 
-/**
- * How many fractional digits a balance headline shows. An 18-decimal token
- * printed in full is unreadable, so the headline stops at 8 and the caller
- * keeps `exact` for the tooltip.
- */
 const DISPLAY_DECIMALS = 8;
 
-/** How many fractional digits a USD figure shows. Cents, and nothing after. */
 export const USD_DECIMALS = 2;
 
-/** The smallest magnitude a headline can spell at `decimals` places. */
 const smallestShown = (decimals: number) => `0.${"0".repeat(decimals - 1)}1`;
 
 export type FormattedAmount = {
-  /** What to print: grouped, trailing zeros gone, cut at displayDecimals. */
   text: string;
   /** The full value, unrounded and ungrouped — belongs in a title/tooltip. */
   exact: string;
-  /** True when `text` is missing digits `exact` has. */
   truncated: boolean;
 };
 
-/**
- * Balance formatting for a wallet screen. Digits are never rounded UP: a
- * balance that reads higher than it is would be a lie on a money screen, so
- * the tail is cut and the cut is declared. A value too small to spell at
- * `displayDecimals` places shows as "<0.00000001" rather than as "0" — a
- * non-zero balance must never render as nothing.
- *
- * `displayDecimals` defaults to a token headline's width. A USD figure passes
- * USD_DECIMALS instead: the arithmetic behind it is exact either way, and this
- * only decides how much of the answer reaches the screen.
- */
+// Truncates, never rounds up, and a tiny non-zero value shows as "<0.00…1", never as 0.
 export function formatAssetAmount(
   value: unknown,
   displayDecimals: number = DISPLAY_DECIMALS,
@@ -149,8 +118,7 @@ export function formatAssetAmount(
   const sign = negative ? "-" : "";
   const [whole, fraction = ""] = (negative ? exact.slice(1) : exact).split(".");
 
-  // canonicalExactDecimal already dropped trailing zeros, so a fraction longer
-  // than the display width ends in a significant digit: it really is cut.
+  // No trailing zeros after canonicalisation, so a longer fraction really is cut.
   const truncated = fraction.length > displayDecimals;
   const shown = fraction.slice(0, displayDecimals).replace(/0+$/, "");
 
@@ -166,7 +134,6 @@ export function formatAssetAmount(
   };
 }
 
-/** Whether a persisted amount is worth showing at all (0 and "0.000" are not). */
 export function isNonZeroExactDecimal(value: unknown): boolean {
   try {
     return canonicalExactDecimal(value) !== "0";
@@ -175,8 +142,7 @@ export function isNonZeroExactDecimal(value: unknown): boolean {
   }
 }
 
-// This is intentionally for non-monetary visual weighting only. Exact labels,
-// totals, validation, and payloads must use the helpers above.
+// Visual weighting only: never use this Number for labels, totals, validation or payloads.
 export function approximateDecimalWeight(value: unknown): number {
   try {
     const approximate = Number(absExactDecimal(value));

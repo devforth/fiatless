@@ -8,33 +8,21 @@ import { buildConsoleAuditRow } from "../consoleAudit.js";
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
 
-/** Reading a sweep screen is a read of the networks screen; running one is a door. */
 const BLOCKCHAINS_SHOW = "blockchains:show";
 const SWEEPS_RUN = "custom:sweeps.run";
 
-/**
- * Sessions the way the authorize hook hands them to a gate: `permissions` is
- * the flat list of keys every gate reads, and `dbUser.role` is only what the
- * audit row records.
- */
 const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
   dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role },
   permissions,
 });
 
-/** Holds both keys: may read the sweep screens and run a sweep from them. */
 const operator = session("operator", [BLOCKCHAINS_SHOW, SWEEPS_RUN]);
-/** Holds the read key only, which is what the two GETs ask for. */
 const observer = session("observer", [BLOCKCHAINS_SHOW]);
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
-/**
- * A recording express: the routes are captured, not served, so the test can
- * drive one handler with a hand-built request and watch the order in which
- * the audit sink and the backend are reached.
- */
+// Routes are captured, not served, and the order of the audit and backend calls is recorded.
 function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   const routes = new Map<string, Handler>();
   const order: string[] = [];
@@ -167,8 +155,6 @@ test("a malformed network id reaches neither the audit trail nor the backend", a
   assert.equal(captured.status, 400);
 });
 
-// Reading the sweep screens does not imply running a sweep: the session below
-// holds blockchains:show and not custom:sweeps.run.
 test("only a session holding custom:sweeps.run may sweep; a reader is refused before anything is recorded", async () => {
   const h = harness();
   const { captured, res } = response();

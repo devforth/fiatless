@@ -159,7 +159,7 @@ async function reload() {
   loading.value = true;
   error.value = "";
   try {
-    // ponytail: one page of 100 assets; page with next_cursor if a network ever holds more.
+    // Reads one page of 100 assets; follow next_cursor if a network ever holds more.
     const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(id)}/assets?limit=100`, { cache: "no-store" });
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) throw new Error(describeErrorText(response.status, body));

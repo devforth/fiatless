@@ -1,12 +1,4 @@
-/**
- * The console's view of the sweep control plane, straight from the backend's
- * /api/v1/sweeps routes through the console proxy. Nothing here decides
- * anything: a session is the lane's row, a policy is the database's row, and
- * a refusal is shown with the backend's own reason code.
- *
- * Every fetch below spells its absolute path out, so consoleRoutes.test.ts can
- * see that each one sits under the auth cookie's /admin path.
- */
+// Every fetch spells its absolute path so consoleRoutes.test.ts can check it sits under the cookie's /admin path.
 
 export type SweepSession = {
   id: string;
@@ -47,10 +39,6 @@ export type SweepPolicyAnswer = {
   audit_event_id: string;
 };
 
-/**
- * A 409 from the backend: the reason code the operator can act on, verbatim,
- * and the sentence that says how.
- */
 export class SweepRefusedError extends Error {
   constructor(
     public readonly reason: string,
@@ -77,7 +65,6 @@ function getJSON(): RequestInit {
   return { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
 }
 
-/** Decodes the backend's answer; a 409 becomes a SweepRefusedError, anything else not ok an Error. */
 export async function answerOf<T>(response: Response): Promise<T> {
   const body: unknown = await response.json().catch(() => null);
   if (response.status === 409) {
@@ -142,7 +129,6 @@ export async function removeSweepPolicy(chainAssetId: string, reason: string): P
   );
 }
 
-/** The first eight characters: enough to tell sessions apart on a page. */
 export function shortId(id: string): string {
   return id.slice(0, 8);
 }

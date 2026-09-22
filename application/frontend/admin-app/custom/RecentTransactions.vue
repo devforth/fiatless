@@ -1,6 +1,5 @@
 <template>
-  <!-- The show page's injected area inherits a dim default in dark mode; the
-       panel names its own text colour so headings and cells read. -->
+  <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. -->
   <section class="mt-6 space-y-3 text-consoleText" aria-labelledby="recent-transactions-heading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -85,15 +84,7 @@ import { formatAssetAmount, isPositiveExactDecimal } from "./exactDecimal";
 import { formatConsoleDateTime } from "./consoleDate";
 import { transactionStateSummary } from "./transactionState";
 
-// The newest transactions of whatever record this show page is about: a
-// wallet's own movements, or everything on one blockchain. `meta.field` is the
-// column to filter on, so one panel serves both pages and there is one place
-// where the shape of a transaction row is decided.
-//
-// The rows come from AdminForth's own list endpoint rather than a console
-// route of our own, which is what makes the network-mode fence apply here too:
-// /get_resource_data runs hooks.list.beforeDatasourceRequest
-// (resources/wallet_transactions.ts), and a bespoke endpoint would not.
+// Through AdminForth's own list endpoint, so wallet_transactions' network fence applies; a bespoke route would skip it.
 const props = defineProps<{
   record: Record<string, unknown>;
   resource?: unknown;
@@ -116,7 +107,6 @@ const stateOf = (row: Record<string, unknown>) => transactionStateSummary(row);
 const showHref = (row: Record<string, unknown>) =>
   `${CONSOLE_BASE_URL}/resource/wallet_transactions/show/${encodeURIComponent(String(row.id))}`;
 
-/** Enough hash to recognise a transaction, not enough to wrap the column. */
 function shortHash(value: unknown): string {
   const hash = typeof value === "string" ? value : "";
   if (hash.length <= 18) return hash || "—";
@@ -127,8 +117,7 @@ onMounted(async () => {
   const field = props.meta?.field;
   const id = props.record?.id;
   if (!field || typeof id !== "string" || id.length === 0) {
-    // A panel that cannot name its filter would otherwise list every wallet's
-    // transactions under one record's heading.
+    // Without a filter it would list every wallet's transactions under this record.
     error.value = "Recent transactions are unavailable";
     loading.value = false;
     return;

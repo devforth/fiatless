@@ -41,8 +41,7 @@ import { can } from "./can";
 import { formatConsoleDateTime } from "./consoleDate";
 import { openSweepSession, shortId, SweepRefusedError, type SweepSession } from "./sweeps";
 
-// `record` is the blockchains row: from the list's action cell
-// (customActionIcons) or from SweepPanel on the network's own page.
+// `record` is a blockchains row, from the list's action cell or from SweepPanel.
 const props = defineProps<{
   record: Record<string, any>;
   meta?: unknown;

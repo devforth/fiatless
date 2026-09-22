@@ -26,17 +26,7 @@ const normalizedMode = computed(() => resolveDeploymentMode(props.meta));
 
 const modeLabel = computed(() => deploymentModeLabel(normalizedMode.value));
 
-// The console's pill vocabulary, not a second set of greens and yellows.
-//
-// A mode pill deliberately carries NO leading dot, which is the one thing that
-// tells it apart from a transaction state at a glance: a dot means "this is
-// the condition of a thing", and a deployment mode is not a condition of
-// anything on the page.
-//
-// Mainnet is the positive tone and testnet the warning tone, which reads
-// backwards for a second until you remember what this badge is for: it is the
-// answer to "is this real money?", and on a testnet console every figure on
-// every screen is play money. The warning is the true statement.
+// No dot: that is what tells a mode from a state. Testnet takes the warning tone because its money is not real.
 const badgeClasses = computed(() =>
   normalizedMode.value === "mainnet" ? TONES.positive.pill : TONES.warning.pill
 );

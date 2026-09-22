@@ -15,8 +15,7 @@ defineProps<{
 
 const heading = ref<HTMLElement | null>(null);
 onMounted(() => {
-  // AdminForth's section titles are plain divs; expose their visual hierarchy
-  // to heading navigation without replacing its permission-aware renderer.
+  // AdminForth's section titles are plain divs; give them heading semantics without replacing its permission-aware renderer.
   heading.value?.parentElement?.querySelectorAll(
     ':scope > .flex.flex-col.gap-4 > div > .font-semibold',
   ).forEach((title) => {

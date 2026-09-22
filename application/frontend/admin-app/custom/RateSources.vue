@@ -16,9 +16,7 @@ import { reactive, watch } from "vue";
 import { Input } from "@/afcl";
 import { RATE_PROVIDERS, rateSourcesFromInputs } from "./rateSources";
 
-// The create-page column component contract (ColumnValueInput.vue): the value
-// this emits becomes record.meta, which the resource's beforeSave hook sends
-// to the backend as rate_sources.
+// What this emits becomes record.meta, which coins.ts's beforeSave hook sends to the backend as rate_sources.
 defineProps<{
   column?: unknown;
   value?: unknown;

@@ -152,8 +152,7 @@ test("an unconfigured testnet stack mints a credential and reveals it exactly on
   if (result.status !== "created" || !result.generatedPassword) {
     throw new Error("a generated credential must be returned for the one-time reveal");
   }
-  // The hash stored is the hash OF the revealed password: an operator can
-  // actually sign in with what the banner printed.
+  // The stored hash is of the revealed password, so the printed credential really signs in.
   assert.equal(fixture.records[0].password_hash, `hashed:${result.generatedPassword}`);
 
   const reveal = describeGeneratedCredential(result);
@@ -200,10 +199,7 @@ test("an operator-supplied credential is never echoed to the logs", async () => 
 });
 
 test("every generated credential satisfies the strength rules it must pass", async () => {
-  // The generator's alphabet is what makes this deterministic rather than
-  // lucky: hex cannot contain "admin", so it can never collide with the
-  // default email's local part. Iterating proves the property holds for real
-  // randomness rather than for one hand-picked sample.
+  // Iterated to prove the property for real randomness, not for one hand-picked sample.
   for (let attempt = 0; attempt < 300; attempt += 1) {
     const fixture = usersFixture(0);
     const result = await bootstrapAdminUser({

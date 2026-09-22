@@ -1,44 +1,19 @@
-// Describe the recorded lifecycle without promoting a hash, a node response
-// or a failure code into stronger chain evidence than the backend supplies.
+// Never present a hash, node answer or failure code as stronger chain evidence than the backend recorded.
 
 import { TONES, type ConsoleTone } from "./consoleTone.js";
 
 export type WithdrawalView = {
-  /** The status word, as an operator should read it. */
   label: string;
   tone: ConsoleTone;
   pill: string;
   dot: string;
-  /**
-   * Whether this withdrawal's bytes could be on a chain.
-   *
-   * The distinction the list has to make and never did: a payout that was
-   * never signed and one that was broadcast and lost look the same in a
-   * `failed` row, and only one of them can double-spend if it is re-armed.
-   */
+  /** Whether its bytes could be on chain: only a broadcast one can double-spend if re-armed. */
   chainProof: string;
-  /** One line: why it is here, and what to do. Empty when nothing is wrong. */
   why: string;
-  /**
-   * The same finding in one clause, for a list cell.
-   *
-   * A list row is 38px on the boards and the full sentence wraps to six lines
-   * in a 130px column, which turns a six-row queue into a page of prose. The
-   * short form carries the FINDING — money moved or did not — and the record
-   * page carries the instruction.
-   */
   shortWhy: string;
 };
 
-/**
- * Every failure code the outbound lanes can write, with what it means.
- *
- * Gathered from the writers, not from the values present in one database:
- * outbound/recovery.go (attempts_exhausted), outbound/claim.go and
- * settlement.go (the rest), and the per-family stores. A code that is not here
- * still renders — as itself, under the negative tone — because a failure this
- * console cannot explain is the one most worth seeing verbatim.
- */
+// Codes the outbound lanes write (recovery.go, claim.go, settlement.go, family stores); unknown ones render verbatim.
 const FAILURES: Record<string, { why: string; short: string; broadcast: boolean; chainProof?: string }> = {
   attempts_exhausted: {
     short: "All retries used · no chain payment recorded",
@@ -46,8 +21,7 @@ const FAILURES: Record<string, { why: string; short: string; broadcast: boolean;
       "Every retry was used. The lane recorded that no signed transaction reached the chain "
       + "and released the payout's holds. This payout will not retry automatically.",
     broadcast: false,
-    // FailExhausted also closes accepted broadcasts that expired unincluded;
-    // it does not mean no bytes were ever sent to a node.
+    // FailExhausted also closes expired, unincluded broadcasts: it does not mean no bytes were sent.
     chainProof: "No chain payment recorded",
   },
   insufficient_balance: {
@@ -116,7 +90,6 @@ const STATUSES: Record<string, { label: string; tone: ConsoleTone; chainProof: s
   },
 };
 
-/** How one withdrawal row should read. */
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
   const status = typeof record?.status === "string" ? record.status : "";
   const code = typeof record?.failure_code === "string" ? record.failure_code : "";
@@ -125,8 +98,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   const tone: ConsoleTone = known?.tone ?? "neutral";
 
   const failure = code ? FAILURES[code] : undefined;
-  // A signed transaction already has a hash before a node accepts it. Only
-  // the confirmed/confirming states establish inclusion from this record.
+  // A hash exists before any node accepts it; only confirming or confirmed prove inclusion.
   const hash = typeof record?.tx_hash === "string" ? record.tx_hash : "";
   let chainProof = known?.chainProof ?? "No answer";
   if (hash && status !== "confirmed" && status !== "confirming") {
@@ -142,9 +114,6 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
     shortWhy = "Failure has a hash · verify chain outcome";
   }
   if (code && !failure) {
-    // Verbatim, and named as unrecognised. Printing a familiar sentence for a
-    // code this console has never seen would be asserting something about
-    // money that nobody checked.
     why = `Failed with '${code}', which this console does not have a description for. Read failure_message.`;
     shortWhy = `'${code}' — not described here`;
   }
@@ -160,7 +129,6 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   };
 }
 
-/** "3 / 10", with the exhausted case flagged for its own colour. */
 export function attemptsView(
   record: Record<string, unknown>,
 ): { text: string; exhausted: boolean } {

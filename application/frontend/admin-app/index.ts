@@ -44,8 +44,7 @@ import { seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
 import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
 
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
-// AdminForth imports this module while bundling the SPA. Runtime startup takes
-// the fail-closed branch; the CLI-only placeholder is never used to connect.
+// AdminForth imports this module to bundle the SPA; the placeholder URL is never used to connect.
 const runtimeConfig = isDirectRun
   ? readAdminRuntimeConfig(process.env)
   : {
@@ -54,19 +53,12 @@ const runtimeConfig = isDirectRun
     };
 const appMode = runtimeConfig.mode;
 
-/**
- * Pages that are not resources. Declared here rather than inline in the config
- * because the permission catalog derives a `page:` key from each one, and two
- * lists of pages would drift.
- */
 const CONSOLE_PAGES: {
   path: string;
   component: { file: string; meta: { mode: string; catalog?: CatalogSection[] } };
   meta?: { title: string };
 }[] = [
-  // Never path "/": codeInjector appends its own {path:'/', redirect: <homepage>}
-  // last, so a customPage at the root makes two route records for one path.
-  // The menu entry below carries homepage:true and the redirect lands here.
+  // Never path "/": AdminForth adds its own "/" redirect to the homepage, so a root customPage makes two routes.
   {
     path: "/overview",
     component: { file: "@@/Overview.vue", meta: { mode: appMode } },
@@ -104,15 +96,6 @@ const CONSOLE_PAGES: {
   },
 ];
 
-/**
- * Every resource, with every action bound to `<resourceId>:<action>`.
- *
- * The gates are installed here, once, rather than in each resource file: what
- * makes the matrix trustworthy is that a resource CANNOT be registered without
- * one. A resource file that declares an action `false` keeps it off; everything
- * else becomes a permission somebody has to hold, including the actions a
- * resource says nothing about.
- */
 const consoleResources = withPermissionGates([
   usersResource,
   adminRolesResource,
@@ -132,7 +115,6 @@ const consoleResources = withPermissionGates([
   auditEventsResource,
 ]);
 
-// Keep native record actions and permission filtering, with a clear page title.
 for (const resource of consoleResources) {
   const options = resource.options ??= {};
   const injections = options.pageInjections ??= {};
@@ -144,23 +126,10 @@ for (const resource of consoleResources) {
   ];
 }
 
-/**
- * The sidebar.
- *
- * Every entry is hidden from a session that cannot open it -- see
- * withMenuVisibility, which binds a resource entry to `<resourceId>:list` and a
- * page entry to `page:<path>`, and resolves a heading to whether anything under
- * it survived. Before that existed every role saw every entry, including Users,
- * and learned it was refused by clicking.
- *
- * The first group carries a heading of its own so that every entry belongs to
- * one: the permission catalog groups its matrix by these headings, and an
- * entry above the first heading would land in a section called "Other".
- */
+// Every entry must sit under a heading: the permission matrix groups by them, and an unheaded entry lands in "Other".
 const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
     { type: "heading", label: "OVERVIEW" },
-    // `path` only, never `component`: a menu item that declares a component
-    // gets its own route and collides with the customPage registered above.
+    // path only, never component: a menu component gets its own route and collides with the customPage.
     {
       label: "Overview",
       icon: "hugeicons:dashboard-square-01",
@@ -173,10 +142,7 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
       icon: "hugeicons:blockchain-04",
       resourceId: "chains",
     },
-    // The concrete networks, and the only page that renders the "Add EVM
-    // Chain" dialog: a resource's list-page injections do not appear in the
-    // inline table on a Chain's show page, so without this entry the dialog
-    // was reachable by typing /admin/resource/blockchains and nothing else.
+    // The only way to the "Add EVM Chain" dialog: list-page injections do not render in a Chain's inline table.
     {
       label: "Blockchains",
       icon: "hugeicons:blockchain-06",
@@ -192,22 +158,11 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
       icon: "hugeicons:money-send-square",
       path: "/rates",
     },
-    // Every movement of every tracked wallet, withdrawals included: a
-    // withdrawal is an outbound transaction of the main wallet and appears
-    // here as one. chain_transactions carries the same transactions one row
-    // each, without the amount or the asset, and stays reachable as this
-    // screen's "Canonical Transaction" link rather than as a sidebar entry of
-    // its own.
     {
       label: "Transactions",
       icon: "hugeicons:checkmark-badge-01",
       resourceId: "wallet_transactions",
-      // The sidebar link arrives with the Network filter already set to this
-      // deployment's own network, so the default reads as a filter the operator
-      // can see and change rather than as rows that are quietly missing.
-      // MenuLink.vue passes `url` straight to RouterLink, and the router's base
-      // is already the console's, so this is base-relative. ListView.init()
-      // JSON.parses the value, which is why the mode is quoted.
+      // Pre-filtered to this deployment's network. Base-relative (RouterLink), and the value is JSON because ListView JSON.parses it.
       url: `/resource/wallet_transactions?filter__network_mode__eq=${encodeURIComponent(JSON.stringify(appMode))}`,
     },
     {
@@ -257,9 +212,6 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
       icon: "flowbite:user-solid",
       resourceId: "admin_users",
     },
-    // The matrix that decides what every entry above is worth. It sits with
-    // Users because the two are one duty: who holds an account, and what an
-    // account may do.
     {
       label: "Roles",
       icon: "hugeicons:shield-key",
@@ -274,14 +226,6 @@ for (const item of CONSOLE_MENU) {
   }
 }
 
-/**
- * The permission matrix's own shape, derived once from the configuration it
- * governs and handed to the editor component.
- *
- * It has to be computed here rather than inside resources/admin_roles.ts
- * because it describes every resource including that one: a module cannot
- * derive a catalog that contains itself while it is still being defined.
- */
 const permissionCatalog = catalogOf(
   catalogInputFromConfig({
     resources: consoleResources,
@@ -298,39 +242,10 @@ export const admin = new AdminForth({
     usersResourceId: "admin_users",
     usernameField: "email",
     passwordHashField: "password_hash",
-    // 12 hours is one shift: an operator working an incident is not logged out
-    // mid-repair, and a session does not outlive the person's access.
     rememberMeDuration: "12h",
-    // No background image.
-    //
-    // The 1.7 MB stock photograph this used to load was chosen against the old
-    // palette; against a #0B1015 ramp it is a bright rectangle beside a dark
-    // form, and it is 1.7 MB served before anyone has authenticated. The
-    // boards draw the login page as the console's own surfaces.
     loginPromptHTML:
       "There is no self-service password reset. Ask an administrator with account-edit access to set a new password.",
-    /**
-     * The one read that turns a role name into a set of permission keys, run
-     * once per authorized request and attached to the session.
-     *
-     * AdminForth reloads `dbUser` from the database on every authorized request
-     * (auth.verify -> getUserByPk), so this sits beside a read that was already
-     * happening and the pair is always current: a role edited a second ago
-     * applies to the holder's next click, with no cache to invalidate.
-     *
-     * Attaching it to `adminUser` rather than to `adminUser.dbUser` is load
-     * bearing. restApi strips every `dbUser` key that is not a declared,
-     * non-backendOnly column before the session reaches the browser, but the
-     * rest of the object is sent as-is -- so this is how the console's own Vue
-     * panels learn what the human may do, instead of comparing role strings
-     * they had to keep in step by hand (see custom/can.ts).
-     *
-     * Never denies. A role with no grants reaches a console with nothing in it,
-     * which is the honest rendering of an account that may do nothing; refusing
-     * the session instead would log the human out of a screen that could have
-     * told them why. Both seeded roles hold something, and `security_admin`
-     * holds everything.
-     */
+    // Resolved per request onto adminUser, not dbUser: AdminForth strips undeclared dbUser keys before the browser sees them.
     adminUserAuthorize: [
       permissionResolvingHook((adminforth) => ({
         get: (name: string) =>
@@ -341,22 +256,13 @@ export const admin = new AdminForth({
     ],
   },
   customization: {
-    // The deployment mode, stated before anyone signs in: an operator with two
-    // consoles open needs to know which one they are typing into BEFORE they
-    // act. It discloses nothing new — the mode already travels in the same
-    // unauthenticated /get_config the brand name does.
+    // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
     loginPageInjections: {
-      // The mode reaches this the same way the header badge gets it
-      // (globalInjections.header below): LoginView.vue:45 passes
-      // `:meta` to panelHeader. Without it the pill fell back to
-      // sniffing brandName and read "Testnet" on every deployment.
       panelHeader: { file: "@@/LoginMode.vue", meta: { mode: appMode } },
       underInputs: { file: "@@/LoginHelp.vue" },
     },
     brandName: "Fiatless",
     title: "Fiatless",
-    // An SVG, and the same mark the sidebar carries. The .png it replaced was a
-    // stock AdminForth icon that had nothing to do with this console.
     favicon: "@@/assets/favicon.svg",
     brandLogo: "@@/assets/logo-mark.svg",
     iconOnlySidebar: {
@@ -364,14 +270,8 @@ export const admin = new AdminForth({
       expandedSidebarWidth: "240px",
       logo: "@@/assets/logo-mark.svg",
     },
-    // A spelled month, and the year with it: these are block times, often
-    // months old, and "26 Mar" alone does not say which year. custom/
-    // consoleDate.ts renders the same shape for the panels that format their
-    // own dates.
+    // Date and time formats match custom/consoleDate.ts, which formats the panels' own dates.
     datesFormat: "DD MMM YYYY",
-    // "HH" is the 24-hour clock and "a" is the am/pm marker, so the two
-    // together rendered "23:16 pm" on every timestamp in the console. 24-hour
-    // it is, matching the day-first date above and custom/consoleDate.ts.
     timeFormat: "HH:mm",
     showBrandNameInSidebar: true,
     emptyFieldPlaceholder: "-",
@@ -388,43 +288,10 @@ export const admin = new AdminForth({
         },
       ],
     },
-    /**
-     * The whole palette and the console's geometry, from theme.ts.
-     *
-     * AdminForth JSON-stringifies this object straight into the SPA's own
-     * tailwind.config.js `theme.extend` (codeInjector.js:678-683), so it is not
-     * limited to colours: boxShadow, fontFamily, borderRadius and fontSize ride
-     * along and repaint every generated list, show page, form, modal and the
-     * sidebar without touching one vendor component.
-     *
-     * It lives in its own file because nothing here is type-checked —
-     * AdminForth types it `styles?: Object` (Back.d.ts:1407) — so theme.test.ts
-     * is the only check there is, and it needs to import the values.
-     */
     styles: CONSOLE_STYLES,
-    /**
-     * Dark only, and the toggle goes away.
-     *
-     * The console has one designed appearance. Keeping a switch to a light one
-     * nobody drew means shipping a second console that has never been looked
-     * at, on the screens where money moves. The light half of the palette stays
-     * in theme.ts — inert, tested, and ready if a light appearance is ever
-     * actually designed — rather than deleted.
-     */
     singleTheme: "dark",
-    /**
-     * Two lines that run before the config arrives.
-     *
-     * `singleTheme` travels in an async config fetch, while App.vue's
-     * onBeforeMount reads `localStorage.getItem('af__theme') || 'light'`. A
-     * first-ever visitor therefore renders the entire console white until the
-     * fetch lands. These two run in <head>, before the app mounts.
-     *
-     * The marker sits ABOVE Vite's stylesheet link in index.html, so this
-     * <style> loses every specificity tie to a Tailwind utility — which is why
-     * it is limited to the page fill and everything else lives in
-     * custom/console.css, imported into the app where it can win.
-     */
+    // App.vue picks the theme from localStorage (default light) before the config arrives, so force dark in <head>.
+    // This <style> precedes Vite's stylesheet and loses every tie to Tailwind: keep it to the page fill.
     customHeadItems: [
       {
         tagName: "script",
@@ -433,13 +300,7 @@ export const admin = new AdminForth({
       },
       { tagName: "style", attributes: {}, innerCode: "html,body{background:#0E1318}" },
     ],
-    /**
-     * The one door to global CSS. `custom/vue-uses.ts` imports console.css, and
-     * AdminForth imports that file into App.vue (codeInjector.js:665-674), so
-     * the stylesheet lands inside the bundle after Tailwind's utilities and can
-     * reach what tokens cannot: row density, control heights, focus rings, and
-     * the palette values the vendor hardcoded as `dark:bg-gray-700`.
-     */
+    // Global CSS enters here: vue-uses.ts imports console.css, which AdminForth loads after Tailwind's utilities.
     vueUsesFile: "@@/vue-uses.ts",
   },
   dataSources: [
@@ -448,7 +309,6 @@ export const admin = new AdminForth({
       url: runtimeConfig.databaseUrl,
     },
   ],
-  // No wallet_sync_cursors resource: the table has no writer.
   resources: consoleResources,
   menu: withMenuVisibility(CONSOLE_MENU),
 });
@@ -467,11 +327,7 @@ async function startAdminApp(): Promise<void> {
 
   await admin.discoverDatabases();
 
-  // Before the first account, because that account names a role and the
-  // foreign key means the row has to be there. Migration 19 seeds
-  // `security_admin`; these two are conveniences, created only if absent, so a
-  // role whose permissions were tuned from the console is never reconciled
-  // back to the code that first proposed it.
+  // Roles first: the bootstrap account's role is a foreign key. Seeded roles are created only if absent, never reconciled.
   const seeded = await seedConsoleRoles(
     {
       get: (name) =>
@@ -479,9 +335,7 @@ async function startAdminApp(): Promise<void> {
           .resource("admin_roles")
           .get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
       create: (record) => admin.resource("admin_roles").create(record as never),
-      // Migration 19 writes a placeholder row for every role a live account
-      // already named, so that the foreign key can be added; this is what
-      // turns that placeholder into the grant list.
+      // Fills the empty placeholder rows the roles migration created for existing accounts.
       fill: (name, permissions) =>
         admin.resource("admin_roles").update(name, { permissions } as never),
     },

@@ -114,7 +114,6 @@ export default {
       },
     },
     {
-      // Filled from the selected coin on save.
       name: "symbol",
       type: AdminForthDataTypes.STRING,
       showIn: {

@@ -1,16 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-/**
- * Immutable evidence of what a human did in the console. Every console
- * mutation writes one row here BEFORE it is applied, naming the authenticated
- * session's human: these hooks are not in the mutation's transaction, and an
- * over-recorded attempt is a question an operator can answer while an
- * unrecorded change is not. `audit_events` is append-only in the database, and
- * `enforce_console_audit_namespace` restricts what this identity may insert.
- */
+// Written before each mutation (the hooks are outside its transaction): an over-recorded attempt beats an unrecorded change.
 
-/** Every action written from here starts with this. The database enforces it:
- * `enforce_console_audit_namespace` rejects any other action from this identity. */
+/** Enforced by the DB trigger enforce_console_audit_namespace. */
 export const CONSOLE_AUDIT_ACTION_PREFIX = "admin_console.";
 
 export interface ConsoleAuditSink {
@@ -18,7 +10,6 @@ export interface ConsoleAuditSink {
 }
 
 export interface ConsoleAuditEntry {
-  /** The authenticated session performing the action. */
   adminUser: { pk?: string | null; dbUser?: { email?: unknown; id?: unknown; role?: unknown } };
   /** Action suffix, e.g. "admin_users.create". The namespace prefix is added here. */
   action: string;
@@ -29,10 +20,7 @@ export interface ConsoleAuditEntry {
   metadata?: Record<string, unknown>;
 }
 
-/**
- * Key names whose values never belong in an audit row: the table is
- * append-only and readable by every console user.
- */
+// The trail is append-only and readable by every console user, so these values never enter it.
 const SECRET_KEY_PATTERN = /pass|secret|token|hash|credential/i;
 
 export function redactSecrets(
@@ -46,11 +34,7 @@ export function redactSecrets(
   return safe;
 }
 
-/**
- * The human's stable identity, or a refusal: there is no fallback to "system"
- * or the service key, because an unattributed row would restore the property
- * this file exists to remove.
- */
+// No fallback to "system" or the service key: an unattributed row defeats the audit.
 export function actorOf(adminUser: ConsoleAuditEntry["adminUser"]): string {
   const email = adminUser?.dbUser?.email;
   if (typeof email === "string" && email.trim() !== "") return email.trim();
@@ -59,19 +43,14 @@ export function actorOf(adminUser: ConsoleAuditEntry["adminUser"]): string {
   throw new Error("Refusing an unattributed console action: the session names no admin user.");
 }
 
-/**
- * Builds the row; exported so tests can assert its shape without a database.
- * `occurred_at` is absent: `enforce_console_audit_namespace` stamps it from
- * clock_timestamp(), so a skewed admin clock cannot reorder the trail.
- */
+// No occurred_at: the DB stamps it, so a skewed container clock cannot reorder the trail.
 export function buildConsoleAuditRow(
   entry: ConsoleAuditEntry,
   id: string = randomUUID(),
 ): Record<string, unknown> {
   const action = entry.action.trim();
   if (action === "") throw new Error("A console audit row requires an action.");
-  // `String(undefined)` is "undefined", not empty, so an absent id is rejected
-  // by identity rather than by trimming.
+  // String(undefined) is "undefined", so absence is checked by identity, not by trimming.
   if (
     entry.targetType.trim() === "" ||
     entry.targetId === undefined ||
@@ -111,10 +90,6 @@ export async function recordConsoleAudit(
   }
 }
 
-/**
- * Refuses a mutation when the evidence cannot be written, in AdminForth's
- * `{ ok, error }` shape so the operator sees why the change did not happen.
- */
 export async function guardWithAudit(
   events: ConsoleAuditSink,
   entry: ConsoleAuditEntry,

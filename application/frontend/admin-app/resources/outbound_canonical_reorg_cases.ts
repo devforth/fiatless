@@ -1,9 +1,7 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
-// Operator read model. AdminForth connects as fiatless_admin, which holds
-// SELECT and nothing else on this table, so the read-only options below are a
-// UI courtesy — the database is what enforces it.
+// The console's DB role may only SELECT this table; the action flags below are only UI.
 export default {
   dataSource: "maindb",
   table: "outbound_canonical_reorg_cases",
@@ -19,7 +17,6 @@ export default {
       { groupName: "Case timeline", columns: ["reappeared_at", "operator_attention_at", "resolved_at", "audit_event_id"] },
       { groupName: "Record details", columns: ["id", "created_at", "updated_at"] },
     ],
-    // An exception queue, ordered by when the reorg was seen.
     defaultSort: { columnName: "detected_at", direction: "desc" },
   },
   columns: [
@@ -30,16 +27,12 @@ export default {
       type: AdminForthDataTypes.STRING,
     },
     {
-      // "Bitcoin (SIGNET)", the way the same field reads everywhere else. On
-      // an exception queue, which chain is the first thing asked.
       name: "blockchain_id",
       label: "Blockchain",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
     },
     {
-      // A link to the payout the case is about, rather than a uuid that ends
-      // in a copy-paste into the Withdrawals filter.
       name: "withdrawal_id",
       label: "Payout",
       type: AdminForthDataTypes.STRING,

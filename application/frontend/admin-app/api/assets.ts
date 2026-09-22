@@ -3,14 +3,7 @@ import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "../consoleAudit.js";
 import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
 
-/**
- * The custom-token doors: describe a contract, admit it as an asset, enable
- * the asset, plus the reads the dialog and the network page need. Same shape
- * as sweeps.ts — authorize, the role matrix, the console's own audit row
- * naming the human, then the proxy with the service key. Describing a
- * contract reads the chain and changes nothing, so it writes no row; the
- * backend refuses every mutation here on mainnet.
- */
+// Describing a contract changes nothing, so it writes no audit row; the backend refuses every mutation here on mainnet.
 
 type Body = Record<string, unknown>;
 
@@ -39,7 +32,6 @@ export function assetAdmitAudit(adminUser: IAdminUserExpressRequest["adminUser"]
   };
 }
 
-/** Enabling names the asset; the operator's own words for how it was verified go on the row. */
 export function assetEnableAudit(adminUser: IAdminUserExpressRequest["adminUser"], chainAssetId: string, body: Body) {
   return {
     adminUser: adminUser as never,

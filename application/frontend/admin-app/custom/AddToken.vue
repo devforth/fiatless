@@ -1,6 +1,5 @@
 <template>
-  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it
-       shrinks to the button, so two dialogs share the list page's button row. -->
+  <!-- AdminForth's modal trigger wrapper is w-full; inside an inline-flex it shrinks back to the button. -->
   <span v-if="mayConfigure" class="inline-flex">
   <Dialog class="w-[640px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
     <template #trigger>
@@ -175,8 +174,6 @@ const dialogButtons = computed(() =>
           onclick: () => void confirm(),
           options: { disabled: !canConfirm.value || busy.value, loader: busy.value },
         },
-        // Secondary, not the same button as Confirm: the two sat side by side
-        // in identical primary styling on a door that admits a token.
         {
           label: "Cancel",
           onclick: (dialog: { hide: () => void }) => dialog.hide(),
@@ -211,7 +208,7 @@ async function openDialog() {
   reason.value = "";
   resetLookup();
   try {
-    // ponytail: one page of 100 networks; page with next_cursor if a deployment ever holds more.
+    // Reads one page of 100 networks; follow next_cursor if a deployment ever holds more.
     const [networkPage, coinList] = await Promise.all([
       fetch("/admin/api/networks?limit=100", { cache: "no-store" }).then((r) => readJson<{ data?: NetworkRow[] }>(r)),
       fetch("/admin/api/coins", { cache: "no-store" }).then((r) => readJson<{ coins?: CoinRow[] }>(r)),
@@ -253,11 +250,7 @@ async function lookUp() {
   }
 }
 
-/**
- * New coin first, then the admission; a coin that already exists is not a
- * failure, the admission proceeds against it. Nothing is sent twice: `busy`
- * disables Confirm and returns early for the duration.
- */
+// Coin first, then the admission; a coin that already exists is not a failure.
 async function confirm() {
   if (busy.value || !described.value) return;
   const admit = buildAdmitRequest({

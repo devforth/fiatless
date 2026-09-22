@@ -24,17 +24,7 @@ export type Rate = {
   }>;
 };
 
-/**
- * One mapped (coin, provider) pair and whether its evidence is currently
- * admitted. The backend decides this — on its own when a venue disagrees with
- * its peers, or because an operator said so — and reports the evidence it used.
- * Nothing here is recomputed in the browser: this console displays the
- * decision, it does not make one.
- *
- * `observed_price`, `peer_median` and `deviation_bps` are null for a pair that
- * has never been disabled. `changed_by` is "collector" when the system
- * disabled the pair, or an operator identity when a person did.
- */
+// The backend's decision, displayed and never recomputed here. changed_by is "collector" or the operator who acted.
 export type RateSource = {
   coin_code: string;
   provider: string;
@@ -73,7 +63,6 @@ export function referenceState(rate: Rate, now: number): { status: RateStatus; e
   return { status, eligible: status === "fresh" && rate.usable_for_quote && unexpired };
 }
 
-/** A price for the screen, or nothing to show. Parsed with BigInt, never Number. */
 function amount(value: string | null | undefined): FormattedAmount | null {
   return value === null || value === undefined || value === "" ? null : formatAssetAmount(value);
 }
@@ -81,25 +70,15 @@ function amount(value: string | null | undefined): FormattedAmount | null {
 const pairKey = (coin: string, provider: string) => `${coin} ${provider}`;
 
 export type SourceRow = RateSource & {
-  /**
-   * What this source reports right now. A disabled source keeps being polled
-   * and keeps being observed, and that current price is what an operator needs
-   * in order to judge whether to re-admit it.
-   */
+  /** What the source reports now: a disabled source is still polled, and re-admission is judged on this. */
   reporting: FormattedAmount | null;
   /** Source time of that observation; null when the provider does not state one. */
   reporting_at: string | null;
-  /** The evidence behind the last state change, formatted for display. */
   observed: FormattedAmount | null;
   median: FormattedAmount | null;
 };
 
-/**
- * Every mapped pair joined to its latest observation, disabled pairs first: a
- * source that stopped counting is why an operator opens this screen. Receipt
- * time is deliberately not folded in, because it says when bytes arrived and
- * not when the price was made; the observations section states the two apart.
- */
+// Disabled pairs first. Receipt time is left out on purpose: it says when bytes arrived, not when the price was made.
 export function sourceRows(snapshot: Pick<RatesResponse, "data" | "sources">): SourceRow[] {
   const observed = new Map<string, Rate["observations"][number]>();
   for (const rate of snapshot.data ?? []) {
@@ -125,16 +104,7 @@ export function sourceRows(snapshot: Pick<RatesResponse, "data" | "sources">): S
   );
 }
 
-/**
- * What one cell of the source grid says about a (coin, provider) pair.
- *
- * `unmapped` is a pair the backend never lists — that coin has no market on
- * that venue, which a flat list of mapped pairs cannot show at all. `silent`
- * is mapped and admitted but reporting nothing: the early sign that a provider
- * has broken, and in a flat list indistinguishable from a healthy source.
- * Exclusion outranks silence, because an excluded pair contributes nothing
- * whether or not it is still quoting.
- */
+// unmapped: no market on that venue; silent: admitted but reporting nothing. Excluded outranks silent.
 export type SourceState = "unmapped" | "excluded" | "silent" | "counting";
 
 export function sourceState(source: SourceRow | null | undefined): SourceState {
@@ -143,13 +113,6 @@ export function sourceState(source: SourceRow | null | undefined): SourceState {
   return source.reporting === null ? "silent" : "counting";
 }
 
-/**
- * The mapped pairs arranged as coins down the side and providers across the
- * top. Both axes are alphabetical and are taken from the pairs themselves, so
- * a provider that maps nothing occupies no column. A null cell is a pair the
- * backend does not map. The counts come from the same cells the grid draws, so
- * the summary above the grid cannot disagree with the grid below it.
- */
 export type SourceGrid = {
   providers: string[];
   coins: Array<{ coin_code: string; cells: Array<SourceRow | null> }>;
@@ -175,12 +138,7 @@ export function sourceGrid(rows: SourceRow[]): SourceGrid {
   };
 }
 
-/**
- * Folds in the state the BACKEND confirmed, never the state the operator asked
- * for. A response that is not a source entry, such as an error body, an empty
- * 200 or a proxy's HTML, throws: the caller then reports a failure and the row
- * keeps showing what it showed before.
- */
+// Applies only what the backend confirmed, never what was asked; anything else throws and the row stays as it was.
 export function applyConfirmedSource(
   sources: RateSource[] | undefined,
   body: unknown,

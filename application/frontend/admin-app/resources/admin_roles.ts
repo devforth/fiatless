@@ -17,42 +17,8 @@ import {
 import { amplification, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 
-/**
- * The roles table, and the matrix that edits it.
- *
- * A role's grants are a jsonb array of permission keys, and the only sane
- * editor for sixty of those is a grid of checkboxes, so the column's rendering
- * is handed to RolePermissions.vue on all three pages -- read-only on show,
- * editable on create and edit. The grid's shape (which sections, which
- * subjects, which key is behind which cell) is NOT fetched by the component: it
- * is derived from the live configuration at boot and handed over in the
- * column's `meta` by setPermissionCatalog below. One less endpoint, one less
- * loading state, and no way for the editor to disagree with the console it is
- * editing.
- *
- * WHAT THIS RESOURCE REFUSES, and why each refusal is here rather than in the
- * database:
- *
- *   - a key the catalog does not contain. The CHECK on the column admits any
- *     array of strings, because the vocabulary is code and the database cannot
- *     know it. A key that no code reads grants nothing, and a role holding one
- *     LOOKS granted in the matrix while the door stays shut -- so it is
- *     refused at the write, naming the key.
- *   - `*`. It exists for exactly one row, written by migration 19, so that a
- *     fresh deployment's first account is not locked out of doors built after
- *     it. Saving a role from the console writes the explicit list the grid
- *     shows, which is what makes the wildcard a starting point rather than a
- *     standing exemption.
- *   - a change that would leave nobody able to edit roles. See lockout.ts.
- */
-
 let permissionCatalog: CatalogSection[] = [];
 
-/**
- * Hand the boot-time catalog to the editor. Called once from index.ts, after
- * the resource list exists -- the catalog describes every resource including
- * this one, so it cannot be computed while this module is still being defined.
- */
 export function setPermissionCatalog(catalog: CatalogSection[]): void {
   permissionCatalog = catalog;
   const column = (resource.columns ?? []).find((candidate) => candidate.name === "permissions");
@@ -61,10 +27,7 @@ export function setPermissionCatalog(catalog: CatalogSection[]): void {
     .components;
   for (const page of ["show", "create", "edit"] as const) {
     const target = components?.[page];
-    // The editor is the same file on all three pages; `readonly` is what tells
-    // it which one it is. AdminForth's own `readonly` prop is passed by some
-    // field renderers and not others, so the page is stated here rather than
-    // inferred there.
+    // AdminForth passes its own readonly prop inconsistently, so the page states it.
     if (target) target.meta = { ...(target.meta ?? {}), catalog, readonly: page === "show" };
   }
 }
@@ -86,13 +49,7 @@ function accountsView(adminforth: IAdminForth): AccountsView {
   };
 }
 
-/**
- * What the console is allowed to store, given what the code actually checks.
- *
- * The catalog is re-derived from the live configuration rather than read from
- * the boot-time copy above, so a validation refusal and the grid a human is
- * looking at can never come from two different configurations.
- */
+// Only keys the code checks: the column's CHECK admits any string array, and an unchecked key looks granted but opens nothing.
 export function validateGrants(
   adminforth: IAdminForth,
   submitted: unknown,
@@ -102,9 +59,6 @@ export function validateGrants(
       typeof submitted !== "string") {
     return { ok: false, error: "Permissions must be a list of permission keys." };
   }
-  // grantsOf handles both spellings the connector can hand back -- a jsonb
-  // array, or the same array as text -- and drops anything that is not a
-  // non-empty string.
   const keys = grantsOf({ permissions: submitted });
   if (keys.includes(WILDCARD)) {
     return {
@@ -125,20 +79,8 @@ export function validateGrants(
         "The console grants only permissions its own code checks.",
     };
   }
-  // THE CEILING, which belongs here and not only on the account resource.
-  //
-  // adminuser.ts refuses moving an account into a role stronger than the
-  // actor's (refuseIfAmplifying, four call sites). Without the same rule here
-  // that guard is one step of indirection away from useless: rather than move
-  // an account up to a stronger role, hold `admin_roles:edit` and make the
-  // account's OWN role stronger -- every catalog key at once, in one save. The
-  // `*` refusal above does not stop it, because `*` is only shorthand for the
-  // catalog and the catalog can be ticked by hand.
-  //
-  // Same rule, same function as the account path: you may not hand out, or
-  // seize, a permission you do not hold. A `*` holder amplifies nothing and is
-  // unaffected. `actor` is optional so the pure validator stays callable
-  // without a session in tests; both hooks pass it.
+  // The ceiling applies to roles too, or admin_roles:edit could raise the actor's own role.
+  // `actor` is optional only for tests; both hooks pass it.
   if (actor !== undefined) {
     const beyond = amplification(permissionsOf(actor), keys);
     if (beyond.length > 0) {
@@ -155,10 +97,6 @@ export function validateGrants(
   return { ok: true, permissions: [...new Set(keys)].sort() };
 }
 
-/**
- * The list page's one-line answer to "what does this role hold", filled in
- * after the query because it is a count of a jsonb array and not a column.
- */
 const summariseGrants: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
   if (rows.length === 0) return { ok: true };
@@ -176,9 +114,6 @@ const resource = {
   label: "Roles",
   recordLabel: (r) => `${r.label || r.name}`,
   options: {
-    // Every action is bound to `admin_roles:<action>` by withPermissionGates in
-    // index.ts, the same as every other resource. Nothing is declared false:
-    // creating, editing and deleting a role is the point of the table.
     defaultSort: { columnName: "created_at", direction: "asc" },
     listPageSize: 25,
     fieldGroups: [
@@ -197,10 +132,7 @@ const resource = {
       primaryKey: true,
       required: { create: true },
       type: AdminForthDataTypes.STRING,
-      // The name is the primary key and the value stored on every account that
-      // holds it. Renaming would cascade (the foreign key says so) but the
-      // console does not offer it: a role whose name changed under an operator
-      // reading the audit trail is a worse problem than one badly named role.
+      // Not editable: the name is the key every account and audit row refers to.
       showIn: { edit: false },
       editingNote: {
         create: "Lower-case letters, digits and underscores, e.g. `finance`. Cannot be changed later.",
@@ -223,8 +155,7 @@ const resource = {
       name: "permissions",
       label: "Permissions",
       type: AdminForthDataTypes.JSON,
-      // Shown on create so the create endpoint accepts the value: a column
-      // hidden there is refused as "restricted from creation" (see coins.ts).
+      // Must show on create, or AdminForth refuses the value as "restricted from creation".
       showIn: { show: true, list: false, filter: false, edit: true, create: true },
       components: {
         show: { file: "@@/RolePermissions.vue", meta: {} },
@@ -319,9 +250,7 @@ const resource = {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
-        // The foreign key refuses this too, with ON DELETE RESTRICT, but a
-        // console that reports "update or delete on table violates foreign key
-        // constraint" has told the operator nothing they can act on.
+        // The foreign key refuses this too, but with a message the operator cannot act on.
         const holders = await adminforth
           .resource("admin_users")
           .list(

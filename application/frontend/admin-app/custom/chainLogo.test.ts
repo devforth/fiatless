@@ -6,7 +6,6 @@ import { CHAIN_LOGO_ROUTE, chainLogoFileName, chainLogoSrc } from "./chainLogo.j
 test("a stored logo_url becomes a same-origin console route", () => {
   assert.equal(chainLogoSrc("/static/trx.svg"), `${CHAIN_LOGO_ROUTE}trx.svg`);
   assert.equal(chainLogoSrc("/static/usd-coin_2.png"), `${CHAIN_LOGO_ROUTE}usd-coin_2.png`);
-  // The route handler holds the bare segment; both spellings ask one question.
   assert.equal(chainLogoFileName("trx.svg"), "trx.svg");
   assert.equal(chainLogoFileName("/static/trx.svg"), "trx.svg");
   // Never a deployment-internal host the browser cannot resolve.

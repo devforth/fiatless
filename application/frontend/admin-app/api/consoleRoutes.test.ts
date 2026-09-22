@@ -4,18 +4,7 @@ import test from "node:test";
 
 import { CONSOLE_API_BASE, isWalletId } from "./fiatless.js";
 
-// AdminForth issues its session cookie as
-//   Set-Cookie: adminforth_<brand>_jwt=…; Path=/admin; HttpOnly; SameSite=Strict
-// (adminforth/dist/auth.js pins Path to config.baseUrl, which is "/admin"
-// here). RFC 6265 path matching means the browser does NOT attach that cookie
-// to a request for /api/anything, so a console route mounted at the app root
-// is behind admin.express.authorize with no token to check: every same-origin
-// fetch gets 401 and the screen just stays empty.
-//
-// That is not hypothetical — /api/blockchains and /api/blockchains/evm/available
-// were mounted there and could never have answered a browser. tsc cannot type a
-// URL string and no other test boots express, so this scan is the guard for the
-// whole class.
+// AdminForth's session cookie has Path=/admin, so a route outside it gets no cookie and answers 401 to every fetch.
 function consoleSources(dir: string): Array<{ path: string; text: string }> {
   const at = new URL(`../${dir}`, import.meta.url);
   return readdirSync(at)

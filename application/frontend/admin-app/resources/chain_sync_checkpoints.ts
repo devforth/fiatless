@@ -1,9 +1,7 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
-// Operator read model. AdminForth connects as fiatless_admin, which holds
-// SELECT and nothing else on this table, so the read-only options below are a
-// UI courtesy — the database is what enforces it.
+// The console's DB role may only SELECT this table; the action flags below are only UI.
 export default {
   dataSource: "maindb",
   table: "chain_sync_checkpoints",
@@ -19,10 +17,7 @@ export default {
       { groupName: "Worker and configuration", columns: ["allowlist_revision", "version", "lease_owner", "lease_expires_at"] },
       { groupName: "Record details", columns: ["id", "updated_at"] },
     ],
-    // The four streams in a fixed order, so a chain holds the same row on
-    // every load and the operator reads position rather than re-reading names.
-    // Not "stale first": a board whose rows move is a board that has to be
-    // re-read, and the health word is in the row itself.
+    // Fixed order, not stale-first: rows that move have to be re-read.
     defaultSort: { columnName: "stream", direction: "asc" },
   },
   columns: [
@@ -59,23 +54,8 @@ export default {
       type: AdminForthDataTypes.TEXT,
     },
     {
-      // Declared STRING, not BOOLEAN, so it does NOT take AdminForth's boolean
-      // branch (ValueRenderer.vue:60-63). That branch paints `false` a red "No"
-      // pill and `true` a green "Yes" one -- exactly inverted here, because
-      // true means the scanner has fallen behind. On a four-chain board with
-      // every chain healthy it drew four red pills, at 3.73:1, and it was the
-      // only badged cell on the page: the loudest thing in the console said
-      // "alarm" when nothing was wrong.
-      //
-      // The enum branch (ValueRenderer.vue:91) renders the label instead. The
-      // healthy row is now calm plain text at the table's own contrast, which
-      // is what CONSOLE-HOME-PAGE.md asks for -- there is no green tick for
-      // health, and every state keeps its word. Colouring "Stale" red is not
-      // reachable from a resource config: those classes are vendored.
-      //
-      // The connector still reads a Postgres boolean and hands back true/false
-      // (getFieldValue only coerces when the declared type is BOOLEAN), so the
-      // strict `e.value === record[name]` match holds.
+      // STRING, not BOOLEAN: AdminForth's boolean cell paints true as a green "Yes", and here true is the failure.
+      // The connector still returns true/false (it only coerces declared BOOLEANs), so the enum match holds.
       name: "scanner_stale",
       label: "Scanner",
       type: AdminForthDataTypes.STRING,

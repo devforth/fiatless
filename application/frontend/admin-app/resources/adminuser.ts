@@ -32,12 +32,7 @@ export default {
   resourceId: "admin_users",
   label: "Admin Users",
   recordLabel: (r) => `${r.email}`,
-  // No allowedActions here: withPermissionGates in index.ts binds all six to
-  // `admin_users:<action>`, the same as every other resource. Declaring them
-  // twice is how this console ended up with a Vue component comparing role
-  // strings beside a matrix that had already decided.
   options: {
-    // A short list of people, alphabetical by the name it is keyed on.
     defaultSort: { columnName: "email", direction: "asc" },
     showFieldGroups: [
       { groupName: "Account", columns: ["email", "role"] },
@@ -80,10 +75,6 @@ export default {
       fillOnCreate: ({ initialRecord, adminUser }) => new Date().toISOString(),
     },
     {
-      // A reference to an admin_roles row as of migration 19, where it used to
-      // be one of three literals in a CHECK. The dropdown is therefore whatever
-      // roles exist -- including one created five minutes ago -- and the
-      // foreign key is what refuses a name that has no row.
       name: "role",
       label: "Assigned role",
       type: AdminForthDataTypes.STRING,
@@ -94,8 +85,8 @@ export default {
     },
     {
       name: "password",
-      virtual: true, // field will not be persisted into db
-      required: { create: true }, // make required only on create page
+      virtual: true,
+      required: { create: true },
       editingNote: { edit: "Leave empty to keep password unchanged" },
       type: AdminForthDataTypes.STRING,
       showIn: {
@@ -103,7 +94,7 @@ export default {
         list: false,
         filter: false,
       },
-      masked: true, // to show stars in input field
+      masked: true,
 
       minLength: 8,
       validation: [
@@ -130,13 +121,10 @@ export default {
         resource: AdminForthResource;
         adminforth: IAdminForth;
       }) => {
-        // fillOnCreate runs AFTER this hook, so record.id would be undefined
-        // and the evidence would name target "undefined". Claim the id now;
-        // fillOnCreate only fills a value that is still undefined.
+        // fillOnCreate runs after this hook, so claim the id now or the evidence names "undefined".
         record.id = record.id ?? randomUUID();
 
-        // An account cannot create one stronger than itself -- otherwise
-        // `admin_users:create` alone mints a security_admin and logs in as it.
+        // Otherwise admin_users:create alone could mint a security_admin and log in as it.
         const amplifying = await refuseIfAmplifying(
           accountsView(adminforth),
           adminUser,
@@ -175,28 +163,20 @@ export default {
         resource: AdminForthResource;
         adminforth: IAdminForth;
       }) => {
-        // Never log the updates object itself: on a password change it carries the
-        // PLAINTEXT credential before hashing, and stdout feeds log aggregation.
+        // Never log updates itself: on a password change it holds the plaintext credential.
         console.log("Updating user", { fields: Object.keys(updates) });
         if (oldRecord.id === adminUser.dbUser.id && updates.role) {
           return { ok: false, error: "You cannot change your own role" };
         }
 
-        // BOTH SIDES of the edit, against the actor's own grants. Editing an
-        // account that already outranks you is a takeover -- `password` is
-        // writable here, it is only hidden from show, list and filter -- and
-        // raising one into a stronger role is the same attack forwards. See
-        // lockout.ts.
+        // Both sides: editing an account that outranks you is a takeover too (password is writable here).
         const view = accountsView(adminforth);
         const standing = await refuseIfAmplifying(
           view, adminUser, oldRecord.role, `Editing ${oldRecord.email}`,
         );
         if (standing) return standing;
 
-        // Moving somebody else off the role that administers roles can be the
-        // last such move. A foreignResource column is rewritten to
-        // { label, pk } when it is READ, so a written value can arrive either
-        // way and both spellings are accepted here.
+        // A foreignResource value can arrive as a string or as { label, pk }, so accept both.
         if (updates.role !== undefined) {
           const nextRole =
             typeof updates.role === "string" ? updates.role : (updates.role?.pk ?? null);
@@ -213,8 +193,7 @@ export default {
           if (refusal) return refusal;
         }
 
-        // The audit row carries field NAMES; redactSecrets in consoleAudit.ts
-        // keeps the plaintext password out of the values.
+        // redactSecrets keeps the plaintext password out of the audit values.
         const recorded = await guardWithAudit(auditSink(adminforth), {
           adminUser,
           action: "admin_users.edit",
@@ -250,8 +229,6 @@ export default {
         );
         if (outranking) return outranking;
 
-        // The deleted account holds nothing afterwards, so it cannot be the one
-        // that repairs a console nobody else can administer.
         const refusal = await refuseIfLastAdministrator(
           accountsView(adminforth),
           { user: { id: record.id, role: null } },

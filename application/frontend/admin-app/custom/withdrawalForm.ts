@@ -1,9 +1,4 @@
-// Withdrawal form logic shared by the console route and the dialog. The route
-// is the trust boundary and validates every submission with these; the dialog
-// runs the same checks for immediate feedback. Neither restates a chain rule:
-// the backend canonicalizes the address, checks precision against the asset
-// and balance against the treasury, and its refusal reaches the operator
-// verbatim. docs/openapi/fiatless-v1.yaml is the contract these mirror.
+// Shared by the route (the trust boundary) and the dialog. Chain rules stay in the backend, whose refusal is shown verbatim.
 import { isPositiveExactDecimal } from "./exactDecimal.js";
 
 export const FEE_POLICIES = ["slow", "normal", "fast"] as const;
@@ -25,32 +20,17 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
-/**
- * Which chains take which destination extras, mirrored from
- * internal/withdrawaldestination: only the XRPL family accepts a destination
- * tag, and a memo is refused on every chain in v1. So the dialog shows a tag
- * field for XRPL assets and no memo field at all.
- */
+// Mirrors internal/withdrawaldestination: only XRPL takes a tag, and no chain takes a memo.
 export function usesDestinationTag(chainCode: unknown): boolean {
   return chainCode === "xrpl";
 }
 
-/**
- * A Solana token withdrawal names the wallet OWNER and the lane derives the
- * token account; every other destination is a plain address. The backend
- * refuses the wrong type, so this only has to agree with it.
- */
+// Solana token withdrawals name the wallet owner; the lane derives the token account.
 export function destinationTypeFor(standard: unknown): DestinationType {
   return standard === "solana_spl" || standard === "solana_token_2022" ? "wallet_owner" : "address";
 }
 
-/**
- * The amount exactly as typed, or why it cannot be sent. It is never parsed
- * into a Number: the string that passes here is the string that goes on the
- * wire, and the backend normalizes scale itself ("125.500000" is stored as
- * "125.5"). `decimals` is the asset's, when known; null skips the precision
- * check (XRPL amounts have no fixed scale) and leaves it to the backend.
- */
+// Never a Number: the string that passes is the one sent. Null decimals (XRPL) leave precision to the backend.
 export function validateAmount(raw: unknown, decimals: number | null = null): Validation<string> {
   if (typeof raw !== "string") return { ok: false, error: "Amount must be a decimal string" };
   if (!PLAIN_POSITIVE_DECIMAL.test(raw) || !isPositiveExactDecimal(raw)) {
@@ -72,7 +52,6 @@ export function validateAddress(raw: unknown): Validation<string> {
   return { ok: true, value: address };
 }
 
-/** Empty means no tag. Accepts the typed digits or an already-parsed integer. */
 export function validateTag(raw: unknown): Validation<number | null> {
   if (raw === undefined || raw === null || raw === "") return { ok: true, value: null };
   const text = typeof raw === "number" && Number.isInteger(raw) ? String(raw) : raw;
@@ -82,9 +61,8 @@ export function validateTag(raw: unknown): Validation<number | null> {
   return { ok: true, value: Number(text) };
 }
 
-/** What the dialog sends the console route: the contract's fields plus the console's own two. */
 export interface WithdrawalSubmission {
-  /** Minted once per submission in the dialog; the backend's Idempotency-Key. See api/withdrawals.ts. */
+  /** Minted once per submission; becomes the backend's Idempotency-Key. */
   submission_id: string;
   asset_id: string;
   amount: string;
@@ -103,7 +81,6 @@ export interface CreateWithdrawalRequest {
   fee_policy: FeePolicy;
 }
 
-/** The boundary check. Everything the browser sent is re-validated here; a bad field names itself. */
 export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalSubmission> {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { ok: false, error: "Submission must be a JSON object" };
@@ -148,7 +125,6 @@ export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalS
   };
 }
 
-/** The proxied body: the contract's shape, the amount untouched, the tag only when there is one. */
 export function toCreateWithdrawalRequest(submission: WithdrawalSubmission): CreateWithdrawalRequest {
   const { type, address, tag } = submission.destination;
   return {
@@ -176,11 +152,7 @@ export function describeWithdrawal(input: {
   );
 }
 
-/**
- * The backend answers { error: { code, message }, request_id }; the console's
- * own routes answer { error: "…" }. The message is shown as written, with the
- * stable code beside it because that is what a support ticket quotes.
- */
+// Backend errors are { error: { code, message } }, console routes' are { error: "…" }; the code is kept for tickets.
 export function errorMessageOf(body: unknown, status: number): string {
   const error = (body as { error?: unknown } | null)?.error;
   if (typeof error === "string" && error !== "") return error;
@@ -191,7 +163,6 @@ export function errorMessageOf(body: unknown, status: number): string {
   return `The request failed with status ${status}`;
 }
 
-/** One asset the operator can pick, with what the form needs to know about it. */
 export interface AssetOption {
   value: string;
   label: string;
@@ -202,11 +173,7 @@ export interface AssetOption {
   destinationType: DestinationType;
 }
 
-/**
- * Assets are scoped by network — the USDT on Tron and the USDT on Ethereum
- * are two rows with one symbol — so every label names the network, and an
- * asset the backend will not withdraw says so rather than failing later.
- */
+// Symbols repeat across networks (USDT on Tron and Ethereum), so every label names its network.
 export function assetOptions(assets: unknown[], networks: unknown[]): AssetOption[] {
   const networkById = new Map<string, { name: string; chain_code: string }>();
   for (const network of networks as Array<Record<string, unknown>>) {
@@ -236,12 +203,7 @@ export function assetOptions(assets: unknown[], networks: unknown[]): AssetOptio
   return options.sort((a, b) => a.network.localeCompare(b.network) || a.symbol.localeCompare(b.symbol));
 }
 
-/**
- * One id per submission. crypto.randomUUID exists only in a secure context
- * (https or localhost); getRandomValues exists everywhere, so a console served
- * over plain http on a LAN address still gets a v4 uuid instead of a TypeError
- * at the Review button.
- */
+// randomUUID exists only in secure contexts; getRandomValues keeps plain-http LAN consoles working.
 export function mintSubmissionId(
   source: {
     randomUUID?: () => string;

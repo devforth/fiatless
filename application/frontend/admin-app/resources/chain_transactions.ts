@@ -10,8 +10,7 @@ const hiddenExactColumn = (name: string, label: string) => ({
   showIn: { show: true, list: false },
 });
 
-// Canonical confirmation snapshots are read-only. The custom cell displays
-// persisted values and never estimates progress from a node head.
+// Read-only snapshots: the confirmation cell shows persisted values and never estimates from a node head.
 export default {
   dataSource: "maindb",
   table: "chain_transactions",
@@ -24,8 +23,6 @@ export default {
       edit: false,
       delete: false,
     },
-    // Newest snapshot first: this table only grows, and the row an operator
-    // opens it for is the one that was just recalculated.
     defaultSort: { columnName: "confirmation_calculated_at", direction: "desc" },
     pageInjections: { show: { afterBreadcrumbs: ["@@/BitcoinTransactionFlow.vue"] } },
     showFieldGroups: [
@@ -90,11 +87,7 @@ export default {
       showIn: { show: true, list: false },
     },
     {
-      // Same inversion as the Chain Sync board: AdminForth's boolean cell
-      // paints `false` a red "No" and `true` a green "Yes", and here `true` is
-      // the bad answer. STRING + enum takes the label branch instead, so the
-      // healthy row reads calm and the stale one says so. See
-      // resources/chain_sync_checkpoints.ts for the full reasoning.
+      // STRING, not BOOLEAN, for the same reason as chain_sync_checkpoints.ts: true is the bad answer here.
       name: "scanner_stale",
       label: "Scanner",
       type: AdminForthDataTypes.STRING,

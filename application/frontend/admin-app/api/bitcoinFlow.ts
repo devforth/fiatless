@@ -44,7 +44,6 @@ function entriesOf(value: unknown): BitcoinFlowEntry[] | null {
   return entries;
 }
 
-/** Read one complete Bitcoin transaction through the authenticated Go service. */
 export function initBitcoinFlowApi(
   app: express.Application,
   admin: AdminForth,
@@ -77,8 +76,7 @@ export function initBitcoinFlowApi(
       }
 
       try {
-        // Operational resource reads do not run the browser's show hooks.
-        // Resolve the requested record, then enforce its deployment fence here.
+        // admin.resource().get skips the resource's show hooks, so the network fence is enforced here.
         const record = await admin.resource(resource).get([Filters.EQ("id", recordId)]);
         const blockchainId = foreignKeyOf(record, "blockchain_id");
         const canonicalId = resource === "wallet_transactions"
@@ -155,8 +153,7 @@ export function initBitcoinFlowApi(
           ...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
           source: "bitcoin-core",
           ...(typeof payload.observed_at === "string" ? { observed_at: payload.observed_at } : {}),
-          // No address, script, previous outpoint, amount or future property
-          // from a denied side may cross the corresponding field permission.
+          // Nothing from a denied side crosses, including fields added later.
           inputs: base.inputs_visible ? inputs : [],
           outputs: base.outputs_visible ? outputs : [],
         });

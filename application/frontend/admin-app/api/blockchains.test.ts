@@ -4,38 +4,21 @@ import test from "node:test";
 import { AUDITED_BLOCKCHAIN_FIELDS, initInternalApi, type requireAction } from "./fiatless.js";
 import { CONSOLE_AUDIT_ACTION_PREFIX } from "../consoleAudit.js";
 
-// The two routes behind custom/AddEVMChain.vue. Both sit under the cookie's
-// path (consoleRoutes.test.ts pins that); this proves what each does once the
-// cookie arrives: who may call it, that the human is recorded BEFORE the
-// service key goes out, and that the backend's answer reaches the dialog
-// unchanged — the 400 text below is the one the Go handler test pins for a
-// profile the catalog lacks.
+// The 400 text below is the one the Go handler test pins for a profile the catalog lacks.
 
 type Handler = ReturnType<typeof requireAction>;
 
 const CONFIGURE = "custom:blockchains.configure";
 const REFERENCE_READ = "custom:reference.read";
 
-/**
- * A session the way the authorize hook hands it to a gate: `permissions` is the
- * flat list of keys the gate reads, and `dbUser.role` is only what the audit
- * row records -- the metadata assertion below is the one thing still reading it.
- */
 const session = (role: unknown, permissions: string[]) => ({
   pk: "9f6c1d20-0000-4000-8000-000000000001",
   dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "operator@example.com", role },
   permissions,
 });
 
-/** Holds the network-configuration key, which is what both routes here ask for. */
 const configurer = session("operator", [CONFIGURE, REFERENCE_READ]);
-/** `*` is every key there is: the arm a fresh deployment's first account holds. */
 const wildcard = session("security_admin", ["*"]);
-/**
- * The two shapes that must be refused: a session that holds the reference feed
- * but not the configuration key, and one that never passed the authorize hook
- * and so carries no permissions array at all.
- */
 const refusedSessions = [
   session("observer", [REFERENCE_READ]),
   { pk: "9f6c1d20-0000-4000-8000-000000000002", dbUser: { id: "x", email: "nobody@example.com", role: "auditor" } },
@@ -115,12 +98,10 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
     assert.equal(options?.method, "POST");
     assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer blockchains-proxy-test-key");
     assert.equal(new Headers(options?.headers).get("Content-Type"), "application/json");
-    // Verbatim: the console adds nothing and drops nothing on the way through.
     assert.deepEqual(JSON.parse(String(options?.body)), payload);
     return new Response(JSON.stringify(upstream.body), { status: upstream.status, headers: { "content-type": "application/json" } });
   });
 
-  // The refusal names the key, which is a thing an administrator can grant.
   for (const refused of refusedSessions) {
     const answer = await invoke(create, refused, payload);
     assert.equal(answer.statusCode, 403, String(refused.dbUser.role));
@@ -141,14 +122,11 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
   assert.equal(row.actor_id, "operator@example.com");
   assert.equal(row.target_type, "blockchain");
   assert.equal(row.target_id, "8453");
-  // Only the allowlisted fields are kept forever; explorer_url and native_name
-  // are not on the list and the row must not grow when the payload does.
   const kept = Object.fromEntries(AUDITED_BLOCKCHAIN_FIELDS.map((field) => [field, payload[field]]));
   assert.deepEqual(row.after_state, kept);
   assert.ok(!("explorer_url" in (row.after_state as object)));
   assert.deepEqual(row.metadata, { submitted_fields: Object.keys(payload), actor_role: "operator" });
 
-  // A profile the catalog lacks: status and text pass through untouched.
   upstream = {
     status: 400,
     body: { error: 'Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet', request_id: "r1" },
@@ -157,7 +135,6 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
   assert.equal(refused.statusCode, 400);
   assert.deepEqual(refused.result, upstream.body);
 
-  // No evidence, no call: the attempt is refused in AdminForth's own shape.
   audit.ok = false;
   const calls = fetchMock.mock.callCount();
   const unrecorded = await invoke(create, configurer, payload);
@@ -193,9 +170,7 @@ test("the registry list is gated on the same key as admitting a chain, and comes
     return new Response(JSON.stringify(chains), { status: 200, headers: { "content-type": "application/json" } });
   });
 
-  // The registry is only useful to whoever may admit a chain from it, so it
-  // holds custom:blockchains.configure rather than the reference-feed key: a
-  // session that can read the console but not configure it sees no registry.
+  // The chain registry is gated on configure, not reference.read: only someone who may admit a chain needs it.
   for (const refused of refusedSessions) {
     assert.equal((await invoke(available, refused)).statusCode, 403, String(refused.dbUser.role));
   }

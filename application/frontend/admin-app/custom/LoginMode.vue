@@ -94,8 +94,7 @@ const chains = [
   { id: "xrpl", name: "XRPL" },
 ];
 
-// Keep the native authentication, password manager fields, and return route.
-// Only its existing labels and presentation are customized through the injection.
+// Native auth, password-manager fields and the return route stay; only labels and presentation change.
 watchEffect(() => {
   const duration = core.config?.rememberMeDuration || "12h";
   const readable = duration.replace(/h$/, " hours").replace(/d$/, " days").replace(/m$/, " minutes");
@@ -123,8 +122,7 @@ onMounted(async () => {
     const submit = modal.querySelector<HTMLButtonElement>('button[type="submit"]');
     const error = modal.querySelector<HTMLElement>(".af-login-modal-error");
     const busy = !!submit?.querySelector("svg");
-    // AdminForth Input inherits id on its wrapper as well as its input. Keep
-    // each label associated with the actual control, with one ID per field.
+    // AdminForth's Input puts the id on its wrapper too; drop it so each label points at the real control.
     for (const input of [email, password]) {
       if (input && input.parentElement?.id === input.id) input.parentElement.removeAttribute("id");
     }
@@ -145,8 +143,7 @@ onMounted(async () => {
       password?.setAttribute("aria-invalid", "true");
       email?.setAttribute("aria-describedby", error.id);
       password?.setAttribute("aria-describedby", error.id);
-      // AdminForth retains the password on failure. Clear it through its own
-      // input event so the visible field and the native Vue model stay in sync.
+      // AdminForth keeps the password after a failure; clear it through an input event so Vue's model follows.
       if (password && (error !== previousError || (wasBusy && !busy))) {
         password.value = "";
         password.dispatchEvent(new Event("input", { bubbles: true }));
@@ -164,8 +161,7 @@ onUnmounted(() => observer?.disconnect());
 </script>
 
 <style>
-/* The supported panelHeader injection spans the native modal's grid. All
-   selectors are gated to this login component; authenticated pages are untouched. */
+/* Every selector is gated on this login component, so authenticated pages are untouched. */
 html.dark #authentication-modal:has(.fiatless-login-layout) {
   display: block; width: 100%; min-width: 0; height: 100dvh; max-height: none;
   background: #0e1318; border: 0; border-radius: 0; color: #e9eef4;

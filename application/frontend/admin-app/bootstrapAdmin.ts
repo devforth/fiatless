@@ -46,11 +46,6 @@ export interface AdminBootstrapEnvironment {
 export interface AdminBootstrapRecord {
   email: string;
   password_hash: string;
-  /**
-   * The name of an admin_roles row. Not a closed union any more: roles are data
-   * as of migration 19, and the foreign key is what refuses a name that has no
-   * row. The one name this file uses is seeded by that migration.
-   */
   role: string;
 }
 
@@ -67,10 +62,7 @@ export interface BootstrapAdminOptions {
   environment: AdminBootstrapEnvironment;
   mode: AdminBootstrapMode;
   hashPassword(password: string): Promise<string>;
-  /**
-   * Supplied only by the process entrypoint: on testnet with no configured
-   * credential, the first boot mints one and returns it for a single reveal.
-   */
+  /** Entrypoint only: on an unconfigured testnet the first boot mints a credential and reveals it once. */
   generatePassword?(): string;
 }
 
@@ -78,18 +70,10 @@ export type BootstrapAdminResult =
   | { status: "existing"; userCount: number }
   | { status: "created"; email: string; generatedPassword?: string };
 
-/**
- * The default identity for an unconfigured testnet stack; its local part is
- * not a substring any generated password can contain.
- */
+// Its local part is not a substring any generated password can contain.
 export const DEFAULT_TESTNET_BOOTSTRAP_EMAIL = "admin@fiatless.local";
 
-/**
- * Generates a bootstrap credential the strength rules provably accept. The
- * alphabet is 0-9a-f, so the output cannot contain "admin", "password" or any
- * other weak marker and cannot collide with an email local part; a base64
- * credential would fail a boot roughly once in millions.
- */
+// Hex on purpose: it can never contain a weak marker like "admin", which base64 occasionally would.
 export function generateBootstrapPassword(randomBytes: (size: number) => Uint8Array): string {
   const bytes = randomBytes(24);
   if (bytes.length !== 24) {
@@ -106,9 +90,7 @@ function requireBootstrapCredentials(
   const configuredEmail = environment[BOOTSTRAP_EMAIL_ENV]?.trim();
   const configuredPassword = environment[BOOTSTRAP_PASSWORD_ENV];
 
-  // A testnet stack with no configuration must still reach a usable admin.
-  // Mainnet stays fail-closed: an auto-generated production credential would
-  // have to be revealed through the logs.
+  // Testnet only: on mainnet a generated credential would have to be revealed through the logs.
   const mayGenerate =
     mode === "testnet" &&
     generatePassword !== undefined &&
@@ -184,12 +166,7 @@ export async function bootstrapAdminUser({
   const creation = await users.create({
     email,
     password_hash: passwordHash,
-    // The seeded security_admin holds the `*` grant (seedRoles.ts), so the
-    // first account can reach every door -- including doors added after it was
-    // created, which is the reason `*` exists at all. Narrowing it is a console
-    // action, not a code change: give this account a smaller role once a second
-    // administrator exists (lockout.ts refuses the change that would leave
-    // none).
+    // security_admin holds *, so the first account reaches every door, including ones added later.
     role: "security_admin",
   });
   if (!creation?.ok) {
@@ -201,10 +178,7 @@ export async function bootstrapAdminUser({
   return generated ? { status: "created", email, generatedPassword: password } : { status: "created", email };
 }
 
-/**
- * The one-time reveal of a credential the process minted itself; null for an
- * operator-supplied password, which must not be echoed into the logs.
- */
+// Null for an operator-supplied password: that must never be echoed into the logs.
 export function describeGeneratedCredential(result: BootstrapAdminResult): string | null {
   if (result.status !== "created" || !result.generatedPassword) {
     return null;

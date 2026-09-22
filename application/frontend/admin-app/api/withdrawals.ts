@@ -6,18 +6,10 @@ import {
   toCreateWithdrawalRequest,
   type WithdrawalSubmission,
 } from "../custom/withdrawalForm.js";
-// fiatless.ts imports this module to register it; nothing on either side runs
-// at load time, so the cycle is inert.
+// The import cycle with fiatless.ts is inert: neither side runs anything at load time.
 import { CONSOLE_API_BASE, proxyToFiatless, requireAction } from "./fiatless.js";
 
-/**
- * The recorded half of a console withdrawal: every field that decides where
- * the money goes, and the operator's own words for why. The withdrawal does
- * not exist when this is written, so its id cannot be the target; the
- * submission id is the backend's Idempotency-Key, and the backend's
- * idempotency_keys row for that key (resource_type, resource_id) names the
- * withdrawal it created. That is the join from this row to the money.
- */
+// The withdrawal has no id yet: the submission id (the Idempotency-Key) joins this row to it via idempotency_keys.
 export function withdrawalAudit(
   adminUser: IAdminUserExpressRequest["adminUser"],
   submission: WithdrawalSubmission,
@@ -55,8 +47,6 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
   const queryOf = (req: IAdminUserExpressRequest) =>
     ((req as unknown as express.Request).query ?? {}) as Record<string, unknown>;
 
-  // Read-only catalog for the dialog's asset select. Assets are scoped by
-  // network, so the networks come too: "USDT" alone does not say which chain.
   app.get(
     `${CONSOLE_API_BASE}/assets`,
     admin.express.authorize(
@@ -77,26 +67,8 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
     ),
   );
 
-  // Idempotency.
-  //
-  // Where the key is minted decides what a retry can be matched against. A key
-  // minted here, per HTTP request, would be fresh on every retry: a browser
-  // that lost the response — the connection dropped between browser and
-  // console, or between console and backend after the backend had committed —
-  // would send the same withdrawal again under a new key, and the backend
-  // would queue it twice. That is the exact failure the key exists to prevent,
-  // so the key is minted once per SUBMISSION, in the dialog, at the moment the
-  // operator reaches the confirmation step, and it lives as long as that
-  // submission does: a double-click sends it twice and a retry after a network
-  // failure sends it again. The backend replays its stored 202 for the same
-  // key and body and answers 409 to the same key with a different body.
-  //
-  // This route is the enforcement point. It refuses a submission without a
-  // well-formed key rather than minting one, because minting here would
-  // quietly give the retry property back to chance; it records the key in the
-  // audit row before the call goes out, so the row joins to the backend's
-  // idempotency_keys row and through it to the withdrawal; and it is the only
-  // place the header is set. withdrawals.test.ts pins all three.
+  // The Idempotency-Key is minted once per submission in the dialog, so a retry reuses it; minting here would queue duplicates.
+  // So this route refuses a missing key instead of minting one, audits it first, and is the only place the header is set.
   app.post(
     `${CONSOLE_API_BASE}/withdrawals`,
     admin.express.authorize(
@@ -112,8 +84,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
           res.status(503).json({ error: recorded.error });
           return;
         }
-        // Not req.body: the backend refuses unknown fields, and the console's
-        // two (submission_id, reason) are not the backend's business.
+        // Not req.body: the backend refuses unknown fields such as submission_id and reason.
         await proxyToFiatless(
           { body: toCreateWithdrawalRequest(submission), adminUser: req.adminUser },
           res,
