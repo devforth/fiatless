@@ -19,41 +19,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// The fixtures in this file build a chain the way startup does — environment
-// through envconfig, Init, then Provision against a real database and a real
-// HTTP node — for the families that had no such fixture. R0 requires it: a test
-// that assigns a worker into a chain struct proves the type compiles, not that
-// any deployment ever composes one, and every failure it would catch is silent.
-
-// solanaCompositionMnemonic is a throwaway BIP-39 phrase. It never holds funds;
-// it exists because Init returns "not enabled" without one, so a fixture without
-// a mnemonic would pass by never running the code it claims to test.
+// Without a mnemonic Init returns "not enabled" and nothing under test runs.
 const solanaCompositionMnemonic = "test test test test test test test test test test test junk"
 
-// solanaDevnetGenesis is devnet's real genesis hash. Provision refuses a node
-// whose genesis does not start with the reference this runtime serves, so the
-// stub must answer with the true value rather than an invented one — that
-// refusal is the only thing standing between a mainnet-configured deployment
-// pointed at devnet and an immutable mainnet identity over devnet data.
+// Real devnet genesis: Provision refuses a node whose genesis does not match the runtime's reference.
 const solanaDevnetGenesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
 
-// solanaMainnetGenesis is mainnet-beta's real genesis hash, and it must stay
-// real: an invented value that happens to be 31 bytes is refused as a malformed
-// hash, which passes an "it was refused" assertion while proving nothing about
-// whether the cluster is checked at all.
+// Must stay real: an invented hash is refused as malformed, which proves nothing.
 const solanaMainnetGenesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp7ozWED5nS4qk"
 
-// solanaCompositionNode answers every read a Solana start-up makes: the genesis
-// identity probe, and the slot/block reads its checkpoint anchors on.
 func solanaCompositionNode(t *testing.T) string {
 	t.Helper()
 	return solanaCompositionNodeServing(t, solanaDevnetGenesis)
 }
 
-// solanaCompositionNodeServing is the same node bound to one exact genesis hash,
-// because a mainnet-configured composition needs a node that actually claims
-// mainnet-beta: Provision refuses one whose genesis does not start with the
-// reference the runtime serves.
 func solanaCompositionNodeServing(t *testing.T, genesis string) string {
 	t.Helper()
 	const head = uint64(100)
@@ -93,8 +72,6 @@ func solanaCompositionNodeServing(t *testing.T, genesis string) string {
 	return node.URL
 }
 
-// provisionSolanaChain runs the real startup sequence and returns whatever
-// Provision returned, so a caller can assert either half.
 func provisionSolanaChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string,
 ) (*solanaChain, error) {
@@ -103,10 +80,7 @@ func provisionSolanaChain(
 	return chain, chain.Provision(context.Background())
 }
 
-// loadSolanaChain stops one step short of Provision and takes the process mode
-// explicitly, because a MAINNET arm has to seed the custody binding between Init
-// and Provision: mainnet never invents one and the binding is derived from the
-// wallet manager Init builds.
+// Stops before Provision: a mainnet arm must seed the custody binding in between, as mainnet never invents one.
 func loadSolanaChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string, mode config.Mode,
 ) *solanaChain {
@@ -135,8 +109,6 @@ func loadSolanaChain(
 	return chain
 }
 
-// TestSolanaProvisionComposesItsLanesThroughRealStartup is R0's positive
-// composition case for Solana: env → Init → Provision, nothing injected.
 func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -165,9 +137,6 @@ func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
 	}
 }
 
-// TestSolanaRefusesANodeOnAnotherCluster is the negative half. The CAIP-2
-// identity row is immutable once written, so a node on the wrong cluster must be
-// refused BEFORE provisioning writes it.
 func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -179,7 +148,6 @@ func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		result := any([]any{})
 		if request.Method == "getGenesisHash" {
-			// Mainnet-beta's genesis, served to a devnet-configured runtime.
 			result = solanaMainnetGenesis
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -190,9 +158,6 @@ func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 	t.Cleanup(node.Close)
 
 	chain, err := provisionSolanaChain(t, db, node.URL, nil)
-	// Which refusal, not merely that one happened: a fixture that fails for an
-	// unrelated reason — an unreachable node, a missing seed — passes a bare
-	// "err != nil" while proving nothing about the identity check.
 	if !errors.Is(err, solanaruntime.ErrNetworkMismatch) {
 		t.Fatalf("provisioning against another cluster's node = %v, want %v",
 			err, solanaruntime.ErrNetworkMismatch)
@@ -210,34 +175,7 @@ func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 	}
 }
 
-// TestSolanaPublishesNoCapabilityItHasNoPathFor pins G1 item 2's Solana half:
-// a capability stays FALSE until the positive path behind it exists.
-//
-// # Why a test rather than a comment
-//
-// Both of these are zero values, and a zero value is what an unfinished struct
-// literal produces. That has already gone wrong here in the other direction —
-// SPL WithdrawalEnabled was left unset, which made the whole SPL payout path
-// unreachable however the operator configured the chain, because admission ANDs
-// the runtime capability with the database flag and CreateQueuedWithdrawal is the
-// only writer of withdrawals rows. The same slip in the deposit direction is
-// worse: it advertises a deposit address that is guaranteed to reject the
-// payment.
-//
-// # The two falsehoods
-//
-// An SPL balance lives in an associated token account, which must exist and be
-// rent-funded before the mint's tokens can be transferred to it. Allocation
-// derives the owner address and stops, so no ATA is created for a deposit
-// wallet; a transfer to it fails at the cluster.
-//
-// Token-2022 is absent entirely rather than published false. Its transfer-fee
-// and transfer-hook extensions change what an observed amount MEANS, so a decoder
-// that treated it as SPL would credit the wrong number.
-//
-// When either path lands, this test is the thing that must be consciously
-// updated — which is the point. It is not asserting these will never be true; it
-// is asserting nobody turns them true by accident.
+// Pins zero values nobody should flip by accident; update it consciously when either path lands.
 func TestSolanaPublishesNoCapabilityItHasNoPathFor(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -246,9 +184,6 @@ func TestSolanaPublishesNoCapabilityItHasNoPathFor(t *testing.T) {
 		t.Fatalf("provision testnet Solana: %v", err)
 	}
 
-	// The POSITIVE control first. Without it every assertion below is satisfied by
-	// a chain that published nothing at all, which is the failure this test would
-	// then hide rather than catch.
 	native := capabilityFor(t, chain, models.AssetStandardNative)
 	if !native.DepositEnabled {
 		t.Fatal("a composed Solana runtime advertises no native deposit; the " +

@@ -96,13 +96,6 @@ func TestEVMCapabilitiesFailClosedBeforeCanonicalProvision(t *testing.T) {
 	}
 }
 
-// TestCollectPublicAssetCapabilitiesReportsEachChainsOwnSweepLane.
-//
-// Sweep admission is process-local, and the chain itself is now the only thing
-// that knows whether THIS replica composed a sweep worker. A second,
-// process-wide flag used to override that answer with false for every chain at
-// once, so a replica genuinely sweeping Bitcoin or Tron still advertised
-// sweep: false — fail-closed, but a lie about a lane that was running.
 func TestCollectPublicAssetCapabilitiesReportsEachChainsOwnSweepLane(t *testing.T) {
 	sweeping, idle := uuid.New(), uuid.New()
 	chain := &publicCapabilityTestChain{

@@ -13,20 +13,13 @@ import (
 )
 
 const (
-	// The reference labels distinguish a deposit-wallet key from the treasury
-	// key, so an audit can tell which signed a gas top-up.
+	// Distinct labels so an audit can tell a deposit-wallet key from the treasury key.
 	tronSweepSignerKeyReferenceLabel   = "tron-sweep-source"
 	tronSweepTreasuryKeyReferenceLabel = "tron-sweep-treasury"
-	// tronSweepSignerKeyVersion names the derivation contract, not the key.
-	tronSweepSignerKeyVersion = "tron-address-v1"
-	// tronSweepCoinType is Tron's SLIP-44 coin type.
-	tronSweepCoinType = uint32(195)
+	tronSweepSignerKeyVersion          = "tron-address-v1"
+	tronSweepCoinType                  = uint32(195)
 )
 
-// registryTronSweepSourceSignerResolver derives the key for one Tron sweep
-// source address and returns it wrapped, never raw. Its check is that the
-// derived address equals the address the sweep item recorded, which is the
-// value the whole lane keys on.
 type registryTronSweepSourceSignerResolver struct {
 	blockchainID uuid.UUID
 	keyGenerator *keywallet.BIPKeyGenerator
@@ -47,10 +40,7 @@ func NewTronSweepSourceSignerResolver(
 	}, nil
 }
 
-// ResolveTronSourceSigner validates the identity, derives the key, then
-// compares the derived address against the recorded one: a re-pointed wallet
-// index would otherwise sign for the wrong address, and tronoutbound's builder
-// takes `from` from the signer.
+// The derived address must equal the recorded one: a re-pointed index would sign for the wrong address.
 func (resolver *registryTronSweepSourceSignerResolver) ResolveTronSourceSigner(
 	ctx context.Context,
 	identity evmsweep.SourceSignerIdentity,
@@ -74,7 +64,6 @@ func (resolver *registryTronSweepSourceSignerResolver) ResolveTronSourceSigner(
 	if derivationErr != nil || privateKey == nil {
 		return evmsweep.ResolvedTronSourceSigner{}, evmsweep.ErrSourceSignerMismatch
 	}
-	// NewKeySigner derives the address from the key, so Address() has no error channel.
 	signer, err := tronoutbound.NewKeySigner(privateKey)
 	if err != nil {
 		return evmsweep.ResolvedTronSourceSigner{}, evmsweep.ErrSourceSignerMismatch
@@ -88,9 +77,7 @@ func (resolver *registryTronSweepSourceSignerResolver) ResolveTronSourceSigner(
 	if identity.Role == evmsweep.SignerRoleTreasury {
 		label = tronSweepTreasuryKeyReferenceLabel
 	}
-	// The reference records which key without revealing it and must be lowercase
-	// throughout, so every component is a UUID or a number. No chain-id component:
-	// Tron has none, and a zero would read as "chain zero".
+	// Lowercase throughout, so every component is a UUID or a number; no chain id, Tron has none.
 	reference := fmt.Sprintf(
 		"local://%s/%s/%s/%s/%s/%d/%d",
 		label,
@@ -110,9 +97,7 @@ func (resolver *registryTronSweepSourceSignerResolver) ResolveTronSourceSigner(
 	return resolved, nil
 }
 
-// validIdentity re-checks every field the resolver is entitled to check. The
-// EIP-155 chain id must be zero: a non-zero value means an identity built for
-// an EVM chain, whose signing path uses the chain id as a replay fence.
+// A non-zero EIP-155 chain id means an identity built for an EVM chain.
 func (resolver *registryTronSweepSourceSignerResolver) validIdentity(
 	identity evmsweep.SourceSignerIdentity,
 ) bool {

@@ -27,19 +27,9 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// revisionPinIssuer is the XRPL account whose IOU this fixture admits. Migration
-// 92 refuses an issued currency whose issuer this deployment has not approved,
-// so approving it is part of admitting one rather than an extra step.
 const revisionPinIssuer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 
-// provisionedXRPLChain runs the real startup sequence: env tags through
-// envconfig, Init with a real wallet manager, then Provision against a real
-// database and a real HTTP node. Nothing is injected and no chain field is
-// assigned, so what the returned chain publishes is what a deployment publishes.
-//
-// Calling it twice against the same database is a RESTART of the same
-// deployment: same mnemonic, same node, same network identity, a second process
-// reading whatever the first left behind.
+// Real env -> Init -> Provision; a second call on the same database is a restart.
 func provisionedXRPLChain(
 	t *testing.T, db *gorm.DB, nodeURL string, overrides map[string]string,
 ) *xrplChain {
@@ -52,11 +42,7 @@ func provisionedXRPLChain(
 	return chain
 }
 
-// loadXRPLChain stops one step short of Provision, so a caller that expects a
-// refusal can assert which one it got rather than failing the fixture. The
-// process mode is explicit because a MAINNET arm has to seed the custody binding
-// in that same gap: mainnet never invents one, and the binding is derived from
-// the wallet manager Init builds.
+// Stops before Provision: a mainnet arm must seed the custody binding in between, as mainnet never invents one.
 func loadXRPLChain(
 	t *testing.T, chain *xrplChain, db *gorm.DB, nodeURL string,
 	overrides map[string]string, mode config.Mode,
@@ -85,8 +71,6 @@ func loadXRPLChain(
 	}
 }
 
-// storeFor builds the public API store exactly as NewRouter does, from the
-// capabilities the chain module publishes about itself.
 func storeFor(t *testing.T, db *gorm.DB, chain Chain) *repositories.SQLExternalAPIStore {
 	t.Helper()
 	capabilities, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
@@ -118,10 +102,6 @@ func capabilityFor(
 	return repositories.RuntimeAssetCapability{}
 }
 
-// admitIssuedCurrency runs the production admission path: it approves the
-// issuer, publishes a superseding allowlist revision through
-// provisioning.AdmitCanonicalAsset with the runtime's own binding, and adopts
-// that revision onto every live row in the same transaction.
 func admitIssuedCurrency(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, currency string,
 ) provisioning.AdmissionResult {
@@ -133,9 +113,7 @@ func admitIssuedCurrency(
 	return admitted
 }
 
-// admitIssuedCurrencyErr is the same admission without the testing.T, because
-// the raced-startup test performs it from an HTTP handler goroutine, where
-// t.Fatalf would neither stop that goroutine nor fail the test reliably.
+// No testing.T: it runs on an HTTP handler goroutine, where t.Fatalf is unreliable.
 func admitIssuedCurrencyErr(
 	db *gorm.DB, networkID uuid.UUID, currency string,
 ) (provisioning.AdmissionResult, error) {
@@ -171,8 +149,6 @@ func nativeAssetID(networkID uuid.UUID) uuid.UUID {
 	return provisioning.DeriveCanonicalAssetID(networkID, "native")
 }
 
-// moneyRows counts the durable artifacts a public command creates. A refusal
-// must leave every one of them untouched.
 type moneyRows struct {
 	depositWallets, requestedAssets, withdrawals, reservations, outbox int64
 }
@@ -222,43 +198,18 @@ func createWithdrawal(
 	return err
 }
 
-// TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart is R0's asset- and
-// revision-exactness proof, and it runs entirely through real composition: two
-// real Provisions of the same deployment with a real operator admission between
-// them.
-//
-// # What goes wrong without it
-//
-// Admitting an asset publishes a superseding allowlist revision and, in the same
-// transaction, adopts it onto every chain_asset_states row and every checkpoint
-// on that network. A process that started before it is pinned to the old
-// revision in each of its four loaders — live parsing, bounded history, the
-// withdrawal lane and the consolidation lane — and every one of those selectors
-// requires an item's revision to equal the newest activated one. So the moment an
-// operator enables the new asset, the public API would hand out a deposit address
-// nothing in this process decodes and accept payouts nothing in this process can
-// claim. Both failures are silent: the money arrives on chain and is never
-// credited, and the withdrawal sits queued holding a reservation forever.
-//
-// The capability therefore carries the revision the loaders pinned, and the API
-// refuses any asset whose state has moved past it — which is what makes
-// enablement wait for the restart rather than take effect half-way.
 func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 
-	// ── The deployment starts ───────────────────────────────────────────────
 	chain := provisionedXRPLChain(t, db, nodeURL, nil)
 	native := capabilityFor(t, chain, models.AssetStandardNative)
 	if native.AllowlistRevision != 1 {
 		t.Fatalf("first boot published allowlist revision %d, want the seeded 1",
 			native.AllowlistRevision)
 	}
-	// An XRPL account cannot receive an IOU without a trust line, and nothing
-	// here creates one for a deposit wallet. R7 builds that path; until then the
-	// deposit must not be advertised, however the operator configures the chain.
 	issuedCapability := capabilityFor(t, chain, models.AssetStandardXRPLIssued)
 	if issuedCapability.DepositEnabled {
 		t.Fatal("XRPL advertised an issued deposit with no trust-line activation path")
@@ -275,13 +226,10 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 		t.Fatalf("a provisioned deployment refused its own native deposit: %v", err)
 	}
 
-	// ── An operator admits and enables a new asset while it runs ────────────
 	admitted := admitIssuedCurrency(t, db, networkID, "USD")
 	if admitted.Revision != 2 {
 		t.Fatalf("admission published revision %d, want 2", admitted.Revision)
 	}
-	// Admission is inert: publishing a revision makes the runtime ABLE to decode
-	// the asset, it does not make it spendable.
 	var inert struct {
 		State           string `gorm:"column:state"`
 		DepositEnabled  bool   `gorm:"column:deposit_enabled"`
@@ -306,14 +254,7 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 		t.Fatalf("enable the admitted asset: %v", err)
 	}
 
-	// ── The running process must admit nothing at the new revision ──────────
-	//
-	// Not just the new asset: adoption moved EVERY asset state on the network to
-	// revision 2, so the native asset this process was happily taking deposits
-	// for a moment ago is now beyond it too. That is the correct answer — the
-	// live scanner has already halted on the same drift — and it is why the
-	// refusal has to come from the API rather than from a worker that quietly
-	// never claims.
+	// Adoption moved every asset on the network to revision 2, so even native is refused now.
 	before := moneyRowCounts(t, db)
 	requireRuntimeRefusal(t, createWithdrawal(
 		store, admitted.ChainAssetID, "revision-pin-enabled-"+uuid.NewString()),
@@ -321,20 +262,14 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 	requireRuntimeRefusal(t, createDepositWallet(
 		store, networkID, nativeAssetID(networkID), "revision-pin-stale-"+uuid.NewString()),
 		"a native deposit at a revision this process is not pinned to")
-	// A refusal that still wrote its row would leave the very artifact the gate
-	// exists to prevent: a queued withdrawal no worker claims, or a deposit
-	// address handed out for an asset nothing decodes.
 	if after := moneyRowCounts(t, db); after != before {
 		t.Fatalf("refused commands still wrote money rows: %+v, want %+v", after, before)
 	}
 
-	// The capability the RUNNING process publishes still names revision 1: it
-	// reports what its loaders hold, not what the database has moved on to.
 	if again := capabilityFor(t, chain, models.AssetStandardNative); again.AllowlistRevision != 1 {
 		t.Fatalf("a running process re-read its revision as %d", again.AllowlistRevision)
 	}
 
-	// ── One controlled restart pins the new revision everywhere ─────────────
 	restarted := provisionedXRPLChain(t, db, nodeURL, nil)
 	if pinned := capabilityFor(t, restarted, models.AssetStandardNative); pinned.AllowlistRevision != 2 {
 		t.Fatalf("the restarted process pinned revision %d, want 2", pinned.AllowlistRevision)
@@ -353,35 +288,13 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 	}
 }
 
-// TestARaceBetweenEnablementAndStartupRefusesTheStartup covers the third case
-// R0 names: an admission that activates WHILE a process is composing.
-//
-// There is no half of that a process can serve. Loaders built before the new
-// revision decode the old asset set and loaders built after decode the new one,
-// in the same process, and whichever number the capability then published would
-// be wrong for some worker. The two reads that bracket composition are what
-// detect it, and refusing startup is the only answer that leaves no worker
-// running on a revision the API is not advertising.
-//
-// # How the race is staged
-//
-// Not by sleeping and not by calling pinAssetRevision: this is the real
-// envconfig -> Init -> Provision, and the admission is a real
-// AdmitCanonicalAsset on the same database. The trigger is the STARTUP'S OWN
-// first node call, which the XRPL runtime makes between Provision's two
-// revision reads — the fake node is the one boundary a test is allowed to mock,
-// so hooking it turns "a concurrent operator" into a deterministic ordering
-// instead of a flake. The admission therefore lands exactly inside the window,
-// every run, on whatever machine.
+// Staged deterministically: the admission fires on startup's first node call, between Provision's two revision reads.
 func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 
-	// A first deployment seeds allowlist revision 1. An asset cannot be admitted
-	// onto a network that has no revision to supersede, so the race needs a
-	// deployment that has already run once — which is also the only shape it
-	// takes in production.
+	// Admission needs a revision to supersede, so the race needs a deployment that already ran once.
 	provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
 
 	target, err := url.Parse(xrplSweepTestNode(t))
@@ -394,8 +307,7 @@ func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
 		mutex    sync.Mutex
 		admitErr error
 		admitted provisioning.AdmissionResult
-		// armed opens after Init, so the wallet manager's own node traffic
-		// cannot fire the admission before Provision has read the revision.
+		// Armed after Init, so the wallet manager's node traffic cannot fire the admission early.
 		armed = make(chan struct{})
 	)
 	racing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -455,10 +367,6 @@ func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
 		}
 	}
 
-	// And the refusal is not merely returned. A composition root that ignored it
-	// could still not build the public API: the capability a half-composed chain
-	// publishes names no pinned revision, and the store refuses that outright
-	// rather than silently advertising revision 0 to every merchant.
 	capabilities, err := CollectPublicAssetCapabilities([]Chain{chain}, true)
 	if err != nil {
 		t.Fatalf("collect the refused chain's capabilities: %v", err)
@@ -472,24 +380,13 @@ func TestARaceBetweenEnablementAndStartupRefusesTheStartup(t *testing.T) {
 	}
 }
 
-// TestPinAssetRevisionBoundaries covers the three startups a raced admission
-// cannot produce: a fresh network seeding its own first revision, a network with
-// no activated revision at all, and the ordinary quiet start. The raced case
-// itself is proved through a real Provision above, not here.
 func TestPinAssetRevisionBoundaries(t *testing.T) {
-	// A fresh network has no revision until this process's own runtime seeds
-	// one, and an asset cannot be admitted onto a network with no revision to
-	// supersede, so 0 -> N is this process's own seeding rather than a race.
 	if pinned, err := pinAssetRevision("XRPL", 0, 1); err != nil || pinned != 1 {
 		t.Fatalf("a fresh deployment was refused its own first revision: %d, %v", pinned, err)
 	}
-	// Nothing published at all is not a capability. Publishing revision 0 would
-	// compare unequal to every asset and close the chain for a reason no log
-	// explains.
 	if _, err := pinAssetRevision("XRPL", 0, 0); err == nil {
 		t.Fatal("a chain with no activated allowlist revision published a capability")
 	}
-	// And the ordinary case: nothing moved.
 	if pinned, err := pinAssetRevision("XRPL", 7, 7); err != nil || pinned != 7 {
 		t.Fatalf("a quiet startup was refused: %d, %v", pinned, err)
 	}

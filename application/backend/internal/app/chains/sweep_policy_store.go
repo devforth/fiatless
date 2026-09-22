@@ -10,7 +10,6 @@ import (
 	"fiatless/internal/ledger"
 )
 
-// sweepPolicyRow is one row of chain_sweep_policies, keyed by asset key.
 type sweepPolicyRow struct {
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	AssetKey     string    `gorm:"column:asset_key"`
@@ -18,8 +17,7 @@ type sweepPolicyRow struct {
 	Retain       string    `gorm:"column:retain_amount"`
 }
 
-// loadSweepPolicyRows reads the policies for these networks. Amounts are
-// re-rendered canonically: numeric::text returns "1.0", which evmsweep refuses.
+// Amounts are re-rendered canonically: numeric::text returns "1.0", which evmsweep refuses.
 func loadSweepPolicyRows(db *gorm.DB, blockchainIDs []uuid.UUID) ([]sweepPolicyRow, error) {
 	if len(blockchainIDs) == 0 {
 		return nil, nil
@@ -53,14 +51,12 @@ func loadSweepPolicyRows(db *gorm.DB, blockchainIDs []uuid.UUID) ([]sweepPolicyR
 	return rows, nil
 }
 
-// sweepNetworkBinding binds rows by chain_id on EIP-155, by reference elsewhere.
 type sweepNetworkBinding struct {
 	ChainID   int64
 	Reference string
 }
 
-// bindSweepPolicies builds policies with the chain's default freshness bounds.
-// Rows for networks not in bindings belong to another replica and are skipped.
+// Rows for networks not in bindings belong to another replica.
 func (chain sweepPolicyChain) bindSweepPolicies(
 	rows []sweepPolicyRow, bindings map[uuid.UUID]sweepNetworkBinding,
 ) []evmsweep.AssetPolicy {
@@ -85,7 +81,6 @@ func (chain sweepPolicyChain) bindSweepPolicies(
 	return policies
 }
 
-// loadBoundSweepPolicies loads and binds one network's policies.
 func (chain sweepPolicyChain) loadBoundSweepPolicies(
 	db *gorm.DB, networkID uuid.UUID, binding sweepNetworkBinding,
 ) ([]evmsweep.AssetPolicy, error) {

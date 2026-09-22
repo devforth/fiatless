@@ -28,10 +28,6 @@ func (e *builtinEVMNodeAdmissionError) Unwrap() error {
 	return e.cause
 }
 
-// admitBuiltinEVMSignerBinding reuses the same immutable custody gate as a
-// dynamic EVM network. Built-ins are singleton admissions, while the shared
-// implementation still supplies DB time, a transaction-scoped advisory lock,
-// exact replay checks, and testnet-only auto-provisioning.
 func admitBuiltinEVMSignerBinding(
 	ctx context.Context,
 	db *gorm.DB,

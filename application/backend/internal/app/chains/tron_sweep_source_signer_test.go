@@ -12,9 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// tronSweepResolverFixture builds a resolver over a real BIP-44 generator and
-// returns the identity that legitimately matches wallet index 7, so every
-// rejection test below differs from the accepted case by exactly one field.
+// The identity that legitimately matches index 7; each rejection below changes exactly one field.
 type tronSweepResolverFixture struct {
 	resolver evmsweep.TronSourceSignerResolver
 	identity evmsweep.SourceSignerIdentity
@@ -29,8 +27,6 @@ func newTronSweepResolverFixture(t *testing.T) tronSweepResolverFixture {
 		t.Fatalf("build the Tron sweep resolver: %v", err)
 	}
 
-	// Derive the address the resolver will derive, so the fixture asserts against
-	// the real derivation rather than a hardcoded string that could drift from it.
 	const walletIndex = uint32(7)
 	key, err := generator.CreatePrivateKey(tronSweepCoinType, 0, 0, walletIndex)
 	if err != nil {
@@ -50,27 +46,15 @@ func newTronSweepResolverFixture(t *testing.T) tronSweepResolverFixture {
 			DepositWalletID: uuid.New(),
 			WalletID:        uuid.New(),
 			WalletMetaID:    uuid.New(),
-			// Zero, not a chain id: Tron has none, and the resolver refuses a
-			// non-zero value rather than ignoring it.
-			EIP155ChainID:  0,
-			CoinType:       tronSweepCoinType,
-			WalletIndex:    walletIndex,
-			DerivationPath: "m/44'/195'/0'/0/7",
-			SourceAddress:  signer.Address(),
+			EIP155ChainID:   0,
+			CoinType:        tronSweepCoinType,
+			WalletIndex:     walletIndex,
+			DerivationPath:  "m/44'/195'/0'/0/7",
+			SourceAddress:   signer.Address(),
 		},
 	}
 }
 
-// TestTronResolverProvesTheKeyOwnsTheRecordedAddress is the custody check.
-//
-// tronoutbound's builder takes the transaction's `from` from signer.Address(), so
-// the key the resolver returns IS the address that will spend. If a wallet index
-// had been re-pointed, deriving and trusting the result would produce a valid
-// signature for the wrong address and nothing downstream would notice — the
-// signed bytes would be internally consistent and would move a stranger's funds.
-//
-// So the resolver compares the DERIVED address against the one the sweep item
-// recorded, and this test is that comparison failing when it should.
 func TestTronResolverProvesTheKeyOwnsTheRecordedAddress(t *testing.T) {
 	fixture := newTronSweepResolverFixture(t)
 
@@ -85,7 +69,6 @@ func TestTronResolverProvesTheKeyOwnsTheRecordedAddress(t *testing.T) {
 			resolved.Address(), fixture.identity.SourceAddress)
 	}
 
-	// A different wallet's address on the same index must be refused.
 	mismatched := fixture.identity
 	mismatched.SourceAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 	if _, err := fixture.resolver.ResolveTronSourceSigner(
@@ -94,8 +77,6 @@ func TestTronResolverProvesTheKeyOwnsTheRecordedAddress(t *testing.T) {
 		t.Fatalf("a foreign address resolved to %v, want ErrSourceSignerMismatch", err)
 	}
 
-	// And a different index against the same address: the derivation moves, the
-	// recorded address does not, so the comparison must catch it.
 	movedIndex := fixture.identity
 	movedIndex.WalletIndex = fixture.identity.WalletIndex + 1
 	if _, err := fixture.resolver.ResolveTronSourceSigner(
@@ -105,13 +86,6 @@ func TestTronResolverProvesTheKeyOwnsTheRecordedAddress(t *testing.T) {
 	}
 }
 
-// TestTronResolverRefusesAnAccountModelIdentity proves the resolver will not hand
-// a Tron key to an identity built for another family.
-//
-// A non-zero EIP155ChainID means the identity came from an account-model chain
-// where that value is a real replay fence. Returning a Tron key for it would
-// either sign bytes no EVM node accepts, or — worse — feed a Tron key into an EVM
-// signing path that would then sign with a fence the key knows nothing about.
 func TestTronResolverRefusesAnAccountModelIdentity(t *testing.T) {
 	fixture := newTronSweepResolverFixture(t)
 
@@ -151,12 +125,6 @@ func TestTronResolverRefusesAnAccountModelIdentity(t *testing.T) {
 	}
 }
 
-// TestTronTreasuryRoleMustBeIndexZero pins the one role-specific rule.
-//
-// The treasury is the wallet_meta main wallet, which is index 0 by construction.
-// A treasury identity at any other index would derive a key that is not the
-// treasury's, and a gas top-up signed with it would spend a customer's wallet to
-// fund another customer's wallet.
 func TestTronTreasuryRoleMustBeIndexZero(t *testing.T) {
 	fixture := newTronSweepResolverFixture(t)
 
@@ -169,12 +137,6 @@ func TestTronTreasuryRoleMustBeIndexZero(t *testing.T) {
 	}
 }
 
-// TestTronKeyReferenceIsAuditableAndSecretFree checks the recorded evidence.
-//
-// The reference must say WHICH key signed without revealing it, must pass
-// evmsweep's own validator (which requires the whole string lowercase), and must
-// distinguish a treasury signature from a deposit-wallet one — otherwise an audit
-// of a gas top-up cannot tell whose key paid.
 func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
 	fixture := newTronSweepResolverFixture(t)
 
@@ -191,7 +153,6 @@ func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
 	if !strings.HasPrefix(reference, "local://"+tronSweepSignerKeyReferenceLabel+"/") {
 		t.Fatalf("the key reference does not name the source role: %q", reference)
 	}
-	// It must carry the identity, so two wallets never share a reference.
 	for _, required := range []string{
 		fixture.identity.BlockchainID.String(),
 		fixture.identity.WalletID.String(),
@@ -200,10 +161,6 @@ func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
 			t.Fatalf("the key reference omits %s: %q", required, reference)
 		}
 	}
-	// And it must NOT contain the address or anything key-derived. The address is
-	// base58check and mixed-case, so its presence would also break the lowercase
-	// rule — but the reason to exclude it is that a reference is evidence, not a
-	// second copy of the thing it identifies.
 	if strings.Contains(reference, fixture.identity.SourceAddress) {
 		t.Fatalf("the key reference leaks the address: %q", reference)
 	}
@@ -212,7 +169,6 @@ func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
 			resolved.SignerKeyVersion(), tronSweepSignerKeyVersion)
 	}
 
-	// The treasury role must produce a distinguishable reference.
 	treasury := fixture.identity
 	treasury.Role = evmsweep.SignerRoleTreasury
 	treasury.WalletIndex = 0
@@ -241,7 +197,6 @@ func TestTronKeyReferenceIsAuditableAndSecretFree(t *testing.T) {
 	}
 }
 
-// TestTronResolverRefusesMissingDependencies covers construction.
 func TestTronResolverRefusesMissingDependencies(t *testing.T) {
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	if _, err := NewTronSweepSourceSignerResolver(uuid.Nil, generator); err == nil {
@@ -252,7 +207,6 @@ func TestTronResolverRefusesMissingDependencies(t *testing.T) {
 	}
 }
 
-// TestResolvedTronSignerRefusesBadEvidence covers the boundary type directly.
 func TestResolvedTronSignerRefusesBadEvidence(t *testing.T) {
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	key, err := generator.CreatePrivateKey(tronSweepCoinType, 0, 0, 3)

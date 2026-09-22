@@ -10,8 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// BitcoinTransactionReaders exposes only the node that passed canonical
-// provisioning. The reader checks identity again in case the endpoint changed.
+// The reader re-checks the node's genesis on every call: the endpoint may change after provisioning.
 func (c *bitcoinChain) BitcoinTransactionReaders() map[uuid.UUID]bitcoin.TransactionReader {
 	if c.bundle == nil || c.readNode == nil {
 		return nil

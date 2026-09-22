@@ -16,12 +16,7 @@ import (
 
 const bitcoinAddressTypeTestMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
-// bitcoinConfiguredTypes is every spelling BITCOIN_WALLET_ADDRESS_TYPE accepts,
-// against the scheme each one must be derived under. The scheme is stated here
-// rather than read back from bitcoinKeyScheme because that is the fact under
-// test: BIP-49 addresses are P2SH-wrapped P2WPKH and BIP-84 addresses are
-// native, and a function returning "bip84" alongside a BIP-84 generator for a
-// P2SH wallet would be self-consistent and still wrong.
+// Schemes stated, not read from bitcoinKeyScheme: that mapping is the fact under test.
 var bitcoinConfiguredTypes = map[string]string{
 	"p2tr":   "bip86",
 	"p2wpkh": "bip84",
@@ -29,36 +24,21 @@ var bitcoinConfiguredTypes = map[string]string{
 	"p2pkh":  "bip44",
 }
 
-// TestBitcoinRefusesAnUnknownWalletAddressType. Allocation reads its address
-// type from the wallet Init builds, so a configuration that does not resolve
-// must stop startup rather than fall through to a default — a deployment
-// silently allocating a type the operator did not ask for hands out deposit
-// addresses under the wrong derivation, permanently.
 func TestBitcoinRefusesAnUnknownWalletAddressType(t *testing.T) {
 	for _, configured := range []string{"p2wsh", "bech32", "", "p2tr2"} {
 		parsed, err := parseBitcoinAddressType(configured)
 		if err == nil {
 			t.Fatalf("BITCOIN_WALLET_ADDRESS_TYPE=%q was accepted as %d", configured, parsed)
 		}
-		// An operator who set this needs to know what to set instead; "invalid"
-		// alone reads like a typo and gets retried.
 		if !strings.Contains(err.Error(), bitcoinWalletAddressTypes) {
 			t.Fatalf("refusal must name the supported set, got: %v", err)
 		}
 	}
 }
 
-// TestBitcoinAcceptsExactlyTheSignableTypes: every accepted type must be
-// signable AND have a public spelling allocation can advertise, or a deployment
-// configured with it cannot allocate at all.
-//
-// The Signable assertion is what keeps the parse guard wired. It has no
-// configured spelling that fails it today — all four types sign — so the guard
-// cannot be shown firing from here; what this proves is that it is consulted,
-// which is what makes it bite when a fifth type arrives unsigned.
+// All four types sign today, so this proves the Signable guard is consulted, not that it fires.
 func TestBitcoinAcceptsExactlyTheSignableTypes(t *testing.T) {
 	for configured := range bitcoinConfiguredTypes {
-		// Case and surrounding whitespace are an operator's, not a meaning.
 		for _, spelling := range []string{
 			configured, strings.ToUpper(configured), " " + configured + " ",
 		} {
@@ -76,17 +56,6 @@ func TestBitcoinAcceptsExactlyTheSignableTypes(t *testing.T) {
 	}
 }
 
-// TestBitcoinDerivationSchemeMatchesItsGenerator.
-//
-// The scheme string is recorded in the custody binding as the procedure that
-// produced the treasury, and it is the only instruction a recovery has. If it
-// names a BIP whose path the generator did not use, an operator restoring from
-// the mnemonic looks at the correct seed under the recorded scheme and finds
-// nothing — the funds are not lost, but nothing on hand says where they are.
-// The generator-agreement half of this is not sufficient on its own: returning
-// ("bip84", BIP84) for a P2SH wallet is internally consistent and still records
-// a recovery procedure that reconstructs different addresses from the same seed.
-// So the expected scheme is pinned per type in bitcoinConfiguredTypes as well.
 func TestBitcoinDerivationSchemeMatchesItsGenerator(t *testing.T) {
 	for configured, wantScheme := range bitcoinConfiguredTypes {
 		addressType, err := parseBitcoinAddressType(configured)
@@ -105,14 +74,7 @@ func TestBitcoinDerivationSchemeMatchesItsGenerator(t *testing.T) {
 	}
 }
 
-// TestEachBitcoinSchemeDerivesADistinctKey.
-//
-// The scheme names above are only meaningful if the generators behind them
-// actually differ. A purpose constant copied from its neighbour — 0x80000031 is
-// one bit away from 0x80000030 — produces a generator that reports "m/49'/…" in
-// the path string and derives at some other purpose, which no assertion over
-// strings can see. The addresses are what an operator recovers, so the keys are
-// what must differ.
+// Compares keys, not path strings: a miscopied purpose constant still prints the right path.
 func TestEachBitcoinSchemeDerivesADistinctKey(t *testing.T) {
 	seen := map[string]string{}
 	for configured := range bitcoinConfiguredTypes {
@@ -134,20 +96,7 @@ func TestEachBitcoinSchemeDerivesADistinctKey(t *testing.T) {
 	}
 }
 
-// TestBIP49DerivesTheStandardsPublishedAddress is the trap this work exists to
-// avoid, pinned to an external answer.
-//
-// The custody binding records the derivation scheme as the ONLY instruction a
-// recovery has, and that row is immutable. Every other test here checks this
-// deployment against itself, which cannot see the case where the scheme name,
-// the generator and the address constructor are mutually consistent and jointly
-// wrong — a P2SH address at a BIP-84 path is exactly that, and an operator
-// restoring from the mnemonic would look at the correct seed and find nothing.
-//
-// So the expectation comes from BIP-49's own test vector rather than from here:
-// the standard mnemonic, coin type 1, account 0, first receiving address.
-// Signet shares testnet's base58 prefixes, so the published address is the one
-// this deployment must produce.
+// Pinned to BIP-49's published test vector; signet shares testnet's base58 prefixes.
 func TestBIP49DerivesTheStandardsPublishedAddress(t *testing.T) {
 	const bip49VectorAddress = "2Mww8dCYPUpKHofjgcXcBCEGmniw9CoaiD2"
 
@@ -156,14 +105,12 @@ func TestBIP49DerivesTheStandardsPublishedAddress(t *testing.T) {
 	if scheme != "bip49" {
 		t.Fatalf("P2SH is derived under %q, not bip49", scheme)
 	}
-	// Coin type 1 is what the vector specifies; production passes
-	// utils.BitcoinCoinType, and the path shape is identical either way.
+	// Coin type 1 as the vector specifies; the path shape matches production's.
 	key, err := generator.CreatePrivateKey(1, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("derive the BIP-49 vector key: %v", err)
 	}
-	// Through the production wallet, not a hand-rolled address: the constructor
-	// is half of what this asserts.
+	// Through the production wallet: its address constructor is half of what this asserts.
 	derived := btc_wallet.NewBitcoinWallet(
 		key, nil, models.BitcoinSignet, btc_address.P2SH).GetAddress()
 	if derived == nil {
@@ -174,11 +121,7 @@ func TestBIP49DerivesTheStandardsPublishedAddress(t *testing.T) {
 			bip49VectorAddress, derived.String())
 	}
 
-	// RECOGNITION: the address this deployment hands a depositor must decode back
-	// to the same locking script the signer checks against. The UTXO ingester
-	// carries no script — it re-derives one from the address string — so a
-	// round trip that lost the type would mint coins under a script no key
-	// unlocks, counted in the balance and spendable by nobody.
+	// The UTXO ingester re-derives the script from the address string, so the round trip must keep the type.
 	decoded, err := btc_address.NewBitcoinAddressFromString(
 		derived.String(), models.BitcoinSignet)
 	if err != nil {
@@ -200,8 +143,6 @@ func TestBIP49DerivesTheStandardsPublishedAddress(t *testing.T) {
 		t.Fatalf("allocation locks %x but recognition re-derives %x",
 			derivedScript, decodedScript)
 	}
-	// And that script must commit to the one redeem script the signer can
-	// rebuild, or the coin is unspendable however it was recognised.
 	//nolint:staticcheck // stdlib PrivateKey.Bytes rejects secp256k1.
 	btcecKey, _ := btcec.PrivKeyFromBytes(key.D.Bytes())
 	wantHash := btcaddr.Hash160(btc_address.P2SHWitnessRedeemScript(btcecKey.PubKey()))

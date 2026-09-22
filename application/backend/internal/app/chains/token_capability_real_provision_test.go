@@ -12,22 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestSolanaProvisionPublishesItsTokenCapabilityHonestly puts a real assertion
-// on a published SPL capability for the first time (R0).
-//
-// Solana and Tron both provision for real, but every capability assertion for
-// them was on an injected struct literal, which proves the mapping compiles and
-// nothing about what a startup produces. The two failures that hides are
-// opposite and both silent:
-//
-//   - an EXTRA capability admits money no lane in this process can move. The
-//     merchant API ANDs the published capability with the database flag, so an
-//     over-claim here is what turns an operator's enable into a promise.
-//   - a MISSING one makes every deposit wallet and every withdrawal for that
-//     standard refused however the asset is configured, with nothing in the
-//     logs naming the layer that said no. solana.go records that leaving the
-//     SPL withdrawal flag at its zero value once made the entire SPL payout
-//     path unreachable.
 func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
 
@@ -46,10 +30,6 @@ func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 		if !native.DepositEnabled {
 			t.Fatal("a composed Solana runtime advertised no native deposit")
 		}
-		// An SPL balance lives in an associated token account that nothing in
-		// this process creates, so a transfer to a wallet without one fails at
-		// the cluster. Advertising the deposit promises an address guaranteed to
-		// reject the payment.
 		if spl.DepositEnabled {
 			t.Fatal("Solana advertised an SPL deposit with no ATA activation path, " +
 				"which promises an address the cluster will reject")
@@ -64,9 +44,7 @@ func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 		}
 	})
 
-	// The positive direction. Without it the suite would pass with every
-	// capability hardwired to false, which is the state solana.go's own comment
-	// says made SPL payouts unreachable.
+	// Anti-vacuity: without it, every capability hardwired to false would pass.
 	t.Run("a composed outbound lane advertises both standards", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)
@@ -86,26 +64,17 @@ func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 		if !native.WithdrawalEnabled {
 			t.Fatal("a composed Solana outbound lane advertised no native withdrawal")
 		}
-		// The same worker signs both standards, so a composed lane pays an SPL
-		// token exactly as it pays SOL.
 		if !spl.WithdrawalEnabled {
 			t.Fatal("a composed Solana outbound lane advertised no SPL withdrawal, " +
 				"so CreateQueuedWithdrawal — the only writer of withdrawals rows — " +
 				"could never create one however the operator configured the asset")
 		}
-		// Still no deposit: the ATA gap is not what outbound fixes.
 		if spl.DepositEnabled {
 			t.Fatal("enabling outbound also advertised an SPL deposit")
 		}
 	})
 }
 
-// TestTronProvisionPublishesItsTokenCapabilityHonestly is the same proof for
-// TRC-20, which had no assertion anywhere either.
-//
-// tron.go composes both standards from one loop, so the risk is not that one
-// standard is forgotten but that the pair is published from a lane that does
-// not exist.
 func TestTronProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
 
@@ -122,8 +91,7 @@ func TestTronProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 		trc20 := capabilityFor(t, chain, models.AssetStandardTronTRC20)
 		requireCapabilityNetwork(t, networkID, native, trc20)
 
-		// Unlike Solana's SPL, a TRC-20 balance needs no per-asset account to be
-		// created first, so the deposit is honest for both standards.
+		// Unlike SPL, a TRC-20 balance needs no per-asset account first.
 		if !native.DepositEnabled || !trc20.DepositEnabled {
 			t.Fatalf("a composed Tron runtime advertised no deposit: native=%v trc20=%v",
 				native.DepositEnabled, trc20.DepositEnabled)
@@ -162,13 +130,6 @@ func TestTronProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 	})
 }
 
-// requireCapabilityNetwork pins the two properties every published capability
-// shares: it names the network that was actually provisioned, and it carries
-// the revision this process pinned.
-//
-// A zero revision is the failure worth naming. It compares unequal to every
-// asset's own revision, so the merchant API closes the whole network — fail
-// closed, but as an accident rather than a decision, and unreadable afterwards.
 func requireCapabilityNetwork(
 	t *testing.T, networkID uuid.UUID, capabilities ...repositories.RuntimeAssetCapability,
 ) {

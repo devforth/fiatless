@@ -7,22 +7,16 @@ import (
 )
 
 const (
-	// evmSweepLeaseDuration must outlive one claim-sign-broadcast cycle; the
-	// node budgets are derived from it (evmsweep.SweepTaskConfig).
+	// Must outlive one claim-sign-broadcast cycle; the node budgets derive from it.
 	evmSweepLeaseDuration = 2 * time.Minute
-	// evmSweepPageSize bounds how many deposit wallets one planning tick enrols.
-	evmSweepPageSize = 250
+	evmSweepPageSize      = 250
 )
 
-// evmSweepConfig is inert by default: the switch and one cadence.
 type evmSweepConfig struct {
 	Enabled      bool          `env:"EVM_SWEEP_ENABLED, default=false"`
 	PollInterval time.Duration `env:"EVM_SWEEP_POLL_INTERVAL, default=30s"`
 }
 
-// resolve validates the EVM sweep configuration and returns the policy set
-// plus whether sweeping is on. Each entry names its EIP-155 chain_id, so there
-// is no runtime reference: it is derived from the chain id.
 func (config evmSweepConfig) resolve(
 	policies []evmsweep.AssetPolicy,
 ) (evmsweep.PolicySet, bool, error) {

@@ -25,63 +25,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndContention
-// is G2 item 4, extended to the restart and concurrency dimension the criterion
-// also names.
-//
-// The item asks for a real Provision deployment to consolidate P2PKH,
-// P2SH-P2WPKH, P2WPKH and P2TR inputs, and says a fake resolver does not
-// satisfy it. Both halves matter and the second is the harder one: every
-// existing consolidation test hands the signer a map of keys the test itself
-// derived. That proves the transaction builder, not the deployment — a
-// production resolver that could not find a deposit key would leave all of them
-// green while every real consolidation failed after the holds were taken.
-//
-// So this composes the chain the way the process does — envconfig, Init, the
-// runtime's own Provision — allocates deposit wallets through the WALLET
-// MANAGER, and consolidates through buildSweepWorker, which is the call that
-// binds managerKeyResolver. Nothing here derives a deposit key.
-//
-// # Why the forms and the restart/concurrency dimension had to meet
-//
-// They were proved apart. The four forms were proved by this test and the signer
-// binding one, both single-process and uncontended; restart and concurrency were
-// proved only by TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts,
-// which pinned p2wpkh at both of its call sites and never reached the composed
-// runtime. Nothing crossed them, so the deployment that had actually been shown
-// to survive a replica race and a restart was one specific form's, and the forms
-// that had been shown to consolidate had never been restarted.
-//
-// Each subtest therefore runs the whole life of one form's deployment in order:
-//
-//	CONTENDED START   the process under test LOSES the race to materialize its
-//	                  own custody root and must adopt the winner's rather than
-//	                  fail or mint a second one
-//	ALLOCATE          that recovered manager issues the deposit addresses, which
-//	                  are asserted to be this form's encoding
-//	RESTART           a second process, fresh manager and repository handle, same
-//	                  database, must adopt the same root and CONTINUE the index
-//	                  space rather than restart it at 0
-//	CONSOLIDATE       and the RESTARTED process signs for coins the pre-restart
-//	                  process allocated — re-deriving each key from the stored
-//	                  index and path, which is where a form whose generator or
-//	                  path was mis-wired stops being able to spend its own money
-//
-// # On "mixed in one transaction"
-//
-// One deployment's addresses are all one form, and that is not an accident of
-// the fixture. NewWalletManager closes over a single addressType and a single
-// key generator, so Derive(index) renders one form for every index — treasury
-// and deposits alike — and the custody root refuses a configuration whose
-// derived treasury differs from the one the chain is already bound to
-// (TestChangingTheBitcoinAddressTypeIsRefusedOnceWalletsExist). A coin set
-// spanning several forms is therefore not a state this deployment can reach.
-//
-// What IS reachable, and what this proves, is that whichever of the four a
-// deployment is configured with, a consolidation over it signs and VALIDATES.
-// Each input's script is executed below rather than merely produced: a witness
-// that is well-formed and wrong looks exactly like a correct one to any
-// assertion that only counts bytes.
+// Per form: a contended start, allocation, restart, then the restarted process signs; no deposit key is derived here.
 func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndContention(t *testing.T) {
 	for _, form := range []struct {
 		addressType string
@@ -95,8 +39,6 @@ func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndConten
 		t.Run(form.addressType, func(t *testing.T) {
 			lane := provisionBitcoinSweepLane(t, form.addressType, form.prefix)
 
-			// The deposits really are the form under test, or the four subtests
-			// would be one subtest run four times.
 			for _, address := range lane.deposits {
 				assertBitcoinAddressForm(t, address, form.prefix, form.addressType)
 			}
@@ -121,7 +63,6 @@ func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndConten
 			}
 			verifyBitcoinInputs(t, transaction, lane.prevouts)
 
-			// And the money went to the treasury, not merely somewhere valid.
 			treasuryScript := lane.prevoutScript(t, lane.treasury)
 			paid := false
 			for _, output := range transaction.TxOut {
@@ -137,15 +78,7 @@ func TestAProvisionedDeploymentConsolidatesEveryAddressFormUnderRestartAndConten
 	}
 }
 
-// assertBitcoinAddressForm pins an address to its encoding rather than to what
-// the configuration claimed. Every fixture in this package runs on signet,
-// which shares testnet's base58 prefixes (chaincfg/v2's SigNetParams sets
-// PubKeyHashAddrID: 0x6f, the same "starts with m or n" byte as
-// TestNet3Params) — so a legacy P2PKH address here is checked POSITIVELY
-// against that prefix, not by excluding the bech32 and P2SH prefixes. The old
-// exclusion check ("not tb1, not 2") would also have accepted a MAINNET
-// legacy address (PubKeyHashAddrID 0x00, "starts with 1") as a pass, which is
-// exactly the wrong-network mistake this helper exists to catch.
+// P2PKH is checked positively (signet shares testnet's m/n prefix); exclusion would pass a mainnet address.
 func assertBitcoinAddressForm(t *testing.T, address, prefix, addressType string) {
 	t.Helper()
 	if prefix == "" {
@@ -169,11 +102,7 @@ func decodeBitcoinTransaction(t *testing.T, wireBytes []byte) *wire.MsgTx {
 	return transaction
 }
 
-// verifyBitcoinInputs EXECUTES every input's script against the output it
-// spends. This is the difference between "a transaction was produced" and "a
-// transaction that a node would accept was produced": a signature over the wrong
-// sighash, the wrong key, or the wrong script type is still bytes in the right
-// places, and only the engine can tell them apart.
+// Executes each input's script: a wrong signature is still well-formed bytes.
 func verifyBitcoinInputs(t *testing.T, transaction *wire.MsgTx, prevouts map[wire.OutPoint]*wire.TxOut) {
 	t.Helper()
 	fetcher := txscript.NewMultiPrevOutFetcher(prevouts)
@@ -195,8 +124,6 @@ func verifyBitcoinInputs(t *testing.T, transaction *wire.MsgTx, prevouts map[wir
 		}
 	}
 }
-
-// ── the lane ───────────────────────────────────────────────────────────────
 
 type bitcoinSweepLane struct {
 	db       *gorm.DB
@@ -227,10 +154,6 @@ const (
 	bitcoinSweepDepositSat   = 400_000
 )
 
-// provisionBitcoinSweepLane composes the deployment as the LOSER of a replica
-// race, provisions its canonical configuration through the runtime's own
-// Provision, allocates deposit wallets through the wallet manager, restarts the
-// process, and funds a coin on each deposit.
 func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoinSweepLane {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -240,24 +163,11 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	lanes := map[string]string{
 		"BITCOIN_WALLET_ADDRESS_TYPE": addressType,
 		"BITCOIN_SWEEP_ENABLED":       "true",
-		// Below what three coins of 0.004 BTC net out to, so the lane has a
-		// reason to move them rather than wait for more.
+		// Below the three 0.004 BTC coins' net, so the lane moves them rather than waits.
 		"BITCOIN_SWEEP_MINIMUM_SAT": "10000",
 	}
 
-	// A CONTENDED START. The deployment does not get to materialize its own
-	// custody root: another replica is already holding one, uncommitted, so this
-	// process's INSERT blocks on uq_wallet_meta_blockchain and has to take
-	// EnsureInit's recovery arm. Everything below therefore runs on a manager
-	// that ADOPTED its root rather than created it — which is what a rolling
-	// deploy hands the second process to start, and what no four-form test
-	// reached.
-	//
-	// The winner's row carries THIS form's treasury, derived through the
-	// deployment's own generator. That is what makes the four subtests four
-	// different races: a p2tr replica adopting a p2wpkh root is a different
-	// event, and it is covered by
-	// TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost.
+	// Contended start: a replica holds this form's root uncommitted, so this process must adopt it.
 	chain := configureBitcoinChain(t, bitcoinUnreachableNode, lanes)
 	treasury, _ := deriveBitcoinTreasury(t, chain, config.ModeTestnet)
 	networkID := constants.GetBitcoinBlockchainID(chain.network())
@@ -274,9 +184,6 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 			addressType, adopted, winnerID)
 	}
 
-	// The canonical configuration comes from the runtime's own Provision — the
-	// CAIP-2 identity, the native asset, the confirmation policy and the
-	// checkpoint — rather than from rows this test inserts.
 	bundle, err := bitcoinruntime.New(db, newBitcoinSweepChainNode(), bitcoinruntime.Network{
 		BlockchainID: networkID, Reference: bitcoinruntime.SignetReference,
 	}, bitcoinSweepRuntimeConfig())
@@ -288,9 +195,6 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	}
 	seedBitcoinSignerBinding(t, db, chain)
 
-	// The recovered manager's own treasury, not the one the fixture derived: a
-	// process that adopted a root it did not write must still agree with it, or
-	// it would consolidate to an address the database does not call the treasury.
 	mainWallet, err := chain.manager.GetMainWallet()
 	if err != nil {
 		t.Fatalf("load the treasury wallet: %v", err)
@@ -326,12 +230,6 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	}
 	lastIssuedIndex := bitcoinHighestWalletIndex(t, db, winnerID)
 
-	// A RESTART. New chain, new wallet manager, new repository handle, the same
-	// database — which is what the process is after a deploy or a crash. It must
-	// adopt the root the previous process left rather than mint a second one
-	// beside it, and the address it allocates next must CONTINUE the index space:
-	// restarting at 0 re-issues an address that already belongs to somebody, and
-	// nothing reports a fault when it does.
 	restarted := newBitcoinContainmentChain(
 		t, db, config.ModeTestnet, bitcoinUnreachableNode, lanes)
 	if restartedRoot := assertOneBitcoinCustodyRoot(
@@ -348,15 +246,8 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 			"issued up to %d; address issuance restarted rather than continued",
 			addressType, next, lastIssuedIndex)
 	}
-	// And it is still THIS form. A restart re-reads BITCOIN_WALLET_ADDRESS_TYPE
-	// and re-derives from it, so a form whose generator the restart resolved
-	// differently would hand a customer an address the treasury cannot spend.
 	assertBitcoinAddressForm(t, afterRestart.GetAddress().String(), prefix, addressType)
 
-	// The RESTARTED process consolidates, over coins the pre-restart process
-	// allocated. Every key is re-derived from the stored index and path by
-	// managerKeyResolver, so this is the pass that would fail if a restart could
-	// not reproduce the keys behind its own deposit addresses.
 	worker, network, err := restarted.buildSweepWorker(networkID, node)
 	if err != nil {
 		t.Fatalf("build the sweep worker: %v", err)
@@ -368,10 +259,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	return lane
 }
 
-// bitcoinHighestWalletIndex is the deposit index space as the DATABASE holds it,
-// which is what a restarting process continues from. Reading it back rather than
-// counting allocations is the point: a restart that restarted indexing at 0
-// would still have allocated the same NUMBER of wallets.
+// Read from the database: a restart that reset indexing to 0 allocates the same number of wallets.
 func bitcoinHighestWalletIndex(t *testing.T, db *gorm.DB, metaID uuid.UUID) int {
 	t.Helper()
 	var highest int
@@ -382,8 +270,7 @@ func bitcoinHighestWalletIndex(t *testing.T, db *gorm.DB, metaID uuid.UUID) int 
 	return highest
 }
 
-// bitcoinOutpoint parses this deployment's stored txid spelling — "0x" plus
-// Core's reversed-hex display form — into the outpoint the wire uses.
+// Stored txids are "0x" plus Core's reversed-hex display form.
 func bitcoinOutpoint(t *testing.T, txid string, vout uint32) wire.OutPoint {
 	t.Helper()
 	hash, err := chainhash.NewHashFromStr(strings.TrimPrefix(txid, "0x"))
@@ -414,9 +301,6 @@ func seedBitcoinProjectAccount(t *testing.T, db *gorm.DB, networkID, assetID uui
 		accountID, networkID, assetID)
 }
 
-// seedBitcoinCoinProvenance creates the block and transaction a coin must point
-// at: the provenance columns on bitcoin_utxos are NOT NULL, so a coin cannot
-// exist without saying where it came from.
 func seedBitcoinCoinProvenance(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 ) (uuid.UUID, uuid.UUID) {
@@ -430,9 +314,7 @@ func seedBitcoinCoinProvenance(
 		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
 		blockID, networkID, blockHash, "0x"+strings.Repeat("33", 32))
 
-	// Read, never assumed: the transaction's confirmation snapshot is CHECKed
-	// against the policy it names, so a hardcoded count fails on a policy the
-	// runtime provisioned with a different one.
+	// Read, not hardcoded: a CHECK ties the confirmation snapshot to the policy it names.
 	var policyID uuid.UUID
 	var required, version int
 	if err := db.Raw(`
@@ -458,9 +340,6 @@ func seedBitcoinCoinProvenance(
 	return blockID, chainTxID
 }
 
-// registerBitcoinDepositWallet attributes an allocated address to the project.
-// The wallets row itself was written by the manager; this is the deposit
-// registration the consolidation lane reads to learn whose coins it is moving.
 func registerBitcoinDepositWallet(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, address string, index int,
 ) {
@@ -470,8 +349,7 @@ func registerBitcoinDepositWallet(
 		Row().Scan(&walletID); err != nil {
 		t.Fatalf("the manager wrote no wallet row for %s: %v", address, err)
 	}
-	// history_sync_status must be 'completed': every sweep selection query
-	// requires it, so a wallet left at 'pending' is silently never swept.
+	// 'completed': every sweep selection requires it, and 'pending' is silently never swept.
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
 			id, blockchain_id, wallet_id, external_id,
@@ -486,8 +364,6 @@ func registerBitcoinDepositWallet(
 		bitcoinExternalAddressType(t, db, address), address)
 }
 
-// bitcoinExternalAddressType reads the form back off the address itself, so the
-// registration records what was allocated rather than what was configured.
 func bitcoinExternalAddressType(t *testing.T, _ *gorm.DB, address string) string {
 	t.Helper()
 	switch {
@@ -515,11 +391,6 @@ func fundBitcoinDepositCoin(
 		uuid.New(), networkID, txid, address, script, sats, blockID, chainTxID)
 }
 
-// ── the node ───────────────────────────────────────────────────────────────
-
-// bitcoinSweepNode is the JSON-RPC boundary the consolidation lane talks to: a
-// fee estimate and a broadcast, and nothing else. It keeps the exact bytes it
-// was sent, which is what the signature verification runs over.
 type bitcoinSweepNode struct{ sent []byte }
 
 func (n *bitcoinSweepNode) Call(
@@ -559,19 +430,11 @@ func bitcoinSweepRuntimeConfig() bitcoinruntime.Config {
 	}
 }
 
-// ── the runtime's node ─────────────────────────────────────────────────────
-
-// bitcoinSweepChainNode is the canonical scanner's RPC boundary, which
-// Provision reads to prove the node serves signet before it writes an immutable
-// CAIP-2 identity. It serves two blocks and nothing else: this test provisions,
-// it does not scan.
 type bitcoinSweepChainNode struct{}
 
 func newBitcoinSweepChainNode() *bitcoinSweepChainNode { return &bitcoinSweepChainNode{} }
 
-// signetGenesisHash is signet's real genesis. bitcoinruntime.SignetReference is
-// its first 32 characters, so a fabricated value here would describe a node on
-// no network at all — which the runtime is right to refuse.
+// Signet's real genesis: SignetReference is its first 32 characters.
 const signetGenesisHash = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
 
 func (n *bitcoinSweepChainNode) sweepChainHash(position uint64) string {
@@ -597,8 +460,7 @@ func (n *bitcoinSweepChainNode) Block(
 		if n.sweepChainHash(position) != hash {
 			continue
 		}
-		// The Source refuses a header without previousblockhash, so block 0
-		// carries a fabricated ancestor rather than none.
+		// The Source refuses a header without previousblockhash, so block 0 gets a fabricated one.
 		parent := fmt.Sprintf("%064x", 0x0fff)
 		if position > 0 {
 			parent = n.sweepChainHash(position - 1)

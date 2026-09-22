@@ -7,18 +7,8 @@ import (
 	"fiatless/internal/config"
 )
 
-// These cover the two mainnet Tron refusals from the 2026-07-28 re-audit
-// (section 7, security/custody): the public gRPC default is plaintext, and the
-// provider API key rides that same channel as metadata.
-//
-// Both gates are pure functions on purpose. They run inside Init and Provision,
-// before any dial and before any provisioning write, so a test that had to boot
-// a chain to reach them would be testing the wiring instead of the rule.
-
 func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
-	// Every mode, not just mainnet. NewTronClient attaches TRON-PRO-API-KEY to
-	// every unary call, and an insecure gRPC channel is HTTP/2 cleartext — the
-	// key is on the wire wherever the process runs.
+	// Every mode: the key is on the wire wherever the process runs.
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
 		err := tronTransportGate(mode, "127.0.0.1:50051", false, "secret-key")
 		if err == nil {
@@ -28,8 +18,6 @@ func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
 			!strings.Contains(err.Error(), "cleartext") {
 			t.Fatalf("%s: refusal does not name the credential: %v", mode, err)
 		}
-		// And the same key over TLS is fine — the gate is about the channel, not
-		// about having a key at all.
 		if err := tronTransportGate(
 			mode, "grpc.trongrid.io:50051", true, "secret-key",
 		); err != nil {
@@ -39,8 +27,7 @@ func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
 }
 
 func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
-	// The shipped default: no TRON_NODE_ADDRESS resolves to TronGrid's public
-	// mainnet endpoint, and TRON_NODE_TLS defaults to false.
+	// The shipped defaults: TronGrid's public endpoint with TLS off.
 	err := tronTransportGate(config.ModeMainnet, "grpc.trongrid.io:50051", false, "")
 	if err == nil {
 		t.Fatal("mainnet accepted plaintext gRPC to a public endpoint")
@@ -50,8 +37,6 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 		t.Fatalf("refusal names neither the fix nor the endpoint: %v", err)
 	}
 
-	// Not stuck shut, in three directions: TLS on, off-mainnet, and a node on
-	// this host or a private network.
 	if err := tronTransportGate(
 		config.ModeMainnet, "grpc.trongrid.io:50051", true, "",
 	); err != nil {
@@ -70,8 +55,6 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 			t.Fatalf("a local mainnet node at %s was refused: %v", local, err)
 		}
 	}
-	// An unresolvable or bare hostname is PUBLIC. Guessing the other way would
-	// silently exempt every misspelled endpoint from the rule.
 	for _, remote := range []string{
 		"tron-node.internal:50051", "203.0.113.7:50051", "grpc.example.test:50051",
 	} {
@@ -83,14 +66,7 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 	}
 }
 
-// TestMainnetTronConfirmationsNeedAnOperatorApproval pins the second half of
-// U5's policy item. TRON_CANONICAL_CONFIRMATIONS carries `default=25` and
-// provisioning writes it into an IMMUTABLE policy revision, so a deployment that
-// never mentioned Tron would silently fix mainnet finality at a number chosen by
-// a struct tag.
 func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
-	// Unapproved: the shipped default is refused, and the refusal states the
-	// exact value the operator has to restate.
 	err := requireApprovedTronConfirmations(config.ModeMainnet, 25, 0)
 	if err == nil {
 		t.Fatal("mainnet seeded an unapproved confirmation policy")
@@ -99,22 +75,18 @@ func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
 		t.Fatalf("refusal does not restate the depth to approve: %v", err)
 	}
 
-	// An approval that does not match is not an approval: it was given against a
-	// depth somebody has since changed.
 	if err := requireApprovedTronConfirmations(
 		config.ModeMainnet, 25, 19,
 	); err == nil {
 		t.Fatal("a stale approval was accepted against a different depth")
 	}
 
-	// Below Tron's own solidification depth, matching or not.
 	if err := requireApprovedTronConfirmations(
 		config.ModeMainnet, 12, 12,
 	); err == nil {
 		t.Fatal("mainnet accepted a depth below solidification")
 	}
 
-	// The approved cases, including exactly the depth the back office renders.
 	for _, depth := range []int64{tronSolidifiedConfirmations, 25} {
 		if err := requireApprovedTronConfirmations(
 			config.ModeMainnet, depth, depth,
@@ -122,7 +94,6 @@ func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
 			t.Fatalf("an approved mainnet depth of %d was refused: %v", depth, err)
 		}
 	}
-	// Testnet is unaffected: a wrong depth there costs a re-provision.
 	if err := requireApprovedTronConfirmations(config.ModeTestnet, 25, 0); err != nil {
 		t.Fatalf("testnet demanded an approval: %v", err)
 	}

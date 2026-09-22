@@ -38,10 +38,8 @@ import (
 	"fiatless/pkg/wallet"
 )
 
-// evmConfig holds every EVM-compatible chain's settings. Ethereum, BSC and the
-// database-configured dynamic networks share one chain-ID-keyed registry.
 type evmConfig struct {
-	// Mode is injected by Init from the process config; it has no env tag.
+	// No env tag: the root config owns MODE.
 	Mode config.Mode
 
 	EthereumMnemonic   string  `env:"ETHEREUM_WALLET_MNEMONIC"`
@@ -55,38 +53,21 @@ type evmConfig struct {
 	BSCNodeUrl    string  `env:"BSC_NODE_URL"`
 	BSCRPS        float64 `env:"BSC_RPS, default=10"`
 
-	// Etherscan V2 settings for the bounded history lane and the terminal-watermark
-	// verifier. The indexer only discovers transaction identities; the node
-	// supplies every value that reaches the ledger. A dynamic chain overrides
-	// these by naming an indexer_profile in blockchains.meta, resolved against
-	// EVM_DYNAMIC_INDEXER_PROFILES_JSON.
 	EtherscanBaseURL string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
 	EtherscanRPS     float64 `env:"ETHERSCAN_RPS, default=2"`
 
-	// The canonical runtime is the only ingestion path; turning it off leaves a
-	// configured EVM network with no ingestion, which requireCanonicalEVM refuses.
-	// Starting it requires pre-provisioned identity, confirmation policy and asset
-	// rows per network, and an explicit terminal-watermark verifier.
 	CanonicalEnabled          bool   `env:"EVM_CANONICAL_ENABLED, default=true"`
 	CanonicalTerminalVerifier string `env:"EVM_CANONICAL_TERMINAL_VERIFIER"`
-	// CanonicalRuntime holds the runtime/history/scheduling knobs. Zero values
-	// take the resolvers' defaults; explicit invalid values fail startup.
-	CanonicalRuntime evmruntime.Config
-	// CanonicalConfirmations seeds the confirmation policy on testnet auto-provisioning.
+	CanonicalRuntime          evmruntime.Config
+	// Seeds testnet auto-provisioning only; mainnet ignores it.
 	CanonicalConfirmations int64 `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
 
-	// Outbound is off by default; enabling it requires a fee/cap policy for
-	// every admitted runtime network.
 	Outbound evmOutboundConfig
 
-	// Sweep is off by default; Provision composes the lane.
 	Sweep evmSweepConfig
 }
 
-// evmIndexerMeta is a dynamic EVM chain's resolved history indexer, filled by
-// validateDynamicEVMMetaV1 from the EVM_DYNAMIC_INDEXER_PROFILES_JSON entry the
-// row's indexer_profile names. APIKeyEnv is the NAME of the env var holding the
-// key, never the key.
+// APIKeyEnv names the env var holding the key; the key itself is never stored.
 type evmIndexerMeta struct {
 	Enabled       bool
 	Provider      string
@@ -102,36 +83,21 @@ type evmChain struct {
 	registry *registry.Registry
 	deps     Deps
 
-	// builtinChainIDs marks the config-wired chains (Ethereum/BSC), which use
-	// the global Etherscan settings.
 	builtinChainIDs map[int64]bool
-	// dynamicIndexer is the resolved indexer profile per dynamic chain id.
-	dynamicIndexer map[int64]evmIndexerMeta
-	dynamicRuntime map[int64]dynamicEVMRuntime
-	// dynamicSweepResolver is the sweep signer a dynamic network composed while
-	// its resolved secret was in scope; the mnemonic itself is never retained.
+	dynamicIndexer  map[int64]evmIndexerMeta
+	dynamicRuntime  map[int64]dynamicEVMRuntime
+	// Composed while the network's secret was in scope; the mnemonic itself is never retained.
 	dynamicSweepResolver map[int64]*registryEVMSweepSourceSignerResolver
 
-	// canonicalRPC is the raw JSON-RPC client per chain id; the canonical runtime
-	// needs the chainevm.RPC capability the manager's wrapped client hides.
-	canonicalRPC map[int64]*eth_client.EthereumClient
-	// bundle is the composed canonical runtime, non-nil only after a successful
-	// Provision; until then the chain schedules nothing.
-	bundle *evmruntime.Bundle
-	// withdrawalWorker is built during Provision; nil unless outbound is enabled.
+	// Raw client: the manager's wrapped client hides the chainevm.RPC capability the runtime needs.
+	canonicalRPC     map[int64]*eth_client.EthereumClient
+	bundle           *evmruntime.Bundle
 	withdrawalWorker *evmoutbound.Worker
-	// sweepWorker is built during Provision; nil unless EVM_SWEEP_ENABLED.
-	sweepWorker *evmsweep.SweepWorker
-	// sweepNetworkIDs is the set of networks the sweep worker actually took, not
-	// the bundle's set: buildSweepWorker skips a network it cannot compose a lane
-	// for, and the published capability must not advertise those.
+	sweepWorker      *evmsweep.SweepWorker
+	// The networks the sweep worker took, not the bundle's: a skipped network must not advertise consolidation.
 	sweepNetworkIDs map[uuid.UUID]struct{}
 
-	// sweepAssetKeys are the asset keys the loaded policies name per network;
-	// the published sweep capability is ANDed with membership.
 	sweepAssetKeys map[uuid.UUID][]string
-	// assetRevisions is the allowlist revision every decoder this process
-	// composed is pinned to, per network; see pinAssetRevision.
 	assetRevisions map[uuid.UUID]int64
 }
 
@@ -150,8 +116,6 @@ func (c *evmChain) BlockchainIDs() []uuid.UUID {
 	}
 }
 
-// RuntimeBlockchainIDs reports the EVM networks with an initialized manager,
-// dynamic ones included and unconfigured built-ins excluded.
 func (c *evmChain) RuntimeBlockchainIDs() []uuid.UUID {
 	if c.registry == nil {
 		return nil
@@ -193,15 +157,12 @@ func (c *evmChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllocat
 	return allocators, nil
 }
 
-// Init wires Ethereum, BSC and the database-driven dynamic chains into a single
-// registry. The chain is enabled when at least one manager ends up registered.
 func (c *evmChain) Init(d Deps) (bool, error) {
 	if err := c.ApplyProcessMode(d.Mode); err != nil {
 		return false, err
 	}
 	sweepEnabled := c.cfg.Sweep.Enabled
 	if sweepEnabled && !c.cfg.CanonicalEnabled {
-		// With canonical off the lane would start, claim nothing and report success.
 		return false, errors.New(
 			"EVM_SWEEP_ENABLED=true requires EVM_CANONICAL_ENABLED=true: the sweep lane " +
 				"observes confirmed balances and settles against canonical ingestion",
@@ -218,8 +179,7 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	c.dynamicRuntime = make(map[int64]dynamicEVMRuntime)
 	c.canonicalRPC = make(map[int64]*eth_client.EthereumClient)
 
-	// Refused before any wallet manager can create custody metadata; re-checked
-	// after the dynamic rows load.
+	// Before any manager writes custody rows; re-checked once the dynamic networks load.
 	hasConfiguredBuiltins := c.cfg.EthereumMnemonic != "" || c.cfg.BSCMnemonic != ""
 	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, hasConfiguredBuiltins); err != nil {
 		return false, err
@@ -245,8 +205,6 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	return c.registry.HasEVMManagers(), nil
 }
 
-// requireCanonicalEVM is EVM's arm of requireCanonical: EVM networks are
-// optional, so a process composing none is not refused for a chain it never runs.
 func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
 	if !hasNetworks {
 		return nil
@@ -254,11 +212,6 @@ func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
 	return requireCanonical("EVM", canonicalEnabled, "EVM_CANONICAL_ENABLED")
 }
 
-// refuseMainnetEVMConsolidation keeps the consolidation lane off mainnet until
-// G3 (docs/V1-DEFINITION-OF-DONE.md) proves it through real composition, which
-// drops the signer and SLIP-44 data buildSweepWorker derives from. The message
-// names EVM_OUTBOUND_ENABLED too because refuseMainnetEVMOutboundWithoutSweep's
-// remedy would otherwise point back here.
 func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 	if !sweepEnabled || mode != config.ModeMainnet {
 		return nil
@@ -273,8 +226,7 @@ func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
 }
 
 func (c *evmChain) Tasks() []tasks.Task {
-	// The bundle is non-nil only after a successful Provision, so a mis-sequenced
-	// startup schedules nothing rather than half its ingestion.
+	// Nil until Provision succeeds, so a mis-sequenced startup schedules nothing rather than half its ingestion.
 	if c.bundle == nil {
 		return nil
 	}
@@ -288,8 +240,6 @@ func (c *evmChain) Tasks() []tasks.Task {
 	return out
 }
 
-// ValidateTasks proves the runtime owns one live, confirmation and watchdog task
-// per provisioned network plus one global history task, before any job is registered.
 func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.CanonicalEnabled {
 		return nil
@@ -341,29 +291,21 @@ func validateCanonicalEVMTasks(
 	return nil
 }
 
-// Provision composes and provisions the canonical EVM runtime. It runs after
-// Init (every manager and raw RPC client exists) and before any task starts.
-// It is fail-closed: missing provisioning rows or a misrouted endpoint return
-// an error and leave the chain on no tasks rather than partially live.
 func (c *evmChain) Provision(ctx context.Context) error {
 	if !c.cfg.CanonicalEnabled {
-		// The gate is requireCanonicalEVM in Init, scoped to configured networks;
-		// repeating it here would refuse an EVM chain with no networks at all.
+		// Init's requireCanonicalEVM is the gate; refusing here would also refuse an EVM chain with no networks.
 		return nil
 	}
 	networks, err := c.canonicalNetworks()
 	if err != nil {
 		return err
 	}
-	// Read before the first loader composes: every lane selects its assets
-	// between this read and the one at the end of Provision. The seeder only
-	// creates revision 1 where none exists, so it never moves the window.
+	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
 	revisionsBefore, err := evmAllowlistRevisions(ctx, c.deps.DB, networks)
 	if err != nil {
 		return err
 	}
-	// Testnet auto-seeds the per-network canonical rows. Mainnet requires an
-	// explicit, audited operator provisioning step.
+	// Mainnet rows come from an explicit, audited operator step, never from auto-seeding.
 	if c.cfg.Mode != config.ModeMainnet {
 		if err := provisioning.SeedEVMCanonical(ctx, c.deps.DB, c.canonicalSeedNetworks(), c.cfg.CanonicalRuntime.Owner); err != nil {
 			return fmt.Errorf("seed canonical EVM config: %w", err)
@@ -392,9 +334,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Withdrawals spend only the treasury and deposits land on per-index
-	// addresses, so mainnet outbound without a consolidation lane strands every
-	// payout. Deposit-only mainnet is allowed.
 	if err := refuseMainnetEVMOutboundWithoutSweep(
 		outboundEnabled, sweepWorker != nil, c.cfg.Mode); err != nil {
 		return err
@@ -431,8 +370,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	return nil
 }
 
-// evmAllowlistRevisions reads the activated allowlist revision of every
-// canonical network this process is composing.
 func evmAllowlistRevisions(
 	ctx context.Context, db *gorm.DB, networks []evmruntime.Network,
 ) (map[uuid.UUID]int64, error) {
@@ -447,10 +384,7 @@ func evmAllowlistRevisions(
 	return revisions, nil
 }
 
-// refuseMainnetEVMOutboundWithoutSweep keeps mainnet withdrawals closed unless a
-// consolidation lane is actually composed. The condition is the composed worker,
-// not EVM_SWEEP_ENABLED: every reachability gate is checked while building the
-// lane, and a flag without a lane is a treasury nothing refills.
+// Keyed on the composed worker, not EVM_SWEEP_ENABLED: a flag without a lane refills nothing.
 func refuseMainnetEVMOutboundWithoutSweep(
 	outboundEnabled, sweepComposed bool, mode config.Mode,
 ) error {
@@ -464,9 +398,7 @@ func refuseMainnetEVMOutboundWithoutSweep(
 	return nil
 }
 
-// evmSweepSignerRouter dispatches a source-signer request to the resolver of
-// the network it names. Each network has its own mnemonic and coin type; another
-// network's resolver could succeed with a key derived from the wrong mnemonic.
+// Routes by network: another network's resolver could succeed with a key from the wrong mnemonic.
 type evmSweepSignerRouter struct {
 	resolvers map[uuid.UUID]evmsweep.SourceSignerResolver
 }
@@ -490,10 +422,6 @@ func (router evmSweepSignerRouter) ResolveSourceSigner(
 	return resolver.ResolveSourceSigner(ctx, identity)
 }
 
-// buildSweepWorker composes the EVM consolidation lane; (nil, nil, nil) when
-// EVM_SWEEP_ENABLED is unset. The returned set is the networks the worker took,
-// which is neither the configured set nor the bundle's: a network whose lane
-// cannot compose is skipped, and the public capability must name the survivors.
 func (c *evmChain) buildSweepWorker(
 	ctx context.Context,
 	feePolicies map[int64]evmoutbound.NetworkPolicy,
@@ -503,9 +431,6 @@ func (c *evmChain) buildSweepWorker(
 	}
 
 	managers := c.registry.GetEVMManagers()
-	// EVM is the one family whose policy set spans several networks, so the
-	// binding is per network: each row is matched to the chain_id its signed
-	// bytes will carry, which is the key a sweep claim resolves a policy by.
 	bindings := make(map[uuid.UUID]sweepNetworkBinding, len(managers))
 	policyNetworks := make([]uuid.UUID, 0, len(managers))
 	for chainID, manager := range managers {
@@ -530,9 +455,7 @@ func (c *evmChain) buildSweepWorker(
 	resolvers := make(map[uuid.UUID]evmsweep.SourceSignerResolver, len(managers))
 	networks := make([]evmsweep.SweepWorkerNetwork, 0, len(managers))
 	composed := make(map[uuid.UUID]struct{}, len(managers))
-	// One misconfigured network must not suppress the others' lane; a skipped
-	// chain is logged at ERROR. If nothing composes the worker is refused: a lane
-	// with no networks reports success and consolidates nothing.
+	// One misconfigured network must not stop the others' lane, so it is skipped and logged at ERROR.
 	skipped := make(map[int64]error, len(managers))
 	skip := func(chainID int64, reason error) {
 		skipped[chainID] = reason
@@ -546,7 +469,6 @@ func (c *evmChain) buildSweepWorker(
 			skip(chainID, fmt.Errorf("no raw node client"))
 			continue
 		}
-		// The sweep planner prices its transfers with the outbound fee model.
 		feePolicy, ok := feePolicies[chainID]
 		if !ok {
 			skip(chainID, errors.New(
@@ -554,8 +476,6 @@ func (c *evmChain) buildSweepWorker(
 					"model, so EVM_OUTBOUND_POLICIES_JSON must cover this chain"))
 			continue
 		}
-		// A dynamic network composed its resolver during Init while its secret
-		// was in scope; a built-in derives one here from the process config.
 		resolver, ok := c.dynamicSweepResolver[chainID]
 		if !ok {
 			mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
@@ -600,7 +520,6 @@ func (c *evmChain) buildSweepWorker(
 	}
 
 	if len(networks) == 0 {
-		// Carry every chain's own reason so an operator can act on it.
 		chainIDs := make([]int64, 0, len(skipped))
 		for chainID := range skipped {
 			chainIDs = append(chainIDs, chainID)
@@ -629,8 +548,7 @@ func (c *evmChain) buildSweepWorker(
 	return worker, composed, nil
 }
 
-// sweepTaskConfig is the one place the lane's schedule is derived, so Tasks and
-// the worker bounds cannot disagree.
+// The only place the lane's schedule is derived, so Tasks and the worker bounds cannot disagree.
 func (c *evmChain) sweepTaskConfig() evmsweep.SweepTaskConfig {
 	owner := c.cfg.CanonicalRuntime.Owner
 	if owner == "" {
@@ -644,9 +562,6 @@ func (c *evmChain) sweepTaskConfig() evmsweep.SweepTaskConfig {
 	}
 }
 
-// sweepKeyMaterial returns a built-in chain's mnemonic, passphrase and BIP-44
-// coin type. Dynamic networks compose their resolver during Init instead, so
-// their resolved signer profile is never retained.
 func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
 	switch chainID {
 	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
@@ -657,9 +572,6 @@ func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
 	return "", "", utils.EthereumCoinType
 }
 
-// evmSweepPlanningViews binds one node to the four read-only views the lane's
-// front half needs; the split is by capability, so an observation path cannot
-// reach a signing call.
 func evmSweepPlanningViews(
 	blockchainID uuid.UUID,
 	chainID int64,
@@ -697,7 +609,6 @@ func evmSweepPlanningViews(
 	}, nil
 }
 
-// resolveEVMSweepWorker wraps a sweep-composition failure; it stops the chain.
 func resolveEVMSweepWorker(
 	worker *evmsweep.SweepWorker, networkIDs map[uuid.UUID]struct{}, err error,
 ) (*evmsweep.SweepWorker, map[uuid.UUID]struct{}, error) {
@@ -707,8 +618,6 @@ func resolveEVMSweepWorker(
 	return worker, networkIDs, nil
 }
 
-// buildWithdrawalWorker binds each initialized EVM manager's node client and
-// treasury signer to the durable outbound state machine.
 func (c *evmChain) buildWithdrawalWorker(policies map[int64]evmoutbound.NetworkPolicy) (*evmoutbound.Worker, error) {
 	store, err := evmoutbound.NewStore(c.deps.DB)
 	if err != nil {
@@ -743,8 +652,6 @@ func (c *evmChain) buildWithdrawalWorker(policies map[int64]evmoutbound.NetworkP
 	}, networks)
 }
 
-// withdrawalTasks are the four recurring outbound jobs; the two that touch a
-// node run at the faster pace.
 func (c *evmChain) withdrawalTasks() []tasks.Task {
 	slow, fast := tasks.Pace(c.cfg.Outbound.PollInterval)
 	broadcast, reconciliation := fast, fast
@@ -758,8 +665,6 @@ func (c *evmChain) withdrawalTasks() []tasks.Task {
 	}
 }
 
-// ActivationHook is attached to the deposit-wallet allocation transaction by
-// the composition root; nil unless the canonical runtime is provisioned.
 func (c *evmChain) ActivationHook() walletallocation.ActivationHook {
 	if c.bundle == nil {
 		return nil
@@ -767,10 +672,6 @@ func (c *evmChain) ActivationHook() walletallocation.ActivationHook {
 	return c.bundle.ActivationHook()
 }
 
-// PublicAssetCapabilities reports the workflows the provisioned runtime backs,
-// per network: buildSweepWorker skips a network whose lane cannot compose, so a
-// chain-wide answer would advertise consolidation for exactly the networks the
-// selectors never see. The allowlist revision is per network for the same reason.
 func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil || !c.bundle.Ready() {
 		return nil
@@ -788,9 +689,7 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 				NetworkID:         networkID,
 				Standard:          standard,
 				AllowlistRevision: c.assetRevisions[networkID],
-				// The scanner adopts console admissions in-process; the public
-				// API must follow it or every asset on the network goes dark
-				// until a restart the operator was told is no longer needed.
+				// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
 				LiveRevision:      live[networkID],
 				DepositEnabled:    true,
 				WithdrawalEnabled: c.withdrawalWorker != nil,
@@ -802,8 +701,6 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 	return capabilities
 }
 
-// canonicalNetworks assembles one runtime.Network per initialized EVM manager;
-// it fails closed if any dependency is missing.
 func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 	managers := c.registry.GetEVMManagers()
 	networks := make([]evmruntime.Network, 0, len(managers))
@@ -836,7 +733,6 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 	return networks, nil
 }
 
-// canonicalSeedNetworks maps the initialized managers to the testnet seeder input.
 func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 	managers := c.registry.GetEVMManagers()
 	out := make([]provisioning.Network, 0, len(managers))
@@ -855,8 +751,7 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 	return out
 }
 
-// canonicalProviderName is the stable, human-readable provenance label recorded
-// on each canonical network's scanner lease and checkpoint.
+// Recorded on scanner leases and checkpoints; keep it stable per network.
 func (c *evmChain) canonicalProviderName(chainID int64) string {
 	if dynamic, ok := c.dynamicRuntime[chainID]; ok {
 		return dynamic.provider
@@ -872,10 +767,6 @@ func (c *evmChain) canonicalProviderName(chainID int64) string {
 	return "evm-" + strconv.FormatInt(chainID, 10)
 }
 
-// canonicalEtherscanClient builds the bounded Etherscan V2 history client, which
-// also backs the terminal-watermark verifier. Built-in chains use the global
-// settings; dynamic chains name an indexer_profile. A missing API key is refused
-// so history can never silently no-op.
 func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, error) {
 	baseURL, apiKey, rps := c.cfg.EtherscanBaseURL, c.cfg.EtherscanAPIKey, c.cfg.EtherscanRPS
 	dynamic := !c.builtinChainIDs[chainID]
@@ -907,10 +798,6 @@ func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, e
 	return etherscan.NewClient(baseURL, apiKey, rps, nil), nil
 }
 
-// selectCanonicalTerminalVerifier resolves the operator-approved terminal
-// verifier. An empty selection is refused rather than defaulted: marking history
-// terminal is a money-safety decision, and the only shipped verifier proves
-// boundary-block availability, not index completeness.
 func selectCanonicalTerminalVerifier(
 	kind string, client historyevm.BoundaryBlockClient, mode config.Mode,
 ) (historyevm.TerminalVerifier, error) {
@@ -918,11 +805,7 @@ func selectCanonicalTerminalVerifier(
 	case "":
 		return nil, errors.New("EVM_CANONICAL_ENABLED requires an explicit EVM_CANONICAL_TERMINAL_VERIFIER; refusing to mark history terminal without an operator-approved verifier")
 	case "provider_boundary_block":
-		// On mainnet this verifier may not certify completion: it proves the
-		// provider serves the frozen boundary block, not that its account/logs
-		// index is complete through it, and nothing re-runs a completed wallet,
-		// so an omitted deposit would be missed permanently. The activation stays
-		// incomplete and lands in operator attention instead.
+		// Mainnet: nothing re-runs a completed wallet, so an unproven completion would miss a deposit forever.
 		if mode == config.ModeMainnet {
 			return historyevm.NewUnprovableTerminalVerifier(
 				"provider_boundary_block",
@@ -937,9 +820,6 @@ func selectCanonicalTerminalVerifier(
 	}
 }
 
-// builtinEVMSpec is what tells the two built-in networks apart: the name their
-// refusals carry, the identities the mapping tests pin, and the process
-// settings each one reads.
 type builtinEVMSpec struct {
 	name          string
 	chainID       int64
@@ -979,10 +859,7 @@ func (c *evmChain) addBSC(d Deps) error {
 	})
 }
 
-// addBuiltinEVM dials one built-in network, proves the node serves its chain
-// id before any custody row is written, admits the signer binding and
-// registers the wallet manager. A wrong node is refused as
-// builtinEVMNodeAdmissionError so a caller can tell it from a custody refusal.
+// Proves the node's chain id before any custody row is written.
 func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
 	if err != nil {
@@ -1075,8 +952,6 @@ func getBSCChainID(network models.BSCNetwork) int64 {
 	return 56
 }
 
-// The optional composition interfaces are discovered by type assertion, so a
-// signature drift would silently drop the runtime; these make it a build failure.
 var (
 	_ Chain                          = (*evmChain)(nil)
 	_ TaskProvider                   = (*evmChain)(nil)
@@ -1091,11 +966,7 @@ var (
 	_ TokenDescriberProvider         = (*evmChain)(nil)
 )
 
-// SweepSessionOpeners hands the console the lane's own session tick under
-// every EVM network the lane composed; nil when EVM_SWEEP_ENABLED is unset.
-// ponytail: one SweepWorker drives every EVM network, so "sweep now" on one
-// of them ticks them all, exactly as the scheduler does each poll interval;
-// scope QueueDueEVMSessions to one network if that side effect ever matters.
+// One worker drives every EVM network, so "sweep now" on one of them ticks them all.
 func (c *evmChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	if c.sweepWorker == nil {
 		return nil
@@ -1107,9 +978,6 @@ func (c *evmChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	return openers
 }
 
-// LiveRevisions hands the console each network scanner's current allowlist
-// revision, so an admission can report whether this process already decodes
-// the token.
 func (c *evmChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	if c.bundle == nil {
 		return nil
@@ -1117,10 +985,6 @@ func (c *evmChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	return c.bundle.LiveRevisions()
 }
 
-// TokenDescribers hands the console an ERC-20 describer per network, over the
-// same raw JSON-RPC client the canonical scanner reads with. Init dials the
-// clients before the chain joins a.Chains; nil guards the alternate
-// composition roots that never called Init.
 func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 	if c.registry == nil {
 		return nil

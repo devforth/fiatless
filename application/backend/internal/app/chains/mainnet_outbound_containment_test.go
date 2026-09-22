@@ -12,16 +12,6 @@ import (
 	"fiatless/internal/xrploutbound"
 )
 
-// These tests pin the A0 containment refusals (docs/V1-DEFINITION-OF-DONE.md):
-// while a chain's withdrawal lane has verified double-pay or strand defects —
-// or no consolidation lane to fund the treasury it spends from — enabling
-// outbound on MAINNET must refuse startup. Deposit-only mainnet composes.
-//
-// Each refusal must be REMOVED in the same commit that completes that chain's
-// A0 work, and these tests deleted or inverted with it. Each case also proves
-// the gate is not stuck shut: off-mainnet the same configuration proceeds past
-// the refusal (and fails later for the unrelated reason the fixture provides
-// no wallet manager or node client).
 func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 	type result struct {
 		err error
@@ -29,8 +19,7 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 	cases := []struct {
 		name string
 		run  func(mode config.Mode, enabled bool) result
-		// nextGateError is the post-refusal error the testnet+enabled probe
-		// hits, proving execution moved PAST the mainnet arm.
+		// The error the testnet probe hits next, proving it got past the mainnet arm.
 		nextGateError string
 	}{
 		{
@@ -72,8 +61,6 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Mainnet + outbound enabled: refused, and the message says why
-			// and where the exit is.
 			got := tc.run(config.ModeMainnet, true)
 			if got.err == nil || !strings.Contains(got.err.Error(), "refused on mainnet") {
 				t.Fatalf("mainnet outbound must refuse startup, got %v", got.err)
@@ -82,15 +69,11 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 				t.Fatalf("refusal must name its removal criterion, got %v", got.err)
 			}
 
-			// Mainnet deposit-only: allowed (Bitcoin's rule — leaving coins
-			// where they landed is the operator's cost decision).
 			got = tc.run(config.ModeMainnet, false)
 			if got.err != nil {
 				t.Fatalf("mainnet deposit-only must compose, got %v", got.err)
 			}
 
-			// Off-mainnet the gate opens: same enabled config proceeds past
-			// the refusal to the fixture's genuine next failure.
 			got = tc.run(config.ModeTestnet, true)
 			if got.err == nil || strings.Contains(got.err.Error(), "refused on mainnet") {
 				t.Fatalf("testnet outbound must pass the mainnet gate, got %v", got.err)
@@ -102,8 +85,6 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 	}
 }
 
-// The EVM decision is a pure function because its inputs (the resolved policy
-// switch and the composed sweep worker) are computed mid-Provision.
 func TestMainnetEVMOutboundContainmentRefusal(t *testing.T) {
 	if err := refuseMainnetEVMOutboundWithoutSweep(
 		true, false, config.ModeMainnet); err == nil ||
@@ -118,8 +99,6 @@ func TestMainnetEVMOutboundContainmentRefusal(t *testing.T) {
 		true, false, config.ModeTestnet); err != nil {
 		t.Fatalf("testnet EVM outbound must pass the gate, got %v", err)
 	}
-	// The gate opens on the COMPOSED lane, which is the whole point: a treasury
-	// that something refills may be spent from.
 	if err := refuseMainnetEVMOutboundWithoutSweep(
 		true, true, config.ModeMainnet); err != nil {
 		t.Fatalf("mainnet EVM outbound with a composed sweep lane must compose, got %v", err)

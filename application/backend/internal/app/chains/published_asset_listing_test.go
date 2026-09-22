@@ -18,27 +18,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// # Why these tests read the LISTING and not the chain struct
-//
-// R0's first item is a promise the API makes to a merchant, and
-// `GET /api/v1/assets` is the only place it makes one: every other capability
-// surface is a refusal, visible only to a caller who already tried. The public
-// handler serialises SQLExternalAPIStore.ListAssets into `capabilities.deposit`
-// unchanged (internal/routes/publicapi/types.go, toAssetResponse), so that
-// record IS the published answer.
-//
-// Asserting `chain.PublicAssetCapabilities()` instead proves only that the chain
-// module holds the right opinion. Between that opinion and the merchant sit
-// CollectPublicAssetCapabilities, NewSQLExternalAPIStore's keying by
-// (network, standard), and the intersection with the persisted
-// chain_asset_states flags — three places where a `false` can be lost, and one
-// of them (the intersection) reads a column an operator can set to true with one
-// audited command. These tests seed exactly that: the database says the deposit
-// is enabled, and the published listing must still say it is not.
-
-// listPublishedAssetCapabilities returns what a merchant polling
-// `GET /api/v1/assets` would be told, keyed by standard, built through the same
-// two calls NewRouter makes.
+// Asserts the published listing, not the chain module: three layers in between can lose a false.
 func listPublishedAssetCapabilities(
 	t *testing.T, store *repositories.SQLExternalAPIStore,
 ) map[models.AssetStandard]repositories.ExternalAssetRecord {
@@ -59,9 +39,7 @@ func listPublishedAssetCapabilities(
 	return published
 }
 
-// requireStoredAssetCapabilities asserts the DURABLE half of the intersection,
-// so a listing that publishes `false` is known to be overriding a database that
-// says `true` rather than agreeing with one that also says no.
+// Proves the database says true, so a published false is an override, not agreement.
 func requireStoredAssetCapabilities(
 	t *testing.T, db *gorm.DB, assetID uuid.UUID, deposit, withdraw bool,
 ) {
@@ -83,29 +61,15 @@ func requireStoredAssetCapabilities(
 	}
 }
 
-// TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit is R0 item 1 for
-// XRPL, proved where the promise is actually made and through a real startup.
-//
-// An XRPL account cannot receive an IOU until it holds a trust line to that
-// (currency, issuer), and nothing in this process creates one for a deposit
-// wallet: allocation derives an address and stops. So the listing must not offer
-// the deposit however the operator configured the asset — and the operator here
-// configures it as hard as the audited command allows, enabling the asset with
-// `deposit_enabled = true`.
-//
-// The withdrawal assertion is what keeps this non-vacuous. The same record has
-// to publish `withdraw: true`, so a store that simply returned zero capabilities
-// would fail — which is the shape the original bug took in reverse.
+// The withdraw: true assertion keeps this non-vacuous: a store publishing nothing fails it.
 func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
 
-	// A real envconfig -> Init -> Provision, which seeds allowlist revision 1.
 	running := provisionedXRPLChain(t, db, nodeURL, nil)
 
-	// ── The operator admits an issued currency and enables its deposit ───────
 	admitted := admitIssuedCurrency(t, db, networkID, "USD")
 	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{
 		BlockchainID: networkID, ChainAssetID: admitted.ChainAssetID,
@@ -117,13 +81,7 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 	}
 	requireStoredAssetCapabilities(t, db, admitted.ChainAssetID, true, true)
 
-	// ── The RUNNING process publishes nothing for the network ───────────────
-	//
-	// Admission adopts the superseding revision onto every chain_asset_states
-	// row in the same transaction, so this process — pinned to revision 1 — can
-	// decode none of them. Both money commands already refuse on exactly that
-	// comparison; a listing that kept advertising deposits here would promise
-	// addresses every subsequent request rejects.
+	// Admission moves every asset to a new revision, which this process (pinned to 1) cannot decode.
 	pinned := capabilityFor(t, running, models.AssetStandardNative).AllowlistRevision
 	for standard, record := range listPublishedAssetCapabilities(t, storeFor(t, db, running)) {
 		if record.DepositEnabled || record.WithdrawEnabled || record.SweepEnabled {
@@ -134,7 +92,6 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 		}
 	}
 
-	// ── One controlled restart pins the new revision ────────────────────────
 	restarted := provisionedXRPLChain(t, db, nodeURL, nil)
 	published := listPublishedAssetCapabilities(t, storeFor(t, db, restarted))
 
@@ -162,23 +119,9 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 	}
 }
 
-// splListingMint is a valid 32-byte base58 Solana mint. The asset key, standard
-// and identity are derived from it by the production identity builder rather
-// than spelled out, so this fixture cannot drift from what admission writes.
 const splListingMint = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
-// TestThePublishedListingNeverAdvertisesASolanaSPLDeposit is the same proof for
-// Solana, whose SPL balances live in associated token accounts that must exist
-// and be rent-funded before a transfer can land. Nothing in this process creates
-// one for a deposit wallet, so the advertised address would reject every payment.
-//
-// SCOPE: the chain module here is a struct literal, because this package has no
-// fake for the Solana RPC surface canonical provisioning reads — the same gap
-// public_asset_admission_test.go records against R0 item 5. What is proved is
-// the PUBLISHED value: the database enables the SPL deposit and the listing a
-// merchant reads still refuses it. What is not proved is that a real Solana
-// startup produces this chain module; TestSolanaAdvertisesSPLExactlyAsFarAsThe-
-// LaneReaches covers the mapping and no test yet covers the startup.
+// Scope: the chain module is a struct literal (no Solana RPC fake here); only the published value is proved.
 func TestThePublishedListingNeverAdvertisesASolanaSPLDeposit(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -222,9 +165,7 @@ func TestThePublishedListingNeverAdvertisesASolanaSPLDeposit(t *testing.T) {
 	}
 }
 
-// seedSolanaSPLAsset admits one SPL asset with every persisted capability an
-// operator can grant, at the same allowlist revision seedAdmissionNetwork wrote,
-// so the only thing that can close its deposit is the runtime capability.
+// Every persisted capability granted, so only the runtime capability can close the deposit.
 func seedSolanaSPLAsset(t *testing.T, db *gorm.DB, networkID uuid.UUID) uuid.UUID {
 	t.Helper()
 

@@ -19,9 +19,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// composedChain is what a family's fixture hands back: the pieces the
-// composition root wires together, taken from a chain that provisioned for
-// real. Nothing here is constructed by the test.
 type composedChain struct {
 	networkID  uuid.UUID
 	hook       walletallocation.ActivationHook
@@ -29,17 +26,6 @@ type composedChain struct {
 	history    func(context.Context) error
 }
 
-// TestAllocatingAWalletEnqueuesAndCompletesItsHistory is R1's new-wallet half,
-// for every family, through production composition end to end.
-//
-// The chain is the whole path a merchant's first deposit address takes: the
-// allocation worker claims the queued wallet, the family's own allocator
-// derives the address, and the ActivationHook enqueues an H-bounded history job
-// inside that same transaction. If any link is missing the wallet still becomes
-// active and still returns an address to the merchant — it simply stays at
-// history_sync_status='pending' forever, every consolidation query skips it, and
-// nothing errors. On Bitcoin that means its coins are never swept into the
-// treasury and therefore never spendable by any withdrawal.
 func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 	for _, testCase := range []struct {
 		name  string
@@ -54,9 +40,7 @@ func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			chain := testCase.build(t, db)
-			// The address type the merchant asks for is the one this family's own
-			// allocator serves; a fixture that named it separately could name one
-			// no allocator claims, and the wallet would never leave 'queued'.
+			// Taken from the family's own allocator: a type no allocator claims never leaves 'queued'.
 			var requested string
 			for _, allocator := range chain.allocators {
 				if allocator.NetworkID() == chain.networkID {
@@ -68,8 +52,6 @@ func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 			}
 			walletID := seedQueuedDepositWalletFor(t, db, chain.networkID, requested)
 
-			// The real allocation worker over the chain's own allocators and the
-			// chain's own activation hook, composed exactly as the root does.
 			store, err := walletallocation.NewSQLStore(db, chain.hook)
 			if err != nil {
 				t.Fatalf("compose the allocation store: %v", err)
@@ -106,10 +88,6 @@ func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 					"merchant has an address, and its history will never run")
 			}
 
-			// Then the composed history task drains them. The wallet has no
-			// history at all, which is the case worth proving: it is the one where
-			// "the lane ran and found nothing" and "the lane never ran" produce
-			// the same visible state.
 			for cycle := 0; cycle < 4; cycle++ {
 				if err := chain.history(ctx); err != nil {
 					t.Fatalf("history cycle %d: %v", cycle, err)
@@ -124,16 +102,7 @@ func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 					"requires 'completed', so this address would never be swept",
 					deposit.HistorySyncStatus)
 			}
-			// And the FLOOR the completion rests on. Allocation records the position
-			// it activated the address at, because nothing on chain can predate the
-			// address's own creation — that is what makes the range below it empty
-			// by construction rather than merely unsearched, and it is the only
-			// reason a newest-first provider's short page may be believed here.
-			//
-			// Asserted on the write side because the adapters now REFUSE to certify
-			// a wallet without one: if allocation stopped recording it, every one of
-			// these wallets would fail its history instead, and the failure would
-			// look like a provider problem.
+			// The floor completion rests on; without it the adapters refuse to certify the wallet.
 			var floor *int64
 			if err := db.Raw(
 				`SELECT history_floor_position FROM deposit_wallets WHERE id = ?`,
@@ -153,9 +122,6 @@ func TestAllocatingAWalletEnqueuesAndCompletesItsHistory(t *testing.T) {
 	}
 }
 
-// seedQueuedDepositWalletFor creates the row a merchant's create-wallet request
-// leaves behind: queued, with the network's native asset requested, and no
-// address yet. Allocation is what turns it into one.
 func seedQueuedDepositWalletFor(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, requestedAddressType string,
 ) uuid.UUID {
@@ -188,11 +154,6 @@ func seedQueuedDepositWalletFor(
 	}
 	return walletID
 }
-
-// The five builders below reuse the same fixtures the pre-cutover table uses.
-// Each one runs the family's real startup and hands back only what the
-// composition root reads off a chain module: its activation hook, its
-// allocators, and the history task in its published schedule.
 
 func composedBitcoinChain(t *testing.T, db *gorm.DB) composedChain {
 	t.Helper()

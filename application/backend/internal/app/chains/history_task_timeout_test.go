@@ -13,9 +13,6 @@ import (
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 )
 
-// TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt is the positive half:
-// with the knob unset, each family registers a deadline strictly greater than
-// an attempt plus the budget for recording its outcome.
 func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
 	defaults := historybackfill.DefaultConfig()
 	floor := defaults.AttemptTimeout + defaults.ShutdownBudget
@@ -52,11 +49,6 @@ func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {
 		requireDerivedTaskTimeout(t, historyTaskTimeoutOf(t, chain), floor)
 	})
 
-	// EVM and Tron were missing while this test was already called
-	// "EveryFamily" — three of five. Every family composes its history loop
-	// inside the runtime bundle now, so there is no historyTask() method whose
-	// absence would be noticed; historyTaskTimeoutOf reads the published
-	// schedule instead, which is what the scheduler receives.
 	t.Run("evm", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)
@@ -88,15 +80,7 @@ func requireDerivedTaskTimeout(t *testing.T, timeout, floor time.Duration) {
 	}
 }
 
-// historyTaskTimeoutOf reads the timeout from the COMPOSED task list rather than
-// from a chain field.
-//
-// Every family builds its history loop inside the runtime bundle with a private
-// timeout, so there is no historyTask() to read — which is why two were missing
-// from a test already named "EveryFamily". Going through Tasks() is also the
-// better assertion: it is the value the scheduler actually receives, so a
-// timeout correct on the chain struct but lost on the way to registration would
-// still fail here.
+// Reads the composed task list: that is what the scheduler receives.
 func historyTaskTimeoutOf(t *testing.T, chain TaskProvider) time.Duration {
 	t.Helper()
 	var found []string

@@ -21,48 +21,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts is G2 item 5.
-//
-// The treasury is materialized by Init, on every process, with no lock and no
-// leader election. Two things therefore have to be true and neither had a
-// fixture:
-//
-//	under replicas   N processes starting at once must leave ONE custody root
-//	                 and ONE main wallet row, and every one of them must agree
-//	                 on which
-//	across restarts  a process that starts again must adopt exactly what the
-//	                 last one left, never mint a second identity beside it
-//
-// The failure this guards is not an error — it is a duplicate. A second
-// wallet_meta for the same chain restarts deposit-address indexing at 0, so
-// every address already issued to a customer stops being derivable by the
-// process that owns the row, silently. Money sent to those addresses is neither
-// swept nor spendable, and nothing reports a fault.
-//
-// WHICH LAYER HOLDS IT. Not the derived uuid.NewSHA1 identity: replacing it with
-// uuid.New() leaves every assertion here green. PostgreSQL holds it — one unique
-// root per chain — and the Go side only decides whether the loser ADOPTS the
-// winner or refuses to start. Both are asserted separately below: the constraint
-// by a probe that names it, the adoption by a loser that really lost.
-//
-// AND RACING GOROUTINES DOES NOT PRODUCE ONE. Eight of them, with the barrier
-// moved to sit immediately before the materialization call and the key
-// derivation hoisted out, still never collided: the first replica commits in
-// well under the goroutine wake-up skew, so every other one's opening read
-// already sees the row. Deleting the recovery arm outright left that version
-// green across three runs — a concurrency test that never ran the concurrent
-// path. The loser here is constructed instead, by holding the winner's row
-// uncommitted, and the same deletion now fails naming
-// uq_wallet_meta_blockchain.
+// Postgres holds one root per chain; the Go side only decides whether the loser adopts or refuses.
 func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
 	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
 
-	// Everything the materialization needs, derived once. Init derives the same
-	// values internally; hoisting them here is what lets the losing replica below
-	// enter EnsureInit with nothing but the database in front of it.
 	probe := configureBitcoinChain(t, bitcoinUnreachableNode,
 		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
 	treasury, derivationPath := deriveBitcoinTreasury(t, probe, config.ModeTestnet)
@@ -91,8 +56,6 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 	}
 	assertSecondCustodyRootIsRefused(t, db, networkID)
 
-	// A restart: a brand-new chain, new manager, new repository handle, same
-	// database. It must adopt what is there rather than mint beside it.
 	restarted := newBitcoinContainmentChain(t, db, config.ModeTestnet, bitcoinUnreachableNode,
 		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
 	if restartedMeta := assertOneBitcoinCustodyRoot(
@@ -101,9 +64,6 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 			restartedMeta, metaID)
 	}
 
-	// And the deposit address the restarted process allocates continues the same
-	// index space. A second root would restart it at 0 and re-issue an address
-	// that already belongs to somebody.
 	wallet, err := restarted.manager.CreateWalletWithID(context.Background(), uuid.New())
 	if err != nil {
 		t.Fatalf("allocate a deposit wallet after the restart: %v", err)
@@ -119,30 +79,7 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 	}
 }
 
-// TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost is the one cell
-// where the address form and the concurrency dimension have to cross to say
-// anything at all, and the reason the four same-form races above are not the
-// whole story.
-//
-// # Why the sequential refusal does not cover it
-//
-// TestChangingTheBitcoinAddressTypeIsRefusedOnceWalletsExist proves a changed
-// BITCOIN_WALLET_ADDRESS_TYPE is refused against a COMMITTED root, and it is
-// refused by EnsureInit's pre-check: the lookup by blockchain id finds a root
-// whose address differs from the one this configuration derives, and says so.
-//
-// That pre-check is BLIND during a race. Under READ COMMITTED a replica cannot
-// see the winner's uncommitted row, so it sails past the pre-check and inserts.
-// The only thing standing between this deployment and adopting a custody root
-// derived under a different BIP purpose is that the recovery lookup after the
-// duplicate is keyed by ADDRESS as well as by chain. Key it by chain alone —
-// which reads like an obvious simplification, since there is only ever one root
-// per chain — and every same-form test above stays green while a p2tr process
-// adopts a p2pkh treasury, allocates BIP-86 addresses under it, and hands
-// customers addresses whose coins the recorded custody identity cannot sign for.
-//
-// The forms are chosen for distance: legacy m/n… against taproot tb1p…, so an
-// adoption cannot be mistaken for a match on a shared prefix.
+// Under READ COMMITTED the pre-check misses the winner's row; only the address-keyed recovery lookup refuses.
 func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -156,9 +93,6 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2tr"})
 	loserTreasury, _ := deriveBitcoinTreasury(t, loserChain, config.ModeTestnet)
 
-	// The fixture's own premise, asserted rather than assumed: if the two forms
-	// ever derived the same address this would quietly become a same-form race
-	// and pass for a reason that has nothing to do with what it claims.
 	if winnerTreasury == loserTreasury {
 		t.Fatalf("both forms derive treasury %s; this is not a cross-form race",
 			winnerTreasury)
@@ -173,8 +107,6 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 			"recorded custody identity is the BIP-44 treasury, so those coins are "+
 			"unspendable by anything the deployment can produce", winnerTreasury)
 	}
-	// Refused by the uniqueness rule, named — not by an unreachable node, a bad
-	// DSN, or any other error that would also be non-nil here.
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" ||
 		!strings.Contains(pgErr.ConstraintName, "wallet_meta") {
@@ -182,8 +114,6 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 			"uniqueness refusal", err)
 	}
 
-	// And the winner's root is intact and alone: the loser must not have left a
-	// second one, nor overwritten the first.
 	var (
 		roots  int64
 		stored string
@@ -199,9 +129,6 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 			"want exactly the p2pkh winner %s", roots, stored, winnerTreasury)
 	}
 
-	// The winning form's own process then starts normally against it, which is
-	// what makes the refusal a refusal of the WRONG replica rather than of
-	// startup in general.
 	if err := initBitcoinChain(winnerChain, db, config.ModeTestnet); err != nil {
 		t.Fatalf("the p2pkh process that won the race could not start: %v", err)
 	}
@@ -212,20 +139,8 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 	}
 }
 
-// awaitBlockedInsert waits until the losing replica is actually parked on the
-// unique index. Without it the commit could land before the loser's INSERT is
-// even issued, and the loser would take the already-exists path instead — the
-// same vacuous test with a longer setup.
-//
-// fragment narrows the match to the contended statement — "wallet_meta" for
-// the custody-root race, `"wallets"` (quoted, so it cannot also match
-// "deposit_wallets") for the reserved-wallet race — so a session blocked on
-// an unrelated table does not satisfy this one.
-//
-// It logs the wait event it found, so a passing run carries evidence that
-// contention HAPPENED rather than only that two goroutines finished. The
-// database is scoped to this test's own clone: pg_stat_activity is cluster-wide,
-// and another test's blocked session would otherwise satisfy this one.
+// Waits until the loser is parked on the unique index, or the commit could beat its INSERT.
+// pg_stat_activity is cluster-wide, so the match is scoped to this test's database.
 func awaitBlockedInsert(t *testing.T, db *gorm.DB, fragment string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -254,10 +169,7 @@ func awaitBlockedInsert(t *testing.T, db *gorm.DB, fragment string) {
 		"not held uncommitted and this proves nothing about the losing path", fragment)
 }
 
-// assertSecondCustodyRootIsRefused probes the layer that actually holds the
-// invariant. It names the constraint rather than accepting any error: an INSERT
-// refused for a mistyped column would pass a test that only checked "the
-// database said no", and would go on passing after the constraint was dropped.
+// Names the constraint: a mistyped column is also refused and would hide a dropped constraint.
 func assertSecondCustodyRootIsRefused(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	err := db.Exec(`
@@ -278,8 +190,6 @@ func assertSecondCustodyRootIsRefused(t *testing.T, db *gorm.DB, networkID uuid.
 	}
 }
 
-// assertOneBitcoinCustodyRoot is the durable half: whatever the processes
-// believe, the database must hold exactly one root and one main wallet.
 func assertOneBitcoinCustodyRoot(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, treasury string,
 ) uuid.UUID {
@@ -319,20 +229,9 @@ func assertOneBitcoinCustodyRoot(
 	return row.MetaID
 }
 
-// bitcoinUnreachableNode is a node URL that resolves and never answers. Init
-// composes an RPC client without calling it, so custody materialization is
-// exercised without pretending a node is there.
+// Never answers; Init builds an RPC client without calling it.
 const bitcoinUnreachableNode = "http://127.0.0.1:1"
 
-// deriveBitcoinTreasury returns the custody root and derivation path a
-// configured-but-not-yet-initialized chain WOULD materialize.
-//
-// It is the only way to seed a winning replica's row before the process under
-// test starts, because Init is what materializes that row and Init is the thing
-// being raced. It goes through the deployment's own parseBitcoinAddressType and
-// bitcoinKeyScheme, so a form whose generator or path was mis-wired produces a
-// winner the process cannot adopt — which is the failure worth catching, not one
-// to paper over with a hand-written address.
 func deriveBitcoinTreasury(
 	t *testing.T, chain *bitcoinChain, mode config.Mode,
 ) (treasury string, derivationPath string) {
@@ -354,25 +253,7 @@ func deriveBitcoinTreasury(
 		keyGen.GetDerivationPath(utils.BitcoinCoinType, 0, 0, 0)
 }
 
-// raceTheBitcoinCustodyRoot runs start as a replica that provably LOSES the race
-// to materialize treasury as chain networkID's custody root, and returns the
-// winner's root id together with whatever start returned.
-//
-// A LOSING REPLICA, DETERMINISTICALLY. Racing N goroutines does not produce one:
-// the first to run commits in well under the goroutine wake-up skew, so every
-// other replica's opening read already sees the row and no INSERT ever collides.
-// Deleting the recovery arm entirely left that version green across three runs.
-//
-// This holds the winner's row uncommitted instead. Under READ COMMITTED the
-// loser's read misses it, its INSERT blocks on the unique index, and the commit
-// turns that block into the duplicate the recovery arm exists for — which is
-// exactly the interleaving two processes starting together hit. awaitBlockedInsert
-// is what makes it a race rather than a sequence: it fails the test unless the
-// replica is really parked on the index.
-//
-// The caller decides what losing should mean. A replica that derives the SAME
-// treasury must adopt the winner; one that derives a different treasury must
-// refuse, and both outcomes arrive here as start's error.
+// Holds the winner's row uncommitted so the loser really blocks: racing goroutines never collide.
 func raceTheBitcoinCustodyRoot(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, treasury string, start func() error,
 ) (uuid.UUID, error) {

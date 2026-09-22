@@ -24,18 +24,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// These tests pin the U0 containment for Bitcoin's two money-state defects
-// (P0.6 and P0.7; docs/V1-DEFINITION-OF-DONE.md). Both strand real money with
-// no safe forward move, so mainnet must refuse each lane BEFORE anything is
-// composed — and must still ingest deposits, which is the whole point of
-// containing the spend lanes rather than the chain.
-//
-// Delete these tests in the same commit that lands U3's recovery.
-
 const bitcoinContainmentMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
-// TestMainnetBitcoinOutboundContainmentDecision covers the refusal itself in
-// both directions and for both lanes.
 func TestMainnetBitcoinOutboundContainmentDecision(t *testing.T) {
 	withdrawal := bitcoinConfig{
 		Mode: config.ModeMainnet, Outbound: bitcoinoutbound.TaskConfig{Enabled: true}}
@@ -47,15 +37,10 @@ func TestMainnetBitcoinOutboundContainmentDecision(t *testing.T) {
 	err = refuseMainnetBitcoinOutbound(sweep)
 	requireContainmentRefusal(t, err, "BITCOIN_SWEEP_ENABLED")
 
-	// Deposit-only mainnet composes: leaving coins where they landed is the
-	// operator's cost decision, the same rule the other chains follow.
 	if err := refuseMainnetBitcoinOutbound(
 		bitcoinConfig{Mode: config.ModeMainnet}); err != nil {
 		t.Fatalf("mainnet deposit-only Bitcoin was refused: %v", err)
 	}
-	// Off-mainnet the gate opens for both lanes at once. Nothing there is
-	// customer money, and a testnet deployment is where the U3 repair gets
-	// exercised.
 	both := bitcoinConfig{
 		Mode:     config.ModeTestnet,
 		Outbound: bitcoinoutbound.TaskConfig{Enabled: true},
@@ -79,12 +64,6 @@ func requireContainmentRefusal(t *testing.T, err error, setting string) {
 	}
 }
 
-// TestMainnetBitcoinRefusesBeforeComposingAnything is the reachability half:
-// the refusal must land through real Provision, before the runtime is
-// composed. Composed-then-refused is not containment — provisioning writes the
-// network row, its sweep capability and the custody binding, and a database
-// that advertises a lane this process refused to run is how the next reader
-// concludes the lane is available.
 func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
 	for name, lanes := range map[string]map[string]string{
 		"withdrawal": {"BITCOIN_OUTBOUND_ENABLED": "true"},
@@ -97,8 +76,7 @@ func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
 
 			chain := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL, lanes)
 			err := chain.Provision(context.Background())
-			// Named per lane, not by a shared prefix: a refusal that fired for
-			// the other lane's reason would otherwise read as this one's.
+			// Named per lane: a refusal for the other lane's reason must not pass as this one's.
 			for setting := range lanes {
 				requireContainmentRefusal(t, err, setting)
 			}
@@ -113,8 +91,6 @@ func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
 			if caps := chain.PublicAssetCapabilities(); len(caps) != 0 {
 				t.Fatalf("a refused mainnet chain advertised %v", caps)
 			}
-			// The node was never asked to identify itself, and provisioning
-			// never ran: both are downstream of the refusal.
 			if calls := node.calls(); len(calls) != 0 {
 				t.Fatalf("a refused mainnet chain called the node: %v", calls)
 			}
@@ -131,13 +107,6 @@ func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
 	}
 }
 
-// TestMainnetBitcoinDepositOnlyProvisions is the positive direction for the
-// property the containment must NOT break: mainnet deposit ingestion.
-//
-// It runs the real Provision end to end against a real database and a node
-// that answers Bitcoin Core's JSON-RPC, and asserts the scanner and UTXO
-// ingester are scheduled while neither money lane is — with the public
-// capability saying exactly that.
 func TestMainnetBitcoinDepositOnlyProvisions(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -172,9 +141,6 @@ func TestMainnetBitcoinDepositOnlyProvisions(t *testing.T) {
 	if caps[0].WithdrawalEnabled || caps[0].SweepEnabled {
 		t.Fatalf("a contained mainnet chain advertised a money lane: %v", caps[0])
 	}
-	// The capability the DATABASE advertises must agree: provisioning writes
-	// sweep_enabled onto the native asset's state, and every sweep claim query
-	// reads it.
 	var sweepEnabled bool
 	if err := db.Raw(`
 		SELECT s.sweep_enabled FROM chain_asset_states s
@@ -189,9 +155,6 @@ func TestMainnetBitcoinDepositOnlyProvisions(t *testing.T) {
 	}
 }
 
-// TestTestnetBitcoinComposesBothMoneyLanes proves the containment is not stuck
-// shut. The same configuration mainnet refuses composes and schedules both
-// lanes off-mainnet, through the same Provision.
 func TestTestnetBitcoinComposesBothMoneyLanes(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -219,8 +182,6 @@ func TestTestnetBitcoinComposesBothMoneyLanes(t *testing.T) {
 	}
 }
 
-// taskNames reads the schedule any chain module publishes, so a family's
-// composition test asserts against the same list the task runner is handed.
 func taskNames(chain interface{ Tasks() []tasks.Task }) []string {
 	var names []string
 	for _, task := range chain.Tasks() {
@@ -248,9 +209,7 @@ func requireNoTask(t *testing.T, names []string, fragment string) {
 	}
 }
 
-// configureBitcoinChain builds a chain from the deployment's own environment but
-// stops BEFORE Init, so the caller can run Init itself — which is the whole
-// point whenever Init is the thing being raced or restarted.
+// Stops before Init, for tests that race or restart Init themselves.
 func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string) *bitcoinChain {
 	t.Helper()
 	env := map[string]string{
@@ -270,10 +229,6 @@ func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string
 	return chain
 }
 
-// newBitcoinContainmentChain builds a chain the way startup does: environment
-// through envconfig, then Init. Every default a lane validates against — poll
-// intervals, lease durations, confirmation depth — is therefore the deployed
-// one rather than a value restated in a fixture.
 func newBitcoinContainmentChain(
 	t *testing.T, db *gorm.DB, mode config.Mode, nodeURL string, lanes map[string]string,
 ) *bitcoinChain {
@@ -285,9 +240,7 @@ func newBitcoinContainmentChain(
 	return chain
 }
 
-// initBitcoinChain is startup's own call, as a value rather than a fixture
-// assertion: a test that races Init or expects it to REFUSE needs the error, not
-// a t.Fatal from inside a helper on another goroutine.
+// Returns the error: racing tests cannot t.Fatal from another goroutine.
 func initBitcoinChain(chain *bitcoinChain, db *gorm.DB, mode config.Mode) error {
 	enabled, err := chain.Init(Deps{
 		Context: context.Background(), Mode: mode,
@@ -302,18 +255,13 @@ func initBitcoinChain(chain *bitcoinChain, db *gorm.DB, mode config.Mode) error 
 	return nil
 }
 
-// seedBitcoinSignerBinding registers the custody identity mainnet provisioning
-// requires. Mainnet never invents one — chain_signer_bindings is immutable and
-// records where funds actually are — so a deposit-only mainnet fixture must
-// provide it or fail for a reason that has nothing to do with containment.
+// Mainnet never invents a binding, so a mainnet fixture must seed one or fail for an unrelated reason.
 func seedBitcoinSignerBinding(t *testing.T, db *gorm.DB, chain *bitcoinChain) {
 	t.Helper()
 	seedSignerBinding(t, db, constants.GetBitcoinBlockchainID(models.BitcoinMainnet),
 		chain)
 }
 
-// bitcoinNodeServer answers the read methods canonical provisioning issues. It
-// records every method so a test can prove the node was never consulted.
 type bitcoinNodeServer struct {
 	*httptest.Server
 	recorded chan string

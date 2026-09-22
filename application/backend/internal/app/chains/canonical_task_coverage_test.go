@@ -19,16 +19,13 @@ func named(names ...string) []tasks.Task {
 	return out
 }
 
-// TestCoverageAcceptsTheExactSet, first, because a checker that rejects
-// everything also passes every rejection test.
+// Anti-vacuity: a checker that rejects everything passes every rejection test.
 func TestCoverageAcceptsTheExactSet(t *testing.T) {
 	expected := canonicalScannerTasks("bitcoin", "net-1")
 	if err := validateCanonicalTaskCoverage(
 		"Bitcoin", named(expected...), expected); err != nil {
 		t.Fatalf("the exact set was rejected: %v", err)
 	}
-	// Order must not matter: Tasks() appends lanes in whatever order the chain
-	// composes them.
 	shuffled := []string{expected[2], expected[0], expected[1]}
 	if err := validateCanonicalTaskCoverage(
 		"Bitcoin", named(shuffled...), expected); err != nil {
@@ -36,8 +33,6 @@ func TestCoverageAcceptsTheExactSet(t *testing.T) {
 	}
 }
 
-// TestCoverageRejectsAMissingLoop is the silent-stall half. A lane short one
-// loop starts cleanly and then simply does not do that part of its job.
 func TestCoverageRejectsAMissingLoop(t *testing.T) {
 	expected := append(canonicalScannerTasks("solana", "net-1"),
 		(&solanaoutbound.Worker{}).TaskNames(solanaoutbound.TaskConfig{})...)
@@ -51,8 +46,6 @@ func TestCoverageRejectsAMissingLoop(t *testing.T) {
 	}
 }
 
-// TestCoverageRejectsAnExtraTask is the double-count half: a legacy writer still
-// scheduled beside the canonical scanner credits every deposit twice.
 func TestCoverageRejectsAnExtraTask(t *testing.T) {
 	expected := canonicalScannerTasks("bitcoin", "net-1")
 	withLegacy := named(append(append([]string{}, expected...),
@@ -63,8 +56,6 @@ func TestCoverageRejectsAnExtraTask(t *testing.T) {
 	}
 }
 
-// TestCoverageRejectsASubstitution is the case a count check alone would miss:
-// the right NUMBER of tasks, one of them wrong.
 func TestCoverageRejectsASubstitution(t *testing.T) {
 	expected := canonicalScannerTasks("xrpl", "net-1")
 	swapped := named(expected[0], expected[1], "canonical-xrpl-watchdog-net-2")
@@ -77,9 +68,6 @@ func TestCoverageRejectsASubstitution(t *testing.T) {
 	}
 }
 
-// TestCoverageRejectsADuplicate. Two registrations of one loop is a scheduler
-// running it twice, which for a settlement loop means two attempts at the same
-// money.
 func TestCoverageRejectsADuplicate(t *testing.T) {
 	expected := canonicalScannerTasks("tron", "net-1")
 	doubled := named(expected[0], expected[0], expected[1])
@@ -93,14 +81,6 @@ func TestCoverageRejectsADuplicate(t *testing.T) {
 	}
 }
 
-// TestEveryLaneNamesEveryLoopItSchedules guards the property the four
-// validators rest on.
-//
-// TaskNames now MAPS OVER Tasks rather than restating it, so drift is structural
-// rather than clerical — this test is what proves that refactor holds, and would
-// catch a future TaskNames that went back to a hand-written list. It also pins
-// the names themselves, which are what a running deployment's schedule is keyed
-// on and cannot change silently.
 func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
 	bitcoinWorker := &bitcoinoutbound.Worker{}
 	sweepSettings := bitcoinoutbound.SweepSettings{Enabled: true}
@@ -138,8 +118,7 @@ func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
 		}
 	}
 
-	// The names themselves, pinned. A deployment's schedule is keyed on these,
-	// and the count checks above would happily accept a wholesale rename.
+	// Pinned: a deployment's schedule is keyed on these names.
 	expectLoops(t, "bitcoin withdrawal",
 		bitcoinWorker.TaskNames(bitcoinoutbound.TaskConfig{}),
 		"canonical-bitcoin-withdrawal-broadcast",

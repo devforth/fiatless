@@ -8,19 +8,11 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// sweepPolicyChain is what differs between the four chains' sweep policy
-// resolution: the label every refusal carries, the settings it names, and how
-// a policy is bound to its network.
 type sweepPolicyChain struct {
-	// label prefixes every refusal: "Tron sweep policies require ...".
 	label string
-	// env is the shared prefix of the chain's sweep settings: <env>_ENABLED
-	// and <env>_POLL_INTERVAL.
-	env string
-	// namespace is the CAIP-2 namespace a policy binds to through the runtime
-	// reference. Empty on EIP-155, where each entry names its chain_id instead.
-	namespace string
-	// referenceMaxBlockGap is the chain's own default for the freshness bound.
+	env   string
+	// Empty on EIP-155, where each policy binds by chain_id instead.
+	namespace            string
 	referenceMaxBlockGap int64
 }
 
@@ -43,8 +35,6 @@ var (
 	}
 )
 
-// resolveSweepPolicies validates the sweep settings and builds the policy
-// set from database rows.
 func resolveSweepPolicies(
 	chain sweepPolicyChain,
 	enabled bool,
@@ -65,7 +55,6 @@ func resolveSweepPolicies(
 	if err := tasks.ValidatePollInterval(chain.env+"_POLL_INTERVAL", pollInterval); err != nil {
 		return evmsweep.PolicySet{}, false, err
 	}
-	// No policies is the default. Say so: an idle lane looks like a healthy one.
 	if len(policies) == 0 {
 		applog.L().Warn(
 			"sweeping is on and no asset has a sweep policy, so nothing will be "+

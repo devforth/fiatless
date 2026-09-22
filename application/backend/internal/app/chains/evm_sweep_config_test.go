@@ -46,13 +46,6 @@ func TestEVMSweepConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
-// TestEVMInitRejectsSweepWithoutCanonicalIngestion pins the one configuration
-// that would produce a lane which starts and consolidates nothing.
-//
-// The sweep planner reads confirmed balances from canonical ingestion and
-// settlement links against canonical transactions. On the legacy indexer path
-// neither table is written, so every selector matches nothing forever — which is
-// indistinguishable from a lane with nothing to sweep.
 func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
 	chain := &evmChain{cfg: evmConfig{
 		Sweep: validEVMSweepConfig(),
@@ -65,7 +58,6 @@ func TestEVMInitRejectsSweepWithoutCanonicalIngestion(t *testing.T) {
 	}
 }
 
-// No policies is the default, not a refusal.
 func TestSweepingWithNoPolicyIsTheDefaultNotARefusal(t *testing.T) {
 	set, enabled, err := validEVMSweepConfig().resolve(nil)
 	if err != nil {
@@ -79,7 +71,6 @@ func TestSweepingWithNoPolicyIsTheDefaultNotARefusal(t *testing.T) {
 	}
 }
 
-// Another replica may run the sweeper, so policies with this switch off are fine.
 func TestPoliciesWithThisReplicasSwitchOffAreNotAMistake(t *testing.T) {
 	config := validEVMSweepConfig()
 	config.Enabled = false
@@ -102,7 +93,6 @@ func TestEVMSweepPoliciesFromTheDatabaseResolve(t *testing.T) {
 	if err != nil || !enabled {
 		t.Fatalf("resolve: enabled=%t err=%v", enabled, err)
 	}
-	// Bound per network: each chain_id sees only its own policy.
 	for _, chainID := range []int64{1, 56} {
 		if keys := set.EIP155AssetKeys(chainID); len(keys) != 1 || keys[0] != "native" {
 			t.Fatalf("chain %d resolved %v, want exactly its native policy", chainID, keys)
@@ -130,8 +120,6 @@ func validEVMSweepConfig() evmSweepConfig {
 	return evmSweepConfig{Enabled: true, PollInterval: 30 * time.Second}
 }
 
-// evmNativeSweepPolicy is a native policy bound the way bindSweepPolicies binds
-// one loaded from chain_sweep_policies.
 func evmNativeSweepPolicy(chainID int64) evmsweep.AssetPolicy {
 	return evmSweepPolicyChain.bindSweepPolicies(
 		[]sweepPolicyRow{{AssetKey: "native", Minimum: "0.01", Retain: "0"}},

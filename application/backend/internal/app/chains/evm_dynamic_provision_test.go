@@ -21,30 +21,11 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// dynamicProvisionChainID is the EIP-155 chain this dynamic network serves. It
-// is deliberately not a built-in one: the whole point is a network that exists
-// only because the operator put a row in `blockchains`.
+// Deliberately not a built-in chain id: this network exists only as a blockchains row.
 const dynamicProvisionChainID int64 = 80002
 
-// dynamicProvisionSlip44 is the coin type this network's meta declares. It is the
-// value the signer binding must record and every later derivation must use.
 const dynamicProvisionSlip44 int64 = 60
 
-// TestADynamicEVMNetworkComposesThroughRealProvision closes the last
-// "reaches zero real Provision" gap in R0.
-//
-// One evmChain composes built-in networks from environment variables and dynamic
-// ones from `blockchains.meta` through a completely different admission path:
-// addDynamic loads the active EVM rows, decodes each row's DynamicEVMMetaV1,
-// resolves its signer / node / indexer profiles out of the catalog, dials a
-// restricted client per network, and admits an immutable signer binding. Every
-// dynamic test before this one injected the finished dynamicRuntime map into the
-// struct, so none of that path ran — and the goal document forbids exactly that
-// substitution: "assigning chain fields ... does not prove reachability".
-//
-// The consequence of it being untested is not subtle. A deployment whose only
-// networks are dynamic — which is the entire point of the feature — would have
-// had no test covering how those networks come to exist.
 func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	nodeURL := evmCompositionNodeFor(t, dynamicProvisionChainID)
@@ -52,9 +33,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 
 	blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
 
-	// Secrets are referenced by ENV VAR NAME in the catalog and resolved at
-	// admission, never stored in the catalog itself. Setting them here is what a
-	// deployment does.
 	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 	t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
 	t.Setenv("DYNAMIC_PROVISION_INDEXER_KEY", "dynamic-provision-test-key")
@@ -65,11 +43,9 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(),
 		Lookuper: envconfig.MapLookuper(map[string]string{
-			"EVM_CANONICAL_ENABLED": "true",
-			// The only shipped terminal verifier, and an explicit opt-in.
+			"EVM_CANONICAL_ENABLED":           "true",
 			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
-			// No built-in network is configured: no ETHEREUM_* or BSC_* mnemonic.
-			// A deployment running only dynamic networks is the case this covers.
+			// No ETHEREUM_* or BSC_* mnemonic: a dynamic-only deployment.
 		}),
 	}); err != nil {
 		t.Fatalf("process EVM configuration: %v", err)
@@ -87,8 +63,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 		t.Fatalf("initialize the EVM chain with only a dynamic network: "+
 			"enabled=%v err=%v", enabled, err)
 	}
-	// Init is where addDynamic runs. If the admission path did not produce a
-	// runtime, everything below would be testing an empty chain.
 	if len(chain.dynamicRuntime) != 1 {
 		t.Fatalf("addDynamic produced %d dynamic runtimes, want 1: the network was "+
 			"never admitted from blockchains.meta", len(chain.dynamicRuntime))
@@ -98,7 +72,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 		t.Fatalf("provision a dynamic EVM network: %v", err)
 	}
 
-	// The immutable CAIP-2 identity, which NewBundle reads before anything else.
 	var identity models.ChainRuntimeIdentity
 	if err := db.First(&identity, "blockchain_id = ?", blockchainID).Error; err != nil {
 		t.Fatalf("the dynamic network was never provisioned: %v", err)
@@ -109,8 +82,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 			identity.Namespace, identity.Reference, dynamicProvisionChainID)
 	}
 
-	// The signer binding admission writes, which is what records WHERE this
-	// network's money is and is immutable once written.
 	var bindings int64
 	if err := db.Raw(
 		`SELECT count(*) FROM chain_signer_bindings WHERE blockchain_id = ?`,
@@ -121,13 +92,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 		t.Fatalf("dynamic network carries %d signer bindings, want 1", bindings)
 	}
 
-	// R4 item 3: the binding must PRESERVE the configured custody identity and the
-	// SLIP-44 coin type, not merely exist. Every column below is what a later
-	// component reads to decide where this network's money is, and admission
-	// refuses a start whose binding disagrees with any of them — "signer binding
-	// differs from configured custody identity" — so a binding that recorded the
-	// wrong one would wedge the network on the next
-	// boot rather than at admission, on a row nothing else can rewrite.
 	var binding struct {
 		SignerProfile      string `gorm:"column:signer_profile"`
 		DerivationScheme   string `gorm:"column:derivation_scheme"`
@@ -154,22 +118,13 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 	if binding.MainDerivationPath != "m/44'/60'/0'/0/0" {
 		t.Fatalf("derivation path = %q, want m/44'/60'/0'/0/0", binding.MainDerivationPath)
 	}
-	// The identity half, and the reason this is a hardcoded address rather than a
-	// non-empty check. dynamicTestMnemonic is the published BIP-39 test vector
-	// "abandon ... about", whose address at m/44'/60'/0'/0/0 is this one. So the
-	// assertion proves the address was derived from the CONFIGURED mnemonic at the
-	// CONFIGURED coin type — an address derived from anything else, or at another
-	// index or coin type, is a different string. Nothing here fabricates a
-	// credential: the mnemonic reaches the runtime through the env var NAME the
-	// catalog holds, which is the production mechanism.
+	// The BIP-39 "abandon ... about" vector's m/44'/60'/0'/0/0 address: proves the configured mnemonic and coin type.
 	if binding.MainAddress != "0x9858EfFD232B4033E47d90003D41EC34EcaEda94" {
 		t.Fatalf("main address = %q, want the test vector's m/44'/60'/0'/0/0 address; "+
 			"the custody identity recorded for this network is not the one the "+
 			"configured signer profile derives", binding.MainAddress)
 	}
 
-	// And it reaches a merchant: a provisioned network no capability names is not
-	// composed, whatever the identity row says.
 	published := 0
 	for _, capability := range chain.PublicAssetCapabilities() {
 		if capability.NetworkID == blockchainID {
@@ -185,8 +140,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 	}
 }
 
-// seedDynamicMetaNetwork writes the row an operator adds to make a network
-// exist: an active EVM blockchain whose meta selects the profiles by id.
 func seedDynamicMetaNetwork(
 	t *testing.T, db *gorm.DB, chainID int64,
 ) uuid.UUID {
@@ -195,9 +148,7 @@ func seedDynamicMetaNetwork(
 		SchemaVersion: 1, Environment: "testnet", ChainID: chainID,
 		SignerProfile: "dynamic-provision-signer",
 		NodeProfile:   "dynamic-provision-node",
-		// Canonical history refuses to start without an indexer for candidate
-		// hashes, and a dynamic chain has to name one here — the global
-		// ETHERSCAN_* settings cover built-ins only.
+		// Required: the global ETHERSCAN_* settings cover built-ins only.
 		IndexerProfile: "dynamic-provision-indexer",
 		Slip44:         uint32(dynamicProvisionSlip44), NativeDecimals: 18,
 	})
@@ -205,11 +156,7 @@ func seedDynamicMetaNetwork(
 		t.Fatalf("encode dynamic meta: %v", err)
 	}
 	blockchainID := seedDynamicBindingNetwork(t, db, chainID)
-	// The legacy native token row. Provision refuses a dynamic network without
-	// exactly one — validateDynamicNativeDecimals cross-checks the metadata, the
-	// legacy token and the canonical asset against each other, so all three must
-	// agree on 18. Discovered by running the real path: no injected-struct test
-	// reaches this check.
+	// Provision cross-checks metadata, legacy token and canonical asset decimals, so all three must say 18.
 	var coinID uuid.UUID
 	if err := db.Raw(
 		`SELECT native_coin_id FROM chains WHERE id = (

@@ -17,14 +17,6 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// TestADisabledCanonicalRuntimeComposesNothing proves that a chain whose
-// canonical runtime is switched off composes no bundle and schedules no task —
-// and that it is refused rather than left running in that state.
-//
-// Both halves matter. A half-composed lane would write a second model of a
-// deposit; a chain that composed nothing and started anyway would record no
-// deposit at all, and canonical ingestion is now the only ingestion path there
-// is, so there is nothing left for it to fall back to.
 func TestADisabledCanonicalRuntimeComposesNothing(t *testing.T) {
 	bitcoin := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeTestnet}}
 	solana := &solanaChain{cfg: solanaConfig{Mode: config.ModeTestnet}}
@@ -47,24 +39,11 @@ func TestADisabledCanonicalRuntimeComposesNothing(t *testing.T) {
 	if bitcoin.bundle != nil || solana.bundle != nil || xrpl.bundle != nil {
 		t.Fatal("a disabled runtime composed a bundle")
 	}
-	// And an unprovisioned Bitcoin chain contributes no UTXO ingestion either:
-	// that lane reads rows the canonical runtime writes, so running it alone
-	// would poll a set nothing fills.
 	if len(bitcoin.Tasks()) != 0 || len(xrpl.Tasks()) != 0 {
 		t.Fatal("a disabled runtime contributed tasks")
 	}
 }
 
-// TestAnUnprovisionedSolanaBundleSchedulesNothing is the fail-closed shape.
-//
-// This used to also assert that the legacy transactions task was not scheduled
-// beside the canonical lane, which was the money-safety half while two writers
-// for one network existed. That task is deleted, so nothing can produce its name
-// and the check could no longer fail. What remains is the half that still can:
-// a bundle that exists but has not provisioned must schedule NOTHING, never a
-// partial set. A partial schedule is the silent one — the process starts, the
-// scheduler reports healthy, and the loops that would have recorded deposits
-// are simply absent.
 func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {
 	canonical := &solanaChain{
 		cfg:    solanaConfig{Mode: config.ModeTestnet},
@@ -76,12 +55,6 @@ func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {
 	}
 }
 
-// TestBitcoinUTXOIngestionIsBoundToTheCanonicalRuntime.
-//
-// The reservation lane selects from a set only this ingester fills. If the
-// ingester ran without the canonical runtime it would poll a set nothing writes;
-// if the runtime ran without the ingester, every Bitcoin withdrawal would report
-// insufficient funds — and both failures look exactly like an empty wallet.
 func TestBitcoinUTXOIngestionIsBoundToTheCanonicalRuntime(t *testing.T) {
 	chain := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeTestnet}}
 	if chain.ingester != nil {
@@ -94,9 +67,6 @@ func TestBitcoinUTXOIngestionIsBoundToTheCanonicalRuntime(t *testing.T) {
 	}
 }
 
-// TestXRPLCanonicalRefusesWithoutANode proves the enabled path fails closed. XRPL
-// has no legacy ingestion, so a silent failure here would simply mean no deposits
-// were ever recorded, with nothing to notice.
 func TestXRPLCanonicalRefusesWithoutANode(t *testing.T) {
 	chain := &xrplChain{cfg: xrplConfig{
 		Mode:      config.ModeTestnet,
@@ -111,12 +81,6 @@ func TestXRPLCanonicalRefusesWithoutANode(t *testing.T) {
 	}
 }
 
-// TestCanonicalReferencesFollowTheProcessMode.
-//
-// The reference is written into the IMMUTABLE chain_runtime_identities row and
-// cannot be corrected in place afterwards. Each runtime now also verifies it
-// against the node before provisioning, so a wrong value here is caught — but
-// only if mainnet and testnet actually differ, which is what this asserts.
 func TestCanonicalReferencesFollowTheProcessMode(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		testnet, mainnet      func() string
@@ -152,15 +116,6 @@ func TestCanonicalReferencesFollowTheProcessMode(t *testing.T) {
 	}
 }
 
-// TestMainnetBitcoinRefusesWithdrawalsWithoutASweep.
-//
-// This is the one mainnet gate that is not about a lane being absent — it is
-// about two lanes being individually enabled and jointly useless. Bitcoin
-// withdrawals spend the TREASURY and nothing else, deposits land on per-wallet
-// addresses, and only the consolidation sweep connects them. Enable withdrawals
-// without it on mainnet and every payout fails as insufficient funds while the
-// money sits in the deployment's own deposit addresses — a report identical to
-// an empty wallet.
 func TestMainnetBitcoinRefusesWithdrawalsWithoutASweep(t *testing.T) {
 	networkID := uuid.New()
 	chain := &bitcoinChain{cfg: bitcoinConfig{
@@ -175,9 +130,6 @@ func TestMainnetBitcoinRefusesWithdrawalsWithoutASweep(t *testing.T) {
 		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
 
-	// Testnet is free to run without one: nothing there is customer money, and
-	// forcing the lane on would make every test deployment need a funded
-	// treasury.
 	testnet := &bitcoinChain{cfg: bitcoinConfig{
 		Mode:     config.ModeTestnet,
 		Outbound: bitcoinoutbound.TaskConfig{Enabled: true},
@@ -186,30 +138,13 @@ func TestMainnetBitcoinRefusesWithdrawalsWithoutASweep(t *testing.T) {
 		t.Fatalf("testnet Bitcoin was forced to sweep: %v", err)
 	}
 
-	// And a mainnet deposit-only deployment is fine. It never spends, so leaving
-	// coins where they landed is a cost decision that belongs to the operator
-	// rather than a fault. Without this arm the gate would be "mainnet must
-	// sweep", which is a different and wrong rule.
 	depositOnly := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeMainnet}}
 	if _, _, err := depositOnly.buildSweepWorker(networkID, nil); err != nil {
 		t.Fatalf("a mainnet deposit-only deployment was refused: %v", err)
 	}
 }
 
-// TestProvisionRefusesEveryChainWithoutCanonicalIngestion.
-//
-// Every money-safety property v1 claims belongs to the canonical lane, and
-// since the legacy generation was deleted there is no second ingestion path to
-// fall back to: a chain without it schedules nothing at all and records no
-// deposits while looking perfectly healthy. That is why this is a startup
-// refusal — a silently idle chain is indistinguishable from a quiet one.
-//
-// Testnet is no longer exempt. The exemption existed so a development
-// deployment could run the legacy path; with that path gone, exempting testnet
-// would only mean a soak that proves nothing about what mainnet runs.
-//
-// This is the wiring proof for requireCanonical, which is unit-tested
-// separately: it asserts each chain's Provision actually calls it.
+// Wiring proof: requireCanonical is unit-tested elsewhere; this proves each Provision calls it.
 func TestProvisionRefusesEveryChainWithoutCanonicalIngestion(t *testing.T) {
 	for name, provision := range map[string]func(config.Mode) error{
 		"bitcoin": func(mode config.Mode) error {
@@ -238,8 +173,6 @@ func TestProvisionRefusesEveryChainWithoutCanonicalIngestion(t *testing.T) {
 	}
 }
 
-// stubActivationHook satisfies walletallocation.ActivationHook with no
-// behaviour, which is all the history gate inspects — presence, not conduct.
 type stubActivationHook struct{}
 
 func (stubActivationHook) WalletActivated(
@@ -248,17 +181,6 @@ func (stubActivationHook) WalletActivated(
 	return nil
 }
 
-// TestTronSweepHistoryGate covers both directions of the gate that decides
-// whether Tron consolidation may compose.
-//
-// The positive direction is the one that was missing. The first version of this
-// gate read c.bundle, which Provision assigns only AFTER the sweep worker is
-// built — nil on every fresh provision — so TRON_SWEEP_ENABLED=true refused
-// startup even with Tronscan fully configured. Fail-closed, invisible to every
-// existing test, and exactly the "lane that can never start" class this
-// codebase keeps refusing at startup elsewhere. The gate now takes the hook as
-// a value, which makes the ordering mistake unrepresentable, and this test is
-// the proof the gate can actually open.
 func TestTronSweepHistoryGate(t *testing.T) {
 	if err := tronSweepHistoryGate(nil); err == nil {
 		t.Fatal("a missing history lane was accepted; the sweep would run and consolidate nothing")

@@ -16,8 +16,6 @@ func (s stubDescriber) Describe(context.Context, string) (tokenmeta.Description,
 	return tokenmeta.Description{Name: s.name}, nil
 }
 
-// describerTestChain is a chain that may or may not describe tokens; a nil
-// describers map is a chain whose node was never dialled.
 type describerTestChain struct {
 	ids        []uuid.UUID
 	describers map[uuid.UUID]tokenmeta.Describer
@@ -34,10 +32,6 @@ func (c *describerTestChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer
 	return c.describers
 }
 
-// TestCollectTokenDescribersKeepsOnlyRealDescribers: a chain without the
-// provider, a provider that answers nil, a nil describer and a nil network id
-// all contribute nothing; what remains is exactly the describers that can
-// answer, under their own network.
 func TestCollectTokenDescribersKeepsOnlyRealDescribers(t *testing.T) {
 	tron, evm := uuid.New(), uuid.New()
 	tronDescriber := stubDescriber{name: "tron"}

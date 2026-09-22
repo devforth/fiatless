@@ -16,9 +16,6 @@ import (
 )
 
 func TestCanonicalEVMConfiguration(t *testing.T) {
-	// Mode is no longer an input. The legacy generation a testnet deployment used
-	// to fall back to is deleted, so a configured EVM network with canonical off
-	// schedules no ingestion at all in either mode.
 	t.Run("a configured network is refused without canonical ingestion", func(t *testing.T) {
 		if err := requireCanonicalEVM(false, true); err == nil {
 			t.Fatal("a configured EVM network was admitted without canonical ingestion")
@@ -26,9 +23,6 @@ func TestCanonicalEVMConfiguration(t *testing.T) {
 	})
 
 	t.Run("optional networks and canonical mode are still admitted", func(t *testing.T) {
-		// EVM's networks are themselves optional, so a process composing none of
-		// them must not be refused for a chain it never runs. Both arms are also
-		// what keeps the refusal above from being unconditional.
 		for _, test := range []struct {
 			canonical  bool
 			hasNetwork bool
@@ -44,9 +38,6 @@ func TestCanonicalEVMConfiguration(t *testing.T) {
 }
 
 func TestEveryChainRefusesToStartWithoutCanonicalIngestion(t *testing.T) {
-	// Before this change the testnet exemption let a chain boot on legacy
-	// ingestion, so a testnet soak proved nothing about the mainnet path.
-	// Both modes must now refuse identically.
 	for _, mode := range []config.Mode{config.ModeTestnet, config.ModeMainnet} {
 		for _, chain := range []string{"Bitcoin", "EVM", "Solana", "Tron", "XRPL"} {
 			t.Run(string(mode)+"/"+chain, func(t *testing.T) {
@@ -64,7 +55,6 @@ func TestEveryChainRefusesToStartWithoutCanonicalIngestion(t *testing.T) {
 }
 
 func TestCanonicalEnabledIsAccepted(t *testing.T) {
-	// Anti-vacuity: prove the refusal is conditional, not unconditional.
 	if err := requireCanonical("EVM", true, "EVM_CANONICAL_ENABLED"); err != nil {
 		t.Fatalf("canonical=true must be accepted: %v", err)
 	}
@@ -87,11 +77,7 @@ func TestEVMInitUsesInjectedProcessMode(t *testing.T) {
 			if err := envconfig.Process(context.Background(), chain.Config()); err != nil {
 				t.Fatalf("process EVM config: %v", err)
 			}
-			// A configured built-in network with canonical ingestion switched off
-			// makes the canonical gate run before any database or RPC dependency
-			// is needed by this test. Set explicitly because the flag now defaults
-			// to true: env processing above would otherwise carry Init past this
-			// gate and into a node dial.
+			// Explicit: the flag defaults to true, which would carry Init past the gate into a node dial.
 			chain.cfg.EthereumMnemonic = "configured"
 			chain.cfg.CanonicalEnabled = false
 			_, err := chain.Init(Deps{Mode: config.ModeMainnet})
@@ -177,8 +163,6 @@ func TestEVMConfigLoadsCanonicalRuntimeSettings(t *testing.T) {
 	if cfg.CanonicalRuntime.MaxReorgDepth != 256 || cfg.CanonicalRuntime.HistoryMaximumAttempts != 7 {
 		t.Fatalf("canonical runtime bounds = %#v", cfg.CanonicalRuntime)
 	}
-	// The schedule and the owner are not environment knobs: the zero value is
-	// what the runtime resolves to its defaults.
 	if cfg.CanonicalRuntime.Owner != "" || cfg.CanonicalRuntime.Schedule != (runtimeconfig.ScheduleConfig{}) {
 		t.Fatalf("canonical runtime loaded a schedule or owner from the environment: %#v", cfg.CanonicalRuntime)
 	}

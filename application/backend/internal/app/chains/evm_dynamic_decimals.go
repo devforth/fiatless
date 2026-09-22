@@ -15,10 +15,6 @@ import (
 
 const dynamicEVMV1NativeDecimals = 18
 
-// validateDynamicNativeDecimals proves that every dynamic EVM network uses one
-// atomic-unit definition across its startup metadata, compatibility token row,
-// and active canonical asset revision. The comparison runs in one read-only,
-// repeatable-read transaction so startup cannot admit a mixed database view.
 func (c *evmChain) validateDynamicNativeDecimals(ctx context.Context) error {
 	if len(c.dynamicRuntime) == 0 {
 		return nil

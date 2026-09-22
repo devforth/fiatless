@@ -26,20 +26,11 @@ import (
 	keywallet "fiatless/pkg/wallet"
 )
 
-// evmSkippedSweepChainID is the second EVM network: it is a full member of the
-// canonical runtime — scanned, confirmed, deposited into — and its
-// consolidation lane is the one that does not compose.
 const evmSkippedSweepChainID int64 = 999
 
-// evmCapabilityHead is the validated head the fake node serves.
 const evmCapabilityHead uint64 = 1_000
 
-// ── The three boundaries a composition test may mock ────────────────────────
-//
-// Node RPC, the historical indexer, and the terminal verifier. Everything
-// between them — the runtime bundle, its scanners, the sweep composition, the
-// capability collector and the public store — is the production code under test.
-
+// The node, indexer and verifier are the only fakes; everything between them is production code.
 type evmCapabilityNode struct{ chainID int64 }
 
 func (n *evmCapabilityNode) ChainID(context.Context) (*big.Int, error) {
@@ -76,17 +67,12 @@ func (n *evmCapabilityNode) TransactionReceipt(
 	return nil, errors.New("no transaction in this fixture's blocks")
 }
 
-// TransactionByHash is the historical importer's canonical evidence call. The
-// runtime refuses a node without it, because history that cannot read the node
-// would have to trust the indexer's amounts.
 func (n *evmCapabilityNode) TransactionByHash(
 	context.Context, common.Hash,
 ) (*types.Transaction, bool, error) {
 	return nil, false, errors.New("no transaction in this fixture's blocks")
 }
 
-// evmCapabilityHeader is one deterministic chain: header N's parent is header
-// N-1, so every hash the scanner anchors on is reproducible.
 func evmCapabilityHeader(position uint64) *types.Header {
 	header := &types.Header{
 		Number:     new(big.Int).SetUint64(position),
@@ -107,8 +93,6 @@ func evmCapabilityHeader(position uint64) *types.Header {
 	return header
 }
 
-// evmCapabilityIndexer is the bounded historical provider. Provisioning only
-// admits it; it lists nothing here.
 type evmCapabilityIndexer struct{}
 
 func (evmCapabilityIndexer) ListNormalTransactions(
@@ -129,9 +113,6 @@ func (evmCapabilityIndexer) ListERC20TransferLogs(
 	return nil, nil
 }
 
-// evmCapabilityVerifier answers the coverage probe for the exact frozen
-// boundary the scanner chose, which is what the real provider_boundary_block
-// verifier does when the provider agrees with the node.
 type evmCapabilityVerifier struct{}
 
 func (evmCapabilityVerifier) Name() string { return "test_boundary" }
@@ -146,12 +127,7 @@ func (evmCapabilityVerifier) VerifyTerminal(
 	}, nil
 }
 
-// provisionedEVMCapabilityBundle composes and provisions the REAL canonical EVM
-// bundle over both networks, through evmruntime.NewBundle and Bundle.Provision.
-//
-// It is the bundle the published capability reads its network set from, and
-// Ready() is private state no test can fake — so the only way to observe
-// PublicAssetCapabilities at all is to provision one.
+// Ready() is private state no test can fake, so observing capabilities needs a provisioned bundle.
 func provisionedEVMCapabilityBundle(
 	t *testing.T, db *gorm.DB, networks map[int64]uuid.UUID,
 ) *evmruntime.Bundle {
@@ -180,27 +156,7 @@ func provisionedEVMCapabilityBundle(
 	return bundle
 }
 
-// TestThePublishedCapabilityDropsSweepingForASkippedNetwork is R0 item 2 at the
-// surface that item is about: what the API tells a merchant.
-//
-// One evmChain composes many networks and ONE sweep worker. buildSweepWorker
-// deliberately skips a network whose lane cannot compose — a missing node
-// client, fee policy or signer — so that one misconfigured dynamic chain does
-// not stop the others consolidating. The published capability must follow that
-// per-network survivor set, not the worker's existence: before it did,
-// `c.sweepWorker != nil` advertised consolidation for exactly the networks whose
-// lane does NOT exist, and nothing failed or logged, because the lane's own
-// selectors never name them. The deposits simply accumulate.
-//
-// TestOneUnreadyNetworkDoesNotSuppressTheOthers asserts the composed set
-// buildSweepWorker returns. This asserts the value that reaches the client, from
-// a real provisioned runtime bundle through the same two calls NewRouter makes.
-//
-// SCOPE: the bundle is provisioned for real, and so is the sweep composition
-// that produces the survivor set; the chain module is assembled as
-// evm_sweep_composition_test.go assembles it, because this package cannot run
-// evmChain.Init against two dynamic EVM networks. What is proved is the
-// published mapping over real composed inputs, not that a startup produces them.
+// Scope: the chain module is hand-assembled (Init cannot run two dynamic networks here); the bundle and sweep composition are real.
 func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	sweeping := seedDynamicBindingNetwork(t, db, evmSweepCompositionChainID)
@@ -268,10 +224,6 @@ func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 	}
 }
 
-// evmCapabilityChain assembles the chain module the way
-// evm_sweep_composition_test.go does, for two dynamic networks. The second has
-// no raw node client, which is one of the reasons buildSweepWorker skips a
-// network and the one TestOneUnreadyNetworkDoesNotSuppressTheOthers uses.
 func evmCapabilityChain(
 	t *testing.T, db *gorm.DB, networks map[int64]uuid.UUID,
 ) *evmChain {
@@ -321,9 +273,6 @@ func evmCapabilityChain(
 	}
 }
 
-// evmCapabilityRevisions reads the pinned revisions through the production
-// helper Provision uses, so the capability names the revision the assets are
-// actually at rather than a constant this fixture chose.
 func evmCapabilityRevisions(
 	t *testing.T, db *gorm.DB, networks map[int64]uuid.UUID,
 ) map[uuid.UUID]int64 {
@@ -341,8 +290,6 @@ func evmCapabilityRevisions(
 	return revisions
 }
 
-// listPublishedEVMAssets returns the published native-asset record per network,
-// built through the same two calls NewRouter makes.
 func listPublishedEVMAssets(
 	t *testing.T, db *gorm.DB, chain *evmChain,
 ) map[uuid.UUID]repositories.ExternalAssetRecord {

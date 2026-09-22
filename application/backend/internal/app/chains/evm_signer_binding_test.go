@@ -118,10 +118,7 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 			seedBuiltinBindingNetworks(t, db)
 			chain := &evmChain{}
 			test.configure(chain)
-			// Canonical ingestion is the only ingestion path, so Init refuses a
-			// configured network without it before reaching any node. This test is
-			// about the preflight that runs AFTER that gate, so it configures the
-			// deployment production actually has.
+			// Past the canonical gate, or Init refuses before the preflight under test.
 			chain.cfg.CanonicalEnabled = true
 			_, err := chain.Init(Deps{
 				Context: context.Background(), Mode: config.ModeTestnet,

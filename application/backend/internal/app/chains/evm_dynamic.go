@@ -113,8 +113,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 		item.manager = evm_wallet.NewWalletManager(
 			generator, ethClient, d.Repos, item.runtime.blockchainID, item.runtime.slip44,
 		)
-		// Derive before Init so a malformed signer fails before wallet metadata is
-		// written. Signer-binding persistence remains a separate custody gate.
+		// Derive before Init so a malformed signer fails before wallet metadata is written.
 		mainWallet, err := item.manager.GetMainWallet()
 		if err != nil {
 			closePrepared()
@@ -122,8 +121,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 		}
 		item.mainAddress = mainWallet.GetAddress().String()
 		item.mainDerivationPath = generator.GetDerivationPath(item.runtime.slip44, 0, 0, 0)
-		// Composed here, while the resolved secret is in scope: the publish loop
-		// drops the mnemonic, so a resolver built later could never derive.
+		// Composed here while the secret is in scope: the publish loop drops the mnemonic.
 		sweepResolver, err := newRegistryEVMSweepSourceSignerResolver(
 			item.manager, generator, item.runtime.chainID, item.runtime.slip44)
 		if err != nil {
@@ -143,8 +141,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 			return fmt.Errorf("initialize dynamic EVM wallet manager for %s: %w", prepared[index].runtime.blockchainID, err)
 		}
 	}
-	// Publish only after every active dynamic network has decoded, resolved,
-	// passed node identity, derived its signer, and initialized successfully.
+	// Publish only after every dynamic network has passed every check: all or nothing.
 	for _, item := range prepared {
 		if err := c.registry.RegisterEVMManager(item.runtime.chainID, item.manager); err != nil {
 			closePrepared()
@@ -152,9 +149,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 		}
 		c.canonicalRPC[item.runtime.chainID] = item.rpc
 		c.dynamicIndexer[item.runtime.chainID] = item.runtime.indexer
-		// Retain only non-secret provenance: resolved mnemonics, passphrases and
-		// credential-bearing RPC URLs must not become long-lived state. The
-		// composed sweep resolver travels beside slip44 so the network can still sweep.
+		// Retain only non-secret provenance: no mnemonics, passphrases or credential-bearing RPC URLs.
 		c.dynamicRuntime[item.runtime.chainID] = dynamicEVMRuntime{
 			blockchainID:   item.runtime.blockchainID,
 			chainID:        item.runtime.chainID,
@@ -197,9 +192,7 @@ func admitDynamicSignerBindings(
 		return ordered[i].runtime.blockchainID.String() < ordered[j].runtime.blockchainID.String()
 	})
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Serialize replicas in deterministic order. A second process waits for
-		// the first transaction and then observes/replays its exact binding instead
-		// of racing a unique insert or deadlocking on a different network order.
+		// Deterministic order, so replicas wait on each other instead of deadlocking or racing the insert.
 		for _, item := range ordered {
 			if item.runtime.blockchainID == uuid.Nil {
 				return errors.New("EVM signer binding requires a blockchain ID")
@@ -338,10 +331,7 @@ func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) ([]dynamicE
 	return out, nil
 }
 
-// decodeDynamicEVMSpec admits metadata v1 and nothing else: the row names
-// deployment-owned profile IDs, so the node RPC URL, the signer secret and the
-// indexer API-key env all come from EVM_DYNAMIC_{SIGNER,NODE,INDEXER}_PROFILES_JSON.
-// A row without `schema_version` fails on the missing required field.
+// The row names profile IDs only; node URLs, secrets and API-key envs come from the profile JSON.
 func (c *evmChain) decodeDynamicEVMSpec(
 	blockchain *models.Blockchain,
 	profiles *runtimeconfig.DynamicProfileCatalog,
@@ -399,8 +389,7 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 	if err != nil {
 		return dynamicEVMRuntime{}, fmt.Errorf("dynamic EVM blockchain %s profile admission failed: %w", blockchain.ID, err)
 	}
-	// The EVM manager/outbound surface represents native units with 18 decimals;
-	// admitting any other value would split money interpretation between lanes.
+	// Every EVM lane assumes 18 native decimals; any other value would split money interpretation.
 	if meta.NativeDecimals != 18 {
 		return dynamicEVMRuntime{}, fmt.Errorf("dynamic EVM blockchain %s requires native_decimals=18 in v1", blockchain.ID)
 	}

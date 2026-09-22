@@ -23,15 +23,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// tronCompositionMnemonic is a throwaway BIP-39 phrase; Init returns "not
-// enabled" without one, so a fixture without it would pass by never running the
-// code it claims to cover.
+// Without a mnemonic Init returns "not enabled" and nothing under test runs.
 const tronCompositionMnemonic = "test test test test test test test test test test test junk"
 
-// tronCompositionNode is a real gRPC server on loopback, because the chain
-// module builds its own client from TRON_NODE_ADDRESS. Handing the runtime a Go
-// value implementing tron.RPC would skip the dial, the transport gate and the
-// client this deployment actually uses.
+// A real gRPC server: a Go stub would skip the dial, the transport gate and the real client.
 type tronCompositionNode struct {
 	api.UnimplementedWalletServer
 	blocks map[int64]*api.BlockExtention
@@ -49,8 +44,7 @@ func (n *tronCompositionNode) GetBlockByNum2(
 ) (*api.BlockExtention, error) {
 	block, ok := n.blocks[request.GetNum()]
 	if !ok {
-		// A node that does not have the block answers with an empty extension,
-		// exactly as a pruning node does, rather than an error.
+		// As a pruning node does: an empty extension, not an error.
 		return &api.BlockExtention{}, nil
 	}
 	return block, nil
@@ -62,18 +56,13 @@ func (n *tronCompositionNode) GetTransactionInfoByBlockNum(
 	return &api.TransactionInfoList{}, nil
 }
 
-// startTronCompositionNode serves the Nile chain a testnet Tron composition
-// expects and returns its loopback address.
 func startTronCompositionNode(t *testing.T, reference string) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen for the Tron node: %v", err)
 	}
-	// Tron's network identity IS the last four bytes of the genesis block id, and
-	// Provision verifies it before writing the immutable CAIP-2 row. A genesis of
-	// 32 zero bytes describes a node on no network at all — one the runtime is
-	// right to refuse — so the fixture builds the real Nile identifier.
+	// Tron's network identity is the genesis id's last four bytes, so the fixture builds a real one.
 	suffix, err := hex.DecodeString(strings.TrimPrefix(reference, "0x"))
 	if err != nil || len(suffix) != 4 {
 		t.Fatalf("decode the network reference %q: %v", reference, err)
@@ -99,9 +88,6 @@ func startTronCompositionNode(t *testing.T, reference string) string {
 	return listener.Addr().String()
 }
 
-// provisionTronChain runs the real startup sequence: environment through
-// envconfig, Init with a real gRPC client and wallet manager, then Provision
-// against a real database and that node.
 func provisionTronChain(
 	t *testing.T, db *gorm.DB, nodeAddress string, overrides map[string]string,
 ) (*tronChain, error) {
@@ -110,10 +96,7 @@ func provisionTronChain(
 	return chain, chain.Provision(context.Background())
 }
 
-// loadTronChain stops one step short of Provision and takes the process mode
-// explicitly, because a MAINNET arm has to seed the custody binding between Init
-// and Provision: mainnet never invents one (provisioning.ErrSignerBindingRequired)
-// and the binding is derived from the wallet manager Init builds.
+// Stops before Provision: a mainnet arm must seed the custody binding in between, as mainnet never invents one.
 func loadTronChain(
 	t *testing.T, db *gorm.DB, nodeAddress string, overrides map[string]string, mode config.Mode,
 ) *tronChain {
@@ -142,8 +125,6 @@ func loadTronChain(
 	return chain
 }
 
-// TestTronProvisionComposesItsCanonicalRuntime is R0's positive composition case
-// for Tron: env → Init → Provision, over a real dialled node.
 func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -167,17 +148,10 @@ func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
 	}
 }
 
-// TestTronRefusesANodeOnAnotherNetwork is the negative half. The CAIP-2 row is
-// immutable once written, so a node serving another Tron network must be refused
-// before provisioning writes it — otherwise a deployment pointed at the wrong
-// network records a permanent identity over another chain's data and credits
-// worthless TRX as real deposits.
 func TestTronRefusesANodeOnAnotherNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	// A real, well-formed genesis — Shasta's — served to a Nile runtime. An
-	// invented value would be refused as a malformed identifier instead, which
-	// passes an "it was refused" assertion while proving nothing.
+	// A real genesis (Shasta's): an invented one would be refused as malformed, proving nothing.
 	node := startTronCompositionNode(t, tronruntime.ShastaReference)
 
 	chain, err := provisionTronChain(t, db, node, nil)

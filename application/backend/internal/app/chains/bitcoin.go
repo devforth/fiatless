@@ -31,7 +31,7 @@ import (
 )
 
 type bitcoinConfig struct {
-	// Mode is injected from config.Config; it has no env tag.
+	// No env tag: the root config owns MODE.
 	Mode        config.Mode
 	Mnemonic    string  `env:"BITCOIN_WALLET_MNEMONIC"`
 	Passphrase  string  `env:"BITCOIN_WALLET_PASSPHRASE"`
@@ -39,29 +39,18 @@ type bitcoinConfig struct {
 	RPS         float64 `env:"BITCOIN_RPS, default=10"`
 	AddressType string  `env:"BITCOIN_WALLET_ADDRESS_TYPE, default=p2tr"`
 
-	// Bitcoin Core's JSON-RPC is authenticated; the canonical lane reads blocks
-	// at verbosity 3, which no public endpoint offers.
+	// Own node required: the canonical lane reads blocks at verbosity 3, which no public endpoint offers.
 	NodeUser     string `env:"BITCOIN_NODE_USER"`
 	NodePassword string `env:"BITCOIN_NODE_PASSWORD"`
 
-	// Canonical is the only thing that ingests Bitcoin; switching it off is refused.
 	Canonical bitcoinruntime.Config
 
-	// Outbound is composed only alongside the canonical runtime and its UTXO
-	// ingester: the lane spends coins those two materialise, and without them
-	// every withdrawal reports insufficient funds. Refused on mainnet; see
-	// refuseMainnetBitcoinOutbound.
 	Outbound bitcoinoutbound.TaskConfig
 
-	// HistoryIndexURL is the Esplora instance the history lane discovers block
-	// heights from. Empty means Blockstream's public mainnet endpoint; point it
-	// at this deployment's own Esplora indexing the node the scanner reads.
+	// Empty means Blockstream's public mainnet Esplora; point it at an Esplora indexing the scanner's node.
 	HistoryIndexURL string  `env:"BITCOIN_HISTORY_INDEX_URL"`
 	HistoryIndexRPS float64 `env:"BITCOIN_HISTORY_INDEX_RPS, default=2"`
 
-	// Sweep consolidates deposit-address coins into the treasury; refused on
-	// mainnet by the same containment as Outbound. Bitcoin withdrawals spend the
-	// treasury and nothing else, so without consolidation deposits are never payable.
 	Sweep bitcoinoutbound.SweepSettings
 }
 
@@ -70,19 +59,13 @@ type bitcoinChain struct {
 	manager *bitcoin.WalletManager
 	deps    Deps
 
-	// bundle is the composed canonical runtime, non-nil only after a successful
-	// Provision. ingester fills the UTXO set the withdrawal lane spends from.
-	bundle   *bitcoinruntime.Bundle
-	ingester *bitcoinutxo.Ingester
-	readNode *bitcoinsync.NodeClient
-	// withdrawalWorker and sweepWorker share a signer, node and fee source; the
-	// sweep's signer is the same value with deposit keys.
+	bundle           *bitcoinruntime.Bundle
+	ingester         *bitcoinutxo.Ingester
+	readNode         *bitcoinsync.NodeClient
 	withdrawalWorker *bitcoinoutbound.Worker
 	sweepWorker      *bitcoinoutbound.Worker
 	sweepNetwork     bitcoinoutbound.SweepNetwork
 
-	// assetRevision is the allowlist revision every decoder this process
-	// composed is pinned to; see pinAssetRevision.
 	assetRevision int64
 }
 
@@ -153,9 +136,7 @@ func (c *bitcoinChain) DepositWalletAllocators() ([]*walletallocation.ManagerAll
 	return []*walletallocation.ManagerAllocator{allocator}, nil
 }
 
-// externalBitcoinAddressType is the public API's spelling of a wallet type. It
-// covers exactly the signable set, so nobody can request a deposit address this
-// deployment could never spend.
+// Covers exactly the signable set, so no one can request a deposit address this deployment cannot spend.
 func externalBitcoinAddressType(addressType btc_address.BitcoinAddressType) (string, error) {
 	switch addressType {
 	case btc_address.P2PKH:
@@ -178,13 +159,8 @@ func (c *bitcoinChain) network() models.BitcoinNetwork {
 	return models.BitcoinSignet
 }
 
-// bitcoinWalletAddressTypes is the operator-facing spelling of every type this
-// deployment can both allocate and spend.
 const bitcoinWalletAddressTypes = "p2tr, p2wpkh, p2sh, p2pkh"
 
-// parseBitcoinAddressType resolves BITCOIN_WALLET_ADDRESS_TYPE. It must not
-// return a type the withdrawal signer cannot unlock: deposits would be credited
-// against coins no payout could move. address.Signable is that boundary.
 func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 	normalized := strings.ToLower(strings.TrimSpace(s))
 	var parsed btc_address.BitcoinAddressType
@@ -210,11 +186,7 @@ func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 	return parsed, nil
 }
 
-// bitcoinKeyScheme is the BIP a wallet type's addresses are derived under, with
-// the generator that produces them. The scheme is what the immutable custody
-// binding records: a P2PKH address at a BIP-84 path is not what any standard
-// wallet reconstructs from the mnemonic, so a wrong scheme is a permanently
-// wrong recovery procedure.
+// Recorded in the immutable custody binding: a wrong scheme is a permanently wrong recovery procedure.
 func bitcoinKeyScheme(
 	addressType btc_address.BitcoinAddressType, mnemonic, passphrase string,
 ) (string, *wallet.BIPKeyGenerator) {
@@ -230,12 +202,7 @@ func bitcoinKeyScheme(
 	}
 }
 
-// refuseMainnetBitcoinOutbound contains the two Bitcoin money-state defects
-// with no recovery path yet (G2 in docs/V1-DEFINITION-OF-DONE.md): both strand
-// real money with no safe forward move. It runs before the runtime is composed
-// because Bitcoin's provisioning writes the native asset's sweep_enabled flag,
-// and a later refusal would leave the database advertising a lane this process
-// refused to run. Deposit ingestion is untouched.
+// Runs before the runtime composes: provisioning writes sweep_enabled, and a later refusal would leave it advertising a refused lane.
 func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 	if cfg.Mode != config.ModeMainnet {
 		return nil
@@ -262,9 +229,6 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 	return nil
 }
 
-// Provision composes and provisions the canonical Bitcoin runtime. It runs
-// after Init and before any worker starts, and is idempotent. Fail-closed: an
-// unprovisionable runtime aborts startup rather than running with no ingestion.
 func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
 		return requireCanonical(
@@ -289,8 +253,7 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Read before the first loader composes; every lane selects its assets
-	// between this read and the one at the end of Provision.
+	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
 	revisionBefore, err := newestActivatedAllowlistRevision(
 		ctx, c.deps.DB, constants.GetBitcoinBlockchainID(c.network()))
 	if err != nil {
@@ -304,9 +267,7 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		BlockchainID: constants.GetBitcoinBlockchainID(c.network()),
 		Reference:    c.canonicalReference(),
 		Signer:       signer,
-		// Bitcoin's consolidation lane selects from bitcoin_utxos rather than
-		// consulting sweep_enabled, but the flag is set so the database
-		// describes what the deployment does.
+		// Bitcoin's lane selects from bitcoin_utxos and never reads this; it is set so the database describes the deployment.
 		SweepEnabled:     c.cfg.Sweep.Enabled,
 		HistoryDiscovery: discovery,
 	}, config)
@@ -320,8 +281,6 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("provision canonical Bitcoin runtime: %w", err)
 	}
 
-	// The UTXO ingester reads the rows the canonical runtime writes. Without it
-	// nothing mints a coin and every withdrawal reports insufficient funds.
 	ingester, err := bitcoinutxo.NewIngester(
 		c.deps.DB, bundle.NetworkID(), c.chainParams(), bitcoinutxo.IngestConfig{})
 	if err != nil {
@@ -329,8 +288,6 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	}
 	c.bundle, c.ingester = bundle, ingester
 
-	// The same node client the scanner reads through: authenticated,
-	// size-bounded and context-honouring.
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID(), node)
 	if err != nil {
 		return fmt.Errorf("compose Bitcoin withdrawal worker: %w", err)
@@ -356,11 +313,7 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	return nil
 }
 
-// historyDiscovery answers "which blocks touched this address": Core has no
-// address index, so the bounded history lane asks an Esplora instance. The
-// blocks' contents are read through the runtime's own node source and decoder,
-// so the index cannot describe a satoshi that reaches the ledger. The runtime
-// composes the lane itself, against the live decoder.
+// Core has no address index, so Esplora finds the blocks; their contents come from the node, never the index.
 func (c *bitcoinChain) historyDiscovery() (historybitcoin.Discovery, error) {
 	discovery, err := historybitcoin.NewEsploraDiscovery(c.cfg.HistoryIndexURL, c.cfg.HistoryIndexRPS)
 	if err != nil {
@@ -369,8 +322,6 @@ func (c *bitcoinChain) historyDiscovery() (historybitcoin.Discovery, error) {
 	return discovery, nil
 }
 
-// ActivationHook freezes H and enqueues an H-bounded history job inside the
-// wallet-allocation transaction, satisfying chains.ActivationHookProvider.
 func (c *bitcoinChain) ActivationHook() walletallocation.ActivationHook {
 	if c.bundle == nil {
 		return nil
@@ -378,19 +329,12 @@ func (c *bitcoinChain) ActivationHook() walletallocation.ActivationHook {
 	return c.bundle.ActivationHook()
 }
 
-// buildSweepWorker composes the consolidation lane as a separate worker holding
-// a signer that can spend deposit addresses. The withdrawal worker's signer has
-// no deposit keys, so a bug in the withdrawal path cannot reach a depositor's coins.
+// A separate worker: the withdrawal signer holds no deposit keys, so its bugs cannot reach depositors' coins.
 func (c *bitcoinChain) buildSweepWorker(
 	networkID uuid.UUID, node bitcoinoutbound.Caller,
 ) (*bitcoinoutbound.Worker, bitcoinoutbound.SweepNetwork, error) {
 	var network bitcoinoutbound.SweepNetwork
 	if !c.cfg.Sweep.Enabled {
-		// Withdrawals spend only the treasury and deposits land on per-wallet
-		// addresses, so a mainnet deployment that accepts withdrawals but never
-		// consolidates cannot pay any of them, and reports insufficient funds
-		// exactly as an empty wallet would. A deposit-only deployment never
-		// needs to spend.
 		if c.cfg.Mode == config.ModeMainnet && c.cfg.Outbound.Enabled {
 			return nil, network, errors.New(
 				"mainnet Bitcoin withdrawals require BITCOIN_SWEEP_ENABLED=true: " +
@@ -433,8 +377,7 @@ func (c *bitcoinChain) buildSweepWorker(
 	if err != nil {
 		return nil, network, err
 	}
-	// The sweep prices against the same policy as withdrawals; a separate
-	// ceiling would let it consolidate at a rate it would refuse to withdraw at.
+	// The withdrawal fee policy on purpose: a separate ceiling would consolidate at a rate withdrawals refuse.
 	fees, err := bitcoinoutbound.NewPolicyFeeSource(broadcaster, bitcoinutxo.FeeRatePolicy{
 		ConfirmationTarget: c.cfg.Outbound.ConfirmationTarget,
 		MinimumSatPerVByte: c.cfg.Outbound.MinimumSatPerVByte,
@@ -457,7 +400,6 @@ func (c *bitcoinChain) buildSweepWorker(
 	return worker, network, nil
 }
 
-// nativeAssetID reads the network's native asset, which a consolidation is denominated in.
 func (c *bitcoinChain) nativeAssetID(networkID uuid.UUID) (uuid.UUID, error) {
 	var assetID uuid.UUID
 	err := c.deps.DB.Raw(`
@@ -472,8 +414,7 @@ func (c *bitcoinChain) nativeAssetID(networkID uuid.UUID) (uuid.UUID, error) {
 	return assetID, nil
 }
 
-// managerKeyResolver re-derives a deposit address's key through the wallet
-// manager from its stored derivation index; no key is held anywhere else.
+// Re-derives each key through the wallet manager; no key is held anywhere else.
 type managerKeyResolver struct{ manager *bitcoin.WalletManager }
 
 var _ bitcoinoutbound.KeyResolver = (*managerKeyResolver)(nil)
@@ -490,8 +431,6 @@ func (r *managerKeyResolver) KeyFor(address string) (*btcec.PrivateKey, error) {
 	return key, nil
 }
 
-// buildWithdrawalWorker binds the treasury key, the node's broadcast call and
-// the fee policy to the durable outbound state machine; (nil, nil) when switched off.
 func (c *bitcoinChain) buildWithdrawalWorker(
 	networkID uuid.UUID, node bitcoinoutbound.Caller,
 ) (*bitcoinoutbound.Worker, error) {
@@ -517,8 +456,7 @@ func (c *bitcoinChain) buildWithdrawalWorker(
 	if err != nil {
 		return nil, err
 	}
-	// The treasury address comes from the wallet, not configuration: it is what
-	// change returns to, and a mistyped one would lose every withdrawal's change silently.
+	// From the wallet, never configuration: change returns here, so a typo would lose every change output.
 	signer, err := bitcoinoutbound.NewTreasurySigner(
 		mainWallet.GetPrivateKey(), mainWallet.GetAddress().String(),
 		c.network(), addressType, c.chainParams())
@@ -541,8 +479,6 @@ func (c *bitcoinChain) buildWithdrawalWorker(
 		c.cfg.Outbound.WorkerConfig(networkID))
 }
 
-// Tasks returns the canonical runtime's loops plus UTXO ingestion; an
-// unprovisioned runtime contributes none.
 func (c *bitcoinChain) Tasks() []tasks.Task {
 	if c.bundle == nil {
 		return nil
@@ -573,8 +509,6 @@ func (c *bitcoinChain) Tasks() []tasks.Task {
 	return out
 }
 
-// ValidateTasks proves canonical mode owns Bitcoin's schedule exactly: an
-// unexpected loop double-counts money, a missing one stalls silently.
 func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil
@@ -590,7 +524,7 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}
-	// Read from the lanes, never restated; see canonical_task_coverage.go.
+	// The lanes name their own loops; restating them here is how one goes missing.
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
 	}
@@ -600,13 +534,8 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 	return validateCanonicalTaskCoverage("Bitcoin", provided, expected)
 }
 
-// PublicAssetCapabilities reports what this process composed, never
-// configuration. Both money lanes are additionally gated on the UTXO ingester
-// because Tasks() is: they spend a coin set only the ingester fills. Native is
-// the only standard.
 func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	// A startup that refused to pin a revision composed a split process; it
-	// advertises nothing, whatever its scanner has since adopted.
+	// Zero means the pin was refused (a split process): advertise nothing.
 	if c.bundle == nil || c.assetRevision == 0 {
 		return nil
 	}
@@ -615,21 +544,16 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 		NetworkID:         constants.GetBitcoinBlockchainID(c.network()),
 		Standard:          models.AssetStandardNative,
 		AllowlistRevision: c.assetRevision,
-		// Bitcoin has no tokens to admit, but the scanner follows the
-		// checkpoint's revision like every other, and the public API must
-		// read the same one.
+		// The scanner follows the checkpoint's revision; the public API must read the same one.
 		LiveRevision:      c.bundle.Revision,
 		DepositEnabled:    true,
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
 		SweepEnabled:      spendable && c.sweepWorker != nil,
-		// Bitcoin has one asset and no policy JSON to disagree with, so the key
-		// set is the native asset; an empty set publishes nothing.
+		// One asset, no policy rows: the key set is "native", and an empty set would publish nothing.
 		SweepAssetKeys: []string{"native"},
 	}}
 }
 
-// LiveRevisions hands the console the scanner's current allowlist revision.
-// Bitcoin has no describer: there is no token to list.
 func (c *bitcoinChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	if c.bundle == nil {
 		return nil
@@ -639,14 +563,10 @@ func (c *bitcoinChain) LiveRevisions() map[uuid.UUID]func() int64 {
 
 var (
 	_ PublicAssetCapabilityProvider = (*bitcoinChain)(nil)
-	// Discovered by type assertion, so a method that does not satisfy the
-	// interface is a chain whose history jobs are silently never enqueued.
-	_ ActivationHookProvider = (*bitcoinChain)(nil)
-	_ LiveRevisionProvider   = (*bitcoinChain)(nil)
+	_ ActivationHookProvider        = (*bitcoinChain)(nil)
+	_ LiveRevisionProvider          = (*bitcoinChain)(nil)
 )
 
-// canonicalReference is the CAIP-2 reference (truncated genesis hash); the
-// runtime verifies it against the node before provisioning.
 func (c *bitcoinChain) canonicalReference() string {
 	if c.network() == models.BitcoinMainnet {
 		return bitcoinruntime.MainnetReference
@@ -654,8 +574,7 @@ func (c *bitcoinChain) canonicalReference() string {
 	return bitcoinruntime.SignetReference
 }
 
-// chainParams are the address-decoding parameters; a coin decoded under the
-// wrong network's parameters is unspendable while still counting toward the balance.
+// A coin decoded under the wrong network's parameters is unspendable yet still counts toward the balance.
 func (c *bitcoinChain) chainParams() *chaincfg.Params {
 	if c.network() == models.BitcoinMainnet {
 		return &chaincfg.MainNetParams
@@ -663,10 +582,7 @@ func (c *bitcoinChain) chainParams() *chaincfg.Params {
 	return &chaincfg.SigNetParams
 }
 
-// signerBinding is the custody identity this deployment signs Bitcoin with. The
-// derivation scheme is read from bitcoinKeyScheme, the same call Init derived
-// with; recording another would claim a scheme that could not have produced
-// the treasury.
+// The scheme comes from bitcoinKeyScheme, the call Init derived with; any other would misstate the treasury.
 func (c *bitcoinChain) signerBinding() (*provisioning.SignerBinding, error) {
 	if c.manager == nil {
 		return nil, errors.New("Bitcoin custody binding requires an initialized wallet manager")

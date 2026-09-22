@@ -17,17 +17,11 @@ import (
 )
 
 const (
-	// evmSweepSignerKeyReferenceLabel is the first path component of the local://
-	// key reference, which must satisfy evmsweep.NewResolvedSourceSigner's
-	// secret-free grammar.
 	evmSweepSignerKeyReferenceLabel = "evm-deposit-wallet-v1"
-	// A treasury signing is attributed to the treasury; reusing the deposit
-	// label would record a treasury spend against a customer's wallet.
+	// Separate label: reusing the deposit one would record a treasury spend against a customer's wallet.
 	evmSweepTreasuryKeyReferenceLabel = "evm-treasury-wallet-v1"
-	// evmSweepSignerKeyVersion identifies the local derivation scheme: one
-	// secret-free component, no separators.
-	evmSweepSignerKeyVersion = "evm-address-v1"
-	firstHardenedBIP32Index  = uint32(1 << 31)
+	evmSweepSignerKeyVersion          = "evm-address-v1"
+	firstHardenedBIP32Index           = uint32(1 << 31)
 )
 
 type registryEVMSweepSourceSignerResolver struct {
@@ -52,9 +46,6 @@ func (registryEVMSweepSourceSignerResolver) MarshalJSON() ([]byte, error) {
 	return []byte(`{"type":"registryEVMSweepSourceSignerResolver","redacted":true}`), nil
 }
 
-// newRegistryEVMSweepSourceSignerResolver builds the local custody adapter. The
-// key generator re-derives the frozen index; the registry manager proves the
-// same address is still in the admitted wallet namespace.
 func newRegistryEVMSweepSourceSignerResolver(
 	manager registry.EVMWalletManager,
 	keyGenerator *keywallet.BIPKeyGenerator,
@@ -187,8 +178,7 @@ func (resolver *registryEVMSweepSourceSignerResolver) validIdentity(
 		) == expectedPath
 }
 
-// validEVMSweepSignerRole refuses the zero role. An unset role would otherwise
-// resolve as a deposit-wallet signing and the distinction would never fire.
+// Refuses the zero role, which would otherwise resolve as a deposit-wallet signing.
 func validEVMSweepSignerRole(role evmsweep.SignerRole) bool {
 	return role == evmsweep.SignerRoleDepositWallet ||
 		role == evmsweep.SignerRoleTreasury

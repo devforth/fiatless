@@ -27,9 +27,6 @@ import (
 
 const evmSweepCompositionChainID int64 = 137
 
-// evmSweepCompositionFixture builds the chain exactly as a fresh testnet
-// deployment does: the REAL canonical seeder provisions the network, and nothing
-// else touches the sweep admission column.
 func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gorm.DB, uuid.UUID) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -68,11 +65,7 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 		},
 		deps:     Deps{DB: db},
 		registry: chainRegistry,
-		// Exactly the shape addDynamic leaves behind: provenance without the
-		// resolved secret, plus the sweep resolver it composed while that secret
-		// was in scope. Handing the composition a mnemonic instead would be a
-		// state production cannot produce, and the lane would pass here while
-		// failing on a real dynamic network.
+		// The shape addDynamic leaves: no secret, only the resolver composed while it was in scope.
 		dynamicRuntime: map[int64]dynamicEVMRuntime{
 			evmSweepCompositionChainID: {
 				blockchainID: blockchainID, chainID: evmSweepCompositionChainID,
@@ -101,7 +94,6 @@ func evmSweepCompositionFeePolicies() map[int64]evmoutbound.NetworkPolicy {
 	}
 }
 
-// enterEVMNativeSweepPolicy enters a native sweep policy through the real door.
 func enterEVMNativeSweepPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
 	t.Helper()
 	assetID := chainprovisioning.DeriveCanonicalAssetID(blockchainID, "native")
@@ -126,8 +118,6 @@ func evmSweepAdmittedAssets(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) i
 	return admitted
 }
 
-// TestEVMSweepLaneStartsOnAFreshDeployment: seeding opens nothing; an operator's
-// policy is what gives the lane something to plan.
 func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
 
@@ -149,13 +139,10 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 		t.Fatalf("sweepable assets after composition = %d, want the 1 the policy granted",
 			admitted)
 	}
-	// Composition reads the policy it will plan with, and it is the one entered.
 	if keys := chain.sweepAssetKeys[blockchainID]; len(keys) != 1 || keys[0] != "native" {
 		t.Fatalf("the composed lane plans %v, want exactly the entered native policy", keys)
 	}
 
-	// The lane must also be schedulable: ValidateTasks refuses any set it does
-	// not name, so a loop missing from either side stops the whole chain.
 	chain.sweepWorker = worker
 	emitted := worker.Tasks(chain.sweepTaskConfig())
 	sweepNames := worker.TaskNames(chain.sweepTaskConfig())
@@ -174,17 +161,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	}
 }
 
-// TestEVMSweepMainnetComposesAfterOperatorAdmission is the positive half, and
-// the one that proves the refusal above is escapable.
-//
-// It opens the gate through the REAL audited path — ops.EnableAsset, then
-// ops.SetSweepPolicy, what the console's policy door runs — rather than by
-// writing the column directly.
-//
-// It also proves the admission is exact: the operator admits the one asset the
-// policy set names, and that is what composes. It does NOT claim mainnet runs
-// the lane — refuseMainnetEVMConsolidation refuses a mainnet start before
-// Provision reaches here, and will until R4.
+// Scope: mainnet still refuses the lane at Init; this proves only that admission composes.
 func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
 	assetID := operatorEnableEVMSweepAsset(t, db, blockchainID)
@@ -201,8 +178,6 @@ func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 		t.Fatal("an operator-admitted mainnet asset composed no sweep worker")
 	}
 
-	// The audit row is the point of routing this through ops at all: a mainnet
-	// money path must name who opened it and why.
 	var audited int64
 	if err := db.Raw(`
 		SELECT count(*) FROM audit_events
@@ -213,8 +188,6 @@ func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	if audited != 1 {
 		t.Fatalf("audit rows for the enable = %d, want 1", audited)
 	}
-	// And the sweep decision is its own audited act, naming who set the
-	// threshold -- the one that decides money moves.
 	if err := db.Raw(`
 		SELECT count(*) FROM audit_events
 		 WHERE action = 'chain_asset.sweep_policy' AND target_id = ?
@@ -226,8 +199,6 @@ func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	}
 }
 
-// operatorEnableEVMSweepAsset rewinds the native asset to admitted, then enables
-// it and enters its sweep policy, as a mainnet operator would.
 func operatorEnableEVMSweepAsset(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID,
 ) uuid.UUID {
@@ -262,14 +233,10 @@ func operatorEnableEVMSweepAsset(
 	if result.AuditEventID == uuid.Nil {
 		t.Fatal("the enable wrote no audit event")
 	}
-	// The sweep capability is not a flag on the enable any more: it arrives with
-	// the threshold, through the sweep policy.
 	enterEVMNativeSweepPolicy(t, db, blockchainID)
 	return assetID
 }
 
-// operatorEnableUnpolicedEVMToken lists an ERC-20 and grants it the sweep
-// capability by hand, with no policy. Returns its asset key.
 func operatorEnableUnpolicedEVMToken(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, contract string,
 ) string {
@@ -318,8 +285,6 @@ func operatorEnableUnpolicedEVMToken(
 	return admittedKey.AssetKey
 }
 
-// TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames: a capability with no
-// policy stops composition, or the API advertises a sweep that never runs.
 func TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames(t *testing.T) {
 	const unpolicedContract = "0x00000000000000000000000000000000000000BE"
 
@@ -349,9 +314,6 @@ func TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames(t *testing.T) {
 	}
 }
 
-// TestEVMSweepRequiresAFeePolicy proves the lane refuses rather than composing a
-// planner that cannot bound its gas spend. The sweep planner prices transfers
-// with the outbound fee model, so an unconfigured chain has no ceiling at all.
 func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
 
@@ -364,9 +326,6 @@ func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	}
 }
 
-// TestEVMSweepDisabledComposesNothing keeps the default off. A money path that
-// switched itself on by being present is the failure this project fails closed
-// against everywhere else.
 func TestEVMSweepDisabledComposesNothing(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeTestnet)
 	chain.cfg.Sweep = evmSweepConfig{PollInterval: 30 * time.Second}
@@ -384,9 +343,6 @@ func TestEVMSweepDisabledComposesNothing(t *testing.T) {
 	}
 }
 
-// dynamicSweepResolverForTest composes the resolver the same way addDynamic
-// does, from the same manager and generator, so the fixture holds what
-// production holds rather than what would be convenient.
 func dynamicSweepResolverForTest(
 	t *testing.T, manager registry.EVMWalletManager,
 ) *registryEVMSweepSourceSignerResolver {
@@ -400,21 +356,9 @@ func dynamicSweepResolverForTest(
 	return resolver
 }
 
-// TestOneUnreadyNetworkDoesNotSuppressTheOthers.
-//
-// buildSweepWorker used to return an error when any single chain could not
-// compose, which suppressed the sweep worker for EVERY wired EVM network — so
-// one misconfigured dynamic chain took Ethereum and BSC's consolidation down
-// with it, and their treasuries stopped being refilled.
-//
-// The second half matters as much: if NOTHING composes, the worker must be
-// refused rather than returned empty. A sweep worker with no networks runs its
-// full schedule, consolidates nothing, and reports success.
 func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 	chain, _, readyID := evmSweepCompositionFixture(t, config.ModeTestnet)
 
-	// A second chain the registry knows about and nothing else does: no node
-	// client, no fee policy, no signer.
 	const unreadyChainID int64 = 999
 	unreadyManager := &evmSweepResolverManager{blockchainID: uuid.New()}
 	if err := chain.registry.RegisterEVMManager(unreadyChainID, unreadyManager); err != nil {
@@ -429,12 +373,6 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 		t.Fatal("no sweep worker composed although a ready network existed")
 	}
 
-	// The surviving set is what the public capability is published from. Before
-	// it existed the capability read `c.sweepWorker != nil` for every network in
-	// the bundle, so the skipped chain — the one whose lane does not exist —
-	// advertised consolidation while its deposits accumulated unswept. The
-	// asymmetry was invisible: the lane's own selectors never name that network,
-	// so nothing failed and nothing logged.
 	if _, ok := sweeping[readyID]; !ok {
 		t.Fatalf("the network that composed a lane is missing from the sweep set %v", sweeping)
 	}
@@ -446,8 +384,6 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 		t.Fatalf("sweep networks = %d, want exactly the one that composed", len(sweeping))
 	}
 
-	// And with the ready network's node removed, nothing can compose — which
-	// must be a refusal, not an empty worker.
 	delete(chain.canonicalRPC, evmSweepCompositionChainID)
 	if _, _, err := chain.buildSweepWorker(
 		t.Context(), evmSweepCompositionFeePolicies()); err == nil {

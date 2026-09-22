@@ -7,14 +7,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// localSignerProfile names the custody system that holds the keys: an
-// in-process mnemonic. It is recorded in chain_signer_bindings and compared on
-// every startup, so a move to a KMS is detected rather than accepted as "same
-// address". The schema enforces ^[a-z][a-z0-9._-]{0,99}$.
+// Stored in chain_signer_bindings and compared at every startup: changing it is a custody change.
 const localSignerProfile = "local"
 
-// refuseUnpolicedSweepAssets refuses an asset that carries the sweep
-// capability without a policy: the planner would never select it.
 func refuseUnpolicedSweepAssets(db *gorm.DB, blockchainID uuid.UUID, chain string) error {
 	var unpoliced []struct {
 		AssetKey string `gorm:"column:asset_key"`

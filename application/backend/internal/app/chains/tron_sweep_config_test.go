@@ -16,8 +16,6 @@ func enabledTronSweepConfig() evmsweep.TronSweepTaskConfig {
 	return evmsweep.TronSweepTaskConfig{Enabled: true, PollInterval: 30 * time.Second}
 }
 
-// tronSweepPolicies binds one TRX policy to reference the way the loader binds
-// a row from chain_sweep_policies.
 func tronSweepPolicies(reference string) []evmsweep.AssetPolicy {
 	return tronSweepPolicyChain.bindSweepPolicies(
 		[]sweepPolicyRow{{AssetKey: "native", Minimum: "10", Retain: "0"}},
@@ -25,12 +23,6 @@ func tronSweepPolicies(reference string) []evmsweep.AssetPolicy {
 	)
 }
 
-// TestTronSweepIsOffByDefaultAndInert proves the default configuration composes
-// nothing at all.
-//
-// Default-off is the whole safety posture for a money path: an operator who has
-// not deliberately turned sweeping on must get a deployment that cannot move a
-// customer's deposit, and must get it without having to configure anything.
 func TestTronSweepIsOffByDefaultAndInert(t *testing.T) {
 	_, enabled, err := resolveTronSweepPolicies(evmsweep.TronSweepTaskConfig{}, nil)
 	if err != nil {
@@ -41,8 +33,7 @@ func TestTronSweepIsOffByDefaultAndInert(t *testing.T) {
 	}
 }
 
-// TestValidTronSweepConfigurationResolves is the positive case, and it exists so
-// the refusals around it cannot all be passing for the wrong reason.
+// Anti-vacuity for the refusals around it.
 func TestValidTronSweepConfigurationResolves(t *testing.T) {
 	set, enabled, err := resolveTronSweepPolicies(
 		enabledTronSweepConfig(), tronSweepPolicies(tronSweepTestReference))
@@ -57,8 +48,6 @@ func TestValidTronSweepConfigurationResolves(t *testing.T) {
 	}
 }
 
-// TestTronSweepRefusesAPollIntervalThatCannotWork: zero is a tight loop and a
-// day is a lane that looks dead, and the refusal has to name the setting.
 func TestTronSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
 	for name, poll := range map[string]time.Duration{"zero": 0, "past a day": 25 * time.Hour} {
 		config := enabledTronSweepConfig()
@@ -71,8 +60,6 @@ func TestTronSweepRefusesAPollIntervalThatCannotWork(t *testing.T) {
 	}
 }
 
-// TestTronSweepRefusesAReferenceFromAnotherFamily: a wrong reference would bind
-// policies no Tron session can match, and the lane would idle.
 func TestTronSweepRefusesAReferenceFromAnotherFamily(t *testing.T) {
 	for _, reference := range []string{"", "1", "0x2B6653DC", "0x2b6653d"} {
 		_, enabled, err := resolveTronSweepPolicies(
@@ -80,10 +67,6 @@ func TestTronSweepRefusesAReferenceFromAnotherFamily(t *testing.T) {
 		if err == nil {
 			t.Fatalf("reference %q was accepted (enabled=%t)", reference, enabled)
 		}
-		// The refusal must be ABOUT the reference. Without this, a later change
-		// that refused every configuration for some unrelated reason would leave
-		// this test green while proving nothing -- which is how a negative test
-		// becomes decoration.
 		if !strings.Contains(err.Error(), "reference") ||
 			!strings.Contains(err.Error(), `"tron"`) {
 			t.Fatalf("reference %q was refused for an unrelated reason: %v",

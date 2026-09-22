@@ -125,12 +125,6 @@ func TestCanonicalDynamicEVMRejectsLegacyMetadata(t *testing.T) {
 	}
 }
 
-// The testnet environment is admitted on the same v1 path as mainnet, with its
-// own profile catalog. This was TestNonCanonicalTestnetAcceptsMetadataV1FromStagingRoute,
-// which left CanonicalEnabled false to reach the old non-strict branch — a
-// configuration addDynamic refuses at requireCanonicalEVM before decoding
-// anything, so the premise was unreachable. The assertion it made (metadata v1
-// staged for testnet is accepted) is real and is kept.
 func TestTestnetDynamicEVMAdmitsMetadataV1FromStagingRoute(t *testing.T) {
 	chain := &evmChain{
 		cfg: evmConfig{Mode: config.ModeTestnet, CanonicalEnabled: true},
@@ -145,11 +139,6 @@ func TestTestnetDynamicEVMAdmitsMetadataV1FromStagingRoute(t *testing.T) {
 	}
 }
 
-// A pre-v1 row that names its own indexer — the shape the retired legacy reader
-// used to parse, with an API-key env pointing at an unrelated secret — is
-// refused whatever the mode. Nothing decodes that shape any more; it fails as
-// metadata v1 with unknown fields, which is a stricter refusal than the legacy
-// reader's, and unlike that one it does not depend on a runtime bool.
 func TestDynamicEVMRefusesPreV1MetadataThatSelectsAnIndexerSecret(t *testing.T) {
 	for _, mode := range []config.Mode{config.ModeTestnet, config.ModeMainnet} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -169,10 +158,6 @@ func TestDynamicEVMRefusesPreV1MetadataThatSelectsAnIndexerSecret(t *testing.T) 
 			if err == nil {
 				t.Fatal("pre-v1 metadata selecting an indexer secret was accepted")
 			}
-			// Name the rule that refused. "some error" would also be produced by
-			// the missing schema_version and by the schema_version equality check,
-			// so without this the test could pass while the row's own `indexer`
-			// object had once again become something the decoder accepts.
 			if !strings.Contains(err.Error(), `unknown field "indexer"`) {
 				t.Fatalf("refused for the wrong reason: %v", err)
 			}

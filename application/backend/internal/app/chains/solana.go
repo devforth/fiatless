@@ -29,23 +29,18 @@ import (
 )
 
 type solanaConfig struct {
-	// Mode is injected from config.Config; it has no env tag.
+	// No env tag: the root config owns MODE.
 	Mode       config.Mode
 	Mnemonic   string `env:"SOLANA_WALLET_MNEMONIC"`
 	Passphrase string `env:"SOLANA_WALLET_PASSPHRASE"`
-	// NodeUrl has no static default: the right endpoint depends on MODE; see nodeURL().
+	// No static default: the endpoint depends on MODE (nodeURL).
 	NodeUrl string  `env:"SOLANA_NODE_URL"`
 	RPS     float64 `env:"SOLANA_RPS, default=10"`
 
-	// Canonical is the only thing that ingests Solana; switching it off is refused.
 	Canonical solanaruntime.Config
 
-	// Outbound is composed only alongside the canonical runtime: its recovery
-	// step needs a fresh canonical checkpoint before it calls a transaction dead.
 	Outbound solanaoutbound.TaskConfig
 
-	// Sweep consolidates deposit wallets into the treasury, which is what
-	// refills the balance the withdrawal lane spends from.
 	Sweep evmsweep.SolanaSweepTaskConfig
 }
 
@@ -54,26 +49,15 @@ type solanaChain struct {
 	manager *solana.WalletManager
 	deps    Deps
 
-	// bundle is the composed canonical runtime, non-nil only after a successful
-	// Provision.
-	bundle *solanaruntime.Bundle
-	// withdrawalWorker is the outbound lane, non-nil only when it is switched on.
+	bundle           *solanaruntime.Bundle
 	withdrawalWorker *solanaoutbound.Worker
-	// sweepWorker is the consolidation lane, non-nil only when it is switched on.
-	sweepWorker *evmsweep.SolanaSweepWorker
+	sweepWorker      *evmsweep.SolanaSweepWorker
 
-	// sweepAssetKeys are the asset keys the composed policy names; the published
-	// sweep capability is ANDed with membership.
 	sweepAssetKeys []string
 
-	// assetRevision is the allowlist revision every decoder this process
-	// composed is pinned to; see pinAssetRevision.
 	assetRevision int64
 }
 
-// Provision composes and provisions the canonical Solana runtime. It runs after
-// Init and before any worker starts, and is idempotent. Fail-closed: an
-// unprovisionable runtime aborts startup rather than running with no ingestion.
 func (c *solanaChain) Provision(ctx context.Context) error {
 	if !c.cfg.Canonical.Enabled {
 		return requireCanonical(
@@ -87,28 +71,22 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Read before the first loader composes; every lane selects its assets
-	// between this read and the one at the end of Provision.
+	// Before the first loader composes; compared with the read after the last one (pinAssetRevision).
 	revisionBefore, err := newestActivatedAllowlistRevision(
 		ctx, c.deps.DB, constants.GetSolanaBlockchainID(c.network()))
 	if err != nil {
 		return err
 	}
-	// There is no "off" path for the history lane: without it every deposit
-	// wallet stays at history_sync_status = 'pending' forever and
-	// consolidation claims nothing.
+	// No "off" path: without history every deposit wallet stays 'pending' and consolidation claims nothing.
 	discovery, blocks, err := c.historySources()
 	if err != nil {
 		return err
 	}
 	bundle, err := solanaruntime.New(
 		c.deps.DB, solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), solanaruntime.Network{
-			BlockchainID: constants.GetSolanaBlockchainID(c.network()),
-			Reference:    c.canonicalReference(),
-			Signer:       signer,
-			// The sweep lane's claim queries require chain_asset_states.sweep_enabled
-			// and nothing else writes that column; deriving it from the operator's
-			// switch keeps the flag and the lane in agreement in both directions.
+			BlockchainID:     constants.GetSolanaBlockchainID(c.network()),
+			Reference:        c.canonicalReference(),
+			Signer:           signer,
 			HistoryDiscovery: discovery, HistoryBlocks: blocks,
 		}, config)
 	if err != nil {
@@ -145,13 +123,6 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	return nil
 }
 
-// buildSweepWorker composes the Solana consolidation lane; (nil, nil) when
-// SOLANA_SWEEP_ENABLED is unset. Mainnet is refused for the lane's own reason:
-// a consolidation that never lands cannot release its fee hold, because the
-// no-send proof in protect_evm_sweep_leg_execution reads only the Tron sidecar,
-// so the hold stays active and understates the project's balance permanently.
-// history is the runtime's composed history lane: nextReservableSweepItem
-// requires history_sync_status = 'completed', which only that lane writes.
 func (c *solanaChain) buildSweepWorker(
 	networkID uuid.UUID, history walletallocation.ActivationHook,
 ) (*evmsweep.SolanaSweepWorker, error) {
@@ -184,10 +155,7 @@ func (c *solanaChain) buildSweepWorker(
 	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Solana"); err != nil {
 		return nil, err
 	}
-	// The same set the guard checked is what may be advertised.
 	c.sweepAssetKeys = policies.AssetKeys(evmsweep.SolanaProfile.Namespace, reference)
-	// Checked on the composed lane, not a flag: a nil hook here means no
-	// wallet ever leaves history_sync_status = 'pending'.
 	if history == nil {
 		return nil, errors.New(
 			"Solana consolidation requires the wallet-history lane: every deposit " +
@@ -197,8 +165,7 @@ func (c *solanaChain) buildSweepWorker(
 	}
 
 	sweepConfig := c.cfg.Sweep
-	// Its own client, not the scanner's: a balance read queued behind a backlog
-	// of slot reads is a plan quoted against a stale observation.
+	// Own client: a balance read queued behind slot reads quotes a plan on a stale observation.
 	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
 	outbound, err := solanaoutbound.NewNodeRPC(rpcClient, "")
 	if err != nil {
@@ -214,8 +181,6 @@ func (c *solanaChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	// The fee policy digest is derived from the base fee inside
-	// NewSolanaPlanningNetwork; a configured one would go stale against the price.
 	planning, err := evmsweep.NewSolanaPlanningNetwork(
 		networkID, reference, solanaSweepProviderID, node,
 		sweepConfig.LamportsPerSignature,
@@ -237,27 +202,21 @@ func (c *solanaChain) buildSweepWorker(
 	if err != nil {
 		return nil, err
 	}
-	// The broadcaster is a separate argument: SolanaSweepNode cannot broadcast
-	// by construction, so an observation or fee-quote path cannot move money.
+	// Separate broadcaster: SolanaSweepNode cannot broadcast, so no observation or fee path can move money.
 	return evmsweep.NewSolanaSweepWorker(
 		store, executions, observation, planning, outbound,
 		sweepConfig.WorkerConfig(),
 	)
 }
 
-// historySources builds what the bounded history lane reads: which slots an
-// address appears in, and those slots' contents. Both on their own client,
-// not the scanner's: a backfill sharing a rate limiter with the live scanner
-// lets either starve the other. The runtime composes the lane itself, against
-// the live decoder, at Provision and again at every allowlist adoption.
+// Own client, not the scanner's: a backfill sharing its rate limiter lets either starve the other.
 func (c *solanaChain) historySources() (historysolana.Discovery, historysolana.BlockSource, error) {
 	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
 	discovery, err := historysolana.NewNodeDiscovery(rpcClient)
 	if err != nil {
 		return nil, nil, fmt.Errorf("compose Solana history discovery: %w", err)
 	}
-	// The zero config reads at `finalized`, matching the runtime's source; a
-	// `confirmed` read could import a transaction the cluster later drops.
+	// The zero config reads at `finalized`; a `confirmed` read could import a transaction the cluster later drops.
 	blocks, err := chainsolana.NewRPCSource(rpcClient, chainsolana.RPCSourceConfig{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("compose Solana history block source: %w", err)
@@ -265,8 +224,6 @@ func (c *solanaChain) historySources() (historysolana.Discovery, historysolana.B
 	return discovery, blocks, nil
 }
 
-// ActivationHook freezes H and enqueues an H-bounded history job inside the
-// wallet-allocation transaction, satisfying chains.ActivationHookProvider.
 func (c *solanaChain) ActivationHook() walletallocation.ActivationHook {
 	if c.bundle == nil {
 		return nil
@@ -274,10 +231,6 @@ func (c *solanaChain) ActivationHook() walletallocation.ActivationHook {
 	return c.bundle.ActivationHook()
 }
 
-// buildWithdrawalWorker binds the treasury key and the cluster's send call to
-// the durable outbound state machine; (nil, nil) when switched off. Mainnet is
-// refused while the A0 defects in docs/V1-DEFINITION-OF-DONE.md stand:
-// ambiguous-send recovery gates on wall-clock freshness, a double-pay path.
 func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled {
 		return nil, nil
@@ -308,15 +261,12 @@ func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutboun
 	if err != nil {
 		return nil, err
 	}
-	// The signer derived its address from the key, the manager from the path; a
-	// divergence would fail the chain_signer_bindings check at signing time.
 	if address := mainWallet.GetAddress().String(); signer.Address() != address {
 		return nil, fmt.Errorf(
 			"Solana treasury signer holds %s but the wallet manager derived %s",
 			signer.Address(), address)
 	}
-	// Its own client, not the scanner's: a send queued behind slot reads is a
-	// transaction whose blockhash expires in the queue.
+	// Own client: a send queued behind slot reads can outlive its blockhash.
 	node, err := solanaoutbound.NewNodeRPC(solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), "")
 	if err != nil {
 		return nil, err
@@ -324,8 +274,6 @@ func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutboun
 	return solanaoutbound.NewWorker(store, node, signer, c.cfg.Outbound.WorkerConfig(networkID))
 }
 
-// canonicalReference is the CAIP-2 reference (first 32 characters of the
-// genesis hash); the runtime verifies it against the node before provisioning.
 func (c *solanaChain) canonicalReference() string {
 	if c.network() == models.SolanaMainnet {
 		return solanaruntime.MainnetReference
@@ -386,8 +334,7 @@ func (c *solanaChain) DepositWalletAllocators() ([]*walletallocation.ManagerAllo
 }
 
 func (c *solanaChain) Tasks() []tasks.Task {
-	// An unprovisioned bundle contributes no tasks rather than a partial
-	// schedule; startup refuses that state (requireCanonical).
+	// Nil until Provision succeeds, so a mis-sequenced startup schedules nothing rather than half its ingestion.
 	if c.bundle == nil {
 		return nil
 	}
@@ -404,8 +351,6 @@ func (c *solanaChain) Tasks() []tasks.Task {
 	return out
 }
 
-// ValidateTasks proves canonical mode owns Solana's schedule exactly; a missing
-// loop is a silent stall.
 func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil
@@ -433,8 +378,6 @@ func (c *solanaChain) network() models.SolanaNetwork {
 	return models.SolanaDevnet
 }
 
-// nodeURL returns the configured RPC URL, or the public endpoint for the
-// active network when unset — mainnet-beta on mainnet, devnet on testnet.
 func (c *solanaChain) nodeURL() string {
 	if c.cfg.NodeUrl != "" {
 		return c.cfg.NodeUrl
@@ -445,14 +388,9 @@ func (c *solanaChain) nodeURL() string {
 	return "https://api.devnet.solana.com"
 }
 
-// PublicAssetCapabilities reports what this process composed, never
-// configuration: mainnet refuses the outbound and sweep workers outright, and
-// the flags would then advertise lanes that do not exist. Token-2022 appears in
-// neither entry: transfer hooks and fees mean the amount that arrives is not
-// the amount sent, and a plan is built from the amount it expects to move.
+// No Token-2022: transfer hooks and fees make the amount that arrives differ from the amount sent.
 func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
-	// A startup that refused to pin a revision composed a split process; it
-	// advertises nothing, whatever its scanner has since adopted.
+	// Zero means the pin was refused (a split process): advertise nothing.
 	if c.bundle == nil || c.assetRevision == 0 {
 		return nil
 	}
@@ -462,9 +400,7 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			NetworkID:         networkID,
 			Standard:          models.AssetStandardNative,
 			AllowlistRevision: c.assetRevision,
-			// The scanner adopts console admissions in-process; the public API
-			// must follow it or every asset on the network goes dark until a
-			// restart the operator was told is no longer needed.
+			// The scanner adopts admissions in-process; without this every asset goes dark until a restart.
 			LiveRevision:      c.bundle.Revision,
 			DepositEnabled:    true,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
@@ -478,22 +414,13 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			LiveRevision:      c.bundle.Revision,
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
-			// No SPL deposit: the associated token account must exist and be
-			// rent-funded before a mint's tokens can arrive, and nothing here
-			// creates one for a deposit wallet, so advertising it promises an
-			// address guaranteed to reject the payment (G5 in
-			// docs/V1-DEFINITION-OF-DONE.md).
-			DepositEnabled: false,
-			// The same worker signs both standards. Admission ANDs this with
-			// the database flag, so leaving it false makes SPL withdrawals
-			// unreachable however the operator configures the chain.
+			// No SPL deposit: nothing creates the rent-funded token account a deposit wallet needs to receive a mint.
+			DepositEnabled:    false,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 		},
 	}
 }
 
-// SweepSessionOpeners hands the console the lane's own session tick; nil when
-// SOLANA_SWEEP_ENABLED is unset.
 func (c *solanaChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	if c.sweepWorker == nil || c.bundle == nil {
 		return nil
@@ -501,8 +428,6 @@ func (c *solanaChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	return map[uuid.UUID]SweepSessionOpener{c.bundle.NetworkID(): c.sweepWorker}
 }
 
-// LiveRevisions hands the console the scanner's current allowlist revision,
-// so an admission can report whether this process already decodes the token.
 func (c *solanaChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	if c.bundle == nil {
 		return nil
@@ -510,10 +435,6 @@ func (c *solanaChain) LiveRevisions() map[uuid.UUID]func() int64 {
 	return map[uuid.UUID]func() int64{c.bundle.NetworkID(): c.bundle.Revision}
 }
 
-// TokenDescribers hands the console an SPL describer over its own client to
-// this deployment's node, as every other Solana lane has. Init is what
-// configures the endpoint; nil before it guards the alternate composition
-// roots that never called Init.
 func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 	if c.manager == nil {
 		return nil
@@ -532,8 +453,7 @@ var (
 	_ TokenDescriberProvider        = (*solanaChain)(nil)
 )
 
-// signerBinding is the custody identity this deployment signs Solana with; the
-// keys are ed25519 but the path is BIP-44 shaped, which is what is recorded.
+// Keys are ed25519 but the path is BIP-44 shaped, and "bip44" is what the binding records.
 func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 	if c.manager == nil {
 		return nil, errors.New("Solana custody binding requires an initialized wallet manager")
@@ -553,23 +473,16 @@ func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 	}, nil
 }
 
-// ── The consolidation lane's configuration and custody boundary ────────────
-
 const (
-	// solanaSweepProviderID labels this lane's rows; distinct from the
-	// withdrawal lane's "solana-jsonrpc" so an audit can tell which lane wrote one.
+	// Distinct from the withdrawal lane's "solana-jsonrpc" so an audit can tell which lane wrote a row.
 	solanaSweepProviderID = "solana-sweep-jsonrpc"
 
-	// Both keys sign every Solana consolidation (treasury as fee payer, deposit
-	// wallet as authority), so the reference labels distinguish them.
+	// Both keys sign every consolidation (treasury pays the fee, deposit wallet is the authority), so the labels differ.
 	solanaSweepSignerKeyReferenceLabel   = "solana-sweep-source"
 	solanaSweepTreasuryKeyReferenceLabel = "solana-sweep-treasury"
-	// solanaSweepSignerKeyVersion names the derivation contract, not the key.
-	solanaSweepSignerKeyVersion = "solana-address-v1"
+	solanaSweepSignerKeyVersion          = "solana-address-v1"
 )
 
-// resolveSolanaSweepPolicies validates the consolidation configuration and
-// returns the policy set plus whether consolidation is on.
 func resolveSolanaSweepPolicies(
 	config evmsweep.SolanaSweepTaskConfig,
 	policies []evmsweep.AssetPolicy,
@@ -589,10 +502,6 @@ func resolveSolanaSweepPolicies(
 	)
 }
 
-// registrySolanaSweepSourceSignerResolver derives the key for one Solana
-// consolidation identity and returns it wrapped, never raw. It serves both
-// roles (treasury fee payer and deposit-wallet authority); every call checks
-// the derived address equals the one the identity carries.
 type registrySolanaSweepSourceSignerResolver struct {
 	blockchainID uuid.UUID
 	keyGenerator *wallet.SLIP10Ed25519KeyGenerator
@@ -613,10 +522,7 @@ func newSolanaSweepSourceSignerResolver(
 	}, nil
 }
 
-// ResolveSolanaSourceSigner validates the identity, derives the key, then
-// compares the derived address against the recorded one: a re-pointed wallet
-// index would otherwise sign for the wrong address, and the builder takes both
-// accounts from the signers.
+// The derived address must equal the recorded one: the builder takes both accounts from the signers.
 func (resolver *registrySolanaSweepSourceSignerResolver) ResolveSolanaSourceSigner(
 	ctx context.Context,
 	identity evmsweep.SourceSignerIdentity,
@@ -640,7 +546,6 @@ func (resolver *registrySolanaSweepSourceSignerResolver) ResolveSolanaSourceSign
 	if derivationErr != nil || len(privateKey) != ed25519.PrivateKeySize {
 		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
 	}
-	// NewKeySigner derives the address from the key, so Address() has no error channel.
 	signer, err := solanaoutbound.NewKeySigner(&privateKey)
 	if err != nil {
 		return evmsweep.ResolvedSolanaSourceSigner{}, evmsweep.ErrSourceSignerMismatch
@@ -654,9 +559,7 @@ func (resolver *registrySolanaSweepSourceSignerResolver) ResolveSolanaSourceSign
 	if identity.Role == evmsweep.SignerRoleTreasury {
 		label = solanaSweepTreasuryKeyReferenceLabel
 	}
-	// The reference records which key without revealing it and must be lowercase
-	// throughout, so every component is a UUID or a number. No chain-id component:
-	// Solana has none, and a zero would read as "chain zero".
+	// Lowercase throughout, so every component is a UUID or a number; no chain id, Solana has none.
 	reference := fmt.Sprintf(
 		"local://%s/%s/%s/%s/%s/%d/%d",
 		label,
@@ -676,9 +579,7 @@ func (resolver *registrySolanaSweepSourceSignerResolver) ResolveSolanaSourceSign
 	return resolved, nil
 }
 
-// validIdentity re-checks every field the resolver is entitled to check. The
-// EIP-155 chain id must be zero: a non-zero value means an identity built for
-// an EVM chain, whose signing path uses the chain id as a replay fence.
+// A non-zero EIP-155 chain id means an identity built for an EVM chain.
 func (resolver *registrySolanaSweepSourceSignerResolver) validIdentity(
 	identity evmsweep.SourceSignerIdentity,
 ) bool {

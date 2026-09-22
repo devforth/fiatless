@@ -21,17 +21,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// These tests pin the U0 containment (docs/V1-DEFINITION-OF-DONE.md) for the
-// disabled history worker: wallet activation enqueues durable history jobs
-// through the ActivationHook whether or not anything drains them, so a chain
-// that composes the enqueuer beside a disabled worker leaves every deposit
-// wallet at history_sync_status='pending' — the value six consolidation
-// queries require to be 'completed' — while every task and listener reports
-// healthy.
-//
-// The refusal is deliberately not mainnet-only. A testnet soak with no drain
-// sweeps exactly as little, and reports it exactly as quietly.
-
 func historyContainmentNetwork(
 	t *testing.T, code, namespace, reference string, decimals int,
 ) (*gorm.DB, uuid.UUID) {
@@ -64,9 +53,7 @@ func historyContainmentNetwork(
 			t.Fatalf("seed %s network %T: %v", code, row, err)
 		}
 	}
-	// The REAL seeder, because the history decoder is pinned to the allowlist
-	// revision it activates: a fixture that wrote those rows itself would prove
-	// composition against a snapshot no deployment has.
+	// The real seeder: the decoder pins the revision it activates, which hand-written rows would not match.
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: namespace, Reference: reference,
 		NativeDecimals: decimals, RequiredConfirmations: 1,
@@ -204,8 +191,6 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 			db, networkID := historyContainmentNetwork(
 				t, tc.name, tc.namespace, tc.reference, tc.decimals)
 
-			// Negative: the enqueuer half never comes into existence, so nothing
-			// can be scheduled and no listener sees a half-composed lane.
 			err, worker, hook := tc.compose(t, db, networkID, historyContainmentConfig(false))
 			if err == nil {
 				t.Fatal("a disabled history worker composed a chain history lane")
@@ -225,9 +210,6 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 				t.Fatalf("refused composition left worker=%v hook=%v", worker != nil, hook != nil)
 			}
 
-			// Positive: the same deployment with the worker on composes BOTH
-			// halves through the same call Provision makes, so the refusal is a
-			// gate rather than a lane nobody can start.
 			err, worker, hook = tc.compose(t, db, networkID, historyContainmentConfig(true))
 			if err != nil {
 				t.Fatalf("a complete history configuration did not compose: %v", err)
@@ -239,9 +221,6 @@ func TestDisabledHistoryWorkerRefusesChainComposition(t *testing.T) {
 	}
 }
 
-// TestHistoryWorkerSwitchReachesEveryChainConfig proves the refused value is
-// reachable from the environment on every chain that composes a history lane —
-// the refusal above is only containment if the operator can actually set it.
 func TestHistoryWorkerSwitchReachesEveryChainConfig(t *testing.T) {
 	t.Setenv("HISTORY_BACKFILL_WORKER_ENABLED", "false")
 	var (

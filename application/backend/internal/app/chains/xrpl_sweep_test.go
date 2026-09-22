@@ -28,21 +28,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// xrplSweepTestConfig is a fully populated consolidation configuration.
-//
-// Every field is set explicitly because env defaults are applied by the config
-// loader, not by the zero value — a test that relied on them would be testing a
-// struct nobody constructs, and would pass on a config the process refuses.
+// Every field explicit: env defaults come from the loader, not the zero value.
 func xrplSweepTestConfig() evmsweep.XRPLSweepTaskConfig {
 	return evmsweep.XRPLSweepTaskConfig{Enabled: true, FeeDrops: 20, PollInterval: 30 * time.Second}
 }
 
-// TestXRPLConsolidationIsOffByDefault proves the lane composes nothing until an
-// operator asks for it.
-//
-// It calls the real composition function rather than reading a flag, because
-// "default off" is a property of what gets BUILT: a worker that existed with the
-// switch unset would be scheduled by Tasks and would start consolidating.
 func TestXRPLConsolidationIsOffByDefault(t *testing.T) {
 	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
 	worker, err := bare.buildSweepWorker(uuid.New(), nil)
@@ -54,18 +44,6 @@ func TestXRPLConsolidationIsOffByDefault(t *testing.T) {
 	}
 }
 
-// TestXRPLConsolidationIsRefusedOnMainnet is the containment U10 owns.
-//
-// The refusal is NOT that the lane could double-pay — an XRPL consolidation
-// carries a per-account sequence, so two signings at one sequence are mutually
-// exclusive on chain. It is that a consolidation which never lands cannot
-// release its fee hold, because protect_evm_sweep_leg_execution's no-send proof
-// reads the Tron sidecar by name. The hold then understates the project's
-// available balance permanently.
-//
-// The testnet half is what makes this non-vacuous. With the SAME configuration
-// the mainnet arm is not what stops it — a different, later refusal is — so a
-// day when the mainnet check silently stopped firing would show up here.
 func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 	mainnet := &xrplChain{cfg: xrplConfig{
 		Mode: config.ModeMainnet, NodeUrl: "http://127.0.0.1:1",
@@ -101,19 +79,6 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 	}
 }
 
-// TestXRPLComposesTheConsolidationLaneAndItsSchedule is the reachability proof.
-//
-// Nothing is injected. The history lane is composed by the runtime's own
-// LoadAssets, the sweep worker by buildSweepWorker — the same two compositions
-// Provision performs, in the same order — against a real database and a real
-// HTTP node. A test that assigned c.sweepWorker directly would prove only that
-// a pointer can be non-nil.
-//
-// The ORDER is load bearing and is asserted: buildSweepWorker refuses outright
-// until the history lane exists, because nextReservableSweepItem requires
-// deposit.history_sync_status = 'completed' and that lane is its only writer. A
-// consolidation lane composed without it would claim nothing forever while
-// reporting success on every tick.
 func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
@@ -135,8 +100,6 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		deps: Deps{DB: db},
 	}
 
-	// FIRST, without the history lane: the refusal must name it rather than
-	// composing a lane that silently claims nothing.
 	if _, err := chain.buildSweepWorker(networkID, nil); err == nil ||
 		!strings.Contains(err.Error(), "history_sync_status") {
 		t.Fatalf("a consolidation lane composed without the history lane: %v", err)
@@ -151,9 +114,6 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		t.Fatal("XRPL_SWEEP_ENABLED=true composed no consolidation worker")
 	}
 
-	// The SCHEDULE, derived from the worker rather than restated. A lane short one
-	// loop starts cleanly and then simply does not do that part of its job, which
-	// is the failure mode this codebase has hit repeatedly.
 	want := map[string]bool{
 		"canonical-xrpl-sweep-session":    false,
 		"canonical-xrpl-sweep-planning":   false,
@@ -161,8 +121,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		"canonical-xrpl-sweep-broadcast":  false,
 		"canonical-xrpl-sweep-settlement": false,
 		"canonical-xrpl-sweep-recovery":   false,
-		// The exit that releases a leg rejected before its send (version 28).
-		"canonical-xrpl-sweep-expiry": false,
+		"canonical-xrpl-sweep-expiry":     false,
 	}
 	scheduled := worker.Tasks(chain.cfg.Sweep)
 	if len(scheduled) != len(want) {
@@ -184,9 +143,6 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		}
 		want[task.Name] = true
 	}
-	// TaskNames must agree with Tasks. It is what the coverage check reads, and a
-	// hand-maintained list falling behind is how a lane refuses every start with
-	// no clue why.
 	names := worker.TaskNames(chain.cfg.Sweep)
 	if len(names) != len(scheduled) {
 		t.Fatalf("TaskNames reports %d loops, Tasks schedules %d",
@@ -217,20 +173,9 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	}
 }
 
-// xrplSweepTestNode answers every read a start-up makes of a rippled: the
-// runtime's `server_info` identity probe, the `ledger` call its checkpoint
-// anchors on, and the history adapter's `account_tx` range probe.
-//
-// The sweep lane itself makes no call at construction — its node adapter is
-// built, not used — which is deliberate: a deployment must be able to start
-// while its node is briefly unreachable.
 func xrplSweepTestNode(t *testing.T) string {
 	t.Helper()
-	// network_id is the ONLY signal that names the network on XRPL, and it is
-	// reported from rippled 1.11. The value is derived from the CAIP-2 reference
-	// the runtime serves, because on this chain they are the same number — a
-	// fixture holding two copies could drift, and a node on another network is
-	// one Provision is right to refuse.
+	// On XRPL the CAIP-2 reference is the network_id itself.
 	id, err := strconv.ParseUint(xrplruntime.TestnetReference, 10, 32)
 	if err != nil {
 		t.Errorf("parse the XRPL testnet reference: %v", err)
@@ -240,10 +185,6 @@ func xrplSweepTestNode(t *testing.T) string {
 	})
 }
 
-// xrplTestNodeReporting is the same node with its server_info `info` block under
-// the caller's control, so a test can serve the two answers a real deployment
-// can actually receive from the wrong node: another network's id, and — from a
-// rippled older than 1.11 — no network_id at all.
 func xrplTestNodeReporting(t *testing.T, info map[string]any) string {
 	t.Helper()
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -265,8 +206,7 @@ func xrplTestNodeReporting(t *testing.T, info map[string]any) string {
 				"validated": true, "ledger_hash": hash, "ledger_index": xrplSweepTestHead,
 				"ledger": map[string]any{
 					"ledger_hash": hash,
-					// rippled quotes the sequence inside the ledger object and reports
-					// it bare in the enclosing result. Spell both, as a real node does.
+					// rippled quotes ledger_index inside the ledger object and reports it bare in the result.
 					"ledger_index": strconv.Itoa(xrplSweepTestHead),
 					"parent_hash":  parent,
 					"close_time":   time.Now().Add(-time.Minute).Unix() - xrplRippleEpochOffset,
@@ -293,29 +233,14 @@ func xrplTestNodeReporting(t *testing.T, info map[string]any) string {
 }
 
 const (
-	// xrplSweepTestHead is the validated ledger the fake node serves, which is
-	// where the canonical checkpoint anchors.
 	xrplSweepTestHead = 100
-	// xrplRippleEpochOffset converts the Ripple epoch (2000-01-01T00:00:00Z) to
-	// Unix seconds, which is the form a ledger's close_time is reported in.
+	// Ripple epoch (2000-01-01 UTC) to Unix seconds; close_time is in Ripple epoch.
 	xrplRippleEpochOffset = 946684800
 
 	xrplSweepProvisionMnemonic = "abandon abandon abandon abandon abandon abandon " +
 		"abandon abandon abandon abandon abandon about"
 )
 
-// TestXRPLProvisionComposesTheConsolidationLane is the reachability proof, and
-// it goes through the real Provision.
-//
-// Nothing is injected and nothing is pre-set. The chain is configured from its
-// own env tags, initialised with a real wallet manager, and provisioned against
-// a real database and a real HTTP node — which is the ONLY way to show that
-// XRPL_SWEEP_ENABLED=true actually produces a running lane. Every other test in
-// this file calls buildSweepWorker directly, and buildSweepWorker cannot see the
-// two things Provision alone does: it writes chain_asset_states.sweep_enabled
-// from the same flag, and it composes the history lane the sweep gate demands
-// FIRST. A Provision that did either in the wrong order would refuse startup, or
-// worse, compose a lane whose claim query matches nothing forever.
 func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -346,9 +271,6 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	if chain.sweepWorker == nil {
 		t.Fatal("XRPL_SWEEP_ENABLED=true provisioned no consolidation worker")
 	}
-	// The history lane came with it. Without one every deposit account stays at
-	// history_sync_status='pending', which the sweep claim query excludes — so a
-	// lane composed without it consolidates nothing and reports success forever.
 	if chain.bundle.HistoryTask() == nil || chain.ActivationHook() == nil {
 		t.Fatal("Provision composed a consolidation lane with no wallet-history lane")
 	}
@@ -364,9 +286,6 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 		t.Fatalf("provisioning made %d XRPL assets sweepable from XRPL_SWEEP_ENABLED", sweepable)
 	}
 
-	// The SCHEDULE this process will actually run, taken off the chain rather
-	// than off the worker: Tasks is what the runner reads, and a lane that
-	// composed but was never scheduled is invisible.
 	scheduled := map[string]bool{}
 	for _, task := range chain.Tasks() {
 		scheduled[task.Name] = true
@@ -376,14 +295,9 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 			t.Fatalf("the composed lane's loop %q is not scheduled", name)
 		}
 	}
-	// And the schedule accounts for itself, which is what stops a loop from
-	// existing with nothing watching it.
 	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
 		t.Fatalf("the provisioned schedule failed its own coverage check: %v", err)
 	}
-	// The lane advertises itself only because a worker was COMPOSED. Public
-	// admission ANDs this with the database flag, so a capability reported off
-	// configuration would admit money for a lane this process does not run.
 	var advertised bool
 	for _, capability := range chain.PublicAssetCapabilities() {
 		if capability.Standard == models.AssetStandardNative {
@@ -395,30 +309,6 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	}
 }
 
-// TestXRPLRefusesASweepEnabledIOUNoPolicyNames is the CONVERSE of the quarantine
-// gate above, and until this landed no non-EVM chain had it.
-//
-// The quarantine gate asks "is there at least one asset to sweep" and catches a
-// lane composed over nothing. This asks "is every sweepable asset one this
-// process can plan" and catches the opposite: a capability the lane does not
-// have.
-//
-// # Why this is a money defect rather than a tidiness one
-//
-// A sweep claim resolves its policy by {namespace, reference, asset_key}. An
-// asset with no entry returns ErrPolicyUnavailable and is skipped — silently, on
-// every tick, forever. Meanwhile chain_asset_states.sweep_enabled is true, so the
-// merchant API advertises consolidation for it, and the forward guard stays
-// satisfied by the native asset that DOES have a policy. Nothing fails and
-// nothing logs.
-//
-// EVM has refused this since R0. Tron, Solana and XRPL parse per-asset policies
-// with the same strict parser into the same map and had no equivalent check, so
-// on those chains the disagreement was permanent rather than lasting until the
-// next restart.
-//
-// No door produces this state any more (the policy door writes both), so it is
-// reached by UPDATE, the way a hand edit would reach it.
 func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
@@ -441,18 +331,14 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	}
 	history := composedXRPLHistoryLane(t, db, chain, networkID)
 
-	// FIRST the positive control. Without it a guard that refused unconditionally
-	// would pass the assertion below while breaking every valid deployment.
+	// Anti-vacuity: a guard that always refused would pass the assertion below.
 	worker, err := chain.buildSweepWorker(networkID, history)
 	if err != nil || worker == nil {
 		t.Fatalf("the policed native asset did not compose a lane: worker=%v err=%v",
 			worker, err)
 	}
 
-	// A DIFFERENT account from the deposit wallet: an IOU's identity is its
-	// currency AND its issuer, and reusing the wallet address would leave the test
-	// unable to tell a key built from the issuer apart from one built from anything
-	// else on the network.
+	// An issuer distinct from the deposit wallet, so the asset key provably comes from the issuer.
 	assetKey := operatorEnableUnpolicedXRPLIOU(
 		t, db, networkID, "USD", "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe")
 
@@ -460,9 +346,6 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	if err == nil {
 		t.Fatal("an IOU with the sweep capability and no policy composed a lane")
 	}
-	// Naming the asset matters: the operator's remedy is either to add THAT asset
-	// to the policy or to withdraw THAT gate, and an error that says only
-	// "misconfigured" leaves them to find which of their tokens it is.
 	if !strings.Contains(err.Error(), assetKey) {
 		t.Fatalf("the refusal does not name the offending asset %q: %v", assetKey, err)
 	}
@@ -470,9 +353,7 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 		t.Fatalf("the refusal does not say what is missing: %v", err)
 	}
 
-	// And the remedy works: withdrawing the gate restores the lane. Without this
-	// the test would pass against a guard that refuses forever once any IOU has
-	// ever been admitted.
+	// Anti-vacuity: the remedy must restore the lane, or a guard that refuses forever would pass.
 	if err := db.Exec(`
 		UPDATE chain_asset_states SET sweep_enabled = false
 		 WHERE chain_asset_id = (SELECT id FROM chain_assets WHERE asset_key = ?)
@@ -485,9 +366,6 @@ func TestXRPLRefusesASweepEnabledIOUNoPolicyNames(t *testing.T) {
 	}
 }
 
-// operatorEnableUnpolicedXRPLIOU admits an issued currency and turns its sweep
-// gate on, using the two real ops commands rather than an UPDATE. It returns the
-// asset key the admission derived, which is what the refusal must name.
 func operatorEnableUnpolicedXRPLIOU(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, currency, issuer string,
 ) string {
@@ -501,10 +379,7 @@ func operatorEnableUnpolicedXRPLIOU(
 	`, blockchainID).Scan(&native).Error; err != nil {
 		t.Fatalf("read the network's ledger coin: %v", err)
 	}
-	// The issuer must be approved before any of its currencies can be admitted —
-	// two issuers' "USD" are different money, so the schema refuses an admission
-	// naming an unapproved account. Done through the real command for the same
-	// reason as the two below.
+	// Issuers need approval first: two issuers' "USD" are different money.
 	if err := ops.ApproveXRPLIssuer(context.Background(), db, ops.ApproveXRPLIssuerRequest{
 		BlockchainID: blockchainID, Issuer: issuer,
 		Operator: "listing@example.com", Reason: "merchant requested this issuer",
@@ -546,10 +421,6 @@ func operatorEnableUnpolicedXRPLIOU(
 	return key.AssetKey
 }
 
-// composedXRPLHistoryLane composes the bounded history lane where the runtime
-// composes it, and hands back the activation hook the sweep gate reads. It is
-// the same call Provision makes, so a lane that stopped composing here would
-// stop composing in production too.
 func composedXRPLHistoryLane(
 	t *testing.T, db *gorm.DB, chain *xrplChain, networkID uuid.UUID,
 ) walletallocation.ActivationHook {
@@ -571,8 +442,7 @@ func composedXRPLHistoryLane(
 	return assets.History.Activation
 }
 
-// enterXRPLNativeSweepPolicy writes what the policy door writes. By SQL because
-// the history fixture has no chain_runtime_identities row for the door to join.
+// By SQL: the history fixture has no chain_runtime_identities row for the policy door to join.
 func enterXRPLNativeSweepPolicy(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	if err := db.Transaction(func(tx *gorm.DB) error {

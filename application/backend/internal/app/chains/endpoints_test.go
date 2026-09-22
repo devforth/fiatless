@@ -6,10 +6,6 @@ import (
 	"fiatless/internal/config"
 )
 
-// These endpoints have no static env default because the correct public host
-// depends on MODE; the resolvers must pick the right network and always honor
-// an explicit override.
-
 func TestTronNodeAddressByMode(t *testing.T) {
 	cases := []struct {
 		name     string

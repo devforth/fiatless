@@ -6,10 +6,7 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// validateCanonicalTaskCoverage proves canonical mode owns a chain's schedule
-// exactly. An extra task is the double-count hazard (a second writer credits
-// every deposit twice); a missing one is the silent stall. Every caller passes
-// names read from the lane itself, never restated.
+// Exact match: an extra task credits every deposit twice, a missing one stalls silently.
 func validateCanonicalTaskCoverage(
 	chain string, provided []tasks.Task, expected []string,
 ) error {
@@ -40,8 +37,6 @@ func validateCanonicalTaskCoverage(
 	return nil
 }
 
-// canonicalScannerTasks are the loops every canonical runtime schedules per
-// network; the chains name them identically apart from the chain segment.
 func canonicalScannerTasks(chain, networkID string) []string {
 	return []string{
 		"canonical-" + chain + "-live-" + networkID,
@@ -50,8 +45,6 @@ func canonicalScannerTasks(chain, networkID string) []string {
 	}
 }
 
-// The scheduler discovers a validator by type assertion, so a method that does
-// not satisfy the interface silently stops coverage being checked.
 var (
 	_ TaskSetValidator = (*bitcoinChain)(nil)
 	_ TaskSetValidator = (*solanaChain)(nil)
@@ -60,8 +53,6 @@ var (
 	_ TaskSetValidator = (*evmChain)(nil)
 )
 
-// requireCanonical refuses a chain that is not running canonical ingestion:
-// there is no other ingestion path, and a silently idle chain looks healthy.
 func requireCanonical(chain string, enabled bool, setting string) error {
 	if enabled {
 		return nil
