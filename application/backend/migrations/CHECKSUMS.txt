@@ -29,7 +29,7 @@
 #
 # The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 32 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 33.
+# NEXT repair starts at version 34.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -126,6 +126,8 @@ b7c86a4b6b6ff4a34440be95cde5f3970ae96de12786f6c1dd0db9d2fefc12d1  30_every_famil
 a52465dcd943a0ece7698f9e3eb1bb613bf06ccb3860bbc35850b3f4bc2864c8  31_every_family_proves_its_withdrawal_absence.up.sql
 c15bdbb9ac9bf833fcdcb59beda1378a2a13b9a6074026bd915e910c5963ac9c  32_the_utxo_lane_reads_its_bounds_from_an_index.down.sql
 e1eb11b7024e0ec0ba87d854caf1a8af8288c5016c0170486936394687d72a11  32_the_utxo_lane_reads_its_bounds_from_an_index.up.sql
+1da82e90c6708749d4edee240d67fb9e68e27ee5b1bc8165e8296c15eda8347c  33_the_sweep_policy_is_a_row_not_an_environment_variable.up.sql
+63fda841e51bfdc5610118e7f9d7814fd7bb7e79d2eef64375afa499dff6846d  33_the_sweep_policy_is_a_row_not_an_environment_variable.down.sql
 28712fee07a347940736c9b3dbf6a954980e6d27b05fba160763acd11cdb77b5  3_ledger_confirmations_reorg_outbox.down.sql
 dee9765ec9994df564a594493a3cae59c9a4eaf4e2af38e2744ec2ef002718c1  3_ledger_confirmations_reorg_outbox.up.sql
 ba20d35e1696caf8f528f2a2bca8020df68c4cee16fdb2fce2f0e486da1f8540  4_withdrawals_signing_outbound_state.down.sql
