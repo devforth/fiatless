@@ -97,3 +97,18 @@ func recordRefusal(refusal Refusal) {
 		strings.ReplaceAll(refusal.Where, "\n", " "),
 		strings.ReplaceAll(refusal.Message, "\n", " "))
 }
+
+// recordRefusalError is the whole-suite observer: gormConfig's logger calls it
+// for every statement that failed, whatever the test then asserts about it.
+func recordRefusalError(err error) {
+	var postgresError *pgconn.PgError
+	if !errors.As(err, &postgresError) {
+		return
+	}
+	recordRefusal(Refusal{
+		Code:           postgresError.Code,
+		Message:        postgresError.Message,
+		ConstraintName: postgresError.ConstraintName,
+		Where:          postgresError.Where,
+	})
+}

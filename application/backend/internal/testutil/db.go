@@ -20,8 +20,35 @@ import (
 
 // gormConfig installs the runtime logger at Error: a refused statement is
 // logged without its bound parameters, and nothing else prints.
+//
+// It is also where every refusal in the suite is observed. gorm hands Trace the
+// error for every statement it runs, so wrapping the logger sees what the 419
+// hand-rolled refusal assertions see without touching one of them -- and sees
+// the refusals no assertion looks at, too. Recording inside testutil.Refusal
+// would have measured only the sites that had already been migrated to it,
+// which is the two that exist.
 func gormConfig() *gorm.Config {
-	return &gorm.Config{Logger: db.Logger().LogMode(gormlogger.Error)}
+	return &gorm.Config{
+		Logger: refusalRecordingLogger{Interface: db.Logger().LogMode(gormlogger.Error)},
+	}
+}
+
+type refusalRecordingLogger struct{ gormlogger.Interface }
+
+// LogMode is overridden rather than inherited: the embedded method returns the
+// WRAPPED logger, so a gorm session that adjusts the level would silently
+// unwrap the recorder and the log would end mid-suite.
+func (l refusalRecordingLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
+	return refusalRecordingLogger{Interface: l.Interface.LogMode(level)}
+}
+
+func (l refusalRecordingLogger) Trace(
+	ctx context.Context, begin time.Time, fc func() (string, int64), err error,
+) {
+	if err != nil {
+		recordRefusalError(err)
+	}
+	l.Interface.Trace(ctx, begin, fc, err)
 }
 
 const (
