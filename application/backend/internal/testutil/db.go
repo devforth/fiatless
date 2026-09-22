@@ -230,7 +230,14 @@ func PostgresRoleDSN(t *testing.T, db *gorm.DB, role string) string {
 
 // WithPostgresRole pins one physical test-superuser connection to db's cloned
 // database, assumes a restricted application role for run, and resets it
-// after. The sweep writer is a NOLOGIN role, matching production.
+// after.
+//
+// SET ROLE, not a fresh login: PostgreSQL resolves privilege checks against
+// current_user, which SET ROLE changes, so the grants under test are enforced
+// exactly as they are in production. What it does not change is session_user --
+// and no object in this schema reads it, which
+// TestNoSchemaObjectBranchesOnSessionUser holds true. Should that test ever go
+// red, this helper has gone blind and the affected tests need PostgresRoleDSN.
 func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)) {
 	t.Helper()
 
