@@ -64,6 +64,7 @@ import Evidence from "./Evidence.vue";
 import InfoTip from "./InfoTip.vue";
 import LedgerChain from "./LedgerChain.vue";
 import PageHeader from "./PageHeader.vue";
+import { setPageTitle } from "./pageTitle";
 import WithdrawalAttempts from "./WithdrawalAttempts.vue";
 import WithdrawalState from "./WithdrawalState.vue";
 import { can } from "./can";
@@ -75,6 +76,8 @@ import { formatAssetAmount } from "./exactDecimal";
 import { displayedHash } from "./explorerLink";
 import { usesDestinationTag } from "./withdrawalForm";
 import { payoutSteps, withdrawalView, type PayoutStep } from "./withdrawalState";
+
+onMounted(() => setPageTitle("Payout"));
 
 type Row = Record<string, unknown>;
 const route = useRoute();

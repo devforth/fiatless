@@ -5,12 +5,12 @@
       <div>
         <PageHeader :title="networkLabel(network)">
           <template #actions>
-            <span v-if="state" class="rounded-full border px-2.5 py-0.5 text-xs font-semibold" :class="TONES[state.tone].pill">{{ state.label }}</span>
             <SweepNow v-if="sweep?.lane_enabled" :record="network" :admin-user="user" :symbols="symbols" @opened="sweeps?.reload()" />
           </template>
         </PageHeader>
-        <p v-if="headline.length" class="-mt-2 text-sm text-consoleTextDim">
-          {{ headline.join(' · ') }}<template v-if="mayChangeRule"> · <a :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`" class="text-consoleLink hover:underline">Change</a></template>
+        <p v-if="state || headline.length" class="-mt-2 flex flex-wrap items-center gap-2 text-sm text-consoleTextDim">
+          <span v-if="state" class="rounded-full border px-2.5 py-0.5 text-xs font-semibold" :class="TONES[state.tone].pill">{{ state.label }}</span>
+          <span v-if="headline.length">{{ headline.join(' · ') }}<template v-if="mayChangeRule"> · <a :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`" class="text-consoleLink hover:underline">Change</a></template></span>
         </p>
         <p v-if="checkpoint?.halted_at" role="alert" class="mt-2 text-sm text-consoleNegative">Halted at block {{ chainPosition(checkpoint.next_position) }}. Fix the cause, then run clear-halt.</p>
         <p v-else-if="history?.status === 'failed'" role="alert" class="mt-2 text-sm text-consoleNegative" :title="String(history.failure_code ?? '')">Treasury history failed. Run history-resume to retry.</p>
@@ -71,11 +71,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import PageHeader from "./PageHeader.vue";
+import { setPageTitle } from "./pageTitle";
 import Evidence from "./Evidence.vue";
 import RecentTransactions from "./RecentTransactions.vue";
 import AssetsPanel from "./AssetsPanel.vue";
@@ -103,6 +104,8 @@ const user = computed(() => core.adminUser);
 const id = computed(() => String(route.params.id ?? ""));
 
 const network = ref<Row | null>(null);
+onMounted(() => setPageTitle("Network"));
+watch(network, (loaded) => setPageTitle(loaded ? networkLabel(loaded) : "Network"));
 const status = ref<Status | null>(null);
 const rule = ref<ConfirmationRule | null>(null);
 const sweep = ref<{ lane_enabled: boolean; assets: SweepAsset[] } | null>(null);

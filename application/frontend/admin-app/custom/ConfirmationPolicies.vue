@@ -41,12 +41,15 @@ import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import { Button, Dialog, Input } from "@/afcl";
 import PageHeader from "./PageHeader.vue";
+import { setPageTitle } from "./pageTitle";
 import Evidence from "./Evidence.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { runtimeCatalog } from "./catalogData";
 import { type CatalogNetwork, networkLabel } from "./coinDeployments";
+
+onMounted(() => setPageTitle("Confirmation policy"));
 
 // The list moved into Networks; this page is the "Change" target for one network.
 type Policy = { version: number; mode: string; required_confirmation_count: number | null; target_phase: string | null };

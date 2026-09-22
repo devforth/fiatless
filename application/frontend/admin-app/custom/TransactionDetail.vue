@@ -44,6 +44,7 @@ import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import PageHeader from "./PageHeader.vue";
+import { setPageTitle } from "./pageTitle";
 import Evidence from "./Evidence.vue";
 import LedgerChain from "./LedgerChain.vue";
 import BitcoinTransactionFlow from "./BitcoinTransactionFlow.vue";
@@ -62,6 +63,7 @@ const core = useCoreStore();
 const resourceId = String(route.meta.resourceId ?? "wallet_transactions");
 const payment = resourceId === "payments";
 const title = payment ? "Payment" : "Movement";
+onMounted(() => setPageTitle(title));
 const mayRead = computed(() => can(core.adminUser, `${resourceId}:show`));
 
 const record = ref<Record<string, any> | null>(null);
