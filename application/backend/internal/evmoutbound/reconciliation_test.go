@@ -247,11 +247,14 @@ func TestStoreRetryReconciliationIsFencedDelayedAndIdempotent(t *testing.T) {
 
 func TestStoreClaimReconciliationRecoversExpiredRunningLeaseAtomically(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	first, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "expired-reconciler", 100*time.Millisecond)
+	// Two seconds for the same reason as store_test.go's expiring claim: a
+	// 100ms lease can expire inside the claim's own round trip on a loaded
+	// runner, and the failure looks like a broken guard rather than a slow host.
+	first, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "expired-reconciler", 2*time.Second)
 	if err != nil {
 		t.Fatalf("claim expiring reconciliation: %v", err)
 	}
-	if err := fixture.db.Exec("SELECT pg_sleep(0.12)").Error; err != nil {
+	if err := fixture.db.Exec("SELECT pg_sleep(2.1)").Error; err != nil {
 		t.Fatalf("expire reconciliation lease by database time: %v", err)
 	}
 	second, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "replacement-reconciler", time.Minute)

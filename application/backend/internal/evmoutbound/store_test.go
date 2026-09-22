@@ -537,11 +537,17 @@ func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {
 
 func TestStoreClaimDoesNotReclaimExpiredSigningWork(t *testing.T) {
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	execution, err := fixture.store.claimAllNetworks(t.Context(), "expired-worker", 500*time.Millisecond)
+	// Two seconds, not the 500ms this used to take. The lease has to outlive the
+	// claim's OWN round trip: on 2026-09-22 at load average 15 the claim came
+	// back "EVM withdrawal lease lost" from the very statement that took it, and
+	// the test read as a broken expiry guard. The schema refuses to backdate
+	// lease_expires_at, so real time is the only way to expire one, and the
+	// bound is how slow a loaded runner can be -- not how fast this test is.
+	execution, err := fixture.store.claimAllNetworks(t.Context(), "expired-worker", 2*time.Second)
 	if err != nil {
 		t.Fatalf("initial claim: %v", err)
 	}
-	if err := fixture.db.Exec("SELECT pg_sleep(0.55)").Error; err != nil {
+	if err := fixture.db.Exec("SELECT pg_sleep(2.1)").Error; err != nil {
 		t.Fatalf("advance beyond database lease: %v", err)
 	}
 	if _, err := fixture.store.claimAllNetworks(t.Context(), "replacement-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
