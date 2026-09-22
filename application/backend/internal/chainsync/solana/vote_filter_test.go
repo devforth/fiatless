@@ -8,8 +8,6 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
-// transactionWith builds a TransactionWithMeta from a message the node would
-// have returned as JSON, which is the encoding the source reads.
 func transactionWith(
 	t *testing.T, accounts []solanago.PublicKey, instructions []solanago.CompiledInstruction,
 ) solanarpc.TransactionWithMeta {
@@ -39,12 +37,6 @@ func votePayer() solanago.PublicKey {
 	return solanago.MustPublicKeyFromBase58("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
 }
 
-// TestAConsensusVoteIsDropped is the capacity fix. Roughly three quarters of
-// Solana mainnet is validators voting, every vote pays a fee, and the decoder
-// emits a fee event for anything that paid one — so without this filter each
-// vote became a chain_transactions row plus a chain_effects row recording a
-// validator paying itself. On the order of 400 million rows a day, none of them
-// ever read.
 func TestAConsensusVoteIsDropped(t *testing.T) {
 	vote := transactionWith(t,
 		[]solanago.PublicKey{votePayer(), solanago.VoteProgramID},
@@ -59,8 +51,7 @@ func TestAConsensusVoteIsDropped(t *testing.T) {
 	}
 }
 
-// TestATransferIsKept, first among the negatives, because a filter that dropped
-// everything would also pass the test above.
+// Non-vacuity: a filter dropping everything would pass the test above.
 func TestATransferIsKept(t *testing.T) {
 	transfer := transactionWith(t,
 		[]solanago.PublicKey{votePayer(), solanago.SystemProgramID},
@@ -75,12 +66,6 @@ func TestATransferIsKept(t *testing.T) {
 	}
 }
 
-// TestAVoteAlongsideOtherWorkIsKept is the narrowness the filter depends on.
-//
-// The test is ONE instruction and it must stay that way: a transaction that
-// touches the vote program alongside anything else is where a real transfer
-// could hide, and dropping it would lose a deposit with no error anywhere. This
-// matches Solana's own is_simple_vote_transaction.
 func TestAVoteAlongsideOtherWorkIsKept(t *testing.T) {
 	mixed := transactionWith(t,
 		[]solanago.PublicKey{votePayer(), solanago.VoteProgramID, solanago.SystemProgramID},
@@ -95,9 +80,6 @@ func TestAVoteAlongsideOtherWorkIsKept(t *testing.T) {
 	}
 }
 
-// TestAnUnresolvableProgramIsKept. A program index the message cannot resolve is
-// not evidence of a vote. Keeping it costs one row; dropping it on a failed
-// lookup could discard a real transfer.
 func TestAnUnresolvableProgramIsKept(t *testing.T) {
 	broken := transactionWith(t,
 		[]solanago.PublicKey{votePayer()},
@@ -112,7 +94,6 @@ func TestAnUnresolvableProgramIsKept(t *testing.T) {
 	}
 }
 
-// TestAnEmptyTransactionIsKept. Zero instructions is not one instruction.
 func TestAnEmptyTransactionIsKept(t *testing.T) {
 	empty := transactionWith(t, []solanago.PublicKey{votePayer()}, nil)
 	dropped, err := isSimpleVoteTransaction(empty)

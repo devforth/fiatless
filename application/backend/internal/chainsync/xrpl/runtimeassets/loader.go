@@ -1,13 +1,5 @@
-// Package runtimeassets loads one immutable XRPL decoder configuration from
-// PostgreSQL. The shared chainsync/runtimeassets loader selects and validates
-// the revision; this package adds what is XRPL's own.
-//
-// An issued currency has no fixed scale (amount_model 'xrpl_decimal', NULL
-// decimals), which the shared Snapshot cannot model, so the shared loader
-// quarantines the xrpl_issued standard into Snapshot.Excluded and this file
-// re-reads those rows into (currency, issuer) bindings. An allowlisted asset
-// the decoder cannot key fails the whole snapshot: a scanner that silently
-// ignored one asset would lose its deposits.
+// Package runtimeassets loads XRPL's allowlist: issued currencies (no fixed scale) come back from
+// the shared loader as Excluded and are re-read here into (currency, issuer) bindings.
 package runtimeassets
 
 import (
@@ -25,24 +17,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// NativeDecimals is XRP's scale: 1 XRP is 1_000_000 drops. Load asserts the
-// provisioned row agrees.
 const NativeDecimals = 6
 
-// excludeReason is recorded on every issued asset the shared snapshot hands
-// back; "excluded" must not read as "ignored".
 const excludeReason = "xrpl_decimal amounts have no fixed scale; bound by chainsync/xrpl/runtimeassets"
 
-// Snapshot is the exact allowlist revision consumed by one XRPL live scanner
-// and its bounded-history adapter.
 type Snapshot struct {
 	Revision int64
 	Native   chainxrpl.Asset
-	// Issued is every allowlisted trust-line asset, in manifest order.
-	Issued []chainxrpl.IssuedAsset
+	Issued   []chainxrpl.IssuedAsset
 }
 
-// Decoder returns an immutable pure decoder for this snapshot.
 func (s Snapshot) Decoder() (*chainxrpl.Decoder, error) {
 	if s.Revision <= 0 {
 		return nil, errors.New("XRPL runtime asset snapshot has no positive revision")
@@ -50,9 +34,7 @@ func (s Snapshot) Decoder() (*chainxrpl.Decoder, error) {
 	return chainxrpl.NewDecoder(s.Native, s.Issued...)
 }
 
-// Binding is the token binding the XRPL loader hands the shared loader. Asset
-// admission must publish against the same one, or its proof that the manifest
-// loads says nothing about the runtime.
+// Admission must publish against this binding, or its load proof says nothing about the runtime.
 func Binding() shared.TokenBinding {
 	return shared.TokenBinding{
 		Standard:      models.AssetStandardXRPLIssued,
@@ -60,15 +42,11 @@ func Binding() shared.TokenBinding {
 	}
 }
 
-// issuedIdentity is chain_assets.identity for an xrpl_issued asset, as
-// assets.NewXRPLIssued writes it; decoded strictly.
 type issuedIdentity struct {
 	Currency string `json:"currency"`
 	Issuer   string `json:"issuer"`
 }
 
-// Load selects the newest activated immutable revision and validates every
-// manifest entry against immutable chain_assets rows.
 func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	loaded, err := shared.Load(ctx, db, blockchainID, Binding())
 	if err != nil {
@@ -102,9 +80,7 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 	return snapshot, nil
 }
 
-// loadIssuedAsset re-reads one quarantined row into a decoder binding. It is
-// the only place the amount model of an xrpl_issued asset is checked: the
-// shared loader skipped it because it could not model the row.
+// The only check of an xrpl_issued asset's amount model; the shared loader skipped the row.
 func loadIssuedAsset(
 	ctx context.Context, db *gorm.DB, blockchainID, chainAssetID uuid.UUID,
 ) (chainxrpl.IssuedAsset, error) {
@@ -130,7 +106,6 @@ func loadIssuedAsset(
 		return chainxrpl.IssuedAsset{}, fmt.Errorf(
 			"XRPL issued asset %s identity is not canonical: %w", chainAssetID, err)
 	}
-	// An identity whose key disagrees with its fields would bind the wrong asset.
 	if key := chainxrpl.IssuedAssetKey(identity.Currency, identity.Issuer); key != row.AssetKey {
 		return chainxrpl.IssuedAsset{}, fmt.Errorf(
 			"XRPL issued asset %s is keyed %q but its identity spells %q",

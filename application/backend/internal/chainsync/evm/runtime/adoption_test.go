@@ -1,10 +1,5 @@
 package runtime_test
 
-// A token admitted from the console publishes and adopts a new allowlist
-// revision while the process runs. The EVM scanner must follow it in-process:
-// reload the network's snapshot, swap the decoder, and decode the new token
-// on its very next block, with no restart.
-
 import (
 	"context"
 	"math/big"
@@ -29,9 +24,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// listHasher is the types.ListHasher a fake block is built with: the typed
-// read path never checks a trie root, so a keccak over the list will do and
-// the trie package stays out of the module graph.
+// The typed read path never checks a trie root, so a plain keccak will do.
 type listHasher struct{ state crypto.KeccakState }
 
 func newListHasher() *listHasher { return &listHasher{state: crypto.NewKeccakState()} }
@@ -50,10 +43,7 @@ func (h *listHasher) Hash() common.Hash {
 	return out
 }
 
-// exposeTransferBlock rebuilds the block at position around one signed
-// transaction and its receipt, then re-chains every later header onto the
-// new hash and exposes them as empty blocks, so a drain from position walks
-// to the head without a reorg. The receipt is what TransactionReceipt answers.
+// Re-chains every later header onto the new hash so a drain reaches the head without a reorg.
 func (n *fakeNode) exposeTransferBlock(
 	t *testing.T, position uint64, transaction *types.Transaction, receipt *types.Receipt,
 ) *types.Block {
@@ -93,8 +83,6 @@ func topicOf(address common.Address) common.Hash {
 	return common.BytesToHash(common.LeftPadBytes(address.Bytes(), 32))
 }
 
-// erc20Transfer is one signed call to contract whose receipt carries a
-// Transfer(from, to, amount) log emitted by that contract.
 func erc20Transfer(t *testing.T, chainID int64, contract, to common.Address, amount *big.Int) (*types.Transaction, *types.Receipt) {
 	t.Helper()
 	key, err := crypto.GenerateKey()
@@ -124,8 +112,6 @@ func erc20Transfer(t *testing.T, chainID int64, contract, to common.Address, amo
 	return transaction, receipt
 }
 
-// admitToken publishes and adopts revision 2 with contract, the way the
-// console's admit route does through ops.AdmitAsset.
 func admitToken(t *testing.T, db *gorm.DB, blockchainID, nativeAssetID uuid.UUID, contract string) provisioning.AdmissionResult {
 	t.Helper()
 	var coinID string
@@ -166,8 +152,6 @@ func TestScannerAdoptsAConsoleAdmissionInProcess(t *testing.T) {
 		t.Fatalf("live revision after provisioning = %d, want 1", got)
 	}
 
-	// The console admits USDT: revision 2 is published and the checkpoint
-	// adopted in one transaction, while this scanner is still pinned to 1.
 	const usdt = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 	admitted := admitToken(t, db, blockchainID, fixture.assetID, usdt)
 	if admitted.Revision != 2 || admitted.Adoption.Revision != 2 {
@@ -177,9 +161,6 @@ func TestScannerAdoptsAConsoleAdmissionInProcess(t *testing.T) {
 		t.Fatalf("live revision moved to %d before the scanner ticked", live())
 	}
 
-	// A tracked deposit wallet receives the new token in the very next block
-	// the scanner reads. Only a decoder that knows the contract emits the
-	// transfer; the pre-admission decoder reads the log as a stranger's.
 	before := loadRuntimeCheckpoint(t, db, blockchainID)
 	holder := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "holder", 1,
 		time.Now().UTC().Add(-time.Minute), 0)
@@ -212,7 +193,6 @@ func TestScannerAdoptsAConsoleAdmissionInProcess(t *testing.T) {
 		t.Fatalf("checkpoint after the tick = next %d revision %d, want progress past %d at revision 2",
 			after.NextPosition, after.AllowlistRevision, before.NextPosition)
 	}
-	// The event key names the contract the decoder attributed the log to.
 	var events []struct {
 		EventKey          string
 		AllowlistRevision int64

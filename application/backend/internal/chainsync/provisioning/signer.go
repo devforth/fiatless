@@ -13,27 +13,18 @@ import (
 	"fiatless/internal/models"
 )
 
-// SignerBinding is the custody identity a network signs with. The row is an
-// inner join in withdrawal admission (without it every withdrawal is "not
-// admitted") and immutable by trigger, keyed on blockchain_id: a wrong address
-// binds the network permanently to funds this deployment may not control,
-// which is why mainnet refuses to auto-activate one.
+// Immutable by trigger: a wrong address binds the network forever to funds this deployment
+// may not control, which is why mainnet never auto-activates one.
 type SignerBinding struct {
-	// Profile names the custody system, not the chain: "local" for an
-	// in-process mnemonic, or a KMS identifier.
-	Profile string
-	// DerivationScheme is the BIP the path follows (bip44, bip84, bip86);
-	// Bitcoin's varies with the address type.
+	// The custody system, not the chain: "local" (in-process mnemonic) or a KMS identifier.
+	Profile          string
 	DerivationScheme string
-	// CoinType is the SLIP-44 number the path was derived under.
-	CoinType uint32
-	// MainAddress and MainDerivationPath must describe each other, so a later
-	// audit can re-derive and compare.
+	CoinType         uint32
+	// Must describe each other so an audit can re-derive and compare.
 	MainAddress        string
 	MainDerivationPath string
 	// Mainnet switches off auto-activation.
-	Mainnet bool
-	// ChangeReason is audit evidence and is required by the schema.
+	Mainnet      bool
 	ChangeReason string
 }
 
@@ -42,15 +33,10 @@ var (
 	signerSchemeShape  = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 )
 
-// ErrSignerBindingRequired means a mainnet network has no custody binding and
-// this process will not invent one.
 var ErrSignerBindingRequired = errors.New(
 	"mainnet network requires an explicitly provisioned signer binding")
 
-// ErrSignerBindingMismatch means a binding exists but does not describe the
-// configured custody identity, usually a changed mnemonic: the recorded
-// address is where the funds are, and continuing would issue deposit
-// addresses nobody holds keys for.
+// Usually a changed mnemonic; continuing would issue deposit addresses nobody holds keys for.
 var ErrSignerBindingMismatch = errors.New(
 	"signer binding does not match this deployment's custody identity")
 
@@ -76,9 +62,7 @@ func (binding SignerBinding) validate() error {
 	return nil
 }
 
-// seedSignerBinding verifies an existing custody binding, or activates one on
-// a non-mainnet network. A differing row is refused, never overwritten; no row
-// activates on testnet and refuses on mainnet.
+// A differing row is refused, never overwritten; a missing one activates on testnet only.
 func seedSignerBinding(
 	tx *gorm.DB, blockchainID uuid.UUID, binding *SignerBinding, owner string,
 ) error {
@@ -107,8 +91,7 @@ func seedSignerBinding(
 			ErrSignerBindingRequired, blockchainID)
 	}
 
-	// Database time: the schema compares activated_at to a server-defaulted
-	// created_at, and an app clock a second behind fails the CHECK.
+	// Database time: a CHECK compares activated_at to the server-defaulted created_at.
 	databaseNow, err := dbclock.Transaction(tx)
 	if err != nil {
 		return fmt.Errorf("read database time for signer activation: %w", err)
@@ -132,10 +115,7 @@ func seedSignerBinding(
 	return nil
 }
 
-// verifySignerBinding compares a stored binding field by field: profile and
-// scheme identify which key material produced the address, and a match on
-// address alone would hide a changed custody model. Addresses compare exactly;
-// base58check and bech32 are case-significant.
+// Not address alone: profile and scheme identify the key material. Addresses compare exactly.
 func verifySignerBinding(
 	stored models.ChainSignerBinding, configured SignerBinding, blockchainID uuid.UUID,
 ) error {

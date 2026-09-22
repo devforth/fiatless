@@ -14,9 +14,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// publishAndAdopt does what provisioning.AdmitCanonicalAsset does to the
-// rows a scanner reads: a newer activated revision exists and the checkpoint
-// has been moved onto it. The scanner in the fixture is still pinned to 1.
 func publishAndAdopt(t *testing.T, f scannerFixture, revision int64) {
 	t.Helper()
 	now := time.Now().UTC()
@@ -39,8 +36,7 @@ func publishAndAdopt(t *testing.T, f scannerFixture, revision int64) {
 	}
 }
 
-// adoptedDecoder is what a reloader hands back: the fixture's decoder again,
-// but a distinct value, so the test can tell a swap from a no-op.
+// A distinct value so the test can tell a swap from a no-op.
 type adoptedDecoder struct {
 	inner    *nativeTestDecoder
 	revision int64
@@ -73,7 +69,6 @@ func TestScannerAdoptsTheCheckpointsRevisionInProcess(t *testing.T) {
 		return swapped, nil
 	})
 
-	// Nothing to adopt yet: the reloader must not be consulted.
 	if _, err := f.scanner.RunOnce(context.Background()); err != nil {
 		t.Fatalf("RunOnce before adoption: %v", err)
 	}
@@ -99,7 +94,6 @@ func TestScannerAdoptsTheCheckpointsRevisionInProcess(t *testing.T) {
 		t.Fatal("the scanner still decodes with the pre-adoption decoder")
 	}
 
-	// Settled: the next tick claims at revision 2 and reloads nothing.
 	if _, err := f.scanner.RunOnce(context.Background()); err != nil {
 		t.Fatalf("RunOnce after adoption: %v", err)
 	}
@@ -136,7 +130,6 @@ func TestAFailedReloadKeepsTheOldRevisionAndStaysLoud(t *testing.T) {
 		t.Fatal("a failed reload swapped the decoder anyway")
 	}
 
-	// The next tick recovers once the reload can succeed.
 	fail = false
 	if _, err := f.scanner.RunOnce(context.Background()); err != nil {
 		t.Fatalf("RunOnce after the reload recovered: %v", err)
@@ -152,9 +145,6 @@ func TestACheckpointBehindTheScannerIsNeverFollowed(t *testing.T) {
 		t.Fatal("reloader ran for a checkpoint behind the scanner")
 		return nil, nil
 	})
-	// A checkpoint at a LOWER revision than the scanner: only a provisioning
-	// fault produces it, and following it would decode with a token map the
-	// checkpoint never adopted.
 	publishAndAdopt(t, f, 2)
 	f.scanner.mu.Lock()
 	f.scanner.revision = 3
@@ -173,11 +163,7 @@ func TestAdoptedRevisionIsStampedOnTheNextCommittedBlock(t *testing.T) {
 	})
 	publishAndAdopt(t, f, 2)
 
-	// Block 2 arrives after the adoption; its canonical batch must carry the
-	// revision the scanner now decodes with, or the spend gate that joins
-	// events to the checkpoint's revision would refuse every effect in it.
-	// A transfer, not an empty block: the stamp lives on chain_events, and an
-	// empty block writes none.
+	// A transfer, not an empty block: the revision stamp lives on chain_events.
 	hash2 := testHash(2)
 	f.source.setBlock(transferBlock(2, hash2, testHash(1), testHash(902)))
 	f.source.setHeads(2, hash2)

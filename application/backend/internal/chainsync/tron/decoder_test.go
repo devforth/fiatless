@@ -11,9 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Addresses are derived rather than pasted so every one carries a real
-// base58check checksum; a hand-typed literal that fails validation would make a
-// test look like a decoder bug.
+// Derived, not pasted, so each carries a real base58check checksum.
 var (
 	usdtContract = mustTestAddress(0xaa) // stands in for USDT-TRC20
 	senderBase58 = mustTestAddress(0x01)
@@ -60,16 +58,13 @@ func hexString(raw []byte) string {
 	return string(out)
 }
 
-// topicAddress left-pads a 20-byte address into a 32-byte topic word the way
-// the TVM emits it.
 func topicAddress(t *testing.T, base58 string) string {
 	t.Helper()
 	normalized, err := NormalizeAddress(base58)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Round-trip to the 21-byte form and drop the 0x prefix and the 0x41
-	// network byte: a TVM topic carries the bare 20-byte address.
+	// Drop 0x and the 0x41 network byte: a TVM topic carries the bare 20-byte address.
 	hexForm, err := hexOf(normalized)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +72,6 @@ func topicAddress(t *testing.T, base58 string) string {
 	return "0x" + strings.Repeat("0", 24) + hexForm[4:]
 }
 
-// hexOf returns the 21-byte hex form of a base58check address.
 func hexOf(base58 string) (string, error) {
 	parsed, err := tronaddress.NewTronAddressFromBase58(base58)
 	if err != nil {
@@ -86,9 +80,6 @@ func hexOf(base58 string) (string, error) {
 	return "0x" + hexString(parsed.Bytes()), nil
 }
 
-// TestDecodeNativeTransferBalancesAndChargesFee proves the core money shape: a
-// TRX transfer debits the sender and credits the recipient by the same exact
-// amount, and the fee is a separate debit on the payer.
 func TestDecodeNativeTransferBalancesAndChargesFee(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	recipient := payeeBase58
@@ -123,7 +114,6 @@ func TestDecodeNativeTransferBalancesAndChargesFee(t *testing.T) {
 	if debit.RawAmount != "-1500000" || credit.RawAmount != "1500000" {
 		t.Fatalf("raw amounts = %s / %s", debit.RawAmount, credit.RawAmount)
 	}
-	// 6 decimals: 1500000 SUN is 1.5 TRX.
 	if credit.Amount.String() != "1.5" || debit.Amount.String() != "-1.5" {
 		t.Fatalf("display amounts = %s / %s", debit.Amount.String(), credit.Amount.String())
 	}
@@ -141,9 +131,6 @@ func TestDecodeNativeTransferBalancesAndChargesFee(t *testing.T) {
 	}
 }
 
-// TestDecodeTRC20TransferUsesAllowlistedAssetOnly proves an unallowlisted
-// contract cannot mint canonical value, which is what keeps an arbitrary token
-// from appearing in a project's ledger.
 func TestDecodeTRC20TransferUsesAllowlistedAssetOnly(t *testing.T) {
 	decoder, _, tokenID := testDecoder(t)
 	contract := usdtContract
@@ -182,7 +169,6 @@ func TestDecodeTRC20TransferUsesAllowlistedAssetOnly(t *testing.T) {
 		t.Fatalf("token credit = %s, want 1", event.Effects[1].Amount.String())
 	}
 
-	// The same log from an unknown contract must produce nothing at all.
 	unknown := otherToken
 	quiet, err := decoder.Decode(Observation{
 		TxHash: testTxHash(5), BlockHash: testTxHash(4), BlockNumber: 200,
@@ -205,8 +191,6 @@ func TestDecodeTRC20TransferUsesAllowlistedAssetOnly(t *testing.T) {
 	}
 }
 
-// TestDecodeFailedTransactionChargesOnlyFee proves Tron's distinctive rule: a
-// failed transaction still burns energy, so it must post a fee and nothing else.
 func TestDecodeFailedTransactionChargesOnlyFee(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	recipient := payeeBase58
@@ -229,8 +213,6 @@ func TestDecodeFailedTransactionChargesOnlyFee(t *testing.T) {
 	}
 }
 
-// TestDecodeNormalizesAddressEncodings proves hex and base58check inputs land
-// on one canonical spelling, so the same deposit cannot be attributed twice.
 func TestDecodeNormalizesAddressEncodings(t *testing.T) {
 	hexSender, err := hexOf(senderBase58)
 	if err != nil {
@@ -249,7 +231,6 @@ func TestDecodeNormalizesAddressEncodings(t *testing.T) {
 	if decoded.SenderAddress != senderBase58 {
 		t.Fatalf("sender = %s, want %s", decoded.SenderAddress, senderBase58)
 	}
-	// A bare 20-byte form, as TVM topics carry it, must normalize identically.
 	bare := "0x" + hexSender[4:]
 	normalized, err := NormalizeAddress(bare)
 	if err != nil || normalized != senderBase58 {
@@ -257,8 +238,6 @@ func TestDecodeNormalizesAddressEncodings(t *testing.T) {
 	}
 }
 
-// TestDecodeRejectsInconsistentObservations pins the refusals. Each of these
-// would otherwise write a wrong or unattributable amount into the ledger.
 func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	recipient := payeeBase58
@@ -277,8 +256,7 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 		}},
 		{"short transaction hash", func(o *Observation) { o.TxHash = "0xabcd" }},
 		{"missing contract type", func(o *Observation) { o.ContractType = "" }},
-		// A value on a contract CALL is call_value and is valid (decoder_calls_test.go);
-		// it is every other non-transfer type that cannot carry one.
+		// A call's value is valid call_value; every other non-transfer type cannot carry one.
 		{"value on a transfer-asset contract", func(o *Observation) {
 			o.ContractType = ContractTypeTransferAsset
 		}},
@@ -315,8 +293,6 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 	}
 }
 
-// TestNewDecoderRejectsAmbiguousAllowlists proves one chain asset cannot be
-// claimed by two contracts, which would make a balance unattributable.
 func TestNewDecoderRejectsAmbiguousAllowlists(t *testing.T) {
 	shared := uuid.New()
 	other := otherToken
@@ -336,17 +312,11 @@ func TestNewDecoderRejectsAmbiguousAllowlists(t *testing.T) {
 	}
 }
 
-// TestDecodeAcceptsTheBurnAddressAsCounterparty pins a live Nile observation.
-// Block 70199763 carries 8ecabf42..., a TransferContract to Tron's black-hole
-// account. NormalizeAddress used to refuse every all-zero address, and because
-// one unreadable transaction fails its whole block, that one stranger's burn
-// froze ingestion for the entire chain for eight days. The zero address is a
-// legitimate counterparty: TRX burns are sent to it, and TRC-20 mints and
-// burns log it as sender or recipient. Only a zero SENDER stays impossible.
+// Nile block 70199763: a transfer to the black-hole account. Only a zero sender is impossible.
 func TestDecodeAcceptsTheBurnAddressAsCounterparty(t *testing.T) {
 	decoder, nativeID, tokenID := testDecoder(t)
 	const (
-		// Observed values, not tidy ones: the transaction that stalled Nile.
+		// Observed values from Nile, not tidy ones.
 		burnTx    = "0x8ecabf42c12f2a2ebc31030808ee39e2c236e09115a5e2b455192cfa9b8fa7e0"
 		burnOwner = "41362c7de9830d138943f2f1236cd4b44b2d7bf621"
 		zeroHex   = "410000000000000000000000000000000000000000"
@@ -395,20 +365,13 @@ func TestDecodeAcceptsTheBurnAddressAsCounterparty(t *testing.T) {
 		t.Fatalf("mint events = %#v", minted.Events)
 	}
 
-	// The spelling must be the one the schema's burn exclusions name, or the
-	// ledger would hold a second identity for the same account.
+	// Must match the spelling the schema's burn exclusions use.
 	if got, err := NormalizeAddress(zeroHex); err != nil || got != "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb" {
 		t.Fatalf("NormalizeAddress(zero) = %q, %v", got, err)
 	}
 }
 
-// TestDecodeAcceptsATRC20SelfTransfer pins Nile block 70617189, transaction
-// af2c7e05...: Nile USDT (TXYZopYR...) logging Transfer(A, A, 4 USDT), for
-// which Tron charged 0.345 TRX of bandwidth. The contract allows it, so it is
-// valid traffic, and transferEffects refused it — failing the whole block for
-// every wallet on the chain. A self-transfer moves nothing, so it decodes like
-// a zero-value transfer: no balance event, the fee still paid. Every value
-// below is the node's own spelling, including the bare-hex topics.
+// Nile block 70617189: USDT logging Transfer(A, A); node spellings kept, bare-hex topics included.
 func TestDecodeAcceptsATRC20SelfTransfer(t *testing.T) {
 	const (
 		selfTx     = "0xaf2c7e054a1a0c467d4007735f7bbd516c55ad663cabc0be506f1fbc0e8dbf9f"

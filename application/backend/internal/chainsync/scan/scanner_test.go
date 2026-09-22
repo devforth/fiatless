@@ -41,12 +41,8 @@ type fakeSource struct {
 	blockErrors map[uint64]error
 	headerCalls map[uint64]int
 	blockCalls  map[uint64]int
-	// headsHook runs before every Heads answer; a test uses it to make the
-	// head read outlive the step's context.
-	headsHook func(context.Context) error
-	// background records, per position, whether the request was marked as
-	// background work.
-	background map[uint64]bool
+	headsHook   func(context.Context) error
+	background  map[uint64]bool
 }
 
 func (s *fakeSource) Heads(ctx context.Context) (Heads, error) {
@@ -71,8 +67,7 @@ func (s *fakeSource) Header(_ context.Context, position uint64) (BlockHeader, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.headerCalls[position]++
-	// Header and Block share one answer per position, as the real Solana
-	// source's blockAt does: a skipped slot has no header either.
+	// One answer per position for Header and Block, like Solana's blockAt: a skipped slot has no header.
 	if err := s.blockErrors[position]; err != nil {
 		return BlockHeader{}, err
 	}
@@ -139,8 +134,6 @@ func newScannerFixture(t *testing.T, maxReorgDepth uint64, projector ReorgProjec
 	return newScannerFixtureWith(t, maxReorgDepth, projector, nil)
 }
 
-// newScannerFixtureWith lets a test put a wrapper between the scanner and the
-// fake node, the way the runtime composes the prefetch.
 func newScannerFixtureWith(
 	t *testing.T, maxReorgDepth uint64, projector ReorgProjector,
 	wrap func(Source[testObservation]) Source[testObservation],
@@ -198,8 +191,7 @@ func newScannerFixtureWith(
 	if err := db.Omit(clause.Associations).Create(&head).Error; err != nil {
 		t.Fatalf("seed live scanner policy head: %v", err)
 	}
-	// The scanner stores only transactions a tracked address takes part in;
-	// transferBlock's sender is this deployment's signer, so its traffic is ours.
+	// Only tracked-address traffic is stored; the signer binding makes transferBlock's sender ours.
 	binding := models.ChainSignerBinding{
 		BlockchainID: blockchainID, SignerProfile: "evm-live-test", DerivationScheme: "bip44",
 		CoinType: 60, MainAddress: testAddress(1), MainDerivationPath: "m/44'/60'/0'/0/0",
@@ -310,9 +302,6 @@ func TestFailureCleanupSurvivesCanceledTaskContext(t *testing.T) {
 	cancel()
 	cause := errors.New("injected task failure")
 
-	// A canceled context means the step was cut short, not that the node
-	// refused: the lease still comes back (the cleanup runs on its own
-	// context), and nothing is marked.
 	err = fixture.scanner.fail(ctx, lease, "injected_failure", cause)
 	if !errors.Is(err, cause) || !errors.Is(err, ErrStepInterrupted) {
 		t.Fatalf("persist canceled-task failure: %v", err)
@@ -563,9 +552,6 @@ func TestShallowReorgOrphansNodeAndHistoryThenResurrects(t *testing.T) {
 	runShallowReorg(t, newScannerFixture(t, 8, nil))
 }
 
-// TestShallowReorgThroughThePrefetchSource runs the same fork with blocks
-// prefetched ahead of the scanner: a block fetched before the fork must not
-// survive the rewind, and nothing past the observed head may be requested.
 func TestShallowReorgThroughThePrefetchSource(t *testing.T) {
 	runShallowReorg(t, newScannerFixtureWith(t, 8, nil,
 		func(source Source[testObservation]) Source[testObservation] {
@@ -764,12 +750,6 @@ func TestCanonicalContentConflictRollsBackPersistsEvidenceAndHalts(t *testing.T)
 	}
 }
 
-// TestAStaleHeadHashIsRetriedNotHalted pins brief P1 item 7. Heads() and
-// Block() are two reads, and an RPC pool or a lagging BSC/Tron/Bitcoin tip
-// answers them a block apart routinely: the head says H1 at P, the block read
-// at P is H2 — a good child of the anchor. That used to set halted_at, close
-// the spend gate and wait for clear-halt. It is a retryable failure: the next
-// cycle reads consistent heads and commits without an operator.
 func TestAStaleHeadHashIsRetriedNotHalted(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash1, staleHead, hash2 := testHash(1), testHash(60), testHash(61)
@@ -807,11 +787,6 @@ func TestAStaleHeadHashIsRetriedNotHalted(t *testing.T) {
 	}
 }
 
-// TestBrokenAncestryStillHaltsWhenTheHeadDisagrees is the other half: a
-// retryable stale tip must not swallow a real inconsistency. A block at P
-// whose parent this deployment never stored, with no common ancestor within
-// MaxReorgDepth, still halts — through the reorg walk, which is the check
-// that can actually tell a fork from a lagging tip.
 func TestBrokenAncestryStillHaltsWhenTheHeadDisagrees(t *testing.T) {
 	fixture := newScannerFixture(t, 1, nil)
 	hash1, hash2 := testHash(1), testHash(62)
@@ -820,8 +795,6 @@ func TestBrokenAncestryStillHaltsWhenTheHeadDisagrees(t *testing.T) {
 	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// The node disowns everything: block 1 under a hash never stored here,
-	// block 3 with an unknown parent, and a head that disagrees with it.
 	fixture.source.setBlock(emptyBlock(1, testHash(63), testHash(0)))
 	fixture.source.setBlock(emptyBlock(3, testHash(64), testHash(65)))
 	fixture.source.setHeads(3, testHash(66))
@@ -923,24 +896,10 @@ func testAddress(value int) string {
 	return fmt.Sprintf("0x%040x", value)
 }
 
-// TestSkippedPositionAdvancesWithoutBreakingTheParentChain is the property that
-// makes slot-based chains ingestible at all.
-//
-// Solana allocates a slot every ~400ms whether or not its leader produces a
-// block, so empty slots are ordinary and permanent, and the next real block's
-// parent hash names its nearest NON-skipped ancestor. Before this the scanner
-// treated the gap as a read failure and never advanced — Solana ingestion would
-// have halted within minutes of starting.
-//
-// Two things must hold, and the second is the subtle one: the cursor advances,
-// AND last_block_hash keeps pointing at the last REAL block, because that is
-// what the next real block's parent hash is compared against.
 func TestSkippedPositionAdvancesWithoutBreakingTheParentChain(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash1, hash3 := testHash(1), testHash(3)
 
-	// Position 2 holds no block. Position 3's parent is position 1 — the nearest
-	// non-skipped ancestor — which is exactly the shape a slot chain produces.
 	fixture.source.setBlockError(2, fmt.Errorf("%w: slot 2", ErrNoBlockAtPosition))
 	fixture.source.setBlock(transferBlock(3, hash3, hash1, testHash(203)))
 	fixture.source.setHeads(3, hash3)
@@ -960,16 +919,10 @@ func TestSkippedPositionAdvancesWithoutBreakingTheParentChain(t *testing.T) {
 	if checkpoint.NextPosition != 3 {
 		t.Fatalf("checkpoint did not advance past the empty position: %#v", checkpoint)
 	}
-	// THE ANCHOR MUST BE UNCHANGED. If the skip had written its own identity
-	// here, position 3's parent-hash check would fail and the scanner would
-	// declare a reorg that never happened.
 	if checkpoint.LastBlockHash == nil || *checkpoint.LastBlockHash != hash1 {
 		t.Fatalf("anchor = %v, want the last real block %s",
 			checkpoint.LastBlockHash, hash1)
 	}
-	// And NO block row may exist for the skipped position: it has no on-chain
-	// identity, and inventing one would put a hash in chain_blocks that no node
-	// would ever confirm.
 	var skippedBlocks int64
 	fixture.db.Model(&models.ChainBlock{}).
 		Where("blockchain_id = ? AND position = 2", fixture.blockchainID).
@@ -978,7 +931,6 @@ func TestSkippedPositionAdvancesWithoutBreakingTheParentChain(t *testing.T) {
 		t.Fatalf("the skipped position materialized %d block rows", skippedBlocks)
 	}
 
-	// The next run must now commit position 3 against the preserved anchor.
 	next, err := fixture.scanner.RunOnce(context.Background())
 	if err != nil {
 		t.Fatalf("committing the block after a skip failed: %v", err)
@@ -988,12 +940,6 @@ func TestSkippedPositionAdvancesWithoutBreakingTheParentChain(t *testing.T) {
 	}
 }
 
-// TestATransientReadFailureIsNotASkip is the safety side of the same feature.
-//
-// A Source that mapped an unreachable node, a pruned range or a transport error
-// onto the skip sentinel would make the scanner walk past real blocks and lose
-// every deposit inside them — silently, because skipping is a success. Only the
-// explicit sentinel may advance the cursor.
 func TestATransientReadFailureIsNotASkip(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash2 := testHash(2)
@@ -1009,25 +955,10 @@ func TestATransientReadFailureIsNotASkip(t *testing.T) {
 	}
 }
 
-// TestReorgWalksPastASkippedPositionInsteadOfHalting is the Solana case, and it
-// is a total-outage bug rather than a corner one.
-//
-// Solana leaders skip slots constantly — a leader that produces nothing leaves
-// its slot empty forever, which is why the forward path has OutcomeSkipped at
-// all. The reorg walk had no such notion: it stepped tip-1, tip-2, … and halted
-// with canonical_chain_gap the first time a position held no canonical block.
-// So the FIRST fork on a healthy Solana network stopped the scanner dead, and
-// with it every deposit and every settlement on the chain.
-//
-// The fixture is a chain with a hole in it: blocks at 1 and 3, nothing at 2,
-// then a fork replacing 3.
 func TestReorgWalksPastASkippedPositionInsteadOfHalting(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash1, oldHash3, newHash3, hash4 := testHash(1), testHash(30), testHash(31), testHash(40)
 
-	// The fixture is already anchored at block 1. Position 2 permanently holds
-	// no block and block 3 names block 1 as its parent — which is exactly how a
-	// skipped slot presents: the next real block points past the hole.
 	fixture.source.setBlock(emptyBlock(1, hash1, testHash(0)))
 	fixture.source.setBlockError(2, ErrNoBlockAtPosition)
 	fixture.source.setBlock(emptyBlock(3, oldHash3, hash1))
@@ -1043,8 +974,7 @@ func TestReorgWalksPastASkippedPositionInsteadOfHalting(t *testing.T) {
 		}
 	}
 
-	// The fork. Block 3 is replaced; the common ancestor is block 1, which is
-	// TWO positions below the tip but only ONE canonical block below it.
+	// The ancestor is two positions but one canonical block below the tip.
 	fixture.source.setBlock(emptyBlock(3, newHash3, hash1))
 	fixture.source.setBlock(emptyBlock(4, hash4, newHash3))
 	fixture.source.setHeads(4, hash4)
@@ -1057,8 +987,6 @@ func TestReorgWalksPastASkippedPositionInsteadOfHalting(t *testing.T) {
 		t.Fatalf("outcome = %s, want a rewind; a halt here is the bug this test exists for",
 			rewind.Outcome)
 	}
-	// Depth counts BLOCKS WALKED, not positions. One block (the orphaned 3) sat
-	// above the ancestor even though two positions did.
 	if rewind.ReorgDepth != 1 {
 		t.Fatalf("reorg depth = %d, want 1 block walked", rewind.ReorgDepth)
 	}
@@ -1083,8 +1011,6 @@ func TestReorgWalksPastASkippedPositionInsteadOfHalting(t *testing.T) {
 	if orphaned.Status != models.ChainBlockStatusOrphaned {
 		t.Fatalf("replaced block status = %s, want orphaned", orphaned.Status)
 	}
-	// And block 1 survived: a walk that treated the hole as a fork boundary
-	// would have rewound past it.
 	var ancestor models.ChainBlock
 	if err := fixture.db.First(&ancestor,
 		"blockchain_id = ? AND block_hash = ?", fixture.blockchainID, hash1).Error; err != nil {
@@ -1095,49 +1021,22 @@ func TestReorgWalksPastASkippedPositionInsteadOfHalting(t *testing.T) {
 	}
 }
 
-// TestTwoSuccessiveRewindsExceedTheDepthClampTogether drives the cumulative
-// rewind through the real scanner, which is the reorg row R3's four-form matrix
-// still needed.
-//
-// MaxReorgDepth exists so a single rewind cannot walk back further than the
-// deployment accepts, and the Bitcoin runtime pairs it with a required
-// confirmation count above it so that — read one rewind at a time — no rewind can
-// reach a confirmed transaction. That reasoning is what made the reorg row look
-// safe by construction.
-//
-// It is not, and this is the proof rather than the argument. findCommonAncestor
-// measures depth from lease.NextPosition-1, the CURRENT checkpoint head, and a
-// successful rewind LOWERS that head while clearing scanner_stale, halted_at and
-// halt_reason in the same statement. So the yardstick moves. Two rewinds of depth
-// 1 each satisfy a clamp of 1 twice and walk back two blocks in total, and the
-// second one reaches a transaction the first could not.
-//
-// The transaction here is CONFIRMED before the second rewind, so this also pins
-// the property that makes the walk-back safe rather than merely bounded: a
-// confirmed revert must be projected, never silently dropped. scanner.go refuses
-// to revert a confirmed transaction at all when no projector is configured.
+// Depth is measured from the current head, which each rewind lowers, so two depth-1 rewinds
+// walk back two blocks. A confirmed revert reached that way must still be projected.
 func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
-	// Depth 1: every individual rewind is at the clamp's limit, so anything the
-	// pair reaches is reached by the CUMULATIVE walk and not by one deep rewind.
 	fixture := newScannerFixture(t, 1, recordingProjector{})
 	if err := fixture.db.Exec(
 		"CREATE TABLE test_reorg_projections (transaction_id UUID PRIMARY KEY)").Error; err != nil {
 		t.Fatal(err)
 	}
 
-	// Block 1 is the anchor the fixture already provisioned — testHash(1). Giving
-	// it a different hash here makes the ancestor walk run off a chain it has
-	// never seen and halt with reorg_genesis_mismatch instead of rewinding.
+	// hash1 must be the provisioned anchor, or the walk halts with reorg_genesis_mismatch.
 	hash1, hash2, hash3 := testHash(1), testHash(81), testHash(82)
 	txHash := testHash(801)
-	// The transaction lands at position 2 and the chain reaches 3, so it holds a
-	// confirmation the clamp of 1 is supposed to keep out of reach.
 	fixture.source.setBlock(transferBlock(2, hash2, hash1, txHash))
 	fixture.source.setBlock(emptyBlock(3, hash3, hash2))
 	fixture.source.setHeads(3, hash3)
-	// One cycle commits one block, so the checkpoint has to be DRAINED to the head
-	// before a fork can be a fork: changing a block the scanner has not reached
-	// yet is just a different block to commit, not a reorg.
+	// Drain to the head first: changing a block not yet reached is not a reorg.
 	for cycle := 0; cycle < 4; cycle++ {
 		result, err := fixture.scanner.RunOnce(context.Background())
 		if err != nil {
@@ -1165,7 +1064,6 @@ func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
 		t.Fatalf("confirm the transaction: %v", err)
 	}
 
-	// ── Rewind 1: the tip forks. Depth 1, head drops from 3 to 2. ───────────
 	newHash3 := testHash(83)
 	fixture.source.setBlock(emptyBlock(3, newHash3, hash2))
 	fixture.source.setHeads(3, newHash3)
@@ -1176,7 +1074,6 @@ func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
 	if first.Outcome != OutcomeRewound || first.ReorgDepth != 1 {
 		t.Fatalf("first rewind = %#v, want a depth-1 rewind", first)
 	}
-	// The transaction is untouched, exactly as the clamp promises for ONE rewind.
 	var afterFirst models.ChainTransaction
 	if err := fixture.db.First(&afterFirst,
 		"blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, txHash).Error; err != nil {
@@ -1186,16 +1083,12 @@ func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
 		t.Fatalf("one depth-1 rewind already moved the transaction to %s; this test "+
 			"is about what TWO do", afterFirst.State)
 	}
-	// And the lane reports healthy again, which is what makes a second rewind
-	// possible rather than blocked: the successful rewind cleared the staleness
-	// that would otherwise have held the lane.
 	if checkpoint := fixture.checkpoint(t); checkpoint.HaltedAt != nil {
 		t.Fatalf("the first rewind left the lane halted (%#v); a halted lane cannot "+
 			"perform the second rewind and the cumulative walk would be unreachable",
 			checkpoint)
 	}
 
-	// ── Rewind 2: measured from the LOWERED head, another depth 1. ──────────
 	newHash2 := testHash(84)
 	fixture.source.setBlock(emptyBlock(2, newHash2, hash1))
 	fixture.source.setBlock(emptyBlock(3, testHash(85), newHash2))
@@ -1219,8 +1112,6 @@ func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
 			"longer true the clamp became cumulative and this test should be "+
 			"rewritten rather than deleted", afterSecond.State)
 	}
-	// The load-bearing half: a confirmed transaction reverted by the cumulative
-	// walk is still PROJECTED, so its accounting is reversed rather than dropped.
 	var projections int64
 	fixture.db.Table("test_reorg_projections").
 		Where("transaction_id = ?", afterSecond.ID).Count(&projections)
@@ -1231,14 +1122,6 @@ func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
 	}
 }
 
-// TestReorgWalkSkipsAnAncestorSlotTheNodeNoLongerHas is the confirmed-
-// commitment Solana case. A block stored at slot S can be dropped by the
-// cluster later — at `confirmed` a slot is not final — and the node then
-// answers Header(S) with ErrSlotSkipped. The walk treated that as a read
-// failure and failed with read_reorg_ancestor_failed on every cycle, forever,
-// because the slot never gets a block again. "No block here" is the node
-// disagreeing with the stored block, and the walk keeps descending, just as
-// the forward path skips such a slot.
 func TestReorgWalkSkipsAnAncestorSlotTheNodeNoLongerHas(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash1, old2, old3 := testHash(1), testHash(90), testHash(91)
@@ -1253,8 +1136,6 @@ func TestReorgWalkSkipsAnAncestorSlotTheNodeNoLongerHas(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The fork: slot 2 is now empty, the new block 3 names block 1 as its
-	// parent, and block 4 builds on it.
 	new3, hash4 := testHash(92), testHash(93)
 	fixture.source.setBlockError(2, ErrNoBlockAtPosition)
 	fixture.source.setBlock(emptyBlock(3, new3, hash1))
@@ -1268,7 +1149,6 @@ func TestReorgWalkSkipsAnAncestorSlotTheNodeNoLongerHas(t *testing.T) {
 	if rewind.Outcome != OutcomeRewound || rewind.ReorgDepth != 2 || rewind.NextPosition != 2 {
 		t.Fatalf("rewind = %#v, want two blocks walked back to block 1", rewind)
 	}
-	// The chain resumes on its own: skip the empty slot, commit the new 3.
 	for step, want := range []Outcome{OutcomeSkipped, OutcomeBlock} {
 		result, err := fixture.scanner.RunOnce(context.Background())
 		if err != nil {

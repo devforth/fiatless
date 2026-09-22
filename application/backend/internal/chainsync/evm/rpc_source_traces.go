@@ -13,9 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// InternalTransfer is one native value transfer made by a CALL below the
-// transaction's root call, as the node's own trace reports it. TracePath is
-// the call's position in the call tree ("3", "2_0_4_0").
 type InternalTransfer struct {
 	TracePath   string
 	From        string
@@ -29,10 +26,9 @@ const (
 	traceModeUnknown    traceMode = iota
 	traceModeCallTracer           // debug_traceBlockByNumber {tracer: callTracer}: geth, bor, erigon, reth, nethermind
 	traceModeParity               // trace_block: erigon and the OpenEthereum lineage
-	traceModeNone                 // neither; internal transfers are not credited and the source said so once
+	traceModeNone                 // neither: internal transfers are not credited
 )
 
-// callFrame is geth's callTracer frame, reduced to what decides a transfer.
 type callFrame struct {
 	Type  string       `json:"type"`
 	From  string       `json:"from"`
@@ -48,7 +44,6 @@ type callTracerEntry struct {
 	Error  string       `json:"error"`
 }
 
-// parityTrace is one flat trace_block entry.
 type parityTrace struct {
 	Type   string `json:"type"`
 	Action struct {
@@ -63,11 +58,7 @@ type parityTrace struct {
 	TransactionPosition *uint64      `json:"transactionPosition"`
 }
 
-// blockInternalTransfers returns, per transaction, the internal transfers of
-// the block's successful transactions, or nil when the node cannot trace. The
-// first block read probes debug_traceBlockByNumber, then trace_block; once a
-// method has answered, its later failures are errors, or a deposit would be
-// credited or not depending on latency.
+// Once a trace method answered, its later failures are errors, or crediting depends on latency.
 func (s *RPCSource) blockInternalTransfers(
 	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
 ) ([][]InternalTransfer, error) {
@@ -156,9 +147,6 @@ func (s *RPCSource) traceBlock(
 	return nil, fmt.Errorf("unknown trace mode %d", mode)
 }
 
-// callTracerTransfers walks one callTracer result per transaction. The
-// result array is in block order; a txHash, where the node reports one, must
-// agree with the block.
 func callTracerTransfers(entries []callTracerEntry, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
 	if len(entries) != len(block.transactions) {
 		return nil, fmt.Errorf("node returned %d traces for %d transactions", len(entries), len(block.transactions))
@@ -192,11 +180,7 @@ func collectCallTransfers(frame callFrame, path []uint64, reverted bool, out *[]
 	}
 }
 
-// parityTransfers reads trace_block's flat list. A trace is undone when it
-// or any ancestor errored; ancestors are the traces of the same transaction
-// whose address is a prefix of its own. Entries without a transaction (block
-// rewards) are skipped; an entry naming a transaction the block does not
-// hold is an error.
+// Undone if it or an ancestor (traceAddress prefix) errored; block rewards carry no transaction.
 func parityTransfers(traces []parityTrace, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
 	positions := make(map[common.Hash]int, len(block.transactions))
 	for index, transaction := range block.transactions {
@@ -241,12 +225,7 @@ func undone(address []uint64, errored [][]uint64) bool {
 	return false
 }
 
-// callTransfer keeps a frame only when value actually moved between two
-// accounts: a CALL that did not revert (nor any ancestor), with a positive
-// value, to another address. A contract calling itself moves nothing.
-//
-// ponytail: SELFDESTRUCT/suicide beneficiaries and CREATE endowments are not
-// transfers here; add a frame type when a deposit wallet receives one.
+// SELFDESTRUCT beneficiaries and CREATE endowments are not credited; add them if a wallet gets one.
 func callTransfer(eligible bool, from, to string, value *hexutil.Big, path []uint64) (InternalTransfer, bool) {
 	if !eligible || value == nil || value.ToInt().Sign() <= 0 || strings.EqualFold(from, to) {
 		return InternalTransfer{}, false

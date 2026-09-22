@@ -7,13 +7,10 @@ import (
 	"math/big"
 )
 
-// ChainIDRPC is the authoritative node identity capability used at startup.
 type ChainIDRPC interface {
 	ChainID(context.Context) (*big.Int, error)
 }
 
-// VerifyRPCChainID proves that the configured numeric identity is the identity
-// reported by the node before any scanner, signer, or history adapter starts.
 func VerifyRPCChainID(ctx context.Context, rpc ChainIDRPC, expected int64) error {
 	if err := ctx.Err(); err != nil {
 		return err

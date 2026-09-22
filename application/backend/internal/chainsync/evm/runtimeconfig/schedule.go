@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// These defaults bound one scheduler invocation rather than overall catch-up;
-// nothing sets a ScheduleConfig field from the environment.
+// These bound one scheduler invocation, not overall catch-up; no env var sets them.
 const (
 	DefaultScannerPollInterval      = 10 * time.Second
 	DefaultScannerDrainTimeout      = 8 * time.Second
@@ -33,9 +32,7 @@ const (
 
 var ErrInvalidSchedule = errors.New("invalid EVM runtime schedule")
 
-// ScheduleConfig is the timing and work-budget contract shared by one EVM
-// network's scanner, watchdog and confirmation projector. A zero field takes
-// the default; a negative one is refused.
+// A zero field takes the default; a negative one is refused.
 type ScheduleConfig struct {
 	ScannerPollInterval      time.Duration
 	ScannerDrainTimeout      time.Duration
@@ -52,13 +49,9 @@ type ScheduleConfig struct {
 
 	LiveDrainMaxSteps                int
 	ConfirmationDrainMaxTransactions int
-	// LivePrefetchDepth is how many blocks the scanner keeps in flight ahead of
-	// the one it is committing; zero disables the prefetch.
-	LivePrefetchDepth int
+	LivePrefetchDepth                int
 }
 
-// ResolveSchedule applies defaults to zero fields, then validates the
-// scheduler, lease, health and drain relationships.
 func ResolveSchedule(config ScheduleConfig) (ScheduleConfig, error) {
 	applyScheduleDefaults(&config)
 
@@ -199,7 +192,6 @@ func applyScheduleDefaults(config *ScheduleConfig) {
 func addDurations(values ...time.Duration) (time.Duration, bool) {
 	var total time.Duration
 	for _, value := range values {
-		// ResolveSchedule establishes positivity before calling this helper.
 		if value <= 0 || total > time.Duration(math.MaxInt64)-value {
 			return 0, false
 		}

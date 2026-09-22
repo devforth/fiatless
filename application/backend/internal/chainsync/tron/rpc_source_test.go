@@ -110,8 +110,6 @@ func newTestSource(t *testing.T, rpc *fakeTronRPC) *RPCSource {
 	return source
 }
 
-// TestSourceBuildsCompleteObservations proves the source joins a block with its
-// transaction-info list and emits observations the decoder accepts unchanged.
 func TestSourceBuildsCompleteObservations(t *testing.T) {
 	rpc := &fakeTronRPC{
 		blocks: map[int64]*api.BlockExtention{
@@ -138,8 +136,6 @@ func TestSourceBuildsCompleteObservations(t *testing.T) {
 		t.Fatalf("observation = %#v", observation)
 	}
 
-	// The decoder must accept what the source produces; that agreement is the
-	// whole contract between the two halves of a chain adapter.
 	decoder, err := NewDecoder(Asset{ChainAssetID: uuid.New(), Decimals: 6}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -153,8 +149,6 @@ func TestSourceBuildsCompleteObservations(t *testing.T) {
 	}
 }
 
-// TestSourceRefusesBlockWithMissingTransactionInfo proves a partially readable
-// block is refused rather than committed with a silently absent fee.
 func TestSourceRefusesBlockWithMissingTransactionInfo(t *testing.T) {
 	rpc := &fakeTronRPC{
 		blocks: map[int64]*api.BlockExtention{
@@ -168,8 +162,6 @@ func TestSourceRefusesBlockWithMissingTransactionInfo(t *testing.T) {
 	}
 }
 
-// TestSourceRefusesPositionMismatch proves a node answering with the wrong
-// block cannot advance the cursor.
 func TestSourceRefusesPositionMismatch(t *testing.T) {
 	rpc := &fakeTronRPC{
 		blocks: map[int64]*api.BlockExtention{9: testBlock(11, 11, 10)},
@@ -181,11 +173,7 @@ func TestSourceRefusesPositionMismatch(t *testing.T) {
 	}
 }
 
-// TestSourceAttributesFeesOfUnmodelledContracts proves Tron's long tail of
-// contract types still charges the right payer: owner_address is read straight
-// off the wire so a fee is never posted to nobody.
 func TestSourceAttributesFeesOfUnmodelledContracts(t *testing.T) {
-	// A freeze-balance contract: not modelled, but it costs bandwidth.
 	body, err := proto.Marshal(&core.FreezeBalanceContract{
 		OwnerAddress: rawAddress(0x11), FrozenBalance: 1_000_000, FrozenDuration: 3,
 	})
@@ -222,8 +210,6 @@ func TestSourceAttributesFeesOfUnmodelledContracts(t *testing.T) {
 		t.Fatalf("fee attribution = %#v", envelope.Observations[0])
 	}
 
-	// A charge whose payer cannot be read is refused outright: posting a fee to
-	// nobody would leave the ledger short with no account to explain it.
 	opaque := &api.TransactionExtention{
 		Txid: rawHash(0x52),
 		Transaction: &core.Transaction{
@@ -243,8 +229,6 @@ func TestSourceAttributesFeesOfUnmodelledContracts(t *testing.T) {
 		t.Fatalf("unattributable fee error = %v", err)
 	}
 
-	// The same unreadable contract costing nothing and emitting no logs moves
-	// nothing the ledger tracks, so it is dropped rather than failing the block.
 	free := &fakeTronRPC{
 		blocks: map[int64]*api.BlockExtention{12: testBlock(12, 12, 11, opaque)},
 		infos:  map[int64][]*core.TransactionInfo{12: {successInfo(0x52, 0)}},
@@ -258,9 +242,6 @@ func TestSourceAttributesFeesOfUnmodelledContracts(t *testing.T) {
 	}
 }
 
-// TestSourceTreatsRevertedContractCallAsFailure proves the case Tron gets wrong
-// by default: the transaction itself succeeds while the contract reverted.
-// Treating that as success would credit value that never moved.
 func TestSourceTreatsRevertedContractCallAsFailure(t *testing.T) {
 	body, err := proto.Marshal(&core.TriggerSmartContract{
 		OwnerAddress: rawAddress(0x11), ContractAddress: rawAddress(0xaa),
@@ -294,9 +275,7 @@ func TestSourceTreatsRevertedContractCallAsFailure(t *testing.T) {
 	}
 }
 
-// TestSourceReportsObservedHeadOnly pins the deliberate absence of safe and
-// finalized tags: Tron's wallet service exposes neither, and claiming one would
-// let bootstrap anchor to a forkable block.
+// Tron has no safe/finalized tag; claiming one would anchor bootstrap to a forkable block.
 func TestSourceReportsObservedHeadOnly(t *testing.T) {
 	rpc := &fakeTronRPC{now: testBlock(42, 42, 41)}
 	heads, err := newTestSource(t, rpc).Heads(context.Background())
@@ -311,22 +290,7 @@ func TestSourceReportsObservedHeadOnly(t *testing.T) {
 	}
 }
 
-// TestTheFeePayerIsReadByNameNotByFieldNumber pins the fix for a defect that
-// stalled an entire chain.
-//
-// ownerAddressOf used to scan the wire format for field NUMBER 1, on the stated
-// assumption that Tron puts owner_address first in every contract body.
-// TransferAssetContract -- an ordinary TRC-10 transfer -- puts asset_name there
-// and owner_address at field 2, so the scan returned the asset id. Observed on
-// Nile: transaction 7d1d0c55... in block 70185733 carries asset_name "1005416",
-// seven ASCII bytes, which failed the 20-or-21-byte address check and stalled
-// the live scanner for the whole chain while it advanced 94 blocks.
-//
-// The asset name here is DELIBERATELY 21 bytes rather than the 7 seen on Nile.
-// Seven bytes fails the length check by accident; twenty-one bytes PARSES, and
-// the old code would have returned it as a perfectly well-formed address that
-// never paid the fee. A fixture using the real 7-byte name would pass against a
-// silent misattribution, which is the more dangerous half of this defect.
+// A 21-byte asset name on purpose: it parses as an address, so a field-number read misattributes.
 func TestTheFeePayerIsReadByNameNotByFieldNumber(t *testing.T) {
 	owner := make([]byte, 21)
 	owner[0] = 0x41
@@ -371,9 +335,6 @@ func TestTheFeePayerIsReadByNameNotByFieldNumber(t *testing.T) {
 	}
 }
 
-// TestSourceReadsATransferToTheBurnAddress pins the live path that froze Nile:
-// a TransferContract whose recipient is the all-zero account is an ordinary TRX
-// burn, and refusing it fails the whole block, which stops the chain.
 func TestSourceReadsATransferToTheBurnAddress(t *testing.T) {
 	rpc := &fakeTronRPC{
 		blocks: map[int64]*api.BlockExtention{

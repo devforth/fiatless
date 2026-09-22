@@ -20,15 +20,12 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-// RPC is the node-only subset the canonical Tron scanner uses.
 type RPC interface {
 	GetNowBlock(context.Context) (*api.BlockExtention, error)
 	GetBlockByNum(context.Context, int64) (*api.BlockExtention, error)
 	GetTransactionInfoByBlockNum(context.Context, int64) ([]*core.TransactionInfo, error)
 }
 
-// RPCSource converts authoritative node blocks into the pure decoder's
-// source-neutral observations. It never calls an explorer or indexer.
 type RPCSource struct {
 	rpc   RPC
 	clock func() time.Time
@@ -49,8 +46,6 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	return &RPCSource{rpc: rpc, clock: clock}, nil
 }
 
-// Heads reports the node's current head. Tron exposes no safe/finalized tags,
-// so only Observed is populated.
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	block, err := s.rpc.GetNowBlock(ctx)
 	if err != nil {
@@ -71,8 +66,7 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	return blockHeaderOf(block)
 }
 
-// Block returns a complete observation set or fails; a transaction with no
-// info entry would otherwise commit with a zero fee.
+// All or nothing: a transaction with no info entry would commit with a zero fee.
 func (s *RPCSource) Block(
 	ctx context.Context,
 	position uint64,
@@ -165,16 +159,12 @@ func blockHeaderOf(block *api.BlockExtention) (scan.BlockHeader, error) {
 	if len(raw.ParentHash) == 0 {
 		return scan.BlockHeader{}, errors.New("Tron block is missing its parent hash")
 	}
-	// Bare lowercase hex, which is how Tron's own API and Tronscan spell a
-	// hash; pkg/chainhash owns the rule and the database CHECK is built from
-	// the same one.
+	// Bare lowercase hex, as Tron spells it; pkg/chainhash and the DB CHECK share the rule.
 	blockHash, err := chainhash.Block(chainhash.Tron, hex.EncodeToString(block.Blockid))
 	if err != nil {
 		return scan.BlockHeader{}, fmt.Errorf("Tron block id: %w", err)
 	}
-	// ParentBlock, not Block: block 0 names an all-zero predecessor, which is
-	// the one position where zeros are a value rather than a node saying
-	// "no such block".
+	// ParentBlock, not Block: block 0's all-zero parent is a value, not a missing block.
 	parentHash, err := chainhash.ParentBlock(chainhash.Tron, hex.EncodeToString(raw.ParentHash))
 	if err != nil {
 		return scan.BlockHeader{}, fmt.Errorf("Tron parent hash: %w", err)
@@ -188,10 +178,7 @@ func blockHeaderOf(block *api.BlockExtention) (scan.BlockHeader, error) {
 	}, nil
 }
 
-// observationOf returns (observation, include, error). A transaction that
-// charges nothing and emits no logs under an unmodelled contract type is
-// reported with include=false; anything that costs money is attributed or
-// refused.
+// Drops only an unmodelled type that cost and logged nothing; all else is attributed or refused.
 func observationOf(
 	header scan.BlockHeader,
 	index uint64,
@@ -262,10 +249,7 @@ func observationOf(
 		if err != nil {
 			return Observation{}, false, fmt.Errorf("Tron trigger %s contract: %w", txID, err)
 		}
-		// call_value is TRX sent along with the call -- the caller's spendable
-		// balance drops by it exactly as for a transfer, with the contract as
-		// recipient. Unread until 2026-09-14: a 100 TRX payable call on Nile was
-		// recorded as its fee alone.
+		// call_value leaves the caller's spendable balance like a transfer, with the contract as recipient.
 		if trigger.CallValue < 0 {
 			return Observation{}, false, fmt.Errorf(
 				"Tron trigger %s reports a negative call value", txID)
@@ -281,18 +265,7 @@ func observationOf(
 		core.Transaction_Contract_UnfreezeBalanceV2Contract,
 		core.Transaction_Contract_WithdrawExpireUnfreezeContract,
 		core.Transaction_Contract_CancelAllUnfreezeV2Contract:
-		// The staking system moves SPENDABLE TRX without a TransferContract,
-		// and until 2026-09-14 these fell to the default arm below: owner and
-		// fee only, amount never read. A freeze costs nothing when paid with
-		// bandwidth, so the observation carried no effect at all and the
-		// tracked-address writer stored nothing -- the ledger drifted from the
-		// chain by exactly the frozen amount (163 TRX on one Nile address).
-		//
-		// Two failure modes, kept apart on purpose: an owner that cannot be
-		// read gets the long-tail drop-or-error rule below, but a malformed
-		// AMOUNT is never droppable -- the first version routed both through
-		// unattributable() and silently dropped a negative freeze because it
-		// cost no fee.
+		// An unreadable owner takes the long-tail rule below, but a malformed amount is never droppable.
 		owner, err := ownerAddressOf(contract)
 		if err != nil {
 			return unattributable(txID, info, err)
@@ -306,9 +279,7 @@ func observationOf(
 		observation.ReleasedSun = strconv.FormatInt(released, 10)
 
 	default:
-		// Every other contract type still burns bandwidth or energy, so the fee
-		// must be attributed to somebody; a fee whose payer cannot be read is
-		// refused rather than posted to nobody.
+		// Every type costs bandwidth or energy; a fee whose payer is unreadable is refused, never unassigned.
 		owner, err := ownerAddressOf(contract)
 		if err != nil {
 			return unattributable(txID, info, err)
@@ -322,9 +293,7 @@ func observationOf(
 	}
 	observation.Logs = logs
 
-	// The callee's internal transactions, TRX legs only. A revert rolls every
-	// one of them back, so a failed call surfaces none: the decoder treats a
-	// leg on a failed transaction as a source bug, not a transaction.
+	// A revert rolls every internal leg back, so a failed call surfaces none.
 	if observation.Succeeded && contract.Type == core.Transaction_Contract_TriggerSmartContract {
 		legs, err := internalTransfersOf(info)
 		if err != nil {
@@ -356,12 +325,8 @@ func logObservationsOf(info *core.TransactionInfo) ([]LogObservation, error) {
 	return logs, nil
 }
 
-// ownerAddressOf reads owner_address from the contract body BY NAME, so the
-// payer of an unmodelled contract type is attributable without a case per
-// type. Never by field number: TransferAssetContract puts asset_name first,
-// and an asset name of the right length would parse as an address. The
-// message is resolved from the contract's type enum, which is always
-// populated, not from the Any's type_url.
+// By field name, never number: TransferAssetContract puts asset_name first. The message type
+// comes from the contract's type enum, which is always set, not the Any's type_url.
 func ownerAddressOf(contract *core.Transaction_Contract) (string, error) {
 	if contract == nil || contract.Parameter == nil {
 		return "", errors.New("contract has no parameter")
@@ -385,10 +350,6 @@ func ownerAddressOf(contract *core.Transaction_Contract) (string, error) {
 	return NormalizeAddress(hex.EncodeToString(message.ProtoReflect().Get(field).Bytes()))
 }
 
-// unattributable applies the long-tail rule to a contract whose owner cannot be
-// read: dropped when it cost nothing and moved nothing the ledger tracks,
-// refused otherwise, because a fee posted to nobody leaves the ledger short
-// with no account to explain it.
 func unattributable(txID string, info *core.TransactionInfo, cause error) (Observation, bool, error) {
 	if info.Fee == 0 && len(info.Log) == 0 {
 		return Observation{}, false, nil
@@ -397,17 +358,8 @@ func unattributable(txID string, info *core.TransactionInfo, cause error) (Obser
 		"Tron transaction %s charges a fee with no readable payer: %w", txID, cause)
 }
 
-// stakeAmountsOf reads what one staking transaction did to the owner's
-// SPENDABLE balance, in SUN, from where Tron actually keeps it -- which is not
-// the same place twice. A freeze names its amount in the contract the owner
-// signed. Everything the system hands BACK is known only after execution -- an
-// expired unfreeze, a v1 unfreeze, a reward claim -- and is reported in the
-// transaction info. A V2 unfreeze moves TRX from staked to UNLOCKING, which is
-// still not spendable, so it moves nothing here; the spendable credit is the
-// WithdrawExpireUnfreeze the owner sends after the lock period.
-// CancelAllUnfreezeV2 re-stakes what was unlocking (not spendable either way)
-// and withdraws whatever had already expired. At most one of the two results is
-// non-zero.
+// A freeze's amount is in the signed contract; what the system hands back is known only after
+// execution, in the info. A V2 unfreeze only moves staked TRX to unlocking: nothing spendable.
 func stakeAmountsOf(
 	contract *core.Transaction_Contract, info *core.TransactionInfo,
 ) (staked, released int64, err error) {
@@ -440,51 +392,14 @@ func stakeAmountsOf(
 	return staked, released, nil
 }
 
-// internalNoteMovesSpendableTRX classifies an internal transaction by the note
-// the TVM wrote on it (java-tron, Program.java). Only a call, a create and a
-// suicide move spendable TRX from the caller to another account. Every stake
-// and resource note names TRX that is frozen, unlocking, voted or delegated:
-// on Nile, tx de6562e663c3... carried a 1 TRX "delegateResourceOfEnergy" leg to
-// the treasury and tx 5d3ce627574b... its "unDelegateResourceOfEnergy" twin,
-// and crediting them put the ledger exactly 2 TRX above the chain, which holds
-// the same 2063.913539 either way -- delegation changes what an account may
-// USE, never what it can spend. The second return says whether the note is in
-// the vocabulary at all: a valued leg under a note outside it is a new
-// operation whose balance effect is unknown, and guessing either way corrupts
-// a balance silently, so the caller refuses the block instead.
-// selfStakingNotes are notes this decoder accepts ONLY as a transfer from an
-// account to itself.
-//
-// `withdrawExpireUnfreezeWhileUnfreezing` froze the Nile chain on 2026-09-18
-// (transaction 56469be1…dd49c): a contract withdrawing its own expired
-// unfreeze while a second unfreeze was still running. Three facts from that
-// transaction's info, read off the node rather than assumed:
-//
-//   - caller_address == transferTo_address == contract_address, so the leg
-//     records no movement BETWEEN accounts;
-//   - the info carries no top-level amount field at all, so unlike the direct
-//     `withdrawExpireUnfreeze` there is nothing stakeAmountsOf would credit
-//     and nothing to double count;
-//   - the address was a third party's, not one of ours — the chain was frozen
-//     over a stranger's staking bookkeeping.
-//
-// Kept apart from the vocabulary above, and checked against the addresses at
-// the call site, for the reason the original refusal exists: if this note ever
-// arrives moving value between two DIFFERENT accounts, that is an
-// inter-account movement nobody here has seen and the block is still refused.
-// Adding it to the plain list would have turned the fix into a licence to drop
-// exactly that.
-//
-// RESIDUAL GAP, stated rather than hidden: an internal staking operation that
-// makes TRX spendable inside a contract call has no path to a ledger credit —
-// stakeAmountsOf is keyed on the OUTER contract type, which here is a
-// TriggerSmartContract. That cannot reach our wallets, which are plain
-// accounts derived from a mnemonic and cannot execute contract code, so they
-// stake only through the direct contracts stakeAmountsOf already reads.
+// Notes accepted only on a leg from an account to itself (a contract withdrawing its own
+// expired unfreeze); the same note between two accounts still refuses the block.
 var selfStakingNotes = map[string]bool{
 	"withdrawExpireUnfreezeWhileUnfreezing": true,
 }
 
+// Only call, create and suicide move spendable TRX; stake and delegation notes never do.
+// known=false is an unseen note: the caller refuses the block rather than guess a balance.
 func internalNoteMovesSpendableTRX(note string) (moves bool, known bool) {
 	switch note {
 	case "call", "create", "suicide":
@@ -503,13 +418,7 @@ func internalNoteMovesSpendableTRX(note string) (moves bool, known bool) {
 	return false, false
 }
 
-// internalTransfersOf reads the TRX legs of a call's internal transactions. Each
-// leg keeps its POSITION in the info list as its index, so a token or rejected
-// leg skipped beside it does not shift the key of one that is kept. A leg's
-// value list can carry several entries; the TRX ones (tokenId "" on the wire --
-// "trx should be empty", Tron.proto) are summed, every other id is a TRC-10
-// token the ledger does not model. A rejected leg was rolled back and moves
-// nothing. Negative values are refused: a credit for money nobody had.
+// TRX is tokenId "" on the wire (Tron.proto); other ids are TRC-10 tokens the ledger does not model.
 func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error) {
 	var legs []InternalTransfer
 	for index, internal := range info.InternalTransactions {
@@ -539,8 +448,7 @@ func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error)
 		}
 		note := string(internal.Note)
 		moves, known := internalNoteMovesSpendableTRX(note)
-		// Accepted only in the shape it was observed in: an account paying
-		// itself. The same note between two accounts stays unclassified.
+		// Only as an account paying itself; between two accounts it stays unclassified.
 		if !known && selfStakingNotes[note] && from == to {
 			continue
 		}
@@ -559,9 +467,7 @@ func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error)
 	return legs, nil
 }
 
-// transactionSucceeded requires agreement from the transaction's own result,
-// its info record and, for a contract call, its receipt: Tron marks the
-// transaction SUCCESS while the contract reverted.
+// Tron marks a transaction SUCCESS even when its contract reverted, so the receipt must agree too.
 func transactionSucceeded(transaction *core.Transaction, info *core.TransactionInfo) bool {
 	if info.Result != core.TransactionInfo_SUCESS {
 		return false

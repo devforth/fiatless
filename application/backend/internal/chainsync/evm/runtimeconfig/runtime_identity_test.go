@@ -201,17 +201,7 @@ func TestLoadEVMRuntimeIdentityHonorsContextAndInputs(t *testing.T) {
 	}
 }
 
-// TestInstallingChainRuntimeIdentityBindsNoChainImplicitly.
-//
-// This used to seed a binding, roll version 9 down and up, and check the row did not
-// come back. The version boundary is gone, but the property is not, and it is the
-// same one either way: NOTHING may write a CAIP-2 binding except an operator doing it
-// explicitly.
-//
-// An implicit binding is the dangerous outcome. A blockchain row that inherited a
-// chain ID it was never assigned would let the EVM lane sign for the wrong chain
-// while looking correctly configured — so the schema must leave a network unbound,
-// and the loader must fail closed on it rather than guess.
+// An implicit binding would let the EVM lane sign for a chain the row was never assigned.
 func TestInstallingChainRuntimeIdentityBindsNoChainImplicitly(t *testing.T) {
 	fixture := newNetworkFixture(t)
 

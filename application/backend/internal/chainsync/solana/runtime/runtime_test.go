@@ -36,10 +36,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// fakeRPC serves a small synthetic Solana cluster. Only slots present in blocks
-// are listed by getBlocks, which is exactly how a node distinguishes a produced
-// block from a slot whose leader missed its turn — and it is what makes the
-// skipped slots in these tests indistinguishable from real ones.
 type fakeRPC struct {
 	slot    uint64
 	genesis solanago.Hash
@@ -54,16 +50,7 @@ func (f *fakeRPC) GetGenesisHash(context.Context) (solanago.Hash, error) {
 	return f.genesis, nil
 }
 
-// clusterGenesis is the REAL published genesis hash of the cluster a reference
-// names.
-//
-// Provision verifies the node's genesis before it writes anything durable, and
-// the CAIP-2 reference IS the first 32 base58 characters of that hash. So a
-// synthetic value here would not be a harmless fixture shortcut — it would
-// describe a node on no cluster at all, which the runtime is right to refuse.
-// The prefix assertion below is the same comparison production makes, so a
-// mistyped hash fails here instead of quietly making these tests pass for the
-// wrong reason.
+// Real published genesis hashes: the runtime verifies the node's genesis against the reference.
 func clusterGenesis(t *testing.T, reference string) solanago.Hash {
 	t.Helper()
 	full, published := map[string]string{
@@ -116,8 +103,7 @@ func testHash(seed byte) solanago.Hash {
 	return value
 }
 
-// slotBlock builds one produced slot. parentSeed names the nearest NON-skipped
-// ancestor, which is what a Solana node reports across a gap.
+// parentSeed is the nearest non-skipped ancestor, as a node reports across a gap.
 func slotBlock(seed, parentSeed byte, transactions ...solanarpc.TransactionWithMeta) *solanarpc.GetBlockResult {
 	blockTime := solanago.UnixTimeSeconds(1_700_000_000)
 	return &solanarpc.GetBlockResult{
@@ -128,9 +114,6 @@ func slotBlock(seed, parentSeed byte, transactions ...solanarpc.TransactionWithM
 	}
 }
 
-// transfer builds a real binary-encoded system transfer with the balance
-// metadata a node reports for it. The fee is already inside account 0's delta,
-// exactly as the runtime records it.
 func transfer(
 	t *testing.T, signatureSeed byte, from, to solanago.PublicKey, lamports, fee uint64,
 ) solanarpc.TransactionWithMeta {
@@ -210,22 +193,12 @@ func tasksByName(t *testing.T, bundle *solanaruntime.Bundle, blockchainID uuid.U
 	return byName
 }
 
-// TestRuntimeProvisionsAndIngestsAcrossASkippedSlot is the whole Solana deposit
-// path, and it deliberately puts an EMPTY SLOT between the anchor and the
-// deposit.
-//
-// That gap is the point. Solana allocates a slot every ~400ms whether or not its
-// leader produces, so an empty position is ordinary and permanent, and a lane
-// that cannot walk past one stops within minutes of starting. The gap is
-// invisible to the fixture in every other respect: slot 102's parent hash names
-// slot 100, which is what a real node reports across a skip.
 func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 
 	payer, payee := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey()
-	// The scanner stores only transactions a tracked address takes part in;
-	// the payee is this deployment's treasury.
+	// The scanner stores only tracked-address transactions.
 	if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: payee.String()}).Error; err != nil {
 		t.Fatalf("seed the treasury: %v", err)
 	}
@@ -257,7 +230,6 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 			len(bundle.Tasks()))
 	}
 
-	// The seeder must have written the canonical configuration this runtime reads.
 	var identity models.ChainRuntimeIdentity
 	if err := db.First(&identity, "blockchain_id = ?", blockchainID).Error; err != nil {
 		t.Fatalf("load Solana runtime identity: %v", err)
@@ -275,8 +247,7 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 		t.Fatalf("Solana native decimals = %v, want 9 (lamports)", asset.Decimals)
 	}
 
-	// Slot 101 is never given a block: its leader produced nothing. Slot 102
-	// carries the deposit and names slot 100 as its parent.
+	// Slot 101 stays empty; slot 102 names slot 100 as its parent.
 	node.blocks[102] = slotBlock(0x12, 0x10, transfer(t, 0x77, payer, payee, 2_000_000_000, 5_000))
 	node.blocks[103] = slotBlock(0x13, 0x12)
 	node.slot = 103
@@ -286,8 +257,6 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 		t.Fatalf("run Solana live task across a skipped slot: %v", err)
 	}
 
-	// The cursor is past the deposit, so the empty slot was consumed rather than
-	// retried forever.
 	var checkpoint models.ChainSyncCheckpoint
 	if err := db.First(&checkpoint,
 		"blockchain_id = ? AND stream = ?", blockchainID, chainsolana.Stream).Error; err != nil {
@@ -297,9 +266,6 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 		t.Fatalf("checkpoint next position = %d, want 104", checkpoint.NextPosition)
 	}
 
-	// A skipped slot must leave NO block row. Synthesising one would put an
-	// on-chain identity that does not exist into chain_blocks, and the ancestry
-	// walk would then compare against a hash no node can confirm.
 	var skippedBlocks int64
 	if err := db.Model(&models.ChainBlock{}).
 		Where("blockchain_id = ? AND position = 101", blockchainID).
@@ -320,8 +286,6 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 		t.Fatalf("canonical sender = %v, want the fee payer %s",
 			transaction.SenderAddress, payer.String())
 	}
-	// Solana names no recipient: a transaction touches a set of accounts. A
-	// guessed one here would be read as authoritative downstream.
 	if transaction.RecipientAddress != nil {
 		t.Fatalf("canonical recipient = %v, want none", transaction.RecipientAddress)
 	}
@@ -343,9 +307,6 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 	`, transaction.ID).Scan(&effects).Error; err != nil {
 		t.Fatal(err)
 	}
-	// The fee is subtracted out of the payer's lamport delta and re-emitted as
-	// its own effect, so the two must not double count: the payer's principal
-	// debit is exactly the transferred amount.
 	var payerDebit, payeeCredit, feeDebit int
 	for _, effect := range effects {
 		switch {
@@ -377,15 +338,11 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 		t.Fatalf("Solana transaction state = %s, want confirmed", transaction.State)
 	}
 
-	// Provisioning is idempotent: a restart must not attempt to rewrite an
-	// immutable identity or allowlist revision.
 	if err := bundle.Provision(context.Background()); err != nil {
 		t.Fatalf("re-provision Solana runtime: %v", err)
 	}
 }
 
-// TestRuntimeIsDisabledByDefault proves a deployment that has not opted in
-// composes nothing at all, so an unconfigured Solana cannot start scanning.
 func TestRuntimeIsDisabledByDefault(t *testing.T) {
 	bundle, err := solanaruntime.New(nil, nil, solanaruntime.Network{}, solanaruntime.Config{})
 	if err != nil || bundle != nil {
@@ -399,15 +356,6 @@ func TestRuntimeIsDisabledByDefault(t *testing.T) {
 	}
 }
 
-// TestProvisionRefusesANodeOnAnotherNetwork closes a fail-open that nothing else
-// on the path catches.
-//
-// A mainnet-configured deployment pointed at devnet — a copy-pasted
-// SOLANA_RPC_URL, or a provider endpoint that changed — would provision a
-// mainnet CAIP-2 identity, ingest devnet slots into it, and credit worthless SOL
-// as real deposits. There is no error anywhere in that sequence, and the identity
-// row is immutable once written, so the check has to run BEFORE anything durable
-// exists.
 func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -433,8 +381,6 @@ func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 		t.Fatal("a runtime that refused its node still contributed tasks")
 	}
 
-	// Nothing durable may survive the refusal. The CAIP-2 identity in particular
-	// is immutable, so writing it before the check would be unrecoverable.
 	for table, query := range map[string]string{
 		"runtime identity": `SELECT count(*) FROM chain_runtime_identities WHERE blockchain_id = ?`,
 		"checkpoint":       `SELECT count(*) FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
@@ -449,8 +395,6 @@ func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	}
 }
 
-// TestRuntimeRefusesUnsafeConfiguration proves the relationships that can lose
-// money or stall the cursor are enforced at startup, not discovered mid-slot.
 func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -482,9 +426,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		})
 	}
 
-	// An unrecognised cluster is refused too: a wrong CAIP-2 identity would be
-	// written to an immutable row. Mainnet's genesis prefix with one character
-	// changed is the realistic version of this mistake.
 	_, err := solanaruntime.New(db, node, solanaruntime.Network{
 		BlockchainID: blockchainID, Reference: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdq",
 	}, testConfig("solana-runtime-test"))
@@ -493,10 +434,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	}
 }
 
-// TestStreamIsTheGatedCanonicalIdentity pins the one string in this package that
-// cannot change. Migration 31's withdrawal spend gate keys on this exact shape,
-// so a stream outside it silently un-gates every Solana withdrawal — no error,
-// no alarm, just an unfenced spend.
 func TestStreamIsTheGatedCanonicalIdentity(t *testing.T) {
 	gated := regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`)
 	if !gated.MatchString(chainsolana.Stream) {

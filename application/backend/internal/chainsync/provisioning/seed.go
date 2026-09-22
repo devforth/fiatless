@@ -1,11 +1,4 @@
-// Package provisioning seeds the per-network canonical configuration every
-// chain's runtime reads at startup: the CAIP-2 runtime identity, allowlist
-// revision 1 with its native asset, the count-based confirmation policy and
-// head, and the asset lifecycle state. Nothing here is chain-specific.
-//
-// Migrations create only schema; these rows are provisioned by code. The
-// seeder is idempotent (deterministic IDs, check-then-insert) and the
-// immutable tables are only ever created when absent.
+// Package provisioning idempotently seeds each network's canonical config rows.
 package provisioning
 
 import (
@@ -29,7 +22,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Fixed namespaces make the seeded UUIDs deterministic per network.
+// Never change these: the seeded UUIDs derive from them.
 var (
 	canonicalAssetNamespace     = uuid.MustParse("d5a7b3e2-1f04-4c6a-9b8d-3e2f1a0c7b64")
 	confirmationPolicyNamespace = uuid.MustParse("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d")
@@ -42,9 +35,6 @@ const (
 	activationReason   = "initial activation"
 )
 
-// Network is one network to provision. Namespace and Reference are its CAIP-2
-// identity ("eip155"/"1", "tron"/"0x2b6653dc"); the native coin is resolved
-// from the seeded blockchain rows.
 type Network struct {
 	BlockchainID          uuid.UUID
 	Namespace             string
@@ -54,29 +44,21 @@ type Network struct {
 	ProvisioningReason    string
 	VerificationSource    string
 
-	// Signer is the custody identity this network signs with. Optional, but
-	// without it withdrawals cannot be admitted: chain_signer_bindings is an
-	// inner join in their admission query.
+	// Optional, but without it no withdrawal is admitted (an inner join in admission).
 	Signer *SignerBinding
 
-	// SweepEnabled makes the native asset eligible for consolidation. Every
-	// sweep claim query requires chain_asset_states.sweep_enabled, which
-	// defaults to false.
+	// Every sweep claim requires chain_asset_states.sweep_enabled, which defaults to false.
 	SweepEnabled bool
 
-	// OperatorOwnsSweep creates the native sweep capability off and never
-	// reconciles it: an operator grants it with a sweep policy. Bitcoin keeps
-	// the reconcile, so its lane stays driven by BITCOIN_SWEEP_ENABLED.
+	// Created off and never reconciled: an operator grants it with a sweep policy.
+	// Bitcoin keeps the reconcile, driven by BITCOIN_SWEEP_ENABLED.
 	OperatorOwnsSweep bool
 }
 
-// provisionedSweep is the sweep capability provisioning itself may write.
 func (network Network) provisionedSweep() bool {
 	return network.SweepEnabled && !network.OperatorOwnsSweep
 }
 
-// DeriveCanonicalAssetID returns the deterministic id of a network's canonical
-// asset for a stable asset key ("native", or an ERC-20 contract address).
 func DeriveCanonicalAssetID(blockchainID uuid.UUID, assetKey string) uuid.UUID {
 	return uuid.NewSHA1(canonicalAssetNamespace, []byte(blockchainID.String()+"|"+assetKey))
 }
@@ -85,11 +67,7 @@ func deriveConfirmationPolicyID(blockchainID uuid.UUID, version int64) uuid.UUID
 	return ConfirmationPolicyID(blockchainID, version)
 }
 
-// ConfirmationPolicyID is the deterministic id of one confirmation policy
-// version. Exported because provisioning is no longer the only writer: an
-// operator raising or lowering a network's confirmation bar adds the next
-// version through the console, and a second id convention would leave two
-// policies claiming the same (blockchain, version).
+// The console uses it too; a second id convention would collide on (blockchain, version).
 func ConfirmationPolicyID(blockchainID uuid.UUID, version int64) uuid.UUID {
 	return uuid.NewSHA1(
 		confirmationPolicyNamespace,
@@ -97,8 +75,6 @@ func ConfirmationPolicyID(blockchainID uuid.UUID, version int64) uuid.UUID {
 	)
 }
 
-// Seed provisions the canonical config rows for every network in one
-// transaction; rows that already exist are left untouched.
 func Seed(ctx context.Context, db *gorm.DB, networks []Network, owner string) error {
 	if db == nil {
 		return errors.New("canonical provisioning requires a database")
@@ -140,7 +116,6 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	// (a) CAIP-2 runtime identity. Immutable.
 	if err := createIfAbsent(tx, &models.ChainRuntimeIdentity{}, "blockchain_id = ?", network.BlockchainID,
 		&models.ChainRuntimeIdentity{
 			BlockchainID: network.BlockchainID,
@@ -151,8 +126,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		return fmt.Errorf("runtime identity: %w", err)
 	}
 
-	// (b)+(c) Allowlist revision 1 and its canonical native asset; the manifest
-	// entry and the chain_assets row must agree or the snapshot loader refuses.
+	// The manifest entry and the chain_assets row must agree or the snapshot loader refuses.
 	assetID := DeriveCanonicalAssetID(network.BlockchainID, nativeAssetKey)
 	manifest, contentHash, err := nativeManifest(assetID, decimals)
 	if err != nil {
@@ -177,8 +151,6 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		return fmt.Errorf("canonical native asset: %w", err)
 	}
 
-	// (d) Asset lifecycle state: the native asset is created active at genesis
-	// position with deposits and withdrawals enabled.
 	verifiedPosition := int64(0)
 	verification := network.VerificationSource
 	if strings.TrimSpace(verification) == "" {
@@ -196,8 +168,6 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		}); err != nil {
 		return fmt.Errorf("asset lifecycle state: %w", err)
 	}
-	// An existing row keeps its sweep_enabled otherwise; see reconcileSweepCapability.
-	// Skipped entirely where the operator owns the capability: see OperatorOwnsSweep.
 	if !network.OperatorOwnsSweep {
 		if err := reconcileSweepCapability(tx, assetID, network.SweepEnabled); err != nil {
 			return fmt.Errorf("asset sweep capability: %w", err)
@@ -211,7 +181,6 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		return err
 	}
 
-	// (e)+(f) Count-based confirmation policy version 1 and its active head.
 	policyID := deriveConfirmationPolicyID(network.BlockchainID, 1)
 	required := network.RequiredConfirmations
 	if err := createIfAbsent(tx, &models.ConfirmationPolicy{}, "blockchain_id = ? AND version = ?", network.BlockchainID, 1,
@@ -233,9 +202,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	return nil
 }
 
-// nativeManifest builds the one-entry allowlist manifest for the native asset
-// and its content hash. The field set must match the runtime's manifestEntry
-// exactly: the loader decodes with DisallowUnknownFields.
+// Fields must match the runtime's manifestEntry exactly: the loader uses DisallowUnknownFields.
 func nativeManifest(assetID uuid.UUID, decimals int) (manifest []byte, contentHash string, err error) {
 	entry := struct {
 		AssetID     uuid.UUID       `json:"asset_id"`
@@ -257,8 +224,6 @@ func nativeManifest(assetID uuid.UUID, decimals int) (manifest []byte, contentHa
 	return manifest, hex.EncodeToString(sum[:]), nil
 }
 
-// nativeCoinID resolves the network's native coin from the seeded
-// blockchain/chain rows.
 func nativeCoinID(tx *gorm.DB, blockchainID uuid.UUID) (uuid.UUID, error) {
 	var blockchain models.Blockchain
 	if err := tx.First(&blockchain, "id = ?", blockchainID).Error; err != nil {
@@ -274,11 +239,7 @@ func nativeCoinID(tx *gorm.DB, blockchainID uuid.UUID) (uuid.UUID, error) {
 	return *chain.NativeCoinID, nil
 }
 
-// repairPinnedNativeAsset promotes a native asset that a pre-v1 database left
-// at 'pending_validation', which createIfAbsent would otherwise keep inert
-// forever. It is narrow: only the NATIVE asset, only from 'pending_validation',
-// and only to the state seeding would have created; a quarantined or rejected
-// asset is somebody's decision.
+// Native only, from pending_validation only: a quarantined or rejected asset was someone's decision.
 func repairPinnedNativeAsset(
 	tx *gorm.DB,
 	assetID uuid.UUID,
@@ -306,9 +267,7 @@ func repairPinnedNativeAsset(
 	return result.Error
 }
 
-// createIfAbsent inserts the row (the last argument) only when no record
-// matches the query. probe must be a pointer to a zero value of the model type.
-// It never updates, so it is safe for tables protected by immutability triggers.
+// probe must point to a zero model value. Never updates, so it is safe on immutable tables.
 func createIfAbsent(tx *gorm.DB, probe any, query string, args ...any) error {
 	row := args[len(args)-1]
 	whereArgs := args[:len(args)-1]
@@ -322,7 +281,7 @@ func createIfAbsent(tx *gorm.DB, probe any, query string, args ...any) error {
 	return tx.Omit(clause.Associations).Create(row).Error
 }
 
-// caip2Namespace and caip2Reference mirror the database CHECK constraints.
+// Mirror the database CHECK constraints.
 var (
 	caip2Namespace = regexp.MustCompile(`^[-a-z0-9]{3,8}$`)
 	caip2Reference = regexp.MustCompile(`^[-_a-zA-Z0-9]{1,32}$`)
@@ -345,12 +304,8 @@ func firstNonBlank(values ...string) string {
 	return ""
 }
 
-// reconcileSweepCapability brings an existing asset state's sweep_enabled in
-// line with configuration: the flag has no other writer, so leaving it alone
-// would keep it false forever. deposit_enabled and withdraw_enabled are NOT
-// reconciled: admission and quarantine own them, and a restart must not reopen
-// an asset an operator closed. Scoped to active assets because
-// ck_chain_asset_states_capabilities forbids capabilities on any other state.
+// Only sweep_enabled: deposit/withdraw flags belong to admission and quarantine, and a restart must
+// not reopen an asset an operator closed. Active assets only (ck_chain_asset_states_capabilities).
 func reconcileSweepCapability(tx *gorm.DB, assetID uuid.UUID, enabled bool) error {
 	result := tx.Model(&models.ChainAssetState{}).
 		Where("chain_asset_id = ? AND state = ? AND sweep_enabled <> ?",

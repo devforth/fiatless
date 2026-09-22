@@ -13,8 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
-// stakingTransaction builds one transaction whose single contract is a staking
-// operation; body is the already-typed contract message.
 func stakingTransaction(
 	t *testing.T, txID byte, kind core.Transaction_Contract_ContractType, body proto.Message,
 ) *api.TransactionExtention {
@@ -50,10 +48,6 @@ func soleObservation(t *testing.T, tx *api.TransactionExtention, info *core.Tran
 	return envelope.Observations[0]
 }
 
-// TestSourceReadsStakeMovementsOffTheWire pins where each staking amount lives,
-// because it is not the same place twice: a freeze names its amount in the
-// CONTRACT, while everything the staking system hands back is known only after
-// execution and lives in the transaction INFO.
 func TestSourceReadsStakeMovementsOffTheWire(t *testing.T) {
 	owner, err := NormalizeAddress(hex.EncodeToString(rawAddress(0x11)))
 	if err != nil {
@@ -137,8 +131,6 @@ func TestSourceReadsStakeMovementsOffTheWire(t *testing.T) {
 	}
 }
 
-// TestSourceRefusesANegativeStakeAmount: the wire is int64 and a negative
-// freeze would post a credit for money the owner never had.
 func TestSourceRefusesANegativeStakeAmount(t *testing.T) {
 	tx := stakingTransaction(t, 0x68, core.Transaction_Contract_FreezeBalanceV2Contract,
 		&core.FreezeBalanceV2Contract{OwnerAddress: rawAddress(0x11), FrozenBalance: -1})
@@ -152,9 +144,6 @@ func TestSourceRefusesANegativeStakeAmount(t *testing.T) {
 	}
 }
 
-// TestSourceDropsAnUnreadableFreeStakeLikeAnyOtherContract keeps the long-tail
-// rule intact for the staking arm: a body whose owner cannot be read is refused
-// when it charged a fee and dropped when it cost nothing.
 func TestSourceDropsAnUnreadableFreeStakeLikeAnyOtherContract(t *testing.T) {
 	opaque := &api.TransactionExtention{
 		Txid: rawHash(0x69),

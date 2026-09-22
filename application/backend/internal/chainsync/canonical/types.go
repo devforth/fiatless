@@ -1,6 +1,4 @@
-// Package canonical transactionally persists source-neutral chain events and
-// signed exact effects. Inputs carry no wallet or project IDs; ownership is
-// derived from database state.
+// Package canonical persists chain events and effects; ownership is derived from DB state, not input.
 package canonical
 
 import (
@@ -13,9 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Batch is the smallest unit committed by the canonical writer. A history
-// provider page may contain transactions from many blocks; block coordinates
-// therefore live on Transaction rather than Batch.
+// A history page spans many blocks, so block coordinates live on Transaction, not Batch.
 type Batch struct {
 	BlockchainID      uuid.UUID
 	AllowlistRevision int64
@@ -28,18 +24,14 @@ type Batch struct {
 	Transactions      []Transaction
 }
 
-// BlockReference is authoritative only when ID is present. Live node adapters
-// must supply ID; historical indexers must leave it nil and provide only the
-// provider-observed position/hash.
+// Live node adapters must set ID; history indexers must leave it nil (not authoritative).
 type BlockReference struct {
 	ID       *uuid.UUID
 	Position int64
 	Hash     string
 }
 
-// Transaction is a protocol-neutral transaction envelope plus the canonical
-// events decoded from it. Fee and RawFee are either both nil or both present.
-// Succeeded is optional for protocols without a comparable execution result.
+// Fee and RawFee are both nil or both set; Succeeded is nil where the protocol has no outcome.
 type Transaction struct {
 	TxHash           string
 	Block            BlockReference
@@ -53,8 +45,7 @@ type Transaction struct {
 	Events           []Event
 }
 
-// EventKey and TxID must be source-independent. ObservationKey is the stable
-// provider/node identity used only for provenance replay fencing.
+// EventKey and TxID must be source-independent; ObservationKey is provenance only.
 type Event struct {
 	EventKey       string
 	TxID           string
@@ -65,9 +56,7 @@ type Event struct {
 	Effects        []Effect
 }
 
-// Effect is one stable signed ledger slot. Amount is the exact display value;
-// RawAmount is the canonical chain representation (atomic integer for integer
-// assets, exact decimal for XRPL issued currencies).
+// RawAmount is atomic units, except XRPL issued currencies: an exact decimal.
 type Effect struct {
 	EffectKey    string
 	EffectIndex  int
@@ -79,8 +68,6 @@ type Effect struct {
 	Metadata     json.RawMessage
 }
 
-// Result reports rows newly materialized by a successful batch. Exact replays
-// return zero creations while still refreshing/adding provenance observations.
 type Result struct {
 	TransactionsCreated int
 	EventsCreated       int

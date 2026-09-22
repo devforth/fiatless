@@ -1,7 +1,4 @@
-// Package runtimeassets loads one immutable Bitcoin decoder configuration from
-// PostgreSQL. Bitcoin has no token standard, so shared.Load is called with no
-// bindings and any non-native asset in the allowlist fails the snapshot
-// closed rather than being silently skipped.
+// Package runtimeassets loads Bitcoin's allowlist; any non-native asset fails the snapshot closed.
 package runtimeassets
 
 import (
@@ -16,16 +13,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// nativeDecimals is BTC's scale; Load asserts the seeded asset row agrees.
 const nativeDecimals = 8
 
-// Snapshot is the exact allowlist revision consumed by one Bitcoin live scanner.
 type Snapshot struct {
 	Revision int64
 	Native   chainbitcoin.Asset
 }
 
-// Decoder returns an immutable pure decoder for this snapshot.
 func (s Snapshot) Decoder() (*chainbitcoin.Decoder, error) {
 	if s.Revision <= 0 {
 		return nil, errors.New("Bitcoin runtime asset snapshot has no positive revision")
@@ -33,8 +27,6 @@ func (s Snapshot) Decoder() (*chainbitcoin.Decoder, error) {
 	return chainbitcoin.NewDecoder(s.Native)
 }
 
-// Load selects the newest activated immutable revision and validates every
-// manifest entry against immutable chain_assets rows.
 func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	loaded, err := shared.Load(ctx, db, blockchainID)
 	if err != nil {

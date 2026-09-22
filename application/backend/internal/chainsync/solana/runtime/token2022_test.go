@@ -30,9 +30,6 @@ type admittedToken struct {
 	assetID  uuid.UUID
 }
 
-// publishRevisionWithTokens writes one superseding allowlist revision holding
-// the native asset plus every token given, and registers each token's immutable
-// chain_assets row against it.
 func publishRevisionWithTokens(
 	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, tokens ...*admittedToken,
 ) {
@@ -100,18 +97,7 @@ func solanaToken(t *testing.T, program assetidentity.SolanaTokenProgram, decimal
 	}, mint
 }
 
-// TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown.
-//
-// Token-2022's confidential-transfer extension moves balances that
-// pre/postTokenBalances do not report, so this decoder must not decode it. The
-// loader used to say so by refusing the ENTIRE revision, which is a much larger
-// statement than the evidence supports: one inert asset — admission leaves it
-// pending with deposit and withdraw disabled — took SOL and every admitted SPL
-// token on the network offline with it, and the runtime would not boot at all.
-//
-// The sibling SPL mint here is the whole point. It proves the rest of the
-// snapshot survives the quarantine rather than the loader having simply stopped
-// checking.
+// The sibling SPL mint proves the rest of the snapshot survives, not that checking stopped.
 func TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown(t *testing.T) {
 	db, blockchainID := provisionedSolanaNetwork(t)
 	spl, splMint := solanaToken(t, assetidentity.SolanaOriginalTokenProgram, 6)
@@ -128,7 +114,6 @@ func TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown(t *testing.T) {
 	if snapshot.Revision != 2 {
 		t.Fatalf("snapshot revision = %d, want the superseding revision", snapshot.Revision)
 	}
-	// The sibling loaded.
 	admitted, ok := snapshot.Tokens[splMint]
 	if !ok {
 		t.Fatalf("the SPL sibling %s is missing from %v", splMint, snapshot.Tokens)
@@ -139,7 +124,6 @@ func TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown(t *testing.T) {
 	if snapshot.Native.ChainAssetID == uuid.Nil {
 		t.Fatal("the native asset did not survive the quarantine")
 	}
-	// The quarantined one did not.
 	if _, decoded := snapshot.Tokens[extendedMint]; decoded {
 		t.Fatalf("Token-2022 mint %s is in the decoder's allowlist", extendedMint)
 	}
@@ -147,8 +131,6 @@ func TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown(t *testing.T) {
 		t.Fatalf("Token-2022 asset key %s is in the decoder's allowlist", extended.assetKey)
 	}
 
-	// And the exclusion is answerable, which is what separates a quarantine from
-	// an asset the revision never listed. Both look identical in Tokens.
 	if len(snapshot.Excluded) != 1 {
 		t.Fatalf("excluded = %#v, want exactly the Token-2022 asset", snapshot.Excluded)
 	}
@@ -160,9 +142,6 @@ func TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown(t *testing.T) {
 		t.Fatalf("excluded asset = %#v", excluded)
 	}
 
-	// The decoder built from the snapshot decodes the sibling and stays silent
-	// about the quarantined mint — silent being correct here only because the
-	// snapshot said out loud that it would be.
 	decoder, err := snapshot.Decoder()
 	if err != nil {
 		t.Fatalf("build decoder from a quarantined snapshot: %v", err)

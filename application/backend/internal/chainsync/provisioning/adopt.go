@@ -10,28 +10,19 @@ import (
 )
 
 var (
-	// ErrScannerBusy means a live scanner lease is held on a checkpoint that
-	// must move; the caller retries between blocks.
-	ErrScannerBusy = errors.New("canonical scanner holds a live checkpoint lease")
-	// ErrCheckpointHalted means a checkpoint is halted for operator attention
-	// and will not be re-pointed.
+	// Retry between blocks.
+	ErrScannerBusy      = errors.New("canonical scanner holds a live checkpoint lease")
 	ErrCheckpointHalted = errors.New("canonical checkpoint is halted")
 )
 
-// AdoptionResult records what a revision adoption moved.
 type AdoptionResult struct {
 	Revision         int64
 	CheckpointsMoved int
 	AssetStatesMoved int
 }
 
-// adoptWithinTransaction re-points a network's live canonical state at the
-// newest activated allowlist revision, in the same transaction that publishes
-// it. Callers must already hold the network lock. Publishing without adopting
-// is a chain-wide outage: one family of gates compares against the
-// checkpoint's revision and the other against the newest activated one, and a
-// restart cannot repair the split. A checkpoint under a live lease is refused,
-// not moved.
+// Callers hold the network lock and publish in the same transaction: gates compare against both
+// the checkpoint's revision and the newest one, and a restart cannot repair the split.
 func adoptWithinTransaction(
 	tx *gorm.DB,
 	blockchainID uuid.UUID,
@@ -50,8 +41,7 @@ func adoptWithinTransaction(
 			"%w: network has no activated allowlist revision", ErrInvalidAdmission)
 	}
 
-	// Refuse the whole adoption if any checkpoint is unsafe to move; moving
-	// some and not others is the split state this function prevents.
+	// All or nothing: moving some checkpoints and not others is the split this prevents.
 	type checkpointRow struct {
 		ID                uuid.UUID  `gorm:"column:id"`
 		AllowlistRevision int64      `gorm:"column:allowlist_revision"`
@@ -104,8 +94,7 @@ func adoptWithinTransaction(
 		moved++
 	}
 
-	// An asset state left behind at N stops being selectable for withdrawal or
-	// sweep the moment N+1 activates.
+	// A state left at revision N stops being selectable for withdrawal or sweep once N+1 activates.
 	states := tx.Exec(`
 		UPDATE chain_asset_states
 		   SET allowlist_revision = ?, updated_at = ?

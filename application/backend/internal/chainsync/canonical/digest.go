@@ -192,12 +192,9 @@ func compatibleEventContentHashes(
 	incomingTransaction *Transaction,
 	incomingEvent *Event,
 ) (map[[sha256.Size]byte]struct{}, error) {
-	// A nil outcome records absence of receipt evidence, not a contradictory
-	// execution claim. Keep each observation's original digest while allowing
-	// it to converge with the one immutable proven outcome.
+	// A nil outcome is absent evidence, not a contradiction: digests with and without it converge.
 	outcomes := []*bool{nil, incomingTransaction.Succeeded, storedTransaction.Succeeded}
-	// The fee follows the same rule: an observation digested before the fee
-	// was known keeps its digest and converges with the one that knows it.
+	// Same for the fee: a digest taken before the fee was known converges with one that knows it.
 	type feeEvidence struct {
 		fee    *ledger.ExactAmount
 		rawFee *string

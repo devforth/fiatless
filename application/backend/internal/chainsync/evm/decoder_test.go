@@ -457,13 +457,7 @@ func eventKeys(events []scan.Event) []string {
 	return keys
 }
 
-// TestDecodeAcceptsAZeroSenderSystemTransaction pins Polygon block 93117280,
-// transaction 0x4ccf03e3...: bor's state-sync transaction (type 0x7f), from
-// the zero address with no gas and no signature, whose receipt mints 19.163541
-// USDC.e to 0x89dab686... through the PoS bridge. That is how every bridged
-// deposit reaches Polygon, and the decoder refused its sender. A zero sender
-// is a system transaction: no fee event because the fee is zero, and its logs
-// credit exactly as any other transaction's do.
+// Polygon block 93117280: bor's 0x7f state-sync tx, zero sender, mints USDC.e via the PoS bridge.
 func TestDecodeAcceptsAZeroSenderSystemTransaction(t *testing.T) {
 	const (
 		stateSyncTx   = "0x4ccf03e35da018b296d8c4eff5a44fbbd1a7c3cb896b309feaf5af18cfb35ee7"
@@ -512,14 +506,7 @@ func TestDecodeAcceptsAZeroSenderSystemTransaction(t *testing.T) {
 	assertTransferEffects(t, mint.Effects, tokenID, zero, depositor, "-19163541", "19163541", "-19.163541", "19.163541")
 }
 
-// TestDecodeSkipsANonERC20TransferOnAnAllowlistedContract pins Ethereum block
-// 25894766, transaction 0x64a71c46...: a Seaport sale in which 0x387c41b0...
-// logs an ERC-721 Transfer — ERC-20's topic with the tokenId as a fourth
-// indexed topic and no data. Were such a contract ever allowlisted, the
-// decoder failed the block for the whole chain. A Transfer not shaped like
-// ERC-20's is not an ERC-20 transfer and is skipped, as Tron's decoder
-// already did. The receipt's Seaport OrderFulfilled log (index 130) and the
-// 1.4 KB of calldata are omitted; neither reaches the decision.
+// Ethereum block 25894766: an ERC-721 Transfer (fourth topic, no data) on an allowlisted contract.
 func TestDecodeSkipsANonERC20TransferOnAnAllowlistedContract(t *testing.T) {
 	const (
 		saleTx    = "0x64a71c466be037002a93a22b48c03733fe2a80cf5921977eb9fc55af5ff53cfb"

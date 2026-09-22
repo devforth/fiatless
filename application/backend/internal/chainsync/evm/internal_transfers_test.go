@@ -8,10 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestDecodeEmitsInternalTransfersKeyedAsHistoryDoes pins the live key for an
-// internal transfer, its place after the root event, that a zero-value entry
-// is a valid observation with no event, and that the historical trace stream
-// produces the identical event for the same transfer.
 func TestDecodeEmitsInternalTransfersKeyedAsHistoryDoes(t *testing.T) {
 	const (
 		tx     = "0xabababababababababababababababababababababababababababababababab"

@@ -12,21 +12,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// testStream is the EVM canonical stream, not an invented one, because the
-// withdrawal spend gate (migration 15) is still keyed to that exact name. Tests
-// here assert that a reorg rewind makes balances unspendable, which only holds
-// while the checkpoint they write is the one the gate recognises.
-//
-// That coupling is the gate's current scoping mechanism rather than a defect:
-// only EVM has a canonical runtime today. It does mean the gate must learn the
-// second chain's stream before that chain's withdrawals can be admitted.
+// Must match the spend gate's ^live:[a-z0-9-]+:canonical:v1$, or the reorg tests prove nothing.
 const testStream = "live:evm:canonical:v1"
 
-// testObservation is a deliberately minimal stand-in for a chain's node record.
-// These tests exercise the lease, the cursor, reorg rewind and the checkpoint
-// advance — none of which may depend on what a particular chain's transaction
-// looks like. Using a made-up observation here is the point: if the machinery
-// ever needs a chain-specific field, this file stops compiling.
+// Deliberately chain-agnostic: if the scanner needs a chain-specific field, this stops compiling.
 type testObservation struct {
 	TxHash           string
 	BlockHash        string
@@ -38,8 +27,7 @@ type testObservation struct {
 	FeeAtomic        string
 	Input            string
 	Succeeded        bool
-	// Logs are token transfers: parties named only here, never in the
-	// envelope, which is how a token deposit reaches a wallet.
+	// Token transfers: parties named only here, never in the envelope.
 	Logs []testLogTransfer
 }
 
@@ -49,9 +37,6 @@ type testLogTransfer struct {
 	ValueAtomic string
 }
 
-// nativeTestDecoder produces the same two-event shape every real decoder does:
-// a native transfer (debit sender, credit recipient) and a separate fee event
-// debiting the payer.
 type nativeTestDecoder struct {
 	assetID  uuid.UUID
 	decimals uint32
@@ -82,8 +67,6 @@ func (d *nativeTestDecoder) Decode(observation testObservation) (DecodedTransact
 			return DecodedTransaction{}, err
 		}
 		if !value.IsZero() {
-			// RawAmount is the signed canonical atomic integer; Amount is its
-			// display value. The canonical writer rejects any disagreement.
 			decoded.Events = append(decoded.Events, Event{
 				EventKey: "test:" + txHash + ":native:root", TxID: txHash,
 				EventKind: "test_native_transfer",

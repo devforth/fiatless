@@ -1,8 +1,5 @@
 package solana
 
-// Stream is the durable cursor Solana's live lane owns. It is persisted
-// checkpoint identity, so it must never change for a deployed network.
-// The withdrawal admission gate requires a healthy checkpoint whose stream
-// matches ^live:[a-z0-9-]+:canonical:v1$; any other name refuses every
-// withdrawal.
+// Persisted checkpoint identity: never change it on a deployed network.
+// The withdrawal gate only sees streams matching ^live:[a-z0-9-]+:canonical:v1$.
 const Stream = "live:solana:canonical:v1"

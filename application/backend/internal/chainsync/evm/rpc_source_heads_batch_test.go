@@ -13,9 +13,6 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
-// batchRPC is a node that carries several calls in one request. It answers
-// the three head tags from the plain fake's headers and counts the single
-// header calls the source makes beside the batch.
 type batchRPC struct {
 	*fakeRPC
 	batchCalls  atomic.Int32
@@ -72,10 +69,6 @@ func batchSource(t *testing.T, fixture rpcSourceFixture, node *batchRPC, config 
 	return source
 }
 
-// The three tagged headers travel in one request when the node can carry a
-// batch: one token of the client's limiter instead of three, one round trip
-// instead of three queued in sequence. Behind a 10 RPS limiter the head read
-// cost 30% of the scanner's budget every second it was behind.
 func TestTheThreeHeadTagsTravelAsOneBatch(t *testing.T) {
 	fixture, node := newBatchFixture(t)
 	heads, err := batchSource(t, fixture, node, RPCSourceConfig{}).Heads(context.Background())
@@ -92,9 +85,6 @@ func TestTheThreeHeadTagsTravelAsOneBatch(t *testing.T) {
 	}
 }
 
-// A tag the node does not know fails as one element of the batch, not as
-// the batch: optional stays optional, required stays required, exactly as
-// the single calls behave.
 func TestABatchElementErrorDegradesLikeASingleCall(t *testing.T) {
 	fixture, node := newBatchFixture(t)
 	node.elemErrs["safe"] = errors.New("unknown block tag")
@@ -103,8 +93,6 @@ func TestABatchElementErrorDegradesLikeASingleCall(t *testing.T) {
 	if err != nil || optional.Safe != nil || optional.Finalized == nil {
 		t.Fatalf("optional safe tag in a batch: heads=%#v err=%v", optional, err)
 	}
-	// The node's own reason travels with a required tag's refusal; an element
-	// error read as "no answer" would report an empty response instead.
 	_, err = batchSource(t, fixture, node, RPCSourceConfig{RequireSafeTag: true}).Heads(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "safe EVM head") || !strings.Contains(err.Error(), "unknown block tag") {
 		t.Fatalf("required safe tag in a batch: err = %v", err)
@@ -116,8 +104,6 @@ func TestABatchElementErrorDegradesLikeASingleCall(t *testing.T) {
 	}
 }
 
-// A node that refuses batches altogether answers the whole request; the
-// source then reads the three headers one call at a time, as before.
 func TestABatchTheNodeRefusesFallsBackToSingleCalls(t *testing.T) {
 	fixture, node := newBatchFixture(t)
 	node.batchErr = errors.New("batch requests are not supported")

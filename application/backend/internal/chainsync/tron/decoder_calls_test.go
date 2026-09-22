@@ -7,17 +7,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// TRX also moves through a CONTRACT CALL, in two places the decoder never read
-// until 2026-09-14: the call's own call_value (TRX sent along with the call),
-// and the callee's internal transactions (TRX it sends on, or back). On Nile the
-// treasury paid 100 TRX into a contract whose refunds came back internally, and
-// the ledger recorded only the fee -- 4547 SUN adrift after everything else
-// reconciled to the sun. The two must be decoded together: the outflow without
-// the refund is worse than neither.
-
-// TestDecodeCallValueIsANativeTransferToTheContract: call_value is a native
-// transfer from the caller to the contract, exactly like a TransferContract's
-// amount, and the fee posts beside it.
 func TestDecodeCallValueIsANativeTransferToTheContract(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	contract := usdtContract
@@ -53,8 +42,6 @@ func TestDecodeCallValueIsANativeTransferToTheContract(t *testing.T) {
 	}
 }
 
-// TestDecodeRevertedCallValueChargesOnlyFee: on a revert the call_value never
-// left the caller, and Tron still charges the energy.
 func TestDecodeRevertedCallValueChargesOnlyFee(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	contract := usdtContract
@@ -71,9 +58,6 @@ func TestDecodeRevertedCallValueChargesOnlyFee(t *testing.T) {
 	}
 }
 
-// TestDecodeInternalTransfersPostBothLegs: each internal TRX transfer is a
-// native transfer keyed by its position, with a debit and a credit, in the same
-// shape the EVM decoder gives a trace (evm:<hash>:native:trace:<path>).
 func TestDecodeInternalTransfersPostBothLegs(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	contract, third := usdtContract, otherToken
@@ -102,18 +86,11 @@ func TestDecodeInternalTransfersPostBothLegs(t *testing.T) {
 		refund.Effects[1].ChainAssetID != nativeID || refund.Effects[1].Kind != models.ChainEffectKindBalanceDelta {
 		t.Fatalf("refund effects = %#v", refund.Effects)
 	}
-	// Keyed by the position in the transaction info, not by a dense count, so
-	// legs the source skipped (TRC-10, rejected) do not shift the keys of the
-	// ones it kept.
 	if decoded.Events[1].EventKey != "tron:"+hash+":native:internal:3" {
 		t.Fatalf("second internal event key = %q", decoded.Events[1].EventKey)
 	}
 }
 
-// TestDecodeInternalTransfersSkipWhatMovesNothing: a zero-value leg and a
-// contract paying itself change no balance, and neither is a reason to refuse
-// a block -- a decoder that wedges the chain on valid traffic is the failure
-// this repository has met before.
 func TestDecodeInternalTransfersSkipWhatMovesNothing(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	contract := usdtContract
@@ -134,10 +111,6 @@ func TestDecodeInternalTransfersSkipWhatMovesNothing(t *testing.T) {
 	}
 }
 
-// TestDecodeInternalTransfersRefuseTheWrongShape pins the source contract: no
-// internal transfer on a reverted transaction (they were rolled back and the
-// source must not surface them), none on a contract type that cannot make a
-// call, no duplicate position, no zero-address sender, no signed value.
 func TestDecodeInternalTransfersRefuseTheWrongShape(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	contract, recipient := usdtContract, payeeBase58

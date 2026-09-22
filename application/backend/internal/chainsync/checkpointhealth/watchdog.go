@@ -1,6 +1,3 @@
-// Package checkpointhealth projects live-scanner failure into persisted
-// confirmation snapshots without advancing either scanner or confirmation
-// progress.
 package checkpointhealth
 
 import (
@@ -16,17 +13,13 @@ import (
 
 var ErrCheckpointUnavailable = errors.New("scanner health checkpoint is unavailable")
 
-// Result describes durable writes made by one watchdog pass; Stale is true
-// when the checkpoint required failure projection.
 type Result struct {
 	Stale             bool
 	CheckpointWrites  int64
 	TransactionWrites int64
 }
 
-// Watchdog marks a scanner checkpoint and every unresolved transaction for its
-// network stale after scanner progress stops. It never makes a stale scanner
-// healthy; only a successful scanner commit owns that transition.
+// Never makes a stale scanner healthy; only a successful scanner commit does.
 type Watchdog struct {
 	db               *gorm.DB
 	blockchainID     uuid.UUID
@@ -34,7 +27,6 @@ type Watchdog struct {
 	staleAfterMicros int64
 }
 
-// NewWatchdog validates and freezes one network/stream health policy.
 func NewWatchdog(db *gorm.DB, blockchainID uuid.UUID, stream string, staleAfter time.Duration) (*Watchdog, error) {
 	if db == nil {
 		return nil, errors.New("checkpoint health watchdog requires a database")
@@ -64,8 +56,7 @@ type checkpointSnapshot struct {
 	ShouldMarkStale bool      `gorm:"column:should_mark_stale"`
 }
 
-// RunOnce evaluates health on PostgreSQL's clock and projects a failure into
-// unresolved transaction snapshots under the checkpoint lock.
+// Uses PostgreSQL's clock and runs under the checkpoint lock.
 func (w *Watchdog) RunOnce(ctx context.Context) (Result, error) {
 	if w == nil || w.db == nil || ctx == nil {
 		return Result{}, errors.New("invalid checkpoint health watchdog request")

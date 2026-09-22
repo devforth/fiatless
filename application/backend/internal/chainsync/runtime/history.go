@@ -12,17 +12,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// Bounds shared by every bounded history lane composed here.
 const (
-	// HistoryCheckpointMaximumAge is how stale the canonical checkpoint may be
-	// when a wallet activates; its history job is bounded at that checkpoint.
 	HistoryCheckpointMaximumAge = 10 * time.Minute
-	// HistoryEnrollmentLimit bounds how many pre-cutover wallets one history
-	// cycle enrolls.
-	HistoryEnrollmentLimit = 100
+	HistoryEnrollmentLimit      = 100
 )
 
-// History is a composed bounded history lane.
 type History struct {
 	Worker          *historybackfill.Worker
 	Activation      *historybackfill.ActivationEnqueuer
@@ -30,33 +24,19 @@ type History struct {
 	EnrollmentLimit int
 }
 
-// Drain is one history cycle over this lane: enroll pre-cutover wallets, then
-// import one page. HistoryTask schedules it against whichever lane the bundle
-// currently holds.
 func (h *History) Drain(ctx context.Context, db *gorm.DB, networks []uuid.UUID) error {
 	return historybackfill.DrainWithEnrollment(
 		ctx, db, h.Activation, h.Worker, networks, h.EnrollmentLimit)
 }
 
-// HistoryLane is the chain-specific half of a history lane: the adapter that
-// walks one address, the plan wallet activation enqueues for it, and the
-// worker bounds. ComposeHistory adds the tail every chain shares.
 type HistoryLane struct {
 	Adapter historybackfill.Adapter
-	// Plan's streams must be keys the adapter serves: a job no adapter claims
-	// leaves its wallet 'pending' forever with no error, so ComposeHistory
-	// refuses the mismatch at startup.
-	Plan   historybackfill.ActivationPlan
-	Config historybackfill.Config
-	// PageWriter wraps the canonical writer; nil takes historybackfill's
-	// canonical page writer. Bitcoin's also tells the UTXO lane which blocks
-	// it owes outpoints for, in the same transaction.
+	// Streams must be ones the adapter serves: an unclaimed job leaves its wallet 'pending' forever.
+	Plan       historybackfill.ActivationPlan
+	Config     historybackfill.Config
 	PageWriter func(*canonical.Writer) (historybackfill.PageWriter, error)
 }
 
-// ComposeHistory builds registry, page writer, SQL store, worker, activation
-// enqueuer and task timeout over one adapter. Every chain's lane is this
-// composition; only the adapter and the plan differ.
 func ComposeHistory(
 	db *gorm.DB, label string, networkID uuid.UUID, lane HistoryLane,
 ) (*History, error) {
@@ -73,9 +53,7 @@ func ComposeHistory(
 				"%s history activation plan enqueues %s, which no adapter serves", label, key)
 		}
 	}
-	// A second stateless canonical writer with the runtime's own address mode:
-	// base58check and bech32 are case-significant, and two writers disagreeing
-	// would credit different wallets.
+	// Same address mode as the runtime's writer: two writers disagreeing would credit different wallets.
 	writer, err := canonical.NewWriter(
 		db, canonical.WithAddressMode(networkID, canonical.AddressExact))
 	if err != nil {
@@ -102,8 +80,6 @@ func ComposeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose %s history activation plan: %w", label, err)
 	}
-	// The task deadline is the attempt timeout plus the budget for recording
-	// its outcome.
 	taskTimeout, err := lane.Config.ResolveTaskTimeout(0)
 	if err != nil {
 		return nil, fmt.Errorf("%s history task timeout: %w", label, err)

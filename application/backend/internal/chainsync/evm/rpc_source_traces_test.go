@@ -17,16 +17,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestCallTracerAndParityTracesAgreeOnTheObservedBlock pins Ethereum block
-// 25894910 (0x18b1ffe, 339 transactions), traced on 2026-09-03 through
-// https://eth.drpc.org, which answers both debug_traceBlockByNumber
-// {tracer: callTracer} (1,777,394 bytes) and trace_block (2,606,247 bytes,
-// 2,962 traces); https://eth.merkle.io returned a byte-identical callTracer
-// result. The fixtures keep, per frame, only the fields the parsers read
-// (type, from, to, value, error, calls / action, traceAddress,
-// transactionHash, transactionPosition), reduced with jq; nothing was altered
-// or reordered. Both shapes yield the same 91 transfers: 95 value-bearing
-// CALL frames that did not revert, minus four self-calls.
+// Ethereum block 25894910 from both tracers; fixtures keep only the parsed fields, unaltered.
 func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 	var entries []callTracerEntry
 	if err := json.Unmarshal(fixtureJSON(t, "ethereum_25894910_calltracer.json.gz"), &entries); err != nil {
@@ -56,12 +47,8 @@ func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The two tracers see the same transfers in the same order. Their paths
-	// differ where a transaction called a precompile: geth's callTracer records
-	// the STATICCALLs to ecrecover (0x01, 33 in this block) and identity (0x04,
-	// 12) as frames, the Parity tracer omits precompile calls, so 10 of the 91
-	// transfers sit at a lower index there. A key is therefore deterministic
-	// per tracer family, and the source prefers callTracer wherever it exists.
+	// Paths differ at precompile calls: callTracer records them as frames, Parity omits them,
+	// so keys are deterministic only per tracer family; the source prefers callTracer.
 	renumbered := 0
 	for index := range fromCalls {
 		if len(fromCalls[index]) != len(fromParity[index]) {
@@ -88,8 +75,6 @@ func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 		t.Fatalf("internal transfers = %d, want 91", total)
 	}
 
-	// The first transfer of the block, ETH paid out by a contract at the end
-	// of a swap: 0xa7e7429ce642 wei to 0x4838b106..., frame 3 of the root.
 	first := fromCalls[position[common.HexToHash("0xaea8312ec8f970af5080278afba78a5cab49d7291f81d75b7345f1643d209d89")]]
 	want := InternalTransfer{
 		TracePath: "3", From: "0xd862cdcfeb856c32b3c4f7563f4811d8ddfd42e2",
@@ -99,9 +84,7 @@ func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 		t.Fatalf("first transfer = %#v, want %#v", first, want)
 	}
 
-	// Value moved under a reverted frame was undone and is not a transfer:
-	// 0x41a7a0d0... reverted frame 0 (its children 0_0 and 0_2 carry value),
-	// 0x122eb998... reverted at the root (0_1_0_0_1_0 and 0_1_0_0_2 carry value).
+	// Value moved under a reverted frame is undone and is not a transfer.
 	for _, undone := range []struct {
 		tx    string
 		paths []string
@@ -119,14 +102,7 @@ func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 	}
 }
 
-// TestBlockCreditsInternalTransfersTheDecoderKeysLikeHistory reads Polygon
-// block 93117280 (polygonStateSyncRPC) with its callTracer result, traced on
-// 2026-09-03 through https://polygon.drpc.org (1,329,674 bytes; tenderly and
-// quiknode returned the same 55 entries), reduced to the fields the parser
-// reads. Two transactions move MATIC below their root call, both paid by the
-// ERC-4337 EntryPoint 0x00000000...da032 to a wallet; one transaction of the
-// block reverted and contributes nothing. Each lands on the observation under
-// the key the historical trace stream gives the same transfer.
+// Polygon block 93117280 via callTracer: two EntryPoint payouts below the root call, one revert.
 func TestBlockCreditsInternalTransfersTheDecoderKeysLikeHistory(t *testing.T) {
 	const entryPoint = "0x0000000071727de22e5e9d8baf0edac6f37da032"
 	rpc := polygonStateSyncRPC(t)
@@ -170,9 +146,6 @@ func TestBlockCreditsInternalTransfersTheDecoderKeysLikeHistory(t *testing.T) {
 	assertTransferEffects(t, live.Effects, native.ChainAssetID, entryPoint, "0xdb034a1485da0300175b07282f5a84af69c2493e",
 		"-75704889870929165", "75704889870929165", "-0.075704889870929165", "0.075704889870929165")
 
-	// History learns the hash from the indexer and the transfer from the same
-	// node trace; it must name the event exactly as the live scanner did.
-
 	// The method that answered is remembered; the other shape is never tried.
 	if _, err := source.Block(context.Background(), polygonStateSyncBlock); err != nil {
 		t.Fatal(err)
@@ -182,10 +155,6 @@ func TestBlockCreditsInternalTransfersTheDecoderKeysLikeHistory(t *testing.T) {
 	}
 }
 
-// syntheticTraces builds both trace shapes for the typed fixture's one
-// transaction, after the observed geth callTracer and erigon trace_block
-// output: the contract 0x2000...02 pays 42 wei to the wallet 0x4000...04 in
-// its first sub-call.
 func syntheticTraces(f rpcSourceFixture) (callTracer []any, parity []any, want []InternalTransfer) {
 	wallet := common.HexToAddress("0x4000000000000000000000000000000000000004")
 	callTracer = []any{map[string]any{
@@ -211,10 +180,6 @@ func syntheticTraces(f rpcSourceFixture) (callTracer []any, parity []any, want [
 	return callTracer, parity, want
 }
 
-// TestTraceProbeFallsBackToParityThenSaysSoOnce pins the capability probe:
-// debug_traceBlockByNumber first, trace_block when that is missing, neither
-// is announced once and read without traces from then on; a failing trace is
-// an error, and a method that answered may never disappear silently.
 func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 	newSource := func(t *testing.T) (rpcSourceFixture, *rawFakeRPC, *RPCSource, *recordingHandler) {
 		t.Helper()
@@ -297,9 +262,6 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 	})
 }
 
-// TestTraceParsersRefuseTracesThatDoNotMatchTheBlock covers the identity
-// checks between a trace result and the block it claims to describe, and the
-// receipt gate: a reverted transaction's frames are never transfers.
 func TestTraceParsersRefuseTracesThatDoNotMatchTheBlock(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	callTracer, parity, want := syntheticTraces(fixture)

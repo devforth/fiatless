@@ -15,26 +15,16 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
-// ErrSlotSkipped reports that a slot permanently contains no block. It wraps
-// scan.ErrNoBlockAtPosition, the only sentinel the shared scanner advances
-// past; blockAt pays a second RPC to distinguish it from a transport failure.
+// Wraps the scanner's only skip sentinel; blockAt proves it with a second RPC.
 var ErrSlotSkipped = fmt.Errorf(
 	"%w: solana slot contains no block", scan.ErrNoBlockAtPosition)
 
-// maxSupportedTransactionVersion admits versioned transactions up to v1
-// (SIMD-0385, on devnet since September 2026). getBlock refuses the WHOLE
-// block, not the transaction, when a caller declares a lower version than any
-// transaction in it, so a lower declaration freezes the chain at the first
-// such slot. The decoder reads balances and account keys, which every version
-// carries the same way.
+// getBlock refuses the whole block if any transaction exceeds this, freezing the chain there.
 var maxSupportedTransactionVersion = solanarpc.MaxSupportedTransactionVersion1
 
-// defaultHeadLookback bounds the search for the newest slot that contains a
-// block, so a stalled cluster errors instead of an unbounded getBlocks range.
+// A stalled cluster errors instead of an unbounded getBlocks range.
 const defaultHeadLookback uint64 = 256
 
-// RPC is the node-only subset the canonical Solana scanner uses; *rpc.Client
-// from solana-go satisfies it, which is what the client wrapper's RPC() returns.
 type RPC interface {
 	GetSlot(ctx context.Context, commitment solanarpc.CommitmentType) (uint64, error)
 	GetBlocks(
@@ -56,8 +46,6 @@ var (
 	_ scan.Decoder[Observation] = (*Decoder)(nil)
 )
 
-// RPCSource converts authoritative node blocks into the pure decoder's
-// source-neutral observations. It never calls an explorer or indexer.
 type RPCSource struct {
 	rpc          RPC
 	clock        func() time.Time
@@ -68,8 +56,7 @@ type RPCSource struct {
 type RPCSourceConfig struct {
 	Clock func() time.Time
 	// Commitment defaults to finalized; `processed` is not legal for getBlock.
-	Commitment solanarpc.CommitmentType
-	// HeadLookback defaults to defaultHeadLookback.
+	Commitment   solanarpc.CommitmentType
 	HeadLookback uint64
 }
 
@@ -98,9 +85,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	return source, nil
 }
 
-// Heads reports the newest slot that actually contains a block: getSlot's
-// current slot is frequently empty, and a head needs a hash. Finalized is
-// reported only at the finalized commitment; Solana has no "safe" tag.
+// getSlot's slot is often empty and a head needs a hash, so walk back to the newest block.
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	tip, err := s.rpc.GetSlot(ctx, s.commitment)
 	if err != nil {
@@ -124,8 +109,6 @@ func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	return heads, nil
 }
 
-// Header returns a slot's identity without its transactions, and reports
-// ErrSlotSkipped for a slot that has none.
 func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHeader, error) {
 	block, err := s.blockAt(ctx, position, solanarpc.TransactionDetailsNone)
 	if err != nil {
@@ -134,8 +117,7 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	return blockHeaderOf(position, block)
 }
 
-// Block returns a complete observation set or fails; a transaction without
-// metadata has unknowable balance deltas and is refused.
+// A transaction without metadata has unknowable deltas and is refused.
 func (s *RPCSource) Block(
 	ctx context.Context,
 	position uint64,
@@ -177,19 +159,13 @@ func (s *RPCSource) Block(
 		envelope.Observations = append(envelope.Observations, observation)
 	}
 	if votes > 0 {
-		// Never silent: this filter drops roughly three quarters of mainnet.
 		applog.L().Debug("dropped Solana consensus votes",
 			"slot", position, "votes", votes, "kept", len(envelope.Observations))
 	}
 	return envelope, nil
 }
 
-// isSimpleVoteTransaction reports whether a transaction is a validator casting
-// a consensus vote. Votes are three quarters of mainnet and each pays a fee,
-// so they would become hundreds of millions of rows a day that nothing reads:
-// a vote's fee payer can never be a deposit wallet or the treasury. The test
-// is narrow (ONE instruction, and it is the vote program), matching Solana's
-// own is_simple_vote_transaction; anything alongside could hide a transfer.
+// Exactly one vote instruction, as Solana's is_simple_vote_transaction; more could hide a transfer.
 func isSimpleVoteTransaction(transaction solanarpc.TransactionWithMeta) (bool, error) {
 	decoded, err := transaction.GetTransaction()
 	if err != nil {
@@ -206,8 +182,6 @@ func isSimpleVoteTransaction(transaction solanarpc.TransactionWithMeta) (bool, e
 	return program.Equals(solanago.VoteProgramID), nil
 }
 
-// newestSlotWithBlock walks back from a possibly-empty tip to the newest slot
-// that has contents.
 func (s *RPCSource) newestSlotWithBlock(ctx context.Context, tip uint64) (uint64, error) {
 	start := uint64(0)
 	if tip > s.headLookback {
@@ -237,17 +211,11 @@ func (s *RPCSource) newestSlotWithBlock(ctx context.Context, tip uint64) (uint64
 	return newest, nil
 }
 
-// skipConfirmLookahead is how far past a slot blockAt looks for a LATER block,
-// the proof that the node reached the slot; it must exceed the longest run of
-// consecutive skips (64 at finalized commitment is a cluster-wide halt).
+// Must exceed the longest run of consecutive skips (64 at finalized is a cluster halt); not a knob.
 const skipConfirmLookahead uint64 = 64
 
-// blockAt fetches one slot and distinguishes "this slot is empty" from "the
-// node could not answer". getBlock's error codes are rewritten by providers,
-// so getBlocks decides. An empty list is never enough: an endpoint is a pool
-// of backends at different heights, and one behind the tip answers exactly
-// like a genuinely empty slot. A skip requires the node to name a block it
-// produced LATER.
+// Providers rewrite getBlock's error codes, so getBlocks decides. An empty list is not enough:
+// a lagging backend looks like an empty slot, so a skip needs a later block named.
 func (s *RPCSource) blockAt(
 	ctx context.Context,
 	position uint64,
@@ -280,7 +248,6 @@ func (s *RPCSource) blockAt(
 		}
 	}
 	if len(slots) == 0 {
-		// This node never demonstrated that it reached the slot.
 		return nil, errors.Join(fetchErr, fmt.Errorf(
 			"Solana node listed no block in slots [%d,%d], so it cannot confirm slot %d is empty",
 			position, end, position))
@@ -309,15 +276,12 @@ func blockHeaderOf(position uint64, block *solanarpc.GetBlockResult) (scan.Block
 		BlockTime:  time.Unix(int64(*block.BlockTime), 0).UTC(),
 	}
 	if block.BlockHeight != nil {
-		// A height, not a slot: slots skip and heights do not, and a
-		// transaction's blockhash horizon (lastValidBlockHeight) is a height.
-		// The sweep exit's no-send proof reads it from the block row.
+		// Heights, unlike slots, never skip; lastValidBlockHeight and the sweep no-send proof use them.
 		header.Metadata = map[string]any{"block_height": *block.BlockHeight}
 	}
 	return header, nil
 }
 
-// observationOf assembles one transaction's source-neutral observation.
 func observationOf(
 	header scan.BlockHeader,
 	index uint64,
@@ -351,10 +315,6 @@ func observationOf(
 	}, nil
 }
 
-// accountKeySpace rebuilds the index space the balance arrays are addressed
-// by: static message keys, then the loaded lookup-table addresses, writable
-// first, then readonly. The loaded addresses are already in the getBlock
-// response.
 func accountKeySpace(
 	transaction *solanago.Transaction,
 	meta *solanarpc.TransactionMeta,
@@ -374,9 +334,7 @@ func accountKeySpace(
 	return keys
 }
 
-// tokenBalancesOf copies the node's token balances verbatim. A missing
-// uiTokenAmount becomes an empty raw amount, not a zero: the decoder refuses
-// it for an allowlisted mint and ignores it for every other.
+// A missing uiTokenAmount becomes "", not zero: refused for allowlisted mints, ignored otherwise.
 func tokenBalancesOf(balances []solanarpc.TokenBalance) []TokenBalance {
 	if len(balances) == 0 {
 		return nil

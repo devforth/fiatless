@@ -18,14 +18,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// emptyDiscovery is a Tronscan that knows nothing about this address. It is the
-// case worth composing against: a wallet with no history is exactly where "the
-// lane worked and found nothing" and "the lane never ran" are indistinguishable
-// from the outside.
-//
-// Total is zero alongside zero rows, which is the honest answer for an address
-// with no transfers — and the only one the adapter's coverage check accepts as
-// a finished walk.
+// Total zero with zero rows: the only empty answer the adapter's coverage check accepts.
 type emptyDiscovery struct{}
 
 func (emptyDiscovery) BlocksForAddress(
@@ -40,19 +33,7 @@ func (emptyDiscovery) BlocksForToken(
 	return historytron.DiscoveryPage{Exhausted: true}, nil
 }
 
-// TestTheHistoryTaskEnrollsAPreCutoverWallet is the reachability proof for the
-// cutover half of Tron's history lane.
-//
-// A deposit address that already existed when this runtime was switched on is
-// enrolled by nothing else. New allocations arrive through ActivationHook; a
-// pre-cutover wallet has no allocation left to hook, so without the enrollment
-// pass inside HistoryTask it stays at history_sync_status='pending' for the life
-// of the deployment — and every consolidation query requires 'completed', so its
-// balance is permanently unsweepable with no error anywhere.
-//
-// The bundle is provisioned for real and the task is the one Tasks would
-// schedule, so this fails if the enrollment is dropped from the composition
-// rather than only if the shared helper breaks.
+// Drives the task Tasks would schedule, so dropping enrollment from the composition fails here.
 func TestTheHistoryTaskEnrollsAPreCutoverWallet(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -103,10 +84,6 @@ func TestTheHistoryTaskEnrollsAPreCutoverWallet(t *testing.T) {
 	}
 }
 
-// TestEnrollmentIsIdempotentAcrossRestarts. The task runs on a schedule and a
-// replica restart re-runs it from the top. A second pass that enqueued a second
-// stream would either collide on uq_history_backfill_job_generation and wedge
-// the lane, or import the same range twice under two cursors.
 func TestEnrollmentIsIdempotentAcrossRestarts(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -178,9 +155,7 @@ func seedActiveTronWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uui
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
-	// The requested asset is the one Provision seeded, at the revision it
-	// activated: enrollment refuses a wallet whose assets sit on a superseded
-	// revision, so reading it back is the only correct way to build this row.
+	// Read back Provision's asset and revision: enrollment refuses assets on a superseded revision.
 	var asset struct {
 		ID       uuid.UUID `gorm:"column:id"`
 		Revision int64     `gorm:"column:registered_revision"`
@@ -200,9 +175,7 @@ func seedActiveTronWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uui
 	return walletID
 }
 
-// seedTronHistoryCheckpoint makes the checkpoint Provision established look like
-// one a healthy scanner has just written. Enrollment refuses a stale checkpoint,
-// and a freshly provisioned one has never scanned.
+// Enrollment refuses a stale checkpoint, and a freshly provisioned one has never scanned.
 func seedTronHistoryCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()

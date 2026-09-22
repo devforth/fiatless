@@ -13,10 +13,8 @@ import (
 	"time"
 )
 
-// NodeClient is a direct JSON-RPC client for Bitcoin Core. Unlike
-// pkg/blockchains/bitcoin/client it honours the caller's context (a cancelled
-// scan must abort its node read before the lease expires) and hands back the
-// node's bytes unread, so no BTC amount passes through float64.
+// Not pkg/blockchains/bitcoin/client: this one honours ctx, so a cancelled scan stops before its
+// lease expires, and returns raw bytes so no BTC amount passes through float64.
 type NodeClient struct {
 	endpoint  string
 	username  string
@@ -25,35 +23,20 @@ type NodeClient struct {
 	requestID atomic.Int64
 }
 
-// NodeConfig is the node connection. Credentials are Core's
-// rpcuser/rpcpassword or its .cookie pair; blank sends no Authorization header.
 type NodeConfig struct {
 	Endpoint string
 	Username string
 	Password string
-	// Timeout is a backstop against a socket that never answers, not the
-	// request deadline; a verbosity-3 mainnet block is tens of megabytes.
+	// A backstop for a dead socket, not a deadline: a verbosity-3 mainnet block is tens of MB.
 	Timeout time.Duration
 }
 
 const defaultNodeTimeout = 2 * time.Minute
 
-// idleConnTimeout is how long a keep-alive connection to the node may sit
-// unused in the pool. It must stay BELOW Bitcoin Core's own
-// `-rpcservertimeout` (30 seconds by default), because Core closes an idle
-// connection when that expires and net/http will not retry the POST that lands
-// on it: a POST is replayable only with an Idempotency-Key, so the read failure
-// reaches the caller as a bare EOF. Left to http.DefaultTransport's 90 seconds,
-// with the scanner polling every 30, that collision produced 9 to 24 spurious
-// "node failure" errors an hour on signet — each one marking the checkpoint
-// scanner_stale and gating the sweep off until the next clean cycle.
-//
-// Ten seconds keeps pooling where it pays (the back-to-back reads inside one
-// drain) and drops the connection between polls, where it only rots.
+// Must stay below Core's -rpcservertimeout (30s default): Core closes the idle connection and
+// net/http never retries a POST on it, so the read fails as a bare EOF.
 const idleConnTimeout = 10 * time.Second
 
-// maxNodeResponseBytes bounds one response, an order of magnitude above a
-// verbosity-3 mainnet block.
 const maxNodeResponseBytes = 512 << 20
 
 func NewNodeClient(config NodeConfig) (*NodeClient, error) {
@@ -65,8 +48,6 @@ func NewNodeClient(config NodeConfig) (*NodeClient, error) {
 	if timeout <= 0 {
 		timeout = defaultNodeTimeout
 	}
-	// Cloned from the standard transport so the dialer, proxy and TLS defaults
-	// are the ordinary ones; only the idle lifetime differs.
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("http.DefaultTransport is not an *http.Transport")
@@ -108,14 +89,12 @@ func (c *NodeClient) BlockHash(ctx context.Context, position uint64) (string, er
 	return hash, nil
 }
 
-// Block returns the node's bytes verbatim; only the Source parses a value.
 func (c *NodeClient) Block(
 	ctx context.Context, hash string, verbosity int,
 ) (json.RawMessage, error) {
 	return c.call(ctx, "getblock", hash, verbosity)
 }
 
-// ChainInfo reports what this node can serve, for PreflightPrevouts.
 func (c *NodeClient) ChainInfo(ctx context.Context) (ChainInfo, error) {
 	rawNetwork, err := c.call(ctx, "getnetworkinfo")
 	if err != nil {
@@ -132,8 +111,7 @@ func (c *NodeClient) ChainInfo(ctx context.Context) (ChainInfo, error) {
 		return ChainInfo{}, err
 	}
 	var chain struct {
-		Pruned bool `json:"pruned"`
-		// pruneheight is absent on an unpruned node; read only when Pruned.
+		Pruned      bool   `json:"pruned"`
 		PruneHeight uint64 `json:"pruneheight"`
 	}
 	if err := json.Unmarshal(rawChain, &chain); err != nil {
@@ -156,9 +134,8 @@ type nodeResponse struct {
 	Error  *RPCError       `json:"error"`
 }
 
-// RPCError is a decision the node itself returned, as opposed to a transport
-// failure whose outcome is unknown. A sender must never record an unknown send
-// as a rejection: a rejected withdrawal is signed again over different coins.
+// A decision the node returned, unlike a transport failure whose outcome is unknown. Never record
+// an unknown send as rejected: a rejected withdrawal is re-signed over different coins.
 type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -168,8 +145,6 @@ func (e *RPCError) Error() string {
 	return fmt.Sprintf("Bitcoin node error %d: %s", e.Code, e.Message)
 }
 
-// Call issues one JSON-RPC method against the node. Exported so the outbound
-// lane can broadcast over the same transport.
 func (c *NodeClient) Call(
 	ctx context.Context, method string, params ...any,
 ) (json.RawMessage, error) {
@@ -211,8 +186,7 @@ func (c *NodeClient) call(
 		return nil, fmt.Errorf("%s response exceeds %d bytes", method, maxNodeResponseBytes)
 	}
 
-	// The body is parsed before the status code: Core answers a JSON-RPC error
-	// with HTTP 500, and the message is the actionable part.
+	// Parse the body before the status: Core returns JSON-RPC errors with HTTP 500.
 	var decoded nodeResponse
 	if unmarshalErr := json.Unmarshal(payload, &decoded); unmarshalErr == nil {
 		if decoded.Error != nil {
@@ -228,30 +202,21 @@ func (c *NodeClient) call(
 	return nil, fmt.Errorf("call %s: node returned HTTP %s", method, response.Status)
 }
 
-// ChainInfo is the startup capability report: can this node serve
-// `getblock ... 3` over the range about to be scanned.
 type ChainInfo struct {
-	// Version is Core's CLIENT_VERSION, e.g. 250100 for 25.1.0.
 	Version int
 	Pruned  bool
-	// PruneHeight is the lowest block still stored whole; prevouts come from
-	// undo data, which is pruned with the block.
+	// Prevouts come from undo data, which is pruned with the block.
 	PruneHeight uint64
 }
 
-// ChainInfoRPC is the node half the preflight reads; the scanner never calls it.
 type ChainInfoRPC interface {
 	ChainInfo(context.Context) (ChainInfo, error)
 }
 
-// minimumCoreVersion is 25.0.0, the first release whose `getblock ... 3`
-// inlines each input's prevout.
+// 25.0.0: the first Core whose getblock verbosity 3 inlines prevouts.
 const minimumCoreVersion = 250000
 
-// PreflightPrevouts refuses a node that cannot serve verbosity 3 over the range
-// starting at fromPosition. Core omits `prevout` silently rather than erroring,
-// so this catches at startup the fault ErrPrevoutUnavailable would otherwise
-// report per block; it wraps the same sentinel.
+// Core omits prevout silently instead of erroring, so an unable node is refused at startup.
 func PreflightPrevouts(ctx context.Context, rpc ChainInfoRPC, fromPosition uint64) error {
 	if rpc == nil {
 		return errors.New("Bitcoin prevout preflight requires a node")

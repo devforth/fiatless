@@ -9,9 +9,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 )
 
-// traceTransferEvent is the one place a non-root native transfer becomes an
-// event. A zero value is a valid observation with no event. Errors are
-// already ErrInvalidObservation.
+// A zero value is valid and yields no event.
 func traceTransferEvent(asset Asset, txHash, tracePath, from, to, valueAtomic string) (scan.Event, string, bool, error) {
 	path, err := canonicalTracePath(tracePath)
 	if err != nil {
@@ -47,9 +45,6 @@ func traceTransferEvent(asset Asset, txHash, tracePath, from, to, valueAtomic st
 	}, path, true, nil
 }
 
-// internalTransferEvents decodes a successful transaction's internal native
-// transfers in trace order; a reverted transaction carrying any means the
-// adapter lied, as with logs.
 func (d *Decoder) internalTransferEvents(txHash string, observation Observation) ([]scan.Event, error) {
 	if len(observation.InternalTransfers) == 0 {
 		return nil, nil
@@ -75,8 +70,7 @@ func (d *Decoder) internalTransferEvents(txHash string, observation Observation)
 	return events, nil
 }
 
-// canonicalTracePath admits only "3", "0_2_1"-shaped paths: unsigned decimal
-// indexes with no leading zeros, joined by underscores, each within int63.
+// Admits "3" or "0_2_1": underscore-joined decimal indexes, no leading zeros, each within int63.
 func canonicalTracePath(path string) (string, error) {
 	if path == "" || path != strings.TrimSpace(path) {
 		return "", errors.New("trace path is required")

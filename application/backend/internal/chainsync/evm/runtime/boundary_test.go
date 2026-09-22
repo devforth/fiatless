@@ -23,12 +23,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// This test lives with the EVM runtime rather than with the chain-neutral
-// machinery because it asserts an agreement between two EVM components: the
-// boundary a freshly provisioned live checkpoint yields, and what the EVM
-// history adapter will accept as a frozen upper boundary. The neutral scanner
-// package cannot import the history adapter without an import cycle, and the
-// assertion is EVM-specific anyway.
+// Lives here, not in scan: scan cannot import the EVM history adapter without a cycle.
 
 type unusedHistoryClient struct{}
 
@@ -40,8 +35,6 @@ func (unusedHistoryClient) ListERC20TransferLogs(context.Context, int64, string,
 	return nil, errors.New("unexpected history client call")
 }
 
-// unusedCanonicalSource must never be reached: the boundary is validated, and
-// then the asset snapshot is loaded, before any candidate is read from a node.
 type unusedCanonicalSource struct{}
 
 func (unusedCanonicalSource) TransactionByHash(context.Context, string) (evm.CanonicalTransactionEvidence, error) {
@@ -54,7 +47,6 @@ func (boundaryProbeAssetLoader) LoadHistoryAssets(context.Context, historybackfi
 	return historyevm.AssetSnapshot{}, errors.New("boundary accepted before asset probe")
 }
 
-// boundarySource serves one anchor block, which is all provisioning reads.
 type boundarySource struct {
 	heads  scan.Heads
 	header scan.BlockHeader
@@ -168,8 +160,7 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Reaching the asset probe proves the adapter accepted the boundary itself:
-	// a rejected boundary fails before any asset loading happens.
+	// Reaching the asset probe proves the boundary was accepted; a rejected one fails before it.
 	_, err = adapters[0].FetchPage(context.Background(), historybackfill.Job{
 		BlockchainID: blockchainID, Provider: historyevm.ProviderEtherscanV2,
 		Stream: historyevm.StreamTxList, FrozenUpperBoundary: boundary,

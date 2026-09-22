@@ -18,11 +18,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// The scanner stores a transaction only when a tracked address takes part in
-// it. These tests pin what "tracked" means, that a block of strangers' traffic
-// still anchors the chain, and that a wallet activated while a block is in
-// flight is not lost between the live pass and the history walk.
-
 func transferBetween(position uint64, hash, parent, txHash, from, to, value string) BlockEnvelope[testObservation] {
 	return BlockEnvelope[testObservation]{
 		Position: position, Hash: hash, ParentHash: parent,
@@ -35,7 +30,6 @@ func transferBetween(position uint64, hash, parent, txHash, from, to, value stri
 	}
 }
 
-// foreignBlock carries one transfer between two addresses nobody here tracks.
 func foreignBlock(position uint64, hash, parent, txHash string) BlockEnvelope[testObservation] {
 	return transferBetween(position, hash, parent, txHash, testAddress(7), testAddress(8), "1000000000000000000")
 }
@@ -70,8 +64,6 @@ func (f scannerFixture) effectsAt(t *testing.T, address string) int64 {
 	return count
 }
 
-// seedWalletMeta is the chain's one derivation namespace; main_wallet is the
-// treasury the sweep lanes read from it.
 func (f scannerFixture) seedWalletMeta(t *testing.T, mainWallet string) uuid.UUID {
 	t.Helper()
 	meta := models.WalletMeta{ID: uuid.New(), MainWallet: mainWallet, BlockchainID: f.blockchainID}
@@ -81,8 +73,6 @@ func (f scannerFixture) seedWalletMeta(t *testing.T, mainWallet string) uuid.UUI
 	return meta.ID
 }
 
-// seedWallet is a derived wallets row with no deposit_wallets attachment: the
-// shape a pre-canonical deployment left behind.
 func seedWallet(db *gorm.DB, metaID uuid.UUID, index uint32, address string) (uuid.UUID, error) {
 	wallet := models.Wallet{
 		ID: uuid.New(), Address: address, MetaID: metaID, Index: index,
@@ -94,8 +84,6 @@ func seedWallet(db *gorm.DB, metaID uuid.UUID, index uint32, address string) (uu
 	return wallet.ID, nil
 }
 
-// seedDepositWallet issues a wallet the way the allocator leaves it: an active
-// deposit_wallets row attached to its derived wallets row.
 func seedDepositWallet(db *gorm.DB, blockchainID, metaID uuid.UUID, index uint32, address string) error {
 	walletID, err := seedWallet(db, metaID, index, address)
 	if err != nil {
@@ -131,9 +119,7 @@ func (f scannerFixture) runBlock(t *testing.T, scanner *Scanner[testObservation]
 	return result
 }
 
-// Invariant 1: reorg detection walks parent hashes, so a block that holds
-// nothing of ours is still written and anchored. Only a position that holds no
-// block at all is skipped without a row.
+// Reorg detection walks parent hashes, so a block with nothing of ours is still anchored.
 func TestAForeignBlockStillCommitsAsABlock(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash2 := testHash(2)
@@ -154,11 +140,9 @@ func TestAForeignBlockStillCommitsAsABlock(t *testing.T) {
 		t.Fatalf("checkpoint next=%d last_block_id=%v last_block_hash=%v, want 3 anchored at block 2",
 			checkpoint.NextPosition, checkpoint.LastBlockID, checkpoint.LastBlockHash)
 	}
-	// And the chain keeps walking from that anchor.
 	fixture.runBlock(t, fixture.scanner, transferBlock(3, testHash(3), hash2, testHash(103)))
 }
 
-// Invariant 4: a foreign transaction leaves no row in any canonical table.
 func TestAForeignTransactionLeavesNoRows(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	fixture.runBlock(t, fixture.scanner, foreignBlock(2, testHash(2), testHash(1), testHash(102)))
@@ -167,7 +151,6 @@ func TestAForeignTransactionLeavesNoRows(t *testing.T) {
 	}
 }
 
-// Invariant 2: a deposit to an issued wallet is stored.
 func TestADepositToAnIssuedWalletIsStored(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	metaID := fixture.seedWalletMeta(t, testAddress(3))
@@ -182,8 +165,7 @@ func TestADepositToAnIssuedWalletIsStored(t *testing.T) {
 	}
 }
 
-// Invariant 2, token shape: the envelope names the contract; only a log effect
-// names the wallet.
+// The envelope names the contract; only a log effect names the wallet.
 func TestATokenDepositNamedOnlyInALogIsStored(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	metaID := fixture.seedWalletMeta(t, testAddress(3))
@@ -216,8 +198,7 @@ func TestATokenDepositNamedOnlyInALogIsStored(t *testing.T) {
 	}
 }
 
-// Invariant 3: our own outbound and sweep transactions can look like a fee and
-// nothing else at a custody address.
+// Our own sends can show nothing but a fee at a custody address.
 func TestATransactionWhereOnlyTheTreasuryPaysTheFeeIsStored(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	// testAddress(1) is the fixture's chain_signer_bindings.main_address.
@@ -235,8 +216,7 @@ func TestATransactionWhereOnlyTheTreasuryPaysTheFeeIsStored(t *testing.T) {
 	}
 }
 
-// A wallets row without a deposit_wallets attachment is what a pre-canonical
-// deployment left behind, and the Bitcoin UTXO lane still spends it.
+// A legacy wallets row with no deposit_wallets attachment; the Bitcoin UTXO lane still spends it.
 func TestALegacyWalletsRowIsTracked(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	metaID := fixture.seedWalletMeta(t, testAddress(3))
@@ -252,9 +232,6 @@ func TestALegacyWalletsRowIsTracked(t *testing.T) {
 	}
 }
 
-// EVM stores EIP-55 mixed case and decodes lowercase, so the EVM mode folds the
-// stored side, as the writer's resolveWallet does. Every other chain compares
-// exactly: folding a base58 address yields a string no address equals.
 func TestTrackingFoldsCaseOnlyUnderAddressCaseInsensitive(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	decoded := testAddress(0xabc)
@@ -291,11 +268,7 @@ func (d *hookedDecoder) Decode(observation testObservation) (DecodedTransaction,
 	return d.inner.Decode(observation)
 }
 
-// Invariant 5, first half: a wallet activated after the block was fetched but
-// before the commit locked the lease is seen, because the tracked set is read
-// under that lock, not at fetch time. The activation freezes a history
-// boundary BELOW this block (next_position is still 2), so nothing but the
-// live pass could have covered it.
+// Its history boundary is below this block, so only the live pass can cover it.
 func TestAWalletActivatedAfterTheBlockWasFetchedIsStillMatched(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	metaID := fixture.seedWalletMeta(t, testAddress(3))
@@ -332,10 +305,7 @@ func TestAWalletActivatedAfterTheBlockWasFetchedIsStillMatched(t *testing.T) {
 	}
 }
 
-// activatingWriter activates a wallet from another connection while the
-// scanner is inside its commit transaction, and waits until that activation is
-// queued behind the lease lock (or has finished without queueing) before
-// letting the write proceed.
+// Activates a wallet on another connection mid-commit, then waits for it to queue on the lease lock.
 type activatingWriter struct {
 	inner   Writer
 	fixture scannerFixture
@@ -400,10 +370,7 @@ func (w *activatingWriter) WriteTx(ctx context.Context, tx *gorm.DB, batch canon
 	}
 }
 
-// Invariant 5, second half: an activation that lost the race to the lease
-// lock cannot freeze its history boundary until this block has committed, so
-// the boundary lands ON this block and the history walk covers the deposit
-// the live pass could not see.
+// The queued activation freezes its boundary on this block, so the history walk covers the deposit.
 func TestAnActivationQueuedBehindTheCommitFreezesItsBoundaryOnThisBlock(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	metaID := fixture.seedWalletMeta(t, testAddress(3))
@@ -432,7 +399,6 @@ func TestAnActivationQueuedBehindTheCommitFreezesItsBoundaryOnThisBlock(t *testi
 	}
 }
 
-// Invariant 6: rows the pre-filter scanner already stored are not touched.
 func TestFilteringLeavesStoredForeignRowsUntouched(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	var anchor models.ChainBlock

@@ -21,15 +21,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// A token admitted from the console publishes a new allowlist revision and the
-// running scanner adopts it without a restart. The decoder swap is proven in
-// chainsync/scan; this is the other half, and the one a wallet's backfill
-// depends on: the bundle must also replace the HISTORY lane it composed at
-// startup, because that lane holds a decoder of its own. A backfill still
-// holding the startup decoder reads the new token's transfers as a stranger's
-// and marks the wallet 'completed' having imported none of them — and nothing
-// re-runs a completed wallet.
-
 func TestMain(m *testing.M) {
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
@@ -50,8 +41,6 @@ const (
 
 type stubObservation struct{}
 
-// stubDecoder decodes nothing: this test is about which lane the bundle holds,
-// not what it imports.
 type stubDecoder struct{}
 
 func (stubDecoder) Decode(stubObservation) (scan.DecodedTransaction, error) {
@@ -68,9 +57,6 @@ func (stubAdapter) FetchPage(
 	return historybackfill.Page{}, nil
 }
 
-// stubSource holds one block, so every tick after provisioning is caught-up
-// work: the claim is what adopts, and nothing else has to succeed for this
-// test to mean what it says.
 type stubSource struct {
 	heads  scan.Heads
 	header scan.BlockHeader
@@ -96,7 +82,6 @@ func (s *stubSource) Block(
 	return s.block, nil
 }
 
-// newestActivatedRevision is what a chain's real loader reads to pin itself.
 func newestActivatedRevision(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) int64 {
 	t.Helper()
 	var revision int64
@@ -109,10 +94,7 @@ func newestActivatedRevision(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) 
 	return revision
 }
 
-// publishAndAdopt does to the rows what provisioning.AdmitCanonicalAsset does:
-// a newer activated revision exists and every checkpoint has been moved onto
-// it, in one transaction. The manifest is revision 1's, because what this test
-// varies is the revision number the loader sees, not its contents.
+// Reuses revision 1's manifest: only the revision number matters here.
 func publishAndAdopt(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, revision int64) {
 	t.Helper()
 	var head struct {
@@ -175,9 +157,6 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 	}
 	source.header = source.block.Header()
 
-	// Every call composes a NEW history lane, exactly as a chain's loader does:
-	// the lane carries the decoder loaded beside it, so the two can never
-	// disagree about which tokens exist.
 	var loads int
 	loadAssets := func(context.Context) (chainruntime.Assets[stubObservation], error) {
 		loads++
@@ -240,8 +219,6 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 		t.Fatalf("the provisioned bundle decodes revision %d, want 1", bundle.Revision())
 	}
 
-	// The admission: a superseding revision, adopted by the checkpoint, exactly
-	// as the console's admit route publishes one while this process runs.
 	publishAndAdopt(t, db, blockchainID, 2)
 
 	live := liveTask(t, bundle)
@@ -270,9 +247,6 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 	}
 }
 
-// liveTask is the scanner loop the scheduler runs, taken from the published
-// schedule rather than a private field: what adopts in production is what this
-// test drives.
 func liveTask(t *testing.T, bundle *chainruntime.Bundle[stubObservation]) tasks.Task {
 	t.Helper()
 	var scheduled []string

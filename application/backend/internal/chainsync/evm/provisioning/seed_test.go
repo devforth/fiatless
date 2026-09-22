@@ -28,8 +28,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// seededDB returns a migrated database with the standard reference data
-// (coins/chains/blockchains) the seeder resolves its native coin FK from.
 func seededDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -53,7 +51,6 @@ func TestSeedEVMCanonicalSatisfiesRuntimeStartupLoaders(t *testing.T) {
 	}
 
 	for _, network := range networks {
-		// LoadEVMRuntimeIdentity is the first gate NewBundle hits.
 		boundChainID, err := runtimeconfig.LoadEVMRuntimeIdentity(context.Background(), db, network.BlockchainID)
 		if err != nil {
 			t.Fatalf("load runtime identity for eip155:%d: %v", network.ChainID, err)
@@ -62,8 +59,6 @@ func TestSeedEVMCanonicalSatisfiesRuntimeStartupLoaders(t *testing.T) {
 			t.Fatalf("bound chain id = %d, want %d", boundChainID, network.ChainID)
 		}
 
-		// LoadEVMRuntimeSnapshot exercises the allowlist revision, canonical
-		// native asset, decoder, confirmation policy and its head together.
 		snapshot, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), db, network.BlockchainID)
 		if err != nil {
 			t.Fatalf("load runtime snapshot for eip155:%d: %v", network.ChainID, err)
@@ -82,8 +77,7 @@ func TestSeedEVMCanonicalSatisfiesRuntimeStartupLoaders(t *testing.T) {
 			t.Fatalf("native decoder: %v", err)
 		}
 
-		// The native asset is provisioned withdrawable so the outbound worker's
-		// Claim (which joins chain_asset_states) can lease a queued withdrawal.
+		// Claim joins chain_asset_states, so the native asset must be provisioned withdrawable.
 		var state models.ChainAssetState
 		if err := db.First(&state, "chain_asset_id = ?", wantAsset).Error; err != nil {
 			t.Fatalf("load asset state: %v", err)

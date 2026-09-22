@@ -1,6 +1,4 @@
-// Package runtimeconfig loads the immutable, startup-time configuration for
-// one canonical EVM runtime: the asset revision and the active confirmation
-// policy in one repeatable-read transaction, never a mixed snapshot.
+// Package runtimeconfig loads an EVM runtime's assets and policy in one repeatable-read snapshot.
 package runtimeconfig
 
 import (
@@ -16,8 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// PolicySnapshot is the immutable policy version selected by the network's
-// current policy head when the runtime starts.
 type PolicySnapshot struct {
 	ID                        uuid.UUID
 	Version                   int64
@@ -26,19 +22,14 @@ type PolicySnapshot struct {
 	TargetPhase               *models.ConfirmationPhase
 }
 
-// RequireSafeTag reports whether startup and every live head observation must
-// prove support for the standard EVM safe tag.
 func (p PolicySnapshot) RequireSafeTag() bool {
 	return p.Mode == models.ConfirmationPolicyModeSafeTag
 }
 
-// RequireFinalizedTag reports whether startup and every live head observation
-// must prove support for the standard EVM finalized tag.
 func (p PolicySnapshot) RequireFinalizedTag() bool {
 	return p.Mode == models.ConfirmationPolicyModeFinalizedTag
 }
 
-// Snapshot is the complete immutable runtime input for one EVM network.
 type Snapshot struct {
 	Assets runtimeassets.Snapshot
 	Policy PolicySnapshot
@@ -52,8 +43,6 @@ type policyRow struct {
 	TargetPhase               *models.ConfirmationPhase     `gorm:"column:target_phase"`
 }
 
-// LoadEVMRuntimeSnapshot fails closed unless the network has an activated
-// allowlist revision and an activated EVM-native confirmation policy.
 func LoadEVMRuntimeSnapshot(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err

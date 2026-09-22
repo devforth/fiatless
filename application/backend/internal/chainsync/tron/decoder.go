@@ -1,5 +1,3 @@
-// Package tron normalizes Tron transaction observations into
-// source-independent canonical events and signed exact ledger effects.
 package tron
 
 import (
@@ -22,71 +20,22 @@ import (
 )
 
 const (
-	// TRC20TransferTopic is keccak256("Transfer(address,address,uint256)"),
-	// identical to ERC-20's; only the address encoding differs.
+	// keccak256("Transfer(address,address,uint256)"), as ERC-20; only the address encoding differs.
 	TRC20TransferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 
 	EventKindNativeTransfer = "tron_native_transfer"
 	EventKindTRC20Transfer  = "tron_trc20_transfer"
 	EventKindTransactionFee = "tron_transaction_fee"
-	// EventKindNativeStake is spendable TRX moving into or out of the staking
-	// system: one balance_delta on the owner, negative for a freeze and
-	// positive for what the system hands back.
+	// Spendable TRX into or out of staking: one owner delta, negative to freeze, positive on release.
 	EventKindNativeStake = "tron_native_stake"
 
-	// ContractTypeTransfer is the only contract type that moves TRX through the
-	// transaction's `value` field. It is NOT the only one that changes an
-	// account's SPENDABLE TRX, and until 2026-09-14 this decoder read it as if it
-	// were: the staking contracts below fell to the source's default arm (owner
-	// and fee only), so a freeze paid with bandwidth -- fee zero -- produced no
-	// effect at all, the tracked-address writer stored nothing, and the ledger's
-	// native balance was SUM(transfers) - SUM(fees), which diverges from the
-	// chain by exactly the staked amount.
-	//
-	// Measured on Nile: deposit address TZ7pVE321DbUtK9pqnSAoiahBm5NX5nFTL reported
-	// 163.000000 TRX confirmed while the chain showed 0; the whole difference was
-	// two FreezeBalanceV2Contract transactions of 159 + 4 TRX, both confirmed
-	// SUCCESS. The sweep refused it, correctly, on headBalanceIsConsistent, which
-	// is the only reason the wrong number did not become a wrong transfer.
-	//
-	// The staking contracts are now decoded (Observation.StakedSun/ReleasedSun ->
-	// EventKindNativeStake): what each moves, and where the amount actually lives
-	// on the wire, is documented on stakeAmountsOf in rpc_source.go. Delegate and
-	// UnDelegateResource move already-staked TRX between resource pools and are
-	// deliberately NOT stake movements: the owner's spendable balance is
-	// unchanged and only the fee posts.
-	//
-	// The same class again, measured and closed the same day: TRX that moves
-	// through a CONTRACT CALL. Two fields went unread --
-	//
-	//   TriggerSmartContract.call_value        TRX sent along with the call
-	//   TransactionInfo.internal_transactions  TRX the callee sends on, or back
-	//
-	// -- so the source set ValueSun "0" on every call and the decoder refused a
-	// positive value on ContractTypeTriggerSmart outright. Evidence, treasury
-	// TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o on Nile after the staking fix: fees
-	// reconciled to the sun (zero per-transaction mismatches over 415),
-	// transfers and stakes reconciled exactly, and the ledger sat 4547 SUN above
-	// the chain -- the net of a 100 TRX call_value (tx de6562e663c3...,
-	// contractRet SUCCESS, only its fee was recorded) and the callee's internal
-	// transfers back, which Tronscan's address-scoped index cannot even
-	// enumerate. Now call_value is a native transfer to the contract (the same
-	// tron:<hash>:native:root event a TransferContract gets, gated on success),
-	// and each TRX internal transaction is a native transfer keyed by its
-	// position, tron:<hash>:native:internal:<index>, the way the EVM decoder
-	// keys a trace. The two shipped TOGETHER on purpose: decoding call_value
-	// alone records the outflow and not the refund, which is worse than neither.
-	// Only a leg the TVM noted as a call, a create or a suicide is a transfer;
-	// a delegate or stake note carries a value that never becomes spendable
-	// (internalNoteMovesSpendableTRX in rpc_source.go -- the first acceptance
-	// credited two 1 TRX delegation legs and sat exactly 2 TRX above the chain).
+	// TransferContract is not the only way spendable TRX moves: staking contracts and a call's
+	// call_value plus internal legs do too. Decode those two together, or refunds are lost.
 	ContractTypeTransfer      = "TransferContract"
 	ContractTypeTriggerSmart  = "TriggerSmartContract"
 	ContractTypeTransferAsset = "TransferAssetContract"
 
-	// The staking contracts that move SPENDABLE TRX without a transfer. Stake
-	// 1.0 (Freeze/Unfreeze/WithdrawBalance) still appears in history; Stake 2.0
-	// is the V2 pair plus the withdraw-after-unlock and cancel-all operations.
+	// Staking contracts that move spendable TRX; Stake 1.0 types still appear in history.
 	ContractTypeFreezeBalance          = "FreezeBalanceContract"
 	ContractTypeUnfreezeBalance        = "UnfreezeBalanceContract"
 	ContractTypeWithdrawBalance        = "WithdrawBalanceContract"
@@ -95,9 +44,7 @@ const (
 	ContractTypeWithdrawExpireUnfreeze = "WithdrawExpireUnfreezeContract"
 	ContractTypeCancelAllUnfreezeV2    = "CancelAllUnfreezeV2Contract"
 
-	// ZeroAddress is Tron's black-hole account (0x41 plus twenty zero bytes), a
-	// real counterparty in burns and mints. It can never sign, so it is refused
-	// only as a sender.
+	// The black-hole account: a real counterparty in burns and mints, refused only as a sender.
 	ZeroAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 )
 
@@ -106,15 +53,12 @@ var (
 	ErrInvalidObservation   = errors.New("invalid Tron observation")
 )
 
-// Asset identifies an allowlisted chain asset; TRX itself has 6 decimals.
 type Asset struct {
 	ChainAssetID uuid.UUID
 	Decimals     uint8
 }
 
-// Observation is the source-neutral input for one included Tron transaction.
-// Addresses may be base58check or hex. FeeSun is the total charged to the
-// sender, bandwidth and energy summed by the adapter.
+// Addresses may be base58check or hex; FeeSun is bandwidth plus energy, summed by the adapter.
 type Observation struct {
 	TxHash           string
 	BlockHash        string
@@ -125,25 +69,16 @@ type Observation struct {
 	To               *string
 	ValueSun         string
 	FeeSun           string
-	// StakedSun is spendable TRX the owner moved INTO the staking system by
-	// this transaction; ReleasedSun is spendable TRX the staking system handed
-	// BACK. Unsigned, like ValueSun and FeeSun; the decoder applies the sign.
-	// At most one is non-zero on any transaction.
+	// Unsigned (the decoder applies the sign); at most one is non-zero.
 	StakedSun   string
 	ReleasedSun string
 	Succeeded   bool
 	Logs        []LogObservation
-	// InternalTransfers are the TRX legs of the callee's internal transactions
-	// on a contract call -- what the contract sent on, or back -- present only
-	// on a successful TriggerSmartContract. The source surfaces TRX legs only
-	// (tokenId "" on the wire; a TRC-10 id is a token, not TRX) and never a
-	// rejected one.
+	// TRX legs only (a TRC-10 tokenId is a token), never rejected ones; only on a successful call.
 	InternalTransfers []InternalTransfer
 }
 
-// InternalTransfer is one TRX leg below the root call. Index is the leg's
-// position in the transaction info, kept sparse so the keys of surfaced legs
-// do not shift when the source skips a token or a rejected leg beside them.
+// Index stays sparse so keys do not shift when the source skips a token or rejected leg.
 type InternalTransfer struct {
 	Index    uint64
 	From     string
@@ -151,7 +86,6 @@ type InternalTransfer struct {
 	ValueSun string
 }
 
-// LogObservation carries the fields required to identify a TRC-20 Transfer;
 // LogIndex is the transaction-info-wide index.
 type LogObservation struct {
 	ContractAddress string
@@ -160,13 +94,11 @@ type LogObservation struct {
 	LogIndex        uint64
 }
 
-// Decoder is immutable after construction and safe for concurrent use.
 type Decoder struct {
 	native Asset
 	tokens map[string]Asset
 }
 
-// NewDecoder validates and snapshots the native asset and TRC-20 allowlist.
 // Contract keys may be base58check or hex; they are stored base58check.
 func NewDecoder(native Asset, tokenAllowlist map[string]Asset) (*Decoder, error) {
 	if native.ChainAssetID == uuid.Nil {
@@ -200,9 +132,7 @@ func NewDecoder(native Asset, tokenAllowlist map[string]Asset) (*Decoder, error)
 	return &Decoder{native: native, tokens: tokens}, nil
 }
 
-// Decode validates an observation and emits deterministic events, ordered as
-// native root transfer, TRC-20 transfers by log index, then fee. A failed
-// transaction emits only its fee event: Tron charges for failed energy.
+// A failed transaction emits only its fee event: Tron charges for failed energy.
 func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
 		return scan.DecodedTransaction{}, fmt.Errorf(
@@ -257,9 +187,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 	if err != nil {
 		return scan.DecodedTransaction{}, observationError(err)
 	}
-	// A TransferContract's amount and a TriggerSmartContract's call_value are
-	// the same thing to the ledger: TRX from the signer to the recipient, where
-	// the recipient of a call is the contract. Every other type cannot carry one.
+	// call_value is a transfer to the contract, like a TransferContract amount; no other type has one.
 	if value.Sign() > 0 && observation.ContractType != ContractTypeTransfer &&
 		observation.ContractType != ContractTypeTriggerSmart {
 		return scan.DecodedTransaction{}, observationError(fmt.Errorf(
@@ -321,10 +249,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		})
 	}
 
-	// Spendable TRX crossing into or out of the staking system. One-sided by
-	// construction: the counterparty is the protocol, not an address, so there
-	// is nothing to credit or debit on the other end. A failed freeze names the
-	// amount the owner asked for and moves nothing, hence the Succeeded gate.
+	// One-sided (the counterparty is the protocol); a failed freeze names an amount but moves nothing.
 	if observation.Succeeded && (staked.Sign() > 0 || released.Sign() > 0) {
 		effect, effectErr := stakeEffect(d.native, from, staked, released)
 		if effectErr != nil {
@@ -357,14 +282,8 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		}
 	}
 
-	// The fee is KNOWN for every included transaction, zero included: an
-	// account with free or staked bandwidth pays nothing, and Tron is the one
-	// family here where that is ordinary. It is recorded unconditionally,
-	// because chain_transactions.fee NULL means "not known yet" to both
-	// settlements (the withdrawal one selects `fee IS NOT NULL`, the sweep one
-	// refuses an empty fee as a conflict), and a free payout that reached the
-	// chain sat unsettled forever with its holds. Only the EFFECT is gated on
-	// the sign: a zero balance_delta moves nothing.
+	// Record the fee even when zero: NULL means "not known yet" to both settlements, and a free
+	// payout would sit unsettled with its holds. Only the effect is skipped for zero.
 	feeAmount, amountErr := ledger.ExactAmountFromAtomic(fee, uint32(d.native.Decimals))
 	if amountErr != nil {
 		return scan.DecodedTransaction{}, observationError(
@@ -435,8 +354,6 @@ func (d *Decoder) validateAndOrderLogs(logs []LogObservation) ([]validatedLog, e
 	return ordered, nil
 }
 
-// decodeTransferLog reports (event, true, nil) for an allowlisted TRC-20
-// Transfer and (_, false, nil) for anything else.
 func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event, bool, error) {
 	asset, allowlisted := d.tokens[log.contract]
 	if !allowlisted {
@@ -477,19 +394,8 @@ func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event
 	}, true, nil
 }
 
-// internalTransferEvents turns the callee's TRX legs into native transfers, one
-// event per leg keyed by its position -- the shape the EVM decoder gives a
-// trace (evm:<hash>:native:trace:<path>), so the ledger reads the same either
-// side of the chain boundary.
-//
-// Two deliberate divergences from a blind mirror of the EVM rules. A leg that
-// moves nothing -- zero value, or a contract paying itself -- is skipped
-// rather than refused: it changes no balance, and a decoder that fails the
-// block on valid traffic freezes the chain, which this repository has met
-// before. Everything that could put a wrong number in the ledger is still
-// refused: a leg on a reverted call (rolled back on chain; the source must not
-// surface it), a leg on a type that cannot make a call, a duplicate position,
-// a zero-address sender, a signed value.
+// A leg that moves nothing (zero, or a contract paying itself) is skipped, not refused: failing
+// on valid traffic freezes the chain. Anything that could misstate the ledger is still refused.
 func (d *Decoder) internalTransferEvents(txHash string, observation Observation) ([]scan.Event, error) {
 	if len(observation.InternalTransfers) == 0 {
 		return nil, nil
@@ -540,8 +446,6 @@ func (d *Decoder) internalTransferEvents(txHash string, observation Observation)
 	return events, nil
 }
 
-// isStakingContract reports whether a contract type may carry a stake movement
-// at all; every other type carrying one is a source bug, not a transaction.
 func isStakingContract(contractType string) bool {
 	switch contractType {
 	case ContractTypeFreezeBalance, ContractTypeUnfreezeBalance, ContractTypeWithdrawBalance,
@@ -552,9 +456,6 @@ func isStakingContract(contractType string) bool {
 	return false
 }
 
-// stakeEffect is the single balance delta a stake movement posts on the owner:
-// negative for TRX that left spendable, positive for TRX handed back. Exactly
-// one of the two is positive; the caller has already refused the other shapes.
 func stakeEffect(asset Asset, owner string, staked, released *big.Int) (scan.Effect, error) {
 	unsigned, sign := released, ""
 	if staked.Sign() > 0 {
@@ -612,10 +513,7 @@ func transferEffects(asset Asset, from, to string, unsignedAtomic *big.Int) ([]s
 	}, nil
 }
 
-// NormalizeAddress converts any accepted Tron address encoding to base58check
-// with checksum (TronAddress.String()), the form deposit wallets are stored
-// in. The all-zero account normalizes to ZeroAddress like any other: a burn
-// observed on chain must be read, and refusing it here would halt the chain.
+// Base58check, as wallets are stored; the zero account too, since refusing a burn halts the chain.
 func NormalizeAddress(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -652,7 +550,6 @@ func NormalizeAddress(value string) (string, error) {
 	return parsed.String(), nil
 }
 
-// AddressFromTopic reads the low 20 bytes of a 32-byte topic word.
 func AddressFromTopic(topic string) (string, error) {
 	raw, err := hex.DecodeString(strings.TrimPrefix(topic, "0x"))
 	if err != nil || len(raw) != 32 {
@@ -700,18 +597,7 @@ func parseHexAtomic(field, value string) (*big.Int, error) {
 	return new(big.Int).SetBytes(raw), nil
 }
 
-// normalizeTransactionHash and normalizeBlockHash spell a hash the way Tron
-// itself does: bare lowercase hex, which is what the node returns, what
-// Tronscan addresses a transaction by, and what an operator pastes into a
-// ticket. pkg/chainhash owns that decision for every family, and the database
-// CHECK is built from the same rule, so the writer and the constraint cannot
-// disagree -- which is the way this went wrong before: a CHECK demanding bare
-// hex against a trigger comparing an 0x-prefixed hash left a sweep exit
-// permanently unreachable.
-//
-// Both accept an 0x prefix on the way in. Tron's own API does not send one, but
-// a caller replaying older evidence might, and parsing liberally while emitting
-// exactly is what keeps one transaction from being stored under two identities.
+// Tron hashes are stored bare lowercase hex (pkg/chainhash, as the DB CHECK); 0x input is accepted.
 func normalizeTransactionHash(field, value string) (string, error) {
 	normalized, err := chainhash.Transaction(chainhash.Tron, value)
 	if err != nil {

@@ -1,9 +1,4 @@
-// Package scan owns the chain-neutral canonical live-ingestion lane: the
-// lease, the cursor, reorg detection and rewind, the spend fence, and the
-// atomic checkpoint advance. A chain supplies a Source that reads its node and
-// a Decoder that turns one observation into the canonical envelope; the
-// observation type stays chain-owned. A historical indexer cannot implement
-// Source: it has no continuously verified head.
+// Package scan is the chain-neutral live lane; an indexer cannot be a Source (no verified head).
 package scan
 
 import (
@@ -23,15 +18,12 @@ import (
 
 var emptyMetadata = json.RawMessage(`{}`)
 
-// Head is a hash-bound node position; a height without its hash cannot be
-// used for reorg detection.
 type Head struct {
 	Position uint64
 	Hash     string
 }
 
-// Heads is one node observation. Safe and Finalized are nil when the node has
-// no such tag and configuration does not require one.
+// Safe and Finalized are nil when the node has no such tag and none is required.
 type Heads struct {
 	Observed   Head
 	Safe       *Head
@@ -39,22 +31,17 @@ type Heads struct {
 	ObservedAt time.Time
 }
 
-// BlockHeader is the contents-free block identity used for checkpoint
-// provisioning and reorg ancestry walks.
 type BlockHeader struct {
 	Position   uint64
 	Hash       string
 	ParentHash string
 	BlockTime  time.Time
-	// Metadata is what a chain records beside the block's identity, persisted
-	// as the block row's jsonb. Solana writes its block height here: slots
-	// and heights are different counters, and a transaction's blockhash
-	// horizon is a height.
+	// Persisted as jsonb. Solana stores its block height here: slots are not heights, and
+	// a blockhash horizon counts heights.
 	Metadata map[string]any
 }
 
-// BlockEnvelope is a complete node observation for one block; the checkpoint
-// advances only after every observation has committed with it.
+// The checkpoint advances only after every observation commits with it.
 type BlockEnvelope[O any] struct {
 	Position     uint64
 	Hash         string
@@ -64,7 +51,6 @@ type BlockEnvelope[O any] struct {
 	Observations []O
 }
 
-// Header is the envelope's block identity without its contents.
 func (e BlockEnvelope[O]) Header() BlockHeader {
 	return BlockHeader{
 		Position: e.Position, Hash: e.Hash,
@@ -72,8 +58,6 @@ func (e BlockEnvelope[O]) Header() BlockHeader {
 	}
 }
 
-// DecodedTransaction carries transaction-level fields needed by the
-// chain_transactions writer together with canonical event/effect envelopes.
 type DecodedTransaction struct {
 	TxHash           string
 	BlockHash        string
@@ -87,8 +71,6 @@ type DecodedTransaction struct {
 	Events           []Event
 }
 
-// Event is a source- and network-independent canonical event; blockchain,
-// source, finality, revision and block identity are persistence concerns.
 type Event struct {
 	EventKey        string
 	TxID            string
@@ -98,8 +80,6 @@ type Event struct {
 	Effects         []Effect
 }
 
-// Effect is one stable signed ledger slot. RawAmount is the signed canonical
-// atomic integer while Amount is the corresponding signed display value.
 type Effect struct {
 	EffectKey    string
 	EffectIndex  int
@@ -110,9 +90,6 @@ type Effect struct {
 	Kind         models.ChainEffectKind
 }
 
-// CanonicalTransaction maps a pure decoder output into the shared write
-// contract. observationPrefix identifies the node/provider record; canonical
-// monetary identity remains EventKey.
 func CanonicalTransaction(
 	decoded DecodedTransaction,
 	blockID *uuid.UUID,
@@ -126,8 +103,7 @@ func CanonicalTransaction(
 	if decoded.BlockNumber > math.MaxInt64 || decoded.TransactionIndex > math.MaxInt64 {
 		return canonical.Transaction{}, errors.New("decoded position exceeds persistence range")
 	}
-	// The event time is copied into UTC: events are compared structurally, so
-	// a batch must never carry a location-bearing node time.
+	// UTC: events are compared structurally, so a location-bearing time would differ.
 	if eventTime != nil {
 		utc := eventTime.UTC()
 		eventTime = &utc
@@ -180,8 +156,6 @@ func CanonicalTransaction(
 	return transaction, nil
 }
 
-// canonicalEventMetadata carries the contract identity of a token event; a
-// native transfer has neither field.
 func canonicalEventMetadata(event Event) (json.RawMessage, error) {
 	metadata := struct {
 		ContractAddress *string `json:"contract_address,omitempty"`
@@ -197,9 +171,7 @@ func canonicalEventMetadata(event Event) (json.RawMessage, error) {
 	return encoded, nil
 }
 
-// stringPointer maps a decoder's plain string onto a nullable column, treating
-// "" as absent: chain_transactions.sender_address refuses an empty string but
-// accepts NULL, which is how a Bitcoin transaction says it has no sender.
+// "" becomes NULL: sender_address refuses an empty string (a Bitcoin transaction has no sender).
 func stringPointer(value string) *string {
 	if strings.TrimSpace(value) == "" {
 		return nil

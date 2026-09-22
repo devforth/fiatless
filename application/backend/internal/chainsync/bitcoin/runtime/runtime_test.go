@@ -33,13 +33,12 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// The spend below is written with values whose float64 round trip is off by a
-// satoshi, so the fee assertion fails against any path that touches a float.
+// Amounts whose float64 round trip is off by a satoshi, so a float path fails the fee check.
 const (
-	inputOneSat  = 814_115_487 // 8.14115487 BTC
-	inputTwoSat  = 12_345      // 0.00012345 BTC
-	outputOneSat = 481_188_671 // 4.81188671 BTC
-	outputTwoSat = 332_934_161 // 3.32934161 BTC
+	inputOneSat  = 814_115_487
+	inputTwoSat  = 12_345
+	outputOneSat = 481_188_671
+	outputTwoSat = 332_934_161
 	spendFeeSat  = inputOneSat + inputTwoSat - outputOneSat - outputTwoSat
 
 	spenderAddress   = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
@@ -48,9 +47,7 @@ const (
 
 	genesisTime = 1_690_000_000
 
-	// The node's block 0 is what proves which network it serves, so the fixture
-	// serves signet's real genesis hash: bitcoinruntime.SignetReference is its
-	// first 32 characters.
+	// Signet's real genesis: the runtime identifies the network by it.
 	signetGenesisHash = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
 )
 
@@ -62,8 +59,7 @@ func blockHash(position uint64) string {
 }
 func txHash(seed uint64) string { return fmt.Sprintf("%064x", 0xc000+seed) }
 
-// parentHash gives block 0 a fabricated ancestor. The Source refuses a header
-// without previousblockhash, so the fixture cannot start at a real genesis.
+// The Source refuses a header without previousblockhash, so block 0 gets a fake parent.
 func parentHash(position uint64) string {
 	if position == 0 {
 		return fmt.Sprintf("%064x", 0x0fff)
@@ -71,8 +67,6 @@ func parentHash(position uint64) string {
 	return blockHash(position - 1)
 }
 
-// coinbaseJSON is the block's first transaction, which creates value rather than
-// moving it.
 func coinbaseJSON(position uint64) string {
 	return fmt.Sprintf(`{"txid":%q,
 		"vin":[{"coinbase":"03a01f0c","sequence":4294967295}],
@@ -89,8 +83,6 @@ func blockJSON(position uint64, transactions ...string) string {
 		blockHash(position), position, genesisTime+int64(position)*600, parentHash(position), body)
 }
 
-// spendJSON is one 2-in-2-out payment with its prevouts inlined, which is what
-// getblock verbosity 3 returns and nothing below it does.
 func spendJSON() string {
 	return fmt.Sprintf(`{"txid":%q,
 		"vin":[
@@ -105,12 +97,8 @@ func spendJSON() string {
 		recipientAddress, minerAddress)
 }
 
-// fakeNode serves a small synthetic Bitcoin chain over the same RPC boundary the
-// real node client implements.
 type fakeNode struct {
-	head uint64
-	// genesis overrides the hash reported for block 0, which is how a node
-	// serving a different network is impersonated.
+	head    uint64
 	genesis string
 	blocks  map[uint64]string
 	info    chainbitcoin.ChainInfo
@@ -120,8 +108,7 @@ func newFakeNode() *fakeNode {
 	return &fakeNode{
 		head:   1,
 		blocks: map[uint64]string{0: blockJSON(0), 1: blockJSON(1)},
-		// Bitcoin Core 25.1.0, unpruned: the only shape that can serve prevouts.
-		info: chainbitcoin.ChainInfo{Version: 250100},
+		info:   chainbitcoin.ChainInfo{Version: 250100},
 	}
 }
 
@@ -138,8 +125,6 @@ func (n *fakeNode) BlockHash(_ context.Context, position uint64) (string, error)
 }
 
 func (n *fakeNode) Block(_ context.Context, hash string, _ int) (json.RawMessage, error) {
-	// A node on the wrong network answers every call happily — that is the whole
-	// problem — so the impersonated genesis serves a block too.
 	if n.genesis != "" && hash == n.genesis {
 		return json.RawMessage(n.blocks[0]), nil
 	}
@@ -171,8 +156,7 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 			ID: blockchainID, ChainID: chainID, Name: "Bitcoin runtime test",
 			Symbol: "BTC", Network: models.BlockchainNetwork(models.BitcoinSignet),
 		},
-		// The scanner stores only transactions a tracked address takes part
-		// in; the recipient is this deployment's treasury.
+		// The scanner stores only tracked-address transactions.
 		&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: recipientAddress},
 	}
 	for _, row := range rows {
@@ -186,8 +170,6 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 func testConfig(owner string) bitcoinruntime.Config {
 	return bitcoinruntime.Config{
 		Enabled: true, Owner: owner,
-		// The depth stays below the confirmation count, which the runtime
-		// enforces: a rewind that deep would reverse a confirmed transaction.
 		RequiredConfirmations: 2, MaxReorgDepth: 1,
 	}
 }
@@ -202,17 +184,11 @@ func tasksByName(t *testing.T, bundle *bitcoinruntime.Bundle, blockchainID uuid.
 	return byName
 }
 
-// TestRuntimeProvisionsAndIngestsToAConfirmedBalance is the whole Bitcoin
-// deposit path: the runtime seeds its own canonical configuration, establishes a
-// checkpoint, ingests a block from the node, and drives the transaction to
-// confirmed — all on machinery shared with EVM and Tron.
 func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 
-	// Bitcoin reports no safe or finalized tag, so the scanner deliberately
-	// anchors behind the accepted reorg window rather than at the head. The node
-	// therefore has to serve that far back.
+	// No finalized tag: the scanner anchors behind the reorg window, so the node serves that far back.
 	node := newFakeNode()
 	bundle, err := bitcoinruntime.New(db, node, bitcoinruntime.Network{
 		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
@@ -252,8 +228,6 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("Bitcoin native decimals = %v, want 8", asset.Decimals)
 	}
 
-	// Now give the node a real payment and run the live task. The drain walks
-	// from the anchor to the head in one invocation.
 	node.blocks[2] = blockJSON(2, spendJSON())
 	node.blocks[3] = blockJSON(3)
 	node.blocks[4] = blockJSON(4)
@@ -270,20 +244,13 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		"blockchain_id = ? AND tx_hash = ?", blockchainID, spendHash).Error; err != nil {
 		t.Fatalf("load ingested Bitcoin transaction: %v", err)
 	}
-	// The fee is inputs minus outputs, to the satoshi. A float64 anywhere on this
-	// path lands a satoshi away from it.
 	if transaction.RawFee == nil || *transaction.RawFee != fmt.Sprint(spendFeeSat) {
 		t.Fatalf("fee = %v, want %d sat", transaction.RawFee, spendFeeSat)
 	}
-	// A Bitcoin transaction has no single sender, and the decoder says so rather
-	// than naming an input.
 	if transaction.SenderAddress != nil {
 		t.Fatalf("sender address = %q, want NULL on a UTXO chain", *transaction.SenderAddress)
 	}
 
-	// N debits and M credits, not a matched pair: this is the shape no
-	// account-model decoder produces, so it is what proves the Bitcoin decoder
-	// actually ran.
 	var effects []models.ChainEffect
 	if err := db.Joins("JOIN chain_events ON chain_events.id = chain_effects.event_id").
 		Where("chain_events.tx_id = ?", spendHash).
@@ -308,8 +275,6 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		}
 	}
 
-	// Two more blocks are already ingested above the payment, so the confirmation
-	// task can satisfy the two-confirmation policy.
 	if err := byName["canonical-bitcoin-confirmation"](context.Background()); err != nil {
 		t.Fatalf("run Bitcoin confirmation task: %v", err)
 	}
@@ -320,19 +285,12 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("Bitcoin transaction state = %s, want confirmed", transaction.State)
 	}
 
-	// Provisioning is idempotent: a restart must not attempt to rewrite an
-	// immutable identity or allowlist revision.
 	if err := bundle.Provision(context.Background()); err != nil {
 		t.Fatalf("re-provision Bitcoin runtime: %v", err)
 	}
 }
 
-// TestProvisionRefusesANodeThatCannotServePrevouts is the reason the preflight
-// exists. Core omits per-input prevout SILENTLY on a pre-25.0 or over-pruned
-// node, so without this gate the first sign of trouble is a ledger that has been
-// dropping every debit and overstating every fee. The checkpoint must not exist
-// afterwards: the gate runs before the persistence transaction, so a bad node
-// leaves no cursor claiming to have scanned anything.
+// The gate runs before persistence, so no checkpoint may exist afterwards.
 func TestProvisionRefusesANodeThatCannotServePrevouts(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -376,12 +334,6 @@ func TestProvisionRefusesANodeThatCannotServePrevouts(t *testing.T) {
 	}
 }
 
-// TestProvisionRefusesANodeOnAnotherNetwork is the other half of the same
-// admission gate. A node serving a different Bitcoin network answers every call
-// happily, so without this the deployment provisions its configured CAIP-2
-// identity and then credits that node's coins as deposits under it — no error,
-// no mismatch anywhere downstream. The genesis hash is the reference, so the
-// node proves its own identity.
 func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -413,8 +365,6 @@ func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	}
 }
 
-// TestRuntimeIsDisabledByDefault proves a deployment that has not opted in
-// composes nothing at all, so an unconfigured Bitcoin cannot start scanning.
 func TestRuntimeIsDisabledByDefault(t *testing.T) {
 	bundle, err := bitcoinruntime.New(nil, nil, bitcoinruntime.Network{}, bitcoinruntime.Config{})
 	if err != nil || bundle != nil {
@@ -428,8 +378,6 @@ func TestRuntimeIsDisabledByDefault(t *testing.T) {
 	}
 }
 
-// TestRuntimeRefusesUnsafeConfiguration proves the relationships that can lose
-// money or stall the cursor are enforced at startup, not discovered mid-block.
 func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -448,10 +396,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 			c.RequiredConfirmations = 0
 		}, "confirmations"},
 		{"no reorg bound", func(c *bitcoinruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
-		// A rewind of d blocks reverses one that had d confirmations. At or above
-		// the policy that is a confirmed transaction, and on Bitcoin its coins are
-		// already in the spendable set — possibly reserved, signed, or spent by a
-		// transaction out on the network, none of which a rewind can undo.
 		{"reorg window reaches confirmed coins", func(c *bitcoinruntime.Config) {
 			c.RequiredConfirmations, c.MaxReorgDepth = 6, 6
 		}, "6 must be below BITCOIN_CANONICAL_CONFIRMATIONS 6"},
@@ -466,10 +410,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		})
 	}
 
-	// And the shipped defaults satisfy the relationships they describe. The
-	// finality numbers live only in the struct tags, so they are loaded the
-	// way the process loads them rather than restated here where they could
-	// drift; the schedule is fixed in code.
 	defaults := bitcoinruntime.Config{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: &defaults,
@@ -484,9 +424,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		t.Fatalf("the shipped Bitcoin defaults are refused: %v", err)
 	}
 
-	// An unrecognised network reference is refused too: a wrong CAIP-2 identity
-	// would be written to an immutable row. Bitcoin's references are truncated
-	// genesis hashes, so a plausible-looking full hash is exactly the mistake.
 	_, err := bitcoinruntime.New(db, node, bitcoinruntime.Network{
 		BlockchainID: blockchainID,
 		Reference:    "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
@@ -496,9 +433,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	}
 }
 
-// TestRuntimeOwnsAGatedDistinctStream pins the stream against migration 31's own
-// pattern. A name outside it does not fail loudly — it silently un-gates every
-// Bitcoin withdrawal from the canonical checkpoint.
 func TestRuntimeOwnsAGatedDistinctStream(t *testing.T) {
 	gated := regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`)
 	if !gated.MatchString(chainbitcoin.Stream) {

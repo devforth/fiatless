@@ -23,8 +23,6 @@ type fakeBitcoinRPC struct {
 	blocks  map[string]string
 	err     error
 
-	// verbosities records what was actually asked of the node, so a test can
-	// prove the block path used 3 rather than silently falling back to 2.
 	verbosities []int
 }
 
@@ -61,8 +59,6 @@ func (r *fakeBitcoinRPC) Block(
 	return json.RawMessage(body), nil
 }
 
-// headerJSON is a getblock verbosity-1 response: tx is a list of txids, which is
-// exactly what the header path must tolerate without decoding transactions.
 func headerJSON(height uint64, hash, parent string) string {
 	return fmt.Sprintf(`{
 		"hash": %q, "confirmations": 12, "height": %d, "version": 536870912,
@@ -73,19 +69,12 @@ func headerJSON(height uint64, hash, parent string) string {
 		bareHash(0xf0), bareHash(0xc0), bareHash(0xc1))
 }
 
-// blockJSON is a getblock verbosity-3 response: a coinbase plus one 2-in-2-out
-// spend. The values are written the way Core writes them — BTC as a JSON decimal.
-//
-// 8.14115487 and 4.81188671 are not decorative. Each is a BTC amount whose
-// float64 nearest neighbour multiplied by 1e8 truncates one satoshi LOW, which
-// is exactly what the obvious `value * 1e8` implementation does. With these
-// numbers the exactness test fails against a float path instead of passing by
-// luck, as it did with round amounts.
+// These amounts lose a satoshi through float64 * 1e8, so a float path fails the exactness test.
 const (
 	inputOneSat  = 814_115_487 // 8.14115487 BTC; float64 gives 814115486
-	inputTwoSat  = 12_345      // 0.00012345 BTC
+	inputTwoSat  = 12_345
 	outputOneSat = 481_188_671 // 4.81188671 BTC; float64 gives 481188670
-	outputTwoSat = 332_934_161 // 3.32934161 BTC
+	outputTwoSat = 332_934_161
 	spendFeeSat  = inputOneSat + inputTwoSat - outputOneSat - outputTwoSat
 )
 
@@ -150,10 +139,6 @@ func newTestSource(t *testing.T, rpc *fakeBitcoinRPC) *RPCSource {
 	return source
 }
 
-// TestSourceConvertsBTCDecimalsToExactSatoshis is the reason this Source does
-// not reuse the existing client. 0.00012345 BTC has no exact binary
-// representation, so `value * 1e8` on a float64 lands off by a satoshi — and a
-// satoshi lost here is a fee overstated and a balance short, forever.
 func TestSourceConvertsBTCDecimalsToExactSatoshis(t *testing.T) {
 	rpc := testRPC()
 	envelope, err := newTestSource(t, rpc).Block(context.Background(), 800_000)
@@ -175,13 +160,10 @@ func TestSourceConvertsBTCDecimalsToExactSatoshis(t *testing.T) {
 		t.Fatalf("output values = %d / %d, want %d / %d",
 			spend.Outputs[0].ValueSat, spend.Outputs[1].ValueSat, outputOneSat, outputTwoSat)
 	}
-	// Addresses arrive verbatim: case-significant encodings must not be folded.
 	if spend.Inputs[0].Address != p2pkhAddress || spend.Outputs[0].Address != p2shAddress {
 		t.Fatalf("addresses = %q / %q", spend.Inputs[0].Address, spend.Outputs[0].Address)
 	}
 
-	// The Source and the Decoder are the two halves of one adapter; their
-	// agreement is the whole contract.
 	decoder, err := NewDecoder(Asset{ChainAssetID: uuid.New()})
 	if err != nil {
 		t.Fatal(err)
@@ -205,10 +187,7 @@ func TestSourceConvertsBTCDecimalsToExactSatoshis(t *testing.T) {
 	}
 }
 
-// TestSourceNormalizesEveryHashIdentically proves the header path and the block
-// path spell one block the same way. A bare header hash beside a 0x transaction
-// hash is two identities for one block, and reorg detection then fires on every
-// block forever.
+// A mixed spelling makes reorg detection fire on every block.
 func TestSourceNormalizesEveryHashIdentically(t *testing.T) {
 	source := newTestSource(t, testRPC())
 	header, err := source.Header(context.Background(), 800_000)
@@ -233,9 +212,7 @@ func TestSourceNormalizesEveryHashIdentically(t *testing.T) {
 	}
 }
 
-// TestSourceReportsObservedHeadOnly pins the deliberate absence of safe and
-// finalized: Bitcoin offers confirmation depth and nothing else, and claiming a
-// tag it does not have would let bootstrap anchor to a forkable block.
+// Bitcoin has no safe/finalized tag; claiming one would anchor bootstrap to a forkable block.
 func TestSourceReportsObservedHeadOnly(t *testing.T) {
 	heads, err := newTestSource(t, testRPC()).Heads(context.Background())
 	if err != nil {
@@ -252,8 +229,6 @@ func TestSourceReportsObservedHeadOnly(t *testing.T) {
 	}
 }
 
-// TestSourceRefusesBlocksItCannotFullyResolve covers the ways a node can answer
-// something that looks like a block but is not one this system may commit.
 func TestSourceRefusesBlocksItCannotFullyResolve(t *testing.T) {
 	hash, parent := bareHash(0xa1), bareHash(0xa0)
 	for _, test := range []struct {
@@ -262,9 +237,6 @@ func TestSourceRefusesBlocksItCannotFullyResolve(t *testing.T) {
 		want  string
 	}{
 		{
-			// A pre-25.0 or pruned node returns the verbosity-2 shape. Every input
-			// would then be addressless and value-less, so the fee would be the
-			// whole output total and every debit would vanish.
 			name: "prevout missing",
 			block: fmt.Sprintf(`{"hash":%q,"height":800000,"time":%d,"previousblockhash":%q,
 				"tx":[{"txid":%q,"vin":[{"coinbase":"03"}],
@@ -292,8 +264,6 @@ func TestSourceRefusesBlocksItCannotFullyResolve(t *testing.T) {
 			want: "reports index",
 		},
 		{
-			// Marking a real transaction coinbase would suppress all of its input
-			// effects and its fee, so the shape is checked rather than assumed.
 			name: "first transaction is not a coinbase",
 			block: fmt.Sprintf(`{"hash":%q,"height":800000,"time":%d,"previousblockhash":%q,
 				"tx":[{"txid":%q,"vin":[{"txid":%q,"vout":0,"prevout":{"value":1.0,
@@ -312,8 +282,6 @@ func TestSourceRefusesBlocksItCannotFullyResolve(t *testing.T) {
 			want: "returned block 800001 for position 800000",
 		},
 		{
-			// Genesis, or a truncated header. "0x" is a hash no block equals, and
-			// the scanner's ancestry walk requires a real parent.
 			name: "no parent hash",
 			block: fmt.Sprintf(`{"hash":%q,"height":800000,"time":%d,
 				"tx":[{"txid":%q,"vin":[{"coinbase":"03"}],
@@ -342,9 +310,6 @@ func TestSourceRefusesBlocksItCannotFullyResolve(t *testing.T) {
 	}
 }
 
-// TestSourceReportsMissingPrevoutsAsAnOperationalFault proves the one failure
-// with a single operational fix — run Core >= 25.0, unpruned — is separable
-// from a malformed block, so an operator is told what to change.
 func TestSourceReportsMissingPrevoutsAsAnOperationalFault(t *testing.T) {
 	hash, parent := bareHash(0xa1), bareHash(0xa0)
 	rpc := testRPC()

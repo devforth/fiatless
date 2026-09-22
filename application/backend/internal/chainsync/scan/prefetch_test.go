@@ -7,13 +7,6 @@ import (
 	"time"
 )
 
-// The live scanner asks for one block at a time and waits for two round trips
-// to a remote node before it asks for the next. With the node's own limiter at
-// 10 requests per second it used ~3.4 of them and made 1.6 blocks/s on Nile
-// (2026-09-15), so an 11-hour sleep took 5 hours to recover. A prefetch keeps
-// the next blocks in flight while the scanner commits the current one; it
-// changes when requests are made, never what is served.
-
 func newPrefetchFixture(t *testing.T, depth int) (*PrefetchSource[testObservation], *fakeSource) {
 	t.Helper()
 	inner := &fakeSource{
@@ -32,9 +25,6 @@ func newPrefetchFixture(t *testing.T, depth int) (*PrefetchSource[testObservatio
 
 func hashAt(position uint64) string { return "0x" + string(rune('a'+position%26)) }
 
-// waitForCalls polls until every listed position has been requested at least
-// once, or fails. The prefetch runs in the background; the assertion is about
-// what was requested, not when it finished.
 func waitForCalls(t *testing.T, inner *fakeSource, positions ...uint64) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -68,12 +58,10 @@ func TestAServedBlockPutsTheNextOnesInFlight(t *testing.T) {
 	if _, err := source.Block(context.Background(), 5); err != nil {
 		t.Fatal(err)
 	}
-	// 6, 7 and 8 are requested without the scanner asking for them.
 	waitForCalls(t, inner, 6, 7, 8)
 	if got := calls(inner, 9); got != 0 {
 		t.Fatalf("position 9 was requested %d times beyond the depth of 3", got)
 	}
-	// And serving them costs no second request.
 	for position := uint64(6); position <= 8; position++ {
 		block, err := source.Block(context.Background(), position)
 		if err != nil || block.Position != position {
@@ -91,9 +79,7 @@ func TestARequestBehindTheCursorDropsWhatWasPrefetched(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForCalls(t, inner, 6, 7, 8)
-	// A rewind: the chain reorganised and block 6 is now a different block.
-	// The scanner asks for an earlier position first, which is the only way
-	// the source can tell.
+	// The scanner asks for an earlier position first: the only way the source learns of a rewind.
 	inner.setBlock(BlockEnvelope[testObservation]{Position: 6, Hash: "0xreorged", ParentHash: hashAt(5)})
 	if _, err := source.Block(context.Background(), 4); err != nil {
 		t.Fatal(err)
@@ -118,8 +104,6 @@ func TestAFailedPrefetchIsNeverServed(t *testing.T) {
 	if _, err := source.Block(context.Background(), 6); err != nil {
 		t.Fatal(err)
 	}
-	// The node recovers between the prefetch and the request. The failed
-	// prefetch must not decide the outcome: the request fetches afresh.
 	inner.setBlock(BlockEnvelope[testObservation]{Position: 7, Hash: hashAt(7), ParentHash: hashAt(6)})
 	block, err := source.Block(context.Background(), 7)
 	if err != nil || block.Position != 7 {
@@ -161,10 +145,6 @@ func TestADepthOfZeroIsAPlainDelegate(t *testing.T) {
 	}
 }
 
-// The prefetch shares the node's limiter with the scanner's own reads. It
-// marks its requests as background so the transport admits them one token at
-// a time and the scanner's head read is never queued behind the whole
-// look-ahead.
 func TestPrefetchedBlocksAreRequestedAsBackgroundWork(t *testing.T) {
 	source, inner := newPrefetchFixture(t, 3)
 	if _, err := source.Block(context.Background(), 5); err != nil {

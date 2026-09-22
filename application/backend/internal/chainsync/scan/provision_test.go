@@ -108,8 +108,7 @@ func TestProvisionAllPersistsEveryScannerAtomicallyAndIdempotently(t *testing.T)
 	second := newProvisionFixture(t, db,
 		uuid.MustParse("00000000-0000-0000-0000-000000000012"), 7, 902, true)
 
-	// Reverse input order to prove result order is independent from deterministic
-	// database lock order.
+	// Reversed input: result order must not follow the database lock order.
 	results, err := ProvisionAll(context.Background(), second.scanner, first.scanner)
 	if err != nil {
 		t.Fatalf("provision two scanners: %v", err)

@@ -1,5 +1,3 @@
-// Package evm normalizes EVM transaction observations into source-independent
-// canonical events and signed exact ledger effects.
 package evm
 
 import (
@@ -33,16 +31,13 @@ var (
 	ErrInvalidObservation   = errors.New("invalid EVM observation")
 )
 
-// Asset identifies an allowlisted chain asset and its display scale.
 type Asset struct {
 	ChainAssetID uuid.UUID
 	Decimals     uint8
 }
 
-// Observation is the source-neutral input for one included EVM transaction.
-// FeeAtomic is the complete amount charged to the sender, blob and L1 data
-// fees included. A nil To is contract creation; a successful positive-value
-// one is rejected unless the adapter supplies the effective recipient.
+// FeeAtomic is everything charged to the sender, blob and L1 data fees included. A nil To is
+// contract creation: a successful one with value is refused unless the adapter names the recipient.
 type Observation struct {
 	TxHash           string
 	BlockHash        string
@@ -55,13 +50,11 @@ type Observation struct {
 	Input            string
 	Succeeded        bool
 	Logs             []LogObservation
-	// InternalTransfers are the native transfers below the root call, present
-	// only when the node could trace the block.
+	// Native transfers below the root call; present only when the node could trace the block.
 	InternalTransfers []InternalTransfer
 }
 
-// LogObservation contains the receipt fields required to decode an ERC-20
-// Transfer. LogIndex is the block-wide log index, not the slice position.
+// LogIndex is the block-wide log index, not the slice position.
 type LogObservation struct {
 	ContractAddress string
 	Topics          []string
@@ -70,14 +63,12 @@ type LogObservation struct {
 	Removed         bool
 }
 
-// Decoder is immutable after construction and safe for concurrent use.
 type Decoder struct {
 	native Asset
 	tokens map[string]Asset
 }
 
-// NewDecoder validates and snapshots the native asset and ERC-20 allowlist.
-// Contract keys may use checksummed casing; they are copied in lowercase.
+// Contract keys may be checksummed; they are stored lowercase.
 func NewDecoder(native Asset, tokenAllowlist map[string]Asset) (*Decoder, error) {
 	if native.ChainAssetID == uuid.Nil {
 		return nil, fmt.Errorf("%w: native chain asset ID is required", ErrInvalidConfiguration)
@@ -109,10 +100,7 @@ func NewDecoder(native Asset, tokenAllowlist map[string]Asset) (*Decoder, error)
 	return &Decoder{native: native, tokens: tokens}, nil
 }
 
-// Decode validates an observation and emits deterministic events. Events are
-// ordered as native root transfer, internal native transfers in trace order,
-// ERC-20 transfers by log index, then fee. Reverted transactions emit only
-// their fee event.
+// Order: root transfer, internal transfers, ERC-20 by log index, fee. A revert emits only the fee.
 func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
 		return scan.DecodedTransaction{}, fmt.Errorf("%w: decoder is not initialized", ErrInvalidConfiguration)
@@ -297,8 +285,7 @@ func (d *Decoder) validateAndOrderLogs(logs []LogObservation) ([]validatedLog, e
 
 func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event, bool, error) {
 	asset, allowlisted := d.tokens[log.contract]
-	// Three topics or it is not an ERC-20 Transfer: ERC-721 shares the
-	// signature with the tokenId as a fourth topic.
+	// ERC-721 shares this signature with tokenId as a fourth topic; ERC-20 has exactly three.
 	if !allowlisted || len(log.topics) != 3 || log.topics[0] != ERC20TransferTopic {
 		return scan.Event{}, false, nil
 	}

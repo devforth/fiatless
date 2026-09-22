@@ -13,8 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
-// contractCall builds one TriggerSmartContract transaction from owner to
-// contract carrying callValue SUN, succeeded or reverted at the contract level.
 func contractCall(t *testing.T, txID, owner, contract byte, callValue int64, succeeded bool) *api.TransactionExtention {
 	t.Helper()
 	body, err := proto.Marshal(&core.TriggerSmartContract{
@@ -62,8 +60,6 @@ func base58Of(t *testing.T, seed byte) string {
 	return normalized
 }
 
-// TestSourceReadsCallValueOffTheTriggerContract: call_value is the value of a
-// contract call, in the same field a TransferContract's amount lands in.
 func TestSourceReadsCallValueOffTheTriggerContract(t *testing.T) {
 	got := soleObservation(t, contractCall(t, 0x70, 0x11, 0xcc, 100_000_000, true), successInfo(0x70, 8_689_380))
 	if got.ContractType != ContractTypeTriggerSmart || got.From != base58Of(t, 0x11) {
@@ -77,9 +73,6 @@ func TestSourceReadsCallValueOffTheTriggerContract(t *testing.T) {
 	}
 }
 
-// TestSourceReadsInternalTRXLegsFromTheInfo pins the filter and the keying:
-// only TRX legs (tokenId "" on the wire), never a rejected one, and each kept
-// leg keeps its POSITION in the info list so skipped neighbours do not shift it.
 func TestSourceReadsInternalTRXLegsFromTheInfo(t *testing.T) {
 	info := successInfo(0x71, 0)
 	info.InternalTransactions = []*core.InternalTransaction{
@@ -102,9 +95,6 @@ func TestSourceReadsInternalTRXLegsFromTheInfo(t *testing.T) {
 	}
 }
 
-// TestSourceSurfacesNoInternalLegsOnAFailedCall: a revert rolls every internal
-// transfer back, so none may reach the decoder, which refuses them on a failed
-// transaction as a source bug.
 func TestSourceSurfacesNoInternalLegsOnAFailedCall(t *testing.T) {
 	info := successInfo(0x72, 1234)
 	info.InternalTransactions = []*core.InternalTransaction{internalLeg(0xcc, 0x11, false, trx(1_000_000))}
@@ -122,8 +112,6 @@ func TestSourceSurfacesNoInternalLegsOnAFailedCall(t *testing.T) {
 	}
 }
 
-// TestSourceRefusesNegativeCallAmounts: the wire is int64 on both fields and a
-// negative one would post a credit for money nobody had.
 func TestSourceRefusesNegativeCallAmounts(t *testing.T) {
 	negativeCall := &fakeTronRPC{
 		blocks: map[int64]*api.BlockExtention{50: testBlock(50, 50, 49, contractCall(t, 0x73, 0x11, 0xcc, -1, true))},
@@ -151,13 +139,6 @@ func notedLeg(note string, caller, to byte, values ...*core.InternalTransaction_
 	return leg
 }
 
-// TestSourceSurfacesOnlyTheLegsThatMoveSpendableTRX pins the note filter. An
-// internal transaction's value is a TRX transfer only under the TVM's transfer
-// notes -- call, create, suicide. Every stake and resource note names TRX that
-// is frozen or delegated, not spent: on Nile, tx de6562e663c3... carried a
-// 1 TRX "delegateResourceOfEnergy" leg to the treasury and tx 5d3ce627574b...
-// its "unDelegateResourceOfEnergy" twin, and crediting them put the ledger
-// exactly 2 TRX above the chain.
 func TestSourceSurfacesOnlyTheLegsThatMoveSpendableTRX(t *testing.T) {
 	info := successInfo(0x75, 0)
 	info.InternalTransactions = []*core.InternalTransaction{
@@ -182,9 +163,6 @@ func TestSourceSurfacesOnlyTheLegsThatMoveSpendableTRX(t *testing.T) {
 	}
 }
 
-// TestSourceRefusesAValuedLegItCannotClassify: a note outside the TVM's
-// vocabulary carrying TRX is a new operation whose balance effect is unknown;
-// guessing either way corrupts a balance silently, so the block is refused.
 func TestSourceRefusesAValuedLegItCannotClassify(t *testing.T) {
 	info := successInfo(0x76, 0)
 	info.InternalTransactions = []*core.InternalTransaction{
@@ -205,34 +183,7 @@ func TestSourceRefusesAValuedLegItCannotClassify(t *testing.T) {
 	}
 }
 
-// TestSourceClassifiesAnInternalExpiredUnfreezeWithdrawal.
-//
-// Observed on Nile 2026-09-18, transaction
-// 56469be1a0e3a95a55c0959a02047b0755185a098b4f720fd444715a2badd49c, which
-// FROZE the chain: the canonical scanner refused every block from 06:26
-// onwards with `note "withdrawExpireUnfreezeWhileUnfreezing" this decoder
-// cannot classify`, so scanner_stale went true and Tron payouts stopped.
-//
-// The note is a contract withdrawing its own already-expired unfreeze while a
-// second unfreeze is still running. Two facts from the real transaction info
-// decide the classification, and both were read off the node rather than
-// assumed:
-//
-//  1. caller_address == transferTo_address == contract_address
-//     (41fe136b…90bd, TZ8du1HkatTWDbS6FLZei4dQfjfpSm9mxp). The leg moves TRX
-//     from an account to ITSELF, so it records no movement between accounts.
-//  2. The transaction info carries NO top-level amount field — its keys are
-//     blockNumber, blockTimeStamp, contractResult, contract_address, fee, id,
-//     internal_transactions, log, receipt. The 11,985,624 SUN exists only
-//     inside internal_transactions[5].
-//
-// Fact 2 is why the first guess was wrong. `withdrawExpireUnfreeze` is already
-// classified as moving nothing here BECAUSE stakeAmountsOf reads its amount
-// from the transaction info instead, and counting both would credit twice. For
-// the INTERNAL form there is no such field, so there is nothing to double
-// count — and had this note been added to the same list on that reasoning
-// alone, a leg that did move value between accounts would now be dropped
-// silently. Hence the companion test below.
+// Nile tx 56469be1...: a self-transfer leg, and the info has no top-level amount to double count.
 func TestSourceClassifiesAnInternalExpiredUnfreezeWithdrawal(t *testing.T) {
 	info := successInfo(0x77, 0)
 	info.InternalTransactions = []*core.InternalTransaction{
@@ -250,16 +201,6 @@ func TestSourceClassifiesAnInternalExpiredUnfreezeWithdrawal(t *testing.T) {
 	}
 }
 
-// TestSourceStillRefusesAnExpiredUnfreezeWithdrawalBetweenTwoAccounts.
-//
-// The classification above rests on the leg being a self-transfer. A note that
-// moves value between DIFFERENT accounts is an inter-account movement whatever
-// it is called, and this decoder has never seen that form of it — so it keeps
-// failing closed rather than dropping money it does not understand.
-//
-// Without this test the fix above is a licence to silently discard any future
-// variant of the note that does move value, which is the failure the original
-// refusal existed to prevent.
 func TestSourceStillRefusesAnExpiredUnfreezeWithdrawalBetweenTwoAccounts(t *testing.T) {
 	info := successInfo(0x78, 0)
 	info.InternalTransactions = []*core.InternalTransaction{

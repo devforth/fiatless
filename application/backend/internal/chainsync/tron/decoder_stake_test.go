@@ -6,18 +6,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// The native balance this ledger tracks is SPENDABLE TRX -- the number the node
-// answers for GetAccount and the sweep's head-balance guard compares against.
-// Tron's staking system moves spendable TRX without a TransferContract, so a
-// ledger that only reads transfers drifts from the chain by exactly the staked
-// amount. Measured on Nile before this existed: an address reported 163.000000
-// TRX confirmed while the chain showed 0, and the whole difference was two
-// FreezeBalanceV2Contract transactions of 159 + 4 TRX.
-
-// TestDecodeFreezeDebitsTheStakerAsABalanceDelta pins the outbound half: a
-// successful freeze is a balance delta on the owner, in the native asset, and
-// it is a delta the balance view already sums (kind balance_delta), so no
-// schema knows anything new.
 func TestDecodeFreezeDebitsTheStakerAsABalanceDelta(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
@@ -28,8 +16,6 @@ func TestDecodeFreezeDebitsTheStakerAsABalanceDelta(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode freeze: %v", err)
 	}
-	// A freeze paid for with bandwidth costs nothing, so the stake is the ONLY
-	// event: a fee of zero must not produce a zero-amount fee effect.
 	if len(decoded.Events) != 1 {
 		t.Fatalf("events = %d, want exactly the stake: %#v", len(decoded.Events), decoded.Events)
 	}
@@ -52,9 +38,6 @@ func TestDecodeFreezeDebitsTheStakerAsABalanceDelta(t *testing.T) {
 	}
 }
 
-// TestDecodeReleaseCreditsTheStaker pins the inbound half: TRX the staking
-// system hands back (an expired unfreeze withdrawn, a v1 unfreeze, a reward
-// claim) is a positive delta on the owner.
 func TestDecodeReleaseCreditsTheStaker(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
@@ -78,8 +61,6 @@ func TestDecodeReleaseCreditsTheStaker(t *testing.T) {
 	}
 }
 
-// TestDecodeFailedFreezeChargesOnlyFee: the contract still names the amount
-// the owner ASKED to freeze, but nothing moved, so only the fee posts.
 func TestDecodeFailedFreezeChargesOnlyFee(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
@@ -95,10 +76,6 @@ func TestDecodeFailedFreezeChargesOnlyFee(t *testing.T) {
 	}
 }
 
-// TestDecodeUnfreezeV2MovesNothingSpendable pins Stake 2.0's shape: an unfreeze
-// moves TRX from staked to UNLOCKING, which is still not spendable, so it is
-// deliberately not a delta. The spendable credit comes later, from the
-// WithdrawExpireUnfreeze that the owner sends after the lock period.
 func TestDecodeUnfreezeV2MovesNothingSpendable(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
@@ -114,9 +91,6 @@ func TestDecodeUnfreezeV2MovesNothingSpendable(t *testing.T) {
 	}
 }
 
-// TestDecodeStakeMovementsRefuseTheWrongShape: a stake amount is only
-// meaningful on a staking contract, and a transaction moves spendable TRX in
-// one direction, so both set at once is a source bug, not a transaction.
 func TestDecodeStakeMovementsRefuseTheWrongShape(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	recipient := payeeBase58
@@ -153,8 +127,6 @@ func TestDecodeStakeMovementsRefuseTheWrongShape(t *testing.T) {
 	}
 }
 
-// normalizedTestTxHash is the bare-hex spelling the decoder stores for Tron
-// (migration 18), derived from the same seed testTxHash uses.
 func normalizedTestTxHash(t *testing.T, seed byte) string {
 	t.Helper()
 	normalized, err := normalizeTransactionHash("transaction hash", testTxHash(seed))

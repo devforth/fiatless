@@ -76,10 +76,6 @@ func TestDrainStopsWhenCaughtUpAndCountsNoWorkStep(t *testing.T) {
 	}
 }
 
-// TestDrainContinuesPastASkippedPosition guards the slot-based chains. A skip is
-// a committed checkpoint advance, so treating it as an unexpected outcome fails
-// the whole drain — on Solana, where an empty slot arrives every few seconds,
-// that means the live task errors out permanently within minutes of starting.
 func TestDrainContinuesPastASkippedPosition(t *testing.T) {
 	runner := &scriptedRunner{steps: []scriptedRunnerStep{
 		{result: Result{Outcome: OutcomeSkipped, NextPosition: 11}},
@@ -201,12 +197,6 @@ func TestDrainChecksContextBeforeEveryInvocation(t *testing.T) {
 	})
 }
 
-// A live drain runs under a time budget it shares with the node's rate
-// limiter, and while the scanner is behind the budget ends before the step
-// bound does. The step the budget cuts short made no claim about the chain;
-// the drain stops there and the next one carries on. On Sepolia (2026-09-15)
-// every such drain was reported as a node failure and the lane read as
-// unhealthy while it was catching up.
 func TestADrainThatRunsOutOfTimeAfterProgressIsNotAFailure(t *testing.T) {
 	runner := &scriptedRunner{steps: []scriptedRunnerStep{
 		{result: Result{Outcome: OutcomeBlock, NextPosition: 12}},
@@ -219,9 +209,6 @@ func TestADrainThatRunsOutOfTimeAfterProgressIsNotAFailure(t *testing.T) {
 	}
 }
 
-// With no progress at all the same cut is a failure: a lane that cannot
-// finish one step inside its budget is stuck, and hiding that behind a
-// successful run is what the task runner's timeout rule exists to prevent.
 func TestADrainCutBeforeItsFirstStepIsAFailure(t *testing.T) {
 	cause := fmt.Errorf("read_heads_failed: %w: %w", ErrStepInterrupted, context.DeadlineExceeded)
 	runner := &scriptedRunner{steps: []scriptedRunnerStep{{err: cause}}}

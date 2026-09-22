@@ -36,8 +36,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// fakeNode serves a small synthetic Tron chain. The runtime is exercised
-// against it exactly as it would run against a real node.
 type fakeNode struct {
 	head   int64
 	blocks map[int64]*api.BlockExtention
@@ -86,12 +84,7 @@ func block(number int64, id, parent byte, txs ...*api.TransactionExtention) *api
 	}
 }
 
-// genesisID builds a block id that actually identifies a Tron network.
-//
-// Tron's network identifier IS the last four bytes of the genesis block id, and
-// Provision now verifies it before writing anything durable. A fixture whose
-// genesis is 32 zero bytes describes a node on no network at all, so it is not a
-// shortcut — it is a node the runtime is right to refuse.
+// Provision verifies the network by the genesis id's last four bytes, so zeros would be refused.
 func genesisID(t *testing.T, reference string) []byte {
 	t.Helper()
 	suffix, err := hex.DecodeString(strings.TrimPrefix(reference, "0x"))
@@ -103,15 +96,11 @@ func genesisID(t *testing.T, reference string) []byte {
 	return id
 }
 
-// nileChain is a two-block Nile chain whose genesis identifies the network and
-// whose block 1 actually descends from it.
 func nileChain(t *testing.T) map[int64]*api.BlockExtention {
 	t.Helper()
 	genesis := block(0, 0, 0xff)
 	genesis.Blockid = genesisID(t, tronruntime.NileReference)
-	// Block 1's parent must be the genesis id, not hash(0): the scanner walks the
-	// parent chain, so a fixture that changed one without the other would test a
-	// chain that does not connect.
+	// Block 1's parent must be the genesis id: the scanner walks the parent chain.
 	next := block(1, 1, 0)
 	next.BlockHeader.RawData.ParentHash = genesis.Blockid
 	return map[int64]*api.BlockExtention{0: genesis, 1: next}
@@ -169,17 +158,11 @@ func testConfig(owner string) tronruntime.Config {
 	}
 }
 
-// TestRuntimeProvisionsAndIngestsToAConfirmedBalance is the whole Tron deposit
-// path: the runtime seeds its own canonical configuration, establishes a
-// checkpoint, ingests a block from the node, and drives the transaction to
-// confirmed — all on machinery shared with EVM.
 func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 
-	// Tron reports no finalized tag, so the scanner deliberately anchors behind
-	// the accepted reorg window rather than at the head. The node therefore has
-	// to serve that far back.
+	// No finalized tag: the scanner anchors behind the reorg window, so the node serves that far back.
 	node := &fakeNode{
 		head:   1,
 		blocks: nileChain(t),
@@ -206,7 +189,6 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 			len(bundle.Tasks()))
 	}
 
-	// The seeder must have written the canonical configuration this runtime reads.
 	var identity models.ChainRuntimeIdentity
 	if err := db.First(&identity, "blockchain_id = ?", blockchainID).Error; err != nil {
 		t.Fatalf("load Tron runtime identity: %v", err)
@@ -224,10 +206,7 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("Tron native decimals = %v, want 6", asset.Decimals)
 	}
 
-	// Now give the node a real transfer and run the live task. The drain walks
-	// from the anchor to the head in one invocation. The scanner stores only
-	// transactions a tracked address takes part in; the payee is this
-	// deployment's treasury.
+	// The scanner stores only tracked-address transactions.
 	if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: tronTestAddress(0x22)}).Error; err != nil {
 		t.Fatalf("seed the treasury: %v", err)
 	}
@@ -256,8 +235,6 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("load ingested Tron transaction: %v", err)
 	}
 
-	// Two more blocks are already ingested above the transfer, so the
-	// confirmation task can satisfy the two-confirmation policy.
 	if err := tasksByName["canonical-tron-confirmation"](context.Background()); err != nil {
 		t.Fatalf("run Tron confirmation task: %v", err)
 	}
@@ -268,15 +245,11 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("Tron transaction state = %s, want confirmed", transaction.State)
 	}
 
-	// Provisioning is idempotent: a restart must not attempt to rewrite an
-	// immutable identity or allowlist revision.
 	if err := bundle.Provision(context.Background()); err != nil {
 		t.Fatalf("re-provision Tron runtime: %v", err)
 	}
 }
 
-// TestRuntimeIsDisabledByDefault proves a deployment that has not opted in
-// composes nothing at all, so an unconfigured Tron cannot start scanning.
 func TestRuntimeIsDisabledByDefault(t *testing.T) {
 	bundle, err := tronruntime.New(nil, nil, tronruntime.Network{}, tronruntime.Config{})
 	if err != nil || bundle != nil {
@@ -290,8 +263,6 @@ func TestRuntimeIsDisabledByDefault(t *testing.T) {
 	}
 }
 
-// TestRuntimeRefusesUnsafeConfiguration proves the relationships that can lose
-// money or stall the cursor are enforced at startup, not discovered mid-block.
 func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -323,8 +294,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		})
 	}
 
-	// An unrecognised network reference is refused too: a wrong CAIP-2 identity
-	// would be written to an immutable row.
 	_, err := tronruntime.New(db, node, tronruntime.Network{
 		BlockchainID: blockchainID, Reference: "0xdeadbeef",
 	}, testConfig("tron-runtime-test"))
@@ -333,7 +302,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	}
 }
 
-// TestRuntimeOwnsADistinctStream proves Tron and EVM cursors cannot collide.
 func TestRuntimeOwnsADistinctStream(t *testing.T) {
 	if chaintron.Stream == "live:evm:canonical:v1" {
 		t.Fatal("Tron shares the EVM canonical stream")
@@ -343,14 +311,6 @@ func TestRuntimeOwnsADistinctStream(t *testing.T) {
 	}
 }
 
-// TestProvisionRefusesANodeOnAnotherNetwork closes a fail-open that nothing else
-// on the path catches.
-//
-// A mainnet-configured deployment pointed at Nile — a copy-pasted node URL, or a
-// node restarted against the wrong network — would provision a mainnet CAIP-2
-// identity, ingest Nile's blocks into it, and credit testnet TRX as real
-// deposits. There is no error anywhere in that sequence, and the identity row is
-// immutable once written, so the check has to run BEFORE anything durable exists.
 func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -376,8 +336,6 @@ func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 		t.Fatal("a runtime that refused its node still contributed tasks")
 	}
 
-	// Nothing durable may survive the refusal. The CAIP-2 identity in particular
-	// is immutable, so writing it before the check would be unrecoverable.
 	for table, query := range map[string]string{
 		"runtime identity": `SELECT count(*) FROM chain_runtime_identities WHERE blockchain_id = ?`,
 		"checkpoint":       `SELECT count(*) FROM chain_sync_checkpoints WHERE blockchain_id = ?`,

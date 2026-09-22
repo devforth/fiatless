@@ -16,8 +16,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// preparedProvision is free of the observation type, so multi-network
-// provisioning can bundle scanners of different chains in one transaction.
 type preparedProvision struct {
 	index              int
 	identity           provisionIdentity
@@ -28,8 +26,6 @@ type preparedProvision struct {
 	finality           models.ChainFinality
 }
 
-// provisionIdentity is the non-generic view of a scanner that provisioning
-// needs.
 type provisionIdentity struct {
 	db                *gorm.DB
 	stream            string
@@ -37,8 +33,7 @@ type provisionIdentity struct {
 	allowlistRevision int64
 }
 
-// ProvisionScanner is implemented by every *Scanner[O]. Its methods are
-// unexported so only a real scanner in this package can be provisioned.
+// Unexported methods: only a real *Scanner can be provisioned.
 type ProvisionScanner interface {
 	provisionIdentity() provisionIdentity
 	prepareProvision(ctx context.Context, index int) (preparedProvision, error)
@@ -60,8 +55,6 @@ type preparedExistingCheckpoint struct {
 	header       BlockHeader
 }
 
-// ProvisionBoundary is the immutable H boundary a scanner will persist if
-// every admission gate succeeds.
 type ProvisionBoundary struct {
 	BlockchainID      uuid.UUID
 	Position          int64
@@ -69,19 +62,14 @@ type ProvisionBoundary struct {
 	AllowlistRevision int64
 }
 
-// ProvisionPreflight runs after every node boundary has been prepared and
-// before the shared checkpoint transaction starts.
+// Runs after every boundary is prepared, before the checkpoint transaction starts.
 type ProvisionPreflight func(context.Context, []ProvisionBoundary) error
 
-// ProvisionAll establishes every supplied scanner's H/H+1 handoff atomically;
-// node reads happen before the shared transaction begins. Results preserve
-// input order.
+// Node reads happen before the shared transaction; results keep input order.
 func ProvisionAll(ctx context.Context, scanners ...ProvisionScanner) ([]Result, error) {
 	return provisionAll(ctx, nil, scanners...)
 }
 
-// ProvisionAllWithPreflight is ProvisionAll plus one all-network admission
-// gate. A gate failure returns without starting the persistence transaction.
 func ProvisionAllWithPreflight(
 	ctx context.Context,
 	preflight ProvisionPreflight,
@@ -132,8 +120,7 @@ func provisionAll(
 	})
 	results := make([]Result, len(scanners))
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Every network lock in deterministic order before any mutation, so
-		// overlapping bundles cannot deadlock.
+		// Every network lock in a fixed order before any mutation, so overlapping bundles cannot deadlock.
 		for _, provision := range ordered {
 			lockKey := provision.identity.blockchainID.String() + ":" + provision.identity.stream
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", lockKey).Error; err != nil {
@@ -250,9 +237,8 @@ func (s *Scanner[O]) prepareProvision(ctx context.Context, index int) (preparedP
 		anchorHash = heads.Finalized.Hash
 	}
 	if heads.Safe == nil && heads.Finalized == nil {
-		// An observed-only head is provisional: anchoring exactly there would
-		// turn a one-block fork at bootstrap into an unrecoverable chain gap, so
-		// begin behind the accepted reorg window.
+		// An observed-only head is provisional: anchoring there turns a bootstrap fork into an
+		// unrecoverable gap, so start behind the reorg window.
 		taggedAnchor = false
 		if anchorPosition > s.config.MaxReorgDepth {
 			anchorPosition -= s.config.MaxReorgDepth

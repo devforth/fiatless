@@ -13,9 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// Identifiers are built from raw bytes and encoded the same way the chain does,
-// so a hand-typed literal that fails validation can never be mistaken for a
-// decoder bug.
 var (
 	payer      = mustAddress(0x01)
 	payee      = mustAddress(0x02)
@@ -24,9 +21,7 @@ var (
 	otherMint  = mustAddress(0xbb)
 )
 
-// Bytes are spread across the whole key so the base58 form carries mixed-case
-// letters; an all-zero-but-one key encodes to digits alone and would make the
-// case-sensitivity test vacuous.
+// Mixed-case base58 needs spread bytes; a mostly-zero key is all digits and the case test is vacuous.
 func fill(size int, seed byte) []byte {
 	raw := make([]byte, size)
 	for index := range raw {
@@ -52,8 +47,7 @@ func testDecoder(t *testing.T) (*Decoder, uuid.UUID, uuid.UUID) {
 	return decoder, nativeID, mintID
 }
 
-// transfer is a 1.5 SOL payment costing a 5000 lamport fee. The payer's on-chain
-// delta is therefore -1_500_005_000 and must decompose into exactly those two.
+// 1.5 SOL plus a 5000 lamport fee: the payer's -1_500_005_000 delta must decompose into both.
 func transfer() Observation {
 	return Observation{
 		Signature: testSignature(1), BlockHash: testBlockhash(1),
@@ -66,9 +60,6 @@ func transfer() Observation {
 	}
 }
 
-// TestDecodeSplitsFeeOutOfTheFeePayersDelta pins the money shape that the whole
-// decoder exists for: meta.fee is already inside account 0's balance delta, so
-// emitting both the raw delta and the fee would debit the payer twice.
 func TestDecodeSplitsFeeOutOfTheFeePayersDelta(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	decoded, err := decoder.Decode(transfer())
@@ -104,7 +95,6 @@ func TestDecodeSplitsFeeOutOfTheFeePayersDelta(t *testing.T) {
 		t.Fatalf("raw deltas = %s / %s, want the fee excluded from the payer's",
 			debit.RawAmount, credit.RawAmount)
 	}
-	// 9 decimals: 1_500_000_000 lamports is 1.5 SOL.
 	if debit.Amount.String() != "-1.5" || credit.Amount.String() != "1.5" {
 		t.Fatalf("display amounts = %s / %s", debit.Amount.String(), credit.Amount.String())
 	}
@@ -124,21 +114,15 @@ func TestDecodeSplitsFeeOutOfTheFeePayersDelta(t *testing.T) {
 		t.Fatalf("transaction fee = %v", decoded.RawFee)
 	}
 
-	// The invariant every balance reconstruction depends on: the sum of every
-	// effect for an address equals its true on-chain movement.
 	if total := sumRaw(t, decoded, payer); total != -1_500_005_000 {
 		t.Fatalf("payer effects sum to %d, want the on-chain delta -1500005000", total)
 	}
 }
 
-// TestDecodeFailedTransactionStillChargesItsFee pins Solana's distinctive rule:
-// a rejected transaction is rolled back except for the fee, which is real money
-// that left the payer.
 func TestDecodeFailedTransactionStillChargesItsFee(t *testing.T) {
 	decoder, nativeID, _ := testDecoder(t)
 	observation := transfer()
 	observation.Succeeded = false
-	// The rollback leaves only the fee: the payee is untouched.
 	observation.PostBalances = []uint64{2_999_995_000, 0}
 
 	decoded, err := decoder.Decode(observation)
@@ -160,9 +144,6 @@ func TestDecodeFailedTransactionStillChargesItsFee(t *testing.T) {
 	}
 }
 
-// TestDecodeAttributesLookupTableAccounts covers the v0 case the legacy scanner
-// gets wrong. Account 2 exists only in the address lookup table, and its credit
-// must land on its own address rather than on a static key or nowhere.
 func TestDecodeAttributesLookupTableAccounts(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
@@ -188,10 +169,6 @@ func TestDecodeAttributesLookupTableAccounts(t *testing.T) {
 	}
 }
 
-// TestDecodeSPLTransferCreditsTheOwner proves the choice that decides whether
-// SPL deposits are ever seen: a deposit wallet is an ed25519 pubkey, and its
-// tokens arrive in an associated token account whose address that pubkey never
-// equals. The effect must name the owner.
 func TestDecodeSPLTransferCreditsTheOwner(t *testing.T) {
 	decoder, _, mintID := testDecoder(t)
 	senderOwner, payeeOwner := payer, payee
@@ -234,15 +211,12 @@ func TestDecodeSPLTransferCreditsTheOwner(t *testing.T) {
 	if spl.Effects[0].ChainAssetID != mintID || spl.Effects[1].ChainAssetID != mintID {
 		t.Fatal("SPL transfer did not use the allowlisted mint's asset")
 	}
-	// 6 decimals for this mint, not the native 9.
 	if spl.Effects[0].Amount.String() != "-1" || spl.Effects[1].Amount.String() != "1" {
 		t.Fatalf("SPL display amounts = %s / %s",
 			spl.Effects[0].Amount.String(), spl.Effects[1].Amount.String())
 	}
 }
 
-// TestDecodeIgnoresUnallowlistedMints proves an arbitrary token cannot mint
-// canonical value into a project's ledger.
 func TestDecodeIgnoresUnallowlistedMints(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	owner := payee
@@ -268,9 +242,6 @@ func TestDecodeIgnoresUnallowlistedMints(t *testing.T) {
 	}
 }
 
-// TestDecodeNormalizesIdentifiersToHex proves base58 and 0x-hex spellings of one
-// signature land on the same identity. Two spellings would be two rows that can
-// never join.
 func TestDecodeNormalizesIdentifiersToHex(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	fromBase58, err := decoder.Decode(transfer())
@@ -300,9 +271,6 @@ func TestDecodeNormalizesIdentifiersToHex(t *testing.T) {
 	}
 }
 
-// TestNormalizeAddressDoesNotFoldCase pins the bug shape this repository has hit
-// repeatedly: base58 is case-significant, so a folded address is a string no
-// real address equals and every predicate over it matches nothing.
 func TestNormalizeAddressDoesNotFoldCase(t *testing.T) {
 	normalized, err := NormalizeAddress(payer)
 	if err != nil || normalized != payer {
@@ -317,14 +285,6 @@ func TestNormalizeAddressDoesNotFoldCase(t *testing.T) {
 	}
 }
 
-// TestTheSystemProgramIsAValidAccountKey is the regression test for a defect
-// that would have halted Solana ingestion on its first native transfer.
-//
-// The all-zero pubkey base58-encodes to "11111111111111111111111111111111",
-// which is the System Program — an account key in EVERY SOL transfer, not an
-// invalid address. Rejecting it made accounts() fail on every transfer, and a
-// decode failure stops the scanner without advancing its cursor, so the lane
-// would have halted immediately and stayed halted.
 func TestTheSystemProgramIsAValidAccountKey(t *testing.T) {
 	const systemProgram = "11111111111111111111111111111111"
 	normalized, err := NormalizeAddress(base58.Encode(make([]byte, 32)))
@@ -334,8 +294,6 @@ func TestTheSystemProgramIsAValidAccountKey(t *testing.T) {
 	if normalized != systemProgram {
 		t.Fatalf("System Program normalized to %q, want %q", normalized, systemProgram)
 	}
-	// And it must survive a whole decode, because that is where it actually
-	// appears: as one of the account keys of an ordinary transfer.
 	decoder, _, _ := testDecoder(t)
 	observation := transfer()
 	observation.AccountKeys = append(observation.AccountKeys, systemProgram)
@@ -346,8 +304,6 @@ func TestTheSystemProgramIsAValidAccountKey(t *testing.T) {
 	if decodeErr != nil {
 		t.Fatalf("a transfer carrying the System Program failed to decode: %v", decodeErr)
 	}
-	// A program holds no lamports across a transfer, so its zero delta must
-	// produce no effect rather than a zero-amount one.
 	for _, event := range decoded.Events {
 		for _, effect := range event.Effects {
 			if effect.Address == systemProgram {
@@ -357,8 +313,6 @@ func TestTheSystemProgramIsAValidAccountKey(t *testing.T) {
 	}
 }
 
-// TestDecodeRejectsInconsistentObservations pins the refusals. Each would
-// otherwise write a wrong or unattributable amount into the ledger.
 func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	owner := payee
@@ -430,8 +384,6 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 	}
 }
 
-// TestNewDecoderRejectsAmbiguousConfiguration proves one chain asset cannot be
-// claimed twice and that the native scale cannot be misconfigured.
 func TestNewDecoderRejectsAmbiguousConfiguration(t *testing.T) {
 	native := Asset{ChainAssetID: uuid.New(), Decimals: nativeDecimals}
 	shared := uuid.New()
@@ -468,10 +420,7 @@ func TestNewDecoderRejectsAmbiguousConfiguration(t *testing.T) {
 	}
 }
 
-// TestNormalizeSignatureBase58Vectors pins the base58 side of decodeHash with
-// vectors produced by the implementation in use when the test was written, so
-// a swap of the base58 library is held to byte-identical output. A signature
-// is RAW base58 of 64 bytes: no checksum, leading zero bytes spelled as '1'.
+// Pinned vectors: a base58 library swap must stay byte-identical (raw, no checksum, zeros as '1').
 func TestNormalizeSignatureBase58Vectors(t *testing.T) {
 	for _, v := range []struct{ name, base58, hex string }{
 		{"ascending bytes",
@@ -508,17 +457,13 @@ func TestNormalizeSignatureBase58Vectors(t *testing.T) {
 		})
 	}
 
-	// Addresses take the 32-byte path through the same library; a key with two
-	// leading zero bytes pins that its '1' prefix survives normalization.
+	// Two leading zero bytes: the '1' prefix must survive normalization.
 	const leadingZeros = "11CiMQsCUhqABwwLyCFeX2iPnBZX3s28dUUCBrirhs"
 	if got, err := NormalizeAddress(leadingZeros); err != nil || got != leadingZeros {
 		t.Fatalf("NormalizeAddress(%q) = %q, %v", leadingZeros, got, err)
 	}
 }
 
-// sumRaw totals every raw effect amount the decoder emitted for one address,
-// across events and effect kinds. That total is what a balance reconstruction
-// would apply, so it is the number that must equal the on-chain delta.
 func sumRaw(t *testing.T, decoded scan.DecodedTransaction, address string) int64 {
 	t.Helper()
 	total := int64(0)

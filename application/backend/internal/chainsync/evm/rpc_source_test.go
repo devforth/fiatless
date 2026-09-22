@@ -44,7 +44,6 @@ func (f *fakeRPC) HeaderByNumber(_ context.Context, number *big.Int) (*types.Hea
 	if number != nil {
 		key = number.String()
 	} else {
-		// The latest header is the one at the node's head.
 		f.latestHeaderCalls.Add(1)
 	}
 	if err := f.headerErrs[key]; err != nil {
@@ -79,8 +78,6 @@ func (f *fakeRPC) TransactionByHash(_ context.Context, hash common.Hash) (*types
 	return transaction, f.pending[hash], nil
 }
 
-// blockOnlyRPC is a node that can walk blocks but cannot answer by hash. It
-// exists to prove the by-hash path refuses rather than degrades.
 type blockOnlyRPC struct{ inner *fakeRPC }
 
 func (r blockOnlyRPC) BlockNumber(ctx context.Context) (uint64, error) {
@@ -137,9 +134,7 @@ func newRPCSourceFixture(t *testing.T) rpcSourceFixture {
 	header := &types.Header{
 		ParentHash: common.HexToHash("0x1111"),
 		Number:     big.NewInt(50),
-		// Zero, not nil: the header round-trips through the node's JSON in
-		// the raw-path tests, and nil marshals as the null go-ethereum refuses.
-		// The hash is the same either way.
+		// Zero, not nil: nil marshals as null, which go-ethereum refuses on the raw path.
 		Difficulty: new(big.Int),
 		GasLimit:   30_000_000,
 		Time:       1_720_000_000,
@@ -272,9 +267,6 @@ func TestRPCSourceDoesNotSkipMissingOrMismatchedReceipts(t *testing.T) {
 		}
 	})
 
-	// A failed receipt may carry logs (Polygon's bor emits LogFeeTransfer on
-	// every transaction, reverted or not); they are not observations, and the
-	// fee still is.
 	t.Run("failed receipt logs are not carried", func(t *testing.T) {
 		fixture := newRPCSourceFixture(t)
 		fixture.receipt.Status = types.ReceiptStatusFailed
@@ -289,10 +281,6 @@ func TestRPCSourceDoesNotSkipMissingOrMismatchedReceipts(t *testing.T) {
 	})
 }
 
-// The observed head is one read. It used to be two, eth_blockNumber and then
-// the header at that number, which cost the scanner a second token wait on
-// every head read and, behind a provider pool, could pair a number from one
-// backend with a header from another. The latest header carries both.
 func TestTheObservedHeadIsOneRead(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	heads, err := fixture.source(t).Heads(context.Background())
@@ -378,14 +366,6 @@ func TestCompleteFeeAtomicIncludesBlobFee(t *testing.T) {
 	}
 }
 
-// TestTransactionByHashEqualsTheBlockWalkObservation is the convergence proof
-// the historical importer depends on.
-//
-// History reads one transaction by hash; the live scanner reads the same
-// transaction while walking its block. If those two paths could produce
-// different observations, the same transfer would land twice with two amounts
-// and only a reconciliation would notice. They are the same struct here, field
-// for field, because both go through one builder.
 func TestTransactionByHashEqualsTheBlockWalkObservation(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	source := fixture.source(t)
@@ -466,9 +446,7 @@ func TestTransactionByHashRefusesEvidenceItCannotProve(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newRPCSourceFixture(t)
-			// The hash is read BEFORE the fixture is broken: each fixture signs
-			// with a fresh key, so a hash borrowed from another one would make
-			// every case fail for the same uninteresting reason.
+			// Read the hash before breaking the fixture: each fixture signs with a fresh key.
 			hash := strings.ToLower(fixture.tx.Hash().Hex())
 			test.arrange(t, fixture)
 			evidence, err := fixture.source(t).TransactionByHash(context.Background(), hash)
@@ -485,9 +463,6 @@ func TestTransactionByHashRefusesEvidenceItCannotProve(t *testing.T) {
 	}
 }
 
-// TestTransactionByHashRefusesANodeThatCannotAnswerIt keeps the capability
-// honest: a node without eth_getTransactionByHash returns an error, never a
-// zero-valued observation that would decode into no effects at all.
 func TestTransactionByHashRefusesANodeThatCannotAnswerIt(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	source, err := NewRPCSource(blockOnlyRPC{inner: fixture.rpc}, RPCSourceConfig{ChainID: fixture.chainID})
@@ -499,8 +474,6 @@ func TestTransactionByHashRefusesANodeThatCannotAnswerIt(t *testing.T) {
 	); !errors.Is(err, ErrTransactionByHashUnsupported) {
 		t.Fatalf("block-only node error = %v, want ErrTransactionByHashUnsupported", err)
 	}
-	// The same node still scans blocks, so this is a missing capability and not
-	// a broken node.
 	if _, err := source.Block(context.Background(), 50); err != nil {
 		t.Fatalf("block walk on a block-only node: %v", err)
 	}

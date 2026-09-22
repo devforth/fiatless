@@ -1,6 +1,3 @@
-// Package runtimeassets loads one immutable EVM decoder configuration from
-// PostgreSQL: the ERC-20 token binding and the concrete decoder over the
-// shared chainsync/runtimeassets loader.
 package runtimeassets
 
 import (
@@ -19,15 +16,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// Snapshot is the exact allowlist revision consumed by one live scanner and its
-// bounded-history adapters.
 type Snapshot struct {
 	Revision int64
 	Native   chainevm.Asset
 	Tokens   map[string]chainevm.Asset
 }
 
-// Decoder returns an immutable pure decoder for this snapshot.
 func (s Snapshot) Decoder() (*chainevm.Decoder, error) {
 	if s.Revision <= 0 {
 		return nil, errors.New("EVM runtime asset snapshot has no positive revision")
@@ -35,8 +29,7 @@ func (s Snapshot) Decoder() (*chainevm.Decoder, error) {
 	return chainevm.NewDecoder(s.Native, s.Tokens)
 }
 
-// Load selects the newest activated revision and validates every manifest
-// entry against its chain_assets row; an unknown standard fails closed.
+// An unknown token standard fails closed.
 func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	loaded, err := shared.Load(ctx, db, blockchainID, erc20Binding())
 	if err != nil {
@@ -50,9 +43,7 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 	return snapshot, nil
 }
 
-// Binding exposes this chain's ERC-20 key derivation (lowercase contract
-// address, what the decoder matches logs against) to asset admission, so an
-// admitted asset is keyed by the rule the runtime loader finds it with.
+// Admission must key assets by the rule the loader finds them with (lowercase contract).
 func Binding() shared.TokenBinding { return erc20Binding() }
 
 func erc20Binding() shared.TokenBinding {

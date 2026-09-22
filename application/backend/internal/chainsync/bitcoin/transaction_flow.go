@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-// TransactionFlow is the node's complete vin/vout, including entries that do
-// not create ledger effects (coinbase, zero values and scripts without an address).
 type TransactionFlow struct {
 	Inputs  []TransactionInput  `json:"inputs"`
 	Outputs []TransactionOutput `json:"outputs"`
@@ -42,9 +40,7 @@ type flowTransaction struct {
 	BlockHash string `json:"blockhash"`
 }
 
-// TransactionFlow reads only an already indexed transaction in its persisted
-// inclusion block. A block hint avoids requiring txindex or choosing a new
-// inclusion by height after a reorg. No node response is returned verbatim.
+// The block hint avoids needing txindex and never re-picks the inclusion by height after a reorg.
 func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash string) (TransactionFlow, error) {
 	txHash, err := normalizeHash("transaction id", txHash)
 	if err != nil {
@@ -76,8 +72,7 @@ func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash stri
 		partial = &flow
 	}
 
-	// Older nodes may support the scanner's verbosity-3 block read but not
-	// getrawtransaction verbosity 2. It can also supply missing undo data.
+	// Older nodes lack getrawtransaction verbosity 2; the verbosity-3 block also fills missing prevouts.
 	raw, err = c.Block(ctx, strings.TrimPrefix(blockHash, "0x"), blockVerbosity)
 	if err != nil {
 		if partial != nil {

@@ -1,6 +1,3 @@
-// Package runtime is Tron's canonical ingestion: the shared runtime in
-// chainsync/runtime over a Tron gRPC node, plus the bounded history lane Tron
-// composes inside the runtime because its adapter needs the live decoder.
 package runtime
 
 import (
@@ -21,48 +18,37 @@ import (
 	"gorm.io/gorm"
 )
 
-// Tron's published network identifiers (the last four bytes of each genesis
-// block id) are this runtime's CAIP-2 references.
+// CAIP-2 references: the last four bytes of each network's genesis block id.
 const (
 	MainnetReference = "0x2b6653dc"
 	NileReference    = "0xcd8690dc"
 	ShastaReference  = "0x94a9059e"
 
-	// Namespace is Tron's CAIP-2 namespace.
-	Namespace = "tron"
-	// NativeDecimals is TRX's scale: 1 TRX is 1_000_000 SUN.
+	Namespace      = "tron"
 	NativeDecimals = 6
 
 	provider = "tron-grpc"
 )
 
-// Config is the deployment-owned part of this runtime; the schedule is fixed
-// in shared().
 type Config struct {
-	// Enabled gates the whole runtime; the composition root refuses false.
+	// The composition root refuses false.
 	Enabled bool `env:"TRON_CANONICAL_ENABLED, default=true"`
-	// Owner identifies this replica in the scanner lease.
-	Owner string
+	Owner   string
 	// Tron's SR consensus solidifies a block after roughly 19 confirmations.
 	RequiredConfirmations int64 `env:"TRON_CANONICAL_CONFIRMATIONS, default=25"`
 	// A fork deeper than this is an incident, not a reorg.
 	MaxReorgDepth uint64 `env:"TRON_CANONICAL_MAX_REORG_DEPTH, default=64"`
 
-	// HistoryMaximumAttempts is the retry budget of one wallet's history job.
 	HistoryMaximumAttempts int `env:"TRON_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	History                historybackfill.Config
 }
 
-// shared fixes the schedule.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
 		ScannerPollInterval: 3 * time.Second, ScannerDrainTimeout: 60 * time.Second,
 		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 5 * time.Minute,
-		// 60 blocks per cycle: with the prefetch a block costs ~0.24 s of
-		// commit time (Nile, 2026-09-15), and the 3 s pause between cycles was
-		// a quarter of the catch-up time at 25. Sixty stays inside the 60 s
-		// drain timeout even at the pre-prefetch 0.6 s per block.
+		// 60 steps must fit the 60 s drain timeout even at 0.6 s per block without the prefetch.
 		LiveDrainMaxSteps:        60,
 		LivePrefetchDepth:        8,
 		ConfirmationPollInterval: 5 * time.Second, ConfirmationTimeout: 60 * time.Second,
@@ -71,32 +57,25 @@ func (c Config) shared() chainruntime.Config {
 	}
 }
 
-// Network is the single Tron network this runtime serves. TRC-20 assets are
-// admitted, not provisioned here.
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
 
-	// Signer is the custody identity recorded immutably in
-	// chain_signer_bindings; nil means deposit-only.
+	// nil means deposit-only.
 	Signer *provisioning.SignerBinding
 
-	// HistoryDiscovery answers "which blocks has this address appeared in".
-	// Nil composes no history lane, which leaves every wallet 'pending' and
-	// therefore never sweepable.
+	// nil composes no history lane: every wallet stays 'pending' and is never swept.
 	HistoryDiscovery historytron.Discovery
 }
 
-// Bundle is immutable after construction.
 type Bundle = chainruntime.Bundle[tron.Observation]
 
 var (
-	ErrDisabled = chainruntime.ErrDisabled
-	// ErrNetworkMismatch means the node is not serving this runtime's network.
+	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("Tron node serves a different network")
 )
 
-// New composes the runtime. It returns (nil, nil) when the runtime is disabled.
+// New returns (nil, nil) when the runtime is disabled.
 func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, error) {
 	if !config.Enabled {
 		return nil, nil
@@ -129,9 +108,7 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 	return bundle, nil
 }
 
-// loadAssets builds the decoder pinned to the activated allowlist revision
-// and, when a discovery source is configured, the history lane against the
-// same decoder.
+// The scanner and the history lane must share this one decoder.
 func loadAssets(
 	ctx context.Context, db *gorm.DB, blocks historytron.BlockSource, network Network, config Config,
 ) (chainruntime.Assets[tron.Observation], error) {
@@ -153,8 +130,6 @@ func loadAssets(
 	}, nil
 }
 
-// composeHistory builds the bounded history lane; a nil discovery composes
-// nothing.
 func composeHistory(
 	db *gorm.DB, blocks historytron.BlockSource, decoder *tron.Decoder, network Network, config Config,
 ) (*chainruntime.History, error) {
@@ -179,8 +154,6 @@ func composeHistory(
 	})
 }
 
-// verifyGenesis refuses a node whose genesis block id does not end in this
-// runtime's network identifier.
 func verifyGenesis(ctx context.Context, rpc tron.RPC, reference string) error {
 	block, err := rpc.GetBlockByNum(ctx, 0)
 	if err != nil {

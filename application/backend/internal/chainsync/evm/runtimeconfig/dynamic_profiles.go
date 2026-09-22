@@ -26,9 +26,7 @@ var (
 	dynamicEnvNamePattern     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
 )
 
-// DynamicEVMMetaV1 is the durable, secret-free admission record for one
-// database-configured EVM network. Endpoint details and environment-variable
-// names belong to the deployment-owned profile catalog, not this DB record.
+// Secret-free: endpoints and env names live in the deployment's profile catalog, never here.
 type DynamicEVMMetaV1 struct {
 	SchemaVersion  int    `json:"schema_version"`
 	Environment    string `json:"environment"`
@@ -95,9 +93,7 @@ type ResolvedDynamicProfiles struct {
 	Indexer ResolvedDynamicIndexerProfile
 }
 
-// DynamicProfileCatalog binds every selectable identifier to deployment-owned
-// endpoint and custody references. Only the selected profiles resolve secrets;
-// an unused stale profile cannot disable unrelated networks.
+// Only selected profiles resolve secrets, so a stale unused profile cannot break other networks.
 type DynamicProfileCatalog struct {
 	allowPrivate bool
 	signers      map[string]DynamicSignerProfileConfig
@@ -170,9 +166,7 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 	return catalog, nil
 }
 
-// Resolve proves that all selected profiles exist, belong to the process
-// environment, bind the same EIP-155 identity, and have resolvable secrets.
-// Errors identify only profile IDs, never env names or values.
+// Errors name only profile IDs, never env names or values.
 func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signerID, nodeID, indexerID string) (ResolvedDynamicProfiles, error) {
 	if c == nil || !validDynamicEnvironment(environment) || chainID <= 0 {
 		return ResolvedDynamicProfiles{}, errors.New("dynamic EVM profile resolution requires a catalog, environment, and positive chain ID")
@@ -263,9 +257,7 @@ const (
 	DynamicServiceIndexer
 )
 
-// ValidateDynamicServiceURL applies one shared route/startup URL policy. The
-// catalog is deployment-owned, which removes database-selected SSRF targets;
-// literal private addresses still require an explicit deployment override.
+// Literal private addresses still need an explicit deployment override (SSRF).
 func ValidateDynamicServiceURL(raw, environment string, allowPrivate bool, kind DynamicServiceKind) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" {

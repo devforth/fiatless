@@ -1,6 +1,3 @@
-// Package runtime is Bitcoin's canonical ingestion: the shared runtime in
-// chainsync/runtime over Bitcoin Core, plus the startup question no other
-// chain asks: can this node serve prevouts?
 package runtime
 
 import (
@@ -23,8 +20,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Bitcoin's CAIP-2 references are the first 32 hex characters of each
-// network's genesis block hash (bip122).
+// CAIP-2 references are the first 32 hex characters of each network's genesis hash (bip122).
 const (
 	MainnetReference  = "000000000019d6689c085ae165831e93"
 	Testnet3Reference = "000000000933ea01ad0ee984209779ba"
@@ -32,44 +28,29 @@ const (
 	SignetReference   = "00000008819873e925422c1ff0f99f7c"
 	RegtestReference  = "0f9188f13cb7b2c71f2a335e3a4fc328"
 
-	// Namespace is Bitcoin's CAIP-2 namespace.
-	Namespace = "bip122"
-	// NativeDecimals is BTC's scale: 1 BTC is 10^8 satoshis.
+	Namespace      = "bip122"
 	NativeDecimals = 8
-	// Provider records which kind of node produced a checkpoint.
-	Provider = "bitcoin-core"
+	Provider       = "bitcoin-core"
 )
 
-// NodeRPC is the scanner's read methods plus the startup-only capability
-// report that proves the node can serve prevouts.
 type NodeRPC interface {
 	bitcoin.RPC
 	bitcoin.ChainInfoRPC
 }
 
-// Config is the deployment-owned part of this runtime; the schedule is fixed
-// in shared().
 type Config struct {
-	// Enabled gates the whole runtime; the composition root refuses false.
-	Enabled bool `env:"BITCOIN_CANONICAL_ENABLED, default=true"`
-	// Owner identifies this replica in the scanner lease.
-	Owner string
-	// Six is Bitcoin's conventional finality; depth is the only finality it has.
+	// The composition root refuses false.
+	Enabled               bool `env:"BITCOIN_CANONICAL_ENABLED, default=true"`
+	Owner                 string
 	RequiredConfirmations int64 `env:"BITCOIN_CANONICAL_CONFIRMATIONS, default=6"`
-	// MaxReorgDepth must stay BELOW RequiredConfirmations (New enforces it): a
-	// confirmed coin is already in the spendable set, possibly reserved, signed
-	// or spent, which no rewind can undo.
+	// Below RequiredConfirmations: a confirmed coin may already be spent, which no rewind undoes.
 	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=5"`
 
-	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
-	// past it the wallet is marked failed and never becomes sweepable, and on
-	// Bitcoin an unswept coin is never spendable by any withdrawal.
+	// Past it the wallet is failed and never swept; an unswept Bitcoin coin never funds a withdrawal.
 	HistoryMaximumAttempts int `env:"BITCOIN_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
 	History                historybackfill.Config
 }
 
-// shared fixes the schedule around a ten-minute block target; a verbosity-3
-// mainnet block is tens of megabytes, so ten drain steps is a catch-up budget.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
@@ -83,39 +64,27 @@ func (c Config) shared() chainruntime.Config {
 	}
 }
 
-// Network is the single Bitcoin network this runtime serves. Bitcoin has
-// exactly one asset, which the seeder provisions.
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
 
-	// Signer is the custody identity recorded immutably in
-	// chain_signer_bindings; nil means deposit-only.
-	Signer *provisioning.SignerBinding
-	// SweepEnabled makes the native asset eligible for consolidation.
+	// nil means deposit-only.
+	Signer       *provisioning.SignerBinding
 	SweepEnabled bool
 
-	// HistoryDiscovery answers "which blocks touched this address" — Core has
-	// no address index, so it is an Esplora instance. Their contents are read
-	// through this runtime's own node source and decoder, so the index cannot
-	// describe a satoshi that reaches the ledger. A nil discovery composes no
-	// history lane, and on Bitcoin that means no coin is ever swept into the
-	// treasury and no withdrawal can be paid.
+	// Esplora only says which blocks touched an address; the node supplies their contents.
+	// nil composes no history lane: no coin is ever swept and no withdrawal can be paid.
 	HistoryDiscovery historybitcoin.Discovery
 }
 
-// Bundle is immutable after construction except for what an allowlist
-// adoption swaps: the scanner's decoder and the history lane.
 type Bundle = chainruntime.Bundle[bitcoin.Observation]
 
 var (
-	ErrDisabled = chainruntime.ErrDisabled
-	// ErrNetworkMismatch means the node serves a different network; signet
-	// blocks ingested under a mainnet identity look exactly like real deposits.
+	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("Bitcoin node serves a different network")
 )
 
-// New composes the runtime. It returns (nil, nil) when the runtime is disabled.
+// New returns (nil, nil) when the runtime is disabled.
 func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, error) {
 	if !config.Enabled {
 		return nil, nil
@@ -155,10 +124,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	return bundle, nil
 }
 
-// LoadAssets builds the decoder pinned to the activated allowlist revision and
-// the history lane against that same decoder. The bundle runs it at Provision
-// and again at every allowlist adoption; Bitcoin admits no tokens, so what this
-// keeps in step is the ONE decoder every lane attributes blocks with.
+// The scanner and the history lane must share this one decoder.
 func LoadAssets(
 	ctx context.Context, db *gorm.DB, blocks historybitcoin.BlockSource,
 	network Network, config Config,
@@ -181,9 +147,6 @@ func LoadAssets(
 	}, nil
 }
 
-// composeHistory builds the bounded history lane; a nil discovery composes
-// nothing. Bitcoin's page writer also tells the UTXO lane it owes outpoints
-// below its monotonic cursor, in the same transaction.
 func composeHistory(
 	db *gorm.DB, blocks historybitcoin.BlockSource, decoder *bitcoin.Decoder,
 	network Network, config Config,
@@ -206,14 +169,11 @@ func composeHistory(
 	})
 }
 
-// node answers the two startup questions the scanner's Source cannot.
 type node struct {
 	rpc       NodeRPC
 	reference string
 }
 
-// verifyGenesis refuses a node whose genesis hash does not start with this
-// runtime's CAIP-2 reference.
 func (n node) verifyGenesis(ctx context.Context) error {
 	hash, err := n.rpc.BlockHash(ctx, 0)
 	if err != nil {
@@ -226,9 +186,7 @@ func (n node) verifyGenesis(ctx context.Context) error {
 	return nil
 }
 
-// preflightPrevouts proves the node can serve `getblock ... 3` over the range
-// this checkpoint is about to scan, at the one moment the resume position is
-// known and no checkpoint has been written.
+// Runs once the resume position is known and before any checkpoint is written.
 func (n node) preflightPrevouts(ctx context.Context, boundaries []scan.ProvisionBoundary) error {
 	for _, boundary := range boundaries {
 		if boundary.Position < 0 {

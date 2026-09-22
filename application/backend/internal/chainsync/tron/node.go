@@ -8,9 +8,7 @@ import (
 	core "fiatless/pkg/proto/tron/core"
 )
 
-// NodeRPC adapts the deployment's Tron gRPC client to the scanner's RPC
-// boundary through the error-returning calls: a swallowed RPC error looks
-// exactly like an empty block.
+// Uses the error-returning calls: a swallowed RPC error looks exactly like an empty block.
 type NodeRPC struct {
 	client *trongrpc.TronClient
 }
@@ -33,5 +31,4 @@ func (n *NodeRPC) GetTransactionInfoByBlockNum(
 	return n.client.CanonicalTransactionInfoByBlockNum(ctx, number)
 }
 
-// NodeRPC must satisfy the scanner's source boundary.
 var _ RPC = (*NodeRPC)(nil)

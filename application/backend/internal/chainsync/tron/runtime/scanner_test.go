@@ -20,11 +20,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// This is the proof that the canonical ingestion lane is genuinely
-// chain-neutral: a second chain reaches durable canonical rows by supplying
-// only a Source and a Decoder, with no scanner, lease, cursor or reorg code of
-// its own.
-
 type tronTestSource struct {
 	heads   scan.Heads
 	headers map[uint64]scan.BlockHeader
@@ -179,14 +174,10 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 	}
 }
 
-// TestTronScannerIngestsCanonicalTransferOnSharedMachinery proves a Tron block
-// reaches canonical transactions, events and signed effects through the shared
-// scanner, with the fee posted separately from the principal.
 func TestTronScannerIngestsCanonicalTransferOnSharedMachinery(t *testing.T) {
 	fixture := newTronScannerFixture(t)
 	sender, payee := tronTestAddress(0x11), tronTestAddress(0x22)
-	// The scanner stores only transactions a tracked address takes part in;
-	// the payee is this deployment's treasury.
+	// The scanner stores only tracked-address transactions.
 	if err := fixture.db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: fixture.blockchainID, MainWallet: payee}).Error; err != nil {
 		t.Fatalf("seed the treasury: %v", err)
 	}
@@ -220,7 +211,6 @@ func TestTronScannerIngestsCanonicalTransferOnSharedMachinery(t *testing.T) {
 	if transaction.SenderAddress == nil || *transaction.SenderAddress != sender {
 		t.Fatalf("canonical sender = %v, want %s", transaction.SenderAddress, sender)
 	}
-	// RawFee is the atomic integer, matching the raw amount on every effect.
 	if transaction.RawFee == nil || *transaction.RawFee != "1100" {
 		t.Fatalf("canonical raw fee = %v", transaction.RawFee)
 	}
@@ -247,8 +237,6 @@ func TestTronScannerIngestsCanonicalTransferOnSharedMachinery(t *testing.T) {
 		t.Fatalf("canonical effects = %#v, want debit, credit and fee", effects)
 	}
 
-	// The principal must net to zero across the two balance effects, and the
-	// fee must be its own signed debit on the sender.
 	var principalDebit, principalCredit, feeDebit int
 	for _, effect := range effects {
 		switch {
@@ -270,8 +258,6 @@ func TestTronScannerIngestsCanonicalTransferOnSharedMachinery(t *testing.T) {
 	}
 }
 
-// TestTronScannerRewindsItsOwnFork proves the shared reorg machinery works for
-// Tron without Tron supplying any of it.
 func TestTronScannerRewindsItsOwnFork(t *testing.T) {
 	fixture := newTronScannerFixture(t)
 	orphanedHash, canonicalHash := tronTestHash(20), tronTestHash(21)
@@ -285,7 +271,6 @@ func TestTronScannerRewindsItsOwnFork(t *testing.T) {
 		t.Fatalf("commit pre-fork Tron block: %v", err)
 	}
 
-	// The node now reports a different block 2 and a block 3 on top of it.
 	fixture.source.setBlock(scan.BlockEnvelope[tron.Observation]{
 		Position: 2, Hash: canonicalHash, ParentHash: tronTestHash(1),
 		BlockTime: time.Now().UTC(),
@@ -315,8 +300,6 @@ func TestTronScannerRewindsItsOwnFork(t *testing.T) {
 	}
 }
 
-// TestTronScannerUsesItsOwnStream proves the two chains' cursors cannot collide:
-// each owns a distinct durable stream on the same table.
 func TestTronScannerUsesItsOwnStream(t *testing.T) {
 	fixture := newTronScannerFixture(t)
 	var checkpoint models.ChainSyncCheckpoint

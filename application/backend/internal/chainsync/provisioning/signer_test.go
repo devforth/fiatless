@@ -14,8 +14,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// networkFixture is the minimum a network needs to exist before provisioning:
-// a coin, a chain that names it native, and a blockchain.
 func networkFixture(t *testing.T) (*gorm.DB, uuid.UUID) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -59,11 +57,6 @@ func testnetBinding() *provisioning.SignerBinding {
 	}
 }
 
-// TestATestnetBindingIsActivated is the gap this closes. Before it, nothing in
-// production wrote chain_signer_bindings for Tron, Bitcoin, Solana or XRPL —
-// and that table is an INNER JOIN in withdrawal admission, so every withdrawal
-// on those chains failed as "not admitted", the same error an allowlist miss
-// produces.
 func TestATestnetBindingIsActivated(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	if err := provisioning.Seed(context.Background(), db,
@@ -82,9 +75,6 @@ func TestATestnetBindingIsActivated(t *testing.T) {
 	if binding.CoinType != 195 || binding.DerivationScheme != "bip44" {
 		t.Fatalf("bound coin type %d scheme %q", binding.CoinType, binding.DerivationScheme)
 	}
-	// The schema requires activated_at >= created_at. Both come from the
-	// DATABASE clock; an app clock a second behind writes a row the CHECK
-	// refuses, intermittently and only under skew.
 	if binding.ActivatedAt.Before(binding.CreatedAt) {
 		t.Fatalf("activated_at %s precedes created_at %s",
 			binding.ActivatedAt, binding.CreatedAt)
@@ -98,11 +88,6 @@ func TestATestnetBindingIsActivated(t *testing.T) {
 	}
 }
 
-// TestMainnetRefusesToInventABinding. chain_signer_bindings is immutable by
-// trigger and keyed on blockchain_id, so writing it is a one-way door: a wrong
-// address permanently binds the network to funds this deployment may not
-// control, and the only recovery is a new blockchain UUID. Production custody
-// is a reviewed act, never something a process does because it booted.
 func TestMainnetRefusesToInventABinding(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	binding := testnetBinding()
@@ -120,13 +105,6 @@ func TestMainnetRefusesToInventABinding(t *testing.T) {
 	}
 }
 
-// TestAChangedCustodyIdentityIsRefused is the alarm that matters most.
-//
-// The usual cause is a changed wallet mnemonic. The stored address is where the
-// funds actually ARE; a process configured with different key material would
-// issue deposit addresses nobody holds keys for. Every field is compared, not
-// just the address: a move to a different custody system would derive the same
-// address only by coincidence.
 func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	if err := provisioning.Seed(context.Background(), db,
@@ -159,8 +137,6 @@ func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 		}
 	}
 
-	// And the original binding is untouched — the row is the record of where
-	// funds are and must never be rewritten.
 	var binding models.ChainSignerBinding
 	if err := db.First(&binding, "blockchain_id = ?", blockchainID).Error; err != nil {
 		t.Fatalf("load the binding: %v", err)
@@ -170,9 +146,7 @@ func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 	}
 }
 
-// TestANetworkWithoutASignerIsDepositOnly. EVM provisions its own binding
-// through the dynamic-network path, and a deposit-only network needs none, so a
-// nil Signer must stay valid rather than becoming a required field.
+// A nil Signer must stay valid: EVM binds elsewhere and deposit-only networks need none.
 func TestANetworkWithoutASignerIsDepositOnly(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	if err := provisioning.Seed(context.Background(), db,
@@ -186,22 +160,11 @@ func TestANetworkWithoutASignerIsDepositOnly(t *testing.T) {
 	}
 }
 
-// TestSweepEnabledIsProvisionedAndReconciled.
-//
-// chain_asset_states.sweep_enabled defaults to false and every sweep claim query
-// requires it, and it has no other writer — no admin surface, no API. Before
-// this, the entire EVM/Tron consolidation engine could never select a row: a
-// lane that ran its full schedule and consolidated nothing, forever, which is
-// indistinguishable from a lane with nothing to do.
-//
-// The reconcile half matters as much as the create half. Provisioning uses
-// check-then-insert, so an existing row is left alone — a deployment that turned
-// sweeping on after its first boot would have kept sweep_enabled = false.
+// Check-then-insert alone would keep sweep_enabled false if sweeping is enabled after first boot.
 func TestSweepEnabledIsProvisionedAndReconciled(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
 
-	// First boot with sweeping off.
 	if err := provisioning.Seed(context.Background(), db,
 		[]provisioning.Network{networkWith(blockchainID, nil, false)}, "test-owner"); err != nil {
 		t.Fatalf("seed with sweeping off: %v", err)
@@ -210,8 +173,6 @@ func TestSweepEnabledIsProvisionedAndReconciled(t *testing.T) {
 		t.Fatal("sweeping was enabled without being asked for")
 	}
 
-	// The operator turns it on and restarts. This is the case check-then-insert
-	// would have missed.
 	if err := provisioning.Seed(context.Background(), db,
 		[]provisioning.Network{networkWith(blockchainID, nil, true)}, "test-owner"); err != nil {
 		t.Fatalf("re-seed with sweeping on: %v", err)
@@ -221,7 +182,6 @@ func TestSweepEnabledIsProvisionedAndReconciled(t *testing.T) {
 			"the lane would run and select nothing")
 	}
 
-	// And back off again — the flag tracks configuration in both directions.
 	if err := provisioning.Seed(context.Background(), db,
 		[]provisioning.Network{networkWith(blockchainID, nil, false)}, "test-owner"); err != nil {
 		t.Fatalf("re-seed with sweeping off: %v", err)
@@ -231,9 +191,7 @@ func TestSweepEnabledIsProvisionedAndReconciled(t *testing.T) {
 	}
 }
 
-// TestAnInvalidBindingIsRefusedBeforeItReachesTheSchema. The CHECK constraints
-// would catch these, but the error would name a constraint rather than the
-// field, on a table whose name explains nothing about custody configuration.
+// The CHECKs would catch these too, but name a constraint instead of the field.
 func TestAnInvalidBindingIsRefusedBeforeItReachesTheSchema(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	for name, mutate := range map[string]func(*provisioning.SignerBinding){

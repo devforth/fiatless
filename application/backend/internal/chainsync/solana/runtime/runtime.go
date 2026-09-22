@@ -1,8 +1,3 @@
-// Package runtime is Solana's canonical ingestion: the shared runtime in
-// chainsync/runtime over a Solana RPC node, plus the bounded history lane,
-// composed inside the runtime because its adapter needs the live decoder.
-// Positions are slots, one every ~400ms whether or not a block was produced,
-// so the lane must consume ~2.5 positions per second just to hold station.
 package runtime
 
 import (
@@ -31,49 +26,31 @@ const (
 	DevnetReference  = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
 	TestnetReference = "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z"
 
-	// Namespace is Solana's CAIP-2 namespace.
-	Namespace = "solana"
-	// NativeDecimals is SOL's scale: 1 SOL is 1_000_000_000 lamports.
+	Namespace      = "solana"
 	NativeDecimals = 9
 
 	provider = "solana-rpc"
 )
 
-// Config is the deployment-owned part of this runtime; the schedule is fixed
-// in shared().
 type Config struct {
-	// Enabled gates the whole runtime; the composition root refuses false.
+	// The composition root refuses false.
 	Enabled bool `env:"SOLANA_CANONICAL_ENABLED, default=true"`
-	// Owner identifies this replica in the scanner lease.
-	Owner string
-	// One: the source reads at the `finalized` commitment, and rolling back a
-	// rooted slot is a consensus failure no confirmation count survives.
+	Owner   string
+	// One: the source reads at finalized, and a rooted slot never rolls back.
 	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=1"`
 	// Small: at finalized any fork is already an incident that needs a human.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
 
-	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
-	// past it the wallet is marked failed and never becomes sweepable.
+	// Past it the wallet is marked failed and never becomes sweepable.
 	HistoryMaximumAttempts int `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	// HistoryFloorSlot is the oldest slot whose blocks the RPC must still serve
-	// before a wallet may be called synchronized. 0 demands a full archive: a
-	// pruning RPC ends a wallet's walk with a short page indistinguishable from
-	// no history left. It bounds the block store only; see
-	// historybackfill/solana.Adapter.verifyLedgerFloor for the address index.
+	// 0 demands a full archive: a pruning RPC's short page looks exactly like no history left.
 	HistoryFloorSlot int64 `env:"SOLANA_HISTORY_FLOOR_SLOT, default=0"`
-	// HistoryAddressIndexRetentionAttested is the operator's statement that the
-	// RPC retains the per-address signature index far enough back to have
-	// answered an IMPORTED wallet's whole walk; an allocated wallet carries its
-	// own activation floor. Left false, imported wallets are refused. Mainnet
-	// refuses it; see New.
+	// The operator attests the RPC's address index covers imported wallets; false refuses them.
 	HistoryAddressIndexRetentionAttested bool `env:"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED, default=false"`
 	History                              historybackfill.Config
 }
 
-// shared fixes the schedule. A drain step is one slot at ~150ms, so 25 steps a
-// cycle would never work off an outage; 250 makes the drain timeout the
-// binding constraint. A slot holds far more transactions than another chain's
-// block, hence the larger confirmation budget.
+// 250 steps, not 25: a step is one ~150ms slot, and 25 would never work off an outage.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
@@ -87,44 +64,32 @@ func (c Config) shared() chainruntime.Config {
 	}
 }
 
-// NodeRPC is the scanner's read methods plus getGenesisHash, the startup-only
-// question that proves which cluster the node is on.
 type NodeRPC interface {
 	solana.RPC
 	GetGenesisHash(ctx context.Context) (solanago.Hash, error)
 }
 
-// Network is the single Solana cluster this runtime serves. SPL assets are
-// admitted, not provisioned here.
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
 
-	// Signer is the custody identity recorded immutably in
-	// chain_signer_bindings; nil means deposit-only.
+	// nil means deposit-only.
 	Signer *provisioning.SignerBinding
 
-	// HistoryDiscovery answers "which slots has this address appeared in" and
-	// HistoryBlocks reads those slots, on their own client so the backfill and
-	// the live scanner cannot starve each other. A nil discovery composes no
-	// history lane, which leaves every wallet 'pending' and therefore never
-	// sweepable.
+	// Own client, so backfill and the live scanner cannot starve each other.
+	// nil composes no history lane: every wallet stays 'pending' and is never swept.
 	HistoryDiscovery historysolana.Discovery
 	HistoryBlocks    historysolana.BlockSource
 }
 
-// Bundle is immutable after construction except for what an allowlist
-// adoption swaps: the scanner's decoder and the history lane.
 type Bundle = chainruntime.Bundle[solana.Observation]
 
 var (
-	ErrDisabled = chainruntime.ErrDisabled
-	// ErrNetworkMismatch means the node serves a different cluster; devnet
-	// slots ingested under a mainnet identity look exactly like real deposits.
+	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("Solana node serves a different cluster")
 )
 
-// New composes the runtime. It returns (nil, nil) when the runtime is disabled.
+// New returns (nil, nil) when the runtime is disabled.
 func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, error) {
 	if !config.Enabled {
 		return nil, nil
@@ -132,9 +97,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Solana runtime requires a database and a node RPC")
 	}
-	// The attestation certifies an imported wallet on the operator's say-so,
-	// and a wallet wrongly marked 'completed' becomes sweepable while carrying
-	// deposits nothing enumerated: on mainnet that is customer money.
+	// Refused on mainnet: a wrongly 'completed' wallet becomes sweepable with unenumerated deposits.
 	if config.HistoryAddressIndexRetentionAttested && network.Reference == MainnetReference {
 		return nil, errors.New(
 			"SOLANA_HISTORY_ADDRESS_INDEX_RETENTION_ATTESTED=true is refused on mainnet: " +
@@ -146,8 +109,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 				"query requires; mainnet Solana history always demands a provable floor, " +
 				"see G1 in docs/V1-DEFINITION-OF-DONE.md")
 	}
-	// The zero config reads at `finalized`; commitment is not a knob because
-	// RequiredConfirmations=1 is only honest at that commitment.
+	// Zero config reads at finalized; not a knob, since RequiredConfirmations=1 is only honest there.
 	source, err := solana.NewRPCSource(rpc, solana.RPCSourceConfig{})
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana source: %w", err)
@@ -169,10 +131,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	}, config.shared())
 }
 
-// LoadAssets builds the decoder pinned to the activated allowlist revision
-// and, when a discovery source is configured, the history lane against the
-// same decoder. The bundle runs it at Provision and again at every allowlist
-// adoption, so a wallet's backfill decodes a token admitted after startup.
+// The scanner and the history lane must share this one decoder.
 func LoadAssets(
 	ctx context.Context, db *gorm.DB, network Network, config Config,
 ) (chainruntime.Assets[solana.Observation], error) {
@@ -194,8 +153,6 @@ func LoadAssets(
 	}, nil
 }
 
-// composeHistory builds the bounded history lane; a nil discovery composes
-// nothing.
 func composeHistory(
 	db *gorm.DB, decoder *solana.Decoder, network Network, config Config,
 ) (*chainruntime.History, error) {
@@ -224,8 +181,6 @@ func composeHistory(
 	})
 }
 
-// verifyGenesis refuses a node whose genesis hash does not start with this
-// runtime's CAIP-2 reference.
 func verifyGenesis(ctx context.Context, rpc NodeRPC, reference string) error {
 	hash, err := rpc.GetGenesisHash(ctx)
 	if err != nil {

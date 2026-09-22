@@ -24,8 +24,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// provisionedSolanaNetwork seeds only the canonical configuration, without a
-// node: the asset snapshot is read from the database and needs no RPC at all.
 func provisionedSolanaNetwork(t *testing.T) (*gorm.DB, uuid.UUID) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -50,8 +48,6 @@ type manifestEntry struct {
 	Identity    json.RawMessage `json:"identity"`
 }
 
-// publishRevision2 writes a superseding allowlist revision holding the native
-// asset plus one token, which is how a token becomes canonical.
 func publishRevision2(
 	t *testing.T,
 	db *gorm.DB,
@@ -106,14 +102,7 @@ func publishRevision2(
 	return tokenID
 }
 
-// TestAdmittedSPLAssetIsKeyedByItsMint is the whole point of the SPL binding.
-//
-// The stored canonical asset_key is "solana:<program>:<mint>", but a node's
-// token balance names a MINT and never a program, so that is what the decoder
-// looks up. Returning the asset key here would fail in complete silence: the
-// snapshot would load, the decoder would build, and every transfer of an
-// admitted token would produce no event, no effect and no ledger row. The
-// decode below is what makes this test refuse to pass on the wrong key.
+// The decode below makes this fail on the wrong key; loading alone would pass silently.
 func TestAdmittedSPLAssetIsKeyedByItsMint(t *testing.T) {
 	db, blockchainID := provisionedSolanaNetwork(t)
 	mint := solanago.NewWallet().PublicKey().String()
@@ -147,7 +136,6 @@ func TestAdmittedSPLAssetIsKeyedByItsMint(t *testing.T) {
 		t.Fatalf("admitted asset = %#v", admitted)
 	}
 
-	// And the decoder built from that snapshot actually sees a transfer of it.
 	decoder, err := snapshot.Decoder()
 	if err != nil {
 		t.Fatalf("build decoder from snapshot: %v", err)
@@ -160,8 +148,6 @@ func TestAdmittedSPLAssetIsKeyedByItsMint(t *testing.T) {
 		BlockHash: "0x" + strings.Repeat("b2", 32),
 		Slot:      200, TransactionIndex: 0, Succeeded: true,
 		AccountKeys: []string{payer, tokenAccount},
-		// No lamports move and no fee is charged, so an SPL event is the only
-		// thing this transaction can produce.
 		PreBalances: []uint64{1_000, 2_039_280}, PostBalances: []uint64{1_000, 2_039_280},
 		PostTokenBalances: []chainsolana.TokenBalance{{
 			AccountIndex: 1, Mint: mint, Owner: &owner, RawAmount: "1500000", Decimals: 6,
@@ -178,9 +164,6 @@ func TestAdmittedSPLAssetIsKeyedByItsMint(t *testing.T) {
 	if event.EventKind != chainsolana.EventKindSPLTransfer || len(event.Effects) != 1 {
 		t.Fatalf("SPL event = %#v", event)
 	}
-	// The credit goes to the token account's OWNER. A deposit wallet is an
-	// ed25519 pubkey and never equals its associated token account, so crediting
-	// the token account would produce an effect no deposit predicate can match.
 	if event.Effects[0].Address != owner {
 		t.Fatalf("SPL credit address = %s, want the token account owner %s",
 			event.Effects[0].Address, owner)
@@ -193,8 +176,6 @@ func TestAdmittedSPLAssetIsKeyedByItsMint(t *testing.T) {
 	}
 }
 
-// TestUnadmittedSPLMintIsInvisible is the other half of the guarantee: the
-// identical transfer of a mint nobody admitted produces no canonical value.
 func TestUnadmittedSPLMintIsInvisible(t *testing.T) {
 	db, blockchainID := provisionedSolanaNetwork(t)
 	snapshot, err := solanaassets.Load(context.Background(), db, blockchainID)
@@ -231,16 +212,7 @@ func TestUnadmittedSPLMintIsInvisible(t *testing.T) {
 	}
 }
 
-// TestLoaderFailsClosedOnStandardsTheDecoderCannotSee proves the snapshot is
-// refused rather than silently shortened. An asset the decoder cannot parse is
-// money the ledger never records, so an UNRECOGNISED standard must refuse the
-// whole revision.
-//
-// Token-2022 is deliberately not here. It is the one standard this chain
-// recognises and declines to decode, so it is quarantined per asset instead —
-// see TestAToken2022AssetIsQuarantinedWithoutTakingTheChainDown. The difference
-// is that a quarantine is declared and recorded, while everything below is a
-// standard nobody taught this loader anything about.
+// Token-2022 is deliberately absent: it is quarantined per asset, not refused.
 func TestLoaderFailsClosedOnStandardsTheDecoderCannotSee(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -248,8 +220,6 @@ func TestLoaderFailsClosedOnStandardsTheDecoderCannotSee(t *testing.T) {
 		build    func(t *testing.T) (assetKey string, identity json.RawMessage, decimals int)
 	}{
 		{
-			// An ERC-20 asset on a Solana network: a real misconfiguration, and
-			// one the Solana decoder has no way to parse.
 			name: "foreign chain standard", standard: models.AssetStandardEVMERC20,
 			build: func(*testing.T) (string, json.RawMessage, int) {
 				return "evm:erc20:foreign",
@@ -270,10 +240,6 @@ func TestLoaderFailsClosedOnStandardsTheDecoderCannotSee(t *testing.T) {
 	}
 }
 
-// TestSPLBindingRefusesANonCanonicalStoredIdentity proves the binding validates
-// the round trip instead of trusting the stored string. Every case here is a row
-// that would key the decoder on something no node ever reports, and the failure
-// mode of accepting one is silence, not an error.
 func TestSPLBindingRefusesANonCanonicalStoredIdentity(t *testing.T) {
 	mint := solanago.NewWallet().PublicKey().String()
 	canonical, err := assetidentity.NewSolanaFungible(
@@ -288,8 +254,6 @@ func TestSPLBindingRefusesANonCanonicalStoredIdentity(t *testing.T) {
 		identity json.RawMessage
 	}{
 		{
-			// The mint alone as the asset key: the spelling the decoder wants,
-			// stored where the program-qualified identity belongs.
 			name: "asset key is the bare mint", assetKey: mint,
 			identity: canonical.IdentityJSON(),
 		},
@@ -299,7 +263,6 @@ func TestSPLBindingRefusesANonCanonicalStoredIdentity(t *testing.T) {
 			identity: canonical.IdentityJSON(),
 		},
 		{
-			// The SPL standard with the Token-2022 program inside the identity.
 			name: "program contradicts the standard", assetKey: canonical.Key().String(),
 			identity: json.RawMessage(`{"token_program_id":"` +
 				string(assetidentity.SolanaToken2022Program) + `","mint":"` + mint + `"}`),
@@ -325,8 +288,7 @@ func TestSPLBindingRefusesANonCanonicalStoredIdentity(t *testing.T) {
 			if err == nil {
 				t.Fatal("the loader accepted a non-canonical stored identity")
 			}
-			// Assert WHICH failure: "some error" would also pass on a typo in the
-			// fixture, and this test would then prove nothing.
+			// Assert which failure: any error would also pass on a fixture typo.
 			if !strings.Contains(err.Error(), "identity is not canonical") {
 				t.Fatalf("error = %v, want the binding's identity rejection", err)
 			}

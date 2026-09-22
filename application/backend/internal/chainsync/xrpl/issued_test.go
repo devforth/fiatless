@@ -13,8 +13,7 @@ import (
 // A second issuer, so every test below can tell "USD" apart from "USD".
 var otherIssuerAddress = mustTestAddress(0x04)
 
-// issuedDecoder binds the native asset and both issuers' USD to DIFFERENT chain
-// assets, which is the only arrangement in which a code-keyed bug is visible.
+// Both issuers' USD bind to different assets: the only way a code-keyed bug shows.
 func issuedDecoder(t *testing.T) (decoder *Decoder, native, alphaUSD, betaUSD uuid.UUID) {
 	t.Helper()
 	native, alphaUSD, betaUSD = uuid.New(), uuid.New(), uuid.New()
@@ -29,8 +28,7 @@ func issuedDecoder(t *testing.T) (decoder *Decoder, native, alphaUSD, betaUSD uu
 	return decoder, native, alphaUSD, betaUSD
 }
 
-// rippleState builds one trust-line node. currency is the WIRE spelling, so a
-// test can hand it the hex form rippled uses for a non-standard code.
+// currency is the wire spelling, so tests can pass the hex form.
 func rippleState(currency, low, high, previous, final string) AffectedNode {
 	node := AffectedNode{
 		EntryType:     EntryTypeRippleState,
@@ -46,8 +44,7 @@ func rippleState(currency, low, high, previous, final string) AffectedNode {
 	return node
 }
 
-// issuedPayment wraps one or more trust-line nodes in a transaction whose payer
-// also moved XRP, because the fee debit is required on every XRPL transaction.
+// The payer also moves XRP: every XRPL transaction needs its fee debit.
 func issuedPayment(nodes ...AffectedNode) Observation {
 	destination := recipientAddress
 	return Observation{
@@ -60,8 +57,6 @@ func issuedPayment(nodes ...AffectedNode) Observation {
 	}
 }
 
-// decodedEffects flattens the single balance-change event the XRPL decoder
-// emits. There is exactly one, or none for a transaction that moved nothing.
 func decodedEffects(decoded scan.DecodedTransaction) []scan.Effect {
 	var effects []scan.Effect
 	for _, event := range decoded.Events {
@@ -85,21 +80,14 @@ func issuedEffects(t *testing.T, decoder *Decoder, native uuid.UUID, observation
 	return issued
 }
 
-// TestIssuedCurrencyIsKeyedByThePairNotTheCode.
-//
-// Two issuers' USD are two assets. The two lines in this one transaction move
-// DIFFERENT amounts on purpose: a decoder that keyed on the code alone would
-// still produce two effects, and only the asset ids and the amounts tell the
-// right answer from the wrong one.
+// Different amounts on purpose: a code-keyed bug still yields two effects, so check ids and amounts.
 func TestIssuedCurrencyIsKeyedByThePairNotTheCode(t *testing.T) {
 	decoder, native, alphaUSD, betaUSD := issuedDecoder(t)
 
 	effects := issuedEffects(t, decoder, native, issuedPayment(
-		// Alpha issues; the sender holds. Low is the holder, so the delta is read
-		// as written: +3.25.
+		// Alpha issues and the sender (low) holds: the delta reads as written, +3.25.
 		rippleState("USD", senderAddress, issuerAddress, "2.25", "5.5"),
-		// Beta issues and is the LOW side, so its balance is the negative of what
-		// the holder has. -1 to -8 is the recipient being credited 7.
+		// Beta issues from the low side, so -1 to -8 credits the recipient 7.
 		rippleState("USD", otherIssuerAddress, recipientAddress, "-1", "-8"),
 	))
 	if len(effects) != 2 {
@@ -135,12 +123,6 @@ func TestIssuedCurrencyIsKeyedByThePairNotTheCode(t *testing.T) {
 	}
 }
 
-// TestIssuedAmountKeepsDigitsFloat64Loses.
-//
-// 9999999999999999 is a legal issued amount — sixteen significant digits is
-// exactly the protocol's mantissa width — and it is NOT a float64. This is the
-// property that separates an XRPL IOU from every other asset here, where an
-// amount is an integer scaled by fixed decimals.
 func TestIssuedAmountKeepsDigitsFloat64Loses(t *testing.T) {
 	const exact = "9999999999999999"
 
@@ -168,9 +150,6 @@ func TestIssuedAmountKeepsDigitsFloat64Loses(t *testing.T) {
 	}
 }
 
-// TestIssuedAmountBeyondTheMantissaIsRefused. Seventeen significant digits is
-// not an amount the ledger can hold, so a node reporting one is reporting
-// something that cannot be true, and rounding it into range would invent money.
 func TestIssuedAmountBeyondTheMantissaIsRefused(t *testing.T) {
 	decoder, _, _, _ := issuedDecoder(t)
 	_, err := decoder.Decode(issuedPayment(
@@ -180,12 +159,6 @@ func TestIssuedAmountBeyondTheMantissaIsRefused(t *testing.T) {
 	}
 }
 
-// TestHexCurrencySpellingKeysTheSameAsset.
-//
-// rippled writes a standard code as three characters and may write the same
-// currency as its 160-bit hex form. Two keys for one asset means a payment
-// arriving under the unmapped spelling is silently ignored — a deposit that
-// happened on chain and never reached the ledger.
 func TestHexCurrencySpellingKeysTheSameAsset(t *testing.T) {
 	decoder, native, alphaUSD, _ := issuedDecoder(t)
 	// 0x00, eleven zero bytes, "USD", five zero bytes.
@@ -201,12 +174,6 @@ func TestHexCurrencySpellingKeysTheSameAsset(t *testing.T) {
 	}
 }
 
-// TestStrangersTrustLinesCannotHaltTheChain.
-//
-// Every ledger carries other people's trust lines, and a 160-bit currency code
-// is opaque: anyone can create one this deployment's canonical spelling rejects.
-// If that refused the observation, one stranger's TrustSet would stop XRPL
-// ingestion for every deposit on the network.
 func TestStrangersTrustLinesCannotHaltTheChain(t *testing.T) {
 	decoder, native, _, _ := issuedDecoder(t)
 
@@ -214,8 +181,7 @@ func TestStrangersTrustLinesCannotHaltTheChain(t *testing.T) {
 		// A reserved encoding: leading zero byte, non-zero outside the code slot.
 		"reserved encoding": "0000000000000001000000005553440000000000",
 		// The hex form of XRP, which is not an issued currency at all.
-		"hex XRP": "0000000000000000000000005852500000000000",
-		// A code of a length the protocol does not use.
+		"hex XRP":      "0000000000000000000000005852500000000000",
 		"wrong length": "USDT",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -233,8 +199,6 @@ func TestStrangersTrustLinesCannotHaltTheChain(t *testing.T) {
 	}
 }
 
-// TestUnlistedIssuerIsNotDecoded. An issuer nobody approved is somebody else's
-// money moving through the same ledgers.
 func TestUnlistedIssuerIsNotDecoded(t *testing.T) {
 	decoder, native, _, _ := issuedDecoder(t)
 	stranger := mustTestAddress(0x09)
@@ -251,9 +215,6 @@ func TestUnlistedIssuerIsNotDecoded(t *testing.T) {
 	}
 }
 
-// TestUnchangedTrustLineEmitsNothing. rippled lists an entry a transaction
-// touched even when the balance did not move; posting a zero delta would create
-// an effect for money that did not go anywhere.
 func TestUnchangedTrustLineEmitsNothing(t *testing.T) {
 	decoder, native, _, _ := issuedDecoder(t)
 
@@ -268,8 +229,6 @@ func TestUnchangedTrustLineEmitsNothing(t *testing.T) {
 	}
 }
 
-// TestNativeOnlyDecoderIgnoresEveryTrustLine proves the old behaviour is intact
-// for a deployment that has admitted no issued currency, which is most of them.
 func TestNativeOnlyDecoderIgnoresEveryTrustLine(t *testing.T) {
 	decoder, native := testDecoder(t)
 
@@ -286,9 +245,6 @@ func TestNativeOnlyDecoderIgnoresEveryTrustLine(t *testing.T) {
 	}
 }
 
-// TestDecoderRefusesTwoBindingsForOnePair. One (currency, issuer) is one asset;
-// two chain asset ids for it would make which one a deposit credits depend on
-// map iteration order.
 func TestDecoderRefusesTwoBindingsForOnePair(t *testing.T) {
 	_, err := NewDecoder(
 		Asset{ChainAssetID: uuid.New()},
@@ -300,9 +256,7 @@ func TestDecoderRefusesTwoBindingsForOnePair(t *testing.T) {
 	}
 }
 
-// TestTrustLineEffectDoesNotVouchForAMissingFeeDebit. The fee is XRP even when
-// the payment is not, so an issued movement with no AccountRoot delta for the
-// payer means the metadata read was incomplete.
+// The fee is XRP even when the payment is not, so the payer's AccountRoot must still appear.
 func TestTrustLineEffectDoesNotVouchForAMissingFeeDebit(t *testing.T) {
 	decoder, _, _, _ := issuedDecoder(t)
 	destination := recipientAddress

@@ -20,55 +20,36 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
-// RPC is the node-only subset used by the canonical EVM scanner; a public
-// indexer cannot implement it.
 type RPC interface {
 	HeaderByNumber(context.Context, *big.Int) (*types.Header, error)
 	BlockByNumber(context.Context, *big.Int) (*types.Block, error)
 	TransactionReceipt(context.Context, common.Hash) (*types.Receipt, error)
 }
 
-// RawRPC is the untyped JSON-RPC call, used for what go-ethereum's typed
-// client cannot do: decode unknown transaction types (bor's 0x7f state-sync),
-// read a block's receipts in one eth_getBlockReceipts call, and trace internal
-// transfers. A node without it reads typed blocks, one receipt per
-// transaction, and cannot see internal transfers.
+// For what go-ethereum's typed client cannot do: bor's 0x7f state-sync type, eth_getBlockReceipts,
+// traces. Without it: typed blocks, one receipt per transaction, no internal transfers.
 type RawRPC interface {
 	CallContext(ctx context.Context, result any, method string, args ...any) error
 }
 
-// BatchRPC is the optional node capability to carry several JSON-RPC calls
-// in one HTTP request. The head read uses it for its three tagged headers:
-// one token of the client's rate limiter instead of three, and one round
-// trip instead of three queued one behind the other. Behind a 10 RPS limiter
-// the three single calls cost 30% of the scanner's budget every second it
-// was behind the head. A node that refuses batches answers the whole
-// request with an error, and the head is then read one call at a time.
+// Optional; a node that refuses batches fails the whole request and heads are read one by one.
 type BatchRPC interface {
 	BatchCallContext(context.Context, []gethrpc.BatchElem) error
 }
 
-// TransactionRPC is the by-hash node capability the historical importer
-// needs; live scanning walks whole blocks and has no use for it.
 type TransactionRPC interface {
 	TransactionByHash(context.Context, common.Hash) (*types.Transaction, bool, error)
 }
 
-// ErrTransactionByHashUnsupported is returned when a node cannot answer
-// eth_getTransactionByHash; history must not fall back to an indexer's claims.
+// History must never fall back to an indexer's claims.
 var ErrTransactionByHashUnsupported = errors.New("EVM node does not expose eth_getTransactionByHash")
 
-// CanonicalTransactionEvidence is one included transaction read only from the
-// node; Observation is what the live scanner would build for it.
 type CanonicalTransactionEvidence struct {
 	Observation Observation
 	BlockTime   time.Time
 }
 
-// DefaultHeadsMemoWindow is how long one Heads answer is shared across drain
-// steps. Reusing a head is safe because nothing is credited on a head's
-// say-so: the scanner checks every block's ParentHash and, at the observed
-// head, its hash. A stale head can only end a drain a block early.
+// Safe to reuse: every block's parent hash is checked, so a stale head only ends a drain early.
 const (
 	DefaultHeadsMemoWindow = time.Second
 	MaximumHeadsMemoWindow = time.Second
@@ -79,16 +60,11 @@ type RPCSourceConfig struct {
 	RequireSafeTag      bool
 	RequireFinalizedTag bool
 	Clock               func() time.Time
-	// HeadsMemoWindow is how long one Heads answer is reused; zero reads the
-	// node every time. See DefaultHeadsMemoWindow.
+	// Zero reads the node every time.
 	HeadsMemoWindow time.Duration
-	// Logger receives the one-time capability notices (no eth_getBlockReceipts,
-	// no trace method). Nil uses the process logger.
-	Logger *slog.Logger
+	Logger          *slog.Logger
 }
 
-// RPCSource converts authoritative node blocks and receipts into the pure
-// decoder's source-neutral observations. It never calls an explorer/indexer.
 type RPCSource struct {
 	rpc                 RPC
 	chainID             *big.Int
@@ -103,8 +79,6 @@ type RPCSource struct {
 	headsAt   time.Time
 	headsHeld bool
 
-	// Capabilities are probed by the first block read and remembered, or every
-	// block would pay a failing call on a node that lacks them.
 	capabilityMu             sync.Mutex
 	blockReceiptsUnsupported bool
 	traceMode                traceMode
@@ -139,8 +113,6 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	}, nil
 }
 
-// Heads returns the node's observed/safe/finalized heads, reusing the previous
-// answer for up to the memo window.
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	s.headsMu.Lock()
 	defer s.headsMu.Unlock()
@@ -156,17 +128,13 @@ func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	return heads, nil
 }
 
-// headHeaders is one head read's three answers, however they were fetched.
 type headHeaders struct {
 	observed, safe, finalized          *types.Header
 	observedErr, safeErr, finalizedErr error
 }
 
 func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, error) {
-	// The latest header names the position and the hash in one read; asking
-	// eth_blockNumber first and then the header at that number cost a second
-	// token wait per head read and, behind a provider pool, could pair a
-	// number from one backend with a header from another.
+	// One latest-header read, not eth_blockNumber then a header: a provider pool can mix backends.
 	answers, batched := s.readHeadHeadersBatched(ctx)
 	if !batched {
 		answers = s.readHeadHeadersOneByOne(ctx)
@@ -205,9 +173,7 @@ func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, e
 	return heads, nil
 }
 
-// readHeadHeadersBatched asks a BatchRPC node for the three tagged headers
-// in one request. It reports false when the node is not a BatchRPC or
-// refused the batch as a whole; a per-element error is an answer.
+// false only when batching is unavailable or refused whole; a per-element error is an answer.
 func (s *RPCSource) readHeadHeadersBatched(ctx context.Context) (headHeaders, bool) {
 	batch, ok := s.rpc.(BatchRPC)
 	if !ok {
@@ -237,8 +203,7 @@ func (s *RPCSource) readHeadHeadersOneByOne(ctx context.Context) headHeaders {
 	return answers
 }
 
-// taggedHead validates one optional tag's answer: an error or an empty
-// answer is "absent" unless the tag is required.
+// An error or empty answer means absent unless the tag is required.
 func taggedHead(name string, header *types.Header, err error, required bool) (*scan.Head, error) {
 	if err != nil {
 		if !required {
@@ -276,8 +241,6 @@ func checkedHeaderHead(name string, expected uint64, header *types.Header) (scan
 	return scan.Head{Position: expected, Hash: canonicalHash(hash)}, nil
 }
 
-// Header returns an authoritative node header without fetching the block body
-// or any transaction receipts.
 func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHeader, error) {
 	if position > math.MaxInt64 {
 		return scan.BlockHeader{}, errors.New("EVM block position exceeds persistence range")
@@ -303,8 +266,6 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	}, nil
 }
 
-// Block reads one block, its receipts and (where the node can trace) its
-// internal native transfers, in three node calls on a node with RawRPC.
 func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvelope[Observation], error) {
 	if position > math.MaxInt64 {
 		return scan.BlockEnvelope[Observation]{}, errors.New("EVM block position exceeds persistence range")
@@ -343,8 +304,6 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 	return envelope, nil
 }
 
-// blockRead is one block as the node reported it, with its transactions
-// already reduced to what the observation builder reads.
 type blockRead struct {
 	hash         common.Hash
 	parentHash   common.Hash
@@ -389,9 +348,7 @@ func (s *RPCSource) readBlock(ctx context.Context, position uint64) (blockRead, 
 	return read, nil
 }
 
-// typedTransaction reduces a go-ethereum transaction to the node fields the
-// observation builder reads, recovering the sender locally. The chain-ID check
-// must precede recovery or a foreign-chain signature reads as unrecoverable.
+// Check the chain ID before sender recovery, or a foreign-chain signature reads as unrecoverable.
 func (s *RPCSource) typedTransaction(transaction *types.Transaction) (nodeTransaction, error) {
 	if transaction == nil {
 		return nodeTransaction{}, errors.New("nil transaction")
@@ -413,10 +370,7 @@ func (s *RPCSource) typedTransaction(transaction *types.Transaction) (nodeTransa
 	}, nil
 }
 
-// TransactionByHash reads one transaction straight from the node; the
-// historical importer uses an indexer only to learn WHICH hash to read. The
-// header read proves the receipt's block is canonical at that height, not an
-// orphan the node still serves by hash.
+// The header read proves the receipt's block is canonical, not an orphan still served by hash.
 func (s *RPCSource) TransactionByHash(ctx context.Context, hash string) (CanonicalTransactionEvidence, error) {
 	byHash, supported := s.rpc.(TransactionRPC)
 	if !supported {
@@ -490,10 +444,8 @@ func (s *RPCSource) TransactionByHash(ctx context.Context, hash string) (Canonic
 	}, nil
 }
 
-// nodeTransaction is the part of a node transaction the observation builder
-// reads. Not *types.Transaction: go-ethereum refuses unknown transaction
-// types (bor's 0x7f state-sync). On the raw path From is the node's own
-// answer, the zero address for an unsigned system transaction.
+// Not *types.Transaction: go-ethereum refuses unknown types (bor's 0x7f state-sync).
+// On the raw path From is the node's answer: the zero address for a system transaction.
 type nodeTransaction struct {
 	Hash     common.Hash
 	From     common.Address
@@ -504,8 +456,6 @@ type nodeTransaction struct {
 	ChainID  *big.Int // nil when the node reports none (unprotected legacy, system transactions)
 }
 
-// observation is the single place a node transaction plus its receipt becomes
-// a canonical Observation, for the raw, typed and by-hash paths alike.
 func (s *RPCSource) observation(
 	blockHash common.Hash,
 	blockNumber uint64,
@@ -543,8 +493,7 @@ func (s *RPCSource) observation(
 		recipient = &value
 	}
 
-	// A reverted transaction credits nothing but its fee, so its logs are not
-	// carried: bor emits LogFeeTransfer on every transaction, reverted or not.
+	// Drop a reverted transaction's logs: bor emits LogFeeTransfer even on reverted transactions.
 	var receiptLogs []*types.Log
 	if receipt.Status == types.ReceiptStatusSuccessful {
 		receiptLogs = receipt.Logs

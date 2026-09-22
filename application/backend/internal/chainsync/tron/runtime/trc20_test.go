@@ -24,8 +24,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// admitTRC20 publishes a superseding allowlist revision containing the native
-// asset and one TRC-20 token, which is how a token becomes canonical.
 func admitTRC20(
 	t *testing.T,
 	db *gorm.DB,
@@ -93,7 +91,6 @@ func admitTRC20(
 	return tokenID
 }
 
-// tronContractAddress derives a valid base58check address from a seed byte.
 func tronContractAddress(t *testing.T, seed byte) string {
 	t.Helper()
 	raw := make([]byte, 21)
@@ -127,10 +124,6 @@ func provisionedTronNetwork(t *testing.T) (*gorm.DB, uuid.UUID) {
 	return db, blockchainID
 }
 
-// TestAdmittedTRC20AssetBecomesDecodable proves the admission path: a TRC-20
-// asset published in a superseding allowlist revision is loaded into the Tron
-// runtime's decoder, and a transfer of it produces signed ledger effects
-// against the admitted asset.
 func TestAdmittedTRC20AssetBecomesDecodable(t *testing.T) {
 	db, blockchainID := provisionedTronNetwork(t)
 	contract := tronContractAddress(t, 0xaa)
@@ -189,15 +182,11 @@ func TestAdmittedTRC20AssetBecomesDecodable(t *testing.T) {
 		t.Fatalf("token amounts = %s / %s",
 			transfer.Effects[0].RawAmount, transfer.Effects[1].RawAmount)
 	}
-	// One token at 6 decimals.
 	if transfer.Effects[1].Amount.String() != "1" {
 		t.Fatalf("token credit = %s, want 1", transfer.Effects[1].Amount.String())
 	}
 }
 
-// TestUnadmittedTRC20AssetIsInvisible is the other half of the guarantee: the
-// identical transfer of a token nobody admitted produces no canonical value.
-// That is what keeps an arbitrary contract off a project's books.
 func TestUnadmittedTRC20AssetIsInvisible(t *testing.T) {
 	db, blockchainID := provisionedTronNetwork(t)
 
@@ -237,9 +226,6 @@ func TestUnadmittedTRC20AssetIsInvisible(t *testing.T) {
 	}
 }
 
-// TestRuntimeRefusesAnUnsupportedAssetStandard proves the loader fails closed:
-// an asset the decoder cannot see is money the ledger would never record, so
-// the whole snapshot is refused rather than the asset silently dropped.
 func TestRuntimeRefusesAnUnsupportedAssetStandard(t *testing.T) {
 	db, blockchainID := provisionedTronNetwork(t)
 	nativeID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
@@ -248,8 +234,6 @@ func TestRuntimeRefusesAnUnsupportedAssetStandard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An ERC-20 asset on a Tron network: a real misconfiguration, and one the
-	// Tron decoder has no way to parse.
 	foreignID := provisioning.DeriveCanonicalAssetID(blockchainID, "evm:erc20:foreign")
 	decimals := 18
 	identity := json.RawMessage(`{"contract_address":"0x` + strings.Repeat("a", 40) + `"}`)

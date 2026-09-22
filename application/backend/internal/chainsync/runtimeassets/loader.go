@@ -1,7 +1,3 @@
-// Package runtimeassets loads one immutable decoder configuration from
-// PostgreSQL: the newest activated revision, its manifest proved against the
-// immutable chain_assets rows, and exactly one native asset. A chain supplies
-// only the token standards it recognises and how to key them.
 package runtimeassets
 
 import (
@@ -23,27 +19,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// Asset is one allowlisted chain asset as a decoder needs it.
 type Asset struct {
 	ChainAssetID uuid.UUID
 	Decimals     uint8
 }
 
-// Snapshot is the exact allowlist revision consumed by one live scanner and
-// its history adapters. Token keys are whatever the chain's binding produced:
-// a contract address for EVM and Tron, a mint for Solana.
+// Token keys come from the chain's binding: a contract for EVM and Tron, a mint for Solana.
 type Snapshot struct {
 	Revision int64
 	Native   Asset
 	Tokens   map[string]Asset
-	// Excluded names every allowlisted asset a quarantined standard kept out
-	// of Tokens; from Tokens alone it is indistinguishable from an asset the
-	// revision never contained.
+	// Assets a quarantined standard kept out of Tokens; without this they look never allowlisted.
 	Excluded []ExcludedAsset
 }
 
-// Assets is the snapshot's native and token assets as one chain's own Asset
-// type, which must have exactly Asset's shape.
 func Assets[A ~struct {
 	ChainAssetID uuid.UUID
 	Decimals     uint8
@@ -55,7 +44,6 @@ func Assets[A ~struct {
 	return A(snapshot.Native), tokens
 }
 
-// ExcludedAsset is one allowlisted asset the snapshot does not decode.
 type ExcludedAsset struct {
 	ChainAssetID uuid.UUID
 	AssetKey     string
@@ -63,15 +51,10 @@ type ExcludedAsset struct {
 	Reason       string
 }
 
-// TokenBinding teaches the loader one token standard. Key validates the
-// stored identity and returns the decoder's map key; an error fails the whole
-// snapshot, because an asset that cannot be keyed must never be silently
-// omitted. A binding with an ExcludeReason instead of a Key quarantines its
-// standard into Snapshot.Excluded while the rest of the revision still loads.
+// A Key error fails the whole snapshot: an unkeyable asset is never silently omitted.
 type TokenBinding struct {
-	Standard models.AssetStandard
-	Key      func(identity json.RawMessage, assetKey string) (string, error)
-	// ExcludeReason is why this standard is not decoded.
+	Standard      models.AssetStandard
+	Key           func(identity json.RawMessage, assetKey string) (string, error)
 	ExcludeReason string
 }
 
@@ -91,9 +74,7 @@ type revisionRow struct {
 	AssetCount int
 }
 
-// Load selects the newest activated revision and validates every manifest
-// entry against its chain_assets row. An unknown standard fails closed; a
-// quarantined one is named in Excluded.
+// An unknown standard fails closed; a quarantined one is named in Excluded.
 func Load(
 	ctx context.Context,
 	db *gorm.DB,
@@ -166,8 +147,7 @@ func Load(
 		if !exists || !manifestMatchesAsset(entry, row) {
 			return Snapshot{}, fmt.Errorf("runtime manifest differs from immutable asset %s", entry.AssetID)
 		}
-		// Before any check on the row's contents: a quarantined asset must not
-		// be able to refuse the revision the rest of the chain runs on.
+		// Before any row check: a quarantined asset must not refuse the revision the chain runs on.
 		if quarantine, bound := byStandard[row.Standard]; bound && quarantine.Key == nil {
 			snapshot.Excluded = append(snapshot.Excluded, ExcludedAsset{
 				ChainAssetID: row.ID, AssetKey: row.AssetKey,
@@ -271,7 +251,6 @@ func jsonEqual(left, right []byte) bool {
 	return reflect.DeepEqual(l, r)
 }
 
-// DecodeIdentity strictly decodes a stored asset identity.
 func DecodeIdentity(raw json.RawMessage, target any) error {
 	return decodeObject(raw, target)
 }

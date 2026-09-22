@@ -13,8 +13,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// v1Transaction and v2Transaction are the same transaction as rippled spells it
-// under each API version: inline fields with metaData, versus tx_json with meta.
+// One transaction in rippled's two API layouts: v1 inline with metaData, v2 tx_json with meta.
 const (
 	v1Transaction = `{
 		"Account": "%s",
@@ -71,10 +70,6 @@ func paymentMetadata(sender, recipient string) string {
 	}`, sender, recipient)
 }
 
-// TestObservationsOfAcceptsBothRippledLayouts is the guard against the quietest
-// possible failure here: parsing the wrong API version yields a zero-valued
-// struct — empty hash, empty metadata — rather than an error, and a ledger of
-// empty observations commits as a ledger in which nothing happened.
 func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 	hash := testHash(21)
 	metadata := paymentMetadata(senderAddress, recipientAddress)
@@ -113,9 +108,6 @@ func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 	if len(observation.AffectedNodes) != 3 {
 		t.Fatalf("affected nodes = %#v", observation.AffectedNodes)
 	}
-	// An AccountRoot balance is a drops string; a RippleState balance is an
-	// object and must arrive as "no XRP moved" rather than as a parse failure
-	// that would take the whole ledger down.
 	sender := observation.AffectedNodes[0]
 	if sender.Balance == nil || *sender.Balance != "98999988" ||
 		sender.PreviousBalance == nil || *sender.PreviousBalance != "100000000" {
@@ -125,8 +117,6 @@ func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 		t.Fatalf("issued-currency balance leaked as XRP: %#v", observation.AffectedNodes[2])
 	}
 
-	// End to end: the parsed observation must decode into the same money the
-	// decoder tests assert on hand-built input.
 	decoder, _ := testDecoder(t)
 	decoded, err := decoder.Decode(observation)
 	if err != nil {
@@ -139,8 +129,6 @@ func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 	if len(transfer.Effects) != 2 {
 		t.Fatalf("decoded effects = %#v", transfer.Effects)
 	}
-	// The transfer alone: the 12-drop fee is the sibling event's, and together
-	// they are the 1000012 drops that left the sender.
 	if effectFor(t, transfer.Effects, senderAddress).RawAmount != "-1000000" {
 		t.Fatalf("sender debit = %#v", transfer.Effects)
 	}
@@ -151,8 +139,6 @@ func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 	}
 }
 
-// TestObservationsOfRefusesIncompleteLedgers pins the reads that would silently
-// erase a ledger's payments.
 func TestObservationsOfRefusesIncompleteLedgers(t *testing.T) {
 	header := testBlockHeader()
 	metadata := paymentMetadata(senderAddress, recipientAddress)
@@ -162,7 +148,6 @@ func TestObservationsOfRefusesIncompleteLedgers(t *testing.T) {
 		because string
 		entry   string
 	}{
-		// expand=true was ignored, so every transaction is a bare hash.
 		{"unexpanded transaction", "is not expanded", `"` + testHash(22) + `"`},
 		{"transaction without metadata", "has no metadata", fmt.Sprintf(
 			`{"Account":"%s","Fee":"12","TransactionType":"Payment","hash":"%s"}`,
@@ -185,8 +170,6 @@ func TestObservationsOfRefusesIncompleteLedgers(t *testing.T) {
 		})
 	}
 
-	// One transaction index may appear only once: a repeat means the ledger was
-	// misassembled, and the two rows would collide on the canonical position.
 	first := fmt.Sprintf(v1Transaction, senderAddress, recipientAddress, testHash(25), metadata)
 	second := fmt.Sprintf(v1Transaction, senderAddress, recipientAddress, testHash(26), metadata)
 	if _, err := observationsOf(header, []json.RawMessage{
@@ -196,8 +179,6 @@ func TestObservationsOfRefusesIncompleteLedgers(t *testing.T) {
 	}
 }
 
-// TestObservationsOfSortsByTransactionIndex proves the SHAMap order the node
-// returns is replaced by the metadata's execution order.
 func TestObservationsOfSortsByTransactionIndex(t *testing.T) {
 	header := testBlockHeader()
 	entry := func(hash string, index int) json.RawMessage {
@@ -223,9 +204,6 @@ func TestObservationsOfSortsByTransactionIndex(t *testing.T) {
 	}
 }
 
-// TestHeaderOfNormalizesIdentityAndTime pins the three conversions a reader
-// would get wrong: rippled's uppercase bare-hex hashes, its ledger_index spelled
-// as a quoted string, and close_time counted from the Ripple epoch.
 func TestHeaderOfNormalizesIdentityAndTime(t *testing.T) {
 	var result ledgerResult
 	body := fmt.Sprintf(`{
@@ -253,8 +231,6 @@ func TestHeaderOfNormalizesIdentityAndTime(t *testing.T) {
 		t.Fatalf("block time = %s, want %s", header.BlockTime, want)
 	}
 
-	// A ledger the network has not validated is not final and must never be
-	// committed: XRPL offers no reorg path to take it back out again.
 	unvalidated := result
 	unvalidated.Validated = false
 	if _, err := headerOf(unvalidated); err == nil {
@@ -276,15 +252,7 @@ func TestNewSourceRequiresEndpointAndClient(t *testing.T) {
 	}
 }
 
-// TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode pins XRPL testnet
-// ledger 20443073, transaction 30F3CD0E...: an OfferCreate by rJAboiBd... that
-// crossed a resting bid and took back exactly its 12-drop fee, so the signer's
-// XRP balance ended where it started. rippled lists only the fields a
-// transaction changed in PreviousFields, so the signer's AccountRoot carries a
-// final Balance and no previous one. The decoder read that as "the fee payer's
-// delta is missing" and refused the whole ledger. No delta reported IS no
-// delta: the node is present, the fee is recorded from the Fee field, and the
-// only XRP that moved is the counterparty's 12 drops.
+// Testnet ledger 20443073: an OfferCreate that won back exactly its fee; the signer's balance held.
 func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 	const (
 		issuer = "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw"
@@ -318,12 +286,7 @@ func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 	if decoded.RawFee == nil || *decoded.RawFee != "12" || !decoded.Succeeded {
 		t.Fatalf("transaction = %#v", decoded)
 	}
-	// Two events, because two things happened: the crossing paid the signer 12
-	// drops and the fee took them straight back. Reporting only the net, as this
-	// decoder used to, hid a real movement in both directions and left the
-	// consolidation settlement with no network_fee posting to charge its hold
-	// against. The signer's AccountRoot still ends where it started, and the
-	// sum below is what says so.
+	// Two events: the crossing paid the signer 12 drops and the fee took them back.
 	if len(decoded.Events) != 2 {
 		t.Fatalf("events = %#v, want the crossing and the fee", decoded.Events)
 	}
@@ -350,8 +313,6 @@ func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 		burn.ChainAssetID != nativeID || burn.Kind != models.ChainEffectKindFee {
 		t.Fatalf("fee burn = %#v", burn)
 	}
-	// Across both events, everything attributed to the signer sums to nothing,
-	// which is exactly what its AccountRoot reported.
 	kept := new(big.Int)
 	for _, event := range decoded.Events {
 		for _, effect := range event.Effects {
@@ -370,8 +331,7 @@ func TestAFeePayerWhoseBalanceDidNotMoveIsNotAMissingNode(t *testing.T) {
 	}
 }
 
-// feeReturnedOfferCreate is testnet transaction 30F3CD0E... exactly as rippled
-// (API v1 layout) expands it inside ledger 20443073.
+// Testnet transaction 30F3CD0E..., exactly as rippled (v1 layout) expands it in ledger 20443073.
 const feeReturnedOfferCreate = `{
  "Account": "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw",
  "Fee": "12",

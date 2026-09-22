@@ -123,7 +123,6 @@ func (n *fakeNode) HeaderByNumber(ctx context.Context, number *big.Int) (*types.
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if number == nil {
-		// The latest header is the one at the node's head.
 		n.headerCalls["latest"]++
 		if err := n.headerErrors["latest"]; err != nil {
 			return nil, err
@@ -169,18 +168,13 @@ func (n *fakeNode) TransactionReceipt(ctx context.Context, hash common.Hash) (*t
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.receiptCalls++
-	// Only a block exposed with a transaction (exposeTransferBlock) has a
-	// receipt to answer; provisioning must never come here.
 	if receipt := n.receipts[hash]; receipt != nil {
 		return receipt, nil
 	}
 	return nil, errors.New("receipt path must not be used during runtime provisioning")
 }
 
-// TransactionByHash is the by-hash capability historical import requires. The
-// runtime refuses to compose a network whose node lacks it, so this fake must
-// have it — and must still refuse to answer, because nothing in provisioning
-// reads a transaction.
+// Must exist (NewBundle requires it) yet refuse: provisioning never reads a transaction.
 func (n *fakeNode) TransactionByHash(ctx context.Context, _ common.Hash) (*types.Transaction, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -406,9 +400,7 @@ func testRuntimeConfig() evmruntime.Config {
 	history.ShutdownBudget = time.Second
 	return evmruntime.Config{
 		Owner: "runtime-test", MaxReorgDepth: testMaxReorgDepth,
-		// Strictly greater than AttemptTimeout + ShutdownBudget: the task
-		// deadline must outlast a whole attempt AND the budget that records its
-		// outcome, or the task timeout kills the attempt before it can.
+		// Must exceed AttemptTimeout + ShutdownBudget, or the task deadline kills the attempt unrecorded.
 		History: history, HistoryTaskTimeout: 7 * time.Second,
 	}
 }
@@ -755,29 +747,8 @@ func TestProvisionRejectsHistoricalCoverageBeforeAnyCheckpointWrite(t *testing.T
 	assertRuntimeHasNoStartupWrites(t, db)
 }
 
-// TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion is the
-// other side of the test above, and the difference between the two is the whole
-// distinction this gate has to make.
-//
-// A verifier that cannot ANSWER for the boundary about to be frozen must stop
-// provisioning: unreachable, wrong key, indexed below H — provisioning through
-// one of those hands out activations that retry forever. That is the test above,
-// and it still holds.
-//
-// A verifier that answers, permanently, "what I can prove is not what completion
-// asserts" is a different fact, and it is the one mainnet deliberately selects:
-// selectCanonicalTerminalVerifier returns NewUnprovableTerminalVerifier for
-// provider_boundary_block because serving the frozen boundary block is not
-// evidence that the account index is complete through it. Failing provisioning
-// on that verdict took the deposit lane down with the history lane, and every
-// mainnet EVM deployment refused to boot — while the code that chose it recorded
-// the opposite intent, that the runtime runs deposit-only and the activation
-// "never becomes complete".
-//
-// Both halves are asserted on one runtime because either alone is a defect:
-// deposits without the refusal is the money bug (a wallet marked 'completed' on
-// coverage nothing proved becomes sweepable carrying deposits nobody
-// enumerated), and the refusal without deposits is the outage.
+// Both halves on one runtime: deposits without the refusal make unproven coverage sweepable,
+// and the refusal without deposits is an outage.
 func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
@@ -798,9 +769,6 @@ func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *test
 		t.Fatalf("compose canonical EVM runtime: %v", err)
 	}
 
-	// HALF ONE — the deposit lane provisions. Ready and ActivationHook are what
-	// app.New aborts the whole process on, and the checkpoint is the H/H+1
-	// handoff without which the live scanner observes no deposit at all.
 	if err := bundle.Provision(ctx); err != nil {
 		t.Fatalf("an unprovable terminal verifier blocked deposit provisioning: %v", err)
 	}
@@ -817,9 +785,6 @@ func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *test
 		t.Fatalf("provisioned checkpoints = %d, want exactly the H/H+1 anchor", checkpoints)
 	}
 
-	// HALF TWO — a history activation on that same runtime still refuses to
-	// certify, and refuses DURABLY. Retrying would leave the wallet at 'running'
-	// forever, which reads as healthy; 'completed' would be the money defect.
 	verified := int64(1)
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
@@ -846,12 +811,7 @@ func TestAnUnprovableVerifierProvisionsDepositsAndStillRefusesCompletion(t *test
 	if historyTask == nil {
 		t.Fatal("provisioned runtime emitted no history task")
 	}
-	// One pass per stream. The task surfaces the permanent refusal rather than
-	// swallowing it — a lane that reports nothing is indistinguishable from a
-	// lane with nothing to do — and it must name the code, not a generic
-	// provider error, or an operator retries instead of configuring a verifier
-	// that can answer. The retry budget is 5, so a merely RETRYABLE refusal
-	// would leave the wallet 'pending' below and fail this test.
+	// The retry budget is 5, so a merely retryable refusal leaves the wallet pending and fails here.
 	for attempt := 0; attempt < 2; attempt++ {
 		err := historyTask.Do(ctx)
 		if err != nil && !strings.Contains(err.Error(), "history_evm_terminal_coverage_unprovable") {
@@ -895,8 +855,7 @@ func TestNewBundleFailsClosedWhenRequiredFinalityTagIsUnavailable(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, test.mode)
-			// The fake deliberately returns an empty response for standard tags.
-			// Count-policy runtimes tolerate that, while required-tag policies must not.
+			// The fake answers standard tags empty: count policies tolerate it, required-tag policies must not.
 			bundle, err := evmruntime.NewBundle(
 				context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
 			)
@@ -1092,12 +1051,7 @@ func assertRuntimeHasNoStartupWrites(t *testing.T, db *gorm.DB) {
 	}
 }
 
-// blockOnlyNode is a node that can walk blocks and name its chain but cannot
-// read a transaction by hash — the shape of every EVM node without
-// eth_getTransactionByHash exposed.
-//
-// It forwards to *fakeNode explicitly instead of embedding it: embedding would
-// promote TransactionByHash, and the refusal under test would be unobservable.
+// Forwards explicitly: embedding *fakeNode would promote TransactionByHash.
 type blockOnlyNode struct{ inner *fakeNode }
 
 func (n blockOnlyNode) ChainID(ctx context.Context) (*big.Int, error) {
@@ -1120,13 +1074,6 @@ func (n blockOnlyNode) TransactionReceipt(ctx context.Context, hash common.Hash)
 	return n.inner.TransactionReceipt(ctx, hash)
 }
 
-// TestNewBundleRefusesANodeThatCannotReadTransactionsByHash proves the refusal
-// fires rather than proving the fake has the method.
-//
-// Historical import reads every value it writes through
-// eth_getTransactionByHash. A node without it fails every history page at run
-// time instead of at startup, and a lane that fails forever is indistinguishable
-// from a lane with nothing to do.
 func TestNewBundleRefusesANodeThatCannotReadTransactionsByHash(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
@@ -1148,7 +1095,6 @@ func TestNewBundleRefusesANodeThatCannotReadTransactionsByHash(t *testing.T) {
 	}
 	assertRuntimeHasNoStartupWrites(t, db)
 
-	// Gate, not wall: the identical network composes once its node can answer.
 	fixture.network.Node = fixture.node
 	bundle, err = evmruntime.NewBundle(
 		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
@@ -1158,19 +1104,10 @@ func TestNewBundleRefusesANodeThatCannotReadTransactionsByHash(t *testing.T) {
 	}
 }
 
-// TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget is R1's
-// ordering rule at the composition that owns the number.
-//
-// The task Timeout cancels the context the attempt runs on. If it is not
-// strictly greater than the attempt timeout plus the budget reserved for
-// writing that attempt's outcome, the task deadline always wins and kills the
-// attempt in the one state that records nothing.
 func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.T) {
 	base := testRuntimeConfig()
 	sum := base.History.AttemptTimeout + base.History.ShutdownBudget
 
-	// Config is resolved before any database or RPC call, so the refusals need
-	// neither. Both boundary values and the shipped-default shape are refused.
 	refused := []struct {
 		name   string
 		mutate func(*evmruntime.Config)
@@ -1179,8 +1116,6 @@ func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.
 		{"one nanosecond short", func(c *evmruntime.Config) { c.HistoryTaskTimeout = sum - time.Nanosecond }},
 		{"a slice far shorter than an attempt", func(c *evmruntime.Config) { c.HistoryTaskTimeout = time.Millisecond }},
 		{
-			// The exact shape the other four chains ship: a 120s task timeout
-			// against the 10m default attempt timeout.
 			"the shipped 120s task timeout against the default attempt timeout",
 			func(c *evmruntime.Config) {
 				c.History = historybackfill.DefaultConfig()
@@ -1203,7 +1138,6 @@ func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.
 		})
 	}
 
-	// Gate-open, at the smallest admissible value and at the derived default.
 	for _, timeout := range []time.Duration{sum + time.Nanosecond, 0} {
 		t.Run(fmt.Sprintf("admits %s", timeout), func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -1236,17 +1170,8 @@ func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.
 	}
 }
 
-// seedRuntimeDepositWallet creates one ACTIVE deposit wallet the canonical
-// cutover enrollment pass walks. assetRevision <= 0 means the wallet requested
-// no assets at all, which is a deterministic enrollment failure no retry can
-// change.
-//
-// It carries the history floor allocation records, because the two callers are
-// about something else — an unprovable terminal verifier, and a drain that must
-// not be starved by someone else's enrollment failure — and a wallet without one
-// stops at the EVM adapter's floor refusal before it ever reaches either. The
-// refusal itself is asserted where it belongs, over real composition, in
-// TestExistingWalletsAreEnrolledByTheComposedHistoryTask/evm.
+// assetRevision <= 0 requests no assets: a deterministic enrollment failure. The history floor
+// is set, or the wallet would stop at the adapter's floor refusal.
 func seedRuntimeDepositWallet(
 	t *testing.T,
 	db *gorm.DB,
@@ -1295,8 +1220,6 @@ func seedRuntimeDepositWallet(
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
-	// The floor allocation records. No Go model carries the column, so it is
-	// written the way allocation writes it — directly.
 	if err := db.Exec(`
 		UPDATE deposit_wallets SET history_floor_position = 0 WHERE id = ?
 	`, walletID).Error; err != nil {
@@ -1313,14 +1236,6 @@ func seedRuntimeDepositWallet(
 	return walletID
 }
 
-// TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails is R1
-// bullet 4 at the EVM composition, driven through the task the bundle emits.
-//
-// The composed task used to return the enrollment error before reaching the
-// worker, so one wallet that could never be enrolled stopped every
-// already-created job on every EVM network from being delivered a page — on
-// every cycle, for as long as that wallet existed, with nothing anywhere
-// reporting it.
 func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
@@ -1334,8 +1249,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 		t.Fatalf("provision canonical EVM runtime: %v", err)
 	}
 
-	// A deposit wallet may only request an asset that is admitted for deposits;
-	// the schema enforces it, so the cutover fixture must be a real one.
+	// The schema only lets a wallet request an asset admitted for deposits.
 	verified := int64(1)
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
@@ -1346,8 +1260,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 		t.Fatalf("admit the native asset for deposits: %v", err)
 	}
 
-	// The job exists BEFORE the failing enrollment: this is work already in the
-	// queue, not work the same pass created.
+	// The job exists before the failing enrollment: queued work, not work this pass created.
 	base := time.Now().UTC().Add(-time.Hour)
 	healthy := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "healthy", 1, base.Add(time.Second), 1)
 	enrolled, err := bundle.EnqueueExistingWallets(ctx, 5)
@@ -1365,8 +1278,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 		t.Fatalf("already-created pending jobs = %d, want 1", pending)
 	}
 
-	// The poisoned wallet is OLDER, so the enrollment scan selects it first and
-	// fails before it would ever reach another wallet.
+	// Older, so the enrollment scan selects it first.
 	poisoned := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "poisoned", 2, base, 0)
 
 	var historyTask *tasks.Task

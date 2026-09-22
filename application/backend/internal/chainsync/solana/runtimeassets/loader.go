@@ -1,6 +1,3 @@
-// Package runtimeassets loads one immutable Solana decoder configuration from
-// PostgreSQL: the SPL token binding and the concrete decoder over the shared
-// chainsync/runtimeassets loader.
 package runtimeassets
 
 import (
@@ -18,18 +15,15 @@ import (
 	"gorm.io/gorm"
 )
 
-// Snapshot is the exact allowlist revision consumed by one Solana live scanner.
-// Tokens is keyed by MINT, which is what the decoder matches a token balance on.
+// Tokens is keyed by mint, which is what the decoder matches token balances on.
 type Snapshot struct {
 	Revision int64
 	Native   chainsolana.Asset
 	Tokens   map[string]chainsolana.Asset
-	// Excluded names the allowlisted assets this snapshot does not decode:
-	// every Token-2022 mint.
+	// Every Token-2022 mint.
 	Excluded []shared.ExcludedAsset
 }
 
-// Decoder returns an immutable pure decoder for this snapshot.
 func (s Snapshot) Decoder() (*chainsolana.Decoder, error) {
 	if s.Revision <= 0 {
 		return nil, errors.New("Solana runtime asset snapshot has no positive revision")
@@ -37,12 +31,8 @@ func (s Snapshot) Decoder() (*chainsolana.Decoder, error) {
 	return chainsolana.NewDecoder(s.Native, s.Tokens)
 }
 
-// Load selects the newest activated revision and validates every manifest
-// entry against its chain_assets row. Token-2022 is quarantined rather than
-// decoded: its confidential-transfer extension moves balances the
-// pre/postTokenBalances do not report, so the decoder would read such a
-// transfer as zero movement. The mint is named in Excluded rather than
-// refusing the whole snapshot, which would take SOL down with it.
+// Token-2022 is quarantined: confidential transfers move balances pre/postTokenBalances never
+// report. Excluding, not refusing, keeps SOL decoding.
 func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
 	loaded, err := shared.Load(ctx, db, blockchainID, splBinding(), token2022Quarantine())
 	if err != nil {
@@ -67,8 +57,6 @@ func Load(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, e
 	return snapshot, nil
 }
 
-// Token2022ExcludeReason is the recorded reason every quarantined Token-2022
-// asset carries.
 const Token2022ExcludeReason = "token_2022_confidential_transfers_unobservable"
 
 func token2022Quarantine() shared.TokenBinding {
@@ -78,16 +66,10 @@ func token2022Quarantine() shared.TokenBinding {
 	}
 }
 
-// Binding exposes this chain's SPL key derivation to asset admission, so an
-// admitted asset is keyed by the rule the runtime loader finds it with.
+// Admission must key assets by the rule the loader finds them with.
 func Binding() shared.TokenBinding { return splBinding() }
 
-// splBinding keys the decoder's allowlist on the MINT ALONE: the stored
-// asset_key is "solana:<token program>:<mint>", but meta.preTokenBalances
-// reports a mint and never a program, and a program-qualified key would never
-// be looked up, silently dropping every deposit of that token. The stored
-// identity is proved to round-trip through assetidentity.NewSolanaFungible
-// rather than trusted.
+// The mint alone: token balances report a mint, never a program, so a qualified key never matches.
 func splBinding() shared.TokenBinding {
 	return shared.TokenBinding{
 		Standard: models.AssetStandardSolanaSPL,
@@ -108,7 +90,6 @@ func splBinding() shared.TokenBinding {
 				canonical.Standard().String() != string(models.AssetStandardSolanaSPL) {
 				return "", errors.New("stored identity is not the canonical SPL form")
 			}
-			// The key must match the decoder's own normalised spelling.
 			normalized, err := chainsolana.NormalizeAddress(stored.Mint)
 			if err != nil {
 				return "", err

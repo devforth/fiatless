@@ -13,17 +13,12 @@ import (
 	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
 )
 
-// fakeRPC answers from a fixed set of slots. Only slots present in blocks are
-// listed by getBlocks, which is exactly how a node distinguishes a produced
-// block from a slot whose leader missed its turn.
 type fakeRPC struct {
 	slot     uint64
 	blocks   map[uint64]*solanarpc.GetBlockResult
 	fetchErr map[uint64]error
 	listErr  error
-	// newestTransactionVersion is the highest transaction version any block
-	// here carries. Like the node, a read WITH transactions is refused unless
-	// the caller declared at least that version; a header read is exempt.
+	// Like the node: a transaction read declaring less than this is refused; header reads are exempt.
 	newestTransactionVersion uint64
 }
 
@@ -91,10 +86,6 @@ func testSource(t *testing.T, rpc RPC) *RPCSource {
 	return source
 }
 
-// TestSkippedSlotIsNotANodeFailure is the check the whole Source design turns
-// on. An empty slot is permanent and ordinary; a node that could not answer is
-// retryable. Confusing them either spins forever on a slot that will never have
-// contents, or steps over a block full of deposits.
 func TestSkippedSlotIsNotANodeFailure(t *testing.T) {
 	unreachable := errors.New("connection reset")
 	rpc := &fakeRPC{
@@ -103,7 +94,6 @@ func TestSkippedSlotIsNotANodeFailure(t *testing.T) {
 			100: testBlock(0x10, 0x0f),
 			102: testBlock(0x12, 0x10),
 		},
-		// Slot 102 has a block, but this fetch of it failed.
 		fetchErr: map[uint64]error{102: unreachable},
 	}
 	source := testSource(t, rpc)
@@ -123,29 +113,16 @@ func TestSkippedSlotIsNotANodeFailure(t *testing.T) {
 		t.Fatalf("failed fetch error = %v, want the transport error", err)
 	}
 
-	// With getBlocks itself unavailable there is no evidence either way, so the
-	// slot must not be declared empty.
 	rpc.listErr = unreachable
 	if _, err := source.Header(ctx, 101); errors.Is(err, ErrSlotSkipped) {
 		t.Fatal("a slot was declared empty without confirming it")
 	}
 }
 
-// TestALaggingBackendIsNotAnEmptySlot is the same distinction under the
-// condition that actually produces it in production.
-//
-// Every Solana endpoint worth using is a POOL. Heads() is answered by a backend
-// that has finalized slot 105; the getBlock for it lands on a sibling that is
-// still twenty slots behind. That sibling says "block not available" and lists
-// no blocks — the identical answer a skipped slot gives. Believing it makes the
-// scanner commit a checkpoint past slot 105 forever, so every deposit in a real
-// block is lost with no error anywhere. The node has to prove it got past the
-// slot before its silence about that slot means anything.
 func TestALaggingBackendIsNotAnEmptySlot(t *testing.T) {
 	behind := errors.New("Block not available for slot 105")
 	source := testSource(t, &fakeRPC{
-		slot: 105,
-		// This backend has nothing at or after 105: it has not caught up.
+		slot:     105,
 		blocks:   map[uint64]*solanarpc.GetBlockResult{100: testBlock(0x10, 0x0f)},
 		fetchErr: map[uint64]error{105: behind},
 	})
@@ -158,9 +135,6 @@ func TestALaggingBackendIsNotAnEmptySlot(t *testing.T) {
 	}
 }
 
-// TestHeadsWalksBackPastEmptySlots proves the head is a slot that actually has
-// a block. getSlot alone returns the cluster's current slot, which is often
-// empty and therefore has no hash for scan to anchor reorg detection on.
 func TestHeadsWalksBackPastEmptySlots(t *testing.T) {
 	source := testSource(t, &fakeRPC{
 		slot: 105,
@@ -179,7 +153,6 @@ func TestHeadsWalksBackPastEmptySlots(t *testing.T) {
 	if heads.Observed.Hash != expected {
 		t.Fatalf("observed hash = %q, want %q", heads.Observed.Hash, expected)
 	}
-	// The default commitment is finalized, so the observed head genuinely is.
 	if heads.Finalized == nil || heads.Finalized.Position != 100 {
 		t.Fatalf("finalized head = %v", heads.Finalized)
 	}
@@ -191,9 +164,6 @@ func TestHeadsWalksBackPastEmptySlots(t *testing.T) {
 	}
 }
 
-// TestBlockRefusesAPrunedParent covers the node's all-zero parent hash, which
-// means the parent block is gone. Committing it would put an unverifiable
-// ancestor into the chain scan walks during a reorg.
 func TestBlockRefusesAPrunedParent(t *testing.T) {
 	pruned := testBlock(0x10, 0x00)
 	pruned.PreviousBlockhash = solanago.Hash{}
@@ -206,8 +176,6 @@ func TestBlockRefusesAPrunedParent(t *testing.T) {
 	}
 }
 
-// TestNewRPCSourceRejectsProcessedCommitment pins a configuration that would
-// fail on every getBlock call at runtime instead of at construction.
 func TestNewRPCSourceRejectsProcessedCommitment(t *testing.T) {
 	if _, err := NewRPCSource(&fakeRPC{}, RPCSourceConfig{
 		Commitment: solanarpc.CommitmentProcessed,
@@ -219,10 +187,6 @@ func TestNewRPCSourceRejectsProcessedCommitment(t *testing.T) {
 	}
 }
 
-// A Solana block's height is not its slot: slots skip, heights do not, and a
-// transaction's blockhash horizon (lastValidBlockHeight) is a height. The
-// source carries the node's blockHeight in the envelope's metadata so the
-// block row records it; a node that omits it records nothing.
 func TestABlockCarriesTheClusterBlockHeight(t *testing.T) {
 	with := testBlock(0x05, 0x04)
 	height := uint64(42)
@@ -247,16 +211,6 @@ func TestABlockCarriesTheClusterBlockHeight(t *testing.T) {
 	}
 }
 
-// TestABlockWithAVersionOneTransactionIsRead.
-//
-// Solana devnet carries transaction version 1 (SIMD-0385: a transactionConfig
-// in the message, no address-table lookups) since September 2026: a sampled
-// block held 24 legacy, 7 v0 and 2 v1 transactions. getBlock refuses the WHOLE
-// block, not the transaction, when the caller declares a lower version, so a
-// source pinned to v0 could not read a single devnet block and the chain froze
-// at its first slot. The declared version must be at least 1, and the decoder
-// must read what it asked for: this transaction is v1 on the wire (0x81
-// prefix), and its balances are what the ledger is built from.
 func TestABlockWithAVersionOneTransactionIsRead(t *testing.T) {
 	payer, recipient := votePayer(), solanago.MustPublicKeyFromBase58(
 		"BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi")

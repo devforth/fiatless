@@ -31,21 +31,17 @@ var (
 
 const defaultConflictWriteTimeout = 5 * time.Second
 
-// AddressMode controls only database ownership matching. It is selected from
-// trusted runtime network configuration, never from a decoder observation.
+// Chosen from trusted network configuration, never from a decoder observation.
 type AddressMode uint8
 
 const (
 	AddressExact AddressMode = iota
-	// AddressCaseInsensitive is suitable for canonical hexadecimal EVM
-	// addresses. It must not be used for case-sensitive base58 addresses.
+	// EVM hex only; never for case-sensitive base58 addresses.
 	AddressCaseInsensitive
 )
 
-// Option configures an immutable Writer.
 type Option func(*Writer) error
 
-// WithAddressMode configures controlled-wallet matching for one network.
 func WithAddressMode(blockchainID uuid.UUID, mode AddressMode) Option {
 	return func(writer *Writer) error {
 		if blockchainID == uuid.Nil {
@@ -59,9 +55,7 @@ func WithAddressMode(blockchainID uuid.UUID, mode AddressMode) Option {
 	}
 }
 
-// WithClock replaces the process clock behind the created_at/updated_at
-// stamps. Observation and detection times never come from it: they are read
-// from the database inside the writing transaction.
+// Only created_at/updated_at; observation and detection times come from the database clock.
 func WithClock(now func() time.Time) Option {
 	return func(writer *Writer) error {
 		if now == nil {
@@ -72,9 +66,7 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
-// WithExpectedConfirmationPolicy pins one network to the policy version its
-// runtime preflight admitted; every batch, including an empty one, verifies
-// the head still selects it.
+// Every batch, even an empty one, verifies the head still selects this policy version.
 func WithExpectedConfirmationPolicy(blockchainID, policyID uuid.UUID, version int64) Option {
 	return func(writer *Writer) error {
 		if blockchainID == uuid.Nil || policyID == uuid.Nil || version <= 0 {
@@ -88,9 +80,7 @@ func WithExpectedConfirmationPolicy(blockchainID, policyID uuid.UUID, version in
 	}
 }
 
-// ContentConflictError contains only canonical evidence needed to create
-// durable operator work. The monetary batch has already been rolled back when
-// this error is returned from Write.
+// When Write returns it, the monetary batch has already rolled back.
 type ContentConflictError struct {
 	BlockchainID         uuid.UUID
 	EventKey             string
@@ -113,8 +103,6 @@ func (e *ContentConflictError) Error() string {
 
 func (e *ContentConflictError) Unwrap() error { return ErrContentConflict }
 
-// Writer owns the root database handle so Write can persist conflict evidence
-// in a fresh transaction after rolling back all event/effect mutations.
 type Writer struct {
 	db               *gorm.DB
 	addressModes     map[uuid.UUID]AddressMode
@@ -123,9 +111,7 @@ type Writer struct {
 	now              func() time.Time
 }
 
-// NewWriter constructs a canonical SQL writer. Exact, case-sensitive address
-// matching is the safe default; dynamic EVM networks must explicitly opt into
-// AddressCaseInsensitive.
+// Exact address matching is the default; EVM networks must opt into AddressCaseInsensitive.
 func NewWriter(db *gorm.DB, options ...Option) (*Writer, error) {
 	if db == nil {
 		return nil, errors.New("canonical writer database is required")
@@ -148,9 +134,7 @@ func NewWriter(db *gorm.DB, options ...Option) (*Writer, error) {
 	return writer, nil
 }
 
-// Write validates and commits a complete batch. A content conflict rolls the
-// entire batch back, persists chain_ingest_conflicts using a separate database
-// transaction, and then returns *ContentConflictError.
+// On a content conflict the batch rolls back and the conflict is persisted in its own transaction.
 func (w *Writer) Write(ctx context.Context, batch Batch) (Result, error) {
 	if w == nil || w.db == nil {
 		return Result{}, errors.New("canonical writer is not initialized")
@@ -184,10 +168,7 @@ func (w *Writer) Write(ctx context.Context, batch Batch) (Result, error) {
 	return result, conflict
 }
 
-// WriteTx is the atomic composition point for a history page or a live scanner
-// block transaction. On conflict it returns *ContentConflictError but does not
-// persist it: the caller must first roll back its outer cursor/checkpoint
-// transaction, then call PersistConflict.
+// On conflict the caller must roll back its outer transaction first, then call PersistConflict.
 func (w *Writer) WriteTx(ctx context.Context, tx *gorm.DB, batch Batch) (Result, error) {
 	if w == nil || w.db == nil || tx == nil {
 		return Result{}, errors.New("canonical writer and transaction are required")
@@ -199,9 +180,7 @@ func (w *Writer) WriteTx(ctx context.Context, tx *gorm.DB, batch Batch) (Result,
 	return w.writePrepared(ctx, tx.WithContext(ctx), prepared)
 }
 
-// PersistConflict creates durable operator evidence after the monetary/cursor
-// transaction has rolled back. Re-reporting an already-open event conflict is
-// idempotent and never mutates the original evidence.
+// Idempotent: re-reporting an open conflict never mutates the original evidence.
 func (w *Writer) PersistConflict(ctx context.Context, conflict *ContentConflictError) error {
 	if w == nil || w.db == nil {
 		return errors.New("canonical writer is not initialized")
@@ -229,8 +208,7 @@ func (w *Writer) PersistConflict(ctx context.Context, conflict *ContentConflictE
 		Status:               models.ChainIngestConflictStatusOpen,
 		Details:              datatypes.JSON(details),
 	}
-	// detected_at is left to its column default: a Go-stamped time compared to
-	// clock_timestamp() is the two-clock bug.
+	// detected_at uses the column default: a Go-stamped time vs clock_timestamp() is a two-clock bug.
 	return w.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
 		Omit(clause.Associations, "detected_at").Create(&record).Error
 }
@@ -254,8 +232,6 @@ func (w *Writer) prepare(batch Batch) (preparedBatch, error) {
 	if batch.Source == models.ChainEventSourceIndexer && batch.Status != models.ChainEventStatusObserved {
 		return preparedBatch{}, fmt.Errorf("%w: an indexer cannot assert canonical event status", ErrInvalidBatch)
 	}
-	// An unset ObservedAt is stamped by writePrepared from the database clock,
-	// inside the writing transaction.
 	if !batch.ObservedAt.IsZero() {
 		batch.ObservedAt = batch.ObservedAt.UTC().Truncate(time.Microsecond)
 	}
@@ -471,8 +447,7 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 		return Result{}, nil
 	}
 	if batch.ObservedAt.IsZero() {
-		// Unset means the database's now, read once so the batch carries one
-		// instant; a Go-stamped time is the two-clock bug.
+		// Read the database clock once so the batch carries one instant; never stamp it in Go.
 		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return Result{}, err
@@ -744,14 +719,8 @@ func (w *Writer) ensureTransaction(
 	}, nil
 }
 
-// transactionEnvelopeMatches compares what both sides KNOW. A missing outcome
-// or a missing fee records the absence of evidence, never a contradictory
-// claim, so it is compatible with a known one and converges to it
-// (reconcileTransactionOutcome, reconcileTransactionFee); two known values that
-// differ are a conflict. The fee joined that rule on 2026-09-14: the Tron
-// decoder had recorded no fee for a free transaction, then began recording
-// the zero it knows, and every re-observation of such a transaction -- a second
-// wallet's history sharing it, a reorg re-import -- was refused as a conflict.
+// A missing outcome or fee is absent evidence, compatible with a known value;
+// only two known values that differ are a conflict.
 func transactionEnvelopeMatches(incumbent *models.ChainTransaction, incoming *Transaction) bool {
 	if incumbent == nil ||
 		!optionalStringEqual(incumbent.SenderAddress, incoming.SenderAddress) ||
@@ -768,9 +737,6 @@ func transactionEnvelopeMatches(incumbent *models.ChainTransaction, incoming *Tr
 	return true
 }
 
-// reconcileTransactionFee persists a fee the incumbent never knew, the way
-// reconcileTransactionOutcome persists an outcome; a known fee is never
-// rewritten.
 func reconcileTransactionFee(tx *gorm.DB, incumbent *models.ChainTransaction, incoming *Transaction) error {
 	if incumbent.Fee != nil || incoming.Fee == nil || incoming.RawFee == nil {
 		return nil
@@ -826,8 +792,7 @@ func (w *Writer) reconcileTransactionInclusion(
 		}
 	}
 	if !sameCoordinates && incumbent.State != models.ChainTransactionStateReverted && orphanedEvents == 0 {
-		// Inclusion coordinates are provenance, not monetary content: the
-		// incumbent keeps its inclusion until the reorg handler orphans it.
+		// Coordinates are provenance: the incumbent keeps its inclusion until the reorg handler orphans it.
 		return nil
 	}
 	if sameCoordinates && incumbent.State != models.ChainTransactionStateReverted {
@@ -954,10 +919,7 @@ func (w *Writer) ensureEvent(
 			var walletID *uuid.UUID
 			if ownership != nil {
 				walletID = &ownership.WalletID
-				// An owned effect is what makes the transaction visible in the
-				// ledger. Missing this on the fresh path leaves a first-seen
-				// deposit with no visibility row and its credit unposted --
-				// silently, because nothing downstream asks again.
+				// Without this a first-seen deposit gets no visibility row and its credit is never posted.
 				owned = true
 			}
 			effectRecord := models.ChainEffect{
@@ -1144,10 +1106,6 @@ func (w *Writer) reconcileWalletOwnership(
 	return walletCount, owned, nil
 }
 
-// ensureProjectVisibility materialises the transaction into the ledger's view
-// when any deposit wallet owned an effect in it. It used to write one row per
-// owning project; with a single ledger it writes at most one, and `owned` is
-// what the set of owners collapsed to.
 func ensureProjectVisibility(
 	tx *gorm.DB,
 	blockchainID, chainTransactionID uuid.UUID,
@@ -1203,12 +1161,8 @@ func insertObservation(
 	if create.RowsAffected == 1 {
 		return true, nil
 	}
-	// The same observation seen again keeps its original digest; it is
-	// refreshed when that digest is any of the encodings compatible with what
-	// is known now (an outcome or a fee learned since), the same set the
-	// content fence accepted a moment ago. A digest outside that set is a
-	// contradiction the fence would have refused, so reaching here with one
-	// means the row changed underneath this transaction.
+	// A re-observation keeps its original digest; refresh it when that digest is any encoding
+	// compatible with what is known now (an outcome or fee learned since).
 	compatible, err := compatibleEventContentHashes(batch.BlockchainID, storedTransaction, incomingTransaction, incoming)
 	if err != nil {
 		return false, err

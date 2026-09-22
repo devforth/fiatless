@@ -26,8 +26,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// fixtureJSON returns one observed JSON-RPC result stored gzipped under
-// testdata. Provenance is recorded on the test that pins it.
 func fixtureJSON(t *testing.T, name string) json.RawMessage {
 	t.Helper()
 	file, err := os.Open(filepath.Join("testdata", name))
@@ -46,7 +44,6 @@ func fixtureJSON(t *testing.T, name string) json.RawMessage {
 	return data
 }
 
-// fakeRPCError is a JSON-RPC error object as go-ethereum surfaces it.
 type fakeRPCError struct {
 	code    int
 	message string
@@ -55,16 +52,12 @@ type fakeRPCError struct {
 func (e *fakeRPCError) Error() string  { return e.message }
 func (e *fakeRPCError) ErrorCode() int { return e.code }
 
-// methodMissing is how geth, bor and erigon refuse a method they do not have
-// (observed on publicnode, 2026-09-03).
+// How geth, bor and erigon refuse a method they lack.
 func methodMissing(method string) error {
 	return &fakeRPCError{code: -32601, message: "the method " + method + " does not exist/is not available"}
 }
 
-// rawFakeRPC is a node with RawRPC. Results are keyed by method and first
-// argument ("eth_getBlockByNumber 0x32"); a method with no result answers
-// like geth does for a method it does not have. Typed methods come from the
-// embedded fakeRPC.
+// Results are keyed "method firstArg"; a method with no result answers as missing, like geth.
 type rawFakeRPC struct {
 	*fakeRPC
 	mu      sync.Mutex
@@ -118,9 +111,6 @@ func (r *rawFakeRPC) set(t *testing.T, key string, value any) {
 	r.mu.Unlock()
 }
 
-// rawFixtureRPC serves the typed fixture's block through RawRPC as a node
-// would: the same header, the transaction as eth_getBlockByNumber returns it
-// (with the node-recovered from), and the receipt list.
 func rawFixtureRPC(t *testing.T, f rpcSourceFixture) *rawFakeRPC {
 	t.Helper()
 	headerJSON, err := json.Marshal(f.header)
@@ -157,8 +147,6 @@ func sourceWith(t *testing.T, rpc RPC, chainID *big.Int, logger *slog.Logger) *R
 	return source
 }
 
-// recordingHandler captures slog records so a test can count what the source
-// said, and how often.
 type recordingHandler struct {
 	mu      sync.Mutex
 	records []slog.Record
@@ -191,11 +179,6 @@ func recordingLogger() (*slog.Logger, *recordingHandler) {
 	return slog.New(handler), handler
 }
 
-// TestRawBlockWalkEqualsTypedBlockWalkAndByHash is the convergence proof for
-// the raw path: a block decoded from the node's own JSON, the same block
-// decoded by go-ethereum, and the same transaction read by hash are one
-// Observation, field for field — and the raw walk costs two node calls, no
-// receipt read one at a time.
 func TestRawBlockWalkEqualsTypedBlockWalkAndByHash(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	typed := fixture.source(t)
@@ -227,10 +210,6 @@ func TestRawBlockWalkEqualsTypedBlockWalkAndByHash(t *testing.T) {
 	}
 }
 
-// TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing pins the
-// capability probe: a node that does not have eth_getBlockReceipts is read
-// one receipt per transaction from then on and the source says so once; a
-// node that has it but failed is an error the scanner retries.
 func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testing.T) {
 	t.Run("a missing method is remembered and announced once", func(t *testing.T) {
 		fixture := newRPCSourceFixture(t)
@@ -301,8 +280,6 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 	})
 }
 
-// TestRawBlockRefusesWhatItCannotProve covers the identity checks on the
-// node's JSON that the typed path used to get from go-ethereum.
 func TestRawBlockRefusesWhatItCannotProve(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -358,8 +335,6 @@ func TestRawBlockRefusesWhatItCannotProve(t *testing.T) {
 	}
 }
 
-// poolRPC serves receipts by hash while recording how many were in flight at
-// once, so the fallback's concurrency is observed rather than assumed.
 type poolRPC struct {
 	inFlight    atomic.Int32
 	maxInFlight atomic.Int32
@@ -427,10 +402,6 @@ func (e *restrictedStatus) Error() string {
 }
 func (e *restrictedStatus) HTTPStatusCode() int { return e.code }
 
-// TestIsUnsupportedMethodTellsAMissingMethodFromAFailingNode pins the shapes
-// observed on 2026-09-03: publicnode/geth -32601, 1rpc -32600 "not allowed",
-// publicnode trace_block HTTP 403, drpc HTTP 400 "not available on free plan",
-// zan.top a string result. Everything that is a failing node stays a retry.
 func TestIsUnsupportedMethodTellsAMissingMethodFromAFailingNode(t *testing.T) {
 	tests := []struct {
 		name string
@@ -465,10 +436,6 @@ func TestIsUnsupportedMethodTellsAMissingMethodFromAFailingNode(t *testing.T) {
 	}
 }
 
-// TestHeadsAreReusedWithinTheMemoWindow pins the memo: within the configured
-// window (inclusive) the node is not asked again; past it, or when the clock
-// went backwards, it is; a failed read caches nothing; no window reads every
-// time, and a window over a second is refused.
 func TestHeadsAreReusedWithinTheMemoWindow(t *testing.T) {
 	if _, err := NewRPCSource(newRPCSourceFixture(t).rpc, RPCSourceConfig{
 		ChainID: big.NewInt(1337), HeadsMemoWindow: MaximumHeadsMemoWindow + time.Nanosecond,
@@ -501,7 +468,6 @@ func TestHeadsAreReusedWithinTheMemoWindow(t *testing.T) {
 		t.Fatalf("first heads = %#v", first)
 	}
 
-	// The node moves on; inside the window the source does not ask.
 	fixture.rpc.blockNumber = 51
 	now = now.Add(DefaultHeadsMemoWindow)
 	again, err := source.Heads(context.Background())
@@ -512,7 +478,6 @@ func TestHeadsAreReusedWithinTheMemoWindow(t *testing.T) {
 		t.Fatalf("within the window: position %d after %d node reads, want 50 after 1", again.Observed.Position, fixture.rpc.latestHeaderCalls.Load())
 	}
 
-	// Past the window a failed read is an error and caches nothing.
 	now = now.Add(time.Nanosecond)
 	if _, err := source.Heads(context.Background()); err == nil || fixture.rpc.latestHeaderCalls.Load() != 2 {
 		t.Fatalf("past the window with no header 51: err = %v after %d node reads", err, fixture.rpc.latestHeaderCalls.Load())
@@ -526,18 +491,13 @@ func TestHeadsAreReusedWithinTheMemoWindow(t *testing.T) {
 		t.Fatalf("past the window: position %d after %d node reads, want 51 after 3", fresh.Observed.Position, fixture.rpc.latestHeaderCalls.Load())
 	}
 
-	// A clock that went backwards is not trusted with the window.
 	now = now.Add(-2 * time.Second)
 	if _, err := source.Heads(context.Background()); err != nil || fixture.rpc.latestHeaderCalls.Load() != 4 {
 		t.Fatalf("clock moved back: err = %v after %d node reads, want a fresh read (4)", err, fixture.rpc.latestHeaderCalls.Load())
 	}
 }
 
-// polygonStateSyncRPC serves Polygon block 93117280 (0x58cdb60, hash
-// 0xc6f298a4...), read on 2026-09-03 from https://polygon-bor-rpc.publicnode.com
-// (bor/v2.10.0): eth_getBlockByNumber with full transactions (199,728 bytes,
-// 55 transactions) and eth_getBlockReceipts (597,256 bytes, 598 logs), stored
-// gzipped and unmodified under testdata.
+// Polygon block 93117280 and its receipts as bor served them, gzipped unmodified under testdata.
 func polygonStateSyncRPC(t *testing.T) *rawFakeRPC {
 	t.Helper()
 	rpc := newRawFakeRPC(&fakeRPC{})
@@ -553,11 +513,6 @@ const (
 	zeroAddress               = "0x0000000000000000000000000000000000000000"
 )
 
-// TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses pins the block
-// polygonStateSyncRPC serves. Its last transaction, 0x4ccf03e3..., is bor's
-// state-sync transaction (type 0x7f, zero sender, zero fee, no signature),
-// which go-ethereum's typed decoding refuses — so every sprint-start block
-// failed read_block_failed and the chain never advanced past it.
 func TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses(t *testing.T) {
 	rpc := polygonStateSyncRPC(t)
 	var body struct {
@@ -569,7 +524,7 @@ func TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses(t *testing.T) {
 	if len(body.Transactions) != 55 {
 		t.Fatalf("fixture holds %d transactions, want 55", len(body.Transactions))
 	}
-	// The typed path this replaces.
+	// Anti-vacuity: go-ethereum's typed decoding really refuses it.
 	if err := new(types.Transaction).UnmarshalJSON(body.Transactions[54]); !errors.Is(err, types.ErrTxTypeNotSupported) {
 		t.Fatalf("go-ethereum decoding of the state-sync transaction = %v, want ErrTxTypeNotSupported", err)
 	}
@@ -588,15 +543,12 @@ func TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses(t *testing.T) {
 		t.Fatalf("state-sync observation = %#v", stateSync)
 	}
 
-	// Transaction 13 reverted and its receipt still carries one log, bor's
-	// LogFeeTransfer from the MRC20 contract 0x...1010: not an observation,
-	// while the fee it paid is.
+	// Tx 13 reverted yet carries bor's LogFeeTransfer log: dropped, while its fee stays.
 	reverted := envelope.Observations[13]
 	if reverted.Succeeded || len(reverted.Logs) != 0 || reverted.FeeAtomic == "0" {
 		t.Fatalf("reverted observation = %#v", reverted)
 	}
 
-	// It decodes into the same USDC.e mint the decoder test pins by hand.
 	const usdce, depositor = "0x2791bca1f2de4661ed88a30c99a7a9449aa84174", "0x89dab6864dec6819c81e68bf692cb8498758ddd0"
 	tokenID := uuid.New()
 	decoder := mustDecoder(t, Asset{ChainAssetID: uuid.New(), Decimals: 18}, map[string]Asset{usdce: {ChainAssetID: tokenID, Decimals: 6}})
@@ -609,7 +561,6 @@ func TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses(t *testing.T) {
 	}
 	assertTransferEffects(t, decoded.Events[0].Effects, tokenID, zeroAddress, depositor, "-19163541", "19163541", "-19.163541", "19.163541")
 
-	// The scanner writes a block whole or not at all: every observation decodes.
 	for index, observation := range envelope.Observations {
 		if _, err := decoder.Decode(observation); err != nil {
 			t.Fatalf("transaction %d: %v", index, err)
@@ -620,21 +571,12 @@ func TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses(t *testing.T) {
 	}
 }
 
-// TestBlockReceiptsAreRequestedByTheDecodedBlocksHash: a load-balanced
-// provider can answer eth_getBlockByNumber and eth_getBlockReceipts for the
-// same height from two backends on two forks -- on Sepolia (2026-09-15, twenty
-// hours without finality) height 11704817 came back as a block with 129
-// transactions and 236 receipts of another block, and the scanner failed the
-// same height 157 times in a row. Receipts asked for by the decoded block's
-// hash belong to that block or do not exist; a fork then reaches the scanner
-// as a parent-hash mismatch, which it knows how to rewind.
 func TestBlockReceiptsAreRequestedByTheDecodedBlocksHash(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	rpc := rawFixtureRPC(t, fixture)
 	source := sourceWith(t, rpc, fixture.chainID, nil)
 
-	// By number the provider answers with another fork's receipts; by the
-	// block's own hash it answers with the block's.
+	// By number the provider answers another fork's receipts; by the block's own hash, the block's.
 	foreign := *fixture.receipt
 	foreign.TxHash = common.HexToHash("0xbeef")
 	rpc.set(t, "eth_getBlockReceipts 0x32", []*types.Receipt{&foreign, &foreign})

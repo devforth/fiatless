@@ -1,6 +1,3 @@
-// Package provisioning seeds the per-network canonical configuration the EVM
-// runtime reads at startup, over the shared chainsync/provisioning seeder:
-// the eip155 CAIP-2 identity, 18 native decimals and the audit strings.
 package provisioning
 
 import (
@@ -19,8 +16,6 @@ const (
 	verificationSource    = "provisioning:evm-testnet"
 )
 
-// Network is one EVM network to provision; the native coin is resolved from
-// the seeded blockchain rows.
 type Network struct {
 	BlockchainID          uuid.UUID
 	ChainID               int64
@@ -28,8 +23,7 @@ type Network struct {
 	RequiredConfirmations int64
 }
 
-// SeedEVMCanonical provisions the canonical config rows for every network in
-// one transaction; rows that already exist are left untouched.
+// Rows that already exist are left untouched.
 func SeedEVMCanonical(ctx context.Context, db *gorm.DB, networks []Network, owner string) error {
 	sharedNetworks := make([]shared.Network, 0, len(networks))
 	for _, network := range networks {

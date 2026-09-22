@@ -17,14 +17,10 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
-// receiptWorkers bounds the concurrent eth_getTransactionReceipt calls of the
-// per-transaction fallback; a wider fan-out trips hosted rate limits sooner
-// than it saves time.
+// A wider fan-out trips hosted rate limits sooner than it saves time.
 const receiptWorkers = 8
 
-// rpcTransaction is the node's eth_getBlockByNumber transaction object,
-// decoded field by field so an unknown transaction type is carried through
-// instead of refused.
+// Decoded field by field so an unknown transaction type is carried, not refused.
 type rpcTransaction struct {
 	Hash             common.Hash     `json:"hash"`
 	From             common.Address  `json:"from"`
@@ -89,7 +85,6 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 	if header.Number == nil || !header.Number.IsUint64() || header.Number.Uint64() != position {
 		return blockRead{}, fmt.Errorf("node returned position %s", header.Number)
 	}
-	// The header held must be the one that produced the reported hash.
 	if computed := header.Hash(); computed != body.Hash {
 		return blockRead{}, fmt.Errorf("node block hash %s differs from the hash of its header %s", body.Hash.Hex(), computed.Hex())
 	}
@@ -116,9 +111,7 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 	return read, nil
 }
 
-// blockReceipts returns one receipt per transaction, index-aligned: one
-// eth_getBlockReceipts call, or one receipt per transaction on a node that
-// lacks the method (missing, not failing).
+// Falls back to per-transaction receipts only when the method is missing, not failing.
 func (s *RPCSource) blockReceipts(ctx context.Context, position uint64, block blockRead) ([]*types.Receipt, error) {
 	raw, ok := s.rpc.(RawRPC)
 	if ok && !s.blockReceiptsDisabled() {
@@ -137,11 +130,7 @@ func (s *RPCSource) blockReceipts(ctx context.Context, position uint64, block bl
 
 func (s *RPCSource) readBlockReceipts(ctx context.Context, raw RawRPC, position uint64, block blockRead) ([]*types.Receipt, error) {
 	var payload json.RawMessage
-	// By the decoded block's HASH, never by number: a load-balanced provider
-	// answered the number from two backends on two forks (Sepolia, 2026-09-15,
-	// twenty hours without finality) and paired one block with another's
-	// receipts on every retry. Receipts by hash belong to this block or do not
-	// exist; a fork then reaches the scanner as a parent-hash mismatch.
+	// By hash, never number: a load-balanced provider can pair one fork's block with another's receipts.
 	if err := raw.CallContext(ctx, &payload, "eth_getBlockReceipts", block.hash); err != nil {
 		return nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
 	}
@@ -177,8 +166,6 @@ func (s *RPCSource) disableBlockReceipts(cause error) {
 		"chain_id", s.chainID.String(), "cause", cause.Error())
 }
 
-// receiptsOneByOne reads receipts through receiptWorkers concurrent calls and
-// returns them in transaction order. The first failure cancels the rest.
 func (s *RPCSource) receiptsOneByOne(ctx context.Context, transactions []nodeTransaction) ([]*types.Receipt, error) {
 	receipts := make([]*types.Receipt, len(transactions))
 	workCtx, cancel := context.WithCancel(ctx)
@@ -223,16 +210,13 @@ func (s *RPCSource) receiptsOneByOne(ctx context.Context, transactions []nodeTra
 	return receipts, nil
 }
 
-// resultMessageError is a string JSON-RPC result where an array was expected:
-// some hosted providers answer an unsupported method that way.
+// Some hosted providers answer an unsupported method with a string result.
 type resultMessageError struct{ message string }
 
 func (e *resultMessageError) Error() string {
 	return "node answered with a message instead of a result: " + e.message
 }
 
-// decodeResult decodes a raw JSON-RPC result into target, surfacing a string
-// result as resultMessageError so the capability probe can classify it.
 func decodeResult(payload json.RawMessage, target any) error {
 	if len(payload) > 0 && payload[0] == '"' {
 		var message string
@@ -246,7 +230,6 @@ func decodeResult(payload json.RawMessage, target any) error {
 	return json.Unmarshal(payload, target)
 }
 
-// unsupportedPhrases are how nodes and hosted providers say "not this method".
 var unsupportedPhrases = []string{
 	"method not found", "does not exist", "not available", "not allowed",
 	"not supported", "unsupported", "not whitelisted", "not enabled",
@@ -262,10 +245,8 @@ func unsupportedPhrase(message string) bool {
 	return false
 }
 
-// isUnsupportedMethod reports whether err says the node does not offer the
-// method, as opposed to failing to answer it; only the former may switch a
-// capability off. The restricted transport drops the body, so an HTTP 400
-// refusal with a body is classified only through the plain client.
+// Only "does not offer" may switch a capability off, never a failure to answer. The restricted
+// transport drops the body, so a 400 with a body is classified only through the plain client.
 func isUnsupportedMethod(err error) bool {
 	if err == nil {
 		return false

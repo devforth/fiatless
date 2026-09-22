@@ -1,11 +1,5 @@
-// Package solana normalizes Solana transaction observations into
-// source-independent canonical events and signed exact ledger effects.
-//
-// It reads meta.preBalances/postBalances rather than instructions: SOL moves
-// from CPIs several levels deep, rent and account closures with no transfer
-// instruction at all, so instruction parsing would see some movements and not
-// others. A transaction therefore has a fee payer and per-account deltas, not a
-// sender/recipient shape.
+// Package solana decodes balance deltas, not instructions: CPIs, rent and account closures
+// move SOL with no transfer instruction.
 package solana
 
 import (
@@ -31,13 +25,9 @@ const (
 	EventKindSPLTransfer    = "solana_spl_transfer"
 	EventKindTransactionFee = "solana_transaction_fee"
 
-	// nativeDecimals is fixed by the protocol: 1 SOL is 10^9 lamports.
 	nativeDecimals = 9
 
-	// signatureBytes: a transaction signature is a 64-byte ed25519 signature,
-	// not a hash, so its 0x-hex spelling is 128 characters wide.
 	signatureBytes = 64
-	// blockhashBytes is a Solana blockhash, which is a 32-byte SHA-256 digest.
 	blockhashBytes = 32
 )
 
@@ -46,31 +36,22 @@ var (
 	ErrInvalidObservation   = errors.New("invalid Solana observation")
 )
 
-// Asset identifies an allowlisted chain asset. Decimals must be 9 for the
-// native asset; for an SPL mint it is checked against every observation.
 type Asset struct {
 	ChainAssetID uuid.UUID
 	Decimals     uint8
 }
 
-// TokenBalance is one entry of meta.preTokenBalances / meta.postTokenBalances.
-// The two lists are sparse and joined by (mint, AccountIndex). Owner is what
-// the decoder credits; see splEvents.
+// The pre/post lists are sparse, joined by (mint, AccountIndex); Owner is what gets credited.
 type TokenBalance struct {
 	AccountIndex uint16
 	Mint         string
 	Owner        *string
-	// RawAmount is the unsigned base-10 atomic balance, as
-	// uiTokenAmount.amount reports it.
-	RawAmount string
-	Decimals  uint8
+	RawAmount    string
+	Decimals     uint8
 }
 
-// Observation is the source-neutral input for one included Solana transaction.
-// AccountKeys must span the FULL index space the balance arrays use: static
-// keys, then lookup-table addresses, writable then readonly. Indexing a v0
-// transaction's balances with static keys alone attributes deltas to the
-// wrong account, so Decode refuses arrays that disagree in length.
+// AccountKeys must span the full index space: static keys, then lookup-table writable, then
+// readonly. Static keys alone attribute a v0 transaction's deltas to the wrong accounts.
 type Observation struct {
 	Signature        string
 	BlockHash        string
@@ -79,24 +60,20 @@ type Observation struct {
 	AccountKeys      []string
 	PreBalances      []uint64
 	PostBalances     []uint64
-	// FeeLamports is meta.fee, charged to AccountKeys[0] and already inside its
-	// balance delta.
+	// Charged to AccountKeys[0] and already inside its balance delta.
 	FeeLamports uint64
-	// Succeeded is false when meta.err is non-null; a failed transaction still
-	// paid its fee, so it is decoded.
+	// A failed transaction still paid its fee, so it is decoded.
 	Succeeded         bool
 	PreTokenBalances  []TokenBalance
 	PostTokenBalances []TokenBalance
 }
 
-// Decoder is immutable after construction and safe for concurrent use.
 type Decoder struct {
 	native Asset
 	tokens map[string]Asset
 }
 
-// NewDecoder validates and snapshots the native asset and the SPL mint
-// allowlist. Mint keys are never case-folded: base58 is case-significant.
+// Mint keys are never case-folded: base58 is case-significant.
 func NewDecoder(native Asset, mintAllowlist map[string]Asset) (*Decoder, error) {
 	if native.ChainAssetID == uuid.Nil {
 		return nil, fmt.Errorf("%w: native chain asset ID is required", ErrInvalidConfiguration)
@@ -130,8 +107,7 @@ func NewDecoder(native Asset, mintAllowlist map[string]Asset) (*Decoder, error) 
 	return &Decoder{native: native, tokens: tokens}, nil
 }
 
-// Decode validates an observation and emits deterministic events, ordered as
-// native balance deltas, SPL transfers by mint, then fee.
+// Event order: native deltas, SPL transfers by mint, then fee.
 func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, error) {
 	if d == nil || d.native.ChainAssetID == uuid.Nil {
 		return scan.DecodedTransaction{}, fmt.Errorf(
@@ -166,8 +142,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		TransactionIndex: observation.TransactionIndex,
 		// The fee payer is message account 0.
 		SenderAddress: accounts[0],
-		// A Solana transaction names no recipient; a guess would land in a
-		// column other code treats as authoritative.
+		// Solana names no recipient; a guess would land in a column other code trusts.
 		RecipientAddress: nil,
 		Succeeded:        observation.Succeeded,
 	}
@@ -215,8 +190,6 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 	return decoded, nil
 }
 
-// accounts validates the three parallel arrays and returns the canonical
-// address of every account slot.
 func (d *Decoder) accounts(observation Observation) ([]string, error) {
 	keyCount := len(observation.AccountKeys)
 	if keyCount == 0 {
@@ -238,10 +211,7 @@ func (d *Decoder) accounts(observation Observation) ([]string, error) {
 	return accounts, nil
 }
 
-// nativeEvent emits one balance-delta effect per account whose lamports moved
-// for a reason other than the fee. The fee is subtracted out of account 0's
-// delta and re-emitted as a fee effect, so the sum of an address's effects is
-// its true on-chain balance change.
+// The fee is taken out of account 0's delta and emitted as its own effect.
 func (d *Decoder) nativeEvent(
 	txHash string, accounts []string, observation Observation,
 ) (scan.Event, bool, error) {
@@ -254,8 +224,7 @@ func (d *Decoder) nativeEvent(
 		if index == 0 {
 			delta.Add(delta, new(big.Int).SetUint64(observation.FeeLamports))
 		}
-		// A failed transaction is not special-cased: Solana rolls back everything
-		// but the fee, so the arithmetic already yields no residual.
+		// No failed-transaction special case: Solana rolls back all but the fee, so no residual remains.
 		if delta.Sign() == 0 {
 			continue
 		}
@@ -287,17 +256,13 @@ func (d *Decoder) nativeEvent(
 	}, true, nil
 }
 
-// tokenDelta is one account slot's movement in a single mint.
 type tokenDelta struct {
 	accountIndex uint16
 	owner        string
 	delta        *big.Int
 }
 
-// splEvents emits one event per allowlisted mint that moved, holding one
-// balance-delta effect per token account. The effect Address is the token
-// account's OWNER: a deposit wallet's pubkey never equals its associated token
-// account, so crediting the account would make every SPL deposit invisible.
+// Credits the token account's owner: a wallet's pubkey never equals its token account.
 func (d *Decoder) splEvents(
 	txHash string, accounts []string, observation Observation,
 ) ([]scan.Event, error) {
@@ -402,7 +367,6 @@ func (d *Decoder) splEvents(
 		}
 		contract := mint
 		events = append(events, scan.Event{
-			// The mint is the contract identity of an SPL asset.
 			EventKey:        "solana:" + txHash + ":spl:" + mint,
 			TxID:            txHash,
 			EventKind:       EventKindSPLTransfer,
@@ -418,8 +382,6 @@ type balanceKey struct {
 	accountIndex uint16
 }
 
-// indexTokenBalances keys one side of the token-balance lists by (mint,
-// account); a duplicate pair would make the delta ambiguous.
 func indexTokenBalances(balances []TokenBalance) (map[balanceKey]TokenBalance, error) {
 	indexed := make(map[balanceKey]TokenBalance, len(balances))
 	for _, balance := range balances {
@@ -439,16 +401,13 @@ func indexTokenBalances(balances []TokenBalance) (map[balanceKey]TokenBalance, e
 	return indexed, nil
 }
 
-// tokenAmount reads one side of a token balance. An absent entry is a genuine
-// zero — the token account did not exist yet, or no longer does.
+// An absent entry is a genuine zero: the token account did not exist yet, or no longer does.
 func tokenAmount(
 	slot balanceKey, balance TokenBalance, present bool, asset Asset,
 ) (*big.Int, error) {
 	if !present {
 		return big.NewInt(0), nil
 	}
-	// If the node and the allowlist disagree on scale, one of them describes a
-	// different asset.
 	if balance.Decimals != asset.Decimals {
 		return nil, observationError(fmt.Sprintf(
 			"mint %s reports %d decimals but the allowlist declares %d",
@@ -458,9 +417,7 @@ func tokenAmount(
 		fmt.Sprintf("mint %s account %d balance", slot.mint, slot.accountIndex), balance.RawAmount)
 }
 
-// NormalizeAddress validates a Solana address and returns its canonical base58
-// spelling without folding case: base58 is case-significant, and a lowered
-// address silently matches nothing.
+// Never folds case: base58 is case-significant.
 func NormalizeAddress(value string) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -470,15 +427,11 @@ func NormalizeAddress(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The all-zero key is the System Program ("11111111111111111111111111111111")
-	// and appears in every SOL transfer; rejecting it would halt ingestion on
-	// the first native transfer.
+	// The all-zero key is the System Program, in every SOL transfer; rejecting it halts ingestion.
 	return parsed.String(), nil
 }
 
-// normalizeHash puts a base58 or 0x-hex Solana identifier into the 0x-hex
-// spelling every hash in this database uses. The spellings cannot collide:
-// base58 of 32 or 64 bytes is shorter than the 64 or 128 hex characters.
+// Stored as 0x-hex; base58 input cannot collide with hex, being shorter.
 func normalizeHash(label, value string, byteLength int) (string, error) {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -547,9 +500,7 @@ func allZero(value []byte) bool {
 	return true
 }
 
-// NormalizeSignature puts a base58 or hex Solana transaction signature into the
-// 0x-hex spelling. The outbound lane uses it too, so settlement joins against
-// exactly what ingestion wrote.
+// Shared with the outbound lane so settlement joins on exactly what ingestion wrote.
 func NormalizeSignature(value string) (string, error) {
 	return normalizeHash("transaction signature", value, signatureBytes)
 }

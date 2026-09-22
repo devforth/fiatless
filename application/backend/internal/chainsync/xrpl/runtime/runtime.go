@@ -1,7 +1,3 @@
-// Package runtime is XRPL's canonical ingestion: the shared runtime in
-// chainsync/runtime over a rippled JSON-RPC node, plus the bounded history
-// lane, composed inside the runtime because its adapter needs the live
-// decoder.
 package runtime
 
 import (
@@ -22,50 +18,37 @@ import (
 	"gorm.io/gorm"
 )
 
-// The XRP Ledger's CAIP-2 references are ordinals rather than chain IDs or
-// genesis hashes.
+// XRPL's CAIP-2 references are network ordinals, not chain IDs or genesis hashes.
 const (
 	MainnetReference = "0"
 	TestnetReference = "1"
 	DevnetReference  = "2"
 
-	// Namespace is XRPL's CAIP-2 namespace.
-	Namespace = "xrpl"
-	// NativeDecimals is XRP's scale.
+	Namespace      = "xrpl"
 	NativeDecimals = runtimeassets.NativeDecimals
 
 	provider = "xrpl-jsonrpc"
 )
 
-// RequiredConfirmations and MaxReorgDepth are constants: a validated ledger
-// is final the moment it is committed, and a rewind deeper than one ledger
-// means a node served a forked history or the wrong network, which halts the
-// lane with reorg_depth_exceeded rather than rewriting "final" ledgers.
+// Constants: a validated ledger is final at once, and a rewind deeper than one ledger means a
+// forked or wrong-network node, which must halt the lane, not rewrite final ledgers.
 const (
 	RequiredConfirmations = int64(1)
 	MaxReorgDepth         = uint64(1)
 )
 
-// Config is the deployment-owned part of this runtime; the schedule is fixed
-// in shared().
 type Config struct {
-	// Enabled gates the whole runtime; the composition root refuses false.
+	// The composition root refuses false.
 	Enabled bool `env:"XRPL_CANONICAL_ENABLED, default=true"`
-	// Owner identifies this replica in the scanner lease.
-	Owner string
+	Owner   string
 
-	// HistoryMaximumAttempts is the retry budget of one wallet's history job;
-	// past it the wallet is marked failed and never becomes sweepable.
+	// Past it the wallet is marked failed and never becomes sweepable.
 	HistoryMaximumAttempts int `env:"XRPL_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
-	// HistoryFloorLedger is the oldest ledger this deployment claims its node
-	// can serve. account_tx answers with the range it actually searched, and
-	// the adapter refuses to call a wallet synchronized when that range starts
-	// above this floor. Zero takes the network default; see floorLedger.
+	// A wallet is synchronized only if account_tx searched down to this; zero takes the network default.
 	HistoryFloorLedger int64 `env:"XRPL_HISTORY_FLOOR_LEDGER"`
 	History            historybackfill.Config
 }
 
-// shared fixes the schedule around the ~4 second ledger close interval.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: RequiredConfirmations, MaxReorgDepth: MaxReorgDepth,
@@ -79,38 +62,27 @@ func (c Config) shared() chainruntime.Config {
 	}
 }
 
-// Network is the single XRPL network this runtime serves. Issued currencies
-// are admitted, not provisioned here.
 type Network struct {
 	BlockchainID uuid.UUID
 	Reference    string
 
-	// Signer is the custody identity recorded immutably in
-	// chain_signer_bindings; nil means deposit-only.
+	// nil means deposit-only.
 	Signer *provisioning.SignerBinding
 
-	// HistoryDiscovery answers "which ledgers has this account appeared in"
-	// and HistoryLedgers reads those ledgers, on their own transport so the
-	// backfill and the live scanner cannot starve each other. A nil discovery
-	// composes no history lane, which leaves every wallet 'pending' and
-	// therefore never sweepable.
+	// Own transport, so backfill and the live scanner cannot starve each other.
+	// nil composes no history lane: every wallet stays 'pending' and is never swept.
 	HistoryDiscovery historyxrpl.Discovery
 	HistoryLedgers   historyxrpl.LedgerSource
 }
 
-// Bundle is immutable after construction except for what an allowlist
-// adoption swaps: the scanner's decoder and the history lane.
 type Bundle = chainruntime.Bundle[chainxrpl.Observation]
 
 var (
-	ErrDisabled = chainruntime.ErrDisabled
-	// ErrNetworkMismatch means the node is not serving this runtime's network.
+	ErrDisabled        = chainruntime.ErrDisabled
 	ErrNetworkMismatch = errors.New("XRPL node serves a different network")
 )
 
-// New composes the runtime. It returns (nil, nil) when the runtime is
-// disabled. The XRPL Source speaks JSON-RPC itself, so node is its config
-// rather than an adapter interface.
+// New returns (nil, nil) when the runtime is disabled.
 func New(
 	db *gorm.DB, node chainxrpl.SourceConfig, network Network, config Config,
 ) (*Bundle, error) {
@@ -141,10 +113,7 @@ func New(
 	}, config.shared())
 }
 
-// LoadAssets builds the decoder pinned to the activated allowlist revision
-// and, when a discovery source is configured, the history lane against that
-// same decoder. The bundle runs it at Provision and again at every allowlist
-// adoption, so a wallet's backfill decodes a currency admitted after startup.
+// The scanner and the history lane must share this one decoder.
 func LoadAssets(
 	ctx context.Context, db *gorm.DB, network Network, config Config,
 ) (chainruntime.Assets[chainxrpl.Observation], error) {
@@ -166,8 +135,6 @@ func LoadAssets(
 	}, nil
 }
 
-// composeHistory builds the bounded history lane; a nil discovery composes
-// nothing, which leaves every wallet at history_sync_status='pending'.
 func composeHistory(
 	db *gorm.DB, decoder *chainxrpl.Decoder, network Network, config Config,
 ) (*chainruntime.History, error) {
@@ -189,9 +156,6 @@ func composeHistory(
 	})
 }
 
-// floorLedger is the oldest ledger this deployment claims its node can serve.
-// Unset, it is the network's own default — keyed on the reference, because
-// the reference is what says which ledger history exists.
 func (c Config) floorLedger(reference string) int64 {
 	if c.HistoryFloorLedger > 0 {
 		return c.HistoryFloorLedger
@@ -202,9 +166,6 @@ func (c Config) floorLedger(reference string) int64 {
 	return historyxrpl.DefaultFloorLedger
 }
 
-// verifyNetwork refuses a node whose server_info network_id is not this
-// runtime's reference; a node that cannot name its network is refused rather
-// than assumed (see chainxrpl.ErrNetworkIDUnavailable).
 func verifyNetwork(ctx context.Context, source *chainxrpl.Source, reference string) error {
 	id, err := source.NetworkID(ctx)
 	if err != nil {

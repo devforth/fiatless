@@ -1,5 +1,3 @@
-// Package runtime composes the canonical EVM live, historical, confirmation,
-// and health components into one immutable all-or-nothing bundle.
 package runtime
 
 import (
@@ -40,15 +38,11 @@ const (
 
 var ErrInvalidConfiguration = errors.New("invalid canonical EVM runtime configuration")
 
-// Node is the authoritative node capability required before any scanner,
-// signer, or historical adapter is admitted into the runtime.
 type Node interface {
 	chainevm.RPC
 	runtimeconfig.ChainIDRPC
 }
 
-// Network freezes every externally constructed dependency for one concrete
-// EVM network. Numeric and UUID identities must both be unique in a bundle.
 type Network struct {
 	BlockchainID     uuid.UUID
 	ChainID          int64
@@ -58,9 +52,6 @@ type Network struct {
 	TerminalVerifier historyevm.TerminalVerifier
 }
 
-// Config is shared across the networks in one process; per-network policy and
-// assets come from immutable database heads. Zero values are resolved by
-// resolveConfig.
 type Config struct {
 	Owner                         string
 	MaxReorgDepth                 uint64 `env:"EVM_MAX_REORG_DEPTH"`
@@ -82,7 +73,6 @@ type networkRuntime struct {
 	watchdog          *checkpointhealth.Watchdog
 }
 
-// Bundle is immutable after construction.
 type Bundle struct {
 	db              *gorm.DB
 	networks        []networkRuntime
@@ -102,8 +92,7 @@ type preparedNetwork struct {
 	source     *chainevm.RPCSource
 }
 
-// NewBundle validates every network before returning any runtime; it reads
-// but never writes, which Provision owns.
+// Reads only; Provision owns every write.
 func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Config) (*Bundle, error) {
 	if interfaceNil(ctx) {
 		return nil, fmt.Errorf("%w: context is required", ErrInvalidConfiguration)
@@ -225,11 +214,8 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s scanner: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
-		// An asset admitted from the console publishes and adopts a new
-		// revision while this process runs; the scanner follows it by loading
-		// the network's snapshot again instead of failing every tick until a
-		// restart. The history lane needs no rebuild: its adapters read each
-		// job's assets by the job's own revision (historyevm.SQLAssetLoader).
+		// A console admission adopts a new revision at run time; the scanner reloads its decoder.
+		// History needs no rebuild: each job reads assets by its own revision.
 		blockchainID := network.configured.BlockchainID
 		scanner.SetReloader(func(ctx context.Context, revision int64) (scan.Decoder[chainevm.Observation], error) {
 			return reloadDecoder(ctx, db, blockchainID, revision)
@@ -300,14 +286,11 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 	}, nil
 }
 
-// Provision establishes the authoritative H/H+1 checkpoint for every network
-// before any recurring task or wallet activation is allowed to run.
 func (b *Bundle) Provision(ctx context.Context) error {
 	if b == nil || interfaceNil(ctx) {
 		return fmt.Errorf("%w: runtime bundle is unavailable", ErrInvalidConfiguration)
 	}
-	// Reverify node identity before the first anchor is persisted, so a
-	// misrouted endpoint fails with zero startup writes.
+	// Verify node identity before any write, so a misrouted endpoint writes nothing.
 	for _, network := range b.networks {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -353,12 +336,7 @@ func (b *Bundle) preflightHistoryCoverage(
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
-			// This gate catches a provider that cannot ANSWER for the boundary
-			// (unreachable, wrong key, wrong chain, indexed below H). A verifier
-			// that reports, permanently, that it cannot prove completion is a
-			// different question: Adapter.verifyTerminal turns that into a
-			// permanent job failure, and blocking the deposit lane on it would
-			// change nothing.
+			// Unprovable coverage fails the history job for good; blocking the deposit lane on it gains nothing.
 			if errors.Is(err, historyevm.ErrTerminalCoverageUnprovable) {
 				continue
 			}
@@ -371,12 +349,7 @@ func (b *Bundle) preflightHistoryCoverage(
 	return nil
 }
 
-// reloadDecoder is one network's scan.Reloader: the snapshot loaded again,
-// exactly as composition loads it, for the revision the checkpoint adopted.
-// The loader reads the newest activated revision; if that is not the one the
-// checkpoint is on, something published in between and the scanner retries
-// on its next tick rather than decode with a token map the checkpoint never
-// adopted.
+// Any revision but the checkpoint's means a publish raced: retry next tick, never decode with it.
 func reloadDecoder(
 	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, revision int64,
 ) (scan.Decoder[chainevm.Observation], error) {
@@ -396,15 +369,10 @@ func reloadDecoder(
 	return decoder, nil
 }
 
-// Ready reports whether Provision succeeded; Tasks and wallet activation are
-// unavailable until it did.
 func (b *Bundle) Ready() bool {
 	return b != nil && b.provisioned.Load()
 }
 
-// LiveRevisions answers, per provisioned network, the allowlist revision its
-// scanner decodes with right now: the one it was composed on until an
-// adoption moves it.
 func (b *Bundle) LiveRevisions() map[uuid.UUID]func() int64 {
 	if !b.Ready() {
 		return nil
@@ -416,7 +384,6 @@ func (b *Bundle) LiveRevisions() map[uuid.UUID]func() int64 {
 	return revisions
 }
 
-// NetworkIDs returns the exact, deterministic runtime coverage set.
 func (b *Bundle) NetworkIDs() []uuid.UUID {
 	if b == nil {
 		return nil
@@ -424,8 +391,6 @@ func (b *Bundle) NetworkIDs() []uuid.UUID {
 	return append([]uuid.UUID(nil), b.networkIDs...)
 }
 
-// ActivationHook is the atomic wallet-allocation/history handoff for exactly
-// the networks returned by NetworkIDs.
 func (b *Bundle) ActivationHook() walletallocation.ActivationHook {
 	if !b.Ready() {
 		return nil
@@ -433,8 +398,6 @@ func (b *Bundle) ActivationHook() walletallocation.ActivationHook {
 	return b.activation
 }
 
-// EnqueueExistingWallets performs one bounded canonical-cutover pass over the
-// provisioned network set.
 func (b *Bundle) EnqueueExistingWallets(
 	ctx context.Context,
 	limit int,
@@ -447,8 +410,6 @@ func (b *Bundle) EnqueueExistingWallets(
 	return b.activation.EnqueueExistingWallets(ctx, b.db, b.networkIDs, limit)
 }
 
-// Tasks returns three canonical jobs per network plus one global
-// historical-page worker.
 func (b *Bundle) Tasks() []tasks.Task {
 	if !b.Ready() {
 		return nil
@@ -491,8 +452,7 @@ func (b *Bundle) Tasks() []tasks.Task {
 	out = append(out, tasks.Task{
 		Name: "canonical-evm-history-backfill", Timeout: b.historyTimeout,
 		CycleDelay: &historyCycle, Do: func(ctx context.Context) error {
-			// Never the two calls in sequence: one wallet that can never be
-			// enrolled would starve every existing job of its pages.
+			// Not enroll-then-drain in sequence: one unenrollable wallet would starve every existing job.
 			return historybackfill.DrainWithEnrollment(
 				ctx, b.db, b.activation, b.historyWorker, b.networkIDs, b.enrollmentLimit,
 			)
@@ -567,8 +527,6 @@ func validateNetwork(network Network) error {
 	if network.TerminalVerifier.Name() == "" {
 		return fmt.Errorf("%w: network %s terminal verifier has no name", ErrInvalidConfiguration, network.BlockchainID)
 	}
-	// History reads every value it writes from the node by hash; refuse at
-	// startup rather than failing every page at run time.
 	if _, byHash := network.Node.(chainevm.TransactionRPC); !byHash {
 		return fmt.Errorf(
 			"%w: network %s node cannot answer eth_getTransactionByHash, which historical import requires",
