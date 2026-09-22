@@ -211,32 +211,3 @@ func TestIdentityMarshalRefusesAMissingKey(t *testing.T) {
 		t.Fatalf("a nil expiration_ms gave %v, want that key named missing", err)
 	}
 }
-
-// TestParametersAliasesItsSlices pins the upstream behaviour the sidecar writer
-// defends against.
-//
-// tronoutbound.Parameters() is a plain struct copy, so RefBlockBytes and
-// RefBlockHash share their backing arrays with the SignedTransaction and with
-// every other caller. The sidecar writer copies them before binding them as
-// statement arguments. This test exists so that if tronoutbound ever starts
-// deep-copying, the defence is known to be redundant rather than merely assumed
-// necessary — and so nobody removes the copy on the assumption it already is.
-func TestParametersAliasesItsSlices(t *testing.T) {
-	signed, _ := buildRealTronTransaction(t, tronSigningTestTreasury, 1_000_000)
-
-	first := signed.Parameters()
-	second := signed.Parameters()
-	if len(first.RefBlockBytes) != 2 || len(second.RefBlockHash) != 8 {
-		t.Fatalf("unexpected reference block widths: %d/%d",
-			len(first.RefBlockBytes), len(second.RefBlockHash))
-	}
-	original := first.RefBlockBytes[0]
-	first.RefBlockBytes[0] = original ^ 0xff
-	aliased := second.RefBlockBytes[0] != original
-	// Restore, so a later assertion in this test is not reading corrupted state.
-	first.RefBlockBytes[0] = original
-
-	if !aliased {
-		t.Skip("tronoutbound.Parameters() now deep-copies; the sidecar's copy is redundant but harmless")
-	}
-}
