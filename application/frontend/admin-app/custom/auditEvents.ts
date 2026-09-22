@@ -2,12 +2,13 @@ export type AuditRow = Record<string, unknown>;
 export type AuditFilters = { find: string; who: string; what: string; from: string; to: string };
 type Filter = { field?: string; operator: string; value?: unknown; subFilters?: Filter[] };
 
-const ACTION_GROUPS: Record<string, string[]> = {
-  payouts: ["withdrawal.%", "admin_console.withdrawals.%"],
-  assets: ["chain_asset.%", "admin_console.assets.%", "admin_console.coins.%", "admin_console.sweeps.%"],
-  sync: ["chain_sync.%", "scanner.%"],
-  wallets: ["deposit_wallet.%", "history.%"],
-  accounts: ["role.%", "user.%", "admin_console.admin_roles.%", "admin_console.admin_users.%"],
+// Prefixes of the actions the backend and the console actually write.
+export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }> = {
+  payouts: { label: "Payouts", patterns: ["withdrawal.%", "admin_console.withdrawals.%", "outbound_reconciliation_case.%"] },
+  assets: { label: "Assets and sweeps", patterns: ["chain_asset.%", "sweep.%", "admin_console.assets.%", "admin_console.coins.%", "admin_console.sweeps.%"] },
+  networks: { label: "Networks and sync", patterns: ["chain_sync_checkpoint.%", "history.%", "ledger.%", "admin_console.blockchains.%", "admin_console.confirmation_policy.%"] },
+  prices: { label: "Prices", patterns: ["admin_console.rate_sources.%"] },
+  accounts: { label: "Users and roles", patterns: ["admin_console.admin_roles.%", "admin_console.admin_users.%"] },
 };
 const PEOPLE = ["admin_user", "operator", "user"];
 
@@ -17,7 +18,7 @@ export function auditFilters(input: AuditFilters): Filter[] {
   if (input.find.trim()) result.push({ operator: "or", subFilters: ["action", "actor_id", "target_id", "target_type"].map(field => ({ field, operator: "ilike", value: `%${input.find.trim().replace(/[\\%_]/g, "\\$&")}%` })) });
   if (input.who === "people" || input.who === "automation") result.push({ field: "actor_type", operator: input.who === "people" ? "in" : "nin", value: PEOPLE });
   else if (input.who) result.push({ field: "actor_id", operator: "eq", value: input.who });
-  const patterns = ACTION_GROUPS[input.what];
+  const patterns = ACTION_GROUPS[input.what]?.patterns;
   if (patterns) result.push({ operator: "or", subFilters: patterns.map(value => ({ field: "action", operator: "ilike", value })) });
   if (input.from) result.push({ field: "occurred_at", operator: "gte", value: new Date(`${input.from}T00:00:00`).toISOString() });
   if (input.to) {
@@ -28,28 +29,43 @@ export function auditFilters(input: AuditFilters): Filter[] {
   return result;
 }
 
+const VERBS: Record<string, string> = {
+  "withdrawal.canonical_reorg_detected": "opened a reorg case",
+  "withdrawal.canonical_reorg_resolved": "resolved a reorg case",
+  "sweep.canonical_reorg_detected": "detected a reorged sweep",
+  "sweep.canonical_reorg_timed_out": "escalated a reorged sweep",
+  "ledger.chain_effects.reversed": "reversed a transaction’s ledger effects",
+  "ledger.chain_effects.reapplied": "reapplied a transaction’s ledger effects",
+  "chain_sync_checkpoint.clear_halt": "cleared a scanner halt",
+  "chain_asset.admit": "admitted an asset",
+  "chain_asset.enable": "enabled an asset",
+  "chain_asset.sweep_policy": "set an asset’s sweep policy",
+  "chain_asset.sweep_policy_removed": "removed an asset’s sweep policy",
+  "chain_asset.xrpl_issuer.approve": "approved an XRPL issuer",
+  "history.resume": "resumed the history walk",
+  "admin_console.withdrawals.create": "requested a payout",
+  "admin_console.assets.admit": "requested asset admission",
+  "admin_console.assets.enable": "requested asset activation",
+  "admin_console.coins.create": "requested coin creation",
+  "admin_console.sweeps.run": "requested a sweep",
+  "admin_console.sweeps.policy": "requested a sweep policy change",
+  "admin_console.blockchains.configure": "requested a network change",
+  "admin_console.confirmation_policy.configure": "requested a confirmation policy change",
+  "admin_console.rate_sources.configure": "requested a price source change",
+  "admin_console.admin_roles.create": "requested role creation",
+  "admin_console.admin_roles.edit": "requested a role change",
+  "admin_console.admin_roles.delete": "requested role deletion",
+  "admin_console.admin_users.create": "requested account creation",
+  "admin_console.admin_users.edit": "requested an account change",
+  "admin_console.admin_users.delete": "requested account deletion",
+};
+
+// Unmapped actions never reach prose; the raw code stays on the record page.
 export function auditSentence(row: AuditRow): string {
   const actor = PEOPLE.includes(String(row.actor_type)) ? "An operator" : row.actor_type === "worker" ? "A worker" : "Automation";
   const action = String(row.action ?? "");
-  const verbs: Record<string, string> = {
-    "withdrawal.submit": "submitted a payout", "admin_console.withdrawals.create": "requested a payout",
-    "withdrawal.canonical_reorg_detected": "opened a reorg case", "withdrawal.reorg_detected": "opened a reorg case",
-    "withdrawal.canonical_reorg_resolved": "resolved a reorg case", "withdrawal.reorg_resolved": "resolved a reorg case",
-    "withdrawal.attempts_exhausted": "recorded exhausted payout attempts", "chain_sync.halt": "halted chain scanning",
-    "chain_asset.admit": "admitted an asset", "chain_asset.enable": "enabled an asset", "chain_asset.disable": "disabled an asset",
-    "chain_asset.sweep_gate": "changed an asset’s sweep gate", "chain_asset.sweep_policy": "set an asset’s sweep policy",
-    "chain_asset.sweep_policy_removed": "removed an asset’s sweep policy", "chain_asset.xrpl_issuer.approve": "approved an XRPL issuer",
-    "admin_console.assets.admit": "requested asset admission", "admin_console.assets.enable": "requested asset activation",
-    "admin_console.sweeps.run": "requested a sweep", "admin_console.sweeps.gate": "requested a sweep gate change",
-    "admin_console.sweeps.policy": "requested a sweep policy change",
-    "admin_console.coins.create": "requested coin creation",
-    "history.resume": "resumed the history walk", "deposit_wallet.create": "created a deposit wallet",
-    "role.update": "changed a role", "admin_console.admin_roles.edit": "requested a role change",
-    "user.create": "created an account", "admin_console.admin_users.create": "requested account creation",
-    "admin_console.admin_users.edit": "requested an account change", "admin_console.admin_roles.create": "requested role creation",
-    "admin_console.admin_users.delete": "requested account deletion", "admin_console.admin_roles.delete": "requested role deletion",
-  };
-  return verbs[action] ? `${actor} ${verbs[action]}.` : `${actor} recorded “${action || "an event"}”.`;
+  const verb = VERBS[action] ?? (action.startsWith("outbound_reconciliation_case.") ? "resolved a reconciliation case" : "recorded an event");
+  return `${actor} ${verb}.`;
 }
 
 export function auditDay(value: unknown, now = new Date()): string {

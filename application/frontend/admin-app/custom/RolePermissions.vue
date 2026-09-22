@@ -3,43 +3,27 @@
   <div class="role-permissions-editor w-full min-w-0 space-y-5 text-consoleText" :data-editable="editable">
     <div class="permission-summary">
       <div>
-        <h2 class="permission-eyebrow">{{ editable ? 'Granted' : 'Access granted by this role' }}</h2>
+        <h2 class="permission-eyebrow">Granted</h2>
         <p class="permission-total">{{ selectedCount }} <span>of {{ allKeys.length }}</span></p>
-        <p class="text-xs text-consoleTextDim">{{ selectedHighRiskCount }} {{ selectedHighRiskCount === 1 ? 'permission writes' : 'permissions write' }} or {{ selectedHighRiskCount === 1 ? 'reveals' : 'reveal' }} data</p>
+        <p class="text-xs text-consoleTextDim">{{ selectedHighRiskCount }} high risk</p>
       </div>
-      <p v-if="editable" role="status" aria-live="polite" class="text-sm" :class="changedCount ? 'text-consoleWarning' : 'text-consoleTextDim'">
-        {{ changedCount ? `${changedCount} changed, not saved` : 'No unsaved permission changes' }}
-      </p>
-      <p v-else class="permission-read-description text-consoleTextDim">Everyone assigned this role receives the access shown below. Changes to the role apply to all of those accounts.</p>
+      <p v-if="editable" role="status" aria-live="polite" class="text-sm text-consoleWarning">{{ changedCount ? `${changedCount} changed, not saved` : '' }}</p>
     </div>
-    <div class="permission-legend text-xs text-consoleTextDim">
-      <span>✓ granted</span>
-      <p class="flex items-center gap-1.5">
-        <span
-          class="h-2.5 w-2.5 shrink-0 rounded ring-1 ring-pillWarningEdge bg-pillWarningFill"
-          aria-hidden="true"
-        />
-        {{ editable ? 'Boxed — this grant writes or reveals data. Marked, never blocked.' : 'Boxed checkmark — permission to write or reveal data' }}
-      </p>
-      <span v-if="!editable">– not granted</span>
-      <span>— the action does not exist for that subject</span>
-    </div>
-    <p v-if="editable" class="text-xs text-consoleTextDim">Column and row boxes set every cell they head. Nothing is written until you save.</p>
+    <p class="flex items-center gap-1.5 text-xs text-consoleTextDim">
+      <span class="h-2.5 w-2.5 shrink-0 rounded ring-1 ring-pillWarningEdge bg-pillWarningFill" aria-hidden="true" />
+      Boxed: high risk, writes or reveals data
+    </p>
 
     <p
       v-if="wildcard"
       :role="editable ? 'alert' : 'note'"
       class="rounded border border-pillWarningEdge bg-pillWarningFill p-2 text-sm text-consoleWarning"
     >
-      <template v-if="editable">This role holds every permission there is, through the <code>*</code> bootstrap grant, so every
-      box below starts ticked. Saving this role from the console replaces the wildcard with exactly
-      the list shown here — what the role can do today, spelled out.</template>
-      <template v-else><strong>Unrestricted access.</strong> The stored <code>*</code> grant includes every permission in this console, including permissions added in the future. The matrix shows the access available today.</template>
+      {{ editable ? 'Full access. Saving replaces it with the ticked list, which leaves out future permissions.' : 'Full access, including future permissions.' }}
     </p>
 
     <p v-if="strays.length > 0 && allKeys.length > 0" class="text-sm text-consoleTextDim">
-      {{ strays.length }} stored key{{ strays.length === 1 ? "" : "s" }} no longer exist in this
-      console and grant nothing: <code class="break-all">{{ strays.join(", ") }}</code>.<template v-if="editable"> Saving drops
+      {{ strays.length }} stored key{{ strays.length === 1 ? "" : "s" }} grant nothing: <code class="break-all">{{ strays.join(", ") }}</code>.<template v-if="editable"> Saving drops
       {{ strays.length === 1 ? "it" : "them" }}.</template>
     </p>
 
@@ -58,40 +42,31 @@
       <p v-if="basedOnError" role="alert" class="text-sm text-consoleNegative">
         {{ basedOnError }}
       </p>
-      <p v-else class="text-xs text-consoleTextDim">
-        Replaces the ticks below with that role's permissions. Nothing is linked: the two roles drift
-        apart from here.
-      </p>
+      <p v-else class="text-xs text-consoleTextDim">Copies that role's ticks; no link is kept.</p>
     </div>
 
     <p v-if="grid.length === 0" class="text-sm text-consoleTextDim" role="status">
-      {{ editable ? 'The permission catalog is unavailable, so there is nothing to select.' : 'The permission catalog is unavailable. This view cannot describe the role’s effective access.' }} Reload the page to try again.
+      The permission catalog is unavailable. Reload the page.
     </p>
 
-    <section v-for="(section, sectionIndex) in grid" :key="sectionIndex" class="permission-section">
+    <section v-for="section in grid" :key="section.title" class="permission-section">
       <div class="permission-section-heading">
         <label v-if="editable" class="permission-select-all">
           <input type="checkbox" :checked="section.keys.length > 0 && countOf(section.keys) === section.keys.length" :indeterminate="countOf(section.keys) > 0 && countOf(section.keys) < section.keys.length" @change="apply(section.keys, ($event.target as HTMLInputElement).checked)" />
           <span class="sr-only">All {{ section.title }} permissions</span>
         </label>
-        <h3 class="text-sm font-semibold text-consoleText">{{ section.title }}</h3>
-        <span class="text-xs tabular-nums text-consoleTextDim">
-          {{ countOf(section.keys) }} of {{ section.keys.length }}{{ editable ? '' : ' granted' }}
-        </span>
-        <span v-if="editable" class="ml-auto text-xs text-consoleTextFaint">Section {{ sectionIndex + 1 }} of {{ grid.length }}</span>
+        <h3 class="text-sm font-semibold text-consoleText">{{ section.title }}<InfoTip v-if="section.note" :text="section.note" /></h3>
+        <span class="text-xs tabular-nums text-consoleTextDim">{{ countOf(section.keys) }} of {{ section.keys.length }}</span>
       </div>
 
-      <p v-if="section.note" class="px-3 py-2 text-xs text-consoleTextDim">
-        {{ section.note }}
-      </p>
-
       <!-- Scrolls sideways only when it must: an overflow-x box scrolls on both axes and would disable the sticky header. -->
-      <div class="permission-scroll overflow-x-auto" :tabindex="editable ? undefined : 0" :role="editable ? undefined : 'region'" :aria-label="editable ? undefined : `${section.title} permissions; scroll horizontally on small screens`">
-        <table class="permission-table min-w-[34rem] text-left text-sm text-consoleText" :class="{ 'permission-table-single': !editable && section.columns.length === 1 }">
+      <!-- Single-column sections never scroll, so their tooltips are not clipped. -->
+      <div class="permission-scroll" :class="{ 'overflow-x-auto': section.columns.length > 1 }" :tabindex="scrollable(section) ? 0 : undefined" :role="scrollable(section) ? 'region' : undefined" :aria-label="scrollable(section) ? `${section.title} permissions; scroll horizontally on small screens` : undefined">
+        <table class="permission-table text-left text-sm text-consoleText" :class="section.columns.length === 1 ? 'permission-table-single' : 'min-w-[34rem]'">
           <caption v-if="!editable" class="sr-only">{{ section.title }}: {{ countOf(section.keys) }} of {{ section.keys.length }} permissions granted</caption>
           <thead class="sticky top-14 z-10 bg-consoleSurface text-xs uppercase text-consoleTextDim">
             <tr>
-              <th scope="col" class="py-2 pr-4 font-medium">Subject</th>
+              <th scope="col" class="py-2 pr-4 font-medium"><span class="sr-only">Permission</span></th>
               <th
                 v-for="column in section.columns"
                 :key="column.id"
@@ -119,11 +94,7 @@
                     <input type="checkbox" :checked="row.keys.length > 0 && countOf(row.keys) === row.keys.length" :indeterminate="countOf(row.keys) > 0 && countOf(row.keys) < row.keys.length" @change="apply(row.keys, ($event.target as HTMLInputElement).checked)" />
                     <span class="sr-only">All {{ row.label }} permissions</span>
                   </label>
-                  {{ row.label }}
-                </div>
-                <div class="permission-subject-key font-mono text-xs text-consoleTextFaint" :class="editable ? 'pl-9' : ''">{{ row.id }}</div>
-                <div v-if="row.description && !section.note" class="max-w-md text-xs text-consoleTextDim">
-                  {{ row.description }}
+                  {{ row.label }}<InfoTip v-if="row.description && !section.note" :text="row.description" />
                 </div>
               </th>
               <td
@@ -194,6 +165,7 @@ import {
   keysFrom,
   selectionFrom,
 } from "./rolePermissions";
+import InfoTip from "./InfoTip.vue";
 
 // The grid's shape arrives in meta.catalog, never fetched; a null cell means no such key, not "not granted".
 // One component serves show, create and edit: meta.readonly says which.
@@ -296,6 +268,7 @@ const grid = computed(() =>
     };
   }),
 );
+const scrollable = (section: { columns: unknown[] }) => !editable.value && section.columns.length > 1;
 const allKeys = computed(() => [...new Set(grid.value.flatMap((section) => section.keys))]);
 
 const selected = ref(new Set<string>());
@@ -377,7 +350,7 @@ async function loadRoles() {
       },
     });
     if (!answer || answer.error) {
-      basedOnError.value = "Existing roles could not be read; tick the permissions below by hand.";
+      basedOnError.value = "Roles unavailable to copy from.";
       return;
     }
     const rows: Record<string, unknown>[] = Array.isArray(answer.data) ? answer.data : [];
@@ -385,12 +358,12 @@ async function loadRoles() {
       const name = typeof row.name === "string" ? row.name : "";
       if (!name) continue;
       rolePermissions.set(name, keysFrom(row.permissions));
-      const label = typeof row.label === "string" && row.label ? `${name} — ${row.label}` : name;
+      const label = typeof row.label === "string" && row.label ? row.label : name;
       roles.value.push({ value: name, label });
     }
   } catch (cause: unknown) {
     console.error(`role list failed: ${cause instanceof Error ? cause.message : String(cause)}`);
-    basedOnError.value = "Existing roles could not be read; tick the permissions below by hand.";
+    basedOnError.value = "Roles unavailable to copy from.";
   }
 }
 
@@ -432,8 +405,6 @@ onMounted(() => {
 .permission-eyebrow { color:#9AA7B4; font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
 .permission-total { margin:3px 0; font:600 24px ui-monospace,monospace; }
 .permission-total span { font-size:14px; color:#9AA7B4; font-weight:400; }
-.permission-read-description { max-width:28rem; font-size:13px; line-height:1.6; }
-.permission-legend { display:flex; flex-wrap:wrap; gap:8px 24px; }
 .permission-section { border:1px solid #2C3742; border-radius:6px; background:#151C23; }
 .permission-section-heading { min-height:42px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:4px 12px; background:#1C242D; border-bottom:1px solid #2C3742; border-radius:6px 6px 0 0; }
 .permission-table { width:100%; table-layout:fixed; }
@@ -450,12 +421,9 @@ input[type=checkbox] { width:15px; height:15px; accent-color:#6BA6FF; color-sche
 .permission-change { position:absolute; top:31px; left:50%; transform:translateX(-50%); font-size:10px; line-height:12px; }
 .role-permissions-editor[data-editable="false"] .permission-summary { align-items:flex-start; }
 .role-permissions-editor[data-editable="false"] .permission-total { margin:6px 0; }
-.role-permissions-editor[data-editable="false"] .permission-legend { line-height:1.6; }
 .role-permissions-editor[data-editable="false"] .permission-table thead { position:static; }
-.role-permissions-editor[data-editable="false"] .permission-table-single { min-width:0; }
-.role-permissions-editor[data-editable="false"] .permission-table-single th:first-child { width:auto; }
-.role-permissions-editor[data-editable="false"] .permission-table-single th:last-child { width:7rem; }
-.role-permissions-editor[data-editable="false"] .permission-subject-key { overflow-wrap:anywhere; margin-top:3px; }
+.permission-table-single th:first-child { width:auto; }
+.permission-table-single th:last-child { width:7rem; }
 .role-permissions-editor[data-editable="false"] .permission-section-heading { min-height:48px; padding:8px 12px; }
 .role-permissions-editor[data-editable="false"] .permission-scroll:focus-visible { outline:2px solid #6BA6FF; outline-offset:-2px; }
 :global(html.dark .af-resource-parent .role-permissions-editor[data-editable="false"] .permission-table tbody th),

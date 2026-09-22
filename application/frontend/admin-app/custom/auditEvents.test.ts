@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auditDay, auditFilters, auditSentence } from "./auditEvents.js";
+import { ACTION_GROUPS, auditDay, auditFilters, auditSentence } from "./auditEvents.js";
 
 test("audit filters search the full log, escape literal search and include the full final day", () => {
   const filters = auditFilters({ find: "50%_", who: "automation", what: "payouts", from: "2026-09-14", to: "2026-09-16" });
@@ -11,9 +11,33 @@ test("audit filters search the full log, escape literal search and include the f
   assert.equal(filters[4].operator, "lt");
 });
 
-test("audit sentences preserve unknown actions and only state the recorded action", () => {
-  assert.equal(auditSentence({ actor_type: "admin_user", action: "withdrawal.submit" }), "An operator submitted a payout.");
-  assert.equal(auditSentence({ actor_type: "worker", action: "future.action" }), "A worker recorded “future.action”.");
+// SQL ILIKE: % is any run, _ any one character.
+const like = (pattern: string, value: string) =>
+  new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/%/g, ".*").replace(/_/g, ".")}$`).test(value);
+
+test("every action a writer records falls in a filter group", () => {
+  const written = [
+    "withdrawal.canonical_reorg_detected", "outbound_reconciliation_case.confirmed", "admin_console.withdrawals.create",
+    "chain_asset.sweep_policy", "sweep.canonical_reorg_timed_out", "admin_console.coins.create",
+    "chain_sync_checkpoint.clear_halt", "ledger.chain_effects.reversed", "history.resume",
+    "admin_console.confirmation_policy.configure", "admin_console.blockchains.configure",
+    "admin_console.rate_sources.configure", "admin_console.admin_users.delete", "admin_console.admin_roles.edit",
+  ];
+  for (const action of written) {
+    const groups = Object.entries(ACTION_GROUPS).filter(([, group]) => group.patterns.some(pattern => like(pattern, action)));
+    assert.equal(groups.length, 1, `${action} is in ${groups.map(([id]) => id).join(", ") || "no group"}`);
+  }
+});
+
+test("audit sentences never print the raw action code", () => {
+  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.create" }), "An operator requested a payout.");
+  assert.equal(auditSentence({ actor_type: "worker", action: "chain_sync_checkpoint.clear_halt" }), "A worker cleared a scanner halt.");
+  assert.equal(auditSentence({ actor_type: "admin_user", action: "outbound_reconciliation_case.confirmed" }), "An operator resolved a reconciliation case.");
+  assert.equal(auditSentence({ actor_type: "worker", action: "future.action" }), "A worker recorded an event.");
+  assert.equal(auditSentence({ actor_type: "system" }), "Automation recorded an event.");
+});
+
+test("audit days name today and yesterday", () => {
   assert.equal(auditDay("2026-09-16T12:00:00", new Date("2026-09-17T12:00:00")), "Yesterday — 16 Sept 2026");
   assert.equal(auditDay(null), "Date unavailable");
 });

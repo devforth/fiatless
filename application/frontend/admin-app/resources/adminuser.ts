@@ -30,13 +30,13 @@ export default {
   dataSource: "maindb",
   table: "admin_users",
   resourceId: "admin_users",
-  label: "Admin Users",
+  label: "Users",
   recordLabel: (r) => `${r.email}`,
   options: {
     defaultSort: { columnName: "email", direction: "asc" },
     showFieldGroups: [
       { groupName: "Account", columns: ["email", "role"] },
-      { groupName: "Record details", columns: ["created_at", "id"] },
+      { groupName: "Identifiers", columns: ["created_at", "id"] },
     ],
   },
   columns: [
@@ -53,14 +53,14 @@ export default {
     },
     {
       name: "email",
-      label: "Email address",
+      label: "Email",
       required: true,
       isUnique: true,
       type: AdminForthDataTypes.STRING,
       validation: [
         {
           regExp: "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
-          message: "Email is not valid, must be in format example@test.com",
+          message: "Enter a valid email address.",
         },
       ],
     },
@@ -76,7 +76,7 @@ export default {
     },
     {
       name: "role",
-      label: "Assigned role",
+      label: "Role",
       type: AdminForthDataTypes.STRING,
       required: { create: true },
       foreignResource: {
@@ -87,7 +87,7 @@ export default {
       name: "password",
       virtual: true,
       required: { create: true },
-      editingNote: { edit: "Leave empty to keep password unchanged" },
+      editingNote: { edit: "Leave empty to keep the current password." },
       type: AdminForthDataTypes.STRING,
       showIn: {
         show: false,
@@ -98,7 +98,7 @@ export default {
 
       minLength: 8,
       validation: [
-        AdminForth.Utils.PASSWORD_VALIDATORS.UP_LOW_NUM,
+        { ...AdminForth.Utils.PASSWORD_VALIDATORS.UP_LOW_NUM, message: "Use an uppercase letter, a lowercase letter and a digit." },
       ],
     },
     {
@@ -166,7 +166,7 @@ export default {
         // Never log updates itself: on a password change it holds the plaintext credential.
         console.log("Updating user", { fields: Object.keys(updates) });
         if (oldRecord.id === adminUser.dbUser.id && updates.role) {
-          return { ok: false, error: "You cannot change your own role" };
+          return { ok: false, error: "You cannot change your own role." };
         }
 
         // Both sides: editing an account that outranks you is a takeover too (password is writable here).

@@ -1,8 +1,10 @@
 <template>
   <a class="console-skip-link" href="#console-content" @click.prevent="focusContent">Skip to page content</a>
   <nav class="console-header-crumbs" aria-label="Page location">
-    <RouterLink to="/overview">Home</RouterLink>
-    <span aria-hidden="true">/</span>
+    <template v-if="route.path !== '/overview'">
+      <RouterLink to="/overview">Home</RouterLink>
+      <span aria-hidden="true">/</span>
+    </template>
     <RouterLink v-if="resourceId && isDetail" :to="`/resource/${resourceId}`">{{ title }}</RouterLink>
     <span v-else class="current" aria-current="page">{{ title }}</span>
     <template v-if="isDetail">
@@ -23,7 +25,7 @@ const resourceId = computed(() => route.path.startsWith('/resource/') ? route.pa
 const isDetail = computed(() => resourceId.value && route.path.split('/').length > 3);
 const title = computed(() => resourceId.value
   ? (String(route.name || '').startsWith('/resource/') ? String(route.meta.title) : core.resourceById[resourceId.value]?.label) || resourceId.value
-  : route.path === '/overview' ? 'Overview' : route.path === '/rates' ? 'Rates' : String(route.meta.title || 'Console'));
+  : route.path === '/overview' ? 'Home' : route.path === '/rates' ? 'Prices' : String(route.meta.title || 'Console'));
 
 function focusContent() {
   const content = document.querySelector<HTMLElement>('.af-content-wrapper');

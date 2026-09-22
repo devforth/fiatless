@@ -1,22 +1,16 @@
 <template>
   <div class="fiatless-login-layout" :data-mode="mode">
     <aside class="fiatless-login-brand" aria-label="Fiatless deployment">
-      <div class="fiatless-login-lockup">
+      <h1 class="fiatless-login-lockup">
         <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
           <rect x="10" y="4" width="5" height="24" rx="1" fill="currentColor" />
           <rect x="10" y="4" width="16" height="5" rx="1" fill="currentColor" />
           <rect x="5" y="13" width="16" height="4.5" rx="1" fill="#6BA6FF" />
         </svg>
-        <strong>Fiatless</strong><span>Console</span>
-      </div>
-
-      <div class="fiatless-login-statement">
-        <h1>Payouts across five chains, and the proof behind every figure.</h1>
-        <p>This console is a claim about the chains, not the chains themselves. Everything it shows you carries where it came from and how fresh it is.</p>
-      </div>
+        <strong>Fiatless</strong><span>console</span>
+      </h1>
 
       <div class="fiatless-login-environment">
-        <p class="fiatless-login-eyebrow">You are signing in to</p>
         <div class="fiatless-login-host">
           <span class="fiatless-login-mode" :class="mode" :aria-label="`This deployment is ${label}`">
             <svg v-if="mode === 'mainnet'" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -27,35 +21,22 @@
           </span>
           <span class="fiatless-login-hostname">{{ host }}</span>
         </div>
-        <p v-if="mode === 'mainnet'" class="fiatless-login-mainnet-warning">
-          Actions here move <strong>real customer funds</strong>. Withdrawals sign against the live treasury and cannot be recalled.
-        </p>
         <div class="fiatless-login-chains" aria-label="Supported chain families">
           <span v-for="chain in chains" :key="chain.id">
             <i :class="chainHue(chain.id)" aria-hidden="true"></i>{{ chain.name }}
           </span>
         </div>
-        <p class="fiatless-login-environment-note">
-          {{ mode === 'mainnet' ? 'Live networks. Verify this environment before you authenticate.' : 'Test networks only. Funds on this deployment have no mainnet value.' }}
-        </p>
       </div>
     </aside>
 
     <header class="fiatless-login-heading">
       <h2>Sign in</h2>
-      <p>Operator access to the Fiatless console.</p>
       <div v-if="endedSession || nextPath" class="fiatless-login-return" role="status">
-        <strong>{{ endedSession ? endedSessionTitle : 'Sign in to continue' }}</strong>
-        <p v-if="endedSession">
-          Signed in {{ formatConsoleDateTime(new Date(endedSession.iat * 1000).toISOString()) }}.
-          Expired {{ formatConsoleDateTime(new Date(endedSession.exp * 1000).toISOString()) }}.
-          Sign in again to continue.
-        </p>
-        <template v-if="nextPath">
-          <span class="fiatless-login-eyebrow">Where you were</span>
-          <code>{{ nextPath }}</code>
-          <p>You will be returned here after you sign in.</p>
+        <template v-if="endedSession">
+          <strong>{{ endedSessionTitle }}</strong>
+          <p>Expired {{ formatConsoleDateTime(new Date(endedSession.exp * 1000).toISOString()) }}.</p>
         </template>
+        <p v-if="nextPath">Where you were: <code>{{ nextPath }}</code></p>
       </div>
     </header>
   </div>
@@ -178,29 +159,22 @@ html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-modal-head
   grid-column: 1; grid-row: 1 / 6; display: flex; flex-direction: column; justify-content: space-between;
   gap: 64px; padding: 64px 72px; background: #0b1015; border-right: 1px solid #212b35;
 }
-.fiatless-login-lockup { display: flex; align-items: center; gap: 13px; font-size: 25px; letter-spacing: -.025em; }
+.fiatless-login-lockup { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 25px; font-weight: 400; letter-spacing: -.025em; }
 .fiatless-login-lockup strong { font-weight: 600; }
 .fiatless-login-lockup span { color: #85909c; }
 .fiatless-login-lockup svg { flex-shrink: 0; }
-.fiatless-login-statement { max-width: 580px; }
-.fiatless-login-statement h1 { margin: 0; font-size: 40px; font-weight: 600; line-height: 1.18; letter-spacing: -.028em; }
-.fiatless-login-statement p { margin: 18px 0 0; font-size: 15px; line-height: 1.65; color: #9aa7b4; }
 .fiatless-login-environment { display: flex; flex-direction: column; gap: 14px; }
-.fiatless-login-eyebrow { margin: 0; color: #85909c; font: 11px/1.5 ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; }
 .fiatless-login-host { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .fiatless-login-hostname { font: 13px/1.5 ui-monospace, monospace; color: #9aa7b4; overflow-wrap: anywhere; }
 .fiatless-login-mode { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 13px; border-radius: 999px; font-size: 13px; font-weight: 600; }
 .fiatless-login-mode.testnet { color: #f2b45c; border: 1px solid #5c4620; background: #3a2e17; }
 .fiatless-login-mode.mainnet { color: #ff8a80; border: 1px solid #7a342f; background: #46201e; border-radius: 4px; letter-spacing: .04em; }
 .fiatless-login-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.fiatless-login-mainnet-warning { margin: 0; font-size: 13px; line-height: 1.6; }
 .fiatless-login-chains { display: flex; flex-wrap: wrap; gap: 8px; }
 .fiatless-login-chains > span { display: inline-flex; align-items: center; gap: 7px; min-height: 26px; padding: 0 10px; background: #151c23; border: 1px solid #2c3742; border-radius: 4px; color: #9aa7b4; font-size: 12px; }
 .fiatless-login-chains i { width: 7px; height: 7px; border-radius: 2px; background: currentColor; }
-.fiatless-login-environment-note { margin: 0; max-width: 600px; font-size: 12px; line-height: 1.6; color: #85909c; }
 .fiatless-login-heading { grid-column: 2; grid-row: 2; margin: 0 72px 26px; max-width: 420px; }
 .fiatless-login-heading h2 { margin: 0; font-size: 22px; line-height: 1.35; font-weight: 600; letter-spacing: -.015em; }
-.fiatless-login-heading > p { margin: 7px 0 0; color: #9aa7b4; font-size: 13px; }
 .fiatless-login-return { display: flex; flex-direction: column; gap: 6px; margin-top: 20px; padding: 12px 14px; background: #1c242d; border: 1px solid #2c3742; border-radius: 6px; font-size: 13px; }
 .fiatless-login-return p { margin: 0; color: #9aa7b4; font-size: 12px; }
 .fiatless-login-return code { overflow-wrap: anywhere; font-size: 12px; }
@@ -224,7 +198,6 @@ html.dark #authentication-modal:has(.fiatless-login-layout) input[aria-invalid=t
 #authentication-modal:has(.fiatless-login-layout[data-mode=mainnet]) > div { border-top: 5px solid #ff8a80; }
 @media (max-width: 1100px) {
   .fiatless-login-brand { padding: 48px 40px; }
-  .fiatless-login-statement h1 { font-size: 34px; }
   .fiatless-login-heading, #authentication-modal:has(.fiatless-login-layout) .af-login-modal-body,
   html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-modal-error { margin-left: 40px; margin-right: 40px; }
 }
@@ -232,7 +205,6 @@ html.dark #authentication-modal:has(.fiatless-login-layout) input[aria-invalid=t
   #authentication-modal:has(.fiatless-login-layout) > div { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(32px, 1fr); }
   .fiatless-login-brand { grid-column: 1; grid-row: 1; gap: 28px; padding: 28px 24px; border-right: 0; border-bottom: 1px solid #212b35; }
   .fiatless-login-lockup { font-size: 22px; }
-  .fiatless-login-statement { display: none; }
   .fiatless-login-heading { grid-column: 1; margin: 28px 24px 24px; }
   #authentication-modal:has(.fiatless-login-layout) .af-login-modal-body,
   html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-modal-error { grid-column: 1; margin-left: 24px; margin-right: 24px; max-width: none; }

@@ -1,38 +1,30 @@
 <template>
   <section class="rates-page space-y-4 p-6 text-consoleText" :aria-busy="loading">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0 flex-1">
-        <h1 class="text-xl font-semibold tracking-tight">USD reference rates</h1>
-        <p class="mt-1 text-sm text-consoleTextDim">
-          Market reference prices. These do not lock a payment price or change crypto balances. A coin with no eligible reference is shown unvalued on Overview, never at zero.
-        </p>
-      </div>
-      <div class="flex shrink-0 flex-wrap items-center gap-3">
-        <span v-if="loadedAt" class="text-xs text-consoleTextDim" :title="date(loadedAt)">Read at {{ tableDate(loadedAt) }} · every 30 s</span>
+    <PageHeader title="Prices" subtitle="USD reference prices used to value balances.">
+      <template #actions>
         <button type="button" class="h-8 rounded border border-consoleLineLoud bg-consoleRaised px-3 text-sm hover:bg-consoleSurface disabled:opacity-50" :disabled="loading" @click="refresh">
           {{ loading ? "Refreshing…" : "Refresh" }}
         </button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <p v-if="testnet" class="rounded border border-l-4 border-pillWarningEdge bg-consoleRaised px-3 py-2 text-sm text-consoleWarning">
-      Testnet simulation: these are mainnet market references. Testnet coins have no redeemable USD value.
+      Mainnet prices; testnet coins have no USD value.
     </p>
     <p v-if="error" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">
       {{ error }}<span v-if="snapshot"> Displayed values are from the last successful refresh.</span>
     </p>
-    <p v-if="!snapshot && loading" role="status">Loading reference rates…</p>
+    <p v-if="!snapshot && loading" role="status">Loading…</p>
 
     <template v-if="snapshot">
-      <p v-if="!snapshot.collection_enabled" class="text-sm text-consoleWarning">Rate collection is disabled. Stored observations expire normally.</p>
+      <p v-if="!snapshot.collection_enabled" class="text-sm text-consoleWarning">Price collection is off. Stored prices expire normally.</p>
 
-      <section class="space-y-2" aria-labelledby="reference-heading">
-      <h2 id="reference-heading" class="text-[15px] font-semibold">Reference rate per coin</h2>
+      <section aria-label="Prices">
       <div class="overflow-x-auto rounded border border-consoleLine bg-consoleSurface">
         <table class="w-full text-left text-sm">
-          <caption class="sr-only">Current USD reference prices and freshness</caption>
+          <caption class="sr-only">USD reference prices and freshness</caption>
           <thead class="bg-consoleRaised">
-            <tr><th>Asset</th><th class="text-right">USD price</th><th>Status</th><th>Contributing sources</th><th>As of</th><th>Expires</th><th>Eligible reference rate</th></tr>
+            <tr><th>Asset</th><th class="text-right">USD price</th><th>Status<InfoTip text="Only a fresh price values balances: recent, timestamped sources that agree." /></th><th>Sources</th><th>As of</th><th>Expires</th></tr>
           </thead>
           <tbody class="divide-y divide-consoleLine">
             <tr v-for="rate in snapshot.data" :key="rate.coin_id">
@@ -43,37 +35,31 @@
                 }}<span v-if="formatAssetAmount(rate.price).truncated" class="text-consoleWarning">…</span>
               </td>
               <td>
-                <span class="rate-pill" :class="rateClass[referenceState(rate, now).status]">{{ referenceState(rate, now).status }}</span>
+                <span class="rate-pill" :class="rateClass[referenceState(rate, now).status]" :title="referenceState(rate, now).eligible ? 'Values balances' : 'Does not value balances'">{{ referenceState(rate, now).status }}</span>
               </td>
               <td>{{ rate.source_count }}<span v-if="rate.sources.length"> · {{ rate.sources.join(", ") }}</span></td>
               <td class="font-mono text-consoleTextDim" :title="date(rate.as_of)">{{ tableDate(rate.as_of) }}</td>
               <td class="font-mono text-consoleTextDim" :title="date(rate.expires_at)">{{ tableDate(rate.expires_at) }}</td>
-              <td class="text-consoleTextDim">{{ referenceState(rate, now).eligible ? "Eligible" : "Not eligible" }}</td>
             </tr>
-            <tr v-if="!snapshot.data.length"><td colspan="7">No rates are available yet.</td></tr>
+            <tr v-if="!snapshot.data.length"><td colspan="6">No prices yet.</td></tr>
           </tbody>
         </table>
       </div>
 
-      <p class="text-xs text-consoleTextDim">Fresh requires agreement between recent, timestamped sources. Degraded, disputed, stale, and unavailable rates are not eligible references.</p>
       </section>
 
       <div class="rates-controls">
       <section class="min-w-0 space-y-2" aria-labelledby="sources-heading">
-        <h2 id="sources-heading" class="text-[15px] font-semibold">Source control</h2>
-        <p class="text-sm">
-          <strong>{{ grid.mapped }}</strong> mapped {{ grid.mapped === 1 ? "source" : "sources" }}
-          across {{ grid.coins.length }} {{ grid.coins.length === 1 ? "coin" : "coins" }}
-          and {{ grid.providers.length }} {{ grid.providers.length === 1 ? "provider" : "providers" }} ·
+        <h2 id="sources-heading" class="text-[15px] font-semibold">Sources<InfoTip text="Select a cell to see its evidence and enable or disable it. A disabled source is still polled but does not count." /></h2>
+        <p v-if="grid.excluded || grid.silent" class="text-sm">
           <strong v-if="grid.excluded" class="text-consoleNegative">{{ grid.excluded }} not counting</strong>
-          <span v-else>none excluded</span> ·
+          <template v-if="grid.excluded && grid.silent"> · </template>
           <strong v-if="grid.silent" class="text-consoleWarning">{{ grid.silent }} reporting nothing</strong>
-          <span v-else>all reporting</span>
         </p>
         <p v-for="provider in silentProviders" :key="provider.provider" class="rounded border border-pillWarningEdge bg-pillWarningFill px-3 py-2 text-xs">
-          <strong>{{ provider.provider }}</strong> has no observations for any of its mapped coins.
-          <span v-if="provider.last_error_code">The latest request failed: {{ provider.last_error_code }}.</span>
-          <span v-else-if="!provider.last_success_at">No successful response is recorded.</span>
+          <strong>{{ provider.provider }}</strong> reports nothing for any coin.
+          <span v-if="provider.last_error_code">Last error: {{ provider.last_error_code }}.</span>
+          <span v-else-if="!provider.last_success_at">It has never answered.</span>
           <a :href="`#rate-provider-${provider.provider}`" class="text-consoleLink underline">Check provider →</a>
         </p>
         <p v-if="sourceError" role="alert" class="rounded border border-pillNegativeEdge p-3 text-sm text-consoleNegative">{{ sourceError }}</p>
@@ -86,7 +72,7 @@
           role="group"
         >
           <h3 id="excluded-heading" class="font-semibold text-consoleNegative">
-            {{ excluded.length }} {{ excluded.length === 1 ? "source is" : "sources are" }} not counting towards the USD reference
+            {{ excluded.length }} {{ excluded.length === 1 ? "source" : "sources" }} not counting
           </h3>
           <article
             v-for="source in excluded"
@@ -119,7 +105,6 @@
           </article>
         </div>
 
-        <p class="text-xs text-consoleTextDim">Select a coin/provider pair for evidence and controls. Disabled sources keep being polled, but their prices do not count towards the reference.</p>
         <ul class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-consoleTextDim">
           <li v-for="state in legend" :key="state">
             <span aria-hidden="true" :class="['mr-1 inline-block rounded px-1 text-center font-bold', cellClass[state]]">{{ cellGlyph[state] }}</span>{{ cellWord[state] }}
@@ -127,11 +112,7 @@
         </ul>
         <div class="overflow-x-auto rounded border border-consoleLine">
           <table class="w-full text-left text-sm">
-            <caption class="sr-only">
-              Mapped rate sources: one row per coin, one column per provider. Each cell states
-              whether that pair counts towards the USD reference, is mapped but reporting nothing,
-              is not counting, or has no market on that provider.
-            </caption>
+            <caption class="sr-only">Price sources: coins by provider, with each pair's state.</caption>
             <thead class="bg-consoleRaised">
               <tr>
                 <th scope="col" class="grid-head">Coin</th>
@@ -162,7 +143,7 @@
                 </td>
               </tr>
               <tr v-if="!grid.coins.length">
-                <td :colspan="grid.providers.length + 1">No coin has a provider mapping yet.</td>
+                <td :colspan="grid.providers.length + 1">No coin has a source yet.</td>
               </tr>
             </tbody>
           </table>
@@ -240,19 +221,18 @@
               </dd>
             </div>
           </dl>
-          <p v-if="!selected.reporting" class="text-consoleTextDim">This source currently reports no price. Disabling it does not remove any current price contribution.</p>
+          <p v-if="!selected.reporting" class="text-consoleTextDim">Reports no price now, so disabling changes nothing today.</p>
           </div>
         </div>
       </section>
 
       <section class="min-w-0 space-y-2" aria-labelledby="providers-heading">
         <h2 id="providers-heading" class="text-[15px] font-semibold">Providers</h2>
-        <p class="text-xs text-consoleTextDim">Polling records include providers that have never returned a successful response.</p>
         <div class="overflow-x-auto rounded border border-consoleLine bg-consoleSurface">
           <table class="w-full text-left text-sm">
             <caption class="sr-only">Provider request times and failures</caption>
             <thead class="bg-consoleRaised">
-              <tr><th>Provider</th><th>Last attempt</th><th>Last successful response</th><th>Next poll</th><th>Collection status</th></tr>
+              <tr><th>Provider</th><th>Last attempt</th><th>Last success</th><th>Next poll</th><th>Status</th></tr>
             </thead>
             <tbody class="divide-y divide-consoleLine">
               <tr v-for="provider in snapshot.providers" :id="`rate-provider-${provider.provider}`" :key="provider.provider" :class="{ 'bg-consoleSelected': selected?.provider === provider.provider }">
@@ -261,43 +241,36 @@
                 <td class="font-mono text-consoleTextDim" :title="date(provider.last_success_at)">{{ tableDate(provider.last_success_at, "None recorded") }}</td>
                 <td class="font-mono text-consoleTextDim" :title="date(provider.next_poll_at)">{{ tableDate(provider.next_poll_at) }}</td>
                 <td>
-                  <span v-if="provider.last_error_code" class="text-consoleNegative">{{ provider.last_error_code }} · {{ provider.consecutive_failures }} consecutive {{ provider.consecutive_failures === 1 ? "failure" : "failures" }}<span v-if="!provider.last_success_at">. No successful response recorded.</span></span>
-                  <span v-else>{{ provider.last_success_at ? "Last request succeeded" : "No successful response yet" }}</span>
+                  <span v-if="provider.last_error_code" class="text-consoleNegative">{{ provider.last_error_code }} · {{ provider.consecutive_failures }} consecutive {{ provider.consecutive_failures === 1 ? "failure" : "failures" }}<span v-if="!provider.last_success_at">. Never answered.</span></span>
+                  <span v-else>{{ provider.last_success_at ? "OK" : "No answer yet" }}</span>
                 </td>
               </tr>
-              <tr v-if="!snapshot.providers.length"><td colspan="5">No provider activity recorded yet.</td></tr>
+              <tr v-if="!snapshot.providers.length"><td colspan="5">No provider activity yet.</td></tr>
             </tbody>
           </table>
         </div>
       </section>
       </div>
 
-      <Dialog ref="disableDialog" header="Stop counting this source" :buttons="disableButtons">
+      <Dialog ref="disableDialog" header="Disable source" :buttons="disableButtons">
         <div class="space-y-3 text-sm">
-          <p>
-            <strong>{{ disabling?.coin_code.toUpperCase() }} · {{ disabling?.provider }}</strong>
-            stops contributing to the USD reference until someone re-enables it. Its observations
-            keep arriving and stay visible on this page; they no longer count.
-          </p>
+          <p><strong>{{ disabling?.coin_code.toUpperCase() }} · {{ disabling?.provider }}</strong> stops counting until re-enabled. It is still polled.</p>
           <label class="block">
-            <span class="mb-1 block font-medium">Why are you disabling it?</span>
+            <span class="mb-1 block font-medium">Reason</span>
             <Input type="text" fullWidth v-model="disableReason" placeholder="Quoting a market that has not traded since Tuesday" />
           </label>
-          <p class="text-consoleTextDim">
-            Required, and recorded against your name in the console audit trail before the change is attempted.
-          </p>
+          <p class="text-consoleTextDim">Required. Recorded in the audit log under your name.</p>
         </div>
       </Dialog>
 
       <section class="space-y-2" aria-labelledby="observations-heading">
-        <h2 id="observations-heading" class="text-[15px] font-semibold">Source observations</h2>
-        <p class="text-sm text-consoleTextDim">Receiving a response does not establish when its market price last changed. Observations can include excluded or stale sources.</p>
+        <h2 id="observations-heading" class="text-[15px] font-semibold">Observations</h2>
         <details v-for="rate in snapshot.data" :key="rate.coin_id" class="rounded border border-consoleLine bg-consoleSurface px-3 py-2">
-          <summary class="cursor-pointer text-sm font-medium">{{ rate.coin_code.toUpperCase() }} · {{ rate.observations.length }} observations</summary>
+          <summary class="cursor-pointer text-sm font-medium">{{ rate.coin_code.toUpperCase() }} · {{ rate.observations.length }}</summary>
           <ul class="mt-3 space-y-3 text-sm">
             <li v-for="observation in rate.observations" :key="observation.provider">
               <p>{{ observation.provider }} · {{ observation.instrument }} · <span class="console-figure" :title="formatAssetAmount(observation.price).exact">{{ formatAssetAmount(observation.price).text }}<span v-if="formatAssetAmount(observation.price).truncated" class="text-consoleWarning">…</span></span> {{ observation.quote_currency }}</p>
-              <p class="text-consoleTextDim">Source time: {{ date(observation.source_updated_at, "Unknown") }} · Received: {{ date(observation.received_at) }}</p>
+              <p class="text-consoleTextDim">Source time {{ date(observation.source_updated_at, "unknown") }} · received {{ date(observation.received_at) }}</p>
             </li>
           </ul>
           <p v-if="!rate.observations.length" class="mt-2 text-sm text-consoleTextDim">No observations yet.</p>
@@ -318,6 +291,8 @@ import { useCoreStore } from "@/stores/core";
 import { can } from "./can";
 import { formatAssetAmount } from "./exactDecimal";
 import { formatConsoleDateTime } from "./consoleDate";
+import PageHeader from "./PageHeader.vue";
+import InfoTip from "./InfoTip.vue";
 import {
   applyConfirmedSource,
   referenceState,
@@ -338,7 +313,6 @@ const testnet = computed(() => route.meta.mode !== "mainnet");
 const snapshot = ref<RatesResponse | null>(null);
 const loading = ref(false);
 const error = ref("");
-const loadedAt = ref<string | null>(null);
 const now = ref(Date.now());
 const usesCoinranking = computed(() => snapshot.value?.providers.some((provider) => provider.provider === "coinranking") ||
   snapshot.value?.data.some((rate) => rate.observations.some((observation) => observation.provider === "coinranking")));
@@ -384,10 +358,10 @@ const cellClass: Record<SourceState, string> = {
   unmapped: "border border-dotted border-consoleLineStrong text-consoleTextDim",
 };
 const cellWord: Record<SourceState, string> = {
-  counting: "counting towards the reference",
-  silent: "mapped, reporting nothing",
-  excluded: "not counting towards the reference",
-  unmapped: "no market on this provider",
+  counting: "counting",
+  silent: "reporting nothing",
+  excluded: "not counting",
+  unmapped: "no market",
 };
 const cellLabel = (coin: string, provider: string, cell: SourceRow | null) =>
   `${coin.toUpperCase()} on ${provider}: ${cellWord[sourceState(cell)]}`;
@@ -416,7 +390,7 @@ function askToDisable(source: SourceRow) {
 
 const disableButtons = computed(() => [
   {
-    label: "Disable this source",
+    label: "Disable source",
     options: { variant: "danger", disabled: disableReason.value.trim() === "" },
     onclick: (dialog: { hide: () => void }) => {
       const target = disabling.value;
@@ -487,7 +461,6 @@ async function refresh() {
       throw new Error("The rates response is unavailable.");
     }
     snapshot.value = body;
-    loadedAt.value = new Date().toISOString();
     error.value = "";
   } catch (cause) {
     error.value = cause instanceof Error && cause.message.startsWith("Could not refresh rates")

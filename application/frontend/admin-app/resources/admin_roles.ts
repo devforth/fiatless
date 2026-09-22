@@ -64,8 +64,7 @@ export function validateGrants(
     return {
       ok: false,
       error:
-        "`*` cannot be saved from the console. It is the bootstrap grant on the seeded security_admin role; " +
-        "tick the permissions this role should hold instead.",
+        "Full access cannot be saved from the console; tick permissions instead.",
     };
   }
   const known = catalogKeys(catalogInputFromConfig(adminforth.config as never));
@@ -75,8 +74,7 @@ export function validateGrants(
       ok: false,
       error:
         `No such permission: ${unknownKeys.slice(0, 5).join(", ")}` +
-        `${unknownKeys.length > 5 ? ` (and ${unknownKeys.length - 5} more)` : ""}. ` +
-        "The console grants only permissions its own code checks.",
+        `${unknownKeys.length > 5 ? ` (and ${unknownKeys.length - 5} more)` : ""}.`,
     };
   }
   // The ceiling applies to roles too, or admin_roles:edit could raise the actor's own role.
@@ -88,8 +86,7 @@ export function validateGrants(
         ok: false,
         error:
           "A role cannot be given permissions your own role does not hold: " +
-          `${beyond.slice(0, 4).join(", ")}${beyond.length > 4 ? ` (and ${beyond.length - 4} more)` : ""}. ` +
-          "An account cannot hand out, or take over, more than it holds.",
+          `${beyond.slice(0, 4).join(", ")}${beyond.length > 4 ? ` (and ${beyond.length - 4} more)` : ""}.`,
       };
     }
   }
@@ -135,7 +132,7 @@ const resource = {
       // Not editable: the name is the key every account and audit row refers to.
       showIn: { edit: false },
       editingNote: {
-        create: "Lower-case letters, digits and underscores, e.g. `finance`. Cannot be changed later.",
+        create: "Lower-case letters, digits and underscores. Cannot be changed later.",
       },
       validation: [
         {
@@ -149,7 +146,7 @@ const resource = {
       label: "Description",
       required: true,
       type: AdminForthDataTypes.STRING,
-      editingNote: { create: "What this role is for, in one line — it is what the Users page shows." },
+      editingNote: { create: "One line, shown on the Users page." },
     },
     {
       name: "permissions",
@@ -172,8 +169,9 @@ const resource = {
     },
     {
       name: "created_at",
+      label: "Created",
       type: AdminForthDataTypes.DATETIME,
-      showIn: { edit: false, create: false },
+      showIn: { list: false, filter: false, edit: false, create: false },
       fillOnCreate: () => new Date().toISOString(),
     },
   ],
