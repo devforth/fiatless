@@ -15,8 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// sweepRelations are the tables a rollback must not reach for before it holds
-// the session table.
+// Tables a rollback must not lock before evm_sweep_sessions.
 var sweepRelations = []string{
 	"evm_sweep_items",
 	"evm_sweep_fee_reservations",
@@ -32,18 +31,8 @@ var sweepRelations = []string{
 	"evm_sweep_fee_settlements",
 }
 
-// TestEveryRollbackTakesTheSessionLockFirst.
-//
-// A live queue writer holds chain policy in RowShare and then reaches into the
-// execution tables through its insert trigger. A rollback that takes an
-// execution table BEFORE evm_sweep_sessions closes that cycle, and Postgres
-// resolves it by killing the rollback with a deadlock instead of letting it
-// reach the capability guard that should have refused it cleanly.
-//
-// That is not hypothetical: a migration landed in this run doing exactly it,
-// and because a rollback runs newest-first, the newest such migration decides
-// whether the whole rollback deadlocks. Migrations 71 and 72 document the rule
-// in prose; this is the enforcement, so migration 89 cannot reintroduce it.
+// A live queue writer reaches the execution tables through its insert trigger; a rollback that locks one
+// before evm_sweep_sessions deadlocks with it instead of reaching the guard that refuses cleanly.
 func TestEveryRollbackTakesTheSessionLockFirst(t *testing.T) {
 	dir := testutil.MigrationsDir(t)
 	entries, err := os.ReadDir(dir)
@@ -65,7 +54,6 @@ func TestEveryRollbackTakesTheSessionLockFirst(t *testing.T) {
 		if len(locks) == 0 {
 			continue
 		}
-		// The relations this file locks, in the order it locks them.
 		var order []string
 		for _, lock := range locks {
 			for _, relation := range strings.Split(lock[1], ",") {
@@ -101,18 +89,7 @@ func TestEveryRollbackTakesTheSessionLockFirst(t *testing.T) {
 	}
 }
 
-// TestTheHeadRollbackRefusesToDestroyEvidenceOnItsOwn.
-//
-// TestTheBaselineTeardownRefusesToDestroyMoneyEvidence runs every down from the
-// baseline head upward in ONE transaction, so any single copy of the emptiness
-// guard satisfies it: a new head that forgot to carry the fence forward would
-// still be caught by the copy below it and the suite would stay green. But
-// `migrate down 1` runs the head's file and stops, and that is the command an
-// operator reaches for.
-//
-// This runs the head's down alone. It is written against whichever version is
-// highest on disk, so it moves with the head instead of pinning a number that
-// goes stale the next time a migration lands.
+// `migrate down 1` runs only the head's down, so the head must carry the evidence fence itself.
 func TestTheHeadRollbackRefusesToDestroyEvidenceOnItsOwn(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	dir := testutil.MigrationsDir(t)

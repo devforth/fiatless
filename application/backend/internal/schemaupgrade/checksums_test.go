@@ -14,19 +14,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// checksumManifest is the file that makes "migrations are frozen" enforceable
-// instead of a comment. It sits next to the migrations so an edit to a frozen
-// file and the manifest line it moves land in the same diff, in front of the
-// same reviewer.
 const checksumManifest = "CHECKSUMS.txt"
 
-// TestMigrationChecksumsAreFrozen fails when a migration file's content changes
-// and when a migration file exists with no manifest entry.
-//
-// Both directions are needed. Checking only the listed files lets a new
-// migration ship unrecorded; checking only that every file is listed lets an
-// applied one be edited in place, which is exactly how pre-v1 migrations 4, 14
-// and 44 produced two different schemas under one version number.
 func TestMigrationChecksumsAreFrozen(t *testing.T) {
 	dir := testutil.MigrationsDir(t)
 	manifestPath := filepath.Join(dir, checksumManifest)
@@ -118,19 +107,9 @@ func fileDigest(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// nextRepairVersionPattern locates the sentence in CHECKSUMS.txt that states
-// the next unclaimed migration version ("the NEXT repair starts at version N").
-// \w+ absorbs the verb and \s a line wrap, so a rewording that keeps the phrase
-// still matches; one that drops it fails loudly below.
+// Matches "the NEXT repair starts at version N"; \w+ absorbs the verb and \s a line wrap.
 var nextRepairVersionPattern = regexp.MustCompile(`(?i)next repair\s+\w+\s+at version\s+(\d+)`)
 
-// TestNextFreeMigrationVersionMatchesDisk fails when CHECKSUMS.txt states a
-// next-free migration version that disagrees with the migrations directory.
-//
-// "Frozen as a code comment is not enforceable" is the reason CHECKSUMS.txt
-// exists at all; the sentence stating the next free version had exactly the
-// same problem, and was caught stale by hand twice before this guard existed --
-// once naming a version already on disk.
 func TestNextFreeMigrationVersionMatchesDisk(t *testing.T) {
 	dir := testutil.MigrationsDir(t)
 	actualNextFree := highestOnDiskMigrationVersion(t, dir) + 1
@@ -157,8 +136,6 @@ func TestNextFreeMigrationVersionMatchesDisk(t *testing.T) {
 	}
 }
 
-// highestOnDiskMigrationVersion returns the highest numeric prefix among the
-// .sql files in dir.
 func highestOnDiskMigrationVersion(t *testing.T, dir string) int {
 	t.Helper()
 	entries, err := os.ReadDir(dir)

@@ -6,34 +6,13 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// Almost every role test in this repo runs through testutil.WithPostgresRole,
-// which reaches the restricted identity with SET ROLE from the bootstrap
-// superuser. That is sound for one reason only: PostgreSQL resolves privilege
-// checks -- and every identity predicate this schema writes -- against
-// current_user, which SET ROLE changes.
-//
-// session_user it does not change. A function that branches on session_user
-// sees the superuser under the harness and the deployment role in production,
-// so the test agrees with whichever answer the code gives and proves nothing.
-// It is the worst shape of wrong: a green suite over a branch that has never
-// once been taken the way it runs.
-//
-// The schema had twenty such triggers until the fiatless_sweep_writer role was
-// deleted; they read pg_has_role(session_user, 'fiatless_sweep_writer',
-// 'MEMBER'), which is true for a superuser and was the whole reason the harness
-// was suspect. Today the count is zero and the harness is honest. This test is
-// what keeps it that way: the day someone writes session_user back into a
-// function body, a view or a CHECK, this fails and names it, rather than the
-// role tests quietly going blind.
-//
-// The two-argument pg_has_role(role, privilege) form is deliberately not
-// flagged -- it defaults to current_user, which SET ROLE does set.
+// The role harness uses SET ROLE, which changes current_user but not session_user, so a branch on
+// session_user is never tested as deployed. The two-argument pg_has_role defaults to current_user.
 func TestNoSchemaObjectBranchesOnSessionUser(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
 
-	// Comments are stripped before matching: prose naming session_user -- this
-	// file's own rationale, repeated in a migration -- is not a branch on it.
+	// Comments are stripped: prose naming session_user is not a branch on it.
 	const sources = `
 		WITH raw AS (
 		    SELECT 'function' AS kind, p.proname::text AS name, p.prosrc AS body
@@ -87,10 +66,7 @@ func TestNoSchemaObjectBranchesOnSessionUser(t *testing.T) {
 			"with testutil.PostgresRoleDSN.", b.Kind, b.Name)
 	}
 
-	// A total count is the wrong non-vacuity check: if the function arm alone
-	// broke -- the arm that matters, since triggers are where an identity branch
-	// would live -- the total would barely move and a clean result would still
-	// read as clean. Each arm is counted separately.
+	// Counted per arm: a broken function arm would barely move a total.
 	var counts []struct {
 		Kind string `gorm:"column:kind"`
 		N    int64  `gorm:"column:n"`
@@ -103,10 +79,7 @@ func TestNoSchemaObjectBranchesOnSessionUser(t *testing.T) {
 	for _, c := range counts {
 		seen[c.Kind] = c.N
 	}
-	// Measured 2026-09-22: function 141, view 5, constraint 2142, default 256,
-	// index 354. Floored well below each to leave
-	// room for ordinary deletion. Shrink-only: raise a floor when the schema
-	// grows, never lower one to make a red test green.
+	// Floors sit well below the live counts; raise one as the schema grows, never lower it to go green.
 	for kind, floor := range map[string]int64{
 		"function": 100, "view": 4, "constraint": 1500, "default": 180, "index": 250,
 	} {

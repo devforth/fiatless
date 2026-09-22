@@ -11,9 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// ingestThrough advances the canonical checkpoint as if the lane had scanned
-// every ledger up to and including position. next_position is the NEXT unit of
-// work, so ingested-through is one below it.
+// next_position is the next ledger to scan, so ingested-through is one below it.
 func (f *fixture) ingestThrough(t *testing.T, position int64) {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -61,12 +59,6 @@ func assertPostgresRefusal(t *testing.T, err error, wantCode, wantFragment strin
 	}
 }
 
-// TestAnAmbiguousSendParksInsteadOfRequeueing.
-//
-// A submit with no answer may already be in rippled's queue and can still
-// validate at any ledger up to its LastLedgerSequence. Requeueing would re-sign
-// at a NEW account sequence — a second independently includable transaction for
-// one obligation, and the customer is paid twice.
 func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
 	f := newFixture(t)
 	f.park(t)
@@ -75,8 +67,6 @@ func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
 		f.withdrawalID); got != "broadcast" {
 		t.Fatalf("withdrawal is %s after an unanswered submit, want parked in broadcast", got)
 	}
-	// Nothing may sign it again while the window is open: the claim finds no
-	// work, and recovery has no proof to act on.
 	if _, err := f.store.Claim(context.Background(), "worker-2",
 		[]uuid.UUID{f.blockchainID}, 5*time.Minute); !errors.Is(err, ErrNoWork) {
 		t.Fatalf("claim of a parked withdrawal = %v, want ErrNoWork", err)
@@ -92,10 +82,6 @@ func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
 	}
 }
 
-// TestAParkedSendSettlesWhenItLands is why the park is in `broadcast` and not
-// somewhere private to this lane: settlement already claims `broadcast` rows by
-// the intent's hash, so an ambiguous submit that did reach the chain needs no
-// recovery step at all.
 func TestAParkedSendSettlesWhenItLands(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.park(t)
@@ -110,11 +96,6 @@ func TestAParkedSendSettlesWhenItLands(t *testing.T) {
 	}
 }
 
-// TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash.
-//
-// Window closure proves only that no NEW inclusion can occur. The hash is what
-// proves the transaction did not already land, and the ingested ledger index is
-// what makes its absence evidence rather than silence.
 func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 	t.Run("the chain is not ingested past the window", func(t *testing.T) {
 		f := newFixture(t)
@@ -150,8 +131,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		f := newFixture(t)
 		f.park(t)
 		f.ingestThrough(t, 1020)
-		// No retry delay: the re-sign below is claimed in the same test, and a
-		// deferred next_attempt_at would make the claim look like no work.
+		// No retry delay, or the re-sign claimed below would see no work.
 		if err := f.store.Recover(context.Background(), "worker-1",
 			[]uuid.UUID{f.blockchainID}, 0); err != nil {
 			t.Fatalf("recovery of a provably unsent transaction: %v", err)
@@ -171,8 +151,6 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		`, f.withdrawalID); got != "0" {
 			t.Fatalf("active holds = %s after recovery, want none", got)
 		}
-		// And the re-sign the recovery exists to enable is admitted: a new
-		// sequence, past the old window, with nothing carrying the old hash.
 		retry := f.claim(t)
 		if _, err := f.store.PrepareSignedTransaction(
 			context.Background(), retry.Lease, f.signer, f.request(8, 1021)); err != nil {
@@ -181,9 +159,6 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 	})
 }
 
-// TestTheDatabaseRefusesAnUnprovenUnpark. The recovery query chooses which row
-// to offer; the schema decides whether it may move. A worker that skipped the
-// proof — or an operator with a psql prompt — gets the same refusal.
 func TestTheDatabaseRefusesAnUnprovenUnpark(t *testing.T) {
 	f := newFixture(t)
 	f.park(t)
@@ -199,14 +174,6 @@ func TestTheDatabaseRefusesAnUnprovenUnpark(t *testing.T) {
 		"invalid withdrawal status transition broadcast -> queued")
 }
 
-// TestASecondSequenceIsRefusedWhileTheFirstIsOnChain is migration 44's
-// single-send rule, second half.
-//
-// A rejected submit requeues, which is safe as long as nothing was included. If
-// something WAS — the node's rejection was about a later duplicate, or the
-// sequence was consumed elsewhere — then the account reports a different
-// sequence and the retry necessarily carries one. The closed window says nothing
-// about that; only the hash does.
 func TestASecondSequenceIsRefusedWhileTheFirstIsOnChain(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -223,8 +190,7 @@ func TestASecondSequenceIsRefusedWhileTheFirstIsOnChain(t *testing.T) {
 	}
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
 
-	// Ledger 1021 is past the first intent's window, which closed at 1020, so
-	// window closure alone would admit this signing.
+	// 1021 is past the first window (1020), so window closure alone would admit this.
 	retry := f.claim(t)
 	_, err = f.store.PrepareSignedTransaction(
 		context.Background(), retry.Lease, f.signer, f.request(8, 1021))

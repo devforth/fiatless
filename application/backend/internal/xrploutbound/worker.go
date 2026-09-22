@@ -14,17 +14,11 @@ import (
 
 var (
 	ErrNothingToSettle = outbound.ErrNothingToSettle
-	// ErrNothingToRecover covers both "nothing is stranded" and "stranded, but
-	// nothing yet proves what happened to it".
+	// Both "nothing stranded" and "stranded, but nothing yet proves what happened".
 	ErrNothingToRecover = errors.New("no stranded XRPL withdrawal can be resolved yet")
 )
 
-// Broadcast submits the exact signed blob and records what rippled said. Only a
-// rejected send requeues: rippled has said the bytes can never apply and the
-// sequence is unconsumed. An ambiguous send parks in `broadcast`, where
-// settlement keys on the intent's hash if it lands and Recover frees it once
-// the chain is ingested past the window without it; a re-sign would take a new
-// sequence and both could validate.
+// Only a rejected send requeues; an ambiguous one parks, as a re-sign at a new sequence could also land.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -40,8 +34,6 @@ func (s *Store) Broadcast(
 		})
 }
 
-// strandedWithdrawal is one row the recovery lane may act on, with the evidence
-// that decides which action.
 type strandedWithdrawal struct {
 	WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
 	Status       string    `gorm:"column:status"`
@@ -50,24 +42,14 @@ type strandedWithdrawal struct {
 	Exhausted    bool      `gorm:"column:exhausted"`
 }
 
-// unsignedClaimCode marks a claim that never produced a signature and
-// windowClosedCode a signature that never landed; an operator should not have
-// to guess which crash they are looking at.
 const (
 	unsignedClaimCode = "signing_never_produced_a_transaction"
 	windowClosedCode  = "ledger_window_closed_without_inclusion"
 	exhaustedCode     = outbound.AttemptsExhaustedCode
 )
 
-// Recover resolves one withdrawal no other loop can finish: a claim that died
-// before signing, a signing that died before recording its send, or a send
-// whose outcome was never learned. It acts only on evidence from the canonical
-// checkpoint this deployment ingested, never a node's validated index, which
-// can be ahead of the scanner. A signed hash on the ingested chain adopts the
-// row into `broadcast`, where settlement looks; nothing signed, or
-// xrpl_signed_send_is_provably_absent, requeues (fails once attempts are
-// exhausted); anything else stays parked. An expired lease only makes a
-// `signing` row eligible, it justifies nothing.
+// Acts only on the ingested chain, never a node's validated index, which can run ahead of the scanner.
+// An expired lease only makes a `signing` row eligible; it proves nothing.
 func (s *Store) Recover(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, retryDelay time.Duration,
 ) error {
@@ -136,13 +118,7 @@ func (s *Store) Recover(
 	})
 }
 
-// adoptLandedTransaction points a stranded withdrawal at the transaction this
-// deployment ingested under one of its own signed hashes. It lands in
-// `broadcast` so ordinary settlement claims it by hash. The lifecycle trigger
-// admits queued -> broadcast only carrying such a hash, so a wrong query here
-// is refused at the schema. next_attempt_at clears with the status
-// (ck_withdrawals_queue); the attempt count is untouched because adopting
-// evidence is not a delivery attempt.
+// attempt_count is untouched: adopting evidence is not a delivery attempt.
 func adoptLandedTransaction(tx *gorm.DB, candidate strandedWithdrawal) error {
 	adopted := tx.Exec(`
 		UPDATE withdrawals
@@ -161,18 +137,13 @@ func adoptLandedTransaction(tx *gorm.DB, candidate strandedWithdrawal) error {
 	return nil
 }
 
-// requeueStranded returns a withdrawal to the queue on proof that nothing it
-// signed can pay anyone. A closed window alone is not that proof: it says the
-// transaction cannot be included again, not that it never was. So the predicate
-// is an absence, and the lifecycle trigger enforces the same one for
-// broadcast -> queued.
+// A closed window alone is no proof: it says the transaction cannot land again, not that it never did.
 func requeueStranded(
 	tx *gorm.DB, candidate strandedWithdrawal, owner string, retryDelay time.Duration,
 ) error {
 	reason := windowClosedCode
 	if candidate.Status == "signing" {
-		// Only distinguishable here; once requeued, the evidence of which crash
-		// it was is gone.
+		// Only distinguishable now; once requeued, which crash it was is lost.
 		var signed int64
 		if err := tx.Raw(`
 			SELECT count(*) FROM xrpl_transaction_intents WHERE withdrawal_id = ?
@@ -186,8 +157,7 @@ func requeueStranded(
 	if err := outbound.ReleaseHolds(tx, candidate.WithdrawalID, owner, reason); err != nil {
 		return err
 	}
-	// ck_withdrawals_prebroadcast refuses a queued withdrawal that still carries
-	// tx_hash or broadcast_at.
+	// ck_withdrawals_prebroadcast refuses a queued row that keeps tx_hash or broadcast_at.
 	requeued := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued',
@@ -207,20 +177,14 @@ func requeueStranded(
 	return nil
 }
 
-// FailUnsignedClaim closes a claimed withdrawal the project cannot cover; the
-// body and the intent refusal are the shared lane's.
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
-	// XRPL keys a live sequence per withdrawal and has no "still live" state
-	// of its own; a signed intent under this fence surfaces as the shared
-	// refusal and belongs to the sequence's own recovery.
+	// No ErrStillLive translation: a signed intent here belongs to the sequence's own recovery.
 	return s.lane.FailUnsignedClaim(ctx, lease, code, message)
 }
 
-// ReleaseClaim returns a claimed withdrawal to the queue after a signing that
-// never produced a transaction; Claim only matches `queued`.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
@@ -230,11 +194,7 @@ func (s *Store) ReleaseClaim(
 	return s.lane.ReleaseClaim(ctx, lease, retryDelay, code)
 }
 
-// SettleNext posts the ledger side of one settled XRPL withdrawal, keyed on the
-// signed intent's hash (at most one live sequence per withdrawal). A tec-class
-// result was included and charged its fee but moved nothing: the fee posts, the
-// principal is released, and the withdrawal fails terminally because the
-// sequence is consumed.
+// A tec result burned its fee and sequence but moved nothing: the fee posts and the withdrawal fails.
 func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore

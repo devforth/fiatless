@@ -10,15 +10,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// fakeNode answers only what recovery asks, and records the slot it was asked
-// about — which is the wiring under test.
 type fakeNode struct {
 	height     uint64
 	heightAt   map[uint64]uint64
 	askedSlots []uint64
-	// rentErr is what the destination-account preflight answers. Nil keeps the
-	// recovery-only refusal below.
-	rentErr error
+	rentErr    error
 }
 
 func (n *fakeNode) Window(context.Context) (BlockhashWindow, error) {
@@ -47,14 +43,7 @@ func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int6
 	return 0, errors.New("recovery must not price a token account")
 }
 
-// TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot.
-//
-// The cluster's head height is not the horizon and never was. What the worker
-// has to establish is how far INGESTION has read, and the only honest way to say
-// that in block heights is to take the scanner's own slot watermark from the
-// database and ask the node what height that slot holds. A worker that reported
-// the cluster head instead would requeue a withdrawal the scanner has not caught
-// up to yet, and this chain pays that twice.
+// The horizon is how far ingestion has read, not the cluster head.
 func TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
@@ -80,7 +69,6 @@ func TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot(t *testing.T) {
 		t.Fatalf("withdrawal is %s while ingestion lags, want signing", got)
 	}
 
-	// The scanner catches up; nothing else changes.
 	node.heightAt[watermarkSlot] = 100_100
 	if err := worker.RecoverExpired(context.Background()); err != nil {
 		t.Fatalf("recovery cycle after ingestion caught up: %v", err)
@@ -90,8 +78,6 @@ func TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot(t *testing.T) {
 	}
 }
 
-// TestARecoveryCycleAdoptsALandedTransaction proves the loop asks the definitive
-// question first: a transaction that is on chain never waits for a timeout.
 func TestARecoveryCycleAdoptsALandedTransaction(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.held(t, 100_000, 100_100)

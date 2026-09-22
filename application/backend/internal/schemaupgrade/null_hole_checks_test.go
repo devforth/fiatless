@@ -8,26 +8,10 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// nullHoleExemptions is every place the schema COMPARES a nullable column
-// without any arm requiring it to be present -- and the reason each one is not
-// a defect. It is a list a reviewer maintains, like chainhashAdoption.
-//
-// WHY THIS SHAPE MATTERS. A CHECK constraint passes when its expression
-// evaluates to NULL, and NULL is what a comparison against a NULL column
-// produces: `NULL ~ '^0x...'` is NULL, not false. So an arm that names a
-// nullable column in a comparison goes NULL when the column is, and if every
-// other arm is false the whole constraint is NULL -- and the row is ADMITTED by
-// a constraint that reads like a guarantee.
-//
-// Version 20 fixed the first instance found (an accepted broadcast with no
-// provider reference). Version 21 fixed the four this query then turned up in
-// the sweep lane, each a terminal state whose reason code was format-checked
-// but never required. What is left is listed below, and every entry has been
-// checked by hand rather than assumed.
+// A CHECK admits a row when it evaluates to NULL, and comparing a NULL column yields NULL. Each entry
+// is a nullable column compared with no arm requiring it, with the reason it is safe or latent.
 var nullHoleExemptions = map[string]string{
-	// SAFE, and this is the pattern the others should have followed: a
-	// discriminator constraint on the same table decides presence, and the
-	// per-column CHECK only decides format. Nothing is left to NULL.
+	// Safe: a shape constraint on the same table decides presence; the column CHECK only decides format.
 	"solana_transaction_intents.solana_transaction_intents_token_mint_check.token_mint": "" +
 		"ck_solana_transaction_intents_asset_shape requires token_mint IS NOT NULL on the " +
 		"SPL arm and IS NULL on the native arm",
@@ -39,13 +23,8 @@ var nullHoleExemptions = map[string]string{
 		"ck_evm_sweep_nonce_allocations_nonce_by_shape requires nonce IS NOT NULL for an " +
 		"EVM-shaped address and IS NULL for every other family",
 
-	// LATENT: a real hole, but behind a discriminator value nothing writes.
-	// internal/chainsync/provisioning/seed.go provisions mode 'count' for every
-	// family, and routes/blockchains/confirmation_policy.go says so outright, so
-	// the phase columns below are never the ones in play. Fixing these means
-	// rewriting a five-mode, thirty-line boolean over a lane no deployment runs
-	// -- higher risk than the hole. Recorded rather than silently tolerated:
-	// whoever provisions a phase mode fixes these first.
+	// Latent: real holes, but only under phase modes, and only mode 'count' is provisioned.
+	// Whoever provisions a phase mode must fix these first.
 	"confirmation_policies.ck_confirmation_policies_configuration.target_phase": "" +
 		"LATENT: only mode 'count' is provisioned, and the count arm requires target_phase IS NULL",
 	"chain_transactions.ck_chain_transactions_confirmation_state.target_phase": "" +
@@ -62,14 +41,6 @@ var nullHoleExemptions = map[string]string{
 		"the non-count arm is the open one",
 }
 
-// TestNoCheckAdmitsARowByEvaluatingToNull.
-//
-// Asks the live catalog the same question that found the five already fixed,
-// and fails on anything not written down above. Two directions, and the second
-// is the one that earns its keep: a NEW constraint with this shape fails here
-// with its own name, and an exemption that stops applying -- because somebody
-// fixed it, or dropped the companion constraint that made it safe -- fails too,
-// so the list cannot rot into a permanent allowlist.
 func TestNoCheckAdmitsARowByEvaluatingToNull(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)

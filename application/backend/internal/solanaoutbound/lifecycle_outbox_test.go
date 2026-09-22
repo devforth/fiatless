@@ -5,16 +5,6 @@ import (
 	"testing"
 )
 
-// TestTheLifecycleTriggerAnnouncesEverySolanaTransitionExactlyOnce.
-//
-// Migration 8's withdrawals_lifecycle_outbox trigger writes one outbox event
-// per status transition, in the transaction that made it. This lane used to
-// write its own terminal event beside it — under the same deduplication key,
-// so the trigger's row was dropped ON CONFLICT and the merchant saw the Go
-// payload, which named an `asset_id` where every other lane's event carries
-// `amounts[0].chain_asset_id` and the amount. Deleting the writer must leave
-// the count per transition at exactly one, and the terminal event must say
-// what was paid, with which transaction.
 func TestTheLifecycleTriggerAnnouncesEverySolanaTransitionExactlyOnce(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.accepted(t, 100_000, 100_100)

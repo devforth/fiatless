@@ -44,8 +44,6 @@ type adoptionFixture struct {
 	withdrawalID uuid.UUID
 }
 
-// adoptionSigner is a real secp256k1 key: the builder verifies that the
-// signature recovers to the expected sender, so a stub would not exercise it.
 type adoptionSigner struct {
 	key     *ecdsa.PrivateKey
 	address string
@@ -62,9 +60,7 @@ func newAdoptionFixture(t *testing.T) adoptionFixture {
 	return newAdoptionFixtureFor(t, "")
 }
 
-// newAdoptionFixtureFor seeds the withdrawal to destinationAddress; "" picks a
-// valid, unremarkable one. The column is immutable once the row exists, so a
-// test that needs a particular destination has to ask for it here.
+// "" picks an ordinary destination; the column is immutable once the row exists.
 func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -153,8 +149,7 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 			'normal', 'queued', now(), 'tron-adoption-test', now(), now())`,
 		withdrawalID, blockchainID, assetID, destinationAddress)
 
-	// Migration 31's spend gate refuses a reservation without a healthy canonical
-	// checkpoint, so signing is unreachable until one exists.
+	// The spend gate refuses a reservation without a healthy canonical checkpoint.
 	blockID := uuid.New()
 	mustExec(t, db, `
 		INSERT INTO chain_blocks (
@@ -201,9 +196,7 @@ func (f adoptionFixture) scalar(t *testing.T, query string, args ...any) int64 {
 
 func (f adoptionFixture) networks() []uuid.UUID { return []uuid.UUID{f.blockchainID} }
 
-// signAmbiguously runs the whole lane up to a send whose outcome is unknown:
-// the transaction may or may not be on the network, and the withdrawal is left
-// in signing because nothing may be concluded yet.
+// Leaves the withdrawal in `signing` after a send whose outcome is unknown.
 func (f adoptionFixture) signAmbiguously(
 	t *testing.T, window time.Duration,
 ) PreparedTransaction {
@@ -250,8 +243,6 @@ func (f adoptionFixture) worker(t *testing.T) *Worker {
 	return f.workerWith(t, stubNode{})
 }
 
-// workerWith builds the lane's worker over a caller-chosen node, which is how a
-// test makes the network misbehave in one specific way.
 func (f adoptionFixture) workerWith(t *testing.T, node Node) *Worker {
 	t.Helper()
 	worker, err := NewWorker(f.store, node, f.signer, WorkerConfig{
@@ -266,9 +257,6 @@ func (f adoptionFixture) workerWith(t *testing.T, node Node) *Worker {
 	return worker
 }
 
-// seedDetectedTransaction records a transaction the scanner saw but has not yet
-// confirmed. Used with a hash that is NOT the signed one, it is what proves
-// adoption matches the exact intent hash rather than any traffic on the network.
 func (f adoptionFixture) seedDetectedTransaction(t *testing.T, txHash string) {
 	t.Helper()
 	var blockID uuid.UUID
@@ -301,19 +289,13 @@ func (f adoptionFixture) confirmationPolicyID(t *testing.T) uuid.UUID {
 	return policyID
 }
 
-// observeInclusion ingests the confirmed transaction the signed intent named,
-// with the fee effect Tron actually emits. Migration 45's settlement validator
-// requires that effect on this family, so a settlement cannot be exercised
-// without it.
+// With the fee effect Tron emits: settlement requires it on this family.
 func (f adoptionFixture) observeInclusion(t *testing.T, txHash string, feeSun int64) {
 	t.Helper()
 	f.observeOutcome(t, txHash, feeSun, true)
 }
 
-// observeOutcome is observeInclusion with the RECEIPT left open. succeeded=false
-// is a contractRet of REVERT or OUT_OF_ENERGY: included, charged, delivered
-// nothing. The fee event is seeded either way because the decoder emits it
-// whenever the fee is positive, which on a failure it always is.
+// succeeded=false is REVERT or OUT_OF_ENERGY; the decoder emits the fee event whenever the fee is positive.
 func (f adoptionFixture) observeOutcome(
 	t *testing.T, txHash string, feeSun int64, succeeded bool,
 ) {
@@ -327,9 +309,7 @@ func (f adoptionFixture) observeOutcome(
 		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
 		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
 
-	// The snapshot must match the EFFECTIVE policy, not a convenient constant: a
-	// trigger compares them and refuses a transaction whose recorded requirement
-	// differs from the policy version it names.
+	// Must match the effective policy: a trigger refuses a mismatched requirement snapshot.
 	var policyID uuid.UUID
 	var required, version int
 	if err := f.db.Raw(`
@@ -357,8 +337,7 @@ func (f adoptionFixture) observeOutcome(
 		version, required, required)
 
 	if feeSun == 0 {
-		// Free, as a transfer paid by staked bandwidth is: the fee is known at
-		// zero and no fee event exists, exactly as the decoder writes it.
+		// Free (staked bandwidth): no fee event exists, as the decoder writes it.
 		return
 	}
 	eventID := uuid.New()
@@ -381,17 +360,12 @@ func (f adoptionFixture) observeOutcome(
 		"-"+strconv.FormatInt(feeSun, 10))
 }
 
-// waitForExpiry moves the world past the signed expiration: the database clock
-// passes it, and the scanner commits a canonical block past it. The proofs read
-// the block; the clock is what makes that block honest.
 func (f adoptionFixture) waitForExpiry(t *testing.T, expiration time.Time) {
 	t.Helper()
 	f.waitForClock(t, expiration)
 	f.ingestPastExpiry(t)
 }
 
-// ingestPastExpiry commits the next position as a canonical block stamped with
-// the database clock and points the checkpoint at it, the way the scanner does.
 func (f adoptionFixture) ingestPastExpiry(t *testing.T) {
 	t.Helper()
 	var now time.Time
@@ -401,8 +375,6 @@ func (f adoptionFixture) ingestPastExpiry(t *testing.T) {
 	f.ingestBlockAt(t, now)
 }
 
-// ingestBlockAt commits the next position as a canonical block with exactly
-// this block_time and points the checkpoint at it.
 func (f adoptionFixture) ingestBlockAt(t *testing.T, blockTime time.Time) {
 	t.Helper()
 	position := f.scalar(t, `
@@ -426,7 +398,6 @@ func (f adoptionFixture) ingestBlockAt(t *testing.T, blockTime time.Time) {
 		position+1, blockID, blockHash, position, blockHash, f.blockchainID)
 }
 
-// waitForClock waits for the database clock alone to pass the expiration.
 func (f adoptionFixture) waitForClock(t *testing.T, expiration time.Time) {
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
@@ -445,12 +416,9 @@ func (f adoptionFixture) waitForClock(t *testing.T, expiration time.Time) {
 	}
 }
 
-// neighbouringHash is the signed hash with its final digit changed: a different
-// transaction, and one that no prefix, length or "some transaction landed" test
-// could tell apart from the real one.
+// Differs only in the last digit, so no prefix or length check can tell it from the real one.
 func neighbouringHash(t *testing.T, hash string) string {
 	t.Helper()
-	// Bare lowercase hex, Tron's own spelling; pkg/chainhash is what decides it.
 	if !chainhash.ValidTransaction(chainhash.Tron, hash) {
 		t.Fatalf("hash %q is not a canonical Tron transaction id", hash)
 	}
@@ -460,17 +428,10 @@ func neighbouringHash(t *testing.T, hash string) string {
 	return hash[:len(hash)-1] + "0"
 }
 
-// TestLandedAmbiguousSendIsAdoptedByExactHash is the strand this lane existed
-// with. An ambiguous send whose transaction actually propagated left the
-// withdrawal in signing forever: settlement looks only at broadcast and
-// confirming, and the expiry proof refuses to requeue a transaction that reached
-// the chain. Both holds stayed active, so the customer's money was frozen and the
-// project's spendable balance stayed reduced until a human intervened.
 func TestLandedAmbiguousSendIsAdoptedByExactHash(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, 2*time.Second)
 
-	// A different transaction on the same network is not this withdrawal's.
 	decoy := neighbouringHash(t, prepared.TxHash)
 	fixture.seedDetectedTransaction(t, decoy)
 	if _, err := fixture.store.AdoptLandedTransaction(
@@ -484,8 +445,7 @@ func TestLandedAmbiguousSendIsAdoptedByExactHash(t *testing.T) {
 		t.Fatal("a transaction this withdrawal never signed was adopted")
 	}
 
-	// The scanner then finds the transaction that WAS signed. The fee it cost is
-	// well below the ceiling that was held, so the two cannot be confused.
+	// The fee is well below the held ceiling, so a posting of the wrong value cannot pass.
 	const actualFeeSun = int64(420_000)
 	fixture.observeInclusion(t, prepared.TxHash, actualFeeSun)
 
@@ -505,7 +465,6 @@ func TestLandedAmbiguousSendIsAdoptedByExactHash(t *testing.T) {
 		t.Fatal("adoption did not put the withdrawal on the settlement path")
 	}
 
-	// And the normal settlement path takes it from there, unchanged.
 	if err := fixture.store.SettleNext(context.Background(), "settler-1"); err != nil {
 		t.Fatalf("settle the adopted withdrawal: %v", err)
 	}
@@ -533,11 +492,7 @@ func TestLandedAmbiguousSendIsAdoptedByExactHash(t *testing.T) {
 	}
 }
 
-// TestRecoveryLoopAdoptsWhatItFinds is the wiring. An adoption no loop calls is
-// an adoption that never happens, and the withdrawal would sit in signing exactly
-// as it did before. The window here is still OPEN, which also pins that a landing
-// is adopted on the evidence itself rather than on the expiry that only ever
-// proves the opposite.
+// The window is still open: a landing is adopted on evidence, not on expiry.
 func TestRecoveryLoopAdoptsWhatItFinds(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
@@ -554,11 +509,6 @@ func TestRecoveryLoopAdoptsWhatItFinds(t *testing.T) {
 	}
 }
 
-// TestRevertedTransactionIsNotAdopted pins the one landing that is not one.
-// Migration 32 treats a reverted transaction as never having reached the chain —
-// it is what admits a re-signing — and adopting one would move the withdrawal to
-// broadcast, where settlement waits for a confirmation that will never come and
-// the recovery loop no longer looks.
 func TestRevertedTransactionIsNotAdopted(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
@@ -586,9 +536,6 @@ func TestRevertedTransactionIsNotAdopted(t *testing.T) {
 	}
 }
 
-// TestClosedWindowWithoutInclusionRequeues proves adoption did not displace the
-// other ending. Once the expiration passes with nothing on chain, the transaction
-// can never be included, so the holds release and the withdrawal is signed again.
 func TestClosedWindowWithoutInclusionRequeues(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, 2*time.Second)
@@ -613,10 +560,6 @@ func TestClosedWindowWithoutInclusionRequeues(t *testing.T) {
 	}
 }
 
-// TestOpenWindowWithoutInclusionStaysParked is the case that must do nothing. The
-// transaction can still be included, so requeueing it would put a second signed
-// transfer on a chain that has no nonce to stop them both landing — and the
-// database would refuse the second signing anyway, correctly.
 func TestOpenWindowWithoutInclusionStaysParked(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
@@ -637,8 +580,6 @@ func TestOpenWindowWithoutInclusionStaysParked(t *testing.T) {
 	`, fixture.withdrawalID); got != 2 {
 		t.Fatalf("active reservations = %d, want both untouched", got)
 	}
-	// Nothing may re-sign inside the window: a second signed transaction would be
-	// individually valid and could be included alongside the first.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM tron_transaction_intents WHERE withdrawal_id = ?
 	`, fixture.withdrawalID); got != 1 {
@@ -656,19 +597,7 @@ func TestOpenWindowWithoutInclusionStaysParked(t *testing.T) {
 	}
 }
 
-// TestARevertedTransactionStopsStrandingTheWithdrawal.
-//
-// Adoption correctly refuses a reverted transaction — it is not on the chain,
-// so there is nothing to adopt. But the OTHER ending refused it too: the
-// dead-transaction proof treated any chain_transactions row carrying the hash
-// as inclusion, reverted or not, so once the scanner had seen and then dropped
-// the transaction, nothing could move the withdrawal again. It sat in `signing`
-// with its holds active, forever.
-//
-// Requeueing is safe here for one reason: this arm already requires the
-// ref-block window to have CLOSED, and an expired Tron transaction can never be
-// included again even if the reorg that dropped it reverses. Migration 32's
-// insert guard has always permitted the re-sign in exactly this case.
+// Safe to requeue: an expired Tron transaction can never be included, even if the reorg reverses.
 func TestARevertedTransactionStopsStrandingTheWithdrawal(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, 2*time.Second)
@@ -696,21 +625,10 @@ func TestARevertedTransactionStopsStrandingTheWithdrawal(t *testing.T) {
 	}
 }
 
-// TestACrashBeforeBroadcastDoesNotStrandTheWithdrawal.
-//
-// A process that dies between PrepareSignedTransaction and Broadcast leaves its
-// broadcast attempt `started`, and nothing in the lane ever closes an orphaned
-// attempt. Both endings tested "is anything in flight?" as "does a started
-// attempt exist?", so that corpse blocked adoption AND expiry recovery
-// permanently — the withdrawal stayed in `signing` with its holds active.
-//
-// An attempt is in flight only while a worker still holds the lease to finish
-// it, which is what the predicates ask now.
 func TestACrashBeforeBroadcastDoesNotStrandTheWithdrawal(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 
-	// A lease short enough to lapse inside the test; the schema refuses to
-	// shorten one after the fact, so it has to be claimed this way.
+	// Must lapse on its own: the schema refuses shortening a running lease.
 	execution, err := fixture.store.Claim(
 		context.Background(), "tron-worker-that-dies", fixture.networks(), 2*time.Second)
 	if err != nil {

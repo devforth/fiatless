@@ -15,21 +15,14 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// balanceFixture is one provisioned network plus the rows migrations 11 and 12's
-// views read. Effects are written with a NULL wallet_id ON PURPOSE: that is the
-// shape the treasury's own effects have, and it is why the views match on
-// address. A view rewritten to join chain_effects.wallet_id would report every
-// wallet here as empty, and these tests would go red instead of the console
-// going blank.
+// Effects carry a NULL wallet_id on purpose, as the treasury's do: the views must match on address.
 type balanceFixture struct {
 	db            *gorm.DB
 	blockchainID  uuid.UUID
 	assetID       uuid.UUID
 	walletID      uuid.UUID
 	walletAddress string
-	// The seeded coin's code and symbol, deliberately different strings: the
-	// view has to report the code, and a code that happened to equal the symbol
-	// would let a view reading the wrong column pass.
+	// Deliberately different, so a view reporting the wrong column cannot pass.
 	coinCode      string
 	coinSymbol    string
 	policyID      uuid.UUID
@@ -38,18 +31,10 @@ type balanceFixture struct {
 	seq           int
 }
 
-// requiredConfirmations is 2 rather than 1 so a 'confirming' transaction is
-// representable at all: ck_chain_transactions_confirmation_state demands
-// 0 < current < required for that state, which one confirmation cannot satisfy.
+// 2, not 1: ck_chain_transactions_confirmation_state needs 0 < current < required for 'confirming'.
 const requiredConfirmations = 2
 
-// balanceViewBlockTime is the block time every seeded event carries, offset by
-// the fixture's sequence so no two events share one. It is deliberately months
-// in the past while confirmed_at is now(): that is the owner's live data, where
-// 178 transactions from 2026-03-26 were all stamped confirmed inside one
-// two-minute window on 2026-09-02 as the confirmation worker caught up. A view
-// reading confirmed_at answers with today; one reading event_time answers with
-// the block. Nothing else in this fixture can tell those two apart.
+// Months before confirmed_at (now()), so a view reading confirmed_at instead of event_time fails.
 const balanceViewBlockTime = "2026-03-26 06:27:15+00"
 
 func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string) *balanceFixture {
@@ -106,23 +91,14 @@ func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string
 	return f
 }
 
-// seededEffect is what effect() hands back: the transaction and event it wrote,
-// so a caller can hang a second effect on the same transaction, plus the block
-// time as POSTGRES rendered it. The time is read back rather than formatted in
-// Go because the assertion compares it to another value the same session
-// rendered, and a Go-side format string would be asserting the test's own
-// timezone handling instead of the view's.
+// blockTime is rendered by Postgres, not formatted in Go, to compare like with like.
 type seededEffect struct {
 	transactionID uuid.UUID
 	eventID       uuid.UUID
 	blockTime     string
 }
 
-// effect writes one chain_transaction, one chain_event and one chain_effect. The
-// confirmation snapshot columns are derived from txState because
-// ck_chain_transactions_calculation_shape,
-// ck_chain_transactions_confirmation_state and
-// ck_chain_transactions_state_timestamps each pin a different part of it.
+// Snapshot columns follow txState: three CHECKs on chain_transactions each pin part of it.
 func (f *balanceFixture) effect(
 	t *testing.T, txState, eventStatus, finality, kind, address, amount string,
 ) seededEffect {
@@ -164,9 +140,7 @@ func (f *balanceFixture) effect(
 		fmt.Sprintf("0x%s%02d", strings.Repeat("a", 62), f.seq), txState,
 		f.policyID, f.policyVersion, current, remaining, progress)
 
-	// Each event's block time is the shared base plus its sequence, so the rows
-	// are strictly ordered and the LAST one seeded is the latest. Tests that care
-	// which row wins a max() therefore control it by seeding order.
+	// Block time grows with the sequence, so the last effect seeded is the latest.
 	if err := f.db.Raw(`
 		INSERT INTO chain_events (
 			id, blockchain_id, chain_transaction_id, event_key, tx_id, event_kind,
@@ -184,10 +158,7 @@ func (f *balanceFixture) effect(
 	return seeded
 }
 
-// effectOn writes one more chain_effect onto an already-seeded event. A transfer
-// and the fee it paid are two effects of ONE transaction, which is the shape
-// that tells count(DISTINCT chain_transactions.id) apart from a count of effect
-// rows; nothing else in this fixture does.
+// A second effect on one transaction: what tells a transaction count from an effect-row count.
 func (f *balanceFixture) effectOn(
 	t *testing.T, on seededEffect, index int, kind, address, amount string,
 ) {
@@ -210,19 +181,11 @@ type balanceRow struct {
 	Pending          string
 	TransactionCount int64
 	LastActivity     string
-	// Migration 17's coverage columns. HistoryStatus is COALESCEd to the empty
-	// string: NULL is the view's answer for a wallet nothing tracks.
+	// "" is the view's NULL: a wallet nothing tracks.
 	HistoryStatus   string
 	HistoryComplete bool
 }
 
-// read returns the view's row for the fixture's wallet. rows is how many the
-// view produced: exactly one is part of the assertion, since a fan-out in any
-// join would double every amount.
-//
-// last_activity_at is COALESCEd to the empty string rather than scanned into a
-// nullable, so "the view returned NULL" is an assertable value here instead of
-// a scan error.
 func (f *balanceFixture) read(t *testing.T) (row balanceRow, rows int) {
 	t.Helper()
 	return f.readWallet(t, f.walletID)
@@ -264,10 +227,7 @@ type walletTransactionRow struct {
 	Amount             string
 	BlockTime          string
 
-	// The confirmation snapshot the shared ConfirmationProgress component reads.
-	// Selecting all eight is itself the assertion that the view carries them: a
-	// column the view stopped exposing fails this query with 42703 rather than
-	// degrading into "Phase unavailable" on a Bitcoin or XRPL wallet page.
+	// Selecting these is itself the check that the view still exposes them (42703 otherwise).
 	Mode         string
 	Current      int64
 	Required     int64
@@ -278,9 +238,6 @@ type walletTransactionRow struct {
 	TargetPhase  string
 }
 
-// transactions returns migration 12's wallet_transactions rows for the fixture's
-// wallet and asset, in block order — the filter and ordering the console's click
-// through from transaction_count uses.
 func (f *balanceFixture) transactions(t *testing.T) []walletTransactionRow {
 	t.Helper()
 
@@ -323,24 +280,13 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 	}
 }
 
-// TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects is migration 11's money
-// assertion: the view's confirmed_amount is the projection
-// loadConfirmedNativeAtomic builds a sweep plan from, and its pending_amount is
-// everything canonical that has not landed yet.
-//
-// Every excluded row carries an amount far larger than the included ones — 9000,
-// 40000, 200000, 800000 against a total of 106 — so a filter that leaks cannot
-// produce the expected number by accident. A fixture whose right and wrong
-// answers are equal is how a passing test hides a broken view.
+// Excluded rows carry far larger amounts, so a leaking filter cannot hit the expected total by accident.
 func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewDepositWalletAddress11"
 	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
 
-	// Counted: canonical, confirmed-or-finalized, transaction confirmed, and a
-	// kind the ledger treats as a balance movement. The fee is an effect of the
-	// SAME transaction as the transfer, which is what a chain actually produces
-	// and what keeps transaction_count below the number of effect rows.
+	// Counted. The fee shares the transfer's transaction, as on chain.
 	transfer := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "100")
 	f.effectOn(t, transfer, 1, "fee", address, "-1")
 	f.effect(t, "confirmed", "canonical", "finalized", "balance_delta", address, "7")
@@ -353,8 +299,7 @@ func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
 	f.effect(t, "confirmed", "orphaned", "confirmed", "balance_delta", address, "40000")
 	f.effect(t, "confirmed", "canonical", "provisional", "balance_delta", address, "200000")
 	f.effect(t, "confirmed", "canonical", "confirmed", "utxo_created", address, "800000")
-	// Seeded last so it holds the LATEST block time: last_activity_at must skip
-	// it, and a max() without the reverted filter would answer with this row.
+	// Seeded last, so it has the latest block time, which last_activity_at must skip.
 	reverted := f.effect(t, "reverted", "canonical", "confirmed", "balance_delta", address, "9000")
 
 	row, rows := f.read(t)
@@ -367,9 +312,6 @@ func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
 	if row.Pending != "3500" {
 		t.Errorf("pending_amount = %s, want 3500 (3000 confirming + 500 detected)", row.Pending)
 	}
-	// Eight effects survive the kind filter and seven of those are not reverted,
-	// but they belong to six transactions, because the fee shares a transaction
-	// with the 100. Counting rows rather than transactions answers 7 here.
 	if row.TransactionCount != 6 {
 		t.Errorf("transaction_count = %d, want 6; 7 would be a count of effect rows", row.TransactionCount)
 	}
@@ -379,15 +321,6 @@ func TestTheBalanceViewCountsOnlyConfirmedCanonicalEffects(t *testing.T) {
 	}
 }
 
-// TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime is the defect the
-// owner found by reading the screen.
-//
-// last_confirmed_at was max(chain_transactions.confirmed_at) — when the
-// confirmation worker stamped the row. The owner's wallets showed activity on
-// 2026-09-02 for blocks mined on 2026-03-26, because the worker caught up on 178
-// transactions inside two minutes. Both halves are asserted: the answer IS the
-// block time, and it is NOT the confirmation time, against a fixture where those
-// are 160 days apart.
 func TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewBlockTimeWalletAddr123"
@@ -395,7 +328,6 @@ func TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime(t *testing.T) {
 
 	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "11")
 	latest := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "13")
-	// A later block, but reverted, so it must not become the wallet's activity.
 	f.effect(t, "reverted", "canonical", "confirmed", "balance_delta", address, "700000")
 
 	row, rows := f.read(t)
@@ -424,14 +356,7 @@ func TestTheBalanceViewReportsBlockTimeAndNotConfirmationTime(t *testing.T) {
 	}
 }
 
-// TestWalletTransactionsListsOneSignedRowPerTransaction is migration 12's second
-// view: what the console opens when an operator clicks transaction_count.
-//
-// One row per wallet, asset and transaction, carrying the signed amount that
-// wallet gained or lost. A transfer and its fee collapse into that one number,
-// which is the whole reason the list is not a projection of chain_effects. The
-// foreign-address row carries 500000 against amounts around a thousand, so an
-// address predicate that leaked could not produce these rows by accident.
+// One signed row per transaction: a transfer and its fee collapse into one amount.
 func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	address := "TWalletTransactionsWalletAddr45678"
@@ -440,12 +365,9 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 	credit := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "1032.731")
 	f.effectOn(t, credit, 1, "fee", address, "-0.9")
 	debit := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "-1031.1015")
-	// Still confirming. The list carries no state filter on purpose — an
-	// operator needs to see what has not landed — and this row is also the one
-	// whose confirmation snapshot is mid-flight rather than all zeroes.
+	// Still confirming: the list has no state filter on purpose, so this row must appear.
 	pending := f.effect(t, "confirming", "canonical", "provisional", "balance_delta", address, "5")
-	// Another account entirely. Its effects are on this blockchain and this
-	// asset, so only the address predicate keeps them out of this wallet's list.
+	// Another account on the same chain and asset: only the address predicate keeps it out.
 	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta",
 		"TSomeOtherAccountEntirelyAddr9999", "500000")
 
@@ -460,9 +382,7 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 		t.Fatalf("rows are not the three seeded transactions in block order: %+v", rows)
 	}
 
-	// The confirmation snapshot the console's shared ConfirmationProgress
-	// component renders. The confirming row is the one that can tell a real
-	// column from a constant: every counter on a confirmed row is 0 or 100.
+	// Only the confirming row can tell a real column from a constant.
 	if rows[2].State != "confirming" {
 		t.Errorf("state = %q, want confirming; the list must not hide what has not landed",
 			rows[2].State)
@@ -477,7 +397,6 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 		t.Errorf("phases = (%q, %q), want empty for a count-mode transaction",
 			rows[2].CurrentPhase, rows[2].TargetPhase)
 	}
-	// 1032.731 - 0.9: the transfer and the fee it paid, as one number.
 	if rows[0].Amount != "1031.831" {
 		t.Errorf("wallet_amount = %s, want 1031.831 (1032.731 credit less the 0.9 fee)", rows[0].Amount)
 	}
@@ -489,10 +408,7 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 		t.Errorf("event_time = %q, want the block time %q", rows[0].BlockTime, credit.blockTime)
 	}
 
-	// AdminForth keys a row by id, so two rows sharing one would render as one.
-	// The composition is asserted rather than just its uniqueness: an id that
-	// happened to be unique but was not wallet:asset:transaction would break the
-	// console's filter without breaking a uniqueness check.
+	// AdminForth keys rows by id; the console's filter relies on the wallet:asset:transaction form.
 	seen := map[string]bool{}
 	for _, row := range rows {
 		want := fmt.Sprintf("%s:%s:%s", f.walletID, f.assetID, row.ChainTransactionID)
@@ -506,19 +422,6 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 	}
 }
 
-// TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence proves migration 12's
-// own copy of the emptiness guard, not the class.
-//
-// TestTheBaselineTeardownRefusesToDestroyMoneyEvidence runs every down at or
-// above version 8 in ONE transaction, so version 11's identical guard fires
-// whether or not 12 carries one — 12's copy could be missing entirely and that
-// test would still be green. A real rollback is not one transaction: `migrate
-// down 1` runs THIS file alone, commits, and stops. So this runs THIS file
-// alone.
-//
-// The other half — that an EMPTY database still tears down, so the guard is not
-// simply refusing everything — is scripts/migrations/prove-reversible.sh, whose
-// phase 2 takes a fresh install all the way down through this file.
 func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewRollbackWalletAddress1"
@@ -533,8 +436,6 @@ func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
 		t.Errorf("rollback error = %v, want the v1 baseline evidence refusal", err)
 	}
 
-	// A refusal that still dropped a view would be worse than no guard: the
-	// operator reads "refused" and believes nothing happened.
 	for _, view := range []string{"wallet_asset_balances", "wallet_transactions"} {
 		var exists bool
 		if err := f.db.Raw(
@@ -548,20 +449,7 @@ func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
 	}
 }
 
-// TestVersionTwelvesDownRestoresVersionElevensViewVerbatim closes a hole nothing
-// else covers.
-//
-// Version 12 replaces wallet_asset_balances, so its down has to put version 11's
-// back. It looks as though scripts/migrations/prove-reversible.sh phase 4 checks
-// that — it runs down-one, up-one and diffs pg_dump — but up-one is version 12,
-// which drops and recreates the view, so the down's body never reaches the dump.
-// Measured, not assumed: a deliberately wrong body here passed all four phases.
-// What phase 2 really proves is only that SOME view of that name survives, since
-// version 11's own down then drops it without IF EXISTS.
-//
-// So this compares the text. An operator who rolls back to version 11 must get
-// the view version 11 installed, not a paraphrase of it, and 12's file is the
-// only place that promise lives.
+// prove-reversible cannot see this: its up-one recreates the view before the dump.
 func TestVersionTwelvesDownRestoresVersionElevensViewVerbatim(t *testing.T) {
 	eleven := balanceViewDeclaration(t, "11_operator_console_reads_wallet_asset_balances.up.sql")
 	twelve := balanceViewDeclaration(t, "12_wallet_balances_report_chain_time_and_transactions.down.sql")
@@ -572,11 +460,6 @@ func TestVersionTwelvesDownRestoresVersionElevensViewVerbatim(t *testing.T) {
 	}
 }
 
-// TestVersionFifteensDownRestoresVersionTwelvesViewVerbatim is the same check one
-// version up. Version 15 adds coin_code to wallet_asset_balances, so its down has
-// to put version 12's view back, and prove-reversible.sh is blind to the body for
-// exactly the reason stated above: its phase 4 reapplies version 15, which drops
-// and recreates the view before the dump it diffs is taken.
 func TestVersionFifteensDownRestoresVersionTwelvesViewVerbatim(t *testing.T) {
 	twelve := balanceViewDeclaration(t, "12_wallet_balances_report_chain_time_and_transactions.up.sql")
 	fifteen := balanceViewDeclaration(t, "15_wallet_balances_carry_their_coin_code.down.sql")
@@ -587,10 +470,7 @@ func TestVersionFifteensDownRestoresVersionTwelvesViewVerbatim(t *testing.T) {
 	}
 }
 
-// balanceViewDeclaration is one migration file's wallet_asset_balances
-// declaration as text: CREATE VIEW through the GRANT that makes it readable.
-// The two are taken together because splitting them would let a down restore the
-// view and silently leave the console unable to select from it.
+// CREATE VIEW through its GRANT: a down restoring one without the other leaves the console blind.
 func balanceViewDeclaration(t *testing.T, name string) string {
 	t.Helper()
 	const view = "CREATE VIEW public.wallet_asset_balances AS"
@@ -609,14 +489,7 @@ func balanceViewDeclaration(t *testing.T, name string) string {
 	return string(body)[start : end+len(grant)]
 }
 
-// TestTheBalanceViewNamesTheCoinItIsDenominatedIn pins migration 15's column.
-//
-// The console values a wallet in USD by joining each balance to the rates API,
-// which is keyed by coins.code. Before version 15 the view exposed only symbol,
-// and a symbol is not a key: coins.symbol carries no uniqueness constraint, and
-// a join on it can price a balance at another asset's rate and report the answer
-// as a number. The fixture's coin deliberately has a code and a symbol that are
-// different strings, so a view reporting the symbol under this name fails here.
+// The rates join needs coins.code: coins.symbol is not unique, so it could price at another asset's rate.
 func TestTheBalanceViewNamesTheCoinItIsDenominatedIn(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 
@@ -628,8 +501,6 @@ func TestTheBalanceViewNamesTheCoinItIsDenominatedIn(t *testing.T) {
 	if rows != 1 {
 		t.Fatalf("rows = %d, want 1", rows)
 	}
-	// The positive control comes first: without it a view answering NULL for
-	// every row would satisfy the inequality below and pass.
 	if row.CoinCode != f.coinCode {
 		t.Errorf("coin_code = %q, want %q: the console cannot join this balance "+
 			"to a USD rate without the coin's own code", row.CoinCode, f.coinCode)
@@ -643,14 +514,7 @@ func TestTheBalanceViewNamesTheCoinItIsDenominatedIn(t *testing.T) {
 	}
 }
 
-// TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155 pins the one predicate that can
-// silently answer zero.
-//
-// EVM stores a checksummed address and emits lowercase effects, so the view has
-// to fold. Tron stores base58check, where case is identity: folding there matches
-// nothing, and the wallet reports empty rather than reporting an error. Both
-// halves are asserted against a positive control on the same wallet, so neither
-// can pass by returning nothing.
+// EVM stores checksummed addresses but emits lowercase effects; on base58 chains case is identity.
 func TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 
@@ -676,11 +540,8 @@ func TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155(t *testing.T) {
 	t.Run("base58 does not fold", func(t *testing.T) {
 		address := "TBalanceViewTronWalletAddress99999"
 		f := seedBalanceFixture(t, "tron", "2b6653dc", address)
-		// The positive control. Without it a view that matched nothing at all
-		// would pass this test.
 		f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "42")
-		// A different account that happens to be this one lowercased. On Tron
-		// these are two addresses, not two spellings of one.
+		// This address lowercased is a different Tron account, not another spelling.
 		f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta",
 			strings.ToLower(address), "500000")
 
@@ -699,14 +560,7 @@ func TestTheBalanceViewFoldsAddressCaseOnlyOnEIP155(t *testing.T) {
 	})
 }
 
-// TestTheConsoleReadsTheViewAndNotTheMoneyTables is the privilege half of
-// migrations 11 and 12.
-//
-// The views exist so fiatless_admin never needs SELECT on chain_effects. Both
-// facts have to hold at once: granting the views while the raw tables stayed
-// open would be pointless, and closing the raw tables while a view was
-// unreadable would leave the console with no balance at all. A view runs with
-// its owner's privileges, which is what makes the pair possible.
+// The views run with their owner's privileges, so the console reads them without the money tables.
 func TestTheConsoleReadsTheViewAndNotTheMoneyTables(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewConsoleWalletAddress12"
@@ -727,7 +581,6 @@ func TestTheConsoleReadsTheViewAndNotTheMoneyTables(t *testing.T) {
 				confirmed, transactions)
 		}
 
-		// The count is only useful if the click behind it works as the same role.
 		var listed, amount string
 		if err := adminDB.Raw(`
 			SELECT id, trim_scale(wallet_amount)::text
@@ -740,9 +593,6 @@ func TestTheConsoleReadsTheViewAndNotTheMoneyTables(t *testing.T) {
 			t.Errorf("wallet_amount as fiatless_admin = %s, want 77", amount)
 		}
 
-		// The SQLSTATE is named. "The select was refused" is satisfied by a
-		// misspelled relation (42P01), which would make this pass against a
-		// role that could read every money table.
 		for _, relation := range []string{
 			"chain_effects", "chain_events", "chain_assets", "chain_runtime_identities",
 		} {

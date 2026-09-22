@@ -39,14 +39,9 @@ const (
 	testBlockhash     = "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"
 )
 
-// watermarkSlot is the slot the fixture's canonical checkpoint has ingested
-// through. It is deliberately nothing like the block heights the tests use:
-// a slot and a block height are different counters, and a fixture that let them
-// look interchangeable would pass on code that treated them as such.
+// Deliberately unlike the test block heights: slots and heights are different counters.
 const watermarkSlot = 500_000
 
-// fakeSigner returns a deterministic base64 transaction and a real 64-byte
-// base58 signature, which is what the lane must normalise to 0x-hex.
 type fakeSigner struct {
 	address string
 	seen    TransferPlan
@@ -61,24 +56,20 @@ func (s *fakeSigner) Sign(plan TransferPlan) (string, string, error) {
 	raw := make([]byte, 64)
 	raw[0] = s.seq
 	raw[63] = 0x7f
-	// Distinct bytes per signing. Two signings ARE two different transactions,
-	// and signed_transaction_intents is unique on their digest.
+	// Distinct bytes per signing: signed_transaction_intents is unique on their digest.
 	return base64.StdEncoding.EncodeToString([]byte{1, s.seq}), base58.Encode(raw), nil
 }
 
 type fixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
-	// assetID is the WITHDRAWAL's asset, which is the native one only for a
-	// native fixture. nativeAssetID is always SOL: the network fee and any
-	// account rent are paid in it whatever is being withdrawn.
+	// assetID is the withdrawal's asset; fee and rent are always paid in nativeAssetID.
 	assetID       uuid.UUID
 	nativeAssetID uuid.UUID
-	// mint is empty unless this fixture withdraws an SPL token.
-	mint         string
-	withdrawalID uuid.UUID
-	store        *Store
-	signer       *fakeSigner
+	mint          string
+	withdrawalID  uuid.UUID
+	store         *Store
+	signer        *fakeSigner
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -88,9 +79,6 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// newNetworkFixture is everything a Solana withdrawal needs except the
-// withdrawal: the network, its signer binding, a healthy checkpoint and a
-// funded native project account.
 func newNetworkFixture(t *testing.T) *fixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -141,11 +129,6 @@ func newNetworkFixture(t *testing.T) *fixture {
 	return f
 }
 
-// seedCheckpoint writes a healthy canonical checkpoint that has ingested
-// through watermarkSlot: not stale, not halted, and reporting in right now.
-//
-// Every recovery test starts from this state on purpose. A scanner that looks
-// perfectly alive and is simply BEHIND is the case the lane used to get wrong.
 func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
 	hash := "0x" + strings.Repeat("1", 64)
@@ -168,8 +151,6 @@ func (f *fixture) seedCheckpoint(t *testing.T) {
 		watermarkSlot, hash)
 }
 
-// ingestion states how far ingestion has read, at the fixture's own watermark
-// slot. height is what that slot's block height is claimed to be.
 func (f *fixture) ingestion(height uint64) IngestionHorizon {
 	return IngestionHorizon{Slot: watermarkSlot, BlockHeight: height}
 }
@@ -185,9 +166,6 @@ func (f *fixture) seedAccount(t *testing.T, assetID uuid.UUID) {
 	f.creditAccount(t, accountID, assetID, "100")
 }
 
-// credit tops one asset account up. A reservation is refused unless the
-// account's CONFIRMED balance covers it, so a test about a large amount has to
-// fund a large amount — hardcoding the balance would be testing the fixture.
 func (f *fixture) credit(t *testing.T, assetID uuid.UUID, amount string) {
 	t.Helper()
 	var accountID uuid.UUID
@@ -231,10 +209,7 @@ func (f *fixture) seedWithdrawal(
 	return f.seedWithdrawalOf(t, assetID, revision, destination, "2.5", f.destinationType())
 }
 
-// destinationType is what the API stores for this fixture's asset: `address` for
-// native SOL, `wallet_owner` for a token. Both mean the same thing — an OWNER
-// address — which is the property the SPL derivation depends on and which
-// migration 67 is what actually guarantees.
+// Both spellings mean an owner address, which the SPL derivation depends on.
 func (f *fixture) destinationType() string {
 	if f.mint == "" {
 		return "address"
@@ -261,11 +236,7 @@ func (f *fixture) seedWithdrawalOf(
 	return id
 }
 
-// replaceWithdrawal makes `amount` the fixture's ONLY queued withdrawal.
-//
-// Claim takes the oldest queued row, so seeding a second one alongside the
-// fixture's own would silently exercise the first — a test that then passes
-// against exactly the code it means to break.
+// Replaces rather than adds: Claim takes the oldest queued row, so a second one would go unexercised.
 func (f *fixture) replaceWithdrawal(t *testing.T, amount string) {
 	t.Helper()
 	var revision int64
@@ -314,12 +285,6 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 	}
 }
 
-// TestASolanaWithdrawalSignsAndNormalisesItsSignature.
-//
-// Solana reports signatures in base58; this database stores 0x-hex. The lane
-// reuses ingestion's own normaliser rather than writing a second one, because
-// settlement joins the two and a drift would mean a settled withdrawal never
-// matching its own transaction.
 func TestASolanaWithdrawalSignsAndNormalisesItsSignature(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -349,14 +314,6 @@ func TestASolanaWithdrawalSignsAndNormalisesItsSignature(t *testing.T) {
 	}
 }
 
-// TestAFailedSolanaSendStaysInSigning is the behaviour that separates this lane
-// from XRPL's and Bitcoin's.
-//
-// Those two requeue immediately because a retry is mutually exclusive with the
-// original. Solana has no nonce: a retry takes a FRESH blockhash and is a second,
-// independently includable transaction. So the withdrawal must stay put until the
-// window closes — requeuing here would either be refused by migration 46 or, but
-// for that guard, pay twice.
 func TestAFailedSolanaSendStaysInSigning(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -375,15 +332,13 @@ func TestAFailedSolanaSendStaysInSigning(t *testing.T) {
 		f.withdrawalID); got != "signing" {
 		t.Fatalf("withdrawal is %s after an unknown send, want it held in signing", got)
 	}
-	// And it is NOT claimable — which is the point: no second blockhash yet.
 	if _, err := f.store.Claim(context.Background(), "worker-2",
 		[]uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, ErrNoWork) {
 		t.Fatalf("a held withdrawal was claimable again: %v", err)
 	}
 }
 
-// held signs one transaction and leaves the withdrawal in `signing` after a send
-// whose outcome is unknown — the state every recovery question is asked about.
+// Leaves the withdrawal in `signing` after an ambiguous send.
 func (f *fixture) held(t *testing.T, height, lastValid uint64) PreparedTransaction {
 	t.Helper()
 	execution := f.claim(t)
@@ -401,11 +356,7 @@ func (f *fixture) held(t *testing.T, height, lastValid uint64) PreparedTransacti
 	return prepared
 }
 
-// recover runs one recovery cycle with the node claiming currentHeight and
-// ingestion having read a block of ingestedHeight at the watermark slot. The
-// height is also recorded on the checkpoint's block, as the Solana source does
-// (chain_blocks.metadata->>'block_height'): the schema's own proof reads it
-// there, and the lane must never offer a requeue the schema refuses.
+// Also records the height on the checkpoint block, where the schema's own proof reads it.
 func (f *fixture) recover(t *testing.T, currentHeight, ingestedHeight uint64) error {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -423,12 +374,10 @@ func (f *fixture) status(t *testing.T) string {
 	return f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID)
 }
 
-// TestRecoveryWaitsForTheBlockhashToAgeOut.
 func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
 
-	// Still inside the window: nothing may be concluded.
 	if err := f.recover(t, 100_050, 100_050); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery acted while the blockhash was still valid: %v", err)
 	}
@@ -436,7 +385,6 @@ func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want still signing", got)
 	}
 
-	// Past the window, and ingestion has read past it too.
 	if err := f.recover(t, 100_101, 100_101); err != nil {
 		t.Fatalf("recovery after the blockhash aged out: %v", err)
 	}
@@ -451,22 +399,11 @@ func TestRecoveryWaitsForTheBlockhashToAgeOut(t *testing.T) {
 	}
 }
 
-// TestRecoveryRefusesWhileIngestionLagsTheHorizon is the regression.
-//
-// The scanner here is perfectly healthy: not stale, not halted, reporting in
-// this instant. It is merely BEHIND — it has not yet read the blocks the signed
-// transaction could have been included in. Its silence about that hash therefore
-// says nothing, and the lane used to read it as proof of non-delivery because the
-// checkpoint's WALL CLOCK looked fresh. Requeueing on that re-signs against a new
-// blockhash, which on this chain is a second independently includable
-// transaction: the customer is paid twice.
+// A healthy but lagging scanner's silence proves nothing, however fresh its wall clock.
 func TestRecoveryRefusesWhileIngestionLagsTheHorizon(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
 
-	// The cluster is past the window, so the transaction is dead to the future.
-	// Whether it already landed is exactly what ingestion has not read far
-	// enough to say.
 	if err := f.recover(t, 100_101, 100_000); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery trusted a lagging scanner's silence: %v", err)
 	}
@@ -474,13 +411,10 @@ func TestRecoveryRefusesWhileIngestionLagsTheHorizon(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want held until ingestion passes the horizon", got)
 	}
 
-	// One block short is still short.
 	if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery acted one block short of the horizon: %v", err)
 	}
 
-	// Ingestion has now read the last block the transaction could have been in,
-	// and no chain transaction carries its hash. Nothing else changed.
 	if err := f.recover(t, 100_101, 100_100); err != nil {
 		t.Fatalf("recovery once ingestion passed the horizon: %v", err)
 	}
@@ -489,10 +423,6 @@ func TestRecoveryRefusesWhileIngestionLagsTheHorizon(t *testing.T) {
 	}
 }
 
-// TestRecoveryRefusesWhenTheScannerIsHalted.
-//
-// A halted scanner stopped because it could not trust what it was reading, so
-// its watermark is not usable as a horizon at all.
 func TestRecoveryRefusesWhenTheScannerIsHalted(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
@@ -505,7 +435,6 @@ func TestRecoveryRefusesWhenTheScannerIsHalted(t *testing.T) {
 		context.Background(), []uuid.UUID{f.blockchainID}); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a halted checkpoint yielded a watermark: %v", err)
 	}
-	// Even handed a horizon that would otherwise pass.
 	if err := f.recover(t, 100_101, 100_100); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery ran against a halted scanner: %v", err)
 	}
@@ -514,10 +443,6 @@ func TestRecoveryRefusesWhenTheScannerIsHalted(t *testing.T) {
 	}
 }
 
-// TestALandedSolanaTransactionIsAdoptedByHash.
-//
-// The chain answered the question, so nothing waits for a timeout: the exact
-// hash that landed becomes the withdrawal's, and it settles from there.
 func TestALandedSolanaTransactionIsAdoptedByHash(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.held(t, 100_000, 100_100)
@@ -534,7 +459,6 @@ func TestALandedSolanaTransactionIsAdoptedByHash(t *testing.T) {
 		f.withdrawalID); got != prepared.TxHash {
 		t.Fatalf("adopted hash %s, want the one that landed %s", got, prepared.TxHash)
 	}
-	// And it settles from there, which is the whole point of adopting it.
 	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
 		t.Fatalf("settle an adopted transaction: %v", err)
 	}
@@ -543,10 +467,6 @@ func TestALandedSolanaTransactionIsAdoptedByHash(t *testing.T) {
 	}
 }
 
-// TestRecoveryNeverRequeuesALandedTransaction.
-//
-// The hash-absence half of the proof, isolated: the window has closed and
-// ingestion has read past it, and the transaction is still on chain.
 func TestRecoveryNeverRequeuesALandedTransaction(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.held(t, 100_000, 100_100)
@@ -560,12 +480,7 @@ func TestRecoveryNeverRequeuesALandedTransaction(t *testing.T) {
 	}
 }
 
-// requeueBehindTheGuards puts the withdrawal back in the queue without any of
-// the proofs recovery demands.
-//
-// Nothing in this lane may do this, which is the point: the two tests below ask
-// what stops a SECOND signing when the code that is supposed to has already
-// failed. The answer has to be the database.
+// Bypasses every lane guard, so only the database can stop a second signing.
 func (f *fixture) requeueBehindTheGuards(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -576,10 +491,6 @@ func (f *fixture) requeueBehindTheGuards(t *testing.T) {
 		 WHERE id = ?`, f.withdrawalID)
 }
 
-// TestTheDatabaseRefusesASecondLiveSolanaIntent.
-//
-// Two signings are two independently includable transactions and nothing on
-// Solana refuses the second, so this refusal is the only one there is.
 func TestTheDatabaseRefusesASecondLiveSolanaIntent(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
@@ -591,12 +502,6 @@ func TestTheDatabaseRefusesASecondLiveSolanaIntent(t *testing.T) {
 	assertPostgresRefusal(t, err, "55000", "whose blockhash is still valid")
 }
 
-// TestTheDatabaseRefusesASecondIntentAfterOneLanded.
-//
-// A closed window is not permission to sign again. It proves only that the
-// transaction can never be included FROM NOW ON, and an intent that already
-// landed has been paid — so the expiry arm alone would admit this second
-// signing, and it pays the customer twice.
 func TestTheDatabaseRefusesASecondIntentAfterOneLanded(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.held(t, 100_000, 100_100)
@@ -621,7 +526,6 @@ func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 	}
 }
 
-// TestSolanaSettlesAnAcceptedSend.
 func TestSolanaSettlesAnAcceptedSend(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -658,11 +562,7 @@ func (f *fixture) observeInclusion(t *testing.T, txHash string, feeLamports int6
 	f.observeVerdict(t, txHash, feeLamports, true)
 }
 
-// observeFailedInclusion is the same block, the same fee, and the opposite
-// verdict: a Solana transaction that was included and whose instructions were
-// then rolled back. The fee effect is still written because the fee was still
-// burned — that is the entire difference between this and a transaction that
-// never landed.
+// The fee effect is still written: a failed transaction still burned its fee.
 func (f *fixture) observeFailedInclusion(t *testing.T, txHash string, feeLamports int64) {
 	t.Helper()
 	f.observeVerdict(t, txHash, feeLamports, false)
@@ -705,10 +605,7 @@ func (f *fixture) observeVerdict(
 		txID, f.blockchainID, txHash, blockID, blockHash, succeeded, sourcePubkey,
 		feeDisplay, strconv.FormatInt(feeLamports, 10), policyID, version, required, required)
 
-	// Solana DOES attribute its fee to the payer, so migration 45 keeps the
-	// exact-effect proof for this family — unlike Bitcoin, where no address pays
-	// the fee, and XRPL, where a successful payment folds it into the sender's
-	// balance delta. The fixture has to produce what the chain produces.
+	// Solana attributes the fee to the payer, so settlement needs this fee effect.
 	eventID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (
@@ -729,11 +626,6 @@ func (f *fixture) observeVerdict(
 		"-"+strconv.FormatInt(feeLamports, 10))
 }
 
-// TestALandedTransactionIsNotAdoptedFromUnderALiveSender. Adoption asks "has
-// anyone stopped working on this row", and a send that has not answered yet
-// means nobody has. Taking the row then does not lose money — the worker's own
-// write simply fails — but it turns an ordinary in-flight send into a state
-// conflict nobody can explain from the logs.
 func TestALandedTransactionIsNotAdoptedFromUnderALiveSender(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -742,9 +634,7 @@ func TestALandedTransactionIsNotAdoptedFromUnderALiveSender(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	// No Broadcast call: the attempt stays 'started', which is exactly what a
-	// worker waiting on a send looks like. The transaction has nonetheless
-	// landed, so every other adoption condition is satisfied.
+	// No Broadcast: the attempt stays 'started', as for a worker still waiting on its send.
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
 
 	if err := f.store.AdoptLanded(

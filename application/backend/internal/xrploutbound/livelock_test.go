@@ -10,9 +10,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// sequencingSigner is fakeSigner plus a memory of which sequence and hash each
-// blob carries, so the simulated node can decode a submitted blob the way
-// rippled does.
 type sequencingSigner struct {
 	fakeSigner
 	signed map[string]signedFields
@@ -34,16 +31,13 @@ func (s *sequencingSigner) Sign(payment map[string]any) (string, string, error) 
 	return blob, hash, nil
 }
 
-// simulatedNode is rippled reduced to what this lane reads from it — the
-// account's next sequence and the validated ledger — plus the one rule the
-// defect turns on: a transaction whose sequence is ahead of the account's is
-// answered terPRE_SEQ, and in the worst case modelled here it never applies.
+// rippled reduced to sequence rules: a sequence ahead of the account's gets terPRE_SEQ and never applies.
 type simulatedNode struct {
 	t         *testing.T
 	f         *fixture
 	signer    *sequencingSigner
-	sequence  uint32 // account_info: the next sequence the account accepts
-	validated int64  // account_info: the validated ledger index
+	sequence  uint32
+	validated int64
 	fee       int64
 	dropNext  bool // the next submit never reaches rippled: no answer, nothing queued
 	included  int
@@ -55,8 +49,7 @@ func (n *simulatedNode) AccountState(context.Context, string) (AccountState, err
 		Sequence: n.sequence, ValidatedLedger: uint32(n.validated),
 		BalanceDrops: 1_000_000_000,
 	}
-	// Each signing reads a later validated ledger, as it would seconds apart
-	// on the network, so no two windows close on the same ledger.
+	// Each signing reads a later ledger, so no two windows close together.
 	n.validated++
 	return state, nil
 }
@@ -90,9 +83,7 @@ func (n *simulatedNode) Submit(_ context.Context, blob string) (SendOutcome, str
 		n.sequence++
 		return SendAccepted, fields.hash, nil
 	case fields.sequence > n.sequence:
-		// A real rippled holds this for a few ledgers and retries it; the
-		// worst case is that the hole ahead of it is never filled in time and
-		// it is dropped, so that is what happens here.
+		// Real rippled holds this a few ledgers; the modelled worst case drops it.
 		record("terPRE_SEQ")
 		return classifyEngineResult("terPRE_SEQ"), "", errors.New("XRPL submit was ambiguous: terPRE_SEQ")
 	default:
@@ -111,8 +102,6 @@ func (f *fixture) attemptsOf(t *testing.T, withdrawalID uuid.UUID) string {
 	return f.scalar(t, `SELECT attempt_count::text FROM withdrawals WHERE id = ?`, withdrawalID)
 }
 
-// signAndSendQueued runs the broadcast loop until nothing on the network is
-// claimable, bounded so a lane that keeps releasing its claim cannot spin.
 func (f *fixture) signAndSendQueued(t *testing.T, worker *Worker) {
 	t.Helper()
 	for pass := 0; pass < 4; pass++ {
@@ -129,8 +118,7 @@ func (f *fixture) signAndSendQueued(t *testing.T, worker *Worker) {
 	t.Fatal("queued withdrawals did not drain in four passes")
 }
 
-// closeOldestWindow is the scanner reading exactly past the oldest open
-// LastLedgerSequence, so windows close one at a time and in signing order.
+// Ingests exactly past the oldest open window, so windows close one at a time in signing order.
 func (f *fixture) closeOldestWindow(t *testing.T, node *simulatedNode) {
 	t.Helper()
 	var oldest *int64
@@ -181,19 +169,8 @@ func (f *fixture) drainSettlement(t *testing.T) {
 	}
 }
 
-// TestADeadNeighbourDoesNotPushTheSequenceUpForever.
-//
-// Two withdrawals, A and B. A signs the account's next sequence, 10, and the
-// submit never reaches rippled. B signs 11 — correctly: A's 10 could still land
-// — and rippled answers terPRE_SEQ, holds it, and drops it. A's window closes
-// first, recovery frees it, and it signs again while B's 11 is still live.
-//
-// An allocator that takes "one past the highest live neighbour" signs A at 12,
-// over B's 11, while the account still sits at 10. B's window closes, B takes
-// 13 over A's 12, and so on: every cycle burns one attempt, the treasury's
-// sequence never moves, and both end attempts_exhausted. The only sequence
-// rippled will apply is the lowest one nobody live holds — 10 — and taking it
-// is what lets B's 11 apply behind it.
+// A signs 10 and is dropped; B signs 11 (terPRE_SEQ). A must re-sign at 10, the lowest free sequence:
+// one past the highest live neighbour never applies, and both withdrawals exhaust their attempts.
 func TestADeadNeighbourDoesNotPushTheSequenceUpForever(t *testing.T) {
 	f := newFixture(t)
 	a := f.withdrawalID
@@ -215,9 +192,6 @@ func TestADeadNeighbourDoesNotPushTheSequenceUpForever(t *testing.T) {
 		t.Fatalf("build the worker: %v", err)
 	}
 
-	// One cycle is what the three scheduled loops do between two windows
-	// closing: sign and send whatever is queued, settle what landed, then —
-	// the scanner having read past the oldest open window — recover.
 	const cycles = 8
 	converged := false
 	for cycle := 1; cycle <= cycles && !converged; cycle++ {
@@ -236,17 +210,13 @@ func TestADeadNeighbourDoesNotPushTheSequenceUpForever(t *testing.T) {
 			f.statusOf(t, b), f.attemptsOf(t, b), f.sequences(t, b), node.submitted)
 	}
 
-	// One attempt each for the send that genuinely failed, one for the re-sign
-	// that landed. Anything more was burned by the neighbour's mere existence.
+	// One attempt for the failed send, one for the re-sign that landed.
 	if got := f.attemptsOf(t, a); got != "2" {
 		t.Fatalf("A spent %s attempts, want 2; submits %v", got, node.submitted)
 	}
 	if got := f.attemptsOf(t, b); got != "2" {
 		t.Fatalf("B spent %s attempts, want 2; submits %v", got, node.submitted)
 	}
-	// A re-signed at the account's own 10, not past B; B re-signed at 11 behind
-	// it. A retry at the same sequence is mutually exclusive with the original
-	// on chain, which is what makes it free.
 	if got := fmt.Sprint(f.sequences(t, a)); got != "[10 10]" {
 		t.Fatalf("A signed sequences %s, want [10 10]", got)
 	}

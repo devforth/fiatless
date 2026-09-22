@@ -15,15 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// signIntentAt writes a signed intent at a sequence the LANE ITSELF would never
-// choose: the rows the lane's prepare writes, without the holds and the attempt
-// around them.
-//
-// The allocator now makes a conflicting sequence unreachable from Go, which is
-// the point of it — but the rule that made it necessary lives in migration 44
-// and must still be proven to be there. So these tests reach past the allocator
-// and ask the database directly, exactly as an operator with a psql prompt or a
-// future second writer would.
+// Bypasses the allocator to write an intent at a chosen sequence, so the trigger's own rule is tested.
 func (f *fixture) signIntentAt(
 	t *testing.T, lease Lease, sequence, observedLedger uint32,
 ) error {
@@ -66,8 +58,7 @@ func (f *fixture) signIntentAt(
 	})
 }
 
-// requeue returns the withdrawal to the queue without any proof, the way a
-// rejected send does, so a second claim can be taken in the same test.
+// Requeues without proof, as a rejected send does.
 func (f *fixture) requeue(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -88,13 +79,6 @@ func (f *fixture) sequences(t *testing.T, withdrawalID uuid.UUID) []int64 {
 	return found
 }
 
-// TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen is the protection that
-// makes the requeue-immediately design safe.
-//
-// If the first transaction DID land, account_info returns a higher sequence and
-// a retry that believed it would carry a different one — two independently
-// includable transactions for one obligation. Migration 44 refuses that until
-// the old window has closed.
 func TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -113,18 +97,7 @@ func TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen(t *testing.T) {
 	assertPostgresRefusal(t, err, "55000", "still open")
 }
 
-// TestADifferentSequenceIsRefusedUntilThisDeploymentHasRead PAST the window.
-//
-// The window test used to be `previous.last_ledger_sequence >= signed_at_ledger`
-// — a comparison against a ledger index the WORKER read from a node. A
-// load-balanced rippled pool can answer from a node ahead of the one that
-// accepted the first submit, so the worker can believe the window closed while
-// this deployment's own scanner has not read those ledgers yet, and the landed
-// transaction is therefore not in chain_transactions either. Both halves of the
-// old rule pass and a second sequence is admitted: a double pay.
-//
-// The rule now asks the question only this deployment can answer honestly —
-// have WE ingested past it — which is the same proof the recovery loop uses.
+// A load-balanced rippled pool can report a ledger this deployment has not ingested yet.
 func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -135,8 +108,7 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *t
 	f.requeue(t)
 
 	retry := f.claim(t)
-	// The node claims ledger 1030 — past the first intent's window, which closes
-	// at 1020 — while the canonical checkpoint has read nothing near it.
+	// The node claims 1030, past the window (1020), while ingestion has read nothing near it.
 	err := f.signIntentAt(t, retry.Lease, 8, 1030)
 	if err == nil {
 		t.Fatal("a second sequence was admitted on a node's word alone")
@@ -145,15 +117,6 @@ func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *t
 		"still open as far as this deployment has ingested")
 }
 
-// TestARetryReusesItsOwnLiveSequenceWhateverTheNodeSays is the other side of
-// that rule: the lane must never PUT ITSELF in the refused position.
-//
-// A node that has seen a neighbouring withdrawal's transaction reports a higher
-// sequence. Signing at it while this withdrawal's own window is open would be
-// refused — correctly — and the withdrawal would burn every attempt it has
-// against a rule it can never satisfy. So the retry reuses the sequence it
-// already signed, which is mutually exclusive with it on chain and therefore
-// free.
 func TestARetryReusesItsOwnLiveSequenceWhateverTheNodeSays(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -180,16 +143,6 @@ func TestARetryReusesItsOwnLiveSequenceWhateverTheNodeSays(t *testing.T) {
 	}
 }
 
-// TestTwoWithdrawalsNeverShareOneSequence is defect P0.10's third half.
-//
-// account_info reports what the CHAIN has consumed. A signed transaction that
-// has not been included yet has consumed nothing, so two withdrawals signed
-// seconds apart read the same number from the same honest node. Both sign it,
-// the chain takes one, and the loser cannot even retry: its own window is open,
-// so migration 44 refuses it any other sequence until that window closes.
-//
-// The allocator is therefore not an optimisation. It is what keeps the second
-// withdrawal signable at all.
 func TestTwoWithdrawalsNeverShareOneSequence(t *testing.T) {
 	f := newFixture(t)
 	second := f.seedWithdrawal(t)
@@ -222,20 +175,8 @@ func TestTwoWithdrawalsNeverShareOneSequence(t *testing.T) {
 	}
 }
 
-// TestConcurrentSigningsContendForOneSequence is the same defect from two
-// replicas rather than two withdrawals in sequence. Read-then-insert is not
-// atomic under READ COMMITTED; the advisory lock is what makes it so.
-//
-// # What this test can no longer prove
-//
-// It used to put the two withdrawals in DIFFERENT projects, because signing
-// locks the asset account FOR UPDATE and two withdrawals sharing an account
-// serialize on that row whether or not anything else serializes them. With one
-// project there is exactly one account per network and asset, so that row lock
-// now always applies and this test would still pass with lockSequenceLane
-// deleted. What survives is the allocator under concurrency: two signings that
-// run at once must still come away with different sequences, and neither may
-// deadlock. The advisory lock itself is unproven here.
+// Proves only that concurrent signings get different sequences: the shared account's row lock
+// serializes them anyway, so this would still pass with lockSequenceLane deleted.
 func TestConcurrentSigningsContendForOneSequence(t *testing.T) {
 	f := newFixture(t)
 	f.seedWithdrawal(t)
@@ -250,8 +191,7 @@ func TestConcurrentSigningsContendForOneSequence(t *testing.T) {
 		go func(index int, lease Lease) {
 			defer group.Done()
 			<-start
-			// A signer per goroutine: the treasury key is shared, the scratch
-			// state in the fake is not.
+			// A signer per goroutine: the fake's scratch state is not goroutine-safe.
 			signer := &fakeSigner{address: treasuryAddress, seq: index * 100}
 			prepared[index], failures[index] = f.store.PrepareSignedTransaction(
 				context.Background(), lease, signer, f.request(7, 1000))
@@ -276,12 +216,6 @@ func TestConcurrentSigningsContendForOneSequence(t *testing.T) {
 	}
 }
 
-// TestAnAllocationSkipsOnlySequencesThatAreStillLive.
-//
-// A neighbour whose window closed with nothing on chain consumed nothing, so its
-// sequence is the account's again. Stepping over it would sign into a gap the
-// account has not reached, and rippled holds such a transaction in its queue
-// until the hole ahead of it is filled — which nothing will ever do.
 func TestAnAllocationSkipsOnlySequencesThatAreStillLive(t *testing.T) {
 	f := newFixture(t)
 	neighbour := f.seedWithdrawal(t)
@@ -294,8 +228,7 @@ func TestAnAllocationSkipsOnlySequencesThatAreStillLive(t *testing.T) {
 	if first.Lease.WithdrawalID != f.withdrawalID {
 		t.Fatalf("claimed %v first, want %v", first.Lease.WithdrawalID, f.withdrawalID)
 	}
-	// The neighbour's window closes at 1020 and this deployment has read past it
-	// with nothing carrying its hash: sequence 7 was never consumed.
+	// The neighbour's window (1020) is ingested past with no hash on chain: 7 was never consumed.
 	f.ingestThrough(t, 1020)
 
 	second := f.claim(t)
@@ -313,12 +246,6 @@ func TestAnAllocationSkipsOnlySequencesThatAreStillLive(t *testing.T) {
 	}
 }
 
-// TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo.
-//
-// The neighbour's transaction is on this deployment's ingested chain, its window
-// has closed, and a lagging node still reports the sequence it consumed. That
-// sequence is gone whatever the node says: signing it again is refused by the
-// network and parks the withdrawal for a whole window for nothing.
 func TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo(t *testing.T) {
 	f := newFixture(t)
 	neighbour := f.seedWithdrawal(t)
@@ -347,13 +274,7 @@ func TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo(t *testing.T) 
 	}
 }
 
-// TestALandedTransactionLeavesTheRefusalToTheDatabase.
-//
-// When one of this withdrawal's own transactions is on chain, the allocator
-// deliberately does NOT reuse its sequence: it passes the node's answer through
-// so migration 44 sees a second sequence over a landed transaction and refuses
-// the signing with the reason an operator needs. A Go-side refusal here would be
-// a weaker second copy of that rule, and the two would drift.
+// Deliberately no Go-side refusal: the trigger names the reason, and a second copy would drift.
 func TestALandedTransactionLeavesTheRefusalToTheDatabase(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -366,7 +287,6 @@ func TestALandedTransactionLeavesTheRefusalToTheDatabase(t *testing.T) {
 	f.requeue(t)
 
 	retry := f.claim(t)
-	// The account has moved on, exactly as it does after an inclusion.
 	_, err = f.store.PrepareSignedTransaction(
 		context.Background(), retry.Lease, f.signer, f.request(8, 1021))
 	if err == nil {
@@ -375,13 +295,6 @@ func TestALandedTransactionLeavesTheRefusalToTheDatabase(t *testing.T) {
 	assertPostgresRefusal(t, err, "55000", "is on chain")
 }
 
-// TestTheSequenceLaneKeyNeverChanges pins the advisory key's spelling.
-//
-// An advisory-lock key is a promise between replicas. Changing it during a
-// rolling deploy puts old and new replicas on two different mutexes and
-// unserializes exactly what the lock exists to serialize — silently, and only
-// under load. The literal is therefore asserted, not merely used, so that
-// editing it is a decision rather than a refactor.
 func TestTheSequenceLaneKeyNeverChanges(t *testing.T) {
 	network := uuid.MustParse("11111111-2222-3333-4444-555555555555")
 	got := sequenceLaneKey(network, treasuryAddress)

@@ -11,31 +11,10 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// yahooSeedCodes are the coins that carried a yahoo_symbol when version 16
-// dropped the column, copied from internal/constants/coins.go in the commit
-// that deleted the field. Every one of the eight values was upper(code)-USD,
-// which is the rule asserted below rather than eight transcribed strings.
-//
-// The list is deliberately frozen. Version 16's down restores the registry
-// version 16 removed, not whatever constants.Coins holds later: a coin added
-// after this version never had a ticker, and demanding one here would make this
-// test wrong the first time the registry grows.
+// Frozen: the coins that had a ticker when version 16 dropped it; later coins never had one.
 var yahooSeedCodes = []string{"bnb", "btc", "eth", "sol", "trx", "usdc", "usdt", "xrp"}
 
-// TestVersionSixteensDownRestoresBothYahooColumnsWithTheirValues.
-//
-// prove-reversible.sh cannot see this, for the same reason it cannot see the
-// view body version 15's down restores: its phase 4 runs `down 1` then `up 1`,
-// and `up 1` is version 16, which drops both columns again before the dump it
-// diffs is taken. All the script proves is that the down executes and that the
-// re-applied up produces the phase-1 schema.
-//
-// The values are invisible to a live test as well, and not by omission: the
-// emptiness fence the head's down carries refuses any rollback that finds rows,
-// so a permitted rollback always runs the re-seed against an empty coins table.
-// The re-seed is still what makes the rollback honest -- a column restored NULL
-// is the right shape saying nothing -- and this file is now the only place
-// those values exist. So it is checked as text, like version 15's view.
+// Checked as text: prove-reversible re-applies the up before diffing, and the fence hides the values.
 func TestVersionSixteensDownRestoresBothYahooColumnsWithTheirValues(t *testing.T) {
 	const (
 		baseline = "1_networks_assets_projects_wallets.up.sql"
@@ -44,8 +23,6 @@ func TestVersionSixteensDownRestoresBothYahooColumnsWithTheirValues(t *testing.T
 	)
 	upBody, downBody := migrationText(t, up), migrationText(t, down)
 
-	// A down that "restores" a column its up never removed proves nothing, so
-	// the pair is asserted together.
 	for _, table := range []string{"coins", "tokens"} {
 		dropped := regexp.MustCompile(
 			`ALTER TABLE\s+public\.` + table + `\s+DROP COLUMN\s+yahoo_symbol\s*;`)
@@ -54,8 +31,6 @@ func TestVersionSixteensDownRestoresBothYahooColumnsWithTheirValues(t *testing.T
 				"a column nothing removed", up, table)
 		}
 
-		// The declaration has to match version 1's, not merely exist: a column
-		// restored as text or NOT NULL is a different column wearing the name.
 		want := columnDeclaration(t, baseline, table, "yahoo_symbol")
 		added := regexp.MustCompile(
 			`ALTER TABLE\s+public\.` + table + `\s+ADD COLUMN\s+yahoo_symbol\s+([^;]+);`)
@@ -70,7 +45,6 @@ func TestVersionSixteensDownRestoresBothYahooColumnsWithTheirValues(t *testing.T
 		}
 	}
 
-	// The coins re-seed, read back out of the VALUES list.
 	seedRow := regexp.MustCompile(`\('([a-z0-9]+)',\s*'([^']+)'\)`)
 	restored := make(map[string]string)
 	for _, row := range seedRow.FindAllStringSubmatch(downBody, -1) {
@@ -96,10 +70,6 @@ func TestVersionSixteensDownRestoresBothYahooColumnsWithTheirValues(t *testing.T
 		}
 	}
 
-	// Tokens held a denormalised copy of their coin's ticker, written by the
-	// console hook and by the seeder. Restoring them from the coin is that same
-	// rule; a token re-seeded any other way can come back holding a ticker its
-	// coin does not have, and one not re-seeded at all comes back NULL.
 	tokenSeed := regexp.MustCompile(`(?is)UPDATE\s+public\.tokens\s+AS\s+t\s+` +
 		`SET\s+yahoo_symbol\s*=\s*c\.yahoo_symbol\s+` +
 		`FROM\s+public\.coins\s+AS\s+c\s+WHERE\s+c\.id\s*=\s*t\.coin_id\s*;`)
@@ -110,7 +80,6 @@ func TestVersionSixteensDownRestoresBothYahooColumnsWithTheirValues(t *testing.T
 	}
 }
 
-// migrationText is one migration file's body.
 func migrationText(t *testing.T, name string) string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), name))
@@ -120,9 +89,6 @@ func migrationText(t *testing.T, name string) string {
 	return string(body)
 }
 
-// columnDeclaration is one column's type text as a migration's CREATE TABLE
-// declares it, with the trailing comma and surrounding whitespace removed:
-// "character varying(50)", "boolean DEFAULT true NOT NULL".
 func columnDeclaration(t *testing.T, migration, table, column string) string {
 	t.Helper()
 	body := migrationText(t, migration)

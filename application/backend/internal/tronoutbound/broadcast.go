@@ -11,8 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// SendOutcome is what a node replied to one broadcast. Ambiguous is not a
-// failure: on Tron an unknown outcome becomes knowable once the expiration passes.
+// Ambiguous is not a failure: on Tron an unknown outcome becomes knowable once expiration passes.
 type SendOutcome = outbound.SendOutcome
 
 const (
@@ -21,10 +20,7 @@ const (
 	SendAmbiguous = outbound.SendAmbiguous
 )
 
-// Broadcast sends the exact persisted bytes and records the outcome against
-// the started attempt. A transport failure after the request left is recorded
-// ambiguous, not rejected; a send that was not accepted leaves the withdrawal
-// in `signing`, where only the expiry proof may free it.
+// A send error is ambiguous; an unaccepted send stays in `signing` until the expiry proof frees it.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -43,20 +39,14 @@ func (s *Store) Broadcast(
 		})
 }
 
-// AdoptedTransaction is one signed Tron transaction found on chain after its
-// send outcome was never learned.
 type AdoptedTransaction struct {
 	WithdrawalID              uuid.UUID
 	SignedTransactionIntentID uuid.UUID
 	TxHash                    string
 }
 
-// AdoptLandedTransaction moves a withdrawal whose send outcome was never
-// learned onto the settlement path, keyed on the exact hash that was signed;
-// otherwise an ambiguous send that propagated sits in signing with both holds
-// active, since settlement reads only broadcast and confirming. Only the live
-// signing episode is adopted. A reverted transaction is not: the intent
-// insert guard treats it as never having landed, which admits a re-signing.
+// Without this a propagated ambiguous send sits in `signing`: settlement reads only broadcast and confirming.
+// A reverted transaction is not adopted: the intent guard treats it as never landed and admits a re-sign.
 func (s *Store) AdoptLandedTransaction(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -134,8 +124,6 @@ func (s *Store) AdoptLandedTransaction(
 	return adopted, nil
 }
 
-// DeadTransaction is one signed Tron transaction proven unable to reach the
-// chain.
 type DeadTransaction struct {
 	WithdrawalID              uuid.UUID
 	SignedTransactionIntentID uuid.UUID
@@ -143,13 +131,8 @@ type DeadTransaction struct {
 	Expiration                time.Time
 }
 
-// ResolveExpiredTransaction converts an unknown send outcome into a proven
-// non-send. Tron bakes the expiration into the signed bytes, so once the chain
-// clock passes it no block will include the transaction; with no chain
-// transaction carrying its hash, the holds can be released and the withdrawal
-// re-signed. Both conditions are the schema's (tron_signed_send_is_provably_absent),
-// and the clock it reads is the newest canonical block's, so a scanner that has
-// not read past the expiration yet answers ErrStillLive, never a proof.
+// The expiration is in the signed bytes, so no later block can include the transaction. The clock is the
+// newest canonical block's, so a scanner that has not read past it yet answers ErrStillLive.
 func (s *Store) ResolveExpiredTransaction(
 	ctx context.Context,
 	lease Lease,
@@ -158,11 +141,7 @@ func (s *Store) ResolveExpiredTransaction(
 	return s.resolveDead(ctx, &lease, nil, retryDelay)
 }
 
-// RecoverNext resolves one withdrawal on these networks whose signed
-// transaction can no longer be included, without holding its lease:
-// protect_withdrawal_lease_fence pins the lease while in signing, so recovery
-// proves the transaction dead and moves the row in one transaction under the
-// lease already there. Racing replicas serialize on the row lock.
+// Needs no lease: protect_withdrawal_lease_fence pins it in signing; replicas serialize on the row lock.
 func (s *Store) RecoverNext(
 	ctx context.Context,
 	owner string,
@@ -175,15 +154,12 @@ func (s *Store) RecoverNext(
 	return s.resolveDead(ctx, nil, &recoveryScope{owner: owner, networkIDs: networkIDs}, retryDelay)
 }
 
-// recoveryScope selects a candidate by network instead of by lease. owner names
-// who performed the release; it is recorded, not authorised against.
+// owner is recorded as the releaser, not authorised against.
 type recoveryScope struct {
 	owner      string
 	networkIDs []uuid.UUID
 }
 
-// resolveDead is the single implementation of the proof; only the candidate
-// selector differs.
 func (s *Store) resolveDead(
 	ctx context.Context,
 	lease *Lease,
@@ -224,16 +200,8 @@ func (s *Store) resolveDead(
 			Fence        int64     `gorm:"column:lease_fencing_token"`
 			Exhausted    bool      `gorm:"column:exhausted"`
 		}
-		// Three row kinds qualify. A `signing` row is a rejected or unanswered
-		// send. A `broadcast` row is an accepted send the network dropped, which
-		// nothing else looks at again. A `queued` row counts only once its
-		// attempts are spent, since the generic reaper refuses every withdrawal
-		// with a signed intent. The proof is the schema's own,
-		// tron_signed_send_is_provably_absent: every intent's expiration is
-		// behind the newest canonical block the scanner committed, and no chain
-		// transaction carries any signed hash. The lifecycle trigger runs the
-		// same function for broadcast -> queued, so the lane never offers a
-		// requeue the schema refuses.
+		// signing: rejected or unanswered; broadcast: accepted but dropped; queued: only once exhausted
+		// (the generic reaper skips signed rows). The trigger runs the same proof for broadcast -> queued.
 		result := tx.Raw(`
 			SELECT tron_intent.withdrawal_id,
 			       tron_intent.signed_transaction_intent_id AS intent_id,

@@ -39,10 +39,6 @@ func payment(from, to string, drops string, sequence uint32) map[string]any {
 	}
 }
 
-// TestSignProducesABlobAndItsHash checks the pairing this lane depends on: the
-// hash returned is the hash OF the blob returned, not of some other signing.
-// Proved by construction — two payments that differ in any field must not share
-// a hash, and re-signing the same payment must reproduce both exactly.
 func TestSignProducesABlobAndItsHash(t *testing.T) {
 	signer := deterministicSigner(t, 3)
 	destination := deterministicSigner(t, 5).Address()
@@ -58,9 +54,7 @@ func TestSignProducesABlobAndItsHash(t *testing.T) {
 		t.Fatal("signing returned an empty blob or hash")
 	}
 
-	// Deterministic: XRPL signing is not randomised, so the same payment must
-	// reproduce the same bytes. If it did not, the hash recorded in the intent
-	// row could not identify the blob that was actually broadcast.
+	// XRPL signing is deterministic: the same payment must reproduce the same bytes.
 	againBlob, againHash, err := signer.Sign(payment(signer.Address(), destination, "1500000", 42))
 	if err != nil {
 		t.Fatalf("re-sign: %v", err)
@@ -69,9 +63,6 @@ func TestSignProducesABlobAndItsHash(t *testing.T) {
 		t.Fatal("signing the same payment twice produced different bytes")
 	}
 
-	// And a different sequence is a different transaction. This is the property
-	// migration 44 leans on: one live sequence per withdrawal means one possible
-	// inclusion, so the hash is decisive.
 	_, otherHash, err := signer.Sign(payment(signer.Address(), destination, "1500000", 43))
 	if err != nil {
 		t.Fatalf("sign with another sequence: %v", err)
@@ -81,10 +72,6 @@ func TestSignProducesABlobAndItsHash(t *testing.T) {
 	}
 }
 
-// TestSignedHashIsBareUppercaseHex records rippled's convention at the boundary.
-// Everything downstream stores hashes 0x-prefixed and lowercase — including this
-// chain — so the normalisation has to happen, and it can only be written
-// correctly if what arrives here is known.
 func TestSignedHashIsBareUppercaseHex(t *testing.T) {
 	signer := deterministicSigner(t, 3)
 	_, hash, err := signer.Sign(payment(

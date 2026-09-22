@@ -13,23 +13,7 @@ import (
 	"testing"
 )
 
-// A refusal test that asserts only `if err == nil { t.Fatal(...) }` passes on
-// any error at all. This repository has the scar: a misspelled column made
-// "the INSERT was refused" green, and `bitcoinutxo.Select` returning
-// ErrInsufficientFunds instead of its own error is classified as a WAIT by
-// bitcoinoutbound/worker.go, so a misconfigured fee policy would park every
-// Bitcoin withdrawal forever with no operator signal and no failing test.
-//
-// WHY THE PIN MUST BIND TO THE SAME IDENTIFIER. "A pin appears nearby" is not
-// a pin. A `strings.Contains` on a fixture string, an `errors.Is` on an
-// unrelated error, or a `t.Logf("%v", err)` all put the right words in the
-// right place while asserting nothing about the error under test. This walks
-// the enclosing block and requires the pin to take the very identifier the
-// `== nil` test named.
-//
-// The budget shrinks only. It is seeded at the measured count so the guard
-// lands green, and every entry removed from it is a refusal that now names
-// what refused.
+// Known unpinned refusals; the file only shrinks. A pin must use the identifier the `== nil` test named.
 const refusalBudgetFile = "refusal_budget.txt"
 
 type unpinnedRefusal struct {
@@ -58,8 +42,6 @@ func TestEveryRefusalAssertionNamesWhatRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk the test tree: %v", err)
 	}
-	// The walk is over a path built at runtime; if it stops matching, every
-	// assertion below is vacuously satisfied.
 	if walked < 300 {
 		t.Fatalf("only %d test files were parsed under %s; the walk is broken "+
 			"and this guard is asserting nothing", walked, root)
@@ -98,8 +80,7 @@ func TestEveryRefusalAssertionNamesWhatRefused(t *testing.T) {
 	}
 }
 
-// unpinnedRefusalsIn reports every `if <err> == nil { ... t.Fatal ... }` in the
-// file whose enclosing block contains no assertion taking that same identifier.
+// Every `if err == nil { t.Fatal }` whose enclosing block never asserts on that same identifier.
 func unpinnedRefusalsIn(t *testing.T, path, root string) []unpinnedRefusal {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -145,9 +126,7 @@ func unpinnedRefusalsIn(t *testing.T, path, root string) []unpinnedRefusal {
 	return found
 }
 
-// errorIsNilTest matches `<ident> == nil` where the identifier is an error by
-// name. A condition with more clauses -- `err == nil || !strings.Contains(...)`
-// -- is already pinned and is not matched here.
+// Only a bare `<err> == nil`; a condition with more clauses is already pinned.
 func errorIsNilTest(branch *ast.IfStmt) (string, bool) {
 	comparison, ok := branch.Cond.(*ast.BinaryExpr)
 	if !ok || comparison.Op != token.EQL {
@@ -187,9 +166,6 @@ func failsInside(body *ast.BlockStmt) bool {
 	return fails
 }
 
-// blockPins reports whether anything else in the same block asserts something
-// about `name` -- passes it to a call, reads its .Error(), or compares a field
-// of it. The `== nil` branch itself is skipped: it is the thing being judged.
 func blockPins(block *ast.BlockStmt, judged *ast.IfStmt, name string) bool {
 	pinned := false
 	for _, statement := range block.List {

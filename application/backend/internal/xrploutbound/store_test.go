@@ -29,16 +29,12 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// Real-shaped XRPL classic addresses. They are base58 and CASE SIGNIFICANT,
-// which is why nothing in this lane folds them.
+// Real-shaped classic addresses; case significant.
 const (
 	treasuryAddress    = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 	destinationAddress = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"
 )
 
-// fakeSigner returns a deterministic blob and hash. The real signer is xrpl-go's
-// wallet; what this lane owns is which FIELDS get signed, and those are asserted
-// directly against the payment map.
 type fakeSigner struct {
 	address string
 	seen    map[string]any
@@ -115,8 +111,7 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// seedCheckpoint satisfies migration 31's spend gate: a withdrawal reservation is
-// refused unless the network has exactly one healthy canonical checkpoint.
+// The spend gate refuses a reservation unless the network has one healthy canonical checkpoint.
 func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
 	hash := "0x" + strings.Repeat("1", 64)
@@ -213,12 +208,6 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 	}
 }
 
-// TestAnXRPLWithdrawalSignsWithTheFieldsItChose.
-//
-// The lane builds the payment field by field instead of autofilling, precisely so
-// the window is bounded and every signed value is recorded. If it autofilled, the
-// SDK would pick a sequence and a LastLedgerSequence this system never saw, and
-// the recovery decision later would be made against a guess.
 func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -239,8 +228,6 @@ func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 		t.Fatalf("signed sequence %d window-end %d, want 7 and 1020",
 			prepared.AccountSequence, prepared.LastLedgerSequence)
 	}
-	// Drops go on the wire as STRINGS: a JSON number is a float in most decoders
-	// and XRP's total supply in drops exceeds float64's exact integer range.
 	if got, ok := f.signer.seen["Amount"].(string); !ok || got != "12500000" {
 		t.Fatalf("Amount was signed as %#v, want the string \"12500000\"", f.signer.seen["Amount"])
 	}
@@ -250,7 +237,6 @@ func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 	if f.signer.seen["Account"] != treasuryAddress {
 		t.Fatalf("signed Account = %v", f.signer.seen["Account"])
 	}
-	// rippled answers in uppercase bare hex; this deployment stores 0x lowercase.
 	if !strings.HasPrefix(prepared.TxHash, "0x") ||
 		prepared.TxHash != strings.ToLower(prepared.TxHash) {
 		t.Fatalf("tx hash %q is not 0x-prefixed lowercase", prepared.TxHash)
@@ -262,14 +248,6 @@ func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 	}
 }
 
-// TestARejectedSendRequeuesForTheSameSequence.
-//
-// A rejection is the one answer that establishes something: the transaction can
-// never apply as written and nothing consumed the sequence. So it requeues
-// immediately — no park, no waiting for a window — and the retry re-reads the
-// same sequence, which migration 44 admits because the two are mutually
-// exclusive on chain. An unanswered submit establishes none of that and parks
-// instead; see TestAnAmbiguousSendParksInsteadOfRequeueing.
 func TestARejectedSendRequeuesForTheSameSequence(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -293,7 +271,6 @@ func TestARejectedSendRequeuesForTheSameSequence(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want requeued", got)
 	}
 
-	// The retry re-reads the same sequence, because the first was never included.
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
 		f.withdrawalID)
@@ -304,12 +281,7 @@ func TestARejectedSendRequeuesForTheSameSequence(t *testing.T) {
 	}
 }
 
-// TestXRPLSettlesWithoutAFeeEffect.
-//
-// XRPL emits no fee EFFECT on a successful payment — the sender's delta is
-// amount+fee as a single balance change, and a lone fee effect appears only on a
-// tec-class failure. Migration 45 is what allows settlement to proceed on that
-// basis, using the fee the scanner recorded as the whole proof.
+// Settlement must not require a fee effect: on success XRPL folds the fee into the sender's delta.
 func TestXRPLSettlesWithoutAFeeEffect(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -347,16 +319,12 @@ func TestXRPLSettlesWithoutAFeeEffect(t *testing.T) {
 	}
 }
 
-// observeInclusion ingests the confirmed transaction, with NO fee effect — which
-// is what XRPL actually produces on a successful payment.
 func (f *fixture) observeInclusion(t *testing.T, txHash string, feeDrops int64) {
 	t.Helper()
 	f.observeOutcome(t, txHash, feeDrops, true)
 }
 
-// observeOutcome is observeInclusion with the RESULT left open. succeeded=false
-// is a tec-class result: validated into a ledger, the fee burned, the sequence
-// consumed, and no XRP moved.
+// succeeded=false is a tec result: validated, fee burned, sequence consumed, nothing moved.
 func (f *fixture) observeOutcome(
 	t *testing.T, txHash string, feeDrops int64, succeeded bool,
 ) {
@@ -364,8 +332,6 @@ func (f *fixture) observeOutcome(
 	f.observeOutcomeAt(t, txHash, feeDrops, succeeded, 7)
 }
 
-// observeOutcomeAt is observeOutcome at a chosen ledger position, for a test
-// that lands more than one transaction: canonical block positions are unique.
 func (f *fixture) observeOutcomeAt(
 	t *testing.T, txHash string, feeDrops int64, succeeded bool, position int64,
 ) {

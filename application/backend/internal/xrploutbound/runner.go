@@ -11,18 +11,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// Node is the network boundary one withdrawal cycle needs.
 type Node interface {
 	AccountState(ctx context.Context, address string) (AccountState, error)
-	// NetworkReserve and TrustLine serve issued-currency payments only; they are
-	// on the one interface so a node that cannot answer them fails to compile
-	// into this lane rather than at the first IOU withdrawal.
 	NetworkReserve(ctx context.Context) (NetworkReserve, error)
 	TrustLine(ctx context.Context, address, currency, issuer string) (TrustLine, error)
 	Submit(ctx context.Context, blob string) (SendOutcome, string, error)
 }
 
-// WorkerConfig bounds one worker; every relationship is validated at construction.
 type WorkerConfig struct {
 	Owner         string
 	NetworkIDs    []uuid.UUID
@@ -60,7 +55,6 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
 }
 
-// ProcessNext claims one withdrawal, signs it, and sends it.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -74,7 +68,6 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
-	// One call, so the sequence and the validated ledger describe one moment.
 	account, err := w.node.AccountState(ctx, w.signer.Address())
 	if err != nil {
 		return errors.Join(
@@ -82,8 +75,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			w.release(ctx, execution.Lease, "account_state_unavailable"))
 	}
 
-	// Refresh the refusal evidence from the chain this cycle: a stale
-	// "provisioned" line the issuer has since frozen burns the fee.
+	// Refresh every cycle: a stale line the issuer has since frozen burns the fee.
 	if err := w.observeIssued(ctx, *execution, account); err != nil {
 		return errors.Join(err, w.release(ctx, execution.Lease, "trust_line_unavailable"))
 	}
@@ -95,8 +87,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		})
 	if err != nil {
 		if outbound.IsInsufficientBalance(err) {
-			// A precondition, not a delivery: fail it by name on this attempt
-			// rather than spend the other nine reaching the same answer.
+			// A precondition, not a delivery: fail now rather than retry to the same answer.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
@@ -106,11 +97,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// observeIssued refreshes the durable evidence an issued-currency refusal is
-// made against: the source account's reserve position and both ends' trust
-// lines. No-op for native: XRP needs no line, and protect_xrpl_trust_line
-// refuses a row for a native asset. The reserve is recorded because the fee is
-// XRP even when the payment is not.
+// The reserve is recorded too: the fee is XRP even when the payment is not.
 func (w *Worker) observeIssued(
 	ctx context.Context, execution Execution, account AccountState,
 ) error {
@@ -136,9 +123,7 @@ func (w *Worker) observeIssued(
 			return fmt.Errorf("read the XRPL trust line of %s: %w", address, err)
 		}
 		if !line.Present {
-			// A zero-limit, zero-balance row, not a skipped write: "no line" must
-			// overwrite a row that says there is one. xrpl_trust_line_refusal
-			// reads that pair as not provisioned, the same as no row.
+			// Written as zero, not skipped: "no line" must overwrite a row that says there is one.
 			line.Limit, line.Balance = "0", "0"
 		}
 		if err := w.store.RecordTrustLine(ctx, TrustLineObservation{
@@ -154,7 +139,6 @@ func (w *Worker) observeIssued(
 	return nil
 }
 
-// release returns a claim to the queue; Claim only matches `queued`.
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)

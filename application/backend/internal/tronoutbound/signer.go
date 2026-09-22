@@ -11,9 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto/secp256k1"
 )
 
-// KeySigner signs a Tron transaction id with a locally held key. It does not
-// reuse the wallet's SignTransaction, which hashes its input: the builder
-// already computed the id, and hashing again would sign a digest no node checks.
+// Signs the transaction id as is: the wallet's SignTransaction hashes again, a digest no node checks.
 type KeySigner struct {
 	key     *ecdsa.PrivateKey
 	address string

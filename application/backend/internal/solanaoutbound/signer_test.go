@@ -9,8 +9,6 @@ import (
 	"github.com/gagliardetto/solana-go"
 )
 
-// deterministicSigner builds a signer from a fixed seed so the test never
-// depends on entropy.
 func deterministicSigner(t *testing.T, seedByte byte) *KeySigner {
 	t.Helper()
 	seed := make([]byte, ed25519.SeedSize)
@@ -34,9 +32,6 @@ func aBlockhash(t *testing.T) string {
 	return solana.HashFromBytes(raw).String()
 }
 
-// TestSignProducesAVerifiableTransaction is the test that matters: it does not
-// trust the signer's own return value, it re-parses the bytes it produced and
-// asks the SDK whether the signature over them is valid.
 func TestSignProducesAVerifiableTransaction(t *testing.T) {
 	signer := deterministicSigner(t, 7)
 	destination := deterministicSigner(t, 9).Address()
@@ -64,8 +59,6 @@ func TestSignProducesAVerifiableTransaction(t *testing.T) {
 		t.Fatalf("the reported signature %q is not the transaction's %q", signature, got)
 	}
 
-	// And it pays the right party the right amount. A transaction that verifies
-	// but transfers to the wrong account is exactly as wrong as one that does not.
 	message, err := parsed.Message.MarshalBinary()
 	if err != nil {
 		t.Fatalf("re-serialise the message: %v", err)
@@ -90,8 +83,6 @@ func joinKeys(keys []solana.PublicKey) string {
 	return strings.Join(parts, ",")
 }
 
-// TestSignRefusesAPlanFromAnotherAccount covers the guard that stops this lane
-// signing a withdrawal whose source address is not the key it holds.
 func TestSignRefusesAPlanFromAnotherAccount(t *testing.T) {
 	signer := deterministicSigner(t, 7)
 	stranger := deterministicSigner(t, 11)
@@ -107,12 +98,6 @@ func TestSignRefusesAPlanFromAnotherAccount(t *testing.T) {
 	}
 }
 
-// TestSignRefusesUnusableInputs.
-//
-// A negative amount is no longer one of the cases because it is no longer
-// representable: TransferPlan.Amount is a uint64, which is the width the
-// protocol states and the width the instruction carries. The compiler holds
-// that half of the rule now, which is stronger than a runtime check.
 func TestSignRefusesUnusableInputs(t *testing.T) {
 	signer := deterministicSigner(t, 7)
 	valid := deterministicSigner(t, 9).Address()
@@ -138,11 +123,7 @@ func TestNewKeySignerRefusesAMalformedKey(t *testing.T) {
 	}
 }
 
-// TestBlockhashCaseIsSignificant guards the assumption stated all over this lane:
-// base58 is never case-folded. A lowercased blockhash is still well-formed base58
-// — the signer cannot reject it — so the only thing that can go wrong is some
-// layer helpfully normalising it, which would commit the transaction to a
-// DIFFERENT blockhash than the one whose expiry the recovery loop tracks.
+// A case-folded blockhash is still valid base58, but not the blockhash recovery tracks.
 func TestBlockhashCaseIsSignificant(t *testing.T) {
 	signer := deterministicSigner(t, 7)
 	destination := deterministicSigner(t, 9).Address()

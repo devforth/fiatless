@@ -25,10 +25,6 @@ var (
 	ErrStateConflict = outbound.ErrStateConflict
 )
 
-// Store is the Tron withdrawal lane. The shared claim, holds, evidence,
-// broadcast record and settlement live in internal/outbound; the reference
-// block and expiration, the tron_transaction_intents sidecar and the expiry
-// proof live here.
 type Store struct {
 	db   *gorm.DB
 	lane *outbound.Store
@@ -47,13 +43,10 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db, lane: lane}, nil
 }
 
-// Lease is one worker's exclusive, fenced claim on a withdrawal.
 type Lease = outbound.Lease
 
-// Execution is everything the signing step needs, read under the lease.
 type Execution struct {
-	Lease Lease
-	// AmountAtomic is the withdrawal's principal in the asset's smallest unit.
+	Lease              Lease
 	AmountAtomic       string
 	Amount             string
 	AssetStandard      string
@@ -65,37 +58,28 @@ type Execution struct {
 	SourceAddress      string
 }
 
-// PreparedTransaction is the durable evidence one signing produced.
 type PreparedTransaction struct {
 	outbound.Prepared
 	Expiration time.Time
 }
 
-// SignedTransactionBytes returns the exact bytes to broadcast; a rebroadcast
-// must send them unchanged.
+// The exact bytes to broadcast; a rebroadcast must send them unchanged.
 func (p PreparedTransaction) SignedTransactionBytes() []byte { return p.Wire() }
 
-// ReferenceBlock is the node-observed block a signing commits to.
 type ReferenceBlock struct {
 	Number int64
 	ID     []byte
 }
 
-// SigningRequest carries the network-derived values a signing needs; the
-// expiration window is bounded here so no deployment signs an indefinitely
-// spendable transaction.
 type SigningRequest struct {
 	Reference       ReferenceBlock
 	ExpirationAfter time.Duration
-	// MaximumFeeSun is the ceiling held against the project's native balance.
-	MaximumFeeSun *big.Int
+	MaximumFeeSun   *big.Int
 	// FeeLimitSun caps energy on a contract call; ignored for a native transfer.
 	FeeLimitSun int64
 	ProviderID  string
 }
 
-// Claim takes the next ready Tron withdrawal under a fenced lease; only
-// networks running the canonical Tron runtime are admitted.
 func (s *Store) Claim(
 	ctx context.Context,
 	owner string,
@@ -169,9 +153,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	}, nil
 }
 
-// PrepareSignedTransaction reserves both holds, signs exactly one transaction,
-// and records it with a started broadcast attempt, all in one transaction. The
-// intent insert guard refuses it while a previous one could still be included.
+// The intent insert guard refuses a signing while a previous one could still be included.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context,
 	lease Lease,
@@ -277,8 +259,6 @@ func insertTronIntent(
 	return nil
 }
 
-// FailUnsignedClaim closes a claimed withdrawal the project cannot cover; the
-// body and the intent refusal are the shared lane's.
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
@@ -290,9 +270,7 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 	return err
 }
 
-// ReleaseClaim returns a claimed withdrawal to the queue after a cycle that
-// produced no signed transaction, recording a safe code. It refuses while this
-// claim has an intent: that case belongs to the expiry proof.
+// Refuses once this claim has an intent: that case belongs to the expiry proof.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {

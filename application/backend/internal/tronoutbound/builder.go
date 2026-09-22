@@ -1,8 +1,4 @@
-// Package tronoutbound builds, signs and verifies exactly one Tron outbound
-// transaction; the bytes it produces are stored and later broadcast unchanged.
-// Tron has no nonce: replay protection is the reference block and expiration
-// in the signed bytes, so two signings are two valid transactions and the
-// single-send rule lives in the database.
+// Package tronoutbound signs Tron withdrawals; with no nonce, the single-send rule lives in the database.
 package tronoutbound
 
 import (
@@ -24,8 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 )
 
-// trc20TransferSelector is the first four bytes of
-// keccak256("transfer(address,uint256)").
+// keccak256("transfer(address,uint256)")[:4].
 const trc20TransferSelector = "a9059cbb"
 
 // maxExpirationWindow mirrors Tron's ceiling and ck_tron_transaction_intents_window.
@@ -36,33 +31,27 @@ var (
 	ErrInvalidSigner  = errors.New("invalid Tron transaction signer")
 )
 
-// Signer produces a 65-byte recoverable secp256k1 signature over a 32-byte
-// digest; Address is the base58check address the signature must recover to.
+// Sign returns a 65-byte recoverable secp256k1 signature over a 32-byte digest.
 type Signer interface {
 	Address() string
 	Sign(digest []byte) ([]byte, error)
 }
 
-// Request is everything needed to produce one signed Tron transaction; the
-// signature covers all of it.
 type Request struct {
 	RefBlockNumber int64
-	// RefBlockID is the 32-byte block id the transaction commits to.
-	RefBlockID []byte
-	Timestamp  time.Time
-	Expiration time.Time
-	// FeeLimitSun caps energy spend on a contract call. It must be zero for a
-	// native transfer, which spends bandwidth instead.
+	RefBlockID     []byte
+	Timestamp      time.Time
+	Expiration     time.Time
+	// Zero for a native transfer, which spends bandwidth, not energy.
 	FeeLimitSun int64
 	From        string
 	To          string
-	// Contract is nil for a native TRX transfer and the TRC-20 contract otherwise.
+	// Nil for native TRX; the TRC-20 contract otherwise.
 	Contract  *string
 	AmountSun *big.Int
 }
 
-// Parameters are the signed values a caller persists alongside the bytes,
-// returned rather than re-derived so row and bytes cannot disagree.
+// Returned rather than re-derived, so the row and the bytes cannot disagree.
 type Parameters struct {
 	RefBlockNumber       int64
 	RefBlockBytes        []byte
@@ -76,7 +65,6 @@ type Parameters struct {
 	AmountSun            string
 }
 
-// SignedTransaction is an immutable signed Tron transaction.
 type SignedTransaction struct {
 	wire       []byte
 	txHash     string
@@ -100,8 +88,6 @@ func (s SignedTransaction) ProtocolIdentity() map[string]any {
 	return copied
 }
 
-// BuildSignedTransaction produces one signed transaction and proves the
-// signature recovers to the expected sender before returning it.
 func BuildSignedTransaction(signer Signer, request Request) (SignedTransaction, error) {
 	if signer == nil {
 		return SignedTransaction{}, fmt.Errorf("%w: signer is required", ErrInvalidSigner)
@@ -244,8 +230,7 @@ func validate(signer Signer, request Request) (validatedRequest, error) {
 			"%w: a contract call requires a positive fee limit", ErrInvalidRequest)
 	}
 
-	// ref_block_bytes is the low two bytes of the height; ref_block_hash is
-	// bytes 8..16 of the block id. The pair binds a send to one fork.
+	// ref_block_bytes is the height's low two bytes, ref_block_hash block id bytes 8..16: they pin one fork.
 	height := make([]byte, 8)
 	binary.BigEndian.PutUint64(height, uint64(request.RefBlockNumber))
 	return validatedRequest{
@@ -284,10 +269,7 @@ func (v validatedRequest) contractMessage() (*core.Transaction_Contract, error) 
 		if toErr != nil {
 			return nil, toErr
 		}
-		// anypb.New, never a bare Any{Value}: the node unpacks the parameter
-		// by its type_url (java-tron TransactionCapsule.getOwner -> Any.unpack),
-		// and without one it finds no owner and answers SIGERROR. Every Tron
-		// withdrawal and sweep on Nile was refused that way on 2026-09-14.
+		// anypb.New, never a bare Any{Value}: the node unpacks by type_url and answers SIGERROR without one.
 		parameter, marshalErr := anypb.New(&core.TransferContract{
 			OwnerAddress: fromRaw, ToAddress: toRaw, Amount: v.amount.Int64(),
 		})
@@ -320,13 +302,9 @@ func (v validatedRequest) contractMessage() (*core.Transaction_Contract, error) 
 	}, nil
 }
 
-// TRC20TransferData ABI-encodes transfer(address,uint256). Exported so the
-// sweep lane prices the same bytes this package signs. The recipient is the
-// bare 20-byte address: including the 0x41 prefix shifts the word and sends
-// the tokens to a well-formed address nobody controls, with no error.
+// The recipient is the bare 20-byte address: keeping the 0x41 prefix pays an address nobody controls.
 func TRC20TransferData(to string, amount *big.Int) ([]byte, error) {
-	// Guarded here too: FillBytes panics on an oversized value and encodes the
-	// absolute value of a negative one.
+	// FillBytes panics on an oversized value and encodes a negative one's absolute value.
 	if amount == nil || amount.Sign() <= 0 {
 		return nil, fmt.Errorf("%w: TRC-20 transfer needs a positive amount", ErrInvalidRequest)
 	}
@@ -370,8 +348,6 @@ func rawAddress(base58 string) ([]byte, error) {
 	return append([]byte(nil), raw...), nil
 }
 
-// verifyRecoveredSender proves the signature belongs to the account the ledger
-// believes it is spending from.
 func verifyRecoveredSender(digest, signature []byte, expected string) error {
 	publicKey, err := crypto.Ecrecover(digest, signature)
 	if err != nil {

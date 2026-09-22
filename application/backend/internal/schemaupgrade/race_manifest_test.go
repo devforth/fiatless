@@ -13,23 +13,8 @@ import (
 	"testing"
 )
 
-// `go test` without -race reports nothing about a data race; it reports what the
-// test asserts. So a package whose tests spawn goroutines and which no -race
-// step runs is simply unchecked for races, however many concurrency tests it
-// has -- and nothing about it looks unchecked.
-//
-// Eight packages were in exactly that state on 2026-09-22, holding sixteen
-// goroutine-spawning test functions between them: app/chains, chainsync/scan,
-// walletallocation, wallets/core, chainsync/bitcoin, historybackfill, rates and
-// routes/blockchains. They were never listed because the race jobs were built
-// around the money paths, which is a reasonable place to start and a bad place
-// to stop. All eight pass; the omission cost 93 seconds of CI, not a rewrite.
-//
-// LIMIT, stated rather than implied: this checks the PACKAGE is listed. The
-// repository serialization step lists ./internal/repositories behind a -run
-// filter naming six tests, and this guard accepts that as covered even though
-// other goroutine tests in that package are outside the filter. Tightening it
-// means deciding which of those belong in CI, which is a judgement, not a scan.
+// Without -race, go test says nothing about data races, so every package whose tests spawn goroutines
+// must be in a CI race step. Limit: a package counts as covered even when its step has a -run filter.
 func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -69,8 +54,6 @@ func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk the test tree: %v", err)
 	}
-	// A walk that found nothing reads exactly like a repository with no
-	// concurrency, and this test would pass loudest at its least useful.
 	if walked < 400 || len(concurrent) < 10 {
 		t.Fatalf("walked %d test files and found %d concurrent packages; the walk "+
 			"stopped seeing the tree, so a clean result means nothing",
@@ -103,15 +86,11 @@ func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 	}
 }
 
-// goPackage matches a package path as the workflow writes it. The steps use
-// YAML folded scalars, so a step's packages arrive as ordinary words.
+// Race steps use YAML folded scalars, so packages appear as ordinary words. The ./ is load-bearing:
+// a race step's comment names internal/withdrawalreaper, which is deliberately not raced.
 var goPackage = regexp.MustCompile(`\./internal/[A-Za-z0-9._/-]+`)
 
-// racedPackages collects every ./internal/... path that appears in a `run:`
-// block containing -race. Blocks are separated by the next key at step level,
-// which is what the blank-line-and-dash split approximates; over-collecting is
-// the safe direction here, since a package wrongly believed raced would have to
-// appear literally in a -race step's text.
+// Splitting on "- name:" approximates steps; over-collecting is safe, as a path must appear in a -race step.
 func racedPackages(workflow string) map[string]bool {
 	packages := map[string]bool{}
 	for _, block := range strings.Split(workflow, "- name:") {
@@ -119,8 +98,6 @@ func racedPackages(workflow string) map[string]bool {
 			continue
 		}
 		for _, match := range goPackage.FindAllString(block, -1) {
-			// A comment in the step explaining an ABSENCE must not be read as a
-			// presence: internal/withdrawalreaper is named in one such comment.
 			packages[match] = true
 		}
 	}

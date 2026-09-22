@@ -8,18 +8,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete pins migration
-// 17's coverage columns.
-//
-// The owner read 37,909 TRX on a treasury holding 5,625: the address is
-// wallet_meta.main_wallet, not a deposit wallet, so nothing had ever walked
-// its history, and the view summed the fragment it had with no statement of
-// what it covered. The fixture's wallet is exactly that shape -- the index-0
-// row whose address is main_wallet, with no deposit_wallets row -- and the
-// view has to call it incomplete until wallet_meta says otherwise. A deposit
-// wallet answers with its own status, and a deposit wallet's own 'pending'
-// wins over a completed wallet_meta: the mutant that reads the two the other
-// way round, or ORs them, passes the first two cases and fails the third.
+// A main wallet reports wallet_meta's status; a deposit wallet its own, even under a completed root.
 func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	treasury := "TBalanceViewTreasuryMainWalletAddr1"
@@ -35,7 +24,6 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 		t.Errorf("never-walked treasury = %+v, want history_complete=false, status 'pending', 5 confirmed", row)
 	}
 
-	// A deposit wallet beneath the same custody root, with a completed history.
 	depositAddress := "TBalanceViewDepositUnderTheSameRoot"
 	depositID := uuid.New()
 	var metaID uuid.UUID
@@ -65,8 +53,6 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 		t.Errorf("completed deposit wallet = %+v, want history_complete=true, 'completed', 7 confirmed", deposit)
 	}
 
-	// The deposit wallet's history goes back to pending while the treasury's
-	// completes: each row answers for itself.
 	mustExec(t, f.db, `
 		UPDATE deposit_wallets SET history_sync_status = 'pending', history_sync_completed_at = NULL
 		 WHERE id = ?`, depositID)
@@ -82,8 +68,7 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 		t.Errorf("walked treasury = %+v, want history_complete=true, 'completed', still 5 confirmed", row)
 	}
 
-	// A derived wallet that is neither: no deposit row, not the main wallet.
-	// Nothing tracks its history, and the view must not borrow the root's.
+	// A derived wallet that is neither: nothing tracks it, and it must not borrow the root's status.
 	strayAddress := "TBalanceViewStrayDerivedWalletAddr1"
 	strayID := uuid.New()
 	mustExec(t, f.db, `
@@ -99,10 +84,7 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 	}
 }
 
-// TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet is the identity
-// trigger's new arm. The positive control comes first: the same INSERT for the
-// index-0 wallet is admitted, so the refusal below is the trigger's and not a
-// misspelled column's. The SQLSTATE is named for the same reason.
+// The positive control proves the refusal is the trigger's, not a misspelled column's.
 func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	treasury := "TBalanceViewTreasuryForTheTrigger1"
@@ -116,9 +98,7 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		VALUES (?, 'TBalanceViewNotTheMainWalletAddr01', ?, 1, 'm/44h/0h/0h/0/1')`, strayID, metaID)
 
-	// The job and its asset snapshot together: a deferred trigger refuses a
-	// job with no snapshot at commit, which is a different guard from the one
-	// under test and must not be what the negative case trips.
+	// With its asset snapshot: a deferred trigger refuses a job without one, a different guard.
 	insert := func(walletID uuid.UUID) error {
 		return f.db.Transaction(func(tx *gorm.DB) error {
 			jobID := uuid.New()
@@ -147,10 +127,7 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 		"a history job with no deposit wallet for a wallet that is not the main wallet")
 }
 
-// TestVersionSeventeensDownRestoresWhatItReplacesVerbatim reads the three
-// bodies version 17's down claims to restore and compares each to the file
-// that installed it. prove-reversible.sh cannot: its down-one/up-one phase
-// ends on THIS version's up, which overwrites all three before the dump.
+// prove-reversible cannot see this: its up-one re-applies this version before the dump.
 func TestVersionSeventeensDownRestoresWhatItReplacesVerbatim(t *testing.T) {
 	const down = "17_main_wallets_record_their_history_sync.down.sql"
 	cases := []struct {
@@ -171,9 +148,7 @@ func TestVersionSeventeensDownRestoresWhatItReplacesVerbatim(t *testing.T) {
 	}
 }
 
-// identityTriggerBody is the trigger function from its signature (after the
-// CREATE / CREATE OR REPLACE the two files necessarily differ on) through the
-// closing dollar quote, as text.
+// From the signature on: the two files differ in CREATE vs CREATE OR REPLACE.
 func identityTriggerBody(t *testing.T, name string) string {
 	t.Helper()
 	const signature = "FUNCTION public.enforce_history_backfill_deposit_wallet_identity() RETURNS trigger"
@@ -189,9 +164,7 @@ func identityTriggerBody(t *testing.T, name string) string {
 	return body[start : start+end+len("\n$$;")]
 }
 
-// protocolCheckExpression is the CHECK's balanced-paren expression, so the
-// comparison is indifferent to the comma a CREATE TABLE puts after it and the
-// semicolon an ALTER TABLE does.
+// Balanced parens, so a CREATE TABLE's trailing comma and an ALTER TABLE's semicolon both drop out.
 func protocolCheckExpression(t *testing.T, name string) string {
 	t.Helper()
 	const marker = "CONSTRAINT ck_history_backfill_jobs_protocol CHECK "

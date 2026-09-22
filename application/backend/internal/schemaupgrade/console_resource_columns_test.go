@@ -14,27 +14,14 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// The console reads Postgres directly: every resource in
-// application/frontend/admin-app/resources declares a table and a list of
-// columns, and AdminForth builds its SELECT from them. A column that does not
-// exist is not caught by tsc, by the console's own suite, or by anything in
-// the Go tree -- `audit_events.api_key_id` was declared for a column that went
-// with the api_keys table, and both suites stayed green.
-//
-// This asks the catalog on a built database, which is the only authority: the
-// migration text cannot answer it, because a later migration can drop a column
-// an earlier one created.
+// AdminForth builds its SELECT from these declarations, and nothing else checks them against the schema.
 var (
 	consoleTablePattern   = regexp.MustCompile(`(?m)^\s*table:\s*"([a-z_0-9]+)"`)
 	consoleColumnPattern  = regexp.MustCompile(`(?m)^\s*name:\s*"([a-z_0-9]+)"`)
 	consoleVirtualPattern = regexp.MustCompile(`(?m)^\s*virtual:\s*true`)
 )
 
-// declaredColumns returns the storage-backed column names a resource declares.
-// A column object may contain nested objects -- `showIn: { ... }` is on most of
-// them -- so the object's extent is found by balancing braces, not by a regexp:
-// a non-greedy `[^{}]*` stops at the first inner brace and reports every
-// virtual column as real.
+// Braces are balanced by hand: nested objects like showIn defeat a regexp and hide `virtual: true`.
 func declaredColumns(source []byte) []string {
 	var columns []string
 	for _, match := range consoleColumnPattern.FindAllSubmatchIndex(source, -1) {
@@ -132,8 +119,6 @@ func TestConsoleResourceColumnsExistInTheSchema(t *testing.T) {
 		checked++
 	}
 
-	// The directory is read from disk, so a rename or a move that empties it
-	// would otherwise leave this test asserting nothing.
 	if checked < 10 {
 		t.Fatalf("only %d console resources were checked; the resource directory "+
 			"at %s is not being read", checked, resources)

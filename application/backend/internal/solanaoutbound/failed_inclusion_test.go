@@ -6,20 +6,8 @@ import (
 	"testing"
 )
 
-// A Solana transaction that FAILS is not a transaction that never happened. It
-// was included in a block, it burned its signature fee, and every instruction it
-// carried was rolled back — so the transfer delivered nothing and any account it
-// would have created was never created.
-//
-// The lane used to claim `succeeded IS NOT NULL` and then march every candidate
-// to `confirmed`. Migration 59 refused that, which is the only reason no money
-// was mis-posted, but the refusal arrived as a constraint violation that rolled
-// the entire settlement back: the withdrawal stayed claimable with its holds
-// active, and the settlement task errored on every cycle forever.
+// A failed Solana transaction was included and burned its fee, but every instruction rolled back.
 
-// settled drives one withdrawal to a landed transaction and settles it. rent is
-// what the destination's token account cost, and zero when it already existed or
-// the withdrawal is native. succeeded is the verdict the chain reports.
 func (f *fixture) settled(t *testing.T, rent int64, succeeded bool) PreparedTransaction {
 	t.Helper()
 	execution := f.claim(t)
@@ -45,10 +33,6 @@ func (f *fixture) settled(t *testing.T, rent int64, succeeded bool) PreparedTran
 	return prepared
 }
 
-// assertFeeOnlySettlement is the whole shape of a failed inclusion: the fee is
-// consumed because it was really burned, every other hold is released because
-// nothing else was spent, and the withdrawal is terminally failed with the one
-// failure code migration 45's fee branch admits.
 func (f *fixture) assertFeeOnlySettlement(t *testing.T, releasedHolds string) {
 	t.Helper()
 	if got := f.status(t); got != "failed" {
@@ -60,8 +44,6 @@ func (f *fixture) assertFeeOnlySettlement(t *testing.T, releasedHolds string) {
 	`, f.withdrawalID); got != "protocol_execution_failed retryable=false" {
 		t.Fatalf("failure = %q, want protocol_execution_failed and not retryable", got)
 	}
-	// The fee, and ONLY the fee. A principal posting would debit the customer in
-	// full for a transfer that delivered nothing.
 	if got := f.scalar(t, `
 		SELECT COALESCE(string_agg(role || '=' || amount::text, ',' ORDER BY role), '<none>')
 		  FROM project_asset_postings
@@ -77,17 +59,12 @@ func (f *fixture) assertFeeOnlySettlement(t *testing.T, releasedHolds string) {
 	`, f.withdrawalID); got != releasedHolds {
 		t.Fatalf("released holds = %s, want %s", got, releasedHolds)
 	}
-	// Nothing is left active: an active hold is subtracted from the project's
-	// spendable balance forever.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND status = 'active'
 	`, f.withdrawalID); got != "0" {
 		t.Fatalf("active holds = %s after a terminal settlement, want none", got)
 	}
-	// And the outcome was announced. A failed withdrawal that emits nothing looks
-	// exactly like one still in flight, and nothing later will emit it instead —
-	// `failed` is terminal.
 	if got := f.scalar(t, `
 		SELECT COALESCE((SELECT event_type FROM outbox_events
 		  WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
@@ -98,44 +75,29 @@ func (f *fixture) assertFeeOnlySettlement(t *testing.T, releasedHolds string) {
 	}
 }
 
-// TestAFailedNativeSolanaInclusionSettlesTheFeeAlone.
 func TestAFailedNativeSolanaInclusionSettlesTheFeeAlone(t *testing.T) {
 	f := newFixture(t)
 	f.settled(t, 0, false)
 	f.assertFeeOnlySettlement(t, "principal")
 
-	// Terminal means terminal: nothing claims it again, so the lane cannot spin.
 	if err := f.store.SettleNext(context.Background(), "settler-1"); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a settled failure was claimable again: %v", err)
 	}
 }
 
-// TestAFailedSPLInclusionReleasesItsRentToo.
-//
-// This is the case with no equivalent on any other chain. A rent-bearing SPL
-// withdrawal holds THREE amounts, and the third one funds an account that a
-// failed transaction never created: Solana rolls every instruction back, so the
-// idempotent create is reverted with the transfer and those lamports are still
-// in the treasury. Posting them would state a treasury balance lower than the
-// chain's, by the rent of every account this system tried and failed to open.
+// The failed transaction's create rolled back too, so its rent never left the treasury.
 func TestAFailedSPLInclusionReleasesItsRentToo(t *testing.T) {
 	f := newSPLFixture(t)
 	f.settled(t, destinationRentLamports, false)
 	f.assertFeeOnlySettlement(t, "account_rent,principal")
 }
 
-// TestAFailedSPLInclusionToAnExistingAccountHoldsNoRent covers the other half of
-// the SPL shape: the destination already held the mint, so there are two holds
-// rather than three and only the principal comes back.
 func TestAFailedSPLInclusionToAnExistingAccountHoldsNoRent(t *testing.T) {
 	f := newSPLFixture(t)
 	f.settled(t, 0, false)
 	f.assertFeeOnlySettlement(t, "principal")
 }
 
-// TestASucceededSolanaInclusionStillConfirms is the other side of the verdict,
-// stated so a fix that made every inclusion fail would be caught here rather
-// than by a reviewer.
 func TestASucceededSolanaInclusionStillConfirms(t *testing.T) {
 	f := newFixture(t)
 	f.settled(t, 0, true)
@@ -159,12 +121,6 @@ func TestASucceededSolanaInclusionStillConfirms(t *testing.T) {
 	}
 }
 
-// TestTheDatabaseRefusesAPrincipalPostingOnAFailedWithdrawal.
-//
-// The release above is this lane's decision, and a lane's decision is not a
-// guarantee. What makes it one is migration 45: its principal branch requires
-// withdrawal_status = 'confirmed', so a principal debit against a failed
-// withdrawal is refused at COMMIT no matter what any worker intends.
 func TestTheDatabaseRefusesAPrincipalPostingOnAFailedWithdrawal(t *testing.T) {
 	f := newFixture(t)
 	f.settled(t, 0, false)
@@ -184,10 +140,6 @@ func TestTheDatabaseRefusesAPrincipalPostingOnAFailedWithdrawal(t *testing.T) {
 	assertPostgresRefusal(t, err, "23514", "must match one confirmed withdrawal")
 }
 
-// TestTheDatabaseRefusesARentPostingOnAFailedWithdrawal is the same argument for
-// the third hold, and it needs its own branch: migration 59's rent arm demands a
-// confirmed, SUCCESSFUL withdrawal, which is what stops the rent of an account
-// that was never opened from reaching the ledger.
 func TestTheDatabaseRefusesARentPostingOnAFailedWithdrawal(t *testing.T) {
 	f := newSPLFixture(t)
 	f.settled(t, destinationRentLamports, false)

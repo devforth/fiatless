@@ -23,53 +23,38 @@ var (
 	ErrInvalidStore  = outbound.ErrInvalidStore
 	ErrSigningFailed = outbound.ErrSigningFailed
 	ErrStateConflict = outbound.ErrStateConflict
-	// ErrStillLive means the signed transaction's blockhash has not aged out,
-	// so nothing can be concluded yet; it is not a fault.
+	// Not a fault: the blockhash has not aged out, so nothing can be concluded yet.
 	ErrStillLive = errors.New("Solana transaction can still be included")
 )
 
 const (
-	// maxBlockhashWindow mirrors ck_solana_transaction_intents_window: a
-	// blockhash is valid for 150 blocks.
+	// A blockhash is valid for 150 blocks; mirrors ck_solana_transaction_intents_window.
 	maxBlockhashWindow = 150
 	lamportDecimals    = 9
 )
 
-// TransferPlan is everything the signer needs. It carries no key and no database
-// handle: signing is a pure function of the transfer and its blockhash.
 type TransferPlan struct {
 	From string
 	To   string
-	// Amount is in the asset's own atomic unit: lamports when Mint is empty,
-	// else the mint's unit at Decimals (2.5 USDC is 2500000). Full u64.
+	// Atomic unit: lamports when Mint is empty, else the mint's unit at Decimals.
 	Amount    uint64
 	Blockhash string
 
-	// Mint empty means native SOL. Everything below is the SPL case.
-	Mint string
-	// Decimals goes into the instruction so the cluster checks it against the mint.
-	Decimals uint8
-	// SourceTokenAccount and DestinationTokenAccount are derived from From and
-	// To; the signer re-derives them rather than trusting these.
-	SourceTokenAccount      string
-	DestinationTokenAccount string
-	// CreateDestinationAccount funds the destination's token account in the
-	// same transaction; the instruction is idempotent, so a race is a no-op.
+	// Empty means native SOL; the fields below are the SPL case.
+	Mint                     string
+	Decimals                 uint8
+	SourceTokenAccount       string
+	DestinationTokenAccount  string
 	CreateDestinationAccount bool
 }
 
-// Signer owns the account key.
 type Signer interface {
-	// Address is the base58 pubkey this lane sends from; it must equal the
-	// network's activated chain_signer_bindings row exactly.
+	// Must equal the network's activated chain_signer_bindings row exactly.
 	Address() string
-	// Sign returns the base64 transaction and its base58 signature.
+	// Returns the base64 transaction and its base58 signature.
 	Sign(plan TransferPlan) (encoded string, signature string, err error)
 }
 
-// Store is the Solana withdrawal lane: internal/outbound holds the shared
-// claim, holds, evidence, broadcast and settlement; the blockhash window, the
-// rent hold, the solana_transaction_intents sidecar and the horizon proof live here.
 type Store struct {
 	db   *gorm.DB
 	lane *outbound.Store
@@ -91,8 +76,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 type Lease = outbound.Lease
 
 type Execution struct {
-	Lease Lease
-	// AmountAtomic is in the withdrawal asset's own unit, u64-wide.
+	Lease         Lease
 	AmountAtomic  uint64
 	Amount        string
 	AssetDecimals int
@@ -118,21 +102,14 @@ type PreparedTransaction struct {
 // EncodedTransaction is the exact base64 to submit; a retry must send it unchanged.
 func (p PreparedTransaction) EncodedTransaction() string { return p.encoded }
 
-// SigningRequest carries the network-derived values a signing needs.
 type SigningRequest struct {
-	// Window's blockhash and expiry come from one call.
-	Window BlockhashWindow
-	// FeeLamports is what the transaction will pay.
-	FeeLamports int64
-	ProviderID  string
-	// DestinationAccountRentLamports funds the destination's token account, as
-	// the node reported it; zero when it exists, ignored for a native withdrawal.
+	Window                         BlockhashWindow
+	FeeLamports                    int64
+	ProviderID                     string
 	DestinationAccountRentLamports int64
 }
 
-// Claim takes the next ready Solana withdrawal under a fenced lease. An
-// unloadable claim is parked, not rolled back: a rollback would undo the
-// attempt count and a poison row would be reclaimed every cycle.
+// An unloadable claim is parked, not rolled back, or a poison row is reclaimed every cycle.
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*Execution, error) {
@@ -155,9 +132,7 @@ func (s *Store) Claim(
 	return &execution, nil
 }
 
-// loadExecution re-reads the claimed withdrawal under its lease. The amount is
-// scaled by the withdrawal asset's own decimals: scaling a token by 9 would
-// send hundreds of times the amount requested.
+// Scaled by the asset's own decimals: scaling a token by SOL's 9 would overpay.
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
 		AmountAtomic       string    `gorm:"column:amount_atomic"`
@@ -217,9 +192,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	return execution, nil
 }
 
-// PrepareSignedTransaction signs one withdrawal and records the evidence. Rent
-// is held like any other spend: without a hold two withdrawals opening two
-// accounts can each believe the same lamports are available.
+// Rent is held like any spend, or two withdrawals can each count the same lamports.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context, lease Lease, signer Signer, request SigningRequest,
 ) (PreparedTransaction, error) {
@@ -251,8 +224,7 @@ func (s *Store) PrepareSignedTransaction(
 		rentLamports int64
 	)
 	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{
-		// Release the previous attempt's ledger holds before taking this one's:
-		// uq_withdrawal_reservations_active permits one active hold per purpose.
+		// One active hold per purpose (uq_withdrawal_reservations_active): release the prior attempt's first.
 		ReleasePriorHoldsReason: "resigned_after_blockhash_expiry",
 		ProviderID:              request.ProviderID,
 	}, func(tx *gorm.DB, _ time.Time) (outbound.Signed, error) {
@@ -348,9 +320,7 @@ func (s *Store) PrepareSignedTransaction(
 	return result, nil
 }
 
-// transferPlan turns one admitted execution into the transfer to sign. The ATA
-// decision lives here because it also decides a ledger fact: a plan that
-// creates the account takes a rent hold, and one that does not must not.
+// Also decides a ledger fact: only a plan that creates the account takes a rent hold.
 func transferPlan(
 	execution Execution, window BlockhashWindow, request SigningRequest,
 ) (TransferPlan, error) {
@@ -385,9 +355,7 @@ func insertSolanaIntent(
 	tx *gorm.DB, intentID uuid.UUID, execution Execution,
 	plan TransferPlan, window BlockhashWindow, feeLamports, rentLamports int64,
 ) error {
-	// Both amounts travel as decimal text and are cast by Postgres: a u64 above
-	// MaxInt64 has no Go integer parameter type, and amount_lamports (bigint,
-	// <= 1e18) and token_amount (numeric(78,0), <= u64 max) are bounded differently.
+	// Amounts travel as decimal text: a u64 above MaxInt64 has no Go integer parameter type.
 	var (
 		lamports    *string
 		mint        *string
@@ -425,9 +393,6 @@ func insertSolanaIntent(
 	return nil
 }
 
-// atomicAmount is the withdrawal in its asset's smallest unit across the full
-// u64, which is what a Solana instruction carries and what
-// solana_transaction_intents_token_amount_check admits; wider is refused, see Claim.
 func atomicAmount(atomic string) (uint64, error) {
 	value, ok := new(big.Int).SetString(atomic, 10)
 	if !ok {

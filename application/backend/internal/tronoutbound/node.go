@@ -12,7 +12,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// NodeRPC adapts the deployment's Tron gRPC client to this lane's Node boundary.
 type NodeRPC struct {
 	client *trongrpc.TronClient
 }
@@ -28,9 +27,7 @@ func (n *NodeRPC) NowBlock(ctx context.Context) (*api.BlockExtention, error) {
 	return n.client.CanonicalNowBlock(ctx)
 }
 
-// BroadcastRaw sends the exact persisted bytes. A definite failure from the
-// node is a rejection; a transport error is not, because the request may have
-// reached a node, so it becomes an error the worker records as unknown.
+// A transport error is not a rejection: the request may have reached a node.
 func (n *NodeRPC) BroadcastRaw(
 	ctx context.Context,
 	wire []byte,
@@ -43,7 +40,6 @@ func (n *NodeRPC) BroadcastRaw(
 	}
 	var transaction core.Transaction
 	if err := proto.Unmarshal(wire, &transaction); err != nil {
-		// Unparseable bytes were never a valid transaction.
 		return false, "", fmt.Errorf("decode persisted Tron bytes: %w", err)
 	}
 	if len(transaction.Signature) == 0 {
@@ -60,7 +56,7 @@ func (n *NodeRPC) BroadcastRaw(
 	if result.Result {
 		return true, result.Code.String(), nil
 	}
-	// A definite refusal; the node's code is the safe code, the message is not stored.
+	// A definite refusal; only the node's code is kept, never its message.
 	return false, result.Code.String(), nil
 }
 

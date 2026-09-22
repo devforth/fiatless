@@ -13,22 +13,13 @@ import (
 	"github.com/gagliardetto/solana-go/programs/token"
 )
 
-// ErrInvalidSweep means a consolidation could not be built from the plan given.
-// It carries no signer or provider detail.
 var ErrInvalidSweep = errors.New("invalid Solana consolidation")
 
-// SPLTransferInstructionDataLength is the length of an SPL TransferChecked
-// instruction's data: discriminator, little-endian u64 amount, decimals.
-// ck_evm_sweep_erc20_plan_legs_kind_shape admits a token leg of 10 or 68
-// bytes, so a different SPL instruction here would fail every plan's INSERT.
+// ck_evm_sweep_erc20_plan_legs_kind_shape admits 10 or 68 bytes; another SPL instruction fails every INSERT.
 const SPLTransferInstructionDataLength = 10
 
-// SPLTransferCheckedData is the exact instruction payload an SPL consolidation
-// carries. The plan stores these bytes in evm_sweep_erc20_plan_legs.calldata
-// and pins their digest; the builder re-encodes them and refuses to sign when
-// they differ, which is a real cross-check only because both sides call this
-// one encoder. A caller with an amount wider than u64 must refuse the plan
-// rather than truncate.
+// Planner and builder must both use this encoder: the digest cross-check depends on it.
+// A caller with an amount wider than u64 must refuse the plan, not truncate.
 func SPLTransferCheckedData(amount uint64, decimals uint8) ([]byte, error) {
 	instruction := token.NewTransferCheckedInstruction(
 		amount, decimals,
@@ -47,42 +38,26 @@ func SPLTransferCheckedData(amount uint64, decimals uint8) ([]byte, error) {
 	return data, nil
 }
 
-// SweepSigner is the one capability a consolidation needs from a key. It is
-// not Signer: a consolidation is paid for by the treasury and authorised by a
-// deposit wallet, so neither key can build the transaction alone and the
-// building lives here.
 type SweepSigner interface {
-	// Address is the base58 pubkey this key signs as. Case significant.
 	Address() string
-	// SignMessage signs the serialised transaction message.
 	SignMessage(message []byte) ([]byte, error)
 }
 
-// SweepPlan is one consolidation: everything the transaction commits to. There
-// is no funding leg: Solana names the fee payer separately, so the treasury
-// pays for a transfer the deposit wallet authorises in one atomic transaction.
+// No funding leg: the treasury is the fee payer of a transfer the deposit wallet authorises.
 type SweepPlan struct {
 	// Treasury is the fee payer and the destination.
 	Treasury string
-	// Source is the deposit wallet the money leaves; it authorises and pays nothing.
-	Source string
-	// Amount is in the asset's own atomic unit: lamports, or the mint's unit at Decimals.
-	Amount uint64
+	Source   string
+	Amount   uint64
 
-	// Blockhash is the recent blockhash, base58 as the node reports it.
-	Blockhash string
-	// LastValidBlockHeight is carried into the signed evidence: it is what makes
-	// a non-inclusion provable, and so what can release a crashed send's holds.
+	Blockhash            string
 	LastValidBlockHeight uint64
 
-	// Mint empty means native SOL. Everything below is the SPL case.
-	Mint string
-	// Decimals goes into the instruction so the cluster checks it against the mint.
+	// Empty means native SOL.
+	Mint     string
 	Decimals uint8
 }
 
-// SignedSweep is the built and signed transaction plus the facts a caller must
-// persist; every accessor reads what was produced, never the request.
 type SignedSweep struct {
 	wire      []byte
 	digest    [sha256.Size]byte
@@ -93,20 +68,14 @@ type SignedSweep struct {
 	lastValid uint64
 }
 
-// WireBytes is the exact serialised transaction to broadcast.
 func (s SignedSweep) WireBytes() []byte { return append([]byte(nil), s.wire...) }
 
-// SHA256 is the digest of those bytes.
 func (s SignedSweep) SHA256() [sha256.Size]byte { return s.digest }
 
-// TxHash is the first signature as 0x-prefixed lowercase hex, the one spelling
-// internal/chainsync/solana writes to chain_transactions; a base58 value could
-// never join the transaction it sent.
+// The first signature as 0x-prefixed lowercase hex, the spelling ingestion writes; base58 never joins.
 func (s SignedSweep) TxHash() string { return s.txHash }
 
-// ProtocolIdentity is the document the signed-intent trigger reads.
-// from_address is the authority, not the fee payer: the trigger requires it to
-// equal the address the lane allocated, which is the deposit wallet.
+// from_address is the authority, not the fee payer: the trigger matches it to the allocated deposit wallet.
 func (s SignedSweep) ProtocolIdentity() map[string]any {
 	return map[string]any{
 		"from_address":            s.source,
@@ -116,9 +85,6 @@ func (s SignedSweep) ProtocolIdentity() map[string]any {
 	}
 }
 
-// BuildSignedSweep builds one consolidation and signs it with both keys. The
-// treasury signs first: on Solana the fee payer is account key zero and
-// therefore signature zero, and the cluster verifies against that order.
 func BuildSignedSweep(
 	treasury SweepSigner,
 	source SweepSigner,
@@ -137,8 +103,6 @@ func BuildSignedSweep(
 			"%w: the plan sweeps %q but the source key holds %q",
 			ErrInvalidSweep, plan.Source, source.Address())
 	}
-	// A self-sweep pays a fee to move nothing; on the SPL path both sides
-	// derive one token account.
 	if plan.Treasury == plan.Source {
 		return SignedSweep{}, fmt.Errorf(
 			"%w: the source and the treasury are the same account", ErrInvalidSweep)
@@ -180,8 +144,7 @@ func BuildSignedSweep(
 	if err != nil {
 		return SignedSweep{}, fmt.Errorf("serialise the consolidation message: %w", err)
 	}
-	// Exactly two: a third means an instruction needs a key this lane lacks,
-	// one means the source's authorisation was dropped.
+	// Exactly two: one drops the source's authorisation, three needs a key this lane lacks.
 	required := int(transaction.Message.Header.NumRequiredSignatures)
 	if required != 2 {
 		return SignedSweep{}, fmt.Errorf(
@@ -235,7 +198,6 @@ func BuildSignedSweep(
 	}, nil
 }
 
-// sweepInstructions is the whole difference between a SOL and an SPL consolidation.
 func sweepInstructions(
 	plan SweepPlan, treasuryKey, sourceKey solana.PublicKey,
 ) ([]solana.Instruction, error) {
@@ -257,8 +219,7 @@ func sweepInstructions(
 	if err != nil {
 		return nil, err
 	}
-	// TransferChecked, so the cluster refuses a scale that disagrees with the
-	// mint. The authority is the source wallet, the account holding the tokens.
+	// TransferChecked: the cluster refuses a scale that disagrees with the mint.
 	transfer := token.NewTransferCheckedInstruction(
 		plan.Amount, plan.Decimals,
 		sourceAccount, mint, destinationAccount, sourceKey, nil,
@@ -279,22 +240,14 @@ func sweepInstructions(
 	}
 
 	return []solana.Instruction{
-		// Always, and idempotent: whether the treasury's token account exists
-		// has no durable record and can change; the no-op costs nothing and
-		// the create costs rent the fee ceiling covers.
-		//
-		// ponytail: always paying for the possibility of a create. If the rent
-		// in the ceiling ever matters, ask the node once per (treasury, mint)
-		// and cache it, never per plan.
+		// Always and idempotent: nothing records whether the treasury's account exists; the ceiling covers rent.
 		associatedtokenaccount.NewCreateIdempotentInstruction(
 			treasuryKey, treasuryKey, mint).Build(),
 		transfer,
 	}, nil
 }
 
-// sweepTokenAccount derives one associated token account. Derived, never
-// carried in the plan: an SPL instruction names accounts, so a wrong one sends
-// the right token to the wrong holder while every owner check still passes.
+// Derived, never carried in the plan: a wrong account sends the token to the wrong holder unnoticed.
 func sweepTokenAccount(owner, mint string) (solana.PublicKey, error) {
 	derived, err := AssociatedTokenAccount(owner, mint)
 	if err != nil {

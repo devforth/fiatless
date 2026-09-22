@@ -9,14 +9,9 @@ import (
 	core "fiatless/pkg/proto/tron/core"
 )
 
-// answeringNode is a node that actually answers a broadcast. Every other node
-// fake in this package fails the send -- stubNode returns an error, and the
-// adoption fixture's node is built to be ambiguous -- so the two branches where
-// a node gives a definite answer had never run.
 type answeringNode struct {
 	accepted bool
-	// wire is the exact bytes handed to the network.
-	wire []byte
+	wire     []byte
 }
 
 func (n *answeringNode) NowBlock(context.Context) (*api.BlockExtention, error) {
@@ -31,21 +26,10 @@ func (n *answeringNode) BroadcastRaw(_ context.Context, wire []byte) (bool, stri
 	return n.accepted, "tron-node-1", nil
 }
 
-// Worker.ProcessNext's send callback has three branches -- an error is
-// ambiguous, a true is accepted, a false is rejected -- and the distinction is
-// the whole reason the callback exists: a rejection that was really an unknown
-// admits a SECOND signing of the same withdrawal, which on Tron means paying
-// twice. Only the ambiguous branch had a test, because every node fake in this
-// package fails the send.
 func TestADefiniteAnswerFromTheNodeIsRecordedAsGivenAndTheWireIsTheRecord(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		// accepted is what the node answers.
-		accepted bool
-		// wantWithdrawal, wantAttempt and wantCode are the whole observable
-		// difference between the two branches. A status-only assertion passes on
-		// a lane that recorded the wrong reason, and the reason is what an
-		// operator reads at 3am.
+		name                                  string
+		accepted                              bool
 		wantWithdrawal, wantAttempt, wantCode string
 	}{
 		{
@@ -53,12 +37,7 @@ func TestADefiniteAnswerFromTheNodeIsRecordedAsGivenAndTheWireIsTheRecord(t *tes
 			wantWithdrawal: "broadcast", wantAttempt: "accepted", wantCode: "<null>",
 		},
 		{
-			// Rejected is NOT requeued: this lane broadcasts under HoldInSigning
-			// because a signed Tron transaction carries a reference block and an
-			// expiration, so it can still reach the network by another route.
-			// Only the expiry proof may conclude it never landed. Requeue here
-			// and the withdrawal is signed a second time while the first is
-			// still live -- paying twice.
+			// Not requeued: the signed bytes can still reach the network another way until they expire.
 			name: "the node refused it", accepted: false,
 			wantWithdrawal: "signing", wantAttempt: "rejected", wantCode: "node_rejected",
 		},
@@ -76,8 +55,6 @@ func TestADefiniteAnswerFromTheNodeIsRecordedAsGivenAndTheWireIsTheRecord(t *tes
 				t.Fatalf("withdrawal is %s, want %s", got, test.wantWithdrawal)
 			}
 
-			// The attempt row is the record of what the node said, and the only
-			// place the distinction survives.
 			if got := f.text(t, `
 				SELECT status || ' ' || COALESCE(safe_error_code, '<null>')
 				    || ' ' || COALESCE(provider_reference, '<null>')
@@ -88,9 +65,6 @@ func TestADefiniteAnswerFromTheNodeIsRecordedAsGivenAndTheWireIsTheRecord(t *tes
 					test.wantAttempt+" "+test.wantCode+" tron-node-1")
 			}
 
-			// What went on the wire is byte-for-byte what the database holds as
-			// the record of it. Anything else and the row reconciliation will
-			// match against the chain describes a transaction never sent.
 			var recorded []byte
 			if err := f.db.Raw(`
 				SELECT signed_transaction_bytes FROM signed_transaction_intents

@@ -12,18 +12,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// Node is the network boundary one withdrawal cycle needs.
 type Node interface {
 	Window(ctx context.Context) (BlockhashWindow, error)
 	BlockHeight(ctx context.Context) (uint64, error)
 	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
-	// DestinationAccountRent is what funding the destination's token account
-	// costs, zero when it exists. Only an SPL withdrawal asks.
 	DestinationAccountRent(ctx context.Context, owner, mint string) (int64, error)
 }
 
-// WorkerConfig bounds one worker.
 type WorkerConfig struct {
 	Owner         string
 	NetworkIDs    []uuid.UUID
@@ -56,8 +52,6 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
 }
 
-// ProcessNext claims one withdrawal, signs it against a fresh blockhash, and
-// sends it.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -77,8 +71,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		rent, err = w.node.DestinationAccountRent(
 			ctx, execution.DestinationAddress, execution.Mint)
 		if err != nil {
-			// An operator must tell the two apart from the row: the node could
-			// not be asked (will pass) versus the account is unusable (will not).
+			// Distinct codes: unknown may pass on retry, unusable will not.
 			code := "destination_token_account_unknown"
 			if errors.Is(err, ErrDestinationAccountUnusable) {
 				code = "destination_token_account_unusable"
@@ -104,8 +97,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		})
 	if err != nil {
 		if outbound.IsInsufficientBalance(err) {
-			// A precondition, not a delivery: fail it by name on this attempt
-			// rather than spend the other nine reaching the same answer.
+			// A precondition, not a delivery: fail now rather than retry to the same answer.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
@@ -115,9 +107,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// RecoverExpired resolves one signed withdrawal that never reached `broadcast`.
-// Adoption runs first: a landed transaction is resolved by its own hash and
-// never depends on a timeout.
+// Adoption runs first: a landed transaction is resolved by its hash, never by a timeout.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -139,7 +129,7 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	}
 	ingested, err := w.ingestionHorizon(ctx)
 	if errors.Is(err, ErrStillLive) {
-		// No usable watermark, so nothing about inclusion is knowable yet.
+		// No usable watermark yet.
 		return nil
 	}
 	if err != nil {
@@ -153,9 +143,7 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	return err
 }
 
-// ingestionHorizon states the scanner's slot watermark as a block height. The
-// slot is read first and the node asked about that slot; the other order
-// would measure a height the scanner may not have reached.
+// Slot first, then the node's height at that slot; the other order can overstate the horizon.
 func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error) {
 	slot, err := w.store.IngestedSlot(ctx, w.config.NetworkIDs)
 	if err != nil {
@@ -169,9 +157,7 @@ func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error)
 	return IngestionHorizon{Slot: slot, BlockHeight: height}, nil
 }
 
-// release returns a claim to the queue. RecoverExpired cannot: it joins
-// solana_transaction_intents, and a claim that failed before an intent was
-// written has no row there, while Claim only matches `queued`.
+// Needed because RecoverExpired only sees claims that already wrote an intent.
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
@@ -179,8 +165,6 @@ func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	return nil
 }
 
-// FailUnsignedClaim closes a claimed withdrawal the project cannot cover; the
-// body and the intent refusal are the shared lane's.
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
@@ -192,10 +176,7 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 	return err
 }
 
-// ReleaseClaim returns a claimed withdrawal to the queue after a signing that
-// produced no transaction. It refuses while this claim has an intent: a second
-// signing could then take a fresh blockhash while the first is still
-// includable, and that case belongs to RecoverExpired's proof.
+// Refuses once an intent exists: a re-sign could take a fresh blockhash while the first is still includable.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {

@@ -1,9 +1,4 @@
-// Package solanaoutbound is Solana's durable withdrawal execution lane. A
-// transaction commits to a recentBlockhash the cluster stops accepting after
-// ~150 blocks (about a minute), and there is no nonce, so two signings are two
-// includable transactions; the intent table's insert guard prevents the
-// second. A failed send therefore stays in `signing` until the window closes
-// and the intent is provably dead. Durable nonce accounts are out of scope.
+// Package solanaoutbound signs Solana withdrawals; with no nonce, a failed send waits out its blockhash.
 package solanaoutbound
 
 import (
@@ -20,7 +15,6 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
-// SendOutcome is what a broadcast attempt established.
 type SendOutcome = outbound.SendOutcome
 
 const (
@@ -29,8 +23,6 @@ const (
 	SendAmbiguous = outbound.SendAmbiguous
 )
 
-// RPC is the slice of the node this lane needs. *solanarpc.Client satisfies it,
-// so a signature drift in solana-go breaks the build rather than the wiring.
 type RPC interface {
 	GetLatestBlockhash(
 		ctx context.Context, commitment solanarpc.CommitmentType,
@@ -48,29 +40,20 @@ type RPC interface {
 	) (uint64, error)
 }
 
-// tokenAccountSize is the fixed length of an SPL token account. The cluster is
-// asked for its rent-exempt minimum because that moves with rent parameters.
 const tokenAccountSize = 165
 
-// maxRentLamports bounds what this lane accepts as rent (a token account's
-// minimum is about 2_039_280); solana_transaction_intents_rent_lamports_check
-// refuses more anyway.
 const maxRentLamports = 100_000_000
 
 var _ RPC = (*solanarpc.Client)(nil)
 
-// BlockhashWindow is the expiry a signing commits to.
 type BlockhashWindow struct {
-	// Blockhash is base58, case significant.
+	// Base58, case significant.
 	Blockhash string
-	// LastValidBlockHeight is the height past which no validator accepts the
-	// transaction. It comes from the same call as Blockhash.
+	// Past this height no validator accepts the transaction; read in the same call as Blockhash.
 	LastValidBlockHeight uint64
-	// CurrentHeight is what the cluster reported when the window was taken.
-	CurrentHeight uint64
+	CurrentHeight        uint64
 }
 
-// NodeRPC wraps the cluster client.
 type NodeRPC struct {
 	rpc        RPC
 	commitment solanarpc.CommitmentType
@@ -87,7 +70,6 @@ func NewNodeRPC(rpc RPC, commitment solanarpc.CommitmentType) (*NodeRPC, error) 
 	return &NodeRPC{rpc: rpc, commitment: commitment}, nil
 }
 
-// Window reads the blockhash and its expiry, plus the current height.
 func (n *NodeRPC) Window(ctx context.Context) (BlockhashWindow, error) {
 	latest, err := n.rpc.GetLatestBlockhash(ctx, n.commitment)
 	if err != nil {
@@ -114,7 +96,6 @@ func (n *NodeRPC) Window(ctx context.Context) (BlockhashWindow, error) {
 	}, nil
 }
 
-// BlockHeight is the cluster's current height, for deciding whether a window has closed.
 func (n *NodeRPC) BlockHeight(ctx context.Context) (uint64, error) {
 	return n.rpc.GetBlockHeight(ctx, n.commitment)
 }
@@ -122,15 +103,10 @@ func (n *NodeRPC) BlockHeight(ctx context.Context) (uint64, error) {
 // noBlockRewards keeps the epoch-boundary rewards array out of a height read.
 var noBlockRewards = false
 
-// versionedTransactions admits transactions up to v1 (SIMD-0385), as the
-// canonical source does; a header read carries no transactions, but the node
-// is asked the same way everywhere.
+// Admits transactions up to v1 (SIMD-0385), matching the canonical source.
 var versionedTransactions = solanarpc.MaxSupportedTransactionVersion1
 
-// BlockHeightAt is the block height of the block occupying one slot. Slots and
-// heights are not convertible: a skipped slot advances the slot and not the
-// height. Ingestion tracks slots (chain_blocks.position) while a blockhash
-// expiry is a height, so recovery reads the height out of the block itself.
+// Slots and heights differ (a skipped slot advances only the slot); a blockhash expiry is a height.
 func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error) {
 	block, err := n.rpc.GetBlockWithOpts(ctx, slot, &solanarpc.GetBlockOpts{
 		Encoding:                       solana.EncodingBase64,
@@ -148,17 +124,10 @@ func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error
 	return *block.BlockHeight, nil
 }
 
-// ErrDestinationAccountUnusable means the destination's associated token
-// account exists but cannot be transferred into; retrying cannot fix it.
+// The destination token account exists but cannot receive; retrying cannot fix it.
 var ErrDestinationAccountUnusable = errors.New("Solana destination token account is unusable")
 
-// DestinationAccountRent is what funding the destination's associated token
-// account costs this transaction, and zero when it already exists and is
-// usable. A non-zero answer takes a ledger hold, so a node error is never
-// flattened into zero: not knowing stops the withdrawal. The address is
-// derived, so an occupant is not necessarily usable: a Token-2022 account, a
-// different mint, a different owner, an uninitialised or a frozen account all
-// fail here rather than on chain.
+// Zero only when the account exists and is usable; a node error is never flattened into zero.
 func (n *NodeRPC) DestinationAccountRent(
 	ctx context.Context, owner, mint string,
 ) (int64, error) {
@@ -189,10 +158,7 @@ func (n *NodeRPC) DestinationAccountRent(
 	return int64(rent), nil
 }
 
-// checkTokenAccount refuses anything at the derived address that is not this
-// owner's original-SPL account for this mint, ready to receive. The program is
-// checked first: a Token-2022 account shares the first 165 bytes and decodes
-// plausibly, but carries transfer rules this lane does not implement.
+// Program checked first: a Token-2022 account decodes plausibly but has transfer rules this lane lacks.
 func checkTokenAccount(account *solanarpc.Account, owner, mint string) error {
 	if account.Owner != solana.TokenProgramID {
 		return fmt.Errorf("%w: it belongs to program %s, not the SPL Token program",
@@ -233,7 +199,6 @@ func checkTokenAccount(account *solanarpc.Account, owner, mint string) error {
 	case token.Initialized:
 		return nil
 	case token.Frozen:
-		// The cluster would refuse the transfer after the fee and window were spent.
 		return fmt.Errorf("%w: it is frozen", ErrDestinationAccountUnusable)
 	default:
 		return fmt.Errorf("%w: it is not initialized (state %d)",
@@ -241,11 +206,7 @@ func checkTokenAccount(account *solanarpc.Account, owner, mint string) error {
 	}
 }
 
-// Send broadcasts a base64 transaction and classifies the answer. Rejected and
-// ambiguous both leave the withdrawal in `signing` for the recovery loop to
-// resolve by block height, so the classifier defaults to ambiguous. The one
-// answer it must get right is "already processed": the transaction is in the
-// ledger, and calling it a failure would let recovery sign a second payment.
+// Defaults to ambiguous; "already processed" must count as accepted or recovery would sign a second payment.
 func (n *NodeRPC) Send(ctx context.Context, encoded string) (SendOutcome, string, error) {
 	signature, err := n.rpc.SendEncodedTransaction(ctx, encoded)
 	if err == nil {
@@ -257,8 +218,7 @@ func (n *NodeRPC) Send(ctx context.Context, encoded string) (SendOutcome, string
 	return SendAmbiguous, "", err
 }
 
-// isAlreadyProcessed matches on the message: solana-go's structured preflight
-// error varies by node version while this string is the protocol's own.
+// Matched on the message: solana-go's structured error varies by node version.
 func isAlreadyProcessed(err error) bool {
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "already processed") ||

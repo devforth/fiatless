@@ -6,11 +6,7 @@ import (
 	"testing"
 )
 
-// accepted signs one transaction and sends it with a clean acceptance from the
-// RPC node, which moves the withdrawal to `broadcast`. Acceptance is the node's
-// promise to FORWARD the transaction, not the cluster's promise to include it:
-// under congestion the blockhash ages out first, and the transaction is then
-// dead with the withdrawal still holding every lamport.
+// Acceptance is the node's promise to forward, not the cluster's to include.
 func (f *fixture) accepted(t *testing.T, height, lastValid uint64) PreparedTransaction {
 	t.Helper()
 	execution := f.claim(t)
@@ -31,9 +27,7 @@ func (f *fixture) accepted(t *testing.T, height, lastValid uint64) PreparedTrans
 	return prepared
 }
 
-// spendAttempts leaves the withdrawal with no attempts left. The counter is
-// moved by lowering the ceiling rather than by writing the count: migration 8
-// refuses an attempt count that changes outside a fenced signing claim.
+// Lowers the ceiling: the schema refuses an attempt_count change outside a fenced claim.
 func (f *fixture) spendAttempts(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -48,24 +42,12 @@ func (f *fixture) activeHolds(t *testing.T) string {
 		 WHERE withdrawal_id = ? AND status = 'active'`, f.withdrawalID)
 }
 
-// makeClaimable clears the retry delay a recovery left, so the next claim in
-// the same test sees the row instead of a deferred next_attempt_at.
 func (f *fixture) makeClaimable(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
 		f.withdrawalID)
 }
 
-// TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds.
-//
-// An accepted send the cluster dropped left the withdrawal in `broadcast`
-// forever: settlement needs a confirmed chain transaction, adoption and expiry
-// recovery read `signing` only, and Claim reads `queued`. The principal, the fee
-// and any rent stayed held against a payment that could no longer happen. Once
-// the blockhash has aged out, ingestion has read past it and no chain
-// transaction carries the hash, the transaction is provably dead — the same
-// proof that frees a `signing` row — and with no attempts left the only honest
-// ending is `failed`, holds released.
 func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing.T) {
 	f := newFixture(t)
 	f.accepted(t, 100_000, 100_100)
@@ -90,8 +72,6 @@ func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing
 	if got := f.activeHolds(t); got != "0" {
 		t.Fatalf("active holds = %s after a terminal recovery, want none", got)
 	}
-	// The lifecycle trigger announces the ending; attempt exhaustion is its own
-	// event, not an ordinary failure.
 	if got := f.scalar(t, `
 		SELECT COALESCE(string_agg(event_type, ',' ORDER BY event_type), '<none>')
 		  FROM outbox_events
@@ -100,16 +80,12 @@ func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing
 	`, f.withdrawalID); got != "withdrawal.attempts_exhausted" {
 		t.Fatalf("terminal event = %s, want withdrawal.attempts_exhausted", got)
 	}
-	// Terminal means terminal.
 	if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a failed withdrawal was recovered again: %v", err)
 	}
 }
 
-// TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand pins the proof to
-// the new row kind. Having no attempts left is not evidence about the chain:
-// the blockhash may still be valid, ingestion may not have read the window
-// yet, or the transaction may have landed after all.
+// Having no attempts left is not evidence about the chain.
 func TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 	t.Run("the blockhash is still valid", func(t *testing.T) {
 		f := newFixture(t)
@@ -144,14 +120,12 @@ func TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 		if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
 			t.Fatalf("recovery failed a withdrawal whose transaction landed: %v", err)
 		}
-		// And the schema agrees on its own: the hash is on the chain.
 		err := f.db.Exec(`
 			UPDATE withdrawals
 			   SET status = 'queued', next_attempt_at = clock_timestamp(),
 			       tx_hash = NULL, broadcast_at = NULL, updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'broadcast'`, f.withdrawalID).Error
 		assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
-		// Settlement's, exactly as for any accepted send.
 		if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
 			t.Fatalf("settle: %v", err)
 		}
@@ -161,22 +135,11 @@ func TestADroppedSolanaSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 	})
 }
 
-// TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead.
-//
-// The proof is the same one that frees a `signing` row, and the ending is the
-// one a signing row gets: back to `queued` for a fresh blockhash, holds
-// released. Until version 31 the lifecycle trigger admitted broadcast -> queued
-// only through the XRPL proof, so the lane parked the row with its holds and
-// the customer waited on an operator. Since version 31 the schema admits it
-// through solana_signed_send_is_provably_absent, which reads the same evidence
-// the lane does: the newest canonical block's height against the window, and
-// no chain transaction carrying any of the signed hashes.
 func TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T) {
 	f := newFixture(t)
 	f.accepted(t, 100_000, 100_100)
 
-	// One block short of the window: the lane does not offer the requeue, and
-	// the schema would refuse it if something else did.
+	// One block short: the lane holds, and the schema refuses a manual requeue.
 	if err := f.recover(t, 100_101, 100_099); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("recovery one block short of the horizon = %v, want ErrStillLive", err)
 	}
@@ -214,20 +177,11 @@ func TestADroppedSolanaSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing
 	}
 }
 
-// TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued.
-//
-// A reverted chain transaction is one a reorg dropped. With the window closed
-// it can never be included again, so counting it as "on chain" parked the
-// withdrawal forever: settlement needs a confirmed transaction, and recovery
-// saw the hash and stood down. The Tron lane has said so since its adoption
-// path; the Solana proof now agrees, in the lane and in the schema.
 func TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.accepted(t, 100_000, 100_100)
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
-	// What the reorg walk writes: a reverted row has no inclusion
-	// (ck_chain_transactions_inclusion) and, in count mode, zero confirmations
-	// (ck_chain_transactions_confirmation_state).
+	// Mirrors the reorg walk's write; the inclusion and confirmation CHECKs require these columns.
 	mustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'reverted', reverted_at = clock_timestamp(),
@@ -247,12 +201,7 @@ func TestASolanaSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
 	}
 }
 
-// TestAnExhaustedQueuedSolanaWithdrawalWithDeadIntentsIsClosed.
-//
-// The generic reaper closes exhausted `queued` rows only when nothing was ever
-// signed; a row whose last episode was recovered back to the queue has a signed
-// intent, so the reaper stepped over it and Claim never saw it again. It sat in
-// `queued` forever, terminal to nobody.
+// The generic reaper skips a queued row with a signed intent, so this lane must close it.
 func TestAnExhaustedQueuedSolanaWithdrawalWithDeadIntentsIsClosed(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
@@ -274,14 +223,7 @@ func TestAnExhaustedQueuedSolanaWithdrawalWithDeadIntentsIsClosed(t *testing.T) 
 	}
 }
 
-// TestASolanaRetryIsReleasableAfterARecoveredEpisode.
-//
-// ReleaseClaim refuses while an intent exists, and rightly: requeueing then
-// would sign a second, independently includable transaction. But it counted
-// EVERY intent of the withdrawal, including an earlier episode's — one already
-// proven dead, which is the only way the row got back to `queued`. A retry
-// whose node read failed was then refused, and stranded in `signing` with
-// nothing live for recovery to prove dead.
+// Only this claim's intent blocks ReleaseClaim; an earlier episode's is already proven dead.
 func TestASolanaRetryIsReleasableAfterARecoveredEpisode(t *testing.T) {
 	f := newFixture(t)
 	f.held(t, 100_000, 100_100)
@@ -304,7 +246,6 @@ func TestASolanaRetryIsReleasableAfterARecoveredEpisode(t *testing.T) {
 		t.Fatalf("withdrawal after the release = %q", got)
 	}
 
-	// And the refusal still holds for THIS claim's own committed signing.
 	f.makeClaimable(t)
 	third := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(

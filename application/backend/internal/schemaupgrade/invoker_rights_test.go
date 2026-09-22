@@ -6,20 +6,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// A trigger function declared SECURITY INVOKER runs with the privileges of
-// whoever caused the write. If it calls another function, the WRITER needs
-// EXECUTE on that callee -- not the function's owner. Nothing in the language
-// says so and nothing in the type system checks it: the failure is a 42501 at
-// the moment a lane writes a row, behind a suite that is green because every
-// test writes as fiatless_schema_owner, which owns everything.
-//
-// Migration 24 exists because of exactly this: two helpers carried EXECUTE for
-// a capability role that nothing could assume, so the lane that actually runs
-// -- fiatless_runtime -- could not call them.
-//
-// The pairs are derived from the catalog rather than listed, so a helper
-// extracted out of a trigger body next year is covered on the day it is
-// written.
+// A SECURITY INVOKER trigger runs as the writer, so the writer needs EXECUTE on every callee; the suite
+// writes as the schema owner and would stay green. Pairs are derived from the catalog.
 func TestEveryInvokerTriggerHelperIsExecutableByItsWriters(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
@@ -66,10 +54,7 @@ func TestEveryInvokerTriggerHelperIsExecutableByItsWriters(t *testing.T) {
 			g.Role, g.Table, g.Caller, g.Callee, g.Role)
 	}
 
-	// The query joins four catalogs and could match nothing for a reason that
-	// has nothing to do with privilege -- a renamed column, a changed prokind.
-	// Count the pairs it found at all: if the derivation breaks, the test above
-	// passes vacuously.
+	// Non-vacuity: if the derivation breaks, the check above passes on nothing.
 	var pairs int64
 	if err := db.Raw(`
 		WITH fns AS (

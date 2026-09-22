@@ -17,20 +17,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// splDecimals is deliberately NOT nine. A token amount scaled by the native
-// decimals instead of the mint's own would be four hundred times the payment
-// requested, and a six-decimal fixture is what makes that visible.
+// Deliberately not 9, so a native-decimals scaling bug is visible.
 const splDecimals = 6
 
-// destinationRentLamports is what a cluster reports as the rent-exempt minimum
-// for a 165-byte token account. Written as its own constant so it can never be
-// confused with the fee.
+// The cluster's rent-exempt minimum for a 165-byte token account.
 const destinationRentLamports int64 = 2_039_280
 
-// newSPLFixture provisions a network whose withdrawal is an SPL token.
-//
-// The token account of the destination is NOT part of this fixture: whether it
-// exists is what the node reports, and both answers are exercised.
 func newSPLFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newNetworkFixture(t)
@@ -78,8 +70,6 @@ func newSPLFixture(t *testing.T) *fixture {
 		) VALUES (?, ?::uuid, ?, ?, 'solana_spl', 'atomic_integer', ?, ?::jsonb, 2)`,
 		tokenID, coinID, f.blockchainID, assetKey, splDecimals,
 		string(identity.IdentityJSON()))
-	// Active and withdrawable at revision 2, which is what loadExecution joins
-	// the withdrawal's own allowlist_revision against.
 	mustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
@@ -89,9 +79,7 @@ func newSPLFixture(t *testing.T) *fixture {
 			'{"source":"test"}'::jsonb, now(), now())`,
 		tokenID, f.blockchainID, watermarkSlot)
 
-	// Adopting the revision moves the scanner's checkpoint onto it. Publishing
-	// without adopting is a chain-wide outage in production and, here, a spend
-	// gate that refuses every reservation on the new revision.
+	// Publishing a revision without adopting it makes the spend gate refuse every reservation.
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET allowlist_revision = 2,
 		       updated_at = clock_timestamp()
@@ -116,19 +104,6 @@ func (f *fixture) intentScalar(t *testing.T, column string) string {
 		  FROM solana_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
 }
 
-// TestADisabledAssetIsNotAdmittedForSigning.
-//
-// withdraw_enabled is the operator's stop button, and outbound.ExecutionSource
-// applies it for every chain that shares that statement. Until this test
-// nothing anywhere asserted that it refuses: every other case crosses the
-// predicate in the admitting direction only, so dropping it would have left
-// the whole suite green while a deployment paid out of an asset its operator
-// had closed. The sibling fence, state = 'active', needs no case of its own —
-// ck_chain_asset_states_capabilities refuses a non-active state that still has
-// withdraw_enabled set, so it cannot be reached independently of this one.
-//
-// The assertion names ErrNotAdmitted: "the claim failed" would also pass on a
-// typo in this test's own UPDATE.
 func TestADisabledAssetIsNotAdmittedForSigning(t *testing.T) {
 	f := newSPLFixture(t)
 	mustExec(t, f.db, `
@@ -142,14 +117,6 @@ func TestADisabledAssetIsNotAdmittedForSigning(t *testing.T) {
 	}
 }
 
-// TestAnSPLWithdrawalSignsInTheMintsOwnDecimals.
-//
-// The store used to hardcode standard='native', so a deployment could take SPL
-// deposits — the canonical decoder has parsed them since the scanner landed —
-// and never pay one out. The scaling is the part that has to be right twice: the
-// amount is the WITHDRAWAL ASSET's atomic unit, so 2.5 of a six-decimal token is
-// 2500000. Scaling it by the native nine would sign away four hundred times the
-// payment, and every constraint on the row would still pass.
 func TestAnSPLWithdrawalSignsInTheMintsOwnDecimals(t *testing.T) {
 	f := newSPLFixture(t)
 	execution := f.claim(t)
@@ -164,8 +131,7 @@ func TestAnSPLWithdrawalSignsInTheMintsOwnDecimals(t *testing.T) {
 			execution.AssetDecimals, execution.NativeDecimals)
 	}
 
-	// The destination already holds this mint, so nothing is created and no rent
-	// is spent.
+	// Rent 0: the destination already holds this mint.
 	prepared, err := f.store.PrepareSignedTransaction(
 		context.Background(), execution.Lease, f.signer, f.splRequest(100_000, 100_100, 0))
 	if err != nil {
@@ -182,8 +148,6 @@ func TestAnSPLWithdrawalSignsInTheMintsOwnDecimals(t *testing.T) {
 	if plan.CreateDestinationAccount {
 		t.Fatal("an existing token account was created again")
 	}
-	// The instruction names ACCOUNTS. Signing the owners would move the token to
-	// addresses that hold nothing.
 	source, err := AssociatedTokenAccount(sourcePubkey, f.mint)
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +164,6 @@ func TestAnSPLWithdrawalSignsInTheMintsOwnDecimals(t *testing.T) {
 		t.Fatal("the fixture cannot tell an owner from its token account")
 	}
 
-	// And the durable intent records the token shape, not a lamport one.
 	if got := f.intentScalar(t, "amount_lamports"); got != "<null>" {
 		t.Fatalf("SPL intent carries amount_lamports = %s", got)
 	}
@@ -215,16 +178,7 @@ func TestAnSPLWithdrawalSignsInTheMintsOwnDecimals(t *testing.T) {
 	}
 }
 
-// TestAMissingDestinationTokenAccountIsCreatedAndItsRentIsPosted.
-//
-// A Solana wallet does not hold a token; a separate account derived from
-// (owner, mint) does, and it must be rent-exempt before anything can be sent to
-// it. Creating it costs the treasury roughly four hundred times a signature fee,
-// and that cost cannot ride on the network-fee posting — that one must equal
-// chain_transactions.fee exactly, which is the signature fee alone. Leaving it
-// out entirely is what makes it an unexplained balance drop: the ledger would
-// claim more SOL than the chain holds, by the rent of every account this system
-// has ever opened.
+// Rent is its own posting: the network-fee posting must equal chain_transactions.fee exactly.
 func TestAMissingDestinationTokenAccountIsCreatedAndItsRentIsPosted(t *testing.T) {
 	f := newSPLFixture(t)
 	execution := f.claim(t)
@@ -246,8 +200,6 @@ func TestAMissingDestinationTokenAccountIsCreatedAndItsRentIsPosted(t *testing.T
 		t.Fatalf("intent rent = %s, want the funded amount", got)
 	}
 
-	// Held, not merely intended. Without the hold two withdrawals opening two
-	// accounts can each believe the same lamports are theirs.
 	if got := f.scalar(t, `
 		SELECT COALESCE((SELECT amount::text FROM withdrawal_reservations
 		  WHERE withdrawal_id = ? AND purpose = 'account_rent' AND status = 'active'),
@@ -270,8 +222,6 @@ func TestAMissingDestinationTokenAccountIsCreatedAndItsRentIsPosted(t *testing.T
 		t.Fatalf("withdrawal is %s, want confirmed", got)
 	}
 
-	// Three debits, each naming what it was: the token principal, the signature
-	// fee, and the rent.
 	for _, expected := range []struct{ role, asset, amount string }{
 		{"principal", f.assetID.String(), "2.5"},
 		{"network_fee", f.nativeAssetID.String(), "0.000005"},
@@ -297,19 +247,11 @@ func TestAMissingDestinationTokenAccountIsCreatedAndItsRentIsPosted(t *testing.T
 	}
 }
 
-// TestTheDatabaseRefusesARentPostingNoIntentFunded.
-//
-// Rent is the one settlement amount no chain reports on its own — a payer's
-// native debit is the fee plus the rent as a single number — so the amount here
-// comes from this system's own record rather than from the chain. That makes the
-// evidence tying it to a landed transaction the whole guard, and it is the
-// database's to hold: a rent posting whose amount no intent funded is a debit
-// against a project for money nothing spent.
+// No chain reports rent on its own, so only the landed intent can justify a rent posting.
 func TestTheDatabaseRefusesARentPostingNoIntentFunded(t *testing.T) {
 	f := newSPLFixture(t)
 	execution := f.claim(t)
-	// The destination already had its token account, so this transaction funded
-	// NOTHING: its intent records rent_lamports = 0.
+	// Funds nothing: the intent records rent_lamports = 0.
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(),
 		execution.Lease, f.signer, f.splRequest(100_000, 100_100, 0))
 	if err != nil {
@@ -326,9 +268,6 @@ func TestTheDatabaseRefusesARentPostingNoIntentFunded(t *testing.T) {
 		t.Fatalf("settle: %v", err)
 	}
 
-	// Nothing in this lane writes the posting below; that is the point. The
-	// question is what stops it once something does, and on a money path the
-	// answer has to be the database rather than the worker that chose not to.
 	var nativeAccountID uuid.UUID
 	if err := f.db.Raw(`
 		SELECT id FROM project_asset_accounts
@@ -349,12 +288,6 @@ func TestTheDatabaseRefusesARentPostingNoIntentFunded(t *testing.T) {
 	assertPostgresRefusal(t, err, "23514", "rent settlement requires the landed intent")
 }
 
-// TestASignerRefusesATokenAccountItDoesNotDerive.
-//
-// An SPL instruction names token ACCOUNTS, never owners. A wrong destination
-// account sends the right amount of the right token to somebody else, and every
-// check on the owner addresses still passes — which is why the signer re-derives
-// rather than trusting what it is handed.
 func TestASignerRefusesATokenAccountItDoesNotDerive(t *testing.T) {
 	signer := deterministicSigner(t, 11)
 	mint := solanago.NewWallet().PublicKey().String()
@@ -376,7 +309,6 @@ func TestASignerRefusesATokenAccountItDoesNotDerive(t *testing.T) {
 		t.Fatalf("sign a correctly derived SPL transfer: %v", err)
 	}
 
-	// Somebody else's token account for the same mint.
 	stranger, err := AssociatedTokenAccount(
 		solanago.NewWallet().PublicKey().String(), mint)
 	if err != nil {
@@ -390,11 +322,6 @@ func TestASignerRefusesATokenAccountItDoesNotDerive(t *testing.T) {
 	}
 }
 
-// TestRecoveryStillResolvesAnSPLWithdrawal proves the token shape did not slip
-// out of the one guarantee this chain rests on. Solana has no nonce, so a
-// withdrawal that never landed is only safe to re-sign once its blockhash has
-// aged out and ingestion has read past it — and that reasoning is stated in
-// solana_transaction_intents, which an SPL row populates differently.
 func TestRecoveryStillResolvesAnSPLWithdrawal(t *testing.T) {
 	f := newSPLFixture(t)
 	execution := f.claim(t)
@@ -419,7 +346,6 @@ func TestRecoveryStillResolvesAnSPLWithdrawal(t *testing.T) {
 	if got := f.status(t); got != "queued" {
 		t.Fatalf("withdrawal is %s after recovery, want queued", got)
 	}
-	// Including the rent hold: nothing was funded, so nothing stays reserved.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND status = 'active'

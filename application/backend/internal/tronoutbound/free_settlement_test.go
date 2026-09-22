@@ -6,15 +6,7 @@ import (
 	"time"
 )
 
-// TestAFreeTronWithdrawalSettles.
-//
-// The treasury pays its transfers with staked bandwidth, so a Tron payout
-// ordinarily costs nothing. Settlement posted the fee hold at the fee the
-// scanner recorded and refused a zero as "invalid settled Tron network_fee
-// amount \"0\"" -- eleven cycles in a row on Nile, 2026-09-14, with the
-// withdrawal left in `broadcast` and both holds active. Nothing was charged,
-// so nothing is posted: the principal settles, the fee hold is released as not
-// charged, and the withdrawal confirms.
+// Staked bandwidth makes a transfer free: nothing is charged, so no fee posts and the fee hold is released.
 func TestAFreeTronWithdrawalSettles(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)

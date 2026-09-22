@@ -17,15 +17,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// localSigner is a real secp256k1 key. Using a genuine signature rather than a
-// stub is the point: the builder's last check is that the signature recovers to
-// the expected account, and a stub would not exercise it.
+// A real key: the builder checks the signature recovers to the sender, which a stub cannot exercise.
 type localSigner struct {
 	key     *ecdsa.PrivateKey
 	address string
 	fail    error
-	// mangle corrupts the signature after signing, to exercise the recovery
-	// check without needing a second key.
+	// mangle corrupts the signature, exercising the recovery check without a second key.
 	mangle bool
 }
 
@@ -85,9 +82,6 @@ func baseRequest(t *testing.T, signer *localSigner) Request {
 	}
 }
 
-// TestBuildNativeTransferProducesVerifiableBytes proves the whole signing path:
-// the body hashes to the transaction id, the signature recovers to the sender,
-// and the wire bytes decode back to exactly what was requested.
 func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 	signer := newLocalSigner(t)
 	request := baseRequest(t, signer)
@@ -105,7 +99,6 @@ func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 		t.Fatalf("signature set = %#v", transaction.Signature)
 	}
 
-	// The transaction id must be the hash of the body a node will re-derive.
 	rawBytes, err := proto.Marshal(transaction.RawData)
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +108,6 @@ func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 		t.Fatalf("tx hash = %s, does not match the body hash", signed.TxHash())
 	}
 
-	// The signature must recover to the sender, which is what proves the ledger
-	// is spending an account it controls.
 	if err := verifyRecoveredSender(
 		rederived[:], transaction.Signature[0], signer.Address(),
 	); err != nil {
@@ -143,8 +134,6 @@ func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 	if recipient.String() != request.To {
 		t.Fatalf("recipient = %s, want %s", recipient.String(), request.To)
 	}
-	// A native transfer spends bandwidth, so it must carry no fee limit: a
-	// non-zero one would silently cap something that costs no energy.
 	if transaction.RawData.FeeLimit != 0 {
 		t.Fatalf("native transfer fee limit = %d, want 0", transaction.RawData.FeeLimit)
 	}
@@ -153,7 +142,6 @@ func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 		t.Fatal("signed window differs from the request")
 	}
 
-	// The persisted parameters must describe the same transaction as the bytes.
 	parameters := signed.Parameters()
 	if parameters.AmountSun != "2500000" || parameters.ContractAddress != nil ||
 		parameters.SourceAddress != signer.Address() ||
@@ -167,9 +155,6 @@ func TestBuildNativeTransferProducesVerifiableBytes(t *testing.T) {
 	}
 }
 
-// TestBuildTRC20TransferEncodesTheCall proves a token payout carries the exact
-// ABI call the contract will execute. A wrong recipient or amount here would
-// move the right amount to the wrong place.
 func TestBuildTRC20TransferEncodesTheCall(t *testing.T) {
 	signer := newLocalSigner(t)
 	contract := testAddress(t, 0xaa)
@@ -219,7 +204,6 @@ func TestBuildTRC20TransferEncodesTheCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The TVM word carries the bare 20-byte address with no network prefix.
 	wantRecipient := strings.Repeat("0", 24) + hex.EncodeToString(recipientRaw.Bytes()[1:])
 	if data[8:8+64] != wantRecipient {
 		t.Fatalf("encoded recipient = %s, want %s", data[8:8+64], wantRecipient)
@@ -236,9 +220,6 @@ func TestBuildTRC20TransferEncodesTheCall(t *testing.T) {
 	}
 }
 
-// TestBuildRefusesUnsafeRequests pins every refusal. Each of these would sign a
-// transaction that spends the wrong account, the wrong amount, or that stays
-// valid for longer than the protocol allows.
 func TestBuildRefusesUnsafeRequests(t *testing.T) {
 	signer := newLocalSigner(t)
 	contract := testAddress(t, 0xaa)
@@ -298,9 +279,6 @@ func TestBuildRefusesUnsafeRequests(t *testing.T) {
 	}
 }
 
-// TestBuildRefusesASignatureFromAnotherKey is the check that matters most: a
-// signature that does not recover to the expected sender would be spending an
-// account the ledger does not control.
 func TestBuildRefusesASignatureFromAnotherKey(t *testing.T) {
 	signer := newLocalSigner(t)
 	signer.mangle = true
@@ -311,8 +289,6 @@ func TestBuildRefusesASignatureFromAnotherKey(t *testing.T) {
 	}
 }
 
-// TestBuildPropagatesSignerFailure proves a signer that refuses produces no
-// transaction at all, rather than an unsigned one.
 func TestBuildPropagatesSignerFailure(t *testing.T) {
 	signer := newLocalSigner(t)
 	signer.fail = errors.New("hardware signer unavailable")
@@ -326,9 +302,6 @@ func TestBuildPropagatesSignerFailure(t *testing.T) {
 	}
 }
 
-// TestBuildIsDeterministicExceptForTheSignature proves two builds of the same
-// request describe the same transaction. Tron signatures are not deterministic,
-// but the body — and therefore the transaction id — must be.
 func TestBuildIsDeterministicExceptForTheSignature(t *testing.T) {
 	signer := newLocalSigner(t)
 	request := baseRequest(t, signer)
@@ -358,18 +331,7 @@ func equalBytes(left, right []byte) bool {
 	return true
 }
 
-// TestBuiltContractsCarryTheTypeURLTheNodeUnpacksBy.
-//
-// A node does not read the contract by our `type` enum alone: java-tron's
-// TransactionCapsule.getOwner does Any.unpack(TransferContract.class), and
-// protobuf's unpack refuses when the Any's type_url does not name that message.
-// With no type_url the owner comes back null, the signature has nobody to match,
-// and the node answers SIGERROR -- which is what every Tron withdrawal and sweep
-// on Nile got on 2026-09-14: three signed intents in a row rejected, none ever
-// on chain, a 12 TRX payout closed as attempts_exhausted. Our own decoder reads
-// by `type` and proto.Unmarshal(Value), so every test in this repository
-// round-tripped a contract a node cannot open. anypb.UnmarshalTo applies the
-// same type_url check Java does, so this test is the node's refusal, locally.
+// The node unpacks the contract by its type_url; anypb's UnmarshalTo applies the same check locally.
 func TestBuiltContractsCarryTheTypeURLTheNodeUnpacksBy(t *testing.T) {
 	signer := newLocalSigner(t)
 	native := baseRequest(t, signer)

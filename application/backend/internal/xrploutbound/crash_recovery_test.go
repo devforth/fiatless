@@ -9,16 +9,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// crashLease is short enough to lapse inside a test and long enough for one
-// signing to commit under load. It cannot be shortened after the fact:
-// protect_withdrawal_lease_fence refuses any decrease of a running lease's
-// expiry, which is exactly the fence that stops a second replica from stealing
-// live work — so a crash fixture has to let the clock do it.
+// Must lapse on its own: protect_withdrawal_lease_fence refuses shortening a running lease.
 const crashLease = 3 * time.Second
 
-// claimAndCrash abandons a claimed withdrawal the way a killed process does: the
-// row stays in `signing`, its holds stay active, and its lease runs out with
-// nobody left to release it.
 func (f *fixture) claimAndCrash(t *testing.T, sign bool) PreparedTransaction {
 	t.Helper()
 	execution, err := f.store.Claim(
@@ -38,10 +31,7 @@ func (f *fixture) claimAndCrash(t *testing.T, sign bool) PreparedTransaction {
 	return prepared
 }
 
-// awaitLeaseExpiry waits for the DATABASE to consider the lease expired. Go's
-// clock never decides: the recovery predicate compares lease_expires_at against
-// clock_timestamp(), and an application clock a few milliseconds ahead would
-// make this test pass against a lane that had not yet become eligible.
+// The database's clock decides expiry; an app clock slightly ahead would pass too early.
 func (f *fixture) awaitLeaseExpiry(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -60,8 +50,7 @@ func (f *fixture) awaitLeaseExpiry(t *testing.T) {
 
 func (f *fixture) recover(t *testing.T) error {
 	t.Helper()
-	// No retry delay: a deferred next_attempt_at would make the claim that
-	// follows look like no work at all.
+	// No retry delay, or the claim that follows would see no work.
 	return f.store.Recover(
 		context.Background(), "recovery-1", []uuid.UUID{f.blockchainID}, 0)
 }
@@ -78,13 +67,6 @@ func (f *fixture) status(t *testing.T) string {
 	return f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID)
 }
 
-// TestACrashBeforeSigningIsRecovered.
-//
-// The likeliest crash of all: the claim committed, the signing transaction never
-// did. Nothing was signed, so nothing can ever land — but Claim reads only
-// `queued`, so no lane would look at this row again, and the reaper refuses it
-// too once anything about it looks signed. It would hold the customer's balance
-// forever.
 func TestACrashBeforeSigningIsRecovered(t *testing.T) {
 	f := newFixture(t)
 	f.claimAndCrash(t, false)
@@ -100,23 +82,13 @@ func TestACrashBeforeSigningIsRecovered(t *testing.T) {
 		t.Fatalf("last_error = %q, want %q — which crash it was is only "+
 			"distinguishable here", got, unsignedClaimCode)
 	}
-	// And the lane picks it straight back up.
 	if _, err := f.store.Claim(context.Background(), "worker-2",
 		[]uuid.UUID{f.blockchainID}, 5*time.Minute); err != nil {
 		t.Fatalf("claim the recovered withdrawal: %v", err)
 	}
 }
 
-// TestACrashBetweenSigningAndSubmittingParksUntilSomethingIsProven.
-//
-// This is the state the audit called unrecoverable, and it is the one that must
-// NOT be resolved eagerly. The transaction was signed and may have been sent; a
-// requeue would re-sign, and once the window closed that second signature would
-// carry a new sequence. Two includable transactions, one obligation.
-//
-// So while the evidence is silent the row stays exactly where it is, holds
-// intact — and the moment this deployment has ingested past the window with
-// nothing carrying the hash, it goes back to the queue.
+// A signed, maybe-sent transaction stays parked until ingestion passes its window without it.
 func TestACrashBetweenSigningAndSubmittingParksUntilSomethingIsProven(t *testing.T) {
 	f := newFixture(t)
 	f.claimAndCrash(t, true)
@@ -131,7 +103,6 @@ func TestACrashBetweenSigningAndSubmittingParksUntilSomethingIsProven(t *testing
 		t.Fatalf("active holds = %s, want both kept while the transaction may "+
 			"still be included", got)
 	}
-	// One ledger short of the window is still silence.
 	f.ingestThrough(t, 1019)
 	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery one ledger short = %v, want ErrNothingToRecover", err)
@@ -147,8 +118,6 @@ func TestACrashBetweenSigningAndSubmittingParksUntilSomethingIsProven(t *testing
 	if got := f.activeHolds(t); got != "0" {
 		t.Fatalf("active holds = %s after recovery, want none", got)
 	}
-	// The re-sign the recovery exists to enable: a new sequence, past the old
-	// window, with nothing carrying the old hash.
 	retry := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
 		context.Background(), retry.Lease, f.signer, f.request(8, 1021))
@@ -161,16 +130,6 @@ func TestACrashBetweenSigningAndSubmittingParksUntilSomethingIsProven(t *testing
 	}
 }
 
-// TestACrashAfterSubmittingAdoptsTheTransactionItFinds.
-//
-// The process submitted and died before it could record the outcome. The row
-// says `signing`; the chain says the money left. Nothing in the old lane read
-// the chain for a `signing` row, so the customer was debited nothing, the holds
-// never cleared, and a payment that really happened had no withdrawal attached
-// to it.
-//
-// The hash is exact evidence, so recovery adopts it: the row joins the ordinary
-// path at `broadcast`, where settlement already claims by hash.
 func TestACrashAfterSubmittingAdoptsTheTransactionItFinds(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.claimAndCrash(t, true)
@@ -186,8 +145,6 @@ func TestACrashAfterSubmittingAdoptsTheTransactionItFinds(t *testing.T) {
 		f.withdrawalID); got != prepared.TxHash {
 		t.Fatalf("adopted tx_hash %q, want the signed %q", got, prepared.TxHash)
 	}
-	// Nothing may re-sign it now, and settlement finishes it exactly as if the
-	// submit had been recorded.
 	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
 		t.Fatalf("settle the adopted withdrawal: %v", err)
 	}
@@ -202,12 +159,6 @@ func TestACrashAfterSubmittingAdoptsTheTransactionItFinds(t *testing.T) {
 	}
 }
 
-// TestATefAlreadyParksAndThenSettles is the engine-result half of the same
-// defect, and the reason tefALREADY may not be treated as a rejection.
-//
-// "The same exact transaction has already been applied" means our own hash is
-// landing right now. The old classification called that a rejection, requeued
-// the withdrawal, and left a landed transaction outside settlement entirely.
 func TestATefAlreadyParksAndThenSettles(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -216,7 +167,6 @@ func TestATefAlreadyParksAndThenSettles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	// The real classifier decides, so a regression there fails here too.
 	outcome, err := f.store.Broadcast(context.Background(), prepared, time.Second,
 		func(context.Context, string) (SendOutcome, string, error) {
 			return classifyEngineResult("tefALREADY"), "",
@@ -241,13 +191,7 @@ func TestATefAlreadyParksAndThenSettles(t *testing.T) {
 	}
 }
 
-// TestARequeuedWithdrawalWhoseTransactionLandedIsAdopted.
-//
-// A node may reject a submit and be describing a DIFFERENT copy of it — the
-// duplicate it saw second — while the first is landing. The requeue was already
-// committed by then, so the row sits in `queued` with a transaction on chain,
-// where migration 44 refuses it every further signing and the reaper refuses to
-// close it. Only exact evidence gets it out.
+// A rejection can describe a duplicate copy while the first copy is landing.
 func TestARequeuedWithdrawalWhoseTransactionLandedIsAdopted(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -286,17 +230,7 @@ func TestARequeuedWithdrawalWhoseTransactionLandedIsAdopted(t *testing.T) {
 	}
 }
 
-// TestAdoptionMayOnlyCarryTheHashThatLanded.
-//
-// A withdrawal that was re-signed at the same sequence holds two intents, and at
-// most one of them can be on chain. The transition therefore checks the hash
-// BEING WRITTEN, not merely that some hash of this withdrawal landed: adopting
-// the other one would publish a transaction identity that does not exist, to the
-// merchant and to every downstream reader of the row.
-//
-// This is asserted against the database directly, because the recovery lane
-// selects the landed hash and so could never produce the wrong one — which is
-// exactly the situation in which a rule quietly stops being enforced.
+// Asserted on the database directly: the lane selects the landed hash, so it could never write the wrong one.
 func TestAdoptionMayOnlyCarryTheHashThatLanded(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -311,8 +245,6 @@ func TestAdoptionMayOnlyCarryTheHashThatLanded(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("first broadcast: %v", err)
 	}
-	// A second signature at the same sequence: legal, and mutually exclusive with
-	// the first on chain.
 	retry := f.claim(t)
 	other, err := f.store.PrepareSignedTransaction(
 		context.Background(), retry.Lease, f.signer, f.request(7, 1005))
@@ -325,7 +257,6 @@ func TestAdoptionMayOnlyCarryTheHashThatLanded(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("second broadcast: %v", err)
 	}
-	// The FIRST one is what actually landed.
 	f.observeInclusion(t, landed.TxHash, landed.FeeDrops)
 
 	err = f.db.Exec(`
@@ -339,7 +270,6 @@ func TestAdoptionMayOnlyCarryTheHashThatLanded(t *testing.T) {
 	assertPostgresRefusal(t, err, "23514",
 		"invalid withdrawal status transition queued -> broadcast")
 
-	// And the lane adopts the one that did land.
 	if err := f.recover(t); err != nil {
 		t.Fatalf("adopt the landed transaction: %v", err)
 	}
@@ -349,21 +279,9 @@ func TestAdoptionMayOnlyCarryTheHashThatLanded(t *testing.T) {
 	}
 }
 
-// TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount.
-//
-// The generic reaper refuses any withdrawal with a signed intent, and it is
-// right to: whether a signed transaction can still land is a chain-specific
-// question. On XRPL it has an answer, so this lane closes the row itself —
-// releasing the holds, which is the whole point. Without it, an exhausted signed
-// withdrawal reduces the project's spendable balance permanently.
-//
-// Note what closes it: the absence proof. The attempt count only decides whether
-// the outcome is a requeue or a terminal failure.
 func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 	f := newFixture(t)
-	// The attempt count itself may only move on a fenced claim — the schema says
-	// so — so exhaustion is set up the way an operator would: this withdrawal
-	// gets one delivery attempt, and the claim below spends it.
+	// attempt_count moves only on a fenced claim, so lower max_attempts and let the claim spend it.
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp()
 		 WHERE id = ?`, f.withdrawalID)
@@ -374,8 +292,6 @@ func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 		t.Fatal("the fixture did not actually spend the withdrawal's last attempt")
 	}
 
-	// Exhausted, but nothing yet proves the transaction did not land. Closing it
-	// here would abandon a payment that may still be in flight.
 	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("exhaustion without proof = %v, want ErrNothingToRecover", err)
 	}
@@ -402,17 +318,11 @@ func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 		t.Fatalf("active holds = %s after closure, want none — a hold on a "+
 			"terminal withdrawal reduces spendable balance forever", got)
 	}
-	// Terminal means terminal: the loop does not pick it up again.
 	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("second recovery pass = %v, want ErrNothingToRecover", err)
 	}
 }
 
-// TestAQueuedWithdrawalWithAttemptsLeftIsNotTouched.
-//
-// Recovery must not compete with the lane. A queued withdrawal that still has
-// attempts is ordinary work, and requeueing it every cycle would be a busy loop
-// that keeps resetting the backoff the retry policy just set.
 func TestAQueuedWithdrawalWithAttemptsLeftIsNotTouched(t *testing.T) {
 	f := newFixture(t)
 	f.park(t)
@@ -429,9 +339,7 @@ func TestAQueuedWithdrawalWithAttemptsLeftIsNotTouched(t *testing.T) {
 	}
 }
 
-// TestALiveLeaseIsLeftAlone. An unexpired lease means a worker may be between
-// its submit and its record; taking the row from it would invalidate the fencing
-// token it is about to write with, and the submit's outcome would be lost.
+// A live lease may be a worker between its submit and its record.
 func TestALiveLeaseIsLeftAlone(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -449,18 +357,7 @@ func TestALiveLeaseIsLeftAlone(t *testing.T) {
 	}
 }
 
-// TestARevertedTransactionIsNotALanding.
-//
-// Adoption joins chain_transactions on the exact signed hash. Without a state
-// filter a REVERTED row satisfies that join, so the withdrawal would follow a
-// transaction that is not on the chain into `broadcast`, and settlement would
-// then work from it.
-//
-// On XRPL this row should be unreachable at all: a validated ledger is final,
-// which is why this lane never rewinds one. That is precisely why the filter
-// belongs here rather than being assumed away — if the scanner ever writes it,
-// the truthful outcome is that the withdrawal stays put and an operator looks,
-// not that the lane quietly adopts a contradiction.
+// Unreachable on XRPL (validated ledgers are final), but a reverted row must still never be adopted.
 func TestARevertedTransactionIsNotALanding(t *testing.T) {
 	f := newFixture(t)
 	execution := f.claim(t)
@@ -476,8 +373,7 @@ func TestARevertedTransactionIsNotALanding(t *testing.T) {
 		t.Fatalf("broadcast: %v", err)
 	}
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
-	// The confirmation counters travel with the state: the schema refuses a
-	// reverted row that still claims its confirmations.
+	// The schema refuses a reverted row that still claims its confirmations.
 	mustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'reverted', reverted_at = now(),
@@ -490,9 +386,7 @@ func TestARevertedTransactionIsNotALanding(t *testing.T) {
 		 WHERE blockchain_id = ? AND tx_hash = ?`,
 		f.blockchainID, prepared.TxHash)
 
-	// Recovery must find nothing to adopt. It may legitimately do nothing at
-	// all, or requeue if absence is provable — what it must NOT do is treat the
-	// reverted row as the transaction landing.
+	// Doing nothing or requeueing are both fine; adopting the reverted row is not.
 	_ = f.recover(t)
 	if got := f.status(t); got == "broadcast" {
 		t.Fatal("a reverted transaction was adopted as a landing")

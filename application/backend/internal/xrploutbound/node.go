@@ -1,11 +1,4 @@
-// Package xrploutbound is XRPL's durable withdrawal execution lane.
-//
-// The account Sequence makes two signings mutually exclusive, and
-// LastLedgerSequence makes a signed transaction provably dead once the chain
-// validates past it, so xrpl_transaction_intents_validate admits a new intent
-// only at the same sequence or once the previous one is provably absent. What
-// the chain cannot say is which happened when the node never answered: such a
-// send parks in `broadcast` and Recover resolves it against the ingested chain.
+// Package xrploutbound signs XRPL withdrawals; an unanswered send parks until Recover resolves it.
 package xrploutbound
 
 import (
@@ -22,25 +15,17 @@ import (
 	"strings"
 )
 
-// maxResponseBytes bounds one reply. account_info and submit are small; a
-// response beyond this is a misconfigured endpoint, not an XRPL node.
 const maxResponseBytes = 4 << 20
 
-// SendOutcome is what a broadcast attempt established.
 type SendOutcome = outbound.SendOutcome
 
 const (
-	SendAccepted = outbound.SendAccepted
-	SendRejected = outbound.SendRejected
-	// SendAmbiguous resolves against the chain: the transaction appears in a
-	// validated ledger, or the ingested chain passes its LastLedgerSequence
-	// without it. Until then a re-sign could be included alongside it.
+	SendAccepted  = outbound.SendAccepted
+	SendRejected  = outbound.SendRejected
 	SendAmbiguous = outbound.SendAmbiguous
 )
 
-// NodeRPC speaks rippled's JSON-RPC directly. The xrpl-go client builds its own
-// context and sleeps between retries, so a cancelled operation could not abort
-// an in-flight call.
+// Raw JSON-RPC: the xrpl-go client ignores cancellation and sleeps between retries.
 type NodeRPC struct {
 	url    string
 	client *http.Client
@@ -57,21 +42,16 @@ func NewNodeRPC(url string, client *http.Client) (*NodeRPC, error) {
 	return &NodeRPC{url: strings.TrimRight(url, "/"), client: client}, nil
 }
 
-// AccountState is what a signing needs to know about the sending account, read
-// in one account_info call so no two fields describe different moments.
+// Read in one account_info call so no two fields describe different moments.
 type AccountState struct {
 	// Sequence is the next sequence number this account will accept.
-	Sequence uint32
-	// ValidatedLedger is the base for LastLedgerSequence.
+	Sequence        uint32
 	ValidatedLedger uint32
-	// BalanceDrops and OwnerCount are the reserve inputs: an account may only
-	// spend down to base + owner_count * increment.
+	// Reserve inputs: an account may only spend down to base + owner_count * increment.
 	BalanceDrops int64
 	OwnerCount   int64
 }
 
-// AccountState reads the account's next sequence, its reserve inputs, and the
-// validated ledger index.
 func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountState, error) {
 	var reply struct {
 		Result struct {
@@ -86,8 +66,7 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 			Validated          bool   `json:"validated"`
 		} `json:"result"`
 	}
-	// The current ledger is still open, so a sequence read from it may be stale
-	// by signing time; ask for the validated one.
+	// The current ledger is still open; read the validated one.
 	if err := n.call(ctx, "account_info", map[string]any{
 		"account": address, "ledger_index": "validated",
 	}, &reply); err != nil {
@@ -110,8 +89,7 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 	}
 	balance, err := strconv.ParseInt(strings.TrimSpace(reply.Result.AccountData.Balance), 10, 64)
 	if err != nil || balance < 0 {
-		// Never default to zero: zero reads as "entirely reserve", refuses every
-		// payment, and looks exactly like an empty treasury.
+		// Never default to zero: it would look exactly like an empty treasury.
 		return AccountState{}, fmt.Errorf(
 			"XRPL account %s reported an unreadable balance %q",
 			address, reply.Result.AccountData.Balance)
@@ -126,15 +104,13 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 	}, nil
 }
 
-// NetworkReserve is the network's current reserve parameters, in drops. They
-// are amendable, so they are read rather than hardcoded.
+// Amendable, so read from the node rather than hardcoded.
 type NetworkReserve struct {
 	BaseDrops      int64
 	IncrementDrops int64
 }
 
-// NetworkReserve reads the reserve parameters from server_state, which reports
-// drops as integers; server_info reports XRP as a float.
+// server_state, not server_info: it reports drops as integers, not XRP as a float.
 func (n *NodeRPC) NetworkReserve(ctx context.Context) (NetworkReserve, error) {
 	var reply struct {
 		Result struct {
@@ -159,8 +135,6 @@ func (n *NodeRPC) NetworkReserve(ctx context.Context) (NetworkReserve, error) {
 	}, nil
 }
 
-// TrustLine is one account's trust line for one issued currency, as the node
-// reports it.
 type TrustLine struct {
 	// Present distinguishes "no such line" from a line with a zero limit.
 	Present bool
@@ -171,14 +145,11 @@ type TrustLine struct {
 	Frozen     bool
 	PeerFrozen bool
 	// Authorized matters only on an issuer that sets RequireAuth.
-	Authorized bool
-	// ObservedLedger is the validated ledger the answer came from.
+	Authorized     bool
 	ObservedLedger uint32
 }
 
-// TrustLine reads one account's line to one issuer for one currency. The peer
-// parameter scopes the query: by currency alone, another issuer's currency of
-// the same name would match.
+// Scoped by peer: by currency alone, another issuer's same-named currency would match.
 func (n *NodeRPC) TrustLine(
 	ctx context.Context, address, currency, issuer string,
 ) (TrustLine, error) {
@@ -216,15 +187,13 @@ func (n *NodeRPC) TrustLine(
 		return TrustLine{}, errors.New("XRPL account_lines reported no ledger index")
 	}
 	if len(reply.Result.Marker) > 0 {
-		// A marker means a partial answer, and a partial answer without the line
-		// reads exactly like the line not existing.
+		// A marker means a partial answer, which would read exactly like a missing line.
 		return TrustLine{}, fmt.Errorf(
 			"XRPL account_lines for %s peer %s is paginated; the answer is partial",
 			address, issuer)
 	}
 	for _, line := range reply.Result.Lines {
-		// Exact comparison: addresses are case-significant base58 and a
-		// currency's ASCII bytes are its identity.
+		// Exact: addresses are case-significant and a currency's bytes are its identity.
 		if line.Account != issuer || line.Currency != currency {
 			continue
 		}
@@ -237,14 +206,8 @@ func (n *NodeRPC) TrustLine(
 	return TrustLine{Present: false, ObservedLedger: ledger}, nil
 }
 
-// classifyEngineResult maps rippled's engine_result onto what the lane may do
-// next. Only a definite "never applied, never will" is rejected, because a
-// requeue re-signs at a new sequence and two includable transactions pay twice.
-// tesSUCCESS and terQUEUED are live, and tec* is in a validated ledger with its
-// sequence consumed and fee burned, so all are accepted. tefALREADY and
-// tefPAST_SEQ may describe our own earlier submit, other ter* may still apply,
-// tel* is one server's local failure, and an unknown code proves nothing, so
-// all are ambiguous. The remaining tef* and tem* are rejected.
+// Only a definite never-applied result is rejected: a requeue re-signs, and two live transactions pay twice.
+// tec* consumed the sequence and fee; tefALREADY and tefPAST_SEQ may be our own earlier submit.
 func classifyEngineResult(code string) SendOutcome {
 	switch {
 	case code == "tesSUCCESS", code == "terQUEUED":
@@ -261,7 +224,6 @@ func classifyEngineResult(code string) SendOutcome {
 	}
 }
 
-// Submit broadcasts a signed transaction blob and classifies the answer.
 func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string, error) {
 	var reply struct {
 		Result struct {
@@ -282,8 +244,6 @@ func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string,
 	if outcome == SendAccepted {
 		return outcome, hash, nil
 	}
-	// The error carries the engine code so the attempt row records which result
-	// produced the outcome.
 	return outcome, hash, fmt.Errorf("XRPL submit was %s: %s (%s)",
 		outcome, code, reply.Result.EngineMessage)
 }
@@ -313,8 +273,7 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("XRPL %s returned HTTP %s", method, response.Status)
 	}
-	// A command-level failure arrives inside a 200 with status "error", so the
-	// body has to be inspected rather than the status trusted.
+	// rippled reports command failures inside a 200 with status "error".
 	var status struct {
 		Result struct {
 			Status       string `json:"status"`
@@ -335,8 +294,7 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 	return nil
 }
 
-// NormalizeHash converts rippled's uppercase bare hex into the 0x-prefixed
-// lowercase spelling every chain here stores and the hash CHECKs enforce.
+// rippled's uppercase bare hex to the 0x-prefixed lowercase spelling the hash CHECKs enforce.
 func NormalizeHash(hash string) string {
 	trimmed := strings.ToLower(strings.TrimSpace(hash))
 	if trimmed == "" {

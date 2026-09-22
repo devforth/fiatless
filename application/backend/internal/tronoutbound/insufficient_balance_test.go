@@ -7,23 +7,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt.
-//
-// The reservation fence refuses a withdrawal the project's confirmed balance
-// cannot cover (SQLSTATE 23514, "insufficient confirmed project asset balance
-// for reservation"). Until 2026-09-14 this lane answered that refusal exactly
-// like a node outage -- release the claim as "signing_failed" and try again --
-// so a 12 TRX payout on a fresh install spent six of its ten attempts in two
-// minutes, showed "queued" to the API consumer the whole time, and was about
-// to be closed as attempts_exhausted with no mention of money. The EVM lane
-// had classified the same fence since it was written. A balance the project
-// does not have is not a delivery that failed: the withdrawal fails at once,
-// by name, on its first and only attempt, and its holds are released.
 func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 	fixture := newAdoptionFixture(t)
-	// The fixture posts 100 TRX to the project and queues 2.5. The withdrawal
-	// is immutable once queued, so take the money away instead: a 100 TRX
-	// debit posting nets the project's confirmed balance to zero.
+	// The queued withdrawal is immutable, so drain the balance instead: a debit per credit nets it to zero.
 	debitAudit := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO audit_events (

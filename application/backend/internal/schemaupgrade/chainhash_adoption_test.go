@@ -12,35 +12,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// chainhashAdoption is how far pkg/chainhash has actually been adopted, family
-// by family, and it is the list a reviewer maintains.
-//
-// The package declares a native spelling for all five families. Version 18
-// delivered Tron's, and the direction is right: a stored hash an operator can
-// paste into Tronscan costs nothing at every other boundary. But the other
-// three families never converted, and for a while a migration header said they
-// had ("pkg/chainhash is now that writer for every family"). Believing it broke
-// the Solana sweep lane inside one editing session: a hash validator rewritten
-// as a loop over chainhash.Protocols started refusing the 0x-hex signature
-// Solana actually stores.
-//
-// `stored` is what the database enforces today. Where it differs from
-// chainhash.TransactionPattern, the family has not converted, and converting it
-// means: change the entry in pkg/chainhash, change this table, change that
-// family's CHECK, and purge-and-rescan the rows whose event and observation
-// keys embed the old spelling -- the recipe version 18 followed.
+// Which families store pkg/chainhash's spelling. Converting one means changing pkg/chainhash, this
+// table and the family's CHECK, then purging and rescanning rows whose keys embed the old spelling.
 var chainhashAdoption = []struct {
-	protocol chainhash.Protocol
-	// The table and constraint that name exactly this family, which is where
-	// version 18 decided a strict per-family regex belongs.
+	protocol          chainhash.Protocol
 	table, constraint string
-	// The regex the database enforces, as a literal. Equal to
-	// chainhash.TransactionPattern(protocol) exactly when the family has
-	// converted.
-	stored string
-	// Why it has not converted, for the three that have not. Empty when the
-	// family is converted and `stored` therefore matches the package.
-	why string
+	stored            string
+	why               string
 }{
 	{
 		protocol:   chainhash.Tron,
@@ -72,21 +50,10 @@ var chainhashAdoption = []struct {
 		why: "internal/historybackfill/bitcoin/adapter.go bareHash() says outright that " +
 			"\"the canonical scanner stores 0x-prefixed hashes on every chain\"",
 	},
-	// EVM has no per-family intent table -- evm_sweep_signed_transaction_intents
-	// IS the EVM one, by name and history -- so its anchor is the EVM arm of
-	// that shared table's CHECK, which version 20 wrote. It is asserted
-	// separately below because the constraint text carries the other families'
-	// fallback as well.
+	// EVM is checked below: its CHECK on the shared intent table also carries other families' arms.
 }
 
-// TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces.
-//
-// Two directions, and the second is the one that matters. Forwards: a family
-// listed as converted must have a CHECK that agrees with pkg/chainhash, so the
-// two cannot drift apart silently. Backwards: a family listed as NOT converted
-// must still disagree -- because the day somebody converts one, this test fails
-// and tells them to move it, which is the only way a half-finished conversion
-// stops being invisible.
+// Both ways: a converted family must match pkg/chainhash, and an unconverted one must still differ.
 func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	db := testutil.NewPostgresDB(t)
@@ -135,9 +102,6 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 		t.Errorf("unconverted families = %q, want %q", got, want)
 	}
 
-	// EVM's anchor is the arm version 20 wrote on the shared intent table. It
-	// must be chainhash's EVM pattern, because that arm is the only format
-	// guard the EVM sweep has.
 	declared, ok := chainhash.TransactionPattern(chainhash.EVM)
 	if !ok {
 		t.Fatal("pkg/chainhash no longer declares an EVM pattern")
@@ -149,9 +113,6 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 	}
 }
 
-// constraintRegexes returns every regex literal a CHECK compares against, read
-// from the live catalog rather than from the migration text that was supposed to
-// produce it.
 func constraintRegexes(t *testing.T, db *gorm.DB, constraint string) []string {
 	t.Helper()
 	var definition string

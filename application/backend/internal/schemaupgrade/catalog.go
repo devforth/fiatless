@@ -1,13 +1,7 @@
-// Package schemaupgrade holds the migration-stream equivalence tests: a
-// database upgraded through the historical migration files must end up with
-// the same schema as one installed fresh from the frozen baseline (migrations
-// 1-8); later versions are forward evolution and out of scope. Test-only.
+// Package schemaupgrade tests that an upgraded database matches a fresh install of the frozen baseline.
 package schemaupgrade
 
-// catalogProbe is one comparison dimension: each query returns one text column
-// and the test compares the two databases' sorted result sets verbatim.
-// Everything is read from pg_catalog, never from migration SQL text, which
-// hides what is live (CREATE OR REPLACE, column- vs table-level CHECK, defaults).
+// Read from pg_catalog, never migration text, which hides what is live (CREATE OR REPLACE, defaults).
 type catalogProbe struct {
 	name  string
 	query string
@@ -31,8 +25,7 @@ SELECT 'COLUMN|' || c.relname || '|' || a.attname || '|' ||
  WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','p')
    AND a.attnum > 0 AND NOT a.attisdropped`},
 
-	// Ordinal position is how a repair betrays itself: ADD COLUMN lands at the
-	// end of the table while a fresh install has the column in the middle.
+	// A repair's ADD COLUMN lands last, while a fresh install has the column in the middle.
 	{"column order", `
 SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
   FROM pg_class c
@@ -41,15 +34,8 @@ SELECT 'COLUMNORDER|' || c.relname || '|' || a.attnum::text || '|' || a.attname
  WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','p')
    AND a.attnum > 0 AND NOT a.attisdropped`},
 
-	// A view's body, which "relations" and "columns" do not see: a WHERE clause
-	// can change with the name and output columns unchanged, and CREATE OR
-	// REPLACE hides an in-place edit. pg_get_viewdef renders the parse tree, so
-	// two views that mean the same thing print identically. reloptions are in
-	// the same row because pg_get_viewdef omits them and they are semantics:
-	// security_invoker is a privilege boundary, check_option validates writes.
-	// Accepted gaps: the whitespace collapse also flattens whitespace inside
-	// quoted literals (no view body has one); only schema public is compared;
-	// a materialised view's populated state is not, since REFRESH toggles it.
+	// pg_get_viewdef omits reloptions, yet security_invoker and check_option are semantics.
+	// Gaps: whitespace in quoted literals is flattened; a matview's populated state is not compared.
 	{"view definitions", `
 SELECT 'VIEWDEF|' || c.relname || '|' ||
        btrim(regexp_replace(pg_get_viewdef(c.oid, true), '\s+', ' ', 'g')) ||
@@ -59,8 +45,7 @@ SELECT 'VIEWDEF|' || c.relname || '|' ||
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND c.relkind IN ('v','m')`},
 
-	// pg_get_constraintdef prints the normalized CHECK body, so this compares
-	// what the constraint MEANS, not how the migration spelled it.
+	// pg_get_constraintdef prints the normalized body: what the constraint means, not how it was spelled.
 	{"constraints", `
 SELECT 'CONSTRAINT|' || COALESCE(rel.relname, '') || '|' || con.conname || '|' ||
        con.contype::text || '|' || pg_get_constraintdef(con.oid) ||
@@ -70,8 +55,7 @@ SELECT 'CONSTRAINT|' || COALESCE(rel.relname, '') || '|' || con.conname || '|' |
   LEFT JOIN pg_class rel ON rel.oid = con.conrelid
  WHERE n.nspname = 'public'`},
 
-	// Foreign-key match/action types are omitted by pg_get_constraintdef when
-	// they are the default.
+	// pg_get_constraintdef omits default FK match and action types.
 	{"foreign key match and actions", `
 SELECT 'FKMATCH|' || con.conname || '|' || con.confmatchtype::text || '|' ||
        con.confupdtype::text || '|' || con.confdeltype::text
@@ -94,8 +78,7 @@ SELECT 'TRIGGER|' || c.relname || '|' || t.tgname || '|' || pg_get_triggerdef(t.
   JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND NOT t.tgisinternal`},
 
-	// The full definition, newlines flattened so a failure prints one line per
-	// function. This is where an unrepaired guard body shows up.
+	// Newlines flattened so a failure prints one line per function.
 	{"functions", `
 SELECT 'FUNCTION|' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')|' ||
        replace(pg_get_functiondef(p.oid), E'\n', ' ~ ')
@@ -138,8 +121,7 @@ SELECT 'SCHEMAGRANT|' || n.nspname || '|' ||
             AS a(grantor, grantee_oid, privilege_type, is_grantable)
  WHERE n.nspname = 'public'`},
 
-	// Default privileges live on the role, not on any object, so nothing else
-	// catches them.
+	// Default privileges live on the role, not on any object, so nothing else catches them.
 	{"default privileges", `
 SELECT 'DEFACL|' || COALESCE(pg_get_userbyid(d.defaclrole), '?') || '|' ||
        d.defaclobjtype::text || '|' ||
@@ -147,8 +129,7 @@ SELECT 'DEFACL|' || COALESCE(pg_get_userbyid(d.defaclrole), '?') || '|' ||
   FROM pg_default_acl d
  CROSS JOIN LATERAL aclexplode(d.defaclacl) AS a(grantor, grantee_oid, privilege_type, is_grantable)`},
 
-	// No sequence probe: every key is a UUID, so pg_sequence is empty. The
-	// "relations" probe includes relkind 'S', so a future sequence is noticed.
+	// No sequence probe: every key is a UUID; "relations" includes relkind 'S' to notice a future one.
 
 	{"comments", `
 SELECT 'COMMENT|' || c.relname || '|' || COALESCE(a.attname, '') || '|' || d.description
@@ -158,10 +139,7 @@ SELECT 'COMMENT|' || c.relname || '|' || COALESCE(a.attname, '') || '|' || d.des
   LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid AND d.objsubid > 0
  WHERE n.nspname = 'public'`},
 
-	// A seed that differs between the two streams is a data divergence no schema
-	// probe can see; created_at and updated_at are stamped at apply time. This
-	// used to read the seeded default project; admin_roles' security_admin row
-	// is what carries seeded content now.
+	// Seed data no schema probe sees; timestamps are left out because they are stamped at apply time.
 	{"seeded rows", `
 SELECT 'SEED|admin_roles|' || r.name || '|' || r.permissions::text
   FROM public.admin_roles r

@@ -17,20 +17,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestTheDatabaseRefusesATokenAccountDestination.
-//
-// The API used to promise `destination.type=token_account`: "this address is
-// already the derived token account, send straight to it". Nothing downstream
-// ever read the discriminator — the outbound loader derives the associated
-// token account from (destination_address, mint) unconditionally — so an address
-// supplied as a token account became the OWNER SEED of a different derivation,
-// and the tokens landed in the associated token account OF a token account. That
-// address is one nobody named and nobody controls.
-//
-// Every other check still passes on that path, which is why the refusal has to
-// be the schema rather than a validator: the address is a valid 32-byte key, the
-// mint is allowlisted, the signer re-derives and agrees with itself, and the
-// cluster happily creates the account and credits it.
+// A token account supplied as the owner would derive an account nobody controls.
 func TestTheDatabaseRefusesATokenAccountDestination(t *testing.T) {
 	f := newSPLFixture(t)
 	err := f.db.Exec(`
@@ -45,28 +32,14 @@ func TestTheDatabaseRefusesATokenAccountDestination(t *testing.T) {
 		f.blockchainID, f.assetID, destinationPubkey).Error
 	assertPostgresRefusal(t, err, "23514", "withdrawals_destination_type_check")
 
-	// The two owner spellings both remain admissible: `address` for native SOL
-	// and everything on the other chains, `wallet_owner` for a Solana token.
+	// Both owner spellings stay admissible: `address` generally, `wallet_owner` for a Solana token.
 	for _, destinationType := range []string{"address", "wallet_owner"} {
 		f.seedWithdrawalOf(t, f.assetID, 2, destinationPubkey, "1", destinationType)
 	}
 }
 
-// TestSolanaSignsTheFullU64AtomicRange.
-//
-// The store used to refuse any atomic amount that did not fit an int64, half of
-// what the protocol states. The justification was about LAMPORTS — a u64 of them
-// is eighteen times the supply of SOL — and it does not transfer to tokens: an
-// SPL mint's decimals is a u8 and its supply is its own business, and migration
-// 59's CHECK admits `token_amount <= u64max` precisely because that is the
-// protocol's width.
-//
-// The failure was not merely a refusal, either. Claim loads inside its own
-// claiming transaction, so the error rolled the claim back — attempt_count and
-// all — and the withdrawal was re-claimed, re-failed and re-rolled-back forever.
 func TestSolanaSignsTheFullU64AtomicRange(t *testing.T) {
-	// Stated in the mint's own six decimals, so the fixture cannot pass by
-	// accident on a native scaling.
+	// In the mint's six decimals, so a native (9) scaling cannot pass by accident.
 	for name, atomic := range map[string]uint64{
 		"one past MaxInt64": math.MaxInt64 + 1,
 		"MaxUint64":         math.MaxUint64,
@@ -75,9 +48,6 @@ func TestSolanaSignsTheFullU64AtomicRange(t *testing.T) {
 			f := newSPLFixture(t)
 			display := atomicToDisplay(atomic, splDecimals)
 			f.replaceWithdrawal(t, display)
-			// Funded for real. The hold is refused unless the confirmed balance
-			// covers it, and a hardcoded balance would prove nothing about the
-			// amount actually being carried.
 			f.credit(t, f.assetID, display)
 
 			execution := f.claim(t)
@@ -91,7 +61,6 @@ func TestSolanaSignsTheFullU64AtomicRange(t *testing.T) {
 			if f.signer.seen.Amount != atomic {
 				t.Fatalf("signed amount = %d, want %d", f.signer.seen.Amount, atomic)
 			}
-			// And the durable intent carries it exactly, not a truncation.
 			if got := f.intentScalar(t, "token_amount"); got != strconv.FormatUint(atomic, 10) {
 				t.Fatalf("intent token_amount = %s, want %d", got, atomic)
 			}
@@ -99,8 +68,7 @@ func TestSolanaSignsTheFullU64AtomicRange(t *testing.T) {
 	}
 }
 
-// atomicToDisplay writes an atomic integer as the display amount the withdrawal
-// row carries, without ever building the value in a float.
+// Never via a float: these amounts exceed float64 precision.
 func atomicToDisplay(atomic uint64, decimals int) string {
 	digits := strconv.FormatUint(atomic, 10)
 	if len(digits) <= decimals {
@@ -109,14 +77,6 @@ func atomicToDisplay(atomic uint64, decimals int) string {
 	return digits[:len(digits)-decimals] + "." + digits[len(digits)-decimals:]
 }
 
-// TestAnUnsignableAmountIsParkedRatherThanSpun.
-//
-// One past a u64 is genuinely unsignable: a Solana instruction carries a u64 and
-// nothing wider exists to put in it. So this is still refused — but DURABLY.
-// Rolling the claim back would restore the row to exactly the state it was
-// claimed from, and the same withdrawal would be claimed again on the very next
-// cycle, forever, never exhausting its attempts and starving everything queued
-// behind it.
 func TestAnUnsignableAmountIsParkedRatherThanSpun(t *testing.T) {
 	f := newSPLFixture(t)
 	// 18446744073709551616 atomic units at six decimals: one past a u64.
@@ -128,8 +88,6 @@ func TestAnUnsignableAmountIsParkedRatherThanSpun(t *testing.T) {
 		t.Fatalf("claim of an unsignable amount = %v, want a refusal", err)
 	}
 
-	// The claim COMMITTED: the attempt is counted, the row is back in the queue
-	// behind a delay, and the reason is legible.
 	if got := f.scalar(t, `
 		SELECT status || ' attempts=' || attempt_count::text || ' ' ||
 		       COALESCE(last_error, '<nothing recorded>')
@@ -137,19 +95,12 @@ func TestAnUnsignableAmountIsParkedRatherThanSpun(t *testing.T) {
 	`, f.withdrawalID); got != "queued attempts=1 withdrawal_not_admitted_for_signing" {
 		t.Fatalf("parked row = %q, want one counted attempt back in the queue", got)
 	}
-	// And it is not immediately re-claimable, so the lane does not spin on it.
 	if _, err := f.store.Claim(context.Background(), "worker-2",
 		[]uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, ErrNoWork) {
 		t.Fatalf("a parked withdrawal was claimable again at once: %v", err)
 	}
 }
 
-// TestAnUnusableDestinationStopsTheLaneBeforeSigning.
-//
-// The preflight only matters if it runs BEFORE the signature. The fake node
-// below refuses to answer any other question, so a lane that took a blockhash
-// first or signed anyway fails here rather than in review — and the withdrawal
-// is left saying which of the two destination problems it hit.
 func TestAnUnusableDestinationStopsTheLaneBeforeSigning(t *testing.T) {
 	f := newSPLFixture(t)
 	node := &fakeNode{rentErr: fmt.Errorf("%w: it is frozen", ErrDestinationAccountUnusable)}
@@ -178,10 +129,6 @@ func TestAnUnusableDestinationStopsTheLaneBeforeSigning(t *testing.T) {
 	}
 }
 
-// ── The destination account preflight ──────────────────────────────────────
-
-// tokenAccountData is the original SPL token account layout, written out rather
-// than produced by a helper so the offsets this lane depends on are visible.
 func tokenAccountData(mint, owner solana.PublicKey, state token.AccountState) []byte {
 	raw := make([]byte, tokenAccountSize)
 	copy(raw[0:32], mint[:])
@@ -189,12 +136,10 @@ func tokenAccountData(mint, owner solana.PublicKey, state token.AccountState) []
 	binary.LittleEndian.PutUint64(raw[64:72], 1_000_000) // amount held
 	// [72:76] delegate COption tag = none, [76:108] delegate.
 	raw[108] = byte(state)
-	// [109:113] is_native COption tag = none, [113:121] reserve.
-	// [121:129] delegated amount, [129:133] close-authority tag = none.
+	// [109:133] is_native, reserve, delegated amount, close authority: all none/zero.
 	return raw
 }
 
-// fakeRPC answers the two calls the preflight makes and nothing else.
 type fakeRPC struct {
 	RPC
 	account  *solanarpc.Account
@@ -224,11 +169,6 @@ func accountAt(program solana.PublicKey, data []byte) *solanarpc.Account {
 	}
 }
 
-// TestTheDestinationAccountPreflightReadsWhatIsActuallyThere.
-//
-// The address is DERIVED, so finding something at it proves only that it is
-// occupied. Existence was the entire old check, and every case below is a way
-// for the derivation to be occupied by something the transfer must not touch.
 func TestTheDestinationAccountPreflightReadsWhatIsActuallyThere(t *testing.T) {
 	owner := solana.NewWallet().PublicKey()
 	mint := solana.NewWallet().PublicKey()

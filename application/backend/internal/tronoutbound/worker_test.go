@@ -44,9 +44,6 @@ func (stubSigner) Sign([]byte) ([]byte, error) {
 	return nil, errors.New("stub signer does not sign")
 }
 
-// TestNewWorkerRefusesUnsafeConfiguration pins the relationships that would let
-// two signed transactions for one withdrawal be live at the same time, or that
-// would sign against a hold the ledger never placed.
 func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	store, node, signer := &Store{}, stubNode{}, stubSigner{}
 
@@ -93,9 +90,6 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	}
 }
 
-// TestReferenceBlockRequiresCompleteEvidence proves a partial block is refused.
-// Signing against a reference the node did not fully describe would bind the
-// transaction to a fork this process cannot name.
 func TestReferenceBlockRequiresCompleteEvidence(t *testing.T) {
 	complete := &api.BlockExtention{
 		Blockid:     make([]byte, 32),
@@ -108,8 +102,6 @@ func TestReferenceBlockRequiresCompleteEvidence(t *testing.T) {
 	if reference.Number != 42 || len(reference.ID) != 32 {
 		t.Fatalf("reference = %#v", reference)
 	}
-	// The copy must be independent: a later mutation of the node's response
-	// cannot be allowed to change what was signed.
 	complete.Blockid[0] = 0xFF
 	if reference.ID[0] == 0xFF {
 		t.Fatal("reference block aliases the node response")
@@ -141,9 +133,6 @@ func TestReferenceBlockRequiresCompleteEvidence(t *testing.T) {
 	}
 }
 
-// TestBroadcastRawRefusesUnusableBytes proves the node adapter never puts
-// something on the network that this process could not parse, and never
-// reports a send it did not make.
 func TestBroadcastRawRefusesUnusableBytes(t *testing.T) {
 	ctx := context.Background()
 	disconnected := NewNodeRPC(nil)

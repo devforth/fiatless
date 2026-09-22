@@ -14,10 +14,7 @@ import (
 	"github.com/gagliardetto/solana-go/programs/token"
 )
 
-// The two on-chain instruction discriminators this lane emits. They are written
-// as literals because they are the wire protocol: reading them back out of the
-// same constructor that produced them would make the assertion circular, which
-// is exactly how the first attempt's "crash proof" managed to prove nothing.
+// Literal wire discriminators: reading them from the same constructor would be circular.
 const (
 	systemTransferDiscriminator uint32 = 2
 	tokenTransferCheckedOpcode  byte   = 12
@@ -42,21 +39,12 @@ func newSweepKey(t *testing.T) *KeySigner {
 	return signer
 }
 
-// decodedSweep is what an independent reader can see in the broadcast bytes.
 type decodedSweep struct {
 	transaction *solanago.Transaction
 	message     []byte
 }
 
-// decodeSweep parses the wire bytes back into a transaction, WITHOUT reference
-// to the plan or the builder.
-//
-// This is the whole point of this file. Two mutations of the first attempt's
-// builder passed its entire suite -- doubling the SPL amount, and swapping the
-// source and destination token accounts -- because nothing ever decoded the
-// instruction it built. A test that re-derives the expected transaction with the
-// same code that produced it cannot catch a builder bug; it can only catch a
-// serialiser bug.
+// Decodes without the plan or the builder: re-deriving with the builder's code catches nothing.
 func decodeSweep(t *testing.T, signed SignedSweep) decodedSweep {
 	t.Helper()
 	transaction, err := solanago.TransactionFromDecoder(
@@ -71,8 +59,6 @@ func decodeSweep(t *testing.T, signed SignedSweep) decodedSweep {
 	return decodedSweep{transaction: transaction, message: message}
 }
 
-// instructionFor finds the single instruction addressed to one program, and
-// resolves its account indexes to real pubkeys.
 func (d decodedSweep) instructionFor(
 	t *testing.T, program solanago.PublicKey,
 ) (data []byte, accounts []solanago.PublicKey) {
@@ -103,7 +89,6 @@ func (d decodedSweep) instructionFor(
 	return data, accounts
 }
 
-// TestANativeSweepMovesTheStatedLamportsFromSourceToTreasury decodes the money.
 func TestANativeSweepMovesTheStatedLamportsFromSourceToTreasury(t *testing.T) {
 	treasury, source := newSweepKey(t), newSweepKey(t)
 	signed, err := BuildSignedSweep(treasury, source, SweepPlan{
@@ -125,13 +110,11 @@ func TestANativeSweepMovesTheStatedLamportsFromSourceToTreasury(t *testing.T) {
 		t.Fatalf("the instruction is system opcode %d, not Transfer (%d)",
 			opcode, systemTransferDiscriminator)
 	}
-	// THE AMOUNT, read out of the bytes that will be broadcast.
 	if amount := binary.LittleEndian.Uint64(data[4:12]); amount != solanaSweepLamports {
 		t.Fatalf("the transaction moves %d lamports, the plan says %d",
 			amount, solanaSweepLamports)
 	}
-	// THE DIRECTION. System transfer names funding account first, recipient
-	// second. Backwards, this would pay the deposit wallet out of the treasury.
+	// A system transfer names the funding account first, then the recipient.
 	if len(accounts) != 2 {
 		t.Fatalf("a system transfer names 2 accounts, got %d", len(accounts))
 	}
@@ -147,13 +130,6 @@ func TestANativeSweepMovesTheStatedLamportsFromSourceToTreasury(t *testing.T) {
 	assertSweepIdentity(t, signed, decoded, treasury, source)
 }
 
-// TestAnSPLSweepMovesTheStatedTokensBetweenTheDerivedAccounts is the one the
-// first attempt could not have passed.
-//
-// An SPL instruction names ACCOUNTS, not owners. A swapped pair sends the right
-// token, in the right amount, to the wrong holder -- and every assertion about
-// the OWNER addresses still passes, because the owners never appear in the
-// transfer instruction at all.
 func TestAnSPLSweepMovesTheStatedTokensBetweenTheDerivedAccounts(t *testing.T) {
 	treasury, source := newSweepKey(t), newSweepKey(t)
 	mint := solanago.NewWallet().PublicKey().String()
@@ -172,10 +148,6 @@ func TestAnSPLSweepMovesTheStatedTokensBetweenTheDerivedAccounts(t *testing.T) {
 	decoded := decodeSweep(t, signed)
 
 	data, accounts := decoded.instructionFor(t, token.ProgramID)
-	// The same constant the sweep schema's calldata length is written against.
-	// ck_evm_sweep_erc20_plan_legs_kind_shape admits 10 or 68 bytes for a token
-	// leg, so a different SPL encoding here would make every Solana token plan
-	// fail its INSERT with a constraint name and no explanation.
 	if len(data) != SPLTransferInstructionDataLength {
 		t.Fatalf("a TransferChecked is %d bytes of data, got %d",
 			SPLTransferInstructionDataLength, len(data))
@@ -184,21 +156,15 @@ func TestAnSPLSweepMovesTheStatedTokensBetweenTheDerivedAccounts(t *testing.T) {
 		t.Fatalf("the instruction is token opcode %d, not TransferChecked (%d)",
 			data[0], tokenTransferCheckedOpcode)
 	}
-	// THE AMOUNT.
 	if amount := binary.LittleEndian.Uint64(data[1:9]); amount != solanaSweepTokenAmount {
 		t.Fatalf("the transaction moves %d token units, the plan says %d",
 			amount, solanaSweepTokenAmount)
 	}
-	// THE SCALE. TransferChecked makes the cluster re-derive this from the mint
-	// and refuse a mismatch, so a wrong value here is a transaction that fails on
-	// chain rather than one that moves the wrong amount -- but it still costs the
-	// window and the fee.
 	if data[9] != solanaSweepMintDecimals {
 		t.Fatalf("the transaction declares %d decimals, the mint has %d",
 			data[9], solanaSweepMintDecimals)
 	}
 
-	// THE ACCOUNTS, derived here independently of the builder.
 	sourceAccount := mustDeriveTokenAccount(t, source.Address(), mint)
 	treasuryAccount := mustDeriveTokenAccount(t, treasury.Address(), mint)
 	if sourceAccount == treasuryAccount {
@@ -223,10 +189,6 @@ func TestAnSPLSweepMovesTheStatedTokensBetweenTheDerivedAccounts(t *testing.T) {
 		}
 	}
 
-	// The treasury's token account is created in the same transaction, so a mint
-	// this treasury has never held before does not need a separate provisioning
-	// step. Idempotent: an account that appeared between planning and inclusion
-	// is a no-op rather than a failure that wastes the whole blockhash window.
 	createData, createAccounts := decoded.instructionFor(
 		t, associatedtokenaccount.ProgramID)
 	if len(createData) != 1 || createData[0] != 1 {
@@ -249,9 +211,6 @@ func TestAnSPLSweepMovesTheStatedTokensBetweenTheDerivedAccounts(t *testing.T) {
 	assertSweepIdentity(t, signed, decoded, treasury, source)
 }
 
-// assertSweepIsPaidByTheTreasury proves the no-funding-leg design in the bytes:
-// the fee payer is the treasury, the deposit wallet still authorises, and both
-// signatures verify against the message actually serialised.
 func assertSweepIsPaidByTheTreasury(
 	t *testing.T, decoded decodedSweep, treasury, source *KeySigner,
 ) {
@@ -264,8 +223,6 @@ func assertSweepIsPaidByTheTreasury(
 		t.Fatalf("the transaction carries %d signatures, want %d",
 			len(decoded.transaction.Signatures), solanaSweepSignatureCount)
 	}
-	// Account key zero IS the fee payer on Solana. That is what makes the whole
-	// design work: the treasury pays for a transfer it does not authorise.
 	if decoded.transaction.Message.AccountKeys[0].String() != treasury.Address() {
 		t.Fatalf("the fee payer is %s, want the treasury %s",
 			decoded.transaction.Message.AccountKeys[0], treasury.Address())
@@ -286,15 +243,10 @@ func assertSweepIsPaidByTheTreasury(
 	}
 }
 
-// assertSweepIdentity checks the two facts the durable evidence is keyed on.
 func assertSweepIdentity(
 	t *testing.T, signed SignedSweep, decoded decodedSweep, treasury, source *KeySigner,
 ) {
 	t.Helper()
-	// The identity must be the FIRST signature in this deployment's one 0x-hex
-	// spelling. Base58 -- which is how the RPC reports it -- would be a second
-	// spelling of one identity, and a sweep stored that way could never join the
-	// chain_transactions row for the transaction it actually sent.
 	want := "0x" + strings.ToLower(hexOf(decoded.transaction.Signatures[0][:]))
 	if signed.TxHash() != want {
 		t.Fatalf("the recorded identity is %q, want %q", signed.TxHash(), want)
@@ -305,10 +257,6 @@ func assertSweepIdentity(
 	}
 
 	identity := signed.ProtocolIdentity()
-	// from_address is the AUTHORITY. The signed-intent trigger compares it to the
-	// address the lane allocated, and the lane allocates against the wallet the
-	// money leaves -- so a fee payer here would make every Solana sweep fail its
-	// own custody check.
 	if identity["from_address"] != source.Address() {
 		t.Errorf("protocol identity from_address is %v, want the deposit wallet %s",
 			identity["from_address"], source.Address())
@@ -330,8 +278,6 @@ func assertSweepIdentity(
 	}
 }
 
-// TestASweepRefusesWhatItCannotHonour covers the refusals that keep a bad plan
-// from ever reaching a key.
 func TestASweepRefusesWhatItCannotHonour(t *testing.T) {
 	treasury, source := newSweepKey(t), newSweepKey(t)
 	valid := SweepPlan{
@@ -378,12 +324,6 @@ func TestASweepRefusesWhatItCannotHonour(t *testing.T) {
 	}
 }
 
-// TestASweepRefusesASignerThatSignsSomethingElse proves the builder verifies
-// what it is handed.
-//
-// A signer returning bytes for a different message would otherwise produce a
-// transaction the cluster rejects on arrival, after the plan, the fee hold and
-// the blockhash window have all been spent, with an error naming nothing.
 func TestASweepRefusesASignerThatSignsSomethingElse(t *testing.T) {
 	treasury, source := newSweepKey(t), newSweepKey(t)
 	_, err := BuildSignedSweep(treasury, wrongMessageSigner{source}, SweepPlan{

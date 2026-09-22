@@ -10,10 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// broadcastAccepted runs the lane to `broadcast`, which is where a tec-class
-// result also arrives: node.go maps tec to SendAccepted deliberately, because
-// tec CONSUMED THE SEQUENCE and nothing may re-sign against it. So the send that
-// produces a failed inclusion is, correctly, an accepted one.
+// A tec result is an accepted send: it consumed the sequence, so nothing may re-sign against it.
 func (f *fixture) broadcastAccepted(t *testing.T) PreparedTransaction {
 	t.Helper()
 	execution := f.claim(t)
@@ -31,15 +28,6 @@ func (f *fixture) broadcastAccepted(t *testing.T) PreparedTransaction {
 	return prepared
 }
 
-// TestATecClassXRPLResultDoesNotPay is the money-path defect this lane shipped
-// with.
-//
-// Settlement claimed on `transaction.succeeded IS NOT NULL`, which is TRUE for
-// succeeded = FALSE. A tec result is validated into a ledger, burns the fee,
-// consumes the sequence and moves no XRP — and it settled exactly as a
-// tesSUCCESS did. The customer was debited the full principal for a payment that
-// never arrived, and the withdrawal reached `confirmed`, which the lifecycle
-// trigger makes terminal and immutable. Nothing downstream could undo it.
 func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.broadcastAccepted(t)
@@ -49,10 +37,6 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 		t.Fatalf("settle the failed XRPL withdrawal: %v", err)
 	}
 
-	// Terminal, and it says why. failure_retryable is FALSE because `failed` is
-	// immutable — nothing may re-queue this row — and because the sequence this
-	// payment consumed is gone: any further attempt is a new payment decision,
-	// not a resumption of this one.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawals
 		 WHERE id = ? AND status = 'failed'
@@ -63,7 +47,6 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 		t.Fatal("the failed payment did not end failed with a stated reason")
 	}
 
-	// The principal is the customer's again; the fee is really gone.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND purpose = 'principal' AND status = 'released'
@@ -85,7 +68,6 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 		t.Fatal("a hold stayed active, which permanently reduces spendable balance")
 	}
 
-	// NOTHING was posted against the principal. This is the whole defect.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM project_asset_postings
 		 WHERE withdrawal_id = ? AND role = 'principal'
@@ -124,23 +106,16 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 			"must be spendable again", spendable, want)
 	}
 
-	// And the lane moves on. A row it can neither settle nor fail would be
-	// claimed on every cycle forever, which is the shape a livelock takes here.
 	if err := f.store.SettleNext(
 		context.Background(), "settler-1"); !errors.Is(err, ErrNothingToSettle) {
 		t.Fatalf("second settlement pass = %v, want ErrNothingToSettle", err)
 	}
-	// Nor does recovery take it: a tec transaction is ON the chain, so the
-	// absence proof can never hold, and `failed` is not `broadcast` either.
 	if err := f.store.Recover(context.Background(), "recovery-1",
 		[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery pass = %v, want ErrNothingToRecover", err)
 	}
 }
 
-// TestASuccessfulXRPLPaymentStillSettlesUnchanged is the other half. The failure
-// branch is only safe if it is a branch — a guard that also changes the
-// successful path has replaced one money bug with another.
 func TestASuccessfulXRPLPaymentStillSettlesUnchanged(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.broadcastAccepted(t)
@@ -168,9 +143,6 @@ func TestASuccessfulXRPLPaymentStillSettlesUnchanged(t *testing.T) {
 		t.Fatal("a successful payment did not debit its principal")
 	}
 
-	// And the merchant is told, by the transition itself, what was paid. XRPL
-	// wrote no withdrawal lifecycle event at all before migration 98: a
-	// customer's payout landed and the only record was a status column.
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM outbox_events
 		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text

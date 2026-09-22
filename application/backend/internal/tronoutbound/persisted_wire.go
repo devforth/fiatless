@@ -19,13 +19,9 @@ import (
 
 const maxPersistedSignedTransactionWireBytes = 1 << 20
 
-// ErrPersistedTransactionEvidence is returned when persisted evidence is
-// incomplete, malformed, or inconsistent. It carries no decode or signer
-// detail: corrupt bytes are exactly what must not be echoed into a log.
+// Carries no decode or signer detail: corrupt bytes must not be echoed into a log.
 var ErrPersistedTransactionEvidence = errors.New("invalid persisted Tron transaction evidence")
 
-// PersistedSignedTransactionEvidence is the secret-free evidence a durable row
-// holds about one signed Tron transaction.
 type PersistedSignedTransactionEvidence struct {
 	WireBytes        []byte
 	TxHash           string
@@ -33,13 +29,7 @@ type PersistedSignedTransactionEvidence struct {
 	ProtocolIdentity map[string]any
 }
 
-// VerifyPersistedSignedTransaction re-derives a persisted Tron transaction
-// from its bytes and refuses any disagreement: the SHA-256 must cover the
-// bytes, the id must be the hash of the decoded raw_data, the signature must
-// recover to the expected address, and the decoded contract must match the
-// stored identity. Shared by the withdrawal and sweep lanes. Only the low two
-// bytes of the reference block number are in the signed bytes, so the caller
-// supplies the number and only those bytes are verified.
+// Only the low two bytes of the reference block number are signed, so the caller supplies the number.
 func VerifyPersistedSignedTransaction(
 	evidence PersistedSignedTransactionEvidence,
 	expectedSourceAddress string,
@@ -68,14 +58,12 @@ func VerifyPersistedSignedTransaction(
 	if decoded.RawData == nil || len(decoded.Signature) != 1 {
 		return SignedTransaction{}, ErrPersistedTransactionEvidence
 	}
-	// Re-marshalled rather than reusing a stored digest: that is what proves
-	// the id belongs to these bytes.
+	// Re-marshalled, not a stored digest: that is what proves the id belongs to these bytes.
 	rawBytes, err := proto.Marshal(decoded.RawData)
 	if err != nil {
 		return SignedTransaction{}, ErrPersistedTransactionEvidence
 	}
-	// The body hash is the id and what was signed; the wire hash is the
-	// integrity digest SHA256() returns.
+	// The body hash is the id and what was signed; SHA256() is the wire digest.
 	bodyDigest := sha256.Sum256(rawBytes)
 	if tronHash(bodyDigest[:]) != evidence.TxHash {
 		return SignedTransaction{}, ErrPersistedTransactionEvidence
@@ -96,18 +84,14 @@ func VerifyPersistedSignedTransaction(
 		return SignedTransaction{}, ErrPersistedTransactionEvidence
 	}
 	return SignedTransaction{
-		wire:   wire,
-		txHash: evidence.TxHash,
-		// The wire digest, already verified against evidence.SHA256.
+		wire:       wire,
+		txHash:     evidence.TxHash,
 		digest:     sha256.Sum256(wire),
 		parameters: parameters,
 		identity:   identity,
 	}, nil
 }
 
-// decodeTronTransactionBody reads the body back into the Parameters and
-// identity the builder would have produced. Only the two contract types the
-// builder emits are accepted.
 func decodeTronTransactionBody(
 	raw *core.TransactionRaw,
 	expectedSourceAddress string,
@@ -120,8 +104,6 @@ func decodeTronTransactionBody(
 	if len(raw.RefBlockBytes) != 2 || len(raw.RefBlockHash) != 8 {
 		return Parameters{}, nil, errors.New("Tron body reference block is malformed")
 	}
-	// Only the low two bytes of the height are in the body; see
-	// VerifyPersistedSignedTransaction.
 	if expectedRefBlockNumber < 0 {
 		return Parameters{}, nil, errors.New("Tron reference block number is negative")
 	}
@@ -162,7 +144,6 @@ func decodeTronTransactionBody(
 		if body.Amount <= 0 {
 			return Parameters{}, nil, errors.New("Tron transfer amount is not positive")
 		}
-		// A native transfer spends bandwidth; the builder never sets a fee limit on one.
 		if raw.FeeLimit != 0 {
 			return Parameters{}, nil, errors.New("a native Tron transfer carries a fee limit")
 		}
@@ -215,9 +196,7 @@ func decodeTronTransactionBody(
 	)
 }
 
-// decodeTRC20TransferData reverses trc20TransferData: the recipient is the
-// trailing 20 bytes with the 0x41 prefix put back, the encoder's 21-vs-20 byte
-// trap in reverse.
+// The recipient is the trailing 20 bytes with the 0x41 prefix put back.
 func decodeTRC20TransferData(data []byte) (string, *big.Int, error) {
 	selector, err := hex.DecodeString(trc20TransferSelector)
 	if err != nil {
@@ -231,7 +210,6 @@ func decodeTRC20TransferData(data []byte) (string, *big.Int, error) {
 		return "", nil, errors.New("TRC-20 calldata is not a transfer")
 	}
 	addressWord := data[len(selector) : len(selector)+32]
-	// Non-zero padding means the word was never a left-padded address.
 	for _, b := range addressWord[:12] {
 		if b != 0 {
 			return "", nil, errors.New("TRC-20 recipient word is not a padded address")
@@ -248,9 +226,7 @@ func decodeTRC20TransferData(data []byte) (string, *big.Int, error) {
 	return recipient, amount, nil
 }
 
-// sameTronProtocolIdentity compares two identity documents by value: the
-// persisted one has been through JSON, so its numbers are float64 while the
-// derived ones are int64, and DeepEqual would report every replay as corrupt.
+// By value: the persisted document went through JSON, so its numbers are float64, not int64.
 func sameTronProtocolIdentity(derived, persisted map[string]any) bool {
 	if len(persisted) != len(derived) {
 		return false
@@ -268,9 +244,7 @@ func sameIdentityValue(left, right any) bool {
 	return identityValueString(left) == identityValueString(right)
 }
 
-// identityValueString renders a value canonically. float64 gets %.0f because
-// %v on a large float yields scientific notation; millisecond epochs are exact
-// in float64.
+// %.0f for float64: %v prints large values in scientific notation; millisecond epochs are exact.
 func identityValueString(value any) string {
 	switch typed := value.(type) {
 	case string:
@@ -287,17 +261,11 @@ func identityValueString(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
-// tronHash spells a Tron transaction id the way Tron itself does -- bare
-// lowercase hex -- and canonicalTronTransactionHash asks whether a stored value
-// is already exactly that. Both defer to pkg/chainhash, which is also where the
-// database CHECK's regex comes from, so the signer and the constraint cannot
-// disagree about what a Tron hash looks like.
+// Bare lowercase hex, as Tron spells it; pkg/chainhash also backs the database CHECK's regex.
 func tronHash(raw []byte) string {
 	normalized, err := chainhash.Transaction(chainhash.Tron, hex.EncodeToString(raw))
 	if err != nil {
-		// Unreachable for a sha256 digest, which is always 32 bytes and never
-		// all zero for a real transaction body; an empty string fails the
-		// equality checks above rather than storing a half-formed hash.
+		// Unreachable for a sha256 digest; an empty id fails every comparison instead of being stored.
 		return ""
 	}
 	return normalized

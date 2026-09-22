@@ -9,16 +9,6 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// TestAnIncludedButFailedTronTransactionDoesNotPay is the money-path defect this
-// lane shipped with.
-//
-// Settlement claimed on `transaction.succeeded IS NOT NULL`, which is TRUE for
-// succeeded = FALSE. A contractRet of REVERT or OUT_OF_ENERGY is a transaction
-// that entered a block, burned its bandwidth and energy, and moved nothing — and
-// it settled exactly as a successful transfer did. The customer was debited the
-// full principal for a payment that never arrived, and the withdrawal reached
-// `confirmed`, which the lifecycle trigger makes terminal and immutable. Nothing
-// downstream could undo it.
 func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
@@ -33,9 +23,6 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		t.Fatalf("settle the failed Tron withdrawal: %v", err)
 	}
 
-	// Terminal, and it says why. failure_retryable is FALSE because `failed` is
-	// immutable — nothing may re-queue this row, so advertising a retry would be
-	// a lie the schema itself refuses to honour.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM withdrawals
 		 WHERE id = ? AND status = 'failed'
@@ -46,7 +33,6 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		t.Fatal("the failed transfer did not end failed with a stated reason")
 	}
 
-	// The principal is the customer's again; the fee is really gone.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND purpose = 'principal' AND status = 'released'
@@ -68,7 +54,6 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		t.Fatal("a hold stayed active, which permanently reduces spendable balance")
 	}
 
-	// NOTHING was posted against the principal. This is the whole defect.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM project_asset_postings
 		 WHERE withdrawal_id = ? AND role = 'principal'
@@ -86,8 +71,7 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		t.Fatalf("posted fee %s, want the fee actually burned %s", postedFee, want)
 	}
 
-	// The balance the treasury may now spend: seeded 100 TRX, charged the fee
-	// only. The account, not the install, is the key the database itself uses.
+	// Seeded 100 TRX, charged the fee only; keyed by account, as the database does.
 	var spendable decimal.Decimal
 	if err := fixture.db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)
@@ -108,17 +92,12 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 			"must be spendable again", spendable, want)
 	}
 
-	// And the lane moves on. A row it can neither settle nor fail would be
-	// claimed on every cycle forever, which is the shape a livelock takes here.
 	if err := fixture.store.SettleNext(
 		context.Background(), "settler-1"); !errors.Is(err, ErrNothingToSettle) {
 		t.Fatalf("second settlement pass = %v, want ErrNothingToSettle", err)
 	}
 }
 
-// TestASuccessfulTronTransactionStillSettlesUnchanged is the other half. The
-// failure branch is only safe if it is a branch — a guard that also changes the
-// successful path has replaced one money bug with another.
 func TestASuccessfulTronTransactionStillSettlesUnchanged(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, time.Minute)
@@ -152,9 +131,6 @@ func TestASuccessfulTronTransactionStillSettlesUnchanged(t *testing.T) {
 		t.Fatal("a successful transfer did not debit its principal")
 	}
 
-	// And the merchant is told, by the transition itself, what was paid. Tron
-	// wrote no withdrawal lifecycle event at all before migration 98: a
-	// customer's payout landed and the only record was a status column.
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM outbox_events
 		 WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text

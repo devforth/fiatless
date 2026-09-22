@@ -9,20 +9,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrTrustLineRefused means an issued-currency payment cannot be made; it is
-// returned before the signing key is touched. Such a payment does not bounce:
-// it is included, burns its fee and delivers nothing, on every retry. The
-// reason code names the operator's job (provision, unfreeze, authorize, raise a
-// limit, fund the reserve).
+// Such a payment does not bounce: it is included, burns its fee and delivers nothing.
 var ErrTrustLineRefused = errors.New("XRPL issued currency cannot be paid")
 
-// ErrReserveUnmet means the source account's spendable XRP does not cover the
-// fee. A separate sentinel because the fix is XRP, not the trust line: an
-// account can hold a good IOU balance and still be unable to move it.
+// Separate from ErrTrustLineRefused: the fix is XRP, not the trust line.
 var ErrReserveUnmet = errors.New("XRPL account cannot fund the transaction fee")
 
-// The refusal codes xrpl_trust_line_refusal returns, restated so a caller can
-// branch on one without matching prose.
+// The codes xrpl_trust_line_refusal returns.
 const (
 	RefusalNotProvisioned      = "trust_line_is_not_provisioned"
 	RefusalIssuerFroze         = "trust_line_is_frozen_by_the_issuer"
@@ -34,11 +27,7 @@ const (
 	RefusalNotIssuedCurrency   = "asset_is_not_an_xrpl_issued_currency"
 )
 
-// checkIssuedPayment refuses an issued-currency payment that cannot succeed,
-// before anything is signed. It asks the same SQL functions the
-// xrpl_transaction_intents_validate trigger asks, so the rule has one copy;
-// this call is the early exit that keeps the key unused and gives the operator
-// the reason.
+// The intent trigger's own SQL checks, run early so the key stays unused and the reason is named.
 func checkIssuedPayment(tx *gorm.DB, execution Execution, feeDrops int64) error {
 	if !execution.IsIssued() {
 		return nil
@@ -58,8 +47,7 @@ func checkIssuedPayment(tx *gorm.DB, execution Execution, feeDrops int64) error 
 		return fmt.Errorf("read the XRPL source account reserve: %w", err)
 	}
 	if spendable == nil {
-		// NULL is "never observed", not "zero"; an unobserved account must not
-		// read as solvent.
+		// NULL means never observed; an unobserved account must not read as solvent.
 		return fmt.Errorf("%w: %s has no observed XRP reserve state",
 			ErrReserveUnmet, execution.SourceAddress)
 	}
@@ -87,8 +75,6 @@ func refuseTrustLine(
 		ErrTrustLineRefused, role, address, *refusal)
 }
 
-// TrustLineObservation is one account's trust line for one issued asset, as the
-// node reports it.
 type TrustLineObservation struct {
 	BlockchainID   uuid.UUID
 	Address        string
@@ -101,9 +87,7 @@ type TrustLineObservation struct {
 	ObservedLedger uint32
 }
 
-// RecordTrustLine persists one observation, moving forward only. A line the
-// node does not report is recorded as a zero limit and balance, not as no row:
-// "not there" and "never looked" are different facts.
+// Moves forward only; a missing line arrives as zero limit and balance, never as no row.
 func (s *Store) RecordTrustLine(ctx context.Context, observation TrustLineObservation) error {
 	if s == nil || s.db == nil || ctx == nil {
 		return ErrInvalidStore
@@ -133,13 +117,10 @@ func (s *Store) RecordTrustLine(ctx context.Context, observation TrustLineObserv
 	if result.Error != nil {
 		return fmt.Errorf("record the XRPL trust line: %w", result.Error)
 	}
-	// RowsAffected 0 means the stored observation is newer: two replicas on
-	// differently-lagged nodes race here and the older reading loses.
+	// RowsAffected 0 is fine: a newer observation from a less-lagged replica already won.
 	return nil
 }
 
-// ReserveObservation is one account's XRP position and the network's reserve
-// parameters, read together.
 type ReserveObservation struct {
 	BlockchainID   uuid.UUID
 	Address        string
@@ -150,7 +131,6 @@ type ReserveObservation struct {
 	ObservedLedger uint32
 }
 
-// RecordReserve persists one account reserve observation, moving forward only.
 func (s *Store) RecordReserve(ctx context.Context, observation ReserveObservation) error {
 	if s == nil || s.db == nil || ctx == nil {
 		return ErrInvalidStore
@@ -182,9 +162,7 @@ func (s *Store) RecordReserve(ctx context.Context, observation ReserveObservatio
 	return nil
 }
 
-// CanFundTrustLine reports whether the account could afford one more
-// reserve-bearing object. False for an account nobody has observed: the
-// TrustSet would fail with tecINSUFFICIENT_RESERVE after burning its fee.
+// False for an unobserved account: a TrustSet without reserve fails after burning its fee.
 func (s *Store) CanFundTrustLine(
 	ctx context.Context, blockchainID uuid.UUID, address string,
 ) (bool, error) {

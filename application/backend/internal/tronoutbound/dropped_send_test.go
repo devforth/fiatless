@@ -11,11 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// signAccepted runs the lane up to a send the node ACCEPTED, which moves the
-// withdrawal to `broadcast`. Acceptance is a node's promise to forward the
-// bytes, not the chain's promise to include them: a transaction can be dropped
-// on the way to a block and expire unincluded, with the withdrawal still
-// holding its principal and fee.
+// Acceptance is the node's promise to forward, not the chain's to include.
 func (f adoptionFixture) signAccepted(t *testing.T, window time.Duration) PreparedTransaction {
 	t.Helper()
 	execution, err := f.store.Claim(
@@ -55,9 +51,7 @@ func (f adoptionFixture) signAccepted(t *testing.T, window time.Duration) Prepar
 	return prepared
 }
 
-// spendAttempts leaves the withdrawal with no attempts left. The counter is
-// moved by lowering the ceiling rather than by writing the count: migration 8
-// refuses an attempt count that changes outside a fenced signing claim.
+// Lowers the ceiling: the schema refuses an attempt_count change outside a fenced claim.
 func (f adoptionFixture) spendAttempts(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -84,15 +78,6 @@ func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 	}
 }
 
-// TestADroppedTronSendWithNoAttemptsLeftFailsAndReleasesTheHolds.
-//
-// An accepted send the network dropped left the withdrawal in `broadcast`
-// forever: settlement needs a confirmed chain transaction, adoption and the
-// expiry proof read `signing` only, and Claim reads `queued`. Both holds stayed
-// active against a payment that could no longer happen. Once the expiration
-// has passed with no chain transaction carrying the hash, the transaction is
-// provably dead — the same proof that frees a `signing` row — and with no
-// attempts left the only honest ending is `failed`, holds released.
 func TestADroppedTronSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAccepted(t, 2*time.Second)
@@ -121,8 +106,6 @@ func TestADroppedTronSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing.T
 	if got := fixture.activeHolds(t); got != 0 {
 		t.Fatalf("active holds = %d after a terminal recovery, want none", got)
 	}
-	// The lifecycle trigger announces the ending; attempt exhaustion is its own
-	// event, not an ordinary failure.
 	if got := fixture.text(t, `
 		SELECT COALESCE(string_agg(event_type, ',' ORDER BY event_type), '<none>')
 		  FROM outbox_events
@@ -133,9 +116,7 @@ func TestADroppedTronSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing.T
 	}
 }
 
-// TestADroppedTronSendIsNeverFailedWhileItCouldStillLand pins the proof to the
-// new row kind. Having no attempts left is not evidence about the chain: the
-// window may still be open, or the transaction may have landed after all.
+// Having no attempts left is not evidence about the chain.
 func TestADroppedTronSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 	t.Run("the window is still open", func(t *testing.T) {
 		fixture := newAdoptionFixture(t)
@@ -169,14 +150,12 @@ func TestADroppedTronSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 			t.Fatalf("withdrawal = %q, want left for settlement",
 				fixture.text(t, withdrawalState, fixture.withdrawalID))
 		}
-		// And the schema agrees on its own: the hash is on the chain.
 		err := fixture.db.Exec(`
 			UPDATE withdrawals
 			   SET status = 'queued', next_attempt_at = clock_timestamp(),
 			       tx_hash = NULL, broadcast_at = NULL, updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'broadcast'`, fixture.withdrawalID).Error
 		assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
-		// Settlement's, exactly as for any accepted send.
 		if err := fixture.store.SettleNext(context.Background(), "settler-1"); err != nil {
 			t.Fatalf("settle: %v", err)
 		}
@@ -188,25 +167,12 @@ func TestADroppedTronSendIsNeverFailedWhileItCouldStillLand(t *testing.T) {
 	})
 }
 
-// TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead.
-//
-// The proof is the same one that frees a `signing` row, and the ending is the
-// one a signing row gets: back to `queued` for a fresh signing, holds
-// released. Until version 31 the lifecycle trigger admitted broadcast -> queued
-// only through the XRPL proof, so the lane parked the row with its holds and
-// the customer waited on an operator. Since version 31 the schema admits it
-// through tron_signed_send_is_provably_absent, and that proof reads the CHAIN's
-// clock, not the wall clock: the newest canonical block the scanner committed
-// must be past the expiration. Absence is evidence only about blocks that were
-// read, and a scanner that is merely behind is silent for the same reason an
-// unincluded transaction is.
+// The proof reads the chain's clock (the newest ingested block), not the wall clock.
 func TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAccepted(t, 2*time.Second)
 
-	// The wall clock is past the expiration; the scanner has not read a block
-	// past it. The lane does not offer the requeue, and the schema would refuse
-	// it if something else did.
+	// Wall clock past the expiration, but no ingested block is: the lane holds and the schema refuses.
 	fixture.waitForClock(t, prepared.Expiration)
 	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
 		t.Fatalf("recovery behind the scanner: %v", err)
@@ -227,8 +193,7 @@ func TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T
 		 WHERE id = ? AND status = 'broadcast'`, fixture.withdrawalID).Error
 	assertPostgresRefusal(t, err, "23514", "invalid withdrawal status transition broadcast -> queued")
 
-	// A block stamped exactly AT the expiration is not past it: the next block
-	// may still carry the transaction, so the bound is strict.
+	// A block stamped exactly at the expiration is not past it: the next block may still carry it.
 	fixture.ingestBlockAt(t, prepared.Expiration)
 	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
 		t.Fatalf("recovery at the expiration boundary: %v", err)
@@ -263,11 +228,6 @@ func TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T
 	}
 }
 
-// TestATronSendReorgedOutAfterItsWindowClosedIsRequeued.
-//
-// A reverted chain transaction is one a reorg dropped. With the window closed
-// it can never be included again, so it is not "on the chain" for the proof,
-// in the lane and in the schema alike.
 func TestATronSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAccepted(t, 2*time.Second)
@@ -294,12 +254,7 @@ func TestATronSendReorgedOutAfterItsWindowClosedIsRequeued(t *testing.T) {
 	}
 }
 
-// TestAnExhaustedQueuedTronWithdrawalWithDeadIntentsIsClosed.
-//
-// The generic reaper closes exhausted `queued` rows only when nothing was ever
-// signed; a row whose last episode was recovered back to the queue has a signed
-// intent, so the reaper stepped over it and Claim never saw it again. It sat in
-// `queued` forever, terminal to nobody.
+// The generic reaper skips a queued row with a signed intent, so this lane must close it.
 func TestAnExhaustedQueuedTronWithdrawalWithDeadIntentsIsClosed(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	prepared := fixture.signAmbiguously(t, 2*time.Second)

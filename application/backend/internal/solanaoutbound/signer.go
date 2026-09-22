@@ -12,7 +12,6 @@ import (
 	"github.com/gagliardetto/solana-go/programs/token"
 )
 
-// KeySigner signs with the project's Solana account key held in process memory.
 type KeySigner struct {
 	key     solana.PrivateKey
 	address string
@@ -20,8 +19,7 @@ type KeySigner struct {
 
 var ErrInvalidSigner = errors.New("invalid Solana signer")
 
-// NewKeySigner takes the 64-byte expanded ed25519 key — seed followed by public
-// key, which is Solana's own encoding and what BaseSolanaWallet stores.
+// Takes the 64-byte expanded ed25519 key (seed then public key), Solana's own encoding.
 func NewKeySigner(private *ed25519.PrivateKey) (*KeySigner, error) {
 	if private == nil || len(*private) != ed25519.PrivateKeySize {
 		return nil, ErrInvalidSigner
@@ -34,7 +32,7 @@ func NewKeySigner(private *ed25519.PrivateKey) (*KeySigner, error) {
 	return &KeySigner{key: key, address: address}, nil
 }
 
-// Address is the base58 pubkey. Case significant.
+// Base58, case significant.
 func (s *KeySigner) Address() string {
 	if s == nil {
 		return ""
@@ -42,10 +40,7 @@ func (s *KeySigner) Address() string {
 	return s.address
 }
 
-// SignMessage produces the raw ed25519 signature over a serialised message,
-// which is what the consolidation builder needs: a consolidation has two
-// signers and neither can build it alone. Sign and SignMessage share one
-// solana.PrivateKey path.
+// For the two-signer consolidation, which neither signer can build alone.
 func (s *KeySigner) SignMessage(message []byte) ([]byte, error) {
 	if s == nil || len(s.key) == 0 {
 		return nil, ErrInvalidSigner
@@ -60,9 +55,6 @@ func (s *KeySigner) SignMessage(message []byte) ([]byte, error) {
 	return append([]byte(nil), signature[:]...), nil
 }
 
-// AssociatedTokenAccount derives the account holding one mint's balance for
-// one owner. Exported because the store records it on the intent and the
-// signer puts it in the instruction, and the two must agree.
 func AssociatedTokenAccount(owner, mint string) (string, error) {
 	ownerKey, err := solana.PublicKeyFromBase58(owner)
 	if err != nil {
@@ -79,10 +71,7 @@ func AssociatedTokenAccount(owner, mint string) (string, error) {
 	return address.String(), nil
 }
 
-// Sign builds and signs one transfer, native SOL or an SPL token with the
-// destination's account created alongside. The plan's From and token accounts
-// are checked against this key and re-derived rather than trusted: an SPL
-// instruction names accounts, not owners.
+// Token accounts are re-derived, not trusted: an SPL instruction names accounts, not owners.
 func (s *KeySigner) Sign(plan TransferPlan) (string, string, error) {
 	if s == nil || len(s.key) == 0 {
 		return "", "", ErrInvalidSigner
@@ -152,22 +141,18 @@ func (s *KeySigner) instructions(plan TransferPlan, to solana.PublicKey) (
 
 	var instructions []solana.Instruction
 	if plan.CreateDestinationAccount {
-		// Idempotent: an account that appeared between the check and inclusion
-		// is a no-op, not a failed transaction that still costs the window.
+		// Idempotent: an account created meanwhile is a no-op, not a failed transaction.
 		instructions = append(instructions,
 			associatedtokenaccount.NewCreateIdempotentInstruction(
 				s.key.PublicKey(), to, mint).Build())
 	}
-	// TransferChecked: the cluster refuses a transfer whose decimals disagree
-	// with the mint.
+	// TransferChecked: the cluster refuses a transfer whose decimals disagree with the mint.
 	instructions = append(instructions, token.NewTransferCheckedInstruction(
 		plan.Amount, plan.Decimals, source, mint, destination,
 		s.key.PublicKey(), nil).Build())
 	return instructions, nil
 }
 
-// tokenAccount re-derives one associated token account and refuses the plan if
-// the caller's value differs.
 func (s *KeySigner) tokenAccount(owner, mint, claimed string) (solana.PublicKey, error) {
 	derived, err := AssociatedTokenAccount(owner, mint)
 	if err != nil {

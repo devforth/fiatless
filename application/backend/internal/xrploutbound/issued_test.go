@@ -18,18 +18,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// issuerAddress is a real, checksum-valid classic address. It is a THIRD PARTY:
-// this deployment never holds its key, it only holds its paper.
+// A real third-party issuer: this deployment never holds its key.
 const issuerAddress = "r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59"
 
-// exactIssuedAmount is sixteen significant digits — the widest mantissa the
-// XRPL protocol can hold, and a value float64 cannot represent. Every assertion
-// on it below is really an assertion that nothing on the path from the
-// withdrawal row to the signed Payment went through a float.
+// Sixteen significant digits: XRPL's widest mantissa, and not representable in a float64.
 const exactIssuedAmount = "9999999999999999"
 
-// issuedFixture is the native fixture plus one admitted, withdrawable issued
-// currency and a withdrawal denominated in it.
 type issuedFixture struct {
 	*fixture
 	issuedAssetID uuid.UUID
@@ -41,8 +35,7 @@ func newIssuedFixture(t *testing.T, requiresAuthorization bool) *issuedFixture {
 	t.Helper()
 	f := newFixture(t)
 
-	// The operator policy migration 92 refuses admission against. Written here
-	// the way ops.ApproveXRPLIssuer writes it; internal/ops proves that path.
+	// Admission refuses an issuer without this row; written as ops.ApproveXRPLIssuer does.
 	mustExec(t, f.db, `
 		INSERT INTO xrpl_supported_issuers (
 			blockchain_id, issuer_address, requires_authorization, approved_by, reason
@@ -61,8 +54,6 @@ func newIssuedFixture(t *testing.T, requiresAuthorization bool) *issuedFixture {
 	if err != nil {
 		t.Fatalf("build the issued asset identity: %v", err)
 	}
-	// The real admission path, with the runtime's own binding: it proves inside
-	// its transaction that the revision it publishes actually loads.
 	admitted, err := provisioning.AdmitCanonicalAsset(context.Background(), f.db,
 		provisioning.AdmitAsset{
 			BlockchainID: f.blockchainID, Asset: asset,
@@ -88,8 +79,6 @@ func newIssuedFixture(t *testing.T, requiresAuthorization bool) *issuedFixture {
 	return issued
 }
 
-// seedIssuedAccount gives the project a balance in the issued currency, which
-// the signing path holds against.
 func (f *issuedFixture) seedIssuedAccount(t *testing.T) {
 	t.Helper()
 	accountID, auditID := uuid.New(), uuid.New()
@@ -134,7 +123,6 @@ func (f *issuedFixture) seedIssuedWithdrawal(t *testing.T, amount string) uuid.U
 	return id
 }
 
-// trustLine writes one observation the way the worker's own observer does.
 func (f *issuedFixture) trustLine(
 	t *testing.T, address, limit, balance string, frozen, peerFrozen, authorized bool,
 ) {
@@ -148,7 +136,6 @@ func (f *issuedFixture) trustLine(
 	}
 }
 
-// reserve records enough spendable XRP to pay a fee, unless told otherwise.
 func (f *issuedFixture) reserve(t *testing.T, address string, balanceDrops int64) {
 	t.Helper()
 	if err := f.store.RecordReserve(context.Background(), ReserveObservation{
@@ -160,8 +147,6 @@ func (f *issuedFixture) reserve(t *testing.T, address string, balanceDrops int64
 	}
 }
 
-// payable is the state in which the issued withdrawal can actually be signed:
-// both lines provisioned, and the treasury holding spendable XRP for the fee.
 func (f *issuedFixture) payable(t *testing.T) {
 	t.Helper()
 	f.trustLine(t, treasuryAddress, exactIssuedAmount, exactIssuedAmount, false, false, true)
@@ -169,13 +154,7 @@ func (f *issuedFixture) payable(t *testing.T) {
 	f.reserve(t, treasuryAddress, 20_000_000)
 }
 
-// claimIssued takes the lease on the issued withdrawal.
-//
-// The fixture also carries the native one from newFixture, and the queue orders
-// by created_at, so the issued row is backdated to be first. The native row is
-// deliberately left alone: admitting an asset republishes the allowlist, and a
-// withdrawal booked against the superseded revision is no longer claimable —
-// which is the schema working, not a fixture problem.
+// The issued row is backdated to be claimed first; the native row sits on a superseded revision.
 func (f *issuedFixture) claimIssued(t *testing.T) *Execution {
 	t.Helper()
 	execution, err := f.store.Claim(context.Background(),
@@ -199,13 +178,6 @@ func (f *issuedFixture) prepare(t *testing.T, execution *Execution) (PreparedTra
 		})
 }
 
-// TestAnIssuedWithdrawalSignsAnAmountObjectExactly.
-//
-// The shape of the Amount field is the whole difference between XRP and an IOU:
-// a drops string versus a {currency, issuer, value} object. The value must
-// arrive byte-for-byte as the withdrawal was booked — sixteen significant
-// digits, which no float64 holds — and the row that records the signature must
-// carry the same triple, because migration 94's trigger compares them.
 func TestAnIssuedWithdrawalSignsAnAmountObjectExactly(t *testing.T) {
 	f := newIssuedFixture(t, false)
 	f.payable(t)
@@ -241,8 +213,6 @@ func TestAnIssuedWithdrawalSignsAnAmountObjectExactly(t *testing.T) {
 		t.Fatalf("signed value = %v, want %s — anything else means the amount "+
 			"went through a float on the way here", amount["value"], exactIssuedAmount)
 	}
-	// Out of scope, and it must stay that way: both of these let the ledger
-	// deliver LESS than the value above, through a conversion or a short path.
 	if _, present := f.signer.seen["SendMax"]; present {
 		t.Fatal("a SendMax admits cross-currency delivery, which this lane does not do")
 	}
@@ -272,16 +242,7 @@ func TestAnIssuedWithdrawalSignsAnAmountObjectExactly(t *testing.T) {
 	}
 }
 
-// TestEveryTrustLineRefusalHasItsOwnName.
-//
-// Five different operator jobs — provision a line, ask the issuer to unfreeze,
-// get authorized, hold more of the asset, raise the destination's limit — and
-// each has to be named. A single "cannot pay" would tell an operator none of
-// them, and every one of these conditions is PERMANENT, so a lane that
-// discovered them by submitting would burn a fee per retry forever.
-//
-// Each case also asserts that NOTHING WAS SIGNED. That is the real property:
-// the refusal has to happen before the key is touched.
+// Every condition is permanent, so each must be named, and refused before the key is touched.
 func TestEveryTrustLineRefusalHasItsOwnName(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		requiresAuthorization bool
@@ -298,8 +259,7 @@ func TestEveryTrustLineRefusalHasItsOwnName(t *testing.T) {
 		"a closed line reads as no line": {
 			arrange: func(t *testing.T, f *issuedFixture) {
 				f.payable(t)
-				// rippled deletes a line the moment limit and balance reach zero,
-				// so this IS the closed state and the fix is the same: create it.
+				// rippled deletes a line once limit and balance reach zero: this is the closed state.
 				f.trustLine(t, destinationAddress, "0", "0", false, false, true)
 			},
 			wantCode: RefusalNotProvisioned,
@@ -361,14 +321,6 @@ func TestEveryTrustLineRefusalHasItsOwnName(t *testing.T) {
 	}
 }
 
-// TestAnUnobservedReserveIsNotSolvent.
-//
-// The fee is XRP even when the payment is not. An account can hold a perfectly
-// good, unfrozen, authorized IOU balance and still be unable to move any of it
-// because everything it has is inside its own reserve — a completely different
-// operator fix from anything the trust line can tell them, which is why it is a
-// separate sentinel. An account nobody has observed is refused too: "I have
-// never looked" must not read as "go ahead".
 func TestAnUnobservedReserveIsNotSolvent(t *testing.T) {
 	for name, arrange := range map[string]func(t *testing.T, f *issuedFixture){
 		"never observed": func(t *testing.T, f *issuedFixture) {
@@ -398,12 +350,7 @@ func TestAnUnobservedReserveIsNotSolvent(t *testing.T) {
 	}
 }
 
-// TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet.
-//
-// The Go check exists for the MESSAGE. The trigger is what makes the rule
-// unskippable, and it has to hold on its own: a future caller that reaches
-// insertXRPLIntent by another route must still be refused. This drives the row
-// straight at the trigger with the evidence tables saying the line is not there.
+// The Go check is for the message; the trigger must refuse on its own.
 func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
 	f := newIssuedFixture(t, false)
 	f.payable(t)
@@ -442,9 +389,6 @@ func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
 	}
 }
 
-// TestTheDatabaseRefusesAnAmountTheWithdrawalIsNotFor. Two issuers' USD are
-// different money; a signature naming the wrong one would pay the customer in
-// an asset nobody owes them.
 func TestTheDatabaseRefusesAnAmountTheWithdrawalIsNotFor(t *testing.T) {
 	f := newIssuedFixture(t, false)
 	f.payable(t)
@@ -475,8 +419,6 @@ func TestTheDatabaseRefusesAnAmountTheWithdrawalIsNotFor(t *testing.T) {
 	}
 }
 
-// issuedNode answers the three questions an issued payment needs, and records
-// that it was asked.
 type issuedNode struct {
 	account AccountState
 	line    TrustLine
@@ -502,23 +444,13 @@ func (n *issuedNode) Submit(context.Context, string) (SendOutcome, string, error
 	return SendAccepted, "", nil
 }
 
-// TestTheWorkerRefreshesTheEvidenceItRefusesAgainst.
-//
-// A stale trust line is worse than none: it says "provisioned" about a line the
-// issuer froze an hour ago, and the payment burns its fee. So the worker must
-// read both ends from the chain in the SAME cycle it signs in — and it must ask
-// for the line by the (currency, issuer) PAIR, because asking by the code alone
-// would return some other issuer's line of the same name.
 func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
 	f := newIssuedFixture(t, false)
-	// Deliberately NO seeded evidence: everything the refusal reads must come
-	// from this cycle's node reads.
+	// No seeded evidence: the refusal must come from this cycle's node reads.
 	node := &issuedNode{
 		account: AccountState{
 			Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1,
 		},
-		// The node says the line is frozen by the issuer. Nothing in the database
-		// says so yet, so a worker that skipped the refresh would sign.
 		line: TrustLine{
 			Present: true, Balance: exactIssuedAmount, Limit: exactIssuedAmount,
 			PeerFrozen: true, Authorized: true, ObservedLedger: 900,
@@ -551,8 +483,6 @@ func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
 			"pair or the node answers about a different asset", node.asked)
 	}
 
-	// And the observation is durable, so the next cycle refuses on the same
-	// evidence instead of asking again from nothing.
 	var frozen bool
 	if err := f.db.Raw(`
 		SELECT peer_frozen FROM xrpl_trust_lines
@@ -565,12 +495,6 @@ func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
 	}
 }
 
-// TestTheIssuedCurrencySchemaIsInstalled.
-//
-// A down migration that does not parse is discovered during an incident, at the
-// worst possible moment, by the person trying to roll back. This applies 94, 93
-// and 92 downwards on a database with no issued asset — the state their guards
-// permit — and puts them back.
 func TestTheIssuedCurrencySchemaIsInstalled(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -581,9 +505,6 @@ func TestTheIssuedCurrencySchemaIsInstalled(t *testing.T) {
 			t.Fatalf("%s is missing after its migration was reapplied", relation)
 		}
 	}
-	// And the predicate the whole lane refuses against is callable again. It is
-	// asked of pg_catalog rather than the file, because CREATE OR REPLACE hides
-	// which definition is live.
 	var callable bool
 	if err := db.Raw(`
 		SELECT count(*) = 1 FROM pg_proc

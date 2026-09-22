@@ -13,12 +13,9 @@ import (
 	api "fiatless/pkg/proto/tron/api"
 )
 
-// tronBurnAddress is the zero address. The builder refuses it as a recipient,
-// so a withdrawal to it can never be signed — not now, not on any retry.
+// The zero address: the builder refuses it, so a withdrawal to it can never be signed.
 const tronBurnAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 
-// brokenNode answers the reference-block read the way a real outage does: a
-// gRPC error, or a block the worker cannot bind a signature to.
 type brokenNode struct {
 	block *api.BlockExtention
 	err   error
@@ -32,8 +29,6 @@ func (n brokenNode) BroadcastRaw(context.Context, []byte) (bool, string, error) 
 	return false, "", errors.New("broken node does not broadcast")
 }
 
-// text reads one row's state as a single string so a failure names what the
-// row actually says instead of "count was 0".
 func (f adoptionFixture) text(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	var value string
@@ -43,7 +38,6 @@ func (f adoptionFixture) text(t *testing.T, query string, args ...any) string {
 	return value
 }
 
-// withdrawalState is everything a claim leaves behind, in one line.
 const withdrawalState = `
 	SELECT status || ' ' || COALESCE(lease_owner, '-') || ' ' || COALESCE(last_error, '-')
 	    || ' attempts=' || attempt_count || ' fence=' || lease_fencing_token
@@ -53,15 +47,6 @@ const withdrawalState = `
 	            THEN ' ready' ELSE ' not-ready' END
 	  FROM withdrawals WHERE id = ?`
 
-// TestANodeReadFailureReleasesTheClaim is the strand this lane shipped with.
-//
-// Claim moved the row to `signing` and took the lease; a failed NowBlock (one
-// gRPC timeout on GetNowBlock2) or an unusable block returned without giving
-// either back. Nothing could then move the row: Claim matches only `queued`,
-// both recovery queries join tron_transaction_intents and no intent had been
-// written, the reaper touches only `queued`, and migration 8 refuses to let
-// another worker take over a `signing` lease. Status `signing`, lease expired,
-// invisible, forever.
 func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -79,8 +64,6 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 			if err := fixture.workerWith(t, test.node).ProcessNext(ctx); err == nil {
 				t.Fatal("a cycle with no usable reference block reported success")
 			}
-			// Back where Claim can see it, saying why, with nothing durable
-			// left behind: no transaction was signed, so no hold is owed.
 			if got, want := fixture.text(t, withdrawalState, fixture.withdrawalID),
 				"queued - reference_block_unavailable attempts=1 fence=1 lease=none ready"; got != want {
 				t.Fatalf("withdrawal after the failed cycle = %q, want %q", got, want)
@@ -96,7 +79,6 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 				t.Fatalf("reservations = %d, want none for a cycle that never signed", got)
 			}
 
-			// The node comes back; the next cycle claims and signs it.
 			if err := fixture.workerWith(t, stubNode{}).ProcessNext(ctx); err != nil {
 				t.Fatalf("the cycle after the outage: %v", err)
 			}
@@ -118,19 +100,10 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 	}
 }
 
-// TestABurnAddressDestinationIsNotRetriedForever is the other way a claim
-// fails before anything is signed: the builder refuses the request itself.
-//
-// The destination is permanently invalid, so the row must not stay in
-// `signing` (stranded) and must not be retried without bound either. The
-// schema offers no parked state — withdrawals are queued, signing, broadcast,
-// confirming, confirmed, failed or cancelled — so this lane does what every
-// sibling does: release the claim, which counts the attempt, and let the
-// generic reaper close the row as `failed` once max_attempts is spent.
+// No parked state exists: each release counts an attempt, and the reaper closes the row once spent.
 func TestABurnAddressDestinationIsNotRetriedForever(t *testing.T) {
 	fixture := newAdoptionFixtureFor(t, tronBurnAddress)
 	ctx := context.Background()
-	// Two attempts show the bound; the default is ten.
 	mustExec(t, fixture.db, `UPDATE withdrawals SET max_attempts = 2 WHERE id = ?`,
 		fixture.withdrawalID)
 	worker := fixture.workerWith(t, stubNode{})
@@ -158,7 +131,6 @@ func TestABurnAddressDestinationIsNotRetriedForever(t *testing.T) {
 		t.Fatalf("reservations = %d, want none: nothing was ever signed", got)
 	}
 
-	// Attempts spent: Claim no longer sees it, and the row is untouched.
 	if err := worker.ProcessNext(ctx); err != nil {
 		t.Fatalf("an exhausted withdrawal was claimed again: %v", err)
 	}
@@ -167,7 +139,6 @@ func TestABurnAddressDestinationIsNotRetriedForever(t *testing.T) {
 		t.Fatalf("withdrawal after exhaustion = %q, want %q", got, want)
 	}
 
-	// The reaper closes it, terminally, saying why.
 	reaper, err := withdrawalreaper.NewStore(fixture.db)
 	if err != nil {
 		t.Fatal(err)
@@ -189,16 +160,7 @@ func TestABurnAddressDestinationIsNotRetriedForever(t *testing.T) {
 	}
 }
 
-// TestAReleaseAfterACommittedSigningIsRefused pins the one case the release
-// must not touch. PrepareSignedTransaction commits the intent, both holds and
-// the started attempt together; if only its acknowledgement was lost, the
-// worker sees an error while a transaction may be includable and money is held
-// against it. The release must refuse and leave the row in `signing`, where
-// the recovery loop's expiry proof — the owner of those holds — can find it
-// (TestACrashBeforeBroadcastDoesNotStrandTheWithdrawal is that ending).
-//
-// And the refusal keys on THIS claim's fence: an earlier, already-resolved
-// intent is not a reason to strand the retry.
+// A lost acknowledgement after a committed signing must not release; only this claim's fence counts.
 func TestAReleaseAfterACommittedSigningIsRefused(t *testing.T) {
 	fixture := newAdoptionFixture(t)
 	ctx := context.Background()
@@ -207,7 +169,6 @@ func TestAReleaseAfterACommittedSigningIsRefused(t *testing.T) {
 		reference[index] = byte(index + 1)
 	}
 
-	// A lease short enough to lapse inside the test, as the crash test does.
 	execution, err := fixture.store.Claim(ctx, "tron-worker", fixture.networks(), 2*time.Second)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
@@ -223,8 +184,6 @@ func TestAReleaseAfterACommittedSigningIsRefused(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 
-	// The commit landed; the worker only saw an error. Releasing now would be
-	// the double-send this lane exists to prevent.
 	if err := fixture.store.ReleaseClaim(
 		ctx, execution.Lease, 0, "signing_failed"); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("release with this claim's intent committed = %v, want ErrStillLive", err)
@@ -240,13 +199,10 @@ func TestAReleaseAfterACommittedSigningIsRefused(t *testing.T) {
 		t.Fatalf("active holds = %d, want both still held for a live transaction", got)
 	}
 
-	// Recovery resolves that episode once its window closes.
 	fixture.waitForExpiry(t, prepared.Expiration)
 	if err := fixture.worker(t).RecoverExpired(ctx); err != nil {
 		t.Fatalf("recover the expired episode: %v", err)
 	}
-	// The retry hits an outage. Its release must not be blocked by the earlier
-	// episode's intent, which is resolved and not this claim's.
 	retry, err := fixture.store.Claim(ctx, "tron-worker", fixture.networks(), 2*time.Minute)
 	if err != nil {
 		t.Fatalf("claim the retry: %v", err)

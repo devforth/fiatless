@@ -9,37 +9,24 @@ import (
 	"github.com/gagliardetto/solana-go"
 )
 
-// PersistedSweepEvidence is what a database row claims about a consolidation.
-// Every field is a claim; the bytes are the only thing that cannot have
-// drifted from what was signed.
+// Every field is a claim; only the bytes cannot have drifted from what was signed.
 type PersistedSweepEvidence struct {
-	// WireBytes are the exact bytes that were, or may have been, broadcast.
 	WireBytes []byte
-	// TxHash is the first signature, 0x-prefixed lowercase hex.
-	TxHash string
-	// SHA256 is the digest recorded beside the bytes.
-	SHA256 [sha256.Size]byte
-	// FeePayer is the treasury address the sidecar recorded.
-	FeePayer string
-	// Source is the authority the lane allocated the address lane against.
-	Source string
-	// Blockhash and LastValidBlockHeight are the replay fence and its horizon.
+	// First signature as 0x-prefixed lowercase hex.
+	TxHash               string
+	SHA256               [sha256.Size]byte
+	FeePayer             string
+	Source               string
 	Blockhash            string
 	LastValidBlockHeight uint64
 }
 
-// VerifiedSweep is what the BYTES actually say, once they have been parsed back.
 type VerifiedSweep struct {
 	FeePayer  string
 	Source    string
 	Blockhash string
 }
 
-// VerifyPersistedSweep re-derives a consolidation from its stored bytes and
-// refuses any disagreement with the row. Every column beside the bytes is a
-// copy a bug could have written wrong; checking the signatures against the
-// message proves the two keys this lane holds authorised exactly this message,
-// so the hash settlement joins on is the one the chain carries.
 func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error) {
 	if len(evidence.WireBytes) == 0 {
 		return VerifiedSweep{}, fmt.Errorf("%w: no persisted bytes", ErrInvalidSweep)
@@ -56,8 +43,7 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 			"%w: the persisted bytes are not a Solana transaction: %v",
 			ErrInvalidSweep, err)
 	}
-	// Exactly two: one means the source's authorisation was dropped, three an
-	// instruction needing a key this lane lacks.
+	// Exactly two: one drops the source's authorisation, three needs a key this lane lacks.
 	required := int(transaction.Message.Header.NumRequiredSignatures)
 	if required != 2 || len(transaction.Signatures) != 2 ||
 		len(transaction.Message.AccountKeys) < 2 {
@@ -81,8 +67,7 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 	}
 	// Account key zero is the fee payer, by the protocol's rule.
 	feePayer := transaction.Message.AccountKeys[0].String()
-	// Index 1 is the authority only because the count was pinned at two:
-	// required signers come first, so the signer set is {0, 1}.
+	// Index 1 is the authority only because signers come first and the count is pinned at two.
 	source := transaction.Message.AccountKeys[1].String()
 
 	hash := "0x" + hex.EncodeToString(transaction.Signatures[0][:])
@@ -107,8 +92,7 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 			"%w: the persisted blockhash %q is not the one signed (%q)",
 			ErrInvalidSweep, evidence.Blockhash, blockhash)
 	}
-	// The horizon is not in the bytes, so only its presence can be checked; it
-	// is the one fact the expired-unsent proof needs that the bytes cannot supply.
+	// The horizon is not in the bytes, so only its presence can be checked.
 	if evidence.LastValidBlockHeight == 0 {
 		return VerifiedSweep{}, fmt.Errorf(
 			"%w: the persisted consolidation pins no blockhash horizon, so a "+
