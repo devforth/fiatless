@@ -152,31 +152,12 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 
 	// Provision runs after every chain is initialized and before the
-	// deposit-wallet worker is built, so a chain's activation hook exists before
-	// the allocation store and no money worker starts against a partial runtime.
-	//
-	// A chain that cannot provision does NOT take the process with it. It is
-	// dropped from a.Chains, and a.Chains is what every consumer reads: the task
-	// collector, the router, readiness, and the public API store. So nothing
-	// schedules work against it, and POST /wallets refuses an address on that
-	// network rather than handing out one nothing is watching. markComposedChains
-	// then clears its chains.is_active, which the console renders as not composed.
-	//
-	// It used to return the error, which main.go turns into log.Fatalf. Measured
-	// 2026-09-22: three unrelated failures inside one hour -- a Solana provider's
-	// monthly cap, a four-day-old image against a current override, and an EVM
-	// sweep policy naming a token not yet admitted -- and every one of them took
-	// the whole backend down. The first had been crash-looping 1,919 times and
-	// had frozen four healthy chains for three days. The blast radius is the
-	// defect; each individual refusal was correct.
+	// deposit-wallet worker is built. A chain that fails here is dropped from
+	// a.Chains, which every consumer reads, and /readyz names it; the process
+	// keeps serving the others.
 	provisioned := make([]chains.Chain, 0, len(a.Chains))
 	for _, chain := range a.Chains {
-		provisioner, ok := chain.(chains.Provisioner)
-		if !ok {
-			provisioned = append(provisioned, chain)
-			continue
-		}
-		if err := provisioner.Provision(ctx); err != nil {
+		if err := composeChain(ctx, repos, chain); err != nil {
 			a.ChainFailures = append(a.ChainFailures,
 				ChainFailure{Chain: chain.Name(), Err: err})
 			applog.L().Error(
@@ -213,6 +194,28 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	a.RatesTask = buildRatesTask(a.Rates, cfg.Rates)
 
 	return a, nil
+}
+
+// composeChain provisions one chain and checks that the public API store
+// accepts its capabilities on their own: the router panics on a store error,
+// which would take every chain down with this one.
+func composeChain(ctx context.Context, repos *repositories.Repositories, chain chains.Chain) error {
+	if provisioner, ok := chain.(chains.Provisioner); ok {
+		if err := provisioner.Provision(ctx); err != nil {
+			return err
+		}
+	}
+	only := []chains.Chain{chain}
+	capabilities, err := chains.CollectPublicAssetCapabilities(only, true)
+	if err != nil {
+		return err
+	}
+	if _, err := repositories.NewExternalAPIStore(
+		repos.Blockchain, chains.EnabledBlockchainIDs(only), nil, capabilities,
+	); err != nil {
+		return fmt.Errorf("public API capabilities: %w", err)
+	}
+	return nil
 }
 
 // PublicAPIStore builds the chain-neutral public API store server.NewRouter

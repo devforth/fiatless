@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"fiatless/internal/app/chains"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -165,5 +166,42 @@ func storeClaim(label string) repositories.IdempotencyClaim {
 		Key: label, Operation: "POST /api/v1/test",
 		RequestHash: sha256.Sum256([]byte(label)),
 		ExpiresAt:   time.Now().UTC().Add(time.Hour),
+	}
+}
+
+// publishingChain is a composed chain that publishes the capabilities it holds.
+type publishingChain struct {
+	network      uuid.UUID
+	capabilities []repositories.RuntimeAssetCapability
+}
+
+func (c publishingChain) Name() string                       { return "publishing" }
+func (c publishingChain) Config() any                        { return &struct{}{} }
+func (c publishingChain) ApplyProcessMode(config.Mode) error { return nil }
+func (c publishingChain) BlockchainIDs() []uuid.UUID         { return []uuid.UUID{c.network} }
+func (c publishingChain) Init(chains.Deps) (bool, error)     { return true, nil }
+func (c publishingChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
+	return c.capabilities
+}
+
+// TestAChainTheAPIStoreRefusesFailsItsOwnComposition: the router panics on a
+// store error, so the store's checks run per chain, where a failure degrades.
+func TestAChainTheAPIStoreRefusesFailsItsOwnComposition(t *testing.T) {
+	repos := repositories.NewRepositories(testutil.NewPostgresDB(t))
+	network := uuid.New()
+	capability := repositories.RuntimeAssetCapability{
+		NetworkID: network, Standard: models.AssetStandardNative,
+		AllowlistRevision: 1, DepositEnabled: true,
+	}
+	valid := publishingChain{network, []repositories.RuntimeAssetCapability{capability}}
+	if err := composeChain(context.Background(), repos, valid); err != nil {
+		t.Fatalf("a chain the store accepts was refused: %v", err)
+	}
+
+	capability.AllowlistRevision = 0
+	refused := publishingChain{network, []repositories.RuntimeAssetCapability{capability}}
+	err := composeChain(context.Background(), repos, refused)
+	if err == nil || !strings.Contains(err.Error(), "names no pinned allowlist revision") {
+		t.Fatalf("a capability the store refuses returned %v, want the store's refusal", err)
 	}
 }
