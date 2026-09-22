@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 32 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 34 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 34.
+# NEXT repair starts at version 35.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -128,6 +128,8 @@ c15bdbb9ac9bf833fcdcb59beda1378a2a13b9a6074026bd915e910c5963ac9c  32_the_utxo_la
 e1eb11b7024e0ec0ba87d854caf1a8af8288c5016c0170486936394687d72a11  32_the_utxo_lane_reads_its_bounds_from_an_index.up.sql
 fcb9c3ecbc27d2cb0e0b4ce56efb143591cca5b9f5670475ffd281035b36802d  33_the_sweep_policy_is_a_row_not_an_environment_variable.up.sql
 66352f44bc1cf2684321d2721af52bc49e6eee06089d9c0c1462667405c7dff8  33_the_sweep_policy_is_a_row_not_an_environment_variable.down.sql
+a65e76cb0f13601f156877db0bbc32a165ecb30fb4e93c1669985367ec6a639c  34_customer_payments_are_a_view.down.sql
+7cae72e415fb0a61723d16728f67112cd19b1d99b77c0dae72cd1ca4dd6fcbd5  34_customer_payments_are_a_view.up.sql
 28712fee07a347940736c9b3dbf6a954980e6d27b05fba160763acd11cdb77b5  3_ledger_confirmations_reorg_outbox.down.sql
 dee9765ec9994df564a594493a3cae59c9a4eaf4e2af38e2744ec2ef002718c1  3_ledger_confirmations_reorg_outbox.up.sql
 ba20d35e1696caf8f528f2a2bca8020df68c4cee16fdb2fce2f0e486da1f8540  4_withdrawals_signing_outbound_state.down.sql

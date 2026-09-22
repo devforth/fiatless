@@ -60,6 +60,8 @@ var databaseRoleAdminReads = append(
 	"wallet_asset_balances",
 	// Also no AdminForth resource; same boundary as wallet_asset_balances.
 	"wallet_transactions",
+	// The payments resource; a view, so the console still cannot read chain_effects.
+	"customer_payments",
 	"market_rate_observations",
 	"market_rate_provider_polls",
 )
