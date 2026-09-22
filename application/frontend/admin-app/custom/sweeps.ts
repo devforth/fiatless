@@ -128,7 +128,3 @@ export async function removeSweepPolicy(chainAssetId: string, reason: string): P
     ),
   );
 }
-
-export function shortId(id: string): string {
-  return id.slice(0, 8);
-}

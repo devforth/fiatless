@@ -1,16 +1,7 @@
-export type ChainRow = Record<string, unknown>;
+import type { ConsoleTone } from "./consoleTone.js";
+import { canonicalExactDecimal } from "./exactDecimal.js";
 
-/** List deep links encode IDs as JSON strings; malformed filters never widen a view. */
-export function chainFilterId(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return typeof parsed === "string" && parsed.trim() !== "" ? parsed : null;
-  } catch {
-    return null;
-  }
-}
+export type ChainRow = Record<string, unknown>;
 
 /** AdminForth expands foreign keys into { pk, label } in list responses. */
 export function chainRecordId(value: unknown): string {
@@ -34,11 +25,6 @@ export function chainAge(value: unknown, now: number): string {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-export function chainHeadFresh(row: ChainRow, now: number): boolean {
-  const at = chainTimestamp(row.node_heads_observed_at);
-  return at !== null && at <= now + 5_000 && now - at <= 60_000;
-}
-
 export function chainScannerState(row: ChainRow, now: number): "Scanning" | "Stalled" | "Halted" | "Waiting" {
   if (row.halted_at) return "Halted";
   const scanned = chainTimestamp(row.last_successful_scan_at);
@@ -54,9 +40,88 @@ export function chainPosition(value: unknown): string {
   return /^\d+$/.test(raw) ? BigInt(raw).toLocaleString("en-US") : "—";
 }
 
-export function previousChainPosition(value: unknown): string {
-  const raw = String(value ?? "");
-  if (!/^\d+$/.test(raw) || (typeof value === "number" && !Number.isSafeInteger(value))) return "—";
-  const position = BigInt(raw);
-  return position > 0n ? chainPosition(String(position - 1n)) : "—";
+function blocksBehind(checkpoint: ChainRow): string | null {
+  const lag = String(checkpoint.scanner_lag ?? "");
+  if (!/^\d+$/.test(lag) || BigInt(lag) === 0n) return null;
+  return `${chainPosition(lag)} ${lag === "1" ? "block" : "blocks"} behind`;
+}
+
+export type NetworkStatus = { label: string; tone: ConsoleTone };
+
+// `checkpoint` is the live canonical stream's row; none means this deployment does not scan the network.
+export function networkStatus(checkpoint: ChainRow | undefined, history: unknown, now: number): NetworkStatus {
+  if (!checkpoint) return { label: "Not running", tone: "neutral" };
+  if (checkpoint.halted_at) return { label: "Halted", tone: "negative" };
+  if (history === "failed") return { label: "History failed", tone: "negative" };
+  if (chainScannerState(checkpoint, now) !== "Scanning") return { label: "Not running", tone: "warning" };
+  const behind = blocksBehind(checkpoint);
+  return behind ? { label: behind, tone: "warning" } : { label: "Healthy", tone: "positive" };
+}
+
+export type SweepSnapshot = { lane_enabled: boolean; assets: { minimum_sweep_amount: string | null }[] };
+
+// A policy row is what the lane sweeps by; sweep_enabled alone is not one.
+export function sweepingLabel(sweep: SweepSnapshot | undefined): string {
+  if (!sweep) return "—";
+  if (!sweep.lane_enabled) return "Off";
+  const count = sweep.assets.filter((asset) => asset.minimum_sweep_amount !== null).length;
+  if (count === 0) return "No policy";
+  return `${count} ${count === 1 ? "asset" : "assets"}`;
+}
+
+export type ConfirmationRule = { mode: string; required_confirmation_count: number | null; target_phase: string | null };
+
+/** The network page's one-line summary under its heading. */
+export function networkHeadline(
+  checkpoint: ChainRow | undefined,
+  history: unknown,
+  rule: ConfirmationRule | null | undefined,
+  now: number,
+): string[] {
+  const parts: string[] = [];
+  if (checkpoint && !checkpoint.halted_at) parts.push(blocksBehind(checkpoint) ?? "at head");
+  if (checkpoint) {
+    parts.push(chainTimestamp(checkpoint.last_successful_scan_at) === null ? "never scanned" : `scanned ${chainAge(checkpoint.last_successful_scan_at, now)}`);
+  }
+  if (typeof history === "string" && history !== "") {
+    parts.push(history === "completed" ? "history complete" : `history ${history.replaceAll("_", " ")}`);
+  }
+  if (rule?.mode === "count" && rule.required_confirmation_count !== null) {
+    parts.push(`${rule.required_confirmation_count} confirmations required`);
+  } else if (rule?.target_phase) {
+    parts.push(`confirms when ${rule.target_phase.replaceAll("_", " ")}`);
+  }
+  return parts;
+}
+
+function exact(value: string): string {
+  try {
+    return canonicalExactDecimal(value);
+  } catch {
+    return value;
+  }
+}
+
+/** "≥ 10", or "≥ 10 · keep 2"; the amounts stay exact. */
+export function sweepPolicyText(minimum: string | null, retain: string | null): string {
+  if (minimum === null) return "—";
+  const kept = retain === null ? "0" : exact(retain);
+  return `≥ ${exact(minimum)}${kept === "0" ? "" : ` · keep ${kept}`}`;
+}
+
+const ADDRESS_SEGMENT: Record<string, string> = { tx: "address", transaction: "address", transactions: "accounts" };
+
+// Derived from the network's transaction template; an unknown shape gets no link rather than a wrong one.
+export function explorerAddressUrl(template: unknown, address: unknown, chainCode: unknown): string | null {
+  if (typeof template !== "string" || typeof address !== "string" || address === "") return null;
+  const match = /\/(tx|transaction|transactions)\/\{\{tx_id\}\}/.exec(template);
+  if (!match) return null;
+  const segment = chainCode === "solana" ? "account" : ADDRESS_SEGMENT[match[1]];
+  const href = template.replace(match[0], `/${segment}/${encodeURIComponent(address)}`);
+  try {
+    const url = new URL(href);
+    return url.protocol === "https:" && !url.username && !url.password ? href : null;
+  } catch {
+    return null;
+  }
 }

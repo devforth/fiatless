@@ -5,8 +5,9 @@ export default {
   dataSource: "maindb",
   table: "blockchains",
   resourceId: "blockchains",
-  label: "Blockchains",
+  label: "Networks",
   recordLabel: (r) => `${r.name} (${r.network})`,
+  // List and show are custom pages (Blockchains.vue, NetworkDetail.vue); the columns shape a chain family's inline list.
   options: {
     allowedActions: {
       edit: false,
@@ -14,23 +15,6 @@ export default {
       create: false,
     },
     defaultSort: { columnName: "name", direction: "asc" },
-    showFieldGroups: [
-      { groupName: "Network", columns: ["name", "chain_id", "network", "symbol", "explorer_url"] },
-      { groupName: "Registry details", columns: ["id", "created_at"] },
-    ],
-    pageInjections: {
-      list: {
-        beforeActionButtons: ['@@/AddEVMChain.vue', '@@/AddToken.vue'],
-        customActionIcons: '@@/SweepNow.vue',
-      },
-      show: {
-        bottom: [
-          '@@/AssetsPanel.vue',
-          '@@/SweepPanel.vue',
-          { file: '@@/RecentTransactions.vue', meta: { field: 'blockchain_id' } },
-        ],
-      },
-    }
   },
   columns: [
     {
@@ -88,8 +72,9 @@ export default {
     },
     {
       name: "explorer_url",
-      label: "Block explorer",
+      label: "Explorer",
       type: AdminForthDataTypes.STRING,
+      showIn: { all: false },
     },
     {
       name: "created_at",

@@ -5,14 +5,13 @@ import type {
   AdminForthResourceInput,
 } from "adminforth";
 import ForeignInlineListPlugin from "@adminforth/foreign-inline-list";
-import { randomUUID } from "crypto";
 
-// Chains are blockchain families (Tron, Ethereum); their concrete networks are the Blockchains resource.
+// Chains are blockchain families (Tron, Ethereum); their concrete networks are the blockchains resource.
 export default {
   dataSource: "maindb",
   table: "chains",
   resourceId: "chains",
-  label: "Chains",
+  label: "Chain Families",
   recordLabel: (r) => `${r.name} (${r.code})`,
   options: {
     allowedActions: {
@@ -23,9 +22,9 @@ export default {
     // Sorted by name: the virtual chain cell cannot be sorted on.
     defaultSort: { columnName: "name", direction: "asc" },
     showFieldGroups: [
-      { groupName: "Chain family", columns: ["name", "symbol", "native_coin_id", "is_active"] },
+      { groupName: "Family", columns: ["name", "symbol", "native_coin_id", "is_active"] },
       { groupName: "Networks", columns: [], noTitle: true },
-      { groupName: "Registry details", columns: ["id", "code", "logo_url"] },
+      { groupName: "Record", columns: ["id", "code", "logo_url"] },
     ],
   },
   plugins: [
@@ -52,10 +51,9 @@ export default {
   columns: [
     {
       name: "id",
-      label: "Chain ID",
+      label: "ID",
       primaryKey: true,
       type: AdminForthDataTypes.STRING,
-      fillOnCreate: () => randomUUID(),
       showIn: { list: false, edit: false, create: false },
     },
     {
@@ -78,13 +76,10 @@ export default {
     },
     {
       name: "code",
-      label: "Family code",
+      label: "Code",
       type: AdminForthDataTypes.STRING,
       required: true,
       isUnique: true,
-      editingNote: {
-        create: "Immutable external codec identity after creation.",
-      },
       showIn: { list: false, edit: false },
     },
     {
@@ -111,14 +106,14 @@ export default {
     },
     {
       name: "logo_url",
-      label: "Logo file",
+      label: "Logo",
       type: AdminForthDataTypes.STRING,
       showIn: { list: false },
     },
     {
       // Not AdminForth's boolean cell: its red "No" pill fails contrast and cannot be themed.
       name: "is_active",
-      label: "Family status",
+      label: "Status",
       type: AdminForthDataTypes.STRING,
       enum: [
         { value: true, label: "Active" },

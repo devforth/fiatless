@@ -1,12 +1,12 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
 
-// The console's role cannot read confirmation_policies; the injected panel shows the rule from the backend instead.
+// The console's role cannot read confirmation_policies; ConfirmationPolicies.vue shows the rule from the backend instead.
 export default {
   dataSource: "maindb",
   table: "confirmation_policy_heads",
   resourceId: "confirmation_policy_heads",
-  label: "Active Confirmation Policies",
+  label: "Confirmation Policies",
   // blockchain_id arrives as { label, pk } on paths that hydrate foreign keys, and as the raw uuid on the rest.
   recordLabel: (record) => {
     const blockchain = record.blockchain_id as { label?: string; pk?: string } | string | null;
@@ -28,9 +28,6 @@ export default {
       { groupName: "Activation", columns: ["activated_by", "activated_at", "activation_reason"] },
       { groupName: "Record references", columns: ["policy_id", "created_at", "updated_at"] },
     ],
-    pageInjections: {
-      show: { afterBreadcrumbs: { file: "@@/ConfirmationPolicyPanel.vue" } },
-    },
   },
   columns: [
     {
