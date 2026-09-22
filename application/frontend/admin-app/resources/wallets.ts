@@ -1,6 +1,5 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
-import { randomUUID } from "crypto";
 import { sensitiveColumn } from "../permissions.js";
 
 export default {
@@ -10,18 +9,9 @@ export default {
   label: "Wallets",
   recordLabel: (r) => `Wallet ${String(r.id ?? "").slice(0, 8)}`,
   options: {
-    allowedActions: {
-      edit: false,
-      delete: false,
-      create: false,
-    },
+    allowedActions: { edit: false, delete: false, create: false },
     defaultSort: { columnName: "created_at", direction: "desc" },
-    showFieldGroups: [
-      { groupName: "Wallet identity", columns: ["address", "id"] },
-      { groupName: "Record history", columns: ["created_at"] },
-    ],
     listPageSize: 25,
-    // Known gap: the list cannot name a wallet's chain; that lives in wallet_meta, which is not a console resource.
     pageInjections: {
       show: {
         bottom: [
@@ -33,22 +23,22 @@ export default {
   },
   columns: [
     {
-      name: "id",
-      label: "Wallet ID",
-      primaryKey: true,
-      type: AdminForthDataTypes.STRING,
-      fillOnCreate: ({ initialRecord, adminUser }) => randomUUID(),
-      showIn: {
-        edit: false,
-        list: false,
-        create: false,
-      },
-    },
-    {
       name: "address",
       type: AdminForthDataTypes.STRING,
       // wallets holds every derived address, customers' deposit addresses included (see seedRoles.ts).
       ...sensitiveColumn("wallets", "address"),
+    },
+    {
+      name: "created_at",
+      label: "Created",
+      type: AdminForthDataTypes.DATETIME,
+    },
+    {
+      name: "id",
+      label: "ID",
+      primaryKey: true,
+      type: AdminForthDataTypes.STRING,
+      showIn: { list: false, create: false, edit: false },
     },
     {
       name: "meta_id",
@@ -64,11 +54,6 @@ export default {
       name: "derivation_path",
       type: AdminForthDataTypes.STRING,
       showIn: { all: false },
-    },
-    {
-      name: "created_at",
-      label: "Created",
-      type: AdminForthDataTypes.DATETIME,
     },
   ],
 } as AdminForthResourceInput;

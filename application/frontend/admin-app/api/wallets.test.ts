@@ -54,12 +54,20 @@ test("list permission alone cannot read or search balances or last activity", as
   assert.ok(h.queries.every(({ sql }) => !sql.includes('wallet_asset_balances')));
 });
 
-test("deposit catalogue exposes history evidence and restricts both address and routing tag", async () => {
+test("customer catalogue filters by status, counts customers and restricts both address and routing tag", async () => {
   const h = harness();
-  await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { not_accepting: "true" } }, h.res);
+  await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { status: "syncing" } }, h.res);
   assert.equal(h.queries.length, 3);
-  assert.equal(h.queries[0].params[3], true);
+  assert.equal(h.queries[0].params[3], "syncing");
+  assert.match(h.queries[0].sql, /count\(DISTINCT d\.external_id\)::int AS customers/);
+  assert.match(h.queries[0].sql, /WHEN d\.status <> 'active' THEN 'not_ready'[\s\S]*END = \$4/);
   assert.match(h.queries[2].sql, /CASE WHEN \$3::boolean THEN d.routing_tag::text END/);
   assert.match(h.queries[2].sql, /d.history_sync_failure_message/);
-  assert.match(h.queries[0].sql, /d.status <> 'active' OR d.history_sync_status <> 'completed'/);
+});
+
+test("an unknown customer status is ignored, not interpolated", async () => {
+  const h = harness();
+  await h.routes.get("/admin/api/deposit-wallets/list")!({ adminUser: { permissions: ["deposit_wallets:list"] }, query: { status: "ready' OR 1=1" } }, h.res);
+  assert.equal(h.queries[0].params[3], null);
+  assert.ok(h.queries.every(({ sql }) => !sql.includes("1=1")));
 });

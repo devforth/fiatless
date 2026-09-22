@@ -58,7 +58,6 @@ export type WalletValuation = {
   unvalued: AssetValue[];
   /** Inside `total`, so the panel must disclose them. */
   provisional: AssetValue[];
-  partial: AssetValue[];
 };
 
 // Index = palette slot, so a coin's colour never depends on what else is on screen; other coins hash their code.
@@ -150,6 +149,14 @@ export function valueWallet(
     total,
     unvalued: rows.filter((row) => row.usd === null),
     provisional: rows.filter((row) => row.provisional),
-    partial: rows.filter((row) => row.reason === "history incomplete"),
   };
+}
+
+// A list cell's tooltip: what its total leaves out or rests on. Empty when nothing needs saying.
+export function valuationCaveat(valuation: WalletValuation, historySyncStatus: string | null): string {
+  if (!valuation.rows.length) return historySyncStatus === "completed" ? "" : "History not synced";
+  return [
+    ...valuation.unvalued.map((row) => `${row.asset.symbol} not valued: ${row.reason}`),
+    ...valuation.provisional.map((row) => `${row.asset.symbol}: provisional rate`),
+  ].join("; ");
 }

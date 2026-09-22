@@ -6,6 +6,7 @@ import type { Rate, RateStatus } from "../custom/rates.js";
 import {
   assetHue,
   HUE_COUNT,
+  valuationCaveat,
   valueWallet,
   type AssetBalance,
 } from "../custom/walletValuation.js";
@@ -71,9 +72,8 @@ test("a balance whose history is incomplete is shown, flagged, and left out of t
   assert.equal(wallet.total, "50000");
   assert.deepEqual(wallet.segments.map((segment) => segment.asset.symbol), ["BTC"]);
   assert.deepEqual(wallet.unvalued.map((row) => row.asset.symbol), ["TRX"]);
-  assert.deepEqual(wallet.partial.map((row) => row.asset.symbol), ["TRX"]);
   assert.equal(wallet.rows[0].reason, null);
-  assert.deepEqual(valueWallet([asset("btc", "BTC", "0.5")], [rate("btc", "1")], NOW).partial, []);
+  assert.equal(valuationCaveat(wallet, "completed"), "TRX not valued: history incomplete");
 });
 
 test("a partial history is unknown even when its fragment sums to nothing", () => {
@@ -85,7 +85,6 @@ test("a partial history is unknown even when its fragment sums to nothing", () =
     );
     assert.equal(wallet.rows[0].usd, null, `${status}: a zero fragment was valued as worth nothing`);
     assert.equal(wallet.rows[0].reason, "history incomplete");
-    assert.deepEqual(wallet.partial.map((row) => row.asset.symbol), ["TRX"]);
     assert.equal(wallet.total, "0");
   }
 });
@@ -314,4 +313,16 @@ test("a single-source figure is valued, flagged, and admitted by the total", () 
 
   assert.equal(wallet.rows[0].provisional, false);
   assert.equal(wallet.rows[0].reason, null);
+  assert.equal(valuationCaveat(wallet, "completed"), "TRX: provisional rate");
+});
+
+test("a list caveat is silent for a fully valued wallet and names what an empty one lacks", () => {
+  const valued = valueWallet([asset("btc", "BTC", "1")], [rate("btc", "100")], NOW);
+  assert.equal(valuationCaveat(valued, "completed"), "");
+  assert.equal(valuationCaveat(valueWallet([], null, NOW), "completed"), "");
+  for (const status of ["pending", "running", "failed", null]) {
+    assert.equal(valuationCaveat(valueWallet([], null, NOW), status), "History not synced");
+  }
+  const mixed = valueWallet([asset("btc", "BTC", "1"), asset("shib", "SHIB", "5")], null, NOW);
+  assert.equal(valuationCaveat(mixed, "completed"), "BTC not valued: unreachable; SHIB not valued: unreachable");
 });

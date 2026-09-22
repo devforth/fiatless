@@ -1,154 +1,89 @@
 import { AdminForthDataTypes } from "adminforth";
-import type { AdminForthResourceInput } from "adminforth";
+import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
 import { sensitiveColumn } from "../permissions.js";
+import { CUSTOMER_STATUS, customerStatus } from "../custom/walletListState.js";
+
+const labelStatus: AfterDataSourceResponseFunction = async ({ response }) => {
+  for (const row of Array.isArray(response) ? response : []) {
+    row.customer_status = CUSTOMER_STATUS[customerStatus(row)].label;
+  }
+  return { ok: true };
+};
 
 // The console's DB role may only SELECT this table; the action flags below are only UI.
 export default {
   dataSource: "maindb",
   table: "deposit_wallets",
   resourceId: "deposit_wallets",
-  label: "Deposit Wallets",
-  recordLabel: (r) => `Deposit wallet ${String(r.id ?? "").slice(0, 8)}`,
+  label: "Customers",
+  recordLabel: (r) => String(r.external_id ?? ""),
   options: {
     allowedActions: { edit: false, delete: false, create: false },
     defaultSort: { columnName: "created_at", direction: "desc" },
-    showFieldGroups: [
-      { groupName: "Deposit destination", columns: ["blockchain_id", "address", "actual_address_type", "routing_tag", "status"] },
-      { groupName: "Allocation request", columns: ["external_id", "wallet_id", "requested_address_type"] },
-      { groupName: "History synchronization", columns: ["history_sync_status", "history_sync_completed_at", "history_sync_failure_code", "history_sync_failure_message"] },
-      { groupName: "Allocation attempts", columns: ["attempt_count", "failure_code", "failure_message", "last_error", "completed_at"] },
-      { groupName: "Record history", columns: ["id", "created_at", "updated_at"] },
-    ],
+    pageInjections: {
+      show: {
+        bottom: [
+          { file: "@@/RecentTransactions.vue", meta: { resourceId: "payments", field: "deposit_wallet_id", title: "Payments" } },
+          { file: "@@/CustomerDetails.vue" },
+        ],
+      },
+    },
+  },
+  hooks: {
+    show: { afterDatasourceResponse: labelStatus },
   },
   columns: [
     {
-      name: "id",
-      label: "Deposit wallet ID",
-      primaryKey: true,
+      name: "external_id",
+      label: "Customer",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: true },
     },
     {
       name: "blockchain_id",
-      label: "Blockchain",
+      label: "Network",
       type: AdminForthDataTypes.STRING,
       foreignResource: { resourceId: "blockchains" },
-    },
-    {
-      name: "wallet_id",
-      label: "Wallet ID",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "external_id",
-      label: "External reference",
-      type: AdminForthDataTypes.STRING,
+      // Plain text, not the foreign link: a merchant cannot open network pages.
+      components: { show: "@@/LedgerChain.vue" },
     },
     {
       name: "address",
+      label: "Deposit address",
       type: AdminForthDataTypes.STRING,
       // A deposit address links one customer to everything they ever sent.
       ...sensitiveColumn("deposit_wallets", "address"),
     },
     {
-      name: "requested_address_type",
-      label: "Requested address type",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "actual_address_type",
-      label: "Address type",
-      type: AdminForthDataTypes.STRING,
-    },
-    {
+      // Half of an XRPL deposit address, so it shares the address's key, as on the list.
       name: "routing_tag",
-      label: "Routing tag",
+      label: "Tag",
       type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
+      ...sensitiveColumn("deposit_wallets", "address", { list: false, filter: false }),
     },
     {
-      // Mirrors deposit_wallets_status_check.
-      name: "status",
+      name: "customer_status",
+      label: "Status",
+      virtual: true,
       type: AdminForthDataTypes.STRING,
-      enum: [
-        { value: "queued", label: "Queued" },
-        { value: "allocating", label: "Allocating" },
-        { value: "active", label: "Active" },
-        { value: "failed", label: "Failed" },
-      ],
-    },
-    {
-      // Not cosmetic: sweeps require 'completed', so a wallet stuck at 'pending' is never swept.
-      name: "history_sync_status",
-      label: "History sync",
-      type: AdminForthDataTypes.STRING,
-      enum: [
-        { value: "pending", label: "Pending" },
-        { value: "running", label: "Running" },
-        { value: "completed", label: "Completed" },
-        { value: "failed", label: "Failed" },
-      ],
-    },
-    {
-      name: "history_sync_failure_code",
-      label: "History failure code",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "history_sync_failure_message",
-      label: "History failure details",
-      type: AdminForthDataTypes.TEXT,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "history_sync_completed_at",
-      label: "History completed",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "attempt_count",
-      label: "Allocation attempts",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "failure_code",
-      label: "Allocation failure code",
-      type: AdminForthDataTypes.STRING,
-      showIn: { show: true, list: false, filter: true },
-    },
-    {
-      name: "failure_message",
-      label: "Allocation failure details",
-      type: AdminForthDataTypes.TEXT,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "last_error",
-      label: "Last allocation error",
-      type: AdminForthDataTypes.TEXT,
-      showIn: { show: true, list: false, filter: false },
-    },
-    {
-      name: "completed_at",
-      label: "Allocation completed",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: false },
+      showIn: { list: false, show: true, filter: false, create: false, edit: false },
     },
     {
       name: "created_at",
       label: "Created",
       type: AdminForthDataTypes.DATETIME,
     },
-    {
-      name: "updated_at",
-      label: "Updated",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false, filter: false },
-    },
+    // Hidden columns still reach the record: the hook and CustomerDetails.vue (below the payments) read them.
+    { name: "id", primaryKey: true, type: AdminForthDataTypes.STRING, showIn: { all: false } },
+    { name: "actual_address_type", type: AdminForthDataTypes.STRING, showIn: { all: false } },
+    { name: "status", type: AdminForthDataTypes.STRING, showIn: { all: false } },
+    { name: "history_sync_status", type: AdminForthDataTypes.STRING, showIn: { all: false } },
+    { name: "history_sync_failure_code", type: AdminForthDataTypes.STRING, showIn: { all: false } },
+    { name: "history_sync_failure_message", type: AdminForthDataTypes.TEXT, showIn: { all: false } },
+    { name: "history_sync_completed_at", type: AdminForthDataTypes.DATETIME, showIn: { all: false } },
+    { name: "attempt_count", type: AdminForthDataTypes.STRING, showIn: { all: false } },
+    { name: "failure_code", type: AdminForthDataTypes.STRING, showIn: { all: false } },
+    { name: "failure_message", type: AdminForthDataTypes.TEXT, showIn: { all: false } },
+    { name: "last_error", type: AdminForthDataTypes.TEXT, showIn: { all: false } },
+    { name: "updated_at", type: AdminForthDataTypes.DATETIME, showIn: { all: false } },
   ],
 } as AdminForthResourceInput;

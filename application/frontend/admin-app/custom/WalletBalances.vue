@@ -1,15 +1,7 @@
 <template>
   <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. -->
   <section class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText" aria-labelledby="wallet-balances-heading">
-    <div class="mb-3 flex items-baseline justify-between gap-3">
-      <h2 id="wallet-balances-heading" class="text-lg font-semibold text-consoleText">Balances</h2>
-      <span
-        v-if="balances.length"
-        class="text-sm text-consoleTextDim"
-      >
-        {{ balances.length }} {{ balances.length === 1 ? "asset" : "assets" }}
-      </span>
-    </div>
+    <h2 id="wallet-balances-heading" class="mb-3 text-lg font-semibold text-consoleText">Balances</h2>
 
     <div v-if="loading" class="space-y-3" aria-busy="true">
       <div v-for="n in 2" :key="n" class="flex items-center gap-3">
@@ -26,9 +18,7 @@
       {{ error }}
     </p>
 
-    <p v-else-if="!balances.length" class="text-sm text-consoleTextDim">
-      No recorded balances for this wallet.
-    </p>
+    <p v-else-if="!balances.length" class="text-sm text-consoleTextDim">No balances yet.</p>
 
     <ul v-else class="divide-y divide-consoleLine">
       <li v-for="row in valuation.rows" :key="`${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`" class="grid grid-cols-[36px_minmax(0,1fr)] gap-x-3 gap-y-2 py-4 sm:grid-cols-[36px_minmax(0,1fr)_minmax(160px,auto)] sm:items-center">
@@ -52,8 +42,6 @@
             <span class="break-words text-sm text-consoleTextDim">{{ row.asset.asset_name }}</span>
           </div>
           <div class="mt-1 break-words text-[13px] leading-6 text-consoleTextDim">
-            {{ row.asset.standard }}
-            <span aria-hidden="true"> · </span>
             <a
               v-if="transactionsHref(row.asset)"
               :href="transactionsHref(row.asset)"
@@ -61,7 +49,7 @@
             >{{ transactionLabel(row.asset) }}</a>
             <template v-else>{{ transactionLabel(row.asset) }}</template>
             <template v-if="activityAt(row.asset)">
-              <span aria-hidden="true"> · </span>last activity {{ activityAt(row.asset) }}
+              <span aria-hidden="true"> · </span><span title="Last activity">{{ activityAt(row.asset) }}</span>
             </template>
           </div>
         </div>
@@ -80,9 +68,11 @@
             <template v-if="row.usd !== null">
               <span :title="usdOf(row).exact"><span v-if="usdOf(row).truncated">≈ </span>{{ usdOf(row).text }}</span>
               <span class="text-[13px] font-normal text-consoleTextDim">USD</span>
-              <span v-if="row.provisional" class="text-[13px] text-consoleWarning">({{ row.reason }})</span>
+              <InfoTip v-if="row.provisional" :text="`Provisional rate: ${row.reason}`" />
             </template>
-            <span v-else class="text-consoleTextDim">Unvalued · {{ row.reason }}</span>
+            <template v-else>
+              <span class="text-consoleTextDim">Not valued</span><InfoTip :text="String(row.reason)" />
+            </template>
           </div>
           <div
             v-if="hasPending(row.asset)"
@@ -90,13 +80,6 @@
             :title="pending(row.asset).exact"
           >
             {{ pending(row.asset).text }}<span v-if="pending(row.asset).truncated" aria-hidden="true">…</span> pending
-          </div>
-          <div
-            v-if="!row.asset.history_complete"
-            class="mt-1 text-[13px] font-medium text-consoleWarning"
-            data-history="partial"
-          >
-            partial — history {{ historyWord(row.asset) }}
           </div>
         </div>
       </li>
@@ -110,7 +93,7 @@
     aria-labelledby="wallet-valuation-heading"
   >
     <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-      <h2 id="wallet-valuation-heading" class="text-lg font-semibold text-consoleText">Valued in USD</h2>
+      <h2 id="wallet-valuation-heading" class="text-lg font-semibold text-consoleText">Valued in USD<InfoTip text="Confirmed balances at reference prices." /></h2>
       <p class="tabular-nums text-xl font-semibold text-consoleText" :title="totalUsd.exact">
         <span v-if="valuation.segments.length || !valuation.unvalued.length">
           <span v-if="totalUsd.truncated">≈ </span>{{ totalUsd.text }}
@@ -120,12 +103,7 @@
       </p>
     </div>
 
-    <p class="mt-2 text-sm leading-6 text-consoleTextDim">
-      Confirmed balances at market reference prices. These do not lock a payment price and do not
-      change any crypto balance.
-    </p>
     <p v-if="unvaluedNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ unvaluedNote }}</p>
-    <p v-if="partialNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ partialNote }}</p>
     <p v-if="provisionalNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ provisionalNote }}</p>
 
     <div v-if="valuation.segments.length > 1" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
@@ -138,6 +116,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { PieChart, Skeleton } from "@/afcl";
 
+import InfoTip from "./InfoTip.vue";
 import { chainLogoSrc } from "./chainLogo";
 import { formatConsoleDateTime } from "./consoleDate";
 import { walletTransactionsHref } from "./consoleUrl";
@@ -163,7 +142,6 @@ const confirmed = (asset: AssetBalance) => formatAssetAmount(asset.confirmed_amo
 const pending = (asset: AssetBalance) => formatAssetAmount(asset.pending_amount, String(asset.pending_amount).length);
 const hasPending = (asset: AssetBalance) => isNonZeroExactDecimal(asset.pending_amount);
 const activityAt = (asset: AssetBalance) => formatConsoleDateTime(asset.last_activity_at);
-const historyWord = (asset: AssetBalance) => asset.history_sync_status ?? "not tracked";
 const transactionLabel = (asset: AssetBalance) =>
   `${asset.transaction_count} ${asset.transaction_count === "1" ? "transaction" : "transactions"}`;
 // No chain_asset_id, no link: an unfiltered link would open every wallet's history.
@@ -183,26 +161,13 @@ const hueOf = (row: AssetValue) =>
 
 const unvaluedNote = computed(() => {
   const missing = valuation.value.unvalued.length;
-  if (!missing) return "";
   const total = valuation.value.rows.length;
-  return `${missing} of ${total} ${total === 1 ? "asset" : "assets"} could not be valued and ` +
-    `${missing === 1 ? "is" : "are"} excluded from this total.`;
-});
-
-const partialNote = computed(() => {
-  const count = valuation.value.partial.length;
-  if (!count) return "";
-  const names = valuation.value.partial.map((row) => row.asset.symbol).join(", ");
-  return `${names} ${count === 1 ? "has" : "have"} an incomplete history: the amount is a ` +
-    `fragment of the ledger and is excluded from this total.`;
+  return missing ? `${missing} of ${total} ${total === 1 ? "asset" : "assets"} not valued.` : "";
 });
 
 const provisionalNote = computed(() => {
-  const count = valuation.value.provisional.length;
-  if (!count) return "";
   const names = valuation.value.provisional.map((row) => row.asset.symbol).join(", ");
-  return `${names} ${count === 1 ? "rests" : "rest"} on a single recent source and ` +
-    `${count === 1 ? "is" : "are"} not an eligible reference.`;
+  return names ? `${names}: provisional rate.` : "";
 });
 
 const shareLabel = computed(() =>
