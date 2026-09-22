@@ -1,6 +1,4 @@
-// Package apiauth provides the bootstrap API-key verifier used at the HTTP
-// boundary. Only SHA-256 digests are configured in the Go service; plaintext
-// credentials stay with callers and are never stored or logged by this package.
+// Package apiauth verifies API keys against configured SHA-256 digests; never store or log the plaintext.
 package apiauth
 
 import (
@@ -16,8 +14,7 @@ import (
 	"strings"
 )
 
-// Scope is one explicitly granted API capability. There is no wildcard or
-// scope implication: every capability must be listed.
+// Scope is one explicitly granted capability; there is no wildcard or implied scope.
 type Scope string
 
 const (
@@ -40,8 +37,6 @@ var knownScopes = map[Scope]struct{}{
 	ScopeAdminMetrics:     {},
 }
 
-// KeyConfig is one configured bootstrap key. SHA256 must be the lowercase or
-// uppercase hexadecimal SHA-256 digest of the plaintext Bearer credential.
 type KeyConfig struct {
 	ID     string  `json:"id"`
 	SHA256 string  `json:"sha256"`
@@ -54,23 +49,17 @@ type verifiedKey struct {
 	scopes map[Scope]struct{}
 }
 
-// Verifier authenticates a presented plaintext credential against configured
-// digests. It is immutable and safe for concurrent use.
 type Verifier struct {
 	keys []verifiedKey
 }
 
-// Principal is the non-secret identity placed in request context after a key
-// has authenticated successfully.
 type Principal struct {
 	keyID  string
 	scopes map[Scope]struct{}
 }
 
-// KeyID returns the configured, non-secret identifier for the credential.
 func (p Principal) KeyID() string { return p.keyID }
 
-// HasAll reports whether the principal has every required scope.
 func (p Principal) HasAll(required ...Scope) bool {
 	for _, scope := range required {
 		if _, ok := p.scopes[scope]; !ok {
@@ -80,7 +69,6 @@ func (p Principal) HasAll(required ...Scope) bool {
 	return true
 }
 
-// Scopes returns a stable, defensive copy suitable for auditing.
 func (p Principal) Scopes() []Scope {
 	scopes := make([]Scope, 0, len(p.scopes))
 	for scope := range p.scopes {
@@ -90,7 +78,6 @@ func (p Principal) Scopes() []Scope {
 	return scopes
 }
 
-// NewVerifier parses and validates the complete API_AUTH_KEYS_JSON value.
 func NewVerifier(raw string) (*Verifier, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, errors.New("API auth key set is required")
@@ -178,9 +165,7 @@ func validateKeyConfig(cfg KeyConfig) (verifiedKey, error) {
 	return verifiedKey{id: id, digest: digest, scopes: scopes}, nil
 }
 
-// Authenticate hashes secret once, compares it to every configured digest in
-// constant time, and returns only non-secret identity data. Duplicate digests
-// are rejected during construction, so at most one key can match.
+// Compares every digest in constant time with no early exit; duplicates are rejected at construction.
 func (v *Verifier) Authenticate(secret string) (Principal, bool) {
 	if v == nil || secret == "" {
 		return Principal{}, false
@@ -206,12 +191,10 @@ func (v *Verifier) Authenticate(secret string) (Principal, bool) {
 
 type principalContextKey struct{}
 
-// WithPrincipal attaches authenticated, non-secret API identity to ctx.
 func WithPrincipal(ctx context.Context, principal Principal) context.Context {
 	return context.WithValue(ctx, principalContextKey{}, principal)
 }
 
-// PrincipalFromContext returns the authenticated API identity, if present.
 func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 	principal, ok := ctx.Value(principalContextKey{}).(Principal)
 	return principal, ok

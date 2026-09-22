@@ -12,14 +12,11 @@ import (
 	wallet_types "fiatless/pkg/wallet"
 )
 
-// WalletManager is the Bitcoin wallet manager. The generic core.Manager (embedded)
-// provides wallet/address/index behavior; this type adds the RPC client.
 type WalletManager struct {
 	*core.Manager[*wallet.BitcoinWallet]
 	Client *client.Bitcoin
 }
 
-// NewWalletManager creates a new Bitcoin wallet manager.
 func NewWalletManager(keyGenerator *wallet_types.BIPKeyGenerator, client *client.Bitcoin, repositories *repositories.Repositories, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *WalletManager {
 	return &WalletManager{
 		Manager: core.New(core.Driver[*wallet.BitcoinWallet]{

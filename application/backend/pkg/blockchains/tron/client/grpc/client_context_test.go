@@ -13,9 +13,7 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 )
 
-// contextRecorder stands in for the generated WalletClient and records the
-// context each RPC was invoked with. Only the four RPCs behind the helpers
-// under test are implemented; the embedded interface leaves the rest nil.
+// Only the helpers' four RPCs are implemented; the embedded nil interface panics on the rest.
 type contextRecorder struct {
 	api_tronpb.WalletClient
 	seen []context.Context
@@ -42,10 +40,6 @@ func (r *contextRecorder) GetBlockByNum2(ctx context.Context, _ *api_tronpb.Numb
 	return nil, r.record(ctx)
 }
 
-// TestHelpersDeriveTheirTimeoutFromTheCallerContext: a cancelled caller must
-// abort the RPC. The helpers used to open context.Background() with their own
-// timeout, so a shutdown or a lane deadline could not reach the node call and
-// the sweep lane had to abandon the goroutine instead.
 func TestHelpersDeriveTheirTimeoutFromTheCallerContext(t *testing.T) {
 	recorder := &contextRecorder{}
 	client := &TronClient{client: recorder}

@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// EVMWalletManager interface defines methods for EVM-compatible wallet managers
 type EVMWalletManager interface {
 	GetBalance(address address.EthereumAddress, includeETH bool, erc20Tokens []address.EthereumAddress) (models.EthereumWalletBalance, error)
 	GetWallet(address string) (*wallet.EthereumWallet, error)

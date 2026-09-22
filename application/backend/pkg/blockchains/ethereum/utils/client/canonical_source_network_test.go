@@ -18,10 +18,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// The tests in this file read public RPC endpoints and run only with
-// FIATLESS_NETWORK_TESTS=1 (and never under -short). They pin the observed
-// behaviour the gzipped fixtures in internal/chainsync/evm/testdata were
-// taken from, and measure what the fixtures cannot: latency.
+// These read public RPC endpoints and run only with FIATLESS_NETWORK_TESTS=1, never under -short.
 func networkEndpoint(t *testing.T, variable, fallback string) string {
 	t.Helper()
 	if testing.Short() {
@@ -53,8 +50,6 @@ func networkContext(t *testing.T, timeout time.Duration) context.Context {
 	return ctx
 }
 
-// countingRPC counts the raw calls and the per-transaction receipt reads a
-// block read costs.
 type countingRPC struct {
 	*EthereumClient
 	raw      atomic.Int32
@@ -71,9 +66,7 @@ func (c *countingRPC) TransactionReceipt(ctx context.Context, hash common.Hash) 
 	return c.EthereumClient.TransactionReceipt(ctx, hash)
 }
 
-// typedOnlyRPC hides CallContext, which is what a node double without RawRPC
-// looks like to the source: typed blocks, receipts one per transaction. The
-// client is a named field, not embedded, or CallContext would be promoted.
+// A named field, not embedded, or CallContext would be promoted.
 type typedOnlyRPC struct{ inner *countingRPC }
 
 func (r typedOnlyRPC) BlockNumber(ctx context.Context) (uint64, error) {
@@ -98,18 +91,7 @@ func networkSource(t *testing.T, rpc chainsyncevm.RPC, chainID int64) *chainsync
 	return source
 }
 
-// TestNetworkBlockReadCost measures item 9 of the simplification brief on
-// Ethereum block 25894910 (0x18b1ffe, 339 transactions, 477,252 bytes of
-// block, 941,072 bytes of receipts) through
-// https://ethereum-rpc.publicnode.com, from this host on 2026-09-05:
-//
-//	raw path, eth_getBlockByNumber + eth_getBlockReceipts (+2 trace probes): 4 calls,   0.45 s
-//	per-transaction receipts through the 8-worker pool:                      339 calls, 2.68 s
-//	per-transaction receipts one after another (the code this replaces):     339 calls, 20.1 s
-//
-// The assertion is the drain budget the scanner gives one block read, 8 s
-// (runtimeconfig.DefaultScannerDrainTimeout), which the previous code
-// exceeded by a factor of 2.5 on this block.
+// Asserts the scanner's 8 s drain budget for one block read (runtimeconfig.DefaultScannerDrainTimeout).
 func TestNetworkBlockReadCost(t *testing.T) {
 	url := networkEndpoint(t, "FIATLESS_ETHEREUM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 	const position = uint64(25894910)
@@ -160,10 +142,7 @@ func TestNetworkBlockReadCost(t *testing.T) {
 	t.Logf("sequential receipts (previous code): %d receipts, %s", len(envelope.Observations), time.Since(started))
 }
 
-// TestNetworkBorStateSyncBlockReadsRawWhereTypedDecodingFails pins Polygon
-// block 93117280 against https://polygon-bor-rpc.publicnode.com: go-ethereum's
-// typed block read fails on bor's type-0x7f state-sync transaction and the
-// raw source reads the block whole.
+// go-ethereum's typed read fails on bor's type-0x7f state-sync transaction; the raw source reads it whole.
 func TestNetworkBorStateSyncBlockReadsRawWhereTypedDecodingFails(t *testing.T) {
 	url := networkEndpoint(t, "FIATLESS_POLYGON_RPC_URL", "https://polygon-bor-rpc.publicnode.com")
 	const position = uint64(93117280)
@@ -188,8 +167,6 @@ func TestNetworkBorStateSyncBlockReadsRawWhereTypedDecodingFails(t *testing.T) {
 	}
 }
 
-// noDebugRPC answers debug_ methods the way a node without them does, so the
-// source takes the trace_block path against a node that has both.
 type noDebugRPC struct{ *EthereumClient }
 
 type methodMissingError struct{ method string }
@@ -206,11 +183,6 @@ func (r noDebugRPC) CallContext(ctx context.Context, result any, method string, 
 	return r.EthereumClient.CallContext(ctx, result, method, args...)
 }
 
-// TestNetworkInternalTransfersFromATraceCapableNode reads Ethereum block
-// 25894910 through https://eth.merkle.io, which serves both trace shapes
-// (so does https://eth.drpc.org, whose free tier answered the callTracer
-// call with HTTP 408 on one run: a retry, as the source classifies it), and
-// expects the 91 internal transfers the fixtures pin from each of them.
 func TestNetworkInternalTransfersFromATraceCapableNode(t *testing.T) {
 	url := networkEndpoint(t, "FIATLESS_TRACE_RPC_URL", "https://eth.merkle.io")
 	const position = uint64(25894910)
@@ -226,9 +198,7 @@ func TestNetworkInternalTransfersFromATraceCapableNode(t *testing.T) {
 	}
 	viaCallTracer, err := networkSource(t, client, 1).Block(ctx, position)
 	if err != nil {
-		// Free tiers throttle the trace call (drpc: HTTP 408 "timeout on the
-		// free plan", merkle: Cloudflare 429). The source treats both as a
-		// retry, and so does this test: that is the endpoint, not the source.
+		// Free tiers throttle the trace call with 408 or 429; like the source, treat it as a retry.
 		if strings.Contains(err.Error(), "408") || strings.Contains(err.Error(), "429") {
 			t.Skipf("endpoint throttled the trace call: %v", err)
 		}

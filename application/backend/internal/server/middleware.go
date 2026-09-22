@@ -12,12 +12,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// maxRequestIDLength bounds a caller-chosen X-Request-ID, which is stamped on
-// every log line; MaxHeaderBytes alone would allow a megabyte per line.
+// Stamped on every log line; MaxHeaderBytes alone would allow a megabyte.
 const maxRequestIDLength = 128
 
-// validRequestID accepts [A-Za-z0-9._-] up to maxRequestIDLength bytes:
-// nothing a header or a log line has to escape.
 func validRequestID(id string) bool {
 	if id == "" || len(id) > maxRequestIDLength {
 		return false
@@ -32,9 +29,6 @@ func validRequestID(id string) bool {
 	return true
 }
 
-// requestID injects a correlation ID into the context and echoes it in
-// X-Request-ID; a valid incoming ID is honoured, anything else gets a
-// generated one. Mounted outermost so the recovery and error layers can read it.
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Request-ID")
@@ -46,12 +40,8 @@ func requestID(next http.Handler) http.Handler {
 	})
 }
 
-// maxRequestBody caps the request body so an unauthenticated caller cannot
-// exhaust memory; the JSON payloads here are tiny.
-const maxRequestBody = 1 << 20 // 1 MiB
+const maxRequestBody = 1 << 20
 
-// limitBody caps the request body via http.MaxBytesReader; an over-large body
-// surfaces as a decode error.
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
@@ -59,8 +49,6 @@ func limitBody(next http.Handler) http.Handler {
 	})
 }
 
-// recoverPanic converts a handler panic into a logged 500; the stack trace
-// stays server-side.
 func recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {

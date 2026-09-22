@@ -25,8 +25,6 @@ type listFlow struct {
 	keptTime time.Time
 }
 
-// Each flow builds its own query, so a mistake in one is invisible in the
-// others; the shared helper covers only networks and webhook endpoints.
 func listFlows(newer, older uuid.UUID, newerAt, olderAt time.Time) []listFlow {
 	return []listFlow{
 		{
@@ -84,10 +82,6 @@ func listFlows(newer, older uuid.UUID, newerAt, olderAt time.Time) []listFlow {
 	}
 }
 
-// One page must ask the store for one record past the limit (without it
-// has_more is a guess), trim that record, and hand back the position of the
-// last row it kept — not the one it dropped, which would skip a row on the
-// next page.
 func TestEveryListFlowBoundsItsPageAndPointsAtTheLastKeptRow(t *testing.T) {
 	now := time.Date(2026, time.July, 25, 15, 0, 0, 0, time.UTC)
 	newer := uuid.MustParse("20000000-0000-0000-0000-000000000002")
@@ -130,7 +124,6 @@ func TestEveryListFlowBoundsItsPageAndPointsAtTheLastKeptRow(t *testing.T) {
 				t.Fatalf("next position = %+v, want the last KEPT row %+v", decoded, want)
 			}
 
-			// The second request must carry that position into the store.
 			second := execute(t, flow.list(handler), withPublicAPIPrincipal(
 				t,
 				httptest.NewRequest(http.MethodGet, flow.target+"?limit=1&cursor="+url.QueryEscape(cursor), nil),
@@ -146,8 +139,6 @@ func TestEveryListFlowBoundsItsPageAndPointsAtTheLastKeptRow(t *testing.T) {
 	}
 }
 
-// Nanosecond precision has to survive the round trip: a position truncated to
-// the second re-serves every row that shares that second.
 func TestACursorSurvivesTheRoundTripExactly(t *testing.T) {
 	want := repositories.PageCursor{
 		CreatedAt: time.Date(2026, time.July, 25, 15, 0, 0, 113847231, time.UTC),
@@ -162,12 +153,8 @@ func TestACursorSurvivesTheRoundTripExactly(t *testing.T) {
 	}
 }
 
-// A cursor is not a credential, but it is still caller input: every malformed
-// shape must be refused before it reaches the store.
 func TestAMalformedCursorIsRefusedBeforeTheStore(t *testing.T) {
-	// Nanoseconds make this 67 bytes, so the padded encoding below really does
-	// carry "="; at a length that is a multiple of three the two encodings are
-	// identical and the padded case would silently test nothing.
+	// 67 bytes, so the padded encoding really carries "="; a multiple of three would test nothing.
 	position := "2026-07-25T15:00:00.113847231Z|3f2a91c4-77de-4f0b-9a12-8e5c0d4b6a31"
 	encode := func(raw string) string {
 		return base64.RawURLEncoding.EncodeToString([]byte(raw))
@@ -199,8 +186,6 @@ func TestAMalformedCursorIsRefusedBeforeTheStore(t *testing.T) {
 				http.MethodGet, "/api/v1/networks?cursor="+url.QueryEscape(test.value), nil)
 			response := execute(t, handler.ListNetworks, withPublicAPIPrincipal(
 				t, request))
-			// The empty value is dropped by validateQuery as an empty parameter;
-			// either way the answer is 400 and the store was never called.
 			if response.Code != http.StatusBadRequest {
 				t.Fatalf("status=%d body=%s, want 400", response.Code, response.Body.String())
 			}
@@ -211,8 +196,6 @@ func TestAMalformedCursorIsRefusedBeforeTheStore(t *testing.T) {
 	}
 }
 
-// An answer the bound did not truncate must not offer a next page, or a
-// draining caller loops forever.
 func TestAListShorterThanItsLimitOffersNoNextPage(t *testing.T) {
 	store := &fakePublicAPIStore{networks: []repositories.ExternalNetworkRecord{
 		{ID: uuid.MustParse("20000000-0000-0000-0000-000000000002"), CreatedAt: time.Unix(1, 0).UTC()},

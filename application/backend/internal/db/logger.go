@@ -12,16 +12,11 @@ import (
 	"fiatless/internal/applog"
 )
 
-// slogLogger routes GORM's logging through the process logger. GORM's default
-// prints to stdout without a level, treats a First()/Take() miss as an error,
-// and interpolates bound parameters into the logged SQL, so a failing outbound
-// statement would write tx hashes and addresses into log aggregation.
-// ParameterizedQueries takes effect through ParamsFilter.
+// GORM's default logger interpolates bound parameters into the SQL; this one keeps them out of logs.
 type slogLogger struct {
 	gormlogger.Config
 }
 
-// Logger is the GORM logger every connection in this process installs.
 func Logger() gormlogger.Interface {
 	return slogLogger{Config: gormlogger.Config{
 		SlowThreshold:             200 * time.Millisecond,
@@ -78,8 +73,7 @@ func (l slogLogger) Trace(ctx context.Context, begin time.Time, fc func() (strin
 	}
 }
 
-// ParamsFilter is what GORM calls before rendering a statement for a log
-// line. Returning no parameters leaves the placeholders in place.
+// GORM calls this before logging a statement; returning no params keeps the placeholders.
 func (l slogLogger) ParamsFilter(_ context.Context, sql string, params ...any) (string, []any) {
 	if l.ParameterizedQueries {
 		return sql, nil

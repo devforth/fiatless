@@ -10,8 +10,7 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
-// CodeAtCanonicalHash reads account code at one exact canonical block. Empty
-// code is a valid response; null is not.
+// Empty code is a valid answer; null is not.
 func (c *EthereumClient) CodeAtCanonicalHash(
 	ctx context.Context,
 	account common.Address,
@@ -37,7 +36,6 @@ func (c *EthereumClient) CodeAtCanonicalHash(
 	return code, nil
 }
 
-// CallAtCanonicalHash executes a read-only call at one exact canonical block.
 // Fee fields are forbidden so the result cannot depend on a current fee quote.
 func (c *EthereumClient) CallAtCanonicalHash(
 	ctx context.Context,

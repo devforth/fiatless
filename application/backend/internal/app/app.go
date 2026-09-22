@@ -1,7 +1,4 @@
-// Package app is the composition root for the fiatless backend: the
-// database-backed repositories, the configured chains and the background task
-// system. App is constructed once by cmd/fiatless; New loops over the chain
-// modules in internal/app/chains and never names a concrete chain.
+// Package app is the composition root; New loops over the chain modules and never names a concrete chain.
 package app
 
 import (
@@ -27,9 +24,6 @@ import (
 	"fiatless/internal/withdrawalreaper"
 )
 
-// App holds every long-lived service the process needs. Chains holds only the
-// chains the configuration enabled; the router and scheduler probe each for
-// optional capabilities and tasks.
 type App struct {
 	Config             *config.Config
 	Repositories       *repositories.Repositories
@@ -40,38 +34,22 @@ type App struct {
 	Scheduler gocron.Scheduler
 	Rates     *rates.Store
 	RatesTask *tasks.Task
-	// DepositWalletAllocationTask is a process-local scheduler trigger; the
-	// PostgreSQL lease stays authoritative across replicas.
+	// A process-local trigger; the PostgreSQL lease stays authoritative across replicas.
 	DepositWalletAllocationTask *tasks.Task
-	// WithdrawalExhaustionTask closes withdrawals that spent every attempt; no
-	// lane claims such a row, so without this it sits queued forever.
-	WithdrawalExhaustionTask *tasks.Task
+	WithdrawalExhaustionTask    *tasks.Task
 
-	// WebhookDeliveryTask is nil when no signing key is configured; delivery is
-	// then off for this deployment rather than sending unsigned callbacks.
-	WebhookDeliveryTask *tasks.Task
-	// DepositWalletAddressTypes is the runtime capability map POST /wallets
-	// admits against; a network absent from it cannot accept allocation commands.
+	WebhookDeliveryTask       *tasks.Task
 	DepositWalletAddressTypes map[uuid.UUID]string
 
-	// ChainFailures names every configured chain that could not provision, with
-	// the reason. Such a chain is absent from Chains, so nothing schedules work
-	// against it and the public API will not hand out an address for it -- but
-	// absent is indistinguishable from never-configured, and a lane that is
-	// silently not running is this system's worst failure shape. This is what
-	// makes it say so: readiness reports it and the console renders the chain
-	// as not composed.
+	// Absent from Chains looks like never configured, so readiness and the console report these.
 	ChainFailures []ChainFailure
 }
 
-// ChainFailure is one configured chain that did not compose.
 type ChainFailure struct {
 	Chain string
 	Err   error
 }
 
-// New connects the database, seeds reference data and wires up every chain the
-// configuration enables; the caller (main) owns the process lifecycle.
 func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("application config is required")
@@ -88,7 +66,6 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse dynamic EVM profile catalog: %w", err)
 	}
-	// Text logs on testnet, JSON on mainnet.
 	applog.Init(cfg.Mode != config.ModeMainnet, slog.LevelInfo)
 
 	database, err := db.Connect(ctx, cfg.Database.ConnectionString())
@@ -98,8 +75,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	applog.L().Info("database connection established")
 
 	repos := repositories.NewRepositories(database)
-	// Before anything is scheduled: every task records its heartbeat into
-	// task_health, and /readyz refuses traffic when a money lane stops beating.
+	// Before anything is scheduled, so every task records its heartbeat.
 	tasks.UseHeartbeats(database)
 	if err := initDatabaseVariables(ctx, repos); err != nil {
 		return nil, err
@@ -128,12 +104,10 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 
 	configuredChains := chains.All()
 	for _, chain := range configuredChains {
-		// Each chain owns its config schema; the orchestrator owns the loader.
 		if err := envconfig.Process(ctx, chain.Config()); err != nil {
 			return nil, fmt.Errorf("%s config: %w", chain.Name(), err)
 		}
-		// MODE has one owner, the validated root config; applied before anything
-		// can resolve a network, disabled chains included.
+		// MODE is owned by the validated root config; apply it before anything resolves a network, disabled chains too.
 		if err := chain.ApplyProcessMode(cfg.Mode); err != nil {
 			return nil, fmt.Errorf("apply %s process mode: %w", chain.Name(), err)
 		}
@@ -151,10 +125,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		a.Chains = append(a.Chains, chain)
 	}
 
-	// Provision runs after every chain is initialized and before the
-	// deposit-wallet worker is built. A chain that fails here is dropped from
-	// a.Chains, which every consumer reads, and /readyz names it; the process
-	// keeps serving the others.
+	// After every chain initializes, before the wallet worker is built; a failing chain is dropped, not fatal.
 	provisioned := make([]chains.Chain, 0, len(a.Chains))
 	for _, chain := range a.Chains {
 		if err := composeChain(ctx, repos, chain); err != nil {
@@ -196,9 +167,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	return a, nil
 }
 
-// composeChain provisions one chain and checks that the public API store
-// accepts its capabilities on their own: the router panics on a store error,
-// which would take every chain down with this one.
+// Checked alone: the router panics on a store error, which would take every chain down with this one.
 func composeChain(ctx context.Context, repos *repositories.Repositories, chain chains.Chain) error {
 	if provisioner, ok := chain.(chains.Provisioner); ok {
 		if err := provisioner.Provision(ctx); err != nil {
@@ -218,10 +187,6 @@ func composeChain(ctx context.Context, repos *repositories.Repositories, chain c
 	return nil
 }
 
-// PublicAPIStore builds the chain-neutral public API store server.NewRouter
-// hands to publicapi.NewHandler. It lives on App because every input is a
-// runtime fact only the composed application holds: which chains initialized,
-// whether this replica runs the deposit-wallet worker, and its address types.
 func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
 	runtimeAssetCapabilities, err := chains.CollectPublicAssetCapabilities(
 		a.Chains,
@@ -242,8 +207,6 @@ func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
 	return store, nil
 }
 
-// buildWithdrawalExhaustionTask composes the chain-neutral lane that closes
-// withdrawals whose attempts are spent; nil when no chain is enabled.
 func buildWithdrawalExhaustionTask(
 	database *gorm.DB, enabled []chains.Chain,
 ) (*tasks.Task, error) {
@@ -259,10 +222,7 @@ func buildWithdrawalExhaustionTask(
 	return &task, nil
 }
 
-// markComposedChains makes chains.is_active mean "composed in the running
-// deployment": every sweep and outbound selector joins on it, and the seed sets
-// it true for every family. A chain row is active when at least one of its
-// networks composed a runtime here; every other row goes false.
+// chains.is_active means composed here: every sweep and outbound selector joins on it.
 func markComposedChains(ctx context.Context, database *gorm.DB, enabled []chains.Chain) error {
 	err := database.WithContext(ctx).Exec(`
 		UPDATE chains

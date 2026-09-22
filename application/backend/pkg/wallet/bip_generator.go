@@ -9,7 +9,6 @@ import (
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 )
 
-// BIP purpose values (hardened) for the supported derivation schemes.
 const (
 	bip44Purpose uint32 = 0x8000002C
 	bip49Purpose uint32 = 0x80000031
@@ -17,25 +16,18 @@ const (
 	bip86Purpose uint32 = 0x80000056
 )
 
-// BIPKeyGenerator derives keys for a BIP-44-style path
-// (m/purpose'/coin'/account'/chain/index) under any of the supported purposes
-// (BIP-44, BIP-49, BIP-84, BIP-86), which differ only by the hardened purpose
-// value and the number shown in the path string.
 type BIPKeyGenerator struct {
 	mnemonic   string
 	passphrase string
-	purpose    uint32 // hardened purpose value passed to key derivation
-	pathNumber uint32 // human-readable purpose number used in the path string (44/84/86)
+	purpose    uint32 // hardened, for derivation
+	pathNumber uint32 // unhardened, for the path string (44/49/84/86)
 }
 
 func NewBIP44KeyGenerator(mnemonic string, passphrase string) *BIPKeyGenerator {
 	return &BIPKeyGenerator{mnemonic: mnemonic, passphrase: passphrase, purpose: bip44Purpose, pathNumber: 44}
 }
 
-// NewBIP49KeyGenerator derives the path BIP-49 defines for P2SH-wrapped P2WPKH
-// addresses. It is not interchangeable with BIP-84: the two produce different
-// keys at the same index, so an address derived under the wrong one is not what
-// a standard wallet reconstructs from the same mnemonic.
+// Not interchangeable with BIP-84: the same index gives a different key, which a standard wallet would not reconstruct.
 func NewBIP49KeyGenerator(mnemonic string, passphrase string) *BIPKeyGenerator {
 	return &BIPKeyGenerator{mnemonic: mnemonic, passphrase: passphrase, purpose: bip49Purpose, pathNumber: 49}
 }
@@ -61,12 +53,7 @@ func (g *BIPKeyGenerator) CreatePrivateKey(coinType uint32, account uint32, chai
 	return utils.NewECDSAKeyFromBip32Key(bip32Key)
 }
 
-// GetDerivationPath is the string form of exactly what CreateBIP32Key derives,
-// change segment included. It used to hardcode /0/ there while the derivation
-// passed `chain` through, so any caller using a non-zero change would have
-// recorded a path describing a different key -- permanently, because
-// chain_signer_bindings rows are immutable. Every caller passes 0 today, so
-// the strings are unchanged; the argument is now honoured rather than ignored.
+// Must describe exactly what CreateBIP32Key derives: the string goes into immutable chain_signer_bindings.
 func (g *BIPKeyGenerator) GetDerivationPath(coinType uint32, account uint32, chain uint32, addressIndex uint32) string {
 	return fmt.Sprintf("m/%d'/%d'/%d'/%d/%d", g.pathNumber, coinType, account, chain, addressIndex)
 }

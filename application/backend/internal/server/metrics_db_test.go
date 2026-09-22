@@ -16,12 +16,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestMetricsCollectorRunsAgainstRealSchema is the check that matters: every
-// query names real tables and columns the runtime role can read. A typo here
-// would otherwise only surface as a permanently failing scrape in production.
 func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
-	// This package starts the container per database-backed test rather than in
-	// a TestMain, because the shared handle is torn down by each cleanup.
+	// The container starts per test, not in TestMain: each cleanup tears down the shared handle.
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
@@ -37,8 +33,6 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 	if !strings.Contains(rendered, "fiatless_up 1\n") {
 		t.Fatalf("missing liveness series:\n%s", rendered)
 	}
-	// Backlog gauges must be present on an idle system too — an absent series
-	// and a zero series mean opposite things to an alert.
 	for _, want := range []string{
 		"# TYPE fiatless_outbox_events_unpublished gauge",
 		"fiatless_outbox_events_unpublished 0",
@@ -50,8 +44,6 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 		}
 	}
 
-	// Every grouped query must execute; an empty table simply contributes no
-	// series, but a broken query fails the render above.
 	if err := collector.db.Exec(`
 		INSERT INTO webhook_endpoints (id, url, created_by)
 		VALUES (gen_random_uuid(), 'https://merchant.example.com/hook', 'metrics-test')
@@ -83,18 +75,9 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 	}
 }
 
-// metricsLaneTaskName is the lane whose heartbeat the scrape must carry.
 const metricsLaneTaskName = "MetricsMoneyLane"
 
-// TestMetricsExportTheLaneSignals covers the two collectors that produce no
-// series at all on an empty database — the scanner checkpoints and the task
-// heartbeats. "The query executed" is not evidence for a gauge: a gauge that
-// always reads zero and a gauge that is working look identical until something
-// is actually wrong.
-//
-// It scrapes as fiatless_runtime, which is the role the deployed process holds.
-// A missing GRANT would otherwise only surface as a permanently failing scrape
-// in production.
+// Scrapes as fiatless_runtime, the deployed role, so a missing GRANT fails here.
 func TestMetricsExportTheLaneSignals(t *testing.T) {
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
@@ -113,8 +96,6 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		// A halted scanner and a slow one produce the same climbing age; only
-		// this series says which, and it has a runbook.
 		"fiatless_chain_sync_checkpoints_halted 1",
 		`fiatless_chain_sync_checkpoint_age_seconds{network_id=`,
 		`fiatless_chain_sync_checkpoint_position{network_id=`,
@@ -127,8 +108,7 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 		}
 	}
 
-	// "Just succeeded" and "never succeeded" must not share a value, so the
-	// never case reports -1 and a lane that has run must not.
+	// Never-succeeded reports -1, so it cannot share a value with just-succeeded.
 	success := metricLine(t, rendered, `fiatless_task_last_success_age_seconds{task="`+metricsLaneTaskName+`"}`)
 	if strings.HasSuffix(success, " -1") {
 		t.Fatalf("a lane that succeeded reports the never-succeeded sentinel: %q", success)
@@ -146,9 +126,6 @@ func metricLine(t *testing.T, rendered, prefix string) string {
 	return ""
 }
 
-// seedLaneHeartbeat runs one recurring lane to a first success through the real
-// scheduler, so the heartbeat series come from the runner rather than from an
-// INSERT the test wrote.
 func seedLaneHeartbeat(t *testing.T, runtimeDB *gorm.DB, name string) {
 	t.Helper()
 
@@ -174,9 +151,6 @@ func seedLaneHeartbeat(t *testing.T, runtimeDB *gorm.DB, name string) {
 	waitForTaskState(t, runtimeDB, name, "succeeded")
 }
 
-// seedHaltedCheckpoint builds one network through the real provisioning path
-// and parks its scanner. The provisioning call is what writes the asset
-// allowlist revision the checkpoint's foreign key requires.
 func seedHaltedCheckpoint(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 

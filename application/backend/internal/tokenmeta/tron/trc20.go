@@ -1,5 +1,3 @@
-// Package tron describes a TRC-20 token by asking the contract itself, over
-// the same node connection the runtime scans with.
 package tron
 
 import (
@@ -19,32 +17,22 @@ import (
 	core "fiatless/pkg/proto/tron/core"
 )
 
-// ConstantCaller is the two node calls a description needs, in the shape of
-// api.WalletClient so a TronClient's GetRawClient() satisfies it.
 type ConstantCaller interface {
 	GetContract(ctx context.Context, in *api.BytesMessage, opts ...grpc.CallOption) (*core.SmartContract, error)
 	TriggerConstantContract(ctx context.Context, in *core.TriggerSmartContract, opts ...grpc.CallOption) (*api.TransactionExtention, error)
 }
 
-// zeroOwner is the zero address (T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb) in
-// Tron's 21-byte form: a constant call needs an owner, and it need not hold
-// anything.
+// A constant call needs an owner; the zero address need not hold anything.
 var zeroOwner = append([]byte{0x41}, make([]byte, 20)...)
 
-// describeTimeout bounds the node calls together, so a hung node cannot pin
-// the operator's request.
 const describeTimeout = 20 * time.Second
 
-// TRC20Describer is a tokenmeta.Describer for one Tron network.
 type TRC20Describer struct{ caller ConstantCaller }
 
 func NewTRC20Describer(caller ConstantCaller) *TRC20Describer {
 	return &TRC20Describer{caller: caller}
 }
 
-// Describe validates the address through the constructor admission keys with,
-// so what it accepts is exactly what admission can key, then asks the
-// contract. decimals() is required; name() and symbol() are best effort.
 func (d *TRC20Describer) Describe(ctx context.Context, contract string) (tokenmeta.Description, error) {
 	var none tokenmeta.Description
 	asset, err := assets.NewTronTRC20(strings.TrimSpace(contract))
@@ -63,8 +51,7 @@ func (d *TRC20Describer) Describe(ctx context.Context, contract string) (tokenme
 	if err != nil {
 		return none, fmt.Errorf("tron node: get contract: %w", err)
 	}
-	// A node answers an empty message, not an error, for an address that
-	// holds no contract.
+	// The node answers an empty message, not an error, when no contract is there.
 	if len(found.GetContractAddress()) == 0 && len(found.GetBytecode()) == 0 {
 		return none, fmt.Errorf("%w: no contract at %s", tokenmeta.ErrNotAToken, canonical)
 	}
@@ -91,9 +78,7 @@ func (d *TRC20Describer) Describe(ctx context.Context, contract string) (tokenme
 	}, nil
 }
 
-// call runs one constant getter and returns the contract's answer, or nil when
-// it gave none (reverted, no such function, empty return). A node error is an
-// error: it says nothing about the token.
+// nil when the contract gave no answer; a node error stays an error, it says nothing about the token.
 func (d *TRC20Describer) call(ctx context.Context, target *address.TronAddress, selector string) ([]byte, error) {
 	data, err := hex.DecodeString(selector)
 	if err != nil {

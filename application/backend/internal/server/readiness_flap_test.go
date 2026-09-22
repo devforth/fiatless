@@ -20,10 +20,7 @@ const (
 	isolatedLaneTaskName = "IsolatedFailureLane"
 )
 
-// TestReadinessFlappingLane pins the failure rule end to end, through the real
-// runner and the real probe: a lane alternating pass and fail is un-ready once
-// it has failed three cycles without two clean cycles in a row, and a lane
-// with one isolated failure stays ready.
+// Three failures without two clean cycles in a row un-ready a lane; one isolated failure does not.
 func TestReadinessFlappingLane(t *testing.T) {
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
@@ -104,14 +101,6 @@ func waitForRunCount(t *testing.T, db *gorm.DB, name string, want int64) {
 	t.Fatalf("task %s never reached %d runs", name, want)
 }
 
-// TestMostlyFailingLaneIsNamedEvenWhenTheStreakRuleCannotSeeIt.
-//
-// The case that produced this: canonical-tron-sweep-reserve failed 676 times
-// and succeeded 118 with consecutive_failures = 0 the whole time, because a
-// worker that finds no work SUCCEEDS and any success resets the streak. The
-// rule TestReadinessFlappingLane pins is correct and still could not see it,
-// and /readyz said "heart-beating" while the lane raised `permission denied`
-// every ten seconds.
 func TestMostlyFailingLaneIsNamedEvenWhenTheStreakRuleCannotSeeIt(t *testing.T) {
 	age := func(seconds float64) *float64 { return &seconds }
 	base := taskHealthRow{CycleDelaySeconds: 10, TimeoutSeconds: 30}

@@ -9,10 +9,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestTaskHealthCountsFailuresUntilTwoCleanCycles pins the rule /readyz reads.
-// A success used to reset consecutive_failures outright, so a lane alternating
-// pass and fail never crossed the readiness budget while doing half its work.
-// Only two clean cycles in a row clear the count now.
 func TestTaskHealthCountsFailuresUntilTwoCleanCycles(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
 	UseHeartbeats(runtimeDB)
@@ -40,7 +36,6 @@ func TestTaskHealthCountsFailuresUntilTwoCleanCycles(t *testing.T) {
 		}
 	}
 
-	// One clean cycle after a failure is not recovery; two in a row are.
 	runTask(ctx, pass)
 	if got := count(); got != 3 {
 		t.Fatalf("one success cleared the count: %d", got)
@@ -50,7 +45,6 @@ func TestTaskHealthCountsFailuresUntilTwoCleanCycles(t *testing.T) {
 		t.Fatalf("two clean cycles did not clear the count: %d", got)
 	}
 
-	// An isolated failure never approaches the budget.
 	runTask(ctx, fail)
 	runTask(ctx, pass)
 	if got := count(); got != 1 {

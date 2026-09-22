@@ -1,7 +1,3 @@
-// Package core holds the generic wallet manager shared by the account-model
-// chains. Each chain instantiates Manager[W] with a Driver of chain-specific
-// operations; init-once state, atomic index allocation and the
-// concurrency-safe metaID read live here.
 package core
 
 import (
@@ -18,34 +14,23 @@ import (
 	"gorm.io/gorm"
 )
 
-// Driver supplies the per-chain specifics the generic Manager needs. W is the
-// chain wallet type.
 type Driver[W any] struct {
-	Repos        *repositories.Repositories
-	BlockchainID uuid.UUID
-	// DerivationPath returns the full BIP-style path string recorded for the
-	// wallet at the given address index.
+	Repos          *repositories.Repositories
+	BlockchainID   uuid.UUID
 	DerivationPath func(index uint32) string
-	// Derive builds the chain wallet for the given address index.
-	Derive func(index uint32) (W, error)
-	// AddressOf returns a wallet's canonical address string.
-	AddressOf func(W) string
+	Derive         func(index uint32) (W, error)
+	AddressOf      func(W) string
 }
 
-// Manager is the chain-agnostic wallet manager. It is safe for concurrent use:
-// Init writes the init-once state under the write lock; every reader takes the
-// read lock via metaID/IsInitialized.
 type Manager[W any] struct {
 	d Driver[W]
 
-	// mu guards the init-once state (initialized, walletsMetaId) so a concurrent
-	// CreateWalletWithID/GetWallet cannot read it while Init writes it.
+	// Guards initialized and walletsMetaId; readers go through metaID and IsInitialized.
 	mu            sync.RWMutex
 	initialized   bool
 	walletsMetaId *uuid.UUID
 }
 
-// New builds a Manager from a fully-populated Driver.
 func New[W any](d Driver[W]) *Manager[W] {
 	return &Manager[W]{d: d}
 }
@@ -69,12 +54,7 @@ func (m *Manager[W]) Init() error {
 	return nil
 }
 
-// CreateWalletWithID creates or recovers a wallet using a caller-reserved
-// durable identity, closing the crash window between inserting the wallet row
-// and attaching it to the public resource. A retry never allocates a new
-// address when the reserved row exists; recovery fails closed if the ID
-// belongs to another manager or the stored derivation no longer reproduces
-// the address.
+// A retry recovers the reserved row instead of allocating a new address; a mismatch fails closed.
 func (m *Manager[W]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W, error) {
 	var zero W
 	if ctx == nil {
@@ -119,8 +99,7 @@ func (m *Manager[W]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W, e
 		MetaID:         metaID,
 	}
 	if err := m.d.Repos.Wallet.CreateWallet(ctx, record); err != nil {
-		// Another lease holder may have won the reserved-ID race after this
-		// worker allocated an index; the gap is harmless, a second wallet is not.
+		// Another lease holder may have won the reserved ID: a skipped index is harmless, a second wallet is not.
 		existing, recoveryErr := m.d.Repos.Wallet.GetWalletByID(ctx, id)
 		if recoveryErr == nil {
 			return m.recoverReservedWallet(existing, metaID)
@@ -148,8 +127,6 @@ func (m *Manager[W]) recoverReservedWallet(record *models.Wallet, metaID uuid.UU
 	return wallet, nil
 }
 
-// metaID returns the wallet meta id under a read lock, or an error if Init has
-// not completed; reading both fields under the lock is what makes Init concurrency-safe.
 func (m *Manager[W]) metaID() (uuid.UUID, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -159,23 +136,15 @@ func (m *Manager[W]) metaID() (uuid.UUID, error) {
 	return *m.walletsMetaId, nil
 }
 
-// GetMainWallet returns the index-0 wallet. It derives from the key only, so it
-// needs neither initialization nor the database.
 func (m *Manager[W]) GetMainWallet() (W, error) {
 	return m.d.Derive(0)
 }
 
-// MainDerivationPath is the BIP path index 0 was derived at, recorded alongside
-// the address it produced. chain_signer_bindings is immutable, so a path that
-// does not produce the recorded address is a permanent misstatement fixable
-// only by a new blockchain UUID.
+// Recorded in the immutable chain_signer_bindings: it must be the path that really derives index 0.
 func (m *Manager[W]) MainDerivationPath() string {
 	return m.d.DerivationPath(0)
 }
 
-// GetWallet resolves a wallet by its address string: it looks up the stored
-// index and re-derives, falling back to the main wallet if the address is the
-// main wallet's and otherwise reporting "wallet not found".
 func (m *Manager[W]) GetWallet(addr string) (W, error) {
 	var zero W
 	metaID, err := m.metaID()
@@ -203,8 +172,6 @@ func (m *Manager[W]) GetWallet(addr string) (W, error) {
 	return wallet, nil
 }
 
-// GetWallets returns every stored wallet (re-derived by index), optionally
-// excluding the main wallet.
 func (m *Manager[W]) GetWallets(excludeMainWallet bool) ([]W, error) {
 	metaID, err := m.metaID()
 	if err != nil {
@@ -233,7 +200,6 @@ func (m *Manager[W]) GetWallets(excludeMainWallet bool) ([]W, error) {
 	return wallets, nil
 }
 
-// IsInitialized reports whether Init has completed.
 func (m *Manager[W]) IsInitialized() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

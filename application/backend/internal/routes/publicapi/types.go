@@ -86,9 +86,7 @@ type walletResponse struct {
 	UpdatedAt   time.Time                  `json:"updated_at"`
 }
 
-// projectBalanceResponse is project scoped in every field: holds name the
-// project account, so no per-wallet available amount can exist. Wallet
-// reconciliation is `/transactions?wallet_id=...`.
+// Project scoped: there is no per-wallet balance; reconcile a wallet via /transactions?wallet_id=.
 type projectBalanceResponse struct {
 	NetworkID uuid.UUID          `json:"network_id"`
 	AssetID   uuid.UUID          `json:"asset_id"`
@@ -126,9 +124,7 @@ type transactionConfirmationResponse struct {
 	ScannerLag        *int64                        `json:"scanner_lag"`
 }
 
-// transactionAmountResponse is what the transaction moved across the caller's
-// own custody, one row per asset since a transaction can touch several. The
-// amount is signed: positive credits the project, negative debits it.
+// One row per asset; the amount is signed, positive credits the project.
 type transactionAmountResponse struct {
 	AssetID uuid.UUID          `json:"asset_id"`
 	Amount  ledger.ExactAmount `json:"amount"`

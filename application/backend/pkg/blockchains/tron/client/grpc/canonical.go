@@ -9,12 +9,8 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 )
 
-// The canonical scanner needs calls that report failure: GetNowBlock and
-// GetBlockByNum return a nil block on any RPC error, indistinguishable from a
-// node with no such block, which on an ingestion path is the difference
-// between a stalled cursor and silently skipped deposits.
+// GetNowBlock and GetBlockByNum return nil on any RPC error; these report it, or deposits get skipped.
 
-// CanonicalNowBlock reads the node's current head.
 func (c *TronClient) CanonicalNowBlock(ctx context.Context) (*api_tronpb.BlockExtention, error) {
 	if c == nil || c.client == nil {
 		return nil, errors.New("Tron client is not connected")
@@ -29,7 +25,6 @@ func (c *TronClient) CanonicalNowBlock(ctx context.Context) (*api_tronpb.BlockEx
 	return block, nil
 }
 
-// CanonicalBlockByNum reads one block by height.
 func (c *TronClient) CanonicalBlockByNum(
 	ctx context.Context, number int64,
 ) (*api_tronpb.BlockExtention, error) {
@@ -49,9 +44,7 @@ func (c *TronClient) CanonicalBlockByNum(
 	return block, nil
 }
 
-// CanonicalTransactionInfoByBlockNum reads every transaction's fee, receipt and
-// logs for one block in a single call. A block with no transactions legitimately
-// returns an empty list.
+// A block with no transactions legitimately returns an empty list.
 func (c *TronClient) CanonicalTransactionInfoByBlockNum(
 	ctx context.Context, number int64,
 ) ([]*core_tronpb.TransactionInfo, error) {

@@ -13,12 +13,6 @@ import (
 	"fiatless/internal/routes/publicapi"
 )
 
-// TestRouteTable pins what every registered route answers an unauthenticated
-// caller, plus the router-level behaviour a router swap could change: 404 for
-// unknown paths and trailing slashes, 405 for wrong methods and HEAD, middleware
-// running only for matched routes, and the request-decoding error bodies. It
-// drives the router only through ServeHTTP, so it runs unchanged against the
-// router before and after a swap.
 func TestRouteTable(t *testing.T) {
 	const allScopes, readOnly = "all-scopes-secret", "read-only-secret"
 	allDigest := sha256.Sum256([]byte(allScopes))
@@ -99,7 +93,6 @@ func TestRouteTable(t *testing.T) {
 	}
 
 	rows := append(unauthenticated, []row{
-		// Routes outside the API surface, and the router's own answers.
 		{method: "GET", path: "/livez", status: 200, want: "ok\n", echoesID: true},
 		{method: "GET", path: "/readyz", status: 503, echoesID: true},
 		{method: "GET", path: "/static/missing.txt", status: 404, echoesID: true},
@@ -112,27 +105,18 @@ func TestRouteTable(t *testing.T) {
 		{method: "HEAD", path: "/livez", status: 405},
 		{method: "DELETE", path: "/livez", status: 405},
 
-		// Wrong credential, then a right credential with the wrong scope.
 		{method: "GET", path: "/api/v1/coins", secret: "not-a-key", status: 401, want: legacy401, echoesID: true},
 		{method: "GET", path: "/api/v1/metrics", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "POST", path: "/api/v1/wallets", secret: readOnly, status: 403, want: public403, echoesID: true},
 
-		// Request decoding. The fixture handlers have no repositories, so a
-		// request that decodes reaches the handler and panics; the recovered
-		// 500 proves the middleware order, and every 400 proves the decoder
-		// ran first and named the field without leaking the parser's text.
+		// Fixture handlers have no repositories: a request that decodes panics, and the recovered 500 proves the order.
 		{method: "GET", path: "/api/v1/coins?includeInactive=maybe", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
 		{method: "GET", path: "/api/v1/coins?includeInactive=", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},
 		{method: "GET", path: "/api/v1/coins/" + id + "/tokens?includeInactive=false", secret: allScopes, status: 500, want: internal, echoesID: true},
-		// The publicapi decoder demands the media type before it reads a byte, so
-		// a body sent without one is refused whatever it contains.
 		{method: "POST", path: "/api/v1/rates/sources", secret: allScopes, body: `{"coin_code":"btc","provider":"gemini","enabled":true,"reason":"reviewed"}`, status: 415,
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/rates/sources", secret: readOnly, status: 403, want: public403, echoesID: true},
-		// The coin door validates before it touches the store: a refused body
-		// names what is wrong, and one that passes reaches the nil repository
-		// fixture and is recovered as the 500 the other fixtures produce.
 		{method: "POST", path: "/api/v1/coins", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("Payload"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: ``, status: 400, want: invalid("Payload"), echoesID: true},

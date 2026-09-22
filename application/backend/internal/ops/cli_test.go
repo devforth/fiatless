@@ -6,13 +6,6 @@ import (
 	"testing"
 )
 
-// TestEveryOperatorActionIsReachableFromATerminal.
-//
-// An audited action that exists only as callable Go is not an operator
-// control: nobody can run it. Every action this package exposes must be
-// dispatchable by name and must appear in the usage text, so a new one cannot
-// be added and left unreachable — which is exactly how approve-xrpl-issuer
-// arrived.
 func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 	for _, command := range []string{
 		"clear-halt",
@@ -26,11 +19,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		if !strings.Contains(Usage, command) {
 			t.Errorf("%q is not in the usage text, so an operator cannot discover it", command)
 		}
-		// Dispatch it with no arguments. An unrecognised command prints the
-		// whole usage banner and errors with "unknown command"; a dispatched
-		// one fails on its own flags or inputs instead. The error text is the
-		// discriminator, because both paths return an error and both write to
-		// the output.
+		// The error text discriminates: an unknown command says "unknown command", a dispatched one fails on its flags.
 		var out strings.Builder
 		err := Run(context.Background(), nil, &out, []string{command})
 		if err != nil && strings.Contains(err.Error(), "unknown command") {
@@ -39,18 +28,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 	}
 }
 
-// TestEveryFlagIsInTheUsageText.
-//
-// Usage is hand-written, and each subcommand declares its flags in its own
-// function-local FlagSet, so the two drift silently — and had: the -wallet
-// line said "the deposit wallet id printed by history" while the flag itself
-// also accepts a main wallet's id. An operator reads Usage, not the source, so
-// a flag that never reaches Usage is a control nobody can find.
-//
-// The flag names come from each subcommand's own -h output, which is the only
-// way to reach a FlagSet built inside a run function. That is the same nil-db
-// dispatch the test above already relies on: -h is handled during Parse, so no
-// runner touches the database.
+// Flag names come from each subcommand's -h output; Parse handles -h, so the nil db is never touched.
 func TestEveryFlagIsInTheUsageText(t *testing.T) {
 	// "history" is absent deliberately: it takes no flags and no FlagSet.
 	for _, command := range []string{
@@ -66,8 +44,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 
 		found := 0
 		for _, line := range strings.Split(out.String(), "\n") {
-			// PrintDefaults writes "  -name type" for a flag and indents its
-			// description further, with a tab; only the former starts "  -".
+			// PrintDefaults writes "  -name type" for a flag and indents its description with a tab.
 			if !strings.HasPrefix(line, "  -") {
 				continue
 			}
@@ -76,9 +53,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 				name = name[:cut]
 			}
 			found++
-			// A bool flag's entry ends the line, so accept either terminator;
-			// matching the bare name would let -project be satisfied by
-			// -project-name.
+			// Either terminator (a bool flag ends the line); a bare name would let -project match -project-name.
 			if !strings.Contains(Usage, "-"+name+" ") && !strings.Contains(Usage, "-"+name+"\n") {
 				t.Errorf("%s -%s is not in the usage text, so an operator cannot discover it", command, name)
 			}

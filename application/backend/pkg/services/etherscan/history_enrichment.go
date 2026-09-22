@@ -17,8 +17,7 @@ const erc20TransferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628
 
 var ErrProxyResultNotFound = errors.New("etherscan: proxy result not found")
 
-// HTTPStatusError preserves retry classification without retaining a provider
-// response body (which can contain request or account details).
+// Keeps the status for retry classification but never the body, which can carry request or account details.
 type HTTPStatusError struct {
 	Action     string
 	StatusCode int
@@ -31,13 +30,10 @@ func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("etherscan %s: HTTP %d", e.Action, e.StatusCode)
 }
 
-// HTTPStatusCode lets the history classifier read the status without
-// importing this package.
+// Lets the history classifier read the status without importing this package.
 func (e *HTTPStatusError) HTTPStatusCode() int { return e.StatusCode }
 
-// TransferLog is the canonical identity supplied by Etherscan's logs API.
-// Numeric fields are hex quantities, exactly as returned by JSON-RPC-style
-// log endpoints.
+// Numeric fields are hex quantities, as in JSON-RPC logs.
 type TransferLog struct {
 	Address          string   `json:"address"`
 	Topics           []string `json:"topics"`
@@ -50,8 +46,6 @@ type TransferLog struct {
 	TransactionIndex string   `json:"transactionIndex"`
 }
 
-// ProxyTransaction contains the parent transaction metadata needed to make
-// token-log and internal-trace observations converge with node parsing.
 type ProxyTransaction struct {
 	Hash             string  `json:"hash"`
 	BlockHash        string  `json:"blockHash"`
@@ -76,9 +70,7 @@ type ReceiptLog struct {
 	Removed          bool     `json:"removed"`
 }
 
-// TransactionReceipt includes optional rollup/blob fee components. The
-// adapter treats malformed or incomplete fee data as a permanent provider
-// incompatibility instead of estimating money.
+// Malformed or incomplete fee data is a permanent incompatibility; money is never estimated.
 type TransactionReceipt struct {
 	TransactionHash   string       `json:"transactionHash"`
 	BlockHash         string       `json:"blockHash"`
@@ -95,10 +87,7 @@ type TransactionReceipt struct {
 	Logs              []ReceiptLog `json:"logs"`
 }
 
-// ListERC20TransferLogs returns one direction of Transfer logs for a wallet.
-// outgoing selects topic1 (from); false selects topic2 (to). Calling both and
-// deduplicating by transaction hash plus log index covers self-transfers
-// without inventing the log index omitted by the account tokentx endpoint.
+// One direction; call both and dedupe on hash and log index (which tokentx omits) to cover self-transfers.
 func (c *Client) ListERC20TransferLogs(
 	ctx context.Context,
 	chainID int64,

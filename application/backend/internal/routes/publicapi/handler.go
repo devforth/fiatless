@@ -30,8 +30,7 @@ const (
 
 var httpAmountPattern = regexp.MustCompile(`^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$`)
 
-// Store is the complete persistence boundary used by the chain-neutral HTTP
-// module. Every operation receives the authenticated project ID explicitly.
+// Every operation takes the authenticated project ID explicitly.
 type Store interface {
 	ListNetworks(context.Context, repositories.NetworkListQuery) ([]repositories.ExternalNetworkRecord, error)
 	ListAssets(context.Context, repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error)
@@ -57,18 +56,13 @@ var _ Store = (*repositories.SQLExternalAPIStore)(nil)
 type Handler struct {
 	store Store
 	now   func() time.Time
-	// webhookSigner is nil when the deployment configures no signing key. The
-	// webhook routes then refuse rather than registering destinations that
-	// could never receive an authenticated callback.
+	// nil without a signing key; the webhook routes then refuse rather than register unsignable destinations.
 	webhookSigner *webhooks.Signer
 }
 
 func (Handler) String() string   { return "publicapi.Handler{redacted}" }
 func (Handler) GoString() string { return "publicapi.Handler{redacted}" }
 
-// NewHandler takes no paging configuration: a list answers the newest page and
-// says so. An unconfigured webhook key is valid: the webhook routes then
-// answer 503.
 func NewHandler(
 	store Store,
 	webhookConfiguration config.WebhookConfig,
@@ -88,16 +82,13 @@ func NewHandler(
 	return handler
 }
 
-// Register mounts only the chain-neutral public contract. Authorization and
-// scopes remain the outer server middleware's responsibility.
+// Authorization and scopes are the server middleware's job, not this router's.
 func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/networks", adaptError(h.ListNetworks))
 	router.Handle("GET /api/v1/assets", adaptError(h.ListAssets))
 	router.Handle("POST /api/v1/wallets", adaptError(h.CreateWallet))
 	router.Handle("GET /api/v1/wallets", adaptError(h.ListWallets))
 	router.Handle("GET /api/v1/wallets/{id}", adaptError(h.GetWallet))
-	// Balances are project scoped, and the resource says so; there is no
-	// per-wallet balance the ledger can produce.
 	router.Handle("GET /api/v1/balances", adaptError(h.ListBalances))
 	router.Handle("GET /api/v1/transactions", adaptError(h.ListTransactions))
 	router.Handle("GET /api/v1/transactions/{id}", adaptError(h.GetTransaction))
@@ -248,8 +239,7 @@ func (h *Handler) GetWallet(w http.ResponseWriter, r *http.Request) error {
 	return getByID(w, r, h.store.GetDepositWallet, toWalletResponse)
 }
 
-// ListBalances answers the project's custody on one network, unpaginated: the
-// row count is bounded by the operator's allowlist.
+// Unpaginated: the allowlist bounds the row count.
 func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
 		return err
@@ -515,10 +505,7 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 		request.Destination.Type = "address"
 	}
 	switch request.Destination.Type {
-	// No `token_account`: destinations are owner addresses, and outbound derives
-	// the associated token account itself, so a token account given here would
-	// be taken as an owner seed and the transfer would leave for an account
-	// nobody named. Refused here, in withdrawaldestination, and by the database.
+	// No token_account: outbound derives the token account, so one given here would be misread as an owner.
 	case "address", "wallet_owner":
 	default:
 		return ledger.ExactAmount{}, invalidField("destination.type", nil)
@@ -542,8 +529,6 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 	return amount, nil
 }
 
-// paginate drops the one extra record the store was asked for and turns the
-// last kept row into the position the next page starts after.
 func paginate[T any](records []T, limit int, position func(T) (time.Time, uuid.UUID)) ([]T, *string) {
 	if len(records) <= limit {
 		if records == nil {
@@ -561,8 +546,6 @@ func newPageEnvelope[T any](data []T, next *string) pageEnvelope[T] {
 	return pageEnvelope[T]{Data: data, Page: pageResponse{NextCursor: next, HasMore: next != nil}}
 }
 
-// getByID answers one GET /{id}: the principal, the path id, the store read
-// scoped to the principal's project, and 404 on a nil record.
 func getByID[R, P any](
 	w http.ResponseWriter,
 	r *http.Request,
@@ -586,9 +569,6 @@ func getByID[R, P any](
 	return writeJSON(w, http.StatusOK, respond(*record))
 }
 
-// listPage answers one unfiltered, cursor-paginated GET: only cursor and limit
-// are accepted, the store reads one row past the limit so has_more is exact,
-// and the envelope carries the next cursor signed for this operation's scope.
 func listPage[R, P any](
 	h *Handler,
 	w http.ResponseWriter,

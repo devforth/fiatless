@@ -13,7 +13,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// Usage is printed for an unknown or absent subcommand.
 const Usage = `fiatless <command> [flags]
 
 Operator actions (each records an audit_events row):
@@ -80,9 +79,7 @@ limited at 600 requests/minute per key and 1200 per project; changing or
 withdrawing one means editing that variable and restarting.
 `
 
-// Run dispatches an operator subcommand. It returns flag.ErrHelp when the
-// caller asked for usage, so main can exit 0 for help and non-zero for a real
-// failure.
+// Returns flag.ErrHelp for a usage request, so main can exit 0.
 func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	if len(args) == 0 {
 		fmt.Fprint(output, Usage)
@@ -130,8 +127,6 @@ func runClearHalt(ctx context.Context, db *gorm.DB, output io.Writer, args []str
 		CheckpointID: id, Operator: *operator, Reason: *reason,
 	})
 	if err != nil {
-		// The two refusals an operator is most likely to hit deserve to read as
-		// diagnoses rather than stack traces.
 		switch {
 		case errors.Is(err, ErrNotHalted):
 			return fmt.Errorf("%w — nothing was changed; confirm you have the right checkpoint", err)
@@ -250,8 +245,6 @@ It is INERT until activated. Grant capabilities with:
 	return nil
 }
 
-// runApproveXRPLIssuer records whether this deployment will hold an issuer's
-// paper at all, which precedes listing any of its currencies.
 func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("approve-xrpl-issuer", flag.ContinueOnError)
 	set.SetOutput(output)

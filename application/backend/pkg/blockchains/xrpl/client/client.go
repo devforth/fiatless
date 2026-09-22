@@ -11,9 +11,6 @@ import (
 	xrpl_types "github.com/Peersyst/xrpl-go/xrpl/transaction/types"
 )
 
-// XRPLClient wraps the xrpl-go RPC client and routes all HTTP traffic through a
-// rate-limited transport. The embedded *xrpl_rpc.Client provides the query and
-// submit helpers (GetXrpBalance, Autofill, SubmitTxBlobAndWait, ...).
 type XRPLClient struct {
 	*xrpl_rpc.Client
 }
@@ -21,9 +18,7 @@ type XRPLClient struct {
 func NewXRPLClient(cfg *xrpl_rpc.Config, rps float64) *XRPLClient {
 	rlClient := &http.Client{Transport: httpclient.NewRateLimitedTransport(rps, nil)}
 
-	// Build the config via NewClientConfig so fee/retry defaults (feeCushion,
-	// maxFeeXRP, ...) are populated — Autofill relies on them. A literal
-	// &xrpl_rpc.Config{} would leave those unexported fields at zero.
+	// NewClientConfig fills the fee and retry defaults Autofill relies on; a literal Config leaves them zero.
 	rpcCfg, err := xrpl_rpc.NewClientConfig(cfg.URL, xrpl_rpc.WithHTTPClient(rlClient))
 	if err != nil {
 		rpcCfg = &xrpl_rpc.Config{URL: cfg.URL, HTTPClient: rlClient}

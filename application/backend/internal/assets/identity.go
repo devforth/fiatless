@@ -14,88 +14,60 @@ import (
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 )
 
-// AssetKey is the chain-local canonical identity stored in chain_assets.asset_key.
 type AssetKey string
 
-// String returns the database representation of the asset key.
 func (k AssetKey) String() string { return string(k) }
 
-// Standard is a chain_assets.standard value supported by the v1 identity model.
 type Standard string
 
 const (
-	// StandardNative identifies a blockchain's native asset.
-	StandardNative Standard = "native"
-	// StandardEVMERC20 identifies an ERC-20-compatible EVM contract.
-	StandardEVMERC20 Standard = "evm_erc20"
-	// StandardTronTRC20 identifies a TRON TRC-20 contract.
-	StandardTronTRC20 Standard = "tron_trc20"
-	// StandardSolanaSPL identifies a mint owned by the original SPL Token Program.
-	StandardSolanaSPL Standard = "solana_spl"
-	// StandardSolanaToken2022 identifies a mint owned by the Token-2022 Program.
+	StandardNative          Standard = "native"
+	StandardEVMERC20        Standard = "evm_erc20"
+	StandardTronTRC20       Standard = "tron_trc20"
+	StandardSolanaSPL       Standard = "solana_spl"
 	StandardSolanaToken2022 Standard = "solana_token_2022"
-	// StandardXRPLIssued identifies an XRPL issued fungible currency.
-	StandardXRPLIssued Standard = "xrpl_issued"
+	StandardXRPLIssued      Standard = "xrpl_issued"
 )
 
-// String returns the database representation of the standard.
 func (s Standard) String() string { return string(s) }
 
-// SolanaTokenProgram is a supported Solana fungible-token program address.
 type SolanaTokenProgram string
 
 const (
-	// SolanaOriginalTokenProgram is the original SPL Token Program.
 	SolanaOriginalTokenProgram SolanaTokenProgram = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
-	// SolanaToken2022Program is the Token Extensions (Token-2022) Program.
-	SolanaToken2022Program SolanaTokenProgram = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+	SolanaToken2022Program     SolanaTokenProgram = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
 )
 
 var (
-	// ErrInvalidEVMContractAddress reports an address that is not exactly 20 bytes of hex.
-	ErrInvalidEVMContractAddress = errors.New("invalid EVM contract address")
-	// ErrInvalidTronContractAddress reports a non-canonical TRON Base58Check address.
-	ErrInvalidTronContractAddress = errors.New("invalid TRON contract address")
-	// ErrUnsupportedSolanaTokenProgram reports a program other than SPL Token or Token-2022.
+	ErrInvalidEVMContractAddress     = errors.New("invalid EVM contract address")
+	ErrInvalidTronContractAddress    = errors.New("invalid TRON contract address")
 	ErrUnsupportedSolanaTokenProgram = errors.New("unsupported Solana token program")
-	// ErrInvalidSolanaMint reports a non-canonical 32-byte Solana mint public key.
-	ErrInvalidSolanaMint = errors.New("invalid Solana mint")
-	// ErrInvalidXRPLCurrency reports a currency outside the supported XRPL issued-currency formats.
-	ErrInvalidXRPLCurrency = errors.New("invalid XRPL issued currency")
-	// ErrInvalidXRPLIssuer reports an issuer that is not a canonical classic address.
-	ErrInvalidXRPLIssuer = errors.New("invalid XRPL classic issuer")
+	ErrInvalidSolanaMint             = errors.New("invalid Solana mint")
+	ErrInvalidXRPLCurrency           = errors.New("invalid XRPL issued currency")
+	ErrInvalidXRPLIssuer             = errors.New("invalid XRPL classic issuer")
 )
 
-// CanonicalAsset is a validated projection onto the asset_key, standard, and
-// identity columns of chain_assets. Its zero value is not a valid asset.
 type CanonicalAsset struct {
 	key      AssetKey
 	standard Standard
 	identity json.RawMessage
 }
 
-// Key returns the canonical, blockchain-scoped asset key.
 func (a CanonicalAsset) Key() AssetKey { return a.key }
 
-// Standard returns the chain_assets.standard value.
 func (a CanonicalAsset) Standard() Standard { return a.standard }
 
-// IdentityJSON returns an independent copy of the JSON object stored in
-// chain_assets.identity.
 func (a CanonicalAsset) IdentityJSON() json.RawMessage {
 	return append(json.RawMessage(nil), a.identity...)
 }
 
-// NewNative constructs a blockchain's native asset identity. The surrounding
-// blockchain_id provides the network scope.
 func NewNative() CanonicalAsset {
 	return newCanonicalAsset("native", StandardNative, struct {
 		Kind string `json:"kind"`
 	}{Kind: "native"})
 }
 
-// NewEVMERC20 validates a 20-byte EVM contract address and canonicalizes it to
-// lowercase, 0x-prefixed hex. Address casing is presentation-only for this key.
+// Asset keys use lowercase hex; EIP-55 casing is presentation-only.
 func NewEVMERC20(contractAddress string) (CanonicalAsset, error) {
 	canonical, err := canonicalEVMAddress(contractAddress)
 	if err != nil {
@@ -111,8 +83,7 @@ func NewEVMERC20(contractAddress string) (CanonicalAsset, error) {
 	), nil
 }
 
-// NewTronTRC20 validates a canonical TRON Base58Check contract address. TRON
-// addresses are case-sensitive and are never case-folded.
+// Base58 is case-sensitive: never case-fold TRON addresses.
 func NewTronTRC20(contractAddress string) (CanonicalAsset, error) {
 	canonical, err := canonicalTronAddress(contractAddress)
 	if err != nil {
@@ -128,9 +99,7 @@ func NewTronTRC20(contractAddress string) (CanonicalAsset, error) {
 	), nil
 }
 
-// NewSolanaFungible validates a mint and binds it to either the original SPL
-// Token Program or Token-2022. Including the program prevents cross-program
-// mint collisions and supplies the owner needed to derive token accounts.
+// The program is part of the identity: it disambiguates mints and derives token accounts.
 func NewSolanaFungible(tokenProgramID, mint string) (CanonicalAsset, error) {
 	program, standard, err := canonicalSolanaTokenProgram(tokenProgramID)
 	if err != nil {
@@ -152,9 +121,7 @@ func NewSolanaFungible(tokenProgramID, mint string) (CanonicalAsset, error) {
 	), nil
 }
 
-// NewXRPLIssued validates an XRPL issued currency and its classic issuer.
-// Three-character codes preserve case because their ASCII bytes are part of
-// the protocol identity. Custom 160-bit hex codes canonicalize to uppercase.
+// Three-character codes keep their case (the ASCII bytes are the identity); 160-bit hex codes are uppercased.
 func NewXRPLIssued(currency, issuer string) (CanonicalAsset, error) {
 	canonicalCurrency, err := canonicalXRPLCurrency(currency)
 	if err != nil {
@@ -257,8 +224,7 @@ func canonicalXRPLCurrency(input string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("%w: custom currency must be hexadecimal", ErrInvalidXRPLCurrency)
 		}
-		// A custom 160-bit currency must have a nonzero first byte; 0x00 is
-		// the standard/reserved encoding space.
+		// XRPL: a leading 0x00 byte is the standard-currency encoding, not a custom code.
 		if decoded[0] == 0 {
 			return "", fmt.Errorf("%w: custom currency must start with a nonzero byte", ErrInvalidXRPLCurrency)
 		}

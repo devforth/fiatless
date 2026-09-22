@@ -10,23 +10,15 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// RateLimitedTransport wraps an http.RoundTripper with rate limiting.
 type RateLimitedTransport struct {
 	baseTransport http.RoundTripper
-	limiter       *rate.Limiter // Pointer, can be nil
+	limiter       *rate.Limiter // nil disables limiting
 	mu            sync.RWMutex
-	// background serialises the token reservations of background requests
-	// (see WithBackgroundPriority): the scanner's prefetch keeps several
-	// block reads in flight under the same limiter as the scanner's own head
-	// read, and admitted first come first served the head read waited behind
-	// every one of them. Held while one background request waits for its
-	// token, so a foreground request is queued behind at most one.
+	// Held while one background request waits for its token, so a foreground request waits behind at most one.
 	background sync.Mutex
 }
 
-// NewRateLimitedTransport creates a new transport with rate limiting.
-// If rps <= 0, rate limiting is disabled.
-// If base is nil, http.DefaultTransport is used.
+// rps <= 0 disables limiting; a nil base uses http.DefaultTransport.
 func NewRateLimitedTransport(rps float64, base http.RoundTripper) *RateLimitedTransport {
 	if base == nil {
 		base = http.DefaultTransport
@@ -37,13 +29,12 @@ func NewRateLimitedTransport(rps float64, base http.RoundTripper) *RateLimitedTr
 	}
 
 	if rps > 0 {
-		rt.limiter = rate.NewLimiter(rate.Limit(rps), 1) // Burst size 1
+		rt.limiter = rate.NewLimiter(rate.Limit(rps), 1)
 	}
 
 	return rt
 }
 
-// RoundTrip executes a single HTTP transaction, applying rate limiting if enabled.
 func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 
@@ -51,7 +42,6 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 	limiter := t.limiter
 	t.mu.RUnlock()
 
-	// Apply rate limit only if limiter exists (is not nil)
 	if limiter != nil {
 		if err := t.awaitToken(ctx, limiter); err != nil {
 			return nil, err
@@ -61,11 +51,7 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return t.baseTransport.RoundTrip(req)
 }
 
-// awaitToken blocks until limiter grants one token or ctx ends. It reserves
-// rather than calling limiter.Wait: Wait refuses at once when the queue ahead
-// is longer than the context's deadline, and a request that would have been
-// cut by its deadline is a deadline, not a refusal; the caller reads ctx.Err.
-// The abandoned reservation's token goes back to the limiter.
+// Reserve, not Wait: Wait refuses at once when the queue outlasts the deadline, which reads as a node failure.
 func (t *RateLimitedTransport) awaitToken(ctx context.Context, limiter *rate.Limiter) error {
 	if IsBackground(ctx) {
 		t.background.Lock()
@@ -93,8 +79,6 @@ func (t *RateLimitedTransport) awaitToken(ctx context.Context, limiter *rate.Lim
 	}
 }
 
-// UpdateRPS updates the rate limit.
-// If rps <= 0, rate limiting is disabled.
 func (t *RateLimitedTransport) UpdateRPS(rps float64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -110,8 +94,6 @@ func (t *RateLimitedTransport) UpdateRPS(rps float64) {
 	}
 }
 
-// CancelRequest cancels an in-flight request by closing its connection.
-// Implements the optional CancelRequest method from http.RoundTripper.
 func (t *RateLimitedTransport) CancelRequest(req *http.Request) {
 	type canceler interface {
 		CancelRequest(*http.Request)

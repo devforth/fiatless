@@ -15,8 +15,6 @@ func buildRatesTask(store *rates.Store, cfg config.RatesConfig) *tasks.Task {
 	if !cfg.Enabled {
 		return nil
 	}
-	// Keyless venues, so all four run unconditionally. Bitstamp and Gemini are
-	// paced at one request per second, well inside both published limits.
 	providers := []rates.Provider{
 		rates.NewKrakenProvider(rateHTTPClient(1)),
 		rates.NewBitfinexProvider(rateHTTPClient(0.2)),

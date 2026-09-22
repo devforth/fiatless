@@ -22,21 +22,16 @@ func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled 
 	if err := config.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("deposit wallet worker config: %w", err)
 	}
-	// The registry, and so the address-type map, is built by the chains package
-	// so the public API capability tests obtain the same map from the same call.
 	registry, err := chains.DepositWalletAllocatorRegistry(enabled)
 	if err != nil {
 		return nil, nil, err
 	}
 	capabilities := registry.AddressTypes()
 	if !config.Enabled {
-		// The flag controls local execution, not API admission: an API-only
-		// replica still enqueues work for a separate worker replica.
+		// The flag controls local execution, not API admission: an API-only replica still enqueues work.
 		return nil, capabilities, nil
 	}
-	// Canonical history activation hooks run inside the same lease-fenced
-	// allocation transaction. The composite routes by network, so one chain's
-	// hook cannot reject another's allocation. NewSQLStore rejects a nil element.
+	// Routed by network, so one chain's hook cannot reject another chain's allocation.
 	hook, err := collectActivationHook(enabled)
 	if err != nil {
 		return nil, nil, err
@@ -53,8 +48,7 @@ func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled 
 	if err != nil {
 		return nil, nil, fmt.Errorf("build deposit wallet worker: %w", err)
 	}
-	// The worker's config, not the loaded one: only the switch comes from the
-	// environment, and the timings are resolved when the worker is built.
+	// The worker's resolved config: the loaded one has zero timings.
 	resolved := worker.Config()
 	cycle := resolved.PollPeriod
 	return &tasks.Task{
@@ -63,8 +57,6 @@ func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled 
 	}, capabilities, nil
 }
 
-// collectActivationHook returns one network-routing hook, or nil if no enabled
-// chain contributes one; two hooks claiming the same network is a composition error.
 func collectActivationHook(enabled []chains.Chain) (walletallocation.ActivationHook, error) {
 	router := networkActivationHooks{byNetwork: make(map[uuid.UUID]walletallocation.ActivationHook)}
 	owners := make(map[uuid.UUID]string)
@@ -98,8 +90,6 @@ func collectActivationHook(enabled []chains.Chain) (walletallocation.ActivationH
 	return router, nil
 }
 
-// networkActivationHooks is the one hook walletallocation.SQLStore accepts;
-// networks without a canonical hook no-op.
 type networkActivationHooks struct {
 	byNetwork map[uuid.UUID]walletallocation.ActivationHook
 }

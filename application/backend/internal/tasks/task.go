@@ -12,9 +12,7 @@ import (
 	"fiatless/internal/applog"
 )
 
-// RecurringLaneTag marks the scheduled jobs that are lanes: a recurring cycle
-// whose silence is an outage. /readyz uses it to ignore one-shot per-wallet
-// work, which would otherwise take the replica out of rotation per backfill.
+// /readyz gates only on tagged lanes; one-shot per-wallet work must not take a replica out of rotation.
 const RecurringLaneTag = "recurring-lane"
 
 type TaskFunc func(ctx context.Context) error
@@ -24,17 +22,12 @@ type Task struct {
 	Timeout    time.Duration
 	CycleDelay *time.Duration
 	Do         TaskFunc
-	// Optional jobs retain scheduling and durable health but do not gate API
-	// readiness. Existing money lanes remain required with the zero value.
+	// Optional jobs keep scheduling and health rows but do not gate readiness.
 	Optional bool
 }
 
-// MaximumPollInterval bounds a lane's one cadence knob: past a day a lane is
-// indistinguishable from a dead one.
 const MaximumPollInterval = 24 * time.Hour
 
-// ValidatePollInterval refuses the cadence a lane cannot run on. Zero is a
-// tight loop; the refusal names the variable the operator has to change.
 func ValidatePollInterval(name string, poll time.Duration) error {
 	if poll <= 0 || poll > MaximumPollInterval {
 		return fmt.Errorf("%s must be positive and no greater than %s", name, MaximumPollInterval)
@@ -42,9 +35,7 @@ func ValidatePollInterval(name string, poll time.Duration) error {
 	return nil
 }
 
-// Pace splits a lane's one poll interval into the cadence of the loops that
-// only read the database and the faster cadence of the loop that holds a
-// signed transaction or a fee reservation against a freshness window.
+// fast is for the loop holding a signed transaction or fee reservation against a freshness window.
 func Pace(poll time.Duration) (slow, fast time.Duration) {
 	fast = poll / 3
 	if fast <= 0 {
@@ -79,8 +70,7 @@ func runTask(ctx context.Context, task Task) {
 	logger := applog.L().With(slog.String("task", task.Name))
 	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
 	defer cancel()
-	// A panic is recorded here so every exit leaves the row terminal; a row
-	// left in 'running' means the process died, which is what /readyz reads.
+	// Record panics too: a row left 'running' reads as a dead process.
 	defer func() {
 		if rec := recover(); rec != nil {
 			logger.Error("task panic recovered",
@@ -96,8 +86,7 @@ func runTask(ctx context.Context, task Task) {
 	if err := task.Do(ctx); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			logger.Warn("task stopped by context", slog.Any("err", err), slog.Any("context_err", ctxErr))
-			// A cycle cut short by timeout or shutdown did not complete;
-			// reporting success would hide a lane whose every run times out.
+			// A cut-short cycle is a failure, or a lane whose every run times out looks healthy.
 			recordTaskFinished(ctx, task, fmt.Errorf("%w (context: %w)", err, ctxErr))
 			return
 		}

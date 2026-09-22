@@ -66,7 +66,6 @@ func (cf *ContractFunctions) Get(name string) (*ContractMethod, error) {
 	}, nil
 }
 
-// --- Call method (read-only/view) ---
 func (cm *ContractMethod) Call(ctx context.Context, args ...any) ([]any, error) {
 	data, err := cm.ABIEntry.Inputs.Pack(args...)
 	if err != nil {
@@ -80,7 +79,6 @@ func (cm *ContractMethod) Call(ctx context.Context, args ...any) ([]any, error) 
 		Data: fullData,
 	}
 
-	// Static eth_call
 	output, err := cm.Contract.Client.CallContract(ctx, callMsg, nil)
 	if err != nil {
 		return nil, err

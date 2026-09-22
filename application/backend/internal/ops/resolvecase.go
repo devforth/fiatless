@@ -11,37 +11,24 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrCaseNotAwaitingOperator reports a case automation still owns; taking it
-// away mid-flight is how two writers disagree about an outbound transaction.
 var ErrCaseNotAwaitingOperator = errors.New("reconciliation case is not awaiting an operator")
 
-// ErrCaseResolvedDifferently reports a case already terminal with another
-// conclusion; a second operator's verdict must not overwrite the first.
 var ErrCaseResolvedDifferently = errors.New("reconciliation case was already resolved differently")
 
-// Resolutions an operator may record: the database allows
-// operator_attention -> resolved | cancelled and nothing else.
+// The database allows operator_attention -> resolved | cancelled only.
 const (
 	CaseResolved  = "resolved"
 	CaseCancelled = "cancelled"
 )
 
-// ResolveCaseRequest closes one reconciliation case. Every field is mandatory:
-// the audit row is the only durable record of the human's conclusion.
 type ResolveCaseRequest struct {
-	CaseID uuid.UUID
-	// Outcome is CaseResolved when the operator established what happened on
-	// chain, or CaseCancelled when the case is being closed without one.
-	Outcome string
-	// Code is the short machine-readable conclusion, e.g.
-	// "confirmed_on_chain" or "never_broadcast".
+	CaseID   uuid.UUID
+	Outcome  string
 	Code     string
 	Operator string
 	Reason   string
 }
 
-// ResolveCaseResult describes the case as found and as left, so the CLI can
-// print the state the operator closed rather than a bare "ok".
 type ResolveCaseResult struct {
 	CaseID          uuid.UUID
 	BlockchainID    uuid.UUID
@@ -51,17 +38,10 @@ type ResolveCaseResult struct {
 	AttentionReason string
 	AttentionSince  time.Time
 	AuditEventID    uuid.UUID
-	// AlreadyResolved reports that this exact resolution was already recorded;
-	// re-running the command prints the original evidence.
 	AlreadyResolved bool
 }
 
-// ResolveCase closes a reconciliation case that automation escalated to a
-// human. The database allows exactly two transitions from operator_attention,
-// resolved and cancelled, and refuses both unless resolution_audit_event_id
-// points at an audit row of the same project. It does not move money: the
-// withdrawal's status, reservation and postings stay owned by the outbound
-// lane, which settles them from canonical evidence.
+// Moves no money: the outbound lane still settles the withdrawal from canonical evidence.
 func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (ResolveCaseResult, error) {
 	var result ResolveCaseResult
 	if db == nil || ctx == nil {
@@ -99,8 +79,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 			ResolutionAuditEvent *uuid.UUID `gorm:"column:resolution_audit_event_id"`
 			ResolvedAt           *time.Time `gorm:"column:resolved_at"`
 		}
-		// Locked for the whole transaction so the audit row describes the state
-		// replaced and a worker cannot reclaim the case between read and write.
+		// Locked for the transaction so the audit describes the replaced state and a worker cannot reclaim the case.
 		found := tx.Raw(`
 			SELECT id, blockchain_id, withdrawal_id,
 			       signed_transaction_intent_id, generation, status, reason_code,
@@ -120,8 +99,6 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		}
 
 		if current.Status == CaseResolved || current.Status == CaseCancelled {
-			// Idempotent replay: the same conclusion by the same operator is the
-			// command having already run, not a conflict.
 			if current.Status == request.Outcome &&
 				derefString(current.ResolutionCode) == strings.TrimSpace(request.Code) &&
 				derefString(current.ResolutionActorID) == strings.TrimSpace(request.Operator) {
@@ -176,8 +153,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 			return err
 		}
 
-		// Same transaction as the audit row, fenced on the status it was read at:
-		// a worker that reclaimed the case in between must lose this write.
+		// Fenced on the status read above: a worker that reclaimed the case in between must lose.
 		resolved := tx.Exec(`
 			UPDATE outbound_reconciliation_cases
 			   SET status = ?,

@@ -1,8 +1,6 @@
 package assets
 
-// A Solana mint alone names no asset: the describer reports the program the
-// mint belongs to, and the route must hand it to admission unchanged, or the
-// admitted key is one the runtime loader never finds a deposit under.
+// The route must pass the mint's program to admission unchanged, or no deposit is ever found under the key.
 
 import (
 	"fmt"
@@ -17,7 +15,6 @@ import (
 	"fiatless/internal/tokenmeta"
 )
 
-// usdcDevnet is USDC on devnet, in its canonical base58 spelling.
 const usdcDevnet = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
 func newSolanaHarness(t *testing.T, program assets.SolanaTokenProgram) *harness {
@@ -43,8 +40,6 @@ func TestAdmitCarriesTheTokenProgramIntoTheIdentity(t *testing.T) {
 	wantKey := "solana:" + string(assets.SolanaOriginalTokenProgram) + ":" + usdcDevnet
 	wantID := provisioning.DeriveCanonicalAssetID(h.networkID, wantKey).String()
 
-	// Describe derives the id under the program-qualified key, so "already
-	// admitted" is answered for the asset admission will actually create.
 	status, body := h.do(t, http.MethodGet, h.describePath(usdcDevnet), "")
 	if status != http.StatusOK || body["chain_asset_id"] != wantID || body["standard"] != "solana_spl" {
 		t.Fatalf("describe = %d %v, want 200 with chain_asset_id %s", status, body, wantID)
@@ -72,9 +67,6 @@ func TestAdmitCarriesTheTokenProgramIntoTheIdentity(t *testing.T) {
 	}
 }
 
-// A Token-2022 mint is described under its own standard and refused by name,
-// on both routes, before anything is written: the describer does not invent
-// support, and the route does not turn admission's refusal into a 500.
 func TestAToken2022MintIsRefusedByNameOnBothRoutes(t *testing.T) {
 	h := newSolanaHarness(t, assets.SolanaToken2022Program)
 	revisionsBefore, assetsBefore := h.revisionCount(t), h.assetCount(t)

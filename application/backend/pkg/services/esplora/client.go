@@ -1,7 +1,4 @@
-// Package esplora is a thin client for the Esplora HTTP API, the address-history
-// index this deployment uses for Bitcoin: Core has no address index, and
-// enabling one is a full re-index. Esplora is self-hostable. Transport
-// concerns only: rate limiting, pagination, decoding.
+// Package esplora reads Bitcoin address history: Core has no address index, and enabling one is a full re-index.
 package esplora
 
 import (
@@ -18,11 +15,8 @@ import (
 	"fiatless/pkg/httpclient"
 )
 
-// DefaultBaseURL is Blockstream's public instance. A deployment that cares about
-// availability or privacy should point this at its own Esplora.
 const DefaultBaseURL = "https://blockstream.info/api"
 
-// DefaultTestnetBaseURL is the same operator's testnet index.
 const DefaultTestnetBaseURL = "https://blockstream.info/testnet/api"
 
 var (
@@ -35,9 +29,7 @@ type Client struct {
 	http    *http.Client
 }
 
-// NewClient builds an Esplora client. baseURL "" means the public mainnet
-// endpoint; rps <= 0 disables client-side rate limiting; base nil uses
-// http.DefaultTransport.
+// baseURL "" means the public mainnet endpoint; rps <= 0 disables limiting; a nil base uses http.DefaultTransport.
 func NewClient(baseURL string, rps float64, base http.RoundTripper) *Client {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultBaseURL
@@ -51,7 +43,6 @@ func NewClient(baseURL string, rps float64, base http.RoundTripper) *Client {
 	}
 }
 
-// Status is a transaction's confirmation state.
 type Status struct {
 	Confirmed   bool   `json:"confirmed"`
 	BlockHeight int64  `json:"block_height"`
@@ -59,9 +50,7 @@ type Status struct {
 	BlockTime   int64  `json:"block_time"`
 }
 
-// Vin is one spent input. Prevout carries the SPENT output, which is where an
-// input's address and value actually live — they are not in the spending
-// transaction, and without them a debit cannot be attributed to anyone.
+// Prevout is the spent output, where the input's address and value live; without it a debit has no owner.
 type Vin struct {
 	TxID       string `json:"txid"`
 	Vout       uint32 `json:"vout"`
@@ -70,7 +59,6 @@ type Vin struct {
 	Sequence   uint64 `json:"sequence"`
 }
 
-// Vout is one created output.
 type Vout struct {
 	ScriptPubKey        string `json:"scriptpubkey"`
 	ScriptPubKeyAddress string `json:"scriptpubkey_address"`
@@ -78,10 +66,7 @@ type Vout struct {
 	Value               int64  `json:"value"`
 }
 
-// Transaction is one Esplora transaction record.
-//
-// Value is int64 SATOSHIS on the wire — Esplora does not use decimal BTC, which
-// removes an entire class of rounding bug that a float64 BTC field would invite.
+// Values are int64 satoshis on the wire, never decimal BTC.
 type Transaction struct {
 	TxID     string `json:"txid"`
 	Version  int    `json:"version"`
@@ -94,11 +79,8 @@ type Transaction struct {
 	Status   Status `json:"status"`
 }
 
-// ListAddressTransactions returns one page of an address's confirmed history,
-// newest first, resuming after lastSeenTxID. Esplora pages by `last_seen_txid`
-// rather than by height because an address can have more than one page in a
-// single block; 25 rows per page, and the caller stops on a short page. The
-// /chain/ path excludes mempool transactions: history records confirmed money only.
+// Pages by last_seen_txid (a block can hold more than a page), 25 rows newest first; a short page ends it.
+// /chain/ excludes mempool: history records confirmed money only.
 func (c *Client) ListAddressTransactions(
 	ctx context.Context, address, lastSeenTxID string,
 ) ([]Transaction, error) {
@@ -106,7 +88,6 @@ func (c *Client) ListAddressTransactions(
 	if address == "" {
 		return nil, errors.New("esplora: address is required")
 	}
-	// The address is in the path, so it is escaped unconditionally.
 	path := "/address/" + url.PathEscape(address) + "/txs/chain"
 	if trimmed := strings.TrimSpace(lastSeenTxID); trimmed != "" {
 		path += "/" + url.PathEscape(strings.TrimPrefix(trimmed, "0x"))
@@ -118,9 +99,7 @@ func (c *Client) ListAddressTransactions(
 	return out, nil
 }
 
-// TipHeight returns the index's current chain tip, the safety bound on a
-// backfill: an index lagging the node would otherwise look like an address
-// with no recent activity.
+// The backfill's safety bound: an index lagging the node would look like an address with no recent activity.
 func (c *Client) TipHeight(ctx context.Context) (int64, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet, c.baseURL+"/blocks/tip/height", nil)
@@ -172,9 +151,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-// statusError maps HTTP status onto errors the caller can branch on; rate
-// limiting is distinguished so the engine backs off rather than reading a
-// throttled window as "no history".
+// Rate limiting is distinguished so the engine backs off instead of reading a throttled window as "no history".
 func statusError(path string, resp *http.Response) error {
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests,

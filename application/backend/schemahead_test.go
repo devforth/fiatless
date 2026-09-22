@@ -6,24 +6,7 @@ import (
 	"testing"
 )
 
-// TestVersionMatchesTheMigrationsDirectoryIndependently pins Version to the
-// migrations actually on disk.
-//
-// Every readiness test arm (internal/server/readiness_test.go) is written
-// relative to Version itself -- Version, Version-1, Version+1 -- so those
-// tests are self-consistent for whatever value Version happens to hold;
-// nothing in them anchors it to the migration source. A build that decoupled
-// Version from migrations/ -- a wrong constant, a dropped loop, anything --
-// would still pass every one of them, reject a correctly-versioned database,
-// and the API would never start, with zero test coverage catching it.
-//
-// This scan deliberately shares no code with highestEmbeddedVersion: it
-// reads the real directory from disk (os.ReadDir) rather than the compiled-in
-// embed.FS, and parses filenames with a hand-rolled digit scan rather than
-// calling into this package or reusing its strings.Cut/ParseUint shape.
-// Calling the function under test, or factoring out a helper both sides
-// call, would make this test agree with a bug in that function by
-// construction -- which is exactly what "independent" rules out.
+// Shares no code with highestEmbeddedVersion on purpose, or it would agree with its bugs.
 func TestVersionMatchesTheMigrationsDirectoryIndependently(t *testing.T) {
 	entries, err := os.ReadDir("migrations")
 	if err != nil {

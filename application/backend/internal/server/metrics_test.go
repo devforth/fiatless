@@ -25,9 +25,6 @@ func TestRenderPrometheusTextGroupsSeriesAndEscapesLabels(t *testing.T) {
 		},
 	})
 
-	// Prometheus rejects a metric whose HELP/TYPE repeats or whose series are
-	// interleaved, so both series of one metric must be contiguous under one
-	// header pair.
 	if strings.Count(rendered, "# TYPE fiatless_withdrawals gauge") != 1 ||
 		strings.Count(rendered, "# HELP fiatless_withdrawals ") != 1 {
 		t.Fatalf("metric header repeated:\n%s", rendered)
@@ -36,8 +33,6 @@ func TestRenderPrometheusTextGroupsSeriesAndEscapesLabels(t *testing.T) {
 		"fiatless_up 1\n",
 		`fiatless_withdrawals{status="queued"} 3` + "\n",
 		`fiatless_withdrawals{status="confirmed"} 7` + "\n",
-		// Labels are sorted so a scrape diff stays stable, and a quote or
-		// newline out of the database cannot break the exposition format.
 		`fiatless_chain_ingest_conflicts{network_id="n1",reason_code="we\"ird\n"} 1` + "\n",
 	} {
 		if !strings.Contains(rendered, want) {
@@ -53,17 +48,12 @@ func TestEscapeMetricLabelValueTruncates(t *testing.T) {
 	}
 }
 
-// TestMetricsCollectorRefusesWithoutDatabase proves a scrape fails loudly
-// rather than reporting an all-zero system.
 func TestMetricsCollectorRefusesWithoutDatabase(t *testing.T) {
 	if _, err := newMetricsCollector(nil).render(context.Background()); err == nil {
 		t.Fatal("render without a database returned no error")
 	}
 }
 
-// TestMetricsRouteRequiresAnExplicitPolicy proves the scrape endpoint is
-// authenticated like every other API route rather than exposing business
-// volume to anyone who can reach the port.
 func TestMetricsRouteRequiresAnExplicitPolicy(t *testing.T) {
 	scopes, protected := requiredScopes("GET", "/api/v1/metrics")
 	if !protected {
@@ -81,8 +71,7 @@ func TestMetricsCollectorCachesRenderedScrapes(t *testing.T) {
 	collector.rendered = "# cached\n"
 	collector.expires = current.Add(time.Second)
 
-	// A nil database would fail collection, so a successful render proves the
-	// cache answered without touching it.
+	// A nil database would fail collection, so a successful render proves the cache answered.
 	got, err := collector.render(context.Background())
 	if err != nil || got != "# cached\n" {
 		t.Fatalf("cached render = %q, %v", got, err)

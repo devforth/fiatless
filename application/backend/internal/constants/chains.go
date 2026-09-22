@@ -2,45 +2,34 @@ package constants
 
 import "github.com/google/uuid"
 
-// ChainIDNamespace seeds deterministic chain UUIDs from a chain's stable Code,
-// so the same code always maps to the same chains.id across environments.
+// Never change: chains.id derives from it in every environment.
 var ChainIDNamespace = uuid.MustParse("7a3d2c1b-0e9f-4a8b-9c7d-6e5f4a3b2c1d")
 
-// DeriveChainID returns the stable UUID for a logical chain from its code.
 func DeriveChainID(code string) uuid.UUID {
 	return uuid.NewSHA1(ChainIDNamespace, []byte(code))
 }
 
-// BlockchainIDNamespace seeds deterministic blockchain (concrete network) UUIDs.
-// A dynamically added EVM network derives its blockchains.id from its chain code,
-// so re-adding the same network resolves to the same row instead of duplicating it.
+// Never change: re-adding a dynamic EVM network must resolve to the same blockchains.id.
 var BlockchainIDNamespace = uuid.MustParse("c3e1f0a4-5b62-4d8e-9f10-2a3b4c5d6e7f")
 
-// DeriveBlockchainID returns the stable UUID for a concrete network from a key
-// (for dynamic EVM chains, the chain code "evm-<chainId>").
 func DeriveBlockchainID(key string) uuid.UUID {
 	return uuid.NewSHA1(BlockchainIDNamespace, []byte(key))
 }
 
-// ChainInfo is a logical blockchain family; BlockchainIDs lists its concrete
-// network rows. Symbol is the native gas symbol, sourced here and never from
-// blockchains.symbol (which holds "BSC", not the native "BNB").
+// Symbol is the native gas symbol; never read it from blockchains.symbol, which holds "BSC", not "BNB".
 type ChainInfo struct {
 	Code           string
 	Name           string
 	Symbol         string
 	LogoURL        string
-	NativeCoinCode string // Code of the native Coin in the Coins registry
+	NativeCoinCode string
 	BlockchainIDs  []string
 }
 
-// ChainID is the deterministic UUID of this chain's row.
 func (c ChainInfo) ChainID() uuid.UUID { return DeriveChainID(c.Code) }
 
-// NativeCoinID is the deterministic UUID of this chain's native coin.
 func (c ChainInfo) NativeCoinID() uuid.UUID { return DeriveCoinID(c.NativeCoinCode) }
 
-// Chains is the source of truth for logical blockchain identities.
 var Chains = []ChainInfo{
 	{Code: "tron", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", NativeCoinCode: "trx",
 		BlockchainIDs: []string{TronMainnetBlockchainID, TronNileBlockchainID}},
@@ -56,8 +45,6 @@ var Chains = []ChainInfo{
 		BlockchainIDs: []string{XRPLMainnetBlockchainID, XRPLTestnetBlockchainID}},
 }
 
-// chainCodeByBlockchainID maps each concrete network ID to its chain code,
-// built once from Chains.
 var chainCodeByBlockchainID = func() map[string]string {
 	m := make(map[string]string)
 	for _, c := range Chains {
@@ -68,8 +55,6 @@ var chainCodeByBlockchainID = func() map[string]string {
 	return m
 }()
 
-// ChainIDForBlockchain returns the logical chain UUID a concrete network belongs
-// to. ok is false if the blockchain ID is not part of any known chain.
 func ChainIDForBlockchain(blockchainID string) (uuid.UUID, bool) {
 	code, ok := chainCodeByBlockchainID[blockchainID]
 	if !ok {

@@ -1,9 +1,6 @@
-// Package kernel holds the dependency-free domain value types (network
-// identifiers, token and transaction classifications) shared by pkg/ and
-// internal/, so pkg/ never imports internal/. internal/models re-exports them.
+// Package kernel holds dependency-free domain types so pkg/ never imports internal/; internal/models re-exports them.
 package kernel
 
-// TokenType classifies a token by its on-chain standard.
 type TokenType string
 
 const (
@@ -14,11 +11,8 @@ const (
 	TokenTypeBEP20  TokenType = "BEP-20"
 )
 
-// BlockchainNetwork is the base string type every per-chain network identifier
-// derives from.
 type BlockchainNetwork string
 
-// TransactionType classifies a recorded transaction by direction.
 type TransactionType string
 
 const (
@@ -27,7 +21,6 @@ const (
 	TransactionTypeTransfer TransactionType = "TRANSFER"
 )
 
-// Per-chain network identifiers.
 type (
 	EthereumNetwork BlockchainNetwork
 	TronNetwork     BlockchainNetwork

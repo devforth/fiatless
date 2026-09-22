@@ -7,9 +7,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-// ProjectStatus controls whether a tenant may authenticate. V1 provisions one
-// project, but durable caller and idempotency records are project-scoped from
-// their first write.
 type ProjectStatus string
 
 const (
@@ -17,8 +14,6 @@ const (
 	ProjectStatusSuspended ProjectStatus = "suspended"
 )
 
-// APIScope is a durable authorization capability stored in APIKey.Scopes;
-// money-moving and operator scopes are distinct from read-only access.
 type APIScope string
 
 const (
@@ -70,8 +65,7 @@ type Project struct {
 	UpdatedAt time.Time
 }
 
-// IdempotencyKey is both the in-flight command claim and its terminal replay
-// snapshot. Response JSON remains string-safe for exact monetary values.
+// Both the in-flight command claim and its terminal replay snapshot.
 type IdempotencyKey struct {
 	ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
 	Key                  string    `gorm:"column:idempotency_key;type:varchar(255)"`
@@ -90,9 +84,7 @@ type IdempotencyKey struct {
 	UpdatedAt            time.Time
 }
 
-// HistoryBackfillJob covers exactly one wallet/provider/stream generation.
-// OpaqueCursor belongs to the provider adapter and must be persisted without a
-// shared-schema interpretation.
+// OpaqueCursor belongs to the provider adapter; never interpret it here.
 type HistoryBackfillJob struct {
 	ID                  uuid.UUID `gorm:"type:uuid;primaryKey"`
 	WalletID            uuid.UUID `gorm:"type:uuid"`
@@ -122,8 +114,6 @@ type HistoryBackfillJob struct {
 	UpdatedAt           time.Time
 }
 
-// OutboxEvent is immutable domain data plus mutable delivery bookkeeping. A
-// globally unique DeduplicationKey makes repeated transactional emission safe.
 type OutboxEvent struct {
 	ID               uuid.UUID `gorm:"type:uuid;primaryKey"`
 	DeduplicationKey string
@@ -145,8 +135,7 @@ type OutboxEvent struct {
 	CreatedAt        time.Time
 }
 
-// AuditEvent is append-only. State and metadata fields must contain redacted,
-// non-secret objects safe for operators to inspect.
+// Append-only; state and metadata must be redacted and hold no secrets.
 type AuditEvent struct {
 	ID          uuid.UUID      `gorm:"type:uuid;primaryKey"`
 	ActorType   AuditActorType `gorm:"type:varchar(32)"`

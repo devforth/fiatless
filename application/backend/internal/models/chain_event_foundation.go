@@ -9,10 +9,7 @@ import (
 	"gorm.io/datatypes"
 )
 
-// AssetStandard identifies how an on-chain deployment is addressed and
-// decoded. Native assets (including BTC) use AssetStandardNative; the concrete
-// blockchain determines the native protocol. Bitcoin script/address classes
-// are properties of UTXO effects, not separate assets.
+// Native assets, BTC included, are AssetStandardNative; Bitcoin script classes belong to UTXO effects, not assets.
 type AssetStandard string
 
 const (
@@ -23,8 +20,7 @@ const (
 	AssetStandardSolanaSPL       AssetStandard = "solana_spl"
 	AssetStandardSolanaToken2022 AssetStandard = "solana_token_2022"
 	AssetStandardXRPLIssued      AssetStandard = "xrpl_issued"
-	// AssetStandardLegacyContract is migration-only compatibility for a custom
-	// pre-v1 token type. A scanner must not treat it as a known token standard.
+	// Migration-only; a scanner must never treat it as a known standard.
 	AssetStandardLegacyContract AssetStandard = "legacy_contract"
 )
 
@@ -102,8 +98,6 @@ func (k ChainEffectKind) Valid() bool {
 		k == ChainEffectKindUTXOCreated || k == ChainEffectKindUTXOSpent
 }
 
-// AssetAllowlistRevision is a complete immutable parsing snapshot for a
-// concrete network; it has no UpdatedAt.
 type AssetAllowlistRevision struct {
 	BlockchainID uuid.UUID      `gorm:"type:uuid;primaryKey"`
 	Revision     int64          `gorm:"primaryKey"`
@@ -116,9 +110,7 @@ type AssetAllowlistRevision struct {
 	Blockchain   Blockchain `gorm:"foreignKey:BlockchainID"`
 }
 
-// ChainAsset extends the compatibility Token row with canonical on-chain
-// identity. XRPL issued assets use a nil Decimals and xrpl_decimal amount model;
-// integer-based chains use atomic_integer plus explicit display decimals.
+// XRPL issued assets have nil Decimals (xrpl_decimal); other chains use atomic_integer with explicit decimals.
 type ChainAsset struct {
 	ID                 uuid.UUID  `gorm:"type:uuid;primaryKey"`
 	LegacyTokenID      *uuid.UUID `gorm:"type:uuid;uniqueIndex"`
@@ -135,8 +127,7 @@ type ChainAsset struct {
 	Blockchain         Blockchain `gorm:"foreignKey:BlockchainID"`
 }
 
-// ChainBlock stores competing observations at one position. Status controls
-// canonicality: at most one canonical/skipped row may exist for a position.
+// At most one canonical/skipped row may exist per position.
 type ChainBlock struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID uuid.UUID `gorm:"type:uuid"`
@@ -152,8 +143,7 @@ type ChainBlock struct {
 	Blockchain   Blockchain `gorm:"foreignKey:BlockchainID"`
 }
 
-// ChainSyncCheckpoint records the next unit of live node work. Historical
-// indexer backfill has separate per-wallet cursors and must not advance this.
+// Live node work only; history backfill has its own per-wallet cursors and must not advance this.
 type ChainSyncCheckpoint struct {
 	ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID         uuid.UUID `gorm:"type:uuid"`
@@ -185,8 +175,7 @@ type ChainSyncCheckpoint struct {
 	LastBlock            *ChainBlock `gorm:"foreignKey:LastBlockID,BlockchainID;references:ID,BlockchainID"`
 }
 
-// ChainEvent is the provenance-aware envelope shared by live node parsing and
-// bounded historical indexer backfill. EventKey must be source-independent.
+// EventKey must be source-independent: live and history derive the same key.
 type ChainEvent struct {
 	ID                 uuid.UUID  `gorm:"type:uuid;primaryKey"`
 	BlockchainID       uuid.UUID  `gorm:"type:uuid"`
@@ -210,8 +199,7 @@ type ChainEvent struct {
 	ChainTransaction   *ChainTransaction `gorm:"foreignKey:ChainTransactionID,BlockchainID;references:ID,BlockchainID"`
 }
 
-// ChainEffect is a signed, exact state delta. Amount is serialized to NUMERIC
-// without a typmod; RawAmount preserves the canonical upstream representation.
+// Signed exact delta; Amount is NUMERIC without a typmod, RawAmount keeps the upstream spelling.
 type ChainEffect struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID uuid.UUID `gorm:"type:uuid"`

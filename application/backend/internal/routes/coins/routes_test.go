@@ -17,8 +17,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The router carries no middleware: authentication and scope are pinned by
-// internal/server's route table, this file pins what the door itself does.
 func newCoinRouter(t *testing.T) (*routes.Router, *gorm.DB) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -59,7 +57,6 @@ func errorText(body map[string]any) string {
 	return text
 }
 
-// One instrument per provider, each in the shape that provider's adapter fetches.
 const validSources = `{"kraken":"USDXUSD","bitfinex":"tUSDXUSD","bitstamp":"usdxusd","gemini":"usdxusd","coinranking":"abc-DEF_123"}`
 
 func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
@@ -84,8 +81,6 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 		t.Fatalf("GET list: status %d body %v", status, list)
 	}
 
-	// The row is what constants/db_init.go writes for a seed: meta holds the
-	// mappings under rate_sources, the key the collector and the store read.
 	var meta string
 	if err := db.Raw("SELECT meta::text FROM coins WHERE id = ?", wantID).Scan(&meta).Error; err != nil {
 		t.Fatal(err)
@@ -101,7 +96,6 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 		t.Fatalf("meta = %v, want %v", stored, want)
 	}
 
-	// No mappings is an empty object, not a null the console would show as nothing.
 	status, _ = call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE","is_active":false}`)
 	if status != http.StatusCreated {
 		t.Fatalf("bare coin status = %d", status)
@@ -127,7 +121,6 @@ func TestCreateCoinDuplicateCodeIsA409NamingIt(t *testing.T) {
 	if status, body := call(t, router, "POST", "/api/v1/coins", `{"code":"usdx","name":"USD X","symbol":"USDX"}`); status != http.StatusCreated {
 		t.Fatalf("first create: status %d body %v", status, body)
 	}
-	// The same identity in another spelling is the same coin, not a second one.
 	for _, spelling := range []string{`"usdx"`, `" USDX "`} {
 		status, refused := call(t, router, "POST", "/api/v1/coins", `{"code":`+spelling+`,"name":"Other","symbol":"OTHER"}`)
 		if status != http.StatusConflict {

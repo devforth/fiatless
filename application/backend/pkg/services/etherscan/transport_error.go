@@ -2,9 +2,7 @@ package etherscan
 
 import "fmt"
 
-// TransportError preserves errors.Is/errors.As classification through Unwrap
-// while omitting the underlying message from Error(): net/http transport
-// errors echo the full request URL, which carries the Etherscan API key.
+// Error() omits the cause: net/http transport errors echo the full URL, which carries the API key.
 type TransportError struct {
 	action string
 	phase  string

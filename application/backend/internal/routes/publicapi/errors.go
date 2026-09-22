@@ -1,5 +1,3 @@
-// Package publicapi implements the chain-neutral external HTTP contract,
-// isolated from the legacy chain-specific route adapters.
 package publicapi
 
 import (
@@ -63,9 +61,6 @@ type errorEnvelope struct {
 
 type apiHandler func(http.ResponseWriter, *http.Request) error
 
-// adaptError keeps the public, coded error contract local to this module. Only
-// the envelope is local: the response-started guard is apperr's, which this
-// duplicated line for line.
 func adaptError(handler apiHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		state := &apperr.StatusWriter{ResponseWriter: w}

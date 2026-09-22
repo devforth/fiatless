@@ -18,12 +18,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// bitcoinGenesisNode is the smallest node that can make a canonical Bitcoin
-// Provision either succeed or fail, depending on one value.
-//
-// The CAIP-2 reference IS the truncated genesis hash, so serving a different
-// genesis is exactly what a deployment pointed at the wrong network looks like —
-// a copy-pasted node URL, or a provider endpoint that changed underneath it.
+// The CAIP-2 reference is the truncated genesis hash, so another genesis is a node on the wrong network.
 func bitcoinGenesisNode(t *testing.T, genesisPrefix string) string {
 	t.Helper()
 	genesis := genesisPrefix + strings.Repeat("0", 64-len(genesisPrefix))
@@ -50,8 +45,7 @@ func bitcoinGenesisNode(t *testing.T, genesisPrefix string) string {
 			}
 			result = compositionBlockHash(genesis, uint64(height))
 		case "getblock":
-			// Provisioning reads the bootstrap anchor header, so the stub has to
-			// answer for an arbitrary height rather than only for genesis.
+			// Provisioning reads the bootstrap anchor header, so answer for any height, not only genesis.
 			hash, _ := request.Params[0].(string)
 			height, err := compositionBlockHeight(genesis, hash)
 			if err != nil {
@@ -73,23 +67,14 @@ func bitcoinGenesisNode(t *testing.T, genesisPrefix string) string {
 	return node.URL
 }
 
-// composeEnvironment sets the process environment app.New reads. envconfig
-// reads os.Getenv directly rather than an injectable lookuper, which is why this
-// has to be t.Setenv and why the test cannot run in parallel.
+// envconfig reads os.Getenv directly, so this needs t.Setenv and cannot run in parallel.
 func composeEnvironment(t *testing.T, nodeURL string) {
 	t.Helper()
 	admin := testutil.NewPostgresDB(t)
-	// The DSN user must be exactly fiatless_runtime: config.DatabaseConfig
-	// refuses any other role, and production connects as that role too.
 	t.Setenv("DATABASE_DSN", testutil.PostgresRoleDSN(t, admin, testutil.PostgresRuntimeRole))
 	t.Setenv("MODE", string(config.ModeTestnet))
-	// A real key set: config.Validate builds the verifier and refuses an absent
-	// or unsafe one before the server starts, so this is required to reach any
-	// chain composition at all. The digest is of a throwaway secret that exists
-	// only inside this test binary.
 	t.Setenv("API_AUTH_KEYS_JSON", compositionTestAPIKeys())
-	// Bitcoin is the only chain configured. Every other chain reports
-	// enabled=false without a mnemonic, so this keeps the test about one lane.
+	// The only configured chain: every other one reports enabled=false without a mnemonic.
 	t.Setenv("BITCOIN_WALLET_MNEMONIC",
 		"abandon abandon abandon abandon abandon abandon "+
 			"abandon abandon abandon abandon abandon about")
@@ -97,26 +82,8 @@ func composeEnvironment(t *testing.T, nodeURL string) {
 	t.Setenv("BITCOIN_CANONICAL_ENABLED", "true")
 }
 
-// TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt is the composition
-// root's safety unit (R0), restated 2026-09-22.
-//
-// It used to assert the opposite: a Bitcoin node serving another network's
-// genesis made app.New return an error and a nil App, so main.go's log.Fatalf
-// ran and nothing started. That is the stronger-sounding guarantee and it was
-// measured to be the more dangerous one. On 2026-09-22 three unrelated
-// provisioning failures inside one hour -- a Solana provider's monthly cap, a
-// four-day-old image against a current override, and an EVM sweep policy naming
-// a token not yet admitted -- each killed the whole backend. The first had been
-// crash-looping 1,919 times and had frozen four healthy chains for three days,
-// while their own nodes were fine.
-//
-// The guarantee that actually matters is not that the process dies. It is that
-// the misconfigured chain cannot move money. Both halves below prove exactly
-// that, and the process stays up either way, because the lanes that DID compose
-// are still settling other people's money.
+// What matters is that the misconfigured chain cannot move money, not that the process dies.
 func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
-	// Bitcoin signet's real truncated genesis, which is what a testnet
-	// deployment's CAIP-2 reference is.
 	const signetGenesis = "00000008819873e925422c1ff0f99f7c"
 
 	t.Run("a node on another network composes nothing", func(t *testing.T) {
@@ -136,19 +103,12 @@ func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 
-		// The whole safety argument. a.Chains is what the task collector, the
-		// router, readiness and the public API store all read, so a chain absent
-		// from it schedules no work and POST /wallets will not hand out an
-		// address on it. Bitcoin was the ONLY configured chain here, so an empty
-		// list is the complete statement.
+		// Every consumer reads a.Chains, so an absent chain schedules no work and issues no address.
 		if len(application.Chains) != 0 {
 			t.Fatalf("a chain whose node serves another network composed anyway: %d "+
 				"chains are live", len(application.Chains))
 		}
 
-		// Absent is indistinguishable from never-configured, and a lane that is
-		// silently not running is this system's worst failure shape. The failure
-		// has to be recorded and it has to name the reason an operator acts on.
 		if len(application.ChainFailures) != 1 {
 			t.Fatalf("ChainFailures = %#v, want exactly the one chain that failed",
 				application.ChainFailures)
@@ -163,16 +123,12 @@ func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
 				failure.Err)
 		}
 
-		// And the step main.go takes next must still work, or "the process
-		// survives it" is a phrase rather than a property.
 		if err := application.StartTasks(); err != nil {
 			t.Fatalf("StartTasks failed after a chain did not compose: %v", err)
 		}
 	})
 
-	// The positive control. Without it the case above would pass if app.New
-	// composed NOTHING — including a correct configuration — which is a dead
-	// deployment that looks like a working guard.
+	// Positive control: without it the case above passes when app.New composes nothing at all.
 	t.Run("the same harness composes when the node is right", func(t *testing.T) {
 		composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 		cfg, err := config.LoadConfig()
@@ -210,10 +166,6 @@ func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
 	})
 }
 
-// compositionTestAPIKeys is one key set of one key, shaped exactly as
-// API_AUTH_KEYS_JSON is in production. The secret is generated per run and never
-// leaves this process, so nothing here is a credential that could reach an
-// artifact.
 func compositionTestAPIKeys() string {
 	secret := "composition-root-test-secret-" + uuid.NewString()
 	digest := sha256.Sum256([]byte(secret))
@@ -222,13 +174,8 @@ func compositionTestAPIKeys() string {
 		hex.EncodeToString(digest[:]))
 }
 
-// compositionNodeTip is the height the stub node reports. It only has to be far
-// enough above the bootstrap anchor that provisioning has somewhere to start.
 const compositionNodeTip = 2000
 
-// compositionBlockHash derives a per-height hash so getblockhash and getblock
-// agree without the fixture holding a table. Genesis is the one value that
-// matters, and it is the parameter this test varies.
 func compositionBlockHash(genesis string, height uint64) string {
 	if height == 0 {
 		return genesis
@@ -247,9 +194,7 @@ func compositionBlockHeight(genesis, hash string) (uint64, error) {
 	return height, nil
 }
 
-// refusingSolanaNode answers every Solana RPC the way a provider over its
-// monthly allowance does. getGenesisHash is the first call canonical
-// provisioning makes, so this is where the chain stops.
+// Answers like a provider over its monthly allowance; getGenesisHash is provisioning's first call.
 func refusingSolanaNode(t *testing.T) string {
 	t.Helper()
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,23 +214,10 @@ func refusingSolanaNode(t *testing.T) string {
 	return node.URL
 }
 
-// TestOneChainsProviderDoesNotStopTheOthers is the scenario, reproduced.
-//
-// On 2026-09-22 a Solana provider's monthly cap was reached at 00:50. By 05:20
-// Bitcoin, Ethereum, Tron and XRPL had all stopped ingesting -- not because
-// anything was wrong with them, but because the Solana provisioning error
-// reached main.go's log.Fatalf and Docker restarted the process, 1,919 times
-// over three days.
-//
-// The chain that fails here is the one that failed there, refused by the same
-// error its provider returned. What must NOT happen is the healthy chain going
-// with it.
 func TestOneChainsProviderDoesNotStopTheOthers(t *testing.T) {
 	const signetGenesis = "00000008819873e925422c1ff0f99f7c"
 	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 
-	// A second chain, configured exactly as a deployment configures it, whose
-	// provider is over its allowance.
 	t.Setenv("SOLANA_WALLET_MNEMONIC",
 		"abandon abandon abandon abandon abandon abandon "+
 			"abandon abandon abandon abandon abandon about")
@@ -320,7 +252,6 @@ func TestOneChainsProviderDoesNotStopTheOthers(t *testing.T) {
 			"which is the only thing that tells an operator to go top up", reason)
 	}
 
-	// The healthy chain is not merely listed: its work is scheduled.
 	if err := application.StartTasks(); err != nil {
 		t.Fatalf("StartTasks failed while one chain was degraded: %v", err)
 	}

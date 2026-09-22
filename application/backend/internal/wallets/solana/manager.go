@@ -11,9 +11,6 @@ import (
 	"fiatless/pkg/wallet"
 )
 
-// WalletManager is the Solana wallet manager. The generic core.Manager (embedded)
-// provides all wallet/address behavior; this type adds only the Solana-specific
-// surface — the RPC client the block-scan/transaction tasks reach for via .Client.
 type WalletManager struct {
 	*core.Manager[*solana_wallet.SolanaWallet]
 	Client *client.Solana
@@ -24,13 +21,7 @@ func NewWalletManager(generator *wallet.SLIP10Ed25519KeyGenerator, client *clien
 		Manager: core.New(core.Driver[*solana_wallet.SolanaWallet]{
 			Repos:        repositories,
 			BlockchainID: constants.GetSolanaBlockchainID(network),
-			// Ask the generator for the path spelling rather than hand-writing
-			// it (the XRPL manager's pattern). A hand-written string here once
-			// drifted from what SLIP-10 ed25519 actually derives — it wrote an
-			// unhardened change/index while every derived segment is hardened —
-			// and this string is recorded in the IMMUTABLE chain_signer_bindings
-			// row. Same arguments as Derive below, so the recorded path and the
-			// derivation cannot disagree.
+			// From the generator with Derive's arguments: the path is recorded in the immutable chain_signer_bindings.
 			DerivationPath: func(index uint32) string { return generator.GetDerivationPath(utils.SolanaCoinType, 0, 0, index) },
 			Derive: func(index uint32) (*solana_wallet.SolanaWallet, error) {
 				priv, err := generator.CreateEd25519PrivateKey(utils.SolanaCoinType, 0, 0, index)

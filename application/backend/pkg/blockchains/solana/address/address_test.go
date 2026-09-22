@@ -2,11 +2,7 @@ package address
 
 import "testing"
 
-// TestBase58Vectors pins the wire spelling of a Solana public key with vectors
-// produced by the implementation in use when the test was written, so a swap
-// of the base58 library is held to byte-identical output. A Solana key is RAW
-// base58 of the 32 bytes: no version byte, no checksum, leading zero bytes
-// spelled as '1'.
+// A Solana key is raw base58 of 32 bytes: no version byte, no checksum, leading zeros as '1'.
 func TestBase58Vectors(t *testing.T) {
 	for _, v := range []struct{ name, hex, base58 string }{
 		{"System Program, all zero bytes",
@@ -52,9 +48,7 @@ func TestBase58Vectors(t *testing.T) {
 		})
 	}
 
-	// No checksum: the ascending-bytes key with its last character corrupted
-	// is a different, valid key. A Base58Check decoder (the Tron shape) would
-	// refuse it; a Solana decoder must not.
+	// No checksum: the corrupted key is another valid key; a Base58Check decoder would refuse it.
 	corrupted, err := NewSolanaAddressFromBase58("4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vig2")
 	if err != nil {
 		t.Fatalf("a corrupted raw key was refused as if it carried a checksum: %v", err)

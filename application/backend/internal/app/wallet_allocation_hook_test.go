@@ -13,8 +13,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// stubActivationHook is a non-nil ActivationHook used to prove collection and
-// single-hook enforcement without touching a database.
 type stubActivationHook struct{ id string }
 
 func (stubActivationHook) WalletActivated(
@@ -23,7 +21,6 @@ func (stubActivationHook) WalletActivated(
 	return nil
 }
 
-// hookChain implements chains.Chain and chains.ActivationHookProvider.
 type hookChain struct {
 	name      string
 	networkID uuid.UUID
@@ -37,7 +34,6 @@ func (c hookChain) BlockchainIDs() []uuid.UUID                      { return []u
 func (c hookChain) Init(chains.Deps) (bool, error)                  { return true, nil }
 func (c hookChain) ActivationHook() walletallocation.ActivationHook { return c.hook }
 
-// plainChain implements only chains.Chain, never contributing a hook.
 type plainChain struct{ name string }
 
 func (c plainChain) Name() string                       { return c.name }

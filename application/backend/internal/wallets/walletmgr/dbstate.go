@@ -12,18 +12,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// EnsureInit ensures that wallet meta and the main wallet record exist for a given blockchain and main wallet address.
-// It returns the walletsMetaId.
 func EnsureInit(ctx context.Context, repositories *repositories.Repositories, blockchainId uuid.UUID, mainWalletAddress string, mainWalletDerivationPath string) (uuid.UUID, error) {
 	walletMeta, err := repositories.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(ctx, blockchainId, mainWalletAddress)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			// The lookup above is keyed by address, so it cannot see a custody
-			// root derived from a different seed. A rotated mnemonic would insert
-			// a second root and restart address indexing at 0, and every address
-			// already given to a customer would stop being derivable. Which seed
-			// owns the money is an operator decision; the database refuses the
-			// second row too, this says why.
+			// Keyed by address, so a rotated mnemonic misses this lookup; a second root would restart indexing
+			// at 0 and strand every issued address. The database refuses it too.
 			if existing, lookupErr := repositories.WalletMeta.GetWalletMetaByBlockchainID(ctx, blockchainId); lookupErr == nil {
 				if existing != nil && existing.MainWallet != mainWalletAddress {
 					return uuid.Nil, fmt.Errorf(
@@ -91,9 +85,7 @@ func validateMainWallet(wallet *models.Wallet, metaID uuid.UUID, address, deriva
 	return nil
 }
 
-// IncrementLastAddressIndex atomically allocates the next address index, so
-// two concurrent CreateWallet calls cannot share one. The wallet meta row must
-// already exist.
+// Atomic; the wallet meta row must already exist.
 func IncrementLastAddressIndex(ctx context.Context, repositories *repositories.Repositories, blockchainId uuid.UUID, mainWalletAddress string) (uint32, error) {
 	return repositories.WalletMeta.IncrementLastIndex(ctx, blockchainId, mainWalletAddress)
 }

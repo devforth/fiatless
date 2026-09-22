@@ -1,6 +1,3 @@
-// Package walletallocation owns durable deposit-wallet job leasing and
-// allocation: the API enqueues rows, workers in any replica claim them
-// through PostgreSQL leases.
 package walletallocation
 
 import (
@@ -28,11 +25,8 @@ const (
 	DefaultAttemptTimeout    = 10 * time.Minute
 )
 
-// Config bounds the worker. Only the switch is environment-loadable; every
-// zero timing takes the package default.
 type Config struct {
-	Enabled bool `env:"DEPOSIT_WALLET_WORKER_ENABLED, default=true"`
-	// WorkerID is the lease owner; empty derives hostname:uuid at construction.
+	Enabled           bool `env:"DEPOSIT_WALLET_WORKER_ENABLED, default=true"`
 	WorkerID          string
 	LeaseDuration     time.Duration
 	HeartbeatPeriod   time.Duration
@@ -42,8 +36,6 @@ type Config struct {
 	AttemptTimeout    time.Duration
 }
 
-// withDefaults fills every zero timing with the package default. Negative
-// values are left for Validate to refuse.
 func (c Config) withDefaults() Config {
 	if c.LeaseDuration == 0 {
 		c.LeaseDuration = DefaultLeaseDuration
@@ -92,7 +84,6 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// Job is the immutable command identity plus the current lease attempt.
 type Job struct {
 	ID                   uuid.UUID
 	BlockchainID         uuid.UUID
@@ -105,8 +96,7 @@ type Job struct {
 	CreatedAt            time.Time
 }
 
-// Allocation is the deterministic legacy-wallet attachment returned by a
-// chain adapter. WalletID must equal Job.ID.
+// WalletID must equal Job.ID.
 type Allocation struct {
 	WalletID          uuid.UUID
 	Address           string
@@ -114,8 +104,7 @@ type Allocation struct {
 	RoutingTag        *int64
 }
 
-// SafeError separates a bounded public failure from its private cause. Only
-// Code, PublicMessage and Retryable may be persisted to public failure fields.
+// Only Code, PublicMessage and Retryable may be persisted to public failure fields.
 type SafeError struct {
 	Code          string
 	PublicMessage string

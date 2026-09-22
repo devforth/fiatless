@@ -10,12 +10,11 @@ import (
 
 const slip10SeedKey = "ed25519 seed"
 
-// HardenedIndex returns i | 0x80000000
 func HardenedIndex(i uint32) uint32 { return i | 0x80000000 }
 
 type Slip10Node struct {
-	Key       []byte // 32-byte private key seed
-	ChainCode []byte // 32-byte chain code
+	Key       []byte
+	ChainCode []byte
 }
 
 func NewSlip10Master(seed []byte) (*Slip10Node, error) {

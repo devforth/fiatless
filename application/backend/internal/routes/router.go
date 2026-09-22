@@ -5,22 +5,17 @@ import (
 	"strings"
 )
 
-// Router is a net/http ServeMux that remembers what was mounted, so the policy
-// and OpenAPI parity tests can walk the registered "METHOD /path" patterns.
-// Middleware runs only for a matched route, as it did under gorilla/mux: a 404
-// or 405 never reaches the authentication layer.
+// Records mounted patterns for the parity tests; middleware runs only for a matched route.
 type Router struct {
 	mux        *http.ServeMux
 	middleware []func(http.Handler) http.Handler
 	Patterns   []string
 }
 
-// NewRouter builds a router whose middleware wraps every handler, outermost first.
 func NewRouter(middleware ...func(http.Handler) http.Handler) *Router {
 	return &Router{mux: http.NewServeMux(), middleware: middleware}
 }
 
-// Handle mounts handler at pattern ("GET /api/v1/coins/{coin_id}").
 func (r *Router) Handle(pattern string, handler http.Handler) {
 	r.Patterns = append(r.Patterns, pattern)
 	for i := len(r.middleware) - 1; i >= 0; i-- {
@@ -40,9 +35,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.mux.ServeHTTP(w, req)
 }
 
-// A "GET" pattern also matches HEAD in net/http. The route policy table has no
-// HEAD entries, so a HEAD would fail closed as an unclassified route; refuse it
-// with the 405 gorilla/mux answered, before any middleware runs.
+// net/http matches HEAD against GET patterns; the policy table has none, so answer 405 before middleware.
 func rejectHead(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead {

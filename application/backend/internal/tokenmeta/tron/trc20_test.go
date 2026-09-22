@@ -18,15 +18,12 @@ import (
 	core "fiatless/pkg/proto/tron/core"
 )
 
-// usdtNile is USDT on Nile, in its canonical base58check spelling.
 const usdtNile = "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj"
 
 type constantCall struct {
 	owner, contract, data []byte
 }
 
-// answer is what the fake node says to one selector: a result, a reverted
-// call (Result.result=false), or a transport error.
 type answer struct {
 	result [][]byte
 	failed bool
@@ -63,7 +60,6 @@ func (f *fakeCaller) TriggerConstantContract(_ context.Context, in *core.Trigger
 	return &api.TransactionExtention{Result: &api.Return{Result: true}, ConstantResult: a.result}, nil
 }
 
-// word is a 32-byte big-endian ABI word.
 func word(value int) []byte {
 	out := make([]byte, 32)
 	for i := 31; value > 0 && i >= 0; i-- {
@@ -73,14 +69,12 @@ func word(value int) []byte {
 	return out
 }
 
-// abiString is a dynamic ABI string return: offset, length, padded bytes.
 func abiString(text string) []byte {
 	padded := make([]byte, (len(text)+31)/32*32)
 	copy(padded, text)
 	return append(append(word(32), word(len(text))...), padded...)
 }
 
-// bytes32 is the pre-standard fixed-width string some tokens still return.
 func bytes32(text string) []byte {
 	out := make([]byte, 32)
 	copy(out, text)
@@ -124,8 +118,6 @@ func TestDescribeReadsTheTokenItself(t *testing.T) {
 		t.Fatalf("description = %+v, want %+v", got, want)
 	}
 
-	// The decoder is only as good as what it sent: the exact selector bytes,
-	// to the exact contract, from the zero address.
 	contract := contractBytes(t, usdtNile)
 	if len(node.getContract) != 1 || !bytes.Equal(node.getContract[0], contract) {
 		t.Fatalf("GetContract asked for %x, want %x", node.getContract, contract)

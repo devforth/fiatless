@@ -9,20 +9,13 @@ import (
 	"fiatless/internal/routes"
 )
 
-// readinessTimeout bounds the probe. It reads four small queries; anything
-// slower than this is itself the answer.
 const readinessTimeout = 3 * time.Second
 
-// readinessCheck answers with a full report rather than an error, because
-// "not ready" is three different operational situations and an orchestrator,
-// an operator and an alert each need to tell them apart. See readiness.go.
 type readinessCheck func(context.Context) readinessReport
 
 func registerHealthRoutes(router *routes.Router, ready readinessCheck) {
 	router.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) {
-		// Liveness must never consult a dependency. A process that is running
-		// but cannot reach its database needs its traffic removed, not its
-		// container killed and its in-flight withdrawals abandoned.
+		// Never consult a dependency: a database outage must remove traffic, not kill the container mid-withdrawal.
 		writeHealthResponse(w, http.StatusOK, "ok\n")
 	})
 

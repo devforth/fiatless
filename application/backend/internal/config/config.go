@@ -31,16 +31,11 @@ type Config struct {
 }
 
 const (
-	// DynamicEVMAdmissionTimeout bounds one node identity preflight at startup
-	// and on the Back Office admission route.
 	DynamicEVMAdmissionTimeout = 15 * time.Second
-	// DynamicEVMMaxNetworks bounds the active dynamic rows admitted as one
-	// startup set.
-	DynamicEVMMaxNetworks = 32
+	DynamicEVMMaxNetworks      = 32
 )
 
-// DynamicEVMConfig is the deployment-owned dynamic-network control plane.
-// Catalog JSON stores public profile metadata and secret env-var NAMES only.
+// The catalog JSON holds public metadata and secret env-var NAMES only, never the secrets.
 type DynamicEVMConfig struct {
 	SignerProfilesJSON  string `env:"SIGNER_PROFILES_JSON"`
 	NodeProfilesJSON    string `env:"NODE_PROFILES_JSON"`
@@ -48,39 +43,31 @@ type DynamicEVMConfig struct {
 	AllowPrivateRPC     bool   `env:"ALLOW_PRIVATE_RPC, default=false"`
 }
 
-// APIAuthConfig contains only hashed bootstrap API credentials: a JSON array
-// of apiauth.KeyConfig in API_AUTH_KEYS_JSON. No disabled mode, no built-in credential.
+// Hashed keys only; there is no disabled mode and no built-in credential.
 type APIAuthConfig struct {
 	KeysJSON string `env:"KEYS_JSON"`
 }
 
-// Validate rejects an absent or unsafe API key set before the server starts.
 func (c APIAuthConfig) Validate() error {
 	_, err := apiauth.NewVerifier(c.KeysJSON)
 	return err
 }
 
 const (
-	// WebhookRequestTimeout bounds one delivery attempt; it must stay shorter
-	// than the lease one replica holds on the delivery.
+	// WebhookRequestTimeout must stay shorter than WebhookLeaseDuration.
 	WebhookRequestTimeout = 10 * time.Second
 	WebhookLeaseDuration  = 2 * time.Minute
 )
 
-// WebhookConfig owns the deployment key every per-endpoint webhook secret is
-// derived from. An empty SigningKey turns delivery off rather than sending
-// unauthenticated callbacks. AllowPrivateEndpoints exists only for local
-// development against a loopback receiver.
+// An empty SigningKey disables delivery; AllowPrivateEndpoints is for local development only.
 type WebhookConfig struct {
 	SigningKey            string `env:"SIGNING_KEY"`
 	AllowPrivateEndpoints bool   `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
 }
 
-// Enabled reports whether this deployment can sign and deliver webhooks.
 func (c WebhookConfig) Enabled() bool { return c.SigningKey != "" }
 
-// DecodedSigningKey returns the raw key material. It is only valid once
-// Validate has passed.
+// Valid only after Validate has passed.
 func (c WebhookConfig) DecodedSigningKey() ([]byte, error) {
 	if !c.Enabled() {
 		return nil, fmt.Errorf("webhook delivery is not configured")
@@ -88,8 +75,6 @@ func (c WebhookConfig) DecodedSigningKey() ([]byte, error) {
 	return base64.RawURLEncoding.Strict().DecodeString(c.SigningKey)
 }
 
-// Validate keeps an unusable webhook configuration from reaching startup: a key
-// that cannot sign, or a private-endpoint allowance on mainnet.
 func (c WebhookConfig) Validate(mode Mode) error {
 	if mode == ModeMainnet && c.AllowPrivateEndpoints {
 		return fmt.Errorf("WEBHOOK_ALLOW_PRIVATE_ENDPOINTS must be false on mainnet")
@@ -117,9 +102,6 @@ type DatabaseConfig struct {
 
 const runtimeDatabaseRole = "fiatless_runtime"
 
-// Validate makes the API identity and mainnet transport fail closed before a
-// connection is attempted: the legacy shared-owner credential is never a
-// default and no DSN may select another role.
 func (c DatabaseConfig) Validate(mode Mode) error {
 	parsed, err := pgconn.ParseConfig(c.ConnectionString())
 	if err != nil {
@@ -172,8 +154,7 @@ func LoadConfig() (*Config, error) {
 	return &c, nil
 }
 
-// Validate rejects ambiguous environment selection and unsafe authentication
-// before anything writes state; an unknown MODE must never inherit testnet behavior.
+// An unknown MODE must never fall back to testnet behaviour.
 func (c Config) Validate() error {
 	switch c.Mode {
 	case ModeTestnet, ModeMainnet:

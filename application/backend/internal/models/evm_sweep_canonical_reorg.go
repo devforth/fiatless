@@ -6,9 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// EVM sweep canonical reorg safety. A case is the durable overlay that keeps a
-// settled sweep leg fenced after a reorg took its transaction off the chain,
-// until the exact same transaction reappears.
+// A reorg case keeps a settled sweep leg fenced until the exact same transaction reappears.
 
 type EVMSweepCanonicalReorgStatus string
 

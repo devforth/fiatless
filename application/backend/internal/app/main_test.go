@@ -8,8 +8,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestMain boots the shared Postgres container the composition-root test needs.
-// Every other test in this package is pure and unaffected.
 func TestMain(m *testing.M) {
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {

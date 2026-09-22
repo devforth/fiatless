@@ -19,26 +19,9 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// signetGenesis is Bitcoin signet's real truncated genesis hash, which is what a
-// testnet deployment's CAIP-2 reference is. Provision refuses any other value,
-// so this is what makes the composition below reach the public API at all.
+// Signet's real truncated genesis (the CAIP-2 reference); Provision refuses any other value.
 const signetGenesis = "00000008819873e925422c1ff0f99f7c"
 
-// TestComposedApplicationServesItsOwnPublicAPIStore closes the last seam between
-// the public asset admission matrix and a running deployment.
-//
-// internal/app/chains's matrix proves every family's capabilities through real
-// envconfig -> Init -> Provision composition, but it cannot import this package
-// (this package imports it), so it passes depositWorkerReady as a parameter and
-// derives the address types from chains.DepositWalletAllocatorRegistry. This
-// test is the other half: a REAL App from app.New, whose
-// DepositWalletAllocationTask and DepositWalletAddressTypes were produced by
-// startup rather than by a caller, handed to the exact constructor
-// server.NewRouter calls, with both money commands driven through the result.
-//
-// Without it, `a.DepositWalletAllocationTask != nil` — the expression that
-// decides whether this replica advertises deposits at all — was evaluated
-// nowhere in any test.
 func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
 	assetID := provisioning.DeriveCanonicalAssetID(networkID, "native")
@@ -46,9 +29,6 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 	t.Run("a replica running the allocation worker admits deposits", func(t *testing.T) {
 		application := composeApplication(t)
 
-		// The two App fields the store reads, asserted before the store is built
-		// so a nil task or an empty map is reported as what it is rather than as
-		// a refused command three calls later.
 		if application.DepositWalletAllocationTask == nil {
 			t.Fatal("startup composed no deposit-wallet allocation task, so this " +
 				"replica advertises no deposit on any network and the admission " +
@@ -68,10 +48,7 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 				"provisioned network: %v", err)
 		}
 
-		// The other direction, on the same store: this deployment sets no
-		// BITCOIN_OUTBOUND_ENABLED, so the withdrawal lane is not composed and the
-		// capability must say so. Without this the deposit admission above would
-		// also pass on a store that admits everything.
+		// No BITCOIN_OUTBOUND_ENABLED, so withdrawals must be refused; otherwise an admit-everything store passes.
 		err = createWithdrawal(store, assetID, "composed")
 		if err == nil {
 			t.Fatal("a deployment with no composed Bitcoin withdrawal lane accepted " +
@@ -83,9 +60,6 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 		}
 	})
 
-	// The same deployment, same chain, same provisioned network — with the
-	// allocation worker turned off, which is an ordinary API-host/worker-host
-	// split rather than a broken configuration.
 	t.Run("an API-only replica advertises no deposit", func(t *testing.T) {
 		t.Setenv("DEPOSIT_WALLET_WORKER_ENABLED", "false")
 		application := composeApplication(t)
@@ -93,9 +67,7 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 		if application.DepositWalletAllocationTask != nil {
 			t.Fatal("DEPOSIT_WALLET_WORKER_ENABLED=false still composed an allocation task")
 		}
-		// The capability MAP survives the switch by design — an API-only replica
-		// must still be able to enqueue work for a worker replica — so the
-		// refusal below has to come from the task being nil and nothing else.
+		// The map survives the switch by design, so the refusal below can only come from the nil task.
 		if got := application.DepositWalletAddressTypes[networkID]; got != "p2tr" {
 			t.Fatalf("the disabled worker also dropped the address type map: %q", got)
 		}
@@ -116,8 +88,6 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 	})
 }
 
-// composeApplication runs the deployment's own startup: the environment
-// composition_root_test.go already establishes, config.LoadConfig, and app.New.
 func composeApplication(t *testing.T) *App {
 	t.Helper()
 	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
@@ -151,8 +121,7 @@ func createWithdrawal(
 		context.Background(), storeClaim("withdrawal-"+label),
 		repositories.CreateWithdrawalParams{
 			AssetID: assetID, Amount: testutil.MustParseExactAmount("1"),
-			// A valid signet address, so a wrong one cannot masquerade as a
-			// capability refusal.
+			// A valid signet address, so a wrong one cannot pass for a capability refusal.
 			DestinationAddress: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
 			DestinationType:    string(models.WithdrawalDestinationAddress),
 			FeePolicy:          string(models.WithdrawalFeePolicyNormal),
@@ -169,7 +138,6 @@ func storeClaim(label string) repositories.IdempotencyClaim {
 	}
 }
 
-// publishingChain is a composed chain that publishes the capabilities it holds.
 type publishingChain struct {
 	network      uuid.UUID
 	capabilities []repositories.RuntimeAssetCapability
@@ -184,8 +152,6 @@ func (c publishingChain) PublicAssetCapabilities() []repositories.RuntimeAssetCa
 	return c.capabilities
 }
 
-// TestAChainTheAPIStoreRefusesFailsItsOwnComposition: the router panics on a
-// store error, so the store's checks run per chain, where a failure degrades.
 func TestAChainTheAPIStoreRefusesFailsItsOwnComposition(t *testing.T) {
 	repos := repositories.NewRepositories(testutil.NewPostgresDB(t))
 	network := uuid.New()

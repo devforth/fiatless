@@ -15,10 +15,7 @@ import (
 	"fiatless/internal/routes"
 )
 
-// The metrics endpoint answers one question: is money stuck? Every series is a
-// backlog or a parked state machine. No request histograms or runtime gauges:
-// those belong to the proxy and the Go runtime exporter. Scrapes are served
-// from a short cache so an aggressive interval cannot become database load.
+// Backlog series only; scrapes are cached so an aggressive interval cannot load the database.
 const (
 	metricsTimeout    = 3 * time.Second
 	metricsCacheTTL   = 5 * time.Second
@@ -54,8 +51,7 @@ func registerMetricsRoute(router *routes.Router, collector *metricsCollector) {
 
 		body, err := collector.render(ctx)
 		if err != nil {
-			// A scrape must never look successful with missing series: an absent
-			// backlog gauge would read as "backlog is zero".
+			// Never look successful with missing series: an absent backlog gauge reads as "backlog is zero".
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("# metrics unavailable\n"))
@@ -73,8 +69,6 @@ func (c *metricsCollector) render(ctx context.Context) (string, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// A cached scrape is served without touching the database, so a database
-	// that just became unreachable still yields the last known state.
 	if now := c.now(); now.Before(c.expires) && c.rendered != "" {
 		return c.rendered, nil
 	}
@@ -91,12 +85,11 @@ func (c *metricsCollector) render(ctx context.Context) (string, error) {
 	return rendered, nil
 }
 
-// stateCountQuery is one grouped count; a new state machine is one row here.
 type stateCountQuery struct {
 	metric string
 	help   string
 	label  string
-	// sql must return exactly two columns: the label value and the count.
+	// Must return exactly two columns: the label value and the count.
 	sql string
 }
 
@@ -150,8 +143,6 @@ var metricsStateQueries = []stateCountQuery{
 		sql:    `SELECT status, count(*) FROM history_backfill_jobs GROUP BY status`,
 	},
 	{
-		// The silent one: a wallet whose history never reaches 'completed' is
-		// skipped by every consolidation query without an error anywhere.
 		metric: "fiatless_wallet_history_sync",
 		help:   "Active deposit wallets by history sync status; only 'completed' is ever consolidated.",
 		label:  "status",
@@ -159,9 +150,6 @@ var metricsStateQueries = []stateCountQuery{
 		       WHERE status = 'active' GROUP BY history_sync_status`,
 	},
 	{
-		// Consolidation, planning half: a session parked in 'queued' or
-		// 'planning' is a treasury not being funded, and the exception tables
-		// stay at zero while nothing happens.
 		metric: "fiatless_evm_sweep_sessions",
 		help:   "EVM consolidation sessions by status; queued/planning that never drains is a stalled lane.",
 		label:  "status",
@@ -204,8 +192,6 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		samples = append(samples, collected...)
 	}
 
-	// The outbox is the single most important backlog: an event that never
-	// publishes is a callback the integrator never receives.
 	var unpublished float64
 	if err := c.db.WithContext(ctx).Raw(
 		`SELECT count(*) FROM outbox_events WHERE published_at IS NULL`,
@@ -217,7 +203,6 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		help: "Durable events not yet fanned out to webhook deliveries.",
 	})
 
-	// Age, not count, is what distinguishes a healthy queue from a stalled one.
 	var oldest float64
 	if err := c.db.WithContext(ctx).Raw(`
 		SELECT coalesce(
@@ -231,8 +216,6 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		help: "Age of the oldest unpublished event; 0 when the outbox is drained.",
 	})
 
-	// A halted scanner's checkpoint age climbs like a scanner that is merely
-	// behind; this series says which it is.
 	var halted float64
 	if err := c.db.WithContext(ctx).Raw(
 		`SELECT count(*) FROM chain_sync_checkpoints WHERE halted_at IS NOT NULL`,
@@ -257,9 +240,6 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 	return append(samples, taskHealth...), nil
 }
 
-// collectTaskHealth exports the persisted per-task heartbeat: a dead lane's
-// backlog gauges simply stop moving, indistinguishable from a lane with no
-// work. Same rows /readyz reads.
 func (c *metricsCollector) collectTaskHealth(ctx context.Context) ([]metricsSample, error) {
 	type taskRow struct {
 		Task                string  `gorm:"column:task_name"`
@@ -341,8 +321,6 @@ func (c *metricsCollector) collectStateCounts(
 	return samples, nil
 }
 
-// collectCheckpointAges reports scanner staleness per network stream; a
-// scanner that stops advancing is invisible in every count-based metric.
 func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metricsSample, error) {
 	type checkpointRow struct {
 		Network string  `gorm:"column:network"`
@@ -381,8 +359,7 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 }
 
 func renderPrometheusText(samples []metricsSample) string {
-	// Prometheus requires every series of a metric to be contiguous and the
-	// HELP/TYPE header to appear once, so group before writing.
+	// Prometheus wants each metric's series contiguous under one HELP/TYPE header, so group first.
 	order := make([]string, 0, len(samples))
 	grouped := make(map[string][]metricsSample, len(samples))
 	for _, sample := range samples {
@@ -432,8 +409,6 @@ func renderMetricLabels(labels map[string]string) string {
 	return "{" + strings.Join(pairs, ",") + "}"
 }
 
-// escapeMetricLabelValue keeps a database-sourced value from breaking the
-// exposition format; values are also truncated, a label is never a message.
 func escapeMetricLabelValue(value string) string {
 	if len(value) > metricsLabelLimit {
 		value = value[:metricsLabelLimit]

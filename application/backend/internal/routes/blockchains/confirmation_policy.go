@@ -18,21 +18,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// operatorConsoleActor is who a console-driven policy change is attributed to.
-// Provisioning writes "fiatless-<family>"; this says the change came through an
-// operator door instead, and the console's own audit row carries which admin
-// user asked for it.
 const operatorConsoleActor = "operator-console"
 
-// The confirmation bar an operator may set. The database already refuses zero
-// and negative counts; these bounds are the console's, and they exist because
-// the two directions fail differently.
-//
-// Below the floor a deposit is credited on almost no finality, and a reorg
-// takes back money the merchant has already released -- the one failure this
-// whole subsystem exists to prevent. The ceiling is not a safety limit but a
-// mistake catcher: a fat-fingered 2500 on a three-second chain is a two-hour
-// wait that reads as "deposits have stopped arriving".
+// Console bounds: the floor guards against crediting on no finality; the ceiling only catches typos.
 const (
 	MinRequiredConfirmations = 1
 	MaxRequiredConfirmations = 1000
@@ -54,20 +42,8 @@ type setConfirmationPolicyResponse struct {
 	ActivatedAt               time.Time `json:"activated_at"`
 }
 
-// SetConfirmationPolicy activates a new confirmation policy version for one
-// network.
-//
-// A policy version is immutable -- confirmation_policies carries a trigger that
-// refuses UPDATE and DELETE -- so changing the bar means adding the next
-// version and moving the head that names the live one. Both happen in one
-// transaction: a head pointing at a version that does not exist, or a version
-// nothing points at, are each worse than the change not happening.
-//
-// Nothing already confirmed moves. Every chain_transactions row froze its own
-// effective_policy_version at detection and keeps being judged by it, so
-// raising the bar cannot un-credit money that has already been released, and
-// lowering it cannot retroactively credit anything. A new policy governs the
-// transactions detected after it.
+// Versions are immutable: insert the next one and move the head in one transaction.
+// Existing transactions keep the version they captured; the new bar governs later detections.
 func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) error {
 	blockchainID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -80,8 +56,6 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 	}
 	reason := strings.TrimSpace(request.ChangeReason)
 	if reason == "" {
-		// The column refuses a blank one, and a version whose reason is blank
-		// is a change nobody can account for six months later.
 		return apperr.E(apperr.Invalid, "change_reason is required", nil)
 	}
 	if request.RequiredConfirmationCount < MinRequiredConfirmations ||
@@ -108,11 +82,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			return apperr.E(apperr.Internal, "could not read the active confirmation policy", err)
 		}
 
-		// Only the count is editable. The four phase modes exist in the schema
-		// and in the confirmation worker, but nothing provisions one today
-		// (chainsync/provisioning/seed.go writes count for every family), and a
-		// mode whose phases this network's scanner never reports is a mode
-		// under which no transaction ever confirms.
+		// Only count is editable: a phase mode whose phases the scanner never reports would confirm nothing.
 		if current.Mode != models.ConfirmationPolicyModeCount {
 			return apperr.E(apperr.Conflict, fmt.Sprintf(
 				"this network confirms by %s, and only count-based policies are editable here",
@@ -123,9 +93,6 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 		}
 		previous := *current.RequiredConfirmationCount
 		if previous == request.RequiredConfirmationCount {
-			// Refused rather than accepted as a no-op: a version whose only
-			// content is "unchanged" makes the history harder to read for
-			// nothing.
 			return apperr.E(apperr.Conflict, fmt.Sprintf(
 				"this network already requires %d confirmations", previous), nil)
 		}

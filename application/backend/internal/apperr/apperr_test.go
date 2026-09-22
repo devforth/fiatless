@@ -11,9 +11,7 @@ import (
 	"fiatless/internal/reqctx"
 )
 
-// TestKindStatus asserts every Kind maps to its intended HTTP status, and that
-// a Kind value outside the five declared constants falls through to the
-// default (500) rather than, say, panicking or returning 0.
+// An undeclared Kind must fall through to 500.
 func TestKindStatus(t *testing.T) {
 	tests := []struct {
 		name string
@@ -37,9 +35,6 @@ func TestKindStatus(t *testing.T) {
 	}
 }
 
-// TestErrorMessageAndUnwrap covers Error's two branches (cause nil vs set)
-// and that Unwrap exposes the cause for errors.Is/errors.As chains -- the
-// mechanism Wrap and every caller of E rely on.
 func TestErrorMessageAndUnwrap(t *testing.T) {
 	bare := E(NotFound, "thing not found", nil)
 	if got := bare.Error(); got != "thing not found" {
@@ -59,10 +54,6 @@ func TestErrorMessageAndUnwrap(t *testing.T) {
 	}
 }
 
-// TestWrapMapsEachKindToItsStatus drives Wrap end-to-end (real
-// httptest.ResponseRecorder, real handler) for every Kind, so the assertion
-// covers the whole path Status() feeds into, not just the method in
-// isolation.
 func TestWrapMapsEachKindToItsStatus(t *testing.T) {
 	tests := []struct {
 		kind Kind
@@ -89,9 +80,6 @@ func TestWrapMapsEachKindToItsStatus(t *testing.T) {
 	}
 }
 
-// TestWrapNeverLeaksTheInternalCause is the leak test: Wrap's whole reason to exist is that Public reaches the client and err does
-// not. A body that happened to contain the cause text would defeat that
-// design even though the status code and top-level shape looked correct.
 func TestWrapNeverLeaksTheInternalCause(t *testing.T) {
 	const secret = "pq: password authentication failed for user \"fiatless_admin\" dsn=super-secret-connection-string"
 	handler := Wrap(func(http.ResponseWriter, *http.Request) error {
@@ -126,11 +114,6 @@ func TestWrapNeverLeaksTheInternalCause(t *testing.T) {
 	}
 }
 
-// TestWrapDefaultsPlainErrorsToInternalWithoutLeaking covers the errors.As
-// miss: a handler returning an ordinary error (not one built with E) must
-// still get a safe, generic public message -- not the raw error text, which
-// callers throughout the codebase often build from %w-wrapped SQL errors,
-// file paths, or other internals.
 func TestWrapDefaultsPlainErrorsToInternalWithoutLeaking(t *testing.T) {
 	handler := Wrap(func(http.ResponseWriter, *http.Request) error {
 		return errors.New("open /etc/fiatless/secrets.yaml: permission denied")
@@ -150,8 +133,6 @@ func TestWrapDefaultsPlainErrorsToInternalWithoutLeaking(t *testing.T) {
 	}
 }
 
-// TestWrapDoesNothingOnNilError proves a successful handler's own response is
-// untouched -- Wrap must not write anything when there is no error to report.
 func TestWrapDoesNothingOnNilError(t *testing.T) {
 	handler := Wrap(func(w http.ResponseWriter, _ *http.Request) error {
 		w.WriteHeader(http.StatusTeapot)
@@ -169,11 +150,6 @@ func TestWrapDoesNothingOnNilError(t *testing.T) {
 	}
 }
 
-// TestWrapDoesNotDoubleRespondAfterHeadersSent covers the statusWriter guard:
-// a handler that starts a successful response and only then hits a failure
-// (e.g. a write error partway through streaming a body) must not have Wrap
-// attempt a second WriteHeader/body underneath it -- that would either panic
-// against a real http.ResponseWriter or silently corrupt the response.
 func TestWrapDoesNotDoubleRespondAfterHeadersSent(t *testing.T) {
 	handler := Wrap(func(w http.ResponseWriter, _ *http.Request) error {
 		w.WriteHeader(http.StatusOK)

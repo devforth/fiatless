@@ -1,7 +1,4 @@
-// Package ops holds authorized operator actions: the state changes a human
-// must be able to make on a running deployment, each leaving audit evidence.
-// Nothing here is reachable by an API caller, and every action refuses rather
-// than guesses when the state it finds is not the one it was asked to repair.
+// Package ops holds audited operator actions; each refuses rather than guesses when the state is unexpected.
 package ops
 
 import (
@@ -15,24 +12,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrNotHalted reports that the checkpoint is already running: an operator
-// clearing a halt they did not diagnose should learn it is not there.
 var ErrNotHalted = errors.New("checkpoint is not halted")
 
-// ErrLeaseHeld reports that a scanner still holds the row. Clearing under a
-// live lease would race the process that owns the checkpoint.
 var ErrLeaseHeld = errors.New("checkpoint lease is still held by a running scanner")
 
-// ClearHaltRequest identifies the checkpoint and the human accountable; the
-// audit row is the only record of why a chain was restarted.
 type ClearHaltRequest struct {
 	CheckpointID uuid.UUID
 	Operator     string
 	Reason       string
 }
 
-// ClearHaltResult describes what was cleared, so the caller can print the halt
-// the operator discarded rather than a bare "ok".
 type ClearHaltResult struct {
 	CheckpointID uuid.UUID
 	BlockchainID uuid.UUID
@@ -42,11 +31,8 @@ type ClearHaltResult struct {
 	AuditEventID uuid.UUID
 }
 
-// ClearHalt returns a halted canonical scanner to service. A halt is terminal
-// without this: the scanner clears halted_at only after lockLease, which
-// requires halted_at IS NULL. Clearing does not reopen spending on its own;
-// the canonical spend gate also requires a fresh, sufficiently advanced
-// checkpoint, so money admission resumes only once the scanner proves healthy.
+// A halt is terminal without this: lockLease requires halted_at IS NULL.
+// Spending resumes only once the scanner proves healthy: the spend gate needs a fresh checkpoint.
 func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (ClearHaltResult, error) {
 	var result ClearHaltResult
 	if db == nil || ctx == nil {
@@ -70,8 +56,7 @@ func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (Clea
 			LeaseExpiresAt  *time.Time `gorm:"column:lease_expires_at"`
 			LeaseStillAlive bool       `gorm:"column:lease_still_alive"`
 		}
-		// Locked for the whole transaction so the audit row describes the state
-		// replaced; clock_timestamp() decides whether the lease is live.
+		// Locked for the transaction so the audit describes the replaced state; clock_timestamp() judges the lease.
 		found := tx.Raw(`
 			SELECT id, blockchain_id, halted_at, halt_reason, last_error,
 			       lease_owner, lease_expires_at,
@@ -108,8 +93,7 @@ func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (Clea
 			return fmt.Errorf("%w: %s", ErrNotHalted, request.CheckpointID)
 		}
 
-		// Same transaction as the clear: evidence that can be lost while the
-		// effect survives is not evidence.
+		// Same transaction as the clear, so the evidence cannot be lost while the effect survives.
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator:   request.Operator,
 			Action:     "chain_sync_checkpoint.clear_halt",

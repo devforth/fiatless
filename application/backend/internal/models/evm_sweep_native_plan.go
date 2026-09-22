@@ -22,15 +22,10 @@ const (
 	EVMSweepFeeModeNone    EVMSweepFeeMode = "none"
 	EVMSweepFeeModeLegacy  EVMSweepFeeMode = "legacy"
 	EVMSweepFeeModeEIP1559 EVMSweepFeeMode = "eip1559"
-	// EVMSweepFeeModeTronResource prices a transaction by bytes and energy
-	// against governance-set prices; the fee-shape CHECK requires every gas
-	// column to be zero under it.
+	// Bandwidth and energy pricing; the fee-shape CHECK requires every gas column to be zero.
 	EVMSweepFeeModeTronResource EVMSweepFeeMode = "tron_resource"
 )
 
-// EVMSweepNativePlan is immutable threshold/retain evidence. A
-// native_transfer row is also the exact single-leg plan; it has no key, nonce,
-// hold, signed bytes, or send authority.
 type EVMSweepNativePlan struct {
 	ID                       uuid.UUID                 `gorm:"type:uuid;primaryKey"`
 	EVMSweepItemID           uuid.UUID                 `gorm:"column:evm_sweep_item_id;type:uuid;not null"`
@@ -65,8 +60,6 @@ type EVMSweepNativePlan struct {
 
 func (EVMSweepNativePlan) TableName() string { return "evm_sweep_native_plans" }
 
-// ReplayFence returns the EIP-155 chain id this row commits to, and whether it
-// carries one; see EVMSweepBalanceObservation.ReplayFence.
 func (row EVMSweepNativePlan) ReplayFence() (int64, bool) {
 	if row.EIP155ChainID == nil {
 		return 0, false

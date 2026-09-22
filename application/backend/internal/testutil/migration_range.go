@@ -9,13 +9,7 @@ import (
 	"testing"
 )
 
-// ConcatenatedDownMigrationsFrom returns every down migration at or above
-// targetVersion, concatenated in descending version order with each file's
-// BEGIN/COMMIT wrapper stripped. Tests run the result inside one transaction to
-// assert a full teardown's atomicity or its first guard refusal. The set is
-// read from the migrations directory rather than hardcoded, so a newer
-// migration that adds foreign keys into an older table is always torn down
-// first without every test tracking the head version.
+// Down migrations >= targetVersion, newest first, BEGIN/COMMIT stripped, for running in one transaction.
 func ConcatenatedDownMigrationsFrom(t *testing.T, targetVersion uint64) string {
 	t.Helper()
 	if targetVersion == 0 {

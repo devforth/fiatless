@@ -37,8 +37,6 @@ func p2trScript(t *testing.T, priv *btcec.PrivateKey) []byte {
 	return s
 }
 
-// scriptFor derives the locking script a coin of this wallet type carries,
-// through the same address constructor the wallet manager derives with.
 func scriptFor(t *testing.T, priv *btcec.PrivateKey, addrType address.BitcoinAddressType) []byte {
 	t.Helper()
 	addr, err := address.NewBitcoinAddressFromPrivateKey(priv, addrType, kernel.BitcoinMainnet)
@@ -52,13 +50,7 @@ func scriptFor(t *testing.T, priv *btcec.PrivateKey, addrType address.BitcoinAdd
 	return script
 }
 
-// verifySpend runs every input through btcd's consensus script engine under
-// standard relay flags.
-//
-// "The signer returned no error" is not the property that matters — a witness
-// can be well-formed and still fail to unlock the output, and the network is
-// where that would be discovered, after the coins were reserved. Executing the
-// script is the only check that answers the question the miner will ask.
+// Executes every input under standard flags: a well-formed witness can still fail to unlock.
 func verifySpend(t *testing.T, tx *wire.MsgTx, coins []Coin) {
 	t.Helper()
 	prevOuts := make(map[wire.OutPoint]*wire.TxOut, len(coins))
@@ -78,9 +70,7 @@ func verifySpend(t *testing.T, tx *wire.MsgTx, coins []Coin) {
 			t.Fatalf("script engine for input %d: %v", idx, err)
 		}
 		if err := engine.Execute(); err != nil {
-			// btcd's Error stringifies to its Description, which consensus
-			// failures leave empty; the code is the only part that says what
-			// went wrong.
+			// btcd's Error prints its Description, which consensus failures leave empty; only the code says what failed.
 			var scriptErr txscript.Error
 			if errors.As(err, &scriptErr) {
 				t.Fatalf("input %d does not unlock its output: %s %v",
@@ -91,14 +81,7 @@ func verifySpend(t *testing.T, tx *wire.MsgTx, coins []Coin) {
 	}
 }
 
-// TestSignableIsExactlyWhatSigns holds allocation and signing to one statement.
-//
-// address.Signable gates which types a deployment may derive its own addresses
-// as, and this signer is what has to unlock them. When those two disagree the
-// deployment credits deposits it can never pay out, and the disagreement
-// surfaces only at the first withdrawal. So the predicate is not asserted
-// against a list here — it is asserted against what signing actually does, for
-// every type the address package declares.
+// Checked against what signing does, not a list: a mismatch credits deposits that can never be paid out.
 func TestSignableIsExactlyWhatSigns(t *testing.T) {
 	recipientScript := p2trScript(t, fixedPriv(9))
 	for _, addrType := range []address.BitcoinAddressType{
@@ -128,40 +111,18 @@ func TestSignableIsExactlyWhatSigns(t *testing.T) {
 	}
 }
 
-// TestSignsLegacyAlongsideWitnessInputs covers the one thing a per-type test
-// cannot.
-//
-// A P2PKH input is signed under the pre-segwit sighash, which serializes the
-// transaction without any witness data, while its neighbours are signed under
-// BIP143 and BIP341, which commit to all of it. Sign a mixed set with the wrong
-// serialization for one of them and each input still looks signed; only the
-// network rejects it. A consolidation sweeps whatever coins the deposit
-// addresses hold, so a mixed set is the normal case, not an edge one.
-//
-// The P2SH-P2WPKH input is the third shape and belongs to neither group: it
-// carries a scriptSig AND a witness, and its BIP143 preimage commits to the
-// script code of the WRAPPED witness program rather than to the P2SH
-// scriptPubKey the output actually locks with. A signer that passed the outer
-// script would still produce a witness of the right shape.
+// Mixed inputs: legacy, BIP143 and BIP341 sighashes serialize differently, and a mixed set is the normal case.
 func TestSignsLegacyAlongsideWitnessInputs(t *testing.T) {
-	// Two legacy inputs, not one: the pre-segwit sighash blanks every OTHER
-	// input's scriptSig, so signing the second one after the first was already
-	// filled in is where that blanking either happens or does not. The P2SH
-	// input sits between them and the witness ones because it writes a scriptSig
-	// too — if that write were not blanked out of a legacy neighbour's preimage,
-	// this ordering is what shows it.
+	// Two legacy inputs around the P2SH one: the legacy sighash blanks other scriptSigs, and this order shows if it does not.
 	coins := make([]Coin, 0, 5)
 	for index, addrType := range []address.BitcoinAddressType{
 		address.P2PKH, address.P2PKH, address.P2SH, address.P2WPKH, address.P2TR,
 	} {
-		// A distinct key per coin: one key for all three would let a signer that
-		// reused the wrong input's key still verify.
+		// A distinct key per coin: one shared key would let a signer using the wrong input's key still verify.
 		priv := fixedPriv(byte(index + 1))
 		coins = append(coins, Coin{
 			OutPoint: wire.OutPoint{Hash: chainhash.Hash{byte(index + 1)}, Index: 0},
-			// Distinct values, not a round set: BIP341 commits to the amounts of
-			// every input, so equal ones would let a signer that saw only its own
-			// coin still produce the right preimage.
+			// Distinct values: BIP341 commits to every input's amount, so equal ones hide a signer that saw only its own coin.
 			Value:    btcutil.Amount(100_000 * (index + 1)),
 			PkScript: scriptFor(t, priv, addrType),
 			PrivKey:  priv,
@@ -178,8 +139,6 @@ func TestSignsLegacyAlongsideWitnessInputs(t *testing.T) {
 	if len(tx.TxIn[0].SignatureScript) == 0 || len(tx.TxIn[1].SignatureScript) == 0 {
 		t.Fatal("a legacy input carries no scriptSig")
 	}
-	// The wrapped input needs BOTH halves. A scriptSig alone leaves the witness
-	// program unsatisfied; a witness alone never gets the P2SH hash to match.
 	if len(tx.TxIn[2].SignatureScript) == 0 {
 		t.Fatal("the P2SH-P2WPKH input carries no redeem scriptSig")
 	}
@@ -189,30 +148,16 @@ func TestSignsLegacyAlongsideWitnessInputs(t *testing.T) {
 	if len(tx.TxIn[3].Witness) == 0 || len(tx.TxIn[4].Witness) == 0 {
 		t.Fatal("a witness input was left unsigned")
 	}
-	// A native segwit input must NOT have acquired a scriptSig: BIP141 requires
-	// it to be empty, and a non-empty one makes the transaction non-standard.
 	if len(tx.TxIn[3].SignatureScript) != 0 {
 		t.Fatal("a native P2WPKH input was given a scriptSig")
 	}
 	verifySpend(t, tx, coins)
 }
 
-// TestOnlyTheWalletsOwnRedeemScriptIsSpendable is the fail-closed half of P2SH
-// support.
-//
-// A P2SH scriptPubKey commits to a hash and says nothing about the script behind
-// it. This wallet can reconstruct exactly one — the P2WPKH witness program for a
-// key it derives — so admitting P2SH as a wallet type must not become admitting
-// "any P2SH". Every other script hashes elsewhere, and a signer that skipped the
-// check would emit a transaction with a redeem script that does not match the
-// output: rejected by the network, after the coins were reserved and the intent
-// written.
 func TestOnlyTheWalletsOwnRedeemScriptIsSpendable(t *testing.T) {
 	priv := fixedPriv(1)
 
-	// A bare P2PK redeem script over the SAME key. Nothing about the key is
-	// wrong; only the script is one this wallet cannot produce. Using a foreign
-	// key instead would be refused for the wrong reason and prove nothing.
+	// The same key under a foreign script: a foreign key would be refused for the wrong reason.
 	foreignRedeem, err := txscript.NewScriptBuilder().
 		AddData(priv.PubKey().SerializeCompressed()).AddOp(txscript.OP_CHECKSIG).Script()
 	if err != nil {
@@ -237,20 +182,14 @@ func TestOnlyTheWalletsOwnRedeemScriptIsSpendable(t *testing.T) {
 	if err == nil {
 		t.Fatal("a P2SH output over an unknown redeem script was signed")
 	}
-	// WHICH refusal fired matters: "unsupported script type" would mean the P2SH
-	// arm was never entered, and this test would keep passing after the arm was
-	// deleted.
+	// Which refusal matters: "unsupported script type" would mean the P2SH arm never ran.
 	if !strings.Contains(err.Error(), "redeem script this wallet cannot reconstruct") {
 		t.Fatalf("refused for the wrong reason: %v", err)
 	}
 
-	// The same shape with the wallet's OWN redeem script must sign, or the test
-	// above would pass against a signer that refuses every P2SH.
+	// Positive control: without it the test above passes against a signer that refuses every P2SH.
 	ownScript := scriptFor(t, priv, address.P2SH)
-	// And the output must commit to Hash160(redeem) ONCE. btcaddress's
-	// NewAddressScriptHash hashes what it is given, so handing it an
-	// already-hashed program produces Hash160(Hash160(...)) — an address whose
-	// preimage nobody holds, allocatable and permanently unspendable.
+	// Hash160 once: NewAddressScriptHash hashes its input, and a double hash is permanently unspendable.
 	wantHash := btcaddress.Hash160(address.P2SHWitnessRedeemScript(priv.PubKey()))
 	if !bytes.Equal(ownScript[2:22], wantHash) {
 		t.Fatalf("the wallet's own P2SH address does not commit to its redeem script:\n"+
@@ -268,9 +207,6 @@ func TestOnlyTheWalletsOwnRedeemScriptIsSpendable(t *testing.T) {
 	verifySpend(t, tx, coins)
 }
 
-// TestRefusesAKeyThatDoesNotOwnTheLegacyInput. btcd will happily produce a
-// scriptSig from any key; the output it does not hash to simply rejects it at
-// relay time, by which point the coins are reserved and the intent is written.
 func TestRefusesAKeyThatDoesNotOwnTheLegacyInput(t *testing.T) {
 	coins := []Coin{{
 		OutPoint: wire.OutPoint{Hash: chainhash.Hash{1}, Index: 0},
@@ -285,13 +221,6 @@ func TestRefusesAKeyThatDoesNotOwnTheLegacyInput(t *testing.T) {
 	}
 }
 
-// TestSignReservedInputsSpendsEveryCoinItIsGiven is the property the canonical
-// path depends on.
-//
-// The coins were reserved durably before this call, and the reservation's totals
-// were recorded against exactly that set. Spending a subset would leave the extra
-// coins held by a reservation whose recorded totals describe a transaction nobody
-// built — held, with nothing reporting an error, until an operator noticed.
 func TestSignReservedInputsSpendsEveryCoinItIsGiven(t *testing.T) {
 	priv := fixedPriv(1)
 	script := p2trScript(t, priv)
@@ -299,8 +228,7 @@ func TestSignReservedInputsSpendsEveryCoinItIsGiven(t *testing.T) {
 	for index := byte(1); index <= 3; index++ {
 		coins = append(coins, Coin{
 			OutPoint: wire.OutPoint{Hash: chainhash.Hash{index}, Index: 0},
-			// Each coin alone would cover the payment, so a selector left in this
-			// path would take one and this test would see one input.
+			// Each coin alone covers the payment, so a leftover selector would take one and show one input.
 			Value:    btcutil.Amount(400_000),
 			PkScript: script,
 			PrivKey:  priv,
@@ -330,9 +258,6 @@ func TestSignReservedInputsSpendsEveryCoinItIsGiven(t *testing.T) {
 	}
 }
 
-// TestSignReservedInputsRefusesOutputsItCannotFund. Without this the caller's
-// arithmetic error becomes a negative fee, and a transaction whose outputs exceed
-// its inputs is simply invalid — rejected by the network, not by us.
 func TestSignReservedInputsRefusesOutputsItCannotFund(t *testing.T) {
 	priv := fixedPriv(1)
 	script := p2trScript(t, priv)
@@ -344,26 +269,16 @@ func TestSignReservedInputsRefusesOutputsItCannotFund(t *testing.T) {
 	recipientScript := p2trScript(t, fixedPriv(2))
 	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2TR)
 
-	// Outputs equal to the inputs leave nothing for the fee.
 	if _, _, err := proc.SignReservedInputs(
 		coins, recipientScript, 100_000, script, 0); err == nil {
 		t.Fatal("outputs equal to inputs leave a zero fee and must be refused")
 	}
-	// Dust change is unrelayable, so it must be refused rather than built.
 	if _, _, err := proc.SignReservedInputs(
 		coins, recipientScript, 90_000, script, 100); err == nil {
 		t.Fatal("a dust change output must be refused")
 	}
 }
 
-// TestMissingCoinIsReportedNotPanicked guards the prevout fetcher's coverage.
-//
-// NewTxSigHashes reads every input's previous output to decide which sighash
-// midstates to compute, and a fetcher with no answer for an outpoint returns
-// nil, which it dereferences. Both callers build the transaction from the same
-// coin slice they pass here, so this cannot happen today — but the named error
-// is the difference between a caller learning which input it forgot and the
-// signer crashing.
 func TestMissingCoinIsReportedNotPanicked(t *testing.T) {
 	priv := fixedPriv(1)
 	coin := Coin{
@@ -385,26 +300,7 @@ func TestMissingCoinIsReportedNotPanicked(t *testing.T) {
 	}
 }
 
-// TestARecipientBelowItsOwnDustLimitIsRefused covers the recipient-dust row of
-// R3's four-form matrix, which was the last one open.
-//
-// SignReservedInputs already refuses CHANGE below txsize.DustLimit(changeScript)
-// — per script, correctly, because the limit is not one number. It validated the
-// RECIPIENT only for being positive. So a withdrawal of 400 sat to a legacy
-// P2PKH address, whose limit is 546, was signed and returned as a valid
-// transaction.
-//
-// What that costs: the coins are already reserved and the intent is immutable by
-// the time signing happens, so the lane spends an attempt, broadcasts, and the
-// node rejects the whole transaction as dust. The withdrawal does not fail
-// cleanly — it becomes an ambiguity to reconcile over an amount that was
-// knowably unrelayable before anything was signed. Refusing here keeps the
-// failure at the one point where nothing has been spent.
-//
-// Every form is checked because the limit differs per form and a single-form
-// test cannot see that: witness outputs are cheaper to spend, so P2WPKH's limit
-// is roughly half P2PKH's, and a threshold that happens to be right for one is
-// wrong for the others.
+// Every script form: the dust limit differs per form, so a threshold right for one is wrong for the others.
 func TestARecipientBelowItsOwnDustLimitIsRefused(t *testing.T) {
 	for _, form := range []struct {
 		name     string
@@ -430,8 +326,6 @@ func TestARecipientBelowItsOwnDustLimitIsRefused(t *testing.T) {
 			}}
 			proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2WPKH)
 
-			// One satoshi under this form's own limit: the amount that is legal
-			// arithmetic and an unrelayable transaction.
 			_, _, err := proc.SignReservedInputs(
 				coins, recipientScript, limit-1, nil, 0)
 			if err == nil {
@@ -445,8 +339,6 @@ func TestARecipientBelowItsOwnDustLimitIsRefused(t *testing.T) {
 					"this from any other signing failure", err)
 			}
 
-			// And exactly at the limit it must be accepted: a guard that refuses
-			// legitimate payments is worse than none.
 			if _, _, err := proc.SignReservedInputs(
 				coins, recipientScript, limit, nil, 0); err != nil {
 				t.Fatalf("signing exactly at the %s dust limit (%d sat) was refused: "+

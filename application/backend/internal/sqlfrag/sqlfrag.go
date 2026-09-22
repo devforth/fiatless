@@ -1,17 +1,8 @@
-// Package sqlfrag holds SQL fragments that more than one query site embeds
-// verbatim. It is a leaf with no imports, so any package can use it without
-// an import cycle. Every fragment names the alias it expects; the site
-// supplies the joins, the remaining clauses and the arguments.
+// Package sqlfrag holds SQL fragments several queries embed verbatim; each names the alias it expects.
 package sqlfrag
 
-// HealthyCheckpoint is the twelve-condition health predicate over a
-// chain_sync_checkpoints row aliased `checkpoint`: it has scanned a block,
-// has observed the node heads, is caught up and is not halted. The site adds
-// the blockchain, stream and allowlist_revision clauses. The same twelve
-// conditions live in the enforce_healthy_canonical_checkpoint_for_reservation
-// trigger and must stay in step with it. The weaker gates in
-// evmsweep/tron_expired_unsent.go and solanaoutbound/worker.go are
-// deliberately different and do not use this.
+// Must stay in step with the enforce_healthy_canonical_checkpoint_for_reservation trigger.
+// The weaker gates in evmsweep and solanaoutbound differ on purpose.
 const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.next_position > 0
 	AND checkpoint.last_block_id IS NOT NULL
@@ -25,12 +16,7 @@ const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.halt_reason IS NULL
 	AND checkpoint.last_error IS NULL`
 
-// LatestActivatedAllowlistRevision is the scalar subquery, parentheses
-// included, for the newest asset_allowlist_revisions row of blockchainExpr
-// activated at or before nowExpr. nowExpr is the site's own clock and stays
-// a parameter: CURRENT_TIMESTAMP and clock_timestamp() differ inside a
-// transaction (see dbclock), and a site that already has a db_time CTE reads
-// it from there.
+// nowExpr stays a parameter: CURRENT_TIMESTAMP and clock_timestamp() differ inside a transaction.
 func LatestActivatedAllowlistRevision(blockchainExpr, nowExpr string) string {
 	return `(
 		SELECT revision.revision

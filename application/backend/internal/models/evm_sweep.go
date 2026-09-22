@@ -7,9 +7,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-// Sweep models: planning evidence and inert pre-sign reservation state,
-// granting no nonce, signing or send authority.
-
 type EVMSweepSessionStatus string
 
 const (
@@ -42,9 +39,7 @@ type EVMSweepSession struct {
 	CancelledBy       *string
 	CancelReasonCode  *string
 	CancelledAt       *time.Time
-	// CompletedAt closes the session's enrolment window: its items are all out
-	// of 'queued' and no fee hold is active, so the asset is free for a fresh
-	// session that can see wallets created since. Status stays 'planned'.
+	// Closes enrolment so a fresh session can see new wallets; Status stays 'planned'.
 	CompletedAt *time.Time
 	CreatedBy   string         `gorm:"not null"`
 	Metadata    datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
@@ -59,8 +54,7 @@ type EVMSweepItemStatus string
 const (
 	EVMSweepItemStatusQueued   EVMSweepItemStatus = "queued"
 	EVMSweepItemStatusReserved EVMSweepItemStatus = "reserved"
-	// Settled is written when a leg's hold is consumed, which frees the address
-	// lane for the next round; terminal and immutable by trigger.
+	// Written when the leg's hold is consumed, freeing the address lane; terminal.
 	EVMSweepItemStatusSettled   EVMSweepItemStatus = "settled"
 	EVMSweepItemStatusSkipped   EVMSweepItemStatus = "skipped"
 	EVMSweepItemStatusCancelled EVMSweepItemStatus = "cancelled"

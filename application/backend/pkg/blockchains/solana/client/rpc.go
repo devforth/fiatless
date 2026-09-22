@@ -16,20 +16,12 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// MaximumResponseBytes bounds one Solana JSON-RPC response body. solana-go's
-// own constructors read the body with no ceiling, so an endless answer would
-// be buffered until the process dies. The limit matches the Tronscan and
-// Etherscan clients; a real getBlock for a full slot is a few megabytes.
+// solana-go reads bodies with no ceiling; a full-slot getBlock is a few megabytes.
 const MaximumResponseBytes = 32 << 20
 
-// requestTimeout matches solana-go's own default. Stated here because this
-// package builds the HTTP client rather than inheriting theirs.
 const requestTimeout = 5 * time.Minute
 
-// NewRPC builds the Solana JSON-RPC client: a bounded response body, the
-// caller's own rate limit, and errors that never carry the endpoint's key.
-// Each lane composes its own client, so the rate limit is per client, not per
-// process.
+// The rate limit is per client, and each lane composes its own.
 func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 	httpClient := &http.Client{
 		Timeout:   requestTimeout,
@@ -38,14 +30,12 @@ func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 	client := jsonrpc.NewClientWithOpts(endpoint, &jsonrpc.RPCClientOpts{HTTPClient: httpClient})
 	guarded := &guardedRPC{client: client}
 	if requestsPerSecond > 0 {
-		// Burst size 1, as the HTTP and gRPC transports.
 		guarded.limiter = rate.NewLimiter(rate.Limit(requestsPerSecond), 1)
 	}
 	return solana_rpc.NewWithCustomRPCClient(guarded)
 }
 
-// boundedTransport refuses a body past the ceiling rather than truncating it:
-// a truncated JSON body would look like a malformed node.
+// Refuse, never truncate: a truncated JSON body would look like a malformed node.
 type boundedTransport struct{ next http.RoundTripper }
 
 func (t *boundedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -77,26 +67,16 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 
 func (b *boundedBody) Close() error { return b.inner.Close() }
 
-// guardedRPC is solana-go's own rate-limiting shape, reimplemented because its
-// constructor hardcodes an unbounded HTTP client, plus the redaction: every
-// keyed provider puts the key in the URL (a query parameter, or the path), and
-// solana-go prints the request URL inside every transport and status error, as
-// net/http does in its own. Those errors reach the log and task_health.
+// solana-go's rate limiter, reimplemented because its constructor hardcodes an unbounded client,
+// plus redaction: providers put the key in the URL and solana-go prints the URL in its errors.
 type guardedRPC struct {
 	client  jsonrpc.RPCClient
 	limiter *rate.Limiter
 }
 
-// endpointPattern matches a URL inside an error text; the only URLs a node
-// client's errors carry are the endpoint's.
 var endpointPattern = regexp.MustCompile(`https?://[^\s"'()]+`)
 
-// dumpPattern matches one whole spew rendering of a jsonrpc.RPCError.
-//
-// solana-go defines `RPCError.Error()` as `spew.Sdump(e)` (jsonrpc.go:237), so
-// a node refusal arrives as six lines of Go syntax opening with the error's own
-// pointer address. `(?s)` because the dump spans newlines, and the inner match
-// is lazy so two refusals joined in one text stay two matches.
+// solana-go's RPCError.Error() is spew.Sdump; lazy, so two joined refusals stay two matches.
 var dumpPattern = regexp.MustCompile(`(?s)\(\*jsonrpc\.RPCError\)\(0x[0-9a-f]+\)\(\{(.*?)\n\}\)\n?`)
 
 var (
@@ -106,17 +86,8 @@ var (
 	whitespace  = regexp.MustCompile(`\s+`)
 )
 
-// compactDumps rewrites every spew rendering in a text as one line.
-//
-// Parsed out of the TEXT rather than off the error with errors.As, because by
-// the time an error reaches a log it is usually wrapped, and a lane that reads
-// two slots reports both refusals joined in one message — errors.As would find
-// only the first of them.
-//
-// The code and the message are the content and both are kept. Data is kept when
-// the node sent any: on -32015 it carries the block's actual transaction
-// version, which is the number that says what the caller should have declared,
-// so dropping it would turn a diagnosis into a symptom.
+// Parsed from the text, not errors.As: two joined refusals would yield only the first.
+// Data is kept: on -32015 it carries the block's actual transaction version.
 func compactDumps(text string) string {
 	return dumpPattern.ReplaceAllStringFunc(text, func(dump string) string {
 		body := dumpPattern.FindStringSubmatch(dump)[1]
@@ -141,9 +112,7 @@ func compactDumps(text string) string {
 	})
 }
 
-// redact keeps an error's type and cause reachable and cuts every URL in its
-// text down to scheme and host: what an operator needs to name the provider,
-// and nothing a provider treats as a credential.
+// Keeps the error chain; every URL in the text is cut to scheme and host.
 func redact(err error) error {
 	if err == nil {
 		return nil
@@ -171,25 +140,12 @@ type redactedError struct {
 func (e *redactedError) Error() string { return e.text }
 func (e *redactedError) Unwrap() error { return e.cause }
 
-// refusalRetries is how many extra attempts a "slow down" answer buys. Small
-// on purpose: the retry spends the scan step's own time budget, and a node that
-// is genuinely over quota must still surface as a failure so the lane's health
-// signal tells an operator to raise the limit or change the node.
+// Small on purpose: retries spend the step's budget, and a node truly over quota must still surface.
 const refusalRetries = 2
 
-// refusalBackoff is the pause before each retry. Short for the same reason:
-// two attempts cost 300ms of a 45s drain, where the alternative costs the
-// whole 45s.
 var refusalBackoff = [refusalRetries]time.Duration{100 * time.Millisecond, 200 * time.Millisecond}
 
-// refused reports the node asking the caller to slow down.
-//
-// Keyed on the STATUS, never on the message. Two providers answering the same
-// 429 reach this package in two different shapes: one as a jsonrpc.RPCError
-// with Code 429 and a JSON body, the other as a jsonrpc.HTTPError with an
-// empty body ("could not decode body to rpc response: EOF"). Matching on text
-// would work for whichever provider it was written against and quietly fail
-// for the next one, which is the whole problem this function exists to avoid.
+// Keyed on the status, never the text: providers send the same 429 as an RPCError or an empty-body HTTPError.
 func refused(err error) bool {
 	var httpErr *jsonrpc.HTTPError
 	if errors.As(err, &httpErr) && httpErr.Code == http.StatusTooManyRequests {
@@ -199,18 +155,8 @@ func refused(err error) bool {
 	return errors.As(err, &rpcErr) && rpcErr.Code == http.StatusTooManyRequests
 }
 
-// attempt runs one call, retrying a bounded number of times while the node is
-// refusing and the caller still has time.
-//
-// WHY THIS IS HERE AND NOT IN THE SCANNER: a refusal is a property of the node,
-// not of the work. Today one 429 in Heads() becomes an error that
-// scan.RunOnce turns into fail(), and scan/drain.go does not absorb it, so the
-// rest of the drain budget is forfeited — measured on devnet 2026-09-17 as 782
-// failures in 1424 runs, advancing 1.9 slots per drain against a 250-step
-// budget. fail() also sets scanner_stale, which internal/solanaoutbound
-// requires FALSE, so a transient refusal from the node also stopped payouts
-// from a solvent treasury. Absorbing it at the boundary that knows what a 429
-// means keeps both of those out of the lane.
+// Absorbed here, not in the scanner: a failed step forfeits the drain budget and sets scanner_stale,
+// which also stops Solana payouts.
 func (r *guardedRPC) attempt(ctx context.Context, call func() error) error {
 	var err error
 	for try := 0; ; try++ {
@@ -221,8 +167,7 @@ func (r *guardedRPC) attempt(ctx context.Context, call func() error) error {
 		if !refused(err) || try >= refusalRetries {
 			return err
 		}
-		// The caller's deadline wins: a retry must never outlive the step, or a
-		// node failure is reported after the scanner already lost its lease.
+		// The caller's deadline wins: a retry outliving the step would report after the scanner lost its lease.
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -231,8 +176,6 @@ func (r *guardedRPC) attempt(ctx context.Context, call func() error) error {
 	}
 }
 
-// wait takes the caller's turn under the request's own context, the way the
-// HTTP and gRPC transports do: a cancelled lane leaves the queue at once.
 func (r *guardedRPC) wait(ctx context.Context) error {
 	if r.limiter == nil {
 		return nil
@@ -254,9 +197,7 @@ func (r *guardedRPC) CallForInto(
 	}))
 }
 
-// CallWithCallback is deliberately NOT retried: the callback may already have
-// consumed the response body by the time the error surfaces, and running it
-// twice for one logical call is a worse failure than losing the step.
+// Never retried: the callback may already have consumed the body, and running it twice is worse.
 func (r *guardedRPC) CallWithCallback(
 	ctx context.Context, method string, params []any,
 	callback func(*http.Request, *http.Response) error,

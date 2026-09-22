@@ -15,7 +15,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// listedUSDT lists USDT on Tron with deposits and withdrawals on, sweeping off.
 func listedUSDT(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
@@ -55,8 +54,6 @@ func sweepState(t *testing.T, db *gorm.DB, assetID uuid.UUID) string {
 	return state
 }
 
-// TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether: the capability and
-// threshold are written together, and nothing the lane would skip is accepted.
 func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 	db := testutilDB(t)
 	ctx := context.Background()
@@ -66,7 +63,6 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		t.Fatalf("a freshly listed token is %q, want no capability and no policy", got)
 	}
 
-	// A token needs the native policy first; refused, and nothing written.
 	_, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "1", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "token before native",
@@ -79,7 +75,6 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		t.Fatalf("a refused token policy still changed the asset to %q", got)
 	}
 
-	// The native asset's policy, which pays for the token's.
 	if _, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID:       nativeAssetID(t, db, blockchainID),
 		MinimumSweepAmount: "10", RetainAmount: "0",
@@ -88,8 +83,7 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		t.Fatalf("set the native policy: %v", err)
 	}
 
-	// A threshold typed with a trailing zero. Stored canonical, because the
-	// loader hands evmsweep whatever is stored and evmsweep refuses "1.0".
+	// Stored canonical: the loader hands evmsweep what is stored, and evmsweep refuses "1.0".
 	written, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "1.0", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "consolidate USDT above 1",
@@ -104,7 +98,6 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		t.Fatalf("after setting, the asset is %q, want the capability AND the policy", got)
 	}
 
-	// Setting again replaces the thresholds; it does not add a second row.
 	if _, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "2.50", RetainAmount: "0.5",
 		Operator: "treasury@example.com", Reason: "raise the threshold",
@@ -115,8 +108,7 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		t.Fatalf("after replacing, the asset is %q, want the new thresholds", got)
 	}
 
-	// Finer than the token can hold. The lane would accept this at composition
-	// and skip it at every claim; here it is refused and nothing moves.
+	// Finer than the token can hold: the lane would accept it at composition and skip it at every claim.
 	_, err = SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "0.0000001", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "should not be admitted",
@@ -128,7 +120,6 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		t.Fatalf("a refused policy still changed the asset to %q", got)
 	}
 
-	// Both decisions are on the record, with who and why.
 	var audited []struct {
 		Actor  string `gorm:"column:actor_id"`
 		Action string `gorm:"column:action"`
@@ -166,7 +157,6 @@ func TestSetSweepPolicyRefusesAnAssetNobodyHasActivated(t *testing.T) {
 		t.Fatalf("a pending asset returned %v, want ErrAssetNotActive", err)
 	}
 
-	// And nobody may do it anonymously.
 	_, err = SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: admitted.ChainAssetID, MinimumSweepAmount: "1", RetainAmount: "0",
 		Operator: "  ", Reason: "no name given",
@@ -192,8 +182,6 @@ func removePolicy(db *gorm.DB, assetID uuid.UUID) (uuid.UUID, error) {
 	})
 }
 
-// TestRemoveSweepPolicyTakesTheCapabilityWithIt: removal stops sweeping, and the
-// native policy outlives every token policy it pays for.
 func TestRemoveSweepPolicyTakesTheCapabilityWithIt(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
@@ -246,9 +234,7 @@ func TestRemoveSweepPolicyTakesTheCapabilityWithIt(t *testing.T) {
 	}
 }
 
-// TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved: the write skew
-// between the two checks. The removal holds the native policy uncommitted; the
-// token's check must wait for it and then see it gone.
+// The removal holds the native policy uncommitted; the token check must wait, then see it gone.
 func TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
@@ -309,8 +295,7 @@ func TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved(t *testing.T) {
 	}
 }
 
-// TestTheSweepPolicyDoorRunsAsTheRoleItActuallyHas: the console door writes as
-// fiatless_runtime, and everything else here runs as the schema owner.
+// Everything else here runs as the schema owner; the console door writes as fiatless_runtime.
 func TestTheSweepPolicyDoorRunsAsTheRoleItActuallyHas(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)

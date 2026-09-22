@@ -10,12 +10,10 @@ import (
 	"github.com/btcsuite/btcd/address/v2/base58"
 )
 
-// SolanaAddress represents a Solana address which is the 32-byte Ed25519 public key.
 type SolanaAddress struct {
 	raw []byte
 }
 
-// NewSolanaAddressFromBase58 decodes a base58-encoded Solana address to raw 32 bytes.
 func NewSolanaAddressFromBase58(addr string) (*SolanaAddress, error) {
 	if addr == "" {
 		return nil, errors.New("empty address")
@@ -33,14 +31,11 @@ func NewSolanaAddressFromBase58(addr string) (*SolanaAddress, error) {
 	return &SolanaAddress{raw: decoded}, nil
 }
 
-// NewSolanaAddressFromString is an alias of NewSolanaAddressFromBase58.
 func NewSolanaAddressFromString(address string) (*SolanaAddress, error) {
 	return NewSolanaAddressFromBase58(address)
 }
 
-// NewSolanaAddressFromPrivateKey derives the public address from an Ed25519 private key.
 func NewSolanaAddressFromPrivateKey(privateKey ed25519.PrivateKey) (*SolanaAddress, error) {
-	// ed25519.PrivateKey.Public() returns ed25519.PublicKey (32 bytes)
 	pub, ok := privateKey.Public().(ed25519.PublicKey)
 	if !ok {
 		return nil, errors.New("failed to get ed25519 public key")
@@ -67,7 +62,6 @@ func (a *SolanaAddress) Raw() []byte {
 	return a.raw
 }
 
-// ToChecksum returns the canonical string representation. Solana addresses have no EIP-55 checksum.
 func (a *SolanaAddress) ToChecksum() string {
 	return a.String()
 }

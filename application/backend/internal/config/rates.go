@@ -7,8 +7,7 @@ import (
 	"fiatless/internal/rates"
 )
 
-// RatesConfig enables reference-data collection independently of wallet keys.
-// Polling cadences are fixed to respect the providers' free quotas.
+// Polling cadences are fixed to stay within the providers' free quotas.
 type RatesConfig struct {
 	Enabled           bool          `env:"ENABLED, default=false"`
 	CoinrankingAPIKey string        `env:"COINRANKING_API_KEY"`

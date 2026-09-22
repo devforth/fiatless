@@ -13,9 +13,6 @@ const (
 	sigHex   = bareHex + bareHex // 64 bytes, a Solana signature
 )
 
-// TestEachProtocolStoresItsOwnNativeSpelling is the whole contract. These are
-// the strings that end up in the database, and the strings an operator
-// compares against an explorer.
 func TestEachProtocolStoresItsOwnNativeSpelling(t *testing.T) {
 	for _, test := range []struct {
 		protocol Protocol
@@ -27,8 +24,6 @@ func TestEachProtocolStoresItsOwnNativeSpelling(t *testing.T) {
 		{XRPL, upperHex},
 	} {
 		t.Run(string(test.protocol), func(t *testing.T) {
-			// Every spelling a node, an indexer or an operator might hand over
-			// lands on the one this deployment stores.
 			for _, input := range []string{bareHex, upperHex, "0x" + bareHex, "0X" + upperHex, " " + bareHex + " "} {
 				got, err := Transaction(test.protocol, input)
 				if err != nil {
@@ -52,8 +47,6 @@ func TestSolanaStoresBase58BecauseASignatureIsNotHex(t *testing.T) {
 	}
 	want := base58Encode(t, raw)
 
-	// Both spellings a caller might hold: the RPC returns base58, and the
-	// decoder used to store hex.
 	for _, input := range []string{sigHex, "0x" + sigHex, want} {
 		got, err := Transaction(Solana, input)
 		if err != nil {
@@ -66,8 +59,6 @@ func TestSolanaStoresBase58BecauseASignatureIsNotHex(t *testing.T) {
 	if strings.HasPrefix(want, "0x") {
 		t.Fatal("a base58 signature must not carry an 0x prefix")
 	}
-	// A Solana blockhash is 32 bytes where its signature is 64, so the two
-	// cannot be validated by one rule.
 	block, err := Block(Solana, bareHex)
 	if err != nil {
 		t.Fatalf("Block(solana): %v", err)
@@ -77,9 +68,6 @@ func TestSolanaStoresBase58BecauseASignatureIsNotHex(t *testing.T) {
 	}
 }
 
-// TestOneSpellingPerProtocol is the property the old 0x-everywhere rule bought
-// and this design has to keep: a protocol accepts exactly one spelling of a
-// given hash, so one transaction cannot be written under two identities.
 func TestOneSpellingPerProtocol(t *testing.T) {
 	for _, protocol := range Protocols {
 		canonical, err := Transaction(protocol, bareHex)
@@ -102,11 +90,6 @@ func TestOneSpellingPerProtocol(t *testing.T) {
 	}
 }
 
-// TestPatternAndWriterAgree is the check that one specific failure cannot come
-// back: a CHECK demanded bare hex while a trigger compared against the
-// 0x-prefixed intent hash, and the sweep exit it fenced became permanently
-// unreachable. The database CHECK is built from Pattern, and a CHECK that
-// refuses what the writer emits makes a lane permanently unsatisfiable.
 func TestPatternAndWriterAgree(t *testing.T) {
 	for _, protocol := range Protocols {
 		txPattern, ok := TransactionPattern(protocol)
@@ -138,8 +121,6 @@ func TestPatternAndWriterAgree(t *testing.T) {
 		if !blockRE.MatchString(block) {
 			t.Fatalf("%s: block CHECK %q rejects what the writer emits (%q)", protocol, blockPattern, block)
 		}
-		// And the CHECK must not admit another family's spelling, which is the
-		// other half of "one spelling per protocol".
 		for _, other := range Protocols {
 			if other == protocol {
 				continue
@@ -161,8 +142,6 @@ func TestPatternAndWriterAgree(t *testing.T) {
 }
 
 func TestAProtocolWithNoRuleIsRefused(t *testing.T) {
-	// The failure this package exists to prevent: a family added later that
-	// stores whatever its decoder happened to produce.
 	for _, protocol := range []Protocol{"", "dogecoin", "EVM", "Tron", "eip155"} {
 		if _, err := Transaction(protocol, bareHex); err == nil {
 			t.Fatalf("Transaction(%q) was accepted", protocol)
@@ -182,10 +161,10 @@ func TestGarbageIsRefusedRatherThanStored(t *testing.T) {
 			"",
 			"   ",
 			"0x",
-			bareHex[:63],        // one short
-			bareHex + "a",       // one long
-			"0x" + bareHex[:63], // short with a prefix
-			"zz" + bareHex[2:],  // not hex
+			bareHex[:63],
+			bareHex + "a",
+			"0x" + bareHex[:63],
+			"zz" + bareHex[2:],
 			strings.Repeat("0", 64),
 			"0x" + strings.Repeat("0", 64),
 		} {
@@ -196,9 +175,6 @@ func TestGarbageIsRefusedRatherThanStored(t *testing.T) {
 	}
 }
 
-// TestTheZeroHashIsNeverStored pins a sentinel several nodes return for "no
-// such block" or "not mined yet". Stored, every caller that did the same
-// collides on one row.
 func TestTheZeroHashIsNeverStored(t *testing.T) {
 	zeros := strings.Repeat("0", 64)
 	for _, protocol := range Protocols {
@@ -220,9 +196,6 @@ func base58Encode(t *testing.T, raw []byte) string {
 	return encoded
 }
 
-// TestGenesisHasAZeroParentAndBlockStillRefusesOne is the pair that broke Tron
-// provisioning: block 0 names an all-zero predecessor, while a zero value in a
-// block's OWN hash is a node answering "no such block".
 func TestGenesisHasAZeroParentAndBlockStillRefusesOne(t *testing.T) {
 	zeros := strings.Repeat("0", 64)
 	for _, protocol := range Protocols {
@@ -233,14 +206,12 @@ func TestGenesisHasAZeroParentAndBlockStillRefusesOne(t *testing.T) {
 		if parent == "" {
 			t.Fatalf("ParentBlock(%s, zero) returned empty", protocol)
 		}
-		// And it is still spelled this protocol's way, not passed through raw.
 		if protocol != Solana && !strings.Contains(strings.ToLower(parent), "0000") {
 			t.Fatalf("ParentBlock(%s, zero) = %q", protocol, parent)
 		}
 		if _, err := Block(protocol, zeros); err == nil {
 			t.Fatalf("Block(%s, zero) was accepted; a node's \"no such block\" would be stored", protocol)
 		}
-		// A real parent is spelled exactly as a block hash is.
 		real, err := ParentBlock(protocol, bareHex)
 		if err != nil {
 			t.Fatalf("ParentBlock(%s): %v", protocol, err)

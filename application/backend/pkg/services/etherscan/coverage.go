@@ -10,17 +10,13 @@ import (
 	"strings"
 )
 
-// BlockIdentity is the minimum boundary identity returned by the provider's
-// eth_getBlockByNumber proxy endpoint. Availability of this block does not by
-// itself prove that separate account/log indexes have caught up.
+// Serving this block does not prove the separate account and log indexes have caught up.
 type BlockIdentity struct {
 	Number string `json:"number"`
 	Hash   string `json:"hash"`
 }
 
-// GetBlockByNumber retrieves one exact historical block identity. It exists
-// for bounded history verification and must not be used as a live scanner or
-// head source.
+// Bounded history verification only; never a live scanner or head source.
 func (c *Client) GetBlockByNumber(
 	ctx context.Context,
 	chainID int64,

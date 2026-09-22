@@ -12,9 +12,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// SetSweepPolicyRequest is one operator decision: this asset may be swept once
-// a deposit wallet holds at least MinimumSweepAmount of it, leaving
-// RetainAmount behind.
 type SetSweepPolicyRequest struct {
 	ChainAssetID       uuid.UUID
 	MinimumSweepAmount string
@@ -23,18 +20,15 @@ type SetSweepPolicyRequest struct {
 	Reason             string
 }
 
-// SweepPolicyValidator is evmsweep.ValidateEnteredPolicy. It is a parameter
-// because evmsweep imports packages whose tests import ops.
+// A parameter, not an import: evmsweep imports packages whose tests import ops.
 type SweepPolicyValidator func(
 	namespace string, standard models.AssetStandard, decimals *int, minimum, retain string,
 ) (string, string, error)
 
 var (
-	// ErrTokenSweepNeedsNative: a token's sweep needs a native policy first.
 	ErrTokenSweepNeedsNative = errors.New(
 		"sweeping a token needs a sweep policy on the network's native asset first, " +
 			"because the native asset pays the token transfer's fee")
-	// ErrNativeSweepHasTokens: the native policy funds every token sweep on its network.
 	ErrNativeSweepHasTokens = errors.New(
 		"the native asset pays every token sweep's fee on this network; " +
 			"stop sweeping these tokens first")
@@ -42,7 +36,6 @@ var (
 	ErrInvalidSweepPolicy = errors.New("sweep policy refused")
 )
 
-// SweepPolicy is the policy as written, amounts canonical.
 type SweepPolicy struct {
 	ChainAssetID       uuid.UUID
 	BlockchainID       uuid.UUID
@@ -52,8 +45,7 @@ type SweepPolicy struct {
 	AuditEventID       uuid.UUID
 }
 
-// SetSweepPolicy grants the sweep capability and sets the policy in one
-// transaction, refusing anything the lane would later skip in silence.
+// Refuses anything the lane would later skip in silence.
 func SetSweepPolicy(
 	ctx context.Context, db *gorm.DB, request SetSweepPolicyRequest, validate SweepPolicyValidator,
 ) (SweepPolicy, error) {
@@ -100,8 +92,7 @@ func SetSweepPolicy(
 			return fmt.Errorf("%w: %s is %s", ErrAssetNotActive, request.ChainAssetID, asset.State)
 		}
 
-		// A token's sweep is funded by a native leg, so it needs a native policy.
-		// KEY SHARE: a concurrent RemoveSweepPolicy cannot delete it under us.
+		// A token sweep is funded by a native leg; KEY SHARE stops a concurrent removal of the native policy.
 		if asset.Standard != string(models.AssetStandardNative) {
 			var nativePolicies []uuid.UUID
 			if err := tx.Raw(`
@@ -139,8 +130,7 @@ func SetSweepPolicy(
 			return fmt.Errorf("load the current sweep policy: %w", err)
 		}
 
-		// The capability first: the policy's own trigger refuses a row on an
-		// asset without it.
+		// The capability first: the policy's trigger refuses a row on an asset without it.
 		if !asset.SweepEnabled {
 			if err := tx.Exec(`
 				UPDATE chain_asset_states
@@ -201,15 +191,12 @@ func SetSweepPolicy(
 	return result, nil
 }
 
-// RemoveSweepPolicyRequest stops sweeping one asset.
 type RemoveSweepPolicyRequest struct {
 	ChainAssetID uuid.UUID
 	Operator     string
 	Reason       string
 }
 
-// RemoveSweepPolicy deletes the policy and withdraws the sweep capability in
-// one transaction; the lane's next tick opens nothing for the asset.
 func RemoveSweepPolicy(
 	ctx context.Context, db *gorm.DB, request RemoveSweepPolicyRequest,
 ) (uuid.UUID, error) {

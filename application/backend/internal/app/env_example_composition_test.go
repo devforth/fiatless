@@ -24,26 +24,17 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// envExampleLine is one NAME=VALUE assignment as .env.example ships it.
-//
-// Commented is the whole point: the file's own header says a commented line
-// "shows the built-in default (uncomment only to override)", so a commented
-// assignment is a claim about the CODE and an uncommented one is a value this
-// repository actually ships to operators.
+// Commented means the line shows the code default; uncommented is a value shipped to operators.
 type envExampleLine struct {
 	Value     string
 	Commented bool
 	Number    int
 }
 
-// envExampleAssignment matches an assignment and records whether it was
-// commented out. The name must be flush against `=` so ordinary prose — which
-// this file has a great deal of — cannot be read as configuration.
+// The name must be flush against '=' so prose in the file is never read as configuration.
 var envExampleAssignment = regexp.MustCompile(`^(#\s*)?([A-Z][A-Z0-9_]*)=(.*)$`)
 
-// readEnvExample parses the shipped file. Nothing here restates a value from
-// it: a test that hardcoded the same settings twice would agree with itself
-// while the file drifted away from both.
+// Never restate a value from the file here: a test that hardcodes it agrees with itself.
 func readEnvExample(t *testing.T) map[string]envExampleLine {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", ".env.example"))
@@ -56,16 +47,12 @@ func readEnvExample(t *testing.T) map[string]envExampleLine {
 		if match == nil {
 			continue
 		}
-		// Last assignment wins, exactly as a dotenv loader resolves a name the
-		// file mentions more than once.
+		// Last assignment wins, as in a dotenv loader.
 		shipped[match[2]] = envExampleLine{
 			Value: match[3], Commented: match[1] != "", Number: index + 1,
 		}
 	}
-	// A parser that silently stopped matching would make every assertion below
-	// vacuous: an empty environment composes nothing and would look like a
-	// configuration failure, but a near-empty one composes the code defaults and
-	// would look like a pass.
+	// A parser that stopped matching would compose the code defaults and pass vacuously.
 	if len(shipped) < 80 {
 		t.Fatalf("parsed only %d assignments out of .env.example; the file and "+
 			"this parser have diverged, so nothing below is reading the shipped "+
@@ -74,14 +61,7 @@ func readEnvExample(t *testing.T) map[string]envExampleLine {
 	return shipped
 }
 
-// installEnvExample puts the shipped file into the process environment the way
-// a dotenv loader would, then overlays exactly what the operator supplies.
-//
-// The distinction that matters is absent versus empty. go-envconfig applies a
-// struct-tag default only when the variable is NOT FOUND; a variable present
-// and empty suppresses it. So a commented line has to be unset, or this test
-// would compose a deployment with every default blanked out — which is not the
-// deployment the file describes.
+// go-envconfig applies a tag default only when a variable is absent; empty suppresses it, so commented lines are unset.
 func installEnvExample(
 	t *testing.T, shipped map[string]envExampleLine, supplied map[string]string,
 ) {
@@ -98,10 +78,7 @@ func installEnvExample(
 		case operatorSupplied:
 			t.Setenv(name, value)
 		case line.Commented:
-			// t.Setenv first so the pre-existing value is restored afterwards;
-			// Unsetenv is what actually clears it. Clearing every documented
-			// name is also what stops a stray variable in the developer's own
-			// shell from supplying something the file does not.
+			// t.Setenv so the old value is restored afterwards; Unsetenv is what actually clears it.
 			t.Setenv(name, "")
 			_ = os.Unsetenv(name)
 		default:
@@ -110,29 +87,11 @@ func installEnvExample(
 	}
 }
 
-// TestShippedEnvExampleComposesTheDeploymentItDescribes drives the real
-// envconfig → Init → Provision path from .env.example's own values.
-//
-// TestEveryEnvironmentVariableIsDocumented checks one direction only — that
-// every variable the code reads appears in the file. Nothing checked that the
-// configuration the file actually ships can start, and it could not: the file
-// presented EVM_CANONICAL_TERMINAL_VERIFIER as a commented default when the
-// code has no default and refuses an empty selection, and it presented a single
-// hardcoded mainnet URL as ETHEREUM_NODE_URL's default when the code has no
-// default at all and the file ships MODE=testnet. An operator who did exactly
-// what the file says — uncomment the mnemonic, fill in the values marked
-// required — got a process that would not start, with nothing in the file to
-// tell them so in advance.
-//
-// The test supplies only what the file asks an operator for, and every name it
-// supplies is checked against the file first, so a value that stops being asked
-// for fails here rather than quietly propping the composition up.
+// Supplies only what the file asks an operator for, each name checked against the file first.
 func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	shipped := readEnvExample(t)
 
-	// Category 1: the names the file leaves uncommented and empty. That is its
-	// own convention for "no default exists; supply your own", and it is how a
-	// real operator meets an API key or a node endpoint.
+	// Uncommented and empty in the file: its convention for "no default, supply your own".
 	operatorSupplied := map[string]string{
 		"API_AUTH_KEYS_JSON": compositionTestAPIKeys(),
 		"ETHERSCAN_API_KEY":  "env-example-composition-key",
@@ -152,9 +111,7 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 		}
 	}
 
-	// Category 2: infrastructure this test replaces with a stub. Faking a node
-	// or an indexer is legitimate; faking configuration would defeat the point,
-	// so this set stays as small as the network calls demand.
+	// Stubbed infrastructure only; faking configuration would defeat the test.
 	fakedInfrastructure := map[string]string{
 		"DATABASE_DSN": testutil.PostgresRoleDSN(
 			t, testutil.NewPostgresDB(t), testutil.PostgresRuntimeRole),
@@ -167,9 +124,7 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 		}
 	}
 
-	// Category 3: the one thing the file tells the operator to uncomment. A
-	// built-in chain is enabled by its mnemonic and by nothing else, so this is
-	// what turns the file from a description into a deployment.
+	// The one line the file says to uncomment: a built-in chain is enabled by its mnemonic alone.
 	const mnemonic = "abandon abandon abandon abandon abandon abandon " +
 		"abandon abandon abandon abandon abandon about"
 	if line, present := shipped["ETHEREUM_WALLET_MNEMONIC"]; !present || !line.Commented {
@@ -202,9 +157,6 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 
-	// Composing is not the claim; the claim is that the shape the file presents
-	// is the shape that results. The file enables exactly one built-in chain
-	// here, and its canonical runtime is on by default.
 	if len(application.Chains) != 1 {
 		names := make([]string, 0, len(application.Chains))
 		for _, chain := range application.Chains {
@@ -218,8 +170,6 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 			application.Chains[0].Name())
 	}
 
-	// A deployment that composes and schedules nothing ingests nothing, and the
-	// two are indistinguishable from outside the process.
 	if err := application.StartTasks(); err != nil {
 		t.Fatalf("StartTasks failed on the shipped configuration: %v", err)
 	}
@@ -228,18 +178,10 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 			"canonical ingestion the file says is on by default is not running")
 	}
 
-	// The capability the file's shape implies: deposits. DEPOSIT_WALLET_WORKER
-	// is on by default, so POST /wallets must be able to allocate on the network
-	// the mnemonic enabled — a chain that composed without an address type
-	// accepts no allocation command at all.
 	if application.DepositWalletAllocationTask == nil {
 		t.Fatal("no deposit-wallet allocation task composed, though " +
 			"DEPOSIT_WALLET_WORKER_ENABLED defaults to true")
 	}
-	// The switch is the only thing the environment sets on this worker; its
-	// cadence and attempt budget are resolved from the package defaults. A task
-	// composed from the loaded value instead would carry a zero cycle and a
-	// zero timeout, and every allocation attempt would be cancelled at once.
 	if allocation := application.DepositWalletAllocationTask; allocation.CycleDelay == nil ||
 		*allocation.CycleDelay <= 0 || allocation.Timeout <= 0 {
 		t.Fatalf("the deposit-wallet allocation task has no cadence or budget: cycle=%v timeout=%s",
@@ -264,8 +206,6 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 			"types: %v", cfg.Mode, application.DepositWalletAddressTypes)
 	}
 
-	// And the merchant-facing store the router hands every command to, which is
-	// the last thing between a composed App and a serving deployment.
 	if _, err := application.PublicAPIStore(); err != nil {
 		t.Fatalf("the composed deployment cannot build its public API store: %v", err)
 	}
@@ -280,18 +220,12 @@ func sortedNames(values map[string]string) []string {
 	return names
 }
 
-// envExampleSepoliaChainID is the network MODE=testnet selects for the built-in
-// Ethereum configuration. Admission refuses a node whose eth_chainId disagrees,
-// which is exactly what the file's own commented default endpoint — a mainnet
-// URL — would have produced.
+// MODE=testnet selects Sepolia; admission refuses a node whose eth_chainId disagrees.
 const envExampleSepoliaChainID = 11155111
 
 const envExampleNodeHead = int64(100)
 
-// envExampleHeader builds a real header, because the canonical source derives a
-// block's hash from the header rather than trusting the node's `hash` field.
-// The boundary verifier then asks the indexer to confirm that same hash, so an
-// invented one would never match.
+// A real header: the canonical source hashes the header itself, and the indexer must confirm that hash.
 func envExampleHeader(number int64) *types.Header {
 	parent := common.Hash{}
 	if number > 0 {
@@ -304,15 +238,11 @@ func envExampleHeader(number int64) *types.Header {
 		ReceiptHash: types.EmptyReceiptsHash,
 		Difficulty:  big.NewInt(0), Number: big.NewInt(number),
 		GasLimit: 30_000_000, GasUsed: 0,
-		// Fixed rather than time.Now(): the node and the indexer have to agree on
-		// the hash, and a header whose timestamp moves has two of them.
+		// Fixed, not time.Now(): the node and the indexer must agree on the hash.
 		Time: 1_700_000_000, Extra: []byte{}, BaseFee: big.NewInt(7),
 	}
 }
 
-// envExampleEVMNode answers the reads a canonical EVM startup makes: the
-// chain-id admission probe and the finality preflight that precedes the frozen
-// checkpoint.
 func envExampleEVMNode(t *testing.T) string {
 	t.Helper()
 	block := func(number int64) map[string]any {
@@ -355,9 +285,6 @@ func envExampleEVMNode(t *testing.T) string {
 	return node.URL
 }
 
-// envExampleRequestedHeight resolves the block a request names. Every finality
-// tag resolves to the head: this fixture is about whether the shipped
-// configuration composes, not about the distance between safe and latest.
 func envExampleRequestedHeight(params []any) int64 {
 	if len(params) == 0 {
 		return envExampleNodeHead
@@ -377,19 +304,13 @@ func envExampleRequestedHeight(params []any) int64 {
 	return height
 }
 
-// envExampleEVMIndexer stands in for Etherscan v2, which the shipped
-// configuration reaches through ETHERSCAN_BASE_URL. Provision asks it to prove
-// it holds the frozen boundary block before any history stream is called
-// terminal, so without a stub this test would call the real api.etherscan.io.
+// Without this stub, Provision's boundary check would call the real api.etherscan.io.
 func envExampleEVMIndexer(t *testing.T) string {
 	t.Helper()
 	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
 		if query.Get("module") != "proxy" {
-			// Etherscan's empty answer. An address with no history is the case
-			// worth composing against: finding nothing and never running look
-			// identical from outside.
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": "0", "message": "No transactions found", "result": []any{},
 			})
@@ -400,9 +321,7 @@ func envExampleEVMIndexer(t *testing.T) string {
 		if err != nil {
 			t.Errorf("the indexer was asked for a non-numeric block %q", tag)
 		}
-		// Etherscan V2 is one endpoint per chain id, and answering from the
-		// wrong chain's history is precisely what the boundary verifier exists
-		// to catch, so the stub honours the parameter the real one keys on.
+		// Etherscan V2 keys on chainid; honour it, since a wrong chain is what the boundary verifier catches.
 		if got := query.Get("chainid"); got != strconv.Itoa(envExampleSepoliaChainID) {
 			t.Errorf("the indexer was asked about chain %q, not the network "+
 				"MODE=testnet selects", got)

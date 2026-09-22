@@ -7,11 +7,7 @@ import (
 	"github.com/btcsuite/btcd/address/v2/base58"
 )
 
-// TestBase58CheckVectors pins the wire spelling of a Tron address with vectors
-// produced by the implementation in use when the test was written. A Tron
-// address is Base58CHECK: version 0x41, the 20-byte account, a 4-byte
-// double-SHA256 checksum. The raw/checked distinction is the trap: a raw
-// decoder would accept both rejected inputs below.
+// Base58Check (0x41, 20 bytes, checksum); a raw decoder would accept both rejected inputs below.
 func TestBase58CheckVectors(t *testing.T) {
 	for _, v := range []struct{ name, hex, base58 string }{
 		{"USDT contract",

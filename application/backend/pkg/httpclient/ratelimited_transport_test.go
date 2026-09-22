@@ -31,12 +31,6 @@ func namedRequest(t *testing.T, ctx context.Context, name string) *http.Request 
 	return req
 }
 
-// The scanner's prefetch keeps several block reads in flight under the same
-// limiter as the scanner's own head read. Admitted first come first served,
-// the head read waited behind every one of them: 3-4 seconds per step on
-// Sepolia (2026-09-15), most of the drain's budget. Background requests take
-// the limiter one at a time, so a foreground request is queued behind at
-// most one of them.
 func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) {
 	var mu sync.Mutex
 	var order []string
@@ -61,8 +55,7 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 		}(i)
 	}
 	entered.Wait()
-	// Every background request is at the limiter before the foreground one
-	// arrives; the token interval is 100ms, so 20ms is well inside it.
+	// Every background request is at the limiter first; 20ms is well inside the 100ms token interval.
 	time.Sleep(20 * time.Millisecond)
 
 	if _, err := transport.RoundTrip(namedRequest(t, context.Background(), "foreground")); err != nil {
@@ -76,10 +69,6 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 	}
 }
 
-// rate.Limiter.Wait refuses at once when the queue ahead of a request is
-// longer than its context's deadline, and the scanner read that refusal as a
-// node failure at the end of every drain. A request now waits for its
-// deadline like any other slow request, and the token it reserved goes back.
 func TestARequestThatCannotBeServedBeforeItsDeadlineWaitsForIt(t *testing.T) {
 	transport := NewRateLimitedTransport(1, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return okResponse(req), nil
@@ -99,8 +88,7 @@ func TestARequestThatCannotBeServedBeforeItsDeadlineWaitsForIt(t *testing.T) {
 		t.Fatalf("refused at once after %s instead of waiting for the deadline", elapsed)
 	}
 
-	// The abandoned reservation's token is back: the next request is served a
-	// second after the burst, not two.
+	// The abandoned reservation's token is back: the next request is served one second after the burst, not two.
 	if _, err := transport.RoundTrip(namedRequest(t, context.Background(), "next")); err != nil {
 		t.Fatal(err)
 	}

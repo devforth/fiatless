@@ -8,8 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// EVMSweepBalanceObservation is immutable evidence for one native-balance
-// read at an exact canonical EVM block. It cannot authorize signing or send.
 type EVMSweepBalanceObservation struct {
 	ID                            uuid.UUID          `gorm:"type:uuid;primaryKey"`
 	EVMSweepItemID                uuid.UUID          `gorm:"column:evm_sweep_item_id;type:uuid;not null"`
@@ -33,11 +31,7 @@ func (EVMSweepBalanceObservation) TableName() string {
 	return "evm_sweep_balance_observations"
 }
 
-// ReplayFence returns the EIP-155 chain id this row commits to, and whether it
-// carries one: the column is nullable with a `> 0` CHECK, so NULL is legal and
-// zero is refused, and assert_sweep_chain_identity_pairing requires it exactly
-// when the namespace is eip155. The (value, ok) form keeps callers from
-// dereferencing off EIP-155 or comparing against the one forbidden value.
+// NULL off eip155 and never zero (CHECK > 0); (value, ok) keeps callers from comparing against 0.
 func (row EVMSweepBalanceObservation) ReplayFence() (int64, bool) {
 	if row.EIP155ChainID == nil {
 		return 0, false

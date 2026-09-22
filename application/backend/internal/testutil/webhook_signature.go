@@ -10,17 +10,13 @@ import (
 	"time"
 )
 
-// The receiver's side of the webhook signature scheme, implemented
-// independently of webhooks.Sign so a test verifies the documented format
-// rather than whatever the signer happens to emit.
+// Independent of webhooks.Sign, so tests verify the documented format, not the signer's output.
 var (
 	ErrWebhookSignatureMalformed = errors.New("malformed webhook signature")
 	ErrWebhookSignatureMismatch  = errors.New("webhook signature does not match the body")
 	ErrWebhookSignatureExpired   = errors.New("webhook signature is outside its freshness window")
 )
 
-// VerifyWebhookSignature checks "t=<unix>,w=<seconds>,v1=<hex hmac>" against
-// the receiver's own clock, receivedAt. The error names which check failed.
 func VerifyWebhookSignature(secret string, signature string, receivedAt time.Time, body []byte) error {
 	timestamp, window, provided, ok := parseWebhookSignature(signature)
 	if !ok {

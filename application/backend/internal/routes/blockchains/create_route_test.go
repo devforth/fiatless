@@ -24,18 +24,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// The console's "Add EVM Chain" dialog ends in POST /api/v1/blockchains. The
-// tests above exercise the pieces; these drive the handler the way the console
-// proxy does — one JSON body in, one status and body out — over the real
-// database and a node that answers eth_chainId. The seam that cannot be
-// closed here is the node itself: the fake answers exactly what the case
-// declares, so "the node serves that chain" is asserted, never observed.
+// The fake node answers what each case declares: "the node serves that chain" is asserted, never observed.
 
 const stagingAdmissionTimeout = 2 * time.Second
 
-// stagingHandler is the handler the router composes outside mainnet, over a
-// node that reports nodeChainIDHex and a catalog whose testnet node profile
-// serves chainID.
 func stagingHandler(t *testing.T, db *gorm.DB, chainID int64, nodeChainIDHex string) *Handler {
 	t.Helper()
 	node := rpcChainIDServer(t, nodeChainIDHex, 0)
@@ -98,8 +90,6 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 		t.Fatalf("body = %v, want id %s and status pending_restart", body, blockchainID)
 	}
 
-	// The digest is of the metadata the row carries, so a console can compare
-	// what it staged with what a later restart admitted.
 	wantMeta := runtimeconfig.DynamicEVMMetaV1{
 		SchemaVersion: 1, Environment: "testnet", ChainID: 137,
 		SignerProfile: "evm-hot-a", NodeProfile: "polygon-node", IndexerProfile: "polygon-indexer",
@@ -114,7 +104,6 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 		t.Fatalf("config_digest = %v, want the digest of %s", body["config_digest"], metaBytes)
 	}
 
-	// What addDynamic loads on restart, through the same repository query.
 	active, err := repositories.NewRepositories(db).Blockchain.GetActiveBlockchains(
 		context.Background(), &models.Blockchain{Network: "EVM"})
 	if err != nil {
@@ -144,7 +133,6 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 		t.Fatalf("native token = %+v", native)
 	}
 
-	// The operator clicks Save twice: same row, same answer, no second row.
 	status, replay := postBlockchain(t, h, validDynamicEVMRequest(137))
 	if status != http.StatusAccepted || replay["id"] != body["id"] || replay["config_digest"] != body["config_digest"] {
 		t.Fatalf("replay status = %d, body = %v", status, replay)
@@ -155,8 +143,6 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 		}
 	}
 
-	// A different profile for the same chain is a conflict, not an update: the
-	// row is immutable once staged and the restart binds custody to it.
 	conflicting := validDynamicEVMRequest(137)
 	conflicting.NodeProfile = "polygon-node-b"
 	status, conflict := postBlockchain(t, h, conflicting)
@@ -223,17 +209,12 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 			wantError:  "Invalid dynamic EVM configuration: v1 requires explicit native_decimals=18 and an explicit slip44 below 2^31",
 		},
 		{
-			// The profile resolves and the node answers, but it serves Ethereum
-			// mainnet, not chain 137: the id the operator picked is not the chain
-			// behind the profile. The row must not exist afterwards.
 			name: "node serving a different chain", nodeChain: "0x1",
 			body:       validDynamicEVMRequest(137),
 			wantStatus: http.StatusBadRequest,
 			wantError:  `Dynamic EVM node preflight failed: node profile "polygon-node" did not report chain ID 137 within 2s`,
 		},
 		{
-			// A raw RPC URL in the body is the pre-v1 shape; the decoder refuses
-			// unknown fields rather than dropping them.
 			name: "field the schema does not know", nodeChain: "0x89",
 			body: `{"name":"Polygon","symbol":"POL","chain_id":137,"native_name":"Polygon","native_symbol":"POL",` +
 				`"native_decimals":18,"slip44":60,"signer_profile":"evm-hot-a","node_profile":"polygon-node",` +

@@ -17,13 +17,10 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// tronNetwork seeds a provisioned Tron network with an ingested checkpoint, so
-// an asset has something real to be verified against.
 func tronNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode string) {
 	t.Helper()
 	checkpointID, blockchainID := haltedCheckpoint(t, db)
-	// haltedCheckpoint seeds a halt on purpose; activation must see a running
-	// chain, so clear it the way an operator would.
+	// haltedCheckpoint seeds a halt; activation needs a running chain.
 	if _, err := ClearHalt(context.Background(), db, ClearHaltRequest{
 		CheckpointID: checkpointID, Operator: "fixture", Reason: "fixture needs a running chain",
 	}); err != nil {
@@ -73,8 +70,7 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 			admitted.Revision, admitted.AssetCount)
 	}
 
-	// Admitted means decodable, NOT spendable. This is the property that makes
-	// listing a token safe to do without a deploy.
+	// Admitted means decodable, not spendable.
 	var inert int64
 	if err := db.Raw(`
 		SELECT count(*) FROM chain_asset_states
@@ -111,7 +107,6 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 		t.Fatal("the asset did not reach active with its capabilities and verification point")
 	}
 
-	// Both operator actions must be on the record.
 	var audits int64
 	if err := db.Raw(`
 		SELECT count(*) FROM audit_events
@@ -152,7 +147,6 @@ func TestEnableRefusesWithoutAVerifiableChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit: %v", err)
 	}
-	// A halted chain cannot answer "verified at which position?".
 	if err := db.Exec(`
 		UPDATE chain_sync_checkpoints
 		   SET halted_at = clock_timestamp(), halt_reason = 'test halt'
@@ -170,14 +164,7 @@ func TestEnableRefusesWithoutAVerifiableChain(t *testing.T) {
 	}
 }
 
-// TestAdmitRefusesAnUnsupportedStandard.
-//
-// This test used to stand xrpl_issued up as the unsupported one. It is supported
-// now, so the guard moved to a standard that genuinely has no admission arm:
-// TRC-10 is a real Tron asset class this deployment cannot decode, and admitting
-// one would publish an immutable revision the runtime refuses to load. Naming a
-// standard that has since been implemented is how a refusal test quietly stops
-// testing a refusal.
+// TRC-10 has no admission arm; if it gains one, pick another standard or this stops testing a refusal.
 func TestAdmitRefusesAnUnsupportedStandard(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := tronNetwork(t, db)
@@ -192,18 +179,12 @@ func TestAdmitRefusesAnUnsupportedStandard(t *testing.T) {
 	}
 }
 
-// TestUpgradePinnedNativeAssetIsRepaired covers the upgrade-in-place hazard:
-// the pre-v1 stream at tag `legacy-migration-baseline-v0` backfilled every
-// pre-existing asset as pending_validation, and nothing ever repaired the
-// native one — so an upgraded deployment could not take a deposit in the
-// chain's own currency, while a fresh install could. No migration in this
-// directory backfills, so the state below has to be staged by hand.
+// Pre-v1 upgrades left the native asset pending_validation; no migration reproduces it, so it is staged by hand.
 func TestUpgradePinnedNativeAssetIsRepaired(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := tronNetwork(t, db)
 
 	nativeID := nativeAssetID(t, db, blockchainID)
-	// Reproduce exactly what that pre-v1 backfill leaves behind.
 	if err := db.Exec(`
 		UPDATE chain_asset_states
 		   SET state = 'pending_validation', reason_code = 'awaiting_initial_validation',
@@ -212,7 +193,6 @@ func TestUpgradePinnedNativeAssetIsRepaired(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A restart re-runs provisioning; that is when the repair must happen.
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "tron", Reference: "0x2b6653dc",
 		NativeDecimals: 6, RequiredConfirmations: 1,
@@ -234,8 +214,6 @@ func TestUpgradePinnedNativeAssetIsRepaired(t *testing.T) {
 	}
 }
 
-// TestRepairLeavesADeliberatelyClosedAssetAlone is the other half: the repair
-// must not become a way for a restart to undo an operator's decision.
 func TestRepairLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := tronNetwork(t, db)
@@ -269,9 +247,7 @@ func TestRepairLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 	}
 }
 
-// listedCoin creates the coin a console-listed token settles as: not the
-// network's native coin, so the copied name, symbol and logo are visibly the
-// token's and not the chain's.
+// Not the native coin, so the copied name, symbol and logo are visibly the token's.
 func listedCoin(t *testing.T, db *gorm.DB) models.Coin {
 	t.Helper()
 	coin := models.Coin{
@@ -284,9 +260,6 @@ func listedCoin(t *testing.T, db *gorm.DB) models.Coin {
 	return coin
 }
 
-// TestAdmitWritesTheLegacyTokenRow: the console's Coin and Tokens pages and
-// GET /api/v1/coins/{id}/tokens read the legacy tokens table, so an admission
-// that wrote only chain_assets listed the token nowhere an operator looks.
 func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := tronNetwork(t, db)
@@ -327,7 +300,6 @@ func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
 			rows(), shaped())
 	}
 
-	// Admitting again is a no-op on the manifest and must be one on tokens too.
 	again, err := AdmitAsset(ctx, db, request)
 	if err != nil {
 		t.Fatalf("admit again: %v", err)
@@ -339,7 +311,6 @@ func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
 		t.Fatalf("a second admission must not add a second legacy row, got %d", rows())
 	}
 
-	// A missing row is repaired by a re-run, through the AlreadyAdmitted path.
 	testutil.MustExec(t, db, `DELETE FROM tokens WHERE id = ?`, wantID)
 	if _, err := AdmitAsset(ctx, db, request); err != nil {
 		t.Fatalf("admit after losing the row: %v", err)
@@ -348,7 +319,6 @@ func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
 		t.Fatal("a re-run did not restore the missing legacy token row")
 	}
 
-	// What GET /api/v1/coins/{id}/tokens reads: the coin's active tokens.
 	listed, err := repositories.NewSQLTokenRepository(db).GetActiveTokens(ctx, &models.Token{CoinID: coin.ID})
 	if err != nil {
 		t.Fatalf("list the coin's tokens: %v", err)
@@ -358,11 +328,7 @@ func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
 	}
 }
 
-// TestAdmitSurvivesALegacyTokenRowFailure: the legacy row is a projection
-// written after the admission transaction, like the audit; a failure there
-// must name itself and leave the admission standing for a re-run to repair.
-// The failure is forced past the (blockchain, contract) guard by parking a
-// row on the id the projection derives, under a different contract.
+// Forced past the (blockchain, contract) guard by parking a row on the derived id under another contract.
 func TestAdmitSurvivesALegacyTokenRowFailure(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := tronNetwork(t, db)
@@ -380,15 +346,12 @@ func TestAdmitSurvivesALegacyTokenRowFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "asset admitted as revision 2 but the legacy token row failed") {
 		t.Fatalf("the failure must name the legacy row and the revision that stood, got %v", err)
 	}
-	// Two unique fences cover the id (tokens_pkey and uq_tokens_id_blockchain)
-	// and which one reports is declaration order, a pg_dump artefact; the
-	// violation class and the table are what is pinned.
+	// Which of two unique fences reports is declaration order (a pg_dump artefact); pin the class and table.
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.TableName != "tokens" {
 		t.Fatalf("expected a unique violation on tokens to be what refused the row, got %v", err)
 	}
 
-	// The admission itself stood, and so did its audit row.
 	var admitted, audited int64
 	if err := db.Raw(`
 		SELECT count(*) FROM chain_asset_states

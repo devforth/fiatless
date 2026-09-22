@@ -43,8 +43,6 @@ func NewWorker(store Store, registry *Registry, config Config) (*Worker, error) 
 	}, nil
 }
 
-// Config is the resolved configuration the worker runs on, with every zero
-// timing defaulted.
 func (w *Worker) Config() Config { return w.config }
 
 func (w *Worker) handleFailure(ctx context.Context, job Job, allocationErr error) error {
@@ -67,10 +65,7 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, allocationErr error
 	return fmt.Errorf("deposit wallet allocation failed permanently with code %s", failure.Code)
 }
 
-// RunOnce claims one ready allocation job and drives it to a terminal state.
-// An empty queue is (false, nil); a persisted retry or failure is (true, err)
-// so the task log carries the safe cause. When nothing is claimable it still
-// reaps a row whose attempts were spent under a crashed replica's lease.
+// A persisted retry or failure returns (true, err) so the task log carries the safe cause.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if w == nil || ctx == nil {
 		return false, errors.New("invalid deposit wallet allocation worker")
@@ -91,8 +86,6 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	// Claim is scoped to the registry's networks; a missing allocator means
-	// the registry changed under us.
 	allocator, ok := w.registry.Allocator(job.BlockchainID)
 	if !ok {
 		return true, w.handleFailure(ctx, *job, &SafeError{
@@ -102,8 +95,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		})
 	}
 
-	// The heartbeat keeps the lease alive as long as the adapter runs, so the
-	// attempt needs its own bound.
+	// The heartbeat keeps the lease alive indefinitely, so the attempt needs its own bound.
 	attemptCtx, cancel := context.WithTimeout(ctx, w.config.AttemptTimeout)
 	defer cancel()
 
@@ -123,7 +115,6 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// ProcessNext adapts RunOnce to the background task signature.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	_, err := w.RunOnce(ctx)
 	return err
@@ -133,9 +124,6 @@ func (w *Worker) RetryDelay(attempt int) time.Duration {
 	return RetryDelay(attempt, w.config.RetryBaseDelay, w.config.RetryMaximumDelay)
 }
 
-// RetryDelay is capped exponential backoff for the one-based attempt or
-// failure count a worker is about to persist: base for the first, doubling
-// after, never above maximum.
 func RetryDelay(attempt int, base, maximum time.Duration) time.Duration {
 	if attempt <= 1 {
 		return base

@@ -16,9 +16,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// maxRPCResponseBytes bounds one bitcoind response. A full block with witness
-// data is the largest legitimate answer, so the ceiling matches the canonical
-// node client's.
+// A full block with witness data is the largest legitimate answer.
 const maxRPCResponseBytes = 512 << 20
 
 type BitcoinRPCRequest struct {
@@ -103,8 +101,6 @@ func (c *BitcoinClient) Call(method string, params interface{}) (*BitcoinRPCResp
 		return nil, fmt.Errorf("HTTP error: %s", resp.Status)
 	}
 
-	// Bounded: an endless body from a compromised or misrouted endpoint is
-	// otherwise buffered until the process dies.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRPCResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
@@ -122,9 +118,7 @@ func (c *BitcoinClient) Call(method string, params interface{}) (*BitcoinRPCResp
 	return &response, nil
 }
 
-// EstimateSmartFee returns the sat/vB rate needed to confirm within confTarget
-// blocks (Core reports BTC/kvB; ×1e5). It errors when the node has
-// insufficient data, so callers can fall back to a configured rate.
+// sat/vB (Core reports BTC/kvB); errors when the node lacks data, so callers can fall back.
 func (c *BitcoinClient) EstimateSmartFee(confTarget int) (decimal.Decimal, error) {
 	response, err := c.Call("estimatesmartfee", []interface{}{confTarget})
 	if err != nil {
@@ -245,8 +239,6 @@ func (c *BitcoinClient) GetBlockHash(blockHeight int) (string, error) {
 	return hash, nil
 }
 
-// SendRawTransaction broadcasts a raw transaction (hex-encoded) to the network
-// and returns its txid on success.
 func (c *BitcoinClient) SendRawTransaction(txHex string) (string, error) {
 	response, err := c.Call("sendrawtransaction", []interface{}{txHex})
 	if err != nil {
@@ -261,8 +253,7 @@ func (c *BitcoinClient) SendRawTransaction(txHex string) (string, error) {
 	return txid, nil
 }
 
-// GetBlocks retrieves blocks in [minHeight, maxHeight] at the given verbosity
-// (0=hex, 1=json, 2=json with tx details).
+// verbose: 0 hex, 1 json, 2 json with transactions.
 func (c *BitcoinClient) GetBlocks(minHeight, maxHeight uint64, verbose int) ([]map[string]interface{}, error) {
 	if minHeight > maxHeight {
 		return nil, fmt.Errorf("minHeight (%d) cannot be greater than maxHeight (%d)", minHeight, maxHeight)

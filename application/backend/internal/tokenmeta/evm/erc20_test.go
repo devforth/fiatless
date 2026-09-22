@@ -13,27 +13,21 @@ import (
 	evmtokenmeta "fiatless/internal/tokenmeta/evm"
 )
 
-// usdt is mainnet USDT; the describer keys it lowercase, as admission does.
 const (
 	usdtChecksummed = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
 	usdt            = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 )
 
-// rpcCall is one JSON-RPC request the fake saw, flattened to what matters.
 type rpcCall struct {
 	method, to, data, block string
 }
 
-// answer is what the fake node says to one selector: return data, a revert
-// (a coded JSON-RPC error), or a transport error.
 type answer struct {
 	result   string
 	reverted bool
 	err      error
 }
 
-// revertError is the shape geth gives a reverted eth_call: an rpc.Error
-// with code 3.
 type revertError struct{}
 
 func (revertError) Error() string  { return "execution reverted" }
@@ -70,24 +64,20 @@ func (f *fakeCaller) CallContext(_ context.Context, result any, method string, a
 	return errors.New("unexpected method " + method)
 }
 
-// setHex decodes a hex string into result the way the JSON-RPC client would.
 func setHex(result any, value string) error {
 	return json.Unmarshal([]byte(strconv.Quote(value)), result)
 }
 
-// word is a 32-byte big-endian ABI word, hex.
 func word(value int) string {
 	return "0x" + strings.Repeat("0", 64-len(strconv.FormatInt(int64(value), 16))) + strconv.FormatInt(int64(value), 16)
 }
 
-// abiString is a dynamic ABI string return: offset, length, padded bytes.
 func abiString(text string) string {
 	padded := make([]byte, (len(text)+31)/32*32)
 	copy(padded, text)
 	return word(32) + strings.TrimPrefix(word(len(text)), "0x") + hexOf(padded)
 }
 
-// bytes32 is the pre-standard fixed-width string some tokens still return.
 func bytes32(text string) string {
 	out := make([]byte, 32)
 	copy(out, text)
@@ -128,8 +118,6 @@ func TestDescribeReadsTheTokenItself(t *testing.T) {
 		t.Fatalf("description = %+v, want %+v", got, want)
 	}
 
-	// The decoder is only as good as what it sent: eth_getCode first, then
-	// the exact selectors to the exact contract, all at latest.
 	wantCalls := []rpcCall{
 		{method: "eth_getCode", to: usdt, block: "latest"},
 		{method: "eth_call", to: usdt, data: "0x313ce567", block: "latest"},

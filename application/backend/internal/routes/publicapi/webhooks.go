@@ -28,8 +28,7 @@ type webhookEndpointResponse struct {
 	DisabledReasonCode *string   `json:"disabled_reason_code"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
-	// Secret is present only on the response that produces it — registration
-	// and rotation. It is derived, never stored, and cannot be read back.
+	// Only on the registering or rotating response; derived, never stored.
 	Secret string `json:"secret,omitempty"`
 }
 
@@ -46,9 +45,7 @@ func toWebhookEndpointResponse(record repositories.WebhookEndpointRecord) webhoo
 	}
 }
 
-// RegisterWebhookEndpoint returns the signing secret in the response that
-// creates or rotates it; re-registering the same URL returns the existing
-// endpoint with its current secret, so a lost response is recoverable.
+// Re-registering a URL returns the existing endpoint and its secret, so a lost response is recoverable.
 func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {
@@ -93,8 +90,6 @@ func (h *Handler) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) e
 	)
 }
 
-// DisableWebhookEndpoint is idempotent: disabling an already-disabled endpoint
-// succeeds and returns its stored reason rather than overwriting it.
 func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
 		return err
@@ -117,8 +112,7 @@ func (h *Handler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request)
 	return writeJSON(w, http.StatusOK, toWebhookEndpointResponse(record))
 }
 
-// RotateWebhookEndpointSecret invalidates the previous secret immediately. The
-// new secret appears only in this response.
+// The previous secret stops working immediately.
 func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
 		return err
@@ -142,8 +136,6 @@ func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Req
 	return writeJSON(w, http.StatusOK, response)
 }
 
-// webhookDeliveryResponse is the delivery evidence, not the payload; the
-// endpoint's response body is never stored, only its status and error code.
 type webhookDeliveryResponse struct {
 	ID               string     `json:"id"`
 	EndpointID       string     `json:"endpoint_id"`
@@ -200,9 +192,7 @@ func utcOrNil(value *time.Time) *time.Time {
 	return &utc
 }
 
-// ListWebhookDeliveries makes delivery observable. `status=failed` is the
-// dead-letter queue: those deliveries have exhausted their bounded attempts
-// and will never be retried without an explicit replay.
+// status=failed is the dead-letter queue: never retried without an explicit replay.
 func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
 		return err
@@ -246,9 +236,6 @@ func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) 
 	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, next))
 }
 
-// ReplayWebhookDelivery re-dispatches one dead-lettered delivery. A second
-// call returns the replay the first created and answers 200 too, because "the
-// replay exists" is the outcome asked for either way.
 func (h *Handler) ReplayWebhookDelivery(w http.ResponseWriter, r *http.Request) error {
 	principal, err := principalFromRequest(r)
 	if err != nil {

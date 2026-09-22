@@ -23,9 +23,6 @@ const (
 	EVMSweepERC20PlanLegKindTokenTransfer EVMSweepERC20PlanLegKind = "token_transfer"
 )
 
-// EVMSweepERC20Plan is immutable threshold, balance-ceiling, policy, and
-// aggregate-fee evidence. It contains no key, nonce, hold, signature, or send
-// authority.
 type EVMSweepERC20Plan struct {
 	ID                         uuid.UUID                `gorm:"type:uuid;primaryKey"`
 	EVMSweepItemID             uuid.UUID                `gorm:"column:evm_sweep_item_id;type:uuid;not null"`
@@ -54,8 +51,6 @@ type EVMSweepERC20Plan struct {
 
 func (EVMSweepERC20Plan) TableName() string { return "evm_sweep_erc20_plans" }
 
-// EVMSweepERC20PlanLeg is one immutable quoted transaction shape. A token
-// transfer may depend on a preceding treasury gas top-up.
 type EVMSweepERC20PlanLeg struct {
 	ID                       uuid.UUID                `gorm:"type:uuid;primaryKey"`
 	ERC20PlanID              uuid.UUID                `gorm:"column:erc20_plan_id;type:uuid;not null"`
@@ -82,8 +77,6 @@ type EVMSweepERC20PlanLeg struct {
 
 func (EVMSweepERC20PlanLeg) TableName() string { return "evm_sweep_erc20_plan_legs" }
 
-// ReplayFence returns the EIP-155 chain id this row commits to, and whether it
-// carries one; see EVMSweepBalanceObservation.ReplayFence.
 func (row EVMSweepERC20Plan) ReplayFence() (int64, bool) {
 	if row.EIP155ChainID == nil {
 		return 0, false

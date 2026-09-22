@@ -1,11 +1,5 @@
 package assets
 
-// The console's token listing flow against a real database and a fake
-// describer. The property under test is that the route adds no second way to
-// list a token: what it admits is ops.AdmitAsset's own revision with the
-// decimals the chain reported, and what it enables is ops.EnableAsset's own
-// activation at the chain's own position.
-
 import (
 	"context"
 	"crypto/sha256"
@@ -43,13 +37,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// usdtNile is USDT on Nile, in its canonical base58check spelling.
 const usdtNile = "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj"
 
 const blockHash = "0x" + "abababababababababababababababababababababababababababababababab"
 
-// networkFamily is what seeding one chain's network needs: its catalog rows,
-// CAIP-2 identity and the stream its live scanner owns.
 type networkFamily struct {
 	chain, symbol, network, namespace, reference, stream string
 	decimals                                             int
@@ -67,9 +58,6 @@ var (
 	}
 )
 
-// canonicalNetwork seeds a provisioned network whose scanner has ingested
-// one block and is running, through the real provisioning path so revision
-// 1 is live and the checkpoint's foreign key holds.
 func canonicalNetwork(t *testing.T, db *gorm.DB, family networkFamily) (blockchainID uuid.UUID, coinCode string) {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
@@ -135,8 +123,6 @@ type harness struct {
 	router    *routes.Router
 }
 
-// newHarness mounts the routes over a seeded network. The describer map is
-// the shape server/router.go builds from chains.CollectTokenDescribers.
 func newHarness(t *testing.T, withDescriber bool) *harness {
 	t.Helper()
 	return mountHarness(t, tronFamily, &fakeDescriber{description: tokenmeta.Description{
@@ -159,8 +145,6 @@ func mountHarness(t *testing.T, family networkFamily, describer *fakeDescriber, 
 	return &harness{db: db, networkID: networkID, coin: coin, describer: describer, handler: handler, router: router}
 }
 
-// shortAdoptionWait makes the post-admission wait fit a test, restoring the
-// production budget afterwards.
 func shortAdoptionWait(t *testing.T, budget time.Duration) {
 	t.Helper()
 	previousBudget, previousStep := adoptionBudget, adoptionStep
@@ -168,9 +152,6 @@ func shortAdoptionWait(t *testing.T, budget time.Duration) {
 	t.Cleanup(func() { adoptionBudget, adoptionStep = previousBudget, previousStep })
 }
 
-// newRequest authenticates as the console's service key, the way authorizeAPI
-// would have: the routes are mounted bare here, so the principal is attached
-// by hand.
 func (h *harness) newRequest(t *testing.T, method, path, body string) *http.Request {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -219,7 +200,6 @@ func (h *harness) admitBody(decimals int) string {
 		usdtNile, h.coin, decimals)
 }
 
-// admit runs the happy admission and returns the chain asset id.
 func (h *harness) admit(t *testing.T) string {
 	t.Helper()
 	status, body := h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
@@ -376,9 +356,6 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	})
 }
 
-// TestAdmitPublishesAnInertAssetThatNeedsARestart: a network whose scanner
-// reports no live revision (a runtime that cannot adopt in-process) still
-// gets the honest answer, a restart.
 func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 	h := newHarness(t, true)
 	shortAdoptionWait(t, 100*time.Millisecond)
@@ -409,7 +386,6 @@ func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 		t.Fatalf("%d admit audit rows by operator:console, want 1", got)
 	}
 
-	// Pressing the button twice publishes nothing more and needs no restart.
 	status, body = h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
 	if status != http.StatusOK || body["status"] != "admitted" || body["already_admitted"] != true ||
 		body["chain_asset_id"] != id || body["revision"] != float64(2) {
@@ -424,17 +400,12 @@ func TestAdmitPublishesAnInertAssetThatNeedsARestart(t *testing.T) {
 	}
 }
 
-// TestAdmitAnswersAdoptedOnceTheScannerCatchesUp: the scanner reports its
-// live revision; the route waits for it to reach the one just published and
-// tells the operator the token is already decoded, no restart.
 func TestAdmitAnswersAdoptedOnceTheScannerCatchesUp(t *testing.T) {
 	h := newHarness(t, true)
 	shortAdoptionWait(t, 2*time.Second)
 	var polls int
 	h.handler.SetLiveRevisions(map[uuid.UUID]func() int64{
 		h.networkID: func() int64 {
-			// The scanner is still on revision 1 for the first few polls, the
-			// way a real one is until its next tick claims and reloads.
 			polls++
 			if polls < 4 {
 				return 1
@@ -456,9 +427,6 @@ func TestAdmitAnswersAdoptedOnceTheScannerCatchesUp(t *testing.T) {
 	}
 }
 
-// TestAdmitStillSaysRestartWhenTheScannerNeverCatchesUp: a live reporter
-// that stays behind for the whole budget means the process did not adopt
-// the revision, and the honest answer is the restart.
 func TestAdmitStillSaysRestartWhenTheScannerNeverCatchesUp(t *testing.T) {
 	h := newHarness(t, true)
 	budget := 300 * time.Millisecond
@@ -480,8 +448,6 @@ func TestAdmitStillSaysRestartWhenTheScannerNeverCatchesUp(t *testing.T) {
 	}
 }
 
-// TestAdmitRefusesMismatchedDecimals: the chain says 6, the request says 18;
-// nothing is published, not even with the chain's own value.
 func TestAdmitRefusesMismatchedDecimals(t *testing.T) {
 	h := newHarness(t, true)
 
@@ -576,8 +542,6 @@ func TestAdmitRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	})
 }
 
-// holdLease makes a scanner tick hold the checkpoint lease for the duration,
-// the way adoption sees one, and returns the expiry by the database clock.
 func (h *harness) holdLease(t *testing.T, duration time.Duration) time.Time {
 	t.Helper()
 	var expiry time.Time
@@ -602,10 +566,7 @@ func (h *harness) databaseNow(t *testing.T) time.Time {
 	return now
 }
 
-// TestAdmitWaitsOutAScannerTick: adoption refuses while the lease is held;
-// the route waits and the admission lands once the tick ends. Both clocks
-// are the database's, and the test insists the lease was still live when the
-// request began, or the retry was never exercised.
+// The lease must still be live when the request begins, or the retry was never exercised.
 func TestAdmitWaitsOutAScannerTick(t *testing.T) {
 	h := newHarness(t, true)
 	expiry := h.holdLease(t, 1500*time.Millisecond)

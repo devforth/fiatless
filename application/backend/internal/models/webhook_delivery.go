@@ -1,8 +1,6 @@
 package models
 
-// Signed webhook delivery models. No signing secret is stored: it is derived
-// from the deployment signing key plus the endpoint identity and secret
-// version at signing time.
+// No signing secret is stored; it derives from the deployment key, endpoint and version.
 
 type WebhookEndpointStatus string
 

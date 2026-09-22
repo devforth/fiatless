@@ -6,8 +6,6 @@ import (
 	"runtime"
 )
 
-// backendDir resolves the application/backend directory relative to this source
-// file, so path lookups work regardless of which package's tests are running.
 func backendDir() (string, error) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {

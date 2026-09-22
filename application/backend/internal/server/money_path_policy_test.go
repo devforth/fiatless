@@ -7,18 +7,7 @@ import (
 	"fiatless/internal/apiauth"
 )
 
-// TestOnlyTheGenericWithdrawalRouteMovesMoney.
-//
-// Five chain-specific `/withdraw` routes used to be mounted and authorized with
-// withdrawals:write. Each signed and broadcast directly from the request
-// goroutine — no durable intent, no reservation, no request idempotency, no
-// fenced attempt, and therefore no recovery: a crash after send plus an
-// ordinary client retry pays twice, and nothing in the system can tell that it
-// did. The audit found Tron's; all five had it.
-//
-// The v1 contract is that POST /api/v1/withdrawals is the only path that moves
-// money. This test states that as an invariant rather than as five deletions,
-// so re-adding a chain-specific money route fails here instead of shipping.
+// A route that signs from the request goroutine has no durable intent: a crash plus a client retry pays twice.
 func TestOnlyTheGenericWithdrawalRouteMovesMoney(t *testing.T) {
 	for _, definition := range apiRoutePolicyDefinitions {
 		spendsMoney := false
@@ -38,9 +27,7 @@ func TestOnlyTheGenericWithdrawalRouteMovesMoney(t *testing.T) {
 		}
 	}
 
-	// The routes themselves must be gone, not merely unauthorized: an
-	// unregistered path fails closed at authentication, but a mounted handler
-	// is still one policy edit away from being reachable again.
+	// Gone, not merely unauthorized: a mounted handler is one policy edit away from being reachable.
 	for _, definition := range apiRoutePolicyDefinitions {
 		if strings.HasSuffix(definition.path, "/withdraw") {
 			t.Fatalf("legacy money route %s is still in the policy", definition.path)

@@ -11,9 +11,6 @@ import (
 	"fiatless/pkg/wallet"
 )
 
-// WalletManager is the XRPL wallet manager: the generic core.Manager specialized
-// to XRPL wallets and addresses. All behavior lives in core.Manager; this file
-// only supplies XRPL's derivation, address handling and blockchain id.
 type WalletManager = core.Manager[*xrpl_wallet.XRPLWallet]
 
 func NewWalletManager(generator *wallet.BIPKeyGenerator, client *client.XRPLClient, repositories *repositories.Repositories, network kernel.XRPLNetwork) *WalletManager {

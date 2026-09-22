@@ -16,9 +16,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// restoreContractPath is the operator-facing evidence query. The test and the
-// runbook must read the same file: a restore contract that drifts from what
-// operators actually run proves nothing.
+// The test must read the file operators run, never a copy.
 const restoreContractPath = "../../../deploy/restore/restore-contract.sql"
 
 func TestMain(m *testing.M) {
@@ -32,11 +30,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// TestRestoreEvidenceIsStableAndNonVacuous proves the query is comparable at
-// all: two captures of an unchanged database must be identical, and the
-// evidence must actually contain content digests rather than a page of
-// "empty". A restore check whose output is the same for a full database and a
-// blank one is worse than no check, because it reports success.
 func TestRestoreEvidenceIsStableAndNonVacuous(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	installSchemaMigrations(t, db)
@@ -68,9 +61,6 @@ func TestRestoreEvidenceIsStableAndNonVacuous(t *testing.T) {
 	}
 }
 
-// TestRestoreEvidenceDetectsALostRow is the check that matters. A backup that
-// silently drops committed money state restores "successfully"; the only thing
-// that catches it is comparing content, not counts of files or bytes.
 func TestRestoreEvidenceDetectsALostRow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	installSchemaMigrations(t, db)
@@ -93,8 +83,6 @@ func TestRestoreEvidenceDetectsALostRow(t *testing.T) {
 		t.Fatalf("expected exactly one lost row to be reported (%d), got %d: %q", want, got, afterCoins)
 	}
 
-	// Everything else must be untouched: an evidence set that changes wholesale
-	// on any edit tells an operator nothing about WHERE the restore lost data.
 	for i := range before {
 		if strings.HasPrefix(before[i], "table coins ") {
 			continue
@@ -105,10 +93,6 @@ func TestRestoreEvidenceDetectsALostRow(t *testing.T) {
 	}
 }
 
-// TestRestoreEvidenceDetectsAnEditedRow is the case a row count cannot see. A
-// restore that brings back the right NUMBER of rows with the wrong contents —
-// a partially replayed WAL, a snapshot taken mid-write — is indistinguishable
-// from a good one unless the evidence digests content.
 func TestRestoreEvidenceDetectsAnEditedRow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	installSchemaMigrations(t, db)
@@ -134,15 +118,7 @@ func TestRestoreEvidenceDetectsAnEditedRow(t *testing.T) {
 	}
 }
 
-// TestRestoreEvidenceDetectsAMissingTable pins the failure mode for a
-// partial restore. The query must error and name the relation, not quietly
-// return one line fewer than the capture it will be diffed against.
-//
-// The evidence enumerates tables from the catalog, so a table lost in a partial
-// restore does not make the query error — it makes the query describe a smaller
-// database. That is still loud, but it is loud in the relation inventory rather
-// than in an exception, and an operator diffing two captures must see it. This
-// asserts the line that carries it actually moves.
+// A lost table does not fail the query; it must show in the relation inventory.
 func TestRestoreEvidenceDetectsAMissingTable(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	installSchemaMigrations(t, db)
@@ -177,7 +153,6 @@ func lineWithPrefix(t *testing.T, lines []string, prefix string) string {
 	return ""
 }
 
-// captureRestoreEvidence runs the operator query and fails the test on error.
 func captureRestoreEvidence(t *testing.T, db *gorm.DB) []string {
 	t.Helper()
 
@@ -188,10 +163,7 @@ func captureRestoreEvidence(t *testing.T, db *gorm.DB) []string {
 	return lines
 }
 
-// runRestoreEvidence pins one connection so the session settings the runbook
-// requires apply to the query that follows them. On a pooled connection the SET
-// and the SELECT can land on different backends, which is exactly the drift
-// this contract is trying to remove.
+// One pinned connection: on a pool, the SETs and the SELECT can land on different backends.
 func runRestoreEvidence(t *testing.T, db *gorm.DB) ([]string, error) {
 	t.Helper()
 
@@ -211,8 +183,7 @@ func runRestoreEvidence(t *testing.T, db *gorm.DB) ([]string, error) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	// The same settings docs/runbooks/backup-restore-and-pitr.md pins via
-	// PGOPTIONS. Row rendering depends on them.
+	// Must match the operators' PGOPTIONS: row rendering depends on them.
 	for _, setting := range []string{"DateStyle = 'ISO, YMD'", "TimeZone = 'UTC'", "bytea_output = 'hex'"} {
 		if _, err := conn.ExecContext(ctx, "SET "+setting); err != nil {
 			t.Fatalf("pin session setting %q: %v", setting, err)
@@ -242,8 +213,6 @@ func runRestoreEvidence(t *testing.T, db *gorm.DB) ([]string, error) {
 	return lines, nil
 }
 
-// reportedRows extracts the row count from a "table <name> rows=<n> digest=..."
-// evidence line.
 func reportedRows(t *testing.T, line string) int {
 	t.Helper()
 
@@ -274,10 +243,7 @@ func evidenceLine(t *testing.T, lines []string, prefix string) string {
 	return ""
 }
 
-// installSchemaMigrations reproduces what `migrate up` leaves behind. The test
-// harness applies migration files directly, so without this the evidence query
-// would have no version to report — and a restore contract that cannot see the
-// schema version cannot see a database restored behind its images.
+// The harness skips `migrate up`, so recreate the schema_migrations row it would leave.
 func installSchemaMigrations(t *testing.T, db *gorm.DB) {
 	t.Helper()
 
@@ -295,9 +261,6 @@ func installSchemaMigrations(t *testing.T, db *gorm.DB) {
 	}
 }
 
-// seedCoin writes one row the restore assertions can name. Any table with a
-// stable key and a mutable field would do; coins is the one with no inbound
-// reference to arrange around.
 func seedCoin(t *testing.T, db *gorm.DB, code string) {
 	t.Helper()
 
@@ -309,8 +272,6 @@ func seedCoin(t *testing.T, db *gorm.DB, code string) {
 	}
 }
 
-// highestMigrationVersion is read from disk rather than pinned, so adding
-// migration 85 does not require editing this test.
 func highestMigrationVersion(t *testing.T) uint64 {
 	t.Helper()
 
@@ -342,16 +303,8 @@ func highestMigrationVersion(t *testing.T) uint64 {
 	return highest
 }
 
-// TestEveryTableIsCoveredOrNamedAsExcluded.
-//
-// The contract claims a digest "for every money-state table". It earns that by
-// enumerating the catalog rather than listing names — the hand-written list it
-// replaced covered 14 tables out of 83, so a restore could have lost every
-// sweep, intent and UTXO row and still diffed clean. This asserts the claim
-// against what the query actually emits, so narrowing it later is visible.
 func TestEveryTableIsCoveredOrNamedAsExcluded(t *testing.T) {
-	// Tables whose contents legitimately differ across a restore. Each needs a
-	// reason, not just a name.
+	// Tables that legitimately differ across a restore; each needs a reason.
 	excluded := map[string]string{
 		"schema_migrations": "reported separately as the schema version line",
 	}

@@ -18,14 +18,8 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// Readiness answers whether an orchestrator may send this process traffic:
-// database (the pool answers), schema (this binary's contracts exist and the
-// migration stream is at its version, not dirty), tasks (every recurring lane
-// is heart-beating, not failing every cycle, not wedged past its timeout) and
-// money_lanes (enabled networks, halted scanners). The body is
-// unauthenticated, so it never echoes a database or provider error, which can
-// carry an API key in a node URL; the cause is logged. `starting` is un-ready
-// with nothing wrong; `degraded` is un-ready and paged; both are 503.
+// The body is unauthenticated: never echo a database or provider error (a node URL can carry a key); log it.
+// starting is un-ready with nothing wrong, degraded is un-ready and paged; both answer 503.
 const (
 	readinessReady    = "ready"
 	readinessStarting = "starting"
@@ -36,13 +30,9 @@ const (
 	checkFailed   = "failed"
 )
 
-// minimumHeartbeatBudget floors the staleness allowance so a probe that raced
-// one slow query does not flap a short-cycle task.
+// A floor, so one slow query does not flap a short-cycle task.
 const minimumHeartbeatBudget = 60 * time.Second
 
-// consecutiveFailureBudget is how many failed cycles without two clean cycles
-// in a row make a lane un-ready. A task that fails every cycle heart-beats
-// perfectly and does no work.
 const consecutiveFailureBudget = 3
 
 type readinessCheckResult struct {
@@ -56,8 +46,7 @@ type readinessReport struct {
 	Checks []readinessCheckResult `json:"checks"`
 }
 
-// aggregate collapses the checks; any failure wins over any starting, because
-// the degraded answer is the one an operator must see.
+// Any failure wins over starting: degraded is what an operator must see.
 func (r readinessReport) aggregate() string {
 	status := readinessReady
 	for _, check := range r.Checks {
@@ -71,8 +60,6 @@ func (r readinessReport) aggregate() string {
 	return status
 }
 
-// requiredSchemaCapabilities names the contracts this binary depends on. Each
-// probe reads structure only; the point is the newest entry.
 var requiredSchemaCapabilities = []struct {
 	name  string
 	query string
@@ -90,15 +77,11 @@ var requiredSchemaCapabilities = []struct {
 		  FROM public.task_health LIMIT 0`},
 }
 
-// readinessProbe answers from real state; the scheduler is consulted per
-// request so a lane added or removed after startup is reflected.
 type readinessProbe struct {
 	db        *gorm.DB
 	scheduler gocron.Scheduler
 	lanes     []string
-	// failures are the chains that were configured and did not compose. They
-	// are absent from a.Chains by then, and absent looks exactly like never
-	// configured -- so this is carried separately or the degradation is silent.
+	// Failed chains are absent from a.Chains, which looks like never configured; carried here so it is not silent.
 	failures []app.ChainFailure
 }
 
@@ -128,8 +111,6 @@ func (p *readinessProbe) report(ctx context.Context) readinessReport {
 
 	report.Checks = append(report.Checks, p.checkDatabase(ctx))
 	if report.Checks[0].Status == checkFailed {
-		// Every remaining check reads the same connection; running them would
-		// repeat one message four times.
 		report.Status = report.aggregate()
 		return report
 	}
@@ -152,8 +133,6 @@ func (p *readinessProbe) checkDatabase(ctx context.Context) readinessCheckResult
 	return readinessCheckResult{Name: "database", Status: checkOK}
 }
 
-// schemaMigrationsRow is golang-migrate's own bookkeeping row; scanned as a
-// slice because this code must not assume a row exists.
 type schemaMigrationsRow struct {
 	Version uint64 `gorm:"column:version"`
 	Dirty   bool   `gorm:"column:dirty"`
@@ -167,12 +146,7 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 			return logAndFail("schema", capability.name+" is missing", err)
 		}
 	}
-	// golang-migrate marks the stream dirty when a migration failed part-way and
-	// records the last completed version. schemahead.Version is embedded from
-	// the migration source that shipped in this image, not read from a path.
-	// The catalog is asked first because the table is absent when the schema
-	// was applied by something other than `migrate` (tests do), and naming an
-	// absent relation is a parse error, not a NULL.
+	// Ask the catalog first: the table is absent when migrate did not apply the schema (tests), and naming it errors.
 	var trackedMigrations int64
 	if err := p.db.WithContext(ctx).Raw(`
 		SELECT count(*)
@@ -217,9 +191,7 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 	}
 }
 
-// taskHealthRow is one lane's persisted health, with every elapsed time
-// measured by the database; a drifting container clock would report a live
-// lane as stale.
+// Elapsed times come from the database: a drifting container clock would call a live lane stale.
 type taskHealthRow struct {
 	TaskName            string  `gorm:"column:task_name"`
 	State               string  `gorm:"column:state"`
@@ -228,8 +200,7 @@ type taskHealthRow struct {
 	IdleSeconds         float64 `gorm:"column:idle_seconds"`
 	RunningSeconds      float64 `gorm:"column:running_seconds"`
 	ConsecutiveFailures int     `gorm:"column:consecutive_failures"`
-	// FailureAgeSeconds is NULL for a lane that has never failed, which is why
-	// it is a pointer: 0 would read as "failed just now".
+	// NULL for a lane that never failed, hence a pointer: 0 would read as "failed just now".
 	FailureAgeSeconds *float64 `gorm:"column:failure_age_seconds"`
 	FailureCount      int64    `gorm:"column:failure_count"`
 	SuccessCount      int64    `gorm:"column:success_count"`
@@ -242,9 +213,7 @@ func (p *readinessProbe) checkTasks(ctx context.Context) readinessCheckResult {
 			Name: "tasks", Status: checkFailed, Detail: "no task scheduler is wired",
 		}
 	}
-	// Lanes only: a one-shot per-wallet backfill is also a scheduled job, has
-	// no heartbeat row, and counting it would take the replica out of rotation
-	// on every wallet creation.
+	// Lanes only: one-shot per-wallet backfills have no heartbeat row and would un-ready the replica.
 	scheduled := make([]string, 0, 8)
 	for _, job := range p.scheduler.Jobs() {
 		name := strings.TrimSpace(job.Name())
@@ -315,39 +284,13 @@ func (p *readinessProbe) checkTasks(ctx context.Context) readinessCheckResult {
 	return readinessCheckResult{Name: "tasks", Status: checkOK, Detail: detail}
 }
 
-// mostlyFailing reports a lane that fails more often than it succeeds and is
-// still failing now -- broken, but in a way no existing rule can see.
-//
-// WHY THE EXISTING RULES MISS IT. unhealthyTask already fails a lane that
-// alternates (three failures without two clean cycles in a row, pinned by
-// TestReadinessFlappingLane). But a worker that finds NO WORK succeeds, so a
-// lane that fails whenever there is work and succeeds whenever there is none
-// has its streak reset by idleness and never trips that rule.
-//
-// Observed, and the reason this exists: with the sweep lane's GRANTs missing
-// (fixed in migration 23) canonical-tron-sweep-reserve recorded 676 failures
-// against 118 successes with consecutive_failures = 0 throughout, while /readyz
-// reported "16 scheduled tasks heart-beating" and "money_lanes ok" and no
-// deployment ever swept.
-//
-// A RATIO, not a recency test: a chain worker surviving the odd transient node
-// error is normal and must not be named every cycle, but one failing most of
-// its runs is not idle, it is broken. Both halves are required -- the ratio, so
-// a lane that recovered is not reported forever by its own history, and a
-// recent failure, so it is still in that state now.
-//
-// NOT A FAILURE, deliberately: pulling every replica over one chain worker is
-// the outage checkMoneyLanes already declines to cause. This says it out loud
-// on the endpoint an operator reads, so "working" and "failing most of the
-// time" stop looking identical.
+// A worker that finds no work succeeds, so a lane failing whenever there is work never trips the streak rule.
+// Reported, not failed: pulling every replica over one chain worker is the outage checkMoneyLanes avoids.
 func mostlyFailing(row taskHealthRow) bool {
 	if row.FailureAgeSeconds == nil || row.FailureCount <= row.SuccessCount {
 		return false
 	}
-	// Still in it: within the last few cycles, so a lane that has since
-	// recovered is not named forever by its own history.
-	// Within the last few cycles: long enough that one blip does not latch,
-	// short enough that a lane failing every cycle is always named.
+	// Recent: long enough that one blip does not latch, short enough that a lane failing every cycle is named.
 	window := 3*row.CycleDelaySeconds + row.TimeoutSeconds
 	if window < minimumHeartbeatBudget.Seconds() {
 		window = minimumHeartbeatBudget.Seconds()
@@ -355,17 +298,13 @@ func mostlyFailing(row taskHealthRow) bool {
 	return *row.FailureAgeSeconds <= window
 }
 
-// unhealthyTask returns why this lane is not serving, or "" when it is.
 func unhealthyTask(row taskHealthRow) string {
 	if row.State == "running" && row.RunningSeconds > row.TimeoutSeconds+minimumHeartbeatBudget.Seconds() {
-		// Past its own timeout and still claiming the cycle: the process that
-		// started this run never came back to close it.
 		return fmt.Sprintf("has been running %.0fs, past its %.0fs timeout",
 			row.RunningSeconds, row.TimeoutSeconds)
 	}
 	if row.ConsecutiveFailures >= consecutiveFailureBudget {
-		// The reason lives in task_health.last_error; not repeated on an
-		// unauthenticated endpoint.
+		// The reason lives in task_health.last_error; never repeated on this unauthenticated endpoint.
 		return fmt.Sprintf("failed %d cycles without two clean cycles in a row (see task_health.last_error)",
 			row.ConsecutiveFailures)
 	}
@@ -379,21 +318,15 @@ func unhealthyTask(row taskHealthRow) string {
 	return ""
 }
 
-// logAndFail keeps the cause where an operator can read it and the leak out of
-// the response.
 func logAndFail(check, detail string, cause error) readinessCheckResult {
 	applog.L().Error("readiness check failed",
 		slog.String("check", check), slog.Any("err", cause))
 	return readinessCheckResult{Name: check, Status: checkFailed, Detail: detail}
 }
 
-// checkMoneyLanes reports the enabled networks and whether any scanner halted.
-// A halt is not un-ready: it is an operator state with its own runbook, and
-// pulling every replica because one chain is frozen takes the API down
-// without moving the chain forward.
+// A halt is not un-ready: pulling every replica over one frozen chain takes the API down for nothing.
 func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResult {
-	// Checkpoint age is reported because the task check only proves the scanner
-	// task ran; a node serving a stale head heart-beats perfectly and ingests nothing.
+	// The task check only proves the scanner ran; a node serving a stale head heart-beats and ingests nothing.
 	var lanes struct {
 		Halted    int64    `gorm:"column:halted"`
 		OldestAge *float64 `gorm:"column:oldest_age"`
@@ -419,14 +352,7 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 	return readinessCheckResult{Name: "money_lanes", Status: checkOK, Detail: detail}
 }
 
-// checkChains reports the chains that were configured and did not compose.
-//
-// It is deliberately checkFailed rather than a note: a configured chain that
-// is not running is not a healthy deployment, and /readyz saying "degraded" is
-// how an operator finds out before a user does. It does not restart anything
-// -- the container's restart policy acts on the process exiting, not on the
-// health status -- which is the whole point, because the lanes that DID
-// compose keep settling money while this is red.
+// Failed on purpose: restart policies act on exit, not health, so the composed lanes keep settling meanwhile.
 func (p *readinessProbe) checkChains() readinessCheckResult {
 	if len(p.failures) == 0 {
 		return readinessCheckResult{Name: "chains", Status: checkOK}

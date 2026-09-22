@@ -50,8 +50,7 @@ type WithdrawalReservationPurpose string
 const (
 	WithdrawalReservationPurposePrincipal  WithdrawalReservationPurpose = "principal"
 	WithdrawalReservationPurposeNetworkFee WithdrawalReservationPurpose = "network_fee"
-	// WithdrawalReservationPurposeAccountRent is the lamports an SPL payment
-	// funds a fresh destination token account with.
+	// Lamports that fund a fresh destination token account.
 	WithdrawalReservationPurposeAccountRent WithdrawalReservationPurpose = "account_rent"
 )
 
@@ -63,8 +62,6 @@ const (
 	WithdrawalReservationStatusReleased WithdrawalReservationStatus = "released"
 )
 
-// ProjectAssetAccount is an immutable project/network/asset identity. Its
-// confirmed and spendable balances are derived from postings and active holds.
 type ProjectAssetAccount struct {
 	ID               uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID     uuid.UUID `gorm:"type:uuid"`
@@ -79,8 +76,7 @@ type ProjectAssetAccount struct {
 
 func (ProjectAssetAccount) TableName() string { return "project_asset_accounts" }
 
-// ProjectAssetPosting is immutable confirmed accounting provenance. Amount is
-// a positive exact magnitude and Direction carries its sign.
+// Amount is a positive magnitude; Direction carries the sign.
 type ProjectAssetPosting struct {
 	ID                    uuid.UUID `gorm:"type:uuid;primaryKey"`
 	ProjectAssetAccountID uuid.UUID `gorm:"type:uuid"`

@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	// Retry backoff is exponential and capped.
 	retryBaseDelay = 10 * time.Second
 	retryMaxDelay  = 6 * time.Hour
 
@@ -25,7 +24,6 @@ var (
 	ErrInvalidDelivery = errors.New("invalid webhook delivery request")
 )
 
-// Store owns the durable delivery ledger. It performs no network I/O.
 type Store struct{ db *gorm.DB }
 
 func NewStore(db *gorm.DB) (*Store, error) {
@@ -35,13 +33,9 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// FanOut turns unpublished outbox events into per-endpoint deliveries and
-// marks each event published in the same transaction; published means "every
-// active endpoint has a delivery row", never "the network was reached". An
-// event for a project with no active endpoint is still published.
-// mainWalletAggregate names the treasury's own history events.
 const mainWalletAggregate = "main_wallet"
 
+// Published means every active endpoint has a delivery row, not that the network was reached.
 func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 	if s == nil || s.db == nil || ctx == nil || limit <= 0 || limit > 1000 {
 		return 0, ErrInvalidDelivery
@@ -64,11 +58,7 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			return fmt.Errorf("load unpublished outbox events: %w", err)
 		}
 		for _, event := range events {
-			// The treasury's own events are not a merchant's to receive. This
-			// used to fall out of the project column -- a main-wallet event
-			// carried none, and the fan-out below joined on it -- so with that
-			// column gone the aggregate type has to say so explicitly, or
-			// every integrator starts getting the treasury's movements.
+			// Treasury events are not a merchant's to receive; nothing else filters them out.
 			if event.AggregateType != mainWalletAggregate {
 				if err := tx.Exec(`
 					INSERT INTO webhook_deliveries (
@@ -109,7 +99,6 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 	return published, nil
 }
 
-// Claim is one delivery leased for exactly one attempt.
 type Claim struct {
 	DeliveryID    uuid.UUID
 	EndpointID    uuid.UUID
@@ -128,8 +117,6 @@ type Claim struct {
 	Payload       []byte
 }
 
-// ClaimNext leases one due delivery, advancing the fence and the attempt
-// exactly once. Expired leases are returned to pending first.
 func (s *Store) ClaimNext(
 	ctx context.Context,
 	owner string,
@@ -233,7 +220,6 @@ func (s *Store) ClaimNext(
 	return &claim, nil
 }
 
-// MarkDelivered records the only success path.
 func (s *Store) MarkDelivered(
 	ctx context.Context,
 	claim Claim,
@@ -263,9 +249,6 @@ func (s *Store) MarkDelivered(
 	return nil
 }
 
-// MarkAttemptFailed reschedules with capped exponential backoff, or
-// dead-letters once the attempts are exhausted. Response bodies are never
-// stored.
 func (s *Store) MarkAttemptFailed(
 	ctx context.Context,
 	claim Claim,
@@ -318,8 +301,6 @@ func (s *Store) MarkAttemptFailed(
 	return nil
 }
 
-// MarkPermanentlyFailed dead-letters a delivery regardless of how many
-// attempts remain, for responses that make retrying meaningless (HTTP 410).
 func (s *Store) MarkPermanentlyFailed(
 	ctx context.Context,
 	claim Claim,
@@ -351,7 +332,6 @@ func (s *Store) MarkPermanentlyFailed(
 	return nil
 }
 
-// RetryDelay is the capped exponential backoff for the attempt just made.
 func RetryDelay(attempt int) time.Duration {
 	if attempt < 1 {
 		attempt = 1

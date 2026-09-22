@@ -15,7 +15,6 @@ import (
 	solanatokenmeta "fiatless/internal/tokenmeta/solana"
 )
 
-// usdcDevnet is USDC on devnet, in its canonical base58 spelling.
 const usdcDevnet = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
 type readCall struct {
@@ -36,8 +35,7 @@ func (f *fakeReader) GetAccountInfoWithOpts(
 	if err := f.errs[key]; err != nil {
 		return nil, err
 	}
-	// solanarpc.Client answers ErrNotFound, not a nil value, for an address
-	// that holds no account.
+	// solanarpc.Client answers ErrNotFound, not nil, for an absent account.
 	account, ok := f.accounts[key]
 	if !ok {
 		return nil, solanarpc.ErrNotFound
@@ -45,7 +43,6 @@ func (f *fakeReader) GetAccountInfoWithOpts(
 	return &solanarpc.GetAccountInfoResult{Value: account}, nil
 }
 
-// mintAccount is an initialised mint of size bytes with the given decimals.
 func mintAccount(owner solana.PublicKey, decimals byte, size int) *solanarpc.Account {
 	data := make([]byte, size)
 	if size > 45 {
@@ -54,7 +51,6 @@ func mintAccount(owner solana.PublicKey, decimals byte, size int) *solanarpc.Acc
 	return &solanarpc.Account{Owner: owner, Data: solanarpc.DataBytesOrJSONFromBytes(data)}
 }
 
-// borsh is a u32-length-prefixed string padded with NULs to its on-chain size.
 func borsh(text string, size int) []byte {
 	out := make([]byte, 4+size)
 	binary.LittleEndian.PutUint32(out, uint32(size))
@@ -62,8 +58,6 @@ func borsh(text string, size int) []byte {
 	return out
 }
 
-// metadataAccount is a Metaplex metadata account naming mint, with its
-// strings padded the way the program stores them (32, 10, 200).
 func metadataAccount(mint solana.PublicKey, name, symbol string) *solanarpc.Account {
 	data := []byte{4}
 	data = append(data, make([]byte, 32)...)
@@ -119,9 +113,6 @@ func TestDescribeReadsTheMintAndItsMetadata(t *testing.T) {
 		t.Fatalf("description = %+v, want %+v", got, want)
 	}
 
-	// The decoder is only as good as what it asked for: the mint, then the
-	// Metaplex PDA derived from it, both as raw bytes at the runtime's
-	// commitment.
 	mint := mustKey(t, usdcDevnet)
 	wantKeys := []solana.PublicKey{mint, metadataKey(t, mint)}
 	if len(node.calls) != len(wantKeys) {

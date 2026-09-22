@@ -37,9 +37,6 @@ type GetTokensResponse struct {
 	Tokens []GetTokenResponse `json:"tokens"`
 }
 
-// CreateCoinRequestBody is the door to the coin registry. Field names are
-// snake_case like the other POST bodies; rate_sources is provider -> instrument
-// exactly as coins.meta.rate_sources stores it.
 type CreateCoinRequestBody struct {
 	Code        string            `json:"code"`
 	Name        string            `json:"name"`

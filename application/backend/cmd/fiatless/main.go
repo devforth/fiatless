@@ -17,8 +17,7 @@ import (
 )
 
 func main() {
-	// Usage is answered before configuration is read: an operator asking what
-	// commands exist should not first have to satisfy the server's env.
+	// Usage before configuration: listing commands must not require the server's env.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "help", "-h", "--help":
@@ -35,8 +34,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Operator actions run against the server's configuration and exit; they
-	// are not reachable over HTTP, so clearing a halt is never an API caller's call.
 	if len(os.Args) > 1 {
 		database, dbErr := db.Connect(ctx, cfg.Database.ConnectionString())
 		if dbErr != nil {

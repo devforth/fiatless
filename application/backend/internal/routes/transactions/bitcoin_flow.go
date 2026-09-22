@@ -1,5 +1,4 @@
-// Package transactions supplies read-only operator evidence from the runtime's
-// own nodes. It does not change ledger state or expose a generic RPC proxy.
+// Package transactions serves read-only operator evidence from the runtime's nodes; never a generic RPC proxy.
 package transactions
 
 import (
@@ -48,8 +47,7 @@ func (h *Handler) BitcoinFlow(w http.ResponseWriter, r *http.Request) error {
 	if h.db == nil {
 		return apperr.E(apperr.Unavailable, "transaction evidence is unavailable", nil)
 	}
-	// All RPC inputs come from one canonical record. The requested UUID can
-	// neither select an arbitrary node nor substitute another block or hash.
+	// Every RPC input comes from the stored record; the request cannot pick a node, block or hash.
 	var record struct {
 		BlockchainID       uuid.UUID
 		TxHash             string
@@ -85,8 +83,7 @@ func (h *Handler) BitcoinFlow(w http.ResponseWriter, r *http.Request) error {
 		defer cancel()
 		flow, err := reader(ctx, record.TxHash, *record.InclusionBlockHash)
 		if err != nil {
-			// Provider errors can contain credentials or private node addresses.
-			// The UI needs a stable unavailable state, never those internals.
+			// Provider errors can carry credentials or private node addresses; never show them.
 			response.Reason = "The Bitcoin node could not provide this transaction's inputs and outputs."
 		} else {
 			response.Status, response.TransactionFlow = "available", flow

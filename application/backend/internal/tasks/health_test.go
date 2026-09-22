@@ -25,7 +25,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// healthRow is what an operator and /readyz both read.
 type healthRow struct {
 	State               string  `gorm:"column:state"`
 	CycleDelaySeconds   int     `gorm:"column:cycle_delay_seconds"`
@@ -37,9 +36,7 @@ type healthRow struct {
 	LastError           *string `gorm:"column:last_error"`
 	HasSuccess          bool    `gorm:"column:has_success"`
 	HasFailure          bool    `gorm:"column:has_failure"`
-	// StampedTogether is the guard on the writer's own clock discipline; see
-	// TestTaskHealthOpensARowItsOwnConstraintsAccept.
-	StampedTogether bool `gorm:"column:stamped_together"`
+	StampedTogether     bool    `gorm:"column:stamped_together"`
 }
 
 func readHealth(t *testing.T, db *gorm.DB, name string) (healthRow, bool) {
@@ -61,9 +58,7 @@ func readHealth(t *testing.T, db *gorm.DB, name string) (healthRow, bool) {
 	return rows[0], true
 }
 
-// runtimeHandle is the connection the application actually uses. Recording a
-// heartbeat as the schema owner would prove nothing about whether the deployed
-// role may write this table.
+// The runtime role, not the schema owner: only it proves the deployed role may write the table.
 func runtimeHandle(t *testing.T, ownerDB *gorm.DB) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(
@@ -85,9 +80,6 @@ func recurring(name string, cycle time.Duration, do TaskFunc) Task {
 	return Task{Name: name, Timeout: 10 * time.Second, CycleDelay: &cycle, Do: do}
 }
 
-// TestTaskHealthRecordsWhatTheRunnerDid drives the real runner — the same
-// function gocron calls — and reads back what an operator would see. Every
-// assertion is about a fact that used to exist only in a log line.
 func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 	ownerDB := testutil.NewPostgresDB(t)
 	runtimeDB := runtimeHandle(t, ownerDB)
@@ -109,8 +101,6 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 		t.Fatalf("lane cadence not recorded, so no staleness budget can be derived: %+v", row)
 	}
 
-	// Two failures in a row. The count is what alerting pages on, and the
-	// message is the only evidence of WHY outside the log stream.
 	for range 2 {
 		runTask(ctx, recurring(lane, time.Minute, func(context.Context) error {
 			return errors.New("node refused the request")
@@ -127,8 +117,6 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 		t.Fatal("a failed cycle recorded no failure timestamp")
 	}
 
-	// A panic is the outcome least likely to have anything else recording it,
-	// and leaving the row in 'running' would read as a process that died.
 	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error {
 		panic("provider client exploded")
 	}))
@@ -140,10 +128,6 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 		t.Fatal("a panicking cycle recorded no message")
 	}
 
-	// Two clean cycles in a row clear the streak; one does not, or a lane
-	// alternating pass and fail would never page (see
-	// TestTaskHealthCountsFailuresUntilTwoCleanCycles). A lane that recovered
-	// still stops paging on its second clean cycle.
 	runTask(ctx, recurring(lane, time.Minute, func(context.Context) error { return nil }))
 	row, _ = readHealth(t, runtimeDB, lane)
 	if row.State != "succeeded" || row.ConsecutiveFailures != 3 {
@@ -155,8 +139,6 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 		t.Fatalf("two clean cycles did not clear the failure streak: %+v", row)
 	}
 
-	// Survives the process. The point of the table is that the first question
-	// after a crash — "was this lane healthy before?" — has an answer.
 	restarted, err := gorm.Open(
 		postgres.Open(testutil.PostgresRoleDSN(t, ownerDB, testutil.PostgresRuntimeRole)),
 		&gorm.Config{},
@@ -175,24 +157,12 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 	}
 }
 
-// TestTaskHealthOpensARowItsOwnConstraintsAccept pins the writer's clock
-// discipline.
-//
-// clock_timestamp() advances DURING a statement. The opening INSERT names the
-// timestamp three times and the VALUES list evaluates last_started_at before
-// created_at, so under load it produced last_started_at < created_at and
-// ck_task_health_clock refused the whole heartbeat — after which every later
-// outcome broke ck_task_health_counts too, and the lane looked permanently
-// dead to /readyz while running perfectly. Requiring the stamps to be equal is
-// the deterministic form of "one statement, one instant".
 func TestTaskHealthOpensARowItsOwnConstraintsAccept(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
 	UseHeartbeats(runtimeDB)
 	t.Cleanup(func() { UseHeartbeats(nil) })
 
-	// Only a lane's FIRST cycle takes the INSERT branch, so the sample is many
-	// lanes opened once, not one lane cycled many times. Under clock_timestamp()
-	// each opening is a coin flip on a microsecond boundary; 40 of them is not.
+	// Only a lane's first cycle INSERTs, so open many lanes once rather than cycle one.
 	for lane := range 40 {
 		name := fmt.Sprintf("HealthClockLane-%02d", lane)
 		runTask(context.Background(), recurring(name, time.Minute,
@@ -209,8 +179,6 @@ func TestTaskHealthOpensARowItsOwnConstraintsAccept(t *testing.T) {
 		}
 	}
 
-	// And the counts survive repetition: a refused opening would also make every
-	// later outcome break ck_task_health_counts.
 	const cycled = "HealthClockCycledLane"
 	for range 5 {
 		runTask(context.Background(), recurring(cycled, time.Minute,
@@ -222,10 +190,6 @@ func TestTaskHealthOpensARowItsOwnConstraintsAccept(t *testing.T) {
 	}
 }
 
-// TestOneShotTasksAreNotRecorded is the containment on table growth.
-// CreateWalletBackfillTask names a one-shot job per wallet ADDRESS, so
-// recording those would leave one permanent row per wallet the deployment ever
-// issued, and spend the scrape's bounded series budget on them.
 func TestOneShotTasksAreNotRecorded(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
 	UseHeartbeats(runtimeDB)

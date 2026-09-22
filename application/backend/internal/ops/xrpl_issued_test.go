@@ -14,15 +14,12 @@ import (
 	"fiatless/internal/models"
 )
 
-// Two real, checksum-valid XRPL classic addresses. They are DIFFERENT companies
-// as far as this deployment is concerned, and every test below turns on that.
+// Two checksum-valid classic addresses: different issuers, which every test below turns on.
 const (
 	issuerAlpha = "r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59"
 	issuerBeta  = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
 )
 
-// xrplNetwork provisions a canonical XRPL network with an ingested, unhalted
-// checkpoint, through the real seeder rather than hand-written rows.
 func xrplNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode string) {
 	t.Helper()
 	coinID, chainID := uuid.New(), uuid.New()
@@ -77,14 +74,7 @@ func approveIssuer(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, issuer str
 	}
 }
 
-// TestAdmitAnXRPLIssuedCurrencyReachesTheDecoder.
-//
-// The whole point of the lane: an operator approves an issuer, admits its
-// currency, and the runtime that the live scanner AND the history adapter both
-// build from can key the resulting asset. The last assertion is the one that
-// matters — AdmitCanonicalAsset proves the manifest loads with the binding its
-// caller passed, and this proves that binding is the one the runtime uses, by
-// loading through the runtime's own loader afterwards.
+// The last assertion matters: it loads through the runtime's own loader, not the caller's binding.
 func TestAdmitAnXRPLIssuedCurrencyReachesTheDecoder(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := xrplNetwork(t, db)
@@ -99,8 +89,7 @@ func TestAdmitAnXRPLIssuedCurrencyReachesTheDecoder(t *testing.T) {
 		t.Fatalf("admit: %v", err)
 	}
 
-	// The row must carry NO scale. A decimals here would make every consumer
-	// scale an amount that has its own exponent.
+	// The row must carry no scale: every consumer would scale an amount that has its own exponent.
 	var row struct {
 		AssetKey    string `gorm:"column:asset_key"`
 		AmountModel string `gorm:"column:amount_model"`
@@ -144,11 +133,6 @@ func TestAdmitAnXRPLIssuedCurrencyReachesTheDecoder(t *testing.T) {
 	}
 }
 
-// TestTwoIssuersOfOneCodeAreTwoAssets.
-//
-// Alpha's USD and Beta's USD are different companies' promises. If anything in
-// admission keyed on the code alone, the second admission would be reported as
-// already-admitted and Beta's holders would be credited out of Alpha's book.
 func TestTwoIssuersOfOneCodeAreTwoAssets(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := xrplNetwork(t, db)
@@ -191,9 +175,6 @@ func TestTwoIssuersOfOneCodeAreTwoAssets(t *testing.T) {
 	}
 }
 
-// TestAdmitRefusesAnUnapprovedXRPLIssuer proves the policy is enforced where the
-// row is BORN. chain_assets rows are immutable and undeletable, so an asset
-// admitted against an issuer nobody approved would be permanent.
 func TestAdmitRefusesAnUnapprovedXRPLIssuer(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := xrplNetwork(t, db)
@@ -207,8 +188,6 @@ func TestAdmitRefusesAnUnapprovedXRPLIssuer(t *testing.T) {
 		t.Fatalf("an unapproved issuer must be refused by name, got %v", err)
 	}
 
-	// And the refusal must have left nothing behind: a published revision cannot
-	// be edited, so a half-applied admission would be permanent.
 	var assets int64
 	if err := db.Raw(`
 		SELECT count(*) FROM chain_assets
@@ -221,18 +200,11 @@ func TestAdmitRefusesAnUnapprovedXRPLIssuer(t *testing.T) {
 	}
 }
 
-// TestApproveRefusesToChangeAnIssuersAuthorizationSilently.
-//
-// RequireAuth decides whether an UNSET authorization flag on a trust line is
-// normal or is a refusal. migration 92 makes the approval immutable, so quietly
-// keeping the old answer would leave the operator believing a policy that is not
-// in force.
 func TestApproveRefusesToChangeAnIssuersAuthorizationSilently(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := xrplNetwork(t, db)
 	approveIssuer(t, db, blockchainID, issuerAlpha)
 
-	// Re-approving identically is a no-op, not an error: operators re-run scripts.
 	approveIssuer(t, db, blockchainID, issuerAlpha)
 
 	err := ApproveXRPLIssuer(context.Background(), db, ApproveXRPLIssuerRequest{
@@ -258,9 +230,6 @@ func TestAdmitRefusesAnIssuedCurrencyWithoutItsIssuer(t *testing.T) {
 	}
 }
 
-// TestAdmitRefusesDecimalsOnAnIssuedCurrency. Passing -decimals is not a
-// harmless extra: the operator who passed it believes the asset has a scale, and
-// every amount they reason about afterwards is wrong by that many places.
 func TestAdmitRefusesDecimalsOnAnIssuedCurrency(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := xrplNetwork(t, db)
@@ -276,9 +245,6 @@ func TestAdmitRefusesDecimalsOnAnIssuedCurrency(t *testing.T) {
 	}
 }
 
-// TestAdmitRefusesXRPItself. XRP is the native asset and has no issuer; an
-// "issued XRP" row would give the network two natives, and migration 93 would
-// then hold a trust line for an asset that needs none.
 func TestAdmitRefusesXRPItself(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := xrplNetwork(t, db)
@@ -294,24 +260,7 @@ func TestAdmitRefusesXRPItself(t *testing.T) {
 	}
 }
 
-// TestTheIssuerApprovalCommandRunsAsTheRoleItActuallyHas.
-//
-// Every other test in this file calls ApproveXRPLIssuer over a connection
-// testutil opened as fiatless_schema_owner, which owns the table and may write
-// anything. The real command cannot: cmd/fiatless connects with the configured
-// DSN, and internal/config refuses any DSN whose user is not fiatless_runtime.
-//
-// Version 8 granted that role `GRANT SELECT` on xrpl_supported_issuers and
-// nothing more, so from the day the command was written until version 22 it
-// failed with "permission denied for table xrpl_supported_issuers" on every
-// deployment -- and with it, every XRPL issued-currency admission (the
-// chain_assets trigger raises 'XRPL issuer % is not approved') and every issued
-// payout (xrpl_trust_line_refusal returns 'issuer_is_not_approved'). A whole
-// lane was unreachable behind a green suite, because no test ever held the
-// privileges the binary holds.
-//
-// So this one runs the approval as fiatless_runtime. It is the assertion whose
-// absence hid the defect, and it fails again the day the grant is dropped.
+// The binary connects as fiatless_runtime; the other tests here run as the schema owner and hide grant gaps.
 func TestTheIssuerApprovalCommandRunsAsTheRoleItActuallyHas(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID, _ := xrplNetwork(t, db)
@@ -327,7 +276,6 @@ func TestTheIssuerApprovalCommandRunsAsTheRoleItActuallyHas(t *testing.T) {
 		}
 	})
 
-	// It really landed, and the gate the admission trigger reads can see it.
 	var approved int64
 	if err := db.Raw(`
 		SELECT count(*) FROM xrpl_supported_issuers
@@ -339,11 +287,7 @@ func TestTheIssuerApprovalCommandRunsAsTheRoleItActuallyHas(t *testing.T) {
 		t.Fatalf("approved rows = %d, want 1", approved)
 	}
 
-	// And the grant is INSERT only: the role must not be able to rewrite or
-	// withdraw an approval, which stays a deliberate schema-owner action.
-	// (protect_xrpl_supported_issuer refuses UPDATE outright, but permits a
-	// DELETE with no dependent assets -- so DELETE is held off by privilege,
-	// not by the trigger.)
+	// DELETE is held off by privilege, not by protect_xrpl_supported_issuer, which permits it without dependent assets.
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		err := runtime.Session(&gorm.Session{NewDB: true}).Exec(`
 			DELETE FROM xrpl_supported_issuers WHERE blockchain_id = ? AND issuer_address = ?`,

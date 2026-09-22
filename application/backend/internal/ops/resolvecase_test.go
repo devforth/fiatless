@@ -15,12 +15,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// attentionCaseFixture is one outbound reconciliation case sitting in
-// operator_attention: automation gave up on an ambiguous broadcast and asked
-// for a human. Every row below is a real precondition of the schema, not a
-// convenience — the case's foreign keys reach the signed intent, the intent
-// reaches a fenced signing withdrawal, and the withdrawal reaches an active
-// allowlisted asset.
 type attentionCaseFixture struct {
 	CaseID       uuid.UUID
 	BlockchainID uuid.UUID
@@ -28,14 +22,10 @@ type attentionCaseFixture struct {
 	IntentID     uuid.UUID
 }
 
-// seedAttentionCase is seedPendingCase plus the escalation the outbound worker
-// performs when it runs out of ways to establish an outcome.
 func seedAttentionCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	t.Helper()
 	fixture := seedPendingCase(t, db)
 
-	// pending -> operator_attention is one of the transitions migration 8 allows,
-	// and it is the only state from which a human may close the case.
 	escalate := db.Exec(`
 		UPDATE outbound_reconciliation_cases
 		   SET status = 'operator_attention', next_attempt_at = NULL,
@@ -67,11 +57,7 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 		VALUES (?, ?, 'reconciliation resolution test', 'TRX', ?)`,
 		blockchainID, chainID, string(models.TronTestnetNile))
 
-	// The real provisioning path writes the allowlist revision and activates the
-	// native asset; the withdrawal insert guard refuses an asset that is not
-	// active, withdraw-enabled and at the exact revision.
-	// A distinct CAIP-2 reference per fixture: chain_runtime_identities is unique
-	// per (namespace, reference), and one test seeds two networks.
+	// A distinct CAIP-2 reference per fixture: chain_runtime_identities is unique, and one test seeds two networks.
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "tron", Reference: "0x" + suffix,
 		NativeDecimals: 6, RequiredConfirmations: 1,
@@ -101,8 +87,6 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 		) VALUES (?, ?, ?, 1, 'treasury', 1.5, '1.5', 'address',
 		          'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'queued', ?)`,
 		withdrawalID, blockchainID, assetID, owner)
-	// Claim it exactly the way the outbound worker does: one fence increment,
-	// one attempt, one recorded attempt time.
 	claim := db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'signing', next_attempt_at = NULL,
@@ -206,8 +190,6 @@ func TestResolveCaseClosesAnEscalatedCaseWithItsAuditEvent(t *testing.T) {
 		t.Fatalf("case audit link = %v, want %s", row.AuditEventID, result.AuditEventID)
 	}
 
-	// The evidence itself: one immutable row that names the human, the action
-	// and the target.
 	var event struct {
 		ActorType  string `gorm:"column:actor_type"`
 		ActorID    string `gorm:"column:actor_id"`
@@ -250,15 +232,12 @@ func TestResolveCaseClosesAnEscalatedCaseWithItsAuditEvent(t *testing.T) {
 		}
 	}
 
-	// The audit row cannot be edited away afterwards.
 	err = db.Exec(`UPDATE audit_events SET actor_id = 'somebody-else' WHERE id = ?`,
 		result.AuditEventID).Error
 	if err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Fatalf("audit mutation error = %v, want the append-only refusal", err)
 	}
 
-	// The withdrawal is untouched: closing the case is a conclusion about an
-	// ambiguous broadcast, not a money transition.
 	var withdrawalStatus string
 	if err := db.Raw(`SELECT status FROM withdrawals WHERE id = ?`, fixture.WithdrawalID).
 		Scan(&withdrawalStatus).Error; err != nil {
@@ -282,8 +261,6 @@ func TestResolveCaseIsIdempotentAndRefusesADifferentVerdict(t *testing.T) {
 		t.Fatalf("first resolution: %v", err)
 	}
 
-	// The same command again: a no-op that returns the original evidence, so a
-	// repeated runbook step neither fails nor writes a second audit row.
 	replay, err := ResolveCase(context.Background(), db, request)
 	if err != nil {
 		t.Fatalf("replayed resolution: %v", err)
@@ -303,7 +280,6 @@ func TestResolveCaseIsIdempotentAndRefusesADifferentVerdict(t *testing.T) {
 		t.Fatalf("audit rows for the case = %d, want exactly 1", auditRows)
 	}
 
-	// A second operator reaching a different conclusion is refused, not merged.
 	different := request
 	different.Outcome = CaseResolved
 	different.Code = "confirmed_on_chain"
@@ -320,10 +296,6 @@ func TestResolveCaseIsIdempotentAndRefusesADifferentVerdict(t *testing.T) {
 func TestResolveCaseRefusesWhatIsNotAwaitingAnOperator(t *testing.T) {
 	db := testutilDB(t)
 
-	// A case automation has not finished with. Closing it from here would let an
-	// operator and a worker reach different conclusions about the same signed
-	// transaction, which is the failure the operator_attention state exists to
-	// prevent.
 	pending := seedPendingCase(t, db)
 	_, err := ResolveCase(context.Background(), db, ResolveCaseRequest{
 		CaseID: pending.CaseID, Outcome: CaseResolved, Code: "confirmed_on_chain",
@@ -337,7 +309,6 @@ func TestResolveCaseRefusesWhatIsNotAwaitingAnOperator(t *testing.T) {
 		t.Fatalf("a refused resolution still changed the row: %+v", got)
 	}
 
-	// And a case a worker holds right now.
 	running := seedPendingCase(t, db)
 	claim := db.Exec(`
 		UPDATE outbound_reconciliation_cases
@@ -397,7 +368,6 @@ func TestResolveCaseValidatesItsRequest(t *testing.T) {
 			t.Fatalf("%s was accepted", name)
 		}
 	}
-	// None of the refusals touched the row.
 	if got := caseStatus(t, db, fixture.CaseID).Status; got != "operator_attention" {
 		t.Fatalf("case status after refusals = %q", got)
 	}

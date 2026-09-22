@@ -1,5 +1,3 @@
-// Package withdrawaldestination validates and canonicalizes external withdrawal
-// destinations without persistence, network I/O, or HTTP concerns.
 package withdrawaldestination
 
 import (
@@ -12,8 +10,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// AddressType describes the validated ledger address encoding, not the API
-// destination.type discriminator.
+// The ledger address encoding, not the API destination.type discriminator.
 type AddressType string
 
 const (
@@ -51,9 +48,7 @@ func allZero(value []byte) bool {
 	return len(value) > 0
 }
 
-// Config is the already-loaded policy input for one withdrawal. Ethereum, BSC
-// and strict evm-<positive-int64> chain codes share the EVM codec. Memo is
-// carried so it can be refused until a chain worker implements its encoding.
+// Memo is carried only to be refused until a chain worker can encode it.
 type Config struct {
 	ChainCode       string
 	Network         models.BlockchainNetwork
@@ -64,8 +59,6 @@ type Config struct {
 	Memo            *string
 }
 
-// Result is the canonical signer input. Tag is copied so a caller-owned
-// pointer cannot mutate a validated result; Memo is always nil.
 type Result struct {
 	CanonicalAddress string
 	AddressType      AddressType
@@ -83,9 +76,7 @@ const (
 	familyXRPL
 )
 
-// Validate checks chain/network/asset compatibility and returns a canonical
-// ledger destination. It performs no RPC lookup: Solana token-account owner,
-// mint, and program checks remain a required preflight before signing.
+// No RPC lookups: the Solana owner, mint and program checks remain a required preflight before signing.
 func Validate(config Config) (Result, error) {
 	chainFamily, err := validateConfig(config)
 	if err != nil {
@@ -239,9 +230,7 @@ func validateDestinationType(chainFamily family, standard models.AssetStandard, 
 			allowedType = destinationType == models.WithdrawalDestinationAddress
 		case models.AssetStandardSolanaSPL, models.AssetStandardSolanaToken2022:
 			allowedStandard = true
-			// Solana token destinations are owner addresses only: outbound derives
-			// the associated token account itself, and an address that is already
-			// a token account would be taken as an owner seed.
+			// Owner addresses only: outbound derives the token account, so a token-account address would be misread as an owner.
 			allowedType = destinationType == models.WithdrawalDestinationWalletOwner
 		}
 	case familyXRPL:

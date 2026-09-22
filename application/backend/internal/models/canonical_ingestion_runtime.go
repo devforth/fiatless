@@ -9,9 +9,7 @@ import (
 
 const HistoryBackfillJobProtocolCanonical int16 = 1
 
-// HistoryBackfillJobAsset is the immutable asset/revision snapshot consumed by
-// one provider stream. It prevents a retry from interpreting a different
-// contract, mint, issuer, decimal definition, or allowlist revision.
+// Immutable snapshot, so a retry cannot reinterpret a different asset definition or revision.
 type HistoryBackfillJobAsset struct {
 	HistoryBackfillJobID uuid.UUID `gorm:"type:uuid;primaryKey"`
 	DepositWalletID      uuid.UUID `gorm:"type:uuid"`
@@ -21,9 +19,7 @@ type HistoryBackfillJobAsset struct {
 	CreatedAt            time.Time
 }
 
-// ChainEventObservation retains provenance after the source-independent
-// ChainEvent row has converged. ContentHash is a SHA-256 digest of the
-// canonical event/effect payload, not of raw provider JSON.
+// ContentHash digests the canonical event/effect payload, never the raw provider JSON.
 type ChainEventObservation struct {
 	ID              uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID    uuid.UUID `gorm:"type:uuid"`
@@ -47,9 +43,7 @@ const (
 	ChainIngestConflictStatusRejected ChainIngestConflictStatus = "rejected"
 )
 
-// ChainIngestConflict is durable operator work created when history and live
-// normalize the same event key to different content. The page/block commit is
-// rolled back and the relevant cursor remains unchanged.
+// History and live disagree on one event key; the commit is rolled back and the cursor stays put.
 type ChainIngestConflict struct {
 	ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID         uuid.UUID `gorm:"type:uuid"`

@@ -115,7 +115,6 @@ func TestTypedErrors(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
-			// The API key must never leak through error text.
 			if err != nil && strings.Contains(err.Error(), "test-key") {
 				t.Fatalf("error leaks api key: %q", err)
 			}

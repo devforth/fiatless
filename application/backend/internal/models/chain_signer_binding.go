@@ -6,8 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// ChainSignerBinding freezes the custody derivation namespace behind a
-// blockchain UUID. Database triggers reject mutation and deletion.
+// Freezes a blockchain's custody derivation namespace; triggers reject update and delete.
 type ChainSignerBinding struct {
 	BlockchainID       uuid.UUID `gorm:"type:uuid;primaryKey"`
 	SignerProfile      string

@@ -1,7 +1,4 @@
-// Package withdrawalreaper terminates withdrawals that can never make
-// progress again: every outbound Claim requires attempt_count <
-// max_attempts, so an exhausted withdrawal would otherwise sit in `queued`
-// forever, indistinguishable from one waiting for its next attempt.
+// Package withdrawalreaper fails queued withdrawals with exhausted attempts, which Claim would never pick up again.
 package withdrawalreaper
 
 import (
@@ -16,8 +13,7 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// FailureCode is what a reaped withdrawal records. It is a code, not a
-// sentence: the column is surfaced to API callers.
+// Surfaced to API callers: keep it a stable code.
 const FailureCode = "attempts_exhausted"
 
 var ErrInvalidStore = errors.New("invalid withdrawal reaper store")
@@ -31,11 +27,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// FailExhausted marks spent withdrawals failed and reports how many it took.
-// Only unsigned withdrawals: with no transaction to land, `failed` is the
-// whole truth. A signed one is chain-specific: a signed Bitcoin transaction
-// never expires, and Tron, Solana and XRPL each have their own
-// unincludability proof and recovery lane, which this reaper leaves alone.
+// Only unsigned withdrawals: a signed one may still land and has its own chain-specific recovery lane.
 func (s *Store) FailExhausted(
 	ctx context.Context, networkIDs []uuid.UUID, limit int,
 ) (int, error) {
@@ -78,14 +70,12 @@ func (s *Store) FailExhausted(
 	return int(result.RowsAffected), nil
 }
 
-// Config is the lane's schedule.
 type Config struct {
 	NetworkIDs   []uuid.UUID
 	PollInterval time.Duration
 	BatchSize    int
 }
 
-// Task is the single loop this lane schedules.
 func (s *Store) Task(config Config) tasks.Task {
 	interval := config.PollInterval
 	if interval <= 0 {
@@ -102,5 +92,4 @@ func (s *Store) Task(config Config) tasks.Task {
 	}
 }
 
-// TaskName is the loop's scheduler name.
 const TaskName = "withdrawal-attempt-exhaustion"

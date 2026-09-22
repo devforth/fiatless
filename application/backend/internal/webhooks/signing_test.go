@@ -28,9 +28,6 @@ func TestSignerRejectsShortKeys(t *testing.T) {
 	}
 }
 
-// TestEndpointSecretIsDeterministicAndVersioned proves a secret never needs
-// storing: it is reproducible from the deployment key, and a version bump
-// rotates it.
 func TestEndpointSecretIsDeterministicAndVersioned(t *testing.T) {
 	signer := testSigner(t)
 	endpoint := uuid.New()
@@ -67,9 +64,6 @@ func TestEndpointSecretIsDeterministicAndVersioned(t *testing.T) {
 	}
 }
 
-// TestSignatureVerifiesAndRejectsTampering pins the documented scheme from the
-// receiving end: an integrator verifying with their secret, at the moment the
-// request arrives, accepts our signature and rejects everything else.
 func TestSignatureVerifiesAndRejectsTampering(t *testing.T) {
 	signer := testSigner(t)
 	endpoint := uuid.New()
@@ -112,14 +106,6 @@ func TestSignatureVerifiesAndRejectsTampering(t *testing.T) {
 	}
 }
 
-// TestAReceiverEnforcesTheFreshnessWindow is the replay contract, checked the
-// only way that matters: from the receiver's side, with nothing but the request
-// and its own clock.
-//
-// The window travels inside the signature and is covered by the MAC. A receiver
-// therefore needs no configuration to enforce it, and an attacker holding a
-// captured delivery cannot widen it — editing `w` invalidates the digest, which
-// the "stretched window" case below proves.
 func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 	signer := testSigner(t)
 	endpoint := uuid.New()
@@ -158,8 +144,6 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 	}
 
 	t.Run("stretched window", func(t *testing.T) {
-		// The captured delivery, with its window rewritten to a year. The MAC
-		// covers `w`, so this is a forgery rather than a longer-lived delivery.
 		stretched := strings.Replace(signature,
 			"w="+strconv.Itoa(int(FreshnessWindow/time.Second)), "w=31536000", 1)
 		if stretched == signature {
@@ -173,11 +157,7 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 	})
 }
 
-// TestADuplicateDeliveryIsOneEvent is the other half of at-least-once. Delivery
-// retries are expected — a receiver that recorded the event but failed to answer
-// 2xx will be sent it again, freshly signed, and both copies verify. Identity
-// lives in the envelope `id`, not in the signature, so a receiver deduplicates
-// on the event and never on the request.
+// Receivers deduplicate on the envelope id, never on the signature.
 func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 	signer := testSigner(t)
 	endpoint := uuid.New()
@@ -195,8 +175,6 @@ func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Each attempt is signed at its own time, so each is fresh on arrival:
-		// a retry must not be mistaken for a replay.
 		if err := testutil.VerifyWebhookSignature(secret, signature, attempt, body); err != nil {
 			t.Fatalf("delivery attempt at %s failed verification: %v", attempt, err)
 		}
@@ -212,8 +190,6 @@ func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 		t.Fatalf("recorded = %v, want two verified deliveries of one event id", recorded)
 	}
 
-	// And the first attempt's signature, kept and replayed after the window,
-	// is refused — which is what stops a captured retry from being reusable.
 	stale, err := signer.Sign(endpoint, 1, first, body)
 	if err != nil {
 		t.Fatal(err)
@@ -225,8 +201,6 @@ func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 	}
 }
 
-// TestRetryDelayGrowsAndCaps proves an outage costs a bounded number of
-// attempts rather than a hot loop.
 func TestRetryDelayGrowsAndCaps(t *testing.T) {
 	if got := RetryDelay(1); got != retryBaseDelay {
 		t.Fatalf("first retry = %s, want %s", got, retryBaseDelay)

@@ -24,7 +24,6 @@ const (
 
 var ErrInvalidWorker = errors.New("invalid webhook worker")
 
-// Envelope is the JSON body an integrator receives: safe event identity only.
 type Envelope struct {
 	ID            uuid.UUID       `json:"id"`
 	Type          string          `json:"type"`
@@ -35,8 +34,6 @@ type Envelope struct {
 	Data          json.RawMessage `json:"data"`
 }
 
-// Worker delivers one webhook per invocation; every attempt is leased and
-// fenced in the database, so replicas are safe.
 type Worker struct {
 	store   *Store
 	signer  *Signer
@@ -52,8 +49,7 @@ type WorkerConfig struct {
 	RequestTimeout time.Duration
 }
 
-// NewWorker requires a client whose transport refuses private address space, so
-// a registered endpoint can never be used to reach internal services.
+// The client must refuse private address space, or an endpoint could reach internal services.
 func NewWorker(
 	store *Store,
 	signer *Signer,
@@ -86,8 +82,6 @@ func NewWorker(
 	}, nil
 }
 
-// ProcessNext publishes any pending outbox events and delivers one webhook. It
-// returns nil when there is nothing to do.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -106,7 +100,6 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 
 	body, err := envelopeBody(*claim)
 	if err != nil {
-		// A malformed stored payload can never be delivered.
 		return w.store.MarkAttemptFailed(ctx, *claim, 0, "envelope_encode_failed")
 	}
 
@@ -125,7 +118,6 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	case statusCode >= 200 && statusCode < 300:
 		return w.store.MarkDelivered(ctx, *claim, statusCode)
 	case statusCode == http.StatusGone:
-		// The endpoint states it is permanently gone.
 		return w.store.MarkPermanentlyFailed(ctx, *claim, statusCode, "endpoint_gone")
 	default:
 		return w.store.MarkAttemptFailed(ctx, *claim, statusCode, "endpoint_rejected")

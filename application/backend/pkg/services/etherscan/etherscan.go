@@ -1,6 +1,4 @@
-// Package etherscan is a thin client for the Etherscan V2 multichain API;
-// every request carries an explicit chainid, so one client serves every EVM
-// chain. Transport concerns only: rate limiting, typed errors, decoding.
+// Package etherscan is an Etherscan V2 client; every request carries chainid, so one client serves every EVM chain.
 package etherscan
 
 import (
@@ -20,8 +18,6 @@ import (
 
 const DefaultBaseURL = "https://api.etherscan.io/v2/api"
 
-// Typed provider errors: a bad key, a rate limit and an unserved chain are
-// distinguishable from a transient failure.
 var (
 	ErrRateLimited      = errors.New("etherscan: rate limited")
 	ErrInvalidAPIKey    = errors.New("etherscan: invalid api key")
@@ -34,8 +30,7 @@ type Client struct {
 	http    *http.Client
 }
 
-// NewClient builds a V2 client. baseURL "" means the public endpoint; rps <= 0
-// disables client-side rate limiting; base nil uses http.DefaultTransport.
+// baseURL "" means the public endpoint; rps <= 0 disables limiting; a nil base uses http.DefaultTransport.
 func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
@@ -51,9 +46,7 @@ func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Cli
 	}
 }
 
-// Transaction is one row of txlist, txlistinternal or tokentx. Etherscan
-// serves every field as a string; fields a given action does not include
-// simply decode empty.
+// Etherscan serves every field as a string; fields an action lacks decode empty.
 type Transaction struct {
 	BlockNumber     string `json:"blockNumber"`
 	TimeStamp       string `json:"timeStamp"`
@@ -74,21 +67,17 @@ type Transaction struct {
 	ErrCode         string `json:"errCode"`
 }
 
-// ListNormalTransactions returns the address's external transactions in
-// [startBlock, endBlock], oldest first.
+// Oldest first, within [startBlock, endBlock].
 func (c *Client) ListNormalTransactions(ctx context.Context, chainID int64, address string, startBlock, endBlock int64, page, offset int) ([]Transaction, error) {
 	return c.list(ctx, chainID, "txlist", url.Values{"address": {address}}, startBlock, endBlock, page, offset)
 }
 
-// ListInternalTransactionsByBlockRange returns every internal transfer in the
-// block range regardless of address; page/offset <= 0 lets Etherscan apply
-// its defaults.
+// Every internal transfer in the range, any address; page/offset <= 0 takes Etherscan's defaults.
 func (c *Client) ListInternalTransactionsByBlockRange(ctx context.Context, chainID int64, startBlock, endBlock int64, page, offset int) ([]Transaction, error) {
 	return c.list(ctx, chainID, "txlistinternal", nil, startBlock, endBlock, page, offset)
 }
 
-// ListTokenTransfers returns the address's ERC20/BEP20 transfer events for one
-// token contract in [startBlock, endBlock], oldest first.
+// Oldest first, within [startBlock, endBlock].
 func (c *Client) ListTokenTransfers(ctx context.Context, chainID int64, address, contract string, startBlock, endBlock int64, page, offset int) ([]Transaction, error) {
 	return c.list(ctx, chainID, "tokentx", url.Values{"address": {address}, "contractaddress": {contract}}, startBlock, endBlock, page, offset)
 }
@@ -151,10 +140,7 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 	return rows, nil
 }
 
-// response is the shape every Etherscan endpoint answers in. The module=account
-// endpoints report failure through status/message; module=proxy reports it
-// through the JSON-RPC-style error object; coverage's block lookup can see
-// either. Absent fields simply stay zero, so one struct decodes all of them.
+// module=account fails through status/message, module=proxy through a JSON-RPC error object; one struct decodes both.
 type response struct {
 	Status  string          `json:"status"`
 	Message string          `json:"message"`
@@ -165,9 +151,7 @@ type response struct {
 	} `json:"error"`
 }
 
-// notOKError maps a NOTOK envelope onto the typed errors. A detail that fails
-// to decode is joined to the provider error rather than dropped; an absent
-// result is not a decode failure. The API key never appears in these messages.
+// A detail that fails to decode is joined, not dropped; the API key never appears here.
 func notOKError(action, message string, result json.RawMessage) error {
 	var detail string
 	var decodeErr error

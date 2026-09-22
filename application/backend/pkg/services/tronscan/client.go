@@ -1,7 +1,3 @@
-// Package tronscan is a thin client for the public Tronscan API
-// (https://docs.tronscan.org). It serves the wallet history sync's two Tron
-// streams: TRC20 transfer events and native TRX transfers. Transport concerns
-// only — rate limiting, auth header, decoding; no wallet or ledger knowledge.
 package tronscan
 
 import (
@@ -21,8 +17,6 @@ import (
 
 const DefaultBaseURL = "https://apilist.tronscanapi.com"
 
-// apiKeyHeader is Tronscan's auth header. The key raises rate limits; requests
-// work without one.
 const apiKeyHeader = "TRON-PRO-API-KEY"
 
 var ErrRateLimited = errors.New("tronscan: rate limited")
@@ -33,9 +27,7 @@ type Client struct {
 	http    *http.Client
 }
 
-// NewClient builds a Tronscan client. baseURL "" means the public endpoint;
-// rps <= 0 disables client-side rate limiting; base nil uses
-// http.DefaultTransport.
+// baseURL "" means the public endpoint; rps <= 0 disables limiting; a nil base uses http.DefaultTransport.
 func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
@@ -50,14 +42,11 @@ func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Cli
 	}
 }
 
-// TokenInfo is the embedded token metadata of a TRC20 transfer row.
 type TokenInfo struct {
 	TokenDecimal int `json:"tokenDecimal"`
 }
 
-// FlexBool is a JSON boolean that Tronscan spells inconsistently: the same
-// deployment answers "confirmed": true on one endpoint and "confirmed": 1 on
-// another, and a plain bool fails to decode every TRX-phase page.
+// Tronscan answers "confirmed": true on one endpoint and 1 on another.
 type FlexBool bool
 
 func (b *FlexBool) UnmarshalJSON(data []byte) error {
@@ -74,9 +63,7 @@ func (b *FlexBool) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("tronscan: cannot read %s as a boolean", data)
 }
 
-// reportedTotal prefers the uncapped count: Tronscan caps `total` at 10000 and
-// reports the true figure in `rangeTotal`. Under-reporting would let
-// verifyWalkCoverage mark an unread wallet 'completed' and hand it to the sweep.
+// Tronscan caps total at 10000; under-reporting would let verifyWalkCoverage complete an unread wallet.
 func reportedTotal(total, rangeTotal int64) int64 {
 	if rangeTotal > total {
 		return rangeTotal
@@ -84,7 +71,6 @@ func reportedTotal(total, rangeTotal int64) int64 {
 	return total
 }
 
-// TRC20Transfer is one row of /api/token_trc20/transfers.
 type TRC20Transfer struct {
 	TransactionID   string    `json:"transaction_id"`
 	Block           int64     `json:"block"`
@@ -101,15 +87,12 @@ type TRC20Transfer struct {
 	TokenInfo       TokenInfo `json:"tokenInfo"`
 }
 
-// TRC20Page is one page of TRC20 transfers plus the window's total row count.
 type TRC20Page struct {
 	Total     int64
 	Transfers []TRC20Transfer
 }
 
-// ListTRC20Transfers returns one newest-first page of the wallet's transfers
-// for one TRC20 contract. startTS/endTS bound the window in milliseconds
-// (0 means unbounded); start is the page offset.
+// startTS and endTS are milliseconds (0 means unbounded); start is the page offset.
 func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract string, startTS, endTS int64, start, limit int) (TRC20Page, error) {
 	q := url.Values{
 		"relatedAddress":   {address},
@@ -127,9 +110,7 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 	}
 
 	var envelope struct {
-		Total int64 `json:"total"`
-		// RangeTotal is the row count that is not capped; `total` pins at 10000
-		// on busy mainnet addresses.
+		Total      int64 `json:"total"`
 		RangeTotal int64 `json:"rangeTotal"`
 		// The documented field is token_transfers; some deployments answer with data.
 		TokenTransfers []TRC20Transfer `json:"token_transfers"`
@@ -145,8 +126,7 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 	return TRC20Page{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Transfers: transfers}, nil
 }
 
-// TRXTransfer is one row of /api/transfer/trx. Older deployments name a few
-// fields differently; both spellings decode.
+// Older deployments name a few fields differently; both spellings decode.
 type TRXTransfer struct {
 	Hash           string      `json:"hash"`
 	Block          int64       `json:"block"`
@@ -165,8 +145,6 @@ type TRXTransfer struct {
 	Decimals       int         `json:"decimals"`
 }
 
-// TimestampMS returns the row timestamp in milliseconds, whichever spelling
-// the API used.
 func (t TRXTransfer) TimestampMS() int64 {
 	if t.BlockTimestamp > 0 {
 		return t.BlockTimestamp
@@ -174,7 +152,6 @@ func (t TRXTransfer) TimestampMS() int64 {
 	return t.Timestamp
 }
 
-// Sender returns the from address, whichever spelling the API used.
 func (t TRXTransfer) Sender() string {
 	if t.From != "" {
 		return t.From
@@ -182,7 +159,6 @@ func (t TRXTransfer) Sender() string {
 	return t.LegacyFrom
 }
 
-// Recipient returns the to address, whichever spelling the API used.
 func (t TRXTransfer) Recipient() string {
 	if t.To != "" {
 		return t.To
@@ -190,25 +166,17 @@ func (t TRXTransfer) Recipient() string {
 	return t.LegacyTo
 }
 
-// TransactionRow is one row of /api/transaction. Only the block number is read:
-// discovery answers WHICH blocks touched an address, and the node supplies every
-// value that reaches the ledger.
+// Only the block number is read: discovery finds which blocks, and the node supplies every ledger value.
 type TransactionRow struct {
 	Block int64 `json:"block"`
 }
 
-// TransactionPage is one page of /api/transaction plus its row count.
 type TransactionPage struct {
 	Total int64
 	Rows  []TransactionRow
 }
 
-// ListTransactions returns one page of every transaction touching the address,
-// whatever contract type. It replaces /api/transfer/trx for the native phase:
-// that endpoint reports no row count, so verifyWalkCoverage refused every
-// native walk, and it lists only TRX transfers, so a TRC-10 receive or a
-// freeze was discovered by nothing. Extra blocks are safe: importBlocks keeps
-// only transactions that touch the wallet.
+// Every contract type (TRC-10 and freezes too); extra blocks are safe, importBlocks keeps only the wallet's transactions.
 func (c *Client) ListTransactions(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TransactionPage, error) {
 	q := url.Values{
 		"address": {address},
@@ -234,14 +202,11 @@ func (c *Client) ListTransactions(ctx context.Context, address string, startTS, 
 	return TransactionPage{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Rows: envelope.Data}, nil
 }
 
-// TRXPage is one page of native TRX transfers plus the total row count.
 type TRXPage struct {
 	Total     int64
 	Transfers []TRXTransfer
 }
 
-// ListTRXTransfers returns one newest-first page of the wallet's native TRX
-// transfers. startTS/endTS bound the window in milliseconds (0 = unbounded).
 func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, endTS int64, start, limit int) (TRXPage, error) {
 	q := url.Values{
 		"address":   {address},
@@ -250,8 +215,7 @@ func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, 
 		"direction": {"0"},
 		"reverse":   {"true"},
 		"fee":       {"true"},
-		// Tronscan omits `total` unless asked, and history holds this endpoint
-		// to its own count to prove a walk covered the range.
+		// Tronscan omits total unless asked, and history needs it to prove coverage.
 		"count":      {"true"},
 		"db_version": {"1"},
 	}
@@ -264,7 +228,7 @@ func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, 
 
 	var envelope struct {
 		Total      int64         `json:"total"`
-		RangeTotal int64         `json:"rangeTotal"` // see TRC-20 note: `total` is capped
+		RangeTotal int64         `json:"rangeTotal"` // total is capped at 10000
 		Data       []TRXTransfer `json:"data"`
 	}
 	if err := c.get(ctx, "/api/transfer/trx", q, &envelope); err != nil {

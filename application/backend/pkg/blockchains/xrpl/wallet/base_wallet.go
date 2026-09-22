@@ -26,11 +26,7 @@ func (w *BaseXRPLWallet) SignTransaction(tx map[string]interface{}) (string, err
 	return txBlob, nil
 }
 
-// SDKWallet exposes the signing wallet so a caller that needs more than
-// SignTransaction returns — the canonical outbound lane needs the transaction
-// hash the SDK computes alongside the blob, which this wrapper discards — can
-// use the SAME derived key rather than re-deriving it from the path and risking
-// the two drifting apart.
+// Exposed so callers reuse this derived key rather than re-deriving it and risking drift.
 func (w *BaseXRPLWallet) SDKWallet() *xrpl_wallet.Wallet {
 	if w == nil {
 		return nil
@@ -38,8 +34,7 @@ func (w *BaseXRPLWallet) SDKWallet() *xrpl_wallet.Wallet {
 	return w.wallet
 }
 
-// FromBip32Key builds the SDK wallet from a derived private extended key. Both
-// accessors fail only for a public-only key, which nothing here derives.
+// Both accessors fail only for a public-only key, which nothing here derives.
 func FromBip32Key(key *hdkeychain.ExtendedKey) *xrpl_wallet.Wallet {
 	priv, _ := key.ECPrivKey()
 	pub, _ := key.ECPubKey()

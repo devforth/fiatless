@@ -10,14 +10,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// ManagerCreateFunc is the narrow adapter around a chain manager's
-// CreateWalletWithID method. It returns only the canonical address; routing
-// tags are handled separately because derived-account XRPL mode has none.
 type ManagerCreateFunc func(context.Context, uuid.UUID) (string, error)
 
-// ManagerAllocator performs the chain-specific deterministic derivation and
-// persistence. It uses Job.ID as the wallet row ID and recovers that row on
-// retry rather than allocating another address.
+// Job.ID is the wallet row ID, so a retry recovers that row instead of deriving another address.
 type ManagerAllocator struct {
 	networkID   uuid.UUID
 	addressType string
@@ -70,8 +65,6 @@ func (a *ManagerAllocator) Allocate(ctx context.Context, job Job) (Allocation, e
 	}, nil
 }
 
-// Registry is immutable after startup and is keyed by canonical blockchain
-// UUID, including every dynamic EVM network initialized at runtime.
 type Registry struct {
 	allocators map[uuid.UUID]*ManagerAllocator
 	types      map[uuid.UUID]string
@@ -115,9 +108,6 @@ func (r *Registry) NetworkIDs() []uuid.UUID {
 	return ids
 }
 
-// AddressTypes returns an immutable snapshot for API command validation. The
-// returned map is a copy so router/repository code cannot mutate the worker's
-// allocator registry after startup.
 func (r *Registry) AddressTypes() map[uuid.UUID]string {
 	if r == nil {
 		return map[uuid.UUID]string{}

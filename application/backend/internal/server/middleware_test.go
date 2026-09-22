@@ -11,9 +11,6 @@ import (
 	"fiatless/internal/reqctx"
 )
 
-// TestRequestIDBoundsClientChosenIDs pins the bound on a caller-supplied
-// X-Request-ID. The value is echoed in the response and stamped on every log
-// line for the request, and MaxHeaderBytes alone allows a megabyte of it.
 func TestRequestIDBoundsClientChosenIDs(t *testing.T) {
 	cases := []struct {
 		name     string

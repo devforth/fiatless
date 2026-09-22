@@ -15,17 +15,12 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// The alert definitions and the runbook they point at. Repository-owned
-// reference configuration: nothing here deploys a monitoring platform or
-// claims one exists.
 const (
 	alertRulesPath = "../../../../docs/runbooks/lane-backlog-alerts.yml"
 	runbookDir     = "../../../../docs/runbooks"
 )
 
-// requiredAlertDomains is the U9 list. Each entry names a metric that must
-// appear in at least one rule, so "we ship alerts" cannot quietly mean "we ship
-// alerts for four of the seven things that can stop money moving".
+// Each metric must appear in at least one alert rule.
 var requiredAlertDomains = map[string]string{
 	"scanner":        "fiatless_chain_sync_checkpoint_age_seconds",
 	"history":        "fiatless_wallet_history_sync",
@@ -49,13 +44,6 @@ type alertRuleFile struct {
 	} `yaml:"groups"`
 }
 
-// TestAlertRulesFireOnMetricsThisBuildActuallyExports.
-//
-// An alert on a metric that is never exported, or on a label value no row can
-// ever hold, is silent forever — and a silent alert is worse than none,
-// because it reports that someone is watching. This test refuses all three
-// ways of getting there: an unexported metric, an impossible label value, and
-// a runbook link that goes nowhere.
 func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 	cleanup, err := testutil.StartSharedPostgres()
 	if err != nil {
@@ -115,10 +103,6 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 	if rulesChecked == 0 {
 		t.Fatal("no alert rules were checked; this test would pass vacuously")
 	}
-	// The runbook's own queries — the dashboard panels and the diagnostics an
-	// operator is told to run — are held to the same standard. A panel on a
-	// metric that does not exist renders an empty graph, which reads as "no
-	// problem".
 	runbook, err := os.ReadFile(filepath.Join(runbookDir, "lane-backlog-alerts.md"))
 	if err != nil {
 		t.Fatalf("read runbook: %v", err)
@@ -148,9 +132,6 @@ func loadAlertRules(t *testing.T) alertRuleFile {
 	return rules
 }
 
-// assertRunbookResolves requires the link to name a file that exists and, when
-// it carries a fragment, a heading in that file. A runbook link that 404s is
-// found at 3am by the person who needed it.
 func assertRunbookResolves(t *testing.T, alert, link string) {
 	t.Helper()
 	if link == "" {
@@ -178,8 +159,6 @@ func assertRunbookResolves(t *testing.T, alert, link string) {
 	t.Errorf("%s: runbook %s has no section anchored #%s", alert, path, fragment)
 }
 
-// headingAnchor renders a markdown heading the way a viewer links to it:
-// lowercase, spaces to hyphens, punctuation dropped.
 func headingAnchor(line string) string {
 	text := strings.ToLower(strings.TrimSpace(strings.TrimLeft(line, "#")))
 	var anchor strings.Builder
@@ -194,10 +173,6 @@ func headingAnchor(line string) string {
 	return anchor.String()
 }
 
-// assertLabelValuesArePossible checks a matcher's values against the database's
-// own CHECK constraints. A rule on status="operator-attention" when the column
-// admits only 'operator_attention' is silent forever, and looks exactly like a
-// rule that is simply not firing.
 func assertLabelValuesArePossible(t *testing.T, db *gorm.DB, alert, metric string, matchers [][]string) {
 	t.Helper()
 	table := stateQueryTable(metric)
@@ -220,8 +195,6 @@ func assertLabelValuesArePossible(t *testing.T, db *gorm.DB, alert, metric strin
 	}
 }
 
-// stateQueryTable resolves a metric back to the table its grouped count reads,
-// so the label values can be checked against that table's constraints.
 func stateQueryTable(metric string) string {
 	from := regexp.MustCompile(`(?i)FROM\s+([a-z_]+)`)
 	for _, query := range metricsStateQueries {
@@ -251,9 +224,6 @@ func checkConstraintText(t *testing.T, db *gorm.DB, table string) string {
 	return strings.Join(definitions, " ")
 }
 
-// exportedMetricNames is what this build can actually emit: the declared
-// grouped state counts, plus every series a real scrape produces against a
-// database seeded with a scanner checkpoint and a lane heartbeat.
 func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	t.Helper()
 

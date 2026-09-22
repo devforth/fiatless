@@ -12,25 +12,18 @@ func GetFunctionSelector(signature string) []byte {
 	return crypto.Keccak256([]byte(signature))[:4]
 }
 
-// RespondWithJSON marshals payload and writes it with the given status. It
-// buffers the body BEFORE writing the status, so an encode failure returns an
-// error with no bytes on the wire (the caller can still produce a clean 500). A
-// post-header write failure is returned too, but at that point the status is
-// already sent so callers must treat it as log-only.
+// Encodes before writing the status, so an encode error leaves nothing on the wire; a later write error is log-only.
 func RespondWithJSON(w http.ResponseWriter, code int, payload any) error {
 	buf, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("encode response: %w", err) // headers not yet written
+		return fmt.Errorf("encode response: %w", err)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_, err = w.Write(buf)
-	return err // write failure is log-only; status already sent
+	return err
 }
 
-// RespondWithError writes the shared error body: a safe message plus the
-// request ID. The encode error is ignored: nothing useful is left to do once
-// an error response itself fails to serialize.
 func RespondWithError(w http.ResponseWriter, code int, message, requestID string) {
 	_ = RespondWithJSON(w, code, map[string]string{
 		"error":      message,

@@ -8,9 +8,6 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-// TestAPIKeyInterceptorAttachesHeader verifies the interceptor puts the key on
-// the outgoing gRPC metadata under TRON-PRO-API-KEY, which is what TronGrid
-// authenticates against.
 func TestAPIKeyInterceptorAttachesHeader(t *testing.T) {
 	var seen metadata.MD
 	invoker := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, opts ...grpc.CallOption) error {
@@ -29,8 +26,6 @@ func TestAPIKeyInterceptorAttachesHeader(t *testing.T) {
 	}
 }
 
-// TestAPIKeyInterceptorPreservesExistingMetadata ensures the key is appended,
-// not substituted for, any metadata a caller already set on the context.
 func TestAPIKeyInterceptorPreservesExistingMetadata(t *testing.T) {
 	var seen metadata.MD
 	invoker := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, opts ...grpc.CallOption) error {

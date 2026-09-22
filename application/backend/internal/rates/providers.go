@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// Provider clients supply request timeouts and rate limiting. Fetch performs
-// sequential requests; a nonempty Coinranking Fetch costs one API call.
 type httpRateProvider struct {
 	name   string
 	client *http.Client
@@ -46,15 +44,10 @@ func (p *httpRateProvider) Name() string { return p.name }
 var krakenUSDInstrument = regexp.MustCompile(`^[A-Z0-9]{2,24}USD$`)
 var bitfinexUSDInstrument = regexp.MustCompile(`^t[A-Z0-9]{2,24}:?USD$`)
 
-// Bitstamp and Gemini both name a market by its lowercase pair (btcusd), so
-// they share one pattern. The case difference alone keeps a Kraken or Bitfinex
-// mapping from being accepted under a Bitstamp or Gemini identity.
+// Bitstamp and Gemini spell pairs lowercase; the case keeps Kraken and Bitfinex mappings out.
 var lowercaseUSDInstrument = regexp.MustCompile(`^[a-z0-9]{2,24}usd$`)
 var coinrankingInstrument = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// ValidInstrument reports whether instrument has the shape provider's adapter
-// fetches. POST /api/v1/coins asks this before storing a rate_sources mapping,
-// so one the collector would silently drop is refused at the door instead.
 func ValidInstrument(provider, instrument string) bool {
 	switch provider {
 	case "kraken":
@@ -69,8 +62,7 @@ func ValidInstrument(provider, instrument string) bool {
 	return false
 }
 
-// errNoRecentTrade marks a dormant market: the venue answered correctly and had
-// no trade to report. That is an absence of evidence, not a provider failure.
+// A dormant market: absence of evidence, not a provider failure.
 var errNoRecentTrade = errors.New("no recent trade")
 
 func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observation, error) {
@@ -103,8 +95,6 @@ func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observa
 		}
 		if err != nil {
 			fetchErr = err
-			// Stop immediately on provider throttling instead of spending the
-			// remaining pair requests against an unavailable endpoint.
 			if providerErr, ok := err.(*ProviderError); ok &&
 				(providerErr.Code == "rate_limited" || providerErr.RetryAfter > 0) {
 				return observations, err
@@ -116,9 +106,7 @@ func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observa
 	return observations, fetchErr
 }
 
-// fetchTrade routes one pair request to the venue that owns the mapping. An
-// unrecognised name fails closed: fetching it from whichever endpoint happens
-// to sit in an else branch would file another exchange's price under its name.
+// An unknown name fails closed; an else branch would file another venue's price under it.
 func (p *httpRateProvider) fetchTrade(ctx context.Context, asset Asset) (Observation, error) {
 	switch p.name {
 	case "kraken":
@@ -201,8 +189,7 @@ func (p *httpRateProvider) fetchBitfinexTrade(ctx context.Context, asset Asset) 
 	return p.observation(asset.CoinCode, asset.Instrument, trades[0][3], &updated, received)
 }
 
-// fetchBitstampTrade asks for the last hour only, so a dormant market answers
-// with an empty array instead of handing back a price hours out of date.
+// Last hour only, so a dormant market answers empty rather than with a stale price.
 func (p *httpRateProvider) fetchBitstampTrade(ctx context.Context, asset Asset) (Observation, error) {
 	var trades []struct {
 		Date  json.RawMessage `json:"date"`
@@ -222,9 +209,7 @@ func (p *httpRateProvider) fetchBitstampTrade(ctx context.Context, asset Asset) 
 	return p.observation(asset.CoinCode, asset.Instrument, trades[0].Price, &updated, received)
 }
 
-// fetchGeminiTrade takes the newest trade whatever its age: Gemini has no
-// time window on this endpoint. An old trade is recorded with its real source
-// time, which the freshness policy then rejects on its own merits.
+// Gemini has no time window here; an old trade keeps its real time and freshness rejects it.
 func (p *httpRateProvider) fetchGeminiTrade(ctx context.Context, asset Asset) (Observation, error) {
 	var trades []struct {
 		TimestampMS json.RawMessage `json:"timestampms"`
@@ -244,10 +229,7 @@ func (p *httpRateProvider) fetchGeminiTrade(ctx context.Context, asset Asset) (O
 	return p.observation(asset.CoinCode, asset.Instrument, trades[0].Price, &updated, received)
 }
 
-// unquoteJSONString unwraps Bitstamp's quoted unix seconds at its own call
-// site. tradeTimestamp therefore stays strict about the bare JSON numbers
-// Kraken and Bitfinex send, and Bitstamp stays strict about its quoted form:
-// anything that is not a JSON string yields nil, which tradeTimestamp rejects.
+// Bitstamp quotes its unix seconds; unwrap here so tradeTimestamp stays strict for everyone else.
 func unquoteJSONString(raw json.RawMessage) json.RawMessage {
 	var text string
 	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &text) != nil {
@@ -289,8 +271,7 @@ func (p *httpRateProvider) fetchCoinranking(ctx context.Context, assets []Asset)
 			return nil, &ProviderError{Code: "invalid_response"}
 		}
 		seen[coin.UUID] = true
-		// The batch schema has no price timestamp. listedAt is the date of
-		// listing, not the observation time; retain unknown freshness as nil.
+		// Coinranking has no price timestamp (listedAt is the listing date), so freshness stays unknown.
 		observation, err := p.observation(asset.CoinCode, coin.UUID, coin.Price, nil, received)
 		if err != nil {
 			fetchErr = err

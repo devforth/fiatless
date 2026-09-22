@@ -27,11 +27,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// testutilDB is the shared alias the ops tests use for a migrated database.
 func testutilDB(t *testing.T) *gorm.DB { return testutil.NewPostgresDB(t) }
 
-// haltedCheckpoint seeds a chain whose canonical scanner has halted, and
-// returns the checkpoint id.
 func haltedCheckpoint(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
@@ -47,9 +44,6 @@ func haltedCheckpoint(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 		VALUES (?, ?, 'halt recovery test', 'TRX', ?)`,
 		blockchainID, chainID, string(models.TronTestnetNile))
 
-	// The real provisioning path, not hand-rolled rows: it writes the asset
-	// allowlist revision the checkpoint's foreign key requires, and admits and
-	// adopts it in one transaction.
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "tron", Reference: "0x2b6653dc",
 		NativeDecimals: 6, RequiredConfirmations: 1,
@@ -109,8 +103,6 @@ func TestClearHaltReturnsAChainToServiceWithAuditEvidence(t *testing.T) {
 		t.Fatal("the halt was not cleared")
 	}
 
-	// The evidence must name the operator, the reason, and the halt that was
-	// discarded — a bare "someone cleared it" is not an audit trail.
 	var audited int64
 	if err := db.Raw(`
 		SELECT count(*) FROM audit_events
@@ -159,8 +151,7 @@ func TestClearHaltRefusesWhenThereIsNothingToClear(t *testing.T) {
 func TestClearHaltRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	checkpointID, _ := haltedCheckpoint(t, db)
-	// A generous lease: a short one can expire while the test is being set up
-	// under parallel runs, which would turn a real refusal into a flake.
+	// A generous lease: a short one can expire during setup under parallel runs and turn a refusal into a flake.
 	testutil.MustExec(t, db, `
 		UPDATE chain_sync_checkpoints
 		   SET lease_owner = 'fiatless-tron', lease_acquired_at = clock_timestamp(),
@@ -201,9 +192,6 @@ func TestClearHaltRequiresAnAccountableOperatorAndReason(t *testing.T) {
 	}
 }
 
-// TestClearedHaltIsClaimableAgain closes the loop the DoD asks for: the point
-// of clearing is that the scanner can pick the chain up, and the scanner's own
-// claim predicate excludes halted rows.
 func TestClearedHaltIsClaimableAgain(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	checkpointID, _ := haltedCheckpoint(t, db)

@@ -27,10 +27,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// TestConnectLoggerNeverPrintsBoundParameters pins the three properties of the
-// logger Connect installs: a failing statement is logged through the process
-// logger at ERROR, without its bound parameters, and a record-not-found miss is
-// not logged at all.
+// Also: a failure logs at ERROR, and a record-not-found miss is not logged at all.
 func TestConnectLoggerNeverPrintsBoundParameters(t *testing.T) {
 	dsn := testutil.PostgresRoleDSN(t, testutil.NewPostgresDB(t), testutil.PostgresRuntimeRole)
 
@@ -49,7 +46,6 @@ func TestConnectLoggerNeverPrintsBoundParameters(t *testing.T) {
 		}
 	})
 
-	// A statement the database refuses, carrying a distinctive bound value.
 	const txHash = "0xfeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedface"
 	if err := handle.Exec("INSERT INTO no_such_table (tx_hash) VALUES (?)", txHash).Error; err == nil {
 		t.Fatal("the insert into a missing table did not fail")
@@ -62,7 +58,6 @@ func TestConnectLoggerNeverPrintsBoundParameters(t *testing.T) {
 		t.Fatalf("bound parameter was interpolated into the log: %q", logged)
 	}
 
-	// A miss is an ordinary outcome, not an error worth a line.
 	logs.Reset()
 	var row struct{ N int }
 	err = handle.Table("task_health").Select("run_count AS n").

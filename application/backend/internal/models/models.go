@@ -10,8 +10,7 @@ import (
 	"gorm.io/datatypes"
 )
 
-// The domain value types live in pkg/blockchains/kernel so pkg/ can reference
-// them without importing internal/; they are re-exported here as aliases.
+// Aliases: the types live in kernel so pkg/ can use them without importing internal/.
 type (
 	TokenType         = kernel.TokenType
 	BlockchainNetwork = kernel.BlockchainNetwork
@@ -49,12 +48,7 @@ const (
 	XRPLMainnet            = kernel.XRPLMainnet
 )
 
-//**** SQL Models ****//
-
-// Coin is the logical asset identity (e.g. USDT). Display metadata lives here
-// once; the per-network deployments live in Tokens, which share this Coin's ID
-// via Token.CoinID. External systems use Coin.ID as the stable cross-chain
-// asset identifier.
+// Coin is the cross-chain asset (e.g. USDT); external systems key on Coin.ID.
 type Coin struct {
 	ID        uuid.UUID `gorm:"type:uuid;primary_key"`
 	Code      string    `gorm:"uniqueIndex"`
@@ -68,8 +62,7 @@ type Coin struct {
 	Tokens    []Token `gorm:"foreignKey:CoinID"`
 }
 
-// Chain is the logical blockchain family (e.g. Tron); the concrete networks
-// are Blockchain rows pointing back via Blockchain.ChainID.
+// Chain is a family (e.g. Tron); its networks are Blockchain rows.
 type Chain struct {
 	ID           uuid.UUID `gorm:"type:uuid;primary_key"`
 	Code         string    `gorm:"uniqueIndex"`
@@ -100,8 +93,7 @@ type Token struct {
 	Coin            Coin       `gorm:"foreignKey:CoinID"`
 }
 
-// Blockchain is a concrete network of a Chain (e.g. Tron MAINNET). ChainID
-// links it to its logical parent; see Chain for the naming distinction.
+// Blockchain is one network of a Chain (e.g. Tron MAINNET).
 type Blockchain struct {
 	ID          uuid.UUID `gorm:"type:uuid;primary_key"`
 	ChainID     uuid.UUID `gorm:"type:uuid"`

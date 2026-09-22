@@ -196,16 +196,6 @@ func mustParseExactAmount(value string) ExactAmount {
 	return amount
 }
 
-// TestExactAmountArithmeticScalesEitherOperand pins align()'s two arms.
-//
-// Every fixture in this file until now put the finer-grained amount SECOND, so
-// `delta` at amount.go:289 was zero in all four call sites and the statement
-// that scales the right operand never ran. Deleting it left the suite green
-// while Add("0.005", "1.25") returned 0.130 instead of 1.255.
-//
-// The value assertions are the point, not the symmetry: a mirror alone is
-// blind to min->max at amount.go:283, where both orders return the same wrong
-// answer.
 func TestExactAmountArithmeticScalesEitherOperand(t *testing.T) {
 	t.Parallel()
 
@@ -244,8 +234,6 @@ func TestExactAmountArithmeticScalesEitherOperand(t *testing.T) {
 				t.Fatalf("%s - %s = %s, want %s", test.left, test.right, got, test.differe)
 			}
 
-			// Addition commutes; subtraction anti-commutes. Both readings must
-			// hold whichever operand carried the finer exponent.
 			mirror, err := right.Add(left)
 			if err != nil {
 				t.Fatalf("%s + %s: %v", test.right, test.left, err)
@@ -266,25 +254,16 @@ func TestExactAmountArithmeticScalesEitherOperand(t *testing.T) {
 	}
 }
 
-// TestExactAmountBoundsAdmitTheLimitAndRefuseOneBeyond pins every `> max` and
-// `< -max` guard in this file AT its limit.
-//
-// Without a value exactly on the bound, `>` and `>=` are indistinguishable: the
-// suite had fixtures either side of all nine guards and none on them, so every
-// one of those comparisons could be loosened by a character and stay green.
-// Each row names the guard it holds.
 func TestExactAmountBoundsAdmitTheLimitAndRefuseOneBeyond(t *testing.T) {
 	t.Parallel()
 
-	const scale = maxAmountScale // 256
+	const scale = maxAmountScale
 	digitsAtLimit := strings.Repeat("9", maxAmountDigits)
 	digitsOverLimit := strings.Repeat("9", maxAmountDigits+1)
 
 	t.Run("NewExactAmount exponent bounds", func(t *testing.T) {
 		t.Parallel()
-		// amount.go:57 -- `exponent < -maxAmountScale || exponent > maxAmountScale`.
-		// The positive limit needs a zero coefficient: a non-zero one normalizes
-		// by pow10(256) and is then refused by the digit guard instead.
+		// The positive limit needs a zero coefficient: a non-zero one is refused by the digit guard first.
 		if _, err := NewExactAmount(big.NewInt(1), -scale); err != nil {
 			t.Fatalf("exponent -%d is the limit and must be admitted: %v", scale, err)
 		}
@@ -301,7 +280,6 @@ func TestExactAmountBoundsAdmitTheLimitAndRefuseOneBeyond(t *testing.T) {
 
 	t.Run("NewExactAmount digit bound", func(t *testing.T) {
 		t.Parallel()
-		// amount.go:82 -- `len(...) > maxAmountDigits` on the normalized value.
 		atLimit, ok := new(big.Int).SetString(digitsAtLimit, 10)
 		if !ok {
 			t.Fatal("fixture is not a number")
@@ -317,16 +295,13 @@ func TestExactAmountBoundsAdmitTheLimitAndRefuseOneBeyond(t *testing.T) {
 
 	t.Run("ParseExactAmount digit and scale bounds", func(t *testing.T) {
 		t.Parallel()
-		// amount.go:98 -- the digit guard on the parsed text.
 		if _, err := ParseExactAmount(digitsAtLimit); err != nil {
 			t.Fatalf("parsing %d digits must succeed: %v", maxAmountDigits, err)
 		}
 		if _, err := ParseExactAmount(digitsOverLimit); !errors.Is(err, ErrAmountTooLarge) {
 			t.Fatalf("parsing %d digits = %v, want ErrAmountTooLarge", maxAmountDigits+1, err)
 		}
-		// amount.go:120 -- the scale guard, reachable at the bound only through
-		// scientific notation: a literal 0.000…1 carries 257 digits and is
-		// refused by the guard above before this one is reached.
+		// Only scientific notation reaches the scale bound: a literal 0.000…1 has 257 digits.
 		for _, admitted := range []string{"1e-256", "0e256"} {
 			if _, err := ParseExactAmount(admitted); err != nil {
 				t.Fatalf("%s sits on the scale limit and must be admitted: %v", admitted, err)
@@ -341,14 +316,12 @@ func TestExactAmountBoundsAdmitTheLimitAndRefuseOneBeyond(t *testing.T) {
 
 	t.Run("AtomicUnits scale and digit bounds", func(t *testing.T) {
 		t.Parallel()
-		// amount.go:186 -- `scale > maxAmountScale`, where scale = exponent+decimals.
 		if _, err := mustParseExactAmount("0").AtomicUnits(scale); err != nil {
 			t.Fatalf("scale %d is the limit and must be admitted: %v", scale, err)
 		}
 		if _, err := mustParseExactAmount("0").AtomicUnits(scale + 1); !errors.Is(err, ErrAmountTooLarge) {
 			t.Fatalf("scale %d = %v, want ErrAmountTooLarge", scale+1, err)
 		}
-		// amount.go:192 -- the digit guard after scaling.
 		if _, err := mustParseExactAmount("1e255").AtomicUnits(0); err != nil {
 			t.Fatalf("256 digits after scaling must be admitted: %v", err)
 		}
@@ -356,7 +329,6 @@ func TestExactAmountBoundsAdmitTheLimitAndRefuseOneBeyond(t *testing.T) {
 
 	t.Run("ExactAmountFromAtomic decimals bound", func(t *testing.T) {
 		t.Parallel()
-		// amount.go:201 -- `decimals > maxAmountScale`.
 		if _, err := ExactAmountFromAtomic(big.NewInt(1), scale); err != nil {
 			t.Fatalf("decimals %d is the limit and must be admitted: %v", scale, err)
 		}

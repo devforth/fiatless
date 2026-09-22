@@ -7,8 +7,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// CanonicalHeaderAtHash reads and validates fee-planning header evidence at
-// one exact canonical position/hash pair.
 func (c *EthereumClient) CanonicalHeaderAtHash(
 	ctx context.Context,
 	hash common.Hash,

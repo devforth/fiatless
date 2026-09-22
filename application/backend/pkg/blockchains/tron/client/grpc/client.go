@@ -16,12 +16,8 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-// callTimeout bounds each helper RPC beneath the caller's own deadline, so a
-// hung node can't block a withdrawal/scan goroutine indefinitely.
 const callTimeout = 30 * time.Second
 
-// apiKeyHeader is the gRPC metadata key TronGrid (and compatible authenticated
-// endpoints) require for API access.
 const apiKeyHeader = "TRON-PRO-API-KEY"
 
 func (c *TronClient) GetRawClient() api_tronpb.WalletClient {
@@ -33,10 +29,7 @@ type TronClient struct {
 	conn   *grpc.ClientConn
 }
 
-// NewTronClient dials the Tron gRPC node, encrypted with the system roots when
-// useTLS is set and plaintext otherwise (public TronGrid :50051 is plaintext).
-// A non-empty apiKey is attached to every call as TRON-PRO-API-KEY metadata
-// and never logged.
+// Plaintext unless useTLS (public TronGrid :50051 is plaintext); the API key is never logged.
 func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*TronClient, error) {
 	rateLimiter := grpcclient.NewRateLimitedInterceptor(rps)
 
@@ -60,7 +53,6 @@ func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*Tr
 	return &TronClient{client: client, conn: conn}, nil
 }
 
-// apiKeyInterceptor attaches the TRON-PRO-API-KEY header to every unary call.
 func apiKeyInterceptor(apiKey string) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		ctx = metadata.AppendToOutgoingContext(ctx, apiKeyHeader, apiKey)
@@ -92,9 +84,7 @@ func (c *TronClient) Close() error {
 	return c.conn.Close()
 }
 
-// The helpers below build one request and issue one RPC. Each derives its
-// per-call timeout from the caller's context, so a shutdown or a lane deadline
-// reaches the node call; do not add context-less forms.
+// Each helper derives its timeout from the caller's context; do not add context-less forms.
 
 func (c *TronClient) TransferContext(ctx context.Context, from, to *address.TronAddress, amount int64) (*api_tronpb.TransactionExtention, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -119,13 +109,7 @@ func (c *TronClient) TriggerContractContext(ctx context.Context, owner, contract
 	})
 }
 
-// TriggerConstantContractContext runs a contract call on the node without
-// building a transaction: the node executes it and reports the energy it used
-// and the ABI result. TriggerContractContext does neither for a non-constant
-// method -- java-tron only assembles the transaction there -- so an estimate or
-// a read that travels it gets energy_used 0 and no result. Measured on Nile,
-// 2026-09-14, for the same TRC-20 transfer: 0 through TriggerContract, 13045
-// through TriggerConstantContract.
+// Estimates and reads must use this: TriggerContract only assembles a transaction and reports energy_used 0.
 func (c *TronClient) TriggerConstantContractContext(ctx context.Context, owner, contract *address.TronAddress, data string) (*api_tronpb.TransactionExtention, error) {
 	dataBytes, _ := hex.DecodeString(data)
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)

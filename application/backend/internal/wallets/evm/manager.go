@@ -12,10 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// WalletManager is the EVM wallet manager (Ethereum, BSC and dynamic chains). The
-// generic core.Manager (embedded) provides wallet/address/index behavior; this
-// type adds the EVM-specific surface the routes and block-scan tasks use: the eth
-// client, the blockchain id, and balance lookups.
 type WalletManager struct {
 	*core.Manager[*eth_wallet.EthereumWallet]
 	EthClient    *ethereum.EthClient

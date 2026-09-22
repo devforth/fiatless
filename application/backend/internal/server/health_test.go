@@ -60,9 +60,6 @@ func TestHealthRoutes(t *testing.T) {
 	}
 }
 
-// TestReadinessDistinguishesStartingFromDegraded is the contract the operator
-// interface rests on: both answers withhold traffic, and both say which one it
-// is and which check decided. A single "not ready" string cannot be paged on.
 func TestReadinessDistinguishesStartingFromDegraded(t *testing.T) {
 	tests := []struct {
 		name       string

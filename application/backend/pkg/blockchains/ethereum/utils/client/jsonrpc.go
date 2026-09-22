@@ -24,19 +24,13 @@ type EthereumClient struct {
 	rateTransport *httpclient.RateLimitedTransport
 }
 
-// RPCTransportError preserves the underlying error for errors.Is/errors.As but
-// keeps Error() free of the configured endpoint. Provider URLs frequently
-// contain credential-bearing paths or query parameters.
+// Error() never shows the endpoint: provider URLs often carry credentials.
 type RPCTransportError struct {
 	cause error
 }
 
 var ErrInvalidRestrictedRPCEndpoint = errors.New("ethereum restricted RPC endpoint is invalid")
 
-// RPCRuntimeTransportError is the shared redaction boundary for every method
-// using a restricted dynamic RPC endpoint. The underlying error remains
-// available to errors.Is/errors.As, while ordinary logs never receive the
-// credential-bearing endpoint or provider response body.
 type RPCRuntimeTransportError struct {
 	cause error
 }
@@ -60,17 +54,12 @@ func (e *restrictedRPCStatusError) Error() string {
 	return "ethereum restricted RPC returned a non-success HTTP status"
 }
 
-// HTTPStatusCode exposes the status without the endpoint or body, so a
-// caller can tell a method the provider refuses outright (403/404/405) from
-// a request that failed. The canonical source reads it through errors.As.
+// The status without endpoint or body, so a caller can tell a refused method (403/404/405) from a failed request.
 func (e *restrictedRPCStatusError) HTTPStatusCode() int {
 	return e.statusCode
 }
 
-// restrictedRPCEndpointTransport keeps the real endpoint below net/http's
-// public error boundary. go-ethereum builds requests against a credential-free
-// placeholder, this transport clones and rewrites them only for the validated
-// dial, and every transport/status error is replaced before returning upward.
+// go-ethereum only sees a placeholder URL; the real endpoint lives here, below net/http's error formatting.
 type restrictedRPCEndpointTransport struct {
 	endpoint *url.URL
 	base     http.RoundTripper
@@ -108,10 +97,7 @@ func (e *RPCTransportError) Unwrap() error {
 	return e.cause
 }
 
-// NewRestrictedEthereumClient keeps the real endpoint below the public error
-// boundary, enforces a connection-time DNS policy, disables environment
-// proxies and refuses redirects. WebSocket endpoints are unsupported: this
-// HTTP transport cannot apply its resolved-IP guarantee to a WS dialer.
+// HTTP only: a WebSocket dialer would bypass the resolved-IP guard.
 func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) (*EthereumClient, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" ||
@@ -127,8 +113,7 @@ func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) 
 		},
 		CheckRedirect: httpclient.RefuseRedirect,
 	}
-	// The real URL is held only by restrictedRPCEndpointTransport. net/http and
-	// go-ethereum therefore format all outer errors with this inert placeholder.
+	// Only restrictedRPCEndpointTransport holds the real URL, so outer errors format this inert placeholder.
 	rpcClient, err := rpc.DialOptions(
 		context.Background(), "http://restricted-rpc.invalid", rpc.WithHTTPClient(httpClient),
 	)
@@ -146,7 +131,6 @@ func (c *EthereumClient) BlockNumber(ctx context.Context) (uint64, error) {
 	return c.ethClient.BlockNumber(ctx)
 }
 
-// Client returns the underlying ethclient for direct use
 func (c *EthereumClient) Client() *ethclient.Client {
 	return c.ethClient
 }
@@ -155,7 +139,7 @@ func (c *EthereumClient) GetBalance(ctx context.Context, address address.Ethereu
 	result := models.EthereumWalletBalance{}
 
 	if includeETH {
-		balance, err := c.ethClient.BalanceAt(ctx, address, nil) // nil for latest block
+		balance, err := c.ethClient.BalanceAt(ctx, address, nil)
 		if err != nil {
 			return models.EthereumWalletBalance{}, fmt.Errorf("failed to get ETH balance: %w", err)
 		}
@@ -182,7 +166,6 @@ func (c *EthereumClient) GetBalance(ctx context.Context, address address.Ethereu
 	return result, nil
 }
 
-// getERC20Balance gets the balance of an ERC20 token for a specific address
 func (c *EthereumClient) getERC20Balance(ctx context.Context, address address.EthereumAddress, tokenAddress address.EthereumAddress) (big.Int, error) {
 	contract, err := contract.NewERC20Contract(c.ethClient, tokenAddress)
 	if err != nil {
@@ -236,7 +219,6 @@ func (c *EthereumClient) GetDecimals(ctx context.Context, tokenAddress address.E
 	return decimalsValue, nil
 }
 
-// Close closes the RPC client connection
 func (c *EthereumClient) Close() {
 	if c.rpcClient != nil {
 		c.rpcClient.Close()

@@ -14,12 +14,9 @@ import (
 
 const maxOutboundTransactionBytes = 1 << 20
 
-// ErrInvalidOutboundTransaction means the caller did not provide one canonical
-// EVM transaction encoding. It is detected before any network request.
 var ErrInvalidOutboundTransaction = errors.New("invalid outbound EVM transaction")
 
-// OutboundRPCError keeps provider responses and transport details out of
-// ordinary logs while retaining the cause for deliberate classification.
+// Keeps provider responses out of logs while retaining the cause for classification.
 type OutboundRPCError struct{ cause error }
 
 func (e *OutboundRPCError) Error() string { return "ethereum outbound RPC request failed" }
@@ -79,10 +76,7 @@ func (c *EthereumClient) SuggestGasTipCap(ctx context.Context) (*big.Int, error)
 	return tip, nil
 }
 
-// TransactionByHash looks up the exact transaction already committed in a
-// signed intent. Reconciliation uses it before considering an exact-byte
-// rebroadcast, so provider failures remain distinguishable from a true
-// ethereum.NotFound result without leaking provider details through Error().
+// A provider failure must stay distinguishable from a true ethereum.NotFound.
 func (c *EthereumClient) TransactionByHash(
 	ctx context.Context,
 	hash common.Hash,
@@ -98,9 +92,7 @@ func (c *EthereumClient) TransactionByHash(
 	return transaction, pending, nil
 }
 
-// SendRawTransaction submits the exact canonical bytes already committed in a
-// signed_transaction_intent. The provider must return the locally derived hash;
-// any error or mismatch remains an ambiguous outcome for reconciliation.
+// The provider must return the locally derived hash; any error or mismatch stays ambiguous for reconciliation.
 func (c *EthereumClient) SendRawTransaction(ctx context.Context, wire []byte) (common.Hash, error) {
 	if c == nil || c.rpcClient == nil {
 		return common.Hash{}, ErrUninitialized

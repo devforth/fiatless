@@ -9,8 +9,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// auditEntry is one operator action, as recorded in audit_events; every
-// action in this package writes one.
 type auditEntry struct {
 	Operator   string
 	Action     string
@@ -45,8 +43,7 @@ func recordAuditTx(tx *gorm.DB, entry auditEntry) (uuid.UUID, error) {
 	}
 
 	id := uuid.New()
-	// occurred_at comes from the database clock; an app clock that drifts
-	// would reorder the audit trail.
+	// Database clock: a drifting app clock would reorder the audit trail.
 	result := tx.Exec(`
 		INSERT INTO audit_events (
 			id, actor_type, actor_id, action, target_type, target_id,

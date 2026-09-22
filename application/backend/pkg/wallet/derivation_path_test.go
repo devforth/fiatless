@@ -10,18 +10,7 @@ import (
 	"github.com/tyler-smith/go-bip39"
 )
 
-// TestGetDerivationPathSpelling pins the exact path string every chain records.
-//
-// The path a wallet manager reports is written into a chain_signer_bindings
-// row, and that row is immutable: a change to any spelling below changes which
-// addresses this deployment claims to own, and no migration undoes it. So these
-// are not preferences — they are what has already been written.
-//
-// The Tron manager used to hand-write "m/44'/195'/0'/0/%d" as a format string
-// instead of asking its generator, the way its Solana sibling warns against.
-// This test is what proved the hand-written string and the generator agreed
-// before the copy was removed; it now keeps the generator from drifting away
-// from what the rows already hold.
+// These spellings are already in immutable chain_signer_bindings rows; changing one changes which addresses we claim.
 func TestGetDerivationPathSpelling(t *testing.T) {
 	const (
 		mnemonic   = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
@@ -83,8 +72,7 @@ func TestGetDerivationPathSpelling(t *testing.T) {
 			want: "m/86'/0'/0'/0/%d",
 		},
 		{
-			// Solana hardens every segment, change and index included; that is
-			// what SLIP-10 ed25519 actually derives.
+			// Solana hardens every segment, change and index included, as SLIP-10 ed25519 derives.
 			name: "solana",
 			path: func(i uint32) string {
 				return NewSLIP10Ed25519KeyGenerator(mnemonic, passphrase).GetDerivationPath(utils.SolanaCoinType, 0, 0, i)
@@ -93,8 +81,7 @@ func TestGetDerivationPathSpelling(t *testing.T) {
 		},
 	}
 
-	// 1<<31 is the first hardened index: a path string that silently switched
-	// notation there would mis-describe every wallet past two billion.
+	// 1<<31 is the first hardened index: a notation switch there would mis-describe every wallet past it.
 	indices := []uint32{0, 1, 2, 1 << 31, math.MaxUint32}
 
 	for _, test := range tests {
@@ -109,18 +96,7 @@ func TestGetDerivationPathSpelling(t *testing.T) {
 	}
 }
 
-// TestTheRecordedPathDescribesTheDerivedKey is the invariant behind the
-// spellings above: GetDerivationPath is a description of what the generator
-// actually derives, and the description is written into an immutable
-// chain_signer_bindings row. Two segments used to be ignored on one side and
-// honoured on the other — the BIP generator formatted /0/ for the change while
-// deriving with the caller's, and the ed25519 generator formatted the caller's
-// coin type while always deriving Solana's — so a caller straying from the
-// zero-change, Solana-only path this deployment happens to use would have
-// recorded a path for a key it never derived.
-//
-// The test says it structurally: change an argument, and BOTH the path and the
-// key must move. A segment honoured on one side only fails here.
+// Change an argument and both the path and the key must move; a segment honoured on one side only fails here.
 func TestTheRecordedPathDescribesTheDerivedKey(t *testing.T) {
 	const (
 		mnemonic   = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
@@ -147,7 +123,6 @@ func TestTheRecordedPathDescribesTheDerivedKey(t *testing.T) {
 			t.Fatal("change 0 and change 1 derived the same key, so this test cannot " +
 				"tell whether the path describes it")
 		}
-		// And the spelling every existing row holds is untouched.
 		if want := "m/44'/60'/0'/0/7"; firstPath != want {
 			t.Fatalf("change-0 path = %q, want %q — every recorded EVM binding holds that string",
 				firstPath, want)
@@ -168,8 +143,6 @@ func TestTheRecordedPathDescribesTheDerivedKey(t *testing.T) {
 			t.Fatal("two coin types derived one key while their paths differ; the " +
 				"recorded path would describe a key that was never derived")
 		}
-		// Solana's own key is what it always was: the hardcoded segment this
-		// replaced is HardenedIndex(SolanaCoinType) by definition.
 		seed := bip39.NewSeed(mnemonic, passphrase)
 		master, err := utils.NewSlip10Master(seed)
 		if err != nil {

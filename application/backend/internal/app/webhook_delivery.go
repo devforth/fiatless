@@ -13,14 +13,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// webhookDeliveryPollPeriod paces the delivery loop. Each cycle publishes any
-// pending outbox events and delivers one webhook, so a backlog drains at this
-// rate per replica rather than in one unbounded burst.
+// One delivery per cycle, so a backlog drains at this rate per replica.
 const webhookDeliveryPollPeriod = time.Second
 
-// buildWebhookDeliveryTask returns nil when the deployment configures no
-// signing key: a replica that cannot sign must not claim deliveries, because a
-// claim it cannot complete would burn attempts against the integrator's budget.
+// nil without a signing key: a replica that cannot sign must not claim and burn delivery attempts.
 func buildWebhookDeliveryTask(
 	db *gorm.DB,
 	configuration config.WebhookConfig,
@@ -41,10 +37,7 @@ func buildWebhookDeliveryTask(
 	if err != nil {
 		return nil, fmt.Errorf("build webhook store: %w", err)
 	}
-	// A registered endpoint is attacker-influenced input: the restricted
-	// transport is what keeps a callback URL from reaching internal address
-	// space. Redirects are refused for the same reason — a 302 would otherwise
-	// move the request to a host that never passed registration.
+	// Endpoints are attacker input: the restricted transport and refused redirects keep them off internal hosts.
 	client := &http.Client{
 		Transport: httpclient.NewRestrictedTransport(configuration.AllowPrivateEndpoints),
 		Timeout:   config.WebhookRequestTimeout,

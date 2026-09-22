@@ -12,10 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// A merchant reconciles an invoice from the transaction alone, so the resource
-// has to carry what moved and which asset moved. Two assets with different
-// amounts, because a projection that reports only the first would satisfy a
-// single-asset fixture.
+// Two assets with different amounts: a projection reporting only the first would pass with one.
 func TestPublicAPITransactionCarriesOwnedAmountPerAsset(t *testing.T) {
 	transactionID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
@@ -61,8 +58,6 @@ func TestPublicAPITransactionCarriesOwnedAmountPerAsset(t *testing.T) {
 	}
 }
 
-// An empty projection is a JSON array, never null: a merchant iterating the
-// field must not have to branch on the absence of movement.
 func TestPublicAPITransactionWithoutOwnedEffectsCarriesEmptyAmounts(t *testing.T) {
 	transactionID := uuid.New()
 	now := time.Date(2026, time.July, 25, 10, 0, 0, 0, time.UTC)

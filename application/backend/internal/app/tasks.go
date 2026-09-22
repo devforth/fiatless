@@ -8,11 +8,6 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// StartTasks schedules the background jobs contributed by each enabled chain
-// and starts the gocron scheduler.
-//
-// A chain opts into background work by implementing chains.TaskProvider; chains
-// that don't simply contribute nothing.
 func (a *App) StartTasks() error {
 	var planned []tasks.Task
 	if a.RatesTask != nil {

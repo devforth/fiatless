@@ -7,9 +7,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// TestNewEthereumAddressFromStringValidation verifies the H-2 fix: garbage and
-// bad-checksum input is rejected instead of silently resolving to a wrong,
-// unrecoverable address.
 func TestNewEthereumAddressFromStringValidation(t *testing.T) {
 	canonical := common.HexToAddress("0x9858effd232b4033e47d90003d41ec34ecaeda94").Hex() // EIP-55 checksummed
 
@@ -27,9 +24,9 @@ func TestNewEthereumAddressFromStringValidation(t *testing.T) {
 	bad := []string{
 		"hello",
 		"0x123",
-		"0x" + strings.Repeat("a", 39), // 39 hex chars (too short)
-		"0x" + strings.Repeat("a", 41), // 41 hex chars (too long)
-		"0xZZ58effd232b4033e47d90003d41ec34ecaeda94", // non-hex
+		"0x" + strings.Repeat("a", 39),
+		"0x" + strings.Repeat("a", 41),
+		"0xZZ58effd232b4033e47d90003d41ec34ecaeda94",
 		"",
 		flipFirstLetter(canonical), // mixed-case with a broken EIP-55 checksum
 	}
@@ -40,8 +37,6 @@ func TestNewEthereumAddressFromStringValidation(t *testing.T) {
 	}
 }
 
-// flipFirstLetter flips the case of the first a-f/A-F char (after 0x), producing
-// a mixed-case string that is no longer the canonical EIP-55 form.
 func flipFirstLetter(addr string) string {
 	b := []byte(addr)
 	for i := 2; i < len(b); i++ {

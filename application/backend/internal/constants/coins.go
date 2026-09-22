@@ -6,73 +6,49 @@ import (
 	"github.com/google/uuid"
 )
 
-// TokenIDNamespace seeds deterministic token UUIDs from (blockchain, contract),
-// so there are no hand-maintained token-ID constants.
+// Never change: token IDs derive from it.
 var TokenIDNamespace = uuid.MustParse("b6c0f8a2-1d3e-4c5a-9f6b-0e1d2c3b4a59")
 
-// CoinIDNamespace seeds deterministic coin UUIDs from a coin's stable Code, so
-// the same code always maps to the same coins.id across environments.
+// Never change: coins.id derives from it in every environment.
 var CoinIDNamespace = uuid.MustParse("9b1c0de5-3f7a-4e2b-8c6d-1a2b3c4d5e6f")
 
-// DeriveTokenID returns the stable UUID for a token deployment. contractAddress
-// is "" for native coins, so each chain's native token still gets its own ID
-// (the blockchain ID alone disambiguates them).
 func DeriveTokenID(blockchainID uuid.UUID, contractAddress string) uuid.UUID {
 	return uuid.NewSHA1(TokenIDNamespace, []byte(blockchainID.String()+"|"+contractAddress))
 }
 
-// DeriveCoinID returns the stable UUID for a logical coin, derived from its
-// immutable Code (not its display symbol, which can change or collide).
+// From Code, never the symbol: symbols change and collide.
 func DeriveCoinID(code string) uuid.UUID {
 	return uuid.NewSHA1(CoinIDNamespace, []byte(code))
 }
 
-// Deployment is one on-chain home of a Coin: the blockchain it lives on and —
-// for contract tokens — its contract address (empty for native coins).
 type Deployment struct {
-	BlockchainID string // one of the *BlockchainID constants
-	Address      string // contract address; "" => native coin
+	BlockchainID string
+	Address      string // "" for a native coin
 	Type         models.TokenType
-	Decimals     int // deployment-specific precision (differs by chain, e.g. BSC USDT)
+	Decimals     int // differs by chain: BSC USDT has 18
 }
 
-// TokenID is the deterministic UUID of this deployment's token row.
 func (d Deployment) TokenID() uuid.UUID {
 	return DeriveTokenID(uuid.MustParse(d.BlockchainID), d.Address)
 }
 
-// Coin is a logical asset (USDT, ETH, …). Display metadata lives here once; the
-// per-network contracts live in Deployments. Switching MODE simply selects a
-// different Deployment of the same Coin.
 type Coin struct {
-	Code        string // immutable canonical code; source of the derived coin ID
+	Code        string // immutable: the coin ID derives from it
 	Name        string
 	Symbol      string
 	LogoURL     string
-	RateSources map[string]string // seed metadata only; runtime reads coins.meta.rate_sources
+	RateSources map[string]string // seed only; runtime reads coins.meta.rate_sources
 	IsActive    bool
 	Deployments []Deployment
 }
 
-// CoinID is the deterministic UUID of this coin's row.
 func (c Coin) CoinID() uuid.UUID {
 	return DeriveCoinID(c.Code)
 }
 
-// Coins supplies the initial seed assets and deployments. The live coins table
-// is the asset registry; additional coins need not be added to this seed data.
+// Seed data only; the live coins table is the registry.
 var Coins = []Coin{
-	// ---- Native coins ----
 	{
-		// IsActive: true like every other coin here. It was false, alone in this
-		// list and with no comment, since the initial import -- so a fresh
-		// deployment seeded TRX inactive and the two testnet coin reads that
-		// filter on the flag omitted it. Nothing in the money, deposit, sweep,
-		// rate or merchant-API path observes this column (the merchant catalog
-		// filters chains.is_active), so this is consistency, not a repair: a
-		// database that has already booted keeps the old value, because
-		// initCoins inserts and never reconciles, and an operator may set it
-		// through POST /api/v1/coins.
 		Code: "trx", Name: "Tron", Symbol: "TRX", LogoURL: "/static/trx.svg", IsActive: true,
 		RateSources: map[string]string{"kraken": "TRXUSD", "bitfinex": "tTRXUSD", "bitstamp": "trxusd", "gemini": "trxusd", "coinranking": "qUhEFk1I61atv"},
 		Deployments: []Deployment{
@@ -120,7 +96,6 @@ var Coins = []Coin{
 			{BlockchainID: XRPLTestnetBlockchainID, Type: models.TokenTypeNative, Decimals: XRPLDecimals},
 		},
 	},
-	// ---- Contract coins ----
 	{
 		Code: "usdt", Name: "USD Tether", Symbol: "USDT", LogoURL: "/static/usdt.svg", IsActive: true,
 		RateSources: map[string]string{"kraken": "USDTZUSD", "bitfinex": "tUSTUSD", "bitstamp": "usdtusd", "gemini": "usdtusd", "coinranking": "HIVsRcGKkPFtW"},

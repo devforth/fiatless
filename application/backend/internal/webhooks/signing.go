@@ -1,7 +1,4 @@
-// Package webhooks delivers durable outbox events to project-owned HTTPS
-// endpoints. Delivery is at-least-once with bounded retries: every attempt is
-// recorded, a broken endpoint can never delay a healthy one, and an exhausted
-// delivery is dead-lettered rather than dropped.
+// Package webhooks delivers outbox events at least once; exhausted deliveries are dead-lettered, never dropped.
 package webhooks
 
 import (
@@ -16,7 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// SignatureHeader carries the timestamped signature an integrator verifies.
 const SignatureHeader = "X-Fiatless-Signature"
 
 var (
@@ -24,14 +20,11 @@ var (
 	ErrInvalidEndpoint   = errors.New("invalid webhook endpoint")
 )
 
-// Signer derives per-endpoint secrets from one deployment key; nothing secret
-// is persisted, so rotation is a version bump and a database leak exposes no
-// credential.
+// Per-endpoint secrets derive from the deployment key and are never persisted.
 type Signer struct {
 	key []byte
 }
 
-// NewSigner requires at least 32 bytes of key material.
 func NewSigner(key []byte) (*Signer, error) {
 	if len(key) < 32 {
 		return nil, ErrInvalidSigningKey
@@ -39,7 +32,6 @@ func NewSigner(key []byte) (*Signer, error) {
 	return &Signer{key: append([]byte(nil), key...)}, nil
 }
 
-// EndpointSecret is the value shown to the integrator once, at registration.
 func (s *Signer) EndpointSecret(endpointID uuid.UUID, version int) (string, error) {
 	if s == nil || len(s.key) == 0 {
 		return "", ErrInvalidSigningKey
@@ -55,17 +47,10 @@ func (s *Signer) EndpointSecret(endpointID uuid.UUID, version int) (string, erro
 	return "whsec_" + hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-// FreshnessWindow is how long a delivery stays acceptable. It is sent in the
-// signature and covered by the MAC, so the receiver enforces it from the
-// request alone and nobody can widen it by editing the header.
+// Sent in the signature and covered by the MAC, so it cannot be widened.
 const FreshnessWindow = 5 * time.Minute
 
-// Sign returns the header value for one request body:
-//
-//	t=<unix-seconds>,w=<window-seconds>,v1=<hex>
-//
-// The MAC covers "<t>.<w>.<body>", so neither the timestamp nor the window
-// can be changed by a replay.
+// Header: t=<unix>,w=<window-seconds>,v1=<hex>; the MAC covers "<t>.<w>.<body>".
 func (s *Signer) Sign(
 	endpointID uuid.UUID,
 	version int,

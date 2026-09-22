@@ -11,10 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 )
 
-// The canonical scanner reads its three head tags as one batch so the rate
-// limiter, which counts HTTP requests, charges one token for them. This pins
-// that the restricted client sends a batch as ONE request carrying a JSON
-// array, and hands each element its own answer.
+// The rate limiter counts HTTP requests, so a batch must go as one request carrying a JSON array.
 func TestBatchCallContextIsOneRequest(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

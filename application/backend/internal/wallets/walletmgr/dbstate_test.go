@@ -26,8 +26,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// seedChain creates the blockchain row wallet_meta references. Nothing else is
-// needed: EnsureInit owns wallet_meta and wallets by itself.
 func seedChain(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
@@ -52,11 +50,6 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 	}
 }
 
-// TestEnsureInitRefusesARotatedCustodyRoot pins the custody fence. The lookup
-// EnsureInit performs is keyed by (chain, address), so a different seed's main
-// wallet simply misses it — and before this fence, a second wallet_meta row was
-// inserted and address indexing silently restarted at 0 against a seed that
-// cannot derive any address already issued to a customer.
 func TestEnsureInitRefusesARotatedCustodyRoot(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	repos := repositories.NewRepositories(db)
@@ -71,9 +64,6 @@ func TestEnsureInitRefusesARotatedCustodyRoot(t *testing.T) {
 		t.Fatalf("first initialization must succeed: %v", err)
 	}
 
-	// The positive direction first: re-running with the SAME seed is the
-	// ordinary restart path and must stay idempotent, or this fence would be a
-	// gate that can never open.
 	again, err := EnsureInit(ctx, repos, blockchainID, original, "m/44'/195'/0'/0/0")
 	if err != nil {
 		t.Fatalf("restarting with the same custody root must be idempotent: %v", err)
@@ -82,9 +72,7 @@ func TestEnsureInitRefusesARotatedCustodyRoot(t *testing.T) {
 		t.Fatalf("restart produced a different custody root id: %s then %s", metaID, again)
 	}
 
-	// The rotation must be refused, and the message must name both addresses —
-	// an operator reading it has to know which seed the running deployment
-	// already used.
+	// The message must name both addresses so an operator knows which seed is live.
 	_, err = EnsureInit(ctx, repos, blockchainID, rotated, "m/44'/195'/0'/0/0")
 	if err == nil {
 		t.Fatal("a rotated custody root was accepted: address indexing would restart at 0")
@@ -106,9 +94,6 @@ func TestEnsureInitRefusesARotatedCustodyRoot(t *testing.T) {
 	}
 }
 
-// TestDatabaseRefusesASecondCustodyRoot proves the referee is the database, not
-// only the Go guard above: a writer that bypasses EnsureInit entirely still
-// cannot create the ambiguity.
 func TestDatabaseRefusesASecondCustodyRoot(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedChain(t, db)

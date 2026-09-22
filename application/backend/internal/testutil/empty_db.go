@@ -4,7 +4,6 @@ import (
 	"testing"
 )
 
-// MigrationsDir returns the absolute path of the backend migrations directory.
 func MigrationsDir(t *testing.T) string {
 	t.Helper()
 

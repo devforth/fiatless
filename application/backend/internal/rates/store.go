@@ -11,8 +11,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// Store keeps market observations separate from custody accounting. PostgreSQL
-// supplies the clock and coordinates polling across application replicas.
 type Store struct{ db *gorm.DB }
 
 func NewStore(db *gorm.DB) (*Store, error) {
@@ -35,13 +33,7 @@ type observationRow struct {
 	Enabled         *bool
 }
 
-// observationSQL is the single definition of what evidence exists and whether it
-// counts. The read path and the collector's post-poll evaluation both use it, so
-// a mapping edit, a duplicated instrument or a suspension can never be visible
-// to one and invisible to the other.
-//
-// The registry owns membership. A changed/removed mapping immediately hides
-// evidence from the old instrument in the same database snapshot.
+// The one definition of counted evidence, shared by the read path and the collector; never fork it.
 const observationSQL = `
 	WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 	SELECT db_time.now, coin.id AS coin_id, coin.code AS coin_code,
@@ -64,8 +56,6 @@ const observationSQL = `
 	   AND state.provider = observation.provider
 `
 
-// readObservations runs on either the pooled connection or an open transaction,
-// so the collector can evaluate exactly the evidence it has just committed.
 func readObservations(db *gorm.DB, coinCodes []string) ([]observationRow, error) {
 	query, args := observationSQL, []any(nil)
 	if len(coinCodes) > 0 {
@@ -131,10 +121,7 @@ func (s *Store) List(ctx context.Context, coinCodes []string, policy Policy) ([]
 	return result, nil
 }
 
-// SourceStates lists every mapped (coin, provider) pair, whatever its state. A
-// pair with no row has never been decided, which is the same thing as enabled;
-// reporting it explicitly is what lets an operator see the whole board rather
-// than only the sources something has already gone wrong with.
+// A pair with no row was never decided, which means enabled.
 func (s *Store) SourceStates(ctx context.Context) ([]SourceState, error) {
 	var rows []struct {
 		CoinCode      string
@@ -175,10 +162,7 @@ func (s *Store) SourceStates(ctx context.Context) ([]SourceState, error) {
 	return states, nil
 }
 
-// SetSourceState is the operator's switch. It clears the collector's evidence in
-// the same statement that changes the flag: a restored source must not be shown
-// next to the price that disqualified it, and a suspension a person chose is
-// justified by their reason, not by numbers they did not observe.
+// Clears the collector's evidence in the same statement that flips the flag.
 func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, enabled bool, reason, changedBy string) (SourceState, error) {
 	if !ValidCoinCode(coinCode) {
 		return SourceState{}, ErrUnknownCoin
@@ -211,9 +195,7 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 			ChangedAt time.Time
 			ChangedBy string
 		}
-		// clock_timestamp() rather than a Go time: every other decision in this
-		// schema is timed by the database, and a replica's clock skew must not
-		// reorder an operator's changes.
+		// clock_timestamp(), not Go time: replica clock skew must not reorder operator changes.
 		written := tx.Raw(`
 			INSERT INTO market_rate_source_states (
 				coin_id, provider, enabled, reason, detail,

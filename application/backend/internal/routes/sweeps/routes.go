@@ -1,12 +1,4 @@
-// Package sweeps is the operator's hand on the consolidation lanes: open a
-// network's sweep session now instead of at the next poll, set or remove one
-// asset's sweep policy, and read the sessions back. It adds no second way to open a session:
-// "now" is the lane's own session tick, run for the operator, with every gate
-// the tick applies. Testnet only, like the other console control-plane routes
-// (server/router.go): sweep control stays off the merchant contract because
-// sweeping is an internal treasury operation with operator tooling, not a
-// customer API, and the parity test refuses any "sweep" path on the mainnet
-// router.
+// Package sweeps is the testnet-only operator control of the sweep lanes; "open now" runs the lane's own tick.
 package sweeps
 
 import (
@@ -30,16 +22,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// SessionOpener is one lane's session tick (chains.SweepSessionOpener): the
-// method the scheduler runs every poll interval.
 type SessionOpener interface {
 	QueueSessions(context.Context) error
 }
 
-// Handler serves the sweep control plane. openers maps every network with a
-// running consolidation lane in this process to that lane's tick; a network
-// absent from it has no lane, and a session opened for it would never be
-// planned.
+// A network absent from openers has no lane; a session opened for it would never be planned.
 type Handler struct {
 	db      *gorm.DB
 	openers map[uuid.UUID]SessionOpener
@@ -56,8 +43,6 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/sweeps/assets/{chain_asset_id}", apperr.Wrap(h.SetAssetPolicy))
 }
 
-// Session is one evm_sweep_sessions row as the console reads it; the item
-// counts are what the lane has done with it so far.
 type Session struct {
 	ID            uuid.UUID  `gorm:"column:id" json:"id"`
 	NetworkID     uuid.UUID  `gorm:"column:blockchain_id" json:"network_id"`
@@ -81,7 +66,6 @@ type sessionsResponse struct {
 	Sessions  []Session `json:"sessions"`
 }
 
-// Asset is one of a network's assets with its sweep capability and policy.
 type Asset struct {
 	ID                 uuid.UUID `gorm:"column:id" json:"id"`
 	AssetKey           string    `gorm:"column:asset_key" json:"asset_key"`
@@ -120,7 +104,6 @@ type assetPolicyResponse struct {
 	AuditEventID       uuid.UUID `json:"audit_event_id"`
 }
 
-// The 409 reasons an operator can act on.
 const (
 	reasonLaneDisabled      = "lane_disabled"
 	reasonNoSweepableAssets = "no_sweepable_assets"
@@ -133,10 +116,6 @@ const (
 	reasonNoSweepPolicy     = "no_sweep_policy"
 )
 
-// OpenSession runs the network's lane tick now and answers with every session
-// open for the network afterwards: the one it just opened, or the one that was
-// already open, never a second one for the same asset
-// (uq_evm_sweep_sessions_active_asset). When nothing is open it says why.
 func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
 	var payload *openSessionRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
@@ -173,7 +152,6 @@ func (h *Handler) OpenSession(w http.ResponseWriter, r *http.Request) error {
 	return refuse(w, r, reason, message)
 }
 
-// ListSessions answers the network's most recent sessions, open or not.
 func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) error {
 	networkID, err := networkQuery(r)
 	if err != nil {
@@ -191,8 +169,6 @@ func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// ListAssets answers the network's assets with each one's sweep policy and
-// whether this process runs a lane that would read it.
 func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	networkID, err := networkQuery(r)
 	if err != nil {
@@ -225,9 +201,7 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// SetAssetPolicy sets one asset's sweep policy (sweep_enabled true) or removes
-// it (false); the lane applies a new policy at its next start and a removal at
-// its next tick.
+// The lane applies a new policy at its next start and a removal at its next tick.
 func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	chainAssetID, err := uuid.Parse(r.PathValue("chain_asset_id"))
 	if err != nil {
@@ -262,7 +236,6 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	if h == nil || h.db == nil {
 		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
 	}
-	// The API key identity: the console names the human in its own audit row.
 	operator := "operator:" + principal.KeyID()
 
 	if !*payload.SweepEnabled {
@@ -305,8 +278,6 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// refuse is the 409 the console shows verbatim: a stable reason code and the
-// sentence that says what to do about it.
 func refuse(w http.ResponseWriter, r *http.Request, reason, message string) error {
 	return utils.RespondWithJSON(w, http.StatusConflict, map[string]string{
 		"reason":     reason,
@@ -339,9 +310,7 @@ func (h *Handler) requireNetwork(ctx context.Context, networkID uuid.UUID) error
 	return nil
 }
 
-// sessions reads a network's sessions newest first; openOnly narrows it to the
-// sessions uq_evm_sweep_sessions_active_asset counts as live, which is the
-// same predicate the lane's candidate query excludes on.
+// openOnly is the uq_evm_sweep_sessions_active_asset predicate, the same one the lane's candidate query uses.
 func (h *Handler) sessions(ctx context.Context, networkID uuid.UUID, openOnly bool) ([]Session, error) {
 	sessions := make([]Session, 0)
 	result := h.db.WithContext(ctx).Raw(`
@@ -371,11 +340,7 @@ func (h *Handler) sessions(ctx context.Context, networkID uuid.UUID, openOnly bo
 	return sessions, nil
 }
 
-// diagnose explains a tick that opened nothing, in the order the lane's
-// candidate query (evmsweep.sweepSessionCandidates) would have dropped the
-// network: no asset carries the gate, no active deposit wallet exists, none
-// has finished history sync, or the wallet qualified and QueueSession itself
-// refused (checkpoint, signer, runtime identity, revision or policy).
+// Mirrors evmsweep.sweepSessionCandidates' order: gate, active wallet, history sync, then QueueSession's refusal.
 func (h *Handler) diagnose(ctx context.Context, networkID uuid.UUID) (string, string, error) {
 	var found struct {
 		SweepableAssets bool `gorm:"column:sweepable_assets"`

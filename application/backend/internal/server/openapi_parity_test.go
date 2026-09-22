@@ -18,11 +18,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// openAPIPath is relative to this package's directory.
 const openAPIPath = "../../../../docs/openapi/fiatless-v1.yaml"
 
-// openAPIDocument is the slice of the contract this test compares against: the
-// operations, and the scopes each one claims to require.
 type openAPIDocument struct {
 	Servers []struct {
 		URL string `yaml:"url"`
@@ -39,23 +36,7 @@ type openAPIDocument struct {
 	} `yaml:"components"`
 }
 
-// TestRuntimeAndOpenAPIAgree.
-//
-// The published contract and the running server drifted apart silently: OpenAPI
-// documented a wallet-scoped balance the runtime never computed, and nothing in
-// the test suite could notice. Documentation that is only reviewed by humans
-// becomes wrong on the first commit nobody re-reads it for.
-//
-// This test compares three things and fails on any of them:
-//
-//   - a mounted /api/v1 route with no OpenAPI operation;
-//   - an OpenAPI operation with no mounted route;
-//   - a route whose required scopes differ from `x-required-scopes`.
-//
-// It walks the MAINNET router, which mounts only the durable chain-neutral
-// contract. That is exactly the surface this document describes — it says so in
-// its own preamble — so the legacy testnet-only handlers need no allowlist here
-// and cannot be smuggled in behind one.
+// Walks the mainnet router, which mounts exactly the documented contract, so no allowlist is needed.
 func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 	runtime := mainnetRuntimeOperations(t)
 	documented := openAPIOperations(t)
@@ -78,13 +59,7 @@ func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 	}
 }
 
-// TestOpenAPIKeepsMerchantSweepControlOutOfV1.
-//
-// Merchant-facing sweep control is deferred from v1 deliberately: sweeping is
-// an internal treasury operation with operator tooling, not a customer API. The
-// parity test above would happily "fix" a mismatch in either direction, so this
-// states which direction is correct — neither side may add a sweep route and
-// call the contract consistent again.
+// Parity alone would accept a sweep route added on both sides; this says which side is right.
 func TestOpenAPIKeepsMerchantSweepControlOutOfV1(t *testing.T) {
 	for key := range openAPIOperations(t) {
 		if strings.Contains(strings.ToLower(key), "sweep") {
@@ -99,8 +74,6 @@ func TestOpenAPIKeepsMerchantSweepControlOutOfV1(t *testing.T) {
 	}
 }
 
-// mainnetRuntimeOperations maps "METHOD /api/v1/..." to its comma-joined
-// required scopes, taken from the real router and the real policy table.
 func mainnetRuntimeOperations(t *testing.T) map[string]string {
 	t.Helper()
 	digest := sha256.Sum256([]byte("openapi-parity-secret"))
@@ -133,8 +106,6 @@ func mainnetRuntimeOperations(t *testing.T) map[string]string {
 	return operations
 }
 
-// openAPIOperations maps the same key shape, with the server prefix applied so
-// the document's `/wallets` becomes the runtime's `/api/v1/wallets`.
 func openAPIDocumentFor(t *testing.T) openAPIDocument {
 	t.Helper()
 	raw, err := os.ReadFile(openAPIPath)
@@ -166,8 +137,6 @@ func openAPIOperations(t *testing.T) map[string]string {
 				t.Errorf("OpenAPI operation %s %s declares no x-required-scopes", method, path)
 				continue
 			}
-			// A misspelled scope needs no separate check: it will not equal the
-			// policy's scope string and the comparison reports it.
 			key := strings.ToUpper(method) + " " + prefix + path
 			operations[key] = joinScopes(toScopes(operation.Scopes))
 		}

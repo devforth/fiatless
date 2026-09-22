@@ -9,23 +9,18 @@ import (
 	"gorm.io/gorm"
 )
 
-// Pool defaults: gorm.Open does not bound the database/sql pool, and an
-// unbounded one exhausts Postgres' max_connections under load.
+// database/sql pools are unbounded by default and would exhaust Postgres max_connections.
 const (
 	defaultMaxOpenConns    = 25
 	defaultMaxIdleConns    = 5
 	defaultConnMaxLifetime = time.Hour
 	defaultConnMaxIdleTime = 30 * time.Minute
 
-	// Postgres is often not ready the instant the process starts, so a
-	// transient failure backs off and retries.
 	connectAttempts = 10
 	connectBackoff  = 2 * time.Second
 )
 
-// Connect opens a Postgres connection, configures the pool, and pings before
-// returning: gorm.Open is lazy and would return a handle to an unreachable
-// database. ctx bounds the whole sequence.
+// gorm.Open is lazy; ping so an unreachable database fails here.
 func Connect(ctx context.Context, dsn string) (*gorm.DB, error) {
 	var lastErr error
 	for attempt := 1; attempt <= connectAttempts; attempt++ {
@@ -35,7 +30,6 @@ func Connect(ctx context.Context, dsn string) (*gorm.DB, error) {
 		}
 		lastErr = err
 
-		// Don't keep retrying once the caller's context is done.
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("connect to postgres: %w", ctx.Err())
 		}

@@ -18,7 +18,6 @@ type BitcoinWallet struct {
 func NewBitcoinWallet(privateKey *ecdsa.PrivateKey, client *client.Bitcoin, network kernel.BitcoinNetwork, addressType address.BitcoinAddressType) *BitcoinWallet {
 	//nolint:staticcheck // stdlib PrivateKey.Bytes rejects secp256k1; btcec needs raw scalar bytes.
 	btcecPrivateKey, _ := btcec.PrivKeyFromBytes(privateKey.D.Bytes())
-	// BaseBitcoinWallet is declared in base_wallet.go, in this package.
 	return &BitcoinWallet{
 		BaseBitcoinWallet: BaseBitcoinWallet{
 			PrivateKey:  btcecPrivateKey,
@@ -30,12 +29,10 @@ func NewBitcoinWallet(privateKey *ecdsa.PrivateKey, client *client.Bitcoin, netw
 }
 
 func (w *BitcoinWallet) GetBalance() (*bitcoin_models.BitcoinWalletBalance, error) {
-	// Bitcoin client GetBalance returns decimal.Decimal
 	balance, err := w.client.GetBalance(*w.GetAddress())
 	if err != nil {
 		return nil, err
 	}
-	// Wrap in model
 	return &bitcoin_models.BitcoinWalletBalance{
 		Balance: balance,
 	}, nil

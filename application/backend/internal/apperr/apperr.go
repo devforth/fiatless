@@ -1,6 +1,4 @@
-// Package apperr is the typed HTTP error model: handlers return an error, and
-// Wrap maps it to a status and a safe message, logging the full chain
-// server-side. Internal causes are never sent to clients.
+// Package apperr maps handler errors to a status and a safe message; internal causes never reach clients.
 package apperr
 
 import (
@@ -13,24 +11,21 @@ import (
 	"fiatless/pkg/utils"
 )
 
-// Kind classifies an error for transport mapping.
 type Kind int
 
 const (
-	Internal     Kind = iota // 500
-	NotFound                 // 404
-	Invalid                  // 400
-	Conflict                 // 409
-	Unauthorized             // 401
-	Unavailable              // 503: a dependency (a chain node) did not answer
+	Internal Kind = iota
+	NotFound
+	Invalid
+	Conflict
+	Unauthorized
+	Unavailable
 )
 
-// Error is a transport-aware error: a safe public message plus a wrapped
-// internal cause that is logged but never sent to clients.
 type Error struct {
 	Kind   Kind
-	Public string // safe, client-facing message
-	err    error  // wrapped internal cause (never sent to clients)
+	Public string
+	err    error // never sent to clients
 }
 
 func (e *Error) Error() string {
@@ -42,12 +37,10 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.err }
 
-// E builds an *Error. cause may be nil when there is no underlying error.
 func E(kind Kind, public string, cause error) *Error {
 	return &Error{Kind: kind, Public: public, err: cause}
 }
 
-// Status maps a Kind to its HTTP status code.
 func (k Kind) Status() int {
 	switch k {
 	case NotFound:
@@ -65,13 +58,8 @@ func (k Kind) Status() int {
 	}
 }
 
-// APIHandler is an HTTP handler that returns an error instead of writing it.
 type APIHandler func(http.ResponseWriter, *http.Request) error
 
-// StatusWriter records whether the response has started, so an error adapter
-// never writes a second header/body after a handler already began responding.
-// Wrap uses it; so does the public API's own adapter, which needs the same
-// guard around a different error envelope.
 type StatusWriter struct {
 	http.ResponseWriter
 	Started bool
@@ -87,7 +75,6 @@ func (sw *StatusWriter) Write(b []byte) (int, error) {
 	return sw.ResponseWriter.Write(b)
 }
 
-// Wrap adapts an error-returning handler into an http.HandlerFunc.
 func Wrap(h APIHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sw := &StatusWriter{ResponseWriter: w}
@@ -104,7 +91,6 @@ func Wrap(h APIHandler) http.HandlerFunc {
 			status, public = appErr.Kind.Status(), appErr.Public
 		}
 
-		// Full chain stays server-side.
 		applog.L().Error("request failed",
 			slog.String("request_id", reqID),
 			slog.String("method", r.Method),

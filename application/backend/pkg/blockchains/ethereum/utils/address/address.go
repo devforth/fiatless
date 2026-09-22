@@ -23,18 +23,13 @@ func NewEthereumAddressFromPrivateKey(privateKey *ecdsa.PrivateKey) (*EthereumAd
 }
 
 func NewEthereumAddressFromString(addressString string) (*EthereumAddress, error) {
-	// common.HexToAddress never errors — it strips non-hex and left-pads/truncates
-	// to 20 bytes, so garbage like "hello" or a truncated address would silently
-	// resolve to a valid-looking (wrong, unrecoverable) address. IsHexAddress
-	// enforces the 0x + 40-hex-char shape.
+	// common.HexToAddress never errors and pads or truncates garbage into a wrong address; check the shape first.
 	if !common.IsHexAddress(addressString) {
 		return nil, errors.New("invalid Ethereum address")
 	}
 	address := common.HexToAddress(addressString)
 
-	// A mixed-case input is an EIP-55 checksummed address: verify the checksum so a
-	// typo (which perturbs the case pattern) is rejected rather than resolving to a
-	// different address. All-lower / all-upper inputs are not checksummed.
+	// Mixed case means EIP-55: verify it so a typo is refused; all-lower and all-upper carry no checksum.
 	body := strings.TrimPrefix(strings.TrimPrefix(addressString, "0x"), "0X")
 	if strings.ToLower(body) != body && strings.ToUpper(body) != body && address.Hex() != "0x"+body {
 		return nil, errors.New("invalid Ethereum address checksum")

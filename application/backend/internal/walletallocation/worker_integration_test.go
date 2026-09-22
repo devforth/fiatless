@@ -87,10 +87,7 @@ func newWorkerFixture(t *testing.T) workerFixture {
 }
 
 func (f workerFixture) seedRequestedAsset(t *testing.T, walletID uuid.UUID, standard models.AssetStandard) uuid.UUID {
-	// An XRPL issued currency is shaped differently from every other standard:
-	// its amounts are decimal rather than integer-scaled, its key spells the
-	// (currency, issuer) pair, and its issuer must be approved first. The schema
-	// enforces all three, so a fixture that ignores them is refused.
+	// XRPL issued assets differ: decimal amounts, a (currency, issuer) key and an approved issuer; the schema enforces all three.
 	decimals := 6
 	assetKey := string(standard) + ":" + uuid.NewString()
 	amountModel := ledger.AmountModelAtomicInteger
@@ -216,8 +213,7 @@ func TestCreateWalletWithIDRecoversCrashWithoutSecondIndex(t *testing.T) {
 		t.Fatalf("load wallet metadata before recovery: %v", err)
 	}
 
-	// Simulate a process crash after the legacy wallet insert but before the
-	// deposit_wallet attachment. A retry must recover the same row and index.
+	// Crash after the wallet insert, before the attachment: a retry must recover the same row and index.
 	recovered, err := fixture.manager.CreateWalletWithID(context.Background(), reservedID)
 	if err != nil {
 		t.Fatalf("recover reserved wallet: %v", err)
@@ -249,7 +245,6 @@ func TestCreateWalletWithIDFailsClosedOnManagerCollision(t *testing.T) {
 		t.Fatalf("create first manager wallet: %v", err)
 	}
 
-	// Build a second initialized manager over another wallet_meta on the same DB.
 	secondNetworkID := uuid.New()
 	var blockchain models.Blockchain
 	if err := first.db.First(&blockchain, "id = ?", first.networkID).Error; err != nil {
@@ -346,8 +341,7 @@ func TestCompletionIsIdempotentAndRollsBackWithoutOutbox(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Seed the exact terminal dedupe key so the transactional outbox insert
-		// fails after the UPDATE. PostgreSQL must roll the status update back.
+		// A pre-seeded dedupe key makes the outbox insert fail after the UPDATE, which must roll back.
 		if err := appendTransitionEvent(fixture.db, *job, "wallet.activated", "terminal", "active", now); err != nil {
 			t.Fatalf("seed conflicting outbox identity: %v", err)
 		}
@@ -812,8 +806,6 @@ func TestConfigRegistryAndRetryBounds(t *testing.T) {
 		t.Fatal("config accepted heartbeat equal to lease")
 	}
 
-	// Only the switch is loaded from the environment; the timings are the
-	// package defaults, applied to the zero fields the loader leaves behind.
 	loaded := Config{}
 	if err := envconfig.Process(context.Background(), &loaded); err != nil {
 		t.Fatalf("load worker environment config: %v", err)

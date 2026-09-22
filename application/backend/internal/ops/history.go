@@ -12,12 +12,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrHistoryNotFailed reports that the wallet's history is not failed: an
-// operator resuming a wallet they did not diagnose should learn the failure is
-// not there.
 var ErrHistoryNotFailed = errors.New("wallet history is not in the failed state")
 
-// HistoryNetworkStatus is one network's history lane, counted.
 type HistoryNetworkStatus struct {
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	Network      string    `gorm:"column:network"`
@@ -25,16 +21,12 @@ type HistoryNetworkStatus struct {
 	Running      int64     `gorm:"column:running"`
 	Completed    int64     `gorm:"column:completed"`
 	Failed       int64     `gorm:"column:failed"`
-	// Retrying counts wallets between attempts, read from the JOB because the
-	// wallet has no such state; a retry loop would otherwise look like a lane
-	// with nothing to do.
+	// Read from the jobs: the wallet has no retry state, and a retry loop would look idle.
 	Retrying int64 `gorm:"column:retrying"`
-	// Dead counts streams that exhausted their attempt budget.
-	Dead int64 `gorm:"column:dead"`
+	Dead     int64 `gorm:"column:dead"`
 }
 
-// HistoryFailure is one wallet an operator has to decide about: a deposit
-// wallet, or a network's main wallet, whose id is then its wallet_meta row.
+// For a main wallet the id is its wallet_meta row.
 type HistoryFailure struct {
 	DepositWalletID uuid.UUID `gorm:"column:id"`
 	BlockchainID    uuid.UUID `gorm:"column:blockchain_id"`
@@ -45,22 +37,18 @@ type HistoryFailure struct {
 	MainWallet      bool      `gorm:"column:is_main_wallet"`
 }
 
-// HistoryStatus is the whole observable state of the history lanes.
 type HistoryStatus struct {
 	Networks []HistoryNetworkStatus
 	Failures []HistoryFailure
 }
 
-// ReadHistoryStatus counts every history state and lists the wallets that need
-// a human. The failure mode of this lane is silence: a wallet whose history
-// never completes is skipped by every consolidation query with no error anywhere.
+// This lane fails silently: a wallet whose history never completes is skipped by every sweep query.
 func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) {
 	var status HistoryStatus
 	if db == nil || ctx == nil {
 		return status, errors.New("history status requires a database and context")
 	}
-	// Every active deposit wallet, plus each network's main wallet (migration
-	// 17): the treasury is walked by the same lane and can fail the same way.
+	// Deposit wallets plus each main wallet: the treasury is walked by the same lane and fails the same way.
 	const historySubjects = `
 		subject AS (
 		    SELECT deposit.id, deposit.blockchain_id, deposit.wallet_id, deposit.address,
@@ -126,16 +114,12 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 	return status, nil
 }
 
-// ResumeHistoryRequest identifies the wallet and the human accountable. The
-// id is a deposit wallet's, or a main wallet's wallet_meta row as `fiatless
-// history` lists it.
 type ResumeHistoryRequest struct {
 	DepositWalletID uuid.UUID
 	Operator        string
 	Reason          string
 }
 
-// ResumeHistoryResult describes what was actually resumed.
 type ResumeHistoryResult struct {
 	DepositWalletID uuid.UUID
 	BlockchainID    uuid.UUID
@@ -144,17 +128,11 @@ type ResumeHistoryResult struct {
 	FailureMessage  string
 	AuditEventID    uuid.UUID
 	MainWallet      bool
-	// CancelledJobs counts the stale generation's live jobs the resume cancelled.
-	CancelledJobs int64
+	CancelledJobs   int64
 }
 
-// ResumeWalletHistory returns a failed wallet to the history queue. Failure is
-// otherwise terminal: the claim query selects only pending/running and the
-// trigger refuses every UPDATE to a terminal job. This clears the wallet's
-// failure state and nothing else; the running chain module's enrollment pass
-// re-enqueues it through the same activation plan a new wallet gets, so the
-// CLI holds no second copy of any chain's history contract. Re-importing the
-// overlap is free: canonical rows are keyed by chain identity.
+// Clears only the wallet's failure; the chain module's enrollment pass re-enqueues it, so no chain's
+// history contract is copied here. Re-importing the overlap is free: canonical rows key on chain identity.
 func ResumeWalletHistory(
 	ctx context.Context, db *gorm.DB, request ResumeHistoryRequest,
 ) (ResumeHistoryResult, error) {
@@ -191,8 +169,7 @@ func ResumeWalletHistory(
 			return fmt.Errorf("lock deposit wallet for history resume: %w", selected.Error)
 		}
 		if selected.RowsAffected == 0 || current.ID == uuid.Nil {
-			// Not a deposit wallet: the main wallet's row, which has no status of
-			// its own and no updated_at.
+			// The main wallet's row, which has no status of its own and no updated_at.
 			table, targetType, stamp = "wallet_meta", "main_wallet", ""
 			selected = tx.Raw(`
 				SELECT id, blockchain_id, main_wallet AS address, 'active' AS status,
@@ -215,8 +192,7 @@ func ResumeWalletHistory(
 			return fmt.Errorf("%w: it is %s", ErrHistoryNotFailed, current.SyncStatus)
 		}
 
-		// Every failure column must clear together: the CHECK ties the status to
-		// which of them are populated, so a partial reset is refused.
+		// Every failure column clears together: the CHECK ties the status to which of them are populated.
 		updated := tx.Exec(`
 			UPDATE `+table+`
 			SET history_sync_status = 'pending',
@@ -232,12 +208,8 @@ func ResumeWalletHistory(
 		if updated.RowsAffected != 1 {
 			return errors.New("wallet history state changed concurrently")
 		}
-		// The failed generation's live jobs (a sibling stream still 'retry'
-		// when one stream exhausted its attempts) would be claimed the moment
-		// the wallet leaves 'failed', ahead of the enrollment pass that opens
-		// the fresh generation, and their completion would fail the wallet
-		// again against the dead stream. They are superseded, so they end here;
-		// the trigger keeps the terminal rows, the evidence, untouched.
+		// Cancel the failed generation's live jobs: claimed before the enrollment pass opens a fresh one,
+		// they would fail the wallet again against the dead stream.
 		cancelled := tx.Exec(`
 			UPDATE history_backfill_jobs
 			SET status = 'cancelled', completed_at = clock_timestamp(),
@@ -289,8 +261,6 @@ func ResumeWalletHistory(
 	return result, nil
 }
 
-// runHistoryStatus prints every history state, including the two that have no
-// column of their own: retrying and dead.
 func runHistoryStatus(ctx context.Context, db *gorm.DB, output io.Writer) error {
 	status, err := ReadHistoryStatus(ctx, db)
 	if err != nil {

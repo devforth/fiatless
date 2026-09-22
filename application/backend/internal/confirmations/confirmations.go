@@ -1,6 +1,4 @@
-// Package confirmations calculates the immutable confirmation read model exposed
-// by the API. It intentionally works only from persisted scanner checkpoints;
-// callers are responsible for supplying a contiguous, verified position.
+// Package confirmations computes the API confirmation model; callers must supply a contiguous, verified scanner position.
 package confirmations
 
 import (
@@ -11,7 +9,6 @@ import (
 	"time"
 )
 
-// Mode identifies how a network decides that an included transaction is final.
 type Mode string
 
 const (
@@ -22,7 +19,6 @@ const (
 	ModeValidated    Mode = "validated"
 )
 
-// State is the protocol-neutral transaction confirmation state.
 type State string
 
 const (
@@ -32,8 +28,7 @@ const (
 	StateReverted   State = "reverted"
 )
 
-// Phase is a real protocol finality phase. A phase must not be translated into
-// a synthetic numeric confirmation count.
+// A phase must never be turned into a synthetic numeric confirmation count.
 type Phase string
 
 const (
@@ -56,8 +51,7 @@ var (
 	ErrInvalidTargetPhase    = errors.New("invalid target phase")
 )
 
-// Metadata is the policy and scanner context captured at calculation time.
-// ScannerLag uses the network's native position unit (block, slot, or ledger).
+// ScannerLag is in the network's native unit (block, slot, or ledger).
 type Metadata struct {
 	PolicyID      string
 	PolicyVersion uint64
@@ -66,9 +60,7 @@ type Metadata struct {
 	ScannerLag    *uint64
 }
 
-// CountInput contains the persisted facts needed for a count-based policy.
-// Nil InclusionPosition means the transaction has not been canonically
-// included. Nil ProcessedPosition means no verified scanner head is available.
+// Nil InclusionPosition: not canonically included; nil ProcessedPosition: no verified head.
 type CountInput struct {
 	InclusionPosition *uint64
 	ProcessedPosition *uint64
@@ -77,9 +69,6 @@ type CountInput struct {
 	Metadata          Metadata
 }
 
-// PhaseInput contains the persisted facts needed for a protocol phase policy.
-// Positions are optional context only; they never produce numeric confirmation
-// fields for a phase-based mode.
 type PhaseInput struct {
 	Mode              Mode
 	CurrentPhase      Phase
@@ -90,9 +79,7 @@ type PhaseInput struct {
 	Metadata          Metadata
 }
 
-// ReadModel is ready to marshal as the API's confirmation object. Numeric
-// confirmation fields deliberately have no omitempty tag: phase policies emit
-// explicit JSON null values instead of a fabricated denominator.
+// No omitempty on numeric fields: phase policies must emit explicit JSON nulls.
 type ReadModel struct {
 	Mode              Mode      `json:"mode"`
 	State             State     `json:"state"`
@@ -112,9 +99,7 @@ type ReadModel struct {
 	ScannerLag        *uint64   `json:"scanner_lag"`
 }
 
-// CalculateCount calculates exchange-style count progress. The inclusion
-// position counts as confirmation one. A head before inclusion, or absence of a
-// canonical inclusion, produces zero confirmations.
+// The inclusion block counts as confirmation one.
 func CalculateCount(input CountInput) (ReadModel, error) {
 	if input.Required == 0 {
 		return ReadModel{}, ErrRequiredConfirmations
@@ -160,8 +145,6 @@ func CalculateCount(input CountInput) (ReadModel, error) {
 	return model, nil
 }
 
-// CalculatePhase calculates finality from real protocol phases. All numeric
-// count fields, including RequiredPosition and ProgressPercent, remain nil.
 func CalculatePhase(input PhaseInput) (ReadModel, error) {
 	ranks, expectedTarget, err := phaseDefinition(input.Mode)
 	if err != nil {
@@ -193,9 +176,7 @@ func CalculatePhase(input PhaseInput) (ReadModel, error) {
 
 	switch {
 	case input.Reverted:
-		// Canonical inclusion fields describe the current chain only. Preserve
-		// the former inclusion in transaction metadata/audit storage, not in the
-		// live confirmation read model.
+		// Inclusion fields describe the current chain only.
 		model.InclusionPosition = nil
 		model.State = StateReverted
 	case isPendingPhase(input.CurrentPhase):
@@ -257,8 +238,7 @@ func progressPercent(current, required uint64) uint8 {
 		return 100
 	}
 
-	// big.Int keeps floor(current*100/required) correct when current*100
-	// exceeds uint64. The result is necessarily in the range 0..99 here.
+	// big.Int: current*100 can overflow uint64.
 	numerator := new(big.Int).Mul(new(big.Int).SetUint64(current), big.NewInt(100))
 	numerator.Div(numerator, new(big.Int).SetUint64(required))
 	return uint8(numerator.Uint64())

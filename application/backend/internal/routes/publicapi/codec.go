@@ -25,8 +25,7 @@ const (
 	maximumRequestBodyBytes = 1 << 20
 	defaultPageLimit        = 50
 	maximumPageLimit        = 100
-	// A position is an RFC 3339 Nano timestamp, a separator and a UUID: 66 bytes
-	// raw, 88 encoded. The bound rejects a long value before it is decoded.
+	// A position encodes to 88 bytes; reject anything longer before decoding.
 	maximumCursorBytes = 128
 )
 
@@ -47,11 +46,7 @@ type pageResponse struct {
 
 var errInvalidCursor = errors.New("invalid cursor")
 
-// A cursor is the keyset position of the last row on the page — the created_at
-// and id the next query compares against — and nothing else. Both values were
-// just handed to the caller in that page, and one install serves one
-// integrator, so a forged position can only move a caller around data it is
-// already entitled to read. There is nothing here to sign, expire, or key.
+// Unsigned on purpose: a forged position only moves the caller around data it may already read.
 func encodePageCursor(position repositories.PageCursor) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(
 		position.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + position.ID.String()))
@@ -61,9 +56,6 @@ func decodePageCursor(encoded string) (repositories.PageCursor, error) {
 	if encoded == "" || len(encoded) > maximumCursorBytes {
 		return repositories.PageCursor{}, errInvalidCursor
 	}
-	// Strict() additionally rejects a non-canonical encoding. Nothing here
-	// depends on a position having one spelling -- both decode to the same row --
-	// so it is the stricter default rather than a guard worth a test.
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
 	if err != nil {
 		return repositories.PageCursor{}, errInvalidCursor
@@ -194,9 +186,7 @@ func idempotencyClaim(
 	return newIdempotencyClaim(key, operation, requestHash), nil
 }
 
-// idempotencyKey validates the header without touching persistence. Withdrawal
-// creation calls this before resolving asset metadata so a missing or malformed
-// key cannot trigger a database lookup.
+// No persistence: withdrawal creation calls this first so a bad key never reaches the database.
 func idempotencyKey(r *http.Request) (string, error) {
 	values := r.Header.Values("Idempotency-Key")
 	if len(values) != 1 || strings.TrimSpace(values[0]) == "" {

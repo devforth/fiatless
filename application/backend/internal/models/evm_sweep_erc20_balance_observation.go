@@ -8,9 +8,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// EVMSweepERC20BalanceObservation is immutable, exact-hash evidence for one
-// ERC-20 balance and its source wallet's native gas balance. It cannot
-// authorize reservation, signing, or send.
 type EVMSweepERC20BalanceObservation struct {
 	ID                                  uuid.UUID          `gorm:"type:uuid;primaryKey"`
 	EVMSweepItemID                      uuid.UUID          `gorm:"column:evm_sweep_item_id;type:uuid;not null"`
@@ -39,8 +36,6 @@ func (EVMSweepERC20BalanceObservation) TableName() string {
 	return "evm_sweep_erc20_balance_observations"
 }
 
-// ReplayFence returns the EIP-155 chain id this row commits to, and whether it
-// carries one; see EVMSweepBalanceObservation.ReplayFence.
 func (row EVMSweepERC20BalanceObservation) ReplayFence() (int64, bool) {
 	if row.EIP155ChainID == nil {
 		return 0, false

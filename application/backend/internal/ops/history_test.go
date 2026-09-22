@@ -18,14 +18,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestHistoryStatusSeparatesTheStatesThatLookIdentical.
-//
-// Every unfinished history state presents the same way from outside: the wallet
-// is not consolidated, and nothing errors. Pending, retrying and failed all read
-// as "no sweep happened" — so an operator cannot tell a lane that has nothing to
-// do from one that is looping on a retry or has given up entirely. This is the
-// command that separates them, and the retrying count is the one that has no
-// column of its own on the wallet at all.
 func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
@@ -72,12 +64,6 @@ func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
 	}
 }
 
-// TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure.
-//
-// The forward path has to be narrow. Clearing anything more than the wallet's
-// failure state would either strand the CHECK constraint that ties the status to
-// its failure columns, or silently discard the terminal job that records what
-// went wrong.
 func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
@@ -110,7 +96,6 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 		t.Fatal("failure columns survived the resume; migration 1's CHECK ties them " +
 			"to the status, so a partial reset is a row the database would refuse")
 	}
-	// The terminal job is untouched: it is the evidence of what failed.
 	var jobs int64
 	if err := db.Table("history_backfill_jobs").
 		Where("deposit_wallet_id = ? AND status = 'dead'", walletID).
@@ -131,21 +116,13 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	}
 }
 
-// A wallet fails the moment one of its streams exhausts its attempts, while a
-// sibling stream can still be 'retry'. The resume promises a fresh generation,
-// but that sibling became claimable the instant the wallet left 'failed' and
-// took it to 'running' before the enrollment pass, which selects 'pending',
-// could open one. On Sepolia (2026-09-15) the sibling then completed, the
-// completion check saw the dead stream beside it, and the wallet failed again
-// with history_backfill_stream_unrepaired. The stale generation's live jobs are
-// cancelled with the resume, so the fresh generation is the only one that runs.
 func TestResumingCancelsTheStaleGenerationsLiveJobs(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
 	walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
 	seedHistoryOpsJob(t, db, networkID, walletID, "dead", 1)
 	seedHistoryOpsStreamJob(t, db, networkID, walletID, "sibling_stream", "retry", 1)
-	// Another wallet's live job is not this operator's business.
+	// Another wallet's live job must survive.
 	otherID := seedHistoryOpsWallet(t, db, networkID, "pending")
 	seedHistoryOpsJob(t, db, networkID, otherID, "pending", 1)
 
@@ -177,9 +154,6 @@ func TestResumingCancelsTheStaleGenerationsLiveJobs(t *testing.T) {
 	}
 }
 
-// TestResumingAWalletThatDidNotFailIsRefused. A no-op success would tell an
-// operator their diagnosis was right when it was not, and the next thing they do
-// is stop looking.
 func TestResumingAWalletThatDidNotFailIsRefused(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
@@ -224,9 +198,7 @@ func seedHistoryOpsNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 			AmountModel: "atomic_integer", Decimals: &decimals,
 			Identity:           datatypes.JSON([]byte(`{"kind":"native"}`)),
 			RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now},
-		// The requested-asset trigger reads chain_asset_states, not chain_assets:
-		// without an ACTIVE deposit-enabled row it refuses with a message about
-		// the blockchain, which reads as a fixture bug in the wrong place.
+		// The requested-asset trigger reads chain_asset_states; without an active deposit-enabled row it refuses misleadingly.
 		&models.ChainAssetState{ChainAssetID: assetID, BlockchainID: networkID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
 			AllowlistRevision: 1, VerifiedPosition: &verified,
@@ -247,8 +219,7 @@ func seedHistoryOpsWallet(
 	walletID := uuid.New()
 	address := "addr-" + walletID.String()
 	addressType := "test_address"
-	// wallet_meta is unique per blockchain, so every wallet on this network
-	// shares one row exactly as production does.
+	// wallet_meta is unique per blockchain: every wallet here shares one row, as in production.
 	var existing []models.WalletMeta
 	if err := db.Where("blockchain_id = ?", networkID).Find(&existing).Error; err != nil {
 		t.Fatalf("read wallet meta: %v", err)
@@ -314,10 +285,7 @@ func seedHistoryOpsWallet(
 	return walletID
 }
 
-// seedHistoryOpsJob writes one canonical history job in the given state. It is
-// inserted with its immutable asset snapshot in a single transaction because
-// migration 8 defers a constraint trigger that refuses a protocol-1 job with no
-// snapshot at commit.
+// Job and asset snapshot in one transaction: a deferred trigger refuses a snapshot-less job at commit.
 func seedHistoryOpsJob(
 	t *testing.T, db *gorm.DB, networkID, walletID uuid.UUID, status string, generation int64,
 ) {

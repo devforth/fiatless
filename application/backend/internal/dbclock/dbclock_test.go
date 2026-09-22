@@ -23,8 +23,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// The property the split protects: inside one transaction the transaction
-// clock stands still while the wall clock moves.
 func TestTransactionStandsWhileWallMoves(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -51,8 +49,7 @@ func TestTransactionStandsWhileWallMoves(t *testing.T) {
 		if !txLater.Equal(txStart) {
 			t.Errorf("transaction time moved across pg_sleep: %s -> %s", txStart, txLater)
 		}
-		// pg_sleep and clock_timestamp() share the server's clock; the
-		// millisecond of slack covers pg_sleep's float deadline rounding.
+		// 1ms slack for pg_sleep's float deadline rounding.
 		if moved := wallAfter.Sub(wallBefore); moved < 49*time.Millisecond {
 			t.Errorf("wall time moved %s across pg_sleep(0.05), want >= 50ms", moved)
 		}

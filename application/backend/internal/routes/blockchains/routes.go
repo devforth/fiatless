@@ -30,9 +30,7 @@ import (
 
 var dynamicEVMConfigConflict = errors.New("dynamic EVM configuration conflicts with the existing immutable resource")
 
-// Handler serves the testnet-only dynamic EVM-chain management endpoints.
-// Mainnet does not mount these routes; mainnet activation remains an audited
-// provisioning/runbook operation.
+// Testnet only: mainnet activation stays an audited provisioning operation.
 type Handler struct {
 	repos            *repositories.Repositories
 	provider         *chainsource.ChainIDNetworkProvider
@@ -65,11 +63,7 @@ func (h *Handler) GetAvailableEVMChains(w http.ResponseWriter, r *http.Request) 
 	return utils.RespondWithJSON(w, http.StatusOK, GetAvailableEVMChainsResponse{Chains: chains})
 }
 
-// CreateEVMChain stages one canonical metadata-v1 dynamic network. It accepts
-// only signer/node/indexer references—never secret values—and creates the
-// coin/chain/blockchain/native-token aggregate in one locked transaction.
-// The running process does not hot-load it, so success is explicitly pending a
-// validated restart.
+// Takes profile references, never secret values; the network loads only at the next restart.
 func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 	var payload *CreateEVMChainRequestBody
 	if err := routes.DecodeJSON(r, &payload); err != nil {
@@ -83,19 +77,13 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 	}
 	prepared, err := prepareDynamicEVMCreate(*payload, h.profiles)
 	if err != nil {
-		// The reason travels to the console: the operator typed the profile
-		// IDs and can only fix what is named. Every string on this path is
-		// secret-free by construction (Resolve names profile IDs, never env
-		// names or values; bip39 reports a static "invalid mnemonic") and
-		// TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles
-		// pins that, so this is the one Invalid whose cause is public.
+		// Public cause on purpose: this path is secret-free, pinned by TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles.
 		return apperr.E(apperr.Invalid, "Invalid dynamic EVM configuration: "+err.Error(), err)
 	}
 	preflightCtx, cancel := context.WithTimeout(r.Context(), h.admissionTimeout)
 	defer cancel()
 	if err := verifyDynamicEVMNode(preflightCtx, prepared.node, payload.ChainID); err != nil {
-		// The RPC cause can carry the endpoint URL, so it stays in the log;
-		// the operator gets the three things they can act on.
+		// The RPC cause can carry the endpoint URL, so it stays in the log.
 		return apperr.E(apperr.Invalid, fmt.Sprintf(
 			"Dynamic EVM node preflight failed: node profile %q did not report chain ID %d within %s",
 			prepared.node.ID, payload.ChainID, h.admissionTimeout,
@@ -147,8 +135,7 @@ func prepareDynamicEVMCreate(req CreateEVMChainRequestBody, profiles *runtimecon
 	if err != nil {
 		return dynamicEVMCreate{}, err
 	}
-	// Validate the referenced custody material before committing an immutable,
-	// active aggregate. The private key never leaves this stack frame.
+	// Validate custody before committing the immutable aggregate; the key never leaves this frame.
 	if _, err := wallet.NewBIP44KeyGenerator(
 		resolved.Signer.Mnemonic, resolved.Signer.Passphrase,
 	).CreatePrivateKey(*req.Slip44, 0, 0, 0); err != nil {

@@ -21,7 +21,6 @@ func providerResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
 }
 
-// These are fixture registry rows, not a runtime supported-asset list.
 func providerTestAssets(provider string) []Asset {
 	rows := []struct{ code, symbol, kraken, bitfinex, pair, coinranking string }{
 		{"btc", "BTC", "XXBTZUSD", "tBTCUSD", "btcusd", "Qwsogvtv82FCd"},
@@ -233,8 +232,7 @@ func TestKrakenProviderKeepsValidPartialResults(t *testing.T) {
 		if request.URL.Query().Get("pair") == "XXBTZUSD" {
 			return providerResponse(fmt.Sprintf(`{"error":[],"result":{"XXBTZUSD":[["79000","1",%d]]}}`, stamp)), nil
 		}
-		// A successful HTTP status and a plausible price under the wrong pair
-		// must not become evidence for the requested asset.
+		// A plausible price under the wrong pair must not become evidence for the requested asset.
 		return providerResponse(fmt.Sprintf(`{"error":[],"result":{"BTCUSDT":[["1","1",%d]]}}`, stamp)), nil
 	})}
 	observations, err := NewKrakenProvider(client).Fetch(context.Background(), providerTestAssets("kraken"))
@@ -400,18 +398,14 @@ func TestTradeTimestampAndRetryAfterBounds(t *testing.T) {
 		providerRetryAfter("invalid", now) != 0 {
 		t.Fatal("incorrect Retry-After bounds")
 	}
-	// Unquoting happens at Bitstamp's call site, never inside tradeTimestamp:
-	// the loose form must not become available to Kraken or Bitfinex.
+	// Unquote at Bitstamp's call site only: the loose form must not reach Kraken or Bitfinex.
 	if unquoteJSONString([]byte(`1788689831`)) != nil || unquoteJSONString([]byte(`null`)) != nil ||
 		unquoteJSONString(nil) != nil || string(unquoteJSONString([]byte(`"1788689831"`))) != "1788689831" {
 		t.Fatal("unquoteJSONString does not require a JSON string")
 	}
 }
 
-// bitstampTrade and geminiTrade reproduce each venue's live JSON shape: the
-// quoted unix seconds and quoted price Bitstamp sends, and Gemini's
-// millisecond JSON number. The prices differ so a request answered by the
-// wrong adapter cannot pass for the right one.
+// Each venue's live JSON shape; the prices differ so the wrong adapter cannot pass.
 func bitstampTrade(seconds int64) string {
 	return fmt.Sprintf(`[{"amount":"0.00006337","date":"%d","price":"79666.51","tid":"630727947","type":"0"},`+
 		`{"amount":"0.5","date":"%d","price":"79600.01","tid":"630727900","type":"1"}]`, seconds, seconds-30)
@@ -449,8 +443,7 @@ func TestBitstampProviderReadsQuotedSecondsFromTheLastHour(t *testing.T) {
 }
 
 func TestGeminiProviderReadsMillisecondTradeTimestamps(t *testing.T) {
-	// A non-zero millisecond remainder: truncating to whole seconds, or reading
-	// the number as seconds, both land on a different instant.
+	// A non-zero millisecond remainder: truncating to seconds, or reading it as seconds, lands elsewhere.
 	milliseconds := time.Now().Add(-90*time.Second).Unix()*1000 + 323
 	seen := map[string]bool{}
 	client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -475,9 +468,6 @@ func TestGeminiProviderReadsMillisecondTradeTimestamps(t *testing.T) {
 	}
 }
 
-// Bitstamp's trxusd pair exists but is dormant: ?time=hour answers `[]` while
-// Gemini still trades it thinly. Neither is a provider failure, and Gemini's
-// old trade must carry its real age so the freshness policy can reject it.
 func TestDormantMarketsYieldNoObservationAndAreNotFailures(t *testing.T) {
 	seconds := time.Now().Add(-90 * time.Second).Unix()
 	stale := time.Now().Add(-21 * time.Hour)
@@ -513,8 +503,6 @@ func TestDormantMarketsYieldNoObservationAndAreNotFailures(t *testing.T) {
 		if observation.CoinCode != "trx" {
 			continue
 		}
-		// The whole point: an old trade is stored at its real age, never at the
-		// time it was received, so Aggregate can call it stale.
 		if observation.SourceUpdatedAt == nil || observation.SourceUpdatedAt.Sub(stale).Abs() > time.Second {
 			t.Fatalf("a 21-hour-old trade was recorded as current: %+v", observation)
 		}
@@ -555,9 +543,6 @@ func TestBitstampAndGeminiRejectMalformedTrades(t *testing.T) {
 	}
 }
 
-// An unknown provider name must never be fetched from another venue's
-// endpoint: the observation would carry that venue's price under a name the
-// registry mapped somewhere else entirely.
 func TestUnknownProviderFailsClosedInsteadOfFallingThroughToAVenue(t *testing.T) {
 	client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		t.Fatalf("an unknown provider reached %s", request.URL)
@@ -581,8 +566,6 @@ func TestUnknownProviderFailsClosedInsteadOfFallingThroughToAVenue(t *testing.T)
 	}
 }
 
-// The registry can map more coins than one poll may spend requests on. Both
-// venues stop at their batch limit before any HTTP begins.
 func TestBitstampAndGeminiRefuseOversizedBatchesBeforeHTTP(t *testing.T) {
 	client := &http.Client{Transport: providerRoundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("an oversized batch made an HTTP request")

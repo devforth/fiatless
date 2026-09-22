@@ -13,9 +13,7 @@ func validateBitcoin(input string, network kernel.BitcoinNetwork) (string, Addre
 	params := bitcoinParams(network)
 	decoded, err := btcaddress.DecodeAddress(input, params)
 	if err != nil {
-		// Base58 version bytes resolve against the supplied network. Probe the
-		// other supported network only to distinguish a wrong-network address
-		// from malformed input; the alternate result is never accepted.
+		// Probe the other network only to report a wrong-network address; never accept it.
 		alternate := alternateBitcoinParams(network)
 		if other, otherErr := btcaddress.DecodeAddress(input, alternate); otherErr == nil && other.IsForNet(alternate) {
 			return "", "", fmt.Errorf("%w: bitcoin %s", ErrWrongNetwork, network)

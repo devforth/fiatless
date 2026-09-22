@@ -14,9 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// InitDatabaseData seeds reference data in dependency order: coins and chains,
-// then blockchains and tokens. Every step is an idempotent upsert keyed by
-// deterministic UUID.
+// Insert-only: an existing row is never updated from this seed.
 func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) error {
 	if err := initCoins(ctx, repos); err != nil {
 		return err
@@ -34,8 +32,6 @@ func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) err
 	return nil
 }
 
-// initCoins seeds one logical coin row per Coin in the registry. IDs are derived
-// from each coin's immutable Code.
 func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 	for _, coin := range Coins {
 		metadata, err := json.Marshal(map[string]any{"rate_sources": coin.RateSources})
@@ -69,8 +65,6 @@ func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 	return nil
 }
 
-// initChains seeds one logical chain row per ChainInfo, linking each to its
-// native coin. IDs are derived from each chain's Code.
 func initChains(ctx context.Context, repos *repositories.Repositories) error {
 	for _, chain := range Chains {
 		nativeCoinID := chain.NativeCoinID()
@@ -100,7 +94,6 @@ func initChains(ctx context.Context, repos *repositories.Repositories) error {
 	return nil
 }
 
-// initBlockchains seeds one row per concrete network.
 func initBlockchains(ctx context.Context, repos *repositories.Repositories) error {
 	blockchains := []models.Blockchain{
 		{
@@ -226,7 +219,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 	}
 
 	for _, blockchain := range blockchains {
-		// Link each concrete network to its logical chain.
 		chainID, ok := ChainIDForBlockchain(blockchain.ID.String())
 		if !ok {
 			return fmt.Errorf("no logical chain mapped for blockchain %s (%s %s)", blockchain.ID, blockchain.Name, blockchain.Network)
@@ -247,8 +239,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 	return nil
 }
 
-// initTokens seeds one token row per Coin deployment, with IDs derived from
-// blockchain and contract address.
 func initTokens(ctx context.Context, repos *repositories.Repositories) error {
 	for _, coin := range Coins {
 		for _, deployment := range coin.Deployments {

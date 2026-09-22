@@ -8,10 +8,6 @@ import (
 	"fiatless/internal/config"
 )
 
-// TestOnlyComposedChainsAreActive pins the one writer chains.is_active has.
-// Every sweep and outbound selector joins on the column and the seed sets all
-// six families true, so before this writer the console showed six active
-// chains whatever the process ran.
 func TestOnlyComposedChainsAreActive(t *testing.T) {
 	// composeEnvironment configures Bitcoin and nothing else.
 	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
@@ -20,8 +16,7 @@ func TestOnlyComposedChainsAreActive(t *testing.T) {
 		"bsc":     false, "ethereum": false, "solana": false, "tron": false, "xrpl": false,
 	})
 
-	// The same database redeployed with nothing configured: the previous boot's
-	// answer is overwritten, not kept.
+	// Redeployed with nothing configured: the previous boot's answer is overwritten.
 	t.Setenv("BITCOIN_WALLET_MNEMONIC", "")
 	assertActiveChains(t, composeApp(t), map[string]bool{
 		"bitcoin": false,
@@ -43,8 +38,6 @@ func composeApp(t *testing.T) *App {
 	return application
 }
 
-// assertActiveChains compares the whole table, so a row the seed did not
-// create, or one it created and this writer missed, fails too.
 func assertActiveChains(t *testing.T, application *App, want map[string]bool) {
 	t.Helper()
 	var rows []struct {

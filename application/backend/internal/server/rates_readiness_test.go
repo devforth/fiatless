@@ -26,8 +26,7 @@ func TestRateProviderOutageDoesNotDisableCustodyReadiness(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The real runner still records failures; only readiness ignores this
-	// reference-data lane. Custody lanes retain their existing failure policy.
+	// Failures are still recorded; only readiness ignores this reference-data lane.
 	waitForConsecutiveFailures(t, runtimeDB, "market-rates", consecutiveFailureBudget)
 	if report, code := getReadiness(t, router); code != http.StatusOK || report.Status != readinessReady {
 		t.Fatalf("reference provider outage disabled custody: %d %+v", code, report)

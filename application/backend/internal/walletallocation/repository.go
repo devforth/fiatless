@@ -31,10 +31,7 @@ type SQLStore struct {
 	activationHook ActivationHook
 }
 
-// ActivationHook extends the allocation transaction without weakening its
-// lease fence. The canonical history enqueuer uses it to lock the live scanner
-// checkpoint, freeze H, and insert H-bounded jobs before the wallet becomes
-// visible to another transaction.
+// Runs inside the allocation transaction, before the wallet is visible to other transactions.
 type ActivationHook interface {
 	WalletActivated(context.Context, *gorm.DB, Job, Allocation, time.Time) error
 }
@@ -68,9 +65,7 @@ type claimedJobRow struct {
 	CreatedAt            time.Time `gorm:"column:created_at"`
 }
 
-// walletCandidateCTE picks one due deposit wallet FOR UPDATE SKIP LOCKED.
-// Claim and FinalizeExhausted share everything but the attempts comparator:
-// `<` still has attempts, `>=` has spent them.
+// Claim passes `<` (attempts left), FinalizeExhausted `>=` (spent).
 func walletCandidateCTE(attempts string) string {
 	return `
 		WITH candidate AS (
@@ -285,9 +280,7 @@ func (r *SQLStore) failLeased(ctx context.Context, job Job, failure SafeError) e
 	})
 }
 
-// FinalizeExhausted recovers an expired final-attempt lease (or any malformed
-// ready row already at its limit) without executing an extra allocation. It is
-// run before every normal claim and uses the same SKIP LOCKED discipline.
+// Fails a row whose final attempt's lease expired, without running another allocation.
 func (r *SQLStore) FinalizeExhausted(ctx context.Context, enabledNetworkIDs []uuid.UUID) (bool, error) {
 	if len(enabledNetworkIDs) == 0 {
 		return false, nil

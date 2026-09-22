@@ -13,12 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads.
-//
-// The dead-letter view is the only way an integrator can tell "never
-// dispatched" from "dispatched and refused", so it has to carry the attempt
-// evidence — and only the evidence. The endpoint's own response body is never
-// stored, and nothing here may leak a signing secret.
 func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing.T) {
 	deliveryID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	endpointID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
@@ -69,11 +63,6 @@ func TestPublicAPIWebhookDeliveryInspectionExposesEvidenceNotPayloads(t *testing
 	}
 }
 
-// TestPublicAPIWebhookReplayIsIdempotentAndAttributed.
-//
-// Two calls must answer the same delivery. The handler also has to hand the
-// store the authenticated key, because a replay is an operator action and the
-// database records who asked for it.
 func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
 	deadLetterID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	replayID := uuid.MustParse("50000000-0000-0000-0000-000000000005")
@@ -113,8 +102,6 @@ func TestPublicAPIWebhookReplayIsIdempotentAndAttributed(t *testing.T) {
 	}
 }
 
-// A deployment with no signing key cannot produce a verifiable callback, so it
-// must refuse to queue one rather than dispatching an unsignable request.
 func TestPublicAPIWebhookReplayRefusesWithoutASigner(t *testing.T) {
 	deliveryID := uuid.New()
 	store := &fakePublicAPIStore{}

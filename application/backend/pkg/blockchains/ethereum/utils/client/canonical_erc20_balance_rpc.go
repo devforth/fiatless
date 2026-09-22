@@ -10,9 +10,7 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
-// ERC20BalanceAtCanonicalHash reads balanceOf(account) at one exact canonical
-// block. The raw EIP-1898 selector is intentional: CallContractAtHash uses
-// requireCanonical=false and is therefore not sufficient for spend evidence.
+// Raw EIP-1898 selector on purpose: CallContractAtHash uses requireCanonical=false, not enough for spend evidence.
 func (c *EthereumClient) ERC20BalanceAtCanonicalHash(
 	ctx context.Context,
 	account common.Address,

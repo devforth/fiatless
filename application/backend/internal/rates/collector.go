@@ -46,14 +46,10 @@ func providerInterval(provider string) (time.Duration, error) {
 	case "kraken", "bitfinex":
 		return time.Minute, nil
 	case "bitstamp", "gemini":
-		// Eight sequential pair requests per claim, paced at one per second, is
-		// 480 requests an hour: inside Bitstamp's 10,000 per 10 minutes and
-		// Gemini's 120 per minute, and inside Gemini's stricter advice to stay
-		// at or under one request per second.
+		// Paced at one request per second: inside Gemini's advice and both venues' quotas.
 		return time.Minute, nil
 	case "coinranking":
-		// One batched request per claim, at least 600 seconds apart, is at most
-		// 4,464 requests in 31 days, including failed requests and restarts.
+		// Inside Coinranking's monthly free quota, failures and restarts included.
 		return 10 * time.Minute, nil
 	default:
 		return 0, errors.New("unsupported rate provider")
@@ -89,10 +85,8 @@ func (s *Store) claim(ctx context.Context, provider string) (pollClaim, bool, er
 	return claim, result.RowsAffected == 1, nil
 }
 
-// selectAssets advances a durable lexical cursor before HTTP begins. Failed or
-// unlisted instruments therefore cannot monopolize the first batch forever.
-// ponytail: registry-wide JSON scans suit a small coin registry; normalize/index
-// mappings if registry size makes these bounded polling queries expensive.
+// Advance the cursor before HTTP, so failing instruments cannot monopolize the first batch.
+// Limit: registry-wide JSON scans assume a small coin registry.
 func (s *Store) selectAssets(ctx context.Context, claim pollClaim) ([]Asset, error) {
 	assets := make([]Asset, 0)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -149,11 +143,7 @@ func (s *Store) selectAssets(ctx context.Context, claim pollClaim) ([]Asset, err
 	return assets, err
 }
 
-// Collect independently claims providers, so a slow or unavailable source does
-// not delay healthy sources. It never holds a database transaction over HTTP.
-//
-// The policy travels with the poll because suspension is decided here, on the
-// write path, and not in Aggregate: a GET must not disable anything.
+// Never holds a transaction over HTTP; suspension is decided here because a GET must not disable anything.
 func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy) error {
 	results := make([]error, len(providers))
 	var group sync.WaitGroup
@@ -189,10 +179,7 @@ func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy
 	return errors.Join(results...)
 }
 
-// finish commits valid partial data even when the provider reports a failure.
-// Its returned provider error follows that commit; database/fencing failures
-// roll everything back. For an unchanged instrument, only a newer source
-// timestamp may replace timestamped data.
+// Commits valid partial data even on a provider failure; only a newer source timestamp replaces timestamped data.
 func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Observation, fetchErr error, policy Policy) error {
 	outcome := safeProviderError(fetchErr)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -217,8 +204,7 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 		for _, observation := range observations {
 			codes = append(codes, observation.CoinCode)
 		}
-		// SHARE prevents a mapping edit racing the final publication. The runtime
-		// reads registry metadata only; operators retain control of instrument IDs.
+		// FOR SHARE: a mapping edit must not race the final publication.
 		if err := tx.Raw(`
 			SELECT coin.id, coin.code, coin.meta->'rate_sources'->>?::text AS instrument
 			  FROM coins coin WHERE coin.code IN ?
@@ -318,16 +304,8 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 	return nil
 }
 
-// evaluateSources judges the prices THIS poll just wrote against their peers,
-// and records the ones that disagree. It runs inside the poll transaction, so an
-// observation and the suspension it triggers commit together or not at all.
-//
-// A poll accuses only its own provider. Judging a peer would mean judging a
-// price that arrived earlier, which has two consequences and both are wrong: an
-// operator restoring a source would see it disabled again by the next unrelated
-// poll, before the source ever got to report a new price; and a source could be
-// convicted for standing still while the market moved around it. Every price is
-// examined the moment it arrives, which is the only moment it is news.
+// Judges only this poll's provider: judging peers would re-disable a restored source before it reports,
+// or convict one for standing still while the market moved.
 func evaluateSources(tx *gorm.DB, provider string, coinCodes []string, policy Policy) error {
 	if len(coinCodes) == 0 {
 		return nil
@@ -349,8 +327,7 @@ func evaluateSources(tx *gorm.DB, provider string, coinCodes []string, policy Po
 		if state.Provider != provider {
 			continue
 		}
-		// Only a source that is currently on can be switched off here: a
-		// suspension keeps the evidence that caused it until someone clears it.
+		// Only an enabled source is switched off here; a suspension keeps its evidence until someone clears it.
 		if err := tx.Exec(`
 			INSERT INTO market_rate_source_states (
 				coin_id, provider, enabled, reason, detail,

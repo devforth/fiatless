@@ -90,13 +90,6 @@ func TestRateLimitErrorIsTyped(t *testing.T) {
 	}
 }
 
-// TestBothListersAskForTheirTotal.
-//
-// History proves a Tronscan walk covered its range by holding the endpoint to
-// its own reported total, and Tronscan omits `total` unless `count=true` is
-// sent. The TRC-20 lister always sent it; the TRX one did not, so every native
-// walk would have reported total 0 and been refused as unproven — history dead
-// for TRX, with a message blaming the provider.
 func TestBothListersAskForTheirTotal(t *testing.T) {
 	for _, probe := range []struct {
 		name string
@@ -132,20 +125,7 @@ func TestBothListersAskForTheirTotal(t *testing.T) {
 	}
 }
 
-// TestBothEndpointSpellingsOfConfirmedDecode pins a defect that made every Tron
-// wallet on Nile permanently unsweepable.
-//
-// One Tronscan deployment answers /api/token_trc20/transfers with
-// "confirmed": true and /api/transfer/trx with "confirmed": 1, for identically
-// named fields. Both structs declared plain bool, so every TRX-phase page
-// failed to decode. That error is not a provider call failure, so the history
-// classifier's fallback arm made it PERMANENT and non-retryable -- and seven
-// sweep sites require history_sync_status='completed'.
-//
-// The payloads below are the shapes observed live on nileapi.tronscan.org on
-// 2026-08-18, not invented ones: the int spelling on the TRX endpoint is the
-// whole point, and a fixture using true/false on both would pass against the
-// defect.
+// The live payload shapes (true on TRC-20, 1 on TRX); true/false on both would pass against the defect.
 func TestBothEndpointSpellingsOfConfirmedDecode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -175,26 +155,13 @@ func TestBothEndpointSpellingsOfConfirmedDecode(t *testing.T) {
 		})
 	}
 
-	// A value that is neither spelling must still be refused rather than
-	// silently read as false.
 	var trx TRXTransfer
 	if err := json.Unmarshal([]byte(`{"confirmed":"maybe"}`), &trx); err == nil {
 		t.Fatal("an unreadable boolean was accepted; it must be refused, not defaulted")
 	}
 }
 
-// TestTheUncappedRowCountWins pins a false-completeness defect on the money path.
-//
-// Tronscan caps `total` at 10000 and reports the real figure in `rangeTotal`.
-// Measured against apilist.tronscanapi.com on 2026-08-18: three busy mainnet
-// addresses all returned total=10000 while rangeTotal read 237,965 / 930,188 /
-// 2,688,980. verifyWalkCoverage compares consumed rows against this number and
-// treats agreement as proof the address was read to its beginning, so believing
-// `total` lets a walk stop at 10000 rows and mark a 230,000-row history
-// 'completed' -- the exact status seven sweep sites read before spending.
-//
-// The numbers below are the observed pair, not round ones: the defect is
-// invisible unless total sits at the cap while rangeTotal exceeds it.
+// The defect only shows when total sits at the 10000 cap while rangeTotal exceeds it.
 func TestTheUncappedRowCountWins(t *testing.T) {
 	body := `{"total":10000,"rangeTotal":237965,"data":[],"token_transfers":[]}`
 	server := httptest.NewServer(http.HandlerFunc(
@@ -219,8 +186,6 @@ func TestTheUncappedRowCountWins(t *testing.T) {
 		t.Fatalf("TRC-20 total = %d, want the uncapped 237965", trc20.Total)
 	}
 
-	// When Tronscan reports no rangeTotal at all, total stands -- small
-	// addresses report the two identically and must not regress.
 	plain := httptest.NewServer(http.HandlerFunc(
 		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"total":24,"data":[]}`)) }))
 	defer plain.Close()

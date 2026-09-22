@@ -396,7 +396,6 @@ func TestStoreRoundTripsExactPricesAndMakesMissingOrStaleRatesUnusable(t *testin
 	if _, err := store.List(ctx, []string{"not-registered"}, DefaultPolicy()); !errors.Is(err, ErrUnknownCoin) {
 		t.Fatalf("unregistered coin was accepted: %v", err)
 	}
-	// A freshly received response carrying an old market timestamp remains old.
 	rateExec(t, owner, `UPDATE market_rate_observations
 		SET source_updated_at = clock_timestamp() - interval '10 minutes',
 		    received_at = clock_timestamp() WHERE coin_id = ?`, coinID)
@@ -489,8 +488,6 @@ func TestStoreDoesNotRefreshReplayedOrOlderSourceTimestamps(t *testing.T) {
 func TestStoreHonorsProviderCadencesAndRetryAfter(t *testing.T) {
 	store, owner, _ := rateStoreFixture(t)
 	ctx := context.Background()
-	// Claiming also proves the schema admits each provider name: the poll row's
-	// CHECK is the only place the set of implemented venues is written down.
 	for provider, minimum := range map[string]float64{"kraken": 59, "bitfinex": 59, "bitstamp": 59, "gemini": 59, "coinranking": 599} {
 		claim, claimed, err := store.claim(ctx, provider)
 		if err != nil || !claimed {
@@ -607,7 +604,6 @@ func TestCollectorRotatesConfiguredAssetsDespiteFailedPolls(t *testing.T) {
 			}}
 			for range 2 {
 				ratePollDue(t, owner, provider)
-				// A new Store shares only the database with the previous attempt.
 				replica, err := NewStore(store.db)
 				if err != nil {
 					t.Fatal(err)
@@ -719,9 +715,7 @@ func TestCollectorKeepsValidPartialResultsAndDoesNotRefreshMissingQuotes(t *test
 	}
 }
 
-// rateSuspensionFixture maps one coin to the three timestamped venues an
-// attribution needs. Coinranking is deliberately absent: it carries no source
-// time, so it could never be a peer.
+// Coinranking is absent on purpose: it has no source time, so it can never be a peer.
 func rateSuspensionFixture(t *testing.T) (*Store, *gorm.DB, uuid.UUID) {
 	t.Helper()
 	owner := testutil.NewPostgresDB(t)
@@ -746,8 +740,6 @@ func rateSuspensionFixture(t *testing.T) (*Store, *gorm.DB, uuid.UUID) {
 	return store, owner, coinID
 }
 
-// ratePricedProviders answers each venue with its own price, which is what a
-// poll of three independent exchanges looks like.
 func ratePricedProviders(prices map[string]string) []Provider {
 	instruments := map[string]string{"kraken": "XXBTZUSD", "bitfinex": "tBTCUSD", "bitstamp": "btcusd"}
 	providers := make([]Provider, 0, len(prices))
@@ -775,9 +767,6 @@ func rateSourceState(t *testing.T, states []SourceState, provider string) Source
 	return SourceState{}
 }
 
-// TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt drives the
-// owner's report through the real collector, the real table and the real read
-// path: three origins at 2.90/2.93/2.88, then 2.92/4.95/2.91.
 func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing.T) {
 	store, owner, _ := rateSuspensionFixture(t)
 	ctx := context.Background()
@@ -796,10 +785,7 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 		}
 	}
 
-	// Each venue polls on its own cadence, so the ordinary shape of the owner's
-	// report is one source going wrong against peers that already reported.
-	// Polling them in one batch would leave which prices each evaluation sees
-	// up to commit order, and the recorded median with it.
+	// Poll separately: one batch would leave which prices each evaluation sees to commit order.
 	for _, provider := range []string{"kraken", "bitstamp"} {
 		ratePollDue(t, owner, provider)
 	}
@@ -831,10 +817,7 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 		}
 	}
 
-	// Collection continues while a source is suspended, so the next poll stores
-	// a price an operator can judge — and a plausible one, which the read-time
-	// inlier filter would happily count. Only the suspension keeps it out: with
-	// it the rate is 2.915 from two sources, without it 2.92 from three.
+	// A plausible price, so only the suspension keeps it out (2.915 from two, not 2.92 from three).
 	ratePollDue(t, owner, "bitfinex")
 	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
 		"bitfinex": "2.93"}), DefaultPolicy()); err != nil {
@@ -858,8 +841,6 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 	if len(rate.Observations) != 3 || !stored {
 		t.Fatalf("the suspended source's current price is hidden from the operator: %+v", rate.Observations)
 	}
-	// A poll of its own does not reinstate it, and does not disturb the evidence
-	// that convicted it.
 	if held := rateSourceState(t, mustSourceStates(t, store), "bitfinex"); held.Enabled ||
 		held.ObservedPrice == nil || held.ObservedPrice.String() != "4.95" {
 		t.Fatalf("a suspended source reinstated itself by polling: %+v", held)
@@ -883,8 +864,6 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 		t.Fatalf("stored state after restoring = %+v", stored)
 	}
 
-	// Restoring alone puts it back in the quorum, with no further poll: the same
-	// three prices now read 2.92 from three sources.
 	rows, err = store.List(ctx, []string{"btc"}, DefaultPolicy())
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("list after restoring = %+v, %v", rows, err)
@@ -922,16 +901,12 @@ func TestSetSourceStateNamesUnknownCoinsAndUnmappedProviders(t *testing.T) {
 			}
 		})
 	}
-	// The positive half: the same call on a mapped pair writes, so the refusals
-	// above are about identity and not about a broken statement.
+	// Positive control: a mapped pair writes, so the refusals above are not a broken statement.
 	if _, err := store.SetSourceState(ctx, "btc", "kraken", false, "manual", "operator:console"); err != nil {
 		t.Fatalf("a mapped pair was refused: %v", err)
 	}
 }
 
-// TestSourceStateEvidenceIsFencedByTheDatabase names every constraint it trips.
-// "The insert was refused" passes on a misspelled column; each case below
-// violates exactly one CHECK and asserts that CHECK by name.
 func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 	_, owner, coinID := rateSuspensionFixture(t)
 	insert := `INSERT INTO market_rate_source_states (
@@ -940,8 +915,7 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	testutil.WithPostgresRole(t, owner, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
-		// Positive control first: without it every refusal below could come from
-		// a typo in the statement rather than from the guard it claims to prove.
+		// Positive control: without it every refusal below could come from a typo.
 		if err := db.Exec(insert, coinID, "bitstamp", false, "outlier",
 			"price deviated 6952 bps from the 3-source median", "4.95", "2.92", 6952, "collector").Error; err != nil {
 			t.Fatalf("a well-formed suspension was refused: %v", err)
@@ -993,9 +967,7 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 		}
 	})
 
-	// The console reads suspensions over the backend API, which is also their
-	// only writer. fiatless_admin holds nothing on this table, so a second write
-	// path cannot appear by way of a database grant.
+	// The API is the only writer: fiatless_admin must hold nothing on this table.
 	testutil.WithPostgresRole(t, owner, testutil.PostgresAdminRole, func(db *gorm.DB) {
 		var count int64
 		err := db.Table("market_rate_source_states").Count(&count).Error
@@ -1006,14 +978,6 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 	})
 }
 
-// TestARestoredSourceSurvivesAnotherProvidersPoll.
-//
-// A restored source still holds the bad price that got it suspended until it
-// next polls, which can be a minute away. An evaluation that judged its peers as
-// well as itself read that stale price and switched the source straight back
-// off, so an operator's decision never survived to the source's next fetch. The
-// poll here is kraken's, and the only thing that has changed about bitfinex is
-// that a person turned it back on.
 func TestARestoredSourceSurvivesAnotherProvidersPoll(t *testing.T) {
 	store, owner, _ := rateSuspensionFixture(t)
 	ctx := context.Background()
@@ -1058,22 +1022,13 @@ func TestARestoredSourceSurvivesAnotherProvidersPoll(t *testing.T) {
 			t.Fatal("the read path still treats the restored source as suspended")
 		}
 	}
-	// The second layer holds while the first is off: the read-time inlier filter
-	// keeps the restored source's stale outlying price out of the number until
-	// it reports again, so restoring early costs nothing.
 	if rows[0].Status != "fresh" || rows[0].Price == nil || rows[0].Price.String() != "2.92" ||
 		slices.Contains(rows[0].Sources, "bitfinex") {
 		t.Fatalf("restored-but-stale source moved the rate: %+v", rows[0])
 	}
 }
 
-// TestAManualSuspensionIsNeverOverwrittenByTheCollector.
-//
-// A source a person switched off, for a reason a person wrote, must not come
-// back from a poll wearing the machine's reason. Two guards hold this jointly:
-// EvaluateSourceStates never judges a suspended source, and the collector's
-// upsert only writes over a row that is currently enabled. Either alone
-// compensates for the other's absence, so this fails when both are removed.
+// Two guards hold this jointly (no re-evaluation, enabled-only upsert); it fails only when both are gone.
 func TestAManualSuspensionIsNeverOverwrittenByTheCollector(t *testing.T) {
 	store, _, _ := rateSuspensionFixture(t)
 	ctx := context.Background()
@@ -1084,8 +1039,6 @@ func TestAManualSuspensionIsNeverOverwrittenByTheCollector(t *testing.T) {
 	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", false, "under review", "operator:console"); err != nil {
 		t.Fatal(err)
 	}
-	// The price that would otherwise convict it, so the collector has every
-	// reason to write and only the guards stop it.
 	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
 		"bitfinex": "4.95"}), DefaultPolicy()); err != nil {
 		t.Fatal(err)

@@ -11,8 +11,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// applyMigrations runs every *.up.sql migration in version order, in-process,
-// so tests need no external migrate tooling.
 func applyMigrations(db *gorm.DB) error {
 	dir, err := migrationsDir()
 	if err != nil {
@@ -33,10 +31,7 @@ func applyMigrations(db *gorm.DB) error {
 		return err
 	}
 
-	// golang-migrate creates its bookkeeping table before applying anything, so
-	// migration 1 normally runs with public.schema_migrations present, and
-	// version 10 GRANTs on it. The DDL is golang-migrate's own. No version row
-	// is inserted; tests that need one insert it themselves.
+	// golang-migrate creates this before any migration runs, and a later migration GRANTs on it; no version row is inserted.
 	if err := db.Exec(`CREATE TABLE IF NOT EXISTS public.schema_migrations (
 		version bigint NOT NULL PRIMARY KEY,
 		dirty boolean NOT NULL
@@ -81,8 +76,6 @@ func sortMigrationNames(names []string) error {
 	return nil
 }
 
-// MigrationsDirEnv points the whole test suite at a migration directory other
-// than the committed one; unset resolves to the committed directory.
 const MigrationsDirEnv = "FIATLESS_MIGRATIONS_DIR"
 
 func migrationsDir() (string, error) {

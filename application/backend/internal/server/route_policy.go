@@ -18,16 +18,12 @@ type routePolicyDefinition struct {
 	scopes []apiauth.Scope
 }
 
-// apiRoutePolicyDefinitions is exhaustive: authentication fails closed when a
-// registered /api/v1 method/template has no entry, so a route and its policy
-// are one reviewed change.
+// Exhaustive: a registered /api/v1 route without an entry fails closed.
 var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/networks", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/assets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/rates", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	// Suspending or restoring a rate source is a console-driven configuration
-	// change, so it carries the same scope as the other one — POST
-	// /api/v1/blockchains — and not the read scope its own GET uses.
+	// A configuration change: admin scope, not the read scope of its GET.
 	{http.MethodPost, "/api/v1/rates/sources", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeWalletsWrite}},
 	{http.MethodGet, "/api/v1/wallets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
@@ -35,8 +31,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/balances", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/transactions", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/transactions/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	// Full node evidence is an operator read across treasury/project records;
-	// it must not inherit the merchant transaction route's project read scope.
+	// Operator read across treasury and projects: never the merchant read scope.
 	{http.MethodGet, "/api/v1/transactions/{id}/bitcoin-flow", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/withdrawals", []apiauth.Scope{apiauth.ScopeWithdrawalsWrite}},
 	{http.MethodGet, "/api/v1/withdrawals/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
@@ -44,20 +39,16 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/webhook-endpoints", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/disable", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/rotate-secret", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
-	// Delivery evidence carries event types and endpoint identity, so it is
-	// gated by the same scope that manages the destinations themselves.
+	// Delivery evidence exposes endpoint identity: the manage scope, not a read scope.
 	{http.MethodGet, "/api/v1/webhook-deliveries", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
 	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay", []apiauth.Scope{apiauth.ScopeWebhooksManage}},
-	// Operational counts reveal business volume, so the scrape credential is
-	// authenticated like any other and carries only this one read-only scope.
+	// Counts reveal business volume: authenticated, with its own read-only scope.
 	{http.MethodGet, "/api/v1/metrics", []apiauth.Scope{apiauth.ScopeAdminMetrics}},
 
 	{http.MethodGet, "/api/v1/blockchains/evm/available", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{id}/confirmation-policy",
 		[]apiauth.Scope{apiauth.ScopeAdminChains}},
-	// Token listing decides what this deployment accepts and pays out; it is
-	// the chain-administration scope, like creating a coin or a network.
 	{http.MethodGet, "/api/v1/blockchains/{blockchain_id}/tokens/describe", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", []apiauth.Scope{apiauth.ScopeAdminChains}},
@@ -67,8 +58,6 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/coins/{coin_id}/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}/resolve-token", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 
-	// The sweep control plane moves treasury money by opening a lane's session
-	// early, so it carries the sweep scope the treasury-address reads use.
 	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/assets", []apiauth.Scope{apiauth.ScopeAdminSweep}},
@@ -77,8 +66,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 
 var apiRoutePolicies = mustBuildRoutePolicies(apiRoutePolicyDefinitions)
 
-// publicErrorContractRoutes is separate from the scope map: legacy routes keep
-// their historical error body, the chain-neutral contract is structured.
+// Routes on the structured public error contract; the rest keep their historical error body.
 var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodGet, "/api/v1/networks"}:          {},
 	{http.MethodGet, "/api/v1/assets"}:            {},

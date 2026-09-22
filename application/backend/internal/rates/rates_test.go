@@ -97,9 +97,7 @@ func TestParsePriceRejectsUnsafeNumbers(t *testing.T) {
 	}
 }
 
-// rateAt builds a fresh, timestamped observation. Every price here is distinct
-// from every other in its case: a fixture where the right and the wrong answer
-// coincide passes against broken code.
+// Keep every price in a case distinct: coinciding right and wrong answers pass broken code.
 func rateAt(now time.Time, provider, price string) Observation {
 	stamp := now.Add(-time.Second)
 	return Observation{CoinCode: "btc", Provider: provider, Instrument: "XXBTZUSD",
@@ -107,9 +105,6 @@ func rateAt(now time.Time, provider, price string) Observation {
 		SourceUpdatedAt: &stamp, ReceivedAt: now}
 }
 
-// TestThreeOriginsDisagreeAndOnlyTheWrongOneIsDisabled is the owner's report,
-// in their numbers: three origins at 2.90, 2.93 and 2.88 look fine; on the next
-// fetch they read 2.92, 4.95 and 2.91, and origin B is wrong.
 func TestThreeOriginsDisagreeAndOnlyTheWrongOneIsDisabled(t *testing.T) {
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	healthy := []Observation{
@@ -140,10 +135,6 @@ func TestThreeOriginsDisagreeAndOnlyTheWrongOneIsDisabled(t *testing.T) {
 	}
 }
 
-// TestAMarketWideMoveDisablesNobody is the reason this compares peers instead of
-// each source's own previous price. Every source doubling is exactly what a real
-// move looks like, and the sibling implementation this replaces would switch all
-// three off at the moment the rate matters most.
 func TestAMarketWideMoveDisablesNobody(t *testing.T) {
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	moved := []Observation{
@@ -158,9 +149,6 @@ func TestAMarketWideMoveDisablesNobody(t *testing.T) {
 	}
 }
 
-// TestTwoDisagreeingSourcesDisableNobodyAndStayDisputed: with two prices there
-// is no way to say which is wrong, so the rate reports the disagreement and the
-// collector accuses nobody.
 func TestTwoDisagreeingSourcesDisableNobodyAndStayDisputed(t *testing.T) {
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	pair := []Observation{rateAt(now, "kraken", "2.90"), rateAt(now, "bitfinex", "4.95")}
@@ -173,11 +161,6 @@ func TestTwoDisagreeingSourcesDisableNobodyAndStayDisputed(t *testing.T) {
 	}
 }
 
-// TestFourFreshSourcesExcludeTheOutlierInsteadOfDisputing pins the generalised
-// inlier filter. Bitstamp and Gemini made four fresh sources ordinary; at
-// exactly four the filter used to be skipped and one outlier took the whole coin
-// to `disputed`. The four prices differ, so "excluded" and "included" cannot
-// produce the same number.
 func TestFourFreshSourcesExcludeTheOutlierInsteadOfDisputing(t *testing.T) {
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	four := []Observation{
@@ -198,17 +181,10 @@ func TestFourFreshSourcesExcludeTheOutlierInsteadOfDisputing(t *testing.T) {
 	}
 }
 
-// TestASuspendedSourceIsShownButNeverCounted covers the whole contract for a
-// disabled pair in one place: no vote, no quorum, no price, no peer median —
-// and still visible, because an operator deciding whether to restore it needs to
-// see what it reports now.
 func TestASuspendedSourceIsShownButNeverCounted(t *testing.T) {
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 
-	// The suspended source reports a price its peers would accept. The
-	// read-time inlier filter therefore has no opinion about it, and only the
-	// suspension can keep it out: counted, this rate is 2.92 from three
-	// sources; excluded, it is 2.915 from two.
+	// A price peers would accept, so only the suspension keeps it out (2.915 from two, not 2.92 from three).
 	plausible := rateAt(now, "bitfinex", "2.93")
 	plausible.Disabled = true
 	agreeing := []Observation{rateAt(now, "kraken", "2.92"), plausible, rateAt(now, "bitstamp", "2.91")}
@@ -220,15 +196,11 @@ func TestASuspendedSourceIsShownButNeverCounted(t *testing.T) {
 	if len(rate.Observations) != 3 {
 		t.Fatalf("a suspended source vanished from the evidence: %+v", rate.Observations)
 	}
-	// One enabled peer left, so the quorum goes with it rather than surviving on
-	// a source nobody trusts.
 	alone := Aggregate(uuid.New(), "btc", []Observation{rateAt(now, "kraken", "2.92"), plausible}, now, DefaultPolicy())
 	if alone.Status != "degraded" || alone.Price == nil || alone.Price.String() != "2.92" || alone.UsableForQuote {
 		t.Fatalf("a suspended source propped up a quorum: %+v", alone)
 	}
 
-	// And a suspended source is never re-judged, however wrong it now looks: it
-	// stays off until a person clears it.
 	outlying := rateAt(now, "bitfinex", "4.95")
 	outlying.Disabled = true
 	input := []Observation{rateAt(now, "kraken", "2.92"), outlying, rateAt(now, "bitstamp", "2.91")}
@@ -237,8 +209,6 @@ func TestASuspendedSourceIsShownButNeverCounted(t *testing.T) {
 	}
 }
 
-// TestOnlyFreshTimestampedPeersCanAccuse: an untimed or aged price is not a peer,
-// so it can neither be convicted nor be part of the majority that convicts.
 func TestOnlyFreshTimestampedPeersCanAccuse(t *testing.T) {
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	untimed := rateAt(now, "coinranking", "2.91")

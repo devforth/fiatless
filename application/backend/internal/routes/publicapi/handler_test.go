@@ -221,8 +221,7 @@ func TestPublicAPIRegisterMountsOnlyApprovedSlice(t *testing.T) {
 	}
 }
 
-// Each route must reach exactly the store methods it needs, in order: the
-// withdrawal flow has to read the destination descriptor before it queues.
+// Order matters: the withdrawal flow must read the destination descriptor before it queues.
 func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 	resourceID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
@@ -298,9 +297,7 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 	}
 }
 
-// TestPublicAPIProjectBalancesStayExactAndOrdered also pins that the resource
-// is selected by network and answers with that network — there is no wallet in
-// the request or the response, because there is no per-wallet balance.
+// Also: selected by network, answered with that network, and never per wallet.
 func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetA := uuid.MustParse("40000000-0000-0000-0000-000000000004")
@@ -360,9 +357,6 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 	}
 }
 
-// TestPublicAPIBalancesRefuseAnUnselectedNetwork keeps the resource honest: a
-// balance without a network would silently mix networks, so the selector is
-// required and the store is never reached without it.
 func TestPublicAPIBalancesRefuseAnUnselectedNetwork(t *testing.T) {
 	for _, query := range []string{"", "?network_id=", "?network_id=not-a-uuid",
 		"?network_id=00000000-0000-0000-0000-000000000000"} {
@@ -1064,8 +1058,6 @@ func newTestHandler(store Store) *Handler {
 	return NewHandler(store, testWebhookConfig)
 }
 
-// testWebhookConfig keeps the webhook routes reachable in handler tests; the
-// unconfigured case is asserted separately.
 var testWebhookConfig = config.WebhookConfig{
 	SigningKey: "d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw",
 }

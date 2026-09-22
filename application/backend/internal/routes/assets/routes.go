@@ -1,10 +1,4 @@
-// Package assets is the console's "add a custom token" flow, MetaMask-style:
-// describe the contract by asking it, admit it with the decimals the chain
-// reports, enable it once a person has verified it. It adds no second way to
-// list a token: admission and activation are ops.AdmitAsset and
-// ops.EnableAsset, the CLI's own procedures under the same audit rows, and
-// mainnet keeps the CLI (server/router.go mounts this only off mainnet, with
-// the other operator routes).
+// Package assets is the console's add-token flow; it only calls ops.AdmitAsset and ops.EnableAsset, and is mounted off mainnet only.
 package assets
 
 import (
@@ -29,25 +23,17 @@ import (
 	"gorm.io/gorm"
 )
 
-// Handler serves the token listing flow. describers maps every network a
-// running runtime in this process can read contracts on to that runtime's
-// describer; a network absent from it cannot be described, and this route
-// never admits a token nothing here has read.
+// Never admits a token no describer in this process has read.
 type Handler struct {
 	db         *gorm.DB
 	describers map[uuid.UUID]tokenmeta.Describer
-	// revisions answers, per network, the allowlist revision that network's
-	// scanner decodes with right now (chains.CollectLiveRevisions). After an
-	// admission the route waits on it, so the operator is told whether the
-	// token is already decoded or this backend still needs a restart.
-	revisions map[uuid.UUID]func() int64
+	revisions  map[uuid.UUID]func() int64
 }
 
 func NewHandler(db *gorm.DB, describers map[uuid.UUID]tokenmeta.Describer) *Handler {
 	return &Handler{db: db, describers: describers, revisions: map[uuid.UUID]func() int64{}}
 }
 
-// SetLiveRevisions hands the handler the scanners' live revision reporters.
 func (h *Handler) SetLiveRevisions(revisions map[uuid.UUID]func() int64) {
 	if h == nil {
 		return
@@ -64,7 +50,6 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", apperr.Wrap(h.Enable))
 }
 
-// The 409 reasons an operator can act on.
 const (
 	reasonNoDescriber         = "no_describer"
 	reasonNotAToken           = "not_a_token"
@@ -78,25 +63,18 @@ const (
 	reasonCheckpointUnusable  = "checkpoint_unusable"
 )
 
-// Adoption refuses while a scanner tick holds its checkpoint lease, and every
-// tick releases the lease when it ends, so a short wait almost always
-// succeeds. Variables so a test can shorten the wait.
+// Adoption refuses while a scanner tick holds the checkpoint lease; ticks are short. Vars so tests can shorten them.
 var (
 	scannerBusyBudget = 5 * time.Second
 	scannerBusyStep   = 250 * time.Millisecond
 )
 
-// After a revision is published the scanner adopts it on its next claim; the
-// Tron scanner ticks every three seconds and a tick can spend a few more
-// fetching a block, so the route waits long enough to answer "adopted" in
-// the common case and says "restart" only when the scanner really did not
-// follow. Variables so a test can shorten the wait.
+// Long enough for the next scanner tick to adopt the revision in the common case. Vars so tests can shorten them.
 var (
 	adoptionBudget = 12 * time.Second
 	adoptionStep   = 200 * time.Millisecond
 )
 
-// The admission outcomes the console renders.
 const (
 	statusAdopted        = "adopted"
 	statusPendingRestart = "pending_restart"
@@ -145,8 +123,6 @@ type enableResponse struct {
 	AuditEventID      uuid.UUID `json:"audit_event_id"`
 }
 
-// Describe asks the contract what it is and says whether this deployment
-// already lists it. It writes nothing.
 func (h *Handler) Describe(w http.ResponseWriter, r *http.Request) error {
 	blockchainID, err := blockchainPath(r)
 	if err != nil {
@@ -179,9 +155,7 @@ func (h *Handler) Describe(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// Admit describes the contract again server-side and admits it with the
-// decimals the chain reports: the request's decimals are a confirmation, and
-// a disagreement is refused rather than resolved either way.
+// Decimals come from the chain; the request's value only confirms them, and a mismatch is refused.
 func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	blockchainID, err := blockchainPath(r)
 	if err != nil {
@@ -230,8 +204,6 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	// The API key identity, as the sweep policy door records it: the console names
-	// the human in its own audit row before the call reaches here.
 	result, err := h.admit(r.Context(), ops.AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: description.Standard,
 		Contract: description.Contract, TokenProgram: description.TokenProgram,
@@ -255,8 +227,6 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return apperr.E(apperr.Internal, "could not admit the asset", err)
 	}
-	// The operator reads a token and a network, never a revision number: the
-	// revision is in the JSON for the audit trail and nowhere in the prose.
 	token := description.Symbol
 	if token == "" {
 		token = description.Contract
@@ -288,9 +258,6 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// waitForAdoption reports whether the network's scanner in this process has
-// moved to revision within the adoption budget. A network with no live
-// reporter cannot be waited on and answers false at once.
 func (h *Handler) waitForAdoption(ctx context.Context, blockchainID uuid.UUID, revision int64) bool {
 	live, ok := h.revisions[blockchainID]
 	if !ok || live == nil {
@@ -312,9 +279,6 @@ func (h *Handler) waitForAdoption(ctx context.Context, blockchainID uuid.UUID, r
 	}
 }
 
-// Enable activates an admitted asset with the capabilities requested,
-// recording how the operator verified it and the chain position it was
-// verified at.
 func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	blockchainID, err := blockchainPath(r)
 	if err != nil {
@@ -375,9 +339,7 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// describe asks the network's runtime about the contract, answering the
-// request itself when the network cannot be described here or the contract is
-// not a token. done reports that the response has been decided.
+// done reports that the response has been decided.
 func (h *Handler) describe(
 	w http.ResponseWriter, r *http.Request, blockchainID uuid.UUID, contract string,
 ) (tokenmeta.Description, bool, error) {
@@ -402,9 +364,7 @@ func (h *Handler) describe(
 	return description, false, nil
 }
 
-// admit runs ops.AdmitAsset, waiting out a scanner tick that holds the
-// checkpoint lease and retrying one concurrent publish. Nothing is written
-// by a refused attempt, so a retry starts clean.
+// A refused attempt writes nothing, so a retry after a scanner tick or a concurrent publish starts clean.
 func (h *Handler) admit(ctx context.Context, request ops.AdmitAssetRequest) (provisioning.AdmissionResult, error) {
 	if h == nil || h.db == nil {
 		return provisioning.AdmissionResult{}, errors.New("asset control plane is unavailable")
@@ -429,11 +389,7 @@ func (h *Handler) admit(ctx context.Context, request ops.AdmitAssetRequest) (pro
 	}
 }
 
-// identity derives the id admission would give this token, through the same
-// constructor AdmitAsset uses, so the console can say "already admitted"
-// before anything is written. A description admission cannot key (a
-// Token-2022 mint) is refused here with admission's own sentence, before
-// either route writes anything. done reports that the response has been decided.
+// Same constructor as AdmitAsset, so "already admitted" matches what admission would key.
 func (h *Handler) identity(
 	w http.ResponseWriter, r *http.Request, blockchainID uuid.UUID, description tokenmeta.Description,
 ) (uuid.UUID, bool, error) {
@@ -444,8 +400,6 @@ func (h *Handler) identity(
 	return provisioning.DeriveCanonicalAssetID(blockchainID, asset.Key().String()), false, nil
 }
 
-// assetState is the chain_asset_states.state for the asset, nil when the
-// asset was never admitted on the network.
 func (h *Handler) assetState(ctx context.Context, blockchainID, chainAssetID uuid.UUID) (*string, error) {
 	var found struct {
 		State string `gorm:"column:state"`
@@ -463,8 +417,6 @@ func (h *Handler) assetState(ctx context.Context, blockchainID, chainAssetID uui
 	return &found.State, nil
 }
 
-// network checks the blockchain exists and names it the way the console
-// does, "Tron (NILE)", for the sentence the operator reads after admitting.
 func (h *Handler) network(ctx context.Context, blockchainID uuid.UUID) (string, error) {
 	if h == nil || h.db == nil {
 		return "", apperr.E(apperr.Internal, "asset control plane is unavailable", nil)
@@ -491,8 +443,6 @@ func (h *Handler) network(ctx context.Context, blockchainID uuid.UUID) (string, 
 	return found.Chain + " (" + found.Network + ")", nil
 }
 
-// refuse is the 409 the console shows verbatim: a stable reason code and the
-// sentence that says what to do about it.
 func refuse(w http.ResponseWriter, r *http.Request, reason, message string) error {
 	return utils.RespondWithJSON(w, http.StatusConflict, map[string]string{
 		"reason":     reason,
@@ -509,8 +459,6 @@ func blockchainPath(r *http.Request) (uuid.UUID, error) {
 	return blockchainID, nil
 }
 
-// printable is the rule for operator text on every control-plane route: 1 to
-// 200 printable characters.
 func printable(value, field string) (string, error) {
 	text := strings.TrimSpace(value)
 	if text == "" || len(text) > 200 || strings.IndexFunc(text, unicode.IsControl) != -1 {

@@ -13,14 +13,11 @@ import (
 
 const bearerChallenge = `Bearer realm="fiatless"`
 
-// authorizeAPI authenticates and authorizes every registered
-// /api/v1 route; a route missing from the policy table fails closed. db holds
-// the shared rate-limit counters; nil degrades to no limiting.
+// A route missing from the policy table fails closed.
 func authorizeAPI(verifier *apiauth.Verifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// r.Pattern is the registered "METHOD /path/{var}"; the policy
-			// table is keyed by its path half.
+			// r.Pattern is "METHOD /path/{var}"; the policy table keys on the path half.
 			pathTemplate := r.Pattern
 			if _, path, ok := strings.Cut(r.Pattern, " "); ok {
 				pathTemplate = path
@@ -47,9 +44,6 @@ func authorizeAPI(verifier *apiauth.Verifier) func(http.Handler) http.Handler {
 				respondUnauthorized(w, r, publicErrors)
 				return
 			}
-			// Every credential is a digest in the configured key set, compared
-			// in constant time. There is nothing to ask a database, so there is
-			// no infrastructure failure here that could be mistaken for a "no".
 			principal, ok := verifier.Authenticate(secret)
 			if !ok {
 				respondUnauthorized(w, r, publicErrors)

@@ -36,29 +36,6 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	// 51 after the five chain-specific /withdraw routes were removed: the
-	// generic queued-withdrawal API is the only path that moves money.
-	// 53 after /wallets/{id}/balances was replaced by the project-scoped
-	// /balances and webhook delivery inspection plus replay were added.
-	// 48 after the five chain-specific /create-wallet routes were removed:
-	// they issued addresses canonical ingestion could never credit.
-	// 47 after GET /tron/{address}/balance was removed: its TRC-20 half summed
-	// the legacy `transactions` table, which no longer has any writer.
-	// 48 after shared reference rates were added.
-	// 49 after an operator could suspend and restore one rate source.
-	// 54: 49 before the console could create a coin (POST /coins, +1) or drive
-	// the sweep control plane (open a session now, list sessions, list assets
-	// with their gate, flip one gate: +4).
-	// 57 after the console could list a token (describe a contract, admit it,
-	// enable it: +3).
-	// 33 after the legacy per-chain groups (bitcoin, ethereum, tron, solana,
-	// xrpl: 19), the logical-chain reads (/chains: 3) and the cross-chain token
-	// reads (/tokens: 2) were deleted: testnet-only, absent from the OpenAPI
-	// contract, and nothing — the console included — ever called them.
-	// 34 after the console could set a network's confirmation policy: the one
-	// door that decides when a deposit counts as money, so it carries the same
-	// chain-administration scope as admitting the network itself.
-	// 35 after read-only Bitcoin node evidence became an operator route.
 	if len(apiRoutePolicies) != 35 {
 		t.Fatalf("policy count = %d, want 35", len(apiRoutePolicies))
 	}
@@ -115,11 +92,8 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/blockchains"},
 		{http.MethodPost, "/api/v1/coins"},
 		{http.MethodGet, "/api/v1/transactions/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/bitcoin-flow"},
-		// The sweep control plane is operator tooling and stays off the
-		// merchant contract, so mainnet does not mount it.
 		{http.MethodPost, "/api/v1/sweeps/sessions"},
 		{http.MethodPost, "/api/v1/sweeps/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"},
-		// Token listing on mainnet is the CLI's: docs/runbooks/listing-a-token.md.
 		{http.MethodGet, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/tokens/describe?contract=x"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/enable"},
@@ -161,23 +135,7 @@ func TestLegacyTronSweepRouteIsUnmountedAndUnclassified(t *testing.T) {
 	}
 }
 
-// TestChainSpecificCreateWalletIsUnmountedAndUnclassified.
-//
-// Every chain group used to expose POST .../create-wallet. The handler called
-// the wallet manager's CreateWallet, which writes a `wallets` row and NOTHING
-// else — no deposit_wallets row and no deposit_wallet_requested_assets row.
-// Canonical ingestion resolves ownership in chainsync/canonical/writer.go
-// resolveWallet, which INNER-joins both of those tables; on no match it returns
-// (nil, nil) and the chain effect is recorded with a NULL wallet_id. No error,
-// no log. So the route returned 200 with a real derived address whose deposits
-// could never be credited to anyone — not late, never, and silently.
-//
-// The chain-neutral POST /api/v1/wallets is the only way to issue a deposit
-// address: it goes through walletallocation and writes the ownership rows in
-// the same transaction as the wallet. This test fails if any chain remounts its
-// own create-wallet route, and again if a policy is added back for one — a
-// route with no policy fails closed with a 500, which would otherwise read like
-// an ordinary bug rather than the return of a money-loss defect.
+// A wallet manager's CreateWallet writes no ownership rows, so such a route issues addresses nobody is credited for.
 func TestChainSpecificCreateWalletIsUnmountedAndUnclassified(t *testing.T) {
 	paths := []string{
 		"/api/v1/bitcoin/create-wallet",
@@ -202,8 +160,6 @@ func TestChainSpecificCreateWalletIsUnmountedAndUnclassified(t *testing.T) {
 	}
 	router := newRouter(a, mainnetPublicRouteFixture{})
 
-	// Concrete request paths, not the mux templates above: this asserts nothing
-	// answers the URL a merchant would actually call.
 	requests := []string{
 		"/api/v1/bitcoin/create-wallet",
 		"/api/v1/ethereum/1/create-wallet",
@@ -224,27 +180,7 @@ func TestChainSpecificCreateWalletIsUnmountedAndUnclassified(t *testing.T) {
 	}
 }
 
-// TestTronBalanceRouteIsUnmountedAndUnclassified.
-//
-// GET /api/v1/tron/{address}/balance answered `include_trc20=true` by summing
-// the legacy `transactions` table through SQLWalletRepository.Balance. Deleting
-// the superseded ingestion generation removed every writer of that table
-// (tasks/tron/blocks.go, tasks/solana/transactions.go, walletsync/engine.go), so
-// the sum became a permanent COALESCE(SUM(amount), 0) = 0 for every TRC-20
-// token — returned to an authenticated ledger:read caller with a 200 and no
-// error. A zero balance is indistinguishable from a real answer, which makes it
-// worse than an endpoint that fails.
-//
-// Its other three parameters were no better: include_trc10 and
-// include_resources satisfy the handler's "at least one include" gate and are
-// then never read, so they returned 200 with an empty body. Only include_trx
-// ever did anything.
-//
-// The chain-neutral GET /api/v1/balances is the v1 balance path: it reads
-// project_asset_postings, which canonical ingestion actually writes. This test
-// fails if the route is remounted, and again if a policy is added back for one —
-// an /api/v1 route with no policy fails closed with a 500, which would read like
-// an ordinary bug rather than the return of a silently-wrong money answer.
+// Its TRC-20 sum read the legacy transactions table, which has no writer: a silent zero.
 func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 	if _, classified := requiredScopes(http.MethodGet, "/api/v1/tron/{address}/balance"); classified {
 		t.Error("legacy Tron balance route still has an authorization policy")
@@ -260,9 +196,6 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 	}
 	router := newRouter(a, mainnetPublicRouteFixture{})
 
-	// Concrete request paths, not the mux template above: this asserts nothing
-	// answers the URL a merchant would actually call, with and without the
-	// TRC-20 selector that produced the wrong number.
 	for _, path := range []string{
 		"/api/v1/tron/TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj/balance",
 		"/api/v1/tron/TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj/balance?include_trc20=true",
@@ -277,10 +210,7 @@ func TestTronBalanceRouteIsUnmountedAndUnclassified(t *testing.T) {
 		}
 	}
 
-	// Positive half, so this test is self-contained rather than leaning on a
-	// sibling to prove the router mounts anything at all: a surviving route in
-	// the same router and under the same key must NOT 404. Without this, a
-	// router that mounted nothing would satisfy every assertion above.
+	// Positive control: without it a router that mounted nothing would pass every assertion above.
 	surviving := httptest.NewRequest(http.MethodGet, "/api/v1/coins", nil)
 	surviving.Header.Set("Authorization", "Bearer tron-balance-containment-secret")
 	survivingResponse := httptest.NewRecorder()

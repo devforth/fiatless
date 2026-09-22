@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// TestNotOKResultDecodeFailureIsNotDropped covers every NOTOK envelope path.
-// The result is usually a human-readable string; when the provider sends
-// something else, the decode failure used to be discarded with `_ =`, leaving
-// an error that named neither the provider status nor why the detail was
-// missing.
 func TestNotOKResultDecodeFailureIsNotDropped(t *testing.T) {
 	malformed := func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `{"status":"0","message":"NOTOK-fixture","result":{"unexpected":true}}`)

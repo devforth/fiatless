@@ -93,8 +93,7 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 		return fmt.Sprintf("shared-bootstrap-deposit-%d-%s", index, blockchainID)
 	}
 
-	// Use separate repository aggregates and manager instances, as independent
-	// application processes would, while pointing them at the same database.
+	// Separate repositories and managers over one database, as independent processes would be.
 	managerA := newManager(repositories.NewRepositories(db), blockchainID, deriveAddress)
 	managerB := newManager(repositories.NewRepositories(db), blockchainID, deriveAddress)
 

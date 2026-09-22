@@ -22,8 +22,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-// Handler serves the logical-coin endpoints: the stable cross-chain asset
-// identity and its per-network token deployments.
 type Handler struct {
 	repos *repositories.Repositories
 }
@@ -32,7 +30,6 @@ func NewHandler(repos *repositories.Repositories) *Handler {
 	return &Handler{repos: repos}
 }
 
-// Register mounts the coin endpoints on the given router.
 func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/coins", apperr.Wrap(h.GetCoins))
 	router.Handle("GET /api/v1/coins/{coin_id}", apperr.Wrap(h.GetCoin))
@@ -41,10 +38,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/coins", apperr.Wrap(h.CreateCoin))
 }
 
-// The code is the coin's immutable identity and the seed for its id, so it has
-// the seeds' shape: lowercase, no whitespace, nothing the collector's coin-code
-// filter would refuse. A logo is a file the console proxies from /static/, in
-// exactly the shape custom/chainLogo.ts renders; anything else draws nothing.
+// Code seeds the coin id, so it has the seeds' shape; a logo must be what custom/chainLogo.ts renders.
 var (
 	coinCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	coinLogoPattern = regexp.MustCompile(`^/static/[a-z0-9_-]+\.(svg|png)$`)
@@ -57,10 +51,7 @@ var (
 	}
 )
 
-// CreateCoin is the door to the registry the seeds populate: the row it writes
-// is what constants.Coins would have written, id derived from the code and
-// meta holding rate_sources, so a created coin and a seeded one are the same
-// kind of thing. Testnet only, like the rest of this package's mount.
+// Writes exactly what the seed would: id derived from the code, rate_sources in meta.
 func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 	var payload *CreateCoinRequestBody
 	if err := routes.DecodeJSON(r, &payload); err != nil {
@@ -86,8 +77,7 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 	return utils.RespondWithJSON(w, http.StatusCreated, toCoinResponse(coin))
 }
 
-// prepareCoin validates and normalises the request into the row to insert.
-// Every message it returns is written here and safe to send to the client.
+// Every message returned here is safe to send to the client.
 func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 	code := strings.ToLower(strings.TrimSpace(req.Code))
 	name, symbol := strings.TrimSpace(req.Name), strings.TrimSpace(req.Symbol)
@@ -101,9 +91,7 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 	case req.LogoURL != "" && !coinLogoPattern.MatchString(req.LogoURL):
 		return models.Coin{}, errors.New("logo_url must be empty or /static/<file>.svg")
 	}
-	// ponytail: shape only; two coins mapped to one (provider, instrument) are
-	// both dropped by the collector's duplicate fence. Check the registry here
-	// if that ever bites.
+	// Shape only: two coins mapped to one (provider, instrument) are both dropped by the collector.
 	sources := map[string]string{}
 	for provider, instrument := range req.RateSources {
 		if !rates.SupportedProvider(provider) {
@@ -190,7 +178,6 @@ func (h *Handler) GetCoin(w http.ResponseWriter, r *http.Request) error {
 	return utils.RespondWithJSON(w, http.StatusOK, toCoinResponse(*coin))
 }
 
-// GetCoinTokens returns the coin's deployments (active-only unless includeInactive).
 func (h *Handler) GetCoinTokens(w http.ResponseWriter, r *http.Request) error {
 	includeInactive, err := routes.QueryBool(r, "includeInactive", "IncludeInactive")
 	if err != nil {
@@ -213,8 +200,6 @@ func (h *Handler) GetCoinTokens(w http.ResponseWriter, r *http.Request) error {
 	return utils.RespondWithJSON(w, http.StatusOK, toTokenResponses(tokens))
 }
 
-// ResolveToken resolves coin_id + blockchain_id to the concrete token
-// deployment external integrations should use for that network.
 func (h *Handler) ResolveToken(w http.ResponseWriter, r *http.Request) error {
 	coinID, err := uuid.Parse(r.PathValue("coin_id"))
 	if err != nil {

@@ -9,9 +9,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-// ConfirmationPolicyMode identifies the network-native finality rule captured
-// by a policy version. Count is used for block-count policies; the other modes
-// preserve real protocol phases rather than inventing numeric confirmations.
 type ConfirmationPolicyMode string
 
 const (
@@ -35,8 +32,6 @@ func (m ConfirmationPolicyMode) Valid() bool {
 	}
 }
 
-// ConfirmationPhase is a protocol phase persisted by phase-based policies.
-// A nil phase is meaningful only for a count-based transaction snapshot.
 type ConfirmationPhase string
 
 const (
@@ -50,8 +45,6 @@ const (
 	ConfirmationPhaseValidated         ConfirmationPhase = "validated"
 )
 
-// ChainTransactionState is the protocol-neutral lifecycle exposed to API
-// consumers. Confirmation details retain the chain-specific count or phase.
 type ChainTransactionState string
 
 const (
@@ -68,8 +61,7 @@ func (s ChainTransactionState) Valid() bool {
 		s == ChainTransactionStateReverted
 }
 
-// ConfirmationPolicy is one immutable version of a network's confirmation
-// rule. The database trigger rejects both updates and deletes.
+// Immutable version; a trigger rejects update and delete.
 type ConfirmationPolicy struct {
 	ID                        uuid.UUID              `gorm:"type:uuid;primaryKey"`
 	BlockchainID              uuid.UUID              `gorm:"type:uuid"`
@@ -84,9 +76,7 @@ type ConfirmationPolicy struct {
 	Blockchain                Blockchain `gorm:"foreignKey:BlockchainID"`
 }
 
-// ConfirmationPolicyHead selects the one active immutable version for a
-// blockchain. Updating the head does not affect transactions that already
-// captured a policy snapshot.
+// Moving the head does not affect transactions that already captured a policy snapshot.
 type ConfirmationPolicyHead struct {
 	BlockchainID     uuid.UUID `gorm:"type:uuid;primaryKey"`
 	PolicyID         uuid.UUID `gorm:"type:uuid"`
@@ -100,9 +90,7 @@ type ConfirmationPolicyHead struct {
 	Policy           ConfirmationPolicy `gorm:"foreignKey:PolicyID,PolicyVersion,BlockchainID;references:ID,Version,BlockchainID"`
 }
 
-// ChainTransaction is the persisted confirmation read source. Count fields
-// are nil for phase policies, while CurrentPhase is nil for count policies.
-// Fee is exact and maps to an unbounded PostgreSQL NUMERIC column.
+// Count fields are nil under phase policies, CurrentPhase under count policies.
 type ChainTransaction struct {
 	ID                         uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID               uuid.UUID `gorm:"type:uuid"`

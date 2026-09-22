@@ -9,9 +9,7 @@ import (
 	"gorm.io/datatypes"
 )
 
-// ChainAssetLifecycleState is the externally visible validation/activation
-// state of a canonical asset deployment. Capabilities may be enabled only in
-// the active state; PostgreSQL enforces that invariant as well.
+// Capabilities may be enabled only when active; PostgreSQL enforces it too.
 type ChainAssetLifecycleState string
 
 const (
@@ -109,8 +107,7 @@ func (s ProjectTransactionSource) Valid() bool {
 		s == ProjectTransactionSourceSweep || s == ProjectTransactionSourceManual
 }
 
-// CanonicalAsset maps the chain_assets table, including its logical CoinID;
-// ChainAsset remains the compatibility type.
+// Maps chain_assets; ChainAsset is the older compatibility type over the same table.
 type CanonicalAsset struct {
 	ID                 uuid.UUID `gorm:"type:uuid;primaryKey"`
 	LegacyTokenID      *uuid.UUID
@@ -228,8 +225,6 @@ type ProjectChainTransaction struct {
 	CreatedAt          time.Time
 }
 
-// ProjectChainTransactionRole is the append-only multi-role visibility view.
-// The compatibility ProjectChainTransaction row remains while callers migrate.
 type ProjectChainTransactionRole struct {
 	ChainTransactionID uuid.UUID                `gorm:"type:uuid;primaryKey"`
 	BlockchainID       uuid.UUID                `gorm:"type:uuid"`

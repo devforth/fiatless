@@ -18,10 +18,7 @@ const (
 	maximumRateFilterCoins              = 100
 )
 
-// RateStore reads shared reference data; it never fetches from a provider on a
-// customer request. Collection and serving have independent lifecycles.
-// SetSourceState is the one exception and is not on a read path: it is the
-// operator's switch, reached only by POST.
+// Reads stored data only, never a provider; SetSourceState is the operator's POST-only switch.
 type RateStore interface {
 	List(context.Context, []string, rates.Policy) ([]rates.Rate, error)
 	ProviderStatuses(context.Context) ([]rates.ProviderStatus, error)
@@ -67,9 +64,7 @@ func (h *RatesHandler) ListRates(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
 	}
-	// Unfiltered on purpose: a suspension is a property of the collector, not of
-	// the coins a caller happened to ask about, and an operator clearing one
-	// needs to find it without first guessing which coin it belongs to.
+	// Unfiltered on purpose: an operator must find a suspension without guessing its coin.
 	sources, err := h.store.SourceStates(r.Context())
 	if err != nil {
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", err)
@@ -99,11 +94,7 @@ type setRateSourceRequest struct {
 	Reason   string `json:"reason"`
 }
 
-// SetRateSource restores or suspends one (coin, provider) pair by hand.
-//
-// The collector can only switch a source off, and only with peer evidence. This
-// is the only way back on, deliberately: a source that priced an asset wrongly
-// stays out until a person has looked at what it is reporting now and said so.
+// The only way to re-enable a source: the collector only switches off, and a person must look first.
 func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	principal, err := principalFromRequest(r)
@@ -128,8 +119,6 @@ func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) err
 	if h.store == nil {
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", nil)
 	}
-	// The API key identity, not a display name: an operator decision is only
-	// auditable if the row says which credential made it.
 	state, err := h.store.SetSourceState(r.Context(), payload.CoinCode, payload.Provider,
 		*payload.Enabled, reason, "operator:"+principal.KeyID())
 	if err != nil {

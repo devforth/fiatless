@@ -57,8 +57,7 @@ func NewTronAddressFromBytes(address []byte) (*TronAddress, error) {
 }
 
 func NewTronAddressFromPrivateKey(privateKey *ecdsa.PrivateKey) (*TronAddress, error) {
-	// The same 20 bytes as the Ethereum address: keccak256 of the uncompressed
-	// public key, last 20 bytes, behind Tron's 0x41 prefix.
+	// Tron's account is the Ethereum address bytes behind the 0x41 prefix.
 	evmAddress := crypto.PubkeyToAddress(privateKey.PublicKey)
 	return &TronAddress{
 		raw: append([]byte{0x41}, evmAddress.Bytes()...),

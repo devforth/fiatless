@@ -192,8 +192,7 @@ func TestValidateTronBase58CheckGoldenAndPrefix(t *testing.T) {
 	}
 
 	config := baseConfig("tron", models.TronTestnetNile, models.AssetStandardNative, models.WithdrawalDestinationAddress, "")
-	// A Bitcoin P2PKH address has a valid Base58Check payload of the right
-	// length. It must still fail because its version is 0x00 rather than 0x41.
+	// Valid Base58Check of the right length, but the version byte is not 0x41.
 	for _, wrongVersion := range []string{bitcoinMainnetP2PKH, btcbase58.CheckEncode(make([]byte, 20), 0x42)} {
 		config.Address = wrongVersion
 		_, err := Validate(config)
@@ -287,8 +286,7 @@ func TestValidateXRPLClassicAddressAndDestinationTag(t *testing.T) {
 func TestValidateXRPLRejectsNonClassicAndBadChecksum(t *testing.T) {
 	config := baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, "")
 	for _, input := range []string{
-		// X-addresses can embed a tag. v1 deliberately requires a classic
-		// address and carries the optional uint32 tag separately.
+		// X-addresses embed a tag; v1 requires a classic address with the tag carried separately.
 		"XV5sbjUmgPpvXv4ixFWZ5ptAYZ6PD2m4Er6SnvjVLpMWPjR",
 		xrplAccount[:len(xrplAccount)-1] + "1",
 		"r",
@@ -390,17 +388,6 @@ func TestValidateRejectsUnknownOrMismatchedChainConfiguration(t *testing.T) {
 	}
 }
 
-// TestSolanaTokenAccountDestinationsAreRefused.
-//
-// The API used to accept an explicit token-account destination while outbound
-// discarded destination_type and always derived an associated token account
-// from whatever address was supplied. An address that was already a derived
-// token account was therefore taken as an OWNER seed, and the transfer went to
-// a different account than the one the caller named.
-//
-// v1 destinations are owner addresses. The database refuses the row as well,
-// so this refusal is what turns that into an error the caller can act on
-// rather than a failed insert.
 func TestSolanaTokenAccountDestinationsAreRefused(t *testing.T) {
 	for _, standard := range []models.AssetStandard{
 		models.AssetStandardSolanaSPL,
@@ -411,8 +398,6 @@ func TestSolanaTokenAccountDestinationsAreRefused(t *testing.T) {
 		if _, err := Validate(config); !errors.Is(err, ErrDestinationType) {
 			t.Fatalf("%s token_account destination = %v, want ErrDestinationType", standard, err)
 		}
-		// The owner form of the same request is still accepted, so this is a
-		// refusal of one destination type and not of the asset.
 		config.DestinationType = models.WithdrawalDestinationWalletOwner
 		if _, err := Validate(config); err != nil {
 			t.Fatalf("%s owner destination was refused: %v", standard, err)

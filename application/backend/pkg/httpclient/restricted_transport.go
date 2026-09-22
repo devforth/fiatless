@@ -10,47 +10,30 @@ import (
 )
 
 var (
-	// ErrNonPublicAddress means a restricted endpoint resolved to a non-public
-	// address; it omits the host so credentials cannot enter logs.
-	ErrNonPublicAddress = errors.New("restricted HTTP endpoint resolved to a non-public address")
-	// ErrNoResolvedAddress means DNS returned no usable address for the requested
-	// network family.
+	ErrNonPublicAddress  = errors.New("restricted HTTP endpoint resolved to a non-public address")
 	ErrNoResolvedAddress = errors.New("restricted HTTP endpoint resolved to no usable address")
-	// ErrRedirectRefused is returned by RefuseRedirect. Dynamic service clients
-	// must never follow a provider-controlled redirect to a second trust domain.
+	// Never follow a provider-controlled redirect into a second trust domain.
 	ErrRedirectRefused = errors.New("restricted HTTP client refused redirect")
 )
 
-// IPResolver is the part of net.Resolver needed by RestrictedTransportOptions.
-// It is exported so address-policy tests and deployments with an audited
-// resolver can inject deterministic resolution without changing dial policy.
 type IPResolver interface {
 	LookupIPAddr(context.Context, string) ([]net.IPAddr, error)
 }
 
-// DialContextFunc matches net.Dialer.DialContext.
 type DialContextFunc func(context.Context, string, string) (net.Conn, error)
 
-// RestrictedTransportOptions configures a DNS-rebinding-resistant transport.
-// Resolver and DialContext are dependency-injection seams; production callers
-// normally set only AllowPrivate.
 type RestrictedTransportOptions struct {
 	AllowPrivate bool
 	Resolver     IPResolver
 	DialContext  DialContextFunc
 }
 
-// NewRestrictedTransport returns an HTTP transport that resolves the target at
-// connection time, validates every DNS answer, and dials a validated IP literal.
-// Proxy use is disabled so HTTP_PROXY cannot bypass the endpoint policy.
+// Validates every DNS answer at dial time and dials the IP literal; no proxy, so HTTP_PROXY cannot bypass it.
 func NewRestrictedTransport(allowPrivate bool) *http.Transport {
 	return NewRestrictedTransportWithOptions(RestrictedTransportOptions{AllowPrivate: allowPrivate})
 }
 
-// NewRestrictedTransportWithOptions is the injectable form of
-// NewRestrictedTransport. A DNS response containing both public and non-public
-// answers is rejected in full; the dialer never gets a chance to select the
-// unsafe answer.
+// A DNS answer mixing public and non-public addresses is refused in full.
 func NewRestrictedTransportWithOptions(options RestrictedTransportOptions) *http.Transport {
 	resolver := options.Resolver
 	if resolver == nil {
@@ -71,9 +54,7 @@ func NewRestrictedTransportWithOptions(options RestrictedTransportOptions) *http
 	return transport
 }
 
-// RefuseRedirect is suitable for http.Client.CheckRedirect. Callers that place
-// credentials in URLs must wrap net/http errors with a redacted public error;
-// net/http itself records the rejected redirect URL in url.Error.
+// Callers with credentials in URLs must redact: net/http records the refused redirect URL in url.Error.
 func RefuseRedirect(_ *http.Request, _ []*http.Request) error {
 	return ErrRedirectRefused
 }
@@ -128,8 +109,7 @@ func resolveEndpoint(ctx context.Context, resolver IPResolver, host string) ([]n
 	}
 	addresses, err := resolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		// Resolver errors often echo the queried host. Keep the externally visible
-		// error stable and credential-free while retaining cancellation semantics.
+		// Resolver errors often echo the host; return a stable, credential-free error but keep cancellation.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
@@ -171,8 +151,7 @@ func isPublicEndpointIP(ip net.IP) bool {
 	return true
 }
 
-// IANA special-purpose ranges which netip's broad predicates do not all reject.
-// IPv4-mapped IPv6 addresses are unmapped before this table is consulted.
+// IANA special-purpose ranges netip's predicates miss; IPv4-mapped addresses are unmapped first.
 var specialUsePrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
