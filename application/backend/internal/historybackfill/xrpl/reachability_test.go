@@ -21,16 +21,7 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// TestAllocatingADepositWalletCompletesItsHistory is the end-to-end reachability
-// proof, and it exists because every part of this lane fails SILENTLY.
-//
-// A wallet whose history job is never enqueued, or is enqueued under a
-// (provider, stream) no adapter serves, or is claimed by a worker whose registry
-// does not hold it, ends in exactly one observable state: deposit_wallets.
-// history_sync_status stays 'pending' forever. Nothing errors, no task looks
-// unhealthy, and every sweep query in internal/evmsweep quietly skips the
-// wallet. Inspection cannot tell that apart from a wallet with no history, so
-// the whole chain from allocation to 'completed' is driven here for real.
+// Driven end to end because every seam here fails silently: the wallet just stays 'pending'.
 func TestAllocatingADepositWalletCompletesItsHistory(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
@@ -69,9 +60,7 @@ func TestAllocatingADepositWalletCompletesItsHistory(t *testing.T) {
 			enqueued[0].Provider, enqueued[0].Stream, ProviderRippled, StreamHistory)
 	}
 
-	// The wallet has no history at all, so one delivery drains the range and
-	// terminates. That is the case worth proving: it is the one where "did
-	// nothing" and "is broken" look identical from the outside.
+	// No history at all, so one delivery drains the range and terminates.
 	worker := newHistoryWorker(t, db, networkID)
 	processed, err := worker.RunOnce(ctx)
 	if err != nil {
@@ -92,9 +81,6 @@ func TestAllocatingADepositWalletCompletesItsHistory(t *testing.T) {
 	}
 }
 
-// newHistoryWorker composes the lane exactly as a chain module does: the real
-// registry, the real SQL store. Only the node is stubbed, because a node is not
-// what this test is about.
 func newHistoryWorker(t *testing.T, db *gorm.DB, networkID uuid.UUID) *historybackfill.Worker {
 	t.Helper()
 	decoder, err := chainxrpl.NewDecoder(chainxrpl.Asset{ChainAssetID: uuid.New()})
@@ -154,15 +140,7 @@ func seedXRPLNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
-	// The manifest MUST list the asset. The canonical writer refuses an effect
-	// whose asset is absent from the revision, and a revision is immutable once
-	// written, so an empty one cannot be repaired later — it quietly limits every
-	// test in this package to batches that move no money.
-	//
-	// It was empty until the convergence test tried to credit a Payment and was
-	// refused. Nothing noticed before that, because the only test here asserts a
-	// wallet with NO history reaching 'completed', which needs no credited
-	// effect at all.
+	// The writer refuses an effect whose asset is absent from the revision, and revisions are immutable.
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: networkID, Revision: 1,
 		Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
@@ -180,8 +158,7 @@ func seedXRPLNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	}).Error; err != nil {
 		t.Fatalf("seed native asset: %v", err)
 	}
-	// The canonical writer refuses every batch, including an empty one, on a
-	// network with no active confirmation policy.
+	// The canonical writer refuses every batch, even an empty one, without an active confirmation policy.
 	policyID := uuid.New()
 	required := int64(1)
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
@@ -249,9 +226,7 @@ func seedQueuedDepositWallet(
 	return walletID
 }
 
-// seedLiveCheckpoint stands in for the canonical scanner. Activation refuses a
-// stale, halted or unversioned checkpoint, so the values here are the ones a
-// healthy scanner would have written.
+// Activation refuses a stale, halted or unversioned checkpoint, so this one is healthy.
 func seedLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()

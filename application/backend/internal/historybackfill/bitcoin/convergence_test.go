@@ -19,30 +19,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestHistoryLeavesABlockTheLiveScannerOwnsAlone is the live/history OVERLAP
-// case at the level where the two lanes actually meet: one block row.
-//
-// The two lanes import the same block by design. History walks backwards from a
-// frozen boundary while live owns everything above it, and the boundary is a
-// height, so the block at that height is written by whichever arrives first.
-// They do not write the same thing: the live scanner's row carries the finality
-// the confirmation worker has promoted it to, and history writes `provisional`
-// because it promotes nothing.
-//
-// So a history page that overwrote the row would demote a finalized block to
-// provisional, and every confirmation decision downstream reads finality. That
-// is the property this test proves: making recordBlocks' ON CONFLICT overwrite
-// finality fails it.
-//
-// SCOPE. recordBlocks also fills chain_transactions.inclusion_block_id only when
-// it is NULL, so a transaction the scanner already anchored keeps the scanner's
-// block. That guard is NOT proved here and cannot be through this path: the
-// unique index admits one row per (position, hash), so history's UPDATE would
-// repoint the transaction onto the very row it already names and the outcome is
-// identical either way. Removing the guard leaves this test passing. What the
-// anchor assertion below does establish is that the imported transaction ends up
-// on the live scanner's block and that history did not create a second row at
-// that height.
+// History writes 'provisional' and must not overwrite the live scanner's finalized block row. It
+// cannot prove recordBlocks' NULL-only anchor guard: one row per (position, hash) makes both paths equal.
 func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
@@ -50,8 +28,6 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 
 	const overlapPosition = 900
-	// The live scanner got here first: canonical AND finalized, which is a state
-	// history can never produce.
 	liveBlockID := seedLiveBlock(t, db, networkID, overlapPosition)
 
 	discovery := &stubDiscovery{
@@ -90,7 +66,6 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 		t.Fatalf("ingest the imported history: %v", err)
 	}
 
-	// One block row at that height, still the live scanner's, still finalized.
 	var block struct {
 		ID       uuid.UUID `gorm:"column:id"`
 		Finality string    `gorm:"column:finality"`
@@ -120,8 +95,6 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 			"downstream reads this column", block.Finality)
 	}
 
-	// And the imported transaction is anchored to that same block, not to a
-	// second row history invented for the same height.
 	var anchored uuid.UUID
 	if err := db.Raw(`
 		SELECT inclusion_block_id FROM chain_transactions
@@ -134,11 +107,7 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 			anchored, liveBlockID)
 	}
 
-	// And the MONEY. Everything above is about which block row owns the height;
-	// none of it would notice a second credit for the same output, which is the
-	// failure an operator would actually feel. The amount is summed as well as
-	// counted, because two effects each carrying half the value keep a count
-	// honest and the balance wrong.
+	// Sum as well as count: two half-value effects keep the count right and the balance wrong.
 	var credit struct {
 		Effects int64   `gorm:"column:effects"`
 		Amount  float64 `gorm:"column:amount"`
@@ -159,8 +128,7 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 	}
 }
 
-// seedLiveBlock writes the row a live scanner leaves behind: canonical and
-// promoted past provisional, which history by contract never writes.
+// seedLiveBlock writes a finalized row, a state history never produces.
 func seedLiveBlock(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, position uint64,
 ) uuid.UUID {
@@ -179,8 +147,6 @@ func seedLiveBlock(
 	return blockID
 }
 
-// activateDepositWallet runs the real allocation so the wallet's history job is
-// enqueued by the production hook rather than written by hand.
 func activateDepositWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {
@@ -206,20 +172,7 @@ func activateDepositWallet(
 	}
 }
 
-// TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce is the TRUE
-// two-lane overlap Bitcoin did not have (R1).
-//
-// TestHistoryLeavesABlockTheLiveScannerOwnsAlone above proves history credits
-// exactly once into a block the live scanner OWNS — the live side there seeds
-// only the block row, never the transaction. That leaves the question this test
-// asks unanswered: when BOTH lanes import the same transaction, is there one
-// effect set or two? A second effect for one output doubles the wallet's
-// balance, and both rows are individually well formed.
-//
-// Same construction as the Tron and XRPL convergence tests, and the same two
-// guards, because a convergence test that cannot tell "once" from "never" is
-// worthless: the summed amount is asserted, and chain_event_observations must
-// carry BOTH a node and an indexer sighting of the one event.
+// A convergence test must tell "once" from "never": it asserts the summed amount and both sightings.
 func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
@@ -227,8 +180,7 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership first: an effect written before the link exists is dropped, and
-	// this test would pass having credited nothing.
+	// Ownership first: an effect written before the link exists is dropped.
 	activateDepositWallet(t, db, networkID, depositWalletID)
 
 	const overlapPosition = 900
@@ -244,7 +196,6 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 		t.Fatalf("decode the observation: %v", err)
 	}
 
-	// ── The live lane writes the TRANSACTION, not just its block ────────────
 	writer, err := canonical.NewWriter(
 		db, canonical.WithAddressMode(networkID, canonical.AddressExact))
 	if err != nil {
@@ -277,7 +228,6 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 			"sat deposit, so any convergence conclusion would be vacuous", live)
 	}
 
-	// ── History walks the SAME transaction through the real lane ────────────
 	discovery := &stubDiscovery{
 		claimed: 1, tip: 2000,
 		pages: []DiscoveryPage{{
@@ -301,10 +251,7 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 		}
 	}
 
-	// Both sightings on the one event. A fetch is not an import, and a recognised
-	// duplicate inserts no new event row, so counting events would prove nothing
-	// in either direction — the observation pair proves history reached the
-	// writer AND that the lanes collapsed onto a single event.
+	// Counting events proves nothing (a duplicate inserts no row); both sightings on one event do.
 	var observations []models.ChainEventObservation
 	if err := db.Where("blockchain_id = ?", networkID).
 		Order("source").Find(&observations).Error; err != nil {
@@ -360,10 +307,7 @@ func countBitcoinCanonicalRows(
 	return counts
 }
 
-// seedLiveBlockAt is seedLiveBlock with the hash the DECODER produced rather
-// than the one the fixture would guess. chain_transactions has a CHECK tying its
-// inclusion to the cited block's exact position and hash, so a NODE batch has to
-// cite this row precisely.
+// Uses the decoder's hash: a CHECK ties a node transaction's inclusion to the block's exact position and hash.
 func seedLiveBlockAt(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 	position int64, hash string, blockTime time.Time,
@@ -382,31 +326,7 @@ func seedLiveBlockAt(
 	return blockID
 }
 
-// TestTheCoinSetConvergesWhateverLaneImportedIt is G2 item 6.
-//
-// Convergence has been proved for the canonical rows. It had never been proved
-// for bitcoin_utxos, and that table is the one the money lane reads: a coin is
-// what a withdrawal spends and what a consolidation moves. A second row for one
-// outpoint is a second spendable coin that does not exist, and the transaction
-// built over it is rejected by the network with the holds already taken.
-//
-// The things item 6 names that this test reaches, in the order they happen here:
-//
-//	same-transaction overlap   live and history both import the deposit
-//	completion holds           re-running a 'completed' wallet's lane imports
-//	                           nothing, because the claim gate refuses it
-//	outpoint identity          the coin is keyed by the stored txid spelling
-//	spent/unspent state        the spend arrives and flips exactly that coin
-//	cursor pullback            a replay over a spent outpoint does not resurrect it
-//
-// DUPLICATE PAGES ARE NOT AMONG THEM, and were once claimed here in error. A
-// page genuinely delivered twice inside one walk needs a wallet the claim gate
-// still admits, which is not this fixture; it is proved in duplicate_page_test.go,
-// which counts the deliveries before believing its own result.
-//
-// The ingester is run to quiescence at every step rather than once, because a
-// lane that has nothing left to do and a lane that never started look identical
-// from a single call.
+// One coin per outpoint whichever lane imported it. Duplicate pages: see duplicate_page_test.go.
 func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
@@ -422,7 +342,6 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 		spendSeed       = 2
 	)
 
-	// ── the deposit, through the live lane ─────────────────────────────────
 	depositEnvelope := blockWith(depositPosition, deposit(depositPosition, depositSeed, depositSat))
 	writeBitcoinLiveBlock(t, db, networkID, assetID, depositEnvelope)
 	confirmBitcoinTransactions(t, db, networkID)
@@ -433,24 +352,8 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 		rows: 1, amountSat: depositSat, status: "available",
 	})
 
-	// ── the same deposit again, through history ────────────────────────────
-	//
-	// The FIRST call imports the deposit through the real history lane, on top of
-	// the live write above: that is the same-transaction overlap this step exists
-	// for, and it is what the coin assertion below is about.
-	//
-	// The second call is not a second delivery. Completing a job sets the wallet
-	// history_sync_status='completed' (repository.go:387) and every claim requires
-	// IN ('pending','running') (repository.go:140), so the fresh worker it builds
-	// claims nothing, RunOnce returns processed=false on its first turn, and it
-	// returns having read no block. It is kept because it is the cheap, honest
-	// proof of exactly that: a lane that re-imported a completed wallet's history
-	// on a bare restart would be a lane whose completion gate does not hold, and
-	// this call would then change the coin below.
-	//
-	// The duplicate-page case — one block genuinely delivered twice inside one
-	// walk — is not reachable this way and is proved in duplicate_page_test.go,
-	// which counts the deliveries before believing its own result.
+	// The second import claims nothing: the wallet is 'completed' after the first. It stays to catch a
+	// lane that re-imports a completed wallet.
 	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
 	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
 	confirmBitcoinTransactions(t, db, networkID)
@@ -459,7 +362,6 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 		rows: 1, amountSat: depositSat, status: "available",
 	})
 
-	// ── the spend ──────────────────────────────────────────────────────────
 	spendEnvelope := blockWith(spendPosition, spend(spendPosition, spendSeed, depositSeed, depositSat))
 	writeBitcoinLiveBlock(t, db, networkID, assetID, spendEnvelope)
 	confirmBitcoinTransactions(t, db, networkID)
@@ -468,30 +370,8 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 		rows: 1, amountSat: depositSat, status: "spent",
 	})
 
-	// ── the funding position re-examined, after the spend ──────────────────
-	//
-	// This is the case that matters most, and the import call below does not
-	// produce it: the wallet has been 'completed' since the first import, so this
-	// third call claims no job either and reads nothing. It is left in place so
-	// this step reads as the sequence it models and so a lane that re-imported a
-	// completed wallet would be caught here too.
-	//
-	// The ReplayFrom call is what actually produces the case, and it is a direct
-	// stand-in rather than a shortcut: the page writer makes exactly this call
-	// from inside a real import's own transaction, pulling the trailing cursor
-	// back to the oldest position the page touched (page_writer.go:95). The
-	// reachable shape is a wallet ENROLLED after the fact, whose history covers a
-	// transaction whose coin has since been spent — the pullback runs the coin
-	// creation path again over an already-spent outpoint. A coin restored to
-	// available there is money the deployment believes it can spend a second
-	// time.
-	//
-	// TWO layers stop it, and this step reaches both: the outpoint's uniqueness
-	// makes the re-creation a no-op, and behind that a status-transition CHECK
-	// refuses spent -> available outright. Turning the ON CONFLICT DO NOTHING
-	// into DO UPDATE SET status = 'available' does not quietly resurrect the
-	// coin — PostgreSQL raises "invalid bitcoin UTXO status transition spent ->
-	// available" and the lane stops. Fail-closed under a Go-side mistake.
+	// This import claims nothing either; ReplayFrom stands in for the page writer's pullback. Replaying
+	// over a spent outpoint must not resurrect it: uniqueness and the status CHECK both refuse.
 	importBitcoinHistory(t, db, networkID, depositPosition, depositSeed, depositEnvelope)
 	if err := bitcoinutxo.ReplayFrom(db, networkID, depositPosition); err != nil {
 		t.Fatalf("pull the coin cursor back over the funding position: %v", err)
@@ -502,9 +382,6 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 		rows: 1, amountSat: depositSat, status: "spent",
 	})
 
-	// And no coin exists anywhere else: the foreign outputs in these blocks are
-	// not this deployment's, so a lane that materialised by position rather than
-	// by ownership would show up here.
 	var total int64
 	if err := db.Raw(`SELECT count(*) FROM bitcoin_utxos WHERE blockchain_id = ?`,
 		networkID).Row().Scan(&total); err != nil {
@@ -547,8 +424,7 @@ func assertBitcoinCoin(
 	}
 }
 
-// drainBitcoinCoinIngester runs the real ingester until it stops changing
-// anything, high-water lane and replay lane alike.
+// Drained, not run once: an idle lane and one that never started look the same after one call.
 func drainBitcoinCoinIngester(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	ingester, err := bitcoinutxo.NewIngester(
@@ -569,10 +445,7 @@ func drainBitcoinCoinIngester(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Fatal("the coin ingester never settled")
 }
 
-// confirmBitcoinTransactions promotes everything the lanes have written. The
-// ingester reads only confirmed transactions with canonical events, so without
-// this it would find nothing and every count below would be a zero that means
-// "not yet" rather than "never".
+// The ingester reads only confirmed transactions, so without this every count is a meaningless zero.
 func confirmBitcoinTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	if err := db.Exec(`
@@ -600,9 +473,6 @@ func confirmBitcoinTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) 
 	}
 }
 
-// writeBitcoinLiveBlock imports a block the way the live scanner does: the real
-// decoder, the real canonical shape, the real writer. Only the node is a
-// fixture.
 func writeBitcoinLiveBlock(
 	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
 	envelope scan.BlockEnvelope[chainbitcoin.Observation],
@@ -626,8 +496,7 @@ func writeBitcoinLiveBlock(
 			t.Fatalf("decode %s: %v", observation.TxID, decodeErr)
 		}
 		if len(decoded.Events) == 0 {
-			// A coinbase to a foreign address moves nothing this deployment
-			// tracks, and the writer has nothing to file for it.
+			// A coinbase to a foreign address carries nothing to file.
 			continue
 		}
 		if blockID == uuid.Nil {
@@ -660,8 +529,6 @@ func writeBitcoinLiveBlock(
 	}
 }
 
-// importBitcoinHistory walks one transaction through the real history lane, the
-// way a discovery page delivers it.
 func importBitcoinHistory(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 	position uint64, seed byte, envelope scan.BlockEnvelope[chainbitcoin.Observation],

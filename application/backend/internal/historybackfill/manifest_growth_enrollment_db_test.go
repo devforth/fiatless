@@ -17,19 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestAMainWalletIsWalkedAgainWhenTheManifestGrows: the treasury's history
-// snapshot is the whole allowlist manifest at the revision it was walked at,
-// because the live scanner attributes every admitted asset to it. Admitting a
-// token publishes a larger manifest, so a treasury walked before the admission
-// has a complete native ledger and NO ledger for the token: every token it
-// received or sent before the admission is invisible, and its balance is
-// wrong in the direction that overstates -- the treasury is mostly outbound.
-// A deposit wallet cannot drift this way (its snapshot is bound by a foreign
-// key to its immutable requested-asset set); only the main wallet can, so it
-// is the main wallet that must be walked again whenever the manifest grows.
-// seedWalkedTreasury seeds a treasury whose only completed walk covered
-// revision walkedAt (native only), then admits a token at revision 3 and moves
-// the live scanner onto it. It returns the main wallet and the token.
+// seedWalkedTreasury completes a native-only walk at walkedAt, then admits a token at live revision 3.
 func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()
@@ -38,9 +26,6 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 		ID: mainWalletID, Address: "0x" + strings.Repeat("33", 20), MetaID: fixture.metaID,
 		Index: 0, DerivationPath: "m/44'/60'/0'/0/0",
 	})
-	// The treasury was walked at revision walkedAt, native only, and completed.
-	// Then a token is admitted: revision 3 lists both assets and the live
-	// scanner has adopted it.
 	tokenID, decimals := uuid.New(), 6
 	contract := "0x" + strings.Repeat("7a", 20)
 	mustCreate(t, fixture.db, &models.AssetAllowlistRevision{
@@ -59,8 +44,7 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 		RegisteredRevision: 3,
 	})
 	walkedJob := uuid.New()
-	// The job and its snapshot are one commit, as the enqueuer writes them;
-	// history_backfill_jobs_require_assets refuses a job committed without one.
+	// One commit, as the enqueuer writes them: history_backfill_jobs_require_assets refuses a job without assets.
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
@@ -153,10 +137,7 @@ func TestAMainWalletIsWalkedAgainWhenTheManifestGrows(t *testing.T) {
 	}
 }
 
-// TestAMainWalletWalkedAtTheLiveManifestIsLeftAlone is the other side of the
-// same boundary: once a walk has covered the live revision, the treasury must
-// stay 'completed'. A re-enrollment that fired on equality would walk the
-// treasury again on every pass, forever.
+// A re-enrollment that fired on equality would walk the treasury again on every pass, forever.
 func TestAMainWalletWalkedAtTheLiveManifestIsLeftAlone(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	mainWalletID, _ := seedWalkedTreasury(t, fixture, 3)

@@ -16,23 +16,18 @@ import (
 	"fiatless/pkg/services/esplora"
 )
 
-// esploraPageSize is what /address/:addr/txs/chain returns per page, fixed
-// server-side; a short page is the index's own statement that the walk is done.
+// Esplora's fixed /txs/chain page size; a shorter page means the walk is done.
 const esploraPageSize = 25
 
-// addressStatsTimeout bounds the calls this type makes outside the shared client.
 const addressStatsTimeout = 30 * time.Second
 
-// EsploraDiscovery answers the adapter's questions of an address index, via
-// the shared pkg/services/esplora client where it can.
 type EsploraDiscovery struct {
 	client  *esplora.Client
 	baseURL string
 	http    *http.Client
 }
 
-// NewEsploraDiscovery builds the index client. baseURL "" means the public
-// mainnet endpoint; rps <= 0 disables client-side rate limiting.
+// baseURL "" means the public mainnet endpoint; rps <= 0 disables client-side rate limiting.
 func NewEsploraDiscovery(baseURL string, rps float64) (*EsploraDiscovery, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {
@@ -50,8 +45,7 @@ func NewEsploraDiscovery(baseURL string, rps float64) (*EsploraDiscovery, error)
 
 var _ Discovery = (*EsploraDiscovery)(nil)
 
-// Transactions returns one page of an address's confirmed history, newest first,
-// resuming below lastSeenTxID.
+// Transactions pages newest first, resuming below lastSeenTxID.
 func (d *EsploraDiscovery) Transactions(
 	ctx context.Context, address, lastSeenTxID string,
 ) (DiscoveryPage, error) {
@@ -68,7 +62,6 @@ func (d *EsploraDiscovery) Transactions(
 	page := DiscoveryPage{Transactions: make([]DiscoveredTransaction, 0, len(rows))}
 	for _, row := range rows {
 		page.Transactions = append(page.Transactions, DiscoveredTransaction{
-			// Verbatim: the resume point goes back out as it came in.
 			TxID:      strings.TrimSpace(row.TxID),
 			Height:    row.Status.BlockHeight,
 			Confirmed: row.Status.Confirmed,
@@ -79,7 +72,6 @@ func (d *EsploraDiscovery) Transactions(
 	return page, nil
 }
 
-// TipHeight is the height the index itself has read to.
 func (d *EsploraDiscovery) TipHeight(ctx context.Context) (int64, error) {
 	if d == nil || d.client == nil {
 		return 0, errors.New("Bitcoin history discovery is not composed")
@@ -87,16 +79,13 @@ func (d *EsploraDiscovery) TipHeight(ctx context.Context) (int64, error) {
 	return d.client.TipHeight(ctx)
 }
 
-// addressStats is the subset of /address/:addr this lane reads: chain_stats
-// counts confirmed history only, which is all the walk can be held to.
+// chain_stats counts confirmed history only, which is all the walk can be held to.
 type addressStats struct {
 	ChainStats struct {
 		TxCount *int64 `json:"tx_count"`
 	} `json:"chain_stats"`
 }
 
-// ConfirmedCount is the index's own count of an address's confirmed
-// transactions.
 func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (int64, error) {
 	if d == nil || d.http == nil {
 		return 0, errors.New("Bitcoin history discovery is not composed")
@@ -145,9 +134,6 @@ func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (
 	return *stats.ChainStats.TxCount, nil
 }
 
-// BlockHashAt returns the block hash the INDEX has at one height: an empty
-// base URL falls back to the public mainnet endpoint, which would answer a
-// signet address with an empty history and mark the wallet completed.
 func (d *EsploraDiscovery) BlockHashAt(ctx context.Context, height int64) (string, error) {
 	if d == nil || d.http == nil {
 		return "", errors.New("Bitcoin history discovery is not composed")

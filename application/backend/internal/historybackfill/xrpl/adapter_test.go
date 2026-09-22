@@ -20,9 +20,7 @@ import (
 	"fiatless/internal/historybackfill"
 )
 
-// Addresses are derived rather than pasted so every one carries a real
-// base58check checksum on the ripple alphabet; a hand-typed literal that failed
-// validation would look like an adapter bug.
+// Derived addresses carry a real checksum, so a mistyped literal can never pose as an adapter bug.
 var (
 	walletAddress = mustTestAddress(0x01)
 	otherAddress  = mustTestAddress(0x02)
@@ -51,21 +49,14 @@ type discoveryCall struct {
 	marker               string
 }
 
-// stubDiscovery serves a scripted page sequence and records the exact range and
-// marker each call was made with. The record is the point: it is how the
-// boundary test proves the ceiling never moved.
-// testFloorLedger is this fixture's completeness contract: the node must prove
-// it searched from here up to the frozen boundary. It is 1 rather than mainnet's
-// 32570 only so these fixtures can use small, readable ledger numbers.
+// testFloorLedger is 1, not mainnet's 32570, only so fixtures can use small ledger numbers.
 const testFloorLedger int64 = 1
 
 type stubDiscovery struct {
 	pages []DiscoveryPage
 	calls []discoveryCall
 	err   error
-	// cancel fires as the call fails, reproducing the production ordering: the
-	// worker shuts down WHILE the call is in flight, so what comes back is a
-	// truncated body rather than the cancellation itself.
+	// cancel fires as the call fails: shutdown mid-call returns a truncated body, not the cancellation.
 	cancel func()
 }
 
@@ -86,10 +77,7 @@ func (s *stubDiscovery) LedgersForAccount(
 		page = s.pages[0]
 		s.pages = s.pages[1:]
 	}
-	// A node holding the whole range answers with the range it was asked for.
-	// Filling that in here rather than in every fixture keeps the completeness
-	// evidence real — the tests that care about a NARROWED range say so
-	// explicitly, and everything else models an archive node.
+	// Unless a fixture narrows it, answer with the range asked for, as an archive node does.
 	if page.SearchedMin == 0 {
 		page.SearchedMin = minLedger
 	}
@@ -99,8 +87,6 @@ func (s *stubDiscovery) LedgersForAccount(
 	return page, nil
 }
 
-// stubLedgers records which ledgers were actually read, which is how the
-// boundary test proves nothing above H was even fetched.
 type stubLedgers struct {
 	ledgers   map[uint64]scan.BlockEnvelope[chainxrpl.Observation]
 	requested []uint64
@@ -188,13 +174,7 @@ func payment(ledger uint64, from, to string, seed byte) chainxrpl.Observation {
 	}
 }
 
-// TestTheFrozenBoundaryIsTheOnlyCeilingEverQueried is the property the whole
-// bounded design rests on.
-//
-// Live scanning owns everything from H+1. This adapter never asks the node for
-// its current validated ledger, so a head that keeps advancing during a
-// multi-page import cannot widen the range — and if it could, the walk would
-// never terminate on a busy account.
+// The walk never asks for the current validated ledger, so a moving head cannot widen the range.
 func TestTheFrozenBoundaryIsTheOnlyCeilingEverQueried(t *testing.T) {
 	firstMarker := json.RawMessage(`{"ledger":900,"seq":1}`)
 	discovery := &stubDiscovery{pages: []DiscoveryPage{
@@ -237,18 +217,13 @@ func TestTheFrozenBoundaryIsTheOnlyCeilingEverQueried(t *testing.T) {
 				index, call.minLedger, testFloorLedger)
 		}
 	}
-	// The marker advanced, which is what makes the second delivery see the pages
-	// the first one did not reach.
 	if discovery.calls[0].marker != "" || discovery.calls[1].marker != string(firstMarker) {
 		t.Fatalf("markers = %q then %q, want an empty start then the node's own marker",
 			discovery.calls[0].marker, discovery.calls[1].marker)
 	}
 }
 
-// TestNewHeadActivityDoesNotMoveTheCeiling. The ceiling rides in the durable
-// cursor, and it is CHECKED rather than trusted: a cursor whose ceiling is not
-// this job's frozen boundary holds a marker rippled issued for a different
-// range, and resuming it would ask the node to continue a walk it never started.
+// A cursor whose ceiling is not this job's boundary holds a marker issued for another range.
 func TestNewHeadActivityDoesNotMoveTheCeiling(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t, &stubDiscovery{}, &stubLedgers{})
 	drifted, err := json.Marshal(cursor{
@@ -266,9 +241,6 @@ func TestNewHeadActivityDoesNotMoveTheCeiling(t *testing.T) {
 	}
 }
 
-// TestLedgersAboveTheBoundaryAreNeverRead. Defence in depth: a node that ignored
-// ledger_index_max would hand back ledgers live scanning still owns, and reading
-// one imports a ledger the live lane is still reconciling through validation.
 func TestLedgersAboveTheBoundaryAreNeverRead(t *testing.T) {
 	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: []int64{900, 1200}}}}
 	ledgers := &stubLedgers{ledgers: map[uint64]scan.BlockEnvelope[chainxrpl.Observation]{
@@ -286,9 +258,6 @@ func TestLedgersAboveTheBoundaryAreNeverRead(t *testing.T) {
 	}
 }
 
-// TestOnlyThisWalletsTransactionsAreImported. An XRPL ledger carries everyone's
-// transactions, so without this filter a backfill for one deposit address would
-// import the whole chain into the ledger.
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: []int64{900}}}}
 	ledgers := &stubLedgers{ledgers: map[uint64]scan.BlockEnvelope[chainxrpl.Observation]{
@@ -330,16 +299,7 @@ func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	}
 }
 
-// TestAnExplicitNullMarkerEndsTheWalk. rippled omits the marker on the last
-// page, but a proxy or a differently-built node may serialise it as JSON null —
-// and encoding/json stores that in a json.RawMessage as the four bytes "null",
-// not as nil. The decode is exercised through the real response struct rather
-// than a hand-built page, because the four-byte value is exactly the detail a
-// hand-built fixture would get wrong in the direction that hides the bug.
-//
-// Read as a live marker it is sent straight back, the identical next response
-// trips the stall guard, and the wallet fails permanently at
-// history_sync_status — a healthy account with an empty history, dead.
+// Decoded through the real response struct: a hand-built fixture would get the 4-byte "null" wrong.
 func TestAnExplicitNullMarkerEndsTheWalk(t *testing.T) {
 	var decoded accountTxResult
 	if err := json.Unmarshal(
@@ -364,9 +324,6 @@ func TestAnExplicitNullMarkerEndsTheWalk(t *testing.T) {
 	}
 }
 
-// TestAStalledMarkerIsRefused. A node that hands back the marker it was resumed
-// from would make the walk repeat one page until the attempt budget is gone and
-// then fail the wallet for a reason unrelated to the cause.
 func TestAStalledMarkerIsRefused(t *testing.T) {
 	marker := json.RawMessage(`{"seq":7}`)
 	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: []int64{900}, Marker: marker}}}
@@ -385,9 +342,6 @@ func TestAStalledMarkerIsRefused(t *testing.T) {
 	}
 }
 
-// TestABoundaryFromAnotherChainIsRefused. A boundary frozen by a different
-// scanner carries a position from a different height space; importing against it
-// would apply an unrelated ceiling.
 func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t, &stubDiscovery{}, &stubLedgers{})
 	job := testJob(t, blockchainID, 1000, nil)
@@ -408,9 +362,6 @@ func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 	}
 }
 
-// TestProviderFailuresAreClassified. Everything-is-retryable burns a wallet's
-// whole attempt budget before anyone is told about a node that genuinely rejects
-// it; everything-is-permanent fails a healthy wallet on one rate limit.
 func TestProviderFailuresAreClassified(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -442,16 +393,8 @@ func TestProviderFailuresAreClassified(t *testing.T) {
 	}
 }
 
-// TestCancellationDoesNotConsumeAnAttempt. A cancelled context is the worker
-// shutting down or a lease expiring; charging it to the wallet's failure budget
-// would kill healthy wallets on every deploy.
-//
-// Two cases, because the transport picks between them by race. Only "reports a
-// truncated body" is the one that used to strand the wallet: a body cut short by
-// our own shutdown reaches the JSON decoder as "unexpected end of JSON input",
-// which classifyAdapterError read as a permanent malformed observation. A
-// fixture that only ever injects context.Canceled makes the right and the wrong
-// answer identical and proves nothing.
+// The transport returns either the cancellation or a body cut short by it, by race; both must reach
+// the worker's errors.Is(context.Canceled) check, or every deploy costs an attempt.
 func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
 	for _, testCase := range []struct {
 		name        string
@@ -474,14 +417,6 @@ func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
 	}
 }
 
-// TestTheActivationPlanNamesThisAdaptersRegisteredKey is the reachability proof.
-//
-// The worker claims only rows whose (blockchain, provider, stream) is a
-// registered adapter key, and the activation plan is what writes that triple
-// onto the row. If they drift, wallet allocation still succeeds and a durable
-// job still appears — it is simply never claimed, so the wallet stays at
-// history_sync_status = 'pending' forever, every sweep query skips it, and
-// nothing anywhere errors.
 func TestTheActivationPlanNamesThisAdaptersRegisteredKey(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t, &stubDiscovery{}, &stubLedgers{})
 	registry, err := historybackfill.NewRegistry(adapter)
@@ -506,19 +441,9 @@ func TestTheActivationPlanNamesThisAdaptersRegisteredKey(t *testing.T) {
 	}
 }
 
-// TestAPrunedNodeCannotCompleteAWallet is the completeness proof, and it is the
-// difference between reading a wallet's history and believing you did.
-//
-// account_tx does not fail when it cannot serve the range it was given. It
-// narrows the search to what the server holds, reports the narrowed bounds, and
-// returns a page with no marker — which is byte-for-byte what the LAST page of a
-// complete walk looks like. Accepting it marks the wallet
-// history_sync_status='completed' permanently: no job re-runs, and every
-// consolidation query treats that flag as proof the address was fully read.
+// account_tx narrows an unservable range instead of failing, and its last page then looks complete.
 func TestAPrunedNodeCannotCompleteAWallet(t *testing.T) {
-	// The node holds only recent history: it was asked for [1, 1000] and says it
-	// searched [800, 1000]. Everything this wallet did before ledger 800 is
-	// invisible, and there is no marker to suggest otherwise.
+	// Asked for [1, 1000], the node says it searched [800, 1000], with no marker.
 	discovery := &stubDiscovery{pages: []DiscoveryPage{
 		{Ledgers: nil, SearchedMin: 800, SearchedMax: 1000},
 	}}
@@ -537,9 +462,7 @@ func TestAPrunedNodeCannotCompleteAWallet(t *testing.T) {
 	}
 }
 
-// TestASilentNodeCannotCompleteAWallet. A server or proxy that omits the searched
-// range has told us nothing about completeness, and "nothing" must not read as
-// "fine" — that is precisely the proxy-instead-of-proof this check replaces.
+// No searched range proves nothing, and "nothing" must not read as "fine".
 func TestASilentNodeCannotCompleteAWallet(t *testing.T) {
 	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: nil, SearchedMin: -1, SearchedMax: -1}}}
 	adapter, blockchainID := newTestAdapter(t, discovery, &stubLedgers{})
@@ -555,9 +478,6 @@ func TestASilentNodeCannotCompleteAWallet(t *testing.T) {
 	}
 }
 
-// TestACompleteNodeStillCompletesTheWallet is the other half of the guard: the
-// refusal above must not be a blanket one. A node that searched at least the
-// required range terminates the walk exactly as before.
 func TestACompleteNodeStillCompletesTheWallet(t *testing.T) {
 	discovery := &stubDiscovery{pages: []DiscoveryPage{
 		{Ledgers: nil, SearchedMin: testFloorLedger, SearchedMax: 1200},
@@ -573,9 +493,6 @@ func TestACompleteNodeStillCompletesTheWallet(t *testing.T) {
 	}
 }
 
-// TestAFloorAboveTheBoundaryIsRefused. A floor above H would make the node's
-// range check unsatisfiable in one direction and meaningless in the other; it
-// means the operator's floor and this network's checkpoint disagree.
 func TestAFloorAboveTheBoundaryIsRefused(t *testing.T) {
 	decoder, err := chainxrpl.NewDecoder(chainxrpl.Asset{ChainAssetID: uuid.New()})
 	if err != nil {
@@ -594,9 +511,6 @@ func TestAFloorAboveTheBoundaryIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnAdapterWithoutAFloorCannotBeComposed. The floor has no safe default: any
-// value guessed here would be exactly the unproven assumption the check exists
-// to remove, so a deployment that did not choose one must not start the lane.
 func TestAnAdapterWithoutAFloorCannotBeComposed(t *testing.T) {
 	decoder, err := chainxrpl.NewDecoder(chainxrpl.Asset{ChainAssetID: uuid.New()})
 	if err != nil {

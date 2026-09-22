@@ -12,39 +12,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestADuplicatePageDeliversTheSameRowsOnce closes R1's duplicate-page cell for
-// XRPL. Solana has had this since the lane was written; XRPL and Tron did not.
-//
-// A lease can expire mid-delivery — the worker's own attempt accounting is built
-// around that — and the page is then re-fetched and re-committed by whichever
-// replica claims next. rippled also has no obligation to return disjoint pages:
-// a marker names a resume point, not a guarantee that the ledger it resumes from
-// has been fully consumed, so the same ledger legitimately appears on two
-// consecutive pages of one walk.
-//
-// Either way the second commit presents a Payment the first already wrote. It
-// must be RECOGNISED rather than re-created. A second effect for one Payment
-// doubles the account's credited balance, and both rows are individually well
-// formed, so nothing looks wrong from any query an operator would think to run.
-//
-// The amount is summed rather than only counted, because two effects each
-// carrying half the value would keep a count honest and the balance wrong.
-//
-// NON-VACUITY, and what it revealed. Breaking the Go-side gate that skips effect
-// writes for a recognised event (canonical/writer.go:895,
-// `create.RowsAffected == 1` -> `>= 0`) fails this test — but NOT by doubling the
-// credit. The page commit is REFUSED: `history_page_commit_failed`. PostgreSQL
-// holds the invariant through `uq_chain_effects_event_key UNIQUE (event_id,
-// effect_key)` (read from pg_catalog on a built database, not from migration
-// text), so a second effect for one event cannot be inserted at all and the Go
-// check is defence in depth over it rather than the thing enforcing it.
-//
-// That is the architecture this project requires, and it also means the failure
-// this test guards against is a STUCK wallet rather than an inflated balance: a
-// duplicate page that cannot commit retries until the attempt budget is gone, the
-// wallet never reaches 'completed', and every consolidation query requires
-// 'completed'. Both halves are asserted below — one credit AND a completed
-// wallet.
+// A marker names a resume point, not a consumed ledger, so one ledger may appear on two pages.
+// uq_chain_effects_event_key refuses a second effect, so the risk is a stuck wallet, not a doubled one.
 func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
@@ -52,21 +21,16 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links must exist BEFORE any effect is written, or the credit is
-	// dropped and this test would read one credit having written none.
+	// Ownership links first: an effect written before them is dropped.
 	activateXRPLWallet(t, db, networkID, depositWalletID)
 
 	const ledgerIndex = 900
 	observation := payment(ledgerIndex, otherAddress, walletAddress, 0x60)
-	// A hash of its own: ledger 900 is not the boundary, and leaving it at
-	// payment()'s testHash(9) would give two different ledgers one hash.
+	// Its own hash: payment()'s testHash(9) is the boundary ledger's.
 	observation.LedgerHash = testHash(0x60)
 	closeTime := time.Now().UTC().Add(-time.Hour)
 
-	// The SAME ledger on two consecutive pages. The first carries a marker so the
-	// walk continues; the second omits one, which is how rippled signals the last
-	// page of a range. This is what a redelivered page looks like from the store's
-	// side, and it is also a shape a healthy node may legitimately produce.
+	// The same ledger on two consecutive pages; the second has no marker, rippled's last-page signal.
 	discovery := &stubDiscovery{pages: []DiscoveryPage{
 		{Ledgers: []int64{ledgerIndex}, Marker: json.RawMessage(`{"ledger":900,"seq":1}`)},
 		{Ledgers: []int64{ledgerIndex}},
@@ -85,10 +49,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 		}
 	}
 
-	// The ledger really was presented TWICE. Without this the test would pass on a
-	// walk that discovered the second page and never read it, which proves nothing
-	// about recognising a duplicate: unchanged counts and never-delivered look
-	// identical from the row counts alone.
+	// Prove the ledger was read twice: unchanged counts and never-delivered look identical.
 	delivered := 0
 	for _, position := range ledgers.requested {
 		if position == ledgerIndex {

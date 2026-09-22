@@ -11,9 +11,6 @@ import (
 	"fiatless/internal/historybackfill"
 )
 
-// TestAStrangersMalformedObservationDoesNotFailTheWallet: a block the index
-// named for this wallet carries everyone's transactions, and one stranger's
-// undecodable transaction used to fail the wallet permanently.
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	stranger := chainbitcoin.Observation{
 		TxID: testHash(7), TransactionIndex: 2,
@@ -42,10 +39,6 @@ func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	}
 }
 
-// TestAMalformedObservationNamingTheWalletFailsPermanently: the skip must not
-// swallow this wallet's own undecodable transaction — here a spend of its coin
-// with no outputs, which is precisely the shape that would otherwise leave the
-// wallet appearing to hold money the chain already took.
 func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	broken := spend(900, 2, 1, 500_000)
 	broken.Outputs = nil
@@ -65,9 +58,6 @@ func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	}
 }
 
-// TestObservationNamesTheWalletOnEitherSide pins the raw relevance check to
-// both places the decoder attributes an effect: a spent input and a created
-// output.
 func TestObservationNamesTheWalletOnEitherSide(t *testing.T) {
 	tests := []struct {
 		name        string

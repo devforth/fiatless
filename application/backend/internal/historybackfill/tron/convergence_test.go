@@ -27,22 +27,7 @@ type tronCanonicalCounts struct {
 	credited     float64
 }
 
-// TestLiveAndHistoryImportTheSameTronBlockExactlyOnce is the convergence
-// property Tron had no test for at all (R1).
-//
-// Both the adapter and the goal document previously rested on prose: history
-// imports whole BLOCKS from the node and decodes them with the same decoder the
-// live scanner uses, so the two lanes are said to agree "by construction". That
-// is a claim about the code, not evidence about the database, and the failure it
-// would hide is the worst kind — a second effect for one on-chain movement
-// doubles the wallet's credited balance, and both rows are individually well
-// formed so nothing looks wrong.
-//
-// The overlap is not hypothetical. A resumed wallet freezes a NEW boundary at
-// today's checkpoint, so the range live scanning already covered is walked a
-// second time. Here the same block is written by BOTH lanes and the assertion is
-// on counts and on the summed amount: one transaction, one event, one effect,
-// one credit.
+// Overlap is routine: a resumed wallet freezes a new boundary over a range live already covered.
 func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -50,8 +35,7 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 	seedTronLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links must exist BEFORE any effect is written, or the credit is
-	// dropped and this test would pass while proving nothing.
+	// Ownership links first: an effect written before them is dropped.
 	activateTronWallet(t, db, networkID, depositWalletID)
 
 	const blockPosition = 900
@@ -69,7 +53,6 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 		t.Fatalf("decode the observation: %v", err)
 	}
 
-	// ── The live lane writes it first ───────────────────────────────────────
 	writer, err := canonical.NewWriter(
 		db, canonical.WithAddressMode(networkID, canonical.AddressExact))
 	if err != nil {
@@ -102,7 +85,6 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 			"deposit, so any convergence conclusion from it would be vacuous", live)
 	}
 
-	// ── History walks the SAME block, through the real adapter and store ────
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {blockPosition}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
 		blockPosition: {
@@ -117,19 +99,7 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 		}
 	}
 
-	// Two separate things have to be true before the count comparison means
-	// anything, and the first one is NOT sufficient on its own.
-	//
-	// A FETCH is not an IMPORT. adapter.go calls blocks.Block — which is what
-	// appends to blocks.requested — BEFORE the per-observation address filter,
-	// so `requested` is satisfied by a block that was read and then discarded.
-	// A history lane that imported zero transactions passes the re-read check,
-	// completes the job, and leaves the counts untouched, so all three of the
-	// original guards went green while the dedupe seam was never reached. The
-	// test then proved "at most once" and could not distinguish that from
-	// NEVER — the silent-import failure adapter.go's own comment warns about,
-	// and a wallet that completes with an empty import reads as synchronized to
-	// every sweep query.
+	// A fetch is not an import: the block is read before the address filter, so a re-read alone proves nothing.
 	var refetched bool
 	for _, position := range blocks.requested {
 		if position == blockPosition {
@@ -140,17 +110,7 @@ func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 		t.Fatalf("history never re-read block %d (requested %v), so this proves "+
 			"nothing about convergence", blockPosition, blocks.requested)
 	}
-	// The load-bearing proof, and NOT a count of indexer events: when dedupe
-	// works, history's batch is RECOGNISED as the same event and inserts no new
-	// chain_events row, so "an indexer event exists" would fail exactly when
-	// convergence succeeds.
-	//
-	// chain_event_observations is where each SOURCE's sighting is recorded
-	// against the one event. Two observations with DIFFERENT sources on a single
-	// event is simultaneously proof that history actually presented the
-	// transaction and proof that the two lanes collapsed onto one event — which
-	// is the whole property. This is the assertion
-	// internal/repositories/canonical_evm_convergence_test.go already uses.
+	// Counting events proves nothing (a duplicate inserts no row); both sightings on one event do.
 	var observations []models.ChainEventObservation
 	if err := db.Where("blockchain_id = ?", networkID).
 		Order("source").Find(&observations).Error; err != nil {
@@ -207,9 +167,7 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 		ID: networkID, ChainID: chainID, Name: "Tron Nile", Symbol: "TRX",
 		Network: models.BlockchainNetwork(models.TronTestnetNile), CreatedAt: now, UpdatedAt: now,
 	})
-	// The manifest must list the asset: the canonical writer refuses an effect
-	// whose asset is absent from the revision, and a revision is immutable once
-	// written, so an empty one silently limits every batch to moving no money.
+	// The writer refuses an effect whose asset is absent from the revision, and revisions are immutable.
 	mustSeed(t, db, &models.AssetAllowlistRevision{
 		BlockchainID: networkID, Revision: 1,
 		Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
@@ -223,8 +181,7 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
 	})
-	// The writer refuses every batch, empty ones included, on a network with no
-	// active confirmation policy.
+	// The canonical writer refuses every batch, even an empty one, without an active confirmation policy.
 	policyID := uuid.New()
 	required := int64(1)
 	mustSeed(t, db, &models.ConfirmationPolicy{
@@ -277,9 +234,7 @@ func seedQueuedTronWallet(
 	return walletID
 }
 
-// seedTronLiveCheckpoint stands in for the canonical scanner. Activation refuses
-// a stale, halted or unversioned checkpoint, so these are the values a healthy
-// scanner would have written — and the position puts block 900 safely below H.
+// Activation refuses a stale, halted or unversioned checkpoint; H = 1000 puts block 900 below it.
 func seedTronLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()
@@ -295,9 +250,6 @@ func seedTronLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	})
 }
 
-// activateTronWallet runs the real allocation path, which is what creates the
-// ownership link an effect is credited through and what enqueues the history
-// job at a frozen boundary.
 func activateTronWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {
@@ -375,10 +327,7 @@ func newTronWorker(
 	return worker
 }
 
-// seedTronCanonicalBlock stands in for the live scanner's block write. A NODE
-// batch must cite an authoritative block row; an indexer batch must not, and
-// that asymmetry is what makes this overlap meaningful rather than a replay of
-// one lane twice.
+// A node batch must cite an authoritative block row; an indexer batch must not.
 func seedTronCanonicalBlock(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 	position int64, hash string, blockTime time.Time,
@@ -409,8 +358,7 @@ func countTronCanonicalRows(
 			t.Fatalf("count canonical rows: %v", err)
 		}
 	}
-	// The summed amount, not just the row count: two effects that each carry half
-	// the value would keep the count honest and the balance wrong.
+	// Sum as well as count: two half-value effects keep the count right and the balance wrong.
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(amount), 0)::float8
 		FROM chain_effects WHERE blockchain_id = ? AND address = ?

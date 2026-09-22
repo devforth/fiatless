@@ -41,17 +41,12 @@ var (
 	testContract = "0x3333333333333333333333333333333333333333"
 	testNow      = time.Date(2026, 7, 13, 12, 0, 0, 123000000, time.UTC)
 
-	// Two block hashes that are not any real header's, used by tests that only
-	// need two distinguishable 32-byte values.
 	testBlock99  = "0x" + strings.Repeat("b", 64)
 	testBlock100 = "0x" + strings.Repeat("c", 64)
 )
 
 const testChainID = 1
 
-// fakeNodeRPC is the external node boundary and nothing else. It is wrapped in
-// a real chainevm.RPCSource, so these tests exercise the production canonical
-// reader rather than a hand-written stand-in for it.
 type fakeNodeRPC struct {
 	headers      map[uint64]*types.Header
 	transactions map[common.Hash]*types.Transaction
@@ -97,7 +92,6 @@ func (n *fakeNodeRPC) TransactionByHash(_ context.Context, hash common.Hash) (*t
 	return transaction, false, nil
 }
 
-// nodeChain builds the chain both this adapter and the live scanner would read.
 type nodeChain struct {
 	t         *testing.T
 	rpc       *fakeNodeRPC
@@ -162,9 +156,6 @@ type includedTransaction struct {
 	logs      func(txHash, blockHash common.Hash, block uint64, index uint) []*types.Log
 }
 
-// include mines one transaction into the fake node exactly as a node would
-// serve it: a signed transaction plus a receipt whose logs carry the real
-// block-wide log index.
 func (c *nodeChain) include(included includedTransaction) string {
 	c.t.Helper()
 	c.nonce++
@@ -281,11 +272,7 @@ func testBoundary(t *testing.T, chain *nodeChain) historybackfill.Boundary {
 
 func testJob(t *testing.T, chain *nodeChain, stream string) historybackfill.Job {
 	t.Helper()
-	// A wallet THIS deployment allocated, which is the ordinary case: it carries a
-	// recorded floor, so the ascending walk's lower bound is empty by construction
-	// and a terminal page may be certified. The wallet without one has its own
-	// test — a fixture that omitted the floor would make every case below assert
-	// that refusal instead of what it was written for.
+	// A recorded floor, as for an allocated wallet; without it every terminal page is refused.
 	floor := int64(0)
 	return historybackfill.Job{
 		ID: testJobID, DepositWalletID: testDepositID,
@@ -377,8 +364,7 @@ func writeEnvelope(w http.ResponseWriter, result string) {
 	_, _ = fmt.Fprintf(w, `{"status":"1","message":"OK","result":%s}`, result)
 }
 
-// lyingNormalRow is what an indexer says about a transaction. Every field but
-// the hash is deliberately false, because every field but the hash is ignored.
+// Every field but the hash is deliberately false: every field but the hash must be ignored.
 func lyingNormalRow(hash string, block int64) string {
 	return fmt.Sprintf(
 		`{"blockNumber":"%d","timeStamp":"1700000000","hash":%q,"from":"0x9999999999999999999999999999999999999999","to":"0x8888888888888888888888888888888888888888","value":"999000000000000000000","gasPrice":"1000000000","isError":"0","txreceipt_status":"1","input":"0x"}`,
@@ -435,12 +421,8 @@ func findEffect(t *testing.T, batch canonical.Batch, kind models.ChainEffectKind
 	return canonical.Effect{}
 }
 
-// TestIndexerClaimsAreDiscardedAndOnlyNodeValuesAreWritten is the adversarial
-// case R1 names: the indexer reports one amount, asset, recipient and outcome,
-// the node proves another, and only the node's answer may reach the ledger.
 func TestIndexerClaimsAreDiscardedAndOnlyNodeValuesAreWritten(t *testing.T) {
 	chain := newNodeChain(t)
-	// The node's truth: 7 wei to the wallet at block 99, succeeded.
 	hash := chain.include(includedTransaction{
 		sender: chain.otherKey, block: 99, index: 3,
 		recipient: chain.wallet, value: big.NewInt(7), succeeded: true,
@@ -454,7 +436,6 @@ func TestIndexerClaimsAreDiscardedAndOnlyNodeValuesAreWritten(t *testing.T) {
 				return
 			}
 			if r.URL.Query().Get("page") == "1" {
-				// The indexer claims 999 ETH between two strangers at block 91.
 				writeEnvelope(w, "["+lyingNormalRow(hash, 91)+"]")
 				return
 			}
@@ -490,9 +471,6 @@ func TestIndexerClaimsAreDiscardedAndOnlyNodeValuesAreWritten(t *testing.T) {
 	}
 }
 
-// TestIndexerSuccessClaimCannotResurrectARevertedTransaction pins the outcome
-// half of the same rule. A reverted transaction moves no value; an indexer that
-// says otherwise must not produce a credit.
 func TestIndexerSuccessClaimCannotResurrectARevertedTransaction(t *testing.T) {
 	chain := newNodeChain(t)
 	hash := chain.include(includedTransaction{
@@ -513,15 +491,12 @@ func TestIndexerSuccessClaimCannotResurrectARevertedTransaction(t *testing.T) {
 		t.Fatalf("reverted page: %v", err)
 	}
 	batch := payloadBatch(t, page)
-	// The wallet is only a recipient of a reverted transfer, so nothing about
-	// this transaction names it and it is not imported at all.
+	// A reverted transfer names the recipient nowhere, so it is not imported at all.
 	if len(batch.Transactions) != 0 {
 		t.Fatalf("a reverted transfer was credited: %+v", batch.Transactions)
 	}
 }
 
-// TestTokenEffectsComeFromTheNodeReceiptLogs covers the ERC-20 half: the log
-// the indexer describes is ignored, the receipt's own log is decoded.
 func TestTokenEffectsComeFromTheNodeReceiptLogs(t *testing.T) {
 	chain := newNodeChain(t)
 	contract := common.HexToAddress(testContract)
@@ -564,9 +539,6 @@ func TestTokenEffectsComeFromTheNodeReceiptLogs(t *testing.T) {
 	}
 }
 
-// TestIndexerInventedTokenTransferIsNotWritten is the same rule with nothing to
-// fall back on: the indexer names a transfer the receipt does not contain, so
-// no ERC-20 event exists to write and the wallet is credited nothing.
 func TestIndexerInventedTokenTransferIsNotWritten(t *testing.T) {
 	chain := newNodeChain(t)
 	hash := chain.include(includedTransaction{
@@ -587,18 +559,13 @@ func TestIndexerInventedTokenTransferIsNotWritten(t *testing.T) {
 	}
 }
 
-// TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance covers the third
-// R1 clause: absent node evidence fails visibly with zero effects, zero
-// postings and no cursor movement.
 func TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance(t *testing.T) {
 	tests := []struct {
 		name      string
 		break_    func(*nodeChain, common.Hash)
 		retryable bool
 	}{
-		// Absent evidence is retryable on purpose: a pruned or lagging replica
-		// and a lying indexer are indistinguishable from here, and a bounded
-		// retry budget ends in the truthful terminal state either way.
+		// Retryable on purpose: a pruned or lagging node and a lying indexer look the same from here.
 		{
 			name: "node has never seen the transaction",
 			break_: func(chain *nodeChain, hash common.Hash) {
@@ -620,10 +587,7 @@ func TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance(t *testing.T) {
 			},
 			retryable: true,
 		},
-		// A receipt in a block that is not canonical at its height is what the
-		// node answers mid-reorg, when the receipt and the header were read
-		// either side of the switch. Retried against the attempt budget it
-		// self-heals, and if it does not it ends in the same terminal state.
+		// What a node answers mid-reorg, reading the receipt and header either side of the switch.
 		{
 			name: "receipt block is not canonical at that height",
 			break_: func(chain *nodeChain, hash common.Hash) {
@@ -662,9 +626,7 @@ func TestMissingCanonicalEvidenceWritesNothingAndDoesNotAdvance(t *testing.T) {
 	}
 }
 
-// TestFrozenBoundaryIsEnforcedOnNodeEvidence proves the handoff point is
-// decided by the node. The indexer places the transaction safely below H; the
-// node places it above, which belongs to the live scanner.
+// The indexer places the transaction below H, the node above it: the node decides.
 func TestFrozenBoundaryIsEnforcedOnNodeEvidence(t *testing.T) {
 	chain := newNodeChain(t)
 	hash := chain.include(includedTransaction{
@@ -901,10 +863,7 @@ func TestProviderFailureClassificationIsRedactedAndDeterministic(t *testing.T) {
 				http.Error(w, "private upstream body", http.StatusServiceUnavailable)
 			},
 		},
-		// A malformed page is retried against the attempt budget, not written as
-		// a permanent wallet failure: a maintenance page or a provider glitch
-		// looks the same as a contract change, and only the budget tells them
-		// apart without stranding a healthy wallet.
+		// Retried, not permanent: a maintenance page looks the same as a contract change.
 		{
 			name: "malformed page retried", retryable: true,
 			handler: func(w http.ResponseWriter, _ *http.Request) { writeEnvelope(w, `{}`) },
@@ -929,10 +888,6 @@ func TestProviderFailureClassificationIsRedactedAndDeterministic(t *testing.T) {
 	}
 }
 
-// TestAdaptersRegisterOnlyNodeProvableStreams: an internal-transfer stream
-// would credit native value nothing on chain can confirm — a trace has no
-// receipt and no log — so no such stream exists, with or without a trace
-// source.
 func TestAdaptersRegisterOnlyNodeProvableStreams(t *testing.T) {
 	chain := newNodeChain(t)
 	client := etherscan.NewClient("http://unused.invalid", "", 0, nil)
@@ -1006,19 +961,6 @@ func TestConfigUsesPostJuly2026EtherscanPageCap(t *testing.T) {
 	}
 }
 
-// TestAnUnprovableTerminalVerifierFailsPermanently.
-//
-// The adapter already treats a verifier that cannot ANSWER as retryable, which is
-// right for a provider that is briefly unreachable. It is wrong for a verifier
-// that can never answer: retrying asks the same provider the same unanswerable
-// question forever, the job stays 'running', and an activation that never
-// resolves never reaches an operator either. That is the silent-lane shape this
-// codebase keeps being bitten by — a lane doing nothing looks exactly like a lane
-// with nothing to do.
-//
-// 'failed' is both the truthful answer and the operable one: it is the status the
-// resume command accepts, so an operator who configures a verifier with a real
-// indexed-through contract can restart the job.
 func TestAnUnprovableTerminalVerifierFailsPermanently(t *testing.T) {
 	chain := newNodeChain(t)
 	unprovable, err := NewUnprovableTerminalVerifier(

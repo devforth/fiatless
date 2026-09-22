@@ -22,25 +22,7 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// TestAPreCutoverWalletReachesItsExactOutpoints is this lane's whole claim, end
-// to end, through the real allocation hook, the real registry, the real SQL
-// store and the real UTXO ingester.
-//
-// It is written as one test rather than four because every seam between those
-// parts fails SILENTLY, and each failure looks exactly like the wallet simply
-// having no history:
-//
-//   - a job enqueued under a (provider, stream) no adapter serves is never
-//     claimed, so history_sync_status stays 'pending' and every consolidation
-//     query skips the wallet forever;
-//   - a page written through the shared canonical writer alone lands below the
-//     UTXO lane's monotonic cursor and is never materialised, so the wallet is
-//     credited and holds no spendable outpoint;
-//   - a spend imported before the deposit that funded it marks nothing, so the
-//     wallet appears to hold a coin the chain took years ago.
-//
-// The fixture is deliberately the awkward case: the wallet received two coins
-// before the cutover and spent one of them, and Esplora serves all three
+// One end-to-end test because every seam here fails silently, looking like no history. Esplora is
 // newest-first, so the spend arrives before the deposit it consumed.
 func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
@@ -49,9 +31,6 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 
 	const boundaryPosition = 1000
-	// Newest first, exactly as /address/:addr/txs/chain returns: the spend, then
-	// the coin it consumed, then an untouched coin. One row is above the frozen
-	// boundary and belongs to live scanning.
 	discovery := &stubDiscovery{
 		claimed: 4, tip: 2000,
 		pages: []DiscoveryPage{{
@@ -103,9 +82,6 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 			enqueued[0].Provider, enqueued[0].Stream, ProviderEsplora, StreamHistory)
 	}
 
-	// The live scanner has already carried the UTXO lane's monotonic cursor past
-	// every historical height, which is the whole difficulty: a pre-cutover
-	// wallet's coins are mined below wherever the deployment currently is.
 	ingester, err := bitcoinutxo.NewIngester(
 		db, networkID, &chaincfg.TestNet3Params, bitcoinutxo.IngestConfig{})
 	if err != nil {
@@ -134,9 +110,6 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 			deposit.HistorySyncStatus, models.DepositHistorySyncStatusCompleted)
 	}
 
-	// The confirmation worker owns this transition for imported and live rows
-	// alike; it is applied directly here because this test is about what the
-	// UTXO lane does AFTER it, not about confirmation itself.
 	confirmImportedTransactions(t, db, networkID)
 	drainUTXOLane(t, db, networkID, ingester)
 
@@ -161,17 +134,12 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 	if held.Status != "available" || held.AmountSat != 400_000 {
 		t.Fatalf("the unspent pre-cutover deposit is %+v, want 400000 sat available", held)
 	}
-	// Nothing above H. Live scanning has owned that block since activation, and
-	// a second writer for it would double-count real money.
 	if _, above := coins["0x"+testHash(9)+":0"]; above {
 		t.Fatal("a coin above the frozen boundary was imported by history as well " +
 			"as scanned live")
 	}
 }
 
-// TestRestartingTheLaneChangesNothing drives the same wallet's history a second
-// time from a fresh worker, which is what a process restart or a redelivered
-// page produces.
 func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
@@ -236,8 +204,6 @@ func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	first := readCoins(t, db, networkID)
 	deliveredOnce := len(blocks.requested)
 
-	// Re-enqueue the same wallet, exactly as a re-enrollment would, and run the
-	// whole lane again.
 	if err := db.Exec(`
 		UPDATE deposit_wallets
 		   SET history_sync_status = 'pending', history_sync_completed_at = NULL
@@ -251,13 +217,7 @@ func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	run()
 	second := readCoins(t, db, networkID)
 
-	// The second run really re-imported. Every claim in this lane is gated on
-	// deposit.history_sync_status IN ('pending','running') (repository.go:140),
-	// so if the reset above ever silently stopped taking — a renamed column, a
-	// status this UPDATE does not produce, a wallet id that matches nothing —
-	// run() would claim no job, read no block, and write nothing. first ==
-	// second would then hold trivially and every comparison below would pass
-	// while proving nothing about re-delivery at all.
+	// Prove the second run re-imported: a run that claims nothing leaves the coin set trivially equal.
 	if len(blocks.requested) <= deliveredOnce {
 		t.Fatalf("the restarted lane read %d blocks in total against %d after the "+
 			"first run (requested %v); it claimed no job, so the unchanged coin set "+
@@ -281,9 +241,6 @@ func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	}
 }
 
-// newHistoryWorker composes the lane exactly as the chain module does: the real
-// registry, the real SQL store, and Bitcoin's own page writer. Only the address
-// index and the node are stubbed, because neither is what these tests are about.
 func newHistoryWorker(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 	discovery Discovery, blocks BlockSource,
@@ -327,10 +284,7 @@ func newHistoryWorker(
 	return worker
 }
 
-// advanceUTXOCursor puts the monotonic high-water mark where a running
-// deployment's would be: past every height the imported history lands at. This
-// is the condition that makes the import unreachable without the trailing
-// cursor, so a fixture that skipped it would prove nothing.
+// Past every imported height, as on a running deployment: without it the pullback is never exercised.
 func advanceUTXOCursor(t *testing.T, db *gorm.DB, networkID uuid.UUID, position int64) {
 	t.Helper()
 	if err := db.Exec(`
@@ -340,10 +294,7 @@ func advanceUTXOCursor(t *testing.T, db *gorm.DB, networkID uuid.UUID, position 
 	}
 }
 
-// confirmImportedTransactions stands in for the confirmation worker, which owns
-// this transition on every chain. A coin enters the spendable set only from a
-// CONFIRMED transaction, which is what stops an address index's say-so from
-// minting spendable money.
+// Stands in for the confirmation worker: coins come only from confirmed transactions.
 func confirmImportedTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	if err := db.Exec(`
@@ -436,10 +387,7 @@ func seedBitcoinNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
-	// The manifest names the asset, because the canonical writer refuses an
-	// effect whose asset is not in the revision the batch was frozen against —
-	// which is exactly the guard that stops a history import from crediting an
-	// asset the wallet was never admitted for.
+	// The canonical writer refuses an effect whose asset is not in the batch's revision manifest.
 	manifest := `[{"asset_id":"` + assetID.String() + `"}]`
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: networkID, Revision: 1, Manifest: datatypes.JSON([]byte(manifest)),
@@ -524,9 +472,7 @@ func seedQueuedDepositWallet(
 	return walletID
 }
 
-// seedLiveCheckpoint stands in for the canonical scanner. Activation refuses a
-// stale, halted or unversioned checkpoint, so the values here are the ones a
-// healthy scanner would have written.
+// Activation refuses a stale, halted or unversioned checkpoint, so this one is healthy.
 func seedLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()

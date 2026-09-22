@@ -13,18 +13,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// Tronscan's `total` and `rangeTotal` for a relatedAddress-filtered TRC-20
-// walk are not a count of that address's rows. Measured on Nile, 2026-09-14:
-// an address with 89 DFCN transfers reported 10000/10000, an address with 50
-// reported 10000/10000, and the contract itself, unfiltered, reported its true
-// 355. The value is the endpoint's ceiling used as a sentinel, so holding a
-// token walk to it refused every wallet with any token history as
-// history_tron_coverage_incomplete, permanently -- which is what the first
-// TRC-20 deposit wallet on Nile met. Rows above the frozen boundary are
-// counted but not imported, which is what these fixtures rely on.
+// Fixture rows sit above the frozen boundary: counted by the walk, never imported, so no blocks are needed.
 
-// newPagedTestAdapter is newTestAdapter with Tronscan's real page size, so a
-// fixture keyed by the offsets a live walk uses (0, 50, ...) lines up.
+// Tronscan's real page size, so fixture offsets (0, 50, ...) match a live walk.
 func newPagedTestAdapter(
 	t *testing.T, discovery Discovery, blocks BlockSource, contracts []string,
 ) (*Adapter, uuid.UUID) {
@@ -52,9 +43,6 @@ func tokenRows(first int64, n int) []int64 {
 	return rows
 }
 
-// TestATokenWalkEndingShortOfTronscansSentinelCountCompletes: a token walk
-// that ends on a short page below the ceiling has read everything Tronscan
-// offers, and the sentinel is not a statement that contradicts it.
 func TestATokenWalkEndingShortOfTronscansSentinelCountCompletes(t *testing.T) {
 	sentinel := int64(10000)
 	discovery := &stubDiscovery{
@@ -82,9 +70,6 @@ func TestATokenWalkEndingShortOfTronscansSentinelCountCompletes(t *testing.T) {
 	}
 }
 
-// TestATokenWalkAtTronscansCeilingIsIncomplete: a walk that reaches the
-// ceiling has NOT read everything -- the endpoint offers nothing past it by
-// offset -- and must still be refused, permanently, by name.
 func TestATokenWalkAtTronscansCeilingIsIncomplete(t *testing.T) {
 	sentinel := int64(10000)
 	discovery := &stubDiscovery{

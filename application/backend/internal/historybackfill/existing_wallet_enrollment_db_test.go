@@ -41,9 +41,7 @@ type enrollmentFixture struct {
 	index        uint32
 }
 
-// newEnrollmentFixture seeds one EVM network with a healthy live checkpoint —
-// the state in which enrollment is supposed to succeed, so a wallet that still
-// fails fails for its own reason and not the network's.
+// newEnrollmentFixture must stay healthy, so a wallet that fails does so for its own reason.
 func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -107,8 +105,7 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	}
 }
 
-// seedWallet creates one active deposit wallet at history_sync_status='pending'.
-// assetRevision <= 0 means the wallet has no requested assets at all.
+// assetRevision <= 0 seeds a wallet with no requested assets.
 func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt time.Time, assetRevision int64) uuid.UUID {
 	t.Helper()
 	f.index++
@@ -184,12 +181,7 @@ func mustCreate(t *testing.T, db *gorm.DB, record any) {
 	}
 }
 
-// TestOnePoisonedWalletCannotStarveTheEnrollmentQueue is the head-of-line case.
-//
-// The poisoned wallet is the OLDEST, so it is the one the scan selects first,
-// which is exactly the arrangement that used to abort the pass before any other
-// wallet was reached — pass after pass, with every wallet behind it left at
-// history_sync_status='pending' and therefore permanently unsweepable.
+// The poisoned wallet is the oldest, so the scan selects it first (head of line).
 func TestOnePoisonedWalletCannotStarveTheEnrollmentQueue(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	base := time.Now().UTC().Add(-time.Hour)
@@ -232,13 +224,11 @@ func TestOnePoisonedWalletCannotStarveTheEnrollmentQueue(t *testing.T) {
 	if state.Error == nil || !strings.Contains(*state.Error, "history_assets_unavailable") {
 		t.Fatalf("poisoned wallet operator evidence = %v", state.Error)
 	}
-	// The budget is reset by the failed transition so `fiatless history-resume`,
-	// which only moves the row back to 'pending', is not a no-op.
+	// Reset by the failed transition, or a history-resume (which only re-pends the row) would be a no-op.
 	if state.Attempts != 0 {
 		t.Fatalf("poisoned wallet kept %d attempts after failing", state.Attempts)
 	}
 
-	// It is out of the pending set, so the next pass has nothing left to do.
 	next, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
 	)
@@ -247,15 +237,9 @@ func TestOnePoisonedWalletCannotStarveTheEnrollmentQueue(t *testing.T) {
 	}
 }
 
-// TestATransientEnrollmentFailureIsBoundedNotImmediatelyTerminal covers the
-// other half: a wallet waiting on a condition that can change is deferred, not
-// failed, until the bound is spent — and then it becomes an operable row rather
-// than a silent 'pending' one nothing will ever pick up again.
 func TestATransientEnrollmentFailureIsBoundedNotImmediatelyTerminal(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	waiting := fixture.seedWallet(t, "waiting", time.Now().UTC().Add(-time.Hour), 1)
-	// A stale live checkpoint is the canonical retryable reason: the scanner
-	// recovering is exactly the change a retry is waiting for.
 	if err := fixture.db.Exec(
 		`UPDATE chain_sync_checkpoints SET scanner_stale = TRUE WHERE blockchain_id = ?`,
 		fixture.blockchainID,
@@ -296,9 +280,7 @@ func TestATransientEnrollmentFailureIsBoundedNotImmediatelyTerminal(t *testing.T
 		t.Fatalf("exhausted wallet created %d jobs", state.Jobs)
 	}
 
-	// Operable: the transition `fiatless history-resume` performs returns the
-	// row to the queue with a fresh budget rather than to a state the scan
-	// skips forever.
+	// Emulate what fiatless history-resume does.
 	if err := fixture.db.Exec(`
 		UPDATE deposit_wallets
 		SET history_sync_status = 'pending', history_sync_failure_code = NULL,
@@ -325,14 +307,6 @@ func TestATransientEnrollmentFailureIsBoundedNotImmediatelyTerminal(t *testing.T
 	}
 }
 
-// TestASuccessfulEnrollmentClearsTheFailureBudget closes the accumulation hole.
-//
-// history_enrollment_attempts is a CONSECUTIVE-failure count, but only the
-// failed transition ever reset it. A wallet that needed three passes and then
-// enrolled kept those three: when its job later failed and `fiatless
-// history-resume` returned the row to 'pending', the next cycle started with
-// three attempts already spent and the wallet could be failed by a single
-// transient reason it should have survived.
 func TestASuccessfulEnrollmentClearsTheFailureBudget(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	wallet := fixture.seedWallet(t, "recovers", time.Now().UTC().Add(-time.Hour), 1)
@@ -380,8 +354,7 @@ func TestASuccessfulEnrollmentClearsTheFailureBudget(t *testing.T) {
 	}
 }
 
-// drainProbeAdapter is the provider boundary. It fails on purpose: a recorded
-// retry on a real job row is the evidence that the drain half of the task ran.
+// drainProbeAdapter fails on purpose: a recorded retry on a real job proves the drain half ran.
 type drainProbeAdapter struct {
 	key    historybackfill.AdapterKey
 	called atomic.Int64
@@ -400,13 +373,6 @@ func (a *drainProbeAdapter) FetchPage(
 	}
 }
 
-// TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails is the shared task
-// body every chain now runs, including EVM.
-//
-// The EVM task used to call EnqueueExistingWallets and return its error before
-// reaching the worker, so one wallet that could never be enrolled stopped every
-// already-created job on every EVM network from being delivered a page — not
-// slowly, not sometimes, but on every cycle for as long as that wallet existed.
 func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	base := time.Now().UTC().Add(-time.Hour)
@@ -473,17 +439,7 @@ func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 	}
 }
 
-// TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked is the other
-// half of migration 17's enrollment: Etherscan cannot certify an address it
-// did not allocate (evm/terminal_verifier.go refuses a NULL floor), so the
-// EVM plan says so and the main wallet is recorded uncertifiable on
-// wallet_meta -- with a code an operator can read -- rather than given a job
-// whose walk must fail. The console shows the balance as partial either way;
-// this is the difference between "partial, and here is why" and a wasted
-// Etherscan walk ending in a failure that blames a missing deposit wallet.
-//
-// The deposit wallet beside it is enrolled as before: the refusal is scoped
-// to the row with no floor, not to the network.
+// The deposit wallet beside it is still enrolled: the refusal is scoped to the row with no floor.
 func TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	base := time.Now().UTC().Add(-time.Hour)

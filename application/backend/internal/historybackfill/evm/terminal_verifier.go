@@ -12,13 +12,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// TerminalVerifierProviderBoundaryBlock names the weaker, operator-approved
-// proxy: the provider can serve the frozen boundary block, which does not
-// prove its account or logs indexes are complete through it.
+// A weaker, opt-in proxy: serving the boundary block does not prove the account or log index is complete.
 const TerminalVerifierProviderBoundaryBlock = "provider_boundary_block"
 
-// TerminalVerificationRequest binds a provider coverage proof to the exact
-// immutable job inputs. A verifier must never choose or move this boundary.
+// A verifier must never choose or move this boundary.
 type TerminalVerificationRequest struct {
 	BlockchainID      uuid.UUID
 	ChainID           int64
@@ -29,9 +26,7 @@ type TerminalVerificationRequest struct {
 	AllowlistRevision int64
 }
 
-// TerminalEvidence is validated again by Adapter before a short provider page
-// may advance its cursor. IndexedThrough is a true index watermark only when
-// the verifier's contract says so.
+// IndexedThrough is a true index watermark only when the verifier's contract says so.
 type TerminalEvidence struct {
 	Verifier       string
 	Provider       string
@@ -40,15 +35,11 @@ type TerminalEvidence struct {
 	BoundaryHash   string
 }
 
-// TerminalVerifier is injectable so a provider with a real indexed-through
-// contract can replace the boundary-block proxy. Nil fails closed and retries.
 type TerminalVerifier interface {
 	Name() string
 	VerifyTerminal(context.Context, TerminalVerificationRequest) (TerminalEvidence, error)
 }
 
-// VerifyTerminalCoverage validates one verifier call end to end, for both the
-// provisioning gate and the Adapter's terminal-page check.
 func VerifyTerminalCoverage(
 	ctx context.Context,
 	verifier TerminalVerifier,
@@ -80,8 +71,6 @@ func VerifyTerminalCoverage(
 	return evidence, nil
 }
 
-// BoundaryBlockClient is the provider capability ProviderBoundaryBlockVerifier
-// uses.
 type BoundaryBlockClient interface {
 	GetBlockByNumber(context.Context, int64, int64) (etherscan.BlockIdentity, error)
 }
@@ -106,8 +95,6 @@ func validTerminalVerifierName(name string) bool {
 	return true
 }
 
-// NewProviderBoundaryBlockVerifier constructs the opt-in proxy verifier; it is
-// never selected by default.
 func NewProviderBoundaryBlockVerifier(client BoundaryBlockClient) (TerminalVerifier, error) {
 	if interfaceNil(client) {
 		return nil, errors.New("provider boundary-block verifier requires a client")
@@ -158,13 +145,8 @@ func (v *providerBoundaryBlockVerifier) VerifyTerminal(
 	}, nil
 }
 
-// verifyTerminal answers both halves of the terminal claim: the range is
-// bounded above by a block the provider can serve, and its floor is one
-// somebody can vouch for. Etherscan publishes no index depth, so "nothing
-// older" and "my index stops here" are the same answer; only a wallet this
-// deployment allocated has a floor below which the chain is empty by
-// construction. A pre-existing address is refused permanently: retrying
-// cannot change the answer, and 'failed' is what history-resume accepts.
+// Etherscan publishes no index depth, so "nothing older" and "my index stops here" look the same:
+// only an address this deployment allocated has a trusted floor; others fail permanently.
 func (a *Adapter) verifyTerminal(
 	ctx context.Context,
 	job historybackfill.Job,
@@ -201,8 +183,7 @@ func (a *Adapter) verifyTerminal(
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
-		// A verifier that can never answer is permanent; retrying it forever
-		// leaves the job at 'running' and nobody looks. 'failed' is resumable.
+		// Unprovable is permanent: retrying forever hides it at 'running', while 'failed' is resumable.
 		if errors.Is(err, ErrTerminalCoverageUnprovable) {
 			return historybackfill.PermanentFailure("history_evm_terminal_coverage_unprovable", err)
 		}
@@ -240,22 +221,15 @@ func validateTerminalEvidence(
 	return nil
 }
 
-// ErrTerminalCoverageUnprovable marks a verifier that cannot prove what
-// marking history terminal asserts; permanent, never transient.
 var ErrTerminalCoverageUnprovable = errors.New(
 	"terminal coverage cannot be proven by the configured verifier")
 
-// unprovableTerminalVerifier refuses every certification, with the reason. A
-// nil verifier fails retryably as "none configured"; this one is configured,
-// works, and proves something other than what completion claims, and the
-// failure an operator reads must say so.
+// Unlike a nil verifier (retryable "none configured"), this one refuses permanently, with its reason.
 type unprovableTerminalVerifier struct {
 	name   string
 	reason string
 }
 
-// NewUnprovableTerminalVerifier builds a verifier that permanently refuses,
-// naming itself in the failure.
 func NewUnprovableTerminalVerifier(name, reason string) (TerminalVerifier, error) {
 	if !validTerminalVerifierName(name) || strings.TrimSpace(reason) == "" {
 		return nil, errors.New("an unprovable terminal verifier requires a valid name and a reason")

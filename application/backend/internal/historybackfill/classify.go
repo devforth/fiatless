@@ -11,16 +11,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// Sentinel is a proven condition: an error matching Err (errors.Is) is
-// classified with Code and Retryable before any generic arm runs.
 type Sentinel struct {
 	Err       error
 	Code      string
 	Retryable bool
 }
 
-// StatusError is a provider HTTP failure classified by status code alone, so
-// the classifier never reads a response body.
 type StatusError struct {
 	Code int
 	Err  error
@@ -48,10 +44,7 @@ func PermanentFailure(code string, cause error) error {
 	}
 }
 
-// Classify decides retryable versus permanent once, at the boundary of an
-// adapter; prefix is the family's code namespace, e.g. "history_tron". Only a
-// minted SafeError, a named sentinel and a provider 4xx are permanent;
-// everything else is retried against the attempt budget, because a wrong
+// Classify retries anything not proven permanent (SafeError, sentinel, provider 4xx): a wrong
 // permanent verdict strands a funded wallet until an operator resumes it.
 func Classify(ctx context.Context, prefix string, err error, sentinels ...Sentinel) error {
 	if err == nil {

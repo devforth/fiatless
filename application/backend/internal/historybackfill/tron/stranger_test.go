@@ -15,10 +15,6 @@ import (
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 )
 
-// TestAStrangersMalformedObservationDoesNotFailTheWallet is the P1 regression
-// for the decode-before-filter defect: a block Tronscan named for this wallet
-// carries everyone's transactions, and one stranger's undecodable transaction
-// used to write history_sync_status='failed' on a wallet it never touched.
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	stranger := transferObservation(otherAddress, thirdAddress, "not-a-number")
 	stranger.TxHash = repeat("ef", 32)
@@ -42,9 +38,6 @@ func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	}
 }
 
-// TestAMalformedObservationNamingTheWalletFailsPermanently is the other half:
-// the skip above must not swallow this wallet's own undecodable transaction,
-// which would import its history as silently incomplete.
 func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	broken := transferObservation(otherAddress, walletAddress, "not-a-number")
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}}
@@ -63,9 +56,6 @@ func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	}
 }
 
-// TestObservationNamesTheWalletInEverySpelling pins the raw relevance check to
-// every place the decoder could attribute an effect: sender, recipient in hex
-// or base58check, and a TRC-20 Transfer topic.
 func TestObservationNamesTheWalletInEverySpelling(t *testing.T) {
 	parsed, err := tronaddress.NewTronAddressFromBase58(walletAddress)
 	if err != nil {

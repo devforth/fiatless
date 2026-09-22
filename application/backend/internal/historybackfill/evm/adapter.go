@@ -1,5 +1,4 @@
-// Package evm implements bounded, historical EVM imports through Etherscan
-// V2. It never chooses a boundary and never participates in live scanning.
+// Package evm imports EVM history: Etherscan V2 names the transactions, the node supplies their contents.
 package evm
 
 import (
@@ -20,8 +19,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// sentinels are the proven conditions Classify may call permanent, and the
-// indexer's own rate limit.
 var sentinels = []historybackfill.Sentinel{
 	{Err: etherscan.ErrRateLimited, Code: "history_evm_rate_limited", Retryable: true},
 	{Err: etherscan.ErrInvalidAPIKey, Code: "history_evm_credentials_invalid"},
@@ -43,21 +40,15 @@ const (
 
 var emptyMetadata = json.RawMessage(`{}`)
 
-// Client is the historical Etherscan capability used by the adapter: it
-// enumerates candidate transactions and nothing else.
 type Client interface {
 	ListNormalTransactions(context.Context, int64, string, int64, int64, int, int) ([]etherscan.Transaction, error)
 	ListERC20TransferLogs(context.Context, int64, string, string, bool, int64, int64, int, int) ([]etherscan.TransferLog, error)
 }
 
-// CanonicalSource is the node capability every written value comes from;
-// *chainevm.RPCSource satisfies it.
 type CanonicalSource interface {
 	TransactionByHash(context.Context, string) (chainevm.CanonicalTransactionEvidence, error)
 }
 
-// AssetSnapshot is loaded from history_backfill_job_assets for every
-// delivery: the immutable rows the job froze at activation.
 type AssetSnapshot struct {
 	Revision int64
 	Native   *chainevm.Asset
@@ -104,7 +95,6 @@ type Adapter struct {
 	now      func() time.Time
 }
 
-// NewAdapters returns the exact registry capabilities for one network.
 func NewAdapters(
 	blockchainID uuid.UUID,
 	chainID int64,
@@ -122,8 +112,7 @@ func NewAdapters(
 	if err != nil {
 		return nil, err
 	}
-	// No internal-transfer stream: an indexer-claimed trace has no receipt or
-	// log to prove it.
+	// No internal-transfer stream: an indexer-claimed trace has no receipt or log to prove it.
 	streams := []string{StreamTxList, StreamTokenTx}
 	adapters := make([]historybackfill.Adapter, 0, len(streams))
 	for _, stream := range streams {

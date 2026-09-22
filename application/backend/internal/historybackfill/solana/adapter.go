@@ -1,10 +1,4 @@
-// Package solana implements bounded, historical Solana imports. The node is
-// both discovery and block source: getSignaturesForAddress says WHICH slots
-// touched an address, and those slots are read through the live scanner's
-// RPCSource and Decoder (getTransaction returns no block hash). An SPL
-// transfer never names the wallet in its account keys, so the SPL phases walk
-// the derived associated token account per allowlisted mint; the decoder
-// attributes the movement to the owner, so one wallet filter keeps both.
+// Package solana imports Solana history: getSignaturesForAddress names the slots, the node supplies them.
 package solana
 
 import (
@@ -25,8 +19,7 @@ import (
 	"fiatless/internal/solanaoutbound"
 )
 
-// sentinels are the conditions Classify may call permanent; a skipped slot is
-// retryable because another backend behind the same URL may still hold it.
+// A skipped slot is retryable: another backend behind the same URL may still hold it.
 var sentinels = []historybackfill.Sentinel{
 	{Err: chainsolana.ErrInvalidObservation, Code: "history_solana_malformed_observation"},
 	{Err: chainsolana.ErrInvalidConfiguration, Code: "history_solana_malformed_observation"},
@@ -34,16 +27,13 @@ var sentinels = []historybackfill.Sentinel{
 }
 
 const (
-	// ProviderSolanaRPC names the discovery source; the cursor encodes
-	// getSignaturesForAddress's pagination and must never be resumed elsewhere.
+	// The cursor encodes getSignaturesForAddress pagination; never resume it elsewhere.
 	ProviderSolanaRPC = "solana_rpc"
-	// StreamHistory covers native SOL and every allowlisted SPL mint: a decoded
-	// slot yields both at once, so splitting would import every slot twice.
+	// One stream for SOL and every SPL mint: a decoded slot yields both, so splitting would import it twice.
 	StreamHistory = "solana_history"
 
 	cursorVersion = 1
-	// defaultPageSize is far below the RPC's ceiling because every discovered
-	// slot costs a getBlock on the node the live scanner shares.
+	// Far below the RPC ceiling: every discovered slot costs a getBlock on the node live scanning shares.
 	defaultPageSize = 100
 	// maximumPageSize is the RPC's own ceiling on getSignaturesForAddress.
 	maximumPageSize = 1000
@@ -52,32 +42,24 @@ const (
 	phaseSPL    = "spl"
 )
 
-// DiscoveryPage is one page of the backward walk over an address's signature
-// index. Next is the OLDEST signature on the page: `before` means "start below".
+// Next is the OLDEST signature on the page: before means "start below".
 type DiscoveryPage struct {
-	Slots []int64
-	Next  string
-	// Exhausted reports that this walk has no older pages.
+	Slots     []int64
+	Next      string
 	Exhausted bool
 }
 
-// Discovery is the node capability this adapter needs. The frozen boundary is
-// applied by the caller on the slot number, never through `before`.
-// FirstAvailableSlot is the floor of the BLOCK store, a different index from the
-// per-address one SlotsForAddress reads; see verifyLedgerFloor.
+// The boundary is applied on the slot number, never through before. FirstAvailableSlot is the
+// BLOCK store's floor, a different index from the per-address one SlotsForAddress reads.
 type Discovery interface {
 	SlotsForAddress(ctx context.Context, address, before string, limit int) (DiscoveryPage, error)
 	FirstAvailableSlot(ctx context.Context) (int64, error)
 }
 
-// BlockSource produces the observations for one slot; *chainsolana.RPCSource
-// satisfies it.
 type BlockSource interface {
 	Block(ctx context.Context, position uint64) (scan.BlockEnvelope[chainsolana.Observation], error)
 }
 
-// AssetSnapshot is the allowlist revision this job was frozen against; an asset
-// admitted later cannot widen an in-flight import.
 type AssetSnapshot struct {
 	Revision int64
 	Mints    []string
@@ -89,16 +71,11 @@ type AssetLoader interface {
 
 type Config struct {
 	PageSize int
-	// FloorSlot is the oldest slot this deployment asserts its node can serve; a
-	// walk is refused unless the node's first available BLOCK is at or below it.
-	// Zero is genesis, the strictest setting, not an "unset" sentinel. It bounds
-	// the block store only: the address index has no observable floor.
+	// FloorSlot bounds the node's BLOCK store only (the address index has no observable floor). Zero is
+	// genesis, the strictest setting, not "unset".
 	FloorSlot int64
-	// AddressIndexRetentionAttested is the operator's statement that the RPC
-	// provider retains the PER-ADDRESS signature index far enough back. No RPC
-	// reports that floor, so it is an attestation, never a proof. False refuses.
-	// A wallet this deployment allocated needs none (its floor is its own
-	// activation); this exists only for an address that already existed.
+	// AddressIndexRetentionAttested is an operator attestation, never a proof: no RPC reports the
+	// per-address index floor. Only a pre-existing address needs it.
 	AddressIndexRetentionAttested bool
 }
 
@@ -116,7 +93,6 @@ func (c Config) withDefaults() (Config, error) {
 	return c, nil
 }
 
-// Adapter is immutable after construction and safe for concurrent use.
 type Adapter struct {
 	key       historybackfill.AdapterKey
 	discovery Discovery
@@ -157,11 +133,7 @@ func NewAdapter(
 
 func (a *Adapter) Key() historybackfill.AdapterKey { return a.key }
 
-// cursor carries two positions: Phase plus AssetIndex say WHICH walk is in
-// progress (native SOL, then each mint's associated token account), Before says
-// where inside that walk the descent has reached. With only the first, token
-// deposits are never imported; with only the second, the walk restarts at the
-// head of the index on every delivery.
+// Phase+AssetIndex pick the walk (SOL, then each mint's token account); Before is the position within it.
 type cursor struct {
 	Version    int    `json:"v"`
 	Phase      string `json:"phase"`
@@ -194,7 +166,6 @@ func parseCursor(raw json.RawMessage) (cursor, error) {
 	return state, nil
 }
 
-// FetchPage discovers one page of slots and imports them.
 func (a *Adapter) FetchPage(
 	ctx context.Context, job historybackfill.Job,
 ) (historybackfill.Page, error) {
@@ -225,8 +196,6 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
-	// The snapshot must be the revision the job froze, or the walk decodes
-	// against an asset set the job was not admitted for.
 	if snapshot.Revision != job.AllowlistRevision {
 		return historybackfill.Page{}, historybackfill.PermanentFailure(
 			"history_solana_allowlist_drift",
@@ -241,9 +210,7 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, err
 	}
 
-	// The boundary is applied here and only here. An above-boundary slot does
-	// NOT stop the descent: the first page of a wallet with post-activation
-	// traffic is entirely above it.
+	// An above-boundary slot must not stop the descent: a busy wallet's first page is entirely above it.
 	kept := discovered.Slots[:0]
 	for _, slot := range discovered.Slots {
 		if slot >= 0 && slot <= boundary.Position {
@@ -251,8 +218,7 @@ func (a *Adapter) fetchPage(
 		}
 	}
 
-	// The raw account keys of an SPL transfer name the token ACCOUNT; the owner
-	// appears only in balance metadata that old ledger data omits.
+	// An SPL transfer's account keys name the token ACCOUNT; the owner is only in metadata old ledgers omit.
 	watched := []string{job.Address}
 	for _, mint := range mints {
 		tokenAccount, err := solanaoutbound.AssociatedTokenAccount(job.Address, mint)
@@ -295,18 +261,12 @@ func (a *Adapter) fetchPage(
 	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false}, nil
 }
 
-// requireTrustworthyFloor refuses to certify a walk whose lower bound nobody can
-// vouch for. A short getSignaturesForAddress page means either "no older
-// history" or "my index does not reach that far", and the RPC cannot say which;
-// believing the first marks the wallet completed and nothing re-runs it. The
-// floor is trustworthy only when the range below it is empty by construction:
-// an address this deployment allocated cannot have history before its own
-// activation. Permanent, not retryable: the node cannot answer differently.
+// A short getSignaturesForAddress page means "no older history" or "my index stops here", and the
+// RPC cannot say which: only an allocated address's floor or the operator's attestation certifies.
 func (a *Adapter) requireTrustworthyFloor(job historybackfill.Job) error {
 	if job.HistoryFloorPosition != nil {
 		return nil
 	}
-	// The operator's attestation is the only thing that can stand in for a floor.
 	if a.config.AddressIndexRetentionAttested {
 		return nil
 	}
@@ -324,12 +284,8 @@ func (a *Adapter) requireTrustworthyFloor(job historybackfill.Job) error {
 		job.DepositWalletID))
 }
 
-// verifyLedgerFloor refuses the terminal page on a node whose BLOCK store
-// starts above FloorSlot: such a node cannot have served the range. It does not
-// prove that getSignaturesForAddress enumerated the range: the per-address
-// index is separate, has no queryable floor, and answers a walk off its end
-// with the same short page an exhausted history gives. Checked once per job,
-// on the terminal page.
+// Refuses a node whose BLOCK store starts above FloorSlot. It cannot prove the per-address index
+// covered the range: that index has no queryable floor and ends with the same short page.
 func (a *Adapter) verifyLedgerFloor(ctx context.Context) error {
 	first, err := a.discovery.FirstAvailableSlot(ctx)
 	if err != nil {
@@ -352,7 +308,6 @@ func (a *Adapter) verifyLedgerFloor(ctx context.Context) error {
 	return nil
 }
 
-// discover asks the node's signature index for one page of the current walk.
 func (a *Adapter) discover(
 	ctx context.Context, address string, mints []string, state cursor,
 ) (DiscoveryPage, error) {
@@ -377,17 +332,13 @@ func (a *Adapter) discover(
 	}
 }
 
-// advanceCursor moves through native SOL, then every mint, then terminates.
-// Both cursor positions move here and nowhere else.
 func advanceCursor(state cursor, mints int, page DiscoveryPage) (cursor, bool, error) {
 	if !page.Exhausted {
 		if page.Next == "" {
-			// Without a resume point the walk would re-read the head forever.
 			return cursor{}, false, errors.New(
 				"Solana signature page is not exhausted but named no resume signature")
 		}
 		if page.Next == state.Before {
-			// The node returned the page `before` was supposed to start below.
 			return cursor{}, false, fmt.Errorf(
 				"Solana signature walk did not descend past %s", state.Before)
 		}
@@ -403,9 +354,7 @@ func advanceCursor(state cursor, mints int, page DiscoveryPage) (cursor, bool, e
 	return state, state.AssetIndex >= mints, nil
 }
 
-// importSlots reads each slot from the node and keeps only the transactions
-// whose DECODED effects name this wallet, which covers SPL movements too because
-// the decoder attributes them to the token account's owner.
+// One wallet filter keeps SPL movements too: the decoder attributes them to the token account's owner.
 func (a *Adapter) importSlots(
 	ctx context.Context, job historybackfill.Job, slots []int64, watched []string,
 ) ([]canonical.Transaction, error) {
@@ -434,8 +383,7 @@ func (a *Adapter) importSlots(
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
-				// A stranger's malformed transaction is not this wallet's problem;
-				// one naming a watched account fails the job permanently.
+				// A stranger's malformed transaction is skipped; one naming a watched account fails the job.
 				if !observationNames(observation, watched) {
 					continue
 				}
@@ -455,10 +403,7 @@ func (a *Adapter) importSlots(
 	return transactions, nil
 }
 
-// observationNames reports whether the RAW observation could involve any
-// watched account. It is consulted only when decoding failed, so it must be a
-// superset of what the decoder would have attributed: an unreadable key counts
-// as a match.
+// Runs when decoding failed, so it must over-match: an unreadable key counts as a match.
 func observationNames(observation chainsolana.Observation, watched []string) bool {
 	candidates := append([]string(nil), observation.AccountKeys...)
 	for _, balances := range [][]chainsolana.TokenBalance{

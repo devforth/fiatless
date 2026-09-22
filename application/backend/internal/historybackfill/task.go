@@ -8,11 +8,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// DrainWithEnrollment is the whole body of a chain's history task: one bounded
-// pre-cutover enrollment pass, then one page of import work. Without
-// enrollment every pre-existing address stays 'pending' and unsweepable
-// forever. The two errors are joined, not short-circuited: one wallet that
-// cannot be enrolled must not starve every other wallet's pages.
+// Errors are joined, not short-circuited: one wallet that cannot be enrolled must not starve the rest.
 func DrainWithEnrollment(
 	ctx context.Context,
 	db *gorm.DB,

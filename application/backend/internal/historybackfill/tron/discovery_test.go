@@ -7,8 +7,6 @@ import (
 	"fiatless/pkg/services/tronscan"
 )
 
-// stubTronscan answers with exactly what the real client decodes out of the
-// endpoint envelope: a row slice and the `total` the endpoint reported.
 type stubTronscan struct {
 	trx   tronscan.TransactionPage
 	trc20 tronscan.TRC20Page
@@ -26,25 +24,8 @@ func (s *stubTronscan) ListTRC20Transfers(
 	return s.trc20, nil
 }
 
-// TestDiscoveryReportsRowsAndTotalUnjudged pins the mapping that
-// verifyWalkCoverage is entirely built on, and that the adapter's own stub
-// cannot exercise.
-//
-// Rows and Total are the only evidence the Tron completeness check has, and
-// this is the sole place they are produced from a live response. Two mistakes
-// here are indistinguishable from a working lane at the adapter's level:
-//
-//   - Total taken from the row slice instead of the envelope makes
-//     `consumed >= total` true on every page, so verifyWalkCoverage silently
-//     becomes a no-op and a truncated Tronscan walk completes the wallet again —
-//     the exact defect the check was added to close, restored without a failing
-//     adapter test anywhere.
-//   - Rows counted off the FILTERED block slice understates how far the offset
-//     walk reached, so a wallet holding one row with no block number is refused
-//     forever with history_tron_coverage_incomplete.
-//
-// The fixture therefore makes the three counts mutually distinct: 3 rows, of
-// which 2 carry a block, out of a reported total of 9.
+// Total must come from the envelope and Rows must count unfiltered rows; 3 rows, 2 with a block, and
+// a total of 9 keep every count distinct.
 func TestDiscoveryReportsRowsAndTotalUnjudged(t *testing.T) {
 	client := &stubTronscan{
 		trx: tronscan.TransactionPage{Total: 9, Rows: []tronscan.TransactionRow{

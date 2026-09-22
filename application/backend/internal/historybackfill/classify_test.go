@@ -11,10 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// TestClassifyNeverMarksAnUnprovenFailurePermanent is the P1 regression: an
-// error nothing recognised used to fall to a permanent arm, so a PostgreSQL
-// hiccup in LoadHistoryAssets wrote history_sync_status='failed' and the
-// wallet was unsweepable until an operator resumed it.
 func TestClassifyNeverMarksAnUnprovenFailurePermanent(t *testing.T) {
 	t.Parallel()
 	proven := errors.New("provider cannot serve this window")
@@ -96,9 +92,6 @@ func TestClassifyNeverMarksAnUnprovenFailurePermanent(t *testing.T) {
 	}
 }
 
-// TestClassifyLeavesCancellationAndDecidedFailuresAlone. The worker charges
-// nothing for a cancellation it caused and trusts a SafeError an adapter
-// already minted; wrapping either would relabel a decision made elsewhere.
 func TestClassifyLeavesCancellationAndDecidedFailuresAlone(t *testing.T) {
 	t.Parallel()
 	if got := Classify(context.Background(), "history_test", nil); got != nil {
@@ -115,8 +108,7 @@ func TestClassifyLeavesCancellationAndDecidedFailuresAlone(t *testing.T) {
 			t.Fatalf("cancellation %v was classified as %v", cancellation, got)
 		}
 	}
-	// A body truncated by OUR shutdown reaches the decoder as a plain error; it
-	// must surface as the cancellation, or every deploy consumes an attempt.
+	// A body truncated by our own shutdown must surface as the cancellation, or every deploy costs an attempt.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	got := Classify(ctx, "history_test", errors.New("unexpected end of JSON input"))

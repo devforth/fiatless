@@ -16,39 +16,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestADuplicatePageDeliversTheSameRowsOnce closes R1's duplicate-page cell for
-// Tron. Solana has had this since the lane was written; Tron and XRPL did not.
-//
-// A lease can expire mid-delivery — the worker's own attempt accounting is built
-// around that — and the page is then re-fetched and re-committed by whichever
-// replica claims next. Tronscan pagination makes it ordinary even without a lost
-// lease: `start` is a ROW offset, and a wallet with several transactions in one
-// block has that block named by rows on both sides of a page edge, so the same
-// block is imported twice in one healthy walk.
-//
-// Either way the second commit presents a transfer the first already wrote. It
-// must be RECOGNISED rather than re-created. A second effect for one movement
-// doubles the wallet's credited balance, and both rows are individually well
-// formed, so nothing looks wrong from any query an operator would think to run.
-//
-// The amount is summed rather than only counted, because two effects each
-// carrying half the value would keep a count honest and the balance wrong.
-//
-// NON-VACUITY, and what it revealed. Breaking the Go-side gate that skips effect
-// writes for a recognised event (canonical/writer.go:895,
-// `create.RowsAffected == 1` -> `>= 0`) fails this test — but NOT by doubling the
-// credit. The page commit is REFUSED: `history_page_commit_failed`. PostgreSQL
-// holds the invariant through `uq_chain_effects_event_key UNIQUE (event_id,
-// effect_key)` (read from pg_catalog on a built database, not from migration
-// text), so a second effect for one event cannot be inserted at all and the Go
-// check is defence in depth over it rather than the thing enforcing it.
-//
-// That is the architecture this project requires, and it also means the failure
-// this test guards against is a STUCK wallet rather than an inflated balance: a
-// duplicate page that cannot commit retries until the attempt budget is gone, the
-// wallet never reaches 'completed', and every consolidation query requires
-// 'completed'. Both halves are asserted below — one credit AND a completed
-// wallet.
+// start is a ROW offset, so a block holding several of the wallet's rows straddles a page edge and
+// is read twice. uq_chain_effects_event_key refuses a second effect, so the risk is a stuck wallet.
 func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -56,8 +25,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	seedTronLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links must exist BEFORE any effect is written, or the credit is
-	// dropped and this test would read one credit having written none.
+	// Ownership links first: an effect written before them is dropped.
 	activateTronWallet(t, db, networkID, depositWalletID)
 
 	const blockPosition = 900
@@ -65,11 +33,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	observation := transferObservation(otherAddress, walletAddress, "5000000")
 	eventTime := time.Now().UTC().Add(-time.Hour)
 
-	// The SAME block named by two consecutive row offsets. With a page size of 1
-	// each row is its own page, which is the smallest fixture that makes the row
-	// offset cross a page edge on one block — exactly the redelivery shape.
-	// reportedTotal sums both rows, so Tronscan's own coverage claim still matches
-	// what the walk consumed and the completeness check is not what ends it.
+	// Page size 1 puts the two rows naming one block on either side of a page edge; the total matches both.
 	discovery := &stubDiscovery{trx: map[int][]int64{
 		0: {blockPosition},
 		1: {blockPosition},
@@ -88,10 +52,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 		}
 	}
 
-	// The block really was presented TWICE. Without this the test would pass on a
-	// walk that stopped after the first page, which proves nothing about
-	// recognising a duplicate: unchanged counts and never-delivered look identical
-	// from the row counts alone.
+	// Prove the block was read twice: unchanged counts and never-delivered look identical.
 	delivered := 0
 	for _, position := range blocks.requested {
 		if position == blockPosition {
@@ -123,9 +84,6 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	}
 }
 
-// newTronPagedWorker is newTronConvergenceWorker with the page size under the
-// caller's control. The shared helper takes Config{}, which defaults to 50 rows,
-// and a page edge cannot be crossed with fewer rows than that.
 func newTronPagedWorker(
 	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
 	discovery Discovery, blocks BlockSource, pageSize int,

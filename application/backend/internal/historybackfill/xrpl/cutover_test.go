@@ -12,34 +12,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestTheCutoverLedgerItselfIsImported closes R1's H/H+1 cutover cell.
-//
-// Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go enqueueHistory) — H, the last ledger the live scanner has
-// COMMITTED. History therefore owns everything up to and including H, and live
-// scanning owns H+1 onward. The seam is one comparison, adapter.go:285:
-//
-//	if ledger > 0 && ledger <= boundary.Position
-//
-// Both directions of that `<=` move money, and they fail in opposite ways:
-//
-//   - Weakened to `<`, ledger H is imported by NOBODY. History stops below it
-//     and the live scanner has already passed it, so a deposit that landed in
-//     the cutover ledger is silently and permanently uncredited. Nothing
-//     retries: the job completes, history_sync_status becomes 'completed', and
-//     every consolidation query trusts that flag.
-//   - Dropped entirely, history reaches into the range live scanning still owns.
-//
-// The existing fixtures could not see the first case. TestLedgersAboveTheBoundaryAreNeverRead
-// offers 900 and 1200 against a boundary of 1000, and every other adapter test
-// uses 900 — so no fixture in this package places a ledger AT the boundary, and
-// `<=` compared equal to `<` on all of them. This test puts a real credited
-// Payment in ledger 1000 exactly.
-//
-// The two payments credit DIFFERENT amounts on purpose. With equal amounts,
-// importing the wrong ledger of the pair produces the same total as importing
-// the right one, and the assertion could not tell a working boundary from one
-// shifted by exactly one ledger.
+// History owns H inclusive, live H+1 on; weakened to <, the cutover ledger is imported by nobody.
+// The two payments differ in value so an off-by-one in either direction changes the total.
 func TestTheCutoverLedgerItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
@@ -48,34 +22,20 @@ func TestTheCutoverLedgerItselfIsImported(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links first: an effect written before them is dropped, and this
-	// test would then read zero credit for the right reason and the wrong one.
+	// Ownership links first: an effect written before them is dropped.
 	activateXRPLWallet(t, db, networkID, depositWalletID)
 
 	const cutoverLedger, liveLedger = 1000, 1001
 	closeTime := time.Now().UTC().Add(-time.Hour)
 
-	// H: history's last ledger. 1 XRP.
-	//
-	// Its ledger hash is left at payment()'s testHash(9), which is exactly what
-	// seedLiveCheckpoint froze as the boundary's block_hash. Choosing a different
-	// one would leave the checkpoint claiming ledger 1000 hashes to one value
-	// while the block row history writes for that same ledger carries another —
-	// a pair of rows no writer in this system can produce, and the fixture would
-	// then be proving the boundary against a chain that does not exist.
+	// H keeps payment()'s testHash(9), the hash seedLiveCheckpoint froze for the boundary.
 	atBoundary := payment(cutoverLedger, otherAddress, walletAddress, 0x50)
 
-	// H+1: the live scanner's next commit, which history must not reach. 5 XRP,
-	// so every wrong outcome has its own total — 0 for neither, 1 for H only,
-	// 5 for H+1 only, 6 for both.
 	aboveBoundary := payment(liveLedger, otherAddress, walletAddress, 0x51)
 	aboveBoundary.LedgerHash = testHash(0x51)
 	aboveBoundary.AffectedNodes[1] = accountRoot(walletAddress, "21000000", "26000000")
 
-	// One page offering both. A node that ignores ledger_index_max is exactly
-	// what adapter.go fetchPage's "defence in depth" comment describes, and the
-	// stub still reports having searched [floor, boundary], so the completeness
-	// check passes and the clamp is what has to hold.
+	// The stub still reports [floor, boundary] searched, so only the clamp keeps H+1 out.
 	discovery := &stubDiscovery{pages: []DiscoveryPage{
 		{Ledgers: []int64{cutoverLedger, liveLedger}},
 	}}
@@ -120,9 +80,7 @@ func TestTheCutoverLedgerItselfIsImported(t *testing.T) {
 		t.Fatalf("canonical rows = %+v, want exactly one transaction with effects", counts)
 	}
 
-	// The ledger above the boundary was not even FETCHED, which is the stronger
-	// property: the clamp holds before the node is asked, so a live lane that has
-	// not yet committed H+1 is never raced.
+	// The clamp holds before the node is asked: H+1 must not even be fetched.
 	for _, position := range ledgers.requested {
 		if position == liveLedger {
 			t.Fatalf("history read ledger %d (requested %v); live scanning owns it "+

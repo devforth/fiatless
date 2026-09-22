@@ -19,19 +19,7 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// TestLiveAndHistoryImportAnOverlapExactlyOnce is the convergence property the
-// whole two-lane design depends on, and the one it is easiest to be wrong about
-// silently.
-//
-// History and live are supposed to meet exactly at the frozen boundary, but they
-// overlap in practice on every path that matters: a resumed wallet freezes a NEW
-// boundary at today's checkpoint, so the range the live scanner already covered
-// is imported a second time. If that second import created a second event or a
-// second effect, the wallet's balance would double — and it would double
-// silently, because both rows are individually well formed.
-//
-// So the same transaction is written by BOTH lanes, and the assertion is on
-// counts: one transaction, one event, one effect.
+// Overlap is routine: a resumed wallet freezes a new boundary over a range live already covered.
 func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedSolanaNetwork(t, db)
@@ -39,7 +27,6 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// A real deposit at slot 900, exactly as the live scanner would have seen it.
 	observation := transferObservation(900, otherAddress, walletAddress, 0x55)
 	decoder, err := chainsolana.NewDecoder(
 		chainsolana.Asset{ChainAssetID: assetID, Decimals: 9}, nil)
@@ -52,9 +39,7 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	}
 	eventTime := time.Now().UTC().Add(-time.Hour)
 
-	// Activate the wallet first: ownership links must exist BEFORE the effect is
-	// written, or the credit is silently dropped and this test would pass for the
-	// wrong reason.
+	// Ownership links first: an effect written before them is dropped.
 	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5, false))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
@@ -78,9 +63,7 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose the canonical writer: %v", err)
 	}
-	// The block row has to carry the coordinates the DECODER produced, not the
-	// raw wire ones: chain_transactions has a CHECK tying its inclusion to the
-	// cited block's exact position and hash.
+	// Use the decoder's coordinates: a CHECK ties inclusion to the cited block's exact position and hash.
 	shape, err := scan.CanonicalTransaction(
 		decoded, nil, &eventTime, "solana-jsonrpc:block:"+observation.BlockHash)
 	if err != nil {
@@ -106,8 +89,6 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 		t.Fatalf("the live write produced %+v; the fixture is not a real 1.5 SOL deposit", live)
 	}
 
-	// Now history walks the SAME slot, through the real adapter, the real store
-	// and the real canonical page writer.
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
 		walletAddress: {{Slots: []int64{900}, Exhausted: true}},
 	}}
@@ -139,10 +120,6 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	}
 }
 
-// TestADuplicatePageDeliversTheSameRowsOnce. A lease can expire mid-delivery and
-// the page is then re-fetched and re-committed by whichever replica claims next.
-// Every canonical row must be recognised rather than re-created; the cursor must
-// end where it would have anyway.
 func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedSolanaNetwork(t, db)
@@ -169,8 +146,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	}
 
 	observation := transferObservation(900, otherAddress, walletAddress, 0x56)
-	// The SAME slot on two consecutive pages: this is what a redelivered page
-	// looks like from the store's side.
+	// The same slot on two consecutive pages is what a redelivered page looks like to the store.
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
 		walletAddress: {
 			{Slots: []int64{900}, Next: signature(0x61)},
@@ -207,9 +183,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 
 type canonicalCounts struct {
 	transactions, events, effects int64
-	// credited is the wallet's net position in SOL. Counting rows alone would
-	// miss the failure that matters: two well-formed effects for one on-chain
-	// movement, which reads as a doubled balance everywhere downstream.
+	// credited catches what row counts miss: two well-formed effects for one movement.
 	credited float64
 }
 
@@ -276,9 +250,7 @@ func newConvergenceWorker(
 	return worker
 }
 
-// seedCanonicalBlock stands in for the live scanner's block write. A NODE batch
-// must cite an authoritative block row; an indexer batch must not, which is
-// exactly the asymmetry that makes this overlap test meaningful.
+// A node batch must cite an authoritative block row; an indexer batch must not.
 func seedCanonicalBlock(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 	position int64, hash string, blockTime time.Time,

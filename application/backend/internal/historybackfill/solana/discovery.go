@@ -11,23 +11,18 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
-// SignatureIndex is the slice of the Solana RPC this adapter's discovery
-// needs; *rpc.Client satisfies it.
 type SignatureIndex interface {
 	GetSignaturesForAddressWithOpts(
 		ctx context.Context,
 		account solanago.PublicKey,
 		opts *solanarpc.GetSignaturesForAddressOpts,
 	) ([]*solanarpc.TransactionSignature, error)
-	// GetFirstAvailableBlock is the floor of the BLOCK store, the RPC's only
-	// retention statement; the per-address index has none.
+	// The BLOCK store's floor, the RPC's only retention statement; the per-address index has none.
 	GetFirstAvailableBlock(ctx context.Context) (uint64, error)
 }
 
 var _ SignatureIndex = (*solanarpc.Client)(nil)
 
-// NodeDiscovery answers "which slots has this address appeared in", and
-// returns slot numbers only: the block read supplies everything else.
 type NodeDiscovery struct {
 	client SignatureIndex
 }
@@ -39,9 +34,7 @@ func NewNodeDiscovery(client SignatureIndex) (*NodeDiscovery, error) {
 	return &NodeDiscovery{client: client}, nil
 }
 
-// SlotsForAddress returns the slots of one page of an address's history,
-// newest first, and where the next page resumes. The commitment is finalized:
-// a history import is never re-checked.
+// Newest first; finalized commitment because a history import is never re-checked.
 func (d *NodeDiscovery) SlotsForAddress(
 	ctx context.Context, address, before string, limit int,
 ) (DiscoveryPage, error) {
@@ -95,8 +88,6 @@ func (d *NodeDiscovery) SlotsForAddress(
 	return page, nil
 }
 
-// FirstAvailableSlot is the oldest slot whose BLOCK this node still holds. It
-// says nothing about how far back the node indexed transactions by address.
 func (d *NodeDiscovery) FirstAvailableSlot(ctx context.Context) (int64, error) {
 	if d == nil || d.client == nil {
 		return 0, errors.New("Solana history discovery is not composed")

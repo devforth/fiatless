@@ -14,7 +14,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// flakyAssets fails a fixed number of times, then delegates to the real loader.
 type flakyAssets struct {
 	inner    AssetLoader
 	failures int
@@ -31,12 +30,6 @@ func (f *flakyAssets) LoadHistoryAssets(
 	return f.inner.LoadHistoryAssets(ctx, job)
 }
 
-// TestATransientDatabaseErrorSchedulesARetryNotAFailure is the P1 regression
-// against a real store: a PostgreSQL error from LoadHistoryAssets used to fall
-// to the classifier's permanent arm and write history_sync_status='failed',
-// retryable=false, so the wallet was unsweepable until an operator resumed it.
-// It must consume one attempt, leave the wallet claimable, and let the next
-// delivery finish the job.
 func TestATransientDatabaseErrorSchedulesARetryNotAFailure(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -90,8 +83,7 @@ func TestATransientDatabaseErrorSchedulesARetryNotAFailure(t *testing.T) {
 			deposit.HistorySyncStatus, deposit.HistorySyncFailureRetryable, deposit.HistorySyncFailureCode)
 	}
 
-	// The retry is due after one millisecond of database time; the next
-	// delivery that claims it must complete the wallet.
+	// The retry is due after 1ms of database time; the next delivery must complete the wallet.
 	for deadline := time.Now().Add(10 * time.Second); ; {
 		handled, err := worker.RunOnce(ctx)
 		if err != nil {

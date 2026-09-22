@@ -18,9 +18,7 @@ import (
 	"fiatless/internal/solanaoutbound"
 )
 
-// Identifiers are built from raw bytes and encoded the way the chain does, so a
-// hand-typed literal that fails validation can never be mistaken for an adapter
-// bug.
+// Identifiers are encoded from raw bytes, so a mistyped literal can never pose as an adapter bug.
 func fill(size int, seed byte) []byte {
 	raw := make([]byte, size)
 	for index := range raw {
@@ -42,23 +40,15 @@ var (
 
 type discoveryCall struct{ address, before string }
 
-// stubDiscovery serves a scripted page sequence per address and records exactly
-// what each call was asked for. The record is the point: it is how the boundary
-// and cursor tests prove which address was walked and from where.
 type stubDiscovery struct {
 	pages map[string][]DiscoveryPage
 	calls []discoveryCall
 	err   error
-	// firstSlot is what the node claims it still retains. The zero value is
-	// genesis, which is what a full archive reports and what the adapter's
-	// default floor demands, so an ordinary fixture proves completeness without
-	// having to say so.
+	// firstSlot's zero value is genesis, what a full archive reports, so ordinary fixtures pass the floor check.
 	firstSlot     int64
 	firstSlotErr  error
 	firstSlotCall int
-	// cancel fires as the call fails, reproducing the production ordering: the
-	// worker shuts down WHILE the call is in flight, so what comes back is a
-	// truncated body rather than the cancellation itself.
+	// cancel fires as the call fails: shutdown mid-call returns a truncated body, not the cancellation.
 	cancel func()
 }
 
@@ -85,8 +75,6 @@ func (s *stubDiscovery) FirstAvailableSlot(context.Context) (int64, error) {
 	return s.firstSlot, s.firstSlotErr
 }
 
-// stubBlocks records which slots were actually read, which is how the boundary
-// test proves nothing above H was even fetched.
 type stubBlocks struct {
 	blocks    map[uint64]scan.BlockEnvelope[chainsolana.Observation]
 	requested []uint64
@@ -134,10 +122,7 @@ func testJob(
 	if len(cursor) == 0 {
 		cursor = json.RawMessage(`{}`)
 	}
-	// A wallet THIS deployment allocated, which is the ordinary case: it carries a
-	// recorded floor, so a short provider page may be believed. The wallet without
-	// one has its own test — a fixture that omitted the floor would make every case
-	// below assert the refusal instead of what it was written for.
+	// A recorded floor, as for an allocated wallet; without it every terminal page is refused.
 	floor := int64(0)
 	return historybackfill.Job{
 		ID: uuid.New(), DepositWalletID: uuid.New(),
@@ -170,7 +155,6 @@ func newTestAdapter(
 	return adapter, blockchainID
 }
 
-// transferObservation is a 1.5 SOL payment costing a 5000 lamport fee.
 func transferObservation(slot uint64, from, to string, seed byte) chainsolana.Observation {
 	return chainsolana.Observation{
 		Signature: signature(seed), BlockHash: blockhash(0x11), Slot: slot,
@@ -182,13 +166,6 @@ func transferObservation(slot uint64, from, to string, seed byte) chainsolana.Ob
 	}
 }
 
-// TestSlotsAboveTheBoundaryAreNeverRead is the property the whole bounded design
-// rests on.
-//
-// Live scanning owns everything from H+1. If history imported a slot above H the
-// same transaction would be written by both lanes; the writer would dedupe the
-// event, but the import would have read a slot whose contents live scanning is
-// still responsible for reconciling through reorgs.
 func TestSlotsAboveTheBoundaryAreNeverRead(t *testing.T) {
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
 		walletAddress: {{Slots: []int64{1200, 900}, Next: signature(0x21), Exhausted: true}},
@@ -213,19 +190,7 @@ func TestSlotsAboveTheBoundaryAreNeverRead(t *testing.T) {
 	}
 }
 
-// TestTheDescentContinuesPastNewHeadActivity is the positive assertion the
-// newest-first design needs, because its failure mode is silence.
-//
-// getSignaturesForAddress is NEWEST FIRST. A wallet that saw traffic after its
-// activation therefore has a first page consisting entirely of slots ABOVE the
-// frozen boundary. If the walk treated that page as "nothing to import, done",
-// the wallet would be marked history_sync_status = 'completed' having imported
-// none of its actual history, with no error anywhere.
-//
-// So this asserts both cursor positions move and the older deposit really
-// arrives: the walk stays in the native phase, its resume signature advances to
-// the oldest entry of page one, and the SECOND delivery — resuming from exactly
-// that signature — imports the below-boundary slot.
+// Newest-first: a busy wallet's first page lies entirely above H and must not end the walk.
 func TestTheDescentContinuesPastNewHeadActivity(t *testing.T) {
 	oldestOfFirstPage := signature(0x31)
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
@@ -285,14 +250,7 @@ func TestTheDescentContinuesPastNewHeadActivity(t *testing.T) {
 	}
 }
 
-// TestTheCursorWalksNativeThenEveryMint. Nothing else advances the phase, so a
-// cursor that stalled would leave SPL history unimported while the job reported
-// success — the wallet would be marked synchronised having read only its SOL.
-//
-// It also pins WHICH address the token walk asks about. getSignaturesForAddress
-// on a wallet does not list an ordinary SPL transfer into its associated token
-// account, so a token phase that walked the wallet again would report zero token
-// deposits for a funded wallet and no error at all.
+// getSignaturesForAddress on the wallet does not list SPL transfers to its token account, so walk that.
 func TestTheCursorWalksNativeThenEveryMint(t *testing.T) {
 	tokenAccount, err := solanaoutbound.AssociatedTokenAccount(walletAddress, usdcMint)
 	if err != nil {
@@ -302,8 +260,6 @@ func TestTheCursorWalksNativeThenEveryMint(t *testing.T) {
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainsolana.Observation]{}}
 	adapter, blockchainID := newTestAdapter(t, discovery, blocks, []string{usdcMint})
 
-	// Native is exhausted immediately, so the cursor must move to the token phase
-	// rather than terminating.
 	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
 	if err != nil {
 		t.Fatalf("first fetch: %v", err)
@@ -340,9 +296,6 @@ func TestTheCursorWalksNativeThenEveryMint(t *testing.T) {
 	}
 }
 
-// TestAWalletWithNoMintsStillTerminates. An allowlist with no SPL assets is an
-// ordinary configuration, and a walk that could not terminate would retry until
-// it exhausted its attempt budget and failed a healthy wallet.
 func TestAWalletWithNoMintsStillTerminates(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t,
 		&stubDiscovery{pages: map[string][]DiscoveryPage{}},
@@ -357,9 +310,6 @@ func TestAWalletWithNoMintsStillTerminates(t *testing.T) {
 	}
 }
 
-// TestAStalledDescentIsRefused. A node that ignores `before` hands back the page
-// it was told to start below. Accepting it walks the same page until the attempt
-// budget is gone and then fails the wallet for a reason unrelated to the cause.
 func TestAStalledDescentIsRefused(t *testing.T) {
 	resume := signature(0x51)
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
@@ -382,9 +332,6 @@ func TestAStalledDescentIsRefused(t *testing.T) {
 	}
 }
 
-// TestOnlyThisWalletsTransactionsAreImported. A Solana slot carries everyone's
-// transactions, so without this filter a backfill for one deposit address would
-// import the whole chain into the ledger.
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
 		walletAddress: {{Slots: []int64{900}, Next: signature(0x61), Exhausted: true}},
@@ -424,9 +371,6 @@ func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	}
 }
 
-// TestABoundaryFromAnotherChainIsRefused. A boundary frozen by a different
-// scanner carries a position from a different height space; importing against it
-// would apply an unrelated ceiling.
 func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t,
 		&stubDiscovery{pages: map[string][]DiscoveryPage{}}, &stubBlocks{}, nil)
@@ -448,12 +392,7 @@ func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnAllowlistDriftIsRefused. The job froze a revision; a snapshot from a
-// different one describes assets this boundary was never computed against.
-// TestAnAllowlistDriftIsRefused pins the loader interface's contract, not a
-// state the shipped loader can reach: SQLAssetLoader builds the snapshot from
-// job.AllowlistRevision, so only a substituted implementation can lie here. The
-// stub is therefore the point of the test rather than a shortcut in it.
+// Pins the loader contract: the shipped SQLAssetLoader cannot drift, only a substituted one can.
 func TestAnAllowlistDriftIsRefused(t *testing.T) {
 	blockchainID := uuid.New()
 	decoder, err := chainsolana.NewDecoder(
@@ -474,9 +413,6 @@ func TestAnAllowlistDriftIsRefused(t *testing.T) {
 	}
 }
 
-// TestProviderFailuresAreClassified. Everything-is-retryable burns a wallet's
-// whole attempt budget before anyone is told about a node that genuinely rejects
-// it; everything-is-permanent fails a healthy wallet on one rate limit.
 func TestProviderFailuresAreClassified(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -506,16 +442,8 @@ func TestProviderFailuresAreClassified(t *testing.T) {
 	}
 }
 
-// TestCancellationDoesNotConsumeAnAttempt. A cancelled context is the worker
-// shutting down or a lease expiring; charging it to the wallet's failure budget
-// would kill healthy wallets on every deploy.
-//
-// Two cases, because the transport picks between them by race. Only "reports a
-// truncated body" is the one that used to strand the wallet: a body cut short by
-// our own shutdown reaches the JSON decoder as "unexpected end of JSON input",
-// which classifyAdapterError read as a permanent malformed observation. A
-// fixture that only ever injects context.Canceled makes the right and the wrong
-// answer identical and proves nothing.
+// The transport returns either the cancellation or a body cut short by it, by race; both must reach
+// the worker's errors.Is(context.Canceled) check, or every deploy costs an attempt.
 func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
 	for _, testCase := range []struct {
 		name        string
@@ -538,15 +466,6 @@ func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
 	}
 }
 
-// TestTheActivationPlanNamesThisAdaptersRegisteredKey is the reachability proof.
-//
-// The worker claims only rows whose (blockchain, provider, stream) is a
-// registered adapter key, and the activation plan is what writes that triple
-// onto the row. If they drift, wallet allocation still succeeds and a durable
-// job still appears — it is simply never claimed, so the wallet stays at
-// history_sync_status = 'pending' forever, every sweep query skips it, and
-// nothing anywhere errors. That silence is why this is a test and not a review
-// note.
 func TestTheActivationPlanNamesThisAdaptersRegisteredKey(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t,
 		&stubDiscovery{pages: map[string][]DiscoveryPage{}}, &stubBlocks{}, nil)
@@ -572,15 +491,7 @@ func TestTheActivationPlanNamesThisAdaptersRegisteredKey(t *testing.T) {
 	}
 }
 
-// TestAPrunedNodeCannotCompleteAWallet is the completeness proof, and it is the
-// difference between reading a wallet's history and believing you did.
-//
-// getSignaturesForAddress has no searched-range field and no error for exhausted
-// retention. A walk that reaches the bottom of a PRUNED index returns a short
-// page — byte for byte what an address with no older history returns — and the
-// adapter would call that Done. The resulting history_sync_status='completed' is
-// permanent: nothing re-runs a completed job, and every consolidation query
-// treats the flag as proof the address was fully read.
+// A pruned index ends in the same short page as an exhausted history; getSignaturesForAddress cannot tell.
 func TestAPrunedNodeCannotCompleteAWallet(t *testing.T) {
 	discovery := &stubDiscovery{
 		pages:     map[string][]DiscoveryPage{},
@@ -605,13 +516,7 @@ func TestAPrunedNodeCannotCompleteAWallet(t *testing.T) {
 		t.Fatalf("failure %q does not name the slot the node actually retains from",
 			safe.Error())
 	}
-	// The check reads getFirstAvailableBlock, which is the BLOCK STORE's floor,
-	// and the walk it is vouching for reads the per-address transaction-status
-	// index — a different index with no observable floor. An operator who is told
-	// "retention verified" will provision an archive node's block store and
-	// believe the walk was proven; the message has to say which index was
-	// actually asked, or the refusal misrepresents itself in the one place an
-	// operator reads it.
+	// The message must name both indexes: getFirstAvailableBlock proves the block store, not the address index.
 	for _, required := range []string{"getSignaturesForAddress", "serves blocks only from slot"} {
 		if !strings.Contains(safe.Error(), required) {
 			t.Fatalf("failure %q does not say %q; it must name the index it read and "+
@@ -621,9 +526,6 @@ func TestAPrunedNodeCannotCompleteAWallet(t *testing.T) {
 	}
 }
 
-// TestAnArchiveNodeStillCompletesTheWallet is the other half: the guard must not
-// be a blanket refusal, and it must cost exactly one call rather than one per
-// page.
 func TestAnArchiveNodeStillCompletesTheWallet(t *testing.T) {
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{}}
 	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
@@ -641,9 +543,6 @@ func TestAnArchiveNodeStillCompletesTheWallet(t *testing.T) {
 	}
 }
 
-// TestRetentionIsNotAskedBeforeTheWalkEnds. The claim being checked is the JOB's,
-// not the page's, and a bounded backfill must not spend an extra RPC on every
-// delivery re-answering a question about node retention.
 func TestRetentionIsNotAskedBeforeTheWalkEnds(t *testing.T) {
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
 		walletAddress: {{Slots: []int64{900}, Next: signature(0x31)}},
@@ -666,9 +565,6 @@ func TestRetentionIsNotAskedBeforeTheWalkEnds(t *testing.T) {
 	}
 }
 
-// TestAnUnreachableRetentionAnswerIsRetryable. A node that could not answer at
-// all is a transport failure, not a proven gap: it must come back rather than
-// permanently failing a wallet whose history may be perfectly available.
 func TestAnUnreachableRetentionAnswerIsRetryable(t *testing.T) {
 	discovery := &stubDiscovery{
 		pages:        map[string][]DiscoveryPage{},
@@ -683,25 +579,9 @@ func TestAnUnreachableRetentionAnswerIsRetryable(t *testing.T) {
 	}
 }
 
-// TestAWalletWithNoRecordedFloorIsNeverCertified.
-//
-// getSignaturesForAddress pages newest-first and stops. "This address has no
-// older history" and "my address index does not reach that far" are the same
-// short page, and no Solana RPC can be asked which one it meant. Marking the
-// wallet 'completed' picks the first reading, and nothing ever re-runs a
-// completed wallet — so deposits below the index's real floor are missed
-// permanently rather than late.
-//
-// A wallet THIS deployment allocated has a floor recorded at its activation
-// checkpoint, and the range below it is empty by construction: there is nothing
-// to have missed. A wallet enrolled from an address that already existed has no
-// such position, and the plan's alternative — a provider contract stating the
-// index reaches the floor — does not exist on Solana.
-//
-// The two halves here differ in exactly one field.
+// The two halves differ only in HistoryFloorPosition.
 func TestAWalletWithNoRecordedFloorIsNeverCertified(t *testing.T) {
-	// POSITIVE CONTROL. An identical walk with a floor completes, so the refusal
-	// below is about the floor rather than about the walk being unfinished.
+	// Positive control: the same walk with a floor completes.
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{}}
 	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
 	allocated := testJob(t, blockchainID, 1000, nil)
@@ -733,9 +613,6 @@ func TestAWalletWithNoRecordedFloorIsNeverCertified(t *testing.T) {
 	if safe.Code != "history_solana_untrusted_floor" {
 		t.Fatalf("failure code = %q, want history_solana_untrusted_floor", safe.Code)
 	}
-	// The refusal must come BEFORE the node round trip: asking a node about its
-	// block store cannot answer a question about the address index, and spending
-	// the call implies it might.
 	if discovery2.firstSlotCall != 0 {
 		t.Fatalf("retention was asked %d times for a wallet that cannot be "+
 			"certified either way", discovery2.firstSlotCall)

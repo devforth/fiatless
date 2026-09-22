@@ -22,9 +22,6 @@ func ledgerWith(observations ...chainxrpl.Observation) *stubLedgers {
 	}}
 }
 
-// TestAStrangersMalformedObservationDoesNotFailTheWallet: a ledger named for
-// this account carries everyone's transactions, and one stranger's undecodable
-// transaction used to fail the wallet permanently.
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	stranger := payment(900, otherAddress, thirdAddress, 0x22)
 	stranger.AffectedNodes[1].Balance = nil
@@ -42,8 +39,6 @@ func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	}
 }
 
-// TestAMalformedObservationNamingTheWalletFailsPermanently: the skip must not
-// swallow this wallet's own undecodable transaction.
 func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	broken := payment(900, otherAddress, walletAddress, 0x21)
 	broken.AffectedNodes[1].Balance = nil
@@ -57,8 +52,6 @@ func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	}
 }
 
-// TestObservationNamesTheWalletInEveryField pins the raw relevance check to
-// every place the decoder could attribute an effect.
 func TestObservationNamesTheWalletInEveryField(t *testing.T) {
 	destination := walletAddress
 	tests := []struct {

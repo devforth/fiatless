@@ -1,8 +1,4 @@
-// Package historybackfill owns the chain-neutral delivery loop for durable,
-// bounded wallet-history imports. The live scanner owns the frozen boundary;
-// provider adapters own cursor and page payload shapes. The Store owns
-// PostgreSQL leasing and the atomic commit that makes imported records and
-// cursor progress indivisible.
+// Package historybackfill imports wallet history up to a boundary frozen by the live scanner.
 package historybackfill
 
 import (
@@ -38,13 +34,9 @@ const (
 	DefaultShutdownBudget    = 5 * time.Second
 )
 
-// Config bounds the worker. Only the switch is environment-loadable; every
-// zero timing takes the package default.
 type Config struct {
-	// Enabled has exactly one admissible value; the field survives so that
-	// false is refused with an explanation. See Validate.
-	Enabled bool `env:"HISTORY_BACKFILL_WORKER_ENABLED, default=true"`
-	// WorkerID is the lease owner; empty derives hostname:uuid at construction.
+	// Enabled must be true; the field exists so that false is refused with an explanation.
+	Enabled           bool `env:"HISTORY_BACKFILL_WORKER_ENABLED, default=true"`
 	WorkerID          string
 	LeaseDuration     time.Duration
 	HeartbeatPeriod   time.Duration
@@ -52,13 +44,10 @@ type Config struct {
 	RetryBaseDelay    time.Duration
 	RetryMaximumDelay time.Duration
 	AttemptTimeout    time.Duration
-	// ShutdownBudget is the time reserved, inside the task runner's deadline,
-	// for persisting the outcome of an attempt.
+	// ShutdownBudget is reserved inside the task deadline for persisting an attempt's outcome.
 	ShutdownBudget time.Duration
 }
 
-// withDefaults fills every zero timing with the package default. Negative
-// values are left for Validate to refuse.
 func (c Config) withDefaults() Config {
 	defaults := DefaultConfig()
 	if c.LeaseDuration == 0 {
@@ -98,8 +87,6 @@ func DefaultConfig() Config {
 	}
 }
 
-// Validate refuses a disabled worker on every mode: wallet activation still
-// enqueues jobs, so a disabled worker is a lane whose producer runs alone.
 func (c Config) Validate() error {
 	if !c.Enabled {
 		return errors.New(
@@ -131,10 +118,7 @@ func (c Config) Validate() error {
 	if c.ShutdownBudget <= 0 || c.ShutdownBudget >= c.LeaseDuration {
 		return errors.New("history backfill shutdown budget must be positive and shorter than the lease")
 	}
-	// The lease must outlast a whole heartbeat gap PLUS the outcome write: the
-	// last heartbeat can be one period old when the attempt ends, and if the
-	// lease expires inside the lease-fenced outcome write, the attempt is never
-	// recorded and the job retries without limit.
+	// The lease must outlast a heartbeat gap plus the fenced outcome write, or the job retries without limit.
 	if c.HeartbeatPeriod+c.ShutdownBudget >= c.LeaseDuration {
 		return fmt.Errorf(
 			"history backfill lease must outlast a heartbeat period plus the "+
@@ -147,15 +131,9 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// MaximumTaskOverhead caps what a derived task timeout adds on top of the
-// attempt timeout; past it the operator states the task timeout themselves.
 const MaximumTaskOverhead = 5 * time.Minute
 
-// ResolveTaskTimeout returns the timeout a family must register on its history
-// task, deriving one when the operator set none and refusing one that cannot
-// outlast a whole attempt plus the shutdown budget. A task deadline shorter
-// than the attempt kills the attempt before it can persist anything, so the
-// job retries without limit and never reaches a terminal state.
+// A task deadline inside attempt+budget kills the attempt before it persists: endless retries.
 func (c Config) ResolveTaskTimeout(configured time.Duration) (time.Duration, error) {
 	c = c.withDefaults()
 	if configured == 0 {
@@ -178,9 +156,7 @@ func (c Config) ResolveTaskTimeout(configured time.Duration) (time.Duration, err
 	return configured, nil
 }
 
-// AdapterKey is an exact, case-sensitive capability key. Provider and Stream
-// must already be canonical: the worker never trims or case-folds a claimed
-// row into a different registered capability.
+// AdapterKey is matched exactly: never trim or case-fold a claimed row into another capability.
 type AdapterKey struct {
 	BlockchainID uuid.UUID
 	Provider     string
@@ -204,9 +180,7 @@ func (k AdapterKey) validate() error {
 	return nil
 }
 
-// Boundary is a chain-scanner-owned JSON object frozen atomically with wallet
-// activation. Generic infrastructure only validates and round-trips it;
-// adapters must never select or mutate the history/live handoff point.
+// Boundary is frozen by the live scanner at activation; adapters must never choose or move it.
 type Boundary json.RawMessage
 
 func (b Boundary) clone() Boundary {
@@ -225,15 +199,8 @@ func (b Boundary) validate() error {
 	return nil
 }
 
-// Job contains immutable command identity, provider-owned progress, and the
-// current lease fence. AttemptCount is the number of consecutive failed
-// adapter deliveries, not the number of claims or successfully committed
-// pages. LeaseOwner plus LeaseAcquiredAt form the fencing token.
-//
-// A job is a deposit wallet's or the network's main wallet's (the treasury,
-// wallet_meta.main_wallet). The main wallet has no deposit_wallets row, so its
-// DepositWalletID is uuid.Nil; migration 17 admits exactly that shape and
-// nothing else.
+// Job: AttemptCount counts consecutive failed deliveries, not claims or pages; LeaseOwner plus
+// LeaseAcquiredAt is the fencing token. A main-wallet (treasury) job has DepositWalletID uuid.Nil.
 type Job struct {
 	ID              uuid.UUID
 	DepositWalletID uuid.UUID
@@ -241,10 +208,8 @@ type Job struct {
 	BlockchainID    uuid.UUID
 	Address         string
 	RoutingTag      *int64
-	// HistoryFloorPosition is the oldest chain position this wallet's history
-	// must cover, set only when THIS deployment allocated the address (the range
-	// below is then empty by construction); nil for an enrolled pre-existing
-	// address, which a newest-first provider's short page cannot certify.
+	// HistoryFloorPosition is set only when this deployment allocated the address (nothing can lie
+	// below it); nil for an enrolled pre-existing address, which newest-first providers cannot certify.
 	HistoryFloorPosition *int64
 	Provider             string
 	Stream               string
@@ -267,8 +232,6 @@ func (j Job) Key() AdapterKey {
 
 func (j Job) hasBoundary() bool { return len(bytes.TrimSpace(j.FrozenUpperBoundary)) != 0 }
 
-// IsMainWallet reports whether the job walks the network's main wallet rather
-// than a deposit wallet.
 func (j Job) IsMainWallet() bool { return j.DepositWalletID == uuid.Nil }
 
 func (j Job) validateClaim(owner string) error {
@@ -300,9 +263,7 @@ func (j Job) validateClaim(owner string) error {
 	return j.FrozenUpperBoundary.validate()
 }
 
-// Page is one bounded provider response. Payload is opaque to this package;
-// Store.CommitPage must validate it and persist it atomically with
-// OpaqueCursor. Done means the frozen boundary has been fully consumed.
+// Page: Payload and OpaqueCursor commit atomically; Done means the frozen boundary is fully consumed.
 type Page struct {
 	OpaqueCursor json.RawMessage
 	Payload      any
@@ -334,21 +295,14 @@ func jsonValuesEqual(left, right json.RawMessage) bool {
 	return reflect.DeepEqual(l, r)
 }
 
-// Adapter owns public-indexer protocol details. Implementations must only
-// return history at or below the frozen boundary and must keep live node
-// scanning out of this path.
+// Adapter implementations must return only history at or below the frozen boundary.
 type Adapter interface {
 	Key() AdapterKey
 	FetchPage(context.Context, Job) (Page, error)
 }
 
-// Store is the durable transaction boundary. Claim and FinalizeExhausted
-// select only the registry's exact keys; every mutator fences on job ID,
-// LeaseOwner, LeaseAcquiredAt and a live lease. CommitPage persists Payload
-// plus OpaqueCursor atomically and resets attempt_count. Yield releases a
-// nonterminal page; Complete is the terminal success; Retry increments the
-// failure count once; Exhaust writes 'dead' when a retryable failure spends
-// the budget; Fail writes 'failed' for a nonretryable one.
+// Store: every mutator fences on job ID, LeaseOwner, LeaseAcquiredAt and a live lease. Exhaust
+// writes 'dead' when a retryable failure spends the budget; Fail writes 'failed'.
 type Store interface {
 	FinalizeExhausted(context.Context, []AdapterKey) (bool, error)
 	Claim(context.Context, string, []AdapterKey, time.Duration) (*Job, error)
@@ -361,19 +315,14 @@ type Store interface {
 	Exhaust(context.Context, Job, SafeError) error
 }
 
-// SafeError separates a bounded operator/public failure from its private
-// cause. The worker strips Cause before passing a failure to Store.
+// SafeError's Cause stays private: the worker strips it before a failure reaches the Store.
 type SafeError struct {
 	Code          string
 	PublicMessage string
 	Retryable     bool
 	Cause         error
-	// Diagnostic is the one part of a failure that may reach the task log.
-	// Set only by commitPageFailure, and never from the error's text: a
-	// database error can echo its connection string, so the diagnostic is
-	// built from structured facts alone (SQLSTATE, constraint, table, the
-	// error's type). An adapter's cause may carry a credential and stays
-	// redacted to its code.
+	// Diagnostic may reach the task log, so it is built from structured facts, never error text:
+	// a database error can echo its connection string.
 	Diagnostic string
 }
 
@@ -394,12 +343,8 @@ func (e *SafeError) Unwrap() error {
 	return e.Cause
 }
 
-// AbandonedRead attributes a failure to the caller's own cancellation, or
-// returns nil to let the family classifier judge it. A body truncated by our
-// own shutdown reads as "unexpected end of JSON input", which every family
-// classifies as permanent, so a deploy mid-backfill would strand a healthy
-// wallet at 'failed'. The result wraps ctx.Err() because the worker decides on
-// errors.Is. Callers must consult it BEFORE their SafeError pass-through.
+// AbandonedRead blames our own cancellation: a body cut by shutdown decodes as a permanent JSON
+// error and would strand a healthy wallet at 'failed'. Call it before any SafeError pass-through.
 func AbandonedRead(ctx context.Context, err error) error {
 	ctxErr := ctx.Err()
 	if err == nil || ctxErr == nil || errors.Is(err, ctxErr) {

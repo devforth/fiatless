@@ -10,53 +10,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestADuplicatePageDeliversTheSameRowsOnce closes R1's duplicate-page cell for
-// Bitcoin, the last of the four chains without one. Solana has had it inline
-// since the lane was written; Tron and XRPL carry a file of this name.
-//
-// A lease can expire mid-delivery — the worker's own attempt accounting is built
-// around that — and the page is then re-fetched and re-committed by whichever
-// replica claims next. Esplora's pagination makes it ordinary even without a
-// lost lease: /address/:addr/txs/chain resumes below a last_seen_txid, which is
-// a ROW, so a wallet with two transactions in one block has that BLOCK named by
-// rows on both sides of a page edge. The block is then read twice in one healthy
-// walk, and importHeights imports every observation of it that touches the
-// wallet on each read.
-//
-// Note which duplicate is reachable. A page that re-serves a txid the walk
-// already counted is caught in the cursor by FloorTxIDs (adapter.go:394-423) and
-// never reaches the node at all, so it exercises nothing downstream. The
-// straddled block is the case that does: two DIFFERENT rows, both legitimately
-// counted, both naming one height. That is the fixture below.
-//
-// Either way the second commit presents transfers the first already wrote. They
-// must be RECOGNISED rather than re-created. A second effect for one movement
-// doubles the wallet's credited balance, and on Bitcoin a second bitcoin_utxos
-// row is a second spendable coin that does not exist — the withdrawal built over
-// it is rejected by the network with the holds already taken.
-//
-// The two deposits carry DIFFERENT values, 700,000 and 300,000 sat, and that is
-// deliberate. With one value the "one of each" and "two of one, none of the
-// other" outcomes both sum to the same number and the assertion below would
-// hold under a lane that dropped a real coin. The coins are also compared as
-// whole rows rather than counted, because a count is honest while two rows split
-// one output's value between them.
-//
-// NON-VACUITY, and what it revealed. Breaking the Go-side gate that skips effect
-// writes for a recognised event (canonical/writer.go:895,
-// `create.RowsAffected == 1` -> `>= 0`) fails this test — but NOT by doubling the
-// credit. The SECOND delivery is REFUSED: `history_page_commit_failed`, raised on
-// delivery 1, which is the duplicate. PostgreSQL holds the invariant through
-// `uq_chain_effects_event_key UNIQUE (event_id, effect_key)`, so a second effect
-// for one event cannot be inserted at all and the Go check is defence in depth
-// over it rather than the thing enforcing it. Same result as on Tron, through a
-// different lane.
-//
-// That also means the failure this test guards against is a STUCK wallet rather
-// than an inflated balance: a duplicate page that cannot commit retries until the
-// attempt budget is gone, the wallet never reaches 'completed', and every
-// consolidation query requires 'completed'. Both halves are asserted below — one
-// coin per outpoint AND a completed wallet.
+// Esplora resumes below a ROW, so a block holding two of the wallet's transactions straddles a page
+// edge and is read twice. The values differ so a dropped coin cannot hide behind an equal sum.
 func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
@@ -64,8 +19,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links must exist BEFORE any effect is written, or the credit is
-	// dropped and this test would read one coin having materialised none.
+	// Ownership links first: an effect written before them is dropped.
 	activateDepositWallet(t, db, networkID, depositWalletID)
 
 	const (
@@ -76,9 +30,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 		secondSat     = 300_000
 	)
 
-	// One block, two of the wallet's transactions in it. TransactionIndex is
-	// bumped on the second so the block is a block a node could have produced:
-	// the coinbase is 0 and no two transactions share a position.
+	// Index 2: the coinbase is 0 and no two transactions share a position.
 	secondDeposit := deposit(blockPosition, secondSeed, secondSat)
 	secondDeposit.TransactionIndex = 2
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
@@ -86,11 +38,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 			blockPosition, deposit(blockPosition, firstSeed, firstSat), secondDeposit),
 	}}
 
-	// The page edge falls BETWEEN the two rows. The first page is not short, so
-	// the walk resumes below its oldest row and is handed the second row of the
-	// same block; `claimed` sums both, so the index's own coverage claim still
-	// matches what the walk enumerated and the completeness check is not what
-	// ends this.
+	// The page edge falls between the two rows; claimed counts both, so completeness is not what ends this.
 	discovery := &stubDiscovery{
 		claimed: 2, tip: 2000,
 		pages: []DiscoveryPage{
@@ -114,12 +62,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 		}
 	}
 
-	// The block really was presented TWICE. Without this the test would pass on a
-	// walk that stopped after the first page, which proves nothing about
-	// recognising a duplicate: unchanged counts and never-delivered look identical
-	// from the row counts alone. This is not hypothetical here — the two
-	// re-delivery calls in convergence_test.go claimed no job at all until this
-	// guard's absence was noticed.
+	// Prove the block was read twice: unchanged counts and never-delivered look identical.
 	delivered := 0
 	for _, position := range blocks.requested {
 		if position == blockPosition {
@@ -133,8 +76,6 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 			blockPosition, delivered, blocks.requested)
 	}
 
-	// The confirmation worker owns this transition for imported and live rows
-	// alike; a coin enters the spendable set only from a CONFIRMED transaction.
 	confirmBitcoinTransactions(t, db, networkID)
 	drainBitcoinCoinIngester(t, db, networkID)
 
@@ -145,9 +86,6 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 		rows: 1, amountSat: secondSat, status: "available",
 	})
 
-	// And the canonical rows the coins are derived from. The sum is asserted as
-	// well as the transaction count, because two effects each carrying half the
-	// value would keep a count honest and the balance wrong.
 	counts := countBitcoinCanonicalRows(t, db, networkID)
 	if counts.transactions != 2 || counts.credited != 0.01 {
 		t.Fatalf("a duplicated page produced %+v, want two transactions and exactly "+

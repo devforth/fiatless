@@ -11,31 +11,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestTheCutoverBlockItselfIsImported closes R1's H/H+1 cutover cell for Tron.
-//
-// Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go enqueueHistory) — H, the last block the live scanner has
-// COMMITTED. History owns everything up to and including H; live owns H+1
-// onward. The seam is one comparison, adapter.go:272:
-//
-//	if position >= 0 && position <= boundary.Position
-//
-// Weakened to `<`, block H is imported by NOBODY: history stops below it and the
-// live scanner has already passed it. The deposit that landed in the cutover
-// block is silently and permanently uncredited, the job still completes, and
-// history_sync_status still becomes 'completed' — which every consolidation query
-// trusts. Dropped entirely, history reads into the range live scanning is still
-// responsible for reconciling through reorgs.
-//
-// No fixture in this package placed a block AT the boundary before this one.
-// TestBlocksAboveTheBoundaryAreNeverRead offers 900 and 1200 against a boundary
-// of 1000, and every other fixture uses 900/901/902 — so `<=` compared equal to
-// `<` on all of them, and the off-by-one that loses a deposit was invisible.
-//
-// The two deposits carry DIFFERENT amounts on purpose. With equal amounts,
-// importing the wrong block of the adjacent pair totals the same as importing
-// the right one, and the assertion could not tell a working boundary from one
-// shifted by exactly one block.
+// History owns H inclusive, live H+1 on; weakened to <, the cutover block is imported by nobody.
+// The two deposits differ in value so an off-by-one in either direction changes the total.
 func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -44,29 +21,19 @@ func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	seedTronLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links first: an effect written before them is dropped, and the
-	// credit assertion below would then read zero for the wrong reason.
+	// Ownership links first: an effect written before them is dropped.
 	activateTronWallet(t, db, networkID, depositWalletID)
 
 	const cutoverBlock, liveBlock = 1000, 1001
 	eventTime := time.Now().UTC().Add(-time.Hour)
 
-	// H's block hash is the one seedTronLiveCheckpoint froze as the boundary's
-	// block_hash. Choosing another would leave the checkpoint claiming block 1000
-	// hashes to one value while the block row history writes for that same block
-	// carries another — a pair of rows no writer in this system can produce.
+	// H's hash is the one seedTronLiveCheckpoint froze for the boundary.
 	atBoundary := transferAt(cutoverBlock, repeat("ab", 32),
 		repeat("cd", 32), otherAddress, walletAddress, "5000000")
-	// H+1 is the live scanner's next commit. 9 TRX, so every wrong outcome has a
-	// distinct total: 0 for neither, 5 for H only, 9 for H+1 only, 14 for both.
 	aboveBoundary := transferAt(liveBlock, repeat("cc", 32),
 		repeat("ce", 32), otherAddress, walletAddress, "9000000")
 
-	// One page offering both. Tronscan filtering by block range is a request, not
-	// a guarantee, which is what adapter.go:266's comment means by the boundary
-	// being applied HERE and only here. Rows is 2 either way, so the walk's own
-	// coverage check against Tronscan's reported total still passes and the clamp
-	// is what has to hold.
+	// Rows is 2 either way, so the coverage check passes and only the clamp keeps H+1 out.
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {cutoverBlock, liveBlock}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
 		cutoverBlock: {
@@ -109,9 +76,7 @@ func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 		t.Fatalf("canonical rows = %+v, want exactly one transaction with effects", counts)
 	}
 
-	// The block above the boundary was not even FETCHED, which is the stronger
-	// property: the clamp holds before the node is asked, so a live lane that has
-	// not yet committed H+1 is never raced for it.
+	// The clamp holds before the node is asked: H+1 must not even be fetched.
 	var readCutover bool
 	for _, position := range blocks.requested {
 		if position == liveBlock {
@@ -128,9 +93,6 @@ func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	}
 }
 
-// transferAt is transferObservation with the block it landed in under the
-// caller's control. The shared helper hardwires block 900, which cannot express
-// a transaction at the boundary.
 func transferAt(
 	block uint64, blockHash, txHash, from, to, valueSun string,
 ) chaintron.Observation {

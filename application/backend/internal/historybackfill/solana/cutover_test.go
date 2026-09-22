@@ -16,30 +16,8 @@ import (
 	"fiatless/internal/walletallocation"
 )
 
-// TestTheCutoverSlotItselfIsImported closes R1's H/H+1 cutover cell for Solana.
-//
-// Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go enqueueHistory) — H, the last slot the live scanner has
-// COMMITTED. History owns everything up to and including H; live owns H+1
-// onward. The seam is one comparison, in adapter.go fetchPage:
-//
-//	if slot >= 0 && slot <= boundary.Position
-//
-// Weakened to `<`, slot H is imported by NOBODY: history stops below it and the
-// live scanner has already passed it. The deposit that landed in the cutover slot
-// is silently and permanently uncredited, the job still completes, and
-// history_sync_status still becomes 'completed' — which every consolidation query
-// trusts.
-//
-// No fixture in this package placed a slot AT the boundary before this one.
-// TestSlotsAboveTheBoundaryAreNeverRead offers 1200 and 900 against a boundary of
-// 1000, and the rest use 800/900/2000/2100 — so `<=` compared equal to `<` on all
-// of them, and the off-by-one that loses a deposit was invisible.
-//
-// The two deposits carry DIFFERENT amounts on purpose. With equal amounts,
-// importing the wrong slot of the adjacent pair totals the same as importing the
-// right one, and the assertion could not tell a working boundary from one shifted
-// by exactly one slot.
+// History owns H inclusive, live H+1 on; weakened to <, the cutover slot is imported by nobody.
+// The two deposits differ in value so an off-by-one in either direction changes the total.
 func TestTheCutoverSlotItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedSolanaNetwork(t, db)
@@ -48,29 +26,19 @@ func TestTheCutoverSlotItselfIsImported(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links first: an effect written before them is dropped, and the
-	// credit assertion below would then read zero for the wrong reason.
+	// Ownership links first: an effect written before them is dropped.
 	activateSolanaWallet(t, db, networkID, depositWalletID)
 
 	const cutoverSlot, liveSlot = 1000, 1001
 	eventTime := time.Now().UTC().Add(-time.Hour)
 
-	// H keeps transferObservation's blockhash(0x11), which is exactly what
-	// seedLiveCheckpoint froze as the boundary's block_hash. Choosing another
-	// would leave the checkpoint claiming slot 1000 hashes to one value while the
-	// block row history writes for that same slot carries another — a pair of rows
-	// no writer in this system can produce.
+	// H keeps blockhash(0x11), the hash seedLiveCheckpoint froze for the boundary.
 	atBoundary := transferObservation(cutoverSlot, otherAddress, walletAddress, 0x55)
-	// H+1 is the live scanner's next commit. 4 SOL, so every wrong outcome has a
-	// distinct total: 0 for neither, 1.5 for H only, 4 for H+1 only, 5.5 for both.
 	aboveBoundary := transferObservation(liveSlot, otherAddress, walletAddress, 0x56)
 	aboveBoundary.BlockHash = blockhash(0x12)
 	aboveBoundary.PreBalances = []uint64{5_000_000_000, 0}
 	aboveBoundary.PostBalances = []uint64{999_995_000, 4_000_000_000}
 
-	// One page offering both, newest first, as getSignaturesForAddress answers.
-	// The `until` bound is a request rather than a guarantee, which is what
-	// adapter.go's clamp is defence in depth against.
 	discovery := &stubDiscovery{pages: map[string][]DiscoveryPage{
 		walletAddress: {{Slots: []int64{liveSlot, cutoverSlot}, Exhausted: true}},
 	}}
@@ -115,9 +83,7 @@ func TestTheCutoverSlotItselfIsImported(t *testing.T) {
 		t.Fatalf("canonical rows = %+v, want exactly one transaction", counts)
 	}
 
-	// The slot above the boundary was not even FETCHED, which is the stronger
-	// property: the clamp holds before the node is asked, so a live lane that has
-	// not yet committed H+1 is never raced for it.
+	// The clamp holds before the node is asked: H+1 must not even be fetched.
 	var readCutover bool
 	for _, position := range blocks.requested {
 		if position == liveSlot {
@@ -134,9 +100,6 @@ func TestTheCutoverSlotItselfIsImported(t *testing.T) {
 	}
 }
 
-// activateSolanaWallet runs the real allocation path, which is what creates the
-// ownership link an effect is credited through and what enqueues the history job
-// at a frozen boundary. The convergence test inlines this same sequence.
 func activateSolanaWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {

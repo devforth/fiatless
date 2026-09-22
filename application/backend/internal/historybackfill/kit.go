@@ -20,8 +20,7 @@ import (
 	"fiatless/internal/models"
 )
 
-// FrozenBoundary is the checkpoint identity frozen inside the wallet-allocation
-// transaction. History imports at or below Position; live owns Position+1 on.
+// FrozenBoundary: history imports at or below Position, live owns Position+1 on.
 type FrozenBoundary struct {
 	Position          int64     `json:"position"`
 	BlockHash         string    `json:"block_hash"`
@@ -30,9 +29,7 @@ type FrozenBoundary struct {
 	CheckpointStream  string    `json:"checkpoint_stream"`
 }
 
-// ParseBoundary refuses anything it does not fully recognise: a misspelled
-// key decoding to Position 0 would mean "import nothing". stream is the live
-// checkpoint stream the boundary must have been frozen by.
+// ParseBoundary is strict: a misspelled key would decode to Position 0, meaning "import nothing".
 func ParseBoundary(raw json.RawMessage, stream string) (FrozenBoundary, error) {
 	var boundary FrozenBoundary
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -57,9 +54,7 @@ func ParseBoundary(raw json.RawMessage, stream string) (FrozenBoundary, error) {
 	return boundary, nil
 }
 
-// NewBatch wraps imported transactions in the envelope the canonical writer
-// commits: source `indexer`, finality `provisional`. History never promotes
-// anything; the confirmation worker does.
+// History batches stay provisional: only the confirmation worker promotes finality.
 func NewBatch(
 	job Job, boundary FrozenBoundary, transactions []canonical.Transaction, observedAt time.Time,
 ) (canonical.Batch, error) {
@@ -81,8 +76,7 @@ func NewBatch(
 	}, nil
 }
 
-// TouchesAddress reports whether any decoded effect names this wallet,
-// compared exactly: base58 and bech32 are case significant.
+// Compared exactly: base58 and bech32 are case significant.
 func TouchesAddress(decoded scan.DecodedTransaction, address string) bool {
 	for _, event := range decoded.Events {
 		for _, effect := range event.Effects {
@@ -94,7 +88,6 @@ func TouchesAddress(decoded scan.DecodedTransaction, address string) bool {
 	return false
 }
 
-// HistoryAssetRow is one asset frozen with a job at activation.
 type HistoryAssetRow struct {
 	ChainAssetID      uuid.UUID            `gorm:"column:chain_asset_id"`
 	AllowlistRevision int64                `gorm:"column:allowlist_revision"`
@@ -105,9 +98,8 @@ type HistoryAssetRow struct {
 	Identity          datatypes.JSON       `gorm:"column:identity"`
 }
 
-// LoadHistoryAssetRows reads the assets frozen with the job, never the live
-// allowlist. An empty snapshot is refused: a job walking nothing would mark
-// the wallet synchronised having read no history.
+// Reads the job's frozen snapshot, never the live allowlist. Empty is refused: walking nothing
+// would mark the wallet synchronised.
 func LoadHistoryAssetRows(ctx context.Context, db *gorm.DB, job Job) ([]HistoryAssetRow, error) {
 	if db == nil || job.ID == uuid.Nil || job.BlockchainID == uuid.Nil || job.AllowlistRevision <= 0 {
 		return nil, errors.New("invalid history asset snapshot request")

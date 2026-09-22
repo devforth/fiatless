@@ -48,10 +48,7 @@ func (w *Worker) Owner() string { return w.owner }
 
 func (w *Worker) Config() Config { return w.config }
 
-// RunOnce finalizes one already-exhausted row or processes at most one page.
-// Limiting a delivery to one page prevents a large wallet from monopolizing a
-// replica. A successful nonterminal page is yielded immediately and does not
-// consume retry budget.
+// RunOnce handles at most one page, so one large wallet cannot monopolize a replica.
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -61,8 +58,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	// Before any store call: nothing is claimed until there is room to record
-	// its outcome.
+	// Before any store call: claim nothing until there is room to record its outcome.
 	attemptCtx, cancel, err := w.attemptContext(ctx)
 	if err != nil {
 		return false, err
@@ -89,8 +85,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	}
 	adapter, ok := w.registry.Adapter(job.Key())
 	if !ok {
-		// Unreachable with an exact-key Claim; let the lease expire rather than
-		// terminally mutate the row.
+		// Unreachable with an exact-key Claim; let the lease expire rather than mutate the row.
 		return true, fmt.Errorf("%w: %s", ErrAdapterUnavailable, job.Key())
 	}
 
@@ -105,9 +100,8 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 		if errors.Is(heartbeatErr, ErrLeaseLost) {
 			return true, heartbeatErr
 		}
-		// Any other heartbeat failure happened under our lease, so the attempt
-		// must be paid for or the job retries without limit. Detached: the
-		// heartbeat cancelled the attempt context when it failed.
+		// Charge any other heartbeat failure or the job retries without limit; detached because the
+		// heartbeat already cancelled the attempt context.
 		writeCtx, release := context.WithTimeout(
 			context.WithoutCancel(ctx), w.config.ShutdownBudget)
 		defer release()
@@ -121,8 +115,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	if failureErr := w.callFailure(ctx, attemptCtx, *job, adapterErr); failureErr != nil {
 		return true, failureErr
 	}
-	// A page read during a cancellation is still committed, on the shutdown
-	// budget: a successful page is the one outcome the budget exists for.
+	// A page read during cancellation is still committed, on the shutdown budget.
 	writeCtx := ctx
 	if ctx.Err() != nil {
 		var release context.CancelFunc
@@ -192,11 +185,7 @@ func commitPageFailure(err error) *SafeError {
 	}
 }
 
-// safeCommitDiagnostic names what refused a page commit without quoting any
-// error text: the SQLSTATE, constraint and table of a database refusal, the
-// context state of a timeout, or the leaf error's type. "history_page_commit_
-// failed" seven times in a row told an operator nothing on Nile (2026-09-14);
-// this tells them which fence, and still cannot leak a connection string.
+// safeCommitDiagnostic never quotes error text: it could leak a connection string.
 func safeCommitDiagnostic(err error) string {
 	var databaseError *pgconn.PgError
 	if errors.As(err, &databaseError) {
@@ -226,9 +215,6 @@ func safeCommitDiagnostic(err error) string {
 	return fmt.Sprintf("%T", leaf)
 }
 
-// failureDiagnostic is the writer-side detail a failure may carry into the
-// task log; empty for every adapter failure, so nothing a provider said is
-// ever echoed.
 func failureDiagnostic(adapterErr error) string {
 	var safe *SafeError
 	if errors.As(adapterErr, &safe) && safe != nil && safe.Diagnostic != "" {
@@ -237,17 +223,14 @@ func failureDiagnostic(adapterErr error) string {
 	return ""
 }
 
-// attemptContext keeps one attempt strictly inside the task runner's deadline
-// with the shutdown budget left over to record its outcome; a killed attempt
-// persists nothing and the job would retry without limit. Clamping is not a
-// refusal: a short task timeout is a legitimate way to run a lane in slices.
+// attemptContext ends the attempt a shutdown budget before the task deadline: a killed attempt
+// persists nothing and retries forever. A short task timeout is clamped, not refused.
 func (w *Worker) attemptContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
 	deadline, bounded := ctx.Deadline()
 	if !bounded {
 		attemptCtx, cancel := context.WithTimeout(ctx, w.config.AttemptTimeout)
 		return attemptCtx, cancel, nil
 	}
-	// An absolute deadline, or the budget is short by this function's own time.
 	latest := deadline.Add(-w.config.ShutdownBudget)
 	if !latest.After(time.Now()) {
 		return nil, nil, fmt.Errorf(
@@ -263,34 +246,25 @@ func (w *Worker) attemptContext(ctx context.Context) (context.Context, context.C
 	return attemptCtx, cancel, nil
 }
 
-// ProcessNext adapts RunOnce to the background-task signature. An empty queue
-// is success; persisted retry/failure errors remain visible to process logs.
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	_, err := w.RunOnce(ctx)
 	return err
 }
 
-// RetryDelay returns capped exponential backoff for the one-based consecutive
-// failure number that Retry is about to persist.
+// RetryDelay takes the one-based failure number Retry is about to persist.
 func (w *Worker) RetryDelay(failureCount int) time.Duration {
 	return walletallocation.RetryDelay(failureCount, w.config.RetryBaseDelay, w.config.RetryMaximumDelay)
 }
 
-// callFailure persists the outcome of one adapter attempt. A cancelled attempt
-// is recorded like any other failure, on a context detached from the
-// cancellation and bounded by the shutdown budget: abandoning it with nothing
-// written leaves a job retried without limit.
+// A cancelled attempt is still recorded, detached, on the shutdown budget, or it retries forever.
 func (w *Worker) callFailure(parentCtx, attemptCtx context.Context, job Job, adapterErr error) error {
-	// An attempt that produced a page has no failure to record; RunOnce
-	// commits it on the shutdown budget.
 	if adapterErr == nil {
 		return nil
 	}
 	cancelled := parentCtx.Err() != nil
 	switch {
 	case errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && !cancelled:
-		// Detached: a timed-out attempt is exactly when the parent is closest
-		// to expiring, and a SIGTERM mid-write would lose the only evidence.
+		// Detached: the parent is closest to expiring now, and a SIGTERM mid-write would lose the evidence.
 		writeCtx, cancel := context.WithTimeout(
 			context.WithoutCancel(parentCtx), w.config.ShutdownBudget)
 		defer cancel()

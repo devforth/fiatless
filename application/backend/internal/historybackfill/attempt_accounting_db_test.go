@@ -11,21 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestAttemptAccountingMovesOnlyBehindALiveLease is the real-SQLStore sibling
-// the retry/exhaustion clause was missing (R1).
-//
-// Every attempt-accounting assertion in worker_test.go runs against fakeStore,
-// which records outcomes unconditionally. The real store does not: Retry is
-// fenced on `lease_expires_at > clock_timestamp()`, so an outcome written after
-// the lease has lapsed matches NO row. That fence is the entire mechanism
-// behind both defects found in this area — the heartbeat path that skipped
-// callFailure, and a lease that can expire inside the shutdown budget — and a
-// fake that cannot express it is a fake that cannot fail on either.
-//
-// Both directions are asserted, because only the pair is meaningful. That the
-// count moves proves the retry budget is actually spent; that it does NOT move
-// once the lease lapses proves the fence exists and is what silently loses an
-// outcome.
+// Real SQLStore on purpose: fakeStore records outcomes unconditionally and cannot express the lease fence.
 func TestAttemptAccountingMovesOnlyBehindALiveLease(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
@@ -47,7 +33,6 @@ func TestAttemptAccountingMovesOnlyBehindALiveLease(t *testing.T) {
 		Retryable:     true,
 	}
 
-	// ── A live lease: the attempt is charged ────────────────────────────────
 	const retryDelay = time.Second
 	job, err := store.Claim(ctx, "accounting-test",
 		[]historybackfill.AdapterKey{native}, time.Minute)
@@ -65,14 +50,8 @@ func TestAttemptAccountingMovesOnlyBehindALiveLease(t *testing.T) {
 			"job that retries forever", before, after)
 	}
 
-	// ── A lapsed lease: nothing is recorded ─────────────────────────────────
-	//
-	// The lease is SLEPT OUT rather than backdated. The schema fences a
-	// decreasing lease_expires_at, so forcing expiry would test a state
-	// production cannot reach — and would pass for the wrong reason.
-	//
-	// The retry above scheduled next_attempt_at one retryDelay out, and Claim
-	// honours it — so the wait here is the job's own backoff, not a guess.
+	// Wait out the retry's backoff so Claim can take the job again. The short lease below is slept
+	// out, not backdated: the schema fences a decreasing lease_expires_at.
 	time.Sleep(retryDelay + 250*time.Millisecond)
 
 	const shortLease = 900 * time.Millisecond
@@ -93,9 +72,6 @@ func TestAttemptAccountingMovesOnlyBehindALiveLease(t *testing.T) {
 		t.Fatalf("attempt_count moved %d -> %d on a lapsed lease; the fence did "+
 			"not hold", charged, got)
 	}
-	// The row is claimable again — which is precisely why the lost outcome
-	// matters: the next claim starts from an attempt_count that was never
-	// charged for the work already done.
 	reclaimed, err := store.Claim(ctx, "another-replica",
 		[]historybackfill.AdapterKey{native}, time.Minute)
 	if err != nil || reclaimed == nil {

@@ -19,16 +19,9 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// treasuryAddress is the owner's Tron Nile treasury, the address these tests
-// exist for. It is the index-0 derivation wallet_meta names and it is NOT a
-// deposit wallet: until migration 17 nothing enrolled it, so its ledger was
-// the 138 transactions it shared with the one deposit wallet, out of 538, and
-// the console summed them to 37,909 TRX on an address holding 5,625.
 const treasuryAddress = "TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o"
 
-// seedTronMainWallet is the custody root a real Init writes: wallet_meta
-// naming the index-0 address, that address's wallets row, and the runtime
-// identity the balance view joins. No deposit_wallets row, on purpose.
+// No deposit_wallets row, on purpose: the main wallet is wallet_meta's index-0 address.
 func seedTronMainWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID) (metaID, walletID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC().Add(-time.Second)
@@ -69,8 +62,6 @@ type treasuryBalance struct {
 	Count     int64  `gorm:"column:transaction_count"`
 }
 
-// readTreasuryBalance is what the console's balances endpoint projects for
-// the treasury.
 func readTreasuryBalance(t *testing.T, db *gorm.DB, walletID uuid.UUID) treasuryBalance {
 	t.Helper()
 	var rows []treasuryBalance
@@ -106,11 +97,7 @@ func sumTreasuryEffects(t *testing.T, db *gorm.DB, networkID uuid.UUID) treasury
 	return effects
 }
 
-// confirmTronTransactions is the confirmation worker, run to exhaustion: the
-// checkpoint is 1000 and the policy requires one confirmation, so every
-// transaction below it confirms and its events are promoted to canonical.
-// History imports at 'observed'/'provisional' and the view counts nothing
-// until this has run, which is also the order of events on the owner's stack.
+// History imports provisional rows the balance view ignores until the confirmation worker promotes them.
 func confirmTronTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	processor, err := confirmationworker.NewProcessor(db, "main-wallet-test-confirmations")
@@ -129,9 +116,7 @@ func confirmTronTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Fatalf("the confirmation worker did not run out of work in 32 cycles")
 }
 
-// liveWriteTronTransfer is the live scanner's write of one transfer: a node
-// batch citing the block row, canonical on arrival as scan.Scanner writes it,
-// through the same canonical writer.
+// Canonical on arrival, as scan.Scanner writes a node batch.
 func liveWriteTronTransfer(
 	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
 	observation chaintron.Observation, eventTime time.Time,
@@ -181,16 +166,7 @@ func walkTronHistory(t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID, di
 	}
 }
 
-// TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet is migration 17's
-// lane assertion: the treasury, which no deposit_wallets row describes, gets a
-// history job at a boundary frozen under the live checkpoint lock, is walked by
-// the same adapter and store a deposit wallet is, and lands at 'completed' on
-// its own wallet_meta row -- once, however many enrollment passes run.
-//
-// Its effects must NOT be attributed to a wallet: the confirmation worker
-// posts a sweep's treasury credit only where effect.wallet_id IS NULL, so a
-// treasury effect carrying a wallet_id is a sweep whose principal is silently
-// dropped from the ledger.
+// Treasury effects must carry no wallet_id: the sweep credit is posted only where it is NULL.
 func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -229,8 +205,6 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 	if job.Jobs != 1 || job.DepositWalletID != nil || job.Status != "pending" {
 		t.Fatalf("main wallet job = %+v, want exactly one pending job with no deposit wallet", job)
 	}
-	// At or above the live checkpoint's last scanned position (1000), and
-	// exactly H: history owns <= H, live owns H+1 on, and nothing in between.
 	if job.Boundary != 1000 {
 		t.Fatalf("frozen boundary = %d, want 1000 (the live checkpoint's next_position - 1)", job.Boundary)
 	}
@@ -238,8 +212,6 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 		t.Fatalf("asset snapshot rows for the native asset = %d, want 1 from the revision's manifest", job.Assets)
 	}
 
-	// A second pass finds the job alive and enrolls nothing: the treasury cannot
-	// be double-counted by being walked twice at once.
 	if result := enrollTronMainWallet(t, db, networkID); result.Processed != 0 || result.Remaining != 0 {
 		t.Fatalf("second enrollment pass = %+v, want nothing processed and nothing remaining", result)
 	}
@@ -269,8 +241,7 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 	if meta.Status != "completed" || meta.CompletedAt == nil {
 		t.Fatalf("wallet_meta history = %+v, want completed with a completion time", meta)
 	}
-	// +5 deposit, -2 send, -0.001 fee on the send: 2.999. 3 means the send's fee
-	// was dropped, 5 means the send was, 7 means the send was credited.
+	// Distinct wrong totals: 3 drops the fee, 5 drops the send, 7 credits the send.
 	effects := sumTreasuryEffects(t, db, networkID)
 	if effects.Sum != 2.999 {
 		t.Fatalf("treasury effects sum to %v TRX, want 2.999 (+5 -2 -0.001)", effects.Sum)
@@ -288,16 +259,7 @@ func TestTheMainWalletIsEnrolledAndWalkedLikeADepositWallet(t *testing.T) {
 	}
 }
 
-// TestTheOwnersTreasuryBalanceAfterBackfill is the owner's numbers as a
-// regression. The live scanner stored the treasury's credits (deposits it
-// shares with a deposit wallet) and none of its earlier sends, and the console
-// summed the credits into a balance. Backfilling the treasury's own history
-// adds the sends without re-adding the credits it walks over, and the view
-// says the sum is complete only once the job is.
-//
-// Every wrong outcome has its own total: 23 means the sends were never
-// imported, 46 or more means the credits were doubled, 18 means the sends'
-// fees were dropped; 17.998 is the ledger.
+// Distinct wrong totals: 23 never imported the sends, 46+ doubled the credits, 18 dropped the fees.
 func TestTheOwnersTreasuryBalanceAfterBackfill(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -327,8 +289,7 @@ func TestTheOwnersTreasuryBalanceAfterBackfill(t *testing.T) {
 		t.Fatalf("the view reports the history complete with the job still pending: %+v", enrolled)
 	}
 
-	// The treasury's own history: the same three credits, which the live scanner
-	// already stored, and two sends it never saw: 2 + 3 TRX plus 0.001 fee each.
+	// The same three credits plus two sends live never saw: 2 + 3 TRX, 0.001 fee each.
 	sends := []chaintron.Observation{
 		transferAt(801, repeat("81", 32), repeat("b1", 32), treasuryAddress, otherAddress, "2000000"),
 		transferAt(802, repeat("82", 32), repeat("b2", 32), treasuryAddress, otherAddress, "3000000"),
@@ -340,7 +301,6 @@ func TestTheOwnersTreasuryBalanceAfterBackfill(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {903, 902, 901, 802, 801}}}
 	walkTronHistory(t, db, networkID, assetID, discovery, blocks)
 
-	// The credits were presented again -- the dedupe seam was reached.
 	var indexerSightings int64
 	if err := db.Raw(`
 		SELECT COUNT(DISTINCT event.chain_transaction_id)

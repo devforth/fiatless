@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// captureNode records the account_tx request rippled would have received and
-// answers with a canned result.
 type captureNode struct {
 	params   map[string]any
 	response string
@@ -48,16 +46,7 @@ func (c *captureNode) serve(t *testing.T) *httptest.Server {
 	return server
 }
 
-// TestDiscoveryWalksForwardInsideTheGivenRange pins the three things that decide
-// whether an XRPL history walk terminates and whether its progress is
-// recoverable.
-//
-// forward=true makes progress a true prefix of the range, so an interrupted walk
-// leaves its unread pages at the NEW end. ledger_index_max is the caller's
-// frozen boundary and nothing else — there is no path here that reads the node's
-// current validated ledger, which is what stops the walk chasing the head. And
-// the ledger index is read from BOTH api layouts, because a missing one would
-// drop the transaction from the import while the walk moved past it.
+// Also reads ledger_index from both api_version layouts.
 func TestDiscoveryWalksForwardInsideTheGivenRange(t *testing.T) {
 	node := &captureNode{response: `{"result":{"transactions":[
 		{"ledger_index":901},
@@ -97,9 +86,6 @@ func TestDiscoveryWalksForwardInsideTheGivenRange(t *testing.T) {
 	}
 }
 
-// TestDiscoveryRefusesAnEntryWithNoLedgerIndex. Treating a missing index as
-// ledger 0 would drop that transaction from the import while the walk moved
-// past it — a permanently missing deposit with no error anywhere.
 func TestDiscoveryRefusesAnEntryWithNoLedgerIndex(t *testing.T) {
 	node := &captureNode{response: `{"result":{"transactions":[{"tx":{}}]}}`}
 	server := node.serve(t)
@@ -113,9 +99,6 @@ func TestDiscoveryRefusesAnEntryWithNoLedgerIndex(t *testing.T) {
 	}
 }
 
-// TestDiscoverySurfacesACommandFailure. rippled reports command failures inside
-// a 200 response, so a status-code-only check would read a rejected query as an
-// empty but successful one — and an empty successful page ends the walk.
 func TestDiscoverySurfacesACommandFailure(t *testing.T) {
 	node := &captureNode{response: `{"result":{"status":"error","error":"actMalformed"}}`}
 	server := node.serve(t)
@@ -129,9 +112,6 @@ func TestDiscoverySurfacesACommandFailure(t *testing.T) {
 	}
 }
 
-// TestDiscoveryRefusesAnUnboundedCeiling. maxLedger comes from the frozen
-// boundary; a zero or negative one means the boundary was misread, and asking
-// rippled for it would either error or walk the whole chain.
 func TestDiscoveryRefusesAnUnboundedCeiling(t *testing.T) {
 	node := &captureNode{response: `{"result":{"transactions":[]}}`}
 	server := node.serve(t)
@@ -148,14 +128,7 @@ func TestDiscoveryRefusesAnUnboundedCeiling(t *testing.T) {
 	}
 }
 
-// TestDiscoveryBoundsTheResponseBody. A node — or anything proxying for one —
-// can return a body without end. Decoding it straight into memory turns one bad
-// response into an OOM that takes live scanning down with the backfill.
-//
-// The body here is WELL FORMED and merely enormous, which is the only version of
-// this test that proves anything: a truncated body fails to decode whether or
-// not the read is capped, so a malformed fixture would pass against no limit at
-// all.
+// Well formed and merely enormous: a truncated body fails to decode whether or not the read is capped.
 func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
 	padding := strings.Repeat("a", maximumResponseBytes)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

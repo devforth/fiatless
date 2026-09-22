@@ -17,35 +17,23 @@ import (
 
 const DefaultCheckpointMaximumAge = 2 * time.Minute
 
-// StreamPlan selects the immutable requested-asset snapshots consumed by one
-// provider stream. A stream with no matching requested assets is not created.
 type StreamPlan struct {
 	Provider       string
 	Stream         string
 	AssetStandards []models.AssetStandard
 }
 
-// ActivationPlan is one network's no-gap handoff contract: the live checkpoint
-// is locked in the wallet-allocation transaction, history owns positions <= H
-// and the scanner sees the wallet from H+1.
 type ActivationPlan struct {
 	BlockchainID     uuid.UUID
 	CheckpointStream string
 	CheckpointMaxAge time.Duration
 	MaxAttempts      int
 	Streams          []StreamPlan
-	// CertifiesPreexistingAddresses says the provider can complete a walk for
-	// an address this deployment did not allocate, which has no history floor.
-	// Tronscan, Esplora and rippled report a row count the walk is held to;
-	// Etherscan and an unattested Solana RPC cannot tell "no older history"
-	// from "my index stops here" and refuse. It decides whether the network's
-	// main wallet -- the treasury, older than every deposit -- is enrolled or
-	// recorded as uncertifiable.
+	// CertifiesPreexistingAddresses: the provider can prove a walk complete without a history floor.
+	// Etherscan and unattested Solana RPC cannot tell "no older history" from "my index stops here".
 	CertifiesPreexistingAddresses bool
 }
 
-// ActivationEnqueuer is immutable after construction and implements
-// walletallocation.ActivationHook.
 type ActivationEnqueuer struct {
 	plans map[uuid.UUID]activationPlan
 }
@@ -133,10 +121,6 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 	return enqueuer, nil
 }
 
-// EVMActivationPlan returns the bounded Etherscan V2 streams. Native and token
-// jobs are created only when the wallet requested the corresponding standard.
-// Etherscan cannot certify an address without a floor (evm/terminal_verifier.go),
-// so the main wallet is never enrolled on EVM.
 func EVMActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) ActivationPlan {
 	return ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: "live:evm:canonical:v1",
@@ -166,9 +150,6 @@ type activationAsset struct {
 	Standard          models.AssetStandard `gorm:"column:standard"`
 }
 
-// WalletActivated is the allocation hook: THIS deployment is activating the
-// address right now, so the checkpoint position is a trustworthy history
-// floor. The enrollment pass calls enqueueHistory with trustedFloor=false.
 func (e *ActivationEnqueuer) WalletActivated(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -182,12 +163,8 @@ func (e *ActivationEnqueuer) WalletActivated(
 	}, true)
 }
 
-// historyTarget is the address one enrollment covers: a deposit wallet, or
-// the network's main wallet, which is the treasury and has no deposit_wallets
-// row (DepositWalletID is uuid.Nil). The treasury needs a history of its own
-// because it is mostly
-// outbound: the live scanner sees only what happens after it started, and a
-// ledger missing the sends sums to a balance far above the truth.
+// The main wallet (treasury, DepositWalletID uuid.Nil) needs history too: it is mostly outbound,
+// and a ledger missing its sends overstates its balance.
 type historyTarget struct {
 	BlockchainID    uuid.UUID
 	WalletID        uuid.UUID
@@ -205,9 +182,7 @@ func (t historyTarget) validate() error {
 	return nil
 }
 
-// enqueueHistory freezes H and creates this wallet's history jobs.
-// trustedFloor says whether the caller can vouch for the bottom of the range;
-// only allocation can, because nothing on chain predates the address.
+// Only allocation passes trustedFloor: nothing on chain can predate a freshly allocated address.
 func (e *ActivationEnqueuer) enqueueHistory(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -255,9 +230,7 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		return historyCheckpointUnavailable()
 	}
 
-	// A deposit wallet's snapshot is what it requested; the main wallet's is
-	// the whole manifest of the revision the live scanner is decoding at, so
-	// history and live attribute the same assets to it.
+	// The main wallet takes the whole manifest at the scanner's revision, so history and live agree.
 	var assets []activationAsset
 	var assetsErr error
 	if target.isMainWallet() {
@@ -312,11 +285,8 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		return fmt.Errorf("marshal frozen wallet history boundary: %w", err)
 	}
 
-	// The floor is recorded in the same transaction that freezes H; the range
-	// below it is empty by construction. An enrolled pre-existing address (a
-	// pre-cutover deposit wallet, or the main wallet, which predates every
-	// deposit) gets no floor from anywhere and stays NULL; the adapters that
-	// cannot certify coverage without one refuse it.
+	// Only a freshly allocated address gets a floor; a pre-existing one stays NULL, and adapters that
+	// cannot certify coverage without a floor refuse it.
 	if trustedFloor && !target.isMainWallet() {
 		if err := tx.Exec(`
 			UPDATE deposit_wallets
@@ -327,7 +297,6 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		}
 	}
 
-	// NULL for the main wallet: it is no deposit.
 	var depositWalletID *uuid.UUID
 	if !target.isMainWallet() {
 		deposit := target.DepositWalletID
@@ -405,10 +374,7 @@ func (e *ActivationEnqueuer) enqueueHistory(
 	return nil
 }
 
-// nextHistoryGeneration picks the generation this stream's new job takes: a
-// terminal job is immutable by trigger, so a resumed stream needs a new
-// generation. Racing writers are settled by uq_history_backfill_job_generation,
-// or by uq_history_backfill_main_wallet_generation for a job with no project.
+// Concurrent MAX+1 writers are settled by the unique generation indexes.
 func nextHistoryGeneration(
 	tx *gorm.DB, walletID uuid.UUID, provider, stream string,
 ) (int64, error) {

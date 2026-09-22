@@ -26,19 +26,7 @@ type xrplCanonicalCounts struct {
 	credited     float64
 }
 
-// TestLiveAndHistoryImportTheSameLedgerExactlyOnce is XRPL's half of the
-// convergence property, which had no test on this chain either (R1).
-//
-// XRPL has one history stream and it reads whole LEDGERS from rippled with the
-// same decoder live scanning uses, so the lanes were said to agree by
-// construction. That is a claim about the code; this is evidence from the
-// database. A second effect for one Payment doubles the account's credited
-// balance, and both rows are individually well formed, so nothing looks wrong
-// from any query an operator would think to run.
-//
-// The overlap is reached the same way as on every other family: a resumed wallet
-// freezes a NEW boundary at today's checkpoint, so the range live scanning
-// already covered is walked again.
+// Overlap is routine: a resumed wallet freezes a new boundary over a range live already covered.
 func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
@@ -46,8 +34,7 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	// Ownership links must exist BEFORE any effect is written, or the credit is
-	// dropped and this test would pass having proved nothing.
+	// Ownership links first: an effect written before them is dropped.
 	activateXRPLWallet(t, db, networkID, depositWalletID)
 
 	const ledgerIndex = 900
@@ -63,7 +50,6 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		t.Fatalf("decode the observation: %v", err)
 	}
 
-	// ── The live lane writes it first ───────────────────────────────────────
 	writer, err := canonical.NewWriter(
 		db, canonical.WithAddressMode(networkID, canonical.AddressExact))
 	if err != nil {
@@ -90,11 +76,7 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		t.Fatalf("write the live batch: %v", err)
 	}
 
-	// The EXACT amount, not merely non-zero: the payment fixture moves 1 XRP
-	// (a 1,000,000 drop delta on the recipient's account root). A baseline that
-	// only rejects zero would accept a decoded amount that is wrong in every way
-	// except being non-zero, and then "the counts did not change" would be
-	// comparing two wrong numbers.
+	// The exact 1 XRP, not merely non-zero: otherwise "unchanged" could compare two wrong numbers.
 	live := countXRPLCanonicalRows(t, db, networkID)
 	if live.transactions != 1 || live.effects == 0 || live.credited != 1.0 {
 		t.Fatalf("the live write produced %+v; the fixture is not a real 1 XRP "+
@@ -102,7 +84,6 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 			"vacuous", live)
 	}
 
-	// ── History walks the SAME ledger, through the real adapter and store ───
 	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: []int64{ledgerIndex}}}}
 	ledgers := &stubLedgers{ledgers: map[uint64]scan.BlockEnvelope[chainxrpl.Observation]{
 		ledgerIndex: {
@@ -117,12 +98,7 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		}
 	}
 
-	// A FETCH is not an IMPORT. adapter.go reads the ledger — which is what
-	// appends to ledgers.requested — BEFORE the per-observation address filter,
-	// so this check is satisfied by a ledger that was read and discarded. A
-	// history lane that imported nothing would pass it, complete the job, and
-	// leave the counts untouched, making the comparison below vacuous: the test
-	// would prove "at most once" and be unable to distinguish that from NEVER.
+	// A fetch is not an import: the ledger is read before the address filter, so a re-read alone proves nothing.
 	var refetched bool
 	for _, position := range ledgers.requested {
 		if position == ledgerIndex {
@@ -133,17 +109,7 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		t.Fatalf("history never re-read ledger %d (requested %v), so this proves "+
 			"nothing about convergence", ledgerIndex, ledgers.requested)
 	}
-	// The load-bearing proof, and NOT a count of indexer events: when dedupe
-	// works, history's batch is RECOGNISED as the same event and inserts no new
-	// chain_events row, so "an indexer event exists" would fail exactly when
-	// convergence succeeds.
-	//
-	// chain_event_observations is where each SOURCE's sighting is recorded
-	// against the one event. Two observations with DIFFERENT sources on a single
-	// event is simultaneously proof that history actually presented the
-	// transaction and proof that the two lanes collapsed onto one event — which
-	// is the whole property. This is the assertion
-	// internal/repositories/canonical_evm_convergence_test.go already uses.
+	// Counting events proves nothing (a duplicate inserts no row); both sightings on one event do.
 	var observations []models.ChainEventObservation
 	if err := db.Where("blockchain_id = ?", networkID).
 		Order("source").Find(&observations).Error; err != nil {
@@ -208,9 +174,6 @@ func activateXRPLWallet(
 	}
 }
 
-// newXRPLConvergenceWorker is newHistoryWorker with the node and the asset under
-// the caller's control. The existing helper hardwires an empty node and a random
-// asset id, which cannot import anything.
 func newXRPLConvergenceWorker(
 	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
 	discovery Discovery, ledgers LedgerSource,
@@ -249,9 +212,7 @@ func newXRPLConvergenceWorker(
 	return worker
 }
 
-// seedXRPLCanonicalLedger stands in for the live scanner's ledger write. A NODE
-// batch must cite an authoritative block row; that asymmetry is what makes this
-// an overlap of two lanes rather than one lane run twice.
+// A node batch must cite an authoritative block row; an indexer batch must not.
 func seedXRPLCanonicalLedger(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 	position int64, hash string, closeTime time.Time,
@@ -284,8 +245,7 @@ func countXRPLCanonicalRows(
 			t.Fatalf("count canonical rows: %v", err)
 		}
 	}
-	// The summed amount, not only the row count: two effects each carrying half
-	// the value would keep a count honest and the balance wrong.
+	// Sum as well as count: two half-value effects keep the count right and the balance wrong.
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(amount), 0)::float8
 		FROM chain_effects WHERE blockchain_id = ? AND address = ?

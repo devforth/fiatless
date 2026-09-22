@@ -14,9 +14,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// SQLAssetLoader reads the assets frozen with the job, never the live
-// allowlist: an asset admitted mid-import must not widen a walk whose
-// boundary was frozen for the older revision.
 type SQLAssetLoader struct {
 	db *gorm.DB
 }
@@ -56,9 +53,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 			if err := json.Unmarshal(row.Identity, &identity); err != nil {
 				return AssetSnapshot{}, errors.New("Solana token asset identity is invalid")
 			}
-			// Round-tripped through the canonical constructor rather than trusted:
-			// a row whose key, program and mint disagree would send discovery to
-			// the wrong token account.
+			// Round-tripped, not trusted: a key/program/mint mismatch would send discovery to the wrong token account.
 			canonicalAsset, err := assets.NewSolanaFungible(identity.TokenProgramID, identity.Mint)
 			if err != nil {
 				return AssetSnapshot{}, fmt.Errorf("Solana token asset identity is invalid: %w", err)
@@ -77,8 +72,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 			}
 			snapshot.Mints = append(snapshot.Mints, mint)
 		default:
-			// Token-2022 lands here: its confidential transfers are unobservable,
-			// and importing history for one would record zero movement as truth.
+			// Token-2022 lands here: confidential transfers are unobservable, so history would record zero as truth.
 			return AssetSnapshot{}, fmt.Errorf(
 				"Solana history snapshot carries unsupported standard %q", row.Standard)
 		}

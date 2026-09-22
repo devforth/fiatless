@@ -12,33 +12,11 @@ import (
 	"fiatless/internal/models"
 )
 
-// TestTheCutoverBlockItselfIsImported closes R1's H/H+1 cutover cell for EVM.
-//
-// Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go enqueueHistory) — H, the last block the live scanner has
-// COMMITTED. History owns everything up to and including H; live owns H+1
-// onward. The seam is fetch.go:386:
-//
-//	if block < 0 || block > boundary.Position
-//
-// EVM's shape differs from the other four families and is safer for it: they DROP
-// an above-boundary position silently as defence in depth, while this refuses the
-// whole page. So a boundary mistake here cannot lose a deposit quietly — but it
-// can still strand one. Tightened to `>=`, a wallet whose deposit landed in the
-// cutover block can never finish history: every page carrying it is refused, the
-// job dies, history_sync_status stays short of 'completed', and because every
-// consolidation query requires 'completed' that wallet's whole balance becomes
-// unsweepable. Loud, and still a wallet whose money cannot move.
-//
-// No fixture in this package placed a transaction AT the boundary before this one.
-// TestFrozenBoundaryIsEnforcedOnNodeEvidence puts the node's block at 101 and the
-// indexer's claim at 99, and TestIndexerClaimsAreDiscardedAndOnlyNodeValuesAreWritten
-// uses 99 — so the fixtures straddle 100 without ever landing on it, and both
-// comparisons in withinBoundary were satisfied by every one of them.
+// History owns H inclusive. EVM refuses a page with an above-boundary block rather than dropping the
+// row, so a boundary tightened to >= strands the wallet instead of losing the deposit quietly.
 func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	chain := newNodeChain(t)
-	// The node's truth: 9 wei to the wallet in block 100, which IS the frozen
-	// boundary testBoundary pins (position 100, chain.blockHash(100)).
+	// Block 100 IS the frozen boundary testBoundary pins.
 	hash := chain.include(includedTransaction{
 		sender: chain.otherKey, block: 100, index: 0,
 		recipient: chain.wallet, value: big.NewInt(9), succeeded: true,
@@ -47,8 +25,6 @@ func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	adapter, _ := testAdapter(t, chain, StreamTxList, 1, nativeSnapshot(),
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("page") == "1" {
-				// The indexer's claims are discarded either way; what matters here
-				// is that it hands over a row whose NODE evidence sits exactly on H.
 				writeEnvelope(w, "["+lyingNormalRow(hash, 100)+"]")
 				return
 			}
@@ -77,19 +53,7 @@ func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	}
 }
 
-// TestAReorgedBoundaryBlockIsRefused pins the second half of withinBoundary,
-// fetch.go:389, which no fixture reached because none had a transaction at H.
-//
-// The frozen boundary records H's HASH as well as its height, and it is frozen:
-// nothing updates it after enrollment. If H is reorged away between enrollment and
-// the import, the node's block 100 is a different block, and a transaction the
-// indexer reports at 100 belongs to a chain this job was never bounded to. Writing
-// it would anchor a canonical transaction to a block hash the boundary contradicts
-// — the live scanner's reorg walk would then be reconciling one history and the
-// backfill another, with the wallet's balance the difference between them.
-//
-// Only reachable at exactly H: above it the height check refuses first, below it
-// the hash is not compared at all.
+// The boundary hash is frozen too; only at exactly H is it compared, so a reorged H must be refused.
 func TestAReorgedBoundaryBlockIsRefused(t *testing.T) {
 	chain := newNodeChain(t)
 	hash := chain.include(includedTransaction{
@@ -108,7 +72,7 @@ func TestAReorgedBoundaryBlockIsRefused(t *testing.T) {
 
 	job := testJob(t, chain, StreamTxList)
 	job.FrozenUpperBoundary = boundaryWithHash(t,
-		"0x"+strings.Repeat("bd", 32)) // the block that used to be at 100
+		"0x"+strings.Repeat("bd", 32)) // the reorged-away block at 100
 
 	_, err := adapter.FetchPage(context.Background(), job)
 	if err == nil {
@@ -116,9 +80,7 @@ func TestAReorgedBoundaryBlockIsRefused(t *testing.T) {
 			"holds a different block there; the boundary's hash is recorded precisely " +
 			"so a reorged handoff point cannot be silently accepted")
 	}
-	// WHICH refusal, not merely that one happened. "The page was rejected" passes
-	// on any unrelated validation failure — a malformed fixture row, a bad cursor —
-	// and the boundary hash comparison would then never have run at all.
+	// Assert WHICH refusal: any other validation failure would pass without the hash comparison running.
 	if !strings.Contains(err.Error(), "frozen boundary has a different hash") {
 		t.Fatalf("refused with %q, want the boundary hash comparison: any other "+
 			"refusal means fetch.go:389 was never reached and this test proves "+
@@ -130,9 +92,6 @@ func TestAReorgedBoundaryBlockIsRefused(t *testing.T) {
 	}
 }
 
-// boundaryWithHash is testBoundary with the boundary block's hash under the
-// caller's control, which is the only way to express a boundary whose block the
-// node no longer has.
 func boundaryWithHash(t *testing.T, blockHash string) historybackfill.Boundary {
 	t.Helper()
 	encoded, err := json.Marshal(map[string]any{

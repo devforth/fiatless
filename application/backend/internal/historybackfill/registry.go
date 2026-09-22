@@ -7,9 +7,6 @@ import (
 	"sort"
 )
 
-// Registry is immutable after construction. The full key, including provider
-// and stream, is required for lookup so a configured network never
-// accidentally claims another provider's durable row.
 type Registry struct {
 	adapters map[AdapterKey]Adapter
 	keys     []AdapterKey
@@ -65,8 +62,6 @@ func (r *Registry) Adapter(key AdapterKey) (Adapter, bool) {
 	return adapter, ok
 }
 
-// Keys returns a copy so callers cannot mutate claim capabilities after
-// startup.
 func (r *Registry) Keys() []AdapterKey {
 	if r == nil {
 		return nil

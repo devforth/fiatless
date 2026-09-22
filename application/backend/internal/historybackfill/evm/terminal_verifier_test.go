@@ -149,26 +149,9 @@ func TestVerifyTerminalCoverageValidatesRequestAndEvidence(t *testing.T) {
 	}
 }
 
-// TestAWalletWithNoRecordedFloorIsNeverCertified is the floor half of what
-// marking history terminal claims, and the half provider_boundary_block cannot
-// answer.
-//
-// Every Etherscan query here is sorted ascending from Config.StartBlock, which
-// no production caller sets — the requested floor is genesis. "This address has
-// nothing older" and "my account index does not reach genesis" then look
-// identical: rows that begin later and a short final page. Etherscan publishes
-// no index-depth number, so there is no second statement to hold it to the way
-// XRPL's searched_min, Bitcoin's tx_count or Tronscan's total hold theirs.
-//
-// A wallet THIS deployment allocated carries the checkpoint position it was
-// activated at, and nothing on chain predates an address's own creation, so the
-// range below is empty by construction. A wallet enrolled from an address that
-// already existed has no such position and no way to get one.
-//
-// The two halves below differ in exactly one field.
+// The two halves differ only in HistoryFloorPosition.
 func TestAWalletWithNoRecordedFloorIsNeverCertified(t *testing.T) {
-	// POSITIVE CONTROL. The identical short page WITH a floor completes, so the
-	// refusal underneath is about the floor and not about an unfinished walk.
+	// Positive control: the same short page with a floor completes.
 	chain := newNodeChain(t)
 	verifier := acceptingTerminalVerifier()
 	adapter, _ := testAdapterWithVerifier(
@@ -209,9 +192,6 @@ func TestAWalletWithNoRecordedFloorIsNeverCertified(t *testing.T) {
 	if safe.Code != "history_evm_untrusted_floor" {
 		t.Fatalf("failure code = %q, want history_evm_untrusted_floor", safe.Code)
 	}
-	// The refusal must come BEFORE the terminal verifier runs: proving the
-	// provider can serve block H cannot answer a question about how far back its
-	// account index goes, and spending the call implies it might.
 	if refusing.calls.Load() != 0 {
 		t.Fatalf("terminal coverage was verified %d times for a wallet that cannot be "+
 			"certified either way", refusing.calls.Load())

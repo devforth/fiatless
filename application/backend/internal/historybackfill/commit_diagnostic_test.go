@@ -11,17 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// TestACommitFailureReportsWhatCouldNotBeSaved.
-//
-// A provider's error may carry a credential, so the worker redacts every
-// adapter failure to its code (TestAdapterFailureTransitionsAndRedaction).
-// A page COMMIT failure is different: the error comes from our own writer and
-// database, never from a provider, and redacting it leaves an operator with
-// "history_page_commit_failed" seven times in a row and no way to learn what
-// could not be saved -- which is exactly what Nile showed on 2026-09-14. The
-// diagnostic rides on the returned error, where the task log is, built from
-// the refusal's structured facts and never its text (a database error can
-// echo the connection string); the persisted failure stays redacted as before.
+// Unlike an adapter failure, a commit failure names its SQLSTATE and constraint, but never its text.
 func TestACommitFailureReportsWhatCouldNotBeSaved(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")

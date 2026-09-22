@@ -14,13 +14,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// DefaultEnrollmentMaxAttempts bounds how many times a transient enrollment
-// failure may defer one wallet before it is failed and handed to an operator.
 const DefaultEnrollmentMaxAttempts = 10
 
-// ExistingWalletEnrollmentResult reports durable wallet enrollments and the
-// number still eligible after this bounded pass (including rows locked by
-// another replica). Failures are on the wallet row and in the returned error.
 type ExistingWalletEnrollmentResult struct {
 	Processed int
 	Remaining int64
@@ -40,9 +35,6 @@ type existingActiveWallet struct {
 	CreatedAt            time.Time `gorm:"column:created_at"`
 }
 
-// enrollmentSubject is the row an enrollment moves and a failure is recorded
-// against: a deposit_wallets row, or the wallet_meta row of a network's main
-// wallet.
 type enrollmentSubject struct {
 	table string
 	id    uuid.UUID
@@ -56,10 +48,7 @@ func (s enrollmentSubject) row() statusRow {
 	return statusRow{table: s.table, key: key, args: []any{s.id}}
 }
 
-// EnqueueExistingWallets enrolls at most limit pre-cutover active wallets into
-// canonical history, each in its own transaction. Deposit wallets go first,
-// because their history gates sweeping; each network's main wallet follows
-// once no deposit wallet is waiting.
+// Deposit wallets are enrolled before main wallets: their history gates sweeping.
 func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	ctx context.Context,
 	db *gorm.DB,
@@ -70,9 +59,6 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	if err != nil {
 		return ExistingWalletEnrollmentResult{}, err
 	}
-	// The main wallet has no floor, so only a provider that certifies a
-	// pre-existing address can walk it; on the others it is recorded as
-	// uncertifiable rather than enqueued for a walk that must be refused.
 	var certifiable, uncertifiable []uuid.UUID
 	for _, network := range networks {
 		if e.plans[network].certifiesPreexisting {
@@ -88,8 +74,7 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 		return ExistingWalletEnrollmentResult{}, err
 	}
 
-	// A wallet this pass already failed is excluded from its remaining
-	// selections; the durable ORDER BY only takes effect on the next pass.
+	// The ORDER BY on failed attempts only helps the next pass; within this one, skip what failed.
 	skip := make([]uuid.UUID, 0, limit)
 	result := ExistingWalletEnrollmentResult{}
 	var failures []error
@@ -131,10 +116,6 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	return result, errors.Join(failures...)
 }
 
-// MainWalletUncertifiableCode is recorded on wallet_meta for a network whose
-// history provider cannot certify an address it did not allocate. Not an
-// error: the lane did what the plan says, and the console shows the balance
-// as partial for as long as this stands.
 const MainWalletUncertifiableCode = "history_main_wallet_uncertifiable"
 
 const mainWalletUncertifiableMessage = "This network's history provider cannot certify " +
@@ -159,18 +140,8 @@ func refuseUncertifiableMainWallets(ctx context.Context, db *gorm.DB, blockchain
 	return nil
 }
 
-// reenrollMainWalletsBehindTheManifest sends a walked main wallet back to
-// 'pending' when the live allowlist has grown past the revision its newest
-// completed walk covered. The main wallet's snapshot is the whole manifest,
-// because the live scanner attributes every admitted asset to it; a token
-// admitted after the walk has a live ledger on the treasury and no history,
-// and the treasury is mostly outbound, so the gap overstates its balance.
-// Back at 'pending' it takes the ordinary path: the next selection enqueues
-// a new generation at the live revision, whose snapshot is the grown
-// manifest. A deposit wallet cannot drift this way: its snapshot is bound by
-// fk_history_job_assets_requested_snapshot to its immutable requested assets.
-// ponytail: the new walk covers the whole manifest, native included; walk only
-// the added assets when admissions become frequent enough to matter.
+// A token admitted after a main wallet's walk has no history, overstating the mostly outbound
+// treasury, so the wallet returns to 'pending' and re-walks the whole manifest.
 func reenrollMainWalletsBehindTheManifest(
 	ctx context.Context, db *gorm.DB, blockchainIDs []uuid.UUID,
 ) error {
@@ -206,10 +177,6 @@ func reenrollMainWalletsBehindTheManifest(
 	return nil
 }
 
-// recordEnrollmentFailure writes why one wallet could not be enrolled, in its
-// own transaction because the enrollment transaction has rolled back. A
-// deterministic failure fails the wallet at once rather than spending the
-// budget one attempt at a time.
 func recordEnrollmentFailure(
 	ctx context.Context,
 	db *gorm.DB,
@@ -251,8 +218,7 @@ func recordEnrollmentFailure(
 			!retryable, maxAttempts, enrollmentFailureMessage,
 			!retryable, maxAttempts, retryable,
 		}, now, "history_sync_status = 'pending'"); err != nil {
-		// Zero rows is benign: another replica moved the row while this attempt
-		// was failing.
+		// Zero rows is benign: another replica moved the row meanwhile.
 		return fmt.Errorf("record history enrollment failure for %s %s: %w", subject.table, subject.id, err)
 	}
 	return nil
@@ -260,8 +226,6 @@ func recordEnrollmentFailure(
 
 const enrollmentFailureMessage = "Wallet history synchronization could not be started for this wallet."
 
-// enrollmentFailureCode maps an enrollment failure to a bounded operator code
-// and says whether retrying it can produce a different answer.
 func enrollmentFailureCode(cause error) (string, bool) {
 	var safe *walletallocation.SafeError
 	if errors.As(cause, &safe) && safe != nil {
@@ -271,8 +235,7 @@ func enrollmentFailureCode(cause error) (string, bool) {
 		}
 		return "history_enrollment_failed", safe.Retryable
 	}
-	// An unrecognized failure is more likely transport than a property of the
-	// wallet, and the attempt bound makes a wrong guess a bounded delay.
+	// An unrecognized failure is more likely transport than the wallet; the attempt bound caps a wrong guess.
 	return "history_enrollment_failed", true
 }
 
@@ -316,10 +279,6 @@ func (e *ActivationEnqueuer) validateExistingWalletEnrollment(
 	return networks, nil
 }
 
-// enqueueNextExistingWallet enrolls one wallet and returns which one it
-// selected, so a failure can be recorded against that row. A deposit wallet
-// is taken before a main wallet, and a main wallet only on a network whose
-// provider certifies a pre-existing address.
 func (e *ActivationEnqueuer) enqueueNextExistingWallet(
 	ctx context.Context,
 	db *gorm.DB,
@@ -380,9 +339,7 @@ func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 		}
 		selected.id = wallet.ID
 
-		// Recheck under the wallet lock. Terminal jobs are not a fence: a
-		// wallet history-resume put back to 'pending' would otherwise be skipped
-		// forever because a dead job exists.
+		// Recheck under the lock; terminal jobs don't count, or a resumed wallet would be skipped forever.
 		exists, err := liveHistoryJobExists(tx, wallet.WalletID)
 		if err != nil || exists {
 			return err
@@ -395,8 +352,7 @@ func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 			return errors.New("active deposit wallet has invalid immutable allocation identity")
 		}
 
-		// trustedFloor=false: the address predates this deployment, so there is
-		// no position below which the chain is provably empty.
+		// No trusted floor: the address predates this deployment.
 		if err := e.enqueueHistory(ctx, tx, historyTarget{
 			BlockchainID: wallet.BlockchainID, WalletID: wallet.WalletID,
 			Address: wallet.Address, DepositWalletID: wallet.ID,
@@ -415,9 +371,6 @@ func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 	return selected, enrolled, nil
 }
 
-// enqueueNextMainWallet enrolls one network's main wallet: the index-0
-// derivation wallet_meta names, which is the treasury. It has no floor
-// (every deposit is younger than it) and no project.
 func (e *ActivationEnqueuer) enqueueNextMainWallet(
 	ctx context.Context,
 	db *gorm.DB,
@@ -500,9 +453,7 @@ func liveHistoryJobExists(tx *gorm.DB, walletID uuid.UUID) (bool, error) {
 	return exists, nil
 }
 
-// resetEnrollmentBudget ends the failure streak on a successful enrollment,
-// or the attempts spent before succeeding would be charged against the next
-// cycle after a history-resume.
+// Without this, attempts spent before a success would be charged to the next cycle after a resume.
 func resetEnrollmentBudget(tx *gorm.DB, subject enrollmentSubject) error {
 	now, err := dbclock.Wall(tx)
 	if err != nil {
@@ -517,8 +468,7 @@ func resetEnrollmentBudget(tx *gorm.DB, subject enrollmentSubject) error {
 	return nil
 }
 
-// uuidArray renders ids for `= ANY(?)`; GORM's IN-list expansion of a Go slice
-// is empty-unsafe.
+// uuidArray feeds = ANY(?): GORM's IN-list expansion of a Go slice is empty-unsafe.
 func uuidArray(ids []uuid.UUID) string {
 	rendered := make([]string, 0, len(ids))
 	for _, id := range ids {

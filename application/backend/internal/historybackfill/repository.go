@@ -17,23 +17,17 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// PageWriter validates and persists an adapter-owned payload inside the
-// transaction that advances the cursor. Implementations must be idempotent by
-// canonical event/effect key.
+// PageWriter runs inside the cursor-advancing transaction and must be idempotent by event/effect key.
 type PageWriter interface {
 	WriteHistoryPage(context.Context, *gorm.DB, Job, Page) error
 }
 
-// PageRollbackHandler is an optional post-rollback hook for evidence that must
-// outlive a failed page transaction (a canonical content conflict). It must
-// ignore unrelated causes.
+// PageRollbackHandler keeps evidence a failed page transaction would lose; it must ignore other causes.
 type PageRollbackHandler interface {
 	HandleHistoryPageRollback(context.Context, Job, Page, error) error
 }
 
-// pageRollbackHandlerError wraps both the commit cause and the evidence
-// failure. The worker treats it as retryable: a deterministic conflict must
-// not become terminal until its evidence is durable.
+// Retryable by design: a deterministic conflict must not go terminal before its evidence is durable.
 type pageRollbackHandlerError struct {
 	commitErr  error
 	handlerErr error
@@ -102,10 +96,6 @@ func (r claimedJobRow) job() Job {
 	}
 }
 
-// statusRow is the row that carries a job's wallet-level history state:
-// deposit_wallets for a deposit wallet, wallet_meta for the network's main
-// wallet. Both carry the same history_* columns (migration 17), so one UPDATE
-// text serves both; only deposit_wallets has an updated_at to stamp.
 type statusRow struct {
 	table string
 	key   string
@@ -122,8 +112,7 @@ func subjectOf(job Job) statusRow {
 	}
 }
 
-// update runs one UPDATE against the subject row. set must not name
-// updated_at; where is ANDed onto the row key.
+// set must not name updated_at: update stamps it itself where the table has one.
 func (s statusRow) update(tx *gorm.DB, set string, setArgs []any, now time.Time, where string) (int64, error) {
 	query := "UPDATE " + s.table + " SET " + set
 	args := append([]any(nil), setArgs...)
@@ -161,10 +150,6 @@ func (s statusRow) status(tx *gorm.DB) (string, error) {
 	return current, nil
 }
 
-// jobCandidateCTE picks one due history job FOR UPDATE SKIP LOCKED, with its
-// wallet and deposit rows alongside. Claim and FinalizeExhausted share
-// everything but the attempts comparator: `<` still has attempts, `>=` has
-// spent them. The %s is the adapter-key predicate the caller formats in.
 func jobCandidateCTE(attempts string) string {
 	return `
 		WITH candidate AS (
@@ -213,9 +198,6 @@ func (s *SQLStore) Claim(
 			return err
 		}
 		expiresAt := historyTime(now.Add(leaseDuration))
-		// The main wallet's job has no deposit row; its address and status come
-		// from wallets and wallet_meta. A deposit wallet's floor and routing tag
-		// are its own; the main wallet has neither.
 		query := fmt.Sprintf(jobCandidateCTE("<")+`
 			UPDATE history_backfill_jobs AS job
 			SET status = 'running', delivery_count = job.delivery_count + 1,
@@ -402,10 +384,8 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 			return err
 		}
 
-		// Serialize the wallet's streams before asking whether all are finished:
-		// two completing at once would each see the other still running and
-		// leave the wallet at 'running' forever. Locked AFTER the job row, the
-		// order every other writer here uses.
+		// Lock the wallet row (after the job row, like every writer) before counting streams: two streams
+		// completing at once would each see the other running and leave the wallet 'running' forever.
 		subject := subjectOf(job)
 		if err := subject.lock(tx); err != nil {
 			return err
@@ -420,10 +400,7 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 				// A sibling stream is still working and will ask again when done.
 				return nil
 			}
-			// Every unfinished stream is terminal, so nothing will ever move this
-			// wallet again: left at 'running' it is unreachable by enrollment
-			// (which selects 'pending') and by ResumeWalletHistory (which accepts
-			// only 'failed'). 'failed' is both truthful and operable.
+			// Every unfinished stream is terminal: only 'failed' keeps the wallet reachable by a resume.
 			return failWalletForUnrepairedStream(tx, job, now)
 		}
 		rows, err := subject.update(tx, `history_sync_status = 'completed',
@@ -443,14 +420,8 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 	})
 }
 
-// unsynchronizedStreams counts the wallet's streams whose NEWEST generation is
-// not 'completed', and how many of those can still make progress. The newest
-// generation per (provider, stream) is the only question that works: counting
-// every row never completes a wallet a resume repaired (the failed generation
-// stays failed, terminal jobs being immutable), and excluding terminal rows
-// completes a wallet whose token stream failed unrepaired. The terminal set
-// matches ck_history_backfill_jobs_terminal. Keyed on the wallets row, which
-// a deposit wallet and the main wallet both have.
+// Only the newest generation per stream counts: counting every row never completes a resumed
+// wallet, and skipping terminal rows completes one whose stream failed unrepaired.
 func unsynchronizedStreams(
 	tx *gorm.DB, walletID uuid.UUID,
 ) (remaining, live int64, err error) {
@@ -653,12 +624,6 @@ func validateHistoryLease(job Job) error {
 	return nil
 }
 
-// failWalletForUnrepairedStream records the wallet's terminal state when a
-// completing stream finds every sibling already terminal. Unlike
-// markHistoryFailed it appends the outbox evidence, and it accepts a wallet
-// another replica already moved to 'failed': two replicas may hold one
-// wallet's two streams, and rolling back here would discard this job's page
-// work.
 func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 	failure := normalizeFailure(&SafeError{
 		Code: "history_backfill_stream_unrepaired",
@@ -671,7 +636,7 @@ func failWalletForUnrepairedStream(tx *gorm.DB, job Job, now time.Time) error {
 		return fmt.Errorf("fail wallet history for an unrepaired stream: %w", err)
 	}
 	if rows == 0 {
-		// Only 'failed' is benign: another replica recorded the same truth first.
+		// Only 'failed' is benign (another replica got there first); rolling back would lose this page's work.
 		current, err := subject.status(tx)
 		if err != nil {
 			return err
@@ -711,9 +676,7 @@ func appendHistoryEvent(
 	occurredAt time.Time,
 	extra map[string]any,
 ) error {
-	// The main wallet's events name its wallets row and carry no project, so
-	// the webhook fan-out (which is per project) delivers them nowhere: the
-	// treasury is not a merchant's aggregate.
+	// Main-wallet events carry no project, so the per-project webhook fan-out deliberately skips them.
 	aggregateType, aggregateID := "deposit_wallet", job.DepositWalletID
 	if job.IsMainWallet() {
 		aggregateType, aggregateID = "main_wallet", job.WalletID

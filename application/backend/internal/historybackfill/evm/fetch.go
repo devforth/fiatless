@@ -17,12 +17,6 @@ import (
 	"fiatless/pkg/services/etherscan"
 )
 
-// An indexer contributes exactly one thing to this adapter: WHICH transactions
-// to read. Every value written comes from the node through the live scanner's
-// RPCSource and Decoder; an indexer can only make this adapter read a
-// transaction or fail to mention one, which the terminal coverage verifier
-// exists to catch.
-
 func (a *Adapter) fetchNormal(
 	ctx context.Context,
 	job historybackfill.Job,
@@ -83,9 +77,6 @@ func (a *Adapter) fetchTokenLogs(
 	return transactions, len(logs), err
 }
 
-// importCandidates reads each candidate transaction from the node and keeps
-// the ones that touch this wallet, decoded with the live scanner's decoder
-// built from the job's immutable asset snapshot.
 func (a *Adapter) importCandidates(
 	ctx context.Context,
 	job historybackfill.Job,
@@ -132,8 +123,7 @@ func (a *Adapter) importCandidates(
 	return transactions, nil
 }
 
-// canonicalEvidence reads one transaction from the node and holds it to the
-// frozen boundary; there is never an indexer-shaped fallback.
+// No indexer-shaped fallback, ever: every written value comes from the node.
 func (a *Adapter) canonicalEvidence(
 	ctx context.Context,
 	hash string,
@@ -143,7 +133,6 @@ func (a *Adapter) canonicalEvidence(
 	if err != nil {
 		return chainevm.CanonicalTransactionEvidence{}, err
 	}
-	// Evidence that contradicts the request or the boundary is permanent.
 	observation := evidence.Observation
 	if observation.TxHash != hash {
 		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
@@ -166,8 +155,6 @@ func (a *Adapter) canonicalEvidence(
 	return evidence, nil
 }
 
-// transactionCandidates keeps the transaction hash of every indexer row and
-// discards the rest of the row unread.
 func transactionCandidates(field string, rows []etherscan.Transaction) ([]string, error) {
 	hashes := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -180,8 +167,7 @@ func transactionCandidates(field string, rows []etherscan.Transaction) ([]string
 	return hashes, nil
 }
 
-// dedupeHashes preserves order; one transaction can appear on several token
-// log rows.
+// One transaction can appear on several token log rows.
 func dedupeHashes(hashes []string) []string {
 	seen := make(map[string]struct{}, len(hashes))
 	unique := make([]string, 0, len(hashes))
@@ -195,7 +181,7 @@ func dedupeHashes(hashes []string) []string {
 	return unique
 }
 
-// touchesAddress reports whether any decoded effect names this wallet.
+// Case-insensitive, unlike historybackfill.TouchesAddress: EVM hex addresses may be checksummed.
 func touchesAddress(decoded scan.DecodedTransaction, wallet string) bool {
 	for _, event := range decoded.Events {
 		for _, effect := range event.Effects {

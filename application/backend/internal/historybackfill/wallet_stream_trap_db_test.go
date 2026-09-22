@@ -17,9 +17,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// noPageWriter satisfies the store's writer dependency. No test here commits a
-// page: the trap is built entirely out of claim, terminal failure, resume and
-// completion.
 type noPageWriter struct{}
 
 func (noPageWriter) WriteHistoryPage(
@@ -28,13 +25,7 @@ func (noPageWriter) WriteHistoryPage(
 	return nil
 }
 
-// requestERC20 gives the wallet a second history stream.
-//
-// The base fixture requests only the native asset, and EVM plans evm_tokentx
-// only for a wallet that actually wants an ERC-20 — so without this the
-// enrollment produces one job and the two-stream trap cannot form. The asset
-// key and identity come from assets.NewEVMERC20 rather than being spelled out,
-// so this cannot drift from what admission would have written.
+// requestERC20 gives the wallet a second history stream: EVM plans evm_tokentx only for an ERC-20.
 func requestERC20(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) {
 	t.Helper()
 	canonical, err := assets.NewEVMERC20("0x00000000000000000000000000000000000000BE")
@@ -73,35 +64,8 @@ func evmStreamKeys(blockchainID uuid.UUID) (native, token historybackfill.Adapte
 	}
 }
 
-// TestAResumedWalletCannotBeTrappedAtRunning covers the one state a deposit
-// wallet must never reach: history_sync_status='running' with no claimable job,
-// no transition that can fire, and the operator's only repair command refusing
-// it (R1).
-//
-// Six consolidation queries require history_sync_status='completed', so a
-// wallet stuck anywhere else is silently unsweepable — its deposits accumulate
-// and are never moved to the treasury, with nothing reporting a problem.
-//
-// The sequence is ordinary, not adversarial. EVM has two history streams, and
-// they finish independently:
-//
-//  1. the native stream is claimed, which moves the wallet to 'running';
-//  2. it fails terminally, which moves the wallet to 'failed' — operable;
-//  3. an operator runs `fiatless history-resume`, which moves it to 'pending'
-//     and relies on the chain module's enrollment task to re-enqueue at the
-//     next generation;
-//  4. before that task runs, the token stream's job — queued since the original
-//     enrollment and untouched by any of this — used to be claimed, which moved
-//     the wallet back to 'running' where enrollment (which selects 'pending')
-//     could not see it; when it completed, Complete found the native stream's
-//     newest generation terminally failed and had to fail the wallet again
-//     (history_backfill_stream_unrepaired), so the operator resumed twice.
-//     On Sepolia (2026-09-15) that is exactly what happened. The resume now
-//     ends the failed generation's live jobs in its own transaction, so the
-//     token job is not claimable;
-//  5. enrollment sees the wallet at 'pending' and opens the next generation
-//     for both streams;
-//  6. the next generation completes like a new wallet's would.
+// Two EVM streams finish independently: the resume must cancel the failed generation's live jobs, or
+// the token job re-claims the wallet to 'running', where neither enrollment nor resume can reach it.
 func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
@@ -124,7 +88,6 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 	}
 	native, token := evmStreamKeys(fixture.blockchainID)
 
-	// 1 + 2. The native stream is claimed and fails terminally.
 	nativeJob, err := store.Claim(ctx, "trap-test", []historybackfill.AdapterKey{native}, time.Minute)
 	if err != nil || nativeJob == nil {
 		t.Fatalf("claim the native stream: job=%v err=%v", nativeJob, err)
@@ -142,9 +105,6 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 		t.Fatalf("a terminal stream failure left the wallet at %q, want failed", status)
 	}
 
-	// 3. The operator repairs it through the real command path. The resume
-	//    also ends the failed generation's live jobs: the token stream's job,
-	//    queued since the original enrollment.
 	resumed, err := ops.ResumeWalletHistory(ctx, fixture.db, ops.ResumeHistoryRequest{
 		DepositWalletID: walletID, Operator: "operator@example.com",
 		Reason: "provider outage is over",
@@ -159,8 +119,6 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 		t.Fatalf("resume left the wallet at %q, want pending", status)
 	}
 
-	// 4. The token stream's original job can no longer be claimed ahead of the
-	//    enrollment task, so nothing takes the wallet back to 'running'.
 	stale, err := store.Claim(ctx, "trap-test", []historybackfill.AdapterKey{token}, time.Minute)
 	if stale != nil || (err != nil && !errors.Is(err, historybackfill.ErrNoJob)) {
 		t.Fatalf("the failed generation's token job was claimed after the resume: job=%v err=%v", stale, err)
@@ -169,8 +127,6 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 		t.Fatalf("a claim probe moved the resumed wallet to %q", status)
 	}
 
-	// 5. Enrollment sees the wallet and opens the next generation for both
-	//    streams.
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
 	); err != nil {
@@ -181,7 +137,6 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 			"generation's two and a replacement for both streams", state.Jobs)
 	}
 
-	// 6. The next generation runs to completion like a new wallet's.
 	for _, key := range []historybackfill.AdapterKey{native, token} {
 		job, err := store.Claim(ctx, "trap-test", []historybackfill.AdapterKey{key}, time.Minute)
 		if err != nil || job == nil {
@@ -200,17 +155,6 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 	}
 }
 
-// TestTwoReplicasFinishingOneWalletDoNotRollEachOtherBack covers the ordering a
-// separate verifier reproduced against a real database (R1).
-//
-// Claim only requires the WALLET to be at pending/running, so two replicas may
-// legally hold one wallet's two streams at once. If replica B exhausts its
-// stream first — setting the wallet 'failed' — then replica A's completing
-// stream used to find its own wallet UPDATE matching no row, error, and roll the
-// entire Complete transaction back: A's page work discarded and its job left
-// 'running' with the attempt uncharged.
-//
-// Reaching the same terminal state by another route is not a conflict.
 func TestTwoReplicasFinishingOneWalletDoNotRollEachOtherBack(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
@@ -238,7 +182,6 @@ func TestTwoReplicasFinishingOneWalletDoNotRollEachOtherBack(t *testing.T) {
 		t.Fatalf("replica B claim: job=%v err=%v", replicaB, err)
 	}
 
-	// B finishes first, terminally.
 	if err := store.Exhaust(ctx, *replicaB, historybackfill.SafeError{
 		Code:          "history_backfill_provider_unavailable",
 		PublicMessage: "Wallet history synchronization failed.",
@@ -249,15 +192,12 @@ func TestTwoReplicasFinishingOneWalletDoNotRollEachOtherBack(t *testing.T) {
 		t.Fatalf("after B exhausted, wallet is %q, want failed", status)
 	}
 
-	// A now completes its stream. This must NOT roll back.
 	if err := store.Complete(ctx, *replicaA); err != nil {
 		t.Fatalf("replica A's completion was rolled back by B's terminal state: %v. "+
 			"A's imported page is discarded and its job stays 'running' with the "+
 			"attempt uncharged", err)
 	}
 
-	// A's stream is recorded as completed, and the wallet keeps the truthful
-	// terminal state B wrote.
 	var streamStatus string
 	if err := fixture.db.Raw(
 		`SELECT status FROM history_backfill_jobs WHERE id = ?`, replicaA.ID,

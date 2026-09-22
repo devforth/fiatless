@@ -19,26 +19,15 @@ import (
 	"fiatless/pkg/services/esplora"
 )
 
-// Real signet addresses. They must be real: the UTXO lane downstream derives a
-// coin's locking script by decoding the address, so a synthetic string would
-// pass here and fail at the step this whole lane exists to feed.
+// Real signet addresses: the UTXO lane decodes them to derive locking scripts.
 const (
-	walletAddress = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
-	// A real, checksum-valid signet address rather than a hand-typed one. It is
-	// decoded for real downstream — the UTXO lane derives a coin's locking
-	// script from it — so a mistyped literal here would fail at exactly the step
-	// this lane exists to feed.
+	walletAddress  = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
 	foreignAddress = "tb1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszltzre5"
-	// treasuryAddress is wallet_meta.main_wallet in the database-backed tests.
-	// It is a THIRD address and appears in no fixture block, so a coin in the
-	// set is always this deposit wallet's rather than the treasury's.
+	// treasuryAddress is the main wallet; it appears in no fixture block, so every coin is the deposit wallet's.
 	treasuryAddress = "tb1qqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcr7mrzn4"
 )
 
-// testHash mimics Esplora, which spells a transaction id as BARE lowercase hex.
-// The canonical side stores it 0x-prefixed, and keeping the two spellings apart
-// in the fixtures is the point: a cursor written in the wrong one is rejected by
-// the index on the next request.
+// testHash is bare hex like Esplora; the canonical side is 0x-prefixed, and fixtures keep them apart.
 func testHash(seed byte) string {
 	raw := make([]byte, 32)
 	raw[31] = seed
@@ -57,22 +46,14 @@ type stubDiscovery struct {
 	walkErr  error
 	countErr error
 	tipErr   error
-	// cancel fires as the walk fails, reproducing the production ordering: the
-	// worker shuts down WHILE the call is in flight, so what comes back is a
-	// truncated body rather than the cancellation itself.
+	// cancel fires as the walk fails: shutdown mid-call returns a truncated body, not the cancellation.
 	cancel func()
-	// indexHash is what the address index says is at the boundary height. It
-	// defaults to the same block the test boundary froze, which is the only
-	// arrangement in which this index is usable at all.
+	// indexHash overrides the index's block at the boundary height; the default matches the boundary.
 	indexHash    string
 	indexHashSet bool
 	indexHashErr error
 	identities   int
-	// order records every provider call by name, in the order it arrived. What
-	// the index is asked FIRST is a safety property, not a detail: a walk that
-	// reads an address before proving which network the index serves has already
-	// read it from the wrong one.
-	order []string
+	order        []string
 }
 
 func (s *stubDiscovery) Transactions(
@@ -124,8 +105,6 @@ func (s *stubDiscovery) TipHeight(context.Context) (int64, error) {
 	return s.tip, nil
 }
 
-// stubBlocks records which heights were actually read, which is how the boundary
-// test proves nothing above H was even fetched.
 type stubBlocks struct {
 	blocks    map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]
 	requested []uint64
@@ -147,7 +126,6 @@ func (s *stubBlocks) Block(
 	return envelope, nil
 }
 
-// blockWith wraps observations in the envelope the node source produces.
 func blockWith(
 	position uint64, observations ...chainbitcoin.Observation,
 ) scan.BlockEnvelope[chainbitcoin.Observation] {
@@ -160,8 +138,7 @@ func blockWith(
 	}
 }
 
-// coinbase is index 0 of every block. The node source cross-checks the shape
-// against the position, so a fixture block without one is not a block.
+// Every block needs a coinbase at index 0: the node source checks the shape.
 func coinbase(position uint64) chainbitcoin.Observation {
 	return chainbitcoin.Observation{
 		TxID: testHash(byte(200 + position%50)), TransactionIndex: 0,
@@ -171,7 +148,6 @@ func coinbase(position uint64) chainbitcoin.Observation {
 	}
 }
 
-// deposit pays the wallet from somebody else's coin.
 func deposit(position uint64, seed byte, valueSat int64) chainbitcoin.Observation {
 	return chainbitcoin.Observation{
 		TxID: testHash(seed), TransactionIndex: 1,
@@ -185,9 +161,6 @@ func deposit(position uint64, seed byte, valueSat int64) chainbitcoin.Observatio
 	}
 }
 
-// spend takes a coin the wallet holds. Its input effect is what makes the
-// outpoint reachable as spent; a history import that kept only the deposit side
-// would leave the wallet appearing to hold money the chain already took.
 func spend(position uint64, seed, fundingSeed byte, valueSat int64) chainbitcoin.Observation {
 	return chainbitcoin.Observation{
 		TxID: testHash(seed), TransactionIndex: 1,
@@ -263,10 +236,7 @@ func batchOf(t *testing.T, page historybackfill.Page) canonical.Batch {
 	return importedOf(t, page).Batch
 }
 
-// effectKeys flattens a batch to the identities the UTXO lane materialises from:
-// "out:<vout>" for a coin created and "in:<prevtxid>:<prevvout>" for one spent.
-// A history import that produces movements instead of these is exactly the
-// import this lane replaced.
+// effectKeys maps "txhash out:<vout>" (created) and "txhash in:<prevtxid>:<prevvout>" (spent) to addresses.
 func effectKeys(batch canonical.Batch) map[string]string {
 	keys := make(map[string]string)
 	for _, transaction := range batch.Transactions {
@@ -279,14 +249,7 @@ func effectKeys(batch canonical.Batch) map[string]string {
 	return keys
 }
 
-// TestTheFrozenBoundaryIsTheOnlyCeilingImported is the property the bounded
-// design rests on.
-//
-// Live scanning has owned everything from H+1 since the wallet was activated.
-// The index is newest-first, so a wallet with post-activation traffic returns
-// those rows FIRST — and the descent must consume them without importing them
-// and without stopping, because stopping there imports nothing while reporting
-// success.
+// The index is newest-first, so post-activation rows come first: consume them, import nothing, keep going.
 func TestTheFrozenBoundaryIsTheOnlyCeilingImported(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
@@ -325,14 +288,6 @@ func TestTheFrozenBoundaryIsTheOnlyCeilingImported(t *testing.T) {
 	}
 }
 
-// TestTheImportProducesOutpointsNotMovements is the whole reason Bitcoin's
-// history lane had to be rewritten.
-//
-// A net movement figure cannot be spent. internal/bitcoinutxo materialises the
-// spendable set from canonical effect KEYS — "out:<vout>" creates a coin and
-// "in:<prevtxid>:<prevvout>" takes one — so an import that reduced a transaction
-// to a signed delta would leave a pre-cutover wallet with a credited balance and
-// an empty coin set, which no withdrawal and no consolidation can spend.
 func TestTheImportProducesOutpointsNotMovements(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
@@ -358,9 +313,6 @@ func TestTheImportProducesOutpointsNotMovements(t *testing.T) {
 		t.Fatalf("effects %v carry no %q for this wallet; without the exact outpoint "+
 			"the coin can never enter bitcoin_utxos", keys, creation)
 	}
-	// The SPEND side, and it is not optional. A wallet whose coins were spent
-	// before the cutover must not appear to hold them, and this key is the only
-	// thing that marks the outpoint spent.
 	consumption := "0x" + testHash(3) + " in:0x" + testHash(1) + ":0"
 	if keys[consumption] != walletAddress {
 		t.Fatalf("effects %v carry no %q; a pre-cutover spend that is not imported "+
@@ -368,13 +320,7 @@ func TestTheImportProducesOutpointsNotMovements(t *testing.T) {
 	}
 }
 
-// TestTheWalkDescendsPastEveryPage pins the resume point to the OLDEST row of a
-// page.
-//
-// Esplora is newest-first and last_seen_txid means "start below this". Handing
-// back the newest row instead asks for the same page forever: the job burns its
-// whole attempt budget without importing a single older transaction, and every
-// page it did fetch looks like progress.
+// Esplora is newest-first and last_seen_txid means "start below this", so resume from the oldest row.
 func TestTheWalkDescendsPastEveryPage(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 3, tip: 2000, pages: []DiscoveryPage{
 		{Transactions: []DiscoveredTransaction{
@@ -419,16 +365,12 @@ func TestTheWalkDescendsPastEveryPage(t *testing.T) {
 			"resuming below the newest asks for the same page forever",
 			discovery.calls[1].lastSeen, testHash(4))
 	}
-	// The count is captured once and carried, not re-read on every delivery.
 	if discovery.counts != 1 {
 		t.Fatalf("asked the index for its row count %d times, want once per job",
 			discovery.counts)
 	}
 }
 
-// TestAnIndexThatDoesNotDescendIsRefused covers the other half of the same
-// trap: a provider that answers a resumed request with the page it was told to
-// start below.
 func TestAnIndexThatDoesNotDescendIsRefused(t *testing.T) {
 	repeated := DiscoveryPage{Transactions: []DiscoveredTransaction{
 		{TxID: testHash(4), Height: 800, Confirmed: true},
@@ -447,17 +389,7 @@ func TestAnIndexThatDoesNotDescendIsRefused(t *testing.T) {
 	assertPermanent(t, err, "history_bitcoin_cursor_stalled")
 }
 
-// TestAShortWalkAgainstTheIndexOwnCountIsRefused is this lane's completeness
-// proof, and it is the equivalent of holding rippled to its searched range and
-// Tronscan to its row count.
-//
-// A short page is a PROVIDER'S CLAIM that an address has no older history. It is
-// byte for byte the same answer a truncated, throttled or half-reindexed
-// response gives. chain_stats.tx_count is the same provider's statement of how
-// many confirmed transactions the address has, so a walk that ends before
-// serving that many rows is a contradiction inside one provider's own answers —
-// and marking the wallet 'completed' on it would silently drop the oldest, and
-// usually largest, deposits.
+// A short page is only the provider's claim; ending below its own chain_stats.tx_count contradicts it.
 func TestAShortWalkAgainstTheIndexOwnCountIsRefused(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 9, tip: 2000, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
@@ -477,8 +409,6 @@ func TestAShortWalkAgainstTheIndexOwnCountIsRefused(t *testing.T) {
 	}
 }
 
-// TestAWalkThatMeetsTheIndexOwnCountCompletes is the positive half. Without it
-// the check above would pass on an adapter that refused every terminal page.
 func TestAWalkThatMeetsTheIndexOwnCountCompletes(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
@@ -499,21 +429,12 @@ func TestAWalkThatMeetsTheIndexOwnCountCompletes(t *testing.T) {
 	if !page.Done {
 		t.Fatal("the walk did not terminate on a proven-complete short page")
 	}
-	// A terminal page repeats the cursor: the worker compares it to the previous
-	// one and only a NONTERMINAL page is required to have moved.
 	if string(page.OpaqueCursor) != `{}` {
 		t.Fatalf("terminal cursor = %s, want the previous one unchanged", page.OpaqueCursor)
 	}
 }
 
-// TestAnIndexBehindTheFrozenBoundaryIsRefused closes the other way an address
-// index reports "no more history".
-//
-// History claims every transaction at or below H. An index that has itself only
-// read to H-n cannot have served that range, and the way it says so is a short
-// page — indistinguishable from an address with nothing older. Retryable, not
-// permanent: an index behind the node catches up, and burning the job would need
-// an operator to clear a state that fixes itself.
+// Retryable, not permanent: an index behind the node catches up.
 func TestAnIndexBehindTheFrozenBoundaryIsRefused(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 1, tip: 950, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
@@ -537,10 +458,6 @@ func TestAnIndexBehindTheFrozenBoundaryIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnUnconfirmedRowIsRefused holds the index to its own endpoint contract.
-// /txs/chain excludes the mempool; importing an unconfirmed transaction that
-// later vanishes would leave a credit with no chain behind it, and on this chain
-// a coin in the spendable set with no transaction to back it.
 func TestAnUnconfirmedRowIsRefused(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 1, tip: 2000, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
@@ -554,9 +471,7 @@ func TestAnUnconfirmedRowIsRefused(t *testing.T) {
 	assertPermanent(t, err, "history_bitcoin_unconfirmed_history")
 }
 
-// TestTheIndexNeverSuppliesTheContents proves the trust split. Discovery names a
-// block; the node supplies it. A height the node cannot serve fails rather than
-// being imported from whatever the index said about it.
+// Discovery names a block; the node supplies it, so a block the node cannot serve fails.
 func TestTheIndexNeverSuppliesTheContents(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 1, tip: 2000, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
@@ -578,10 +493,6 @@ func TestTheIndexNeverSuppliesTheContents(t *testing.T) {
 	}
 }
 
-// TestOnlyThisWalletsTransactionsAreImported is what stops a backfill for one
-// deposit address from importing the whole chain. A Bitcoin block carries
-// everyone's transactions, and the filter runs on DECODED effect addresses so it
-// agrees with the live scanner's own notion of who a transaction touched.
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	stranger := chainbitcoin.Observation{
 		TxID: testHash(7), TransactionIndex: 2,
@@ -617,9 +528,6 @@ func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	}
 }
 
-// TestABoundaryFromAnotherStreamIsRefused. A boundary frozen by another chain's
-// scanner carries a position from a different height space entirely, and
-// applying it here would filter Bitcoin blocks against an EVM block number.
 func TestABoundaryFromAnotherStreamIsRefused(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t, &stubDiscovery{}, &stubBlocks{})
 	job := testJob(t, blockchainID, 1000, nil)
@@ -637,9 +545,6 @@ func TestABoundaryFromAnotherStreamIsRefused(t *testing.T) {
 	assertPermanent(t, err, "history_bitcoin_boundary_invalid")
 }
 
-// TestAnotherAdaptersJobIsRefused. The registry keys claims on
-// (blockchain, provider, stream), and a job that reached the wrong adapter would
-// be walked with the wrong pagination semantics against the wrong cursor.
 func TestAnotherAdaptersJobIsRefused(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t, &stubDiscovery{}, &stubBlocks{})
 	job := testJob(t, blockchainID, 1000, nil)
@@ -664,17 +569,7 @@ func assertPermanent(t *testing.T, err error, code string) {
 	}
 }
 
-// TestTheAddressIndexMustBeOnThisDeploymentsNetwork covers the R1 clause that
-// names Signet explicitly.
-//
-// NewEsploraDiscovery("") falls back to the public MAINNET endpoint, so a signet
-// deployment that never set BITCOIN_ESPLORA_URL asks mainnet about a signet
-// address. Mainnet answers honestly: no such history. The walk is short, the
-// confirmed count is zero, the completeness check passes, and the wallet is
-// marked history_sync_status='completed' with every coin it holds invisible —
-// no error, no retry, nothing to notice. Every other call this adapter makes
-// gives the same answer on both networks; the block hash is the one that does
-// not.
+// NewEsploraDiscovery("") means public mainnet, which answers a signet address with an empty history.
 func TestTheAddressIndexMustBeOnThisDeploymentsNetwork(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -685,8 +580,7 @@ func TestTheAddressIndexMustBeOnThisDeploymentsNetwork(t *testing.T) {
 		{
 			name: "another network's index",
 			arrange: func(d *stubDiscovery) {
-				// A real mainnet block hash at the same height as the signet
-				// block this deployment's node froze.
+				// Another network's block at the boundary height.
 				d.indexHash, d.indexHashSet = testHash(7), true
 			},
 			code: "history_bitcoin_index_network_mismatch",
@@ -727,8 +621,6 @@ func TestTheAddressIndexMustBeOnThisDeploymentsNetwork(t *testing.T) {
 			if page.Done || page.Payload != nil || page.OpaqueCursor != nil {
 				t.Fatalf("a refused page carried state: %+v", page)
 			}
-			// Refused BEFORE the walk: a walk against the wrong index is what
-			// produces the short page that marks the wallet complete.
 			if discovery.counts != 0 || len(discovery.calls) != 0 {
 				t.Fatalf("the walk ran against an unproven index: counts=%d walks=%d",
 					discovery.counts, len(discovery.calls))
@@ -737,8 +629,6 @@ func TestTheAddressIndexMustBeOnThisDeploymentsNetwork(t *testing.T) {
 	}
 }
 
-// TestTheIndexIdentityIsProvedOncePerJob keeps the check off the per-page path:
-// it is captured with the confirmed count, on the first page only.
 func TestTheIndexIdentityIsProvedOncePerJob(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{
 		{Transactions: []DiscoveredTransaction{{TxID: testHash(1), Height: 900, Confirmed: true}}},
@@ -764,17 +654,7 @@ func TestTheIndexIdentityIsProvedOncePerJob(t *testing.T) {
 	}
 }
 
-// TestADuplicatedRowCannotSatisfyTheIndexOwnCount is R1's uniqueness half.
-//
-// The completeness proof is a COUNT: the walk is complete when it has been
-// handed as many transactions as the index says the address has. A page that
-// overlaps the one before it — a reorg between requests, a provider that
-// resumes inclusively, a retried page — hands back rows already counted. If
-// those are counted again the walk reaches the index's own total while having
-// seen fewer transactions than the index claims, so the wallet is marked
-// 'completed' with real history missing, and every later balance, sweep and
-// withdrawal is computed from it. Nothing logs, because from the outside a
-// wallet with three transactions and a wallet with two look identical.
+// Completeness is a count, so a row re-served by an overlapping page must not be counted twice.
 func TestADuplicatedRowCannotSatisfyTheIndexOwnCount(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 3, tip: 2000, pages: []DiscoveryPage{
 		{
@@ -784,8 +664,7 @@ func TestADuplicatedRowCannotSatisfyTheIndexOwnCount(t *testing.T) {
 			},
 		},
 		{
-			// The provider re-serves the row the cursor was supposed to start
-			// below, then ends. Two unique transactions, three rows.
+			// Re-serves the row the cursor starts below, then ends: two unique transactions, three rows.
 			Transactions: []DiscoveredTransaction{
 				{TxID: testHash(2), Height: 900, Confirmed: true},
 			},
@@ -809,10 +688,6 @@ func TestADuplicatedRowCannotSatisfyTheIndexOwnCount(t *testing.T) {
 	}
 }
 
-// TestAWalkThatAscendsIsRefused closes the other overlap shape. A newest-first
-// walk descends; a page that returns to a height already passed is the index
-// re-serving an earlier window, and every row of it would be counted again at a
-// height the deduplication set no longer holds.
 func TestAWalkThatAscendsIsRefused(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 4, tip: 2000, pages: []DiscoveryPage{
 		{Transactions: []DiscoveredTransaction{
@@ -837,18 +712,6 @@ func TestAWalkThatAscendsIsRefused(t *testing.T) {
 	assertPermanent(t, err, "history_bitcoin_walk_ascended")
 }
 
-// TestTheIndexNetworkIsProvedBeforeAnythingIsReadFromIt is R3's ordering rule.
-//
-// NewEsploraDiscovery("") falls back to the public MAINNET endpoint, so a signet
-// deployment that forgets to set the URL asks mainnet about a signet address and
-// is told — correctly — that the address has no history. The walk then completes,
-// the wallet is marked history_sync_status='completed', and every coin it holds
-// is invisible forever, with no error anywhere and a green status page.
-//
-// The identity probe is what closes that, and only if it comes FIRST. An index
-// asked for an address's history before it has proved which network it serves
-// has already answered from the wrong one; proving it afterwards would refuse
-// the job while leaving the answer that was already read.
 func TestTheIndexNetworkIsProvedBeforeAnythingIsReadFromIt(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 0, tip: 2000, pages: []DiscoveryPage{{
 		Exhausted: true,
@@ -866,13 +729,10 @@ func TestTheIndexNetworkIsProvedBeforeAnythingIsReadFromIt(t *testing.T) {
 	}
 }
 
-// TestAWrongNetworkIndexIsRefusedBeforeTheAddressIsRead is the same rule from
-// the other side: when the identity does not match, the walk must stop without
-// having asked the index anything about the address at all.
 func TestAWrongNetworkIndexIsRefusedBeforeTheAddressIsRead(t *testing.T) {
 	discovery := &stubDiscovery{
 		claimed: 0, tip: 2000,
-		// A real block hash, from another network's chain at the same height.
+		// Another network's block at the same height.
 		indexHash: testHash(0xbe), indexHashSet: true,
 		pages: []DiscoveryPage{{Exhausted: true}},
 	}

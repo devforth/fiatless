@@ -18,9 +18,7 @@ import (
 
 const (
 	walletAddress = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
-	// A real counterparty, 0x41 followed by twenty 0x0d bytes. It used to be
-	// the burn address, which cannot sign and so cannot be a sender, and the
-	// decoder now refuses a zero sender as the EVM decoder always has.
+	// Not the burn address: it cannot sign, and the decoder refuses a zero sender.
 	otherAddress = "TBADRMJNrGMqCN8EC9FN5kBTqjgyzaXmpH"
 	thirdAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 	usdtContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
@@ -29,16 +27,12 @@ const (
 type stubDiscovery struct {
 	trx   map[int][]int64
 	token map[string]map[int][]int64
-	// trxTotal overrides the row count an honest endpoint would report. Nil
-	// means honest: every row the stub holds.
-	trxTotal *int64
-	// tokenTotal overrides the token walk's reported count the same way.
+	// trxTotal overrides the reported row count; nil reports every row the stub holds.
+	trxTotal   *int64
 	tokenTotal *int64
 	trxCalls   int
 	err        error
-	// cancel fires as the call fails, reproducing the production ordering: the
-	// worker shuts down WHILE the call is in flight, so what comes back is a
-	// truncated body rather than the cancellation itself.
+	// cancel fires as the call fails: shutdown mid-call returns a truncated body, not the cancellation.
 	cancel func()
 }
 
@@ -65,9 +59,7 @@ func (s *stubDiscovery) BlocksForToken(
 	return stubPage(pages[offset], limit, reportedTotal(pages, s.tokenTotal)), nil
 }
 
-// stubPage copies the rows: the adapter filters the returned slice in place, so
-// handing out the map's own backing array would corrupt the fixture for the
-// next page of the same walk.
+// Copies the rows: the adapter filters the returned slice in place.
 func stubPage(rows []int64, limit int, total int64) DiscoveryPage {
 	return DiscoveryPage{
 		Blocks: append([]int64(nil), rows...), Rows: len(rows),
@@ -75,8 +67,6 @@ func stubPage(rows []int64, limit int, total int64) DiscoveryPage {
 	}
 }
 
-// reportedTotal is what an endpoint that is telling the truth reports: every row
-// it holds across the whole walk.
 func reportedTotal(pages map[int][]int64, override *int64) int64 {
 	if override != nil {
 		return *override
@@ -88,8 +78,6 @@ func reportedTotal(pages map[int][]int64, override *int64) int64 {
 	return total
 }
 
-// stubBlocks records which positions were actually read, which is how the
-// boundary test proves nothing above H was even fetched.
 type stubBlocks struct {
 	blocks    map[uint64]scan.BlockEnvelope[chaintron.Observation]
 	requested []uint64
@@ -170,15 +158,7 @@ func newTestAdapter(
 	return adapter, blockchainID
 }
 
-// TestBlocksAboveTheBoundaryAreNeverRead is the property the whole bounded
-// design rests on.
-//
-// Live scanning owns everything from H+1. If history imported a block above H
-// the same transaction would be written by both lanes; the writer would dedupe
-// the event, but the import would have read a block whose contents live
-// scanning is still responsible for reconciling through reorgs. The boundary is
-// applied on the block NUMBER, never through Tronscan's millisecond filter,
-// because a timestamp range cannot express "at or below block H".
+// The boundary is applied on block NUMBER: a millisecond range cannot express "at or below block H".
 func TestBlocksAboveTheBoundaryAreNeverRead(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900, 1200}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
@@ -201,9 +181,6 @@ func TestBlocksAboveTheBoundaryAreNeverRead(t *testing.T) {
 	}
 }
 
-// TestOnlyThisWalletsTransactionsAreImported. A Tron block carries everyone's
-// transactions, so without this filter a backfill for one deposit address would
-// import the whole chain into the ledger.
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
@@ -229,7 +206,6 @@ func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 		t.Fatalf("imported %d transactions, want only this wallet's 1",
 			len(batch.Transactions))
 	}
-	// And it really is the wallet's, not merely the first one in the block.
 	touched := false
 	for _, event := range batch.Transactions[0].Events {
 		for _, effect := range event.Effects {
@@ -243,17 +219,11 @@ func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	}
 }
 
-// TestTheCursorWalksTRXThenEveryToken. Nothing else advances the phase, so a
-// cursor that stalled would leave token history unimported while the job
-// reported success — the wallet would be marked synchronised having read only
-// its TRX.
 func TestTheCursorWalksTRXThenEveryToken(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}
 	adapter, blockchainID := newTestAdapter(t, discovery, blocks, []string{usdtContract})
 
-	// TRX is exhausted immediately, so the cursor must move to the token phase
-	// rather than terminating.
 	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
 	if err != nil {
 		t.Fatalf("first fetch: %v", err)
@@ -270,7 +240,6 @@ func TestTheCursorWalksTRXThenEveryToken(t *testing.T) {
 		t.Fatalf("cursor phase = %q, want %q", state.Phase, phaseTRC20)
 	}
 
-	// The token phase then exhausts and the walk terminates.
 	final, err := adapter.FetchPage(
 		context.Background(), testJob(t, blockchainID, 1000, page.OpaqueCursor))
 	if err != nil {
@@ -281,9 +250,6 @@ func TestTheCursorWalksTRXThenEveryToken(t *testing.T) {
 	}
 }
 
-// TestAWalletWithNoTokensStillTerminates. An allowlist with no TRC-20 assets is
-// an ordinary configuration, and a walk that could not terminate would retry
-// until it exhausted its attempt budget and failed a healthy wallet.
 func TestAWalletWithNoTokensStillTerminates(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t,
 		&stubDiscovery{trx: map[int][]int64{}},
@@ -298,9 +264,6 @@ func TestAWalletWithNoTokensStillTerminates(t *testing.T) {
 	}
 }
 
-// TestABoundaryFromAnotherChainIsRefused. A boundary frozen by a different
-// scanner carries a position from a different height space; importing against
-// it would apply an unrelated ceiling.
 func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t,
 		&stubDiscovery{}, &stubBlocks{}, nil)
@@ -322,8 +285,6 @@ func TestABoundaryFromAnotherChainIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnAllowlistDriftIsRefused. The job froze a revision; a snapshot from a
-// different one describes assets this boundary was never computed against.
 func TestAnAllowlistDriftIsRefused(t *testing.T) {
 	blockchainID := uuid.New()
 	decoder, err := chaintron.NewDecoder(
@@ -343,16 +304,7 @@ func TestAnAllowlistDriftIsRefused(t *testing.T) {
 	}
 }
 
-// TestATruncatedTronscanWalkCannotCompleteAWallet is the completeness proof for
-// this chain, and it is what the short-page heuristic alone cannot give.
-//
-// Tronscan ends a walk by returning fewer rows than were asked for. That is also
-// what it returns when it truncates — its `start` offset is capped, and any
-// proxy in front of it can answer with less than it holds — so "the address has
-// no older transfers" and "you were cut off" arrive identically. Believing the
-// wrong one writes history_sync_status='completed' permanently: nothing re-runs
-// a completed job, and every consolidation query reads the flag as proof the
-// address was read to its beginning.
+// A capped start offset or a proxy also ends a walk with a short page; only Tronscan's total contradicts it.
 func TestATruncatedTronscanWalkCannotCompleteAWallet(t *testing.T) {
 	total := int64(500)
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}, trxTotal: &total}
@@ -377,10 +329,7 @@ func TestATruncatedTronscanWalkCannotCompleteAWallet(t *testing.T) {
 	}
 }
 
-// TestASilentRowCountCannotCompleteAWallet. An endpoint that returned rows but
-// reported no total has told us nothing about how many there were, and "told us
-// nothing" must not read as "told us it was fine" — that is the same fail-open
-// the XRPL lane refuses for a missing searched range.
+// Rows with no total prove nothing, and "nothing" must not read as "fine".
 func TestASilentRowCountCannotCompleteAWallet(t *testing.T) {
 	silent := int64(0)
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}, trxTotal: &silent}
@@ -397,11 +346,7 @@ func TestASilentRowCountCannotCompleteAWallet(t *testing.T) {
 	}
 }
 
-// TestAMultiPageWalkIsMeasuredFromItsOffset. The coverage check compares the row
-// the walk REACHED against the reported total, and the walk's position is the
-// cursor offset plus this page's rows — not this page's rows alone, and not the
-// blocks kept after boundary filtering. Getting either wrong turns every healthy
-// multi-page wallet into a permanent failure an operator has to resume by hand.
+// The walk's position is offset plus this page's rows, not this page alone nor the kept blocks.
 func TestAMultiPageWalkIsMeasuredFromItsOffset(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {900, 901}, 2: {902}}}
 	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{}, nil)
@@ -435,10 +380,7 @@ func transferObservation(from, to, valueSun string) chaintron.Observation {
 	}
 }
 
-// TestAdvanceCursorFullPageAdvancesByPageSize pins the offset arithmetic to
-// Tronscan's actual pagination contract: `start` is a ROW offset, so consuming
-// a full page moves it by the page size. This was `Offset++`, which re-read 49
-// of every 50 rows on each request.
+// start is a ROW offset, so a full page moves it by the page size.
 func TestAdvanceCursorFullPageAdvancesByPageSize(t *testing.T) {
 	next, done := advanceCursor(cursor{Phase: phaseTRX, Offset: 100}, 3, 50, false)
 	if done {
@@ -451,7 +393,6 @@ func TestAdvanceCursorFullPageAdvancesByPageSize(t *testing.T) {
 		t.Fatalf("a full page must not change phase: got %+v", next)
 	}
 
-	// Exhaustion still rolls phases with a reset offset.
 	next, done = advanceCursor(cursor{Phase: phaseTRX, Offset: 150}, 1, 50, true)
 	if done || next.Phase != phaseTRC20 || next.AssetIndex != 0 || next.Offset != 0 {
 		t.Fatalf("TRX exhaustion should enter TRC20 at offset 0: got %+v done=%v", next, done)

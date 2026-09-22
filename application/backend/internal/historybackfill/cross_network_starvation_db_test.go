@@ -15,45 +15,18 @@ import (
 	"gorm.io/datatypes"
 )
 
-// TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass is the last
-// unreached corner of R1's starvation clause: "across all five families".
-//
-// Every starvation test in this package passes ONE network —
-// []uuid.UUID{fixture.blockchainID} — so all of them prove only that a poisoned
-// wallet cannot starve its own network's later wallets. But the parameter is a
-// LIST, and it is a list because a single pass genuinely spans several networks:
-// EVM enrols Ethereum, BSC and every dynamically configured network through one
-// recurring task, with one budget between them.
-//
-// So the reachable failure is a poisoned wallet on ONE network holding up wallets
-// on the OTHERS. It is worse than the single-network case in exactly the way that
-// matters: the operator investigating the poisoned wallet is looking at Ethereum,
-// while the wallets going unenrolled are on BSC, and nothing connects the two.
-// Every consolidation query requires history_sync_status = 'completed', so those
-// BSC wallets are unsweepable, and there is no error on their network to find.
-//
-// The pass must therefore report the poison AND enrol the other network's wallet
-// in the same pass. A pass that returned at the first error would do neither.
 func TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	second := fixture.secondNetwork(t)
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-time.Hour)
 
-	// Oldest, so a created_at-ordered scan reaches it FIRST and the healthy wallet
-	// on the other network is genuinely behind it. Poisoned exactly as the
-	// single-network test poisons: it requests an asset admitted at allowlist
-	// revision 2 while its live checkpoint is still at 1 — a per-wallet, retryable
-	// reason that persists pass after pass.
+	// Oldest, so the scan reaches it first; its revision-2 asset is a retryable failure that persists.
 	poisoned := fixture.seedWallet(t, "poisoned-network-a", base, 0)
 	requestRevisionTwoAsset(t, fixture, poisoned)
 
-	// A healthy wallet on the OTHER network, created after the poison.
 	healthy := fixture.seedWalletOn(t, second, "healthy-network-b", base.Add(time.Second), 1)
 
-	// One enqueuer holding a plan for BOTH networks, which is what a multi-network
-	// family composes. NewActivationEnqueuer is variadic and keyed by blockchain
-	// id precisely so one pass can serve several networks.
 	enqueuer, err := historybackfill.NewActivationEnqueuer(
 		historybackfill.EVMActivationPlan(fixture.blockchainID, time.Minute, 4),
 		historybackfill.EVMActivationPlan(second.blockchainID, time.Minute, 4),
@@ -79,28 +52,18 @@ func TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass(t *testing.T) 
 			"with no error on its own network to find", state)
 	}
 
-	// And the poison really is the persistent kind, on its own network. A wallet
-	// that left the pending set would not be testing starvation at all.
 	if state := fixture.state(t, poisoned); state.SyncStatus != "pending" || state.Attempts != 1 {
 		t.Fatalf("poisoned wallet after one pass = %#v, want pending with 1 attempt", state)
 	}
 }
 
-// enrollmentNetwork is the per-network half of enrollmentFixture: what a second
-// network needs before a wallet on it can be enrolled.
 type enrollmentNetwork struct {
 	blockchainID uuid.UUID
 	assetID      uuid.UUID
 	metaID       uuid.UUID
 }
 
-// secondNetwork seeds ANOTHER healthy network into the same database, so a single
-// enrollment pass can span two of them.
-//
-// It mirrors newEnrollmentFixture's network exactly — active native asset,
-// activated allowlist revision 1, a fresh live checkpoint — because the point of
-// the test is that this network is healthy and its wallets are still not enrolled.
-// A second network that failed for its own reasons would prove nothing.
+// secondNetwork must stay healthy: a network failing for its own reasons would prove nothing.
 func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 	t.Helper()
 	now := time.Now().UTC()
@@ -156,8 +119,6 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 	return enrollmentNetwork{blockchainID: blockchainID, assetID: assetID, metaID: metaID}
 }
 
-// seedWalletOn is seedWallet against a network the caller names rather than the
-// fixture's first one.
 func (f *enrollmentFixture) seedWalletOn(
 	t *testing.T, network enrollmentNetwork,
 	label string, createdAt time.Time, assetRevision int64,

@@ -81,10 +81,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 		}
 	}
 	if job.Stream == StreamTokenTx {
-		// A token-only job still needs the immutable native asset scale to carry
-		// the parent transaction's receipt-proven fee. The native asset is a
-		// structural decoding dependency, not an extra requested deposit asset;
-		// its identity is pinned by the same immutable allowlist revision.
+		// Token jobs need the native asset for the transaction fee; it is not a requested deposit asset.
 		var nativeRows []historybackfill.HistoryAssetRow
 		if err := l.db.WithContext(ctx).Raw(`
 			SELECT asset.id AS chain_asset_id, revision.revision AS allowlist_revision,

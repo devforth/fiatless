@@ -10,19 +10,15 @@ import (
 	"fiatless/internal/models"
 )
 
-// ActivationPlan enqueues Tron's single history stream inside the
-// wallet-allocation transaction. Its (provider, stream) must equal the
-// adapter's Key() exactly: a row no adapter serves is never claimed and the
-// wallet stays 'pending' forever with no error. One stream carries both
-// standards, which is what freezes the contracts token discovery walks.
+// Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.
 func ActivationPlan(
 	blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int,
 ) historybackfill.ActivationPlan {
 	return historybackfill.ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: chaintron.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
-		// Tronscan reports a row count the walk is held to (verifyWalkCoverage),
-		// so an address with no floor -- the treasury -- can be certified.
+		// A walk is checked against Tronscan's row count (TRC-20: only its 10,000-row
+		// ceiling), so an address without a floor can be certified.
 		CertifiesPreexistingAddresses: true,
 		Streams: []historybackfill.StreamPlan{
 			{

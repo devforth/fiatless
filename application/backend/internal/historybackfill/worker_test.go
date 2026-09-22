@@ -244,22 +244,7 @@ func TestConfigValidationAndRetryDelay(t *testing.T) {
 		t.Fatal("heartbeat equal to lease was accepted")
 	}
 
-	// The lease must outlast a whole heartbeat gap PLUS the budget an attempt
-	// spends recording its outcome, and neither existing check sees that sum.
-	//
-	// The window is real: the worker's last successful heartbeat can be one
-	// HeartbeatPeriod old when the attempt ends, and the failure and deadline
-	// paths then write on a detached context bounded by ShutdownBudget. If the
-	// lease expires inside that write, Claim re-takes the row on
-	// `status = 'running' AND lease_expires_at <= now` for another replica while
-	// this one is still writing — and the outcome write is itself lease-fenced,
-	// so it silently matches no row and the attempt is never recorded. That is
-	// the same unbounded-retry shape ebf92c8 fixed on the heartbeat path,
-	// reached through configuration instead.
-	//
-	// Each value below is individually legal against the shipped defaults —
-	// 40s < 45s lease, 5s < 45s lease — which is exactly why the sum needs its
-	// own check.
+	// Each value is legal alone; only the heartbeat + shutdown sum can let the lease lapse mid-write.
 	margin := DefaultConfig()
 	margin.HeartbeatPeriod = margin.LeaseDuration - margin.ShutdownBudget
 	if err := margin.Validate(); err == nil {
@@ -267,8 +252,7 @@ func TestConfigValidationAndRetryDelay(t *testing.T) {
 			"can expire while an attempt is still recording its outcome",
 			margin.HeartbeatPeriod, margin.ShutdownBudget, margin.LeaseDuration)
 	}
-	// One nanosecond of margin is enough to be well-formed. The guard must bound
-	// the sum, not impose a taste in ratios.
+	// One nanosecond of margin suffices: the guard bounds the sum, not a ratio.
 	margin.HeartbeatPeriod -= time.Nanosecond
 	if err := margin.Validate(); err != nil {
 		t.Fatalf("a lease that outlasts heartbeat + shutdown by 1ns was refused: %v", err)
@@ -853,10 +837,7 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 	})
 
 	t.Run("during adapter", func(t *testing.T) {
-		// A cancelled attempt IS an attempt. It used to return without writing
-		// anything, so the row kept its old attempt_count, the lease expired,
-		// another replica claimed it and the same cancellation produced the same
-		// nothing — a job retried without limit that reaches no terminal state.
+		// A cancelled attempt is still charged, or the job retries forever.
 		store := &fakeStore{}
 		started := make(chan struct{})
 		adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
@@ -903,9 +884,7 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 	})
 
 	t.Run("after adapter failed", func(t *testing.T) {
-		// Cancellation immediately AFTER the attempt boundary must record the
-		// adapter's own failure, not relabel it as a cancellation, and still
-		// consume exactly one attempt.
+		// Cancelled after the adapter failed: record its own failure, not a cancellation.
 		store := &fakeStore{}
 		adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
 			return Page{}, &SafeError{
@@ -941,14 +920,6 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 	})
 }
 
-// TestAttemptCannotOutliveItsTaskDeadline is the ordering rule R1 requires:
-// history task timeout > attempt timeout + shutdown/lease safety budget.
-//
-// Four chains shipped a 120s history task timeout against the 10m default
-// attempt timeout, so the task deadline always won and killed the attempt in
-// the one state that recorded nothing. The attempt is now clamped inside the
-// deadline with the shutdown budget left over, so the task context always
-// outlives the attempt and the failure record is what gets written.
 func TestAttemptCannotOutliveItsTaskDeadline(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
@@ -996,15 +967,7 @@ func TestAttemptCannotOutliveItsTaskDeadline(t *testing.T) {
 	}
 }
 
-// TestTaskDeadlineTooShortForTheBudgetRefusesBeforeAnyAttempt keeps the other
-// end honest: a deadline with no room to record an outcome must not start an
-// attempt it cannot account for — and must not take a lease on the row either.
-//
-// The refusal used to run AFTER Claim. The job was then held by a worker that
-// returned without writing anything: attempt_count unchanged, lease held until
-// it expired, and the next replica repeated it. That is the same "retried
-// without limit, never terminal" state the clamp exists to remove, reached
-// through the guard instead of around it.
+// The refusal must come before Claim too, or the lease is held with nothing recorded.
 func TestTaskDeadlineTooShortForTheBudgetRefusesBeforeAnyAttempt(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
@@ -1038,14 +1001,6 @@ func TestTaskDeadlineTooShortForTheBudgetRefusesBeforeAnyAttempt(t *testing.T) {
 	assertNoTerminalMutation(t, store)
 }
 
-// TestCancellationAfterASuccessfulPageCommitsItOnTheShutdownBudget is the other
-// half of the cancellation contract.
-//
-// Cancellation arriving a moment after the adapter returned a complete page is
-// not an attempt failure. Recording one threw away work the provider had
-// already been paid for, charged the attempt for it, and left the cursor where
-// it was, so the next replica re-read the same page — for as long as the
-// process kept being asked to stop.
 func TestCancellationAfterASuccessfulPageCommitsItOnTheShutdownBudget(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
@@ -1053,7 +1008,6 @@ func TestCancellationAfterASuccessfulPageCommitsItOnTheShutdownBudget(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
-		// The page is complete; the process is asked to stop immediately after.
 		page := Page{OpaqueCursor: json.RawMessage(`{"page":1}`), Payload: canonical.Batch{}, Done: false}
 		cancel()
 		return page, nil
@@ -1091,24 +1045,12 @@ func TestCancellationAfterASuccessfulPageCommitsItOnTheShutdownBudget(t *testing
 	}
 }
 
-// TestTheAttemptDeadlineDoesNotDiscardAPageTheAdapterAlreadyImported is the
-// same contract on the other deadline.
-//
-// The parent cancellation and the attempt timeout are different clocks, and the
-// cancelled path was the only one taught that a returned page is not a failure.
-// A page handed back as the ATTEMPT deadline elapsed was still recorded as
-// history_backfill_timeout: the import was thrown away, the attempt was charged
-// for it, and the cursor stayed put. The clamp in attemptContext makes this the
-// common case rather than a rare one — four chains now run every attempt right
-// up against a task deadline five seconds away, instead of under a ten-minute
-// timeout that essentially never fired.
 func TestTheAttemptDeadlineDoesNotDiscardAPageTheAdapterAlreadyImported(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
 	store := &fakeStore{}
 	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
-		// The provider answered; the attempt deadline passes while the page is
-		// being handed back.
+		// The attempt deadline passes while the page is being handed back.
 		time.Sleep(60 * time.Millisecond)
 		return Page{OpaqueCursor: json.RawMessage(`{"page":1}`), Payload: canonical.Batch{}, Done: false}, nil
 	}}
@@ -1142,12 +1084,6 @@ func TestTheAttemptDeadlineDoesNotDiscardAPageTheAdapterAlreadyImported(t *testi
 	}
 }
 
-// TestDisabledWorkerIsRefusedBeforeItExists pins the U0 containment
-// (docs/V1-DEFINITION-OF-DONE.md): a disabled history worker cannot be
-// constructed, so no chain can compose an ActivationEnqueuer beside a drain
-// that no-ops. Asserting on the constructor rather than on RunOnce is the
-// point — a worker that exists and declines work is the silent state this
-// refusal removes.
 func TestDisabledWorkerIsRefusedBeforeItExists(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
@@ -1174,8 +1110,6 @@ func TestDisabledWorkerIsRefusedBeforeItExists(t *testing.T) {
 		}
 	}
 
-	// The same configuration with the worker on still composes and drains, so
-	// the refusal is a gate and not a wall.
 	config.Enabled = true
 	worker = newTestWorker(t, &fakeStore{}, config, &fakeAdapter{key: key})
 	if err := worker.ProcessNext(context.Background()); err != nil {
@@ -1193,15 +1127,6 @@ func assertNoTerminalMutation(t *testing.T, store *fakeStore) {
 	}
 }
 
-// TestTimedOutAttemptRecordsItsOutcomeThroughShutdown covers the deadline half
-// of the same contract the cancelled branch proves.
-//
-// A timed-out attempt is when the parent is CLOSEST to expiring — the attempt
-// deadline is the task deadline minus the shutdown budget whenever the task
-// bounded it — so writing the outcome on the parent means a stop signal landing
-// mid-write loses the only evidence the attempt happened. attempt_count stays
-// where it was, the lease expires, the next replica repeats the same timeout,
-// and the job is retried without limit while never reaching a terminal state.
 func TestTimedOutAttemptRecordsItsOutcomeThroughShutdown(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
@@ -1250,29 +1175,11 @@ func TestTimedOutAttemptRecordsItsOutcomeThroughShutdown(t *testing.T) {
 	}
 }
 
-// TestAHeartbeatFailureStillConsumesItsAttempt closes the third way a cycle
-// could end without paying for itself.
-//
-// callFailure records an outcome for a cancelled attempt and for a timed-out
-// one. It is never reached when the HEARTBEAT fails: RunOnce returns the
-// heartbeat error before it, so attempt_count does not move. The claim query
-// then re-takes the row on `status='running' AND lease_expires_at <= now`,
-// bumping delivery_count and leaving attempt_count alone, while gating on
-// `attempt_count < max_attempts`. The job is therefore retried without limit
-// and the wallet stays at history_sync_status='pending' — which every
-// consolidation query requires to be 'completed', so the chain sweeps nothing
-// and reports itself healthy. That is the exact state R1 exists to remove.
-//
-// A LOST lease is the one heartbeat failure that must still write nothing:
-// another replica owns the row, and two workers recording outcomes for one job
-// is worse than none. TestHeartbeatLeaseLossCancelsAdapterWithoutMutation pins
-// that half, and this test must not weaken it.
 func TestAHeartbeatFailureStillConsumesItsAttempt(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
 	store := &fakeStore{}
-	// Not a lease loss: the database was briefly unreachable while the lease was
-	// still ours. The attempt happened and must be paid for.
+	// Not a lease loss: the lease was still ours, so the attempt must be paid for.
 	transportFailure := errors.New("heartbeat transport failure")
 	store.heartbeatFn = func(context.Context, Job, time.Duration) error {
 		return transportFailure

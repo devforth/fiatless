@@ -13,9 +13,6 @@ import (
 	"fiatless/internal/models"
 )
 
-// SQLAssetLoader reads the assets frozen with the job, never the live
-// allowlist: an asset admitted mid-import must not widen a walk whose
-// boundary was frozen for the older revision.
 type SQLAssetLoader struct {
 	db *gorm.DB
 }
@@ -54,9 +51,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 			if err := json.Unmarshal(row.Identity, &identity); err != nil {
 				return AssetSnapshot{}, errors.New("Tron token asset identity is invalid")
 			}
-			// Round-tripped through the canonical constructor rather than trusted:
-			// a contract that does not re-derive to its own key would send
-			// discovery to the wrong address.
+			// Round-tripped, not trusted: a contract that does not re-derive to its key would misdirect discovery.
 			canonicalAsset, err := assets.NewTronTRC20(identity.ContractAddress)
 			if err != nil {
 				return AssetSnapshot{}, fmt.Errorf("Tron token asset identity is invalid: %w", err)

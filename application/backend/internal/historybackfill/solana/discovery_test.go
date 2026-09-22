@@ -39,13 +39,7 @@ func mustSignature(t *testing.T, seed byte) solanago.Signature {
 	return parsed
 }
 
-// TestDiscoveryResumesFromTheOldestSignatureOnThePage is where the newest-first
-// bug actually lives.
-//
-// getSignaturesForAddress returns newest first and `before` means "start below
-// this". Naming the newest entry as the resume point asks the node for the page
-// that was just read — forever, on every delivery, so the walk never reaches the
-// history it was created to import and the job never terminates.
+// Newest first and before means "start below": resuming from the newest re-reads the same page forever.
 func TestDiscoveryResumesFromTheOldestSignatureOnThePage(t *testing.T) {
 	newest, middle, oldest := mustSignature(t, 0x71), mustSignature(t, 0x72), mustSignature(t, 0x73)
 	index := &recordingIndex{entries: []*solanarpc.TransactionSignature{
@@ -92,9 +86,6 @@ func TestDiscoveryResumesFromTheOldestSignatureOnThePage(t *testing.T) {
 	}
 }
 
-// TestDiscoveryRefusesAnEmptySignature. A zero signature cannot become the
-// resume point; a page ending on one would leave `before` unset and the walk
-// would re-read the head of the index until the attempt budget ran out.
 func TestDiscoveryRefusesAnEmptySignature(t *testing.T) {
 	index := &recordingIndex{entries: []*solanarpc.TransactionSignature{
 		{Signature: mustSignature(t, 0x74), Slot: 300},
@@ -110,9 +101,6 @@ func TestDiscoveryRefusesAnEmptySignature(t *testing.T) {
 	}
 }
 
-// TestDiscoveryRefusesANonBase58Address. A wallet address the node cannot parse
-// would otherwise be walked as "no history at all", which is indistinguishable
-// from a wallet that has never been used.
 func TestDiscoveryRefusesANonBase58Address(t *testing.T) {
 	discovery, err := NewNodeDiscovery(&recordingIndex{})
 	if err != nil {

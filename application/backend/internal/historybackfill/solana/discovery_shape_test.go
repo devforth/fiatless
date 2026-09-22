@@ -5,36 +5,13 @@ import (
 	"testing"
 )
 
-// TestDiscoveryCarriesNoMoneyValue keeps indexer discovery PROVISIONAL by making
-// it structurally incapable of being anything else.
-//
-// # What the split is
-//
-// getSignaturesForAddress answers one question: which slots has this address
-// appeared in. The node then supplies what those slots contain, through the live
-// scanner's own decode path — so history and live agree by construction rather
-// than by comparison. An index that lies about an amount cannot be believed here
-// because it is never asked for one.
-//
-// # Why a type test rather than a behaviour test
-//
-// The other families pin this with fixtures that feed the adapter a lying index
-// and assert the node's values win. Here there is nothing to lie WITH: the page
-// carries positions and paging state, and a money value has nowhere to sit.
-//
-// That is the stronger guarantee, but it is one edit away from being lost. A
-// field added here in good faith — "the index already told us the amount, why
-// re-read it" — would make fabrication expressible, and every existing test
-// would still pass because none of them would use it. This fails instead, and
-// the failure explains what to do.
+// Discovery types must have nowhere to carry money: the node supplies what a slot contains.
 func TestDiscoveryCarriesNoMoneyValue(t *testing.T) {
 	assertOnlyPositionAndPagingFields(t, reflect.TypeOf(DiscoveryPage{}), map[string]bool{
 		"Slots": true, "Next": true, "Exhausted": true,
 	})
 }
 
-// assertOnlyPositionAndPagingFields fails when a discovery type grows a field
-// the allowlist does not name.
 func assertOnlyPositionAndPagingFields(
 	t *testing.T, discovered reflect.Type, allowed map[string]bool,
 ) {

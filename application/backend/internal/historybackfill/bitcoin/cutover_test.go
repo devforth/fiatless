@@ -15,64 +15,27 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// TestTheCutoverHeightItselfIsImported closes R1's H/H+1 cutover cell for
-// Bitcoin.
-//
-// Enrollment freezes the upper boundary at `checkpoint.NextPosition - 1`
-// (activation.go enqueueHistory) — H, the last block the live scanner has
-// COMMITTED. History owns everything up to and including H; live owns H+1
-// onward. The seam is one comparison, adapter.go:425:
-//
-//	if transaction.Height <= boundary.Position
-//
-// Weakened to `<`, height H is imported by NOBODY: history stops below it and the
-// live scanner has already passed it. The deposit that landed in the cutover block
-// is silently and permanently uncredited — and on Bitcoin that also means its
-// OUTPOINT is never created, so the coin is not merely missing from the balance,
-// it is unspendable by the sweep that would consolidate it. The job still
-// completes and history_sync_status still becomes 'completed', which every
-// consolidation query trusts.
-//
-// No fixture in this package placed a transaction AT the boundary before this one:
-// the heights in use are 0, 700, 800, 900, 950, 1400 and 1500 against a boundary
-// of 1000, so `<=` compared equal to `<` on all of them.
-//
-// The two deposits carry DIFFERENT amounts on purpose. With equal amounts,
-// importing the wrong height of the adjacent pair totals the same as importing the
-// right one, and the assertion could not tell a working boundary from one shifted
-// by exactly one block.
+// History owns H inclusive, live H+1 on; weakened to <, the cutover block is imported by nobody.
+// The two deposits differ in value so an off-by-one in either direction changes the total.
 func TestTheCutoverHeightItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
 	depositWalletID := seedQueuedDepositWallet(t, db, networkID, assetID)
 
 	const cutoverHeight, liveHeight uint64 = 1000, 1001
-	// The shared seedLiveCheckpoint freezes testHash(9) as the boundary's hash,
-	// which is not the hash blockWith gives height 1000. Since this is the one
-	// test whose imported block IS the boundary, the two have to agree: otherwise
-	// the checkpoint claims height 1000 hashes to one value while the block row
-	// history writes for that same height carries another, and the fixture would
-	// be proving the boundary against a chain that does not exist.
-	// % 256 spelled out because blockWith truncates the height to a byte for its
-	// hash seed, and 1000 does not fit one.
+	// The imported block IS the boundary, so the checkpoint must carry blockWith's hash for it;
+	// blockWith seeds that hash with the height truncated to a byte, hence % 256.
 	boundaryHash := testHash(byte(cutoverHeight % 256))
 	seedCutoverCheckpoint(t, db, networkID, int64(cutoverHeight), boundaryHash)
 
-	// Ownership links first: an effect written before them is dropped, and the
-	// credit assertion below would then read zero for the wrong reason.
+	// Ownership links first: an effect written before them is dropped.
 	activateDepositWallet(t, db, networkID, depositWalletID)
 
-	// 700,000 sat at H; 300,000 at H+1. Every wrong outcome gets a distinct total:
-	// 0 for neither, 0.007 for H only, 0.003 for H+1 only, 0.01 for both.
 	atBoundary := deposit(cutoverHeight, 1, 700_000)
 	aboveBoundary := deposit(liveHeight, 2, 300_000)
 
-	// One page offering both. Esplora's address walk is not bounded by height at
-	// all — it returns the address's confirmed transactions newest first — so the
-	// clamp is the ONLY thing keeping history out of live's range, not defence in
-	// depth against a misbehaving provider. `claimed` is 2 because Enumerated
-	// counts a discovered row before the clamp sees it (adapter.go:424), so
-	// dropping the above-boundary row must not look like a short walk.
+	// Esplora's walk has no height bound, so the clamp alone keeps history out of live's range.
+	// claimed is 2 because Enumerated counts a row before the clamp drops it.
 	discovery := &stubDiscovery{
 		claimed: 2, tip: 2000,
 		indexHash: boundaryHash, indexHashSet: true,
@@ -126,9 +89,7 @@ func TestTheCutoverHeightItselfIsImported(t *testing.T) {
 		t.Fatalf("canonical rows = %+v, want exactly one transaction with effects", counts)
 	}
 
-	// The block above the boundary was not even FETCHED, which is the stronger
-	// property: the clamp holds before the node is asked, so a live lane that has
-	// not yet committed H+1 is never raced for it.
+	// The clamp holds before the node is asked: H+1 must not even be fetched.
 	var readCutover bool
 	for _, position := range blocks.requested {
 		if position == liveHeight {
@@ -145,9 +106,6 @@ func TestTheCutoverHeightItselfIsImported(t *testing.T) {
 	}
 }
 
-// seedCutoverCheckpoint is seedLiveCheckpoint with the boundary's block hash
-// under the caller's control, so a test whose imported block IS the boundary can
-// keep the checkpoint and the chain consistent with each other.
 func seedCutoverCheckpoint(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, position int64, bareHash string,
 ) {

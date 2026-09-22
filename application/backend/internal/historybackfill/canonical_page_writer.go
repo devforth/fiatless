@@ -14,10 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// CanonicalPageWriter is the production PageWriter composition seam. It keeps
-// the canonical rows in the history store's payload+cursor transaction and
-// persists only typed content-conflict evidence after that transaction rolls
-// back through PageRollbackHandler.
 type CanonicalPageWriter struct {
 	writer *canonical.Writer
 }
@@ -49,9 +45,7 @@ func (w *CanonicalPageWriter) WriteHistoryPage(
 	return err
 }
 
-// HandleHistoryPageRollback ignores all ordinary adapter/store errors. A
-// canonical content conflict is persisted only after SQLStore has rolled back
-// both monetary rows and cursor progress.
+// Called after the page transaction rolled back, so the conflict evidence outlives it.
 func (w *CanonicalPageWriter) HandleHistoryPageRollback(
 	ctx context.Context,
 	job Job,

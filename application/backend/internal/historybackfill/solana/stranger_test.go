@@ -22,9 +22,6 @@ func slotWith(observations ...chainsolana.Observation) *stubBlocks {
 	}}
 }
 
-// TestAStrangersMalformedObservationDoesNotFailTheWallet: a slot named for
-// this wallet carries everyone's transactions, and one stranger's undecodable
-// transaction used to fail the wallet permanently.
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	stranger := transferObservation(900, otherAddress, thirdAddress, 0x22)
 	stranger.PostBalances = stranger.PostBalances[:1]
@@ -44,8 +41,6 @@ func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	}
 }
 
-// TestAMalformedObservationNamingTheWalletFailsPermanently: the skip must not
-// swallow this wallet's own undecodable transaction.
 func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	broken := transferObservation(900, otherAddress, walletAddress, 0x21)
 	broken.PostBalances = broken.PostBalances[:1]
@@ -61,10 +56,6 @@ func TestAMalformedObservationNamingTheWalletFailsPermanently(t *testing.T) {
 	}
 }
 
-// TestObservationNamesTheWalletOrItsTokenAccounts pins the raw relevance check
-// to every place the decoder could attribute an effect: an account key, a
-// token balance owner, and the associated token account the SPL walk is keyed
-// on — whose owner old ledger data omits.
 func TestObservationNamesTheWalletOrItsTokenAccounts(t *testing.T) {
 	tokenAccount, err := solanaoutbound.AssociatedTokenAccount(walletAddress, usdcMint)
 	if err != nil {
