@@ -105,16 +105,37 @@ func TestTronSigningRefusesIncompleteEvidence(t *testing.T) {
 		ProviderID:   "trongrid",
 	}
 
-	for name, mutate := range map[string]func(*TronSigningInput){
-		"no key reference": func(in *TronSigningInput) { in.KeyReference = "" },
-		"no key version":   func(in *TronSigningInput) { in.KeyVersion = "" },
-		"no provider":      func(in *TronSigningInput) { in.ProviderID = "" },
-		"bad provider":     func(in *TronSigningInput) { in.ProviderID = "Tron Grid" },
+	for _, test := range []struct {
+		name   string
+		mutate func(*TronSigningInput)
+		want   string
+	}{
+		{
+			name:   "no key reference",
+			mutate: func(in *TronSigningInput) { in.KeyReference = "" },
+			want:   "Tron sweep signing requires a key reference and version",
+		},
+		{
+			name:   "no key version",
+			mutate: func(in *TronSigningInput) { in.KeyVersion = "" },
+			want:   "Tron sweep signing requires a key reference and version",
+		},
+		{
+			name:   "no provider",
+			mutate: func(in *TronSigningInput) { in.ProviderID = "" },
+			want:   "Tron sweep signing requires a valid provider id",
+		},
+		{
+			name:   "bad provider",
+			mutate: func(in *TronSigningInput) { in.ProviderID = "Tron Grid" },
+			want:   "Tron sweep signing requires a valid provider id",
+		},
 	} {
 		input := base
-		mutate(&input)
-		if err := validTronSigningInput(input, execution); err == nil {
-			t.Fatalf("%s was accepted", name)
+		test.mutate(&input)
+		err := validTronSigningInput(input, execution)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 		}
 	}
 }
@@ -166,8 +187,11 @@ func TestIdentityMarshalRefusesAMissingKey(t *testing.T) {
 			"from_address":     tronSigningTestTreasury,
 		}
 		delete(document, missing)
-		if err := requireTronIdentityKeys(document); err == nil {
-			t.Fatalf("an identity document missing %s was accepted", missing)
+		err := requireTronIdentityKeys(document)
+		if err == nil || !errors.Is(err, ErrExecutionSigning) ||
+			!strings.Contains(err.Error(), "Tron protocol identity is missing "+missing) {
+			t.Fatalf("an identity document missing %s gave %v, want that key named",
+				missing, err)
 		}
 	}
 	complete := map[string]any{
@@ -181,8 +205,10 @@ func TestIdentityMarshalRefusesAMissingKey(t *testing.T) {
 	// A present-but-nil value is as useless as a missing key: the trigger's
 	// `->> 'x' IS NULL` test would fail on it.
 	complete["expiration_ms"] = nil
-	if err := requireTronIdentityKeys(complete); err == nil {
-		t.Fatal("an identity document with a nil value was accepted")
+	err := requireTronIdentityKeys(complete)
+	if err == nil || !errors.Is(err, ErrExecutionSigning) ||
+		!strings.Contains(err.Error(), "Tron protocol identity is missing expiration_ms") {
+		t.Fatalf("a nil expiration_ms gave %v, want that key named missing", err)
 	}
 }
 

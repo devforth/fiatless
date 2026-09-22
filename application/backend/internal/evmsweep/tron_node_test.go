@@ -3,6 +3,7 @@ package evmsweep
 import (
 	"encoding/hex"
 	"math/big"
+	"strings"
 	"testing"
 
 	tronaddress "fiatless/pkg/blockchains/tron/address"
@@ -65,8 +66,10 @@ func TestBalanceOfCalldataRefusesAMalformedAddress(t *testing.T) {
 	// A zero-value TronAddress has no bytes. Padding that into a word would query
 	// the zero address and return zero -- the same silent skip the prefix bug
 	// causes, reached a different way.
-	if _, err := tronBalanceOfCalldata(&tronaddress.TronAddress{}); err == nil {
-		t.Fatal("a zero-value address produced calldata")
+	_, err := tronBalanceOfCalldata(&tronaddress.TronAddress{})
+	if err == nil ||
+		!strings.Contains(err.Error(), "want 21 bytes prefixed 0x41") {
+		t.Fatalf("a zero-value address gave %v, want the address-shape refusal", err)
 	}
 }
 
@@ -94,8 +97,13 @@ func TestAddressDecodeRoundTripsBecauseBase58HasNoChecksumCheck(t *testing.T) {
 		"base58 exclusions": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjL0Ol",
 		"lowercased":        "tr7nhqjekqxgtci8q8zy4pl8otszgjlj6t",
 	} {
-		if _, err := decodeTronSweepAddress(address); err == nil {
-			t.Fatalf("%s address (%q) was accepted", name, address)
+		// Every one of these is refused by the SHAPE check, before base58check
+		// is attempted. A round-trip refusal here would mean the shape rule had
+		// stopped covering the case the name describes.
+		_, err := decodeTronSweepAddress(address)
+		if err == nil || !strings.Contains(err.Error(), "is not a canonical Tron address") {
+			t.Fatalf("%s address (%q): err = %v, want the canonical-shape refusal",
+				name, address, err)
 		}
 	}
 }

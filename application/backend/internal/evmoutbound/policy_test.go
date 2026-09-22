@@ -2,6 +2,7 @@ package evmoutbound
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	"fiatless/internal/models"
@@ -50,23 +51,31 @@ func TestNetworkPolicyFeeClassesHeadroomAndCaps(t *testing.T) {
 
 func TestNetworkPolicyRejectsUnsafeConfiguration(t *testing.T) {
 	valid := testOutboundPolicy()
+	const (
+		badMultiplier = "invalid EVM outbound fee multiplier"
+		badCeiling    = "invalid EVM outbound fee ceiling"
+	)
 	tests := []struct {
 		name   string
 		mutate func(*NetworkPolicy)
+		want   string
 	}{
-		{name: "headroom below one", mutate: func(p *NetworkPolicy) { p.GasHeadroomBPS = 9_999 }},
-		{name: "multiplier above bound", mutate: func(p *NetworkPolicy) { p.FastFeeMultiplierBPS = 100_001 }},
-		{name: "fee classes out of order", mutate: func(p *NetworkPolicy) { p.SlowFeeMultiplierBPS = 20_000 }},
-		{name: "zero gas ceiling", mutate: func(p *NetworkPolicy) { p.MaximumGasLimit = 0 }},
-		{name: "zero fee ceiling", mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = new(big.Int) }},
-		{name: "missing total ceiling", mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = nil }},
+		{name: "headroom below one", mutate: func(p *NetworkPolicy) { p.GasHeadroomBPS = 9_999 }, want: badMultiplier},
+		{name: "multiplier above bound", mutate: func(p *NetworkPolicy) { p.FastFeeMultiplierBPS = 100_001 }, want: badMultiplier},
+		// In range individually; only the slow <= normal <= fast ordering
+		// catches it, so a multiplier refusal here would be the wrong arm.
+		{name: "fee classes out of order", mutate: func(p *NetworkPolicy) { p.SlowFeeMultiplierBPS = 20_000 }, want: "invalid EVM outbound fee policy ordering"},
+		{name: "zero gas ceiling", mutate: func(p *NetworkPolicy) { p.MaximumGasLimit = 0 }, want: badCeiling},
+		{name: "zero fee ceiling", mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = new(big.Int) }, want: badCeiling},
+		{name: "missing total ceiling", mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = nil }, want: badCeiling},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			policy := valid.clone()
 			test.mutate(&policy)
-			if err := policy.Validate(); err == nil {
-				t.Fatal("unsafe EVM outbound policy was admitted")
+			err := policy.Validate()
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 			}
 		})
 	}

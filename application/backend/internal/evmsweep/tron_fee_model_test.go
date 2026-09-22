@@ -2,10 +2,13 @@ package evmsweep
 
 import (
 	"encoding/hex"
+	"errors"
 	"math"
 	"math/big"
+	"strings"
 	"testing"
 
+	"fiatless/internal/tronoutbound"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 )
 
@@ -67,8 +70,11 @@ func TestTRC20TransferCalldataRefusesUnencodableInputs(t *testing.T) {
 		"a bad checksum": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u",
 		"not an address": "not-an-address",
 	} {
-		if _, err := tronTRC20TransferCalldataFor(destination, big.NewInt(1)); err == nil {
-			t.Fatalf("%s destination was encoded", name)
+		// The refusal must come from decoding the destination. A refusal naming
+		// the amount would mean the address never reached base58check at all.
+		_, err := tronTRC20TransferCalldataFor(destination, big.NewInt(1))
+		if err == nil || !strings.Contains(err.Error(), "decode Tron address") {
+			t.Fatalf("%s destination: err = %v, want the address-decode refusal", name, err)
 		}
 	}
 	for name, amount := range map[string]*big.Int{
@@ -76,14 +82,18 @@ func TestTRC20TransferCalldataRefusesUnencodableInputs(t *testing.T) {
 		"zero":     big.NewInt(0),
 		"negative": big.NewInt(-1),
 	} {
-		if _, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, amount); err == nil {
-			t.Fatalf("a %s amount was encoded", name)
+		_, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, amount)
+		if err == nil || !errors.Is(err, tronoutbound.ErrInvalidRequest) ||
+			!strings.Contains(err.Error(), "TRC-20 transfer needs a positive amount") {
+			t.Fatalf("a %s amount: err = %v, want the positive-amount refusal", name, err)
 		}
 	}
 	// 257 bits cannot fit a uint256 word. Without the guard this panics.
 	tooWide := new(big.Int).Lsh(big.NewInt(1), 256)
-	if _, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, tooWide); err == nil {
-		t.Fatal("an amount wider than uint256 was encoded")
+	_, err := tronTRC20TransferCalldataFor(tronNodeTestAddress, tooWide)
+	if err == nil || !errors.Is(err, tronoutbound.ErrInvalidRequest) ||
+		!strings.Contains(err.Error(), "TRC-20 amount needs 257 bits") {
+		t.Fatalf("an amount wider than uint256: err = %v, want the width refusal", err)
 	}
 	// Exactly 256 bits must still encode.
 	maxWord := new(big.Int).Sub(tooWide, big.NewInt(1))
@@ -142,25 +152,44 @@ func TestFeeCeilingIgnoresAvailableResources(t *testing.T) {
 // hold, and the schema's conservation identity would be satisfied by a fee of
 // zero. Refusing to quote is the only safe answer.
 func TestFeeCeilingRefusesUnusablePrices(t *testing.T) {
+	const unusablePrices = "Tron fee prices must both be positive to quote a ceiling"
 	for name, prices := range map[string]TronFeePrices{
 		"no bandwidth price":       {BandwidthPerByte: 0, EnergyPerUnit: 210},
 		"no energy price":          {BandwidthPerByte: 1000, EnergyPerUnit: 0},
 		"neither":                  {},
 		"negative bandwidth price": {BandwidthPerByte: -1000, EnergyPerUnit: 210},
 	} {
-		if _, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices); err == nil {
-			t.Fatalf("%s produced a ceiling", name)
+		_, err := tronMaximumFeeSun(TronNativeTransferRequirement(), prices)
+		if err == nil || !strings.Contains(err.Error(), unusablePrices) {
+			t.Fatalf("%s: err = %v, want %q", name, err, unusablePrices)
 		}
 	}
 
 	prices := TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210}
-	for name, requirement := range map[string]TronFeeRequirement{
-		"zero bandwidth":     {Bandwidth: 0},
-		"negative bandwidth": {Bandwidth: -1},
-		"negative energy":    {Bandwidth: 320, Energy: -1},
+	for _, test := range []struct {
+		name        string
+		requirement TronFeeRequirement
+		want        string
+	}{
+		{
+			name:        "zero bandwidth",
+			requirement: TronFeeRequirement{Bandwidth: 0},
+			want:        "Tron fee requirement needs a positive transaction size",
+		},
+		{
+			name:        "negative bandwidth",
+			requirement: TronFeeRequirement{Bandwidth: -1},
+			want:        "Tron fee requirement needs a positive transaction size",
+		},
+		{
+			name:        "negative energy",
+			requirement: TronFeeRequirement{Bandwidth: 320, Energy: -1},
+			want:        "Tron fee requirement energy cannot be negative",
+		},
 	} {
-		if _, err := tronMaximumFeeSun(requirement, prices); err == nil {
-			t.Fatalf("%s produced a ceiling", name)
+		_, err := tronMaximumFeeSun(test.requirement, prices)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 		}
 	}
 }

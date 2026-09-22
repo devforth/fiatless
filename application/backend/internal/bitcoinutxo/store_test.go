@@ -287,13 +287,28 @@ func TestReserveRefusesAMismatchedPurposeAndWithdrawal(t *testing.T) {
 	consolidationWithLink := f.consolidationRequest(500_000, "worker-1")
 	consolidationWithLink.WithdrawalID = &withdrawalID
 
-	for name, request := range map[string]ReserveRequest{
-		"withdrawal with no withdrawal id": withdrawalWithoutLink,
-		"consolidation with one":           consolidationWithLink,
+	for _, test := range []struct {
+		name    string
+		request ReserveRequest
+		want    string
+	}{
+		{
+			name:    "withdrawal with no withdrawal id",
+			request: withdrawalWithoutLink,
+			want:    "a withdrawal reservation must name its withdrawal",
+		},
+		{
+			name:    "consolidation with one",
+			request: consolidationWithLink,
+			want:    "a consolidation reservation must not name a withdrawal",
+		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := store.Reserve(context.Background(), request); err == nil {
-				t.Fatal("expected a refusal")
+		t.Run(test.name, func(t *testing.T) {
+			// The purpose guard, which runs before anything is locked. A
+			// selection or database error would mean coins were already touched.
+			_, err := store.Reserve(context.Background(), test.request)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 			}
 		})
 	}

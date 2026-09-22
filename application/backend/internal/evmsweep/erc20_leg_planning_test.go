@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math/big"
 	"reflect"
+	"strings"
 	"testing"
 
 	"fiatless/internal/models"
@@ -66,8 +67,11 @@ func TestERC20TransferCalldataIsExact(t *testing.T) {
 		{address: destination, amount: big.NewInt(-1)},
 		{address: destination, amount: new(big.Int).Lsh(big.NewInt(1), 256)},
 	} {
-		if _, err := erc20TransferCalldata(test.address, test.amount); err == nil {
-			t.Fatalf("invalid calldata input accepted: %s/%v", test.address, test.amount)
+		_, err := erc20TransferCalldata(test.address, test.amount)
+		if err == nil ||
+			!strings.Contains(err.Error(), "invalid EVM ERC-20 transfer calldata") {
+			t.Fatalf("calldata input %s/%v: err = %v, want the invalid-input refusal",
+				test.address, test.amount, err)
 		}
 	}
 }

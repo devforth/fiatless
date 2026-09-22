@@ -184,10 +184,13 @@ func TestTronPlanningNetworkRequiresAPolicyDigest(t *testing.T) {
 		"uppercase hex": "sha256:" + strings.Repeat("A", 64),
 		"wrong algo":    "sha512:" + strings.Repeat("a", 64),
 	} {
-		if _, err := NewTronPlanningNetwork(
+		_, err := NewTronPlanningNetwork(
 			uuid.New(), "0x2b6653dc", "trongrid", node, digest,
-		); err == nil {
-			t.Fatalf("%s digest (%q) was accepted", name, digest)
+		)
+		if err == nil || !strings.Contains(
+			err.Error(), "Tron sweep planning requires a sha256 fee policy digest",
+		) {
+			t.Fatalf("%s digest (%q): err = %v, want the digest refusal", name, digest, err)
 		}
 	}
 }
@@ -249,9 +252,10 @@ func TestFeeQuoteRefusesAnUnstampedClock(t *testing.T) {
 	claim := tronPlanClaimFixture(1_000_000)
 	network := tronPlanNetworkFixture(t)
 
-	if _, err := quoteTronNativeFee(
-		context.Background(), claim, network, time.Time{},
-	); err == nil {
-		t.Fatal("a fee quote was produced with no database timestamp")
+	_, err := quoteTronNativeFee(context.Background(), claim, network, time.Time{})
+	if err == nil ||
+		!strings.Contains(err.Error(), "Tron fee quote requires a database timestamp") {
+		t.Fatalf("a fee quote with no database timestamp gave %v, "+
+			"want the unstamped-clock refusal", err)
 	}
 }

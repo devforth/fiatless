@@ -2,6 +2,7 @@ package evmsweep
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,8 +128,12 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 	authority.Evidence = executionPlanEvidence{
 		erc20Plan: &models.EVMSweepERC20Plan{},
 	}
-	if _, err := tronSweepRequest(authority, resolved, reference, now); err == nil {
-		t.Fatal("a TRC-20 plan was signed as a native transfer")
+	// It routes to the TRC-20 builder, which refuses it for want of leg
+	// evidence; the native arm is never reached.
+	_, err := tronSweepRequest(authority, resolved, reference, now)
+	if err == nil || !errors.Is(err, ErrExecutionConflict) ||
+		!strings.Contains(err.Error(), "a TRC-20 sweep leg has no plan or no leg evidence") {
+		t.Fatalf("a TRC-20 plan on the native path gave %v, want the missing-leg conflict", err)
 	}
 
 	// A plan whose outcome is not a transfer has nothing to sign.
@@ -138,8 +143,10 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 	} {
 		authority, resolved := tronRequestFixture(t)
 		authority.Evidence.nativePlan.Outcome = outcome
-		if _, err := tronSweepRequest(authority, resolved, reference, now); err == nil {
-			t.Fatalf("a %s plan was signed", outcome)
+		_, err := tronSweepRequest(authority, resolved, reference, now)
+		if err == nil || !errors.Is(err, ErrExecutionConflict) ||
+			!strings.Contains(err.Error(), "Tron plan has nothing to sign") {
+			t.Fatalf("a %s plan gave %v, want the nothing-to-sign conflict", outcome, err)
 		}
 	}
 
@@ -147,26 +154,28 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 	// from the signer, so this is the last chance to catch a foreign key.
 	authority, resolved = tronRequestFixture(t)
 	authority.Execution.SourceAddress = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
-	_, err := tronSweepRequest(authority, resolved, reference, now)
+	_, err = tronSweepRequest(authority, resolved, reference, now)
 	if !errors.Is(err, ErrCustodyIdentity) {
 		t.Fatalf("a foreign signer gave %v, want ErrCustodyIdentity", err)
 	}
 
-	// An execution and plan that disagree about the destination.
+	// An execution and plan that disagree about the destination. It must be a
+	// conflict and NOT the custody error: the signer still owns the source.
 	authority, resolved = tronRequestFixture(t)
 	authority.Execution.DestinationAddress = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
-	if _, err := tronSweepRequest(authority, resolved, reference, now); err == nil {
-		t.Fatal("an execution disagreeing with its plan's destination was signed")
+	_, err = tronSweepRequest(authority, resolved, reference, now)
+	if err == nil || !errors.Is(err, ErrExecutionConflict) {
+		t.Fatalf("a destination disagreement gave %v, want ErrExecutionConflict", err)
 	}
 
 	// A zero clock. The sidecar's CHECK ties transaction_timestamp to created_at,
 	// so an epoch timestamp is refused — but only AFTER the signature exists,
 	// which rolls the whole transaction back.
 	authority, resolved = tronRequestFixture(t)
-	if _, err := tronSweepRequest(
-		authority, resolved, reference, time.Time{},
-	); err == nil {
-		t.Fatal("a zero database clock was accepted")
+	_, err = tronSweepRequest(authority, resolved, reference, time.Time{})
+	if err == nil || !errors.Is(err, ErrExecutionSigning) ||
+		!strings.Contains(err.Error(), "Tron sweep signing requires a database timestamp") {
+		t.Fatalf("a zero database clock gave %v, want the unstamped-clock signing refusal", err)
 	}
 }
 
@@ -176,10 +185,11 @@ func TestTronPrepareRefusesAMissingResolver(t *testing.T) {
 	// A store built for EVM has no Tron resolver, so a Tron lease must be refused
 	// rather than handed an EVM signer.
 	store := &ExecutionStore{policies: PolicySet{}}
-	if _, err := store.PrepareTronSignedAttempt(
+	_, err := store.PrepareTronSignedAttempt(
 		t.Context(), PreparationLease{}, TronPlanningNetwork{},
-	); err == nil {
-		t.Fatal("a store with no database prepared a Tron attempt")
+	)
+	if err == nil || !strings.Contains(err.Error(), "invalid Tron sweep signed preparation") {
+		t.Fatalf("a store with no database gave %v, want the invalid-preparation refusal", err)
 	}
 }
 
@@ -189,7 +199,9 @@ func TestTronPrepareRefusesAMissingResolver(t *testing.T) {
 // real *gorm.DB, and building one to exercise a nil check is more machinery than
 // the check is worth. nilInterface is covered directly by its own test.
 func TestTronExecutionStoreRefusesNoDatabase(t *testing.T) {
-	if _, err := NewTronExecutionStore(nil, PolicySet{}, nil); err == nil {
-		t.Fatal("a Tron store with no database was built")
+	_, err := NewTronExecutionStore(nil, PolicySet{}, nil)
+	if err == nil ||
+		!strings.Contains(err.Error(), "Tron sweep execution store requires a database") {
+		t.Fatalf("a Tron store with no database gave %v, want the database refusal", err)
 	}
 }

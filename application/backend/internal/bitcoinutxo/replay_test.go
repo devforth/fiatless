@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
 )
 
@@ -334,8 +336,12 @@ func TestReplayFromRefusesAnUnusableRequest(t *testing.T) {
 		"no network":      func() error { return ReplayFrom(f.db, uuid.Nil, 1) },
 		"negative height": func() error { return ReplayFrom(f.db, f.blockchainID, -1) },
 	} {
-		if err := call(); err == nil {
-			t.Fatalf("%s: ReplayFrom returned no error", name)
+		// The argument guard, not a database error: two of these hold a live
+		// *gorm.DB, so a statement failure would mean the guard let them past.
+		err := call()
+		if err == nil || !strings.Contains(err.Error(),
+			"bitcoin UTXO replay requires a transaction, a blockchain ID and a non-negative position") {
+			t.Fatalf("%s: ReplayFrom err = %v, want the argument refusal", name, err)
 		}
 	}
 }
@@ -346,11 +352,12 @@ func TestReplayFromRefusesAnUnusableRequest(t *testing.T) {
 // and every reader of `replay < next` would read it as "nothing owed".
 func TestTheDatabaseRefusesATrailingCursorAboveTheHighWaterMark(t *testing.T) {
 	f := newIngestFixture(t)
-	if err := f.db.Exec(`
+	err := f.db.Exec(`
 		INSERT INTO bitcoin_utxo_ingestion_cursors (blockchain_id, next_position, replay_position)
-		VALUES (?, 10, 11)`, f.blockchainID).Error; err == nil {
+		VALUES (?, 10, 11)`, f.blockchainID).Error
+	if err == nil {
 		t.Fatal("PostgreSQL accepted a trailing cursor above the high-water mark")
-	} else if !strings.Contains(err.Error(), "ck_bitcoin_utxo_cursors_replay") {
-		t.Fatalf("refused for the wrong reason: %v", err)
 	}
+	testutil.RequireRefusal(t, err, "23514", "ck_bitcoin_utxo_cursors_replay",
+		"insert a trailing cursor above the high-water mark")
 }

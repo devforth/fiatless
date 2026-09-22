@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,8 +34,10 @@ func TestNewWorkerWithConfigRejectsBroadcastPersistenceLeaseOverlap(t *testing.T
 			ObservationTimeout: 500 * time.Millisecond,
 			BroadcastTimeout:   broadcastTimeout, RetryDelay: time.Second,
 		}, networks)
-		if err == nil {
-			t.Fatalf("accepted broadcast timeout %s plus persistence budget >= 6s lease", broadcastTimeout)
+		if err == nil ||
+			!strings.Contains(err.Error(), "invalid EVM withdrawal worker configuration") {
+			t.Fatalf("broadcast timeout %s plus persistence budget >= 6s lease: err = %v, "+
+				"want the worker-configuration refusal", broadcastTimeout, err)
 		}
 	}
 }

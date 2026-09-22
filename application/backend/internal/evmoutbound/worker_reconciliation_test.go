@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,8 +238,10 @@ func TestNewWorkerWithConfigRejectsOwnerThatCannotReconcile(t *testing.T) {
 			},
 		},
 	)
-	if err == nil {
-		t.Fatal("worker accepted an owner that the reconciliation lease validator rejects")
+	if err == nil ||
+		!strings.Contains(err.Error(), "invalid EVM withdrawal worker configuration") {
+		t.Fatalf("an owner the reconciliation lease validator rejects gave %v, "+
+			"want the worker-configuration refusal", err)
 	}
 }
 

@@ -201,53 +201,105 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 	reference := tronoutbound.ReferenceBlock{Number: 1, ID: make([]byte, 32)}
 	now := time.Now().UTC()
 
-	tests := map[string]func(*preparationAuthority){
-		"a leg belonging to another plan": func(a *preparationAuthority) {
-			a.Evidence.erc20Leg.ERC20PlanID = uuid.New()
+	// `want` is the sentinel and `wantText` the arm, where the production error
+	// carries one. A bare ErrExecutionConflict means the code refuses with the
+	// sentinel alone, which is all there is to pin.
+	tests := []struct {
+		name     string
+		mutate   func(*preparationAuthority)
+		want     error
+		wantText string
+	}{
+		{
+			name:   "a leg belonging to another plan",
+			mutate: func(a *preparationAuthority) { a.Evidence.erc20Leg.ERC20PlanID = uuid.New() },
+			want:   ErrExecutionConflict,
 		},
-		"a non-transfer plan": func(a *preparationAuthority) {
-			a.Evidence.erc20Plan.Outcome = models.EVMSweepERC20PlanOutcomeZeroBalance
+		{
+			name: "a non-transfer plan",
+			mutate: func(a *preparationAuthority) {
+				a.Evidence.erc20Plan.Outcome = models.EVMSweepERC20PlanOutcomeZeroBalance
+			},
+			want:     ErrExecutionConflict,
+			wantText: "TRC-20 plan has nothing to sign",
 		},
-		// An EVM-priced leg on a Tron chain. Signing it would commit to a fee
-		// model this chain does not have.
-		"a leg priced as eip1559": func(a *preparationAuthority) {
-			a.Evidence.erc20Leg.FeeMode = models.EVMSweepFeeModeEIP1559
+		{
+			// An EVM-priced leg on a Tron chain. Signing it would commit to a fee
+			// model this chain does not have.
+			name: "a leg priced as eip1559",
+			mutate: func(a *preparationAuthority) {
+				a.Evidence.erc20Leg.FeeMode = models.EVMSweepFeeModeEIP1559
+			},
+			want:     ErrExecutionConflict,
+			wantText: "cannot be signed for Tron",
 		},
-		"an execution disagreeing with the leg's source": func(a *preparationAuthority) {
-			a.Execution.SourceAddress = trc20TestContract
+		{
+			// The resolved signer still holds the ORIGINAL source, so the custody
+			// check fires first; this never reaches the leg comparison.
+			name:   "an execution disagreeing with the leg's source",
+			mutate: func(a *preparationAuthority) { a.Execution.SourceAddress = trc20TestContract },
+			want:   ErrCustodyIdentity,
 		},
-		// The tokens must go to the planned treasury. An execution naming any
-		// other destination is a sweep to somewhere nobody authorised.
-		"an execution destination that is not the treasury": func(a *preparationAuthority) {
-			a.Execution.DestinationAddress = trc20TestContract
+		{
+			// The tokens must go to the planned treasury. An execution naming any
+			// other destination is a sweep to somewhere nobody authorised.
+			name: "an execution destination that is not the treasury",
+			mutate: func(a *preparationAuthority) {
+				a.Execution.DestinationAddress = trc20TestContract
+			},
+			want: ErrExecutionConflict,
 		},
-		// The calldata the plan priced must be the calldata that gets signed. A
-		// mismatch means the fee was quoted for one call and the signature
-		// commits to another.
-		"calldata that does not match the plan": func(a *preparationAuthority) {
-			a.Evidence.erc20Leg.Calldata = []byte{0x01, 0x02, 0x03}
+		{
+			// The calldata the plan priced must be the calldata that gets signed. A
+			// mismatch means the fee was quoted for one call and the signature
+			// commits to another.
+			name: "calldata that does not match the plan",
+			mutate: func(a *preparationAuthority) {
+				a.Evidence.erc20Leg.Calldata = []byte{0x01, 0x02, 0x03}
+			},
+			want:     ErrExecutionConflict,
+			wantText: "calldata does not match its plan",
 		},
-		"a token leg carrying native value": func(a *preparationAuthority) {
-			a.Evidence.erc20Leg.ValueAtomic = exactFromString(t, "1")
+		{
+			name: "a token leg carrying native value",
+			mutate: func(a *preparationAuthority) {
+				a.Evidence.erc20Leg.ValueAtomic = exactFromString(t, "1")
+			},
+			want:     ErrExecutionConflict,
+			wantText: "token leg carries native value",
 		},
-		"a token leg addressed somewhere other than the contract": func(a *preparationAuthority) {
-			a.Evidence.erc20Leg.ToAddress = trc20TestTreasury
-			a.Execution.DestinationAddress = trc20TestTreasury
+		{
+			name: "a token leg addressed somewhere other than the contract",
+			mutate: func(a *preparationAuthority) {
+				a.Evidence.erc20Leg.ToAddress = trc20TestTreasury
+				a.Execution.DestinationAddress = trc20TestTreasury
+			},
+			want: ErrExecutionConflict,
 		},
-		"an unknown leg kind": func(a *preparationAuthority) {
-			a.Evidence.erc20Leg.Kind = models.EVMSweepERC20PlanLegKind("wire_transfer")
+		{
+			name: "an unknown leg kind",
+			mutate: func(a *preparationAuthority) {
+				a.Evidence.erc20Leg.Kind = models.EVMSweepERC20PlanLegKind("wire_transfer")
+			},
+			want:     ErrExecutionConflict,
+			wantText: `unsupported TRC-20 sweep leg kind "wire_transfer"`,
 		},
-		"no leg at all": func(a *preparationAuthority) {
-			a.Evidence.erc20Leg = nil
+		{
+			name:     "no leg at all",
+			mutate:   func(a *preparationAuthority) { a.Evidence.erc20Leg = nil },
+			want:     ErrExecutionConflict,
+			wantText: "has no plan or no leg evidence",
 		},
 	}
-	for name, mutate := range tests {
+	for _, test := range tests {
 		authority, resolved := trc20SigningFixture(
 			t, models.EVMSweepERC20PlanLegKindTokenTransfer,
 		)
-		mutate(&authority)
-		if _, err := tronSweepRequest(authority, resolved, reference, now); err == nil {
-			t.Fatalf("%s was signed", name)
+		test.mutate(&authority)
+		_, err := tronSweepRequest(authority, resolved, reference, now)
+		if err == nil || !errors.Is(err, test.want) ||
+			(test.wantText != "" && !strings.Contains(err.Error(), test.wantText)) {
+			t.Fatalf("%s: err = %v, want %v %q", test.name, err, test.want, test.wantText)
 		}
 	}
 
@@ -268,8 +320,10 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 		t, models.EVMSweepERC20PlanLegKindGasTopUp,
 	)
 	topUp.Evidence.erc20Leg.ValueAtomic = exactFromString(t, "0")
-	if _, err := tronSweepRequest(topUp, topUpSigner, reference, now); err == nil {
-		t.Fatal("a zero-value gas top-up was signed")
+	_, err := tronSweepRequest(topUp, topUpSigner, reference, now)
+	if err == nil || !errors.Is(err, ErrExecutionConflict) ||
+		!strings.Contains(err.Error(), "a gas top-up leg carries no value") {
+		t.Fatalf("a zero-value gas top-up gave %v, want the no-value conflict", err)
 	}
 }
 

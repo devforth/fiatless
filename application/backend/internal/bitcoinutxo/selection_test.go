@@ -3,6 +3,7 @@ package bitcoinutxo
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"fiatless/pkg/blockchains/bitcoin/txsize"
@@ -207,9 +208,13 @@ func TestTheFeeScalesWithTheRate(t *testing.T) {
 // until the send silently never propagated.
 func TestAZeroFeeRateIsRefused(t *testing.T) {
 	for _, rate := range []int64{0, -1} {
-		if _, err := Select(baseRequest(
-			[]Candidate{candidate(1_000_000, 0)}, 100_000, rate)); err == nil {
-			t.Fatalf("fee rate %d must be refused", rate)
+		// It must NOT be ErrInsufficientFunds: bitcoinoutbound's worker reads
+		// that as a WAIT, so a misconfigured fee policy would park every
+		// withdrawal forever with nothing failing.
+		_, err := Select(baseRequest([]Candidate{candidate(1_000_000, 0)}, 100_000, rate))
+		if err == nil || !strings.Contains(err.Error(), "bitcoin selection requires a positive fee rate") ||
+			errors.Is(err, ErrInsufficientFunds) {
+			t.Fatalf("fee rate %d: err = %v, want the positive-fee-rate refusal", rate, err)
 		}
 	}
 }

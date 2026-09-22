@@ -117,13 +117,19 @@ func TestNormalizeExecutionNetworks(t *testing.T) {
 	for _, testCase := range []struct {
 		name     string
 		networks []uuid.UUID
+		want     string
 	}{
-		{name: "empty"},
-		{name: "nil network", networks: []uuid.UUID{first, uuid.Nil}},
+		{name: "empty", want: "EVM sweep execution network allowlist is required"},
+		{
+			name:     "nil network",
+			networks: []uuid.UUID{first, uuid.Nil},
+			want:     "invalid EVM sweep execution network allowlist",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			if _, err := normalizeExecutionNetworks(testCase.networks); err == nil {
-				t.Fatal("normalizeExecutionNetworks() error = nil")
+			_, err := normalizeExecutionNetworks(testCase.networks)
+			if err == nil || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("normalizeExecutionNetworks() error = %v, want %q", err, testCase.want)
 			}
 		})
 	}

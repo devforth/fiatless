@@ -2,10 +2,11 @@ package evmsweep
 
 import (
 	"context"
+	"math/big"
+	"strings"
+	"testing"
 
 	"fiatless/internal/tronoutbound"
-	"math/big"
-	"testing"
 
 	"github.com/google/uuid"
 )
@@ -114,6 +115,9 @@ func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
 		t.Fatalf("network fields were not retained: %+v", valid)
 	}
 
+	// The reference cases must name the REFERENCE. A generic "invalid network"
+	// here would mean the shape was never checked and the value fell through
+	// some other guard.
 	for name, reference := range map[string]string{
 		"EIP-155 chain id": "56",
 		"chain code":       "tron-nile",
@@ -121,30 +125,27 @@ func TestTronObservationNetworkRejectsAnEVMShapedIdentity(t *testing.T) {
 		"too long":         "0x2b6653dcdd",
 		"uppercase hex":    "0x2B6653DC",
 	} {
-		if _, err := NewTronObservationNetwork(
-			uuid.New(), reference, "trongrid", node,
-		); err == nil {
-			t.Fatalf("%s (%q) was accepted as a Tron reference", name, reference)
+		_, err := NewTronObservationNetwork(uuid.New(), reference, "trongrid", node)
+		if err == nil || !strings.Contains(err.Error(), "is not a valid tron runtime reference") {
+			t.Fatalf("%s (%q): err = %v, want the reference refusal", name, reference, err)
 		}
 	}
 
 	// A typed-nil node passes an `== nil` check and then panics on first use, which
 	// is why every constructor here screens through nilInterface.
+	const badNetwork = "invalid tron sweep observation network"
 	var absent TronSweepRPC
-	if _, err := NewTronObservationNetwork(
-		uuid.New(), "0x2b6653dc", "trongrid", absent,
-	); err == nil {
-		t.Fatal("a nil node was accepted")
+	_, err = NewTronObservationNetwork(uuid.New(), "0x2b6653dc", "trongrid", absent)
+	if err == nil || !strings.Contains(err.Error(), badNetwork) {
+		t.Fatalf("a nil node gave %v, want %q", err, badNetwork)
 	}
-	if _, err := NewTronObservationNetwork(
-		uuid.Nil, "0x2b6653dc", "trongrid", node,
-	); err == nil {
-		t.Fatal("a nil blockchain id was accepted")
+	_, err = NewTronObservationNetwork(uuid.Nil, "0x2b6653dc", "trongrid", node)
+	if err == nil || !strings.Contains(err.Error(), badNetwork) {
+		t.Fatalf("a nil blockchain id gave %v, want %q", err, badNetwork)
 	}
-	if _, err := NewTronObservationNetwork(
-		uuid.New(), "0x2b6653dc", "  ", node,
-	); err == nil {
-		t.Fatal("a blank provider was accepted")
+	_, err = NewTronObservationNetwork(uuid.New(), "0x2b6653dc", "  ", node)
+	if err == nil || !strings.Contains(err.Error(), badNetwork) {
+		t.Fatalf("a blank provider gave %v, want %q", err, badNetwork)
 	}
 }
 

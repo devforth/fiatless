@@ -39,23 +39,49 @@ func TestPolicySetValidatesAndDigestsDeterministically(t *testing.T) {
 
 func TestPolicySetRejectsInvalidAndDuplicateEntries(t *testing.T) {
 	valid := AssetPolicy{ChainID: 1, AssetKey: "native", MinimumSweepAmount: "0.01", RetainAmount: "0"}
-	for name, mutate := range map[string]func(*AssetPolicy){
-		"chain":   func(policy *AssetPolicy) { policy.ChainID = 0 },
-		"key":     func(policy *AssetPolicy) { policy.AssetKey = " Native" },
-		"minimum": func(policy *AssetPolicy) { policy.MinimumSweepAmount = "1.0" },
-		"zero":    func(policy *AssetPolicy) { policy.MinimumSweepAmount = "0" },
-		"retain":  func(policy *AssetPolicy) { policy.RetainAmount = "-1" },
+	for _, test := range []struct {
+		name   string
+		mutate func(*AssetPolicy)
+		want   string
+	}{
+		{
+			name:   "chain",
+			mutate: func(policy *AssetPolicy) { policy.ChainID = 0 },
+			want:   "EIP-155 sweep policy requires a positive chain ID",
+		},
+		{
+			name:   "key",
+			mutate: func(policy *AssetPolicy) { policy.AssetKey = " Native" },
+			want:   "asset key must be canonical non-empty text",
+		},
+		{
+			name:   "minimum",
+			mutate: func(policy *AssetPolicy) { policy.MinimumSweepAmount = "1.0" },
+			want:   "minimum sweep amount must be a positive canonical decimal",
+		},
+		{
+			name:   "zero",
+			mutate: func(policy *AssetPolicy) { policy.MinimumSweepAmount = "0" },
+			want:   "minimum sweep amount must be a positive canonical decimal",
+		},
+		{
+			name:   "retain",
+			mutate: func(policy *AssetPolicy) { policy.RetainAmount = "-1" },
+			want:   "retain amount must be a non-negative canonical decimal",
+		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			entry := valid
-			mutate(&entry)
-			if _, err := NewPolicySet([]AssetPolicy{entry}); err == nil {
-				t.Fatal("expected invalid sweep policy to be rejected")
+			test.mutate(&entry)
+			_, err := NewPolicySet([]AssetPolicy{entry})
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("NewPolicySet() error = %v, want %q", err, test.want)
 			}
 		})
 	}
-	if _, err := NewPolicySet([]AssetPolicy{valid, valid}); err == nil {
-		t.Fatal("expected duplicate sweep policy to be rejected")
+	_, err := NewPolicySet([]AssetPolicy{valid, valid})
+	if err == nil || !strings.Contains(err.Error(), "duplicate sweep policy for network") {
+		t.Fatalf("a duplicated policy gave %v, want the duplicate refusal", err)
 	}
 }
 
@@ -158,25 +184,39 @@ func TestPolicySetRejectsUnsafeFreshness(t *testing.T) {
 	base := AssetPolicy{
 		ChainID: 1, AssetKey: "native", MinimumSweepAmount: "1", RetainAmount: "0",
 	}
-	for name, mutate := range map[string]func(*AssetPolicy){
-		"negative observation": func(policy *AssetPolicy) { policy.ObservationMaxAge = -time.Second },
-		"short observation":    func(policy *AssetPolicy) { policy.ObservationMaxAge = 14 * time.Second },
-		"long observation":     func(policy *AssetPolicy) { policy.ObservationMaxAge = 10*time.Minute + time.Second },
-		"negative block gap":   func(policy *AssetPolicy) { policy.ReferenceMaxBlockGap = -1 },
-		"large block gap":      func(policy *AssetPolicy) { policy.ReferenceMaxBlockGap = 257 },
-		"negative quote":       func(policy *AssetPolicy) { policy.ProviderQuoteMaxAge = -time.Second },
-		"short quote":          func(policy *AssetPolicy) { policy.ProviderQuoteMaxAge = time.Second - 1 },
-		"long quote":           func(policy *AssetPolicy) { policy.ProviderQuoteMaxAge = time.Minute + time.Second },
-		"quote after observation": func(policy *AssetPolicy) {
-			policy.ObservationMaxAge = 15 * time.Second
-			policy.ProviderQuoteMaxAge = 16 * time.Second
+	const (
+		observationBound = "observation maximum age must be between"
+		blockGapBound    = "reference maximum block gap must be between"
+		quoteBound       = "provider quote maximum age must be between"
+	)
+	for _, test := range []struct {
+		name   string
+		mutate func(*AssetPolicy)
+		want   string
+	}{
+		{"negative observation", func(p *AssetPolicy) { p.ObservationMaxAge = -time.Second }, observationBound},
+		{"short observation", func(p *AssetPolicy) { p.ObservationMaxAge = 14 * time.Second }, observationBound},
+		{"long observation", func(p *AssetPolicy) { p.ObservationMaxAge = 10*time.Minute + time.Second }, observationBound},
+		{"negative block gap", func(p *AssetPolicy) { p.ReferenceMaxBlockGap = -1 }, blockGapBound},
+		{"large block gap", func(p *AssetPolicy) { p.ReferenceMaxBlockGap = 257 }, blockGapBound},
+		{"negative quote", func(p *AssetPolicy) { p.ProviderQuoteMaxAge = -time.Second }, quoteBound},
+		{"short quote", func(p *AssetPolicy) { p.ProviderQuoteMaxAge = time.Second - 1 }, quoteBound},
+		{"long quote", func(p *AssetPolicy) { p.ProviderQuoteMaxAge = time.Minute + time.Second }, quoteBound},
+		{
+			name: "quote after observation",
+			mutate: func(p *AssetPolicy) {
+				p.ObservationMaxAge = 15 * time.Second
+				p.ProviderQuoteMaxAge = 16 * time.Second
+			},
+			want: "provider quote maximum age must not exceed observation maximum age",
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			policy := base
-			mutate(&policy)
-			if _, err := NewPolicySet([]AssetPolicy{policy}); err == nil {
-				t.Fatal("expected unsafe freshness policy to be rejected")
+			test.mutate(&policy)
+			_, err := NewPolicySet([]AssetPolicy{policy})
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("NewPolicySet() error = %v, want %q", err, test.want)
 			}
 		})
 	}

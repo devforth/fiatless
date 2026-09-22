@@ -1,6 +1,7 @@
 package evmsweep
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -384,8 +385,9 @@ func TestUnsupportedNamespaceFailsClosed(t *testing.T) {
 	for _, namespace := range []string{
 		"", "bip122", "cosmos", "EIP155", "SOLANA", "XRPL",
 	} {
-		if _, err := profileFor(namespace); err == nil {
-			t.Fatalf("namespace %q resolved to a profile", namespace)
+		_, err := profileFor(namespace)
+		if err == nil || !errors.Is(err, ErrPolicyUnavailable) {
+			t.Fatalf("namespace %q: err = %v, want ErrPolicyUnavailable", namespace, err)
 		}
 	}
 	for _, namespace := range []string{

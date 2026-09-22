@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 
 	"fiatless/internal/models"
@@ -89,10 +90,23 @@ func TestEstimateTransferFeeLegacyExactRoundingAndCaps(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		mutate func(*NetworkPolicy)
+		want   string
 	}{
-		{name: "gas limit", mutate: func(p *NetworkPolicy) { p.MaximumGasLimit = 25_201 }},
-		{name: "price", mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = big.NewInt(1_251) }},
-		{name: "total", mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = new(big.Int).Sub(wantMaximum, big.NewInt(1)) }},
+		{
+			name:   "gas limit",
+			mutate: func(p *NetworkPolicy) { p.MaximumGasLimit = 25_201 },
+			want:   "EVM gas limit exceeds configured ceiling",
+		},
+		{
+			name:   "price",
+			mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = big.NewInt(1_251) },
+			want:   "EVM fee per gas exceeds configured ceiling",
+		},
+		{
+			name:   "total",
+			mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = new(big.Int).Sub(wantMaximum, big.NewInt(1)) },
+			want:   "EVM total fee exceeds configured ceiling",
+		},
 	} {
 		t.Run(test.name+" cap", func(t *testing.T) {
 			capped := policy.clone()
@@ -102,8 +116,10 @@ func TestEstimateTransferFeeLegacyExactRoundingAndCaps(t *testing.T) {
 				capped, models.WithdrawalFeePolicyNormal, ethereum.CallMsg{},
 				&types.Header{Number: big.NewInt(17)},
 			)
-			if err == nil {
-				t.Fatal("legacy estimate above configured cap was admitted")
+			// The ceiling that refused must be the one the case lowered; any
+			// other means the estimate never reached it.
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("legacy %s cap: err = %v, want %q", test.name, err, test.want)
 			}
 		})
 	}
@@ -147,9 +163,20 @@ func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		mutate func(*NetworkPolicy)
+		want   string
 	}{
-		{name: "price", mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = big.NewInt(1_405) }},
-		{name: "total", mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = new(big.Int).Sub(wantMaximum, big.NewInt(1)) }},
+		{
+			name:   "price",
+			mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = big.NewInt(1_405) },
+			// The base-fee cap plus the tip, not the tip alone: the tip passes
+			// policy.fee here, so a "fee per gas" refusal would be the wrong arm.
+			want: "EVM maximum fee per gas exceeds configured ceiling",
+		},
+		{
+			name:   "total",
+			mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = new(big.Int).Sub(wantMaximum, big.NewInt(1)) },
+			want:   "EVM total fee exceeds configured ceiling",
+		},
 	} {
 		t.Run(test.name+" cap", func(t *testing.T) {
 			capped := policy.clone()
@@ -159,8 +186,8 @@ func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
 				capped, models.WithdrawalFeePolicyFast, ethereum.CallMsg{},
 				&types.Header{Number: big.NewInt(23), BaseFee: big.NewInt(1_003)},
 			)
-			if err == nil {
-				t.Fatal("EIP-1559 estimate above configured cap was admitted")
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("EIP-1559 %s cap: err = %v, want %q", test.name, err, test.want)
 			}
 		})
 	}
@@ -169,25 +196,30 @@ func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
 func TestEstimateTransferFeeRejectsInvalidHeaderPolicyAndFeePolicy(t *testing.T) {
 	validHeader := &types.Header{Number: big.NewInt(1)}
 	tooLargePosition := new(big.Int).Lsh(big.NewInt(1), 63)
+	const badRequest = "invalid EVM fee-estimation request"
 	for _, test := range []struct {
 		name      string
 		header    *types.Header
 		policy    NetworkPolicy
 		feePolicy models.WithdrawalFeePolicy
+		want      string
 	}{
-		{name: "nil header", policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal},
-		{name: "nil block number", header: &types.Header{}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal},
-		{name: "negative block number", header: &types.Header{Number: big.NewInt(-1)}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal},
-		{name: "oversized block number", header: &types.Header{Number: tooLargePosition}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal},
-		{name: "invalid policy", header: validHeader, policy: NetworkPolicy{}, feePolicy: models.WithdrawalFeePolicyNormal},
-		{name: "invalid fee policy", header: validHeader, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicy("turbo")},
+		{name: "nil header", policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
+		{name: "nil block number", header: &types.Header{}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
+		{name: "negative block number", header: &types.Header{Number: big.NewInt(-1)}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
+		{name: "oversized block number", header: &types.Header{Number: tooLargePosition}, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
+		{name: "invalid policy", header: validHeader, policy: NetworkPolicy{}, feePolicy: models.WithdrawalFeePolicyNormal, want: badRequest},
+		// This one passes the request guard and is refused by the multiplier
+		// lookup, which is the only thing that reads the fee policy at all.
+		{name: "invalid fee policy", header: validHeader, policy: transferFeePolicy(), feePolicy: models.WithdrawalFeePolicy("turbo"), want: "invalid durable EVM fee policy"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			node := &transferFeeNodeStub{gasEstimate: 21_000, gasPrice: big.NewInt(1)}
-			if _, err := EstimateTransferFee(
+			_, err := EstimateTransferFee(
 				t.Context(), node, test.policy, test.feePolicy, ethereum.CallMsg{}, test.header,
-			); err == nil {
-				t.Fatal("invalid fee-estimation request was admitted")
+			)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 			}
 		})
 	}
@@ -197,11 +229,12 @@ func TestEstimateTransferFeeRejectsInvalidHeaderPolicyAndFeePolicy(t *testing.T)
 		new(big.Int).Lsh(big.NewInt(1), 256),
 	} {
 		node := &transferFeeNodeStub{gasEstimate: 21_000, gasTip: big.NewInt(1)}
-		if _, err := EstimateTransferFee(
+		_, err := EstimateTransferFee(
 			t.Context(), node, transferFeePolicy(), models.WithdrawalFeePolicyNormal,
 			ethereum.CallMsg{}, &types.Header{Number: big.NewInt(1), BaseFee: baseFee},
-		); err == nil {
-			t.Fatalf("invalid base fee %v was admitted", baseFee)
+		)
+		if err == nil || !strings.Contains(err.Error(), "invalid EVM fee-quote request") {
+			t.Fatalf("base fee %v: err = %v, want the fee-quote refusal", baseFee, err)
 		}
 	}
 }

@@ -662,32 +662,41 @@ func TestStorePrepareSignedAttemptSerializesAssetDisableBehindAdmissionLocks(t *
 
 func TestValidateSignedAttemptEstimateRejectsUnsafeOrAmbiguousValues(t *testing.T) {
 	tooLarge := new(big.Int).Lsh(big.NewInt(1), 256)
+	const oneFeeMode = "exactly one EVM fee mode is required"
 	tests := []struct {
 		name     string
 		estimate SignedAttemptEstimate
+		want     string
 	}{
-		{name: "missing fee mode", estimate: SignedAttemptEstimate{GasLimit: 1, ProviderID: "provider"}},
+		{
+			name:     "missing fee mode",
+			estimate: SignedAttemptEstimate{GasLimit: 1, ProviderID: "provider"},
+			want:     oneFeeMode,
+		},
 		{name: "both fee modes", estimate: SignedAttemptEstimate{
 			GasLimit: 1, LegacyGasPrice: big.NewInt(1), MaxPriorityFeePerGas: big.NewInt(1),
 			MaxFeePerGas: big.NewInt(2), ProviderID: "provider",
-		}},
+		}, want: oneFeeMode},
+		// Half a dynamic pair is a dynamic estimate, not an ambiguous one: it
+		// passes the mode test and is refused for the missing tip.
 		{name: "partial dynamic fee", estimate: SignedAttemptEstimate{
 			GasLimit: 1, MaxFeePerGas: big.NewInt(2), ProviderID: "provider",
-		}},
+		}, want: "maximum priority fee per gas must be positive"},
 		{name: "oversized price", estimate: SignedAttemptEstimate{
 			GasLimit: 1, LegacyGasPrice: tooLarge, ProviderID: "provider",
-		}},
+		}, want: "gas price exceeds 256 bits"},
 		{name: "maximum fee overflow", estimate: SignedAttemptEstimate{
 			GasLimit: 2, LegacyGasPrice: new(big.Int).Sub(tooLarge, big.NewInt(1)), ProviderID: "provider",
-		}},
+		}, want: "maximum EVM fee exceeds uint256"},
 		{name: "provider URL forbidden", estimate: SignedAttemptEstimate{
 			GasLimit: 1, LegacyGasPrice: big.NewInt(1), ProviderID: "https://user:secret@example.test",
-		}},
+		}, want: "invalid safe EVM provider ID"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := validateSignedAttemptEstimate(test.estimate); err == nil {
-				t.Fatal("unsafe estimate was accepted")
+			_, err := validateSignedAttemptEstimate(test.estimate)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 			}
 		})
 	}

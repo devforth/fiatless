@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -117,16 +118,41 @@ func TestTheConfirmationTargetReachesTheNode(t *testing.T) {
 // blocks, and that error would be read as "no estimate available" rather than
 // "you asked wrongly".
 func TestAnUnusablePolicyIsRefusedBeforeTheNodeIsCalled(t *testing.T) {
-	for name, configured := range map[string]FeeRatePolicy{
-		"target too low":      {ConfirmationTarget: 0, MinimumSatPerVByte: 2, MaximumSatPerVByte: 500},
-		"target too high":     {ConfirmationTarget: 2000, MinimumSatPerVByte: 2, MaximumSatPerVByte: 500},
-		"floor below relay":   {ConfirmationTarget: 6, MinimumSatPerVByte: 0, MaximumSatPerVByte: 500},
-		"ceiling below floor": {ConfirmationTarget: 6, MinimumSatPerVByte: 10, MaximumSatPerVByte: 5},
+	const badTarget = "bitcoin confirmation target must be between 1 and 1008 blocks"
+	for _, test := range []struct {
+		name       string
+		configured FeeRatePolicy
+		want       string
+	}{
+		{
+			name:       "target too low",
+			configured: FeeRatePolicy{ConfirmationTarget: 0, MinimumSatPerVByte: 2, MaximumSatPerVByte: 500},
+			want:       badTarget,
+		},
+		{
+			name:       "target too high",
+			configured: FeeRatePolicy{ConfirmationTarget: 2000, MinimumSatPerVByte: 2, MaximumSatPerVByte: 500},
+			want:       badTarget,
+		},
+		{
+			name:       "floor below relay",
+			configured: FeeRatePolicy{ConfirmationTarget: 6, MinimumSatPerVByte: 0, MaximumSatPerVByte: 500},
+			want:       "bitcoin minimum fee rate must be at least 1 sat/vB",
+		},
+		{
+			name:       "ceiling below floor",
+			configured: FeeRatePolicy{ConfirmationTarget: 6, MinimumSatPerVByte: 10, MaximumSatPerVByte: 5},
+			want:       "bitcoin maximum fee rate 5 is below the minimum 10",
+		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			estimator := &stubEstimator{btcPerKvB: 0.0001}
-			if _, err := FeeRate(context.Background(), estimator, configured); err == nil {
-				t.Fatal("expected a refusal")
+			// It must be a configuration refusal, NOT ErrFeeRateUnavailable:
+			// the lane waits on that one, and waiting never fixes a policy.
+			_, err := FeeRate(context.Background(), estimator, test.configured)
+			if err == nil || !strings.Contains(err.Error(), test.want) ||
+				errors.Is(err, ErrFeeRateUnavailable) {
+				t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 			}
 			if estimator.target != 0 {
 				t.Fatal("the node must not be called with an unusable policy")

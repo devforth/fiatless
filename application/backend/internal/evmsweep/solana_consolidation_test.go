@@ -737,8 +737,9 @@ func TestASolanaConsolidationRefusesAClusterEcho(t *testing.T) {
 	// mismatch as ambiguous and surfaces a reconciliation error, which is the
 	// only safe reading: a node that accepted different bytes than the ones this
 	// lane holds is a node whose answer cannot be settled against.
-	if err := fixture.worker.ProcessNext(ctx); err == nil {
-		t.Fatal("a mismatched cluster echo was reported as a clean send")
+	err := fixture.worker.ProcessNext(ctx)
+	if err == nil || !errors.Is(err, ErrInitialBroadcastAmbiguous) {
+		t.Fatalf("a mismatched cluster echo gave %v, want ErrInitialBroadcastAmbiguous", err)
 	}
 	// Ambiguous, not accepted: the attempt records no provider reference.
 	if got := fixture.scalar(t, `
@@ -841,8 +842,10 @@ func TestATokenSweepPolicyIsConstructibleOffEIP155(t *testing.T) {
 			MinimumSweepAmount: "1", RetainAmount: "0",
 		},
 	} {
-		if _, err := NewPolicySet([]AssetPolicy{policy}); err == nil {
-			t.Errorf("%s was accepted as a sweep policy", name)
+		_, err := NewPolicySet([]AssetPolicy{policy})
+		if err == nil ||
+			!strings.Contains(err.Error(), "asset key must be canonical for its chain family") {
+			t.Errorf("%s: err = %v, want the family asset-key refusal", name, err)
 		}
 	}
 }
@@ -925,25 +928,40 @@ func TestTheSolanaSweepWorkerRefusesAnIncoherentComposition(t *testing.T) {
 // TestASolanaFeeCeilingRefusesAnUnusableBaseFee proves the fee model fails
 // closed rather than quoting a consolidation as free.
 func TestASolanaFeeCeilingRefusesAnUnusableBaseFee(t *testing.T) {
-	for name, requirement := range map[string]SolanaFeeRequirement{
-		"a zero base fee":     {LamportsPerSignature: 0},
-		"a negative base fee": {LamportsPerSignature: -1},
-		"an absurd base fee": {
-			LamportsPerSignature: solanaMaxLamportsPerSignature + 1,
+	const unusableBaseFee = "lamports per signature is not usable"
+	for _, test := range []struct {
+		name        string
+		requirement SolanaFeeRequirement
+		want        string
+	}{
+		{"a zero base fee", SolanaFeeRequirement{LamportsPerSignature: 0}, unusableBaseFee},
+		{"a negative base fee", SolanaFeeRequirement{LamportsPerSignature: -1}, unusableBaseFee},
+		{
+			name:        "an absurd base fee",
+			requirement: SolanaFeeRequirement{LamportsPerSignature: solanaMaxLamportsPerSignature + 1},
+			want:        unusableBaseFee,
 		},
-		"negative rent": {LamportsPerSignature: 5000, AccountRentLamports: -1},
+		{
+			name:        "negative rent",
+			requirement: SolanaFeeRequirement{LamportsPerSignature: 5000, AccountRentLamports: -1},
+			want:        "Solana account rent cannot be negative",
+		},
 	} {
-		if _, err := solanaMaximumFeeLamports(requirement); err == nil {
-			t.Errorf("%s produced a usable Solana fee ceiling", name)
+		_, err := solanaMaximumFeeLamports(test.requirement)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: err = %v, want %q", test.name, err, test.want)
 		}
 	}
 	// And a network cannot be composed around one, so the refusal lands at
-	// startup rather than per item after each has spent a node round trip.
-	if _, err := NewSolanaPlanningNetwork(
+	// startup rather than per item after each has spent a node round trip. The
+	// refusal must name the base fee: every other field here is valid, so a
+	// generic "invalid planning network" would mean the price was never read.
+	_, err := NewSolanaPlanningNetwork(
 		uuid.New(), solanaSweepFixtureReference, "solana-sweep-jsonrpc",
 		&stubSolanaNode{}, 0,
-	); err == nil {
-		t.Fatal("a planning network was composed with no base fee")
+	)
+	if err == nil || !strings.Contains(err.Error(), unusableBaseFee) {
+		t.Fatalf("a planning network with no base fee gave %v, want %q", err, unusableBaseFee)
 	}
 }
 

@@ -106,23 +106,56 @@ func TestTheMinimumIsAPolicyFloorAboveDust(t *testing.T) {
 func TestConsolidateRefusesUnusableInput(t *testing.T) {
 	treasury := p2wpkhScript(9)
 	good := []Candidate{coin(1, 400_000)}
-	for name, run := range map[string]func() (Selection, error){
-		"no coins":      func() (Selection, error) { return Consolidate(nil, treasury, 10, 0) },
-		"no script":     func() (Selection, error) { return Consolidate(good, nil, 10, 0) },
-		"zero rate":     func() (Selection, error) { return Consolidate(good, treasury, 0, 0) },
-		"negative rate": func() (Selection, error) { return Consolidate(good, treasury, -1, 0) },
-		"negative min":  func() (Selection, error) { return Consolidate(good, treasury, 10, -1) },
-		"too many coins": func() (Selection, error) {
-			many := make([]Candidate, maxSelectedInputs+1)
-			for index := range many {
-				many[index] = coin(byte(index%251), 100_000)
-				many[index].Vout = uint32(index)
-			}
-			return Consolidate(many, treasury, 10, 0)
+	const badRate = "bitcoin consolidation fee rate must be positive"
+	for _, test := range []struct {
+		name string
+		run  func() (Selection, error)
+		want string
+	}{
+		{
+			name: "no coins",
+			run:  func() (Selection, error) { return Consolidate(nil, treasury, 10, 0) },
+			want: "no coins offered",
+		},
+		{
+			name: "no script",
+			run:  func() (Selection, error) { return Consolidate(good, nil, 10, 0) },
+			want: "bitcoin consolidation requires a treasury script",
+		},
+		{
+			name: "zero rate",
+			run:  func() (Selection, error) { return Consolidate(good, treasury, 0, 0) },
+			want: badRate,
+		},
+		{
+			name: "negative rate",
+			run:  func() (Selection, error) { return Consolidate(good, treasury, -1, 0) },
+			want: badRate,
+		},
+		{
+			name: "negative min",
+			run:  func() (Selection, error) { return Consolidate(good, treasury, 10, -1) },
+			want: "bitcoin consolidation minimum must not be negative",
+		},
+		{
+			name: "too many coins",
+			run: func() (Selection, error) {
+				many := make([]Candidate, maxSelectedInputs+1)
+				for index := range many {
+					many[index] = coin(byte(index%251), 100_000)
+					many[index].Vout = uint32(index)
+				}
+				return Consolidate(many, treasury, 10, 0)
+			},
+			want: ErrTooManyInputs.Error(),
 		},
 	} {
-		if _, err := run(); err == nil {
-			t.Fatalf("%s was accepted", name)
+		// None of these may be ErrNotWorthSweeping, which the lane reads as
+		// "wait": no amount of waiting fixes a missing script or a zero rate.
+		_, err := test.run()
+		if err == nil || !strings.Contains(err.Error(), test.want) ||
+			errors.Is(err, ErrNotWorthSweeping) {
+			t.Fatalf("%s: err = %v, want %q", test.name, err, test.want)
 		}
 	}
 }
@@ -133,8 +166,9 @@ func TestConsolidateRefusesUnusableInput(t *testing.T) {
 func TestADuplicateOutpointIsRefused(t *testing.T) {
 	treasury := p2wpkhScript(9)
 	duplicate := coin(1, 400_000)
-	if _, err := Consolidate(
-		[]Candidate{duplicate, duplicate}, treasury, 10, 0); err == nil {
-		t.Fatal("a duplicated outpoint was accepted")
+	_, err := Consolidate([]Candidate{duplicate, duplicate}, treasury, 10, 0)
+	if err == nil ||
+		!strings.Contains(err.Error(), duplicate.Outpoint()+" appears twice") {
+		t.Fatalf("a duplicated outpoint gave %v, want the repeated-outpoint refusal", err)
 	}
 }
