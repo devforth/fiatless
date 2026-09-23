@@ -335,6 +335,7 @@ func liveTables(f *liveFixture) []liveTable {
 	var transactionID, withdrawalID, checkpointID, metaID, reservationID uuid.UUID
 	var reconciliationID, reorgCaseID, sessionID, runID uuid.UUID
 	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
+	var incidentTransactionID, incidentID uuid.UUID
 	var reorg struct {
 		withdrawalID, intentID, transactionID, blockID uuid.UUID
 		txHash, blockHash                              string
@@ -676,6 +677,29 @@ func liveTables(f *liveFixture) []liveTable {
 		{
 			table:   "market_rate_source_states",
 			changes: []liveWrite{sourceState(false, "operator paused"), sourceState(true, nil)},
+		},
+		{
+			table: "treasury_incidents",
+			setup: func(t *testing.T) {
+				incidentTransactionID = f.recordTransaction(t, f.db, "detected", tronHash())
+			},
+			changes: []liveWrite{
+				{"the confirmation worker raises an incident", runtime, func(t *testing.T, tx *gorm.DB) {
+					incidentID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO treasury_incidents (
+							id, blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind
+						) VALUES (?, ?, ?, ?, ?, -1.5, 'outside_outflow')`,
+						incidentID, f.blockchainID, incidentTransactionID, f.walletID, f.assetID)
+				}},
+				{"an operator acknowledges it", admin, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE treasury_incidents
+						   SET acknowledged_at = clock_timestamp(), acknowledged_by = 'operator-live-test',
+						       acknowledgement_reason = 'the older deployment moved it'
+						 WHERE id = ? AND acknowledged_at IS NULL`, incidentID)
+				}},
+			},
 		},
 		{
 			table: "audit_events",

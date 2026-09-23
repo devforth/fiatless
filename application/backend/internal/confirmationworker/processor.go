@@ -65,8 +65,10 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	if !errors.Is(err, ErrNoTransaction) {
 		return err
 	}
-	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		transaction, err := claimTransaction(tx, skip, lateLinkClaim(blockchainID), lateEventClaim(blockchainID))
+	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The treasury's claim last: reading its history cannot delay a late link or a late token admission.
+		transaction, err := claimTransaction(tx, skip,
+			lateLinkClaim(blockchainID), lateEventClaim(blockchainID), lateTreasuryClaim(blockchainID))
 		if err != nil {
 			return err
 		}
@@ -79,6 +81,18 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		}
 		return decisionError(transaction.ID, p.materializeConfirmedEffects(ctx, tx, &transaction, now))
 	})
+	if !errors.Is(err, ErrNoTransaction) {
+		return err
+	}
+	// Last, so a catch-up never delays confirmations or late claims.
+	opened, err := p.openTreasuryGate(ctx, blockchainID)
+	if err != nil {
+		return err
+	}
+	if !opened {
+		return ErrNoTransaction
+	}
+	return nil
 }
 
 // Finds confirmed txs that gained a provisional event at their inclusion block (late token admissions).
@@ -537,49 +551,20 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 	`, ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")), transaction.ID, transaction.ID, transaction.ID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("load confirmed controlled effects: %w", err)
 	}
+	treasury, err := treasuryMayPost(tx, transaction.ID)
+	if err != nil {
+		return err
+	}
+	if treasury {
+		outside, err := treasuryEffects(tx, transaction.ID)
+		if err != nil {
+			return err
+		}
+		effects = append(effects, outside...)
+	}
 	reapplicationAudits := make(map[uuid.UUID]uuid.UUID)
 	for _, effect := range effects {
-		account, err := ensureProjectAccount(tx, effect, now)
-		if err != nil {
-			return err
-		}
-		amount := strings.TrimPrefix(effect.Amount, "-")
-		direction := models.ProjectAssetPostingDirectionCredit
-		if strings.HasPrefix(effect.Amount, "-") {
-			direction = models.ProjectAssetPostingDirectionDebit
-		}
-		role := models.ProjectAssetPostingRoleChainEffect
-		if effect.Kind == models.ChainEffectKindFee {
-			role = models.ProjectAssetPostingRoleNetworkFee
-		}
-		exactAmount, err := ledger.ParseExactAmount(amount)
-		if err != nil {
-			return fmt.Errorf("load confirmed effect posting amount: %w", err)
-		}
-		if exactAmount.IsZero() {
-			return errors.New("confirmed chain effect has a zero posting amount")
-		}
-		posting := models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: account.ID,
-			BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
-			Direction: direction, Amount: exactAmount, RawAmount: amount,
-			Role: role, SourceType: models.ProjectAssetPostingSourceChainEffect,
-			ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
-			EffectiveAt: effect.EffectiveAt.UTC(), CreatedAt: now,
-		}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&posting).Error; err != nil {
-			return fmt.Errorf("insert confirmed effect posting: %w", err)
-		}
-
-		var root models.ProjectAssetPosting
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("chain_effect_id = ?", effect.EffectID).First(&root).Error; err != nil {
-			return fmt.Errorf("lock confirmed effect posting root: %w", err)
-		}
-		if err := validateChainEffectPostingRoot(root, account, effect, direction, role, exactAmount); err != nil {
-			return err
-		}
-		leaf, err := lockPostingChainLeaf(tx, root)
+		root, leaf, err := p.postEffect(tx, effect, now)
 		if err != nil {
 			return err
 		}
@@ -602,9 +587,66 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 			return fmt.Errorf("reapply confirmed chain effect: %w", err)
 		}
 	}
+	if treasury {
+		if err := raiseTreasuryIncidents(tx, transaction.ID); err != nil {
+			return err
+		}
+	}
 	// A link that arrived after confirmation must still be notified; the outbox deduplicates per transaction, status and scope.
 	return p.appendStatusOutbox(
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
+}
+
+// An effect posts at most once (uq_project_asset_postings_effect); returns its posting chain's root and leaf.
+func (p *Processor) postEffect(
+	tx *gorm.DB, effect confirmedEffectRow, now time.Time,
+) (models.ProjectAssetPosting, models.ProjectAssetPosting, error) {
+	var none models.ProjectAssetPosting
+	account, err := ensureProjectAccount(tx, effect, now)
+	if err != nil {
+		return none, none, err
+	}
+	amount := strings.TrimPrefix(effect.Amount, "-")
+	direction := models.ProjectAssetPostingDirectionCredit
+	if strings.HasPrefix(effect.Amount, "-") {
+		direction = models.ProjectAssetPostingDirectionDebit
+	}
+	role := models.ProjectAssetPostingRoleChainEffect
+	if effect.Kind == models.ChainEffectKindFee {
+		role = models.ProjectAssetPostingRoleNetworkFee
+	}
+	exactAmount, err := ledger.ParseExactAmount(amount)
+	if err != nil {
+		return none, none, fmt.Errorf("load confirmed effect posting amount: %w", err)
+	}
+	if exactAmount.IsZero() {
+		return none, none, errors.New("confirmed chain effect has a zero posting amount")
+	}
+	posting := models.ProjectAssetPosting{
+		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+		BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
+		Direction: direction, Amount: exactAmount, RawAmount: amount,
+		Role: role, SourceType: models.ProjectAssetPostingSourceChainEffect,
+		ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
+		EffectiveAt: effect.EffectiveAt.UTC(), CreatedAt: now,
+	}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&posting).Error; err != nil {
+		return none, none, fmt.Errorf("insert confirmed effect posting: %w", err)
+	}
+
+	var root models.ProjectAssetPosting
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("chain_effect_id = ?", effect.EffectID).First(&root).Error; err != nil {
+		return none, none, fmt.Errorf("lock confirmed effect posting root: %w", err)
+	}
+	if err := validateChainEffectPostingRoot(root, account, effect, direction, role, exactAmount); err != nil {
+		return none, none, err
+	}
+	leaf, err := lockPostingChainLeaf(tx, root)
+	if err != nil {
+		return none, none, err
+	}
+	return root, leaf, nil
 }
 
 func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time) (models.ProjectAssetAccount, error) {

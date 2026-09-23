@@ -96,6 +96,7 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 	}
 }
 
+// The treasury's late event posts only once its walk is complete: before that, its branch is closed.
 func TestAProvisionalEventOnAMainWalletTransactionIsPromoted(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	processor, err := NewProcessor(fixture.db, "late-event-test")
@@ -115,7 +116,7 @@ func TestAProvisionalEventOnAMainWalletTransactionIsPromoted(t *testing.T) {
 		fixture.transactionID).Scan(&tx).Error; err != nil {
 		t.Fatal(err)
 	}
-	const treasury = "TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o"
+	treasury := fixture.treasuryAddress
 	lateEvent := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_events (
@@ -147,9 +148,21 @@ func TestAProvisionalEventOnAMainWalletTransactionIsPromoted(t *testing.T) {
 		t.Fatalf("treasury's late event = %s/%s, want canonical/confirmed", state.Status, state.Finality)
 	}
 	if count := chainEffectPostings(t, fixture); count != 1 {
-		t.Fatalf("postings after the treasury's late event = %d, want the deposit wallet's 1 only", count)
+		t.Fatalf("postings with the treasury's history pending = %d, want the deposit wallet's 1 only", count)
 	}
 	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); !errors.Is(err, ErrNoTransaction) {
 		t.Fatalf("re-claim after promotion = %v, want ErrNoTransaction", err)
+	}
+
+	completeTreasuryWalk(t, fixture.db, fixture.metaID, fixture.treasuryWalletID, fixture.blockchainID, 1, 1,
+		fixture.assetID)
+	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); err != nil {
+		t.Fatalf("the pass that opens the treasury's gate: %v", err)
+	}
+	if count := chainEffectPostings(t, fixture); count != 2 {
+		t.Fatalf("postings after the treasury's walk completed = %d, want its late credit too", count)
+	}
+	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); !errors.Is(err, ErrNoTransaction) {
+		t.Fatalf("a pass after the catch-up = %v, want ErrNoTransaction", err)
 	}
 }

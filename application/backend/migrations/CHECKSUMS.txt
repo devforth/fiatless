@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 35 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 36 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 36.
+# NEXT repair starts at version 37.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -132,6 +132,8 @@ a65e76cb0f13601f156877db0bbc32a165ecb30fb4e93c1669985367ec6a639c  34_customer_pa
 7cae72e415fb0a61723d16728f67112cd19b1d99b77c0dae72cd1ca4dd6fcbd5  34_customer_payments_are_a_view.up.sql
 8afe6020b130ef61e5fae000f9e20d4ad38c2f85eba0d7203243f6caf75b5d96  35_console_pages_hear_their_changes.down.sql
 af2f5e622bee94a4b9ecd220c7263ef502e8e295c95ddd86011d65af621cbe47  35_console_pages_hear_their_changes.up.sql
+ac3ed54b6dfe30fa4407b55d28a11f7b98018258185118d4046b1480f32f7694  36_treasury_movements_the_gateway_did_not_make.down.sql
+8250363b9da74968c19be1f3aa11ae748bd978b3498801b5fd84860c0640d6b5  36_treasury_movements_the_gateway_did_not_make.up.sql
 28712fee07a347940736c9b3dbf6a954980e6d27b05fba160763acd11cdb77b5  3_ledger_confirmations_reorg_outbox.down.sql
 dee9765ec9994df564a594493a3cae59c9a4eaf4e2af38e2744ec2ef002718c1  3_ledger_confirmations_reorg_outbox.up.sql
 ba20d35e1696caf8f528f2a2bca8020df68c4cee16fdb2fce2f0e486da1f8540  4_withdrawals_signing_outbound_state.down.sql

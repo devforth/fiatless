@@ -22,12 +22,15 @@ const lateLinkStream = "live:tron:canonical:v1"
 
 // The visibility link is deliberately absent: a linking lane was down while the tx confirmed.
 type lateLinkFixture struct {
-	db             *gorm.DB
-	blockchainID   uuid.UUID
-	assetID        uuid.UUID
-	transactionID  uuid.UUID
-	ownedEffectID  uuid.UUID
-	depositAddress string
+	db               *gorm.DB
+	blockchainID     uuid.UUID
+	assetID          uuid.UUID
+	transactionID    uuid.UUID
+	ownedEffectID    uuid.UUID
+	depositAddress   string
+	treasuryAddress  string
+	treasuryWalletID uuid.UUID
+	metaID           uuid.UUID
 }
 
 // The foreign effect never posts: a claim on "unposted" rather than "owned and unposted" would loop forever.
@@ -239,14 +242,16 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 		) VALUES (?, ?, ?, 2, ?, ?, 1, 1, 1, ?, now(), now(), false, 0, now(), now())`,
 		uuid.New(), blockchainID, lateLinkStream, blockID, blockHash, blockHash)
 
-	metaID, walletID := uuid.New(), uuid.New()
+	metaID, walletID, treasuryWalletID := uuid.New(), uuid.New(), uuid.New()
+	// History stays 'pending', so the treasury branch is closed and only owned effects post.
 	mustExec(t, db, `
 		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
 		VALUES (?, ?, ?)`, metaID, treasuryAddress, blockchainID)
 	mustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
 			created_at, updated_at)
-		VALUES (?, ?, ?, 1, ?, now(), now())`,
+		VALUES (?, ?, ?, 0, ?, now(), now()), (?, ?, ?, 1, ?, now(), now())`,
+		treasuryWalletID, treasuryAddress, metaID, "m/44'/195'/0'/0/0",
 		walletID, depositAddress, metaID, "m/44'/195'/0'/0/1")
 	mustExec(t, db, `
 		INSERT INTO deposit_wallets (
@@ -324,7 +329,8 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 	return lateLinkFixture{
 		db: db, blockchainID: blockchainID, assetID: assetID,
 		transactionID: txID, ownedEffectID: ownedEffectID,
-		depositAddress: depositAddress,
+		depositAddress: depositAddress, treasuryAddress: treasuryAddress,
+		treasuryWalletID: treasuryWalletID, metaID: metaID,
 	}
 }
 
