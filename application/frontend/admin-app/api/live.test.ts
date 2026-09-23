@@ -1,0 +1,300 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+
+import { initLiveUpdates, liveTopicAuth } from "./live.js";
+import { LIVE_TOPICS, TOPIC_DEBOUNCE_MS, liveTopicPath, type LiveTopic } from "../custom/liveTopics.js";
+import { WILDCARD, type RoleStore } from "../permissions.js";
+import { seedRoleGrants } from "../seedRoles.js";
+
+class FakeClient extends EventEmitter {
+  readonly queries: string[] = [];
+  readonly released: unknown[] = [];
+  listenError: Error | undefined;
+  diesOnListen: Error | undefined;
+
+  async query(sql: string): Promise<unknown> {
+    this.queries.push(sql);
+    if (this.listenError) throw this.listenError;
+    // A FATAL in the same read as the reply: pg emits the error before the await resumes.
+    if (this.diesOnListen) this.emit("error", this.diesOnListen);
+    return { rows: [] };
+  }
+
+  release(destroy: unknown): void {
+    this.released.push(destroy);
+  }
+
+  notify(payload?: string): void {
+    this.emit("notification", { channel: "console_changes", payload });
+  }
+}
+
+type Step = { connect: Error } | { listen: Error } | { dies: Error };
+
+// Each connect plays the next step of the script; past its end every connect gets a healthy client.
+function harness(script: Step[] = []) {
+  const clients: FakeClient[] = [];
+  const published: [string, unknown][] = [];
+  const lines: string[] = [];
+  const state = { connects: 0, publishError: null as Error | null };
+  const pool = {
+    connect: async () => {
+      state.connects += 1;
+      const step = script.shift();
+      if (step && "connect" in step) throw step.connect;
+      const client = new FakeClient();
+      if (step && "listen" in step) client.listenError = step.listen;
+      if (step && "dies" in step) client.diesOnListen = step.dies;
+      clients.push(client);
+      return client;
+    },
+  };
+  const admin = {
+    resource: () => ({ dataConnector: { client: pool } }),
+    websocket: {
+      publish: (topic: string, data: unknown) => {
+        if (state.publishError) throw state.publishError;
+        published.push([topic, data]);
+      },
+    },
+  };
+  const sink = (line: string) => void lines.push(line);
+  initLiveUpdates(admin as never, { info: sink, error: sink });
+  return { clients, published, lines, state };
+}
+
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+const table = (name: string) => JSON.stringify({ t: name });
+const everyTopic = () => LIVE_TOPICS.map((topic) => [liveTopicPath(topic), {}]);
+const LISTENING = "Live updates: listening on console_changes";
+
+test("changes inside a topic's window publish it once and empty; each topic keeps its own window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = harness();
+  await settle();
+  live.published.length = 0;
+  assert.ok(TOPIC_DEBOUNCE_MS.payouts < TOPIC_DEBOUNCE_MS.balances);
+
+  // withdrawals moves payouts and balances; the reservation moves balances again inside its window.
+  live.clients[0].notify(table("withdrawals"));
+  live.clients[0].notify(table("withdrawal_reservations"));
+  live.clients[0].notify(table("withdrawals"));
+  t.mock.timers.tick(TOPIC_DEBOUNCE_MS.payouts - 1);
+  assert.deepEqual(live.published, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(live.published, [["/live/payouts", {}]]);
+  t.mock.timers.tick(TOPIC_DEBOUNCE_MS.balances - TOPIC_DEBOUNCE_MS.payouts);
+  assert.deepEqual(live.published, [["/live/payouts", {}], ["/live/balances", {}]]);
+  t.mock.timers.tick(60_000);
+  assert.equal(live.published.length, 2);
+});
+
+test("a change just before a window closes never pushes it back", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = harness();
+  await settle();
+  live.published.length = 0;
+  const window = TOPIC_DEBOUNCE_MS.sync;
+
+  live.clients[0].notify(table("chain_sync_checkpoints"));
+  t.mock.timers.tick(window - 1);
+  live.clients[0].notify(table("chain_sync_checkpoints"));
+  assert.deepEqual(live.published, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(live.published, [["/live/sync", {}]]);
+  t.mock.timers.tick(3 * window);
+  assert.deepEqual(live.published, [["/live/sync", {}]]);
+});
+
+test("an unknown table or a malformed payload publishes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = harness();
+  await settle();
+  live.published.length = 0;
+
+  for (const payload of [
+    undefined, "", "not json", "null", "7", "[]", '"withdrawals"',
+    '{"t":7}', '{"table":"withdrawals"}', table("admin_users"), table("constructor"),
+  ]) {
+    live.clients[0].notify(payload);
+  }
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(live.published, []);
+
+  // Still listening: the next known table publishes.
+  live.clients[0].notify(table("audit_events"));
+  t.mock.timers.tick(TOPIC_DEBOUNCE_MS.audit);
+  assert.deepEqual(live.published, [["/live/audit", {}]]);
+});
+
+test("a lost connection is destroyed, LISTENs again a second later, and every topic republishes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = harness();
+  await settle();
+  assert.deepEqual(live.clients[0].queries, ["LISTEN console_changes"]);
+  assert.deepEqual(live.published, everyTopic());
+  assert.deepEqual(live.lines, [LISTENING]);
+  live.published.length = 0;
+
+  live.clients[0].emit("error", new Error("Connection terminated unexpectedly"));
+  live.clients[0].emit("end");
+  assert.deepEqual(live.clients[0].released, [true]);
+  t.mock.timers.tick(999);
+  await settle();
+  assert.equal(live.clients.length, 1);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(live.clients.length, 2);
+  assert.deepEqual(live.clients[1].queries, ["LISTEN console_changes"]);
+  assert.deepEqual(live.published, everyTopic());
+  assert.deepEqual(live.lines, [
+    LISTENING,
+    "Live updates: Connection terminated unexpectedly; reconnecting in 1 s",
+    LISTENING,
+  ]);
+
+  live.published.length = 0;
+  live.clients[1].notify(table("audit_events"));
+  t.mock.timers.tick(TOPIC_DEBOUNCE_MS.audit);
+  assert.deepEqual(live.published, [["/live/audit", {}]]);
+});
+
+test("failed attempts back off from 1 s doubling to a 30 s cap, and a LISTEN resets it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const refused: Step = { connect: new Error("connect ECONNREFUSED 127.0.0.1:5432") };
+  const live = harness([{ listen: new Error("permission denied") }, ...Array(6).fill(refused)]);
+  await settle();
+  assert.deepEqual(live.clients[0].released, [true], "a connection whose LISTEN failed went back to the pool");
+
+  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+    const before = live.state.connects;
+    t.mock.timers.tick(delay - 1);
+    await settle();
+    assert.equal(live.state.connects, before, `retried before ${delay} ms`);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(live.state.connects, before + 1, `did not retry at ${delay} ms`);
+  }
+
+  live.clients[1].emit("end");
+  t.mock.timers.tick(1000);
+  await settle();
+  const refusedLine = (seconds: number) =>
+    `Live updates: connect ECONNREFUSED 127.0.0.1:5432; reconnecting in ${seconds} s`;
+  assert.deepEqual(live.lines, [
+    "Live updates: permission denied; reconnecting in 1 s",
+    ...[2, 4, 8, 16, 30, 30].map(refusedLine),
+    LISTENING,
+    "Live updates: connection ended; reconnecting in 1 s",
+    LISTENING,
+  ]);
+});
+
+test("a connection that dies as its LISTEN completes is never announced as listening", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = harness([{ dies: new Error("terminating connection due to administrator command") }]);
+  await settle();
+  assert.deepEqual(live.clients[0].released, [true]);
+  assert.deepEqual(live.published, []);
+  assert.deepEqual(live.lines, [
+    "Live updates: terminating connection due to administrator command; reconnecting in 1 s",
+  ]);
+
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.deepEqual(live.published, everyTopic());
+  assert.equal(live.lines.at(-1), LISTENING);
+});
+
+test("a publish that throws is logged and never escapes the listener", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = harness();
+  await settle();
+  live.published.length = 0;
+
+  live.state.publishError = new Error("socket closed");
+  live.clients[0].notify(table("audit_events"));
+  t.mock.timers.tick(TOPIC_DEBOUNCE_MS.audit);
+  await settle();
+  assert.deepEqual(live.lines, [LISTENING, "Live updates: publishing audit failed: socket closed"]);
+
+  live.state.publishError = null;
+  live.clients[0].notify(table("audit_events"));
+  t.mock.timers.tick(TOPIC_DEBOUNCE_MS.audit);
+  assert.deepEqual(live.published, [["/live/audit", {}]]);
+});
+
+const viewer = (role: unknown) => ({ pk: "u1", dbUser: { id: "u1", email: "ops@example.com", role } });
+
+// Read at call time, so a test can revoke a grant between two subscriptions.
+function roles(grants: Record<string, unknown>): () => RoleStore {
+  return () => ({
+    get: async (name: string) => (Object.hasOwn(grants, name) ? { permissions: grants[name] } : null),
+  });
+}
+
+async function admittedTopics(auth: ReturnType<typeof liveTopicAuth>, who: unknown): Promise<LiveTopic[]> {
+  const admitted: LiveTopic[] = [];
+  for (const topic of LIVE_TOPICS) {
+    if (await auth(liveTopicPath(topic), who)) admitted.push(topic);
+  }
+  return admitted;
+}
+
+test("the seeded merchant follows payouts and its other money topics, never sweeps or audit", async () => {
+  const { CONSOLE_CATALOG_INPUT } = await import("../index.js");
+  const merchant = seedRoleGrants(CONSOLE_CATALOG_INPUT).find((role) => role.name === "merchant");
+  assert.ok(merchant);
+  const auth = liveTopicAuth(roles({ merchant: merchant.permissions }));
+  assert.deepEqual(await admittedTopics(auth, viewer("merchant")), [
+    "transactions", "payouts", "customers", "sync", "balances", "cases", "prices",
+  ]);
+});
+
+test("the wildcard opens every live topic; no session, no role, or a role without grants opens none", async () => {
+  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD], emptied: [] }));
+  assert.deepEqual(await admittedTopics(auth, viewer("security_admin")), [...LIVE_TOPICS]);
+  for (const who of [null, undefined, {}, { dbUser: {} }, viewer("deleted_role"), viewer("emptied"), viewer(7)]) {
+    assert.deepEqual(await admittedTopics(auth, who), [], JSON.stringify(who));
+  }
+});
+
+test("a revoked grant refuses the next subscription", async () => {
+  const grants: Record<string, string[]> = { merchant: ["withdrawals:list"] };
+  const auth = liveTopicAuth(roles(grants));
+  assert.equal(await auth("/live/payouts", viewer("merchant")), true);
+  grants.merchant = [];
+  assert.equal(await auth("/live/payouts", viewer("merchant")), false);
+});
+
+test("an unknown live topic or any other topic is refused before a role is read", async () => {
+  let lookups = 0;
+  const auth = liveTopicAuth(() => ({
+    get: async () => {
+      lookups += 1;
+      return { permissions: [WILDCARD] };
+    },
+  }));
+  for (const topic of [
+    "/live/secrets", "/live/", "/live/payouts/1", "/live/PAYOUTS", "/payouts", "payouts",
+    "/showpage/withdrawals/1", "/api/live/payouts", "",
+  ]) {
+    assert.equal(await auth(topic, viewer("security_admin")), false, topic);
+  }
+  assert.equal(lookups, 0);
+});
+
+test("AdminForth's show-page topic stays open to a signed-in viewer and closed to an anonymous socket", async () => {
+  const auth = liveTopicAuth(roles({}));
+  assert.equal(await auth("/showPage/withdrawals/0192f6c1-7c1e-7d2a-9d8e-3f1b2c4d5e6f", viewer("merchant")), true);
+  assert.equal(await auth("/showPage/withdrawals/0192f6c1-7c1e-7d2a-9d8e-3f1b2c4d5e6f", null), false);
+});
+
+test("the console installs this topic auth, not AdminForth's default that admits any signed-in viewer", async () => {
+  const { admin } = await import("../index.js");
+  const auth = admin.config.auth?.websocketTopicAuth;
+  assert.ok(auth);
+  assert.equal(await auth("/live/secrets", viewer("security_admin") as never), false);
+  assert.equal(await auth("/showPage/withdrawals/1", viewer("security_admin") as never), true);
+});

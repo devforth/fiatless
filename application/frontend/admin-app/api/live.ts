@@ -1,0 +1,114 @@
+import type { IAdminForth } from "adminforth";
+import {
+  LIVE_CHANNEL,
+  LIVE_TOPICS,
+  TOPIC_DEBOUNCE_MS,
+  TOPIC_KEYS,
+  liveTopicOf,
+  liveTopicPath,
+  topicsForTable,
+  type LiveTopic,
+} from "../custom/liveTopics.js";
+import { can, permissionsForRole, type RoleStore } from "../permissions.js";
+
+// The part of pg's PoolClient the listener uses; the connector's pool is untyped.
+interface ListenClient {
+  query(sql: string): Promise<unknown>;
+  on(event: "notification", listener: (message: { payload?: string }) => void): unknown;
+  on(event: "error" | "end", listener: (error?: unknown) => void): unknown;
+  release(destroy: boolean): void;
+}
+
+const FIRST_RETRY_MS = 1_000;
+const MAX_RETRY_MS = 30_000;
+
+// AdminForth's show page subscribes here, and AdminForth checks the record's show gate on every message it sends.
+const SHOW_PAGE_PREFIX = "/showPage/";
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+// Relays console_changes to /live/<topic> with an empty message: pages refetch through their own gated routes.
+export function initLiveUpdates(admin: IAdminForth, log: Pick<Console, "info" | "error"> = console): void {
+  const pool: { connect(): Promise<ListenClient> } = admin.resource("wallets").dataConnector.client;
+  const pending = new Map<LiveTopic, ReturnType<typeof setTimeout>>();
+  let failures = 0;
+
+  const publish = (topic: LiveTopic) =>
+    (async () => admin.websocket.publish(liveTopicPath(topic), {}))().catch((error: unknown) =>
+      log.error(`Live updates: publishing ${topic} failed: ${messageOf(error)}`),
+    );
+
+  // Trailing and never pushed back: a table written every second would otherwise never publish.
+  const changed = (payload: string | undefined) => {
+    for (const topic of topicsForTable(tableOf(payload))) {
+      if (pending.has(topic)) continue;
+      pending.set(topic, setTimeout(() => {
+        pending.delete(topic);
+        void publish(topic);
+      }, TOPIC_DEBOUNCE_MS[topic]));
+    }
+  };
+
+  const retry = (error: unknown) => {
+    const delay = Math.min(FIRST_RETRY_MS * 2 ** failures, MAX_RETRY_MS);
+    failures += 1;
+    log.error(`Live updates: ${messageOf(error)}; reconnecting in ${delay / 1000} s`);
+    setTimeout(() => void listen(), delay);
+  };
+
+  const listen = async (): Promise<void> => {
+    let client: ListenClient;
+    try {
+      client = await pool.connect();
+    } catch (error: unknown) {
+      retry(error);
+      return;
+    }
+    let lost = false;
+    const drop = (error: unknown) => {
+      if (lost) return;
+      lost = true;
+      // Destroyed, never returned: the pool would lend a LISTENing connection to ordinary queries.
+      client.release(true);
+      retry(error);
+    };
+    client.on("error", drop);
+    client.on("end", () => drop(new Error("connection ended")));
+    client.on("notification", (message) => changed(message.payload));
+    try {
+      await client.query(`LISTEN ${LIVE_CHANNEL}`);
+    } catch (error: unknown) {
+      drop(error);
+      return;
+    }
+    if (lost) return;
+    failures = 0;
+    log.info(`Live updates: listening on ${LIVE_CHANNEL}`);
+    // Whatever changed while nobody listened: every page refetches once.
+    for (const topic of LIVE_TOPICS) void publish(topic);
+  };
+
+  void listen();
+}
+
+function tableOf(payload: string | undefined): string {
+  try {
+    const table = (JSON.parse(payload ?? "") as { t?: unknown } | null)?.t;
+    return typeof table === "string" ? table : "";
+  } catch {
+    return "";
+  }
+}
+
+// The socket's session never ran adminUserAuthorize, so it has a role but no permissions: read the grants here, uncached.
+export function liveTopicAuth(storeFor: () => RoleStore) {
+  return async (topic: string, adminUser: unknown): Promise<boolean> => {
+    if (!adminUser) return false;
+    if (topic.startsWith(SHOW_PAGE_PREFIX)) return true;
+    const live = liveTopicOf(topic);
+    if (live === null) return false;
+    const role = (adminUser as { dbUser?: { role?: unknown } }).dbUser?.role;
+    const granted = new Set(await permissionsForRole(storeFor(), role));
+    return TOPIC_KEYS[live].some((key) => can(granted, key));
+  };
+}

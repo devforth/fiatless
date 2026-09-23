@@ -1,7 +1,7 @@
 import express from "express";
 import AdminForth, { AdminForthFilterOperators } from "adminforth";
 import type { AdminForthConfigMenuItem, IAdminForth } from "adminforth";
-import type { CatalogSection } from "./permissions.js";
+import type { CatalogSection, RoleStore } from "./permissions.js";
 import usersResource from "./resources/adminuser.js";
 import chainsResource from "./resources/chains.js";
 import blockchainsResource from "./resources/blockchains.js";
@@ -28,6 +28,7 @@ import { initNetworksApi } from "./api/networks.js";
 import { initOverviewApi } from "./api/overview.js";
 import { initWalletsApi } from "./api/wallets.js";
 import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
+import { initLiveUpdates, liveTopicAuth } from "./api/live.js";
 import { randomBytes } from "node:crypto";
 import {
   bootstrapAdminUser,
@@ -232,6 +233,14 @@ const permissionCatalog = catalogOf(CONSOLE_CATALOG_INPUT);
 setPermissionCatalog(permissionCatalog);
 CONSOLE_PAGES.find((page) => page.path === "/resource/admin_users")!.component.meta.catalog = permissionCatalog;
 
+// Read on every request and every live subscription, never cached: a revoked grant stops at once.
+function adminRoles(): RoleStore {
+  return {
+    get: (name: string) =>
+      admin.resource("admin_roles").get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
+  };
+}
+
 export const admin = new AdminForth({
   baseUrl: CONSOLE_BASE_URL,
   auth: {
@@ -241,14 +250,8 @@ export const admin = new AdminForth({
     rememberMeDuration: "12h",
     loginPromptHTML: "No self-service reset. Ask an administrator to set a new password.",
     // Resolved per request onto adminUser, not dbUser: AdminForth strips undeclared dbUser keys before the browser sees them.
-    adminUserAuthorize: [
-      permissionResolvingHook((adminforth) => ({
-        get: (name: string) =>
-          (adminforth as IAdminForth)
-            .resource("admin_roles")
-            .get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
-      })),
-    ],
+    adminUserAuthorize: [permissionResolvingHook(adminRoles)],
+    websocketTopicAuth: liveTopicAuth(adminRoles),
   },
   customization: {
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
@@ -364,6 +367,8 @@ async function startAdminApp(): Promise<void> {
   console.log("Bundling AdminForth SPA done.");
 
   admin.express.serve(app);
+  // Last, so a failed startup still exits: the listener holds a connection and retries forever.
+  initLiveUpdates(admin);
   admin.express.listen(port, () => {
     console.log(
       `\n⚡ AdminForth is available at http://localhost:${port}${CONSOLE_BASE_URL}\n`
