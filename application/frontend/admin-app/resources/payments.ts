@@ -29,6 +29,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
   options: {
     allowedActions: { create: false, edit: false, delete: false },
     defaultSort: { columnName: "event_time", direction: "desc" },
+    pageInjections: { list: { afterBreadcrumbs: { file: "@@/LiveList.vue", meta: { topics: ["transactions"] } } } },
   },
   hooks: {
     list: {

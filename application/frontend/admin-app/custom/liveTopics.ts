@@ -1,0 +1,78 @@
+// Live updates: the server only says "this area changed"; a page refetches through its own gated routes.
+
+export const LIVE_CHANNEL = "console_changes";
+
+export const LIVE_TOPICS = [
+  "transactions",
+  "payouts",
+  "customers",
+  "sync",
+  "balances",
+  "sweeps",
+  "cases",
+  "audit",
+  "prices",
+] as const;
+
+export type LiveTopic = (typeof LIVE_TOPICS)[number];
+
+// The tables migration 35's triggers notify on, and the topics each one moves.
+export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
+  chain_transactions: ["transactions", "balances"],
+  withdrawals: ["payouts", "balances"],
+  withdrawal_reservations: ["balances"],
+  project_asset_postings: ["balances"],
+  deposit_wallets: ["customers"],
+  chain_sync_checkpoints: ["sync"],
+  wallet_meta: ["sync", "balances"],
+  outbound_reconciliation_cases: ["cases", "payouts"],
+  outbound_canonical_reorg_cases: ["cases", "payouts"],
+  audit_events: ["audit"],
+  evm_sweep_sessions: ["sweeps"],
+  bitcoin_sweep_runs: ["sweeps"],
+  chain_sweep_policies: ["sweeps"],
+  chain_asset_states: ["sweeps"],
+  market_rate_observations: ["prices"],
+  market_rate_provider_polls: ["prices"],
+  market_rate_source_states: ["prices"],
+};
+
+// Scanners write checkpoints every few seconds and rate pollers every minute; a slower beat keeps pages still.
+export const TOPIC_DEBOUNCE_MS: Readonly<Record<LiveTopic, number>> = {
+  transactions: 1000,
+  payouts: 500,
+  customers: 1000,
+  sync: 5000,
+  balances: 1000,
+  sweeps: 1000,
+  cases: 500,
+  audit: 500,
+  prices: 5000,
+};
+
+// A viewer may subscribe when it holds any one of these keys: the pages that refetch on the topic need one of them.
+export const TOPIC_KEYS: Readonly<Record<LiveTopic, readonly string[]>> = {
+  transactions: ["payments:list", "wallet_transactions:list"],
+  payouts: ["withdrawals:list"],
+  customers: ["deposit_wallets:list"],
+  sync: ["custom:balances.read", "blockchains:list"],
+  balances: ["custom:balances.read"],
+  sweeps: ["blockchains:show"],
+  cases: ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "withdrawals:list"],
+  audit: ["audit_events:list"],
+  prices: ["custom:reference.read"],
+};
+
+export function liveTopicPath(topic: LiveTopic): string {
+  return `/live/${topic}`;
+}
+
+export function liveTopicOf(path: string): LiveTopic | null {
+  const name = path.startsWith("/live/") ? path.slice("/live/".length) : "";
+  return (LIVE_TOPICS as readonly string[]).includes(name) ? (name as LiveTopic) : null;
+}
+
+/** The topics a notification from `table` moves; an unknown table moves nothing. */
+export function topicsForTable(table: string): readonly LiveTopic[] {
+  return Object.hasOwn(TABLE_TOPICS, table) ? TABLE_TOPICS[table] : [];
+}
