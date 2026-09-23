@@ -1,8 +1,10 @@
 <template>
+  <!-- Outside the section: it renders only once there is a sweep, and the first one arrives by this signal. -->
+  <LiveUpdates :topics="['sweeps']" @change="reload" />
   <section v-if="error || sessions.length" class="space-y-2" aria-labelledby="sweeps-heading">
     <h2 id="sweeps-heading" class="text-base font-semibold">Recent sweeps</h2>
     <p v-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
-    <div v-else class="overflow-x-auto">
+    <div v-if="sessions.length" class="overflow-x-auto">
       <table class="w-full text-left text-sm">
         <thead class="text-xs uppercase text-consoleTextDim">
           <tr>
@@ -29,6 +31,7 @@
 import { onMounted, ref } from "vue";
 import { formatConsoleDateTime } from "./consoleDate";
 import { loadSweepSessions, type SweepSession } from "./sweeps";
+import LiveUpdates from "./LiveUpdates.vue";
 
 const props = defineProps<{ networkId: string; symbols?: Record<string, string> }>();
 

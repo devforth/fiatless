@@ -1,5 +1,6 @@
 <template>
   <main class="coin-page p-6 text-consoleText" :aria-busy="loading">
+    <LiveUpdates :topics="['prices']" @change="refreshRates" />
     <PageHeader title="Assets">
       <template #actions><a v-if="can(user, 'coins:create')" :href="`${CONSOLE_BASE_URL}/resource/coins/create`" class="coin-primary">New asset</a></template>
     </PageHeader>
@@ -82,6 +83,7 @@ import { useCoreStore } from '@/stores/core';
 import { callAdminForthApi } from '@/utils';
 import AddToken from './AddToken.vue';
 import PageHeader from './PageHeader.vue';
+import LiveUpdates from './LiveUpdates.vue';
 import { can } from './can';
 import { CONSOLE_BASE_URL } from './consoleUrl';
 import { chainLogoSrc } from './chainLogo';
@@ -144,6 +146,15 @@ const visibleCoins = computed(() => filteredCoins.value.slice(page.value * pageS
 async function copy(value: string) {
   try { await navigator.clipboard.writeText(value); copyStatus.value = 'Copied.'; } catch { copyStatus.value = 'Copy failed.'; }
 }
+const PRICES_UNAVAILABLE = 'Prices unavailable.';
+async function readRates() {
+  try {
+    const response = await fetch(`${CONSOLE_BASE_URL}/api/rates`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    const body: RatesResponse = await response.json();
+    if (response.ok && Array.isArray(body.data)) { rates.value = body.data; ratesLoaded.value = true; return; }
+  } catch { /* One message for every failure, so a later good read can clear it. */ }
+  throw new Error(PRICES_UNAVAILABLE);
+}
 async function load() {
   if (!mayRead.value || loading.value) return;
   loading.value = true;
@@ -154,16 +165,19 @@ async function load() {
   if (can(user.value, 'custom:reference.read')) {
     jobs.push(runtimeCatalog<NetworkAsset>(user.value, 'assets').then(rows => { assets.value = rows; assetsLoaded.value = true; }));
     jobs.push(runtimeCatalog<CatalogNetwork>(user.value, 'networks').then(rows => { runtimeNetworks.value = rows; networksLoaded.value = true; }));
-    jobs.push((async () => {
-      const response = await fetch(`${CONSOLE_BASE_URL}/api/rates`, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
-      const body: RatesResponse = await response.json();
-      if (!response.ok || !Array.isArray(body.data)) throw new Error('Prices unavailable.');
-      rates.value = body.data; ratesLoaded.value = true;
-    })());
+    jobs.push(readRates());
   }
   for (const result of await Promise.allSettled(jobs)) if (result.status === 'rejected') errors.value.push(result.reason instanceof Error ? result.reason.message : 'Some data unavailable.');
   page.value = 0;
   loading.value = false;
+}
+// A price signal re-reads prices only: paging, filters and open rows stay, and a failed read keeps the last good prices.
+async function refreshRates() {
+  if (!mayRead.value || loading.value || !can(user.value, 'custom:reference.read')) return;
+  try {
+    await readRates();
+    errors.value = errors.value.filter(message => message !== PRICES_UNAVAILABLE);
+  } catch { /* The last good prices stay; the next signal reads again. */ }
 }
 onMounted(load);
 </script>

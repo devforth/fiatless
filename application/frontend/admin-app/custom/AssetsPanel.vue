@@ -1,5 +1,6 @@
 <template>
   <section class="space-y-2" aria-labelledby="assets-heading" :aria-busy="loading">
+    <LiveUpdates :topics="['sweeps']" @change="reload(true)" />
     <h2 id="assets-heading" class="text-base font-semibold">Assets</h2>
     <p v-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
     <p v-if="notice" role="status" class="text-sm text-consolePositive">{{ notice }}</p>
@@ -72,6 +73,7 @@
 import { computed, onMounted, ref } from "vue";
 import { Button, Checkbox, Input } from "@/afcl";
 import InfoTip from "./InfoTip.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
 import { sweepPolicyText } from "./chainStatus";
@@ -104,8 +106,9 @@ const policyText = (asset: NetworkAsset) => {
   return found ? sweepPolicyText(found.minimum_sweep_amount, found.retain_amount) : "—";
 };
 
-async function reload() {
-  loading.value = true;
+// A signal reloads quietly and keeps the table if it fails: `error` may be holding the last action's refusal.
+async function reload(quiet = false) {
+  if (!quiet) loading.value = true;
   try {
     // One page of 100; follow next_cursor if a network ever holds more.
     const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(props.networkId)}/assets?limit=100`, { cache: "no-store" });
@@ -114,9 +117,9 @@ async function reload() {
     assets.value = ((body as { data?: NetworkAsset[] } | null)?.data ?? []).slice().sort((a, b) =>
       (a.standard === "native") !== (b.standard === "native") ? (a.standard === "native" ? -1 : 1) : a.symbol.localeCompare(b.symbol));
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : "Could not read the network's assets.";
+    if (!quiet) error.value = cause instanceof Error ? cause.message : "Could not read the network's assets.";
   } finally {
-    loading.value = false;
+    if (!quiet) loading.value = false;
   }
 }
 
@@ -170,5 +173,5 @@ const submitEnable = (asset: NetworkAsset) =>
     await reload();
   }, `${asset.symbol} enabled.`);
 
-onMounted(reload);
+onMounted(() => reload());
 </script>

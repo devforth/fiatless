@@ -1,5 +1,6 @@
 <template>
   <main class="audit-page p-6 text-consoleText">
+    <LiveUpdates :topics="['audit']" @change="refresh" />
     <PageHeader title="Audit log">
       <template #actions><button class="audit-button" type="button" :disabled="!rows.length || loading" @click="exportView">Export view</button></template>
     </PageHeader>
@@ -47,6 +48,7 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { ACTION_GROUPS, auditDay, auditFilters, auditSentence, type AuditFilters, type AuditRow } from "./auditEvents";
 import PageHeader from "./PageHeader.vue";
 import InfoTip from "./InfoTip.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { TONES } from "./consoleTone";
 
 const core = useCoreStore();
@@ -89,20 +91,46 @@ function eventTone(row: AuditRow): string {
   const action = String(row.action);
   return /halt|reorg_detected|exhausted/.test(action) ? TONES.negative.text : /resolved/.test(action) ? TONES.positive.text : TONES.neutral.text;
 }
-async function load(append: boolean) {
+// Reads run one at a time, so a signal's answer never lands over a newer query; signals that wait share one read.
+let reads = Promise.resolve();
+let waiting = false;
+async function read(offset: number, limit: number) {
+  const response = await callAdminForthApi({ path: '/get_resource_data', method: 'POST', body: { source: 'list', resourceId: 'audit_events', filters: auditFilters(appliedFilters), sort: [{ field: 'occurred_at', direction: 'desc' }, { field: 'id', direction: 'desc' }], limit, offset } });
+  if (!response || response.error || !Array.isArray(response.data)) throw new Error(response?.error || 'Audit events are unavailable.');
+  return response;
+}
+function show(next: AuditRow[], answered: unknown) {
+  // New events shift every offset, so an older page can repeat an event already shown.
+  rows.value = [...new Map(next.map((row) => [String(row.id), row] as const)).values()];
+  total.value = typeof answered === 'number' ? answered : rows.value.length;
+  actors.value = [...new Set([...actors.value, ...next.map((row) => String(row.actor_id || '')).filter(Boolean)])].sort();
+}
+function load(append: boolean) {
   if (!mayRead.value || loading.value) return;
   if (!append && filters.value.from && filters.value.to && filters.value.from > filters.value.to) { error.value = 'The end date must be on or after the start date.'; return; }
   loading.value = true;
-  error.value = '';
-  if (!append) { appliedFilters = { ...filters.value }; rows.value = []; total.value = null; }
-  try {
-    const response = await callAdminForthApi({ path: '/get_resource_data', method: 'POST', body: { source: 'list', resourceId: 'audit_events', filters: auditFilters(appliedFilters), sort: [{ field: 'occurred_at', direction: 'desc' }, { field: 'id', direction: 'desc' }], limit: 20, offset: rows.value.length } });
-    if (!response || response.error || !Array.isArray(response.data)) throw new Error(response?.error || 'Audit events are unavailable.');
-    rows.value = [...rows.value, ...response.data];
-    total.value = typeof response.total === 'number' ? response.total : rows.value.length;
-    actors.value = [...new Set([...actors.value, ...response.data.map((row: AuditRow) => String(row.actor_id || '')).filter(Boolean)])].sort();
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : 'Audit events are unavailable.'; }
-  finally { loading.value = false; }
+  reads = reads.then(async () => {
+    error.value = '';
+    if (!append) { appliedFilters = { ...filters.value }; rows.value = []; total.value = null; }
+    try {
+      const response = await read(rows.value.length, 20);
+      show([...rows.value, ...response.data], response.total);
+    } catch (cause) { error.value = cause instanceof Error ? cause.message : 'Audit events are unavailable.'; }
+    finally { loading.value = false; }
+  });
+}
+// A signal re-reads the loaded window from the top: new events appear above, and the filters and older pages stay.
+function refresh() {
+  if (!mayRead.value || waiting) return;
+  waiting = true;
+  reads = reads.then(async () => {
+    waiting = false;
+    try {
+      const response = await read(0, Math.max(20, rows.value.length));
+      show(response.data, response.total);
+      error.value = '';
+    } catch (cause) { console.error(`audit log refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`); }
+  });
 }
 function clearFilters() { filters.value = blankFilters(); void load(false); }
 function exportView() {

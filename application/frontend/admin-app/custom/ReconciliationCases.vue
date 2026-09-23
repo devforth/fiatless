@@ -1,5 +1,6 @@
 <template>
   <main class="reconciliation-page" :aria-busy="loading">
+    <LiveUpdates :topics="['cases']" @change="refresh" />
     <PageHeader title="Reconciliation" subtitle="Payouts whose on-chain outcome is not yet proven.">
       <template #actions><button v-if="mayRead" type="button" :disabled="loading" @click="load">{{ loading ? 'Refreshing…' : 'Refresh' }}</button></template>
     </PageHeader>
@@ -62,6 +63,7 @@ import { formatAssetAmount } from './exactDecimal';
 import { CONSOLE_BASE_URL } from './consoleUrl';
 import LedgerChain from './LedgerChain.vue';
 import PageHeader from './PageHeader.vue';
+import LiveUpdates from './LiveUpdates.vue';
 
 type Row = Record<string, unknown>;
 type Filter = { field: string; operator: string; value: unknown };
@@ -95,29 +97,46 @@ async function read(resourceId: string, requestedFilters: Filter[], limit: numbe
   if (!result || result.error || !Array.isArray(result.data)) throw new Error(result?.error || 'Cases unavailable.');
   return result;
 }
-async function load() {
+// Reads run one at a time, so a signal's answer never lands over a newer page or filter; signals that wait share one read.
+let reads = Promise.resolve();
+let waiting = false;
+// Cases and their payouts land together, so amounts never blink to "—".
+async function readPage() {
+  const result = await read('outbound_reconciliation_cases', filters.value, LIMIT, page.value * LIMIT);
+  const ids = [...new Set(result.data.map((row: Row) => foreignKeyOf(row, 'withdrawal_id')).filter(Boolean))];
+  let found: Record<string, Row> | null = {};
+  if (ids.length && can(core.adminUser, 'withdrawals:list')) {
+    try {
+      found = Object.fromEntries((await read('withdrawals', [{ field: 'id', operator: 'in', value: ids }], ids.length)).data.map((row: Row) => [String(row.id), row]));
+    } catch { found = null; }
+  }
+  rows.value = result.data;
+  total.value = typeof result.total === 'number' ? result.total : null;
+  readAt.value = new Date().toISOString();
+  // A payout's amount never changes, so the ones already read stay when this read fails.
+  if (found) payouts.value = found;
+  payoutError.value = found ? '' : 'Payout amounts unavailable.';
+}
+function load() {
   if (!mayRead.value || loading.value) return;
   loading.value = true;
-  error.value = '';
-  payoutError.value = '';
-  try {
-    const result = await read('outbound_reconciliation_cases', filters.value, LIMIT, page.value * LIMIT);
-    rows.value = result.data;
-    total.value = typeof result.total === 'number' ? result.total : null;
-    readAt.value = new Date().toISOString();
-    payouts.value = {};
-    const ids = [...new Set(rows.value.map((row) => foreignKeyOf(row, 'withdrawal_id')).filter(Boolean))];
-    if (ids.length && can(core.adminUser, 'withdrawals:list')) {
-      try {
-        const result = await read('withdrawals', [{ field: 'id', operator: 'in', value: ids }], ids.length);
-        payouts.value = Object.fromEntries(result.data.map((row: Row) => [String(row.id), row]));
-      } catch {
-        payoutError.value = 'Payout amounts unavailable.';
-      }
-    }
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Cases unavailable.';
-  } finally { loading.value = false; }
+  reads = reads.then(async () => {
+    error.value = '';
+    try { await readPage(); } catch (cause) { error.value = cause instanceof Error ? cause.message : 'Cases unavailable.'; }
+    finally { loading.value = false; }
+  });
+}
+// A signal re-reads the page in place: filters, page and scroll stay, and a failed read keeps the last good rows.
+function refresh() {
+  if (!mayRead.value || waiting) return;
+  waiting = true;
+  reads = reads.then(async () => {
+    waiting = false;
+    try {
+      await readPage();
+      error.value = '';
+    } catch (cause) { console.error(`reconciliation cases refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`); }
+  });
 }
 function applyFilters() {
   if (loading.value) return;

@@ -1,8 +1,9 @@
 <template>
   <section class="rates-page space-y-4 p-6 text-consoleText" :aria-busy="loading">
+    <LiveUpdates :topics="['prices']" @change="refresh(true)" />
     <PageHeader title="Prices" subtitle="USD reference prices used to value balances.">
       <template #actions>
-        <button type="button" class="h-8 rounded border border-consoleLineLoud bg-consoleRaised px-3 text-sm hover:bg-consoleSurface disabled:opacity-50" :disabled="loading" @click="refresh">
+        <button type="button" class="h-8 rounded border border-consoleLineLoud bg-consoleRaised px-3 text-sm hover:bg-consoleSurface disabled:opacity-50" :disabled="loading" @click="refresh()">
           {{ loading ? "Refreshing…" : "Refresh" }}
         </button>
       </template>
@@ -293,6 +294,7 @@ import { formatAssetAmount } from "./exactDecimal";
 import { formatConsoleDateTime } from "./consoleDate";
 import PageHeader from "./PageHeader.vue";
 import InfoTip from "./InfoTip.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import {
   applyConfirmedSource,
   referenceState,
@@ -442,13 +444,13 @@ async function setEnabled(
   }
 }
 
-let refreshTimer: ReturnType<typeof setInterval>;
 let clockTimer: ReturnType<typeof setInterval>;
 let request: AbortController | undefined;
 
-async function refresh() {
-  if (loading.value) return;
-  loading.value = true;
+// A signal reads quietly: no "Refreshing…", and a failed read keeps the last good prices on screen.
+async function refresh(quiet = false) {
+  if (request) return;
+  loading.value = !quiet;
   request = new AbortController();
   try {
     const response = await fetch("/admin/api/rates", {
@@ -468,16 +470,15 @@ async function refresh() {
   } finally {
     now.value = Date.now();
     loading.value = false;
+    request = undefined;
   }
 }
 
 onMounted(() => {
   void refresh();
-  refreshTimer = setInterval(() => void refresh(), 30000);
   clockTimer = setInterval(() => { now.value = Date.now(); }, 1000);
 });
 onBeforeUnmount(() => {
-  clearInterval(refreshTimer);
   clearInterval(clockTimer);
   request?.abort();
 });

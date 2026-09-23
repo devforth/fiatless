@@ -79,6 +79,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
     },
     // event_time is block time, so this is chain order.
     defaultSort: { columnName: "event_time", direction: "desc" },
+    pageInjections: { list: { afterBreadcrumbs: { file: "@@/LiveList.vue", meta: { topics: ["transactions"] } } } },
   },
   // The show page is TransactionDetail.vue, which reads the same annotations.
   hooks: {

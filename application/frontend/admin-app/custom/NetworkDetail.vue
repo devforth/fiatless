@@ -2,6 +2,9 @@
   <main class="space-y-6 p-6 text-consoleText">
     <p v-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
     <template v-if="network">
+      <LiveUpdates :topics="['sync']" @change="refresh('status')" />
+      <LiveUpdates :topics="['sweeps']" @change="refresh('sweep')" />
+      <LiveUpdates :topics="['balances']" @change="refresh('treasury')" />
       <div>
         <PageHeader :title="networkLabel(network)">
           <template #actions>
@@ -14,7 +17,7 @@
         </p>
         <p v-if="checkpoint?.halted_at" role="alert" class="mt-2 text-sm text-consoleNegative">Halted at block {{ chainPosition(checkpoint.next_position) }}. Fix the cause, then run clear-halt.</p>
         <p v-else-if="history?.status === 'failed'" role="alert" class="mt-2 text-sm text-consoleNegative" :title="String(history.failure_code ?? '')">Treasury history failed. Run history-resume to retry.</p>
-        <p v-for="message in warnings" :key="message" class="mt-2 text-sm text-consoleWarning">{{ message }}</p>
+        <p v-for="(message, part) in warnings" :key="part" class="mt-2 text-sm text-consoleWarning">{{ message }}</p>
       </div>
 
       <section v-if="treasury && (treasury.address || treasury.balances.length)" class="space-y-1" aria-labelledby="treasury-heading">
@@ -30,7 +33,7 @@
         </ul>
       </section>
 
-      <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" @changed="() => void loadSweep()" />
+      <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" @changed="refresh('sweep')" />
       <SweepPanel v-if="can(user, 'blockchains:show')" ref="sweeps" :network-id="id" :symbols="symbols" />
 
       <section v-if="cases.length" class="space-y-2" aria-labelledby="cases-heading">
@@ -82,6 +85,7 @@ import RecentTransactions from "./RecentTransactions.vue";
 import AssetsPanel from "./AssetsPanel.vue";
 import SweepPanel from "./SweepPanel.vue";
 import SweepNow from "./SweepNow.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -112,16 +116,16 @@ const sweep = ref<{ lane_enabled: boolean; assets: SweepAsset[] } | null>(null);
 const treasury = ref<Treasury | null>(null);
 const cases = ref<{ kind: string; status: string; at: unknown; href: string }[]>([]);
 const error = ref("");
-const warnings = ref<string[]>([]);
+const warnings = ref<Record<string, string>>({});
 const sweeps = ref<InstanceType<typeof SweepPanel> | null>(null);
-const now = Date.now();
+const now = ref(Date.now());
 
 const ofNetwork = (rows: ChainRow[] | null | undefined) => (rows ?? []).filter((row) => row.blockchain_id === id.value);
 const checkpoint = computed(() => ofNetwork(status.value?.checkpoints)[0]);
 const history = computed(() => ofNetwork(status.value?.history)[0]);
 const lanes = computed(() => ofNetwork(status.value?.lanes));
-const state = computed(() => status.value ? networkStatus(checkpoint.value, history.value?.status, now) : null);
-const headline = computed(() => networkHeadline(checkpoint.value, history.value?.status, rule.value, now));
+const state = computed(() => status.value ? networkStatus(checkpoint.value, history.value?.status, now.value) : null);
+const headline = computed(() => networkHeadline(checkpoint.value, history.value?.status, rule.value, now.value));
 const mayChangeRule = computed(() => rule.value?.mode === "count" && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
 const symbols = computed(() => Object.fromEntries((sweep.value?.assets ?? []).map((asset) => [asset.id, asset.symbol])));
 const walletHref = computed(() => treasury.value?.wallet_id && can(user.value, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}` : "");
@@ -160,6 +164,28 @@ async function openCases(resourceId: string, kind: string, filter: Row) {
   }));
 }
 
+// A signal re-reads only the part it moves; a part whose read fails keeps its last good answer.
+const parts: Record<string, () => unknown> = {
+  status: () => can(user.value, "blockchains:list") && fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; now.value = Date.now(); }),
+  rule: () => can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
+    .then((rows) => { rule.value = rows.find((row) => row.id === id.value)?.confirmation_policy ?? null; }),
+  sweep: () => can(user.value, "blockchains:show") && loadSweep(),
+  treasury: () => can(user.value, "wallets:show") && fetch(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`, { cache: "no-store" }).then((response) => answerOf<Treasury>(response)).then((answer) => { treasury.value = answer; }),
+  cases: () => Promise.all([
+    openCases("outbound_reconciliation_cases", "Reconciliation", { field: "status", operator: "in", value: ["pending", "retry", "running", "operator_attention"] }),
+    openCases("outbound_canonical_reorg_cases", "Reorg", { field: "status", operator: "ne", value: "resolved" }),
+  ]).then((found) => { cases.value = found.flat(); }),
+};
+
+async function refresh(part: string) {
+  try {
+    await parts[part]();
+    delete warnings.value[part];
+  } catch (cause) {
+    warnings.value[part] = cause instanceof Error ? cause.message : "Some details could not be read.";
+  }
+}
+
 async function load() {
   try {
     const answer = await callAdminForthApi({ path: "/get_resource_data", method: "POST", body: {
@@ -172,20 +198,7 @@ async function load() {
     error.value = cause instanceof Error ? cause.message : "This network could not be read.";
     return;
   }
-  const reads = [
-    can(user.value, "blockchains:list") && fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; }),
-    can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
-      .then((rows) => { rule.value = rows.find((row) => row.id === id.value)?.confirmation_policy ?? null; }),
-    can(user.value, "blockchains:show") && loadSweep(),
-    can(user.value, "wallets:show") && fetch(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`, { cache: "no-store" }).then((response) => answerOf<Treasury>(response)).then((answer) => { treasury.value = answer; }),
-    Promise.all([
-      openCases("outbound_reconciliation_cases", "Reconciliation", { field: "status", operator: "in", value: ["pending", "retry", "running", "operator_attention"] }),
-      openCases("outbound_canonical_reorg_cases", "Reorg", { field: "status", operator: "ne", value: "resolved" }),
-    ]).then((found) => { cases.value = found.flat(); }),
-  ];
-  const results = await Promise.allSettled(reads);
-  warnings.value = results.filter((result): result is PromiseRejectedResult => result.status === "rejected")
-    .map((result) => result.reason instanceof Error ? result.reason.message : "Some details could not be read.");
+  await Promise.all(Object.keys(parts).map((part) => refresh(part)));
 }
 
 onMounted(load);

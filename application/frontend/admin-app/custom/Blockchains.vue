@@ -1,10 +1,14 @@
 <template>
   <main class="p-6 text-consoleText" :aria-busy="loading">
+    <template v-if="!loading && !error">
+      <LiveUpdates :topics="['sync']" @change="refresh('status')" />
+      <LiveUpdates :topics="['sweeps']" @change="refresh('sweeps')" />
+    </template>
     <PageHeader title="Networks">
       <template #actions><AddEVMChain :admin-user="user" /><AddToken :admin-user="user" /></template>
     </PageHeader>
     <p v-if="error" role="alert" class="mb-3 text-sm text-consoleNegative">{{ error }}</p>
-    <p v-for="message in warnings" :key="message" class="mb-3 text-sm text-consoleWarning">{{ message }}</p>
+    <p v-for="(message, part) in warnings" :key="part" class="mb-3 text-sm text-consoleWarning">{{ message }}</p>
     <div class="overflow-x-auto rounded-md border border-consoleLineStrong bg-consoleSurface">
       <table class="w-full text-left text-sm">
         <thead class="bg-consoleRaised text-xs uppercase tracking-wide text-consoleTextDim">
@@ -48,6 +52,7 @@ import { callAdminForthApi } from "@/utils";
 import PageHeader from "./PageHeader.vue";
 import AddEVMChain from "./AddEVMChain.vue";
 import AddToken from "./AddToken.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -74,9 +79,9 @@ const rules = ref<Record<string, ConfirmationRule | null>>({});
 const sweeps = ref<Record<string, SweepSnapshot>>({});
 const loading = ref(true);
 const error = ref("");
-const warnings = ref<string[]>([]);
+const warnings = ref<Record<string, string>>({});
 const showOther = ref(false);
-const now = Date.now();
+const now = ref(Date.now());
 
 const inMode = (network: Network) => (isMainnetNetwork(network.network) ? "mainnet" : "testnet") === mode.value;
 const otherCount = computed(() => networks.value.filter((network) => !inMode(network)).length);
@@ -85,10 +90,10 @@ const rowOf = (rows: ChainRow[] | undefined, network: Network) => rows?.find((ro
 const checkpointOf = (network: Network) => rowOf(status.value?.checkpoints, network);
 // Another mode's networks are records here, whatever an old checkpoint says.
 const statusOf = (network: Network) =>
-  status.value ? networkStatus(inMode(network) ? checkpointOf(network) : undefined, rowOf(status.value.history, network)?.status, now) : null;
+  status.value ? networkStatus(inMode(network) ? checkpointOf(network) : undefined, rowOf(status.value.history, network)?.status, now.value) : null;
 const lastScan = (network: Network) => {
   const at = checkpointOf(network)?.last_successful_scan_at;
-  return chainTimestamp(at) === null ? "—" : chainAge(at, now);
+  return chainTimestamp(at) === null ? "—" : chainAge(at, now.value);
 };
 function confirmationsOf(network: Network) {
   const rule = rules.value[network.id];
@@ -114,8 +119,26 @@ async function loadSweeps() {
   const failed = (await Promise.allSettled(networks.value.filter(inMode).map(async (network) => {
     found[network.id] = await loadSweepAssets(network.id);
   }))).filter((result) => result.status === "rejected").length;
-  sweeps.value = found;
+  // A network whose read failed keeps its last good snapshot.
+  sweeps.value = { ...sweeps.value, ...found };
   if (failed) throw new Error(`Sweeping is unavailable for ${failed} ${failed === 1 ? "network" : "networks"}.`);
+}
+
+// A signal re-reads only the part it moves; a part whose read fails keeps its last good answer.
+const parts: Record<string, () => unknown> = {
+  status: () => fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; now.value = Date.now(); }),
+  rules: () => can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
+    .then((rows) => { rules.value = Object.fromEntries(rows.map((row) => [row.id, row.confirmation_policy])); }),
+  sweeps: () => can(user.value, "blockchains:show") && loadSweeps(),
+};
+
+async function refresh(part: string) {
+  try {
+    await parts[part]();
+    delete warnings.value[part];
+  } catch (cause) {
+    warnings.value[part] = cause instanceof Error ? cause.message : "Some network details are unavailable.";
+  }
 }
 
 onMounted(async () => {
@@ -126,14 +149,7 @@ onMounted(async () => {
     loading.value = false;
     return;
   }
-  const results = await Promise.allSettled([
-    fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; }),
-    can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
-      .then((rows) => { rules.value = Object.fromEntries(rows.map((row) => [row.id, row.confirmation_policy])); }),
-    can(user.value, "blockchains:show") && loadSweeps(),
-  ]);
-  warnings.value = results.filter((result): result is PromiseRejectedResult => result.status === "rejected")
-    .map((result) => result.reason instanceof Error ? result.reason.message : "Some network details are unavailable.");
+  await Promise.all(Object.keys(parts).map((part) => refresh(part)));
   loading.value = false;
 });
 </script>

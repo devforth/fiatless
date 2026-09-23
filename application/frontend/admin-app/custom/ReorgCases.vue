@@ -1,5 +1,6 @@
 <template>
   <main class="reorg-page p-6 text-consoleText">
+    <LiveUpdates :topics="['cases']" @change="refresh" />
     <PageHeader title="Reorgs">
       <template #actions><button v-if="mayRead" class="reorg-button" type="button" :disabled="loading" @click="load(false)">Refresh</button></template>
     </PageHeader>
@@ -56,6 +57,7 @@ import { foreignKeyOf, shortAddress } from './addressDisplay';
 import { TONES, type ConsoleTone } from './consoleTone';
 import { formatAssetAmount } from './exactDecimal';
 import PageHeader from './PageHeader.vue';
+import LiveUpdates from './LiveUpdates.vue';
 
 type Row = Record<string, unknown>;
 const resourceId = 'outbound_canonical_reorg_cases';
@@ -121,23 +123,72 @@ async function read(resource: string, source: 'list' | 'show', filters: unknown[
   if (!response || response.error || !Array.isArray(response.data)) throw new Error(response?.error || 'Cases unavailable.');
   return response;
 }
-async function load(append: boolean) {
+// Reads run one at a time, so a signal's answer never lands over a newer query; signals that wait share one read.
+let reads = Promise.resolve();
+let waiting = false;
+// Payouts before rows, so a new row never shows a placeholder.
+async function readCases(offset: number, limit: number) {
+  const response = await read(resourceId, 'list', status.value ? [{ field: 'status', operator: 'eq', value: status.value }] : [], limit, offset, [{ field: 'detected_at', direction: 'desc' }, { field: 'id', direction: 'desc' }]);
+  if (can(core.adminUser, 'withdrawals:list') && response.data.length) {
+    try {
+      const ids = response.data.map((row: Row) => foreignKeyOf(row, 'withdrawal_id')).filter(Boolean);
+      const answer = await read('withdrawals', 'list', [{ field: 'id', operator: 'in', value: ids }], ids.length);
+      for (const row of answer.data) payouts.value[String(row.id)] = row;
+    } catch { /* Case evidence remains readable if its related payout cannot be loaded. */ }
+  }
+  return response;
+}
+function show(next: Row[], answered: unknown) {
+  // New cases shift every offset, so an older page can repeat a case already shown.
+  rows.value = [...new Map(next.map((row) => [String(row.id), row] as const)).values()];
+  total.value = typeof answered === 'number' ? answered : rows.value.length;
+  if (!selected.value && rows.value.length) void select(rows.value[0]);
+}
+function load(append: boolean) {
   if (!mayRead.value || loading.value) return;
-  loading.value = true; error.value = '';
-  if (!append) { rows.value = []; total.value = null; selected.value = null; detail.value = null; detailRequest++; }
-  try {
-    const response = await read(resourceId, 'list', status.value ? [{ field: 'status', operator: 'eq', value: status.value }] : [], 20, rows.value.length, [{ field: 'detected_at', direction: 'desc' }, { field: 'id', direction: 'desc' }]);
-    rows.value = [...rows.value, ...response.data]; total.value = typeof response.total === 'number' ? response.total : rows.value.length;
-    if (!selected.value && rows.value.length) void select(rows.value[0]);
-    if (can(core.adminUser, 'withdrawals:list') && response.data.length) {
-      try {
-        const ids = response.data.map((row: Row) => foreignKeyOf(row, 'withdrawal_id')).filter(Boolean);
-        const answer = await read('withdrawals', 'list', [{ field: 'id', operator: 'in', value: ids }], ids.length);
-        for (const row of answer.data) payouts.value[String(row.id)] = row;
-      } catch { /* Case evidence remains readable if its related payout cannot be loaded. */ }
+  loading.value = true;
+  reads = reads.then(async () => {
+    error.value = '';
+    if (!append) { rows.value = []; total.value = null; selected.value = null; detail.value = null; detailRequest++; }
+    try {
+      const response = await readCases(rows.value.length, 20);
+      show([...rows.value, ...response.data], response.total);
+    } catch (cause) { error.value = cause instanceof Error ? cause.message : 'Cases unavailable.'; }
+    finally { loading.value = false; }
+  });
+}
+// A signal re-reads the loaded cases from the top; the selected case stays open and its detail is re-read in place.
+function refresh() {
+  if (!mayRead.value || waiting) return;
+  waiting = true;
+  reads = reads.then(async () => {
+    waiting = false;
+    const open = selected.value;
+    try {
+      const response = await readCases(0, Math.max(20, rows.value.length));
+      show(response.data, response.total);
+      error.value = '';
+    } catch (cause) {
+      console.error(`reorg cases refresh failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+      return;
     }
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : 'Cases unavailable.'; }
-  finally { loading.value = false; }
+    // A case picked while this read ran is newer than it.
+    if (!open || selected.value?.id !== open.id) return;
+    selected.value = rows.value.find((row) => row.id === open.id) ?? open;
+    await refreshDetail(selected.value);
+  });
+}
+// No "Reading case…": the open detail stays on screen, and keeps its last good answer if a read fails.
+async function refreshDetail(row: Row) {
+  if (!mayShow.value) return;
+  const request = detailRequest;
+  const [found, payout] = await Promise.allSettled([
+    read(resourceId, 'show', [{ field: 'id', operator: 'eq', value: row.id }], 1),
+    can(core.adminUser, 'withdrawals:show') && read('withdrawals', 'show', [{ field: 'id', operator: 'eq', value: foreignKeyOf(row, 'withdrawal_id') }], 1),
+  ]);
+  if (request !== detailRequest) return;
+  if (found.status === 'fulfilled' && found.value.data[0]) { detail.value = found.value.data[0]; detailError.value = ''; }
+  if (payout.status === 'fulfilled' && payout.value) { selectedPayout.value = payout.value.data[0] || null; payoutError.value = ''; }
 }
 async function select(row: Row) {
   const request = ++detailRequest;
