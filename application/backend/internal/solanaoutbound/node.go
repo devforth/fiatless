@@ -38,6 +38,9 @@ type RPC interface {
 	GetMinimumBalanceForRentExemption(
 		ctx context.Context, size uint64, commitment solanarpc.CommitmentType,
 	) (uint64, error)
+	GetBalance(
+		ctx context.Context, account solana.PublicKey, commitment solanarpc.CommitmentType,
+	) (*solanarpc.GetBalanceResult, error)
 }
 
 const tokenAccountSize = 165
@@ -146,8 +149,12 @@ func (n *NodeRPC) DestinationAccountRent(
 	case err != nil && !errors.Is(err, solanarpc.ErrNotFound):
 		return 0, fmt.Errorf("read the Solana destination token account: %w", err)
 	}
-	rent, err := n.rpc.GetMinimumBalanceForRentExemption(
-		ctx, tokenAccountSize, n.commitment)
+	rent, err := n.rentExempt(ctx, tokenAccountSize)
+	return int64(rent), err
+}
+
+func (n *NodeRPC) rentExempt(ctx context.Context, size uint64) (uint64, error) {
+	rent, err := n.rpc.GetMinimumBalanceForRentExemption(ctx, size, n.commitment)
 	if err != nil {
 		return 0, fmt.Errorf("read the Solana rent-exempt minimum: %w", err)
 	}
@@ -155,7 +162,40 @@ func (n *NodeRPC) DestinationAccountRent(
 		return 0, fmt.Errorf(
 			"Solana node reported an unusable rent-exempt minimum of %d lamports", rent)
 	}
-	return int64(rent), nil
+	return rent, nil
+}
+
+type TreasuryBalance struct {
+	Lamports uint64
+	// A payout may not leave the treasury below this: a rent-paying account is refused, fee burned.
+	RentExemptLamports uint64
+	// The most a token payout can add: creating the destination's token account.
+	TokenAccountRentLamports uint64
+}
+
+func (n *NodeRPC) Treasury(ctx context.Context, address string) (TreasuryBalance, error) {
+	key, err := solana.PublicKeyFromBase58(address)
+	if err != nil {
+		return TreasuryBalance{}, fmt.Errorf("unusable Solana treasury %q: %w", address, err)
+	}
+	balance, err := n.rpc.GetBalance(ctx, key, n.commitment)
+	if err != nil {
+		return TreasuryBalance{}, fmt.Errorf("read the Solana treasury balance: %w", err)
+	}
+	if balance == nil {
+		return TreasuryBalance{}, errors.New("Solana node returned no treasury balance")
+	}
+	floor, err := n.rentExempt(ctx, 0)
+	if err != nil {
+		return TreasuryBalance{}, err
+	}
+	rent, err := n.rentExempt(ctx, tokenAccountSize)
+	if err != nil {
+		return TreasuryBalance{}, err
+	}
+	return TreasuryBalance{
+		Lamports: balance.Value, RentExemptLamports: floor, TokenAccountRentLamports: rent,
+	}, nil
 }
 
 // Program checked first: a Token-2022 account decodes plausibly but has transfer rules this lane lacks.

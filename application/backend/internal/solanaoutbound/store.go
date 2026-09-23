@@ -107,18 +107,26 @@ type SigningRequest struct {
 	FeeLamports                    int64
 	ProviderID                     string
 	DestinationAccountRentLamports int64
+	// The worker's pre-claim read; nil skips the rent-exempt fence (direct callers only).
+	Treasury *TreasuryBalance
 }
 
 // An unloadable claim is parked, not rolled back, or a poison row is reclaimed every cycle.
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*Execution, error) {
+	return s.claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{ParkUnloadable: true})
+}
+
+func (s *Store) claim(
+	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
+	options outbound.ClaimOptions,
+) (*Execution, error) {
 	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
 	var execution Execution
-	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration,
-		outbound.ClaimOptions{ParkUnloadable: true},
+	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, options,
 		func(tx *gorm.DB, lease Lease) error {
 			loaded, err := loadExecution(tx, lease)
 			if err != nil {
@@ -240,6 +248,11 @@ func (s *Store) PrepareSignedTransaction(
 		accounts, err := outbound.LockAccounts(tx, lease, execution.NativeChainAssetID)
 		if err != nil {
 			return outbound.Signed{}, err
+		}
+		if request.Treasury != nil {
+			if err := checkTreasuryFloor(tx, lease, *request.Treasury, request.FeeLamports); err != nil {
+				return outbound.Signed{}, err
+			}
 		}
 		plan, err := transferPlan(execution, window, request)
 		if err != nil {

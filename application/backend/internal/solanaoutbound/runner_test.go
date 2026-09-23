@@ -17,6 +17,10 @@ type fakeNode struct {
 	rentErr    error
 }
 
+func (n *fakeNode) Treasury(context.Context, string) (TreasuryBalance, error) {
+	return fundedTreasury, nil
+}
+
 func (n *fakeNode) Window(context.Context) (BlockhashWindow, error) {
 	return BlockhashWindow{}, errors.New("recovery must not take a blockhash")
 }

@@ -13,6 +13,7 @@ import (
 )
 
 type Node interface {
+	Treasury(ctx context.Context, address string) (TreasuryBalance, error)
 	Window(ctx context.Context) (BlockhashWindow, error)
 	BlockHeight(ctx context.Context) (uint64, error)
 	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
@@ -56,13 +57,34 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	execution, err := w.store.Claim(
-		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	due, err := w.store.hasDueWithdrawal(ctx, w.config.NetworkIDs)
+	if err != nil || !due {
+		return err
+	}
+	// Before the claim, so the gate holds back what this balance cannot fund.
+	treasury, observeErr := w.node.Treasury(ctx, w.signer.Address())
+	var execution *Execution
+	if observeErr != nil {
+		// Ungated: the release below spends the attempt, so an unreadable treasury never wedges the queue.
+		execution, err = w.store.Claim(
+			ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	} else {
+		execution, err = w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
+			w.config.LeaseDuration, treasury, w.config.FeeLamports)
+	}
 	if errors.Is(err, ErrNoWork) {
-		return nil
+		if observeErr != nil {
+			return nil
+		}
+		return w.store.markTreasuryHeldBack(
+			ctx, w.config.NetworkIDs, treasury, w.config.FeeLamports)
 	}
 	if err != nil {
 		return err
+	}
+	if observeErr != nil {
+		return errors.Join(observeErr,
+			w.release(ctx, execution.Lease, "treasury_balance_unavailable"))
 	}
 
 	// Asked before the blockhash: the lookup is slow and the blockhash is perishable.
@@ -94,6 +116,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			Window: window, FeeLamports: w.config.FeeLamports,
 			ProviderID:                     w.config.ProviderID,
 			DestinationAccountRentLamports: rent,
+			Treasury:                       &treasury,
 		})
 	if err != nil {
 		if outbound.IsInsufficientBalance(err) {
@@ -101,7 +124,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
-		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+		code := "signing_failed"
+		if errors.Is(err, ErrTreasuryRentFloor) {
+			code = treasuryHeldBackCode
+		}
+		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.node.Send)
 	return err

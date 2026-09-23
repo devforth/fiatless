@@ -13,7 +13,7 @@ import (
 var ErrTrustLineRefused = errors.New("XRPL issued currency cannot be paid")
 
 // Separate from ErrTrustLineRefused: the fix is XRP, not the trust line.
-var ErrReserveUnmet = errors.New("XRPL account cannot fund the transaction fee")
+var ErrReserveUnmet = errors.New("XRPL account cannot fund the transaction above its reserve")
 
 // The codes xrpl_trust_line_refusal returns.
 const (

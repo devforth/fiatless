@@ -97,11 +97,19 @@ type SigningRequest struct {
 func (s *Store) Claim(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 ) (*Execution, error) {
+	return s.claim(ctx, owner, networkIDs, leaseDuration, "")
+}
+
+func (s *Store) claim(
+	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
+	candidateFilter string,
+) (*Execution, error) {
 	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
 	var execution Execution
-	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{},
+	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration,
+		outbound.ClaimOptions{CandidateFilter: candidateFilter},
 		func(tx *gorm.DB, lease Lease) error {
 			loaded, err := loadExecution(tx, lease)
 			if err != nil {

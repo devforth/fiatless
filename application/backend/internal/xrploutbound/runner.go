@@ -59,24 +59,38 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	execution, err := w.store.Claim(
-		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	due, err := w.store.hasDueWithdrawal(ctx, w.config.NetworkIDs)
+	if err != nil || !due {
+		return err
+	}
+	// Before the claim, so the reserve gate reads this cycle's balance; signing reuses it.
+	account, observeErr := w.observeReserve(ctx)
+	var execution *Execution
+	if observeErr != nil {
+		// Ungated: the release below spends the attempt, so a treasury the node cannot read never wedges the queue.
+		execution, err = w.store.Claim(
+			ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	} else {
+		execution, err = w.store.claimFundable(
+			ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration, w.config.FeeDrops)
+	}
 	if errors.Is(err, ErrNoWork) {
-		return nil
+		if observeErr != nil {
+			return nil
+		}
+		return w.store.markReserveHeldBack(ctx, w.config.NetworkIDs, w.config.FeeDrops)
 	}
 	if err != nil {
 		return err
 	}
-
-	account, err := w.node.AccountState(ctx, w.signer.Address())
-	if err != nil {
+	if observeErr != nil {
 		return errors.Join(
-			fmt.Errorf("read the XRPL account state: %w", err),
+			fmt.Errorf("read the XRPL account state: %w", observeErr),
 			w.release(ctx, execution.Lease, "account_state_unavailable"))
 	}
 
 	// Refresh every cycle: a stale line the issuer has since frozen burns the fee.
-	if err := w.observeIssued(ctx, *execution, account); err != nil {
+	if err := w.observeIssued(ctx, *execution); err != nil {
 		return errors.Join(err, w.release(ctx, execution.Lease, "trust_line_unavailable"))
 	}
 
@@ -91,30 +105,42 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
-		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+		code := "signing_failed"
+		if errors.Is(err, ErrReserveUnmet) {
+			code = reserveHeldBackCode
+		}
+		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.Submit)
 	return err
 }
 
-// The reserve is recorded too: the fee is XRP even when the payment is not.
-func (w *Worker) observeIssued(
-	ctx context.Context, execution Execution, account AccountState,
-) error {
-	if !execution.IsIssued() {
-		return nil
+// Recorded for native payouts too: the reserve gate and the fence both read it.
+func (w *Worker) observeReserve(ctx context.Context) (AccountState, error) {
+	account, err := w.node.AccountState(ctx, w.signer.Address())
+	if err != nil {
+		return AccountState{}, err
 	}
 	reserve, err := w.node.NetworkReserve(ctx)
 	if err != nil {
-		return fmt.Errorf("read the XRPL network reserve: %w", err)
+		return AccountState{}, fmt.Errorf("read the XRPL network reserve: %w", err)
 	}
-	if err := w.store.RecordReserve(ctx, ReserveObservation{
-		BlockchainID: execution.Lease.BlockchainID, Address: execution.SourceAddress,
-		BalanceDrops: account.BalanceDrops, OwnerCount: account.OwnerCount,
-		BaseDrops: reserve.BaseDrops, IncrementDrops: reserve.IncrementDrops,
-		ObservedLedger: account.ValidatedLedger,
-	}); err != nil {
-		return err
+	for _, networkID := range w.config.NetworkIDs {
+		if err := w.store.RecordReserve(ctx, ReserveObservation{
+			BlockchainID: networkID, Address: w.signer.Address(),
+			BalanceDrops: account.BalanceDrops, OwnerCount: account.OwnerCount,
+			BaseDrops: reserve.BaseDrops, IncrementDrops: reserve.IncrementDrops,
+			ObservedLedger: account.ValidatedLedger,
+		}); err != nil {
+			return AccountState{}, err
+		}
+	}
+	return account, nil
+}
+
+func (w *Worker) observeIssued(ctx context.Context, execution Execution) error {
+	if !execution.IsIssued() {
+		return nil
 	}
 	for _, address := range []string{execution.SourceAddress, execution.DestinationAddress} {
 		line, err := w.node.TrustLine(
