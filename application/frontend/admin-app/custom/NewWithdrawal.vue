@@ -71,6 +71,7 @@
             <div><dt>Fee</dt><dd class="capitalize">{{ feePolicy }}</dd></div>
             <div><dt>Reason</dt><dd class="whitespace-pre-wrap">{{ reason.trim() }}</dd></div>
           </dl>
+          <p v-if="ownWarning" role="alert" class="payout-warning mt-5 text-sm font-semibold">{{ ownWarning }}</p>
           <p class="payout-warning mt-5 text-sm font-semibold">A sent payout cannot be recalled.</p>
           <p v-if="failure" role="alert" class="mt-4 text-sm text-consoleNegative">{{ failure }}</p>
         </section>
@@ -119,12 +120,14 @@ import {
   errorMessageOf,
   FEE_POLICIES,
   mintSubmissionId,
+  ownAddressWarning,
   payableAmount,
   validateAddress,
   validateAmount,
   validateTag,
   type AssetOption,
   type FeePolicy,
+  type OwnAddress,
 } from "./withdrawalForm";
 
 const props = defineProps<{ adminUser?: unknown }>();
@@ -285,11 +288,26 @@ async function openDialog() {
 }
 
 // Minted once per review: retries reuse it, and going back re-mints, since a changed body under the old key is a 409.
+const ownWarning = ref("");
+
+// A payout to one of our own addresses is allowed; the review step says whose it is.
+async function checkDestination(networkId: string, address: string): Promise<void> {
+  ownWarning.value = "";
+  try {
+    const query = `network_id=${encodeURIComponent(networkId)}&address=${encodeURIComponent(address)}`;
+    const response = await fetch(`/admin/api/withdrawals/destination-check?${query}`, { cache: "no-store" });
+    if (response.ok) ownWarning.value = ownAddressWarning((await response.json()) as OwnAddress);
+  } catch {
+    // No warning when the check is unavailable; the operator still sees the address.
+  }
+}
+
 function review() {
   if (!formValid.value || reason.value.trim() === "") return;
   submissionId.value = mintSubmissionId();
   failure.value = "";
   step.value = "confirm";
+  if (asset.value) void checkDestination(asset.value.networkId, address.value.trim());
   void nextTick(() => reviewTitle.value?.focus());
 }
 

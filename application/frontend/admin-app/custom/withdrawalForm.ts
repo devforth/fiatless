@@ -221,3 +221,22 @@ export function mintSubmissionId(
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/** What the destination-check route says about an address on the payout's network. */
+export type OwnAddress = { kind: "treasury"; network: string } | { kind: "customer"; customer: string } | { kind: null };
+
+export function ownAddressOf(row: { treasury?: unknown; customer?: unknown; chain_name?: unknown; network?: unknown } | undefined): OwnAddress {
+  if (row?.treasury === true) {
+    const network = [row.chain_name, row.network].filter((part) => typeof part === "string" && part !== "").join(" ");
+    return { kind: "treasury", network };
+  }
+  if (typeof row?.customer === "string" && row.customer !== "") return { kind: "customer", customer: row.customer };
+  return { kind: null };
+}
+
+// A warning, not a refusal (owner, 2026-09-23): the operator decides.
+export function ownAddressWarning(own: OwnAddress): string {
+  if (own.kind === "treasury") return `This is the ${own.network ? `${own.network} ` : ""}treasury. Only the fee would leave it.`;
+  if (own.kind === "customer") return `This is the deposit address of customer ${own.customer}. Their system may count it as a payment.`;
+  return "";
+}

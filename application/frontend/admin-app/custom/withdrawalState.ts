@@ -91,6 +91,12 @@ export function displayStatus(status: unknown, openCaseStatus: unknown): string 
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
+// Codes the XRPL and Solana lanes stamp when the treasury cannot pay without dipping below what it must keep.
+const WAITING: Record<string, string> = {
+  treasury_reserve_insufficient: "Sending now would dip into the XRPL account reserve. It goes out once the treasury has enough above it.",
+  treasury_rent_exempt_minimum_insufficient: "Sending now would take the Solana treasury below its rent-exempt minimum. It goes out once funds arrive.",
+};
+
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
   const status = text(record?.status);
   const shown = text(record?._display_status) || status;
@@ -121,6 +127,10 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   if (shown !== status) {
     reason = "Orphaned by a chain reorg";
     why = "An open reorg case overrides this payout's status until it is resolved.";
+  } else if (!reason && IN_FLIGHT.has(status) && WAITING[text(record?.last_error)]) {
+    // Held back before any claim: no attempt was made or spent.
+    reason = "Waiting for treasury funds";
+    why = WAITING[text(record?.last_error)];
   } else if (!reason && IN_FLIGHT.has(status) && text(record?.last_error)) {
     reason = "An attempt recorded an error";
     why = text(record?.last_error);

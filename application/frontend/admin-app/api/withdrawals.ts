@@ -7,7 +7,8 @@ import {
   type WithdrawalSubmission,
 } from "../custom/withdrawalForm.js";
 // The import cycle with fiatless.ts is inert: neither side runs anything at load time.
-import { CONSOLE_API_BASE, proxyToFiatless, requireAction } from "./fiatless.js";
+import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+import { ownAddressOf } from "../custom/withdrawalForm.js";
 
 // The withdrawal has no id yet: the submission id (the Idempotency-Key) joins this row to it via idempotency_keys.
 export function withdrawalAudit(
@@ -42,6 +43,18 @@ function pageQuery(query: Record<string, unknown>): string {
   return text === "" ? "" : `?${text}`;
 }
 
+// Case folds on every family: a false warning costs a second look, a missed one a fake customer payment.
+const OWN_ADDRESS_SQL = `
+  SELECT lower(btrim(meta.main_wallet)) = lower($2) AS treasury,
+         (SELECT deposit.external_id FROM public.deposit_wallets AS deposit
+           WHERE deposit.blockchain_id = $1 AND lower(deposit.address) = lower($2)
+           ORDER BY deposit.created_at LIMIT 1) AS customer,
+         chain.name AS chain_name, chain.network
+    FROM public.blockchains AS chain
+    LEFT JOIN public.wallet_meta AS meta ON meta.blockchain_id = chain.id
+   WHERE chain.id = $1
+`;
+
 export function initWithdrawalsApi(app: express.Application, admin: AdminForth) {
   const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const queryOf = (req: IAdminUserExpressRequest) =>
@@ -63,6 +76,30 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth) 
       requireAction("custom:reference.read", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, `/api/v1/networks${pageQuery(queryOf(req))}`, "GET");
+      }),
+    ),
+  );
+
+  // Only those who may create a payout learn whether an address is ours.
+  app.get(
+    `${CONSOLE_API_BASE}/withdrawals/destination-check`,
+    admin.express.authorize(
+      requireAction("custom:withdrawals.create", async (req, res) => {
+        const query = queryOf(req);
+        const address = typeof query.address === "string" ? query.address.trim() : "";
+        if (!isUuid(query.network_id) || address === "" || address.length > 256) {
+          res.status(400).json({ error: "A network id and an address are required" });
+          return;
+        }
+        res.setHeader("Cache-Control", "no-store");
+        try {
+          const { rows } = await admin.resource("wallets").dataConnector.client.query(OWN_ADDRESS_SQL, [query.network_id, address]);
+          res.json(ownAddressOf(rows[0]));
+        } catch (error: unknown) {
+          // DB errors can name columns and roles: log the cause, answer with a state.
+          console.error(`destination check failed: ${error instanceof Error ? error.message : String(error)}`);
+          res.status(503).json({ error: "The destination check is unavailable" });
+        }
       }),
     ),
   );

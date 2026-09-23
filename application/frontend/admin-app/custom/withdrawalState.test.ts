@@ -98,6 +98,11 @@ test("an error on a payout still in flight gets one neutral line; the raw answer
   assert.equal(view.why, "rpc: connection reset");
   assert.notEqual(view.tone, "negative");
   assert.equal(withdrawalView({ status: "confirmed", last_error: "old" }).reason, "", "a finished payout is not stuck");
+  for (const code of ["treasury_reserve_insufficient", "treasury_rent_exempt_minimum_insufficient"]) {
+    const waiting = withdrawalView({ status: "queued", last_error: code });
+    assert.equal(waiting.reason, "Waiting for treasury funds", code);
+    assert.doesNotMatch(waiting.why, /treasury_/, "the code itself is not shown");
+  }
   assert.equal(withdrawalView({ status: "cancelled", last_error: "old" }).reason, "");
 });
 

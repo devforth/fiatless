@@ -241,3 +241,19 @@ test("a submission id is a fresh v4 uuid, with or without randomUUID", () => {
   assert.match(fallback, UUID_V4);
   assert.notEqual(mintSubmissionId(withoutRandomUUID), fallback);
 });
+
+test("an own-address warning names the treasury or the customer, and nothing else warns", async () => {
+  const { ownAddressOf, ownAddressWarning } = await import("./withdrawalForm.js");
+  assert.equal(
+    ownAddressWarning(ownAddressOf({ treasury: true, customer: "cust-1", chain_name: "Tron", network: "NILE" })),
+    "This is the Tron NILE treasury. Only the fee would leave it.",
+    "the treasury wins over a customer address that happens to match too",
+  );
+  assert.equal(
+    ownAddressWarning(ownAddressOf({ treasury: false, customer: "cust-1042" })),
+    "This is the deposit address of customer cust-1042. Their system may count it as a payment.",
+  );
+  for (const row of [undefined, {}, { treasury: false, customer: null }, { treasury: "true", customer: "" }]) {
+    assert.equal(ownAddressWarning(ownAddressOf(row)), "", JSON.stringify(row));
+  }
+});

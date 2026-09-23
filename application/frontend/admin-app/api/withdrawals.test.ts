@@ -35,8 +35,13 @@ type Route = { method: string; path: string; handler: Handler };
 type Sent = { url: string; method: string; headers: Record<string, string>; body: unknown };
 
 function consoleWith(
-  options: { audit?: { ok: boolean; error?: string }; backend?: () => Response } = {},
+  options: {
+    audit?: { ok: boolean; error?: string };
+    backend?: () => Response;
+    ownRows?: Array<Record<string, unknown>> | Error;
+  } = {},
 ) {
+  const queries: Array<{ sql: string; params: unknown[] }> = [];
   const routes: Route[] = [];
   const rows: Array<Record<string, unknown>> = [];
   const order: string[] = [];
@@ -48,6 +53,13 @@ function consoleWith(
   const admin = {
     express: { authorize: (handler: Handler) => handler },
     resource(id: string) {
+      if (id === "wallets") {
+        return { dataConnector: { client: { async query(sql: string, params: unknown[]) {
+          queries.push({ sql, params });
+          if (options.ownRows instanceof Error) throw options.ownRows;
+          return { rows: options.ownRows ?? [] };
+        } } } };
+      }
       assert.equal(id, "audit_events");
       return {
         async create(record: Record<string, unknown>) {
@@ -73,7 +85,7 @@ function consoleWith(
       headers: { "content-type": "application/json" },
     });
   };
-  return { routes, rows, order, requests, backend };
+  return { routes, rows, order, requests, backend, queries };
 }
 
 function response() {
@@ -129,7 +141,12 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
   const c = consoleWith();
   assert.deepEqual(
     c.routes.map((r) => `${r.method} ${r.path}`).sort(),
-    [`GET ${CONSOLE_API_BASE}/assets`, `GET ${CONSOLE_API_BASE}/networks`, `POST ${CONSOLE_API_BASE}/withdrawals`],
+    [
+      `GET ${CONSOLE_API_BASE}/assets`,
+      `GET ${CONSOLE_API_BASE}/networks`,
+      `GET ${CONSOLE_API_BASE}/withdrawals/destination-check`,
+      `POST ${CONSOLE_API_BASE}/withdrawals`,
+    ],
   );
   for (const route of c.routes) assert.ok(route.path.startsWith("/admin/"), route.path);
 
@@ -309,4 +326,36 @@ test("an extra header cannot replace the service credential or the content type"
     "Content-Type": "application/json",
     "Idempotency-Key": SUBMISSION_ID,
   });
+});
+
+const NETWORK_ID = "ad16e7b1-48e9-4439-97df-6a0d0d71cfeb";
+const check = (c: ReturnType<typeof consoleWith>, query: Record<string, unknown>, who: unknown = humanSession) =>
+  call(c, c.routes.find((r) => r.path.endsWith("/destination-check"))!, { adminUser: who, query });
+
+test("the destination check names our treasury or a customer's address, and says nothing of anyone else's", async () => {
+  const treasury = consoleWith({ ownRows: [{ treasury: true, customer: null, chain_name: "Tron", network: "NILE" }] });
+  assert.deepEqual((await check(treasury, { network_id: NETWORK_ID, address: " TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o " })).body, { kind: "treasury", network: "Tron NILE" });
+  assert.deepEqual(treasury.queries[0].params, [NETWORK_ID, "TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o"], "the address reaches the query trimmed");
+
+  const customer = consoleWith({ ownRows: [{ treasury: false, customer: "cust-1042", chain_name: "Tron", network: "NILE" }] });
+  assert.deepEqual((await check(customer, { network_id: NETWORK_ID, address: ADDRESS })).body, { kind: "customer", customer: "cust-1042" });
+
+  const stranger = consoleWith({ ownRows: [{ treasury: false, customer: null, chain_name: "Tron", network: "NILE" }] });
+  assert.deepEqual((await check(stranger, { network_id: NETWORK_ID, address: ADDRESS })).body, { kind: null });
+});
+
+test("the destination check needs custom:withdrawals.create, a network id and an address, and hides database errors", async () => {
+  const c = consoleWith({ ownRows: [] });
+  const refused = await check(c, { network_id: NETWORK_ID, address: ADDRESS }, catalogReader);
+  assert.equal(refused.status, 403);
+  assert.deepEqual(refused.body, { error: `Your role does not hold ${WITHDRAWALS_CREATE}` });
+  for (const query of [{ address: ADDRESS }, { network_id: "nope", address: ADDRESS }, { network_id: NETWORK_ID, address: "  " }, { network_id: NETWORK_ID, address: "x".repeat(257) }]) {
+    assert.equal((await check(c, query)).status, 400, JSON.stringify(query));
+  }
+  assert.deepEqual(c.queries, [], "a refused or malformed check reached the database");
+
+  const broken = consoleWith({ ownRows: new Error('relation "wallet_meta" does not exist for role fiatless_admin') });
+  const answer = await check(broken, { network_id: NETWORK_ID, address: ADDRESS });
+  assert.equal(answer.status, 503);
+  assert.deepEqual(answer.body, { error: "The destination check is unavailable" });
 });

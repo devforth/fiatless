@@ -22,6 +22,7 @@ test("every action a writer records falls in a filter group", () => {
     "chain_sync_checkpoint.clear_halt", "ledger.chain_effects.reversed", "history.resume",
     "admin_console.confirmation_policy.configure", "admin_console.blockchains.configure",
     "admin_console.rate_sources.configure", "admin_console.admin_users.delete", "admin_console.admin_roles.edit",
+    "admin_console.treasury_incidents.acknowledge",
   ];
   for (const action of written) {
     const groups = Object.entries(ACTION_GROUPS).filter(([, group]) => group.patterns.some(pattern => like(pattern, action)));
@@ -33,6 +34,7 @@ test("audit sentences never print the raw action code", () => {
   assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.withdrawals.create" }), "An operator requested a payout.");
   assert.equal(auditSentence({ actor_type: "worker", action: "chain_sync_checkpoint.clear_halt" }), "A worker cleared a scanner halt.");
   assert.equal(auditSentence({ actor_type: "admin_user", action: "outbound_reconciliation_case.confirmed" }), "An operator resolved a reconciliation case.");
+  assert.equal(auditSentence({ actor_type: "admin_user", action: "admin_console.treasury_incidents.acknowledge" }), "An operator acknowledged a treasury incident.");
   assert.equal(auditSentence({ actor_type: "worker", action: "future.action" }), "A worker recorded an event.");
   assert.equal(auditSentence({ actor_type: "system" }), "Automation recorded an event.");
 });
