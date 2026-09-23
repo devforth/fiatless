@@ -36,6 +36,7 @@ type Step = { connect: Error } | { listen: Error } | { dies: Error };
 function harness(script: Step[] = []) {
   const clients: FakeClient[] = [];
   const published: [string, unknown][] = [];
+  const filters: [string, ((viewer: unknown) => Promise<boolean>) | undefined][] = [];
   const lines: string[] = [];
   const state = { connects: 0, publishError: null as Error | null };
   const pool = {
@@ -53,15 +54,16 @@ function harness(script: Step[] = []) {
   const admin = {
     resource: () => ({ dataConnector: { client: pool } }),
     websocket: {
-      publish: (topic: string, data: unknown) => {
+      publish: (topic: string, data: unknown, filter?: (viewer: unknown) => Promise<boolean>) => {
         if (state.publishError) throw state.publishError;
         published.push([topic, data]);
+        filters.push([topic, filter]);
       },
     },
   };
   const sink = (line: string) => void lines.push(line);
-  initLiveUpdates(admin as never, { info: sink, error: sink });
-  return { clients, published, lines, state };
+  const relay = initLiveUpdates(admin as never, { info: sink, error: sink });
+  return { clients, published, filters, lines, state, relay };
 }
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -297,4 +299,26 @@ test("the console installs this topic auth, not AdminForth's default that admits
   assert.ok(auth);
   assert.equal(await auth("/live/secrets", viewer("security_admin") as never), false);
   assert.equal(await auth("/showPage/withdrawals/1", viewer("security_admin") as never), true);
+});
+
+test("a viewer that (re)subscribes gets one catch-up signal for that topic, and nobody else does", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const live = harness();
+  await settle();
+  live.published.length = 0;
+  live.filters.length = 0;
+
+  live.relay.resync(liveTopicPath("payouts"), { dbUser: { id: "u-1" } });
+  live.relay.resync("/live/secrets", { dbUser: { id: "u-1" } });
+  live.relay.resync(liveTopicPath("audit"), {});
+  t.mock.timers.tick(TOPIC_DEBOUNCE_MS.payouts - 1);
+  assert.deepEqual(live.published, []);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.deepEqual(live.published, [[liveTopicPath("payouts"), {}]]);
+  const filter = live.filters[0][1];
+  assert.ok(filter);
+  assert.equal(await filter({ dbUser: { id: "u-1" } }), true);
+  assert.equal(await filter({ dbUser: { id: "u-2" } }), false);
+  assert.equal(await filter({}), false);
 });

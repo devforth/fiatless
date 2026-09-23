@@ -28,7 +28,7 @@ import { initNetworksApi } from "./api/networks.js";
 import { initOverviewApi } from "./api/overview.js";
 import { initWalletsApi } from "./api/wallets.js";
 import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
-import { initLiveUpdates, liveTopicAuth } from "./api/live.js";
+import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
 import {
   bootstrapAdminUser,
@@ -241,6 +241,9 @@ function adminRoles(): RoleStore {
   };
 }
 
+// Set once the database is discovered; a subscription before that has nothing to resync.
+let liveRelay: LiveRelay | null = null;
+
 export const admin = new AdminForth({
   baseUrl: CONSOLE_BASE_URL,
   auth: {
@@ -252,6 +255,7 @@ export const admin = new AdminForth({
     // Resolved per request onto adminUser, not dbUser: AdminForth strips undeclared dbUser keys before the browser sees them.
     adminUserAuthorize: [permissionResolvingHook(adminRoles)],
     websocketTopicAuth: liveTopicAuth(adminRoles),
+    websocketSubscribed: (topic, adminUser) => liveRelay?.resync(topic, adminUser),
   },
   customization: {
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
@@ -368,7 +372,7 @@ async function startAdminApp(): Promise<void> {
 
   admin.express.serve(app);
   // Last, so a failed startup still exits: the listener holds a connection and retries forever.
-  initLiveUpdates(admin);
+  liveRelay = initLiveUpdates(admin);
   admin.express.listen(port, () => {
     console.log(
       `\n⚡ AdminForth is available at http://localhost:${port}${CONSOLE_BASE_URL}\n`

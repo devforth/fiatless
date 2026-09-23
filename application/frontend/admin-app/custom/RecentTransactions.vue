@@ -143,14 +143,15 @@ async function load(): Promise<void> {
       },
     });
     if (!answer || answer.error) {
-      error.value = answer?.error || "Unavailable";
+      // A failed re-read keeps the last rows on screen.
+      if (rows.value.length === 0) error.value = answer?.error || "Unavailable";
       return;
     }
     rows.value = Array.isArray(answer.data) ? answer.data : [];
     total.value = typeof answer.total === "number" ? answer.total : null;
   } catch (cause: unknown) {
     console.error(`recent ${resourceId.value} failed: ${cause instanceof Error ? cause.message : String(cause)}`);
-    error.value = "Unavailable";
+    if (rows.value.length === 0) error.value = "Unavailable";
   } finally {
     loading.value = false;
   }

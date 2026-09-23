@@ -27,8 +27,18 @@ const SHOW_PAGE_PREFIX = "/showPage/";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+export interface LiveRelay {
+  /** A (re)subscribing viewer may have missed changes while its socket was away: its pages refetch once. */
+  resync(topic: string, adminUser: unknown): void;
+}
+
+const viewerOf = (adminUser: unknown): string | null => {
+  const id = (adminUser as { dbUser?: { id?: unknown } } | null | undefined)?.dbUser?.id;
+  return typeof id === "string" || typeof id === "number" ? String(id) : null;
+};
+
 // Relays console_changes to /live/<topic> with an empty message: pages refetch through their own gated routes.
-export function initLiveUpdates(admin: IAdminForth, log: Pick<Console, "info" | "error"> = console): void {
+export function initLiveUpdates(admin: IAdminForth, log: Pick<Console, "info" | "error"> = console): LiveRelay {
   const pool: { connect(): Promise<ListenClient> } = admin.resource("wallets").dataConnector.client;
   const pending = new Map<LiveTopic, ReturnType<typeof setTimeout>>();
   let failures = 0;
@@ -89,6 +99,19 @@ export function initLiveUpdates(admin: IAdminForth, log: Pick<Console, "info" | 
   };
 
   void listen();
+
+  return {
+    resync(topicPath, adminUser) {
+      const topic = liveTopicOf(topicPath);
+      const viewer = viewerOf(adminUser);
+      if (topic === null || viewer === null) return;
+      // Only this viewer's sockets: another viewer's page has nothing to catch up on.
+      setTimeout(() => {
+        void (async () => admin.websocket.publish(liveTopicPath(topic), {}, async (other) => viewerOf(other) === viewer))()
+          .catch((error: unknown) => log.error(`Live updates: resyncing ${topic} failed: ${messageOf(error)}`));
+      }, TOPIC_DEBOUNCE_MS[topic]);
+    },
+  };
 }
 
 function tableOf(payload: string | undefined): string {
