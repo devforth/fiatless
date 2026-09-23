@@ -1,6 +1,7 @@
 <template>
   <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. -->
   <section class="mt-6 space-y-3 text-consoleText" :aria-labelledby="headingId">
+    <LiveUpdates :topics="['transactions']" @change="load" />
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 :id="headingId" class="text-lg font-semibold text-consoleText">{{ title }}</h2>
       <a
@@ -73,6 +74,7 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatAssetAmount, isPositiveExactDecimal } from "./exactDecimal";
 import { formatConsoleDateTime } from "./consoleDate";
 import { transactionStateSummary } from "./transactionState";
+import LiveUpdates from "./LiveUpdates.vue";
 
 // Through AdminForth's own list endpoint, so the resource's network fence applies; a bespoke route would skip it.
 // Injected on a show page (record + meta.field), or imported directly: payments without a field lists the newest.
@@ -115,7 +117,8 @@ function shortHash(value: unknown): string {
   return `${hash.slice(0, 10)}…${hash.slice(-6)}`;
 }
 
-onMounted(async () => {
+async function load(): Promise<void> {
+  error.value = "";
   const field = props.meta?.field;
   const id = typeof props.record?.id === "string" && props.record.id.length > 0 ? props.record.id : undefined;
   const unfiltered = !field && payments.value;
@@ -151,5 +154,7 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
-});
+}
+
+onMounted(load);
 </script>
