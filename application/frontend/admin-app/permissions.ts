@@ -67,6 +67,12 @@ export const DOORS: readonly Door[] = [
     description: "Opens a consolidation session, or gates an asset for sweeping.",
     risk: "high",
   },
+  {
+    door: "treasury_incidents.acknowledge",
+    label: "Acknowledge treasury incidents",
+    description: "Closes the alert on a treasury movement made outside Fiatless; the ledger keeps the movement.",
+    risk: "high",
+  },
 ];
 
 export interface SensitiveField {

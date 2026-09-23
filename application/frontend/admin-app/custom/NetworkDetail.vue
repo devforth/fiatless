@@ -4,7 +4,7 @@
     <template v-if="network">
       <LiveUpdates :topics="['sync']" @change="refresh('status')" />
       <LiveUpdates :topics="['sweeps']" @change="refresh('sweep')" />
-      <LiveUpdates :topics="['balances']" @change="refresh('treasury')" />
+      <LiveUpdates :topics="['balances']" @change="refresh('treasury'); refresh('incidents')" />
       <div>
         <PageHeader :title="networkLabel(network)">
           <template #actions>
@@ -19,6 +19,13 @@
         <p v-else-if="history?.status === 'failed'" role="alert" class="mt-2 text-sm text-consoleNegative" :title="String(history.failure_code ?? '')">Treasury history failed. Run history-resume to retry.</p>
         <p v-for="(message, part) in warnings" :key="part" class="mt-2 text-sm text-consoleWarning">{{ message }}</p>
       </div>
+
+      <section v-if="incidents.length" class="space-y-2" aria-labelledby="incidents-heading">
+        <h2 id="incidents-heading" class="text-base font-semibold">Needs attention</h2>
+        <ul class="divide-y divide-consoleLine rounded-md border border-consoleLineStrong bg-consoleSurface">
+          <TreasuryIncidents :incidents="incidents" :show-network="false" @acknowledged="refresh('incidents')" />
+        </ul>
+      </section>
 
       <section v-if="treasury && (treasury.address || treasury.balances.length)" class="space-y-1" aria-labelledby="treasury-heading">
         <h2 id="treasury-heading" class="text-base font-semibold"><a v-if="walletHref" :href="walletHref" class="hover:underline">Treasury</a><template v-else>Treasury</template></h2>
@@ -86,6 +93,7 @@ import AssetsPanel from "./AssetsPanel.vue";
 import SweepPanel from "./SweepPanel.vue";
 import SweepNow from "./SweepNow.vue";
 import LiveUpdates from "./LiveUpdates.vue";
+import TreasuryIncidents from "./TreasuryIncidents.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -114,6 +122,7 @@ const status = ref<Status | null>(null);
 const rule = ref<ConfirmationRule | null>(null);
 const sweep = ref<{ lane_enabled: boolean; assets: SweepAsset[] } | null>(null);
 const treasury = ref<Treasury | null>(null);
+const incidents = ref<any[]>([]);
 const cases = ref<{ kind: string; status: string; at: unknown; href: string }[]>([]);
 const error = ref("");
 const warnings = ref<Record<string, string>>({});
@@ -171,6 +180,7 @@ const parts: Record<string, () => unknown> = {
     .then((rows) => { rule.value = rows.find((row) => row.id === id.value)?.confirmation_policy ?? null; }),
   sweep: () => can(user.value, "blockchains:show") && loadSweep(),
   treasury: () => can(user.value, "wallets:show") && fetch(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`, { cache: "no-store" }).then((response) => answerOf<Treasury>(response)).then((answer) => { treasury.value = answer; }),
+  incidents: () => can(user.value, "custom:balances.read") && fetch(`/admin/api/treasury-incidents?network_id=${encodeURIComponent(id.value)}`, { cache: "no-store" }).then((response) => answerOf<{ incidents: Row[] }>(response)).then((answer) => { incidents.value = Array.isArray(answer.incidents) ? answer.incidents : []; }),
   cases: () => Promise.all([
     openCases("outbound_reconciliation_cases", "Reconciliation", { field: "status", operator: "in", value: ["pending", "retry", "running", "operator_attention"] }),
     openCases("outbound_canonical_reorg_cases", "Reorg", { field: "status", operator: "ne", value: "resolved" }),

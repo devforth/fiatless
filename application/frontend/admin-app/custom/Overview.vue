@@ -39,10 +39,12 @@
         <p v-else-if="!balanceError" role="status" class="text-sm text-consoleTextDim">{{ loaded ? 'No balances yet.' : 'Loading…' }}</p>
       </section>
 
-      <section v-if="attention.length || attentionError" class="mt-6" aria-labelledby="home-attention">
+      <section v-if="incidents.length || incidentError || attention.length || attentionError" class="mt-6" aria-labelledby="home-attention">
         <h2 id="home-attention" class="mb-2 text-[15px] font-semibold">Needs attention</h2>
+        <p v-if="incidentError" role="alert" class="text-sm text-consoleNegative">{{ incidentError }}</p>
         <p v-if="attentionError" role="alert" class="text-sm text-consoleNegative">{{ attentionError }}</p>
         <ul class="divide-y divide-consoleLine rounded-md border border-consoleLineStrong bg-consoleSurface">
+          <TreasuryIncidents :incidents="incidents" @acknowledged="refresh" />
           <li v-for="item in attention" :key="item.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
             <component :is="payoutHref(item.id) ? 'a' : 'span'" :href="payoutHref(item.id)" class="console-figure font-medium hover:text-consoleLink hover:underline">{{ formatAssetAmount(item.amount).text }} {{ symbolOf(item.chain_asset_id) }}</component>
             <span class="text-consoleTextDim">{{ item.chain_name }} {{ item.network }}</span>
@@ -64,6 +66,7 @@ import PageHeader from "./PageHeader.vue";
 import InfoTip from "./InfoTip.vue";
 import RecentTransactions from "./RecentTransactions.vue";
 import LiveUpdates from "./LiveUpdates.vue";
+import TreasuryIncidents from "./TreasuryIncidents.vue";
 import { can } from "./can";
 import { runtimeCatalog } from "./catalogData";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
@@ -101,8 +104,10 @@ const payoutHref = (id: string) => can(core.adminUser, "withdrawals:show") ? `${
 const rows = ref<HomeRow[]>([]);
 const checkpoints = ref<Checkpoint[]>([]);
 const attention = ref<Attention[]>([]);
+const incidents = ref<any[]>([]);
 const balanceError = ref("");
 const attentionError = ref("");
+const incidentError = ref("");
 const loading = ref(false);
 const loaded = ref(false);
 const now = ref(Date.now());
@@ -152,9 +157,13 @@ async function refresh() {
       (body) => { attention.value = Array.isArray(body.withdrawals) ? body.withdrawals : []; attentionError.value = ""; },
       () => { attentionError.value = "Could not read payouts."; },
     ),
+    canBalances.value && read("/admin/api/treasury-incidents").then(
+      (body) => { incidents.value = Array.isArray(body.incidents) ? body.incidents : []; incidentError.value = ""; },
+      () => { incidentError.value = "Could not read treasury incidents."; },
+    ),
   ]);
   now.value = Date.now();
-  if (!balanceError.value && !attentionError.value) updatedAt.value = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false }).format(now.value);
+  if (!balanceError.value && !attentionError.value && !incidentError.value) updatedAt.value = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false }).format(now.value);
   loading.value = false;
   loaded.value = true;
   if (again) { again = false; void refresh(); }

@@ -28,6 +28,7 @@ import { initNetworksApi } from "./api/networks.js";
 import { initOverviewApi } from "./api/overview.js";
 import { initWalletsApi } from "./api/wallets.js";
 import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
+import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
 import {
@@ -324,6 +325,7 @@ async function startAdminApp(): Promise<void> {
   initOverviewApi(app, admin);
   initWalletsApi(app, admin);
   initBitcoinFlowApi(app, admin, appMode);
+  initTreasuryIncidentsApi(app, admin);
 
   const port = 3500;
 

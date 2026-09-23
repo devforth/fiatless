@@ -31,6 +31,7 @@ const OPERATOR_DOORS = [
   "rate_sources.configure",
   "withdrawals.create",
   "sweeps.run",
+  "treasury_incidents.acknowledge",
 ] as const;
 
 // Merchant staff (finance, support): the money screens, paying out included, and nothing technical.

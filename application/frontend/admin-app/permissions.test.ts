@@ -157,6 +157,7 @@ const SEEDED_OPERATOR = [
   "custom:blockchains.configure",
   "custom:rate_sources.configure",
   "custom:sweeps.run",
+  "custom:treasury_incidents.acknowledge",
   "custom:withdrawals.create",
   "field:audit_events.after_state",
   "field:audit_events.before_state",
@@ -193,7 +194,7 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
   assert.equal(SEEDED_MERCHANT.length, 19, "a merchant grant was added or removed without a decision");
   assert.equal(SEEDED_OBSERVER.length, 49, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 68, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 69, "an operator grant was added or removed without a decision");
 });
 
 test("a merchant sees the Merchant section and nothing else", async () => {
@@ -240,14 +241,18 @@ test("duties stay separated: no seeded role administers identity", async () => {
   const operator = byName("operator");
   assert.equal(can(operator, doorKey("confirmation_policy.configure")), false);
   assert.equal(can(operator, doorKey("withdrawals.create")), true);
+  assert.equal(can(operator, doorKey("treasury_incidents.acknowledge")), true);
 
   const merchant = byName("merchant");
   assert.ok(merchant.size > 0);
   assert.ok([...merchant].every((key) => operator.has(key)), "the merchant holds a key the operator does not");
   assert.equal(can(merchant, doorKey("confirmation_policy.configure")), false);
   assert.equal(can(merchant, doorKey("sweeps.run")), false);
+  // Merchant and observer see the incidents (balances.read) but cannot close them.
+  assert.equal(can(merchant, doorKey("treasury_incidents.acknowledge")), false);
 
   const observer = byName("observer");
+  assert.equal(can(observer, doorKey("treasury_incidents.acknowledge")), false);
   assert.ok([...observer].every((key) => operator.has(key)));
   assert.ok(observer.size < operator.size);
   for (const key of observer) {
@@ -319,7 +324,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 28, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 30, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -452,7 +457,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 81,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 82,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -470,6 +475,7 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
   assert.equal(risk("withdrawals.create"), "high");
   assert.equal(risk("confirmation_policy.configure"), "high");
   assert.equal(risk("sweeps.run"), "high");
+  assert.equal(risk("treasury_incidents.acknowledge"), "high");
   assert.equal(risk("reference.read"), "normal");
 });
 
@@ -865,7 +871,23 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 29, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 31, "a console route was added or removed without a permission decision");
+});
+
+test("every console API module is started, so no gated route is left unregistered", async () => {
+  const sources = new Map([["index.ts", await readFile(path.join(here, "index.ts"), "utf8")]]);
+  for (const file of await readdir(path.join(here, "api"))) {
+    if (file.endsWith(".ts") && !file.endsWith(".test.ts")) sources.set(`api/${file}`, await readFile(path.join(here, "api", file), "utf8"));
+  }
+  let modules = 0;
+  for (const [file, body] of sources) {
+    for (const [, name] of body.matchAll(/export function (init\w+Api)\(/g)) {
+      const started = [...sources].some(([other, text]) => other !== file && new RegExp(`\\b${name}\\(app\\b`).test(text));
+      assert.ok(started, `${file} exports ${name}, which nothing starts: its routes would answer 404`);
+      modules += 1;
+    }
+  }
+  assert.equal(modules, 9, "an API module was added or removed");
 });
 
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin
