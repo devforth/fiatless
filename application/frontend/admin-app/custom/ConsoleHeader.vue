@@ -1,4 +1,5 @@
 <template>
+  <LiveUpdates :topics="['cases']" @change="adminforth.menu.refreshMenuBadges()" />
   <a class="console-skip-link" href="#console-content" @click.prevent="focusContent">Skip to page content</a>
   <nav class="console-header-crumbs" aria-label="Page location">
     <template v-if="route.path !== '/overview'">
@@ -18,6 +19,8 @@
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { useCoreStore } from '@/stores/core';
+import adminforth from '@/adminforth';
+import LiveUpdates from './LiveUpdates.vue';
 
 const route = useRoute();
 const core = useCoreStore();

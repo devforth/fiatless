@@ -1,6 +1,7 @@
 <template>
   <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. -->
   <section class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText" aria-labelledby="wallet-balances-heading">
+    <LiveUpdates :topics="['balances', 'prices']" @change="reload" />
     <h2 id="wallet-balances-heading" class="mb-3 text-lg font-semibold text-consoleText">Balances</h2>
 
     <div v-if="loading" class="space-y-3" aria-busy="true">
@@ -117,6 +118,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { PieChart, Skeleton } from "@/afcl";
 
 import InfoTip from "./InfoTip.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { chainLogoSrc } from "./chainLogo";
 import { formatConsoleDateTime } from "./consoleDate";
 import { walletTransactionsHref } from "./consoleUrl";
@@ -219,6 +221,8 @@ const pieOptions = computed(() => ({
 }));
 
 async function loadBalances(walletId: string) {
+  // After the first read, a failed one keeps the last on screen.
+  const fail = (message: string) => { if (loading.value) error.value = message; };
   try {
     const response = await fetch(
       `/admin/api/wallets/${encodeURIComponent(walletId)}/balances`,
@@ -226,13 +230,14 @@ async function loadBalances(walletId: string) {
     if (!response.ok) {
       // A failed read must not look like an empty wallet.
       const body = await response.json().catch(() => ({}));
-      error.value = body?.error || `Could not load balances (${response.status}).`;
+      fail(body?.error || `Could not load balances (${response.status}).`);
       return;
     }
     const body = await response.json();
     balances.value = Array.isArray(body?.balances) ? body.balances : [];
+    error.value = "";
   } catch {
-    error.value = "Could not load balances.";
+    fail("Could not load balances.");
   } finally {
     loading.value = false;
   }
@@ -247,32 +252,43 @@ async function loadRates() {
     if (!Array.isArray(body?.data) || body.quote_currency !== "USD") throw new Error("rates");
     rates.value = body.data;
   } catch {
-    rates.value = null;
+    // Never read stays null ("unreachable"); a read snapshot stands until its own expiry, which the clock enforces.
   } finally {
     now.value = Date.now();
   }
 }
 
+let reading = false;
+let again = false;
+async function reload() {
+  const walletId = props.record?.id;
+  if (!walletId) return;
+  // A change during a read may have missed it: read once more after.
+  if (reading) { again = true; return; }
+  reading = true;
+  await Promise.all([loadBalances(String(walletId)), loadRates()]);
+  reading = false;
+  if (again) { again = false; void reload(); }
+}
+
 // References expire in minutes; an open page must not keep valuing at a stale snapshot.
-let ratesTimer: ReturnType<typeof setInterval>;
+let clock: ReturnType<typeof setInterval>;
 
 onMounted(() => {
-  const walletId = props.record?.id;
-  if (!walletId) {
+  if (!props.record?.id) {
     loading.value = false;
     error.value = "This record has no wallet id.";
     return;
   }
-  void loadBalances(String(walletId));
-  void loadRates();
-  ratesTimer = setInterval(() => void loadRates(), 60000);
+  void reload();
+  clock = setInterval(() => { now.value = Date.now(); }, 60000);
   // AdminForth toggles the theme via the root's class; the chart holds resolved hexes, so it must be told.
   themeWatcher = new MutationObserver(() => (paletteEpoch.value += 1));
   themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 });
 
 onBeforeUnmount(() => {
-  clearInterval(ratesTimer);
+  clearInterval(clock);
   themeWatcher?.disconnect();
 });
 </script>

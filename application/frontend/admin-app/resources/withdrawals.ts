@@ -74,7 +74,12 @@ export default {
   options: {
     allowedActions: { edit: false, delete: false, create: false },
     // Payouts are queued through NewWithdrawal.vue's audited route, never a resource create.
-    pageInjections: { list: { beforeActionButtons: "@@/NewWithdrawal.vue" } },
+    pageInjections: {
+      list: {
+        beforeActionButtons: "@@/NewWithdrawal.vue",
+        afterBreadcrumbs: { file: "@@/LiveList.vue", meta: { topics: ["payouts"] } },
+      },
+    },
     defaultSort: { columnName: "created_at", direction: "desc" },
   },
   hooks: {

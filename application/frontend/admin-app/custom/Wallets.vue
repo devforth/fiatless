@@ -1,5 +1,6 @@
 <template>
   <section class="wallet-catalogue p-6 text-consoleText" :aria-busy="loading">
+    <LiveUpdates :topics="deposit ? ['customers'] : ['balances', 'prices']" @change="live" />
     <PageHeader :title="deposit ? 'Customers' : 'Wallets'" :subtitle="summary" />
     <p v-if="!mayRead" class="text-sm text-consoleTextDim">Ask an administrator for access.</p>
 
@@ -79,6 +80,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import PageHeader from "./PageHeader.vue";
 import InfoTip from "./InfoTip.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
 import { chainHue } from "./chainHue";
@@ -131,14 +133,23 @@ function setSort(name: string) { direction.value = sort.value === name && direct
 function goPage(value: number) { page.value = Math.max(1, Math.min(pages.value, Math.floor(value) || 1)); void load(); }
 function reload() { page.value = 1; void load(); }
 function refresh() { void load(); void loadRates(); }
+// A change elsewhere: once no read is in flight, re-read the same page and filters quietly; a failed read keeps the rows.
+function live() {
+  if (reading) { again = true; return; }
+  void load(true);
+  void loadRates();
+}
 function clearFilters() { search.value = ''; chain.value = ''; status.value = ''; }
 
-let request = 0;
-async function load() {
+let request = 0, reading = 0, again = false;
+async function load(quiet = false) {
   if (!mayRead.value) return;
   const current = ++request;
-  loading.value = true;
-  error.value = '';
+  reading++;
+  if (!quiet) {
+    loading.value = true;
+    error.value = '';
+  }
   const query = new URLSearchParams({ page: String(page.value), limit: String(limit), sort: sort.value, direction: direction.value });
   if (chain.value) query.set('chain', chain.value);
   if (search.value.trim()) query.set('search', search.value.trim());
@@ -157,17 +168,22 @@ async function load() {
     addressVisible.value = body.address_visible === true;
     balancesVisible.value = body.balances_visible === true;
     loaded.value = true;
+    error.value = '';
     await router.replace({ query: Object.fromEntries(query) });
-  } catch (cause) { if (current === request) error.value = cause instanceof Error ? cause.message : 'Could not load the list.'; }
-  finally { if (current === request) loading.value = false; }
+  } catch (cause) { if (current === request && !quiet) error.value = cause instanceof Error ? cause.message : 'Could not load the list.'; }
+  finally {
+    if (current === request) loading.value = false;
+    if (--reading === 0 && again) { again = false; live(); }
+  }
 }
+// A failed read keeps the last rates: each carries its own expiry, which the clock enforces.
 async function loadRates() {
   if (props.deposit || !can(adminUser.value, 'custom:reference.read')) return;
   try {
     const response = await fetch(`${CONSOLE_BASE_URL}/api/rates`, { cache: 'no-store' });
     const body = await response.json();
-    rates.value = response.ok && body.quote_currency === 'USD' && Array.isArray(body.data) ? body.data : null;
-  } catch { rates.value = null; }
+    if (response.ok && body.quote_currency === 'USD' && Array.isArray(body.data)) rates.value = body.data;
+  } catch { /* the last rates stand */ }
   now.value = Date.now();
 }
 let debounce: ReturnType<typeof setTimeout>;
@@ -175,7 +191,7 @@ let clock: ReturnType<typeof setInterval>;
 watch([search, chain, status], () => { clearTimeout(debounce); debounce = setTimeout(reload, 250); });
 watch(mayRead, (allowed) => { if (allowed) refresh(); });
 onMounted(() => { void load(); void loadRates(); clock = setInterval(() => { now.value = Date.now(); }, 10000); });
-onBeforeUnmount(() => { ++request; clearTimeout(debounce); clearInterval(clock); });
+onBeforeUnmount(() => { ++request; again = false; clearTimeout(debounce); clearInterval(clock); });
 </script>
 
 <style scoped>

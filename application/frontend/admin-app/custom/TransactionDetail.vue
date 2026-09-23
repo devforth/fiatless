@@ -1,5 +1,6 @@
 <template>
   <main class="p-6 text-consoleText" :aria-busy="loading">
+    <LiveUpdates :topics="['transactions']" @change="load" />
     <PageHeader :title="title" />
     <p v-if="!mayRead" class="text-sm text-consoleTextDim">Ask an administrator for access.</p>
     <p v-else-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
@@ -32,7 +33,7 @@
         </dl>
         <a v-if="chainHref" :href="chainHref" class="mt-3 inline-block text-consoleLink hover:underline">Open on-chain record</a>
         <!-- Mounted on first open: it asks the node for inputs and outputs, and hides itself off Bitcoin. -->
-        <BitcoinTransactionFlow v-if="evidenceOpen && mayRead" class="mt-4" :record="record" :resource="{ resourceId }" />
+        <BitcoinTransactionFlow v-if="evidenceOpen && mayRead" class="mt-4" :record="record" :resource="flowResource" />
       </Evidence>
     </template>
   </main>
@@ -48,6 +49,7 @@ import { setPageTitle } from "./pageTitle";
 import Evidence from "./Evidence.vue";
 import LedgerChain from "./LedgerChain.vue";
 import BitcoinTransactionFlow from "./BitcoinTransactionFlow.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { can } from "./can";
 import { EXPLORER_TX_ANNOTATION, foreignKeyOf, shortAddress } from "./addressDisplay";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -62,6 +64,8 @@ const route = useRoute();
 const core = useCoreStore();
 const resourceId = String(route.meta.resourceId ?? "wallet_transactions");
 const payment = resourceId === "payments";
+// One object for the page's life: BitcoinTransactionFlow re-asks the node whenever its props change identity.
+const flowResource = { resourceId };
 const title = payment ? "Payment" : "Movement";
 onMounted(() => setPageTitle(title));
 const mayRead = computed(() => can(core.adminUser, `${resourceId}:show`));
@@ -93,8 +97,11 @@ const date = (at: unknown) => formatConsoleDateTime(at) || "—";
 // A withheld column is absent from the response, so the key decides between "Withheld" and "Not recorded".
 const party = (column: string) => can(core.adminUser, `field:${resourceId}.${column}`) ? record.value?.[column] || "Not recorded" : "Withheld";
 
-onMounted(async () => {
+let again = false;
+async function load() {
   if (!mayRead.value) return;
+  // A change during a read may have missed it: read once more after.
+  if (loading.value) { again = true; return; }
   loading.value = true;
   try {
     const result = await callAdminForthApi({ path: "/get_resource_data", method: "POST", body: {
@@ -102,13 +109,20 @@ onMounted(async () => {
       filters: [{ field: "id", operator: "eq", value: String(route.params.id ?? "") }], sort: [],
     } });
     if (!result || result.error || !Array.isArray(result.data) || !result.data[0]) throw new Error(result?.error || `This ${title.toLowerCase()} could not be found.`);
-    record.value = result.data[0];
+    // Updated in place, same object: see flowResource.
+    if (record.value) Object.assign(record.value, result.data[0]);
+    else record.value = result.data[0];
+    error.value = "";
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : `Could not read this ${title.toLowerCase()}.`;
+    // A failed re-read keeps the last one on screen.
+    if (!record.value) error.value = failure instanceof Error ? failure.message : `Could not read this ${title.toLowerCase()}.`;
   } finally {
     loading.value = false;
   }
-});
+  if (again) { again = false; await load(); }
+}
+
+onMounted(load);
 </script>
 
 <style scoped>

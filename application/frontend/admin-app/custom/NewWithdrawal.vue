@@ -7,7 +7,9 @@
       class="payout-dialog border border-consoleLineStrong bg-consolePage text-consoleText"
       aria-labelledby="payout-title"
       @cancel="sending && $event.preventDefault()"
+      @close="open = false"
     >
+      <LiveUpdates v-if="open" :topics="['balances']" @change="readAvailable(true)" />
       <header class="flex items-center justify-between gap-4 border-b border-consoleLine px-5 py-4">
         <h2 id="payout-title" class="text-xl font-semibold">New payout</h2>
         <button class="payout-close text-consoleTextDim" type="button" aria-label="Close" :disabled="sending" @click="closeDialog">
@@ -108,6 +110,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { Button } from "@/afcl";
 import Evidence from "./Evidence.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { formatAssetAmount } from "./exactDecimal";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
@@ -133,6 +136,7 @@ const mayReadBalance = computed(() => can(props.adminUser, "custom:balances.read
 type Step = "form" | "confirm" | "done" | "unknown";
 
 const step = ref<Step>("form");
+const open = ref(false);
 const catalog = ref<AssetOption[]>([]);
 const catalogLoaded = ref(false);
 const catalogError = ref("");
@@ -189,15 +193,25 @@ function reloadList() {
 type TreasuryRow = { chain_asset_id: string; confirmed_amount: string | null; history_complete: boolean | null };
 type LedgerRow = { asset_id: string; available: string; spendable: boolean };
 
-watch(assetId, async (id, _previous, onCleanup) => {
-  available.value = null;
-  spendable.value = true;
-  balanceState.value = "idle";
+let balanceRead: AbortController | undefined;
+let again = false;
+
+// quiet = a live re-read: it keeps the shown figure, also on failure, and runs once after a read in flight.
+async function readAvailable(quiet = false) {
+  if (quiet && balanceRead) { again = true; return; }
+  balanceRead?.abort();
+  balanceRead = undefined;
+  again = false;
+  if (!quiet) {
+    available.value = null;
+    spendable.value = true;
+    balanceState.value = "idle";
+  }
   const option = asset.value;
-  if (!id || !option || !mayReadBalance.value) return;
-  const controller = new AbortController();
-  onCleanup(() => controller.abort());
-  balanceState.value = "loading";
+  if (!option || !mayReadBalance.value) return;
+  const id = option.value;
+  const controller = (balanceRead = new AbortController());
+  if (!quiet) balanceState.value = "loading";
   try {
     const options = { cache: "no-store" as const, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) };
     const [chainResponse, ledgerResponse] = await Promise.all([
@@ -217,9 +231,16 @@ watch(assetId, async (id, _previous, onCleanup) => {
     spendable.value = ledger?.spendable !== false;
     balanceState.value = "ready";
   } catch {
-    if (!controller.signal.aborted) balanceState.value = "error";
+    if (!controller.signal.aborted && (!quiet || balanceState.value !== "ready")) balanceState.value = "error";
+  } finally {
+    if (balanceRead === controller) {
+      balanceRead = undefined;
+      if (again) void readAvailable(true);
+    }
   }
-});
+}
+
+watch(assetId, () => void readAvailable());
 
 async function readAll(collection: "assets" | "networks"): Promise<unknown[]> {
   const items: unknown[] = [];
@@ -252,6 +273,7 @@ async function openDialog() {
   catalogLoaded.value = false;
   catalogError.value = "";
   dialog.value?.showModal();
+  open.value = true;
   try {
     const [assets, networks] = await Promise.all([readAll("assets"), readAll("networks")]);
     catalog.value = assetOptions(assets, networks);

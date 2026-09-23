@@ -1,5 +1,6 @@
 <template>
   <div class="p-6 text-consoleText" :aria-busy="loading">
+    <LiveUpdates :topics="['balances', 'payouts', 'transactions', 'sync']" @change="refresh" />
     <p v-if="!canBalances && !canPayouts && !canPayments" class="text-sm text-consoleTextDim">Ask an administrator for access.</p>
     <template v-else>
       <PageHeader title="Home">
@@ -35,7 +36,7 @@
             </tbody>
           </table>
         </div>
-        <p v-else-if="!balanceError" role="status" class="text-sm text-consoleTextDim">{{ loading ? 'Loading…' : 'No balances yet.' }}</p>
+        <p v-else-if="!balanceError" role="status" class="text-sm text-consoleTextDim">{{ loaded ? 'No balances yet.' : 'Loading…' }}</p>
       </section>
 
       <section v-if="attention.length || attentionError" class="mt-6" aria-labelledby="home-attention">
@@ -46,7 +47,7 @@
             <component :is="payoutHref(item.id) ? 'a' : 'span'" :href="payoutHref(item.id)" class="console-figure font-medium hover:text-consoleLink hover:underline">{{ formatAssetAmount(item.amount).text }} {{ symbolOf(item.chain_asset_id) }}</component>
             <span class="text-consoleTextDim">{{ item.chain_name }} {{ item.network }}</span>
             <span class="inline-flex items-center gap-1.5 rounded-full border px-2 text-xs leading-5" :class="withdrawalView(item).pill">{{ withdrawalView(item).label }}</span>
-            <span class="text-consoleTextDim">{{ item.status === 'failed' ? withdrawalView(item).shortWhy : waited(item.waiting_since, now) }}</span>
+            <span class="text-consoleTextDim">{{ item.status === 'failed' ? withdrawalView(item).reason : waited(item.waiting_since, now) }}</span>
           </li>
         </ul>
       </section>
@@ -62,6 +63,7 @@ import { useCoreStore } from "@/stores/core";
 import PageHeader from "./PageHeader.vue";
 import InfoTip from "./InfoTip.vue";
 import RecentTransactions from "./RecentTransactions.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import { can } from "./can";
 import { runtimeCatalog } from "./catalogData";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
@@ -102,6 +104,7 @@ const attention = ref<Attention[]>([]);
 const balanceError = ref("");
 const attentionError = ref("");
 const loading = ref(false);
+const loaded = ref(false);
 const now = ref(Date.now());
 const updatedAt = ref("");
 const delayed = computed(() => networksDelayed(checkpoints.value));
@@ -109,6 +112,7 @@ const symbolOf = (assetId: string) => rows.value.find((row) => row.key === asset
 
 let request: AbortController | undefined;
 let timer: ReturnType<typeof setInterval> | undefined;
+let again = false;
 
 async function readBalances(read: (url: string) => Promise<any>) {
   const body = await read("/admin/api/overview/treasury");
@@ -129,7 +133,8 @@ async function readBalances(read: (url: string) => Promise<any>) {
 }
 
 async function refresh() {
-  if (loading.value) return;
+  // A change during a read may have missed it: read once more after.
+  if (loading.value) { again = true; return; }
   loading.value = true;
   request = new AbortController();
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)]);
@@ -151,8 +156,11 @@ async function refresh() {
   now.value = Date.now();
   if (!balanceError.value && !attentionError.value) updatedAt.value = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false }).format(now.value);
   loading.value = false;
+  loaded.value = true;
+  if (again) { again = false; void refresh(); }
 }
 
-onMounted(() => { void refresh(); timer = setInterval(() => void refresh(), 30000); });
-onBeforeUnmount(() => { clearInterval(timer); request?.abort(); });
+// Data arrives on change; the clock only ages the "waiting" times.
+onMounted(() => { void refresh(); timer = setInterval(() => { now.value = Date.now(); }, 30000); });
+onBeforeUnmount(() => { again = false; clearInterval(timer); request?.abort(); });
 </script>

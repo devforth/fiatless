@@ -1,5 +1,6 @@
 <template>
   <main class="payout-detail text-consoleText" :aria-busy="loading">
+    <LiveUpdates :topics="['payouts', 'cases']" @change="load" />
     <PageHeader title="Payout">
       <template #actions><a :href="listHref" class="text-consoleLink hover:underline">All payouts</a></template>
     </PageHeader>
@@ -63,6 +64,7 @@ import { callAdminForthApi } from "@/utils";
 import Evidence from "./Evidence.vue";
 import InfoTip from "./InfoTip.vue";
 import LedgerChain from "./LedgerChain.vue";
+import LiveUpdates from "./LiveUpdates.vue";
 import PageHeader from "./PageHeader.vue";
 import { setPageTitle } from "./pageTitle";
 import WithdrawalAttempts from "./WithdrawalAttempts.vue";
@@ -105,10 +107,12 @@ const stepClass = (state: PayoutStep["state"]) => ({
   stopped: `font-semibold ${TONES[view.value.tone].text}`,
 })[state];
 
+let again = false;
 async function load() {
-  if (!mayRead.value || loading.value) return;
+  if (!mayRead.value) return;
+  // A change during a read may have missed it: read once more after.
+  if (loading.value) { again = true; return; }
   loading.value = true;
-  error.value = "";
   try {
     const result = await callAdminForthApi({ path: "/get_resource_data", method: "POST", body: {
       resourceId: "withdrawals", source: "show", limit: 1, offset: 0,
@@ -116,10 +120,12 @@ async function load() {
     } });
     if (!result || result.error || !Array.isArray(result.data) || !result.data[0]) throw new Error(result?.error || "This payout could not be found.");
     record.value = result.data[0];
+    error.value = "";
   } catch (failure) {
-    record.value = null;
-    error.value = failure instanceof Error ? failure.message : "Could not read this payout.";
+    // A failed re-read keeps the last one on screen.
+    if (!record.value) error.value = failure instanceof Error ? failure.message : "Could not read this payout.";
   } finally { loading.value = false; }
+  if (again) { again = false; await load(); }
 }
 
 onMounted(load);
