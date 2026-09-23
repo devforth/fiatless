@@ -1,0 +1,839 @@
+package schemaupgrade
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"gorm.io/gorm"
+
+	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/testutil"
+)
+
+const consoleChannel = "console_changes"
+
+// The console listens on its own connection as fiatless_admin; so does this.
+type consoleListener struct {
+	conn   *pgx.Conn
+	fences int
+}
+
+func listenAsTheConsole(t *testing.T, db *gorm.DB) *consoleListener {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testutil.PostgresRoleDSN(t, db, testutil.PostgresAdminRole))
+	if err != nil {
+		t.Fatalf("connect the listener: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, "LISTEN "+consoleChannel); err != nil {
+		t.Fatalf("LISTEN %s: %v", consoleChannel, err)
+	}
+	return &consoleListener{conn: conn}
+}
+
+// Tables heard since the last call. The listener's own notification arrives after every earlier
+// commit's, so reading up to it neither sleeps nor misses one.
+func (l *consoleListener) heard(t *testing.T) []string {
+	t.Helper()
+	l.fences++
+	fence := fmt.Sprintf("fence-%d", l.fences)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := l.conn.Exec(ctx, "SELECT pg_notify($1, $2)", consoleChannel, fence); err != nil {
+		t.Fatalf("send %s: %v", fence, err)
+	}
+	var tables []string
+	for {
+		notification, err := l.conn.WaitForNotification(ctx)
+		if err != nil {
+			t.Fatalf("wait for %s after %v: %v", fence, tables, err)
+		}
+		if notification.Payload == fence {
+			return tables
+		}
+		// An earlier call's fence, left behind when that call failed.
+		if strings.HasPrefix(notification.Payload, "fence-") {
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(notification.Payload), &payload); err != nil {
+			t.Fatalf("payload %q is not JSON: %v", notification.Payload, err)
+		}
+		table, named := payload["t"].(string)
+		if len(payload) != 1 || !named {
+			t.Fatalf("payload %q carries more than the table's name", notification.Payload)
+		}
+		tables = append(tables, table)
+	}
+}
+
+func (l *consoleListener) expect(t *testing.T, when string, want ...string) {
+	t.Helper()
+	if got := l.heard(t); !slices.Equal(got, want) {
+		t.Errorf("%s: the console heard %q, want %q", when, got, want)
+	}
+}
+
+// One transaction as role, rolled back or committed once body returns.
+func inTransaction(t *testing.T, db *gorm.DB, role string, commit bool, body func(tx *gorm.DB)) {
+	t.Helper()
+	testutil.WithPostgresRole(t, db, role, func(roleDB *gorm.DB) {
+		tx := roleDB.Begin()
+		if tx.Error != nil {
+			t.Fatalf("begin as %s: %v", role, tx.Error)
+		}
+		// A Fatal inside body must still end the transaction: the connection cannot close under one.
+		ended := false
+		defer func() {
+			if !ended {
+				tx.Rollback()
+			}
+		}()
+		body(tx)
+		end := tx.Rollback
+		if commit {
+			end = tx.Commit
+		}
+		ended = true
+		if err := end().Error; err != nil {
+			t.Fatalf("end the transaction as %s: %v", role, err)
+		}
+	})
+}
+
+// Exactly rows rows: an update that matched nothing is silent for the wrong reason.
+func write(t *testing.T, tx *gorm.DB, rows int64, query string, args ...any) {
+	t.Helper()
+	statement := strings.Join(strings.Fields(query)[:3], " ")
+	result := tx.Exec(query, args...)
+	if result.Error != nil {
+		t.Fatalf("%s: %v", statement, result.Error)
+	}
+	if result.RowsAffected != rows {
+		t.Fatalf("%s touched %d rows, want %d", statement, result.RowsAffected, rows)
+	}
+}
+
+func notifyingTables(t *testing.T, db *gorm.DB) []string {
+	t.Helper()
+	var tables []string
+	if err := db.Raw(`
+		SELECT DISTINCT c.relname
+		  FROM pg_trigger AS tg
+		  JOIN pg_class AS c ON c.oid = tg.tgrelid
+		  JOIN pg_namespace AS n ON n.oid = c.relnamespace AND n.nspname = 'public'
+		 WHERE NOT tg.tgisinternal
+		   AND tg.tgfoid = 'public.notify_console_change()'::regprocedure
+		 ORDER BY 1`).Scan(&tables).Error; err != nil {
+		t.Fatalf("read the notifying tables: %v", err)
+	}
+	return tables
+}
+
+// 64 bare hex digits, as Tron spells a hash.
+func tronHash() string {
+	return strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")
+}
+
+const (
+	liveTreasury = "TConsoLiveTestTreasuryAddress12345"
+	liveDeposit  = "TConsoLiveTestDepositAddress123456"
+)
+
+type liveFixture struct {
+	*paymentFixture
+	coinID, accountID, otherChainID uuid.UUID
+}
+
+// A Tron network with a customer, a funded ledger account and a healthy live checkpoint, all as the owner.
+func seedLiveFixture(t *testing.T) *liveFixture {
+	t.Helper()
+	f := &liveFixture{
+		paymentFixture: seedPaymentFixture(t, "tron", "2b6653dc", liveTreasury, liveDeposit),
+		accountID:      uuid.New(), otherChainID: uuid.New(),
+	}
+	if err := f.db.Raw(`SELECT coin_id FROM chain_assets WHERE id = ?`, f.assetID).
+		Row().Scan(&f.coinID); err != nil {
+		t.Fatalf("read the native coin: %v", err)
+	}
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+		f.accountID, f.blockchainID, f.assetID)
+	f.adjust(t, f.db, "5", f.adjustmentAudit(t))
+
+	// A reservation needs exactly one healthy canonical live checkpoint on its network.
+	blockID, blockHash := uuid.New(), tronHash()
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
+		VALUES (?, ?, 100, ?, 'canonical', 'confirmed')`, blockID, f.blockchainID, blockHash)
+	mustExec(t, f.db, `
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision,
+			version, observed_position, observed_hash, node_heads_observed_at, last_successful_scan_at,
+			scanner_stale, scanner_lag
+		) VALUES (?, ?, 'live:tron:canonical:v1', 101, ?, ?, 1, 1, 100, ?, clock_timestamp(), clock_timestamp(), false, 0)`,
+		uuid.New(), f.blockchainID, blockID, blockHash, blockHash)
+
+	// A second network with no custody root yet, for the inserts that are one per network.
+	otherCoinID, otherChain := uuid.New(), uuid.New()
+	suffix := f.otherChainID.String()[:8]
+	mustExec(t, f.db, `
+		INSERT INTO coins (id, code, name, symbol, is_active) VALUES (?, ?, 'Live Other Coin', 'LOC', true)`,
+		otherCoinID, "loc-"+suffix)
+	mustExec(t, f.db, `
+		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
+		VALUES (?, ?, 'Live Other Chain', 'LOC', ?, true)`, otherChain, "loc-"+suffix, otherCoinID)
+	mustExec(t, f.db, `
+		INSERT INTO blockchains (id, chain_id, name, symbol, network)
+		VALUES (?, ?, 'Live other network', 'LOC', 'testnet')`, f.otherChainID, otherChain)
+
+	mustExec(t, f.db, `
+		INSERT INTO market_rate_provider_polls (provider, fence, next_poll_at, last_attempt_at)
+		VALUES ('bitstamp', 1, now(), now())`)
+	return f
+}
+
+// An adjustment's provenance; the ledger takes one adjustment per audit event.
+func (f *liveFixture) adjustmentAudit(t *testing.T) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'system', 'console-live-test', 'ledger.adjustment', 'project_asset_account', ?, clock_timestamp())`,
+		id, f.accountID.String())
+	return id
+}
+
+func (f *liveFixture) adjust(t *testing.T, tx *gorm.DB, amount string, auditID uuid.UUID) {
+	t.Helper()
+	write(t, tx, 1, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			role, source_type, audit_event_id, created_by, effective_at
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment', 'operator_adjustment', ?,
+		          'console-live-test', clock_timestamp())`,
+		uuid.New(), f.accountID, f.blockchainID, f.assetID, amount, amount, auditID)
+}
+
+func (f *liveFixture) queueWithdrawal(t *testing.T, tx *gorm.DB) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	write(t, tx, 1, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by
+		) VALUES (?, ?, ?, 1, 'treasury', 1, '1', 'address', 'TConsoLiveTestPayoutDestination123',
+		          'normal', 'queued', clock_timestamp(), 'console-live-test')`,
+		id, f.blockchainID, f.assetID)
+	return id
+}
+
+// The lane's fenced claim: fence and attempt go up by exactly one.
+func claimWithdrawal(t *testing.T, tx *gorm.DB, id uuid.UUID, owner string) {
+	t.Helper()
+	write(t, tx, 1, `
+		UPDATE withdrawals
+		   SET status = 'signing', next_attempt_at = NULL,
+		       lease_owner = ?, lease_acquired_at = clock_timestamp(),
+		       lease_expires_at = clock_timestamp() + interval '5 minutes',
+		       lease_fencing_token = lease_fencing_token + 1,
+		       attempt_count = attempt_count + 1, last_attempt_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'queued'`, owner, id)
+}
+
+func (f *liveFixture) signingWithdrawal(t *testing.T, owner string) uuid.UUID {
+	t.Helper()
+	id := f.queueWithdrawal(t, f.db)
+	claimWithdrawal(t, f.db, id, owner)
+	return id
+}
+
+func (f *liveFixture) reserve(t *testing.T, tx *gorm.DB, withdrawalID uuid.UUID, owner string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	write(t, tx, 1, `
+		INSERT INTO withdrawal_reservations (
+			id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose,
+			amount, raw_amount, withdrawal_fencing_token, reservation_token, reserved_by
+		) VALUES (?, ?, ?, ?, ?, 'principal', 1, '1', 1, ?, ?)`,
+		id, withdrawalID, f.accountID, f.blockchainID, f.assetID, uuid.New(), owner)
+	return id
+}
+
+func (f *liveFixture) signIntent(t *testing.T, withdrawalID uuid.UUID, owner, txHash string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	// Text, not []byte: gorm would spread a byte slice into a value list.
+	signed := "console-live-test:" + id.String()
+	write(t, f.db, 1, `
+		INSERT INTO signed_transaction_intents (
+			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
+			protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
+			serializer, signer_key_reference, signer_key_version, signed_by, signed_at
+		) VALUES (?, ?, ?, ?, 1, 1, 'tron', '{}'::jsonb, ?, convert_to(?, 'UTF8'),
+		          sha256(convert_to(?, 'UTF8')), 'console-live-test', 'console-live-test-key', 'v1', ?,
+		          clock_timestamp())`,
+		id, withdrawalID, f.blockchainID, f.assetID, txHash, signed, signed, owner)
+	return id
+}
+
+// Not yet in a block: count mode, no confirmations.
+func (f *liveFixture) recordTransaction(t *testing.T, tx *gorm.DB, state, txHash string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	revertedAt := "NULL"
+	if state == "reverted" {
+		revertedAt = "clock_timestamp()"
+	}
+	write(t, tx, 1, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version,
+			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			remaining_confirmation_count, progress_percent, reverted_at, confirmation_calculated_at,
+			scanner_stale
+		) VALUES (?, ?, ?, ?, ?, ?, 'count', 2, 0, 2, 0, `+revertedAt+`, clock_timestamp(), false)`,
+		id, f.blockchainID, txHash, state, f.policyID, f.policyVersion)
+	return id
+}
+
+func workerAudit(t *testing.T, tx *gorm.DB) {
+	t.Helper()
+	write(t, tx, 1, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'worker', 'console-live-test', 'sweep.completed', 'blockchain', ?, clock_timestamp())`,
+		uuid.New(), uuid.NewString())
+}
+
+// A write a page shows, or one it must not, made by the role that makes it in production.
+type liveWrite struct {
+	what  string
+	role  string
+	apply func(t *testing.T, tx *gorm.DB)
+}
+
+// setup runs as the owner and is not heard; changes[0] also runs rolled back; bookkeeping must stay silent.
+type liveTable struct {
+	table       string
+	setup       func(t *testing.T)
+	changes     []liveWrite
+	bookkeeping *liveWrite
+}
+
+func liveTables(f *liveFixture) []liveTable {
+	runtime, admin := testutil.PostgresRuntimeRole, testutil.PostgresAdminRole
+	var transactionID, withdrawalID, checkpointID, metaID, reservationID uuid.UUID
+	var reconciliationID, reorgCaseID, sessionID, runID uuid.UUID
+	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
+	var reorg struct {
+		withdrawalID, intentID, transactionID, blockID uuid.UUID
+		txHash, blockHash                              string
+	}
+	policy := func(minimum string) liveWrite {
+		return liveWrite{"an operator sets a sweep policy of " + minimum, runtime, func(t *testing.T, tx *gorm.DB) {
+			write(t, tx, 1, `
+				INSERT INTO chain_sweep_policies (
+					chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by, change_reason
+				) VALUES (?, ?, ?, 0, 'operator:live-test', 'console live test')
+				ON CONFLICT (chain_asset_id) DO UPDATE
+				   SET minimum_sweep_amount = EXCLUDED.minimum_sweep_amount,
+				       retain_amount = EXCLUDED.retain_amount,
+				       created_by = EXCLUDED.created_by, change_reason = EXCLUDED.change_reason`,
+				f.assetID, f.blockchainID, minimum)
+		}}
+	}
+	observe := func(price string) liveWrite {
+		return liveWrite{"the collector records a price of " + price, runtime, func(t *testing.T, tx *gorm.DB) {
+			write(t, tx, 1, `
+				INSERT INTO market_rate_observations (
+					coin_id, provider, quote_currency, instrument, price, source_updated_at, received_at
+				) VALUES (?, 'bitstamp', 'USD', 'LIVEUSD', ?, NULL, clock_timestamp())
+				ON CONFLICT (coin_id, provider) DO UPDATE
+				   SET quote_currency = EXCLUDED.quote_currency, instrument = EXCLUDED.instrument,
+				       price = EXCLUDED.price, source_updated_at = EXCLUDED.source_updated_at,
+				       received_at = EXCLUDED.received_at
+				 WHERE market_rate_observations.received_at < EXCLUDED.received_at`, f.coinID, price)
+		}}
+	}
+	sourceState := func(enabled bool, reason any) liveWrite {
+		return liveWrite{fmt.Sprintf("an operator sets the source enabled=%t", enabled), runtime, func(t *testing.T, tx *gorm.DB) {
+			write(t, tx, 1, `
+				INSERT INTO market_rate_source_states (
+					coin_id, provider, enabled, reason, detail, observed_price, peer_median, deviation_bps,
+					changed_at, changed_by
+				) VALUES (?, 'bitstamp', ?, ?, NULL, NULL, NULL, NULL, clock_timestamp(), 'operator:live-test')
+				ON CONFLICT (coin_id, provider) DO UPDATE
+				   SET enabled = EXCLUDED.enabled, reason = EXCLUDED.reason, detail = NULL,
+				       observed_price = NULL, peer_median = NULL, deviation_bps = NULL,
+				       changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by`,
+				f.coinID, enabled, reason)
+		}}
+	}
+
+	return []liveTable{
+		{
+			table: "chain_transactions",
+			changes: []liveWrite{
+				{"the scanner records a transaction", runtime, func(t *testing.T, tx *gorm.DB) {
+					transactionID = f.recordTransaction(t, tx, "detected", tronHash())
+				}},
+				{"the watchdog marks it stale", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `UPDATE chain_transactions SET scanner_stale = TRUE
+						WHERE id = ? AND scanner_stale IS DISTINCT FROM TRUE`, transactionID)
+				}},
+			},
+			// The confirmation worker rewrites the whole snapshot every block; here nothing shown moved.
+			bookkeeping: &liveWrite{"a recalculation that changes nothing shown", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE chain_transactions
+					   SET state = state, current_confirmation_count = current_confirmation_count,
+					       remaining_confirmation_count = remaining_confirmation_count,
+					       progress_percent = progress_percent, current_phase = current_phase,
+					       scanner_stale = scanner_stale, processed_position = 57, scanner_lag = 3,
+					       confirmation_calculated_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE id = ?`, transactionID)
+			}},
+		},
+		{
+			table: "chain_sync_checkpoints",
+			changes: []liveWrite{
+				{"a new stream", runtime, func(t *testing.T, tx *gorm.DB) {
+					checkpointID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, next_position, allowlist_revision)
+						VALUES (?, ?, ?, 0, 1)`, checkpointID, f.blockchainID, "console-live-test:"+checkpointID.String()[:8])
+				}},
+				{"the scanner advances", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `UPDATE chain_sync_checkpoints
+						SET next_position = next_position + 1, version = version + 1, updated_at = CURRENT_TIMESTAMP
+						WHERE id = ?`, checkpointID)
+				}},
+			},
+			bookkeeping: &liveWrite{"the scanner's lease claim", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE chain_sync_checkpoints
+					   SET lease_owner = 'scanner-live-test', lease_acquired_at = CURRENT_TIMESTAMP,
+					       lease_expires_at = CURRENT_TIMESTAMP + interval '30 seconds', updated_at = CURRENT_TIMESTAMP
+					 WHERE id = ? AND lease_owner IS NULL`, checkpointID)
+			}},
+		},
+		{
+			table: "withdrawals",
+			changes: []liveWrite{
+				{"a payout is queued", runtime, func(t *testing.T, tx *gorm.DB) {
+					withdrawalID = f.queueWithdrawal(t, tx)
+				}},
+				{"the lane claims it", runtime, func(t *testing.T, tx *gorm.DB) {
+					claimWithdrawal(t, tx, withdrawalID, "signer-live-test")
+				}},
+			},
+			bookkeeping: &liveWrite{"a lease renewal", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE withdrawals
+					   SET lease_expires_at = GREATEST(lease_expires_at, clock_timestamp() + interval '10 minutes'),
+					       updated_at = clock_timestamp()
+					 WHERE id = ? AND status = 'signing' AND lease_owner = 'signer-live-test'`, withdrawalID)
+			}},
+		},
+		{
+			table: "withdrawal_reservations",
+			setup: func(t *testing.T) { reservingWithdrawal = f.signingWithdrawal(t, "reserver-live-test") },
+			changes: []liveWrite{
+				{"a hold is taken", runtime, func(t *testing.T, tx *gorm.DB) {
+					reservationID = f.reserve(t, tx, reservingWithdrawal, "reserver-live-test")
+				}},
+				{"the hold is released", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE withdrawal_reservations
+						   SET status = 'released', release_reason_code = 'console_live_test',
+						       released_by = 'reserver-live-test', terminal_at = clock_timestamp(),
+						       updated_at = clock_timestamp()
+						 WHERE id = ? AND status = 'active'`, reservationID)
+				}},
+			},
+		},
+		{
+			table: "project_asset_postings",
+			setup: func(t *testing.T) { adjustmentAuditID = f.adjustmentAudit(t) },
+			changes: []liveWrite{
+				{"an operator adjustment posts", runtime, func(t *testing.T, tx *gorm.DB) {
+					f.adjust(t, tx, "1", adjustmentAuditID)
+				}},
+			},
+		},
+		{
+			table: "outbound_reconciliation_cases",
+			setup: func(t *testing.T) {
+				reconcilingWithdrawal = f.signingWithdrawal(t, "reconciler-live-test")
+				reconcilingIntent = f.signIntent(t, reconcilingWithdrawal, "reconciler-live-test", tronHash())
+			},
+			changes: []liveWrite{
+				{"a case opens", runtime, func(t *testing.T, tx *gorm.DB) {
+					reconciliationID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO outbound_reconciliation_cases (
+							id, blockchain_id, withdrawal_id, signed_transaction_intent_id, reason_code, created_by
+						) VALUES (?, ?, ?, ?, 'broadcast_outcome_unknown', 'console-live-test')`,
+						reconciliationID, f.blockchainID, reconcilingWithdrawal, reconcilingIntent)
+				}},
+				{"the lane claims it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE outbound_reconciliation_cases
+						   SET status = 'running', attempt_count = attempt_count + 1, next_attempt_at = NULL,
+						       last_attempt_at = clock_timestamp(), lease_owner = 'reconciler-live-test',
+						       lease_acquired_at = clock_timestamp(),
+						       lease_expires_at = clock_timestamp() + interval '5 minutes',
+						       lease_fencing_token = lease_fencing_token + 1, updated_at = clock_timestamp()
+						 WHERE id = ? AND status IN ('pending', 'retry')`, reconciliationID)
+				}},
+			},
+			bookkeeping: &liveWrite{"a lease renewal", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE outbound_reconciliation_cases
+					   SET lease_expires_at = GREATEST(lease_expires_at, clock_timestamp() + interval '10 minutes'),
+					       updated_at = clock_timestamp()
+					 WHERE id = ? AND status = 'running' AND lease_owner = 'reconciler-live-test'`, reconciliationID)
+			}},
+		},
+		{
+			table: "deposit_wallets",
+			changes: []liveWrite{
+				{"a customer asks for an address", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						INSERT INTO deposit_wallets (id, blockchain_id, external_id, requested_address_type, requested_by)
+						VALUES (?, ?, ?, 'default', 'console-live-test')`,
+						uuid.New(), f.blockchainID, "customer-"+uuid.NewString()[:8])
+				}},
+				{"its history completes", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE deposit_wallets
+						   SET history_sync_status = 'completed', history_sync_completed_at = clock_timestamp(),
+						       updated_at = clock_timestamp()
+						 WHERE id = ? AND history_sync_status = 'pending'`, f.depositID)
+				}},
+			},
+			bookkeeping: &liveWrite{"an enrollment retry", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE deposit_wallets
+					   SET history_enrollment_attempts = history_enrollment_attempts + 1,
+					       history_enrollment_error = 'history provider unavailable',
+					       history_enrollment_error_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE id = ?`, f.depositID)
+			}},
+		},
+		{
+			table: "wallet_meta",
+			changes: []liveWrite{
+				{"a network gets its custody root", runtime, func(t *testing.T, tx *gorm.DB) {
+					metaID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id)
+						VALUES (?, 'TConsoLiveTestOtherTreasury123456', 0, ?)`, metaID, f.otherChainID)
+				}},
+				{"its history completes", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE wallet_meta
+						   SET history_sync_status = 'completed', history_sync_completed_at = clock_timestamp()
+						 WHERE id = ? AND history_sync_status = 'pending'`, metaID)
+				}},
+			},
+			bookkeeping: &liveWrite{"an address index is taken", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `UPDATE wallet_meta SET last_index = last_index + 1 WHERE id = ?`, metaID)
+			}},
+		},
+		{
+			table: "chain_asset_states",
+			changes: []liveWrite{
+				{"a network is provisioned", runtime, func(t *testing.T, tx *gorm.DB) {
+					if err := provisioning.Seed(context.Background(), tx, []provisioning.Network{{
+						BlockchainID: f.otherChainID, Namespace: "tron", Reference: "c0ffee01",
+						NativeDecimals: 6, RequiredConfirmations: 2,
+						ProvisioningReason: "console live test", VerificationSource: "test",
+					}}, "console-live-test"); err != nil {
+						t.Fatalf("provision the other network: %v", err)
+					}
+				}},
+				{"deposits close on it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE chain_asset_states SET deposit_enabled = false, updated_at = clock_timestamp()
+						 WHERE blockchain_id = ?`, f.otherChainID)
+				}},
+			},
+		},
+		{
+			table: "chain_sweep_policies",
+			// The policy's own trigger wants the capability first, as the door grants it.
+			setup: func(t *testing.T) {
+				mustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = TRUE, updated_at = clock_timestamp()
+					WHERE chain_asset_id = ?`, f.assetID)
+			},
+			changes: []liveWrite{
+				policy("1"),
+				policy("2"),
+				{"an operator removes it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, f.assetID)
+				}},
+			},
+		},
+		{
+			table: "evm_sweep_sessions",
+			changes: []liveWrite{
+				{"a sweep is queued", runtime, func(t *testing.T, tx *gorm.DB) {
+					sessionID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO evm_sweep_sessions (
+							id, blockchain_id, chain_asset_id, request_token, allowlist_revision,
+							sweep_policy_digest, treasury_address, planning_cutoff_at, created_by
+						) VALUES (?, ?, ?, ?, 1, 'console-live-test', ?, now(), 'console-live-test')`,
+						sessionID, f.blockchainID, f.assetID, uuid.New(), liveTreasury)
+				}},
+				{"the planner claims it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE evm_sweep_sessions
+						   SET status = 'planning', lease_owner = 'planner-live-test',
+						       lease_acquired_at = clock_timestamp(),
+						       lease_expires_at = clock_timestamp() + interval '5 minutes',
+						       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+						       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+						 WHERE id = ? AND status = 'queued'`, sessionID)
+				}},
+			},
+			bookkeeping: &liveWrite{"the planning cursor moves", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE evm_sweep_sessions SET planning_cursor = ?, updated_at = clock_timestamp()
+					 WHERE id = ? AND status = 'planning'`, uuid.New(), sessionID)
+			}},
+		},
+		{
+			table: "bitcoin_sweep_runs",
+			changes: []liveWrite{
+				{"a sweep run is queued", runtime, func(t *testing.T, tx *gorm.DB) {
+					runID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO bitcoin_sweep_runs (id, blockchain_id, chain_asset_id, treasury_address, next_attempt_at, created_by)
+						VALUES (?, ?, ?, ?, clock_timestamp(), 'console-live-test')`,
+						runID, f.blockchainID, f.assetID, liveTreasury)
+				}},
+				{"the lane claims it", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE bitcoin_sweep_runs
+						   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'sweeper-live-test',
+						       lease_acquired_at = clock_timestamp(),
+						       lease_expires_at = clock_timestamp() + interval '5 minutes',
+						       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+						       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+						 WHERE id = ? AND status = 'queued'`, runID)
+				}},
+			},
+			bookkeeping: &liveWrite{"a lease extension", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE bitcoin_sweep_runs
+					   SET lease_expires_at = lease_expires_at + interval '1 minute', updated_at = clock_timestamp()
+					 WHERE id = ? AND status = 'signing'`, runID)
+			}},
+		},
+		{
+			table: "market_rate_provider_polls",
+			changes: []liveWrite{
+				{"a provider's first poll is claimed", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						INSERT INTO market_rate_provider_polls (provider, fence, lease_expires_at, next_poll_at, last_attempt_at)
+						VALUES ('kraken', 1, now() + interval '1 minute', now(), now())
+						ON CONFLICT (provider) DO UPDATE
+						   SET fence = market_rate_provider_polls.fence + 1,
+						       lease_expires_at = EXCLUDED.lease_expires_at,
+						       next_poll_at = EXCLUDED.next_poll_at, last_attempt_at = EXCLUDED.last_attempt_at`)
+				}},
+				{"the poll succeeds", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE market_rate_provider_polls
+						   SET lease_expires_at = NULL,
+						       next_poll_at = GREATEST(next_poll_at, clock_timestamp() + interval '1 minute'),
+						       last_success_at = clock_timestamp(), last_error_code = NULL, consecutive_failures = 0
+						 WHERE provider = 'kraken'`)
+				}},
+			},
+			bookkeeping: &liveWrite{"the poll's progress cursor moves", runtime, func(t *testing.T, tx *gorm.DB) {
+				write(t, tx, 1, `
+					UPDATE market_rate_provider_polls SET last_coin_code = 'loc', lease_expires_at = lease_expires_at
+					 WHERE provider = 'kraken'`)
+			}},
+		},
+		{
+			table:   "market_rate_observations",
+			changes: []liveWrite{observe("1.5"), observe("1.6")},
+		},
+		{
+			table:   "market_rate_source_states",
+			changes: []liveWrite{sourceState(false, "operator paused"), sourceState(true, nil)},
+		},
+		{
+			table: "audit_events",
+			changes: []liveWrite{
+				{"a worker records an event", runtime, workerAudit},
+				{"the console records an operator's action", admin, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+						VALUES (?, 'admin_user', 'operator-live-test', 'admin_console.live_test', 'blockchain', ?,
+						        clock_timestamp())`, uuid.New(), f.blockchainID.String())
+				}},
+			},
+		},
+		{
+			// Last: the case freezes the ledger account the holds above draw on.
+			table: "outbound_canonical_reorg_cases",
+			setup: func(t *testing.T) {
+				reorg.withdrawalID = f.signingWithdrawal(t, "reorg-signer-live-test")
+				f.reserve(t, f.db, reorg.withdrawalID, "reorg-signer-live-test")
+				reorg.txHash, reorg.blockHash = tronHash(), tronHash()
+				reorg.intentID = f.signIntent(t, reorg.withdrawalID, "reorg-signer-live-test", reorg.txHash)
+				write(t, f.db, 1, `
+					UPDATE withdrawals
+					   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
+					       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+					       updated_at = clock_timestamp()
+					 WHERE id = ? AND status = 'signing'`, reorg.txHash, reorg.withdrawalID)
+				reorg.transactionID = f.recordTransaction(t, f.db, "reverted", reorg.txHash)
+				reorg.blockID = uuid.New()
+				write(t, f.db, 1, `
+					INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
+					VALUES (?, ?, 90, ?, 'orphaned', 'provisional')`, reorg.blockID, f.blockchainID, reorg.blockHash)
+			},
+			changes: []liveWrite{
+				{"the confirmation worker opens a reorg case", runtime, func(t *testing.T, tx *gorm.DB) {
+					reorgCaseID = uuid.New()
+					write(t, tx, 1, `
+						INSERT INTO outbound_canonical_reorg_cases (
+							id, withdrawal_id, blockchain_id, chain_asset_id, chain_transaction_id,
+							signed_transaction_intent_id, generation, tx_hash, former_withdrawal_status,
+							former_transaction_state, former_inclusion_block_id, former_inclusion_position,
+							former_inclusion_block_hash, detected_at
+						) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'broadcast', 'detected', ?, 90, ?, clock_timestamp())`,
+						reorgCaseID, reorg.withdrawalID, f.blockchainID, f.assetID, reorg.transactionID,
+						reorg.intentID, reorg.txHash, reorg.blockID, reorg.blockHash)
+					write(t, tx, 1, `
+						UPDATE project_asset_accounts
+						   SET status = 'frozen', status_reason_code = 'outbound_canonical_reorg',
+						       lock_version = lock_version + 1, updated_at = clock_timestamp()
+						 WHERE id = ? AND status = 'active'`, f.accountID)
+					write(t, tx, 1, `
+						INSERT INTO outbound_canonical_reorg_account_fences (
+							case_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose
+						) VALUES (?, ?, ?, ?, 'principal')`, reorgCaseID, f.accountID, f.blockchainID, f.assetID)
+				}},
+				{"it is escalated to an operator", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE outbound_canonical_reorg_cases
+						   SET status = 'operator_attention', operator_attention_at = clock_timestamp(),
+						       updated_at = clock_timestamp()
+						 WHERE id = ? AND status = 'open'`, reorgCaseID)
+				}},
+			},
+		},
+	}
+}
+
+// Rolled back: silent. Committed: exactly one {"t": table}, and not before COMMIT. Bookkeeping: silent.
+func TestEveryConsoleTableNotifiesOnceAfterCommitAndNeverForBookkeeping(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	f := seedLiveFixture(t)
+	listener := listenAsTheConsole(t, f.db)
+	cases := liveTables(f)
+
+	var covered []string
+	for _, c := range cases {
+		covered = append(covered, c.table)
+	}
+	slices.Sort(covered)
+	if want := notifyingTables(t, f.db); !slices.Equal(covered, want) {
+		t.Fatalf("cases cover %q, but the tables that notify are %q", covered, want)
+	}
+
+	for _, c := range cases {
+		t.Run(c.table, func(t *testing.T) {
+			if c.setup != nil {
+				c.setup(t)
+			}
+			listener.heard(t)
+
+			first := c.changes[0]
+			inTransaction(t, f.db, first.role, false, func(tx *gorm.DB) { first.apply(t, tx) })
+			listener.expect(t, first.what+", rolled back")
+
+			for _, change := range c.changes {
+				inTransaction(t, f.db, change.role, true, func(tx *gorm.DB) {
+					change.apply(t, tx)
+					listener.expect(t, change.what+", before COMMIT")
+				})
+				listener.expect(t, change.what+", after COMMIT", c.table)
+			}
+
+			if c.bookkeeping != nil {
+				inTransaction(t, f.db, c.bookkeeping.role, true, func(tx *gorm.DB) { c.bookkeeping.apply(t, tx) })
+				listener.expect(t, c.bookkeeping.what)
+			}
+		})
+	}
+
+	t.Run("several rows in one transaction", func(t *testing.T) {
+		listener.heard(t)
+		inTransaction(t, f.db, testutil.PostgresRuntimeRole, true, func(tx *gorm.DB) {
+			workerAudit(t, tx)
+			workerAudit(t, tx)
+			first := f.recordTransaction(t, tx, "detected", tronHash())
+			second := f.recordTransaction(t, tx, "detected", tronHash())
+			write(t, tx, 2, `UPDATE chain_transactions SET scanner_stale = TRUE WHERE id IN (?, ?)`, first, second)
+			f.queueWithdrawal(t, tx)
+			f.queueWithdrawal(t, tx)
+		})
+		got := listener.heard(t)
+		slices.Sort(got)
+		if want := []string{"audit_events", "chain_transactions", "withdrawals"}; !slices.Equal(got, want) {
+			t.Errorf("one transaction over three tables: the console heard %q, want each table once: %q", got, want)
+		}
+	})
+}
+
+// Read from the file the console ships, so the two lists cannot drift.
+const liveTopicsSource = "../../../frontend/admin-app/custom/liveTopics.ts"
+
+var (
+	tableTopicsBlock = regexp.MustCompile(`(?s)export const TABLE_TOPICS\b[^=]*=\s*\{(.*?)\n\};`)
+	tableTopicsKey   = regexp.MustCompile(`(?m)^\s*([a-z][a-z0-9_]*)\s*:`)
+)
+
+func TestTheNotifyingTablesAreExactlyTheConsoleTopicTables(t *testing.T) {
+	source, err := os.ReadFile(liveTopicsSource)
+	if err != nil {
+		t.Fatalf("read %s: %v", liveTopicsSource, err)
+	}
+	block := tableTopicsBlock.FindSubmatch(source)
+	if block == nil {
+		t.Fatalf("%s has no `export const TABLE_TOPICS = { ... };` block", liveTopicsSource)
+	}
+	var topicTables []string
+	for _, key := range tableTopicsKey.FindAllSubmatch(block[1], -1) {
+		topicTables = append(topicTables, string(key[1]))
+	}
+	slices.Sort(topicTables)
+	if len(topicTables) == 0 || len(slices.Compact(slices.Clone(topicTables))) != len(topicTables) {
+		t.Fatalf("TABLE_TOPICS parsed to %q: empty or repeated, so the comparison would prove nothing", topicTables)
+	}
+
+	t.Cleanup(startPostgres(t))
+	if notifying := notifyingTables(t, testutil.NewPostgresDB(t)); !slices.Equal(notifying, topicTables) {
+		t.Errorf("tables with a console trigger = %q\nTABLE_TOPICS in liveTopics.ts = %q\n"+
+			"A table only in TABLE_TOPICS never moves its topics; one only in the database wakes no page.",
+			notifying, topicTables)
+	}
+}
