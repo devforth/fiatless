@@ -163,8 +163,7 @@ func claimExpiredUnsentCandidate(
 	// A window, not LIMIT 1: a strict order starves the lane on one row the trigger refuses.
 	var candidates []expiredUnsentCandidate
 	result := tx.Raw(expiredUnsentCandidateSQL(),
-		blockchainIDs, TronProfile.CheckpointStream,
-		tronExpiredUnsentCandidateWindow).Scan(&candidates)
+		blockchainIDs, tronExpiredUnsentCandidateWindow).Scan(&candidates)
 	if result.Error != nil {
 		return expiredUnsentCandidate{}, fmt.Errorf(
 			"select an expired-unsent sweep execution: %w", result.Error,
@@ -229,8 +228,8 @@ func expiredUnsentCandidateSQL() string {
 		   AND allocation.nonce IS NULL
 		  JOIN evm_sweep_signed_transaction_intents AS intent
 		    ON intent.evm_sweep_nonce_allocation_id = allocation.id
-		  -- Each family's horizon sidecar: Tron's wall-clock expiration, XRPL's
-		  -- last ledger, Solana's last valid block height. At most one matches.
+		  -- Each family's horizon sidecar: Tron's expiration, XRPL's last
+		  -- ledger, Solana's last valid block height. At most one matches.
 		  LEFT JOIN tron_sweep_transaction_intents AS sidecar
 		    ON sidecar.signed_transaction_intent_id = intent.id
 		  LEFT JOIN xrpl_sweep_transaction_intents AS xrpl_sidecar
@@ -292,35 +291,9 @@ func expiredUnsentCandidateSQL() string {
 		       -- XRPL such a leg had no exit at all.
 		       ` + rejectedBeforeSendProof + `
 		       OR (
-		           -- Proof two, Tron only: the expiration has passed, the
-		           -- definitive no-send proof for bytes that may have been sent.
+		           -- Proof two, Tron: the schema's own proof, on the chain's clock, never the wall clock.
 		           sidecar.expiration IS NOT NULL
-		           AND sidecar.expiration <= clock_timestamp()
-		           -- THE ABSENCE ABOVE IS ONLY EVIDENCE IF OUR OWN SCANNER IS CURRENT.
-		           --
-		           -- chain_transactions is written by canonical ingestion. A halted or
-		           -- stalled scanner has no record of ANYTHING landing, so a sweep that
-		           -- really was mined looks un-mined, this exit fires, and the fee hold is
-		           -- released for money that actually left the deposit address. That is
-		           -- the one direction this exit must never get wrong: a stuck hold
-		           -- understates a balance, a wrongly released one overstates it.
-		           --
-		           -- The scan must also have SUCCEEDED AFTER the expiration passed. A
-		           -- healthy scanner that last ran before the deadline could not yet have
-		           -- seen an inclusion that happened just before it.
-		           AND EXISTS (
-		               SELECT 1
-		                 FROM chain_sync_checkpoints AS checkpoint
-		                WHERE checkpoint.blockchain_id = execution.blockchain_id
-		                  AND checkpoint.stream = ?
-		                  AND checkpoint.scanner_stale IS FALSE
-		                  AND checkpoint.scanner_lag = 0
-		                  AND checkpoint.halted_at IS NULL
-		                  AND checkpoint.halt_reason IS NULL
-		                  AND checkpoint.last_error IS NULL
-		                  AND checkpoint.last_successful_scan_at IS NOT NULL
-		                  AND checkpoint.last_successful_scan_at > sidecar.expiration
-		           )
+		           AND tron_sweep_expiration_has_passed(intent.id)
 		       )
 		       OR (
 		           -- Proof three, XRPL: the ledger the scanner has committed is past

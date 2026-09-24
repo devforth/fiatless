@@ -3,7 +3,9 @@ package evmsweep
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -482,6 +484,123 @@ func acceptSweepRebroadcast(
 	return resolveSweepReconciliationCase(
 		tx, state, reconciliation, sweepReconciliationRebroadcastResolution,
 	)
+}
+
+var ErrNoLandedSweep = errors.New("no landed sweep leg to adopt")
+
+// The chain holds the exact signed hash, not reverted: the leg goes back to broadcast and settles as usual.
+// No attempt is spent on a leg that has not landed; that one is the expiry exit's.
+func (s *ExecutionStore) AdoptLandedSweep(
+	ctx context.Context,
+	owner string,
+	leaseDuration time.Duration,
+	networkIDs []uuid.UUID,
+) (uuid.UUID, error) {
+	owner = strings.TrimSpace(owner)
+	allowed, err := normalizeExecutionNetworks(networkIDs)
+	if s == nil || s.db == nil || ctx == nil || err != nil ||
+		!validSweepReconciliationOwner(owner) ||
+		!validSweepReconciliationLeaseDuration(leaseDuration) {
+		return uuid.Nil, ErrInvalidSweepReconciliation
+	}
+	var adopted uuid.UUID
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		expected, found, err := findLandedSweepCandidate(tx, allowed)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrNoLandedSweep
+		}
+		locator, err := locateSweepBroadcast(tx, expected)
+		if err != nil {
+			return err
+		}
+		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		if err != nil {
+			return err
+		}
+		if !validSweepReconciliationRootState(state) ||
+			verifySweepBroadcastEvidence(state) != nil {
+			return ErrSweepReconciliationConflict
+		}
+		reconciliation, err := claimReadySweepReconciliation(
+			tx, state.Locator, *state.Reconciliation, owner, leaseDuration,
+		)
+		if err != nil {
+			return err
+		}
+		if err := resolveSweepReconciliationCase(
+			tx, state, reconciliation, sweepReconciliationObservedResolution,
+		); err != nil {
+			return err
+		}
+		adopted = state.Execution.ExecutionID
+		return nil
+	})
+	if errors.Is(err, ErrNoLandedSweep) {
+		return uuid.Nil, ErrNoLandedSweep
+	}
+	if err != nil {
+		return uuid.Nil, normalizeSweepReconciliationError(err)
+	}
+	return adopted, nil
+}
+
+// "Landed" is the expiry exit's own test, so a leg is either adoptable or expirable, never both.
+func findLandedSweepCandidate(
+	tx *gorm.DB,
+	networkIDs []uuid.UUID,
+) (sweepBroadcastLocator, bool, error) {
+	var locator sweepBroadcastLocator
+	result := tx.Raw(`
+		SELECT execution.id AS execution_id,
+		       execution.evm_sweep_item_id AS item_id,
+		       execution.session_id,
+		       execution.blockchain_id, execution.chain_asset_id,
+		       allocation.nonce_state_id,
+		       allocation.id AS allocation_id,
+		       intent.id AS intent_id,
+		       root_attempt.id AS attempt_id,
+		       root_attempt.attempt_token,
+		       reconciliation.id AS reconciliation_id,
+		       root_attempt.status AS attempt_status
+		  FROM evm_sweep_reconciliation_cases AS reconciliation
+		  JOIN evm_sweep_leg_executions AS execution
+		    ON execution.id = reconciliation.evm_sweep_leg_execution_id
+		   AND execution.blockchain_id = reconciliation.blockchain_id
+		  JOIN evm_sweep_signed_transaction_intents AS intent
+		    ON intent.id = reconciliation.signed_transaction_intent_id
+		   AND intent.evm_sweep_leg_execution_id = execution.id
+		  JOIN evm_sweep_nonce_allocations AS allocation
+		    ON allocation.id = intent.evm_sweep_nonce_allocation_id
+		   AND allocation.evm_sweep_leg_execution_id = execution.id
+		  JOIN evm_sweep_broadcast_attempts AS root_attempt
+		    ON root_attempt.id = reconciliation.broadcast_attempt_id
+		   AND root_attempt.signed_transaction_intent_id = intent.id
+		 WHERE reconciliation.blockchain_id IN ?
+		   AND execution.status = 'reconciliation_required'
+		   AND EXISTS (
+		       SELECT 1
+		         FROM chain_transactions AS landed
+		        WHERE landed.blockchain_id = execution.blockchain_id
+		          AND landed.tx_hash = intent.tx_hash
+		          AND landed.state <> 'reverted'
+		   )
+		 ORDER BY reconciliation.created_at, reconciliation.id
+		 LIMIT 1
+	`, networkIDs).Scan(&locator)
+	if result.Error != nil {
+		return sweepBroadcastLocator{}, false,
+			fmt.Errorf("find a landed sweep leg: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return sweepBroadcastLocator{}, false, nil
+	}
+	if !locator.valid() || locator.ReconciliationID == uuid.Nil {
+		return sweepBroadcastLocator{}, false, ErrSweepReconciliationConflict
+	}
+	return locator, true, nil
 }
 
 // The only path that clears reconciliation state; never do it with a raw status update elsewhere.

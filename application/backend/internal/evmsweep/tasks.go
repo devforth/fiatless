@@ -136,16 +136,20 @@ type sweepLoops interface {
 type laneWorker interface {
 	sweepLoops
 	TerminaliseExpired(context.Context) error
+	AdoptLanded(context.Context) error
 }
 
 func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	prefix := "canonical-" + chain + "-sweep-"
 	scheduled := sweepLoopTasks(prefix, w, cfg)
-	expiry, _ := tasks.Pace(cfg.PollInterval)
+	exits, _ := tasks.Pace(cfg.PollInterval)
 	return append(scheduled, tasks.Task{
 		// Apart from recovery: that asks "did a worker crash mid-send", this "can the bytes still land".
 		Name: prefix + "expiry", Timeout: time.Minute,
-		CycleDelay: &expiry, Do: w.TerminaliseExpired,
+		CycleDelay: &exits, Do: w.TerminaliseExpired,
+	}, tasks.Task{
+		Name: prefix + "reconciliation", Timeout: time.Minute,
+		CycleDelay: &exits, Do: w.AdoptLanded,
 	})
 }
 

@@ -149,6 +149,11 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 				return err
 			}
 			result.ItemSettled = true
+		} else if result.Failed && state.Execution.Kind == "gas_top_up" {
+			// Its token leg can never be created, so nothing will ever spend the rest of the hold.
+			if err := endFailedTopUpPlan(tx, state, workerID, now); err != nil {
+				return err
+			}
 		}
 		result.Settled = true
 		return nil
@@ -511,6 +516,39 @@ func markSweepItemSettled(
 	`, now, state.Item.ItemID, state.Session.SessionID,
 		state.Session.BlockchainID)
 	return requireOneRow(result, "settle EVM sweep item", ErrSweepSettlementConflict)
+}
+
+// Pinned by the schema for the item's skip and the hold's release alike.
+const failedTopUpReason = "gas_top_up_failed"
+
+// The top-up's fee is already its own settlement row; the item is skipped, so a later session re-plans it.
+func endFailedTopUpPlan(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	workerID string,
+	now time.Time,
+) error {
+	result := tx.Exec(`
+		UPDATE evm_sweep_items
+		   SET status = 'skipped', skip_reason_code = ?, updated_at = ?
+		 WHERE id = ? AND session_id = ? AND blockchain_id = ? AND status = 'reserved'
+	`, failedTopUpReason, now, state.Item.ItemID, state.Session.SessionID,
+		state.Session.BlockchainID)
+	if err := requireOneRow(
+		result, "skip the item of a failed gas top-up", ErrSweepSettlementConflict,
+	); err != nil {
+		return err
+	}
+	result = tx.Exec(`
+		UPDATE evm_sweep_fee_reservations
+		   SET status = 'released', release_reason_code = ?, released_by = ?,
+		       terminal_at = ?, updated_at = ?
+		 WHERE id = ? AND evm_sweep_item_id = ? AND status = 'active'
+	`, failedTopUpReason, workerID, now, now,
+		state.Evidence.feeReservation.ID, state.Item.ItemID)
+	return requireOneRow(
+		result, "release the hold of a failed gas top-up", ErrSweepSettlementConflict,
+	)
 }
 
 const sweepExecutionFailedReason = "protocol_execution_failed"

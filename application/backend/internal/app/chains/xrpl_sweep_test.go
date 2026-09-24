@@ -115,13 +115,14 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	}
 
 	want := map[string]bool{
-		"canonical-xrpl-sweep-session":    false,
-		"canonical-xrpl-sweep-planning":   false,
-		"canonical-xrpl-sweep-reserve":    false,
-		"canonical-xrpl-sweep-broadcast":  false,
-		"canonical-xrpl-sweep-settlement": false,
-		"canonical-xrpl-sweep-recovery":   false,
-		"canonical-xrpl-sweep-expiry":     false,
+		"canonical-xrpl-sweep-session":        false,
+		"canonical-xrpl-sweep-planning":       false,
+		"canonical-xrpl-sweep-reserve":        false,
+		"canonical-xrpl-sweep-broadcast":      false,
+		"canonical-xrpl-sweep-settlement":     false,
+		"canonical-xrpl-sweep-recovery":       false,
+		"canonical-xrpl-sweep-expiry":         false,
+		"canonical-xrpl-sweep-reconciliation": false,
 	}
 	scheduled := worker.Tasks(chain.cfg.Sweep)
 	if len(scheduled) != len(want) {

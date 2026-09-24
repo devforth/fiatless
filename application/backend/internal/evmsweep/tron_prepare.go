@@ -18,7 +18,8 @@ import (
 )
 
 // Shorter risks non-inclusion; longer delays the expiry proof that frees a hold (protocol max 24 h).
-const tronSweepExpirationWindow = 30 * time.Minute
+// A var only so a test can outlive it.
+var tronSweepExpirationWindow = 30 * time.Minute
 
 // Locks session, item, execution in ClaimPreparation's order; the node is read before the transaction.
 func (s *ExecutionStore) PrepareTronSignedAttempt(

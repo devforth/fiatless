@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 42 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 43 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 43.
+# NEXT repair starts at version 44.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -146,6 +146,8 @@ a45210e1e920793250a8d5397b05ba0bd90cf692e0adf5b5e545d2ff7b0f4e71  40_treasury_cu
 1ad8db0ea9ae4b32a35a1652e3d2ef3b7f4a412c5aab7a7e90f3a7e9bc1e16ff  41_staked_trx_and_a_count_of_zero.up.sql
 8b22a274ebbc553c2705a342965a64c7a74c22ef4a52ce311f00f2533437a42b  42_our_own_spends_pay_no_customer.down.sql
 a52bbf083239bf64db17ec1fd9897a7b15201386e9439938adf80e44f7149d7d  42_our_own_spends_pay_no_customer.up.sql
+d5ddd9f98e3a5669c5f550bb1e702addc858dbfc0c497de5e0d9edb1f4a1d1ae  43_sweeps_expire_on_chain_time_and_end_on_a_failed_top_up.down.sql
+ce1ee589e853ed536d5d56f8523497977187582ca0e141689cb9124e1f1388bd  43_sweeps_expire_on_chain_time_and_end_on_a_failed_top_up.up.sql
 28712fee07a347940736c9b3dbf6a954980e6d27b05fba160763acd11cdb77b5  3_ledger_confirmations_reorg_outbox.down.sql
 dee9765ec9994df564a594493a3cae59c9a4eaf4e2af38e2744ec2ef002718c1  3_ledger_confirmations_reorg_outbox.up.sql
 ba20d35e1696caf8f528f2a2bca8020df68c4cee16fdb2fce2f0e486da1f8540  4_withdrawals_signing_outbound_state.down.sql

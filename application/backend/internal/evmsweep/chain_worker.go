@@ -219,6 +219,18 @@ func (w *chainSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	return err
 }
 
+// The other exit from reconciliation_required: the ambiguous send landed.
+func (w *chainSweepWorker) AdoptLanded(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidSweepWorker
+	}
+	_, err := w.executions.AdoptLandedSweep(ctx, w.owner, w.leaseDuration, w.networkIDs)
+	if errors.Is(err, ErrNoLandedSweep) {
+		return nil
+	}
+	return err
+}
+
 func (w *chainSweepWorker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker

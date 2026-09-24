@@ -14,6 +14,7 @@ func (stubLaneWorker) ProcessNext(context.Context) error        { return nil }
 func (stubLaneWorker) SettleNext(context.Context) error         { return nil }
 func (stubLaneWorker) RecoverExpired(context.Context) error     { return nil }
 func (stubLaneWorker) TerminaliseExpired(context.Context) error { return nil }
+func (stubLaneWorker) AdoptLanded(context.Context) error        { return nil }
 
 func TestCollapsedSweepTasksKeepEveryRegisteredName(t *testing.T) {
 	// Task names are the scheduler's identity: renaming one silently retires a lane.
@@ -23,19 +24,19 @@ func TestCollapsedSweepTasksKeepEveryRegisteredName(t *testing.T) {
 			"canonical-tron-sweep-session", "canonical-tron-sweep-reserve",
 			"canonical-tron-sweep-planning", "canonical-tron-sweep-broadcast",
 			"canonical-tron-sweep-settlement", "canonical-tron-sweep-recovery",
-			"canonical-tron-sweep-expiry",
+			"canonical-tron-sweep-expiry", "canonical-tron-sweep-reconciliation",
 		},
 		"solana": {
 			"canonical-solana-sweep-session", "canonical-solana-sweep-reserve",
 			"canonical-solana-sweep-planning", "canonical-solana-sweep-broadcast",
 			"canonical-solana-sweep-settlement", "canonical-solana-sweep-recovery",
-			"canonical-solana-sweep-expiry",
+			"canonical-solana-sweep-expiry", "canonical-solana-sweep-reconciliation",
 		},
 		"xrpl": {
 			"canonical-xrpl-sweep-session", "canonical-xrpl-sweep-reserve",
 			"canonical-xrpl-sweep-planning", "canonical-xrpl-sweep-broadcast",
 			"canonical-xrpl-sweep-settlement", "canonical-xrpl-sweep-recovery",
-			"canonical-xrpl-sweep-expiry",
+			"canonical-xrpl-sweep-expiry", "canonical-xrpl-sweep-reconciliation",
 		},
 	}
 	for chain, names := range want {

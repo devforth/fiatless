@@ -128,9 +128,10 @@ func (f *tronSweepFixture) sweepToBroadcast(t *testing.T) string {
 // The fee is burned from the swept account and its effect names the deposit wallet, as the Tron decoder records it.
 type tronSweepFixture struct {
 	*consolidationCore
-	worker   *TronSweepWorker
-	deposit  *tronSweepKey
-	treasury *tronSweepKey
+	worker      *TronSweepWorker
+	broadcaster *stubTronBroadcaster
+	deposit     *tronSweepKey
+	treasury    *tronSweepKey
 }
 
 func newTronSweepFixture(t *testing.T) *tronSweepFixture {
@@ -180,9 +181,9 @@ func newTronSweepFixture(t *testing.T) *tronSweepFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	broadcaster := &stubTronBroadcaster{accepted: true, code: "SUCCESS"}
 	worker, err := NewTronSweepWorker(
-		store, executions, observation, planning,
-		&stubTronBroadcaster{accepted: true, code: "SUCCESS"},
+		store, executions, observation, planning, broadcaster,
 		TronSweepWorkerConfig{
 			Owner: tronSweepFixtureOwner, LeaseDuration: 2 * time.Minute,
 			PlanningPageSize: 50, NodeTimeout: 20 * time.Second,
@@ -193,6 +194,7 @@ func newTronSweepFixture(t *testing.T) *tronSweepFixture {
 		t.Fatal(err)
 	}
 	fixture.store, fixture.executions, fixture.worker = store, executions, worker
+	fixture.broadcaster = broadcaster
 	return fixture
 }
 
