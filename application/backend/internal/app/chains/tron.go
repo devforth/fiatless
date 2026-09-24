@@ -23,6 +23,7 @@ import (
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	trontokenmeta "fiatless/internal/tokenmeta/tron"
+	"fiatless/internal/treasuryreaders"
 	"fiatless/internal/tronoutbound"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/tron"
@@ -69,6 +70,7 @@ type tronChain struct {
 	grpcClient       *tron_grpc.TronClient
 	withdrawalWorker *tronoutbound.Worker
 	sweepWorker      *evmsweep.TronSweepWorker
+	custody          *treasuryreaders.Tron
 
 	sweepAssetKeys []string
 
@@ -170,9 +172,14 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron sweep worker: %w", err)
 	}
+	custody, err := c.buildCustodyReader(bundle.NetworkID())
+	if err != nil {
+		return fmt.Errorf("compose the Tron treasury custody reader: %w", err)
+	}
 	c.bundle = bundle
 	c.withdrawalWorker = worker
 	c.sweepWorker = sweeper
+	c.custody = custody
 
 	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
 	if err != nil {
@@ -301,6 +308,24 @@ type tronOutboundNode struct {
 	*evmsweep.TronSweepNode
 }
 
+// Heads as the scanner reads them, balances through the sweep lane's read-only node.
+type tronCustodyNode struct {
+	*tronsync.RPCSource
+	*evmsweep.TronSweepNode
+}
+
+func (c *tronChain) buildCustodyReader(networkID uuid.UUID) (*treasuryreaders.Tron, error) {
+	heads, err := tronsync.NewRPCSource(c.node, tronsync.RPCSourceConfig{})
+	if err != nil {
+		return nil, err
+	}
+	balances, err := evmsweep.NewTronSweepNode(c.grpcClient)
+	if err != nil {
+		return nil, err
+	}
+	return treasuryreaders.NewTron(c.deps.DB, networkID, tronCustodyNode{heads, balances})
+}
+
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil
@@ -308,7 +333,8 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	if c.bundle == nil || !c.bundle.Ready() {
 		return errors.New("canonical Tron runtime is not provisioned")
 	}
-	expected := canonicalScannerTasks("tron", c.bundle.NetworkID().String())
+	expected := append(canonicalScannerTasks("tron", c.bundle.NetworkID().String()),
+		treasuryreaders.TronTaskName(c.bundle.NetworkID()))
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}
@@ -382,6 +408,9 @@ func (c *tronChain) Tasks() []tasks.Task {
 		return nil
 	}
 	out := c.bundle.Tasks()
+	if c.custody != nil {
+		out = append(out, c.custody.Task())
+	}
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}

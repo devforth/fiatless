@@ -27,6 +27,7 @@ import (
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	evmtokenmeta "fiatless/internal/tokenmeta/evm"
+	"fiatless/internal/treasuryreaders"
 	"fiatless/internal/walletallocation"
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/blockchains/ethereum"
@@ -231,6 +232,11 @@ func (c *evmChain) Tasks() []tasks.Task {
 		return nil
 	}
 	out := c.bundle.Tasks()
+	if c.bundle.Ready() {
+		for chainID, manager := range c.registry.GetEVMManagers() {
+			out = append(out, treasuryreaders.EVM(c.deps.DB, manager.GetBlockchainID(), c.canonicalRPC[chainID]))
+		}
+	}
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalTasks()...)
 	}
@@ -258,11 +264,12 @@ func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
 func validateCanonicalEVMTasks(
 	networkIDs []uuid.UUID, outbound bool, sweepTasks []string, provided []tasks.Task,
 ) error {
-	expected := make(map[string]struct{}, len(networkIDs)*3+12)
+	expected := make(map[string]struct{}, len(networkIDs)*4+12)
 	for _, networkID := range networkIDs {
 		expected["canonical-evm-live-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-confirmation-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-watchdog-"+networkID.String()] = struct{}{}
+		expected[treasuryreaders.EVMTaskName(networkID)] = struct{}{}
 	}
 	expected["canonical-evm-history-backfill"] = struct{}{}
 	if outbound {

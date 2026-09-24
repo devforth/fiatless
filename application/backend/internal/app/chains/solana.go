@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/tasks"
 	"fiatless/internal/tokenmeta"
 	solanatokenmeta "fiatless/internal/tokenmeta/solana"
+	"fiatless/internal/treasuryreaders"
 	"fiatless/internal/walletallocation"
 	"fiatless/internal/wallets/solana"
 	solana_client "fiatless/pkg/blockchains/solana/client"
@@ -52,6 +53,7 @@ type solanaChain struct {
 	bundle           *solanaruntime.Bundle
 	withdrawalWorker *solanaoutbound.Worker
 	sweepWorker      *evmsweep.SolanaSweepWorker
+	custody          *tasks.Task
 
 	sweepAssetKeys []string
 
@@ -99,6 +101,9 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("provision canonical Solana runtime: %w", err)
 	}
 	c.bundle = bundle
+	// Own client, so the reader and the scanner never starve each other.
+	custody := treasuryreaders.Solana(c.deps.DB, bundle.NetworkID(), solana_client.NewRPC(c.nodeURL(), c.cfg.RPS))
+	c.custody = &custody
 
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
 	if err != nil {
@@ -339,6 +344,9 @@ func (c *solanaChain) Tasks() []tasks.Task {
 		return nil
 	}
 	out := c.bundle.Tasks()
+	if c.custody != nil {
+		out = append(out, *c.custody)
+	}
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}
@@ -358,7 +366,8 @@ func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 	if c.bundle == nil {
 		return errors.New("canonical Solana runtime is not provisioned")
 	}
-	expected := canonicalScannerTasks("solana", c.bundle.NetworkID().String())
+	expected := append(canonicalScannerTasks("solana", c.bundle.NetworkID().String()),
+		treasuryreaders.SolanaTaskName(c.bundle.NetworkID()))
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}

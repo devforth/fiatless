@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
 	"fiatless/internal/tasks"
+	"fiatless/internal/treasuryreaders"
 
 	"github.com/google/uuid"
 )
@@ -85,6 +87,11 @@ func observeReserve(
 			ObservedLedger: account.ValidatedLedger,
 		}); err != nil {
 			return AccountState{}, err
+		}
+		// Custody is the whole balance, the reserve included.
+		if err := treasuryreaders.RecordNative(ctx, store.db, networkID,
+			int64(account.ValidatedLedger), big.NewInt(account.BalanceDrops)); err != nil {
+			return AccountState{}, fmt.Errorf("record the XRPL treasury's custody: %w", err)
 		}
 	}
 	return account, nil

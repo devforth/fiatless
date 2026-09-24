@@ -1,0 +1,139 @@
+// Package treasuryreaders reads what each treasury holds on chain and records it as custody.
+package treasuryreaders
+
+import (
+	"context"
+	"fmt"
+	"math/big"
+	"time"
+
+	"fiatless/internal/ledger"
+	"fiatless/internal/tasks"
+	"fiatless/internal/treasurycustody"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const interval = time.Minute
+
+// The scanner's live stream on any family, as the custody evaluation reads it.
+const liveStream = `checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'`
+
+// Optional: a missed reading moves no money.
+func task(name string, run tasks.TaskFunc) tasks.Task {
+	delay := interval
+	return tasks.Task{Name: name, Timeout: interval, CycleDelay: &delay, Do: run, Optional: true}
+}
+
+// While nothing moved at our addresses, a balance keeps its unpinned reading's position: custody reads the same
+// there, and a Count on it never meets reading_moved.
+func Record(ctx context.Context, db *gorm.DB, reading treasurycustody.Reading) error {
+	var held []struct {
+		Position  int64   `gorm:"column:position"`
+		BlockHash *string `gorm:"column:block_hash"`
+	}
+	if err := db.WithContext(ctx).Raw(`
+		SELECT custody.position, custody.block_hash
+		  FROM treasury_custody AS custody
+		  JOIN wallet_meta AS meta ON meta.blockchain_id = custody.blockchain_id
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = custody.blockchain_id
+		 WHERE custody.blockchain_id = ? AND custody.chain_asset_id = ? AND custody.source = ?
+		   AND custody.position <= ? AND custody.treasury_balance = ?::numeric
+		   AND custody.unsettled_reason IS DISTINCT FROM ?
+		   AND NOT EXISTS (
+		       SELECT 1 FROM treasury_counts AS pin
+		        WHERE pin.blockchain_id = custody.blockchain_id AND pin.chain_asset_id = custody.chain_asset_id
+		          AND pin.position >= custody.position)
+		   AND NOT EXISTS (
+		       SELECT 1
+		         FROM wallets AS ours
+		         JOIN chain_effects AS effect
+		           ON effect.blockchain_id = custody.blockchain_id AND effect.chain_asset_id = custody.chain_asset_id
+		          AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(ours.address)
+		                                    ELSE ours.address END
+		         JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		        WHERE ours.meta_id = meta.id
+		          AND event.block_position > custody.position AND event.block_position <= ?)`,
+		reading.BlockchainID, reading.ChainAssetID, reading.Source, reading.Position, reading.TreasuryBalance,
+		treasurycustody.ReasonReadingOrphaned, reading.Position).Scan(&held).Error; err != nil {
+		return fmt.Errorf("read the treasury's held custody: %w", err)
+	}
+	if len(held) == 1 {
+		reading.Position, reading.BlockHash = held[0].Position, ""
+		if held[0].BlockHash != nil {
+			reading.BlockHash = *held[0].BlockHash
+		}
+	}
+	return treasurycustody.Record(ctx, db, reading)
+}
+
+// The treasury's native balance, in atomic units, at a position with no block hash to name.
+func RecordNative(ctx context.Context, db *gorm.DB, networkID uuid.UUID, position int64, atomic *big.Int) error {
+	var native []treasuryAsset
+	if err := db.WithContext(ctx).Raw(`
+		SELECT id, TRUE AS native, decimals FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`,
+		networkID).Scan(&native).Error; err != nil {
+		return fmt.Errorf("find the network's native asset: %w", err)
+	}
+	if len(native) != 1 {
+		return fmt.Errorf("network %s has no native asset to record custody for", networkID)
+	}
+	return record(ctx, db, networkID, native[0], position, "", atomic)
+}
+
+type treasuryAsset struct {
+	ID     uuid.UUID `gorm:"column:id"`
+	Native bool      `gorm:"column:native"`
+	// The contract or mint; set on every token.
+	Token    *string `gorm:"column:token"`
+	Decimals uint32  `gorm:"column:decimals"`
+}
+
+// The main wallet and its active assets: native first, then the tokens of one standard that name their key.
+func loadTreasury(
+	ctx context.Context, db *gorm.DB, networkID uuid.UUID, standard, tokenKey string,
+) (string, []treasuryAsset, error) {
+	var rows []struct {
+		Treasury string    `gorm:"column:treasury"`
+		ID       uuid.UUID `gorm:"column:id"`
+		Native   bool      `gorm:"column:native"`
+		Token    *string   `gorm:"column:token"`
+		Decimals uint32    `gorm:"column:decimals"`
+	}
+	if err := db.WithContext(ctx).Raw(`
+		SELECT meta.main_wallet AS treasury, asset.id, asset.standard = 'native' AS native,
+		       asset.identity ->> ? AS token, asset.decimals
+		  FROM wallet_meta AS meta
+		  JOIN chain_assets AS asset ON asset.blockchain_id = meta.blockchain_id
+		  JOIN chain_asset_states AS state
+		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
+		 WHERE meta.blockchain_id = ? AND state.state = 'active'
+		   AND (asset.standard = 'native' OR (asset.standard = ? AND asset.identity ->> ? IS NOT NULL))
+		 ORDER BY asset.standard <> 'native', asset.id`,
+		tokenKey, networkID, standard, tokenKey).Scan(&rows).Error; err != nil {
+		return "", nil, fmt.Errorf("load the treasury's assets: %w", err)
+	}
+	if len(rows) == 0 {
+		return "", nil, nil
+	}
+	assets := make([]treasuryAsset, 0, len(rows))
+	for _, row := range rows {
+		assets = append(assets, treasuryAsset{ID: row.ID, Native: row.Native, Token: row.Token, Decimals: row.Decimals})
+	}
+	return rows[0].Treasury, assets, nil
+}
+
+func record(
+	ctx context.Context, db *gorm.DB, networkID uuid.UUID, asset treasuryAsset, position int64, blockHash string,
+	atomic *big.Int,
+) error {
+	balance, err := ledger.ExactAmountFromAtomic(atomic, asset.Decimals)
+	if err != nil {
+		return fmt.Errorf("convert the treasury balance: %w", err)
+	}
+	return Record(ctx, db, treasurycustody.Reading{
+		BlockchainID: networkID, ChainAssetID: asset.ID, Position: position, BlockHash: blockHash,
+		Source: treasurycustody.SourceNode, TreasuryBalance: balance.String(),
+	})
+}
