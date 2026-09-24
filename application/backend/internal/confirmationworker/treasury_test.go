@@ -200,11 +200,12 @@ func TestTheMixedTransactionLeavesTheWebhookPayloadAndTransactionAmountsAsBefore
 	}
 }
 
-// Only the treasury's side of a move with another of our addresses posts. That address's balance is not the
-// ledger's (a third party's payment to it never posted), so a move either way can leave the ledger below the
-// chain but never above it.
-func TestOnlyTheTreasurysSideOfAMoveWithOurOtherAddressPosts(t *testing.T) {
-	t.Run("treasury to our address", func(t *testing.T) {
+// A move between the treasury and another address of ours posts that address's side too when the ledger already
+// tracks the address in that asset, so the ledger moves by the fee as custody does. An untracked address's balance
+// was never the ledger's (a third party's payment to it never posted), so its side stays out: below the chain,
+// never above it.
+func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testing.T) {
+	t.Run("treasury to an untracked address stays conservative", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
 		f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
 			{address: f.network.treasury, amount: "50"},
@@ -243,8 +244,41 @@ func TestOnlyTheTreasurysSideOfAMoveWithOurOtherAddressPosts(t *testing.T) {
 		f.requireIncidentsMatchPostings(t)
 	})
 
-	t.Run("our address to the treasury", func(t *testing.T) {
+	t.Run("treasury to a tracked address nets to the fee", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
+		f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "50"},
+		}})
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		f.track(t, 6, "2")
+		move, _ := f.record(t, treasuryTransaction{position: 7, pending: true, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "-10"},
+			{address: f.network.ours, amount: "10"},
+			{address: f.network.treasury, amount: "-1.1", fee: true},
+		}})
+		f.drain(t)
+		if got, want := f.posted(t, move), []string{
+			f.network.treasury + " debit 10", f.network.ours + " credit 10", f.network.treasury + " debit 1.1",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("move postings = %q, want both sides %q", got, want)
+		}
+		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("50.9")) ||
+			!got.Equal(held) {
+			t.Fatalf("balance = %s against %s held, want 52 - 1.1, exactly what is held", got, held)
+		}
+		// The incident states the treasury's own movement, not the net.
+		incidents := f.incidents(t)
+		if len(incidents) != 1 || incidents[0].TransactionID != move || incidents[0].Kind != "outside_outflow" ||
+			!incidents[0].Amount.Equal(decimal.RequireFromString("-11.1")) {
+			t.Fatalf("incidents = %+v, want one outside_outflow of the treasury's -11.1", incidents)
+		}
+		f.requireIncidentsMatchPostings(t)
+	})
+
+	t.Run("an untracked deposit address to the treasury reads what the treasury gained", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.depositAddress(t)
 		f.completeHistory(t, 1, f.assetID)
 		f.drain(t)
 		inflow, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
@@ -253,7 +287,7 @@ func TestOnlyTheTreasurysSideOfAMoveWithOurOtherAddressPosts(t *testing.T) {
 		}})
 		f.drain(t)
 		if got := f.posted(t, inflow); len(got) != 0 {
-			t.Fatalf("a payment to our other address posted %q, want nothing: no lane owns it", got)
+			t.Fatalf("a payment to our deposit address posted %q, want nothing: no lane owns it", got)
 		}
 		// The older deployment, or an operator's wallet app, recovers it into the treasury.
 		move, _ := f.record(t, treasuryTransaction{position: 21, pending: true, effects: []treasuryEffect{
@@ -276,6 +310,245 @@ func TestOnlyTheTreasurysSideOfAMoveWithOurOtherAddressPosts(t *testing.T) {
 		}
 		testutil.RequireRefusal(t, f.reserve(t, "1"), "23514",
 			"insufficient confirmed project asset balance for reservation", "reserve beyond the recovered 99")
+	})
+
+	t.Run("a tracked address to the treasury nets to the fee", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		f.track(t, 10, "5")
+		move, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-4.99"},
+			{address: f.network.treasury, amount: "4.99"},
+			{address: f.network.ours, amount: "-0.01", fee: true},
+		}})
+		f.drain(t)
+		if got, want := f.posted(t, move), []string{
+			f.network.ours + " debit 4.99", f.network.treasury + " credit 4.99", f.network.ours + " debit 0.01",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("move postings = %q, want both sides %q", got, want)
+		}
+		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("4.99")) ||
+			!got.Equal(held) {
+			t.Fatalf("balance = %s against %s held, want 5 - 0.01, exactly what is held", got, held)
+		}
+		if incidents := f.incidents(t); len(incidents) != 0 {
+			t.Fatalf("incidents = %+v, want none: the treasury was only credited", incidents)
+		}
+	})
+}
+
+// The leftover the ledger counts moves out with a third party's payment it never credited: the ledger follows every
+// move of that address from then on, so it stays below the chain by exactly the uncredited payment.
+func TestATrackedLeftoverMixedWithUntrackedMoneyNeverReadsAboveTheChain(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	f.completeHistory(t, 1, f.assetID)
+	f.drain(t)
+	f.track(t, 10, "0.1")
+	f.record(t, treasuryTransaction{position: 15, pending: true, effects: []treasuryEffect{
+		{address: f.network.foreign, amount: "-100"},
+		{address: f.network.ours, amount: "100"},
+	}})
+	f.drain(t)
+	for _, position := range []int64{18, 20} {
+		f.record(t, treasuryTransaction{position: position, pending: true, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-50"},
+			{address: f.network.treasury, amount: "50"},
+			{address: f.network.ours, amount: "-0.05", fee: true},
+		}})
+		f.drain(t)
+		ledger, held := f.balance(t, f.assetID), f.custody(t, f.assetID)
+		if ledger.GreaterThan(held) {
+			t.Fatalf("after the move at %d the ledger reads %s against %s held", position, ledger, held)
+		}
+	}
+	// 0.1 counted less two fees, against 100 in the treasury and nothing left at our address.
+	if ledger, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !ledger.IsZero() ||
+		!held.Equal(decimal.RequireFromString("100")) {
+		t.Fatalf("ledger %s against %s held, want 0 against 100: below by the uncredited payment", ledger, held)
+	}
+}
+
+// "Already tracked" is read in chain order: a posting at or before the move's block, whenever it arrives.
+func TestOurAddressIsTrackedFromItsFirstPostingInChainOrder(t *testing.T) {
+	recovery := func(f *treasuryFixture) uuid.UUID {
+		move, _ := f.record(t, treasuryTransaction{position: 21, pending: true, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-99"},
+			{address: f.network.treasury, amount: "99"},
+			{address: f.network.ours, amount: "-1", fee: true},
+		}})
+		f.drain(t)
+		if got, want := f.posted(t, move), []string{f.network.treasury + " credit 99"}; !slices.Equal(got, want) {
+			t.Fatalf("postings while our address is untracked = %q, want %q", got, want)
+		}
+		return move
+	}
+
+	t.Run("a posting after the move does not reach back", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+			{address: f.network.foreign, amount: "-100"},
+			{address: f.network.ours, amount: "100"},
+		}})
+		move := recovery(f)
+		// A later top-up of the same address, as a sweep's gas top-up.
+		f.track(t, 30, "2")
+		f.drain(t)
+		f.requireIdle(t)
+		if got, want := f.posted(t, move), []string{f.network.treasury + " credit 99"}; !slices.Equal(got, want) {
+			t.Fatalf("postings once a later posting tracks our address = %q, want still %q", got, want)
+		}
+		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("101")) ||
+			!got.Equal(held) {
+			t.Fatalf("balance = %s against %s held, want 99 + 2, exactly what is held", got, held)
+		}
+	})
+
+	t.Run("an earlier posting that arrives late still counts", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		move := recovery(f)
+		// The money it moved, posted only now, as a late sweep link posts it.
+		f.track(t, 20, "100")
+		f.drain(t)
+		f.requireIdle(t)
+		if got, want := f.posted(t, move), []string{
+			f.network.ours + " debit 99", f.network.treasury + " credit 99", f.network.ours + " debit 1",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("postings once the earlier posting arrived = %q, want both sides %q", got, want)
+		}
+		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("99")) ||
+			!got.Equal(held) {
+			t.Fatalf("balance = %s against %s held, want 100 - 1, exactly what is held", got, held)
+		}
+	})
+}
+
+// Only a live posting tracks the address: one a reorg reversed does not, and re-applied it does again.
+func TestOnlyALivePostingTracksOurAddress(t *testing.T) {
+	for _, reapplied := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reversed", true: "reversed and re-applied"}[reapplied], func(t *testing.T) {
+			f := seedTreasuryNetwork(t, tronTreasury)
+			f.completeHistory(t, 1, f.assetID)
+			f.drain(t)
+			tracker := f.track(t, 10, "5")
+			projectCanonicalOrphan(t, f.db, tracker, "treasury-reorg-test")
+			want := []string{f.network.treasury + " credit 4.99"}
+			if reapplied {
+				f.reinclude(t, tracker, 12)
+				confirmStalled(t, f, tracker)
+				f.postAsOurs(t, tracker)
+				want = []string{
+					f.network.ours + " debit 4.99", f.network.treasury + " credit 4.99", f.network.ours + " debit 0.01",
+				}
+			} else {
+				// What it moves is then a third party's payment the ledger never credited.
+				f.record(t, treasuryTransaction{position: 15, pending: true, effects: []treasuryEffect{
+					{address: f.network.foreign, amount: "-5"},
+					{address: f.network.ours, amount: "5"},
+				}})
+			}
+			move, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+				{address: f.network.ours, amount: "-4.99"},
+				{address: f.network.treasury, amount: "4.99"},
+				{address: f.network.ours, amount: "-0.01", fee: true},
+			}})
+			f.drain(t)
+			if got := f.posted(t, move); !slices.Equal(got, want) {
+				t.Fatalf("move postings = %q, want %q", got, want)
+			}
+			if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("4.99")) ||
+				!got.Equal(held) {
+				t.Fatalf("balance = %s against %s held, want exactly the 4.99 held", got, held)
+			}
+		})
+	}
+}
+
+// Our address's postings are chain_effect postings: a reorg reverses them with the treasury's and re-inclusion
+// re-applies them, whatever has happened to the posting that first tracked the address.
+func TestOurAddressesSideIsReversedAndReappliedLikeTheTreasurys(t *testing.T) {
+	t.Run("with its transaction", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "50"},
+		}})
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		f.track(t, 6, "2")
+		move, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "-10"},
+			{address: f.network.ours, amount: "10"},
+			{address: f.network.treasury, amount: "-1.1", fee: true},
+		}})
+		f.drain(t)
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("50.9")) {
+			t.Fatalf("balance after the move = %s, want 52 - 1.1", got)
+		}
+
+		projectCanonicalOrphan(t, f.db, move, "treasury-reorg-test")
+		var reversed []string
+		if err := f.db.Raw(`
+			SELECT effect.address || ' ' || reversal.direction || ' ' || trim_scale(reversal.amount)::text
+			  FROM project_asset_postings reversal
+			  JOIN project_asset_postings original ON original.id = reversal.reverses_posting_id
+			  JOIN chain_effects effect ON effect.id = original.chain_effect_id
+			  JOIN chain_events event ON event.id = effect.event_id
+			 WHERE event.chain_transaction_id = ? ORDER BY effect.effect_index`, move).Scan(&reversed).Error; err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{
+			f.network.treasury + " credit 10", f.network.ours + " debit 10", f.network.treasury + " credit 1.1",
+		}; !slices.Equal(reversed, want) {
+			t.Fatalf("reversals = %q, want every side of the move %q", reversed, want)
+		}
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("52")) {
+			t.Fatalf("balance after the reorg = %s, want the move undone", got)
+		}
+
+		f.reinclude(t, move, 25)
+		f.drain(t)
+		f.requireIdle(t)
+		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("50.9")) ||
+			!got.Equal(held) {
+			t.Fatalf("balance after re-inclusion = %s against %s held, want the move's 50.9 again", got, held)
+		}
+	})
+
+	t.Run("even when the posting that tracked the address was reorged away", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "50"},
+		}})
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		tracker := f.track(t, 6, "5")
+		move, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-4.99"},
+			{address: f.network.treasury, amount: "4.99"},
+			{address: f.network.ours, amount: "-0.01", fee: true},
+		}})
+		f.drain(t)
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("54.99")) {
+			t.Fatalf("balance after the move = %s, want 55 - 0.01", got)
+		}
+		projectCanonicalOrphan(t, f.db, tracker, "treasury-reorg-test")
+		projectCanonicalOrphan(t, f.db, move, "treasury-reorg-test")
+		f.reinclude(t, move, 25)
+		f.drain(t)
+		f.requireIdle(t)
+		if got, want := f.posted(t, move), []string{
+			f.network.ours + " debit 4.99", f.network.treasury + " credit 4.99", f.network.ours + " debit 0.01",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("roots of the re-included move = %q, want %q", got, want)
+		}
+		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("49.99")) ||
+			!got.Equal(held) {
+			t.Fatalf("balance = %s against %s held, want 50 - 0.01: our address's debit re-applied", got, held)
+		}
 	})
 }
 
@@ -467,51 +740,77 @@ func TestAReorgOfAPostedOutsideCreditReversesIt(t *testing.T) {
 	f.requireIdle(t)
 }
 
-// Imported newest first, as Tronscan pages; posted in one transaction, oldest block first.
+// Imported newest first, as Tronscan pages; posted in one transaction, oldest block first. The third moves 4 to our
+// other address: untracked, only the treasury's -4 posts (15 - 6 - 4 = 5, below the chain by the 4); tracked there
+// since block 25, its +4 posts too (1 + 15 - 6 - 4 + 4 = 10, what the chain holds).
 func TestTheCatchUpPostsTheWholeBacklogInOneTransactionInChainOrder(t *testing.T) {
-	f := seedTreasuryNetwork(t, tronTreasury)
-	third, _ := f.record(t, treasuryTransaction{position: 30, history: true, effects: []treasuryEffect{
-		{address: f.network.treasury, amount: "-4"},
-		{address: f.network.ours, amount: "4"},
-	}})
-	second, _ := f.record(t, treasuryTransaction{position: 20, history: true, effects: []treasuryEffect{
-		{address: f.network.treasury, amount: "-6"},
-	}})
-	first, _ := f.record(t, treasuryTransaction{position: 10, history: true, effects: []treasuryEffect{
-		{address: f.network.treasury, amount: "15"},
-	}})
-	f.completeHistory(t, 1, f.assetID)
+	for _, test := range []struct {
+		name    string
+		tracked bool
+		want    string
+	}{
+		{"our address untracked", false, "5"},
+		{"our address tracked", true, "10"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := seedTreasuryNetwork(t, tronTreasury)
+			third, _ := f.record(t, treasuryTransaction{position: 30, history: true, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "-4"},
+				{address: f.network.ours, amount: "4"},
+			}})
+			second, _ := f.record(t, treasuryTransaction{position: 20, history: true, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "-6"},
+			}})
+			first, _ := f.record(t, treasuryTransaction{position: 10, history: true, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "15"},
+			}})
+			want := []uuid.UUID{first, second, third}
+			var tracker uuid.UUID
+			if test.tracked {
+				tracker = f.track(t, 25, "1")
+				want = append(want, third)
+			}
+			f.completeHistory(t, 1, f.assetID)
 
-	if err := f.processor.ProcessNext(t.Context(), f.blockchainID, f.stream); err != nil {
-		t.Fatalf("the pass that opens the gate: %v", err)
-	}
-	var order []uuid.UUID
-	if err := f.db.Raw(`
-		SELECT event.chain_transaction_id
-		  FROM project_asset_postings posting
-		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
-		  JOIN chain_events event ON event.id = effect.event_id
-		 ORDER BY posting.ctid`).Scan(&order).Error; err != nil {
-		t.Fatal(err)
-	}
-	// The third's credit to our other address is not the ledger's: only the treasury's side posts.
-	if want := []uuid.UUID{first, second, third}; !slices.Equal(order, want) {
-		t.Fatalf("posting order = %v, want %v", order, want)
-	}
-	var writers int64
-	if err := f.db.Raw(`SELECT count(DISTINCT xmin::text) FROM project_asset_postings`).
-		Scan(&writers).Error; err != nil {
-		t.Fatal(err)
-	}
-	if writers != 1 {
-		t.Fatalf("the backlog was written by %d transactions, want one: a reservation between them "+
-			"would see a partial ledger", writers)
-	}
-	if position, opened := f.gate(t, f.assetID); !opened || position != 30 {
-		t.Fatalf("gate = %d/%t, want opened at the backlog's top block 30", position, opened)
-	}
-	if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("5")) {
-		t.Fatalf("balance = %s, want 15 - 6 - 4", got)
+			if err := f.processor.ProcessNext(t.Context(), f.blockchainID, f.stream); err != nil {
+				t.Fatalf("the pass that opens the gate: %v", err)
+			}
+			var order []uuid.UUID
+			if err := f.db.Raw(`
+				SELECT event.chain_transaction_id
+				  FROM project_asset_postings posting
+				  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
+				  JOIN chain_events event ON event.id = effect.event_id
+				 WHERE event.chain_transaction_id <> ?
+				 ORDER BY posting.ctid`, tracker).Scan(&order).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(order, want) {
+				t.Fatalf("posting order = %v, want %v", order, want)
+			}
+			var writers int64
+			if err := f.db.Raw(`
+				SELECT count(DISTINCT posting.xmin::text)
+				  FROM project_asset_postings posting
+				  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
+				  JOIN chain_events event ON event.id = effect.event_id
+				 WHERE event.chain_transaction_id <> ?`, tracker).Scan(&writers).Error; err != nil {
+				t.Fatal(err)
+			}
+			if writers != 1 {
+				t.Fatalf("the backlog was written by %d transactions, want one: a reservation between them "+
+					"would see a partial ledger", writers)
+			}
+			if position, opened := f.gate(t, f.assetID); !opened || position != 30 {
+				t.Fatalf("gate = %d/%t, want opened at the backlog's top block 30", position, opened)
+			}
+			if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString(test.want)) {
+				t.Fatalf("balance = %s, want %s", got, test.want)
+			}
+			if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); got.GreaterThan(held) {
+				t.Fatalf("balance = %s above the %s held", got, held)
+			}
+		})
 	}
 }
 
@@ -771,80 +1070,99 @@ func TestOnlyFamiliesWhoseTreasuryHistoryCertifiesPost(t *testing.T) {
 }
 
 // Exact, not timed: an early branch let an idle claim go quadratic, a nested loop over every posting (12.5M rows
-// discarded at 5,000 effects, 0.5 s per idle pass). Each idle claim must discard at most a few rows per effect.
+// discarded at 5,000 effects, 0.5 s per idle pass). An untracked address of ours on the other side leaves every one
+// of its effects unposted, and its tracking is looked up once, not once per effect (at 300 moves the planner
+// otherwise repeats it per effect). Each idle claim must discard at most a few rows per effect, and run no plan node
+// more than a few times per effect.
 func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
-	const rows = 1500
-	f := seedTreasuryNetwork(t, tronTreasury)
-	blockID := f.block(t, 100)
-	mustExec(t, f.db, `
-		INSERT INTO chain_transactions (
-			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
-			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
-			progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, processed_position,
-			scanner_lag, created_at, updated_at
-		) SELECT gen_random_uuid(), ?, 'bulk' || n, ?, 100, ?, 'confirmed', true, ?, ?, 'count', ?, ?, 0, 100,
-		         now(), now(), false, 999, 0, now(), now()
-		    FROM generate_series(1, ?) n`,
-		f.blockchainID, blockID, f.blockHash(100), f.policyID, f.policyVersion, f.required, f.required, rows)
-	mustExec(t, f.db, `
-		INSERT INTO chain_events (id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
-			event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time)
-		SELECT gen_random_uuid(), ?, ?, 100, ?, tx.id, 'bulk:' || tx.tx_hash, tx.tx_hash, 'k', 'node', 'canonical',
-		       'confirmed', 1, now()
-		  FROM chain_transactions tx WHERE tx.blockchain_id = ?`, f.blockchainID, blockID, f.blockHash(100),
-		f.blockchainID)
-	for index, address := range []string{f.network.treasury, f.network.foreign} {
-		mustExec(t, f.db, `
-			INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
-				wallet_id, address, amount, raw_amount, kind)
-			SELECT gen_random_uuid(), ?, event.id, ?, ?, ?, NULL, ?, ?::numeric, ?, 'balance_delta'
-			  FROM chain_events event WHERE event.blockchain_id = ?`,
-			f.blockchainID, address, index, f.assetID, address, 1-2*index, fmt.Sprint(1-2*index), f.blockchainID)
-	}
-	f.completeHistory(t, 1, f.assetID)
-	mustExec(t, f.db, `ANALYZE`)
-	f.drain(t)
-	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(rows)) {
-		t.Fatalf("balance = %s, want the %d credits the catch-up posted", got, rows)
-	}
-	mustExec(t, f.db, `ANALYZE`)
-	f.requireIdle(t)
-
-	for name, claimed := range map[string]claim{
-		"late link": lateLinkClaim(f.blockchainID), "late treasury": lateTreasuryClaim(f.blockchainID),
+	for _, test := range []struct {
+		counterparty string
+		rows         int
+	}{
+		{"a foreign address", 1500},
+		{"our untracked address", 1500},
+		{"our untracked address", 300},
 	} {
-		var plan string
-		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+claimed.sql, append(claimed.args, skipArray(nil))...).
-				Scan(&plan).Error
-		}); err != nil {
-			t.Fatal(err)
-		}
-		var explained []struct {
-			Plan map[string]any `json:"Plan"`
-		}
-		if err := json.Unmarshal([]byte(plan), &explained); err != nil || len(explained) != 1 {
-			t.Fatalf("decode EXPLAIN output: %v\n%s", err, plan)
-		}
-		worst := 0.0
-		var walk func(node map[string]any)
-		walk = func(node map[string]any) {
-			removed, _ := node["Rows Removed by Join Filter"].(float64)
-			loops, _ := node["Actual Loops"].(float64)
-			worst = max(worst, removed*max(loops, 1))
-			children, _ := node["Plans"].([]any)
-			for _, child := range children {
-				if childNode, ok := child.(map[string]any); ok {
-					walk(childNode)
+		rows := test.rows
+		t.Run(fmt.Sprintf("%s, %d moves", test.counterparty, rows), func(t *testing.T) {
+			f := seedTreasuryNetwork(t, tronTreasury)
+			other := f.network.foreign
+			if test.counterparty == "our untracked address" {
+				other = f.network.ours
+			}
+			blockID := f.block(t, 100)
+			mustExec(t, f.db, `
+				INSERT INTO chain_transactions (
+					id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
+					state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+					required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
+					progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, processed_position,
+					scanner_lag, created_at, updated_at
+				) SELECT gen_random_uuid(), ?, 'bulk' || n, ?, 100, ?, 'confirmed', true, ?, ?, 'count', ?, ?, 0, 100,
+				         now(), now(), false, 999, 0, now(), now()
+				    FROM generate_series(1, ?) n`,
+				f.blockchainID, blockID, f.blockHash(100), f.policyID, f.policyVersion, f.required, f.required, rows)
+			mustExec(t, f.db, `
+				INSERT INTO chain_events (id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
+					event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time)
+				SELECT gen_random_uuid(), ?, ?, 100, ?, tx.id, 'bulk:' || tx.tx_hash, tx.tx_hash, 'k', 'node', 'canonical',
+				       'confirmed', 1, now()
+				  FROM chain_transactions tx WHERE tx.blockchain_id = ?`, f.blockchainID, blockID, f.blockHash(100),
+				f.blockchainID)
+			for index, address := range []string{f.network.treasury, other} {
+				mustExec(t, f.db, `
+					INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
+						wallet_id, address, amount, raw_amount, kind)
+					SELECT gen_random_uuid(), ?, event.id, ?, ?, ?, NULL, ?, ?::numeric, ?, 'balance_delta'
+					  FROM chain_events event WHERE event.blockchain_id = ?`,
+					f.blockchainID, address, index, f.assetID, address, 1-2*index, fmt.Sprint(1-2*index), f.blockchainID)
+			}
+			f.completeHistory(t, 1, f.assetID)
+			mustExec(t, f.db, `ANALYZE`)
+			f.drain(t)
+			if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(int64(rows))) {
+				t.Fatalf("balance = %s, want the %d credits the catch-up posted", got, rows)
+			}
+			mustExec(t, f.db, `ANALYZE`)
+			f.requireIdle(t)
+
+			for name, claimed := range map[string]claim{
+				"late link": lateLinkClaim(f.blockchainID), "late treasury": lateTreasuryClaim(f.blockchainID),
+			} {
+				var plan string
+				if err := f.db.Transaction(func(tx *gorm.DB) error {
+					return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+claimed.sql, append(claimed.args, skipArray(nil))...).
+						Scan(&plan).Error
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var explained []struct {
+					Plan map[string]any `json:"Plan"`
+				}
+				if err := json.Unmarshal([]byte(plan), &explained); err != nil || len(explained) != 1 {
+					t.Fatalf("decode EXPLAIN output: %v\n%s", err, plan)
+				}
+				discarded, runs := 0.0, 0.0
+				var walk func(node map[string]any)
+				walk = func(node map[string]any) {
+					removed, _ := node["Rows Removed by Join Filter"].(float64)
+					loops, _ := node["Actual Loops"].(float64)
+					discarded = max(discarded, removed*max(loops, 1))
+					runs = max(runs, loops)
+					children, _ := node["Plans"].([]any)
+					for _, child := range children {
+						if childNode, ok := child.(map[string]any); ok {
+							walk(childNode)
+						}
+					}
+				}
+				walk(explained[0].Plan)
+				if discarded > float64(4*rows) || runs > float64(4*rows) {
+					t.Fatalf("the %s claim's join discarded %.0f rows and ran a node %.0f times over %d posted effects, "+
+						"want at most %d each: it went quadratic\n%s", name, discarded, runs, rows, 4*rows, plan)
 				}
 			}
-		}
-		walk(explained[0].Plan)
-		if worst > 4*rows {
-			t.Fatalf("the %s claim's join discarded %.0f rows over %d posted effects, want at most %d: "+
-				"it went quadratic\n%s", name, worst, rows, 4*rows, plan)
-		}
+		})
 	}
 }
 

@@ -69,6 +69,8 @@ var databaseRoleAdminReads = append(
 	// Migration 37: whether treasury funding is counted per network and asset, since when, or why not.
 	"treasury_funding_gates",
 	"treasury_funding_status",
+	// Migration 38: the treasury's XRPL reading, whose reserve the console takes off what can be paid out.
+	"xrpl_account_reserves",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

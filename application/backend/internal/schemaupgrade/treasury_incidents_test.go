@@ -20,6 +20,12 @@ func TestATreasuryIncidentIsAcknowledgedOnceAndOtherwiseImmutable(t *testing.T) 
 		VALUES (?, ?, ?, ?, ?, -2.5, 'outside_outflow')
 		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`
 	runtime, admin := testutil.PostgresRuntimeRole, testutil.PostgresAdminRole
+	const xrplAccount = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
+	mustExec(t, f.db, `
+		INSERT INTO xrpl_account_reserves (
+			blockchain_id, account_address, xrp_balance_drops, owner_count,
+			reserve_base_drops, reserve_increment_drops, observed_ledger
+		) VALUES (?, ?, 25000000, 1, 10000000, 2000000, 100)`, f.blockchainID, xrplAccount)
 
 	testutil.WithPostgresRole(t, f.db, runtime, func(db *gorm.DB) {
 		if err := db.Exec(insert, incidentID, f.blockchainID, transactionID, f.walletID, f.assetID).Error; err != nil {
@@ -61,6 +67,26 @@ func TestATreasuryIncidentIsAcknowledgedOnceAndOtherwiseImmutable(t *testing.T) 
 		}
 		testutil.RequireRefusal(t, db.Exec(`UPDATE treasury_funding_gates SET opened_position = 0`).Error,
 			"42501", "permission denied", "the console moves a gate")
+		// Migration 38: the console reads the treasury's XRPL reading, whose reserve is the payout floor, and writes none.
+		var floor int64
+		if err := db.Raw(`
+			SELECT reserve_base_drops + owner_count * reserve_increment_drops FROM xrpl_account_reserves
+			 WHERE blockchain_id = ? AND account_address = ?`, f.blockchainID, xrplAccount).Row().Scan(&floor); err != nil {
+			t.Fatalf("the console reads the XRPL reading: %v", err)
+		}
+		if floor != 12_000_000 {
+			t.Fatalf("the console read a floor of %d drops, want 12000000", floor)
+		}
+		testutil.RequireRefusal(t, db.Exec(`
+			INSERT INTO xrpl_account_reserves (
+				blockchain_id, account_address, xrp_balance_drops, owner_count,
+				reserve_base_drops, reserve_increment_drops, observed_ledger
+			) VALUES (?, 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH', 1, 0, 10000000, 2000000, 100)`, f.blockchainID).Error,
+			"42501", "permission denied", "the console records a reading")
+		testutil.RequireRefusal(t, db.Exec(`UPDATE xrpl_account_reserves SET owner_count = 0`).Error,
+			"42501", "permission denied", "the console lowers the floor")
+		testutil.RequireRefusal(t, db.Exec(`DELETE FROM xrpl_account_reserves`).Error,
+			"42501", "permission denied", "the console deletes a reading")
 	})
 
 	// The owner holds every privilege, so what stops it is the guard.

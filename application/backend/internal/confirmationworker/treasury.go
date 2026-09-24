@@ -17,47 +17,91 @@ import (
 // ponytail: a backlog over the limit never opens; post it in chunks behind a reservation fence if one does.
 var treasuryCatchUpLimit = 5000
 
-// The branch: the treasury's own unowned effects in confirmed transactions no lane of ours signed, settled or linked
-// (hashes are recorded before any send; the foreign keys hold whatever the spelling). Never another address of ours:
-// the ledger never credited its balance. A spent coin our lanes reserved changes only the incident's kind.
+// The branch: confirmed transactions that move the treasury and that no lane of ours signed, settled or linked
+// (hashes are recorded before any send; the foreign keys hold whatever the spelling). It posts their unowned effects
+// at the treasury, and at another address of ours where the ledger already tracked the asset by that block (an
+// untracked balance was never credited); a posted effect stays selected, so a reorg re-applies it. A spent coin our
+// lanes reserved changes only the incident's kind. scope filters transaction; extra filters effect.
 func treasuryEffectsQuery(scope, extra string) string {
 	return fmt.Sprintf(`
-		SELECT effect.id AS effect_id,
-		       effect.blockchain_id, effect.chain_asset_id,
-		       effect.amount::text AS amount,
-		       effect.kind,
-		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		       effect.effect_index, transaction.id AS chain_transaction_id,
-		       transaction.inclusion_position, treasury.wallet_id AS treasury_wallet_id
-		  FROM treasury_funding_networks treasury
-		  JOIN chain_assets asset ON asset.blockchain_id = treasury.blockchain_id
-		  JOIN chain_effects effect
-		    ON effect.chain_asset_id = asset.id AND effect.blockchain_id = asset.blockchain_id
-		   AND effect.address = treasury.address
-		  JOIN chain_events event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		  JOIN chain_transactions transaction
-		    ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
-		 WHERE %[1]s
-		   AND event.status = 'canonical'
-		   AND event.finality IN ('confirmed', 'finalized')
-		   AND effect.wallet_id IS NULL
-		   AND effect.kind IN ('balance_delta', 'fee')
-		   AND NOT EXISTS (
-		       SELECT 1 FROM signed_transaction_intents intent
-		        WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
-		   AND NOT EXISTS (
-		       SELECT 1 FROM evm_sweep_signed_transaction_intents intent
-		        WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
-		   AND NOT EXISTS (
-		       SELECT 1 FROM bitcoin_sweep_intents intent
-		        WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
-		   AND NOT EXISTS (
-		       SELECT 1 FROM withdrawals withdrawal WHERE withdrawal.chain_transaction_id = transaction.id)
-		   AND NOT EXISTS (
-		       SELECT 1 FROM evm_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
-		   AND NOT EXISTS (
-		       SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
-		   %[2]s`,
+		WITH candidate AS (
+		    SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id, effect.address,
+		           effect.amount::text AS amount, effect.kind,
+		           COALESCE(event.event_time, clock_timestamp()) AS effective_at,
+		           effect.effect_index, moved.id AS chain_transaction_id,
+		           moved.inclusion_position, moved.treasury_wallet_id,
+		           effect.address = moved.treasury_address AS at_treasury,
+		           EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id) AS posted
+		      FROM (
+		          SELECT DISTINCT transaction.id, transaction.blockchain_id, transaction.inclusion_position,
+		                 treasury.meta_id, treasury.address AS treasury_address,
+		                 treasury.wallet_id AS treasury_wallet_id
+		            FROM treasury_funding_networks treasury
+		            JOIN chain_assets asset ON asset.blockchain_id = treasury.blockchain_id
+		            JOIN chain_effects mover
+		              ON mover.chain_asset_id = asset.id AND mover.blockchain_id = asset.blockchain_id
+		             AND mover.address = treasury.address
+		            JOIN chain_events mover_event
+		              ON mover_event.id = mover.event_id AND mover_event.blockchain_id = mover.blockchain_id
+		            JOIN chain_transactions transaction
+		              ON transaction.id = mover_event.chain_transaction_id
+		             AND transaction.blockchain_id = mover_event.blockchain_id
+		           WHERE %[1]s
+		             AND mover_event.status = 'canonical'
+		             AND mover_event.finality IN ('confirmed', 'finalized')
+		             AND mover.wallet_id IS NULL
+		             AND mover.kind IN ('balance_delta', 'fee')
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM signed_transaction_intents intent
+		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM evm_sweep_signed_transaction_intents intent
+		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM bitcoin_sweep_intents intent
+		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM withdrawals withdrawal WHERE withdrawal.chain_transaction_id = transaction.id)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM evm_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
+		      ) moved
+		      JOIN chain_events event
+		        ON event.chain_transaction_id = moved.id AND event.blockchain_id = moved.blockchain_id
+		      JOIN chain_effects effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		     WHERE event.status = 'canonical'
+		       AND event.finality IN ('confirmed', 'finalized')
+		       AND effect.wallet_id IS NULL
+		       AND effect.kind IN ('balance_delta', 'fee')
+		       AND (effect.address = moved.treasury_address OR EXISTS (
+		            SELECT 1 FROM wallets ours WHERE ours.meta_id = moved.meta_id AND ours.address = effect.address))
+		       %[2]s
+		), tracking AS MATERIALIZED (
+		    -- Once per address and asset, not per effect: the block of its first live posting (reversals even in number).
+		    SELECT pair.chain_asset_id, pair.address,
+		           (SELECT min(tracked_event.block_position)
+		              FROM chain_effects tracked
+		              JOIN project_asset_postings root ON root.chain_effect_id = tracked.id
+		              JOIN chain_events tracked_event
+		                ON tracked_event.id = tracked.event_id AND tracked_event.blockchain_id = tracked.blockchain_id
+		             WHERE tracked.chain_asset_id = pair.chain_asset_id AND tracked.address = pair.address
+		               AND (WITH RECURSIVE chain AS (
+		                        SELECT root.id, 0 AS depth
+		                        UNION ALL
+		                        SELECT reversal.id, chain.depth + 1
+		                          FROM chain
+		                          JOIN project_asset_postings reversal ON reversal.reverses_posting_id = chain.id)
+		                    SELECT max(depth) %% 2 = 0 FROM chain)) AS since
+		      FROM (SELECT DISTINCT chain_asset_id, address FROM candidate WHERE NOT at_treasury AND NOT posted) pair
+		)
+		SELECT candidate.effect_id, candidate.blockchain_id, candidate.chain_asset_id, candidate.amount,
+		       candidate.kind, candidate.effective_at, candidate.effect_index, candidate.chain_transaction_id,
+		       candidate.inclusion_position, candidate.treasury_wallet_id, candidate.at_treasury
+		  FROM candidate
+		  LEFT JOIN tracking
+		    ON tracking.chain_asset_id = candidate.chain_asset_id AND tracking.address = candidate.address
+		 WHERE candidate.at_treasury OR candidate.posted OR tracking.since <= candidate.inclusion_position`,
 		scope, extra)
 }
 
@@ -74,7 +118,7 @@ func lateTreasuryClaim(blockchainID uuid.UUID) claim {
 			state = 'confirmed'
 			AND EXISTS (SELECT 1 FROM treasury_funding_gates open WHERE open.blockchain_id = ?)
 			AND id IN (SELECT outside.chain_transaction_id FROM (%s) AS outside)`,
-			treasuryEffectsQuery("event.blockchain_id = ?", treasuryGateOpen+`
+			treasuryEffectsQuery("transaction.blockchain_id = ?", treasuryGateOpen+`
 			   AND NOT EXISTS (
 			       SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id)`))),
 		args: []any{blockchainID, blockchainID, blockchainID},
@@ -103,7 +147,7 @@ func treasuryEffects(tx *gorm.DB, transactionID uuid.UUID) ([]confirmedEffectRow
 	if err := tx.Raw(fmt.Sprintf(`
 		SELECT effect_id, blockchain_id, chain_asset_id, amount, kind, effective_at, effect_index
 		  FROM (%s) AS outside
-		 ORDER BY effect_index, effect_id`, treasuryEffectsQuery("event.chain_transaction_id = ?", treasuryGateOpen)),
+		 ORDER BY effect_index, effect_id`, treasuryEffectsQuery("transaction.id = ?", treasuryGateOpen)),
 		transactionID).Scan(&effects).Error; err != nil {
 		return nil, fmt.Errorf("load the treasury's outside effects: %w", err)
 	}
@@ -111,7 +155,8 @@ func treasuryEffects(tx *gorm.DB, transactionID uuid.UUID) ([]confirmedEffectRow
 }
 
 // One incident per asset for a posted debit, or a spend of a coin our lanes reserved, above the gate's block. Built on
-// the branch's posted rows, so it never names money the ledger kept; the catch-up never raises one.
+// the branch's posted rows, so it never names money the ledger kept; the catch-up never raises one. It states the
+// treasury's own movement: our other address's side of the move is left out.
 func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 	query := fmt.Sprintf(`
 		INSERT INTO treasury_incidents (
@@ -139,12 +184,12 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 		            AND (coin.reserved_by_reservation_id IS NOT NULL
 		                 OR coin.spent_by_reservation_id IS NOT NULL)) AS spent
 		 ) reserved
-		 WHERE outside.inclusion_position > gate.opened_position
+		 WHERE outside.at_treasury AND outside.inclusion_position > gate.opened_position
 		 GROUP BY outside.blockchain_id, outside.chain_transaction_id, outside.treasury_wallet_id,
 		          outside.chain_asset_id, reserved.spent
 		HAVING reserved.spent OR bool_or(outside.amount::numeric < 0)
 		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`,
-		treasuryEffectsQuery("event.chain_transaction_id = ?", treasuryGateOpen))
+		treasuryEffectsQuery("transaction.id = ?", treasuryGateOpen))
 	if err := tx.Exec(query, transactionID, transactionID).Error; err != nil {
 		return fmt.Errorf("raise treasury incidents: %w", err)
 	}
@@ -213,7 +258,7 @@ func openTreasuryGateSQL() string {
 		                   AND event.block_hash = transaction.inclusion_block_hash)))
 		ON CONFLICT (blockchain_id, chain_asset_id) DO NOTHING
 		RETURNING opened_position`,
-		treasuryEffectsQuery("event.blockchain_id = ?", "AND effect.chain_asset_id = ?"),
+		treasuryEffectsQuery("transaction.blockchain_id = ?", "AND effect.chain_asset_id = ?"),
 		treasuryCatchUpLimit+1, treasuryCatchUpLimit)
 }
 
@@ -228,7 +273,7 @@ func treasuryBacklogSQL() string {
 		       SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = pending_effect.effect_id)
 		 ORDER BY transaction.inclusion_position, transaction.tx_hash,
 		          pending_effect.effect_index, pending_effect.effect_id`,
-		treasuryEffectsQuery("event.blockchain_id = ?", "AND effect.chain_asset_id = ?"))
+		treasuryEffectsQuery("transaction.blockchain_id = ?", "AND effect.chain_asset_id = ?"))
 }
 
 // Opens at most one gate: the asset's whole backlog posts in this one transaction, in chain order, and raises

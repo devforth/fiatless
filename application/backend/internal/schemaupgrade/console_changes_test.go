@@ -380,6 +380,32 @@ func liveTables(f *liveFixture) []liveTable {
 				f.coinID, enabled, reason)
 		}}
 	}
+	// The gate statement's upsert: the first refusal inserts, a later one renews refused_at.
+	refuse := func(what string) liveWrite {
+		return liveWrite{what, runtime, func(t *testing.T, tx *gorm.DB) {
+			write(t, tx, 1, `
+				INSERT INTO treasury_funding_refusals (blockchain_id, chain_asset_id) VALUES (?, ?)
+				ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE SET refused_at = clock_timestamp()`,
+				f.blockchainID, f.assetID)
+		}}
+	}
+	// RecordReserve's upsert.
+	reading := func(what string, balance int64, owners int, base, ledger int64) liveWrite {
+		return liveWrite{what, runtime, func(t *testing.T, tx *gorm.DB) {
+			write(t, tx, 1, `
+				INSERT INTO xrpl_account_reserves (
+					blockchain_id, account_address, xrp_balance_drops, owner_count,
+					reserve_base_drops, reserve_increment_drops, observed_ledger, observed_at
+				) VALUES (?, 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', ?, ?, ?, 200000, ?, clock_timestamp())
+				ON CONFLICT (blockchain_id, account_address) DO UPDATE
+				   SET xrp_balance_drops = EXCLUDED.xrp_balance_drops, owner_count = EXCLUDED.owner_count,
+				       reserve_base_drops = EXCLUDED.reserve_base_drops,
+				       reserve_increment_drops = EXCLUDED.reserve_increment_drops,
+				       observed_ledger = EXCLUDED.observed_ledger, observed_at = EXCLUDED.observed_at
+				 WHERE EXCLUDED.observed_ledger >= xrpl_account_reserves.observed_ledger`,
+				f.blockchainID, balance, owners, base, ledger)
+		}}
+	}
 
 	return []liveTable{
 		{
@@ -700,6 +726,34 @@ func liveTables(f *liveFixture) []liveTable {
 						 WHERE id = ? AND acknowledged_at IS NULL`, incidentID)
 				}},
 			},
+		},
+		{
+			table: "treasury_funding_gates",
+			changes: []liveWrite{
+				{"the confirmation worker opens a gate", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)
+						VALUES (?, ?, 100) ON CONFLICT (blockchain_id, chain_asset_id) DO NOTHING`,
+						f.blockchainID, f.assetID)
+				}},
+			},
+		},
+		{
+			table:   "treasury_funding_refusals",
+			changes: []liveWrite{refuse("the confirmation worker refuses a catch-up over the cap")},
+			// Still over the cap: the page's reason does not move.
+			bookkeeping: &liveWrite{"the hourly recount renews the refusal", runtime, refuse("").apply},
+		},
+		{
+			table: "xrpl_account_reserves",
+			changes: []liveWrite{
+				reading("the payout lane records the treasury's reading", 25_000_000, 0, 10_000_000, 100),
+				reading("the treasury's balance moves", 24_000_000, 0, 10_000_000, 101),
+				reading("the treasury adds a trust line", 24_000_000, 1, 10_000_000, 102),
+				reading("the network lowers its base reserve", 24_000_000, 1, 1_000_000, 103),
+			},
+			bookkeeping: &liveWrite{"a later reading of the same account", runtime,
+				reading("", 24_000_000, 1, 1_000_000, 104).apply},
 		},
 		{
 			table: "audit_events",

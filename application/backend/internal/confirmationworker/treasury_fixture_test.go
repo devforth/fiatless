@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/dbclock"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -245,6 +246,81 @@ func (f *treasuryFixture) record(t *testing.T, spec treasuryTransaction) (uuid.U
 			effect.amount, effect.amount, kind)
 	}
 	return txID, hash
+}
+
+// Our other address gains amount at position, posted as a sweep's link posts it: the ledger tracks the address from there.
+func (f *treasuryFixture) track(t *testing.T, position int64, amount string) uuid.UUID {
+	t.Helper()
+	transactionID, _ := f.record(t, treasuryTransaction{position: position, effects: []treasuryEffect{
+		{address: f.network.ours, amount: amount},
+	}})
+	f.postAsOurs(t, transactionID)
+	return transactionID
+}
+
+// Posts the transaction's effects as an arm of ours does at confirmation, re-applying any a reorg reversed.
+func (f *treasuryFixture) postAsOurs(t *testing.T, transactionID uuid.UUID) {
+	t.Helper()
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		var effects []confirmedEffectRow
+		if err := tx.Raw(`
+			SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text AS amount,
+			       effect.kind, event.event_time AS effective_at, effect.effect_index
+			  FROM chain_effects effect JOIN chain_events event ON event.id = effect.event_id
+			 WHERE event.chain_transaction_id = ?`, transactionID).Scan(&effects).Error; err != nil {
+			return err
+		}
+		now, err := dbclock.Wall(tx)
+		if err != nil {
+			return err
+		}
+		for _, effect := range effects {
+			root, leaf, err := f.processor.postEffect(tx, effect, now)
+			if err != nil {
+				return err
+			}
+			if leaf.Direction == root.Direction {
+				continue
+			}
+			auditID, err := appendChainEffectCycleAudit(tx, "treasury-funding-test", transactionID, "tracker", nil,
+				"ledger.chain_effects.reapplied", "canonical_chain_reinclusion", now)
+			if err != nil {
+				return err
+			}
+			if err := appendExactPostingReversal(tx, "treasury-funding-test", leaf, auditID, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("post the transaction's effects as ours: %v", err)
+	}
+}
+
+// Our other address as a customer's active deposit address; its native effects name no wallet.
+func (f *treasuryFixture) depositAddress(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `
+		INSERT INTO deposit_wallets (
+			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
+			address, status, next_attempt_at, completed_at, requested_by
+		) VALUES (?, ?, ?, 'customer-ours', 'default', 'default', ?, 'active', NULL, now(), 'treasury-funding-test')`,
+		uuid.New(), f.blockchainID, f.oursWalletID, f.network.ours)
+}
+
+// What the chain holds at the treasury and our other address: the custody the ledger may not read above.
+func (f *treasuryFixture) custody(t *testing.T, asset uuid.UUID) decimal.Decimal {
+	t.Helper()
+	var held decimal.Decimal
+	if err := f.db.Raw(`
+		SELECT COALESCE(sum(effect.amount), 0)
+		  FROM chain_effects effect JOIN chain_events event ON event.id = effect.event_id
+		 WHERE effect.chain_asset_id = ? AND effect.address IN (?, ?)
+		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')`,
+		asset, f.network.treasury, f.network.ours).Row().Scan(&held); err != nil {
+		t.Fatalf("read the custody: %v", err)
+	}
+	return held
 }
 
 // A completed walk of the treasury at revision, covering assets; the wallet reads completed.

@@ -16,13 +16,16 @@ export const LIVE_TOPICS = [
 
 export type LiveTopic = (typeof LIVE_TOPICS)[number];
 
-// The tables migration 35's triggers notify on, and the topics each one moves.
+// The tables whose console triggers notify, and the topics each one moves.
 export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   chain_transactions: ["transactions", "balances"],
   withdrawals: ["payouts", "balances"],
   withdrawal_reservations: ["balances"],
   project_asset_postings: ["balances"],
   treasury_incidents: ["balances"],
+  treasury_funding_gates: ["balances"],
+  treasury_funding_refusals: ["balances"],
+  xrpl_account_reserves: ["balances"],
   deposit_wallets: ["customers"],
   chain_sync_checkpoints: ["sync"],
   wallet_meta: ["sync", "balances"],
