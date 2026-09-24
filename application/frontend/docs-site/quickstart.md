@@ -197,7 +197,7 @@ A payment needs a chain, so this step has no call. Once one confirms, your endpo
 
 <<< @/.generated/events/transaction.confirmed.json
 
-[Verify the signature](/webhooks/signatures), store the event once by its `id`, then answer `2xx`. Each entry in `wallets` is a customer address with your `external_id`: credit that customer with each positive amount. A later `transaction.reverted` repeats the same `wallets`, so take those credits back. [Payments](/payments#credit-a-customer) covers sweeps and top-ups.
+[Verify the signature](/webhooks/signatures), store the event once by its `id`, then answer `2xx`. Each entry in `wallets` is a customer the payment paid, named by your `external_id`: set that customer's credit for this transaction and asset to the entry's amount. A later `transaction.reverted` sets those credits back to 0. Ignore an event whose `canonicality_generation` is lower than one you already applied for the transaction. [Payments](/payments#credit-a-customer) has the whole rule.
 
 **Done when** the event is stored once, its customer is credited, and it is answered with `2xx`.
 

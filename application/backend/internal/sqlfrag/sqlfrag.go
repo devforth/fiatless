@@ -16,6 +16,22 @@ const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.halt_reason IS NULL
 	AND checkpoint.last_error IS NULL`
 
+// customer_payments' sender rule (migration 34), which this must match: one of the network's own wallets sent it.
+// Split from the view's CASE so the exact arm is an index probe; eip155's lower() arm still scans the wallets.
+func SentByOwnWallet(transaction string) string {
+	return `(EXISTS (
+			SELECT 1 FROM wallets AS own JOIN wallet_meta AS meta ON meta.id = own.meta_id
+			 WHERE meta.blockchain_id = ` + transaction + `.blockchain_id
+			   AND own.address = ` + transaction + `.sender_address)
+		OR (EXISTS (
+			SELECT 1 FROM chain_runtime_identities AS runtime
+			 WHERE runtime.blockchain_id = ` + transaction + `.blockchain_id AND runtime.namespace = 'eip155')
+		AND EXISTS (
+			SELECT 1 FROM wallets AS own JOIN wallet_meta AS meta ON meta.id = own.meta_id
+			 WHERE meta.blockchain_id = ` + transaction + `.blockchain_id
+			   AND lower(own.address) = lower(` + transaction + `.sender_address))))`
+}
+
 // nowExpr stays a parameter: CURRENT_TIMESTAMP and clock_timestamp() differ inside a transaction.
 func LatestActivatedAllowlistRevision(blockchainExpr, nowExpr string) string {
 	return `(

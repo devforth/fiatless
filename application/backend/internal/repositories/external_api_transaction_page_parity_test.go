@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -116,20 +117,9 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 		t.Fatalf("the withdrawal reported %q, want \"-0.25\"", got)
 	}
 
-	// The sweep names the address it emptied, down by what the treasury's posting received.
-	var treasuryCredit string
-	if err := db.Raw(`
-		SELECT posting.amount::text FROM project_asset_postings AS posting
-		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
-		  JOIN chain_events AS event ON event.id = effect.event_id
-		 WHERE event.chain_transaction_id = ? AND effect.wallet_id IS NULL AND posting.role = 'chain_effect'`,
-		sweepTx).Scan(&treasuryCredit).Error; err != nil || treasuryCredit == "" {
-		t.Fatalf("read the sweep's treasury credit: %q (err %v)", treasuryCredit, err)
-	}
+	// The sweep empties the customer address but pays no customer.
 	customer := customerWallet(t, db, *fixture.wallet.WalletID, assetID, "2")
-	swept := customerWallet(t, db, *fixture.wallet.WalletID, assetID,
-		testutil.MustParseExactAmount(treasuryCredit).Neg().String())
-	for transactionID, want := range map[uuid.UUID][]namedWallet{depositTx: {customer}, sweepTx: {swept}} {
+	for transactionID, want := range map[uuid.UUID][]namedWallet{depositTx: {customer}, sweepTx: nil} {
 		assertTransactionWallets(t, db, transactionID, want...)
 		if events := transactionEventWallets(t, db, transactionID, "transaction.confirmed"); len(events) != 1 ||
 			!reflect.DeepEqual(events[0], want) {
@@ -137,6 +127,53 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 		}
 	}
 	assertTransactionWallets(t, db, withdrawalTx)
+}
+
+// The treasury's gas top-up pays the customer address but no customer, whichever side of confirmation the sweep
+// links it.
+func TestAGasTopUpNamesNoCustomer(t *testing.T) {
+	for name, linkFirst := range map[string]bool{"linked after confirmation": false, "linked before": true} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newTwoLegSigningFixture(t)
+			contract := erc20SweepTokenContract(t, fixture)
+			revision := publishSweepERC20AllowlistRevision(t, fixture, contract)
+			legs := erc20SweepPlanLegs(t, fixture)
+			customerAddress := strings.ToLower(*fixture.wallet.Address)
+			createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.TokenAssetID)
+
+			topUp := broadcastNextSweepLeg(t, fixture, "gas_top_up")
+			writeSweepCanonicalEVMTransaction(t, fixture, fixture.block, revision, contract, chainevm.Observation{
+				TxHash: topUp.TxHash, BlockHash: *fixture.block.BlockHash,
+				BlockNumber: uint64(fixture.block.Position), TransactionIndex: 0,
+				From: sweepTreasuryAddress, To: &customerAddress,
+				ValueAtomic: legs[0].ValueAtomic.Coefficient().String(),
+				FeeAtomic:   erc20SweepTopUpFeeAtomic, Input: "0x", Succeeded: true,
+			})
+			if linkFirst {
+				linked, err := fixture.store.SettleNextCanonicalSweep(
+					t.Context(), "top-up-link", []uuid.UUID{fixture.asset.BlockchainID})
+				if err != nil || !linked.Linked {
+					t.Fatalf("link the detected top-up: %+v (err %v)", linked, err)
+				}
+			}
+			settleSweepLeg(t, fixture, "gas top-up", fixture.block.Position)
+			transactionID := parityTransactionID(t, fixture.db, fixture.asset.BlockchainID, topUp.TxHash)
+
+			var received bool
+			if err := fixture.db.Raw(`
+				SELECT COALESCE(sum(effect.amount), 0) > 0 FROM chain_effects AS effect
+				  JOIN chain_events AS event ON event.id = effect.event_id
+				 WHERE event.chain_transaction_id = ? AND effect.wallet_id = ? AND effect.kind <> 'fee'`,
+				transactionID, *fixture.wallet.WalletID).Scan(&received).Error; err != nil || !received {
+				t.Fatalf("the top-up credited the customer address: %t (err %v), want a positive amount", received, err)
+			}
+			if events := transactionEventWallets(t, fixture.db, transactionID, "transaction.confirmed"); len(events) != 1 ||
+				events[0] != nil {
+				t.Fatalf("transaction.confirmed wallets = %+v, want one event naming no customer", events)
+			}
+			assertTransactionWallets(t, fixture.db, transactionID)
+		})
+	}
 }
 
 // The filter is <> 'fee', not = 'balance_delta': Bitcoin has other kinds an allowlist would drop.

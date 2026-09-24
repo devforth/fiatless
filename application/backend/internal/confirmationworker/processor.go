@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -812,7 +813,8 @@ type statusOutboxWallet struct {
 	Amounts    []map[string]string `json:"amounts"`
 }
 
-// The ledger's deposit-wallet branch, fee excluded; a revert repeats its generation's confirmation.
+// Customer payments: the ledger's deposit-wallet branch, fee excluded, positive, from a sender that is not ours.
+// A revert repeats its generation's confirmation.
 func statusOutboxWallets(
 	tx *gorm.DB, transactionID uuid.UUID, status models.ChainTransactionState,
 ) (json.RawMessage, error) {
@@ -855,10 +857,12 @@ func statusOutboxWallets(
 		  JOIN chain_effects AS effect ON effect.id = owned.effect_id
 		  JOIN deposit_wallets AS deposit
 		    ON deposit.wallet_id = effect.wallet_id AND deposit.blockchain_id = effect.blockchain_id
-		 WHERE owned.kind <> 'fee'
+		  JOIN chain_transactions AS payment ON payment.id = owned.chain_transaction_id
+		 WHERE owned.kind <> 'fee' AND NOT %s
 		 GROUP BY deposit.id, deposit.external_id, owned.chain_asset_id
+		HAVING SUM(owned.amount::numeric) > 0
 		 ORDER BY deposit.id, owned.chain_asset_id
-	`, inner), arguments...).Scan(&rows).Error; err != nil {
+	`, inner, sqlfrag.SentByOwnWallet("payment")), arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var wallets []statusOutboxWallet

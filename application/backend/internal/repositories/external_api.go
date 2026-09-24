@@ -954,12 +954,16 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		WalletID   uuid.UUID `gorm:"column:wallet_id"`
 		ExternalID string    `gorm:"column:external_id"`
 	}
+	// Customer payments, by transaction.confirmed's rule: positive, from a sender that is not ours.
 	if err := s.db.WithContext(ctx).Raw(movement+`
 		SELECT movement.chain_transaction_id, wallet.id AS wallet_id, wallet.external_id,
 		       movement.chain_asset_id, SUM(movement.amount) AS amount
 		  FROM project_movement AS movement
 		  JOIN deposit_wallets AS wallet ON wallet.id = movement.deposit_wallet_id
+		  JOIN chain_transactions AS payment ON payment.id = movement.chain_transaction_id
+		 WHERE NOT `+sqlfrag.SentByOwnWallet("payment")+`
 		 GROUP BY movement.chain_transaction_id, wallet.id, wallet.external_id, movement.chain_asset_id
+		HAVING SUM(movement.amount) > 0
 		 ORDER BY movement.chain_transaction_id, wallet.id, movement.chain_asset_id
 	`, arguments...).Scan(&walletRows).Error; err != nil {
 		return fmt.Errorf("load external transaction wallets: %w", err)

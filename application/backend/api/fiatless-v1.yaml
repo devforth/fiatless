@@ -1897,9 +1897,9 @@ components:
         amounts:
           type: array
           description: >-
-            The signed change at this address, one row per asset, sorted by
-            `asset_id`. Positive is money in; negative is money out, such as a
-            sweep to the treasury. The network fee is not included.
+            What the customer was paid at this address, one row per asset,
+            sorted by `asset_id`. Always above zero. The network fee is not
+            included.
           items:
             type: object
             additionalProperties: false
@@ -1911,8 +1911,8 @@ components:
                 description: The asset, within the transaction's `network_id`.
               amount:
                 allOf:
-                  - $ref: '#/components/schemas/SignedExactAmountString'
-                description: The signed change in this asset at this address.
+                  - $ref: '#/components/schemas/ExactAmountString'
+                description: What this address received in this asset.
 
     TransactionSource:
       type: string
@@ -1971,13 +1971,14 @@ components:
         wallets:
           type: array
           description: >-
-            The customer addresses in `amounts`: one entry per address this
-            transaction moved money at, sorted by `wallet_id`, each with its
-            own signed change per asset. A payment reads positive at the
-            address it paid; a sweep reads negative at the address it empties.
-            A gas top-up or a payout into a customer address can read positive
-            there too, while `amounts` nets it to `0`. Empty when no customer
-            address moved.
+            The customers this transaction paid: one entry per customer address
+            that received money from outside your install, sorted by
+            `wallet_id`. A transaction one of your own addresses sent pays no
+            customer, even where it credits a customer address: a sweep, a gas
+            top-up, or a payout from your treasury. Bitcoin records no sender,
+            so there a payout into a customer address is listed as a payment.
+            Empty when the transaction paid no customer, and once it is
+            reverted.
           items:
             $ref: '#/components/schemas/TransactionWallet'
         sources:

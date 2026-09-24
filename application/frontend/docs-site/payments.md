@@ -8,7 +8,7 @@ No event is sent before `confirmed`. A payment that is `detected` or `confirming
 
 ## Handle an event
 
-Store each event once by its `id`. Events can arrive twice, late and out of order: per `transaction_id`, act only on the highest `canonicality_generation`.
+Store each event once by its `id`. Events can arrive twice, late and out of order, so apply them by `canonicality_generation`, never by arrival.
 
 A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A `transaction.reverted` can arrive for a payment you never saw confirmed.
 
@@ -16,12 +16,18 @@ Sweeps and EVM payouts send these events too. On other networks, follow a payout
 
 ## Credit a customer
 
-`wallets` lists each customer address the transaction moved money at. Each entry has its `wallet_id`, your `external_id` and its signed `amounts` per asset, fee excluded. Credit the customer that `external_id` names with each positive amount.
+`wallets` lists the customers a transaction paid: each customer address that received money from outside your install, with its `wallet_id`, your `external_id` and what it received per asset, fee excluded. A transaction one of your own addresses sent pays no customer, so a sweep, a gas top-up or a payout from your treasury lists none.
 
-A negative amount, such as a sweep to the treasury, takes nothing from the customer. `transaction.reverted` repeats the `wallets` of the confirmation it undoes: take back what you credited for it.
+Set a credit, never add to it. Keep the amount you credited per `transaction_id`, `wallet_id` and `asset_id`, and the highest `canonicality_generation` you have applied per `transaction_id`. For each event:
+
+1. If its `canonicality_generation` is lower than the highest you applied, ignore it. Otherwise it becomes the highest.
+2. On `transaction.confirmed`, set each amount to the one its `wallets` lists, and to 0 where it lists none.
+3. On `transaction.reverted`, set each amount to 0.
+
+A customer's balance is the sum of their amounts. Whatever order the events arrive in, it ends where the chain did.
 
 ::: warning
-A gas top-up or a payout into a customer address can also read positive in `wallets`, while `amounts` reads `0`. Credit a customer only when `amounts` is positive for that asset too.
+Bitcoin records no sender, so there a payout from your treasury into a customer address is listed as a payment to that customer.
 :::
 
 ## Amounts

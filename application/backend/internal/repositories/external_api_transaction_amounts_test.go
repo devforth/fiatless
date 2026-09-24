@@ -38,6 +38,14 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	seedConfirmedWithdrawal(t, db, fixture, fixture.TokenAssetID, "7", selfTx, "0xself")
 	seedAmountsEffect(t, db, fixture.BlockchainID, selfTx, walletID,
 		fixture.TokenAssetID, "self", "7")
+	// The treasury, an index-0 wallet beside the customer's, sends both payouts.
+	const treasury = "0x2222222222222222222222222222222222222222"
+	testutil.MustExec(t, db, `
+		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		SELECT ?, ?, meta_id, 0, ?, now(), now() FROM wallets WHERE id = ?`,
+		uuid.New(), treasury, "m/44'/60'/0'/0/0", walletID)
+	testutil.MustExec(t, db, `UPDATE chain_transactions SET sender_address = ? WHERE id IN (?, ?)`,
+		treasury, withdrawalTx, selfTx)
 
 	for _, want := range []struct {
 		name          string
@@ -66,10 +74,10 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 			}
 		})
 	}
-	// A payout into a customer address reads positive there while the install nets it to zero.
+	// A payout into a customer address pays that address but no customer: the treasury sent it.
 	assertTransactionWallets(t, db, depositTx, customerWallet(t, db, walletID, fixture.TokenAssetID, "100.5"))
 	assertTransactionWallets(t, db, withdrawalTx)
-	assertTransactionWallets(t, db, selfTx, customerWallet(t, db, walletID, fixture.TokenAssetID, "7"))
+	assertTransactionWallets(t, db, selfTx)
 
 	records, err := store.ListTransactions(t.Context(),
 		repositories.TransactionListQuery{Limit: 10})

@@ -821,8 +821,18 @@ components:
         amounts:
           type: array
           items:
-            $ref: '#/components/schemas/EventAmount'
-          description: The signed change at this address per asset. Positive is money in; a sweep reads negative.
+            type: object
+            additionalProperties: false
+            required: [asset_id, amount]
+            properties:
+              asset_id:
+                type: string
+                format: uuid
+              amount:
+                type: string
+                pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
+                description: A decimal string in the asset's own units, above zero.
+          description: What the customer was paid at this address per asset, network fee excluded.
 
     WalletEvent:
       allOf:
@@ -928,9 +938,11 @@ components:
           items:
             $ref: '#/components/schemas/EventWallet'
           description: >-
-            Each customer address the transaction moved money at, sorted by wallet_id, with its own signed
-            amounts per asset, network fee excluded. transaction.reverted repeats the list of the confirmation it
-            undoes. Absent when no customer address moved.
+            The customers the transaction paid, sorted by wallet_id: each customer address that received money
+            from outside the install, with what it received per asset. A transaction one of the install's own
+            addresses sent pays no customer: a sweep, a gas top-up, or a payout from the treasury. Bitcoin records
+            no sender, so there a payout into a customer address is listed. transaction.reverted repeats the list of
+            the confirmation it undoes. Absent when the transaction paid no customer.
         inclusion_block_hash:
           type: string
           minLength: 1
