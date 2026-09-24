@@ -18,8 +18,9 @@ func TestPublicAPIWithdrawalReorgOverlayPreservesSettledStatus(t *testing.T) {
 	now := time.Date(2026, time.July, 18, 10, 0, 0, 0, time.UTC)
 	store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 		ID: withdrawalID, NetworkID: uuid.New(), AssetID: uuid.New(),
-		Amount: testutil.MustParseExactAmount("1"), Status: models.WithdrawalStatusConfirmed,
-		EffectiveStatus: "operator_attention", LastSettledStatus: models.WithdrawalStatusConfirmed,
+		Amount: testutil.MustParseExactAmount("1"), Source: "treasury", DestinationAddress: testBitcoinSignetP2WPKH,
+		DestinationType: "address", FeePolicy: "normal", Status: models.WithdrawalStatusConfirmed,
+		EffectiveStatus: "reconciliation_required", LastSettledStatus: models.WithdrawalStatusConfirmed,
 		CreatedAt: now, UpdatedAt: now,
 	}}
 
@@ -28,8 +29,9 @@ func TestPublicAPIWithdrawalReorgOverlayPreservesSettledStatus(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
+	assertMatchesSpec(t, "getWithdrawal", response.Code, response.Body.Bytes())
 	document := decodeJSONDocument(t, response)
-	if document["status"] != "operator_attention" || document["last_settled_status"] != "confirmed" {
+	if document["status"] != "reconciliation_required" || document["last_settled_status"] != "confirmed" {
 		t.Fatalf("withdrawal reorg status overlay = %#v", document)
 	}
 	for _, forbidden := range []string{"case_id", "reason", "signed_bytes", "signed_transaction"} {

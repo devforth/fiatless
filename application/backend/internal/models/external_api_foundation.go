@@ -65,8 +65,31 @@ const (
 	WithdrawalStatusConfirming WithdrawalStatus = "confirming"
 	WithdrawalStatusConfirmed  WithdrawalStatus = "confirmed"
 	WithdrawalStatusFailed     WithdrawalStatus = "failed"
-	WithdrawalStatusCancelled  WithdrawalStatus = "cancelled"
 )
+
+// withdrawals.last_error of a payout the ledger covers but the treasury cannot fund yet.
+const (
+	WithdrawalHeldBackReserve    = "treasury_reserve_insufficient"
+	WithdrawalHeldBackRentExempt = "treasury_rent_exempt_minimum_insufficient"
+	WithdrawalHeldBackFunds      = "treasury_funds_insufficient"
+)
+
+type WithdrawalWaitingReason string
+
+const WithdrawalWaitingTreasuryUnderfunded WithdrawalWaitingReason = "treasury_underfunded"
+
+// Only a queued payout waits, and only on a held-back code.
+func WithdrawalWaitingReasonFor(status string, lastError *string) *WithdrawalWaitingReason {
+	if status != string(WithdrawalStatusQueued) || lastError == nil {
+		return nil
+	}
+	switch *lastError {
+	case WithdrawalHeldBackReserve, WithdrawalHeldBackRentExempt, WithdrawalHeldBackFunds:
+		reason := WithdrawalWaitingTreasuryUnderfunded
+		return &reason
+	}
+	return nil
+}
 
 type WithdrawalDestinationType string
 

@@ -7,7 +7,6 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/reqctx"
-	"fiatless/pkg/utils"
 
 	"github.com/google/uuid"
 )
@@ -61,7 +60,7 @@ func recoverPanic(next http.Handler) http.Handler {
 					slog.Any("panic", rec),
 					slog.String("stack", string(debug.Stack())),
 				)
-				utils.RespondWithError(w, http.StatusInternalServerError, "internal error", reqID)
+				respondInternal(w, r, usesPublicErrorContract(r.Method, patternPath(r)))
 			}
 		}()
 		next.ServeHTTP(w, r)

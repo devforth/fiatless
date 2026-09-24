@@ -23,10 +23,11 @@ const (
 	errorCodeConflict               errorCode = "resource_conflict"
 	errorCodeIdempotencyRequired    errorCode = "idempotency_key_required"
 	errorCodeIdempotencyConflict    errorCode = "idempotency_key_conflict"
-	errorCodeIdempotencyInProgress  errorCode = "idempotency_in_progress"
 	errorCodeAssetUnavailable       errorCode = "asset_unavailable"
 	errorCodeInvalidAmountPrecision errorCode = "invalid_amount_precision"
 	errorCodeWebhooksUnavailable    errorCode = "webhooks_unavailable"
+	// Written by the server's authorization middleware, before any handler runs.
+	errorCodePermissionDenied errorCode = "permission_denied"
 )
 
 type codedError struct {
@@ -107,8 +108,6 @@ func mapError(err error) *codedError {
 		return apiError(http.StatusNotFound, errorCodeNotFound, "resource not found", err)
 	case errors.Is(err, repositories.ErrIdempotencyConflict):
 		return apiError(http.StatusConflict, errorCodeIdempotencyConflict, "idempotency key was already used for a different request", err)
-	case errors.Is(err, repositories.ErrIdempotencyInProgress):
-		return apiError(http.StatusConflict, errorCodeIdempotencyInProgress, "an idempotent request with this key is still processing", err)
 	case errors.Is(err, repositories.ErrExternalAPIConflict):
 		return apiError(http.StatusConflict, errorCodeConflict, "resource conflict", err)
 	case errors.Is(err, repositories.ErrAmountPrecision):

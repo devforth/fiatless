@@ -63,7 +63,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal(err)
 	}
 	assertExternalReorgWithdrawalStatus(
-		t, withdrawal, "operator_attention", models.WithdrawalStatusConfirmed,
+		t, withdrawal, "reconciliation_required", models.WithdrawalStatusConfirmed,
 	)
 
 	unsafeAt := databaseTime(t, fixture.broadcast.db)
@@ -95,7 +95,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal(err)
 	}
 	assertExternalReorgWithdrawalStatus(
-		t, withdrawal, "operator_attention", models.WithdrawalStatusConfirmed,
+		t, withdrawal, "reconciliation_required", models.WithdrawalStatusConfirmed,
 	)
 	balances, err = store.GetProjectBalances(t.Context(), networkID)
 	if err != nil {

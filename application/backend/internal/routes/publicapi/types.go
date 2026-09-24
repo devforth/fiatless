@@ -157,22 +157,23 @@ type withdrawalDestinationResponse struct {
 }
 
 type withdrawalResponse struct {
-	ID                 uuid.UUID                     `json:"id"`
-	NetworkID          uuid.UUID                     `json:"network_id"`
-	AssetID            uuid.UUID                     `json:"asset_id"`
-	Source             string                        `json:"source"`
-	Amount             ledger.ExactAmount            `json:"amount"`
-	Destination        withdrawalDestinationResponse `json:"destination"`
-	FeePolicy          string                        `json:"fee_policy"`
-	Status             string                        `json:"status"`
-	LastSettledStatus  models.WithdrawalStatus       `json:"last_settled_status"`
-	ChainTransactionID *uuid.UUID                    `json:"chain_transaction_id"`
-	TxHash             *string                       `json:"tx_hash"`
-	Transaction        *transactionResponse          `json:"transaction"`
-	Failure            *asyncFailureResponse         `json:"failure"`
-	CreatedAt          time.Time                     `json:"created_at"`
-	UpdatedAt          time.Time                     `json:"updated_at"`
-	CompletedAt        *time.Time                    `json:"completed_at"`
+	ID                 uuid.UUID                       `json:"id"`
+	NetworkID          uuid.UUID                       `json:"network_id"`
+	AssetID            uuid.UUID                       `json:"asset_id"`
+	Source             string                          `json:"source"`
+	Amount             ledger.ExactAmount              `json:"amount"`
+	Destination        withdrawalDestinationResponse   `json:"destination"`
+	FeePolicy          string                          `json:"fee_policy"`
+	Status             string                          `json:"status"`
+	LastSettledStatus  models.WithdrawalStatus         `json:"last_settled_status"`
+	WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
+	ChainTransactionID *uuid.UUID                      `json:"chain_transaction_id"`
+	TxHash             *string                         `json:"tx_hash"`
+	Transaction        *transactionResponse            `json:"transaction"`
+	Failure            *asyncFailureResponse           `json:"failure"`
+	CreatedAt          time.Time                       `json:"created_at"`
+	UpdatedAt          time.Time                       `json:"updated_at"`
+	CompletedAt        *time.Time                      `json:"completed_at"`
 }
 
 type createWalletRequest struct {
@@ -364,6 +365,7 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 		FeePolicy:          record.FeePolicy,
 		Status:             effectiveStatus,
 		LastSettledStatus:  lastSettledStatus,
+		WaitingReason:      record.WaitingReason,
 		ChainTransactionID: record.ChainTransactionID,
 		TxHash:             record.TxHash,
 		Failure:            withdrawalFailure(record),

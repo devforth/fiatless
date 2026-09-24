@@ -1,20 +1,31 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/app"
 	"fiatless/internal/config"
+	"fiatless/internal/repositories"
 	"fiatless/internal/routes/publicapi"
+	"fiatless/internal/testutil"
 
+	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
 
@@ -145,6 +156,238 @@ func openAPIOperations(t *testing.T) map[string]string {
 		t.Fatal("parsed no OpenAPI operations; the parity comparison would be vacuous")
 	}
 	return operations
+}
+
+// Every documented 401 and 403 is the envelope the spec names.
+func TestDocumentedAuthErrorsMatchTheSpec(t *testing.T) {
+	doc := loadParitySpec(t)
+	router := parityRouter(publicapi.NewHandler(nil, config.WebhookConfig{}))
+	checked := 0
+	for _, operation := range parityOperations(t, doc) {
+		for _, tc := range []struct{ status, secret string }{{"401", ""}, {"403", paritySweepOnlySecret}} {
+			request := httptest.NewRequest(operation.method, operation.target, nil)
+			if tc.secret != "" {
+				request.Header.Set("Authorization", "Bearer "+tc.secret)
+			}
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if strconv.Itoa(response.Code) != tc.status {
+				t.Errorf("%s: status %d, want %s", operation.name, response.Code, tc.status)
+				continue
+			}
+			assertParityBody(t, doc, operation, tc.status, response)
+			checked++
+		}
+	}
+	if checked == 0 {
+		t.Fatal("checked no documented error; the comparison would be vacuous")
+	}
+}
+
+// A handler with no store panics on its first read; the recovered 500 must still be the documented envelope.
+func TestAPanicOnADocumentedRouteMatchesTheSpec(t *testing.T) {
+	doc := loadParitySpec(t)
+	router := parityRouter(publicapi.NewHandler(nil, config.WebhookConfig{}))
+	for _, operation := range parityOperations(t, doc) {
+		if operation.id != "listNetworks" {
+			continue
+		}
+		request := httptest.NewRequest(operation.method, operation.target, nil)
+		request.Header.Set("Authorization", "Bearer "+parityMerchantSecret)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusInternalServerError {
+			t.Fatalf("status %d, want 500; body=%s", response.Code, response.Body.String())
+		}
+		assertParityBody(t, doc, operation, "500", response)
+		return
+	}
+	t.Fatal("the spec has no listNetworks")
+}
+
+// The spec's X-Request-ID bounds are the ones the middleware keeps.
+func TestTheRequestIDRuleMatchesTheSpec(t *testing.T) {
+	doc := loadParitySpec(t)
+	components, _ := doc.Root["components"].(map[string]any)
+	lookup := func(path ...string) map[string]any {
+		node := components
+		for _, key := range path {
+			node, _ = node[key].(map[string]any)
+		}
+		if node == nil {
+			t.Fatalf("the spec has no components.%s", strings.Join(path, "."))
+		}
+		return node
+	}
+	schemas := map[string]map[string]any{
+		"parameter":  lookup("parameters", "XRequestID", "schema"),
+		"header":     lookup("headers", "XRequestID", "schema"),
+		"request_id": lookup("schemas", "ErrorEnvelope", "properties", "request_id"),
+	}
+	for _, id := range []string{
+		"req-1.2_3", "0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f", strings.Repeat("a", 128),
+		strings.Repeat("a", 129), "abc def", "abc\r\nX-Injected: 1", "", "ünïcode",
+	} {
+		for name, schema := range schemas {
+			if documented := len(doc.Validate(id, schema, "$")) == 0; documented != validRequestID(id) {
+				t.Errorf("%s %q: the spec accepts it %v, the middleware keeps it %v", name, id, documented, validRequestID(id))
+			}
+		}
+	}
+}
+
+// Registration is the only call a stub answers; anything else reaches the nil Store and panics.
+type registeringStore struct {
+	publicapi.Store
+	registrations int
+}
+
+func (s *registeringStore) RegisterWebhookEndpoint(
+	_ context.Context, params repositories.RegisterWebhookEndpointParams,
+) (repositories.WebhookEndpointRecord, bool, error) {
+	s.registrations++
+	now := time.Now().UTC()
+	return repositories.WebhookEndpointRecord{
+		ID: uuid.MustParse("0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f"), URL: params.URL, Status: "active",
+		SecretVersion: 1, CreatedAt: now, UpdatedAt: now,
+	}, s.registrations == 1, nil
+}
+
+// The quickstart registers its endpoint with these blocks; the runner checks the 201 and 200 bodies against the spec.
+func TestTheRunnerAcceptsARegisteredEndpoint(t *testing.T) {
+	digest := sha256.Sum256([]byte(docsExampleKey))
+	keys := fmt.Sprintf(`[{"id":"docs","sha256":"%s","scopes":["webhooks:manage"]}]`, hex.EncodeToString(digest[:]))
+	webhookConfig := config.WebhookConfig{SigningKey: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))}
+	router := newRouter(&app.App{Config: &config.Config{
+		Mode: config.ModeMainnet, APIAuth: config.APIAuthConfig{KeysJSON: keys}, Webhooks: webhookConfig,
+	}}, publicapi.NewHandler(&registeringStore{}, webhookConfig))
+	log := &docsExchangeLog{}
+	server := httptest.NewServer(log.wrap(router))
+	t.Cleanup(server.Close)
+	install := docsInstall{url: server.URL, home: t.TempDir(), log: log, allocate: func() error { return nil }}
+
+	block := `<!-- run: registerWebhookEndpoint %d -->
+~~~sh
+curl -sS "$FIATLESS_URL/api/v1/webhook-endpoints" \
+  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --json @- <<JSON
+{"url": "$WEBHOOK_URL"}
+JSON
+~~~
+
+~~~json
+{
+  "id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "url": "https://example.com/fiatless/events",
+  "description": null,
+  "status": "active",
+  "secret_version": 1,
+  "disabled_reason_code": null,
+  "created_at": "2026-09-24T09:00:01Z",
+  "updated_at": "2026-09-24T09:00:01Z",
+  "secret": "whsec_…"
+}
+~~~
+`
+	page := "# Register\n\n" + fmt.Sprintf(block, http.StatusCreated) + "\n" + fmt.Sprintf(block, http.StatusOK)
+	examples, err := parseDocsExamples("register.md", page)
+	if err != nil || len(examples) != 2 {
+		t.Fatalf("parse the page: %d examples, err %v", len(examples), err)
+	}
+	spec := loadDocsSpec(t)
+	vars := map[string]string{"FIATLESS_URL": install.url, "FIATLESS_KEY": docsExampleKey, "WEBHOOK_URL": docsWebhookURL}
+	for _, example := range examples {
+		if err := install.run(spec, example, vars); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+const (
+	parityMerchantSecret  = "parity-merchant-secret"
+	paritySweepOnlySecret = "parity-sweep-only-secret"
+)
+
+// Mainnet, with one key holding every documented scope and one holding none of them.
+func parityRouter(handler *publicapi.Handler) http.Handler {
+	merchant := sha256.Sum256([]byte(parityMerchantSecret))
+	sweepOnly := sha256.Sum256([]byte(paritySweepOnlySecret))
+	keysJSON := fmt.Sprintf(`[
+		{"id":"merchant","sha256":%q,"scopes":["ledger:read","wallets:write","withdrawals:write","webhooks:manage","admin:metrics","admin:chains"]},
+		{"id":"sweep","sha256":%q,"scopes":["admin:sweep"]}]`,
+		hex.EncodeToString(merchant[:]), hex.EncodeToString(sweepOnly[:]))
+	return newRouter(&app.App{Config: &config.Config{
+		Mode: config.ModeMainnet, APIAuth: config.APIAuthConfig{KeysJSON: keysJSON},
+	}}, handler)
+}
+
+func loadParitySpec(t *testing.T) testutil.OpenAPIDocument {
+	t.Helper()
+	doc, err := testutil.LoadOpenAPIDocument("api/fiatless-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+type parityOperation struct {
+	id, name, method, target string
+	responses                map[string]any
+}
+
+func parityOperations(t *testing.T, doc testutil.OpenAPIDocument) []parityOperation {
+	t.Helper()
+	servers, _ := doc.Root["servers"].([]any)
+	server, _ := servers[0].(map[string]any)
+	prefix, _ := server["url"].(string)
+	paths, _ := doc.Root["paths"].(map[string]any)
+	var operations []parityOperation
+	for path, item := range paths {
+		methods, _ := item.(map[string]any)
+		for method, raw := range methods {
+			node, _ := raw.(map[string]any)
+			id, _ := node["operationId"].(string)
+			responses, _ := node["responses"].(map[string]any)
+			operations = append(operations, parityOperation{
+				id: id, name: strings.ToUpper(method) + " " + path, method: strings.ToUpper(method),
+				target:    prefix + strings.ReplaceAll(path, "{id}", "0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"),
+				responses: responses,
+			})
+		}
+	}
+	if len(operations) == 0 {
+		t.Fatal("the spec documents no operations")
+	}
+	sort.Slice(operations, func(i, j int) bool { return operations[i].name < operations[j].name })
+	return operations
+}
+
+func assertParityBody(t *testing.T, doc testutil.OpenAPIDocument, operation parityOperation, status string, response *httptest.ResponseRecorder) {
+	t.Helper()
+	documented, ok := operation.responses[status].(map[string]any)
+	if !ok {
+		t.Errorf("%s answers %s, which the spec does not document", operation.name, status)
+		return
+	}
+	resolved, err := doc.Resolve(documented)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ := resolved["content"].(map[string]any)
+	media, _ := content["application/json"].(map[string]any)
+	schema, _ := media["schema"].(map[string]any)
+	if schema == nil {
+		t.Errorf("%s %s: the spec documents no JSON body", operation.name, status)
+		return
+	}
+	var body any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Errorf("%s %s: the body is not JSON: %s", operation.name, status, response.Body.String())
+		return
+	}
+	if problems := doc.Validate(body, schema, "$"); len(problems) > 0 {
+		t.Errorf("%s %s: the body breaks the spec:\n%s\n%s", operation.name, status, strings.Join(problems, "\n"), response.Body.String())
+	}
 }
 
 func toScopes(values []string) []apiauth.Scope {

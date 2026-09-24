@@ -2,71 +2,50 @@ openapi: 3.1.0
 info:
   title: Fiatless External API
   version: 1.0.0
-  summary: Chain-neutral wallet, ledger, and withdrawal API for backend integrations.
+  summary: Take crypto payments and send payouts from your own install.
   license:
     name: MIT
     identifier: MIT
   description: |
-    Fiatless v1 exposes one project-scoped API across Bitcoin, EVM/BSC,
-    TRON, Solana, and XRPL networks. The authenticated credential determines
-    the project. A request can never select or override a project with a path,
-    query parameter, header, or JSON property.
+    Give each customer an address, learn when they pay, and send payouts from
+    your treasury. One API covers Bitcoin, EVM chains, TRON, Solana and XRPL.
 
-    Monetary values are canonical decimal strings. JSON numbers and exponent
-    notation are never accepted for monetary fields. POST commands are durable,
-    idempotent, asynchronous operations and return `202 Accepted`; acceptance
-    does not mean that an address is ready or a transaction is broadcast.
+    Amounts are decimal strings in asset units, such as `"12.5"`. A JSON number
+    or exponent notation is refused. A call that creates something answers
+    `202`: the request is stored, and the address or payout is ready later.
 
-    USD reference rates are shared market data across projects and networks.
-    They do not change custody balances or withdrawal amounts, and they are
-    not binding payment quotes.
-
-    Credentials are durable deployment state. An operator can expire, rotate or
-    revoke one at any time, and the change takes effect on the next request —
-    there is no restart and no propagation delay, so a client must treat `401`
-    as final for that credential rather than as a transient failure.
-
-    The limit is charged to the authenticated key, so a request presenting an
-    unknown credential is refused as `401` and is not counted: this is a
-    fair-use limit between projects, not brute-force protection for credential
-    guessing, which belongs at the ingress.
-    Both ceilings are operator-configured and can change without notice, so
-    pace against the headers rather than against a hard-coded number.
-
-    This document is the target v1 contract. It is not a description of the
-    legacy chain-specific synchronous endpoints.
+    The install loads its API keys when it starts. A new or removed key takes
+    effect only after the operator restarts it.
 servers:
   - url: /api/v1
-    description: Relative to the deployment-specific API origin.
+    description: Relative to your install's API origin.
 security:
   - BearerAuth: []
 tags:
   - name: Catalog
-    description: Network and asset discovery.
+    description: Networks, assets and USD rates.
   - name: Wallets
-    description: Asynchronous project wallet allocation and wallet ledger reads.
+    description: Customer addresses, one per customer and network.
   - name: Balances
-    description: Project-scoped custody balances. Wallet-scoped balances do not exist in v1.
+    description: One balance per asset for the whole install.
   - name: Transactions
-    description: Canonical historical and live ledger transaction projections.
+    description: Payments, payouts and sweeps on chain.
   - name: Withdrawals
-    description: Durable asynchronous withdrawal intents.
+    description: Payouts from your treasury.
   - name: Webhooks
-    description: Signed event delivery to project-owned HTTPS endpoints.
+    description: Signed events sent to your HTTPS endpoints.
   - name: Operations
-    description: Operational telemetry for the deployment's own monitoring.
+    description: Monitoring for the operator.
 
 paths:
   /networks:
     get:
       operationId: listNetworks
       tags: [Catalog]
-      summary: List networks available to the authenticated project.
+      summary: List networks
       description: |
-        Returns the currently enabled concrete networks, including dynamically
-        configured EVM networks. V1 intentionally exposes only persisted
-        identity, display, explorer, and confirmation-policy fields; capability
-        and health projections are deferred until they have authoritative data.
+        Returns every network your install has turned on, EVM networks the
+        operator added included. Each one carries its confirmation policy.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -74,7 +53,7 @@ paths:
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':
-          description: A stable cursor page of networks.
+          description: One page of networks.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -95,14 +74,13 @@ paths:
     get:
       operationId: listAssets
       tags: [Catalog]
-      summary: List canonical assets.
+      summary: List assets
       description: |
-        Assets are scoped by concrete network. `asset_key` is unique only
-        inside its `network_id`; every native asset therefore has the key
-        `native`. Each capability is the fail-closed intersection of persisted
-        asset state and a process-local workflow snapshot. A registered,
-        activating, or database-enabled asset is not implicitly safe for money
-        movement when its worker was not composed.
+        Every asset belongs to one network. `asset_key` is unique only within
+        its `network_id`, so every native asset has the key `native`.
+
+        A capability is `true` only while the asset's state allows it and the
+        install runs that workflow for the asset.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -111,7 +89,7 @@ paths:
         - name: network_id
           in: query
           required: false
-          description: Concrete network UUID returned by `GET /networks`.
+          description: A network's `id` from `listNetworks`.
           schema:
             type: string
             format: uuid
@@ -122,7 +100,7 @@ paths:
             $ref: '#/components/schemas/AssetState'
       responses:
         '200':
-          description: A stable cursor page of assets.
+          description: One page of assets.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -143,32 +121,28 @@ paths:
     get:
       operationId: listRates
       tags: [Catalog]
-      summary: Read shared USD reference rates for configured coins.
+      summary: List USD rates
       description: |
-        Returns persisted provider observations and reference quality recomputed
-        at read time. No external provider request is made by this endpoint.
-        Rates identify logical coins, independent of network activation. Resolve
-        an asset's `coin_id` using `GET /assets`; a token symbol alone does not
-        establish economic identity.
+        Returns the stored USD rate of each coin, with the providers behind it.
+        This call never asks a provider. Find an asset's coin by its `coin_id`
+        from `listAssets`; a symbol alone does not say which coin it is.
 
-        An omitted filter selects every coin in the administrator-managed coin
-        registry, including coins without an available rate. There is no fixed
-        coin allowlist or pagination. `coin_codes` accepts one comma-separated
-        list of at most 100 unique configured codes. Empty values, unknown codes,
-        duplicate codes, repeated parameters and unknown parameters are rejected.
+        Without `coin_codes`, every configured coin is listed, including coins
+        with no rate. `coin_codes` takes up to 100 unique codes, comma-separated.
+        An empty, unknown or repeated code, a repeated parameter or an unknown
+        parameter is refused.
 
-        `collection_enabled: false` stops local collection, not reads: stored
-        observations still age and can become stale. Missing, stale or disputed
-        rates have a null price. A degraded price is display-only. Even a fresh
-        rate is only an eligible reference for a future quoting workflow; it is
-        not a locked exchange rate, executable offer or binding payment quote.
+        A missing, stale or disputed rate has a `null` price. A `degraded` price
+        is for display only. A rate is a reference, never a quote: it changes no
+        balance and no payout. Rates still go stale while `collection_enabled` is
+        `false`.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - name: coin_codes
           in: query
           required: false
-          description: Unique configured logical coin codes, comma-separated; omitted means every coin in the registry.
+          description: Unique configured coin codes, comma-separated; omit it for every coin.
           schema:
             type: array
             minItems: 1
@@ -181,7 +155,7 @@ paths:
           example: [btc, trx]
       responses:
         '200':
-          description: Shared USD reference rates with source evidence and collection status.
+          description: USD rates with their sources and the state of each provider.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -208,7 +182,7 @@ paths:
     post:
       operationId: setRateSourceState
       tags: [Catalog]
-      summary: Suspend or restore one (coin, provider) rate source.
+      summary: Set rate source state
       description: |
         Sets the enabled state of one mapped (coin, provider) pair. A suspended
         source is still collected and still appears in a rate's observations,
@@ -269,11 +243,9 @@ paths:
     get:
       operationId: listWallets
       tags: [Wallets]
-      summary: List project wallets.
+      summary: List customer addresses
       description: |
-        Returns only wallets owned by the credential-bound project. The
-        external ID is a project/business reference and can be combined with
-        network and status filters for deterministic lookup.
+        Filter by `external_id` and `network_id` to find one customer's address.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -299,7 +271,7 @@ paths:
             $ref: '#/components/schemas/WalletStatus'
       responses:
         '200':
-          description: Stable cursor page of project wallets.
+          description: One page of customer addresses.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -318,20 +290,15 @@ paths:
     post:
       operationId: createWallet
       tags: [Wallets]
-      summary: Queue a wallet allocation.
+      summary: Create customer address
       description: |
-        Atomically records an idempotency claim and a queued wallet allocation.
-        Address derivation and persistence occur in a PostgreSQL-leased worker
-        after this response. The returned `address` is therefore explicitly
-        `null` while queued. Poll `GET /wallets/{id}` for readiness.
+        Queues a new address for one customer on one network. It is ready after
+        `wallet.activated`. That event carries no address, so read it with
+        `getWallet`; until then `address` is `null`.
 
-        Historical-indexer enqueue is not wired to allocation yet, so
-        `history_sync.status` remains `pending` even after base-address
-        activation. The current runtime publisher admits only canonical EVM
-        native/ERC-20 workflows. Other standards fail closed until their full
-        allocation/activation pipelines publish authoritative capabilities.
-
-        Private keys, seeds, and derivation material are never returned.
+        Only assets listed in `asset_ids` are credited to the address. A second
+        address for the same `external_id` on a network answers `409` with
+        `resource_conflict`. Keys and seeds are never returned.
       x-required-scopes: [wallets:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -344,7 +311,7 @@ paths:
               $ref: '#/components/schemas/CreateWalletRequest'
       responses:
         '202':
-          description: Allocation durably queued, or an exact idempotent replay.
+          description: The address is queued, or this is a replay of the same request.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -396,17 +363,17 @@ paths:
     get:
       operationId: getWallet
       tags: [Wallets]
-      summary: Get a wallet allocation and history-sync state.
+      summary: Get customer address
       description: |
-        Polling companion for `POST /wallets`. A valid UUID owned by another
-        project is returned as `404`, not `403`, to avoid tenant enumeration.
+        Reads an address after `createWallet`. `address` is set once `status`
+        is `active`.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'
       responses:
         '200':
-          description: Current wallet allocation state.
+          description: The customer address as it is now.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -429,55 +396,31 @@ paths:
     get:
       operationId: listBalances
       tags: [Balances]
-      summary: Get the project's exact custody balances on one network.
+      summary: List balances
       description: |
-        Every value here is scoped to the authenticated PROJECT on the selected
-        network. There is no per-wallet balance in v1, and one was deliberately
-        removed: `GET /wallets/{id}/balances` used a wallet UUID as a network
-        selector while returning these same project numbers, so it promised a
-        per-address balance it never computed.
+        Returns one balance per asset on one network, for the whole install.
+        Payouts draw on these balances and leave from your treasury.
 
-        A per-wallet balance also cannot be built correctly. No hold in this
-        system names a deposit wallet — withdrawals and sweep fees reserve the
-        project account — so a wallet-scoped `confirmed` against a
-        project-scoped `held` is wrong in both directions at once: a single
-        in-flight withdrawal would zero the availability of every wallet, and
-        once that withdrawal settled an unswept wallet would report funds the
-        project no longer has. Holds are a project concept, so availability is
-        one too.
+        There is no balance per customer address: payouts and their fees are
+        held against the whole install, never one address. To follow one
+        address, call `listTransactions` with its `wallet_id`.
 
-        To reconcile a single wallet, list its receipts with
-        `GET /transactions?wallet_id=...`. Those are canonical per-transaction
-        records and cannot drift from the ledger the way a derived per-wallet
-        balance would.
-
-        Each asset row is derived in one PostgreSQL statement. Confirmed is
-        append-only credits minus debits, held is the sum of active durable
-        withdrawal reservations, and available is exactly confirmed minus
-        held. Released and consumed reservations are excluded. Reservations
-        are durable holds, not leases, so there is no expired status. Negative
-        confirmed or available values are returned without clamping. Assets
-        the project requested but never used are returned as zeroes, its
-        established accounts for the network are also included, and rows sort
-        by asset UUID ascending.
-
-        The response is complete, not paginated: the row count is the number of
-        assets admitted on that network. An unknown `network_id` returns 404. No
-        chain node, public indexer, signer, or floating-point conversion
-        participates in this read.
+        Every asset a customer address accepts, or the ledger holds, is listed,
+        with zeroes where nothing moved. Rows sort by `asset_id`; the list is
+        complete, not paged. This call reads only the ledger, never a node.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - name: network_id
           in: query
           required: true
-          description: Concrete network UUID returned by `GET /networks`.
+          description: A network's `id` from `listNetworks`; an unknown one answers `404`.
           schema:
             type: string
             format: uuid
       responses:
         '200':
-          description: Exact project custody balance projection for the selected network.
+          description: Every balance on the network.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -500,12 +443,11 @@ paths:
     get:
       operationId: listTransactions
       tags: [Transactions]
-      summary: List canonical project transactions.
+      summary: List transactions
       description: |
-        Historical indexer observations and live block-parser observations are
-        projected into one canonical list. The cursor is an opaque pagination
-        position; clients must not parse or modify it. Confirmation arithmetic
-        is server-calculated and identical to the transaction detail response.
+        Returns your install's transactions on chain, newest first: payments,
+        payouts and sweeps. Transactions found by history sync and by the live
+        scanner form one list. Confirmation progress matches `getTransaction`.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -532,6 +474,9 @@ paths:
         - name: source
           in: query
           required: false
+          description: |
+            `deposit` matches every transaction that moved money at a customer
+            address, sweeps included.
           schema:
             $ref: '#/components/schemas/TransactionSource'
         - name: status
@@ -572,7 +517,7 @@ paths:
             type: boolean
       responses:
         '200':
-          description: Reverse-chronological stable cursor page.
+          description: One page of transactions, newest first.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -595,17 +540,16 @@ paths:
     get:
       operationId: getTransaction
       tags: [Transactions]
-      summary: Get one canonical transaction.
+      summary: Get transaction
       description: |
-        Returns the same transaction and `confirmations` DTO used by the list
-        endpoint. A transaction outside the authenticated project returns 404.
+        Returns one transaction, in the same shape as `listTransactions`.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'
       responses:
         '200':
-          description: Current canonical transaction projection.
+          description: The transaction as it is now.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -628,17 +572,17 @@ paths:
     post:
       operationId: createWithdrawal
       tags: [Withdrawals]
-      summary: Queue a withdrawal intent.
+      summary: Create payout
       description: |
-        Persists a project-scoped withdrawal intent and outbox event. The HTTP
-        request validates and canonicalizes the chain destination but never
-        builds, signs, or broadcasts a chain transaction and never invokes a
-        legacy synchronous withdrawal handler. A future worker owns the
-        node-backed fee/reserve/token-account/trust-line preflights, signing,
-        broadcast, and reconciliation.
+        Queues a payout from your treasury. `202` means the payout is stored,
+        not sent: follow it with `getWithdrawal` or its `withdrawal.*` events.
 
-        `202 Accepted` means only that the intent is durable. Poll the returned
-        withdrawal resource to observe broadcast and confirmation state.
+        Your balance for the asset is `confirmed` minus `held` in
+        `listBalances`. A payout the balance does not cover fails at once with
+        `insufficient_balance`, and nothing is signed.
+
+        A payout the balance covers but the treasury cannot fund yet stays
+        `queued`, with `waiting_reason` set, until a sweep funds the treasury.
       x-required-scopes: [withdrawals:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -651,7 +595,7 @@ paths:
               $ref: '#/components/schemas/CreateWithdrawalRequest'
       responses:
         '202':
-          description: Withdrawal durably queued, or an exact idempotent replay.
+          description: The payout is queued, or this is a replay of the same request.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -679,6 +623,7 @@ paths:
                     fee_policy: normal
                     status: queued
                     last_settled_status: queued
+                    waiting_reason: null
                     chain_transaction_id: null
                     tx_hash: null
                     transaction: null
@@ -707,18 +652,17 @@ paths:
     get:
       operationId: getWithdrawal
       tags: [Withdrawals]
-      summary: Get a withdrawal and its confirmation progress.
+      summary: Get payout
       description: |
-        Returns the current durable intent, broadcast identifiers, safe failure
-        information, and the linked canonical transaction envelope when one is
-        available. A withdrawal owned by another project is returned as `404`.
+        Returns a payout with its status, its transaction once one is linked,
+        and why it failed or why it waits.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'
       responses:
         '200':
-          description: Current withdrawal state.
+          description: The payout as it is now.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -741,25 +685,19 @@ paths:
     post:
       operationId: registerWebhookEndpoint
       tags: [Webhooks]
-      summary: Register an HTTPS destination for signed event delivery.
+      summary: Register webhook endpoint
       description: |
-        Returns the endpoint's signing `secret`. This is the only response that
-        discloses it: it is derived, never stored, and cannot be read back.
-        Store it before handling the response.
+        Returns the endpoint and its signing `secret`. Only this call and
+        `rotateWebhookEndpointSecret` return a secret: the install derives it
+        and never stores it. Store it before you handle the response.
 
-        Registration is idempotent on the URL rather than on an
-        `Idempotency-Key`, because a stored idempotency response would put the
-        secret at rest. Re-registering a URL already registered by this project
-        returns `200` with the existing endpoint and its current secret, so a
-        client that lost the original response recovers without creating a
-        duplicate destination that would double every callback.
+        The same URL again answers `200` with the same endpoint and its current
+        secret, so a lost response is recoverable. The call takes no
+        `Idempotency-Key`, because a stored response would keep the secret.
 
-        The URL must be `https` with no embedded credentials and no fragment.
-        A deployment that configures no signing key answers `503`.
-
-        A project may hold at most 20 active endpoints; exceeding it answers
-        `409`. The quota is enforced by the database under a per-project lock,
-        so two concurrent registrations at the limit cannot both succeed.
+        The URL must be `https`, with no credentials and no fragment. An install
+        with no signing key answers `503`. At most 20 endpoints can be active;
+        one more answers `409`, even when two calls race.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -771,7 +709,7 @@ paths:
               $ref: '#/components/schemas/RegisterWebhookEndpointRequest'
       responses:
         '201':
-          description: Endpoint registered; body carries the signing secret.
+          description: The endpoint is registered; the body carries its signing secret.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -780,7 +718,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/WebhookEndpointWithSecret'
         '200':
-          description: URL was already registered; the existing endpoint is returned.
+          description: The URL was already registered; the same endpoint and its secret.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -802,27 +740,13 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/WebhooksUnavailable'
-      callbacks:
-        webhookDelivery:
-          '{$request.body#/url}':
-            post:
-              summary: The signed event envelope this endpoint receives.
-              requestBody:
-                required: true
-                content:
-                  application/json:
-                    schema:
-                      $ref: '#/components/schemas/WebhookEvent'
-              responses:
-                '2XX':
-                  description: Any 2xx response is treated as delivered.
     get:
       operationId: listWebhookEndpoints
       tags: [Webhooks]
-      summary: List this project's webhook endpoints.
+      summary: List webhook endpoints
       description: |
-        Never discloses a signing secret. Disabled endpoints remain listed with
-        their reason code so an operator can see why delivery stopped.
+        Never returns a secret. A disabled endpoint stays listed with its
+        `disabled_reason_code`.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -851,11 +775,11 @@ paths:
     post:
       operationId: disableWebhookEndpoint
       tags: [Webhooks]
-      summary: Stop delivering to an endpoint.
+      summary: Disable webhook endpoint
       description: |
-        Endpoints are never deleted, so the record of what was delivered to this
-        destination survives. Disabling is idempotent: repeating it succeeds and
-        preserves the originally recorded reason code.
+        Stops delivery to one endpoint. Endpoints are never deleted, so the
+        record of what was sent to them survives. Disabling again succeeds and
+        keeps the first reason code.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -868,7 +792,7 @@ paths:
               $ref: '#/components/schemas/DisableWebhookEndpointRequest'
       responses:
         '200':
-          description: Endpoint is disabled.
+          description: The endpoint is disabled.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -893,19 +817,18 @@ paths:
     post:
       operationId: rotateWebhookEndpointSecret
       tags: [Webhooks]
-      summary: Issue a new signing secret for an endpoint.
+      summary: Rotate endpoint secret
       description: |
-        The previous secret stops being produced immediately, so deploy the
-        returned secret before the next event is delivered. Rotation applies to
-        one endpoint; it does not affect any other destination. A disabled
-        endpoint cannot rotate and returns `409`.
+        Events are signed with the new secret at once, so deploy it before the
+        next event arrives. Only this endpoint changes. A disabled endpoint
+        answers `409`.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - $ref: '#/components/parameters/ResourceID'
       responses:
         '200':
-          description: New secret issued.
+          description: The endpoint with its new secret.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -913,6 +836,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebhookEndpointWithSecret'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -930,20 +855,17 @@ paths:
     get:
       operationId: listWebhookDeliveries
       tags: [Webhooks]
-      summary: Inspect delivery attempts and the dead-letter queue.
+      summary: List webhook deliveries
       description: |
-        One row per event per endpoint, newest first. Without this an integrator
-        that missed an event cannot tell "never dispatched" from "dispatched and
-        the endpoint refused it until the attempts ran out".
+        One row per event and endpoint, newest first. It tells an event never
+        sent apart from one your endpoint refused until the attempts ran out.
 
-        `status=failed` is the dead-letter queue: those deliveries exhausted
-        their bounded attempts and will never be retried on their own. Replay
-        them with `POST /webhook-deliveries/{id}/replay`.
+        `status=failed` is the dead-letter list: those deliveries used every
+        attempt and are never retried on their own. Replay one with
+        `replayWebhookDelivery`.
 
-        This is delivery evidence, not payload storage. The endpoint's response
-        body is never recorded — `last_status_code` and `last_error_code` are
-        the whole of what the receiver told us — and no signing material appears
-        here.
+        Your endpoint's response body is never stored: `last_status_code` and
+        `last_error_code` are all that is kept. No signing material appears.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -984,26 +906,17 @@ paths:
     post:
       operationId: replayWebhookDelivery
       tags: [Webhooks]
-      summary: Re-dispatch one dead-lettered delivery.
+      summary: Replay webhook delivery
       description: |
-        Queues the same event to the same endpoint again, as a NEW delivery at
-        the next `replay_generation`. The failed delivery it came from is left
-        exactly as it was, so the evidence of what went wrong survives the
-        retry.
+        Sends the same event to the same endpoint again, as a new delivery at
+        the next `replay_generation`. The failed delivery is left as it was.
 
-        Safe to invoke twice. The replay's identity is
-        (event, endpoint, source generation + 1), so a second call — a retried
-        request, two operators, two replicas — resolves to the delivery the
-        first call created, queues nothing further, and answers `200` with that
-        same delivery.
+        Calling it twice is safe: the second call answers `200` with the
+        delivery the first one created, and sends nothing more.
 
-        A delivery that already succeeded is refused with `409`, and so is a
-        chain whose replay already succeeded: replaying generation 0 after
-        generation 1 was delivered resolves to generation 1 and dispatches
-        nothing. Only a `failed` delivery can be replayed; `pending` and
-        `delivering` are still in flight and return `409`. A disabled endpoint
-        returns `409` as well — re-enable is not part of v1, register a new
-        destination instead.
+        Only a `failed` delivery can be replayed. A pending or delivered one
+        answers `409`, as does one whose replay was already delivered. A
+        disabled endpoint answers `409` too: register a new one instead.
       x-required-scopes: [webhooks:manage]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1011,8 +924,7 @@ paths:
       responses:
         '200':
           description: >-
-            The replay delivery, whether this call created it or a previous
-            identical call did.
+            The replay, whether this call created it or an earlier one did.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1039,17 +951,16 @@ paths:
     get:
       operationId: getMetrics
       tags: [Operations]
-      summary: Prometheus exposition of operational backlogs.
+      summary: Get metrics
       description: |
-        Text exposition (`text/plain; version=0.0.4`) of the deployment's
+        Text exposition (`text/plain; version=0.0.4`) of the install's
         backlogs and parked state machines: wallet and withdrawal counts by
         status, webhook delivery counts, unresolved reconciliation and reorg
         cases, unpublished outbox depth and age, and per-network scanner
         checkpoint freshness.
 
-        Deployment-wide, not project-scoped — the series describe the whole
-        installation. It is authenticated like every other route because those
-        counts reveal business volume; scrape it with a credential holding only
+        The series describe the whole install. The route needs a key because
+        those counts reveal business volume; scrape it with a key holding only
         `admin:metrics`.
 
         Responses are cached briefly, so a fast scrape interval does not turn
@@ -1088,31 +999,31 @@ components:
       scheme: bearer
       bearerFormat: Fiatless API key
       description: |
-        The secret API key. Its server-side identity supplies an immutable
-        project ID and explicit scopes. Never send a project selector.
+        Your secret API key. Its scopes decide which calls it can make.
 
   parameters:
     XRequestID:
       name: X-Request-ID
       in: header
       required: false
-      description: Optional caller correlation ID, echoed in every response.
+      description: |
+        Your ID for this call, echoed in the response. One longer than 128
+        characters, or with characters other than letters, digits, `.`, `_` and
+        `-`, is replaced with a generated one.
       schema:
         type: string
         minLength: 1
-        maxLength: 255
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._-]+$'
     IdempotencyKey:
       name: Idempotency-Key
       in: header
       required: true
       description: |
-        Non-secret caller-generated key, unique across all POST operations for
-        the credential-bound project. Repeating the same key with the same
-        canonical operation and body replays the stored status/body. Reusing it
-        for another operation or body returns `409 idempotency_key_conflict`.
-        The key is retained for 24 hours. At or after its database-clock expiry,
-        the namespace may be reused for a new request; this never alters the
-        resource created by the expired request.
+        Your key for this call, unique across every create call. The same key
+        with the same call and body returns the first response. With another
+        call or body it answers `409` with `idempotency_key_conflict`. The
+        install keeps a key for 24 hours; after that it is free again.
       schema:
         type: string
         minLength: 1
@@ -1123,12 +1034,9 @@ components:
       in: query
       required: false
       description: |
-        Position cursor returned by the preceding page as `page.next_cursor`.
-        It carries the keyset position of that page's last row and nothing
-        else; it does not expire and is not bound to the filters it was issued
-        under. Replay it with the same filters to continue; the bounded `limit`
-        may change between pages. A malformed cursor returns
-        `400 invalid_request`. Pass it back as received.
+        The previous page's `page.next_cursor`, passed back as received. Send
+        the same filters with it; `limit` may change between pages. A cursor
+        never expires. A malformed one answers `400` with `invalid_request`.
       schema:
         type: string
         minLength: 1
@@ -1137,7 +1045,7 @@ components:
       name: limit
       in: query
       required: false
-      description: Maximum resources to return.
+      description: The most rows to return.
       schema:
         type: integer
         minimum: 1
@@ -1147,32 +1055,33 @@ components:
       name: id
       in: path
       required: true
-      description: Non-zero UUID of the project-scoped resource.
+      description: The resource's `id`.
       schema:
         type: string
         format: uuid
 
   headers:
     XRequestID:
-      description: Correlation ID for logs, audit records, and support.
+      description: This call's ID, yours when valid, for logs and support.
       required: true
       schema:
         type: string
         minLength: 1
-        maxLength: 255
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._-]+$'
     IdempotentReplayed:
-      description: Present with value `true` only for a stored idempotent replay.
+      description: '`true` when the response is the stored first response to this key.'
       required: false
       schema:
         type: boolean
     WalletLocation:
-      description: Polling URL for the queued wallet allocation.
+      description: Where to read the queued customer address.
       required: true
       schema:
         type: string
         example: /api/v1/wallets/1080986a-b3b8-458c-a9cb-855f77f0189a
     WithdrawalLocation:
-      description: Polling URL for the queued withdrawal.
+      description: Where to read the queued payout.
       required: true
       schema:
         type: string
@@ -1180,8 +1089,8 @@ components:
   responses:
     BadRequest:
       description: |
-        Malformed input, unsupported field/query parameter, invalid cursor, or
-        missing `Idempotency-Key`. Stable codes are `invalid_request` and
+        A malformed value, an unknown field or query parameter, a bad cursor,
+        or no `Idempotency-Key`. The codes are `invalid_request` and
         `idempotency_key_required`.
       headers:
         X-Request-ID:
@@ -1191,7 +1100,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
     Unauthorized:
-      description: Missing or invalid Bearer credential.
+      description: No API key, or one the install does not know. The code is `authentication_required`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1206,9 +1115,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
     Forbidden:
-      description: |
-        Credential is valid but lacks the operation's explicit scope. The
-        stable code is `permission_denied`.
+      description: The key lacks the scope this call needs. The code is `permission_denied`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1217,7 +1124,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
     NotFound:
-      description: Resource does not exist or is outside the credential-bound project.
+      description: The resource does not exist. The code is `resource_not_found`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1227,9 +1134,9 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     Conflict:
       description: |
-        Idempotency conflict/in-progress state or incompatible resource state.
-        Stable codes are `idempotency_key_conflict`,
-        `idempotency_in_progress`, and `resource_conflict`.
+        The key was used for another request, or the resource's state refuses
+        the call. The codes are `idempotency_key_conflict` and
+        `resource_conflict`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1239,8 +1146,8 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     ChainRuleRejected:
       description: |
-        The asset is unavailable for the operation or the amount has unsupported
-        precision. Stable codes are `asset_unavailable` and
+        The asset cannot be used for this call, or the amount has more
+        precision than the asset. The codes are `asset_unavailable` and
         `invalid_amount_precision`.
       headers:
         X-Request-ID:
@@ -1250,7 +1157,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
     UnsupportedMediaType:
-      description: POST body is not sent as `application/json`; code `unsupported_media_type`.
+      description: The body was not sent as `application/json`. The code is `unsupported_media_type`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1260,8 +1167,8 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     WebhooksUnavailable:
       description: |
-        This deployment configures no webhook signing key, so no callback could
-        be authenticated. The stable code is `webhooks_unavailable`.
+        The install has no webhook signing key, so no event could be signed.
+        The code is `webhooks_unavailable`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1271,9 +1178,8 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     RatesUnavailable:
       description: |
-        Stored rates or provider state could not be read. The stable code is
-        `rates_unavailable`. This differs from a successful response containing
-        individual unavailable or stale coins.
+        Stored rates could not be read. The code is `rates_unavailable`. A coin
+        with no fresh rate is not this error: it comes back in a `200`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1282,7 +1188,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
     InternalError:
-      description: Safe internal error; implementation details remain server-side.
+      description: The install failed; the details stay in its logs. The code is `internal_error`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1296,8 +1202,8 @@ components:
       minLength: 1
       maxLength: 128
       description: |
-        Administrator-managed logical coin code, preserved exactly including case.
-        At most 128 UTF-8 bytes; no whitespace, control characters or commas.
+        A configured coin code, kept exactly as written, case included. At most
+        128 UTF-8 bytes, with no whitespace, control characters or commas.
       examples: [btc, trx, ltc]
 
     RateProvider:
@@ -1370,11 +1276,11 @@ components:
         source_count:
           type: integer
           minimum: 0
-          maximum: 3
+          maximum: 5
           description: Number of providers contributing to the returned price.
         sources:
           type: array
-          maxItems: 3
+          maxItems: 5
           uniqueItems: true
           items:
             $ref: '#/components/schemas/RateProvider'
@@ -1387,21 +1293,21 @@ components:
           type: [string, 'null']
           format: date-time
           description: |
-            Earliest contributing receipt/source expiry under deployment policy.
-            Null when there is no usable reference or display price. Averaging
+            When the oldest contributing observation expires under the install's
+            rate policy. Null when there is no usable price. Averaging
             observations never renews their age.
         observations:
           type: array
-          maxItems: 3
+          maxItems: 5
           items:
             $ref: '#/components/schemas/RateObservation'
           description: Latest valid stored observation per provider, including stale or outlying evidence.
         usable_for_quote:
           type: boolean
           description: |
-            True only for a fresh quorum reference. This does not create a payment
-            quote; a future workflow must separately fix its asset, amounts,
-            rounding policy and expiry. Always false for degraded or missing prices.
+            True only for a fresh price that two or more providers agree on. It
+            is still a reference, not a quote. Always false for a degraded or
+            missing price.
 
     RateProviderStatus:
       type: object
@@ -1517,7 +1423,7 @@ components:
             $ref: '#/components/schemas/RateSourceState'
         collection_enabled:
           type: boolean
-          description: Whether this replica is configured to collect; persisted rates remain readable when false.
+          description: Whether this install collects rates; stored rates stay readable when it does not.
         quote_currency:
           type: string
           const: USD
@@ -1558,7 +1464,7 @@ components:
         network:
           type: string
           minLength: 1
-          description: Persisted protocol network identifier such as `MAINNET`, `NILE`, or `SEPOLIA`.
+          description: The chain's own name for the network, such as `MAINNET`, `NILE` or `SEPOLIA`.
         explorer_url:
           type: string
           description: Configured explorer base URL; it can be empty when none is configured.
@@ -1659,14 +1565,14 @@ components:
         coin_id:
           type: string
           format: uuid
-          description: Stable logical coin identity shared by deployments on different networks.
+          description: The coin this asset is, shared by its assets on other networks.
         network_id:
           type: string
           format: uuid
         asset_key:
           type: string
           minLength: 1
-          description: Canonical key unique within network_id, never globally.
+          description: Unique within `network_id`, never across networks.
           examples:
             - native
             - evm:erc20:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
@@ -1714,7 +1620,7 @@ components:
         verification:
           type: object
           additionalProperties: true
-          description: Persisted safe verification projection for this exact asset state.
+          description: How this asset was verified, as recorded for its current state.
         created_at:
           type: string
           format: date-time
@@ -1723,17 +1629,15 @@ components:
       type: object
       additionalProperties: true
       description: |
-        Persisted canonical on-chain identity object. Its exact keys are selected
-        by `standard`; consumers should treat unknown compatible keys as forward
-        additions and use `asset_key` as the stable selector.
+        The asset's identity on chain. Its keys depend on `standard`: ignore
+        keys you do not know, and select assets by `asset_key`.
 
     AssetCapabilities:
       type: object
       additionalProperties: false
       description: |
-        Effective operation admission: persisted lifecycle/capability AND the
-        immutable workflow snapshot composed by this process. Missing runtime
-        coverage is represented as false.
+        What the asset can be used for now. A capability is `true` only while
+        the asset's state allows it and the install runs that workflow.
       required:
         - deposit
         - withdraw
@@ -1770,21 +1674,20 @@ components:
           type: string
           minLength: 1
           maxLength: 255
-          description: Business reference unique within the credential-bound project and network.
+          description: Your reference for the customer, unique per network.
         address_type:
           anyOf:
             - $ref: '#/components/schemas/AddressType'
             - type: 'null'
-          description: Optional exact runtime manager capability; omission selects that configured type.
+          description: The address type the network's install runs; omit it to take that type.
         asset_ids:
           type: array
           uniqueItems: true
           minItems: 1
           maxItems: 100
           description: |
-            Deposit-capable assets whose current allowlist revisions are pinned
-            to the allocation. At least one exact asset is required. Runtime
-            workflow coverage and persisted state must both allow deposit.
+            The assets this address accepts; only these are credited. Each must
+            have `capabilities.deposit` set on this network.
           items:
             type: string
             format: uuid
@@ -1836,14 +1739,14 @@ components:
           $ref: '#/components/schemas/WalletStatus'
         address:
           type: [string, 'null']
-          description: Null until allocation reaches active.
+          description: Null until `status` is `active`.
         address_type:
           allOf:
             - $ref: '#/components/schemas/AddressType'
-          description: Actual allocated type when known; otherwise the normalized requested/default type.
+          description: The address's type once allocated; until then the type requested, or the network's default.
         routing_tag:
           type: [string, 'null']
-          description: Chain routing identifier such as an XRPL destination tag, when assigned.
+          description: Always null. Every customer gets an address of their own, so no tag is assigned.
         asset_ids:
           type: array
           uniqueItems: true
@@ -1899,36 +1802,37 @@ components:
         network_id:
           type: string
           format: uuid
-          description: Concrete network these balances are held on.
+          description: The network this balance is on.
         asset_id:
           type: string
           format: uuid
-          description: Canonical chain asset UUID within network_id.
+          description: The asset, within `network_id`.
         confirmed:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
           description: >-
-            The project account's confirmed position on this network: every
-            credit minus every debit across all of the project's custody. It is
-            not any single wallet's position.
+            Confirmed money in minus money out, for the whole install: every
+            customer address and the treasury together.
         held:
           allOf:
             - $ref: '#/components/schemas/ExactAmountString'
-          description: >-
-            Sum of the project account's active durable reservations only;
-            always non-negative. No hold in this system names a single deposit
-            wallet, which is why balances are project scoped.
+          description: Held by payouts and sweep fees in progress.
         available:
           allOf:
-            - $ref: '#/components/schemas/SignedExactAmountString'
+            - $ref: '#/components/schemas/ExactAmountString'
           description: >-
-            Exact confirmed minus held value while spendable. It is returned as
-            exact zero when the account is frozen or closed, including an
-            unresolved outbound canonical-reorg fence; confirmed and held remain
-            visible for reconciliation.
+            What payouts can use: `confirmed` minus `held`. For native XRP and
+            SOL it also leaves out what the treasury must keep: the XRPL
+            treasury's observed account reserve, or Solana's 890,880-lamport
+            rent-exempt minimum. `0` while `spendable` is `false`.
         spendable:
           type: boolean
-          description: False whenever the project asset account is not active or has an unresolved canonical-reorg fence.
+          description: >-
+            `false` while payouts cannot draw on this balance: before its first
+            confirmed movement, while a reorganisation undoes a payout, while an
+            EVM network's scanner is behind, or while `confirmed` minus `held`
+            is below the treasury's floor. On XRPL it is also `false` until the
+            treasury's reserve has been observed.
 
     ProjectBalances:
       type: object
@@ -1938,12 +1842,10 @@ components:
         network_id:
           type: string
           format: uuid
-          description: The network the balances were requested for.
+          description: The network you asked for.
         balances:
           type: array
-          description: >-
-            Complete for the network, not a page. Deterministically ordered by
-            asset_id ascending.
+          description: Every balance on the network, sorted by `asset_id`; not a page.
           items:
             $ref: '#/components/schemas/ProjectBalance'
 
@@ -1955,34 +1857,22 @@ components:
         asset_id:
           type: string
           format: uuid
-          description: Canonical chain asset UUID within the transaction's network_id.
+          description: The asset, within the transaction's `network_id`.
         amount:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
           description: >-
-            Signed net delta for this asset across the project's custody.
-            POSITIVE CREDITS THE PROJECT, NEGATIVE DEBITS IT: a deposit reads
-            positive and an ordinary withdrawal reads negative.
+            The signed change to your install's funds in this asset: positive
+            credits the install, negative debits it. A payment reads positive,
+            a payout negative.
 
-            An INTERNAL TRANSFER — a sweep of a deposit wallet into the
-            project's own treasury, or a payout from that treasury into the
-            project's own deposit wallet — is counted once rather than once as a
-            debit and once as a credit, because nothing left the project. On an
-            account-model chain it reads exactly `0`. On a UTXO chain the miner
-            fee is implicit in the movement itself rather than a separate fee
-            record, so it reads the negative of that fee.
+            A move between your own addresses, such as a sweep into the
+            treasury, nets out. On an account-model chain it reads `0`; on a
+            UTXO chain it reads minus the miner fee.
 
-            Summing this column over a page never double counts, and it moves
-            `/balances` by the same amount — with one deliberate exclusion. A
-            network fee recorded as its own effect is not movement here; it is
-            reported per transaction as `fee`. So the change in a project's
-            confirmed balance is the summed amounts MINUS the network fees the
-            project itself paid, and a sweep whose gas came out of the swept
-            wallet still reads `0` in this column. `fee` is the whole
-            transaction's chain fee and does not name its payer, so a page
-            mixing deposits (whose fee a stranger paid) with sweeps and
-            withdrawals (whose fee the project paid) cannot be closed against
-            `/balances` from this field alone.
+            A network fee recorded on its own is not in `amount`; it is `fee`.
+            Summed over a page, `amount` moves `confirmed` by the same total,
+            less the fees your install paid. `fee` does not say who paid it.
 
     TransactionSource:
       type: string
@@ -2026,28 +1916,15 @@ components:
         amounts:
           type: array
           description: >-
-            What this transaction moved for the authenticated project, one
-            signed row per asset, ordered by asset_id ascending.
+            What this transaction moved for your install, one signed row per
+            asset, sorted by `asset_id`. It covers your customer addresses, plus
+            the treasury's side of a sweep or payout, by the same rule as the
+            ledger behind `listBalances`.
 
-            It sums every part of that project's custody the transaction
-            touched, using the same ownership rule the ledger behind `/balances`
-            posts from. Deposit-wallet movement comes from the canonical effects
-            attributed to wallets the project owns, and is present from detection
-            onward, so a pending deposit already reports its amount. The
-            counterparty side of a sweep comes from that sweep's own settlement
-            provenance — the treasury is a signer address and never a deposit
-            wallet, so without it a sweep would report the debit out of the
-            deposit wallet and nothing to match it. Treasury movement on a
-            withdrawal comes from the durable intent this transaction executed,
-            for the same reason: an ordinary withdrawal has no deposit-wallet
-            effect at all and would otherwise report nothing.
-
-            Never a counterparty's leg and never another project's leg on the
-            same transaction. The network fee is not included here; it is
-            reported separately as `fee`. Reverted transactions, orphaned
-            events, and failed withdrawals whose principal was released
-            contribute nothing. Empty when the transaction moved nothing the
-            project owns.
+            A payment shows its amount from detection on. The network fee is
+            not included; see `fee`. A reverted transaction, or a failed payout
+            whose amount was released, adds nothing. Empty when nothing your
+            install owns moved.
           items:
             $ref: '#/components/schemas/TransactionAmount'
         sources:
@@ -2055,10 +1932,9 @@ components:
           minItems: 1
           uniqueItems: true
           description: >-
-            All project-scoped roles for this chain transaction, ordered as
-            deposit, withdrawal, sweep, then manual. A transaction may have
-            more than one role, for example an outbound payment into another
-            project-owned deposit wallet.
+            Every role this transaction plays for your install, in the order
+            deposit, withdrawal, sweep, manual. A payout into one of your own
+            customer addresses has two.
           items:
             $ref: '#/components/schemas/TransactionSource'
         status:
@@ -2073,10 +1949,10 @@ components:
           oneOf:
             - $ref: '#/components/schemas/ExactAmountString'
             - type: 'null'
-          description: Canonical parsed chain fee when it is representable.
+          description: The transaction's network fee, when it can be read as an amount.
         raw_fee:
           type: [string, 'null']
-          description: Lossless source fee representation when no canonical amount is available.
+          description: The fee as the chain reports it, when it cannot be read as an amount.
         sender_address:
           type: [string, 'null']
         recipient_address:
@@ -2117,7 +1993,7 @@ components:
           description: Block height, Solana slot, or XRPL ledger index.
         hash:
           type: [string, 'null']
-          description: Canonical inclusion block/ledger hash when available.
+          description: The hash of the block or ledger that holds the transaction, when known.
 
     CreateWithdrawalRequest:
       type: object
@@ -2129,7 +2005,7 @@ components:
         asset_id:
           type: string
           format: uuid
-          description: Selects both the exact asset identity and concrete network; no network_id is accepted.
+          description: The asset to pay, which also picks the network; there is no `network_id`.
         destination:
           $ref: '#/components/schemas/WithdrawalDestinationRequest'
         amount:
@@ -2140,7 +2016,7 @@ components:
     WithdrawalSource:
       type: string
       enum: [treasury]
-      description: V1 broadcasts only from the project's configured treasury/custody source.
+      description: Every payout leaves from your treasury.
 
     FeePolicy:
       type: string
@@ -2156,36 +2032,30 @@ components:
           enum: [address, wallet_owner]
           default: address
           description: |
-            Use address for Bitcoin/EVM/TRON/XRPL and ordinary Solana native
-            transfers, and wallet_owner for a Solana token withdrawal.
-
-            V1 destinations are always OWNER addresses. token_account is not
-            accepted: a Solana token transfer names the associated token account
-            derived from (owner, mint), and treating an address that is already a
-            derived token account as an owner seed would derive a different
-            account and send the tokens somewhere nobody asked for.
+            `wallet_owner` for a Solana token payout, `address` for everything
+            else. Send an owner's address, never a token account: the token
+            account is derived from the owner.
         address:
           type: string
           minLength: 1
           maxLength: 512
           description: |
-            Validated and canonicalized before idempotency hashing and again in
-            the command transaction. V1 accepts network-correct Bitcoin P2PKH,
-            P2SH, Bech32/P2WPKH and P2TR; strict EIP-55 Ethereum/BSC/dynamic-EVM;
-            canonical TRON Base58Check; canonical 32-byte Solana keys; and XRPL
-            classic addresses. Known zero/System-Program destinations are
-            rejected. For a Solana token withdrawal this is the wallet OWNER; the
-            associated token account is derived from it, and its program, mint,
-            token owner, initialization and frozen state are checked against the
-            cluster before signing.
+            The receiver's address, in the network's own format: Bitcoin P2PKH,
+            P2SH, Bech32 or P2TR; EIP-55 checksummed on EVM chains; TRON
+            Base58Check; a Solana public key; an XRPL classic address. Known
+            burn addresses are refused. Two spellings of one address are the
+            same request.
+
+            For a Solana token payout, send the owner's address. Its token
+            account is derived and checked on chain before signing.
         tag:
           type: [integer, 'null']
           minimum: 0
           maximum: 4294967295
-          description: Unsigned 32-bit XRPL destination tag when required.
+          description: The XRPL destination tag, when the receiver needs one.
         memo:
-          type: 'null'
-          description: Must be null in this v1 slice; chain-specific memo encoding is not implemented.
+          type: [string, 'null']
+          description: Refused unless null; no network takes a memo yet.
 
     WithdrawalDestination:
       type: object
@@ -2210,7 +2080,9 @@ components:
 
     WithdrawalStatus:
       type: string
-      description: Effective public status, including the fail-closed canonical-reorg overlay.
+      description: >-
+        The payout's status. While a reorganisation undoes its transaction it
+        reads `reconciliation_required`.
       enum:
         - queued
         - signing
@@ -2218,13 +2090,11 @@ components:
         - confirming
         - confirmed
         - failed
-        - cancelled
         - reconciliation_required
-        - operator_attention
 
     SettledWithdrawalStatus:
       type: string
-      description: Immutable status persisted on the withdrawal row before applying any canonical-reorg overlay.
+      description: The payout's own status, under any `reconciliation_required`.
       enum:
         - queued
         - signing
@@ -2232,11 +2102,21 @@ components:
         - confirming
         - confirmed
         - failed
-        - cancelled
+
+    WithdrawalWaitingReason:
+      type: string
+      enum: [treasury_underfunded]
+      description: >-
+        `treasury_underfunded`: your balance covers the payout, but the treasury
+        cannot fund it yet. It stays `queued` until a sweep funds the treasury.
 
     Withdrawal:
       type: object
       additionalProperties: false
+      description: >-
+        A payout from your treasury. One your balance covers but the treasury
+        cannot fund yet stays `queued`, with `waiting_reason` set, until a sweep
+        funds the treasury.
       required:
         - id
         - network_id
@@ -2247,6 +2127,7 @@ components:
         - fee_policy
         - status
         - last_settled_status
+        - waiting_reason
         - chain_transaction_id
         - tx_hash
         - transaction
@@ -2261,7 +2142,7 @@ components:
         network_id:
           type: string
           format: uuid
-          description: Derived from asset_id; never request-selected.
+          description: The network of `asset_id`.
         source:
           $ref: '#/components/schemas/WithdrawalSource'
         asset_id:
@@ -2277,18 +2158,23 @@ components:
           $ref: '#/components/schemas/WithdrawalStatus'
         last_settled_status:
           $ref: '#/components/schemas/SettledWithdrawalStatus'
+        waiting_reason:
+          oneOf:
+            - $ref: '#/components/schemas/WithdrawalWaitingReason'
+            - type: 'null'
+          description: Why a `queued` payout waits; null when nothing holds it back.
         chain_transaction_id:
           type: [string, 'null']
           format: uuid
-          description: Canonical transaction resource UUID after linking.
+          description: The `id` of the payout's transaction, once linked.
         tx_hash:
           type: [string, 'null']
-          description: Chain transaction hash after broadcast/linking.
+          description: The transaction hash, once sent.
         transaction:
           oneOf:
             - $ref: '#/components/schemas/Transaction'
             - type: 'null'
-          description: Same lossless transaction envelope as the transaction endpoints when linked.
+          description: The linked transaction, as `getTransaction` returns it.
         failure:
           oneOf:
             - $ref: '#/components/schemas/AsyncFailure'
@@ -2325,11 +2211,11 @@ components:
 
     PositiveExactAmountString:
       type: string
-      pattern: '^(?=.*[1-9])(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$'
+      pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
       description: |
-        Exact input greater than zero. Input scale is accepted, including
-        `125.500000`; JSON numbers and exponent notation are invalid. The
-        service normalizes the value before request hashing and output.
+        A decimal string greater than zero. Trailing zeroes are accepted, as in
+        `125.500000`, and dropped: the payout stores and returns `125.5`. JSON
+        numbers and exponent notation are refused.
       examples: ['1', '0.000001', '125.500000']
 
     ConfirmationMode:
@@ -2469,7 +2355,7 @@ components:
         message:
           type: string
           minLength: 1
-          description: Safe public message with no provider response, secret, or stack trace.
+          description: A message for people; never a provider's response, a secret or a stack trace.
         retryable:
           type: boolean
 
@@ -2484,11 +2370,25 @@ components:
         - resource_conflict
         - idempotency_key_required
         - idempotency_key_conflict
-        - idempotency_in_progress
         - asset_unavailable
         - invalid_amount_precision
         - permission_denied
         - rates_unavailable
+        - webhooks_unavailable
+      x-enum-descriptions:
+        internal_error: The install failed; retry later, and give the operator the `request_id`.
+        authentication_required: The key is missing or unknown; send a key the operator issued.
+        invalid_request: A field, query parameter or cursor is malformed or unknown; fix the request.
+        unsupported_media_type: The body was not sent as JSON; send it with `Content-Type` set to `application/json`.
+        resource_not_found: Nothing has this id; check it.
+        resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`.
+        idempotency_key_required: The call has no `Idempotency-Key`; send one.
+        idempotency_key_conflict: The key was used for another call or body; use a new key.
+        asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
+        invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
+        permission_denied: The key lacks the scope this call needs; ask the operator for one.
+        rates_unavailable: Stored rates could not be read; retry later.
+        webhooks_unavailable: The install has no webhook signing key; ask the operator to set one.
 
     ErrorBody:
       type: object
@@ -2500,7 +2400,7 @@ components:
         message:
           type: string
           minLength: 1
-          description: Safe human-readable summary; clients branch on code, not message.
+          description: For people. Branch on `code`, never on `message`.
 
     WebhookEndpointStatus:
       type: string
@@ -2536,9 +2436,7 @@ components:
         secret_version:
           type: integer
           minimum: 1
-          description: |
-            Increments on rotation. Present so an integrator running two secrets
-            during a rollout can tell which one signed a request.
+          description: Goes up by one on each rotation.
         disabled_reason_code:
           oneOf:
             - type: string
@@ -2551,19 +2449,56 @@ components:
           type: string
           format: date-time
 
+    # WebhookEndpoint plus secret, one closed object: an allOf of a closed schema admits no secret.
     WebhookEndpointWithSecret:
-      allOf:
-        - $ref: '#/components/schemas/WebhookEndpoint'
-        - type: object
-          required: [secret]
-          properties:
-            secret:
-              type: string
-              pattern: '^whsec_[0-9a-f]{64}$'
-              description: |
-                Disclosed only by registration and rotation. It is derived from
-                deployment key material and is never stored, so it cannot be
-                recovered from any other endpoint.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - url
+        - description
+        - status
+        - secret_version
+        - disabled_reason_code
+        - created_at
+        - updated_at
+        - secret
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+          description: Always `https`.
+        description:
+          oneOf:
+            - type: string
+              maxLength: 255
+            - type: 'null'
+        status:
+          $ref: '#/components/schemas/WebhookEndpointStatus'
+        secret_version:
+          type: integer
+          minimum: 1
+          description: Goes up by one on each rotation.
+        disabled_reason_code:
+          oneOf:
+            - type: string
+              pattern: '^[a-z][a-z0-9_]{0,99}$'
+            - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        secret:
+          type: string
+          pattern: '^whsec_[0-9a-f]{64}$'
+          description: |
+            Signs every event sent to this endpoint. Only registration and
+            rotation return it: the install derives it and never stores it.
 
     WebhookEndpointPage:
       type: object
@@ -2581,8 +2516,8 @@ components:
       type: string
       enum: [pending, delivering, delivered, failed]
       description: >-
-        `failed` is terminal and is the dead-letter queue; every other value is
-        still in flight.
+        `delivered` and `failed` are final. `failed` is the dead-letter list:
+        those deliveries are never retried on their own.
 
     WebhookDelivery:
       type: object
@@ -2617,8 +2552,8 @@ components:
           type: string
           format: uuid
           description: >-
-            The outbox event delivered. One event has one delivery per endpoint
-            per replay generation.
+            The event sent. An event has one delivery per endpoint and
+            `replay_generation`.
         event_type:
           type: string
         status:
@@ -2629,20 +2564,20 @@ components:
         max_attempts:
           type: integer
           minimum: 1
-          description: Bounded; reaching it dead-letters the delivery.
+          description: Reaching it moves the delivery to `failed`.
         last_status_code:
           oneOf:
             - type: integer
               minimum: 100
               maximum: 599
             - type: 'null'
-          description: The receiver's last HTTP status. Its body is never stored.
+          description: Your endpoint's last HTTP status. Its body is never stored.
         last_error_code:
           oneOf:
             - type: string
               pattern: '^[a-z][a-z0-9_]{0,99}$'
             - type: 'null'
-          description: Bounded safe code, never free text derived from a response body.
+          description: A short code for the last failure, never text from a response body.
         last_attempt_at:
           oneOf:
             - type: string
@@ -2653,7 +2588,7 @@ components:
             - type: string
               format: date-time
             - type: 'null'
-          description: Set only while pending; retries use capped exponential backoff.
+          description: Set only while `pending`; each retry waits twice as long as the last.
         delivered_at:
           oneOf:
             - type: string
@@ -2668,14 +2603,14 @@ components:
           type: integer
           minimum: 0
           description: >-
-            `0` for the delivery fan-out created; `N` for the Nth manual replay
-            of the same event to the same endpoint.
+            `0` for the first delivery; `N` for the Nth replay of the same event
+            to the same endpoint.
         replayed_from_delivery_id:
           oneOf:
             - type: string
               format: uuid
             - type: 'null'
-          description: The delivery this replay was requested from; that row is never modified.
+          description: The delivery this replay came from, which is never changed.
         occurred_at:
           type: string
           format: date-time
@@ -2710,10 +2645,9 @@ components:
           maxLength: 2048
           pattern: '^https://'
           description: |
-            Must be `https`, carry no embedded credentials, and have no
-            fragment. In any shared deployment it must also resolve to a
-            publicly routable address: delivery uses a transport that refuses
-            private address space, so an internal URL is never reached.
+            Must be `https`, with no credentials and no fragment. It must reach
+            a public address: delivery refuses private address space, except on
+            a test install set up for local development.
         description:
           type: string
           maxLength: 255
@@ -2726,113 +2660,8 @@ components:
           type: string
           pattern: '^[a-z][a-z0-9_]{0,99}$'
           description: |
-            Operator vocabulary, not free text; it is stored and shown back.
+            A short code, stored and shown back as `disabled_reason_code`.
             Defaults to `disabled_by_operator`.
-
-    WebhookEvent:
-      type: object
-      additionalProperties: false
-      required:
-        - id
-        - type
-        - aggregate_type
-        - aggregate_id
-        - schema_version
-        - occurred_at
-        - data
-      description: |
-        The JSON body POSTed to a registered endpoint.
-
-        Delivery is at-least-once and unordered: the same `id` may arrive more
-        than once, and a retry of an older event may arrive after a newer one.
-        Treat `id` as the deduplication key and reconcile against the API rather
-        than assuming arrival order.
-
-        Verify before trusting. Read `X-Fiatless-Signature`, which has the form
-        `t=<unix-seconds>,w=<window-seconds>,v1=<hex>`. Compute
-        `HMAC_SHA256(secret, "<t>.<w>." + raw_request_body)` over the exact bytes
-        received — not a re-serialized copy — and compare in constant time.
-
-        Then enforce freshness: reject the delivery unless
-        `abs(your_clock_now - t) <= w`. `w` is currently 300 seconds. It travels
-        inside the signature and is covered by the MAC, so you need no
-        configuration to know the window and an attacker holding a captured
-        request cannot widen it — editing `w` invalidates `v1`. The comparison is
-        symmetric so a clock a little ahead of ours does not reject everything.
-
-        Freshness is not deduplication. Delivery is at-least-once: a retry is
-        signed afresh at the moment it is sent, so it is legitimately fresh and
-        must be deduplicated on the envelope `id`, never on the signature.
-
-        Respond `2xx` once the event is durably recorded on your side. Any other
-        status is retried with exponential backoff up to 12 attempts; `410 Gone`
-        stops retries permanently for that delivery.
-
-        ## Withdrawal lifecycle events
-
-        `aggregate_type` is `withdrawal` and `aggregate_id` is the withdrawal id.
-        Every status transition emits exactly one event, written in the same
-        database transaction as the transition itself, on every chain:
-
-        | `type` | Meaning |
-        |---|---|
-        | `withdrawal.queued` | Accepted and waiting for its lane. |
-        | `withdrawal.signing` | A worker holds the signing lease. |
-        | `withdrawal.broadcast` | Signed and accepted by a node. |
-        | `withdrawal.confirming` | Seen on chain, below the confirmation policy. |
-        | `withdrawal.confirmed` | Terminal. The payment settled. |
-        | `withdrawal.failed` | Terminal. See `failure_code`. |
-        | `withdrawal.attempts_exhausted` | Terminal. Every delivery attempt was spent and nothing was sent; no retry will follow. |
-        | `withdrawal.reorg_detected` | The settled inclusion was reorganised out; the outcome is being re-established. |
-        | `withdrawal.reconfirmed`, `withdrawal.refailed`, `withdrawal.reorg_resolved` | The outcome after a reorg. |
-
-        A terminal failure emits `withdrawal.failed` **or**
-        `withdrawal.attempts_exhausted`, never both.
-
-        `data` carries the withdrawal id, `network_id`, the `status`, the
-        `transaction_id`, `tx_hash` and `failure_code` once they exist, and
-        `amounts` — the same array the deposit-side `transaction.confirmed`
-        event uses, with exact decimal strings. The amount and asset appear
-        there and nowhere else in the payload.
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Stable event identity; the deduplication key.
-        type:
-          type: string
-          minLength: 1
-        aggregate_type:
-          type: string
-          minLength: 1
-        aggregate_id:
-          type: string
-          minLength: 1
-        schema_version:
-          type: integer
-          minimum: 1
-        occurred_at:
-          type: string
-          format: date-time
-        data:
-          type: object
-          description: Event-type-specific payload.
-      examples:
-        - id: 9f1a2b3c-4d5e-4f60-8a71-b2c3d4e5f607
-          type: withdrawal.confirmed
-          aggregate_type: withdrawal
-          aggregate_id: 3f1b0c6e-2a44-4f0b-9c31-7d2e5a8b1c90
-          schema_version: 1
-          occurred_at: '2026-07-28T11:04:52.118Z'
-          data:
-            withdrawal_id: 3f1b0c6e-2a44-4f0b-9c31-7d2e5a8b1c90
-            network_id: 5c2f9a10-6b3d-4e21-9f88-0a1b2c3d4e5f
-            status: confirmed
-            transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
-            tx_hash: '0x9c1f...'
-            amounts:
-              - chain_asset_id: 4ca26265-dd1d-57bd-892d-95cb45bf9a25
-                amount: '12.5'
 
     ErrorEnvelope:
       type: object
@@ -2844,7 +2673,9 @@ components:
         request_id:
           type: string
           minLength: 1
-          maxLength: 255
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+          description: The same ID as the `X-Request-ID` response header.
       examples:
         - error:
             code: invalid_request

@@ -78,13 +78,15 @@ func (h *RatesHandler) ListRates(w http.ResponseWriter, r *http.Request) error {
 	if sources == nil {
 		sources = []rates.SourceState{}
 	}
-	return writeJSON(w, http.StatusOK, struct {
-		Data              []rates.Rate           `json:"data"`
-		Providers         []rates.ProviderStatus `json:"providers"`
-		Sources           []rates.SourceState    `json:"sources"`
-		CollectionEnabled bool                   `json:"collection_enabled"`
-		QuoteCurrency     string                 `json:"quote_currency"`
-	}{data, providers, sources, h.enabled, "USD"})
+	return writeJSON(w, http.StatusOK, ratesResponse{data, providers, sources, h.enabled, "USD"})
+}
+
+type ratesResponse struct {
+	Data              []rates.Rate           `json:"data"`
+	Providers         []rates.ProviderStatus `json:"providers"`
+	Sources           []rates.SourceState    `json:"sources"`
+	CollectionEnabled bool                   `json:"collection_enabled"`
+	QuoteCurrency     string                 `json:"quote_currency"`
 }
 
 type setRateSourceRequest struct {

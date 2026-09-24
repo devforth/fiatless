@@ -222,54 +222,124 @@ func TestPublicAPIRegisterMountsOnlyApprovedSlice(t *testing.T) {
 }
 
 // Order matters: the withdrawal flow must read the destination descriptor before it queues.
+// Every body is checked against the spec; the store builds 202 bodies, so TestStoreBuiltBodiesMatchTheSpec checks those.
 func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 	resourceID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000004")
 	now := time.Date(2026, time.July, 12, 10, 0, 0, 0, time.UTC)
+	decimals := 8
 
 	tests := []struct {
-		name       string
-		methodName string
-		preMethod  string
-		handler    func(*Handler) apiHandler
-		request    func() *http.Request
-		wantStatus int
+		name        string
+		operationID string
+		methodName  string
+		preMethod   string
+		created     bool
+		handler     func(*Handler) apiHandler
+		request     func() *http.Request
+		wantStatus  int
 	}{
-		{name: "networks", methodName: "ListNetworks", handler: func(h *Handler) apiHandler { return h.ListNetworks }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil) }, wantStatus: http.StatusOK},
-		{name: "assets", methodName: "ListAssets", handler: func(h *Handler) apiHandler { return h.ListAssets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/assets", nil) }, wantStatus: http.StatusOK},
-		{name: "create wallet", methodName: "CreateQueuedDepositWallet", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
+		{name: "networks", operationID: "listNetworks", methodName: "ListNetworks", handler: func(h *Handler) apiHandler { return h.ListNetworks }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil) }, wantStatus: http.StatusOK},
+		{name: "assets", operationID: "listAssets", methodName: "ListAssets", handler: func(h *Handler) apiHandler { return h.ListAssets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/assets", nil) }, wantStatus: http.StatusOK},
+		{name: "create wallet", operationID: "createWallet", methodName: "CreateQueuedDepositWallet", handler: func(h *Handler) apiHandler { return h.CreateWallet }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/wallets", fmt.Sprintf(`{"network_id":%q,"external_id":"order-1","asset_ids":[%q]}`, networkID, assetID), true)
 		}, wantStatus: http.StatusAccepted},
-		{name: "list wallets", methodName: "ListDepositWallets", handler: func(h *Handler) apiHandler { return h.ListWallets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/wallets", nil) }, wantStatus: http.StatusOK},
-		{name: "get wallet", methodName: "GetDepositWallet", handler: func(h *Handler) apiHandler { return h.GetWallet }, request: func() *http.Request {
+		{name: "list wallets", operationID: "listWallets", methodName: "ListDepositWallets", handler: func(h *Handler) apiHandler { return h.ListWallets }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/wallets", nil) }, wantStatus: http.StatusOK},
+		{name: "get wallet", operationID: "getWallet", methodName: "GetDepositWallet", handler: func(h *Handler) apiHandler { return h.GetWallet }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/wallets/"+resourceID.String(), resourceID)
 		}, wantStatus: http.StatusOK},
-		{name: "list balances", methodName: "GetProjectBalances", handler: func(h *Handler) apiHandler { return h.ListBalances }, request: func() *http.Request {
+		{name: "list balances", operationID: "listBalances", methodName: "GetProjectBalances", handler: func(h *Handler) apiHandler { return h.ListBalances }, request: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/api/v1/balances?network_id="+networkID.String(), nil)
 		}, wantStatus: http.StatusOK},
-		{name: "list transactions", methodName: "ListTransactions", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/transactions", nil) }, wantStatus: http.StatusOK},
-		{name: "get transaction", methodName: "GetTransaction", handler: func(h *Handler) apiHandler { return h.GetTransaction }, request: func() *http.Request {
+		{name: "list transactions", operationID: "listTransactions", methodName: "ListTransactions", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/transactions", nil) }, wantStatus: http.StatusOK},
+		{name: "get transaction", operationID: "getTransaction", methodName: "GetTransaction", handler: func(h *Handler) apiHandler { return h.GetTransaction }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/transactions/"+resourceID.String(), resourceID)
 		}, wantStatus: http.StatusOK},
-		{name: "create withdrawal", methodName: "CreateQueuedWithdrawal", preMethod: "GetWithdrawalDestinationDescriptor", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
+		{name: "create withdrawal", operationID: "createWithdrawal", methodName: "CreateQueuedWithdrawal", preMethod: "GetWithdrawalDestinationDescriptor", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/withdrawals", fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"1.25","destination":{"address":%q,"tag":null,"memo":null},"fee_policy":"normal"}`, assetID, testBitcoinSignetP2WPKH), true)
 		}, wantStatus: http.StatusAccepted},
-		{name: "get withdrawal", methodName: "GetWithdrawal", handler: func(h *Handler) apiHandler { return h.GetWithdrawal }, request: func() *http.Request {
+		{name: "get withdrawal", operationID: "getWithdrawal", methodName: "GetWithdrawal", handler: func(h *Handler) apiHandler { return h.GetWithdrawal }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/withdrawals/"+resourceID.String(), resourceID)
+		}, wantStatus: http.StatusOK},
+		{name: "register webhook endpoint", operationID: "registerWebhookEndpoint", methodName: "RegisterWebhookEndpoint", created: true, handler: func(h *Handler) apiHandler { return h.RegisterWebhookEndpoint }, request: func() *http.Request {
+			return jsonRequest(http.MethodPost, "/api/v1/webhook-endpoints", `{"url":"https://example.com/hooks"}`, false)
+		}, wantStatus: http.StatusCreated},
+		{name: "register a registered webhook endpoint", operationID: "registerWebhookEndpoint", methodName: "RegisterWebhookEndpoint", handler: func(h *Handler) apiHandler { return h.RegisterWebhookEndpoint }, request: func() *http.Request {
+			return jsonRequest(http.MethodPost, "/api/v1/webhook-endpoints", `{"url":"https://example.com/hooks"}`, false)
+		}, wantStatus: http.StatusOK},
+		{name: "list webhook endpoints", operationID: "listWebhookEndpoints", methodName: "ListWebhookEndpoints", handler: func(h *Handler) apiHandler { return h.ListWebhookEndpoints }, request: func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/api/v1/webhook-endpoints", nil)
+		}, wantStatus: http.StatusOK},
+		{name: "disable webhook endpoint", operationID: "disableWebhookEndpoint", methodName: "DisableWebhookEndpoint", handler: func(h *Handler) apiHandler { return h.DisableWebhookEndpoint }, request: func() *http.Request {
+			return pathRequest(http.MethodPost, "/api/v1/webhook-endpoints/"+resourceID.String()+"/disable", resourceID)
+		}, wantStatus: http.StatusOK},
+		{name: "rotate webhook endpoint secret", operationID: "rotateWebhookEndpointSecret", methodName: "RotateWebhookEndpointSecret", handler: func(h *Handler) apiHandler { return h.RotateWebhookEndpointSecret }, request: func() *http.Request {
+			return pathRequest(http.MethodPost, "/api/v1/webhook-endpoints/"+resourceID.String()+"/rotate-secret", resourceID)
+		}, wantStatus: http.StatusOK},
+		{name: "list webhook deliveries", operationID: "listWebhookDeliveries", methodName: "ListWebhookDeliveries", handler: func(h *Handler) apiHandler { return h.ListWebhookDeliveries }, request: func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/api/v1/webhook-deliveries", nil)
+		}, wantStatus: http.StatusOK},
+		{name: "replay webhook delivery", operationID: "replayWebhookDelivery", methodName: "ReplayWebhookDelivery", handler: func(h *Handler) apiHandler { return h.ReplayWebhookDelivery }, request: func() *http.Request {
+			return pathRequest(http.MethodPost, "/api/v1/webhook-deliveries/"+resourceID.String()+"/replay", resourceID)
 		}, wantStatus: http.StatusOK},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			wallet := repositories.DepositWalletRecord{
+				ID: resourceID, NetworkID: networkID, ExternalID: "order-1", RequestedAddressType: "bech32",
+				Status: models.DepositWalletStatusQueued, HistorySyncStatus: models.DepositHistorySyncStatusPending,
+				AssetIDs: []uuid.UUID{assetID}, CreatedAt: now, UpdatedAt: now,
+			}
+			transaction := repositories.ExternalTransactionRecord{
+				ID: resourceID, NetworkID: networkID, TxHash: "hash",
+				Sources: []models.ProjectTransactionSource{models.ProjectTransactionSourceDeposit},
+				State:   models.ChainTransactionStateDetected, ConfirmationMode: models.ConfirmationPolicyModeCount,
+				EffectivePolicyID: uuid.New(), EffectivePolicyVersion: 1, ConfirmationCalculatedAt: now,
+				CreatedAt: now, UpdatedAt: now,
+			}
+			endpoint := repositories.WebhookEndpointRecord{
+				ID: resourceID, URL: "https://example.com/hooks", Status: "active", SecretVersion: 1, CreatedAt: now, UpdatedAt: now,
+			}
+			delivery := repositories.WebhookDeliveryRecord{
+				ID: resourceID, EndpointID: resourceID, EventID: resourceID, EventType: "withdrawal.queued", Status: "failed",
+				AttemptCount: 12, MaxAttempts: 12, TerminalAt: &now, OccurredAt: now, CreatedAt: now, UpdatedAt: now,
+			}
 			store := &fakePublicAPIStore{
-				wallet:      &repositories.DepositWalletRecord{ID: resourceID, NetworkID: networkID, ExternalID: "order-1", CreatedAt: now, UpdatedAt: now},
-				transaction: &repositories.ExternalTransactionRecord{ID: resourceID, NetworkID: networkID, TxHash: "hash", EffectivePolicyID: uuid.New(), ConfirmationCalculatedAt: now, CreatedAt: now, UpdatedAt: now},
-				withdrawal:  &repositories.WithdrawalRecord{ID: resourceID, NetworkID: networkID, AssetID: assetID, Amount: testutil.MustParseExactAmount("1.25"), CreatedAt: now, UpdatedAt: now},
-				stored:      queuedStoredResponse(resourceID, false),
+				networks: []repositories.ExternalNetworkRecord{{
+					ID: networkID, ChainID: uuid.New(), ChainCode: "bitcoin", Name: "Bitcoin", Symbol: "BTC",
+					Network: models.BlockchainNetwork(models.BitcoinSignet), CreatedAt: now,
+				}},
+				assets: []repositories.ExternalAssetRecord{{
+					ID: assetID, CoinID: uuid.New(), NetworkID: networkID, AssetKey: "native",
+					Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
+					Identity: json.RawMessage(`{"kind":"native"}`), Name: "Bitcoin", Symbol: "BTC",
+					State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+					AllowlistRevision: 1, Verification: json.RawMessage(`{}`), CreatedAt: now,
+				}},
+				wallets:      []repositories.DepositWalletRecord{wallet},
+				wallet:       &wallet,
+				transactions: []repositories.ExternalTransactionRecord{transaction},
+				transaction:  &transaction,
+				balances: []repositories.ExternalProjectBalanceRecord{{
+					NetworkID: networkID, ChainAssetID: assetID, Confirmed: testutil.MustParseExactAmount("2"),
+					Held: testutil.MustParseExactAmount("0.5"), Available: testutil.MustParseExactAmount("1.5"), Spendable: true,
+				}},
+				withdrawal: &repositories.WithdrawalRecord{
+					ID: resourceID, NetworkID: networkID, AssetID: assetID, Amount: testutil.MustParseExactAmount("1.25"),
+					Source: "treasury", DestinationAddress: testBitcoinSignetP2WPKH, DestinationType: "address",
+					FeePolicy: "normal", Status: models.WithdrawalStatusQueued, CreatedAt: now, UpdatedAt: now,
+				},
+				stored: queuedStoredResponse(resourceID, false),
 				withdrawalDescriptor: repositories.WithdrawalDestinationDescriptor{
 					ChainCode: "bitcoin", Network: models.BlockchainNetwork(models.BitcoinSignet), AssetStandard: models.AssetStandardNative,
 				},
+				webhookEndpoint:   endpoint,
+				webhookEndpoints:  []repositories.WebhookEndpointRecord{endpoint},
+				webhookCreated:    test.created,
+				webhookDelivery:   delivery,
+				webhookDeliveries: []repositories.WebhookDeliveryRecord{delivery},
 			}
 			handler := newTestHandler(store)
 			handler.now = func() time.Time { return now }
@@ -280,6 +350,9 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 
 			if response.Code != test.wantStatus {
 				t.Fatalf("status = %d, want %d; body=%s", response.Code, test.wantStatus, response.Body.String())
+			}
+			if test.wantStatus != http.StatusAccepted {
+				assertMatchesSpec(t, test.operationID, response.Code, response.Body.Bytes())
 			}
 			wantMethods := []string{test.methodName}
 			if test.preMethod != "" {
@@ -704,7 +777,6 @@ func TestPublicAPIErrorMapping(t *testing.T) {
 		{name: "not found", err: repositories.ErrExternalAPINotFound, wantStatus: 404, wantCode: "resource_not_found"},
 		{name: "conflict", err: repositories.ErrExternalAPIConflict, wantStatus: 409, wantCode: "resource_conflict"},
 		{name: "idempotency conflict", err: repositories.ErrIdempotencyConflict, wantStatus: 409, wantCode: "idempotency_key_conflict"},
-		{name: "idempotency processing", err: repositories.ErrIdempotencyInProgress, wantStatus: 409, wantCode: "idempotency_in_progress"},
 		{name: "invalid", err: repositories.ErrExternalAPIInvalid, wantStatus: 400, wantCode: "invalid_request"},
 		{name: "asset unavailable", err: repositories.ErrAssetUnavailable, wantStatus: 422, wantCode: "asset_unavailable"},
 		{name: "amount precision", err: repositories.ErrAmountPrecision, wantStatus: 422, wantCode: "invalid_amount_precision"},

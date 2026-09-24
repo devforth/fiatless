@@ -346,8 +346,7 @@ func assertCanonicalSettlementState(
 	if withdrawal.Status != status {
 		t.Fatalf("withdrawal status = %q, want %q", withdrawal.Status, status)
 	}
-	terminal := status == models.WithdrawalStatusConfirmed || status == models.WithdrawalStatusFailed ||
-		status == models.WithdrawalStatusCancelled
+	terminal := status == models.WithdrawalStatusConfirmed || status == models.WithdrawalStatusFailed
 	if status == models.WithdrawalStatusConfirming || terminal {
 		if withdrawal.ChainTransactionID == nil || *withdrawal.ChainTransactionID != fixture.transaction.ID {
 			t.Fatalf("withdrawal transaction link = %v, want %s", withdrawal.ChainTransactionID, fixture.transaction.ID)

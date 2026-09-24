@@ -28,8 +28,12 @@ type webhookEndpointResponse struct {
 	DisabledReasonCode *string   `json:"disabled_reason_code"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
-	// Only on the registering or rotating response; derived, never stored.
-	Secret string `json:"secret,omitempty"`
+}
+
+// Only the registering or rotating response; the secret is derived, never stored.
+type webhookEndpointWithSecretResponse struct {
+	webhookEndpointResponse
+	Secret string `json:"secret"`
 }
 
 func toWebhookEndpointResponse(record repositories.WebhookEndpointRecord) webhookEndpointResponse {
@@ -266,12 +270,10 @@ func (h *Handler) requireWebhookSigner() error {
 
 func (h *Handler) withDerivedSecret(
 	record repositories.WebhookEndpointRecord,
-) (webhookEndpointResponse, error) {
-	response := toWebhookEndpointResponse(record)
+) (webhookEndpointWithSecretResponse, error) {
 	secret, err := h.webhookSigner.EndpointSecret(record.ID, record.SecretVersion)
 	if err != nil {
-		return webhookEndpointResponse{}, err
+		return webhookEndpointWithSecretResponse{}, err
 	}
-	response.Secret = secret
-	return response, nil
+	return webhookEndpointWithSecretResponse{toWebhookEndpointResponse(record), secret}, nil
 }

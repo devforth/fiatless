@@ -1,0 +1,672 @@
+package publicapi
+
+import (
+	"encoding"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"fiatless/internal/ledger"
+	"fiatless/internal/models"
+	"fiatless/internal/rates"
+	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+)
+
+const openAPISpecPath = "api/fiatless-v1.yaml"
+
+// Request and 2xx response Go types per operation; every other JSON response is errorEnvelope.
+type openAPIBodies struct {
+	request   any
+	responses map[string]any
+}
+
+// The store builds the 202 bodies; TestStoreBuiltBodiesMatchTheSpec validates what it sends.
+var openAPIOperationBodies = map[string]openAPIBodies{
+	"listNetworks":       {responses: map[string]any{"200": pageEnvelope[networkResponse]{}}},
+	"listAssets":         {responses: map[string]any{"200": pageEnvelope[assetResponse]{}}},
+	"listRates":          {responses: map[string]any{"200": ratesResponse{}}},
+	"setRateSourceState": {request: setRateSourceRequest{}, responses: map[string]any{"200": rates.SourceState{}}},
+	"createWallet":       {request: createWalletRequest{}, responses: map[string]any{"202": walletResponse{}}},
+	"listWallets":        {responses: map[string]any{"200": pageEnvelope[walletResponse]{}}},
+	"getWallet":          {responses: map[string]any{"200": walletResponse{}}},
+	"listBalances":       {responses: map[string]any{"200": projectBalancesResponse{}}},
+	"listTransactions":   {responses: map[string]any{"200": pageEnvelope[transactionResponse]{}}},
+	"getTransaction":     {responses: map[string]any{"200": transactionResponse{}}},
+	"createWithdrawal":   {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
+	"getWithdrawal":      {responses: map[string]any{"200": withdrawalResponse{}}},
+	"registerWebhookEndpoint": {request: registerWebhookEndpointRequest{}, responses: map[string]any{
+		"200": webhookEndpointWithSecretResponse{}, "201": webhookEndpointWithSecretResponse{},
+	}},
+	"listWebhookEndpoints":        {responses: map[string]any{"200": pageEnvelope[webhookEndpointResponse]{}}},
+	"disableWebhookEndpoint":      {request: disableWebhookEndpointRequest{}, responses: map[string]any{"200": webhookEndpointResponse{}}},
+	"rotateWebhookEndpointSecret": {responses: map[string]any{"200": webhookEndpointWithSecretResponse{}}},
+	"listWebhookDeliveries":       {responses: map[string]any{"200": pageEnvelope[webhookDeliveryResponse]{}}},
+	"replayWebhookDelivery":       {responses: map[string]any{"200": webhookDeliveryResponse{}}},
+	// Prometheus text: no JSON body, but its errors are the envelope.
+	"getMetrics": {},
+}
+
+func TestOpenAPISchemasMatchGoTypes(t *testing.T) {
+	if problems := checkOpenAPIBodies(loadOpenAPISpec(t), openAPIOperationBodies); len(problems) > 0 {
+		t.Fatalf("%s and the Go types disagree:\n%s", openAPISpecPath, strings.Join(problems, "\n"))
+	}
+}
+
+func TestOpenAPISchemaCheckFailsOnAWrongTable(t *testing.T) {
+	doc := loadOpenAPISpec(t)
+	for _, tc := range []struct {
+		name string
+		edit func(map[string]openAPIBodies)
+		want []string
+	}{
+		{"a payout read as a customer address", func(table map[string]openAPIBodies) {
+			table["getWallet"] = openAPIBodies{responses: map[string]any{"200": withdrawalResponse{}}}
+		}, []string{
+			"GET /wallets/{id} 200.amount: Go sends it, the spec does not document it",
+			"GET /wallets/{id} 200.external_id: the spec documents it, Go has no such field",
+		}},
+		{"a documented operation without a row", func(table map[string]openAPIBodies) {
+			delete(table, "listNetworks")
+		}, []string{"listNetworks: documented, but no Go types are mapped"}},
+		{"a row without an operation", func(table map[string]openAPIBodies) {
+			table["listRefunds"] = openAPIBodies{}
+		}, []string{"listRefunds: mapped in Go, absent from the spec"}},
+		{"a status the spec does not document", func(table map[string]openAPIBodies) {
+			table["getWallet"] = openAPIBodies{responses: map[string]any{"200": walletResponse{}, "203": walletResponse{}}}
+		}, []string{"GET /wallets/{id} 203: mapped in Go, the spec documents no JSON body for it"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := maps.Clone(openAPIOperationBodies)
+			tc.edit(table)
+			problems := checkOpenAPIBodies(doc, table)
+			for _, want := range tc.want {
+				if !slices.Contains(problems, want) {
+					t.Errorf("problems do not include %q:\n%s", want, strings.Join(problems, "\n"))
+				}
+			}
+		})
+	}
+}
+
+// Constants are read from source, so the rule runs on the real models package.
+func TestOpenAPIEnumRuleComparesConstants(t *testing.T) {
+	checker := &openAPIChecker{doc: loadOpenAPISpec(t), constants: map[string][]string{}}
+	assetState := map[string]any{"$ref": "#/components/schemas/AssetState"}
+	checker.compare(reflect.TypeFor[models.ChainAssetLifecycleState](), assetState, "matching", true)
+	checker.compare(reflect.TypeFor[string](), assetState, "plain", true)
+	checker.compare(reflect.TypeFor[models.WithdrawalStatus](), assetState, "other", true)
+	if len(checker.problems) != 1 ||
+		!strings.HasPrefix(checker.problems[0], "other: fiatless/internal/models.WithdrawalStatus constants [") ||
+		!strings.HasSuffix(checker.problems[0], "the spec's enum [active pending_backfill pending_validation quarantined rejected]") {
+		t.Fatalf("problems = %q, want exactly the WithdrawalStatus constants against the AssetState enum", checker.problems)
+	}
+}
+
+// Summaries head the site's reference sections.
+func TestOperationSummariesAreShort(t *testing.T) {
+	for _, operation := range openAPIOperations(loadOpenAPISpec(t)) {
+		summary, _ := operation.node["summary"].(string)
+		if words := strings.Fields(summary); len(words) == 0 || len(words) > 4 || strings.HasSuffix(summary, ".") {
+			t.Errorf("%s: summary %q, want one to four words and no full stop", operation.where, summary)
+		}
+	}
+}
+
+// A malformed path id answers 400 on every route that takes one, and the spec documents it.
+func TestAMalformedIDIsADocumented400(t *testing.T) {
+	handler := newTestHandler(&fakePublicAPIStore{})
+	for operationID, call := range map[string]apiHandler{
+		"getWallet": handler.GetWallet, "getTransaction": handler.GetTransaction, "getWithdrawal": handler.GetWithdrawal,
+		"disableWebhookEndpoint": handler.DisableWebhookEndpoint, "rotateWebhookEndpointSecret": handler.RotateWebhookEndpointSecret,
+		"replayWebhookDelivery": handler.ReplayWebhookDelivery,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request.SetPathValue("id", "not-a-uuid")
+		response := execute(t, call, withPublicAPIPrincipal(t, request))
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status %d, want 400; body=%s", operationID, response.Code, response.Body.String())
+		}
+		assertMatchesSpec(t, operationID, response.Code, response.Body.Bytes())
+	}
+}
+
+// The spec's amount pattern and the handler accept exactly the same strings.
+func TestThePositiveAmountPatternMatchesTheHandler(t *testing.T) {
+	doc := loadOpenAPISpec(t)
+	schema := map[string]any{"$ref": "#/components/schemas/PositiveExactAmountString"}
+	for _, amount := range []string{
+		"1", "10", "0.1", "0.10", "0.000001", "125.500000",
+		"0", "0.0", "00.1", "01", "-1", "+1", "1e3", "1.", ".5", " 1",
+	} {
+		documented := len(doc.Validate(amount, schema, "$")) == 0
+		request := createWithdrawalRequest{
+			Source: "treasury", AssetID: uuid.New(), Amount: amount,
+			Destination: withdrawalDestinationRequest{Address: "destination"}, FeePolicy: "normal",
+		}
+		_, err := normalizeAndValidateWithdrawalRequest(&request)
+		if documented != (err == nil) {
+			t.Errorf("amount %q: the spec accepts it %v, the handler %v", amount, documented, err == nil)
+		}
+	}
+}
+
+// Every provider can back one price, so the spec's bounds must admit all five.
+func TestARateFromEveryProviderMatchesTheSpec(t *testing.T) {
+	now := time.Now().UTC()
+	price := decimal.RequireFromString("64000.5")
+	store := &fakeRateStore{now: now}
+	for _, provider := range []string{"kraken", "bitfinex", "bitstamp", "gemini", "coinranking"} {
+		store.observations = append(store.observations, rates.Observation{
+			CoinCode: "btc", Provider: provider, Instrument: "BTCUSD", QuoteCurrency: "USD",
+			Price: price, SourceUpdatedAt: &now, ReceivedAt: now,
+		})
+	}
+	request := withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/rates?coin_codes=btc", nil))
+	response := execute(t, NewRatesHandler(store, rates.DefaultPolicy(), true).ListRates, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status %d; body=%s", response.Code, response.Body.String())
+	}
+	var body ratesResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || len(body.Data) != 1 || body.Data[0].SourceCount != 5 {
+		t.Fatalf("the fixture must put all five providers behind one price: %s", response.Body.String())
+	}
+	assertMatchesSpec(t, "listRates", response.Code, response.Body.Bytes())
+}
+
+var openAPISpec = sync.OnceValues(func() (testutil.OpenAPIDocument, error) {
+	return testutil.LoadOpenAPIDocument(openAPISpecPath)
+})
+
+func loadOpenAPISpec(t *testing.T) testutil.OpenAPIDocument {
+	t.Helper()
+	doc, err := openAPISpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// Validates one response body against the schema the spec documents for it.
+func assertMatchesSpec(t *testing.T, operationID string, status int, body []byte) {
+	t.Helper()
+	doc := loadOpenAPISpec(t)
+	var schema map[string]any
+	for _, operation := range openAPIOperations(doc) {
+		if operation.id == operationID {
+			response, _ := operation.node["responses"].(map[string]any)[strconv.Itoa(status)].(map[string]any)
+			schema = jsonMediaSchema(doc, response)
+		}
+	}
+	if schema == nil {
+		t.Fatalf("the spec documents no JSON body for %s %d", operationID, status)
+	}
+	var value any
+	if err := json.Unmarshal(body, &value); err != nil {
+		t.Fatalf("%s %d: the body is not JSON: %v: %s", operationID, status, err, body)
+	}
+	if problems := doc.Validate(value, schema, "$"); len(problems) > 0 {
+		t.Fatalf("%s %d: the body breaks the spec:\n%s\n%s", operationID, status, strings.Join(problems, "\n"), body)
+	}
+}
+
+type openAPIOperation struct {
+	id, where string
+	node      map[string]any
+}
+
+func openAPIOperations(doc testutil.OpenAPIDocument) []openAPIOperation {
+	var operations []openAPIOperation
+	paths, _ := doc.Root["paths"].(map[string]any)
+	for path, item := range paths {
+		methods, _ := item.(map[string]any)
+		for method, raw := range methods {
+			node, _ := raw.(map[string]any)
+			id, _ := node["operationId"].(string)
+			operations = append(operations, openAPIOperation{id: id, where: strings.ToUpper(method) + " " + path, node: node})
+		}
+	}
+	sort.Slice(operations, func(i, j int) bool { return operations[i].where < operations[j].where })
+	return operations
+}
+
+func jsonMediaSchema(doc testutil.OpenAPIDocument, node map[string]any) map[string]any {
+	if node == nil {
+		return nil
+	}
+	resolved, err := doc.Resolve(node)
+	if err != nil {
+		return nil
+	}
+	content, _ := resolved["content"].(map[string]any)
+	media, _ := content["application/json"].(map[string]any)
+	schema, _ := media["schema"].(map[string]any)
+	return schema
+}
+
+func checkOpenAPIBodies(doc testutil.OpenAPIDocument, table map[string]openAPIBodies) []string {
+	checker := &openAPIChecker{doc: doc, constants: map[string][]string{}}
+	seen := map[string]bool{}
+	for _, operation := range openAPIOperations(doc) {
+		seen[operation.id] = true
+		bodies, ok := table[operation.id]
+		if !ok {
+			checker.fail("%s: documented, but no Go types are mapped", operation.id)
+			continue
+		}
+		request, _ := operation.node["requestBody"].(map[string]any)
+		switch schema := jsonMediaSchema(doc, request); {
+		case schema != nil && bodies.request == nil:
+			checker.fail("%s: the spec documents a request body, Go decodes none", operation.where)
+		case schema == nil && bodies.request != nil:
+			checker.fail("%s: Go decodes a body, the spec documents none", operation.where)
+		case schema != nil:
+			checker.compare(reflect.TypeOf(bodies.request), schema, operation.where+" request", false)
+		}
+		responses, _ := operation.node["responses"].(map[string]any)
+		for status, response := range responses {
+			node, _ := response.(map[string]any)
+			schema := jsonMediaSchema(doc, node)
+			goType, mapped := bodies.responses[status]
+			switch {
+			case schema == nil:
+			case !strings.HasPrefix(status, "2"):
+				// Named by its $ref, so one shared envelope reports once.
+				label, named := schema["$ref"].(string)
+				if !named {
+					label = operation.where + " " + status
+				}
+				checker.compare(reflect.TypeFor[errorEnvelope](), schema, label, true)
+			case !mapped:
+				checker.fail("%s %s: documented, Go maps no type for it", operation.where, status)
+			default:
+				checker.compare(reflect.TypeOf(goType), schema, operation.where+" "+status, true)
+			}
+		}
+		for status := range bodies.responses {
+			node, _ := responses[status].(map[string]any)
+			if jsonMediaSchema(doc, node) == nil {
+				checker.fail("%s %s: mapped in Go, the spec documents no JSON body for it", operation.where, status)
+			}
+		}
+	}
+	for id := range table {
+		if !seen[id] {
+			checker.fail("%s: mapped in Go, absent from the spec", id)
+		}
+	}
+	sort.Strings(checker.problems)
+	return slices.Compact(checker.problems)
+}
+
+type openAPIChecker struct {
+	doc       testutil.OpenAPIDocument
+	constants map[string][]string
+	problems  []string
+}
+
+func (c *openAPIChecker) fail(format string, args ...any) {
+	c.problems = append(c.problems, fmt.Sprintf(format, args...))
+}
+
+// Names both ways (embedded structs flattened) and types; responses also required, null and enums.
+func (c *openAPIChecker) compare(goType reflect.Type, schema map[string]any, path string, response bool) {
+	shape := c.shape(schema)
+	kind, nullable, base, problem := jsonKind(goType)
+	if problem != "" {
+		c.fail("%s: %s", path, problem)
+		return
+	}
+	if response && nullable && !shape.nullable && kind != "any" {
+		c.fail("%s: Go can send null (%s), the spec does not allow it", path, goType)
+	}
+	if response && !nullable && shape.nullable {
+		c.fail("%s: the spec allows null, Go never sends it (%s)", path, goType)
+	}
+	if shape.unconstrained || kind == "any" {
+		return
+	}
+	if !shape.types[kind] {
+		c.fail("%s: Go encodes %s (%s), the spec says %v", path, kind, goType, slices.Sorted(maps.Keys(shape.types)))
+		return
+	}
+	if response && kind == "string" && shape.enum != nil && base.Name() != "" && strings.HasPrefix(base.PkgPath(), "fiatless/") {
+		c.compareEnum(base, shape.enum, path)
+	}
+	switch kind {
+	case "array":
+		if shape.items == nil {
+			c.fail("%s: the spec's array has no items", path)
+			return
+		}
+		c.compare(base.Elem(), shape.items, path+"[]", response)
+	case "object":
+		if base.Kind() != reflect.Struct {
+			return
+		}
+		fields := jsonFields(base)
+		for _, field := range fields {
+			property, documented := shape.properties[field.name]
+			switch {
+			case !documented && response:
+				c.fail("%s.%s: Go sends it, the spec does not document it", path, field.name)
+			case !documented:
+				c.fail("%s.%s: Go accepts it, the spec does not document it", path, field.name)
+			default:
+				if response && !field.omitempty && !shape.required[field.name] {
+					c.fail("%s.%s: Go always sends it, the spec marks it optional", path, field.name)
+				}
+				if response && field.omitempty && shape.required[field.name] {
+					c.fail("%s.%s: the spec requires it, Go omits it when empty", path, field.name)
+				}
+				c.compare(field.goType, property, path+"."+field.name, response)
+			}
+		}
+		for name := range shape.properties {
+			if !slices.ContainsFunc(fields, func(field jsonField) bool { return field.name == name }) {
+				c.fail("%s.%s: the spec documents it, Go has no such field", path, name)
+			}
+		}
+	}
+}
+
+func (c *openAPIChecker) compareEnum(goType reflect.Type, enum []string, path string) {
+	key := goType.PkgPath() + "." + goType.Name()
+	values, loaded := c.constants[key]
+	if !loaded {
+		values = typedStringConstants(filepath.Join("..", "..", "..", strings.TrimPrefix(goType.PkgPath(), "fiatless/")), goType.Name())
+		c.constants[key] = values
+	}
+	if want := slices.Sorted(slices.Values(enum)); !slices.Equal(values, want) {
+		c.fail("%s: %s constants %v, the spec's enum %v", path, key, values, want)
+	}
+}
+
+// Sorted values of the string constants declared with the named type in one package directory.
+func typedStringConstants(dir, typeName string) []string {
+	var values []string
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			return []string{"unparseable " + name}
+		}
+		for _, decl := range file.Decls {
+			block, ok := decl.(*ast.GenDecl)
+			if !ok || block.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range block.Specs {
+				constant := spec.(*ast.ValueSpec)
+				if ident, ok := constant.Type.(*ast.Ident); !ok || ident.Name != typeName {
+					continue
+				}
+				for _, value := range constant.Values {
+					if literal, ok := value.(*ast.BasicLit); ok && literal.Kind == token.STRING {
+						text, _ := strconv.Unquote(literal.Value)
+						values = append(values, text)
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(values)
+	return values
+}
+
+type schemaShape struct {
+	types         map[string]bool
+	nullable      bool
+	unconstrained bool
+	properties    map[string]map[string]any
+	required      map[string]bool
+	items         map[string]any
+	enum          []string
+}
+
+// One view of a schema through $ref, allOf, oneOf and anyOf; a null branch or type makes it nullable.
+func (c *openAPIChecker) shape(schema map[string]any) schemaShape {
+	shape := schemaShape{types: map[string]bool{}, properties: map[string]map[string]any{}, required: map[string]bool{}}
+	constrained := false
+	var merge func(node map[string]any)
+	merge = func(node map[string]any) {
+		if resolved, err := c.doc.Resolve(node); err == nil {
+			node = resolved
+		}
+		for _, key := range []string{"type", "const", "enum", "properties", "items", "allOf", "oneOf", "anyOf"} {
+			if _, ok := node[key]; ok {
+				constrained = true
+			}
+		}
+		types, _ := node["type"].([]any)
+		if single, ok := node["type"].(string); ok {
+			types = []any{single}
+		}
+		for _, name := range types {
+			if name == "null" {
+				shape.nullable = true
+			} else {
+				shape.types[fmt.Sprint(name)] = true
+			}
+		}
+		if value, ok := node["const"]; ok {
+			shape.enum = []string{fmt.Sprint(value)}
+		}
+		if values, ok := node["enum"].([]any); ok {
+			shape.enum = nil
+			for _, value := range values {
+				shape.enum = append(shape.enum, fmt.Sprint(value))
+			}
+		}
+		properties, _ := node["properties"].(map[string]any)
+		for name, property := range properties {
+			shape.properties[name], _ = property.(map[string]any)
+		}
+		required, _ := node["required"].([]any)
+		for _, name := range required {
+			shape.required[fmt.Sprint(name)] = true
+		}
+		if items, ok := node["items"].(map[string]any); ok {
+			shape.items = items
+		}
+		for _, key := range []string{"allOf", "oneOf", "anyOf"} {
+			branches, _ := node[key].([]any)
+			for _, branch := range branches {
+				if branchSchema, ok := branch.(map[string]any); ok {
+					merge(branchSchema)
+				}
+			}
+		}
+	}
+	merge(schema)
+	shape.unconstrained = !constrained
+	return shape
+}
+
+type jsonField struct {
+	name      string
+	omitempty bool
+	goType    reflect.Type
+}
+
+// The fields encoding/json writes: tagged names, "-" skipped, untagged embedded structs flattened.
+func jsonFields(goType reflect.Type) []jsonField {
+	var fields []jsonField
+	for field := range goType.Fields() {
+		name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name == "-" && options == "" {
+			continue
+		}
+		embedded := field.Type
+		if embedded.Kind() == reflect.Pointer {
+			embedded = embedded.Elem()
+		}
+		if field.Anonymous && name == "" && embedded.Kind() == reflect.Struct {
+			fields = append(fields, jsonFields(embedded)...)
+			continue
+		}
+		if !field.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = field.Name
+		}
+		fields = append(fields, jsonField{name: name, omitempty: strings.Contains(options, "omitempty"), goType: field.Type})
+	}
+	return fields
+}
+
+var (
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+	// Types that encode themselves; any other one fails until someone says what it writes.
+	knownJSONMarshalers = map[reflect.Type]string{
+		reflect.TypeFor[time.Time]():          "string",
+		reflect.TypeFor[uuid.UUID]():          "string",
+		reflect.TypeFor[ledger.ExactAmount](): "string",
+		reflect.TypeFor[decimal.Decimal]():    "string",
+		reflect.TypeFor[json.RawMessage]():    "any",
+	}
+)
+
+// The JSON type a Go type encodes to, whether it can encode null, and the type behind its pointers.
+func jsonKind(goType reflect.Type) (kind string, nullable bool, base reflect.Type, problem string) {
+	for goType.Kind() == reflect.Pointer {
+		nullable = true
+		goType = goType.Elem()
+	}
+	if known, ok := knownJSONMarshalers[goType]; ok {
+		return known, nullable || known == "any", goType, ""
+	}
+	for _, marshaler := range []reflect.Type{jsonMarshalerType, textMarshalerType} {
+		if goType.Implements(marshaler) || reflect.PointerTo(goType).Implements(marshaler) {
+			return "", nullable, goType, fmt.Sprintf("%s encodes itself; add it to knownJSONMarshalers", goType)
+		}
+	}
+	switch goType.Kind() {
+	case reflect.String:
+		return "string", nullable, goType, ""
+	case reflect.Bool:
+		return "boolean", nullable, goType, ""
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "integer", nullable, goType, ""
+	case reflect.Float32, reflect.Float64:
+		return "number", nullable, goType, ""
+	case reflect.Slice:
+		if goType.Elem().Kind() == reflect.Uint8 {
+			return "string", nullable, goType, ""
+		}
+		// Handlers send an empty slice as []; the body validations catch a nil one.
+		return "array", nullable, goType, ""
+	case reflect.Array:
+		return "array", nullable, goType, ""
+	case reflect.Map:
+		return "object", true, goType, ""
+	case reflect.Struct:
+		return "object", nullable, goType, ""
+	case reflect.Interface:
+		return "any", true, goType, ""
+	}
+	return "", nullable, goType, fmt.Sprintf("%s has no JSON mapping", goType)
+}
+
+// One example in the spec, with the schema it must satisfy.
+type openAPIExample struct {
+	kind, where string
+	value       any
+	schema      map[string]any
+}
+
+func TestOpenAPIExamplesValidate(t *testing.T) {
+	doc := loadOpenAPISpec(t)
+	kinds := map[string]int{}
+	for _, example := range openAPIExamples(doc.Root, "$") {
+		kinds[example.kind]++
+		if problems := doc.Validate(example.value, example.schema, example.where); len(problems) > 0 {
+			t.Errorf("an example breaks its schema:\n%s", strings.Join(problems, "\n"))
+		}
+	}
+	for _, kind := range []string{"schema examples", "schema example", "named examples", "parameter example"} {
+		if kinds[kind] == 0 {
+			t.Errorf("found no %s; the walk misses a kind of example (found %v)", kind, kinds)
+		}
+	}
+
+	wrong := map[string]any{"S": map[string]any{"type": "string", "enum": []any{"queued"}, "examples": []any{"queud"}}}
+	found := openAPIExamples(wrong, "$")
+	if len(found) != 1 || len(doc.Validate(found[0].value, found[0].schema, found[0].where)) != 1 {
+		t.Fatalf("a schema's own wrong example was not found and refused: %+v", found)
+	}
+}
+
+// A schema's example or examples list; a media type's or parameter's example or named examples.
+func openAPIExamples(node any, where string) []openAPIExample {
+	var found []openAPIExample
+	switch typed := node.(type) {
+	case []any:
+		for i, item := range typed {
+			found = append(found, openAPIExamples(item, fmt.Sprintf("%s[%d]", where, i))...)
+		}
+	case map[string]any:
+		schema, carriesSchema := typed["schema"].(map[string]any)
+		if example, ok := typed["example"]; ok {
+			switch {
+			case carriesSchema:
+				found = append(found, openAPIExample{"parameter example", where + ".example", example, schema})
+			case looksLikeSchema(typed):
+				found = append(found, openAPIExample{"schema example", where + ".example", example, typed})
+			}
+		}
+		switch examples := typed["examples"].(type) {
+		case []any:
+			if !carriesSchema && looksLikeSchema(typed) {
+				for i, example := range examples {
+					found = append(found, openAPIExample{"schema examples", fmt.Sprintf("%s.examples[%d]", where, i), example, typed})
+				}
+			}
+		case map[string]any:
+			if carriesSchema {
+				for name, example := range examples {
+					if value, ok := example.(map[string]any)["value"]; ok {
+						found = append(found, openAPIExample{"named examples", where + ".examples." + name, value, schema})
+					}
+				}
+			}
+		}
+		for key, child := range typed {
+			if key != "example" && key != "examples" {
+				found = append(found, openAPIExamples(child, where+"."+key)...)
+			}
+		}
+	}
+	return found
+}
+
+func looksLikeSchema(node map[string]any) bool {
+	for _, key := range []string{"type", "$ref", "allOf", "oneOf", "anyOf", "properties", "enum", "const", "pattern", "format", "items"} {
+		if _, ok := node[key]; ok {
+			return true
+		}
+	}
+	return false
+}

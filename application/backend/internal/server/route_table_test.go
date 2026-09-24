@@ -68,7 +68,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/webhook-deliveries", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/webhook-deliveries/" + id + "/replay", status: 401, want: public401},
 
-		{method: "GET", path: "/api/v1/metrics", status: 401, want: legacy401},
+		{method: "GET", path: "/api/v1/metrics", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/blockchains/evm/available", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/blockchains", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: legacy401},
@@ -106,7 +106,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "DELETE", path: "/livez", status: 405},
 
 		{method: "GET", path: "/api/v1/coins", secret: "not-a-key", status: 401, want: legacy401, echoesID: true},
-		{method: "GET", path: "/api/v1/metrics", secret: readOnly, status: 403, want: legacy403, echoesID: true},
+		{method: "GET", path: "/api/v1/metrics", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow", secret: readOnly, status: 403, want: legacy403, echoesID: true},
 		{method: "POST", path: "/api/v1/wallets", secret: readOnly, status: 403, want: public403, echoesID: true},
 

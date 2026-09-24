@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"fiatless/internal/apiauth"
 )
@@ -87,6 +88,7 @@ var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/rotate-secret"}: {},
 	{http.MethodGet, "/api/v1/webhook-deliveries"}:                    {},
 	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay"}:       {},
+	{http.MethodGet, "/api/v1/metrics"}:                               {},
 }
 
 func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicyKey][]apiauth.Scope {
@@ -112,4 +114,12 @@ func requiredScopes(method, pathTemplate string) ([]apiauth.Scope, bool) {
 func usesPublicErrorContract(method, pathTemplate string) bool {
 	_, ok := publicErrorContractRoutes[routePolicyKey{method: method, path: pathTemplate}]
 	return ok
+}
+
+// r.Pattern is "METHOD /path/{var}"; the policy tables key on the path half.
+func patternPath(r *http.Request) string {
+	if _, path, ok := strings.Cut(r.Pattern, " "); ok {
+		return path
+	}
+	return r.Pattern
 }

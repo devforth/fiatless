@@ -323,10 +323,12 @@ type WithdrawalRecord struct {
 	LastSettledStatus  models.WithdrawalStatus
 	ChainTransactionID *uuid.UUID
 	TxHash             *string
-	FailureCode        *string          `json:"-"`
-	FailureMessage     *string          `json:"-"`
-	FailureRetryable   *bool            `json:"-"`
-	Failure            *ExternalFailure `gorm:"-"`
+	FailureCode        *string                         `json:"-"`
+	FailureMessage     *string                         `json:"-"`
+	FailureRetryable   *bool                           `json:"-"`
+	Failure            *ExternalFailure                `gorm:"-"`
+	LastError          *string                         `json:"-"`
+	WaitingReason      *models.WithdrawalWaitingReason `gorm:"-"`
 	CompletedAt        *time.Time
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
@@ -988,21 +990,15 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.requested_by,
 			withdrawal.status,
 			withdrawal.status AS last_settled_status,
-			COALESCE((
-				SELECT CASE
-					WHEN reorg_case.status = 'operator_attention' THEN 'operator_attention'
-					ELSE 'reconciliation_required'
-				END
+			CASE WHEN EXISTS (
+				SELECT 1
 				  FROM outbound_canonical_reorg_cases reorg_case
 				 WHERE reorg_case.withdrawal_id = withdrawal.id
 				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
 				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
 				   AND reorg_case.status <> 'resolved'
-				 ORDER BY reorg_case.generation DESC,
-				          reorg_case.created_at DESC,
-				          reorg_case.id DESC
-				 LIMIT 1
-			), withdrawal.status) AS effective_status,
+			) THEN 'reconciliation_required' ELSE withdrawal.status END AS effective_status,
+			withdrawal.last_error,
 			COALESCE((
 				SELECT reorg_case.chain_transaction_id
 				  FROM outbound_canonical_reorg_cases reorg_case
@@ -1046,6 +1042,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 		record.EffectiveStatus = string(record.Status)
 	}
 	hydrateWithdrawalFailure(&record)
+	record.WaitingReason = models.WithdrawalWaitingReasonFor(record.EffectiveStatus, record.LastError)
 	if record.ChainTransactionID != nil {
 		transaction, err := s.GetTransaction(ctx, *record.ChainTransactionID)
 		if err != nil {
@@ -1733,16 +1730,17 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 			Tag     *int64  `json:"tag"`
 			Memo    *string `json:"memo"`
 		} `json:"destination"`
-		FeePolicy          string                     `json:"fee_policy"`
-		Status             string                     `json:"status"`
-		LastSettledStatus  models.WithdrawalStatus    `json:"last_settled_status"`
-		ChainTransactionID *uuid.UUID                 `json:"chain_transaction_id"`
-		TxHash             *string                    `json:"tx_hash"`
-		Failure            *ExternalFailure           `json:"failure"`
-		Transaction        *ExternalTransactionRecord `json:"transaction"`
-		CompletedAt        *time.Time                 `json:"completed_at"`
-		CreatedAt          time.Time                  `json:"created_at"`
-		UpdatedAt          time.Time                  `json:"updated_at"`
+		FeePolicy          string                          `json:"fee_policy"`
+		Status             string                          `json:"status"`
+		LastSettledStatus  models.WithdrawalStatus         `json:"last_settled_status"`
+		WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
+		ChainTransactionID *uuid.UUID                      `json:"chain_transaction_id"`
+		TxHash             *string                         `json:"tx_hash"`
+		Failure            *ExternalFailure                `json:"failure"`
+		Transaction        *ExternalTransactionRecord      `json:"transaction"`
+		CompletedAt        *time.Time                      `json:"completed_at"`
+		CreatedAt          time.Time                       `json:"created_at"`
+		UpdatedAt          time.Time                       `json:"updated_at"`
 	}{
 		ID: record.ID, NetworkID: record.NetworkID, AssetID: record.AssetID,
 		Source: record.Source, Amount: record.Amount,
@@ -1756,6 +1754,7 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 			Tag: record.DestinationTag, Memo: record.DestinationMemo,
 		},
 		FeePolicy: record.FeePolicy, Status: effectiveStatus, LastSettledStatus: lastSettledStatus,
+		WaitingReason:      record.WaitingReason,
 		ChainTransactionID: record.ChainTransactionID, TxHash: record.TxHash,
 		Failure: record.Failure, Transaction: record.Transaction, CompletedAt: record.CompletedAt,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
