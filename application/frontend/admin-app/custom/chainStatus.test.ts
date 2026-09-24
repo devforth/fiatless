@@ -6,6 +6,7 @@ import {
   chainRecordId,
   chainScannerState,
   explorerAddressUrl,
+  fundingNotes,
   networkHeadline,
   networkStatus,
   sweepingLabel,
@@ -98,4 +99,51 @@ test("identities and block positions preserve resource keys and exact integers",
   assert.equal(chainPosition("9007199254740993"), "9,007,199,254,740,993");
   assert.equal(chainPosition(9007199254740993), "—");
   assert.equal(chainPosition(null), "—");
+});
+
+test("each asset whose treasury top-ups are not counted gets one plain line and what to do", () => {
+  const reasons = ["family_off", "history_incomplete", "history_unproven", "over_the_cap", "catching_up"];
+  const assets = reasons.map((reason, index) => ({ id: `a${index}-${reason}`, symbol: `S${index}`, state: "active" }));
+  const notes = fundingNotes(assets.map((asset, index) => ({ chain_asset_id: asset.id, reason: reasons[index] })), assets, "xrpl");
+  assert.equal(notes.length, reasons.length);
+  for (const note of notes) {
+    assert.match(note.text, /^S\d top-ups .*counted/, note.text);
+    assert.doesNotMatch(`${note.text} ${note.tip}`, /family_off|history_incomplete|history_unproven|over_the_cap|catching_up/, "no reason code on screen");
+    assert.ok(note.tip.length > 0, note.text);
+  }
+  const of = (reason: string) => notes.find((note) => note.key.endsWith(reason))!;
+  assert.match(of("history_unproven").tip, /XRPL_HISTORY_FLOOR_LEDGER at or below the treasury's first ledger/);
+  assert.match(of("history_unproven").tip, /re-walk the treasury/);
+  assert.match(of("history_incomplete").tip, /history-resume/);
+  // Only what needs a person is a warning, and it comes first.
+  assert.deepEqual(notes.filter((note) => note.warn).map((note) => note.key), [of("history_unproven").key, of("over_the_cap").key]);
+  assert.deepEqual(notes.slice(0, 2).map((note) => note.warn), [true, true]);
+});
+
+test("a funding line names its asset, skips an inactive one, and never hides an unknown reason", () => {
+  const funding = [
+    { chain_asset_id: "quarantined", reason: "history_incomplete" },
+    { chain_asset_id: "0123456789abcdef", reason: "family_off" },
+    { chain_asset_id: "held", reason: "some_new_reason" },
+  ];
+  const notes = fundingNotes(funding, [
+    { id: "quarantined", symbol: "OLD", state: "quarantined" },
+    { id: "quarantined", symbol: "OLD" },
+    { id: "held", symbol: "USDT" },
+  ], "ethereum");
+  assert.deepEqual(notes.map((note) => [note.text, note.warn]), [
+    ["USDT top-ups to the treasury are not counted.", true],
+    ["Asset 01234567 top-ups to the treasury are not counted.", false],
+  ]);
+  assert.match(notes[0].tip, /'some_new_reason'/);
+  assert.deepEqual(fundingNotes([], [], "ethereum"), []);
+});
+
+test("a family that cannot count top-ups says what, if anything, would let it", () => {
+  const tip = (chainCode: unknown) => fundingNotes([{ chain_asset_id: "a", reason: "family_off" }], [], chainCode)[0].tip;
+  // EVM history cannot prove a treasury complete; elsewhere the treasury itself does not qualify.
+  for (const chainCode of ["ethereum", "bsc", "polygon", null]) assert.match(tip(chainCode), /^Nothing to fix/, String(chainCode));
+  assert.match(tip("bitcoin"), /segwit or taproot treasury bound to the payout signer/);
+  for (const chainCode of ["tron", "xrpl", "solana"]) assert.match(tip(chainCode), /payout signer's own address/, chainCode);
+  assert.doesNotMatch(tip("bitcoin"), /Nothing to fix/);
 });

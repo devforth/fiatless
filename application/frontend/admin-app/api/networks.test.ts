@@ -115,5 +115,32 @@ test("the treasury needs wallets:show, a uuid, and withholds the address without
 test("a network with no treasury answers empty, not an error", async () => {
   const reply = await harness().get(":networkId/treasury", ["*"], { networkId: NETWORK });
   assert.equal(reply.status, 200);
-  assert.deepEqual(reply.body, { wallet_id: null, address: null, explorer_url: null, chain_code: null, balances: [] });
+  assert.deepEqual(reply.body, { wallet_id: null, address: null, explorer_url: null, chain_code: null, balances: [], funding: [] });
+});
+
+test("the treasury names the assets whose top-ups are not counted, and says unknown when it cannot read them", async () => {
+  const uncounted = { blockchain_id: NETWORK, chain_asset_id: "a", reason: "history_unproven" };
+  const h = harness(async (sql) => ({ rows: sql.includes("treasury_funding_status") ? [uncounted] : [] }));
+  const reply = await h.get(":networkId/treasury", ["wallets:show"], { networkId: NETWORK });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body.funding, [uncounted]);
+  const funding = h.queried.find(({ sql }) => sql.includes("treasury_funding_status"))!;
+  assert.deepEqual(funding.params, [NETWORK]);
+  assert.match(funding.sql, /WHERE NOT counted/);
+
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const broken = harness(async (sql) => {
+      if (sql.includes("treasury_funding_status")) throw new Error("permission denied for view secret");
+      return { rows: [] };
+    });
+    const unknown = await broken.get(":networkId/treasury", ["wallets:show"], { networkId: NETWORK });
+    assert.equal(unknown.status, 200);
+    assert.equal(unknown.body.funding, null);
+    assert.deepEqual(unknown.body.balances, []);
+    assert.doesNotMatch(JSON.stringify(unknown.body), /secret/);
+  } finally {
+    console.error = realError;
+  }
 });

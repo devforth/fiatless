@@ -9,11 +9,13 @@ type Row = Record<string, unknown>;
 function harness(query: (sql: string) => Promise<{ rows: Row[] }> = async () => ({ rows: [] })) {
   const routes = new Map<string, Handler>();
   const queried: string[] = [];
+  const params = new Map<string, unknown[] | undefined>();
   const app = { get: (path: string, handler: Handler) => routes.set(path, handler) };
   const admin = {
     express: { authorize: (handler: Handler) => handler },
-    resource: () => ({ dataConnector: { client: { query: async (sql: string) => {
+    resource: () => ({ dataConnector: { client: { query: async (sql: string, values?: unknown[]) => {
       queried.push(sql);
+      params.set(sql, values);
       return query(sql);
     } } } }),
   };
@@ -30,7 +32,7 @@ function harness(query: (sql: string) => Promise<{ rows: Row[] }> = async () => 
     );
     return captured;
   }
-  return { get, queried };
+  return { get, queried, params };
 }
 
 async function quietly<T>(run: () => Promise<T>): Promise<T> {
@@ -93,6 +95,44 @@ test("arriving sums unconfirmed customer payments exactly, and its failure leave
   assert.equal(partial.status, 200);
   assert.equal(partial.body.arriving, null);
   assert.deepEqual(partial.body.treasuries, []);
+});
+
+test("the treasury read carries each XRPL treasury's reserve and every asset whose top-ups are not counted", async () => {
+  const reserve = { blockchain_id: "xrpl", reserve: "10.000000" };
+  const uncounted = { blockchain_id: "n", chain_asset_id: "a", reason: "family_off" };
+  const h = harness(async (sql) => ({
+    rows: sql.includes("xrpl_account_reserves") ? [reserve] : sql.includes("treasury_funding_status") ? [uncounted] : [],
+  }));
+  const reply = await h.get("treasury", ["custom:balances.read"]);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body.reserves, [reserve]);
+  assert.deepEqual(reply.body.funding, [uncounted]);
+
+  const treasury = h.queried.find((sql) => sql.includes("public.wallet_asset_balances"))!;
+  assert.match(treasury, /family\.code\s+AS chain_code/);
+  assert.match(treasury, /b\.standard,/);
+  // The reserve is the one the XRPL gate keeps: base plus owner count times increment, of the treasury's own account.
+  const reserves = h.queried.find((sql) => sql.includes("xrpl_account_reserves"))!;
+  assert.match(reserves, /\(r\.reserve_base_drops \+ r\.owner_count::numeric \* r\.reserve_increment_drops\) \* 0\.000001/);
+  assert.match(reserves, /r\.account_address = m\.main_wallet/);
+  assert.match(reserves, /r\.blockchain_id = m\.blockchain_id/);
+  const funding = h.queried.find((sql) => sql.includes("treasury_funding_status"))!;
+  assert.match(funding, /WHERE NOT counted/);
+  assert.deepEqual(h.params.get(funding), [null], "every network");
+});
+
+test("an unreadable reserve or funding status leaves balances readable, and says unknown", async () => {
+  // Before the console may read xrpl_account_reserves, that query is refused.
+  const h = harness(async (sql) => {
+    if (sql.includes("xrpl_account_reserves") || sql.includes("treasury_funding_status")) throw new Error("permission denied for table xrpl_account_reserves");
+    return { rows: sql.includes("public.wallet_asset_balances") ? [{ blockchain_id: "n" }] : [] };
+  });
+  const reply = await quietly(() => h.get("treasury", ["custom:balances.read"]));
+  assert.equal(reply.status, 200);
+  assert.equal(reply.body.reserves, null);
+  assert.equal(reply.body.funding, null);
+  assert.deepEqual(reply.body.treasuries, [{ blockchain_id: "n" }]);
+  assert.doesNotMatch(JSON.stringify(reply.body), /permission denied/);
 });
 
 test("attention lists payouts stuck 30 minutes or failed this week", async () => {

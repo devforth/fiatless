@@ -22,6 +22,13 @@ test("no custom component reaches past the console palette", () => {
   assert.deepEqual(offenders, []);
 });
 
+test("nothing hides with invisible: the box still scrolls its overflow container", () => {
+  // A resting InfoTip gave the Home table a horizontal scrollbar and the Assets panel a vertical one.
+  const offenders = VUE_FILES.filter((name) => /\binvisible\b/.test(readFileSync(join(HERE, name), "utf8")));
+  assert.deepEqual(offenders, []);
+  assert.match(readFileSync(join(HERE, "InfoTip.vue"), "utf8"), /\bhidden\b[^"]*group-hover:block[^"]*peer-focus-visible:block/);
+});
+
 test("no custom component carries a dark: variant", () => {
   // singleTheme is dark, so a dark: variant is redundant or pairs with a light class that never paints.
   const offenders: string[] = [];

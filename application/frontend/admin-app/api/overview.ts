@@ -10,16 +10,20 @@ const TREASURY_SQL = `
   SELECT m.blockchain_id,
          chain.name                  AS chain_name,
          chain.network,
+         family.code                 AS chain_code,
          w.id                        AS wallet_id,
          m.history_sync_status       AS treasury_history_sync_status,
          b.chain_asset_id,
          b.coin_code,
          b.symbol,
+         b.standard,
          b.confirmed_amount::text    AS confirmed_amount,
          b.history_complete
     FROM public.wallet_meta AS m
     JOIN public.blockchains AS chain
       ON chain.id = m.blockchain_id
+    JOIN public.chains AS family
+      ON family.id = chain.chain_id
     LEFT JOIN public.wallets AS w
       ON w.meta_id = m.id
      AND w.address = m.main_wallet
@@ -46,6 +50,24 @@ const ARRIVING_SQL = `
    GROUP BY 1, 2, 3
 `;
 
+// The XRPL treasury's observed account reserve in XRP, the floor its payout gate keeps.
+const RESERVES_SQL = `
+  SELECT m.blockchain_id,
+         ((r.reserve_base_drops + r.owner_count::numeric * r.reserve_increment_drops) * 0.000001)::text AS reserve
+    FROM public.wallet_meta AS m
+    JOIN public.xrpl_account_reserves AS r
+      ON r.blockchain_id = m.blockchain_id
+     AND r.account_address = m.main_wallet
+`;
+
+// $1 is a network id, or NULL for every network.
+export const TREASURY_FUNDING_SQL = `
+  SELECT blockchain_id, chain_asset_id, reason
+    FROM public.treasury_funding_status
+   WHERE NOT counted
+     AND ($1::uuid IS NULL OR blockchain_id = $1::uuid)
+`;
+
 // A retry is not a state change: age comes from the recorded event time. Failures stay listed for a week.
 const ATTENTION_SQL = `
   SELECT pending.*, chain.name AS chain_name, chain.network
@@ -66,24 +88,28 @@ const ATTENTION_SQL = `
 
 export function initOverviewApi(app: express.Application, admin: AdminForth) {
   const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
-  const query = async (sql: string) => (await admin.resource("wallets").dataConnector.client.query(sql)).rows;
+  const query = async (sql: string, params?: unknown[]) => (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows;
   // DB errors can name columns and roles: log the cause, show the operator a state.
   const failed = (what: string, error: unknown) =>
     console.error(`overview ${what} query failed: ${error instanceof Error ? error.message : String(error)}`);
+  const optional = (what: string, sql: string, params?: unknown[]) =>
+    query(sql, params).catch((error: unknown) => { failed(what, error); return null; });
 
-  // Arriving rides this read (same key); its own failure is unknown arriving, not unknown balances.
+  // These ride this read (same key); a failure of one is that part unknown, not unknown balances.
   app.get(
     `${CONSOLE_API_BASE}/overview/treasury`,
     admin.express.authorize(
       requireAction("custom:balances.read", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
         try {
-          const [treasuries, checkpoints, arriving] = await Promise.all([
+          const [treasuries, checkpoints, arriving, reserves, funding] = await Promise.all([
             query(TREASURY_SQL),
             query(CHECKPOINT_SQL),
-            query(ARRIVING_SQL).catch((error: unknown) => { failed("arriving", error); return null; }),
+            optional("arriving", ARRIVING_SQL),
+            optional("reserves", RESERVES_SQL),
+            optional("funding", TREASURY_FUNDING_SQL, [null]),
           ]);
-          res.json({ treasuries, checkpoints, arriving });
+          res.json({ treasuries, checkpoints, arriving, reserves, funding });
         } catch (error: unknown) {
           failed("treasury", error);
           res.status(503).json({ error: "Treasury balances are unavailable" });

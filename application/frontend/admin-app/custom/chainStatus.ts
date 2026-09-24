@@ -125,3 +125,63 @@ export function explorerAddressUrl(template: unknown, address: unknown, chainCod
     return null;
   }
 }
+
+/** An asset whose treasury top-ups the ledger does not count, and why (treasury_funding_status). */
+export type TreasuryFunding = { blockchain_id: string; chain_asset_id: string; reason: string };
+
+export type FundingNote = { key: string; text: string; tip: string; warn: boolean };
+
+const FUNDING: Record<string, { text: (symbol: string) => string; tip: string; warn?: true }> = {
+  family_off: {
+    text: (symbol) => `${symbol} top-ups to the treasury are not counted.`,
+    tip: "Nothing to fix: this network cannot prove the treasury's full history, so a top-up stays on chain without raising the balance.",
+  },
+  history_incomplete: {
+    text: (symbol) => `${symbol} top-ups are not counted until the treasury's history is read.`,
+    tip: "This runs by itself. If the treasury history failed, run history-resume for it.",
+  },
+  history_unproven: {
+    text: (symbol) => `${symbol} top-ups are not counted: the treasury's history does not reach its first ledger.`,
+    tip: "Set XRPL_HISTORY_FLOOR_LEDGER at or below the treasury's first ledger, then re-walk the treasury's history.",
+    warn: true,
+  },
+  over_the_cap: {
+    text: (symbol) => `${symbol} top-ups are not counted: too many past movements to post at once.`,
+    tip: "It re-checks every hour but will not clear by itself. Ask an engineer to post the backlog.",
+    warn: true,
+  },
+  catching_up: {
+    text: (symbol) => `${symbol} top-ups will be counted on the next pass.`,
+    tip: "Nothing to do: this clears by itself.",
+  },
+};
+
+// family_off outside EVM means the treasury itself does not qualify (treasury_funding_networks).
+const SIGNER_ADDRESS = "Counting needs this treasury to be the payout signer's own address. Until it is, a top-up stays on chain without raising the balance.";
+const FAMILY_OFF_TIPS: Record<string, string> = {
+  bitcoin: "Only a segwit or taproot treasury bound to the payout signer counts top-ups. A top-up to this one stays on chain without raising the balance.",
+  tron: SIGNER_ADDRESS,
+  xrpl: SIGNER_ADDRESS,
+  solana: SIGNER_ADDRESS,
+};
+
+// One line per asset whose treasury top-ups are not counted; an asset known to be inactive gets none.
+export function fundingNotes(
+  funding: readonly Pick<TreasuryFunding, "chain_asset_id" | "reason">[],
+  assets: readonly { id: string; symbol: string; state?: string }[],
+  chainCode: unknown,
+): FundingNote[] {
+  const familyOff = typeof chainCode === "string" && Object.hasOwn(FAMILY_OFF_TIPS, chainCode) ? FAMILY_OFF_TIPS[chainCode] : undefined;
+  const notes: FundingNote[] = [];
+  for (const row of funding) {
+    const asset = assets.find((candidate) => candidate.id === row.chain_asset_id);
+    if (asset?.state !== undefined && asset.state !== "active") continue;
+    const symbol = asset?.symbol || `Asset ${row.chain_asset_id.slice(0, 8)}`;
+    const known = Object.hasOwn(FUNDING, row.reason) ? FUNDING[row.reason] : undefined;
+    const tip = row.reason === "family_off" ? familyOff ?? known?.tip : known?.tip;
+    notes.push(known && tip
+      ? { key: row.chain_asset_id, text: known.text(symbol), tip, warn: known.warn === true }
+      : { key: row.chain_asset_id, text: `${symbol} top-ups to the treasury are not counted.`, tip: `No description for '${row.reason}'.`, warn: true });
+  }
+  return notes.sort((a, b) => Number(b.warn) - Number(a.warn) || a.text.localeCompare(b.text));
+}

@@ -91,10 +91,11 @@ export function displayStatus(status: unknown, openCaseStatus: unknown): string 
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-// Codes the XRPL and Solana lanes stamp when the treasury cannot pay without dipping below what it must keep.
+// Codes the payout lanes stamp on a queued payout the ledger covers but the treasury cannot fund yet.
 const WAITING: Record<string, string> = {
   treasury_reserve_insufficient: "Sending now would dip into the XRPL account reserve. It goes out once the treasury has enough above it.",
   treasury_rent_exempt_minimum_insufficient: "Sending now would take the Solana treasury below its rent-exempt minimum. It goes out once funds arrive.",
+  treasury_funds_insufficient: "The treasury cannot fund it yet. It goes out once the treasury holds enough.",
 };
 
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
@@ -106,6 +107,9 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   const failure = code ? FAILURES[code] : undefined;
   // A hash exists before any node accepts it; only confirming or confirmed prove inclusion.
   const hash = text(record?.tx_hash);
+  const lastError = text(record?.last_error);
+  // A claim keeps last_error, so past the queue a waiting code is stale and says nothing.
+  const waiting = Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : "";
 
   let chainProof = status === "failed" ? "No chain outcome recorded" : status === "cancelled" ? "Never broadcast" : "";
   if (hash && status !== "confirmed" && status !== "confirming") {
@@ -127,13 +131,12 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   if (shown !== status) {
     reason = "Orphaned by a chain reorg";
     why = "An open reorg case overrides this payout's status until it is resolved.";
-  } else if (!reason && IN_FLIGHT.has(status) && WAITING[text(record?.last_error)]) {
-    // Held back before any claim: no attempt was made or spent.
+  } else if (!reason && waiting && status === "queued") {
     reason = "Waiting for treasury funds";
-    why = WAITING[text(record?.last_error)];
-  } else if (!reason && IN_FLIGHT.has(status) && text(record?.last_error)) {
+    why = waiting;
+  } else if (!reason && !waiting && IN_FLIGHT.has(status) && lastError) {
     reason = "An attempt recorded an error";
-    why = text(record?.last_error);
+    why = lastError;
   }
 
   return {

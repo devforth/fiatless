@@ -18,14 +18,14 @@ const rate = (extra: Partial<Rate> = {}): Rate => ({
 });
 
 test("ready to pay out is the ledger's available when the ledger is lower", () => {
-  const [row] = homeBalanceRows([treasury("eth", "5")], { [NET]: [{ asset_id: "eth", confirmed: "4", available: "3" }] }, [], [], NOW);
+  const [row] = homeBalanceRows([treasury("eth", "5")], { [NET]: [{ asset_id: "eth", confirmed: "4", held: "0", available: "3" }] }, [], [], NOW);
   assert.equal(row.balance, "4");
   assert.equal(row.ready, "3");
 });
 
 test("ready to pay out is the treasury's confirmed amount when the treasury is lower", () => {
   // Deposits not yet swept are in the ledger but not at the treasury, so they cannot be paid out yet.
-  const [row] = homeBalanceRows([treasury("eth", "1.5")], { [NET]: [{ asset_id: "eth", confirmed: "9", available: "8" }] }, [], [], NOW);
+  const [row] = homeBalanceRows([treasury("eth", "1.5")], { [NET]: [{ asset_id: "eth", confirmed: "9", held: "0", available: "8" }] }, [], [], NOW);
   assert.equal(row.ready, "1.5");
 });
 
@@ -40,16 +40,51 @@ test("an unread ledger or arriving read leaves its figures unknown, never zero",
 test("a treasury with unfinished history makes ready unknown", () => {
   const [row] = homeBalanceRows(
     [treasury("eth", "5", { treasury_history_sync_status: "running" })],
-    { [NET]: [{ asset_id: "eth", confirmed: "4", available: "3" }] }, [], [], NOW,
+    { [NET]: [{ asset_id: "eth", confirmed: "4", held: "0", available: "3" }] }, [], [], NOW,
   );
   assert.equal(row.balance, "4");
   assert.equal(row.ready, null);
+  const [empty] = homeBalanceRows(
+    [treasury("eth", "5", { treasury_history_sync_status: "running" })],
+    { [NET]: [{ asset_id: "eth", confirmed: "4", held: "4", available: "0" }] }, [], [], NOW,
+  );
+  assert.equal(empty.ready, "0", "nothing available in the ledger is nothing to pay out");
+});
+
+test("ready to pay out keeps what the treasury must keep and what payouts in progress hold", () => {
+  const xrpl = (asset: string, confirmed: string, standard = "native") =>
+    treasury(asset, confirmed, { blockchain_id: "xrpl", chain_code: "xrpl", standard, coin_code: "xrp", symbol: "XRP" });
+  const reserves = [{ blockchain_id: "xrpl", reserve: "10.000000" }];
+  const ready = (rows: TreasuryRow[], available: string, held: string, reserveList: typeof reserves | null, network = "xrpl", asset = "xrp") =>
+    homeBalanceRows(rows, { [network]: [{ asset_id: asset, confirmed: available, held, available }] }, [], [], NOW, [], reserveList)[0].ready;
+  // The skeptic's reproduction: 290 in the ledger, 100 XRP at the treasury above a 10 XRP reserve.
+  assert.equal(ready([xrpl("xrp", "100")], "290", "0", reserves), "90");
+  assert.equal(ready([xrpl("xrp", "100")], "240", "50", reserves), "40");
+  // A reserve never observed or unreadable is unknown, never zero, unless the ledger has nothing to give.
+  assert.equal(ready([xrpl("xrp", "100")], "290", "0", null), null);
+  assert.equal(ready([xrpl("xrp", "100")], "290", "0", []), null);
+  assert.equal(ready([xrpl("xrp", "100")], "0", "0", null), "0");
+  // An issued currency keeps no reserve of its own.
+  assert.equal(ready([xrpl("usd", "100", "xrpl_issued")], "290", "0", null, "xrpl", "usd"), "100");
+  // Nothing at the treasury is nothing to pay out, whatever it must keep.
+  assert.equal(ready([treasury(null, null, { blockchain_id: "xrpl", chain_code: "xrpl" })], "290", "0", null), "0");
+  const sol = treasury("sol", "1", { blockchain_id: "sol", chain_code: "solana", standard: "native" });
+  assert.equal(ready([sol], "4.99910912", "0", null, "sol", "sol"), "0.99910912");
+});
+
+test("a balance whose treasury top-ups are not counted carries a marker, and only that one", () => {
+  const rows = homeBalanceRows(
+    [treasury("eth", "5"), treasury("usdt", "7", { symbol: "USDT" })],
+    { [NET]: [] }, [], [], NOW, [], [], [{ blockchain_id: NET, chain_asset_id: "eth", reason: "family_off" }],
+  );
+  assert.deepEqual(rows.map((row) => [row.key, row.uncounted]), [["eth", true], ["usdt", false]]);
+  assert.equal(homeBalanceRows([treasury("eth", "5")], { [NET]: [] }, [], [], NOW, [], [], null)[0].uncounted, false);
 });
 
 test("an asset only in the ledger and arriving gets a row, named from the catalog", () => {
   const rows = homeBalanceRows(
     [treasury(null, null)],
-    { [NET]: [{ asset_id: "usdc", confirmed: "10", available: "10" }] },
+    { [NET]: [{ asset_id: "usdc", confirmed: "10", held: "0", available: "10" }] },
     [{ blockchain_id: NET, chain_asset_id: "usdc", symbol: "USDC", amount: "2.5" }],
     [rate({ coin_id: "coin-usdc", coin_code: "usdc", price: "1" })], NOW, [{ id: "usdc", symbol: "USDC.e", coin_id: "coin-usdc" }],
   );
@@ -66,7 +101,7 @@ test("exact decimals keep all 18 places through min and USD", () => {
   const amount = "123456789.123456789012345678";
   const [row] = homeBalanceRows(
     [treasury("eth", "123456789.123456789012345679")],
-    { [NET]: [{ asset_id: "eth", confirmed: amount, available: amount }] },
+    { [NET]: [{ asset_id: "eth", confirmed: amount, held: "0", available: amount }] },
     [{ blockchain_id: NET, chain_asset_id: "eth", symbol: "ETH", amount: "0.000000000000000001" }],
     [rate({ price: "1" })], NOW,
   );
@@ -76,7 +111,7 @@ test("exact decimals keep all 18 places through min and USD", () => {
 });
 
 test("USD is omitted when the rate is not eligible", () => {
-  const ledgers = { [NET]: [{ asset_id: "eth", confirmed: "2", available: "2" }] };
+  const ledgers = { [NET]: [{ asset_id: "eth", confirmed: "2", held: "0", available: "2" }] };
   const usd = (entry: Rate) => homeBalanceRows([treasury("eth", "2")], ledgers, [], [entry], NOW)[0].usd;
   assert.equal(usd(rate()), "4,000");
   assert.equal(usd(rate({ status: "disputed" })), null);

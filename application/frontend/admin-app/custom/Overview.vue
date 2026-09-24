@@ -27,7 +27,7 @@
               <tr v-for="row in rows" :key="row.key" class="border-t border-consoleLine align-top">
                 <td class="px-4 py-2"><div class="font-medium">{{ row.symbol }}</div><div class="text-xs text-consoleTextFaint">{{ row.network }}</div></td>
                 <td class="px-4 py-2 text-right">
-                  <Amount :value="row.balance" class="text-[15px] font-semibold" />
+                  <Amount :value="row.balance" class="text-[15px] font-semibold" /><span v-if="row.uncounted" role="img" :aria-label="UNCOUNTED" :title="UNCOUNTED" class="ml-1 inline-flex h-4 w-4 cursor-help items-center justify-center align-middle text-[11px] leading-none text-consoleTextFaint">ⓘ</span>
                   <div v-if="row.usd" class="console-figure text-xs text-consoleTextFaint">≈ ${{ row.usd }}</div>
                 </td>
                 <td class="px-4 py-2 text-right"><Amount :value="row.ready" /></td>
@@ -76,9 +76,11 @@ import { withdrawalView } from "./withdrawalState";
 import { homeBalanceRows, networksDelayed, waited, type ArrivingRow, type AssetInfo, type Checkpoint, type HomeRow, type Ledgers, type TreasuryRow } from "./homeBalances";
 import type { Rate } from "./rates";
 
+// A title, not an InfoTip: the table's overflow container would clip an InfoTip's box on the last row.
+const UNCOUNTED = "Top-ups sent straight to the treasury are not counted in this balance.";
 const COLUMNS = [
   { label: "Balance", tip: "Confirmed in the ledger, including deposits not yet swept." },
-  { label: "Ready to pay out", tip: "The lower of the ledger's available amount and the treasury's confirmed balance." },
+  { label: "Ready to pay out", tip: "The lower of the ledger's available amount and what the treasury can send: its confirmed balance, less what it must keep and payouts in progress." },
   { label: "Arriving", tip: "Customer payments seen on chain, not yet confirmed." },
 ];
 
@@ -132,8 +134,9 @@ async function readBalances(read: (url: string) => Promise<any>) {
     reference ? read("/admin/api/rates").then((value) => (Array.isArray(value.data) ? value.data : []) as Rate[]).catch(() => []) : [],
     reference ? runtimeCatalog<AssetInfo>(core.adminUser, "assets").catch(() => []) : [],
   ]);
+  const listOrNull = (value: unknown) => (Array.isArray(value) ? value : null);
   // Published together: a row never mixes this read with the last one.
-  rows.value = homeBalanceRows(treasuries, Object.fromEntries(ledgerPairs) as Ledgers, arriving, rates, Date.now(), assets);
+  rows.value = homeBalanceRows(treasuries, Object.fromEntries(ledgerPairs) as Ledgers, arriving, rates, Date.now(), assets, listOrNull(body.reserves), listOrNull(body.funding));
   checkpoints.value = Array.isArray(body.checkpoints) ? body.checkpoints : [];
 }
 

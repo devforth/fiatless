@@ -1,6 +1,7 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import { TREASURY_FUNDING_SQL } from "./overview.js";
 import { sessionCan } from "../permissions.js";
 
 // Live stream only: a history backfill's checkpoint would make a stalled chain look freshly scanned.
@@ -109,7 +110,17 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
         }
         res.setHeader("Cache-Control", "no-store");
         try {
-          const { rows } = await client().query(TREASURY_SQL, [networkId]);
+          // Funding is null when unreadable: the page says so rather than implying every top-up counts.
+          const [{ rows }, funding] = await Promise.all([
+            client().query(TREASURY_SQL, [networkId]),
+            client().query(TREASURY_FUNDING_SQL, [networkId]).then(
+              (answer: { rows: unknown[] }) => answer.rows,
+              (error: unknown) => {
+                console.error(`treasury funding query failed: ${error instanceof Error ? error.message : String(error)}`);
+                return null;
+              },
+            ),
+          ]);
           const first = rows[0] as Record<string, unknown> | undefined;
           res.json({
             wallet_id: first?.wallet_id ?? null,
@@ -119,6 +130,7 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
             balances: rows
               .filter((row: Record<string, unknown>) => row.chain_asset_id)
               .map(({ chain_asset_id, symbol, standard, confirmed_amount }: Record<string, unknown>) => ({ chain_asset_id, symbol, standard, confirmed_amount })),
+            funding,
           });
         } catch (error: unknown) {
           unavailable(res, "Treasury", error);

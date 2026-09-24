@@ -1,20 +1,24 @@
 // Home's money rows. Amounts stay exact-decimal strings; an unread figure is null, never "0".
 
-import { addExactDecimals, formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS } from "./exactDecimal.js";
+import { formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS } from "./exactDecimal.js";
 import { referenceState, type Rate } from "./rates.js";
+import { readyToPayOut, treasuryFloor, type TreasuryReserve } from "./withdrawalForm.js";
+import type { TreasuryFunding } from "./chainStatus.js";
 
 export type TreasuryRow = {
   blockchain_id: string;
   chain_name: string;
   network?: string | null;
+  chain_code?: string | null;
   wallet_id: string | null;
   treasury_history_sync_status: string | null;
   chain_asset_id: string | null;
   coin_code: string | null;
   symbol: string | null;
+  standard?: string | null;
   confirmed_amount: string | null;
 };
-export type LedgerBalance = { asset_id: string; confirmed: string; available: string };
+export type LedgerBalance = { asset_id: string; confirmed: string; held: string; available: string };
 /** Per network; null when that network's ledger could not be read. */
 export type Ledgers = Record<string, LedgerBalance[] | null>;
 export type ArrivingRow = { blockchain_id: string; chain_asset_id: string; symbol: string | null; amount: string };
@@ -35,11 +39,9 @@ export type HomeRow = {
   usd: string | null;
   ready: string | null;
   arriving: string | null;
+  /** Top-ups sent straight to the treasury are not in this balance. */
+  uncounted: boolean;
 };
-
-function min(a: string, b: string): string {
-  return isPositiveExactDecimal(addExactDecimals(a, multiplyExactDecimals(b, "-1"))) ? b : a;
-}
 
 // Confirmed at the treasury, or null while its address or history is unresolved: a partial history is not a balance.
 function treasuryConfirmed(network: TreasuryRow | undefined, row: TreasuryRow | undefined): string | null {
@@ -59,6 +61,8 @@ export function homeBalanceRows(
   rates: Rate[],
   now: number,
   assets: AssetInfo[] = [],
+  reserves: TreasuryReserve[] | null = null,
+  funding: TreasuryFunding[] | null = null,
 ): HomeRow[] {
   const networks = new Map<string, TreasuryRow>();
   const held = new Map<string, TreasuryRow>();
@@ -68,6 +72,7 @@ export function homeBalanceRows(
   }
   const incoming = new Map((arriving ?? []).map((row) => [row.chain_asset_id, row]));
   const catalog = new Map(assets.map((asset) => [asset.id, asset]));
+  const uncounted = new Set((funding ?? []).map((row) => row.chain_asset_id));
 
   const keys = new Map<string, string>();
   for (const row of treasuries) if (row.chain_asset_id) keys.set(row.chain_asset_id, row.blockchain_id);
@@ -79,8 +84,10 @@ export function homeBalanceRows(
     const treasury = held.get(assetId);
     const info = catalog.get(assetId);
     const balances = ledgers[networkId];
-    const ledger = balances === null || balances === undefined ? null : balances.find((row) => row.asset_id === assetId) ?? { confirmed: "0", available: "0" };
+    const ledger = balances === null || balances === undefined ? null : balances.find((row) => row.asset_id === assetId) ?? { confirmed: "0", held: "0", available: "0" };
     const onChain = treasuryConfirmed(network, treasury);
+    // Nothing at the treasury leaves nothing to pay out, whatever it must keep.
+    const floor = treasury ? treasuryFloor(treasury, reserves) : "0";
     const rate = rates.find((entry) => (treasury?.coin_code && entry.coin_code === treasury.coin_code) || (info?.coin_id && entry.coin_id === info.coin_id));
     const balance = ledger?.confirmed ?? null;
     return {
@@ -89,8 +96,9 @@ export function homeBalanceRows(
       network: [network?.chain_name, network?.network].filter(Boolean).join(" "),
       balance,
       usd: usdValue(balance, rate, now),
-      ready: ledger && onChain !== null ? min(ledger.available, onChain) : null,
+      ready: ledger ? readyToPayOut(ledger.available, ledger.held, onChain, floor) : null,
       arriving: arriving === null ? null : incoming.get(assetId)?.amount ?? "0",
+      uncounted: uncounted.has(assetId),
     };
   }).sort((a, b) => a.network.localeCompare(b.network)); // stable: keeps the treasury's native-first order
 }

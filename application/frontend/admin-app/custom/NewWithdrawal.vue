@@ -193,8 +193,8 @@ function reloadList() {
   window.location.reload();
 }
 
-type TreasuryRow = { chain_asset_id: string; confirmed_amount: string | null; history_complete: boolean | null };
-type LedgerRow = { asset_id: string; available: string; spendable: boolean };
+type TreasuryRow = { blockchain_id: string; chain_code: string; chain_asset_id: string; standard: string; confirmed_amount: string | null; history_complete: boolean | null };
+type LedgerRow = { asset_id: string; held: string; available: string; spendable: boolean };
 
 let balanceRead: AbortController | undefined;
 let again = false;
@@ -230,7 +230,7 @@ async function readAvailable(quiet = false) {
       (row: { blockchain_id: string; last_successful_scan_at?: string | null }) =>
         row.blockchain_id === option.networkId && Boolean(row.last_successful_scan_at),
     );
-    available.value = payableAmount(ledger, treasury, scanned);
+    available.value = payableAmount(ledger, treasury, scanned, Array.isArray(chainBody.reserves) ? chainBody.reserves : null);
     spendable.value = ledger?.spendable !== false;
     balanceState.value = "ready";
   } catch {

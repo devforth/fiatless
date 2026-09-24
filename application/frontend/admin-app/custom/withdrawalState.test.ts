@@ -98,12 +98,25 @@ test("an error on a payout still in flight gets one neutral line; the raw answer
   assert.equal(view.why, "rpc: connection reset");
   assert.notEqual(view.tone, "negative");
   assert.equal(withdrawalView({ status: "confirmed", last_error: "old" }).reason, "", "a finished payout is not stuck");
-  for (const code of ["treasury_reserve_insufficient", "treasury_rent_exempt_minimum_insufficient"]) {
+  for (const code of ["treasury_reserve_insufficient", "treasury_rent_exempt_minimum_insufficient", "treasury_funds_insufficient"]) {
     const waiting = withdrawalView({ status: "queued", last_error: code });
     assert.equal(waiting.reason, "Waiting for treasury funds", code);
     assert.doesNotMatch(waiting.why, /treasury_/, "the code itself is not shown");
+    assert.notEqual(waiting.tone, "negative", code);
   }
   assert.equal(withdrawalView({ status: "cancelled", last_error: "old" }).reason, "");
+});
+
+test("a payout claimed after waiting no longer reads as waiting", () => {
+  // The claim keeps last_error, so the code outlives the wait.
+  for (const status of ["signing", "broadcast", "confirming"]) {
+    for (const code of ["treasury_reserve_insufficient", "treasury_rent_exempt_minimum_insufficient", "treasury_funds_insufficient"]) {
+      const view = withdrawalView({ status, last_error: code });
+      assert.equal(view.reason, "", `${status} ${code}`);
+      assert.equal(view.why, "", `${status} ${code}`);
+    }
+  }
+  assert.equal(withdrawalView({ status: "queued", last_error: "toString" }).reason, "An attempt recorded an error");
 });
 
 test("attempts read as a fraction and flag the exhausted case", () => {

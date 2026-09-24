@@ -10,7 +10,7 @@
     <span
       :id="id"
       role="tooltip"
-      class="invisible absolute left-1/2 top-full z-30 mt-1.5 w-max max-w-[260px] -translate-x-1/2 whitespace-normal rounded border border-consoleLineStrong bg-consoleRaised px-2 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-consoleText shadow-lg group-hover:visible peer-focus-visible:visible"
+      class="hidden absolute left-1/2 top-full z-30 mt-1.5 w-max max-w-[260px] -translate-x-1/2 whitespace-normal rounded border border-consoleLineStrong bg-consoleRaised px-2 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-consoleText shadow-lg group-hover:block peer-focus-visible:block"
     >{{ text }}</span>
   </span>
 </template>

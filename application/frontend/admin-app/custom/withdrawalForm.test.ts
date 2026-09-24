@@ -9,7 +9,10 @@ import {
   mintSubmissionId,
   payableAmount,
   parseWithdrawalSubmission,
+  readyToPayOut,
+  SOLANA_RENT_EXEMPT_MINIMUM,
   toCreateWithdrawalRequest,
+  treasuryFloor,
   usesDestinationTag,
   validateAmount,
   validateTag,
@@ -202,29 +205,69 @@ test("the asset select lists only what can be paid out, each naming its network"
 
 test("available to pay out is the lower of ledger and treasury, exactly, and unknown is never zero", () => {
   const treasury = (confirmed_amount: unknown, history_complete: unknown = true) => ({ confirmed_amount, history_complete });
+  const ledger = (available: unknown) => ({ available, held: "0" });
   // The ledger is lower.
-  assert.equal(payableAmount({ available: "5" }, treasury("12.5"), true), "5");
+  assert.equal(payableAmount(ledger("5"), treasury("12.5"), true, []), "5");
   // The treasury is lower: ledger money still on deposit addresses cannot be sent yet.
-  assert.equal(payableAmount({ available: "12.5" }, treasury("5.25"), true), "5.25");
-  assert.equal(payableAmount({ available: "7" }, treasury("7.000"), true), "7");
+  assert.equal(payableAmount(ledger("12.5"), treasury("5.25"), true, []), "5.25");
+  assert.equal(payableAmount(ledger("7"), treasury("7.000"), true, []), "7");
   assert.equal(
-    payableAmount({ available: "1.000000000000000001" }, treasury("1.000000000000000002"), true),
+    payableAmount(ledger("1.000000000000000001"), treasury("1.000000000000000002"), true, []),
     "1.000000000000000001",
   );
   assert.equal(
-    payableAmount({ available: "1.000000000000000002" }, treasury("1.000000000000000001"), true),
+    payableAmount(ledger("1.000000000000000002"), treasury("1.000000000000000001"), true, []),
     "1.000000000000000001",
   );
-  assert.equal(payableAmount({ available: "0" }, treasury("3"), true), "0");
+  assert.equal(payableAmount(ledger("0"), treasury("3"), true, []), "0");
   // Unknown on either side is unknown, not 0 and not the other side's figure.
-  assert.equal(payableAmount(null, treasury("3"), true), null);
-  assert.equal(payableAmount({ available: "3" }, null, true), null);
-  assert.equal(payableAmount({ available: null }, treasury("3"), true), null);
-  assert.equal(payableAmount({ available: "3" }, treasury(null), true), null);
-  assert.equal(payableAmount({ available: "3" }, treasury("3", false), true), null);
-  assert.equal(payableAmount({ available: "3" }, treasury("3", null), true), null);
-  assert.equal(payableAmount({ available: "3" }, treasury("3"), false), null, "no successful scan");
-  assert.equal(payableAmount({ available: "abc" }, treasury("3"), true), null);
+  assert.equal(payableAmount(null, treasury("3"), true, []), null);
+  assert.equal(payableAmount(ledger("3"), null, true, []), null);
+  assert.equal(payableAmount(ledger(null), treasury("3"), true, []), null);
+  assert.equal(payableAmount({ available: "3" }, treasury("3"), true, []), null, "no held figure");
+  assert.equal(payableAmount(ledger("3"), treasury(null), true, []), null);
+  assert.equal(payableAmount(ledger("3"), treasury("3", false), true, []), null);
+  assert.equal(payableAmount(ledger("3"), treasury("3", null), true, []), null);
+  assert.equal(payableAmount(ledger("3"), treasury("3"), false, []), null, "no successful scan");
+  assert.equal(payableAmount(ledger("abc"), treasury("3"), true, []), null);
+});
+
+test("the treasury side keeps the XRPL reserve and Solana's rent-exempt minimum, as the payout gates do", () => {
+  const xrp = (confirmed_amount: string) => ({ blockchain_id: "n-xrpl", chain_code: "xrpl", standard: "native", confirmed_amount, history_complete: true });
+  const sol = (confirmed_amount: string) => ({ blockchain_id: "n-sol", chain_code: "solana", standard: "native", confirmed_amount, history_complete: true });
+  const reserves = [{ blockchain_id: "n-xrpl", reserve: "10.000000" }];
+  // The skeptic's reproduction: 290 in the ledger against 100 XRP held above a 10 XRP reserve.
+  assert.equal(payableAmount({ available: "290", held: "0" }, xrp("100"), true, reserves), "90");
+  assert.equal(payableAmount({ available: "4.99910912", held: "0" }, sol("1"), true, []), "0.99910912");
+  // The ledger side already leaves the floor out; it is not taken twice.
+  assert.equal(payableAmount({ available: "90", held: "0" }, xrp("1000"), true, reserves), "90");
+  // A treasury at or below its floor has nothing to pay out, never a negative figure.
+  assert.equal(payableAmount({ available: "5", held: "0" }, xrp("10"), true, reserves), "0");
+  assert.equal(payableAmount({ available: "5", held: "0" }, sol("0.0005"), true, []), "0");
+  // An XRPL reserve never observed, unreadable, or another network's is unknown, never zero.
+  assert.equal(payableAmount({ available: "290", held: "0" }, xrp("100"), true, []), null);
+  assert.equal(payableAmount({ available: "290", held: "0" }, xrp("100"), true, null), null);
+  assert.equal(payableAmount({ available: "290", held: "0" }, xrp("100"), true, [{ blockchain_id: "other", reserve: "1" }]), null);
+  // Unless the ledger has nothing to give: then nothing can go, whatever the treasury holds.
+  assert.equal(payableAmount({ available: "0", held: "0" }, xrp("100"), true, null), "0");
+  assert.equal(payableAmount({ available: "0", held: "0" }, { ...xrp("100"), history_complete: false }, false, null), "0");
+  assert.equal(payableAmount({ available: "0", held: "0" }, null, true, null), "0");
+  // The floor is the native asset's alone.
+  assert.equal(payableAmount({ available: "290", held: "0" }, { ...xrp("100"), standard: "xrpl_issued" }, true, null), "100");
+  assert.equal(payableAmount({ available: "290", held: "0" }, { ...sol("1"), standard: "solana_spl" }, true, []), "1");
+  assert.equal(payableAmount({ available: "290", held: "0" }, { ...sol("1"), chain_code: "tron" }, true, []), "1");
+  assert.equal(treasuryFloor({ blockchain_id: "n-sol", chain_code: "solana", standard: "native" }, null), SOLANA_RENT_EXEMPT_MINIMUM);
+});
+
+test("payouts in progress come off the treasury side too", () => {
+  // Their holds already left the ledger's available, but their coins stay at the treasury until they confirm.
+  const trx = { blockchain_id: "n-tron", chain_code: "tron", standard: "native", confirmed_amount: "90", history_complete: true };
+  assert.equal(payableAmount({ available: "240", held: "50" }, trx, true, []), "40");
+  assert.equal(payableAmount({ available: "240", held: "95" }, trx, true, []), "0");
+  const xrp = { ...trx, blockchain_id: "n-xrpl", chain_code: "xrpl", confirmed_amount: "100" };
+  assert.equal(payableAmount({ available: "240", held: "50" }, xrp, true, [{ blockchain_id: "n-xrpl", reserve: "10" }]), "40");
+  assert.equal(readyToPayOut("240", "50", "90", "0"), "40");
+  assert.equal(readyToPayOut("30", "50", "90", "0"), "30");
 });
 
 test("a submission id is a fresh v4 uuid, with or without randomUUID", () => {

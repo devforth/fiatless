@@ -190,18 +190,45 @@ export function assetOptions(assets: unknown[], networks: unknown[]): AssetOptio
   return options.sort((a, b) => a.network.localeCompare(b.network) || a.symbol.localeCompare(b.symbol));
 }
 
-// Home's "Ready to pay out": the ledger's available amount, capped by what the treasury holds on chain.
-// Null is unknown, never zero: no ledger row, no treasury row, incomplete history or no successful scan.
-export function payableAmount(
-  ledger: { available?: unknown } | null | undefined,
-  treasury: { confirmed_amount?: unknown; history_complete?: unknown } | null | undefined,
-  scanned: boolean,
+export const SOLANA_RENT_EXEMPT_MINIMUM = "0.00089088";
+
+/** An XRPL treasury's observed account reserve, in XRP. */
+export type TreasuryReserve = { blockchain_id: string; reserve: string };
+
+// What the treasury must keep, as the backend's gates count it; null is an XRPL reserve not observed or not readable.
+export function treasuryFloor(
+  row: { blockchain_id?: unknown; chain_code?: unknown; standard?: unknown },
+  reserves: TreasuryReserve[] | null,
 ): string | null {
-  if (!ledger || !treasury || treasury.history_complete !== true || !scanned) return null;
+  if (row.standard !== "native") return "0";
+  if (row.chain_code === "solana") return SOLANA_RENT_EXEMPT_MINIMUM;
+  if (row.chain_code !== "xrpl") return "0";
+  return reserves?.find((reserve) => reserve.blockchain_id === row.blockchain_id)?.reserve ?? null;
+}
+
+const lower = (a: string, b: string) => (isPositiveExactDecimal(addExactDecimals(a, multiplyExactDecimals(b, "-1"))) ? b : a);
+
+// "Ready to pay out", on Home and in the payout form alike; the network fee is not netted.
+// An unknown treasury side (null) is an unknown answer, unless the ledger has nothing to give anyway.
+export function readyToPayOut(available: unknown, held: unknown, onChain: unknown, floor: unknown): string | null {
+  const ledger = canonicalExactDecimal(available);
+  if (!isPositiveExactDecimal(ledger)) return "0";
+  if (onChain === null || floor === null) return null;
+  const ready = lower(ledger, addExactDecimals(onChain, multiplyExactDecimals(addExactDecimals(floor, held), "-1")));
+  return isPositiveExactDecimal(ready) ? ready : "0";
+}
+
+// Null is unknown, never zero: no ledger row, no treasury row, incomplete history, no successful scan or no floor.
+export function payableAmount(
+  ledger: { available?: unknown; held?: unknown } | null | undefined,
+  treasury: { confirmed_amount?: unknown; history_complete?: unknown; blockchain_id?: unknown; chain_code?: unknown; standard?: unknown } | null | undefined,
+  scanned: boolean,
+  reserves: TreasuryReserve[] | null,
+): string | null {
+  if (!ledger) return null;
+  const known = treasury && treasury.history_complete === true && scanned;
   try {
-    const available = canonicalExactDecimal(ledger.available);
-    const onChain = canonicalExactDecimal(treasury.confirmed_amount);
-    return isPositiveExactDecimal(addExactDecimals(available, multiplyExactDecimals(onChain, "-1"))) ? onChain : available;
+    return readyToPayOut(ledger.available, ledger.held, known ? treasury.confirmed_amount ?? null : null, known ? treasuryFloor(treasury, reserves) : null);
   } catch {
     return null;
   }

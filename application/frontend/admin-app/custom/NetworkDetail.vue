@@ -27,7 +27,7 @@
         </ul>
       </section>
 
-      <section v-if="treasury && (treasury.address || treasury.balances.length)" class="space-y-1" aria-labelledby="treasury-heading">
+      <section v-if="treasury && (treasury.address || treasury.balances.length || fundingLines.length || treasury.funding === null)" class="space-y-1" aria-labelledby="treasury-heading">
         <h2 id="treasury-heading" class="text-base font-semibold"><a v-if="walletHref" :href="walletHref" class="hover:underline">Treasury</a><template v-else>Treasury</template></h2>
         <p v-if="treasury.address" class="font-mono text-sm" :title="treasury.address">
           {{ shortAddress(treasury.address) }}
@@ -38,6 +38,10 @@
             {{ formatAssetAmount(balance.confirmed_amount).text }} <span class="text-consoleTextDim">{{ balance.symbol }}</span>
           </li>
         </ul>
+        <ul v-if="fundingLines.length" class="space-y-0.5 pt-1 text-sm">
+          <li v-for="line in fundingLines" :key="line.key" :class="line.warn ? 'text-consoleWarning' : 'text-consoleTextDim'">{{ line.text }}<InfoTip :text="line.tip" /></li>
+        </ul>
+        <p v-else-if="treasury.funding === null" class="pt-1 text-sm text-consoleTextDim">Could not read whether top-ups are counted.</p>
       </section>
 
       <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" @changed="refresh('sweep')" />
@@ -94,6 +98,7 @@ import SweepPanel from "./SweepPanel.vue";
 import SweepNow from "./SweepNow.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
+import InfoTip from "./InfoTip.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -103,11 +108,11 @@ import { networkLabel } from "./coinDeployments";
 import { blockchainExplorer } from "./blockchainExplorer";
 import { runtimeCatalog } from "./catalogData";
 import { TONES } from "./consoleTone";
-import { chainPosition, explorerAddressUrl, networkHeadline, networkStatus, type ChainRow, type ConfirmationRule } from "./chainStatus";
+import { chainPosition, explorerAddressUrl, fundingNotes, networkHeadline, networkStatus, type ChainRow, type ConfirmationRule, type TreasuryFunding } from "./chainStatus";
 import { answerOf, loadSweepAssets, type SweepAsset } from "./sweeps";
 
 type Row = Record<string, any>;
-type Treasury = { wallet_id: string | null; address: string | null; explorer_url: string | null; chain_code: string | null; balances: { chain_asset_id: string; symbol: string; confirmed_amount: string }[] };
+type Treasury = { wallet_id: string | null; address: string | null; explorer_url: string | null; chain_code: string | null; balances: { chain_asset_id: string; symbol: string; confirmed_amount: string }[]; funding: TreasuryFunding[] | null };
 type Status = { checkpoints: ChainRow[]; history: ChainRow[]; lanes: ChainRow[] | null };
 
 const route = useRoute();
@@ -137,6 +142,11 @@ const state = computed(() => status.value ? networkStatus(checkpoint.value, hist
 const headline = computed(() => networkHeadline(checkpoint.value, history.value?.status, rule.value, now.value));
 const mayChangeRule = computed(() => rule.value?.mode === "count" && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
 const symbols = computed(() => Object.fromEntries((sweep.value?.assets ?? []).map((asset) => [asset.id, asset.symbol])));
+// The sweep list first: it carries each asset's state.
+const fundingLines = computed(() => fundingNotes(treasury.value?.funding ?? [], [
+  ...(sweep.value?.assets ?? []),
+  ...(treasury.value?.balances ?? []).map((balance) => ({ id: balance.chain_asset_id, symbol: balance.symbol })),
+], treasury.value?.chain_code));
 const walletHref = computed(() => treasury.value?.wallet_id && can(user.value, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}` : "");
 const explorerHref = computed(() => explorerAddressUrl(treasury.value?.explorer_url, treasury.value?.address, treasury.value?.chain_code));
 const explorerHome = computed(() => blockchainExplorer(network.value?.explorer_url));
