@@ -16,7 +16,7 @@
           <span v-if="headline.length">{{ headline.join(' · ') }}<template v-if="mayChangeRule"> · <a :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`" class="text-consoleLink hover:underline">Change</a></template></span>
         </p>
         <p v-if="checkpoint?.halted_at" role="alert" class="mt-2 text-sm text-consoleNegative">Halted at block {{ chainPosition(checkpoint.next_position) }}. Fix the cause, then run clear-halt.</p>
-        <p v-else-if="history?.status === 'failed'" :role="historyFailure.alert ? 'alert' : undefined" class="mt-2 text-sm" :class="historyFailure.alert ? 'text-consoleNegative' : 'text-consoleWarning'" :title="String(history.failure_code ?? '')">{{ historyFailure.text }}</p>
+        <p v-else-if="history?.status === 'failed'" :role="historyFailure.alert ? 'alert' : undefined" class="mt-2 text-sm" :class="historyFailure.alert ? 'text-consoleNegative' : 'text-consoleTextDim'" :title="String(history.failure_code ?? '')">{{ historyFailure.text }}</p>
         <p v-for="(message, part) in warnings" :key="part" class="mt-2 text-sm text-consoleWarning">{{ message }}</p>
       </div>
 
@@ -46,9 +46,12 @@
             <tbody v-for="view in assets" :key="view.asset.asset_id" class="border-t border-consoleLine">
               <tr class="align-top">
                 <td class="px-4 pt-2 font-medium">{{ view.asset.symbol }}</td>
-                <td class="px-4 pt-2 text-right" :title="view.split"><Amount :value="view.asset.custody?.amount ?? null" class="text-[15px] font-semibold" /></td>
+                <td class="px-4 pt-2 text-right" :title="view.split">
+                  <Amount :value="view.asset.custody?.amount ?? null" class="text-[15px] font-semibold" />
+                  <div v-if="view.staked" :title="view.staked.title" class="console-figure text-xs text-consoleTextDim">{{ view.staked.text }}</div>
+                </td>
                 <td class="px-4 pt-2 text-right"><Amount :value="view.asset.payable" /></td>
-                <td class="px-4 pt-2 text-right"><TreasuryCount :offered="view.count" :network-id="id" :asset="view.asset" :mode="mode" @counted="refresh('custody')" @changed="refresh('custody')" /></td>
+                <td class="px-4 pt-2 text-right"><TreasuryCount :offer="view.count" :network-id="id" :asset="view.asset" :mode="mode" @counted="refresh('custody')" @changed="refresh('custody')" /></td>
               </tr>
               <tr>
                 <td></td>
@@ -125,7 +128,7 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { formatAssetAmount } from "./exactDecimal";
 import { resolveDeploymentMode } from "./deploymentMode";
-import { gapLine, lastCountText, mayCount, ON_CHAIN_TIP, READY_TIP, type TreasuryNetwork } from "./treasuryCount";
+import { countOffer, gapLine, lastCountText, ON_CHAIN_TIP, READY_TIP, stakedText, type TreasuryNetwork } from "./treasuryCount";
 import { shortAddress, foreignKeyOf } from "./addressDisplay";
 import { networkLabel } from "./coinDeployments";
 import { blockchainExplorer } from "./blockchainExplorer";
@@ -163,8 +166,8 @@ const ofNetwork = (rows: ChainRow[] | null | undefined) => (rows ?? []).filter((
 const checkpoint = computed(() => ofNetwork(status.value?.checkpoints)[0]);
 const history = computed(() => ofNetwork(status.value?.history)[0]);
 const lanes = computed(() => ofNetwork(status.value?.lanes));
-const state = computed(() => status.value ? networkStatus(checkpoint.value, history.value?.status, now.value) : null);
-const headline = computed(() => networkHeadline(checkpoint.value, history.value?.status, rule.value, now.value));
+const state = computed(() => status.value ? networkStatus(checkpoint.value, history.value?.status, now.value, history.value?.failure_code) : null);
+const headline = computed(() => networkHeadline(checkpoint.value, history.value?.status, rule.value, now.value, history.value?.failure_code));
 const historyFailure = computed(() => treasuryHistoryFailure(history.value?.failure_code));
 const mayChangeRule = computed(() => rule.value?.mode === "count" && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
 const symbols = computed(() => Object.fromEntries((sweep.value?.assets ?? []).map((asset) => [asset.id, asset.symbol])));
@@ -174,7 +177,8 @@ const assets = computed(() => (custody.value?.assets ?? []).map((asset) => ({
   gap: gapLine(asset),
   funding: fundingNote(asset.symbol, asset.funding, custody.value?.namespace, history.value?.failure_code),
   last: lastCountText(asset, formatConsoleDateTime),
-  count: mayCount(user.value, asset),
+  count: countOffer(user.value, asset),
+  staked: stakedText(asset),
 })));
 const walletHref = computed(() => treasury.value?.wallet_id && can(user.value, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}` : "");
 const explorerHref = computed(() => explorerAddressUrl(treasury.value?.explorer_url, treasury.value?.address, treasury.value?.chain_code));

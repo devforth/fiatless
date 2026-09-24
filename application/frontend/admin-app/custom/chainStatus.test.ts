@@ -14,6 +14,7 @@ import {
   sweepingLabel,
   sweepPolicyText,
   treasuryHistoryFailure,
+  type ChainRow,
 } from "./chainStatus.js";
 import { formatConsoleDateTime } from "./consoleDate.js";
 
@@ -30,7 +31,22 @@ test("scanner state: halts take priority, a stale flag or a five-minute silence 
   assert.equal(chainAge(null, now), "not recorded");
 });
 
-test("network status is one of five words, in priority order", () => {
+test("a treasury history the network cannot prove is a neutral badge, below everything the scanner says", () => {
+  const unprovable = (checkpoint: ChainRow) => networkStatus(checkpoint, "failed", now, HISTORY_UNCERTIFIABLE);
+  assert.deepEqual(unprovable(live), { label: "History not provable", tone: "neutral" });
+  assert.deepEqual(unprovable({ ...live, scanner_lag: "2" }), { label: "2 blocks behind", tone: "warning" });
+  assert.deepEqual(unprovable({ ...live, scanner_stale: true }), { label: "Not running", tone: "warning" });
+  assert.deepEqual(unprovable({ ...live, halted_at: "2026-09-17T11:00:00Z" }), { label: "Halted", tone: "negative" });
+  // Every other failure stays red.
+  for (const code of ["history_enrollment_failed", "history_backfill_attempts_exhausted", "", null, undefined]) {
+    assert.deepEqual(networkStatus(live, "failed", now, code), { label: "History failed", tone: "negative" }, String(code));
+  }
+  assert.deepEqual(networkStatus(live, "completed", now, HISTORY_UNCERTIFIABLE), { label: "Healthy", tone: "positive" });
+  assert.deepEqual(networkHeadline(live, "failed", null, now, HISTORY_UNCERTIFIABLE), ["at head", "scanned 3 s ago", "history not provable"]);
+  assert.deepEqual(networkHeadline(live, "failed", null, now, "history_enrollment_failed"), ["at head", "scanned 3 s ago", "history failed"]);
+});
+
+test("network status is one short label, in priority order", () => {
   assert.deepEqual(networkStatus(live, "completed", now), { label: "Healthy", tone: "positive" });
   assert.deepEqual(networkStatus(undefined, "completed", now), { label: "Not running", tone: "neutral" });
   assert.deepEqual(networkStatus({ ...live, scanner_lag: "1" }, "completed", now), { label: "1 block behind", tone: "warning" });
@@ -161,6 +177,11 @@ test("the network page does not offer history-resume for every failure", () => {
   assert.equal(/history-resume/.test(page), false, "NetworkDetail.vue hard-codes the history-resume advice");
   assert.ok(/treasuryHistoryFailure\(history\.value\?\.failure_code\)/.test(page), "the history line does not read the failure code");
   assert.ok(/fundingNote\([^;]*history\.value\?\.failure_code\)/.test(page), "the funding lines do not read the failure code");
+  assert.ok(/networkStatus\(checkpoint\.value, history\.value\?\.status, now\.value, history\.value\?\.failure_code\)/.test(page), "the badge does not read the failure code");
+  assert.ok(/networkHeadline\(checkpoint\.value, history\.value\?\.status, rule\.value, now\.value, history\.value\?\.failure_code\)/.test(page), "the headline does not read the failure code");
+  assert.ok(/:class="historyFailure\.alert \? 'text-consoleNegative' : 'text-consoleTextDim'"/.test(page), "a history that is not a failure is coloured as one");
+  const list = readFileSync(new URL("./Blockchains.vue", import.meta.url), "utf8");
+  assert.ok(/networkStatus\([^;]*, now\.value, history\?\.failure_code\)/.test(list), "the Networks list's badge does not read the failure code");
 });
 
 test("a failed treasury history says history-resume only where it can help", () => {

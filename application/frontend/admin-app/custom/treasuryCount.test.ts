@@ -6,13 +6,14 @@ import {
   checkCountReason,
   COUNT_DOOR,
   countBody,
+  countOffer,
   countRefusal,
   gapLine,
   lastCountText,
-  mayCount,
   notSettledWords,
   parseCountSubmission,
   payableOf,
+  stakedText,
   toCountRequest,
   typedBack,
   type TreasuryAsset,
@@ -50,8 +51,8 @@ test("a positive gap is uncounted money, and the exact amount stays in the toolt
 test("a ledger above the chain is a red line, never a count", () => {
   const negative = asset({ gap: "-12.5", gap_state: "negative" });
   assert.deepEqual(gapLine(negative), { text: "The ledger counts 12.5 BTC more than the chain holds", tone: "negative", exact: "12.5 BTC" });
-  assert.equal(mayCount(holder, negative), false, "a negative gap offers no button");
-  assert.equal(mayCount({ permissions: ["*"] }, negative), false);
+  assert.equal(countOffer(holder, negative), null, "a negative gap offers no button");
+  assert.equal(countOffer({ permissions: ["*"] }, negative), null);
 });
 
 // Hand-written from treasurycustody: every reason the backend sends, and the two the overview adds.
@@ -73,7 +74,7 @@ test("with no gap to show, the line says why in words, and money in dispute take
   for (const [reason, text, tone] of REASONS) {
     const unsettled = asset({ counted: null, gap: null, gap_state: "not_settled", not_settled_reason: reason });
     assert.deepEqual(gapLine(unsettled), { text, tone, exact: null }, reason);
-    assert.equal(mayCount(holder, unsettled), false, reason);
+    assert.equal(countOffer(holder, unsettled), null, reason);
   }
   assert.deepEqual(gapLine(asset({ custody: null, counted: null, gap: null, gap_state: "not_read" })), { text: "Not read yet", tone: "neutral", exact: null });
   // Never hidden: an unknown reason or state is named.
@@ -84,16 +85,45 @@ test("with no gap to show, the line says why in words, and money in dispute take
 
 test("only a holder of the door is offered the Count, and only for a positive gap at a reading", () => {
   assert.equal(COUNT_DOOR, "custom:treasury.count");
-  assert.equal(mayCount(holder, asset()), true);
-  assert.equal(mayCount({ permissions: ["*"] }, asset()), true, "security_admin holds it through the wildcard");
-  assert.equal(mayCount({ permissions: ["custom:balances.read", "custom:withdrawals.create", "custom:sweeps.run"] }, asset()), false);
-  assert.equal(mayCount(undefined, asset()), false);
-  assert.equal(mayCount(holder, asset({ gap_state: "none", gap: "0" })), false);
+  assert.equal(countOffer(holder, asset()), "count");
+  assert.equal(countOffer({ permissions: ["*"] }, asset()), "count", "security_admin holds it through the wildcard");
+  assert.equal(countOffer({ permissions: ["custom:balances.read", "custom:withdrawals.create", "custom:sweeps.run"] }, asset()), null);
+  assert.equal(countOffer(undefined, asset()), null);
+  assert.equal(countOffer(holder, asset({ gap_state: "none", gap: "0" })), null);
   // The state decides, not a stray positive figure.
-  assert.equal(mayCount(holder, asset({ gap_state: "not_settled", not_settled_reason: "evaluating" })), false);
-  assert.equal(mayCount(holder, asset({ gap_state: "negative" })), false);
-  assert.equal(mayCount(holder, asset({ custody: null })), false);
-  assert.equal(mayCount(holder, asset({ gap: "abc" })), false);
+  assert.equal(countOffer(holder, asset({ gap_state: "not_settled", not_settled_reason: "evaluating" })), null);
+  assert.equal(countOffer(holder, asset({ gap_state: "negative" })), null);
+  assert.equal(countOffer(holder, asset({ custody: null })), null);
+  assert.equal(countOffer(holder, asset({ gap: "abc" })), null);
+});
+
+const needsCount = { counted: false, reason: "needs_count", counted_since: null, last_count: null };
+const waiting = (extra: Partial<TreasuryAsset> = {}) => asset({ counted: "0.00136473", gap: "0", gap_state: "none", funding: needsCount, ...extra });
+
+test("with no gap, an asset waiting for its first Count is offered a start, and no other asset is", () => {
+  assert.equal(countOffer(holder, waiting()), "start");
+  assert.equal(countOffer({ permissions: ["*"] }, waiting()), "start");
+  assert.equal(countOffer({ permissions: ["custom:balances.read"] }, waiting()), null, "the Count's own door");
+  // The backend starts only needs_count: a zero Count for any other reason is refused.
+  for (const reason of ["family_off", "history_incomplete", "history_unproven", "over_the_cap", "catching_up", null]) {
+    assert.equal(countOffer(holder, waiting({ funding: { ...needsCount, reason } })), null, String(reason));
+  }
+  assert.equal(countOffer(holder, waiting({ funding: { ...needsCount, counted: true, reason: null } })), null, "already counting");
+  assert.equal(countOffer(holder, waiting({ custody: null })), null);
+  // Only with no gap: waiting to settle, or an alarm, is never a start.
+  assert.equal(countOffer(holder, waiting({ counted: null, gap: null, gap_state: "not_settled", not_settled_reason: "evaluating" })), null);
+  assert.equal(countOffer(holder, waiting({ gap: "-0.5", gap_state: "negative" })), null);
+  // A positive gap on such an asset is a Count, which starts the counting as well.
+  assert.equal(countOffer(holder, waiting({ gap: "0.5", gap_state: "countable" })), "count");
+});
+
+test("a start is a Count of 0: a reason is required and nothing is typed back, on mainnet too", () => {
+  const start = { ...valid, expected_gap: "0" };
+  for (const mode of ["testnet", "mainnet"] as const) assert.deepEqual(parseCountSubmission(start, mode), { ok: true, value: start }, mode);
+  assert.equal(parseCountSubmission({ ...start, reason: " " }, "mainnet").ok, false);
+  // The backend's own spelling only.
+  for (const zero of ["0.0", "00", "-0", "+0"]) assert.equal(parseCountSubmission({ ...start, expected_gap: zero }, "testnet").ok, false, zero);
+  assert.deepEqual(parseCountSubmission(countBody(NETWORK, waiting(), "Start counting", ""), "mainnet"), { ok: true, value: { ...start, reason: "Start counting" } });
 });
 
 test("a reason follows the backend's rule: 1 to 200 bytes on one line", () => {
@@ -129,7 +159,7 @@ test("a submission is checked at the boundary, and on mainnet only with the amou
   for (const [field, value] of [
     ["network_id", "tron' OR 1=1"], ["chain_asset_id", undefined],
     ["position", -1], ["position", 1.5], ["position", "120"], ["position", 2 ** 53], ["position", null],
-    ["expected_gap", "0"], ["expected_gap", "-1"], ["expected_gap", "1e3"], ["expected_gap", 1], ["expected_gap", ""],
+    ["expected_gap", "0.0"], ["expected_gap", "-1"], ["expected_gap", "1e3"], ["expected_gap", 1], ["expected_gap", ""],
     ["reason", ""], ["reason", "a\nb"],
   ] as const) {
     assert.equal(refused({ ...valid, [field]: value }).ok, false, `${field} = ${String(value)}`);
@@ -176,20 +206,43 @@ test("payable is found by asset across networks, and unknown is null, never 0", 
   assert.equal(payableOf([{ assets: [{ asset_id: "a", payable: 7 }] }], "a"), null);
 });
 
-test("the last count names who, when and how much", () => {
-  const counted = asset({ funding: { counted: true, reason: null, counted_since: "2026-09-24T10:05:00Z", last_count: { position: 120, at: "2026-09-24T10:05:00Z", by: "ops@example.com", amount: "0.00136473" } } });
+test("the last count names who, when and how much; a start names who started counting", () => {
+  const last = { position: 120, at: "2026-09-24T10:05:00Z", by: "ops@example.com", amount: "0.00136473" };
+  const counted = asset({ funding: { counted: true, reason: null, counted_since: "2026-09-24T10:05:00Z", last_count: last } });
   assert.equal(lastCountText(counted, (value) => `at ${String(value)}`), "Last count: 0.00136473 BTC by ops@example.com, at 2026-09-24T10:05:00Z");
+  const started = asset({ funding: { counted: true, reason: null, counted_since: "2026-09-24T10:05:00Z", last_count: { ...last, amount: "0" } } });
+  assert.equal(lastCountText(started, (value) => `at ${String(value)}`), "Counting started by ops@example.com, at 2026-09-24T10:05:00Z");
   assert.equal(lastCountText(asset(), String), null);
 });
 
-test("the network page offers the Count only through mayCount, with the deployment's mode", () => {
+test("staked money is a line of its own, never in the on-chain figure or the gap", () => {
+  const custody = asset().custody!;
+  const staking = asset({ symbol: "TRX", custody: { ...custody, staked: "1000.123456" } });
+  assert.deepEqual(stakedText(staking), {
+    text: "1,000.123456 TRX staked",
+    title: "1000.123456 TRX staked at the treasury: not spendable, and not in On chain",
+  });
+  assert.equal(stakedText(asset({ symbol: "TRX", custody: { ...custody, staked: "1000.123456789" } }))?.text, "1,000.12345678… TRX staked");
+  assert.equal(stakedText(asset({ custody: { ...custody, staked: "0" } })), null);
+  assert.equal(stakedText(asset({ custody: { ...custody, staked: null } })), null);
+  assert.equal(stakedText(asset()), null, "a reading from before the field");
+  assert.equal(stakedText(asset({ custody: null })), null);
+  assert.deepEqual(gapLine(staking), gapLine(asset({ symbol: "TRX" })));
+});
+
+test("the network page offers the Count and the start only through countOffer, and shows payable as read", () => {
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /count: mayCount\(user\.value, asset\)/);
-  assert.match(page, /<TreasuryCount :offered="view\.count"/);
+  assert.match(page, /count: countOffer\(user\.value, asset\)/);
+  assert.match(page, /<TreasuryCount :offer="view\.count"/);
   assert.match(page, /const mode = computed\(\(\) => resolveDeploymentMode\(route\.meta\)\)/);
+  assert.match(page, /<td class="px-4 pt-2 text-right"><Amount :value="view\.asset\.payable" \/><\/td>/);
+  assert.match(page, /staked: stakedText\(asset\)/);
+  assert.match(page, /\{\{ view\.staked\.text \}\}/);
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
   assert.match(dialog, /fetch\("\/admin\/api\/treasury\/counts"/);
   assert.match(dialog, /parseCountSubmission\(countBody\(props\.networkId, shown\.value, reason\.value, typed\.value\), props\.mode\)/);
-  assert.match(dialog, /v-if="mode === 'mainnet'"/);
-  assert.match(dialog, /<button v-if="offered"/);
+  assert.match(dialog, /<button v-if="offer" [^>]*>\{\{ offer === 'start' \? 'Start counting…' : 'Count…' \}\}<\/button>/);
+  assert.match(dialog, /const starting = computed\(\(\) => shown\.value\?\.gap_state === "none"\)/);
+  assert.match(dialog, /v-if="mode === 'mainnet' && !starting"/);
+  assert.match(dialog, /From now on, \{\{ shown\.symbol \}\} top-ups and outside spends count by themselves\./);
 });

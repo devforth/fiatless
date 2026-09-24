@@ -2,7 +2,7 @@
 
 import { formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS } from "./exactDecimal.js";
 import { referenceState, type Rate } from "./rates.js";
-import { gapLine, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
+import { gapLine, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
 
 /** A row of /overview/treasury: it names the network and the asset's coin. */
 export type TreasuryRow = {
@@ -31,6 +31,7 @@ export type HomeRow = {
   /** A deposit address's history is still being read, so onChain may be off. */
   partial: boolean;
   usd: string | null;
+  staked: ReturnType<typeof stakedText>;
   ready: string | null;
   arriving: string | null;
   gap: GapLine | null;
@@ -75,6 +76,7 @@ export function homeBalanceRows(
         onChain,
         partial: asset.custody !== null && asset.custody.deposits_complete === false,
         usd: usdValue(onChain, rateOf(asset.asset_id), now),
+        staked: stakedText(asset),
         ready: asset.payable,
         arriving: arrivingOf(asset.asset_id),
         gap: gapLine(asset),
@@ -92,6 +94,7 @@ export function homeBalanceRows(
       onChain: null,
       partial: false,
       usd: null,
+      staked: null,
       ready: null,
       arriving: row.amount,
       gap: null,

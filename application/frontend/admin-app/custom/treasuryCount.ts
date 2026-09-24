@@ -2,7 +2,7 @@
 import { can } from "./can.js";
 import type { ConsoleTone } from "./consoleTone.js";
 import type { DeploymentMode } from "./deploymentMode.js";
-import { canonicalExactDecimal, formatAssetAmount } from "./exactDecimal.js";
+import { canonicalExactDecimal, formatAssetAmount, isPositiveExactDecimal } from "./exactDecimal.js";
 import { errorMessageOf, isUuid, validateAmount, type Validation } from "./withdrawalForm.js";
 
 export const COUNT_DOOR = "custom:treasury.count";
@@ -21,6 +21,8 @@ export type TreasuryAsset = {
     treasury: string;
     deposits: string;
     deposits_complete: boolean;
+    // Not in amount, and never in the gap.
+    staked?: string | null;
     position: number;
     block_hash: string | null;
     read_at: string;
@@ -88,9 +90,20 @@ export function gapLine(asset: TreasuryAsset): GapLine | null {
   }
 }
 
-// Only a positive gap is offered: a negative one is an alarm, with no button.
-export function mayCount(adminUser: unknown, asset: TreasuryAsset): boolean {
-  return can(adminUser, COUNT_DOOR) && asset.gap_state === "countable" && asset.custody !== null && validateAmount(asset.gap).ok;
+export type CountOffer = "count" | "start" | null;
+
+// A positive gap is counted; no gap on an asset waiting for its first Count is a start. A negative gap is an alarm, with no button.
+export function countOffer(adminUser: unknown, asset: TreasuryAsset): CountOffer {
+  if (!can(adminUser, COUNT_DOOR) || asset.custody === null) return null;
+  if (asset.gap_state === "countable") return validateAmount(asset.gap).ok ? "count" : null;
+  return asset.gap_state === "none" && asset.funding?.reason === "needs_count" ? "start" : null;
+}
+
+export function stakedText(asset: TreasuryAsset): { text: string; title: string } | null {
+  const staked = asset.custody?.staked;
+  if (!isPositiveExactDecimal(staked)) return null;
+  const amount = sized(staked, asset.symbol);
+  return { text: `${amount.text} staked`, title: `${amount.exact} staked at the treasury: not spendable, and not in On chain` };
 }
 
 export function payableOf(networks: unknown, assetId: string): string | null {
@@ -106,6 +119,7 @@ export function payableOf(networks: unknown, assetId: string): string | null {
 export function lastCountText(asset: TreasuryAsset, formatDate: (value: unknown) => string): string | null {
   const last = asset.funding?.last_count;
   if (!last) return null;
+  if (!isPositiveExactDecimal(last.amount)) return `Counting started by ${last.by}, ${formatDate(last.at)}`;
   return `Last count: ${sized(last.amount, asset.symbol).text} by ${last.by}, ${formatDate(last.at)}`;
 }
 
@@ -164,10 +178,12 @@ export function parseCountSubmission(body: unknown, mode: DeploymentMode): Valid
     return { ok: false, error: "The reading's position must be a whole number" };
   }
   const gap = typeof input.expected_gap === "string" ? input.expected_gap.trim() : "";
-  if (!validateAmount(gap).ok) return { ok: false, error: "The amount to count must be a positive decimal" };
+  // "0" starts counting and credits nothing, so there is no amount to type back.
+  const start = gap === "0";
+  if (!start && !validateAmount(gap).ok) return { ok: false, error: "The amount to count must be a positive decimal, or 0 to start counting" };
   const reason = checkCountReason(input.reason);
   if (!reason.ok) return reason;
-  if (mode === "mainnet" && !typedBack(input.typed_amount, gap)) {
+  if (mode === "mainnet" && !start && !typedBack(input.typed_amount, gap)) {
     return { ok: false, error: "Type the amount exactly as shown to count it" };
   }
   return {

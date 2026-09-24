@@ -1,5 +1,5 @@
 <template>
-  <button v-if="offered" type="button" class="whitespace-nowrap text-consoleLink hover:underline" @click="openDialog">Count…</button>
+  <button v-if="offer" type="button" class="whitespace-nowrap text-consoleLink hover:underline" @click="openDialog">{{ offer === 'start' ? 'Start counting…' : 'Count…' }}</button>
   <Teleport to="body">
     <dialog
       ref="dialog"
@@ -10,15 +10,18 @@
     >
       <template v-if="shown">
         <header class="flex items-center justify-between gap-4 border-b border-consoleLine px-5 py-4">
-          <h2 :id="`${uid}-title`" class="text-lg font-semibold">Count treasury money</h2>
+          <h2 :id="`${uid}-title`" class="text-lg font-semibold">{{ starting ? `Start counting ${shown.symbol}` : 'Count treasury money' }}</h2>
           <button class="count-close text-consoleTextDim" type="button" aria-label="Close" :disabled="sending" @click="closeDialog">
             <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
           </button>
         </header>
 
         <form class="count-body" @submit.prevent="submit">
-          <p class="break-all font-mono text-2xl font-semibold tabular-nums">{{ shown.gap }} <span class="text-base font-normal text-consoleTextDim">{{ shown.symbol }}</span></p>
-          <p class="mt-1 text-sm text-consoleTextDim">The treasury holds this on chain and the ledger does not count it. Counting credits it to the ledger, so payouts can use it.</p>
+          <p v-if="starting" class="text-sm">From now on, {{ shown.symbol }} top-ups and outside spends count by themselves.</p>
+          <template v-else>
+            <p class="break-all font-mono text-2xl font-semibold tabular-nums">{{ shown.gap }} <span class="text-base font-normal text-consoleTextDim">{{ shown.symbol }}</span></p>
+            <p class="mt-1 text-sm text-consoleTextDim">The treasury holds this on chain and the ledger does not count it. Counting credits it to the ledger, so payouts can use it.</p>
+          </template>
           <dl class="count-facts">
             <div><dt>On chain at the treasury</dt><dd class="font-mono">{{ shown.custody?.treasury }} {{ shown.symbol }}</dd></div>
             <div><dt>Counted by the ledger</dt><dd class="font-mono">{{ shown.counted }} {{ shown.symbol }}</dd></div>
@@ -26,10 +29,10 @@
           </dl>
 
           <label :for="`${uid}-reason`">Reason</label>
-          <input :id="`${uid}-reason`" v-model="reason" type="text" required autofocus autocomplete="off" placeholder="Audit only, e.g. the faucet top-up" :aria-invalid="reasonError !== ''" :aria-describedby="`${uid}-reason-help`" />
+          <input :id="`${uid}-reason`" v-model="reason" type="text" required autofocus autocomplete="off" :placeholder="starting ? 'Audit only, e.g. the ledger matches the chain' : 'Audit only, e.g. the faucet top-up'" :aria-invalid="reasonError !== ''" :aria-describedby="`${uid}-reason-help`" />
           <p :id="`${uid}-reason-help`" class="count-help" :class="reasonError ? 'text-consoleNegative' : 'text-consoleTextDim'">{{ reasonError || 'Kept in the audit log with your name.' }}</p>
 
-          <template v-if="mode === 'mainnet'">
+          <template v-if="mode === 'mainnet' && !starting">
             <label :for="`${uid}-typed`">Type {{ shown.gap }} to confirm</label>
             <input :id="`${uid}-typed`" v-model="typed" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" class="font-mono" :aria-invalid="typedWrong" :aria-describedby="`${uid}-typed-help`" />
             <p :id="`${uid}-typed-help`" class="count-help" :class="typedWrong ? 'text-consoleNegative' : 'text-consoleTextDim'">{{ typedWrong ? 'This is not the amount shown.' : 'Mainnet: the amount must be typed back.' }}</p>
@@ -40,7 +43,7 @@
 
         <footer class="count-footer border-t border-consoleLine bg-consoleSurface">
           <button type="button" class="count-button text-consoleTextDim" :disabled="sending" @click="closeDialog">Cancel</button>
-          <button type="button" class="count-button count-primary ml-auto bg-consoleLink text-consolePage" :disabled="!check.ok || sending" @click="submit">{{ sending ? 'Counting…' : 'Count' }}</button>
+          <button type="button" class="count-button count-primary ml-auto bg-consoleLink text-consolePage" :disabled="!check.ok || sending" @click="submit">{{ starting ? (sending ? 'Starting…' : 'Start counting') : (sending ? 'Counting…' : 'Count') }}</button>
         </footer>
       </template>
     </dialog>
@@ -52,10 +55,10 @@ import { computed, nextTick, ref, useId } from "vue";
 import { chainPosition } from "./chainStatus";
 import { formatConsoleDateTime } from "./consoleDate";
 import type { DeploymentMode } from "./deploymentMode";
-import { checkCountReason, countBody, countRefusal, parseCountSubmission, typedBack, type TreasuryAsset } from "./treasuryCount";
+import { checkCountReason, countBody, countRefusal, parseCountSubmission, typedBack, type CountOffer, type TreasuryAsset } from "./treasuryCount";
 
-// offered: mayCount. The dialog outlives it, so a refresh that closes the gap does not whisk away an open refusal.
-const props = defineProps<{ networkId: string; asset: TreasuryAsset; mode: DeploymentMode; offered: boolean }>();
+// offer: countOffer. The dialog outlives it, so a refresh that closes the gap does not whisk away an open refusal.
+const props = defineProps<{ networkId: string; asset: TreasuryAsset; mode: DeploymentMode; offer: CountOffer }>();
 // counted: the Count landed; changed: it was refused, and the figures behind it may have moved.
 const emit = defineEmits<{ (e: "counted"): void; (e: "changed"): void }>();
 
@@ -67,6 +70,7 @@ const reason = ref("");
 const typed = ref("");
 const sending = ref(false);
 const failure = ref("");
+const starting = computed(() => shown.value?.gap_state === "none");
 
 const check = computed(() => shown.value
   ? parseCountSubmission(countBody(props.networkId, shown.value, reason.value, typed.value), props.mode)

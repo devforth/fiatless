@@ -58,16 +58,20 @@ export function treasuryHistoryFailure(code: unknown): { text: string; alert: bo
     : { text: "Treasury history failed. Run history-resume to retry.", alert: true };
 }
 
+// How the network is, not a failure: the first Count stands in for the history.
+const unprovable = (history: unknown, code: unknown) => history === "failed" && code === HISTORY_UNCERTIFIABLE;
+
 export type NetworkStatus = { label: string; tone: ConsoleTone };
 
 // `checkpoint` is the live canonical stream's row; none means this deployment does not scan the network.
-export function networkStatus(checkpoint: ChainRow | undefined, history: unknown, now: number): NetworkStatus {
+export function networkStatus(checkpoint: ChainRow | undefined, history: unknown, now: number, historyFailure?: unknown): NetworkStatus {
   if (!checkpoint) return { label: "Not running", tone: "neutral" };
   if (checkpoint.halted_at) return { label: "Halted", tone: "negative" };
-  if (history === "failed") return { label: "History failed", tone: "negative" };
+  if (history === "failed" && !unprovable(history, historyFailure)) return { label: "History failed", tone: "negative" };
   if (chainScannerState(checkpoint, now) !== "Scanning") return { label: "Not running", tone: "warning" };
   const behind = blocksBehind(checkpoint);
-  return behind ? { label: behind, tone: "warning" } : { label: "Healthy", tone: "positive" };
+  if (behind) return { label: behind, tone: "warning" };
+  return unprovable(history, historyFailure) ? { label: "History not provable", tone: "neutral" } : { label: "Healthy", tone: "positive" };
 }
 
 export type SweepSnapshot = { lane_enabled: boolean; assets: { minimum_sweep_amount: string | null }[] };
@@ -89,13 +93,16 @@ export function networkHeadline(
   history: unknown,
   rule: ConfirmationRule | null | undefined,
   now: number,
+  historyFailure?: unknown,
 ): string[] {
   const parts: string[] = [];
   if (checkpoint && !checkpoint.halted_at) parts.push(blocksBehind(checkpoint) ?? "at head");
   if (checkpoint) {
     parts.push(chainTimestamp(checkpoint.last_successful_scan_at) === null ? "never scanned" : `scanned ${chainAge(checkpoint.last_successful_scan_at, now)}`);
   }
-  if (typeof history === "string" && history !== "") {
+  if (unprovable(history, historyFailure)) {
+    parts.push("history not provable");
+  } else if (typeof history === "string" && history !== "") {
     parts.push(history === "completed" ? "history complete" : `history ${history.replaceAll("_", " ")}`);
   }
   if (rule?.mode === "count" && rule.required_confirmation_count !== null) {

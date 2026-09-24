@@ -141,7 +141,7 @@ test("a malformed Count reaches neither the audit trail nor the backend", async 
     { ...valid, network_id: "tron' OR 1=1" },
     { ...valid, position: -1 },
     { ...valid, position: "120" },
-    { ...valid, expected_gap: "0" },
+    { ...valid, expected_gap: "0.0" },
     { ...valid, expected_gap: "-0.5" },
     { ...valid, reason: "" },
     { ...valid, reason: "line\nbreak" },
@@ -171,6 +171,23 @@ test("on mainnet a Count needs the amount typed back, and the typed amount never
 
   // Testnet asks for no typing.
   assert.equal((await harness("testnet").call(COUNT, counting(valid))).status, 201);
+});
+
+test("starting to count is the same door: its own key, a reason, the audit row first, and no typing on mainnet", async () => {
+  const start = { ...valid, expected_gap: "0" };
+  const refused = harness("mainnet");
+  assert.equal((await refused.call(COUNT, counting(start, [BALANCES]))).status, 403);
+  assert.equal((await refused.call(COUNT, counting({ ...start, reason: " " }))).status, 400);
+  assert.deepEqual(refused.order, []);
+
+  const h = harness("mainnet");
+  const reply = await h.call(COUNT, counting(start));
+  assert.equal(reply.status, 201);
+  assert.deepEqual(h.order, ["audit", "proxy"]);
+  // The backend binds the start to this row: same action, network, position and a gap of 0.
+  assert.equal(h.audited[0].action, "admin_console.treasury.count");
+  assert.deepEqual(h.audited[0].after_state, { network_id: NETWORK, position: 120, expected_gap: "0", reason: "Faucet top-up" });
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...start, console_audit_event_id: h.audited[0].id });
 });
 
 test("a Count the audit trail cannot record is not attempted", async () => {

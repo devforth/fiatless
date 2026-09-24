@@ -89,8 +89,11 @@ const shown = computed(() => networks.value.filter((network) => showOther.value 
 const rowOf = (rows: ChainRow[] | undefined, network: Network) => rows?.find((row) => row.blockchain_id === network.id);
 const checkpointOf = (network: Network) => rowOf(status.value?.checkpoints, network);
 // Another mode's networks are records here, whatever an old checkpoint says.
-const statusOf = (network: Network) =>
-  status.value ? networkStatus(inMode(network) ? checkpointOf(network) : undefined, rowOf(status.value.history, network)?.status, now.value) : null;
+const statusOf = (network: Network) => {
+  if (!status.value) return null;
+  const history = rowOf(status.value.history, network);
+  return networkStatus(inMode(network) ? checkpointOf(network) : undefined, history?.status, now.value, history?.failure_code);
+};
 const lastScan = (network: Network) => {
   const at = checkpointOf(network)?.last_successful_scan_at;
   return chainTimestamp(at) === null ? "—" : chainAge(at, now.value);

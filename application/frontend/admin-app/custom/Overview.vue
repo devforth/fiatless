@@ -29,6 +29,7 @@
                 <td class="px-4 py-2 text-right">
                   <Amount :value="row.onChain" class="text-[15px] font-semibold" /><span v-if="row.partial" :title="PARTIAL" class="ml-1 cursor-help text-xs text-consoleTextFaint">partial</span>
                   <div v-if="row.usd" class="console-figure text-xs text-consoleTextFaint">≈ ${{ row.usd }}</div>
+                  <div v-if="row.staked" :title="row.staked.title" class="console-figure text-xs text-consoleTextDim">{{ row.staked.text }}</div>
                   <div v-if="row.gap" :role="row.gap.tone === 'negative' ? 'alert' : undefined" :title="row.gap.exact ?? undefined" class="text-xs" :class="TONES[row.gap.tone].text">{{ row.gap.text }}</div>
                 </td>
                 <td class="px-4 py-2 text-right"><Amount :value="row.ready" /></td>

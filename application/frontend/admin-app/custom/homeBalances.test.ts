@@ -62,6 +62,18 @@ test("the gap reads in words: uncounted money, and the alarm when the ledger is 
   ]);
 });
 
+test("staked money is shown apart: never in the on-chain figure, its USD or the gap", () => {
+  const custody = asset().custody!;
+  const [row] = homeBalanceRows([network([asset({ symbol: "TRX", custody: { ...custody, staked: "1000" } })])], named, [], [rate({ price: "0.25" })], NOW);
+  assert.equal(row.onChain, "5.5");
+  assert.equal(row.usd, "1.37");
+  assert.equal(row.gap, null);
+  assert.deepEqual(row.staked, { text: "1,000 TRX staked", title: "1000 TRX staked at the treasury: not spendable, and not in On chain" });
+  assert.equal(homeBalanceRows([network([asset()])], named, [], [], NOW)[0].staked, null);
+  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
+  assert.match(page, /<div v-if="row\.staked" :title="row\.staked\.title" [^>]*>\{\{ row\.staked\.text \}\}<\/div>/);
+});
+
 test("a custody whose deposit history is still being read is flagged partial", () => {
   const complete = asset();
   const partial = asset({ custody: { ...complete.custody!, deposits_complete: false } });
@@ -73,6 +85,7 @@ test("the round-2 marker is gone: Home shows the gap line instead", () => {
   const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
   assert.doesNotMatch(page, /uncounted|Top-ups sent straight/);
   assert.match(page, /row\.gap\.text/);
+  assert.match(page, /<td class="px-4 py-2 text-right"><Amount :value="row\.ready" \/><\/td>/, "ready to pay out is the payable, as read");
   assert.match(page, /read\("\/admin\/api\/treasury"\)/);
   assert.doesNotMatch(page, /overview\/ledger/, "Home reads the ledger through the treasury read now");
 });
