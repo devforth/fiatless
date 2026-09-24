@@ -2,7 +2,6 @@ package evmoutbound
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -232,30 +231,12 @@ func transitionExpiredUnsignedClaim(
 	return nil
 }
 
-type expiredUnsignedClaimPayload struct {
-	WithdrawalID string `json:"withdrawal_id"`
-	NetworkID    string `json:"network_id"`
-	AssetID      string `json:"asset_id"`
-	Status       string `json:"status"`
-	ReasonCode   string `json:"reason_code"`
-	AttemptCount int    `json:"attempt_count"`
-	MaxAttempts  int    `json:"max_attempts"`
-}
-
+// The lifecycle trigger's data, from its own function, plus why and how many attempts.
 func appendExpiredUnsignedClaimEvent(
 	tx *gorm.DB,
 	candidate expiredUnsignedClaimCandidate,
 	eventType, status, reasonCode string,
 ) error {
-	payload, err := json.Marshal(expiredUnsignedClaimPayload{
-		WithdrawalID: candidate.WithdrawalID.String(),
-		NetworkID:    candidate.BlockchainID.String(), AssetID: candidate.ChainAssetID.String(),
-		Status: status, ReasonCode: reasonCode,
-		AttemptCount: candidate.AttemptCount, MaxAttempts: candidate.MaxAttempts,
-	})
-	if err != nil {
-		return errors.New("encode expired EVM unsigned-claim event")
-	}
 	id := expiredUnsignedClaimEventID(candidate.WithdrawalID, candidate.LeaseFence, status)
 	deduplicationKey := fmt.Sprintf(
 		"withdrawal:%s:%s:unsigned_claim:%d",
@@ -265,9 +246,17 @@ func appendExpiredUnsignedClaimEvent(
 		INSERT INTO outbox_events (
 			id, deduplication_key, event_type, aggregate_type,
 			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, ?, 'withdrawal', ?, 1, ?::jsonb, ?, ?, ?)
-	`, id, deduplicationKey, eventType,
-		candidate.WithdrawalID.String(), string(payload), candidate.Now, candidate.Now, candidate.Now)
+		)
+		SELECT ?, ?, ?, 'withdrawal', withdrawal.id::text, 1,
+		       public.withdrawal_event_payload(withdrawal) || jsonb_build_object(
+		           'reason_code', ?::text,
+		           'attempt_count', withdrawal.attempt_count,
+		           'max_attempts', withdrawal.max_attempts),
+		       ?, ?, ?
+		  FROM withdrawals AS withdrawal
+		 WHERE withdrawal.id = ?
+	`, id, deduplicationKey, eventType, reasonCode,
+		candidate.Now, candidate.Now, candidate.Now, candidate.WithdrawalID)
 	if result.Error != nil {
 		return fmt.Errorf("append expired EVM unsigned-claim event: %w", result.Error)
 	}

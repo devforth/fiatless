@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -40,6 +41,21 @@ func catalogEventTypes(catalog testutil.OpenAPIDocument) []string {
 	}
 	sort.Strings(types)
 	return types
+}
+
+// A media type's example, keyed "example", or each named example's value, nil where it has none.
+func mediaExamples(media map[string]any) map[string]map[string]any {
+	if example, ok := media["example"].(map[string]any); ok {
+		return map[string]map[string]any{"example": example}
+	}
+	named, _ := media["examples"].(map[string]any)
+	examples := make(map[string]map[string]any, len(named))
+	for name, entry := range named {
+		object, _ := entry.(map[string]any)
+		value, _ := object["value"].(map[string]any)
+		examples[name] = value
+	}
+	return examples
 }
 
 func family(eventType string) string {
@@ -143,26 +159,32 @@ func TestTheCatalogDocumentsEveryEventWithAValidExample(t *testing.T) {
 			t.Errorf("%s: a summary and a one-line description are both required", eventType)
 		}
 		media := operation["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)
-		example, ok := media["example"].(map[string]any)
-		if !ok {
+		examples := mediaExamples(media)
+		if len(examples) == 0 {
 			t.Errorf("%s has no example", eventType)
 			continue
 		}
-		// Round-trip through JSON so the example is judged as a receiver decodes it.
-		encoded, err := json.Marshal(example)
-		if err != nil {
-			t.Fatalf("%s: encode example: %v", eventType, err)
-		}
-		var decoded any
-		if err := json.Unmarshal(encoded, &decoded); err != nil {
-			t.Fatalf("%s: decode example: %v", eventType, err)
-		}
-		for _, problem := range catalog.Validate(decoded, catalog.WebhookSchema(eventType), "$") {
-			t.Errorf("%s example: %s", eventType, problem)
-		}
-		if example["type"] != eventType || example["aggregate_type"] != aggregate {
-			t.Errorf("%s example is typed %v on %v, want %s on %s",
-				eventType, example["type"], example["aggregate_type"], eventType, aggregate)
+		for name, example := range examples {
+			if example == nil {
+				t.Errorf("%s example %s has no value", eventType, name)
+				continue
+			}
+			// Round-trip through JSON so the example is judged as a receiver decodes it.
+			encoded, err := json.Marshal(example)
+			if err != nil {
+				t.Fatalf("%s: encode example %s: %v", eventType, name, err)
+			}
+			var decoded any
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatalf("%s: decode example %s: %v", eventType, name, err)
+			}
+			for _, problem := range catalog.Validate(decoded, catalog.WebhookSchema(eventType), "$") {
+				t.Errorf("%s example %s: %s", eventType, name, problem)
+			}
+			if example["type"] != eventType || example["aggregate_type"] != aggregate {
+				t.Errorf("%s example %s is typed %v on %v, want %s on %s",
+					eventType, name, example["type"], example["aggregate_type"], eventType, aggregate)
+			}
 		}
 		ref, _, err := eventDataSchema(catalog, eventType)
 		if err != nil {
@@ -328,6 +350,8 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	mistyped["canonicality_generation"] = "2"
 	renamed := exampleData(t, catalog, "withdrawal.queued")
 	renamed["amounts"] = []any{map[string]any{"chain_asset_id": uuid.NewString(), "amount": "0.01"}}
+	amountless := exampleData(t, catalog, "withdrawal.retry_scheduled")
+	delete(amountless, "amounts")
 
 	removeAfterTest(t, db,
 		insertOutboxEvent(t, db, "check:valid", "withdrawal.confirmed", "withdrawal",
@@ -336,6 +360,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		insertOutboxEvent(t, db, "check:missing", "transaction.confirmed", "chain_transaction", encode(t, missing)),
 		insertOutboxEvent(t, db, "check:mistyped", "transaction.reverted", "chain_transaction", encode(t, mistyped)),
 		insertOutboxEvent(t, db, "check:renamed", "withdrawal.queued", "withdrawal", encode(t, renamed)),
+		insertOutboxEvent(t, db, "check:amountless", "withdrawal.retry_scheduled", "withdrawal", encode(t, amountless)),
 		insertOutboxEvent(t, db, "check:aggregate", "wallet.activated", "withdrawal",
 			encode(t, exampleData(t, catalog, "wallet.activated"))),
 	)
@@ -348,6 +373,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		`webhook event transaction.reverted (key check:mistyped) breaks api/fiatless-v1-webhooks.yaml: $.data.canonicality_generation: type: "2" is not integer`,
 		`webhook event withdrawal.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data.amounts[0]: required: missing property "asset_id"`,
 		`webhook event withdrawal.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data.amounts[0]: additionalProperties: unexpected property "chain_asset_id"`,
+		`webhook event withdrawal.retry_scheduled (key check:amountless) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "amounts"`,
 		`webhook event wallet.activated (key check:aggregate) breaks api/fiatless-v1-webhooks.yaml: $.aggregate_type: const: "withdrawal" is not "deposit_wallet"`,
 	}
 	sort.Strings(want)
@@ -369,6 +395,82 @@ func TestTheCheckSkipsWhatNoMerchantReceives(t *testing.T) {
 	testutil.CheckWebhookEvents(recorder, db)
 	if len(recorder.errors) != 0 {
 		t.Fatalf("the check refused events no merchant receives: %q", recorder.errors)
+	}
+}
+
+// The lines Check 1 recorded into dir, sorted.
+func readObserved(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "observed-*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, name := range files {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if line != "" {
+				lines = append(lines, line)
+			}
+		}
+	}
+	sort.Strings(lines)
+	return lines
+}
+
+// Check 2 counts what writers emitted; this package has no writer, so a run of it alone records nothing.
+func TestTheChecksOwnExamplesNeverCountAsEmitted(t *testing.T) {
+	dir := t.TempDir()
+	// Not this test, not the directory's reader, and not the test that records into its own directory.
+	command := exec.Command(os.Args[0], "-test.count=1", "-test.skip=^(TestTheChecksOwnExamplesNeverCountAsEmitted|"+
+		"TestEveryDocumentedWebhookWasEmitted|TestOnlyAWritersValidEventCountsAsEmitted)$")
+	command.Env = append(os.Environ(), testutil.WebhookObservedEnv+"="+dir)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("run this package into a fresh %s: %v\n%s", testutil.WebhookObservedEnv, err, output)
+	}
+	if recorded := readObserved(t, dir); len(recorded) != 0 {
+		t.Fatalf("a run of this package alone counted as emitted:\n%s", strings.Join(recorded, "\n"))
+	}
+}
+
+func TestOnlyAWritersValidEventCountsAsEmitted(t *testing.T) {
+	catalog := loadCatalog(t)
+	db := testutil.NewPostgresDB(t)
+	valid := exampleData(t, catalog, "withdrawal.confirmed")
+	broken := exampleData(t, catalog, "withdrawal.broadcast")
+	broken["broadcast_attempt_id"] = uuid.NewString()
+	removeAfterTest(t, db,
+		insertOutboxEvent(t, db, "writer:valid", "withdrawal.confirmed", "withdrawal", encode(t, valid)),
+		insertOutboxEvent(t, db, "writer:broken", "withdrawal.broadcast", "withdrawal", encode(t, broken)),
+		insertOutboxEvent(t, db, "check:valid", "transaction.confirmed", "chain_transaction",
+			encode(t, exampleData(t, catalog, "transaction.confirmed"))),
+	)
+	dir := t.TempDir()
+	t.Setenv(testutil.WebhookObservedEnv, dir)
+
+	recorder := &recordingTB{TB: t}
+	testutil.CheckWebhookEvents(recorder, db)
+	if len(recorder.errors) != 1 || !strings.Contains(recorder.errors[0], "(key writer:broken)") {
+		t.Fatalf("the check reported %q, want one error for writer:broken", recorder.errors)
+	}
+	want := []string{"withdrawal.confirmed"}
+	for _, path := range testutil.WebhookDataPaths("", valid) {
+		want = append(want, "withdrawal.confirmed "+path)
+	}
+	sort.Strings(want)
+	if got := readObserved(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("recorded:\n%s\nwant only the writer's valid event:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// Per directory: lines one directory already holds still reach another.
+	second := t.TempDir()
+	t.Setenv(testutil.WebhookObservedEnv, second)
+	testutil.CheckWebhookEvents(&recordingTB{TB: t}, db)
+	if got := readObserved(t, second); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("a second directory recorded:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

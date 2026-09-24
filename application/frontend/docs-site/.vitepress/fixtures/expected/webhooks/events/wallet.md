@@ -14,10 +14,12 @@ Every `wallet.*` event: the fields its `data` can carry, then each event with an
 |---|---|---|
 | `wallet_id` | uuid | Same as aggregate_id. |
 | `network_id` | uuid |  |
-| `status` | enum | Optional. The address status after this event; omitted from wallet.allocation.requested. One of `queued`, `allocating`, `active`, `failed`. |
+| `status` | enum | Optional. The address status after this event, or the history read's after wallet.history_sync.failed; omitted from wallet.allocation.requested. One of `queued`, `allocating`, `active`, `failed`. |
 | `attempt` | integer | Optional. The allocation attempt; omitted from wallet.allocation.requested. |
 | `external_id` | string | Optional. Only in wallet.allocation.requested. |
 | `asset_ids` | uuid[] | Optional. Only in wallet.allocation.requested. |
+| `history_job_id` | uuid | Optional. Only in wallet.history_sync.failed. |
+| `code` | string | Optional. Why the history read failed; only in wallet.history_sync.failed. |
 
 ## wallet.allocation.requested {#wallet.allocation.requested}
 
@@ -132,6 +134,30 @@ The address will not be created; getWallet shows the failure.
     "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
     "status": "failed",
     "attempt": 3
+  }
+}
+```
+
+## wallet.history_sync.failed {#wallet.history_sync.failed}
+
+The read of the address's earlier transactions gave up; the operator can resume it.
+
+<p class="fl-caption">Example · from the catalog</p>
+
+```json
+{
+  "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c18",
+  "type": "wallet.history_sync.failed",
+  "aggregate_type": "deposit_wallet",
+  "aggregate_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+  "schema_version": 1,
+  "occurred_at": "2026-09-24T09:40:00Z",
+  "data": {
+    "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
+    "history_job_id": "2c7d4e19-8a3b-4f60-b1c2-5d9e0f7a3b01",
+    "status": "failed",
+    "code": "history_backfill_timeout"
   }
 }
 ```

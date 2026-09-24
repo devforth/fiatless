@@ -922,6 +922,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			 WHERE withdrawal.chain_transaction_id IN ?
 			   AND withdrawal.status <> 'failed'
 			   AND chain_tx.state <> 'reverted'
+			   -- A transaction that failed on chain moved no principal, as transaction.confirmed says.
+			   AND chain_tx.succeeded IS NOT FALSE
 		)
 		SELECT chain_transaction_id,
 		       chain_asset_id,

@@ -3,14 +3,17 @@ package evmoutbound
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // Must outlast the fixture's own claim on a loaded host; expiry waits read the row.
@@ -86,7 +89,6 @@ func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(
 	if payload["status"] != "queued" || payload["reason_code"] != unsignedClaimExpiredCode ||
 		payload["withdrawal_id"] != fixture.execution.Lease.WithdrawalID.String() ||
 		payload["network_id"] != fixture.blockchainID.String() ||
-		payload["asset_id"] != fixture.tokenAssetID.String() ||
 		strings.Contains(string(event.Payload), fixture.execution.Lease.Owner) {
 		t.Fatalf("unsafe or incomplete unsigned recovery payload = %s", event.Payload)
 	}
@@ -95,6 +97,50 @@ func TestRecoverExpiredUnsignedClaimUsesDatabaseClockAndEmitsDeterministicEvent(
 		t.Fatalf("replayed unsigned recovery: %v", err)
 	}
 	assertUnsignedRecoveryStatus(t, fixture, "queued", 1)
+}
+
+// The lifecycle trigger's data plus why and how many attempts: one payout event shape, written as the runtime role.
+func TestTheRetryScheduledEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
+	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
+	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := NewStore(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery-worker"); err != nil {
+			t.Fatalf("recover the expired claim as the runtime role: %v", err)
+		}
+	})
+
+	var withdrawal struct {
+		NetworkID string `gorm:"column:network_id"`
+		AssetID   string `gorm:"column:asset_id"`
+		RawAmount string `gorm:"column:raw_amount"`
+	}
+	if err := fixture.db.Raw(`
+		SELECT blockchain_id::text AS network_id, chain_asset_id::text AS asset_id, raw_amount
+		  FROM withdrawals WHERE id = ?
+	`, fixture.execution.Lease.WithdrawalID).Scan(&withdrawal).Error; err != nil {
+		t.Fatal(err)
+	}
+	event := loadUnsignedRecoveryEvent(t, fixture, "queued")
+	var got map[string]any
+	if err := json.Unmarshal(event.Payload, &got); err != nil {
+		t.Fatalf("no decodable withdrawal.retry_scheduled event: %v (%q)", err, event.Payload)
+	}
+	want := map[string]any{
+		"withdrawal_id": fixture.execution.Lease.WithdrawalID.String(),
+		"network_id":    withdrawal.NetworkID,
+		"status":        "queued",
+		"amounts":       []any{map[string]any{"asset_id": withdrawal.AssetID, "amount": withdrawal.RawAmount}},
+		"reason_code":   unsignedClaimExpiredCode,
+		"attempt_count": float64(1),
+		"max_attempts":  float64(10),
+	}
+	if withdrawal.RawAmount == "" || !reflect.DeepEqual(got, want) {
+		t.Fatalf("withdrawal.retry_scheduled data = %v, want %v", got, want)
+	}
 }
 
 func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {

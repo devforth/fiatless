@@ -10,7 +10,7 @@ Payouts draw on one balance per asset, shared by the whole install. Read it with
 |---|---|
 | `confirmed` | Confirmed money in, minus money out |
 | `held` | Held for payouts and sweeps in progress, network fees included |
-| `available` | `confirmed` minus `held`, or `"0"` while `spendable` is `false` |
+| `available` | `confirmed` minus `held`, less the treasury's reserve on native XRP and SOL, or `"0"` while `spendable` is `false` |
 | `spendable` | `false` while payouts cannot draw on it, such as before the first payment confirms, or while a reorg undoes a payout |
 
 `available` counts payments not yet swept into the treasury.
@@ -38,7 +38,14 @@ A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before yo
 | Short of | What happens |
 |---|---|
 | `available` | The payout fails with `insufficient_balance`, and nothing is sent. |
-| Treasury funds, while `available` covers it | The payout waits in `queued` until a sweep funds the treasury. Its `waiting_reason` is `treasury_underfunded`. |
+| Treasury funds, while `available` covers it | The payout waits in `queued`, spending no attempt, until the treasury can fund it. Its `waiting_reason` is `treasury_underfunded`. |
+
+Where networks differ:
+
+- On native XRP and SOL, a payout that reaches into the treasury's reserve is not refused. It waits like one the treasury cannot fund.
+- On EVM, a payout `available` does not cover fails at once only if the treasury holds its amount. Otherwise it is retried until its attempts run out, then fails.
+
+While a network's scanner is behind, its payouts wait in `queued`. That wait sets no `waiting_reason`.
 
 ::: warning
 A waiting payout cannot be cancelled, so a second payout sent as a retry can pay twice.
@@ -48,7 +55,7 @@ A waiting payout cannot be cancelled, so a second payout sent as a retry can pay
 
 <StatusRail family="withdrawal" current="queued" />
 
-Each status sends its event at most once per payout. A payout back in `queued` sends nothing new, so read `getWithdrawal` for its current status.
+Each status sends its event at most once per payout, so read `getWithdrawal` for the current status. On EVM, a signing attempt that stops before signing anything returns the payout to `queued` and sends `withdrawal.retry_scheduled`.
 
 | Event | Meaning |
 |---|---|

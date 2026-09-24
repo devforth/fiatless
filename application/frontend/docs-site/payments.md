@@ -12,7 +12,7 @@ Store each event once by its `id`, then read `getTransaction` and act on its cur
 
 A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A `transaction.reverted` can arrive for a payment you never saw confirmed.
 
-Payouts and sweeps send these events too. Only a positive entry in `amounts` is money in.
+Sweeps and EVM payouts send these events too. On other networks, follow a payout by its `withdrawal.*` events. Only a positive entry in `amounts` is money in.
 
 ## Amounts
 

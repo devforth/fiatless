@@ -9,7 +9,7 @@ import { parse } from 'yaml'
 import { CANVAS, CANVAS_LIGHT } from '../../admin-app/theme.ts'
 import { assertSearchIndex, isGenerated, loadInputs, mergedSpec, render, siteRoot } from './gen.mjs'
 import { factsPlugin, identifierPlugin, knownIdentifiers } from './markdown.mjs'
-import { buildRails, railFor } from './rails.mjs'
+import { buildRails, eventBody, railFor } from './rails.mjs'
 import { markSvg, palette, shikiThemes, tokensCss } from './tokens.mjs'
 
 const fixtures = fileURLToPath(new URL('fixtures/', import.meta.url))
@@ -46,7 +46,8 @@ test('admin operations never reach a page, and each event example is its catalog
   const files = render(inputs())
   assert.ok(!Object.values(files).some((text) => text.includes('getMetrics') || text.includes('admin:')))
   for (const [type, item] of Object.entries(catalog.webhooks)) {
-    const example = item.post.requestBody.content['application/json'].example
+    const media = item.post.requestBody.content['application/json']
+    const example = media.example ?? Object.values(media.examples)[0].value
     assert.deepEqual(JSON.parse(files[`.generated/events/${type}.json`]), example, type)
   }
 })
@@ -149,7 +150,7 @@ test('property paths follow $ref, allOf, anyOf and array items, and end at a cyc
 test('a dotted name must be a real property path, and facts.json lends no states', async () => {
   // Each part is a property somewhere, but no object holds external_id under page, or address under status.
   await assert.rejects(page('paths.md', '`page.external_id` `status.address`'), /paths\.md: `page\.external_id`, `status\.address` is not/)
-  // The live trigger still allows cancelled, so facts.json names it; the public enum does not.
+  // The fixture's facts.json names cancelled; no public enum does.
   assert.ok(JSON.stringify(data.facts.withdrawal_transitions).includes('"cancelled"'))
   await assert.rejects(page('facts.md', 'A payout is never `cancelled`.'), /facts\.md: `cancelled` is not/)
 })
@@ -174,11 +175,12 @@ test('the rails draw the spec enum, facts.json edges and catalog events', () => 
 
 test('each state lists the events whose catalog example announces it', () => {
   const events = (family, from = inputs()) => Object.fromEntries(buildRails(from)[family].states.map((s) => [s.name, s.events]))
+  // Every named example counts: withdrawal.reorg_resolved announces either status the payout had.
   assert.deepEqual(events('withdrawal'), {
     queued: ['withdrawal.queued'],
     signing: ['withdrawal.signing'],
-    broadcast: ['withdrawal.broadcast'],
-    confirming: ['withdrawal.confirming'],
+    broadcast: ['withdrawal.broadcast', 'withdrawal.reorg_resolved'],
+    confirming: ['withdrawal.confirming', 'withdrawal.reorg_resolved'],
     confirmed: ['withdrawal.confirmed', 'withdrawal.reconfirmed'],
     failed: ['withdrawal.failed', 'withdrawal.attempts_exhausted', 'withdrawal.refailed'],
     reconciliation_required: ['withdrawal.reorg_detected'],
@@ -192,7 +194,14 @@ test('each state lists the events whose catalog example announces it', () => {
   })
   const moved = inputs()
   moved.catalog.webhooks['withdrawal.signing'].post.requestBody.content['application/json'].example.data.status = 'broadcast'
-  assert.deepEqual(events('withdrawal', moved).broadcast, ['withdrawal.signing', 'withdrawal.broadcast'])
+  assert.deepEqual(events('withdrawal', moved).broadcast, ['withdrawal.signing', 'withdrawal.broadcast', 'withdrawal.reorg_resolved'])
+})
+
+test('the wallet rail leaves out history reads, whose status is not the address status', () => {
+  const { catalog } = inputs()
+  assert.equal(eventBody(catalog, 'wallet.history_sync.failed').example.data.status, 'failed')
+  const drawn = buildRails(inputs()).wallet.states.flatMap((s) => s.events)
+  assert.deepEqual(drawn.filter((type) => type.startsWith('wallet.history_sync.')), [])
 })
 
 test('a rail naming a state or event the contracts lack fails', () => {

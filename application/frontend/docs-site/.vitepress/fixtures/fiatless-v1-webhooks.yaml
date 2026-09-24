@@ -120,6 +120,30 @@ webhooks:
                 attempt: 3
       responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
 
+  wallet.history_sync.failed:
+    post:
+      summary: History read failed
+      description: The read of the address's earlier transactions gave up; the operator can resume it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c18
+              type: wallet.history_sync.failed
+              aggregate_type: deposit_wallet
+              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+              schema_version: 1
+              occurred_at: '2026-09-24T09:40:00Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                history_job_id: 2c7d4e19-8a3b-4f60-b1c2-5d9e0f7a3b01
+                status: failed
+                code: history_backfill_timeout
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
   transaction.confirmed:
     post:
       summary: Payment confirmed
@@ -445,6 +469,60 @@ webhooks:
                     amount: '0.01'
       responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
 
+  withdrawal.reorg_resolved:
+    post:
+      summary: Payout back on chain
+      description: After a reorg, a payout that had not settled is on chain again; status says where it stands.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            examples:
+              confirming:
+                summary: The payout was confirming
+                value:
+                  id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c19
+                  type: withdrawal.reorg_resolved
+                  aggregate_type: withdrawal
+                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                  schema_version: 1
+                  occurred_at: '2026-09-24T10:30:00Z'
+                  data:
+                    withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    status: confirming
+                    last_settled_status: confirming
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                    generation: 1
+                    inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
+                    amounts:
+                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                        amount: '0.01'
+              broadcast:
+                summary: The payout was broadcast
+                value:
+                  id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c20
+                  type: withdrawal.reorg_resolved
+                  aggregate_type: withdrawal
+                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                  schema_version: 1
+                  occurred_at: '2026-09-24T10:30:00Z'
+                  data:
+                    withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    status: broadcast
+                    last_settled_status: broadcast
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                    generation: 1
+                    inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
+                    amounts:
+                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                        amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
 components:
   responses:
     Delivered:
@@ -510,7 +588,7 @@ components:
         status:
           type: string
           enum: [queued, allocating, active, failed]
-          description: The address status after this event; omitted from wallet.allocation.requested.
+          description: The address status after this event, or the history read's after wallet.history_sync.failed; omitted from wallet.allocation.requested.
         attempt:
           type: integer
           minimum: 1
@@ -522,6 +600,13 @@ components:
           type: array
           items: { type: string, format: uuid }
           description: Only in wallet.allocation.requested.
+        history_job_id:
+          type: string
+          format: uuid
+          description: Only in wallet.history_sync.failed.
+        code:
+          type: string
+          description: Why the history read failed; only in wallet.history_sync.failed.
 
     TransactionEvent:
       allOf:

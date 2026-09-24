@@ -577,12 +577,17 @@ paths:
         Queues a payout from your treasury. `202` means the payout is stored,
         not sent: follow it with `getWithdrawal` or its `withdrawal.*` events.
 
-        Your balance for the asset is `confirmed` minus `held` in
-        `listBalances`. A payout the balance does not cover fails at once with
-        `insufficient_balance`, and nothing is signed.
+        `available` in `listBalances` must cover the amount, and the native
+        asset's `available` the network fee. A payout it does not cover fails
+        with `insufficient_balance`, and nothing is signed. One it covers but
+        the treasury cannot fund yet stays `queued`, spending no attempt, with
+        `waiting_reason` set, until the treasury can fund it.
 
-        A payout the balance covers but the treasury cannot fund yet stays
-        `queued`, with `waiting_reason` set, until a sweep funds the treasury.
+        On native XRP and SOL, a payout that reaches into the treasury's
+        reserve is not refused: it waits like one the treasury cannot fund. On
+        EVM, a payout `available` does not cover fails at once only if the
+        treasury holds its amount. Otherwise it is retried until its attempts
+        run out, then fails.
       x-required-scopes: [withdrawals:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -2108,15 +2113,15 @@ components:
       enum: [treasury_underfunded]
       description: >-
         `treasury_underfunded`: your balance covers the payout, but the treasury
-        cannot fund it yet. It stays `queued` until a sweep funds the treasury.
+        cannot fund it yet. It stays `queued` until the treasury can.
 
     Withdrawal:
       type: object
       additionalProperties: false
       description: >-
-        A payout from your treasury. One your balance covers but the treasury
-        cannot fund yet stays `queued`, with `waiting_reason` set, until a sweep
-        funds the treasury.
+        A payout from your treasury. One `available` in `listBalances` covers
+        but the treasury cannot fund yet stays `queued`, with `waiting_reason`
+        set, until the treasury can fund it.
       required:
         - id
         - network_id
@@ -2162,7 +2167,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/WithdrawalWaitingReason'
             - type: 'null'
-          description: Why a `queued` payout waits; null when nothing holds it back.
+          description: Why a `queued` payout waits for the treasury; null otherwise.
         chain_transaction_id:
           type: [string, 'null']
           format: uuid

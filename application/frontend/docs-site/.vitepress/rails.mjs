@@ -27,11 +27,12 @@ export const FAMILIES = {
   },
 }
 
-// An event's JSON body in the catalog: its schema and its one example.
+// An event's JSON body in the catalog: its schema, its first example, and every example.
 export function eventBody(catalog, type) {
   const resolve = (node) => (node?.$ref ? resolve(node.$ref.slice(2).split('/').reduce((n, key) => n?.[key], catalog)) : node)
   const media = resolve(catalog.webhooks?.[type]?.post?.requestBody)?.content?.['application/json']
-  return { schema: media?.schema, example: media?.example ?? Object.values(media?.examples ?? {})[0]?.value }
+  const examples = media?.example !== undefined ? [media.example] : Object.values(media?.examples ?? {}).map((e) => resolve(e)?.value)
+  return { schema: media?.schema, example: examples[0], examples }
 }
 
 const isPair = (p) => Array.isArray(p) && p.length === 2 && p.every((s) => typeof s === 'string')
@@ -60,10 +61,12 @@ export function buildRails({ spec, catalog, facts }) {
     const events = {}
     for (const type of known) {
       if (!type.startsWith(`${family}.`) || (f.skip && type.startsWith(f.skip))) continue
-      const { example } = eventBody(catalog, type)
-      if (example === undefined) throw new Error(`${family} rail: event ${type} has no example in the catalog`)
-      const status = example.data?.status
-      if (status !== undefined) (events[state(status)] ??= []).push(type)
+      const { examples } = eventBody(catalog, type)
+      if (!examples.length || examples.includes(undefined)) throw new Error(`${family} rail: event ${type} has no example in the catalog`)
+      // One event can announce several statuses, one per example.
+      for (const status of new Set(examples.map((example) => example.data?.status))) {
+        if (status !== undefined) (events[state(status)] ??= []).push(type)
+      }
     }
     Object.keys(f.overlays ?? {}).forEach(state)
     const notes = (f.notes ?? []).map(([text, name]) => ({ text, event: event(name) }))

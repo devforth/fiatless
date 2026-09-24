@@ -26,7 +26,8 @@ An asset belongs to one network, and its `asset_key` is unique only there: every
 |---|---|
 | Requests | A positive decimal string. JSON numbers, signs and exponents are refused. |
 | Responses | A decimal string with no exponent and no trailing zeros |
-| `amounts` in payments and events | Signed: negative is money leaving the install |
+| `amounts` in payments and `transaction.*` events | Signed: negative is money leaving the install |
+| `amounts` in `withdrawal.*` events | The payout's asset and positive amount |
 
 `"0.5"` of ETH is half an ether, not a count of wei. An `amount` finer than the asset allows gets `422` with `invalid_amount_precision`.
 

@@ -124,9 +124,14 @@ func CheckWebhookEvents(tb testing.TB, db *gorm.DB) {
 				row.EventType, row.DeduplicationKey, WebhookCatalogPath)
 			continue
 		}
-		for _, problem := range catalog.Validate(envelope, schema, "$") {
+		problems := catalog.Validate(envelope, schema, "$")
+		for _, problem := range problems {
 			tb.Errorf("webhook event %s (key %s) breaks %s: %s",
 				row.EventType, row.DeduplicationKey, WebhookCatalogPath, problem)
+		}
+		// Check 2 counts what writers emitted: never a refused event, never the checker's own "check:" examples.
+		if len(problems) > 0 || strings.HasPrefix(row.DeduplicationKey, "check:") {
+			continue
 		}
 		if err := recordWebhookObserved(row.EventType, data); err != nil {
 			tb.Errorf("webhook catalog check: record %s: %v", WebhookObservedEnv, err)
@@ -166,8 +171,9 @@ func recordWebhookObserved(eventType string, data map[string]any) error {
 	defer webhookObservedMu.Unlock()
 	var fresh strings.Builder
 	for _, line := range lines {
-		if !webhookObservedSeen[line] {
-			webhookObservedSeen[line] = true
+		// Per directory: a test that records into its own leaves the suite's untouched.
+		if key := dir + "\n" + line; !webhookObservedSeen[key] {
+			webhookObservedSeen[key] = true
 			fresh.WriteString(line + "\n")
 		}
 	}

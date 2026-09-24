@@ -327,3 +327,36 @@ After a reorg, the payout's failure stands.
   }
 }
 ```
+
+## withdrawal.reorg_resolved {#withdrawal.reorg_resolved}
+
+After a reorg, a payout that had not settled is on chain again; status says where it stands.
+
+<p class="fl-caption">Example · from the catalog</p>
+
+```json
+{
+  "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c19",
+  "type": "withdrawal.reorg_resolved",
+  "aggregate_type": "withdrawal",
+  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
+  "schema_version": 1,
+  "occurred_at": "2026-09-24T10:30:00Z",
+  "data": {
+    "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
+    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
+    "status": "confirming",
+    "last_settled_status": "confirming",
+    "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
+    "tx_hash": "0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e",
+    "generation": 1,
+    "inclusion_block_hash": "0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a",
+    "amounts": [
+      {
+        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
+        "amount": "0.01"
+      }
+    ]
+  }
+}
+```
