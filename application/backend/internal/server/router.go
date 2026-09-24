@@ -8,6 +8,7 @@ import (
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
 	"fiatless/internal/config"
+	"fiatless/internal/confirmationworker"
 	"fiatless/internal/routes"
 	asset_routes "fiatless/internal/routes/assets"
 	blockchain_routes "fiatless/internal/routes/blockchains"
@@ -62,6 +63,9 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewRatesHandler(rateStore, a.Config.Rates.Policy(), a.Config.Rates.Enabled).Register(router)
 	// Here, not with the health probes, so the route-policy walk covers it.
 	registerMetricsRoute(router, newMetricsCollector(appDatabase(a)))
+	// Counting treasury money is an operator's job on mainnet too.
+	publicapi.NewTreasuryHandler(appDatabase(a), chains.CollectPayoutCeilings(a.Chains),
+		confirmationworker.PostingPaths()).Register(router)
 
 	// Operator doors mutate configuration or move treasury money: testnet only.
 	if a.Config.Mode != config.ModeMainnet {

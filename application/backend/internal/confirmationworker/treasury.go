@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"fiatless/internal/dbclock"
+	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -36,7 +37,7 @@ func treasuryEffectsQuery(scope, extra string) string {
 		      FROM (
 		          SELECT DISTINCT transaction.id, transaction.blockchain_id, transaction.inclusion_position,
 		                 treasury.meta_id, treasury.address AS treasury_address,
-		                 treasury.wallet_id AS treasury_wallet_id
+		                 treasury.wallet_id AS treasury_wallet_id, treasury.namespace
 		            FROM treasury_funding_networks treasury
 		            JOIN chain_assets asset ON asset.blockchain_id = treasury.blockchain_id
 		            JOIN chain_effects mover
@@ -76,7 +77,15 @@ func treasuryEffectsQuery(scope, extra string) string {
 		       AND effect.wallet_id IS NULL
 		       AND effect.kind IN ('balance_delta', 'fee')
 		       AND (effect.address = moved.treasury_address OR EXISTS (
-		            SELECT 1 FROM wallets ours WHERE ours.meta_id = moved.meta_id AND ours.address = effect.address))
+		            SELECT 1 FROM wallets ours
+		             WHERE ours.meta_id = moved.meta_id
+		               AND CASE WHEN moved.namespace = 'eip155' THEN lower(ours.address) ELSE ours.address END
+		                   = effect.address))
+		       -- The pin: a Count credited everything at or below its position.
+		       AND (EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id)
+		            OR moved.inclusion_position > COALESCE((
+		                SELECT max(pin.position) FROM treasury_counts pin
+		                 WHERE pin.blockchain_id = effect.blockchain_id AND pin.chain_asset_id = effect.chain_asset_id), -1))
 		       %[2]s
 		), tracking AS MATERIALIZED (
 		    -- Once per address and asset, not per effect: the block of its first live posting (reversals even in number).
@@ -135,9 +144,10 @@ func treasuryMayPost(tx *gorm.DB, transactionID uuid.UUID) (bool, error) {
 			SELECT 1
 			  FROM chain_events event
 			  JOIN chain_effects effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-			  JOIN wallet_meta meta ON meta.blockchain_id = effect.blockchain_id AND meta.main_wallet = effect.address
+			  JOIN treasury_funding_networks treasury
+			    ON treasury.blockchain_id = effect.blockchain_id AND treasury.address = effect.address
 			 WHERE event.chain_transaction_id = ?
-			   AND EXISTS (SELECT 1 FROM treasury_funding_gates gate WHERE gate.blockchain_id = meta.blockchain_id))`,
+			   AND EXISTS (SELECT 1 FROM treasury_funding_gates gate WHERE gate.blockchain_id = treasury.blockchain_id))`,
 		transactionID).Scan(&touched).Error; err != nil {
 		return false, fmt.Errorf("check the treasury gate: %w", err)
 	}
@@ -280,40 +290,58 @@ func treasuryBacklogSQL() string {
 
 // Opens at most one gate: the asset's whole backlog posts in this one transaction, in chain order, and raises
 // no incidents; later effects post as they confirm. A gate that cannot open yet is skipped, never an error.
-func (p *Processor) openTreasuryGate(ctx context.Context, blockchainID uuid.UUID) (bool, error) {
-	opened := false
-	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var assets []uuid.UUID
-		if err := tx.Raw(treasuryGateCandidatesSQL, blockchainID).Scan(&assets).Error; err != nil {
-			return fmt.Errorf("load treasury gate candidates: %w", err)
-		}
-		for _, assetID := range assets {
-			var positions []int64
-			if err := tx.Raw(openTreasuryGateSQL(), blockchainID, assetID, blockchainID, assetID).
-				Scan(&positions).Error; err != nil {
-				return fmt.Errorf("open treasury gate: %w", err)
-			}
-			if len(positions) == 0 {
-				continue
-			}
-			var backlog []confirmedEffectRow
-			if err := tx.Raw(treasuryBacklogSQL(), blockchainID, assetID, positions[0]).
-				Scan(&backlog).Error; err != nil {
-				return fmt.Errorf("load treasury backlog: %w", err)
-			}
-			now, err := dbclock.Wall(tx)
-			if err != nil {
-				return err
-			}
-			for _, effect := range backlog {
-				if _, _, err := p.postEffect(tx, effect, now); err != nil {
-					return err
-				}
-			}
-			opened = true
-			return nil
-		}
-		return nil
+func (p *Processor) openTreasuryGate(ctx context.Context, blockchainID uuid.UUID) (opened bool, err error) {
+	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		opened, err = p.openTreasuryGateIn(tx, blockchainID)
+		return err
 	})
 	return opened, err
+}
+
+func (p *Processor) openTreasuryGateIn(tx *gorm.DB, blockchainID uuid.UUID) (bool, error) {
+	var assets []uuid.UUID
+	if err := tx.Raw(treasuryGateCandidatesSQL, blockchainID).Scan(&assets).Error; err != nil {
+		return false, fmt.Errorf("load treasury gate candidates: %w", err)
+	}
+	if len(assets) == 0 {
+		return false, nil
+	}
+	// Exclusive, as a Count takes it: a Count never reads a backlog this posts but has not committed.
+	if err := treasurycustody.LockExclusive(tx, blockchainID); err != nil {
+		return false, err
+	}
+	for _, assetID := range assets {
+		var positions []int64
+		if err := tx.Raw(openTreasuryGateSQL(), blockchainID, assetID, blockchainID, assetID).
+			Scan(&positions).Error; err != nil {
+			return false, fmt.Errorf("open treasury gate: %w", err)
+		}
+		if len(positions) == 0 {
+			continue
+		}
+		var backlog []confirmedEffectRow
+		if err := tx.Raw(treasuryBacklogSQL(), blockchainID, assetID, positions[0]).
+			Scan(&backlog).Error; err != nil {
+			return false, fmt.Errorf("load treasury backlog: %w", err)
+		}
+		now, err := dbclock.Wall(tx)
+		if err != nil {
+			return false, err
+		}
+		for _, effect := range backlog {
+			if _, _, err := p.postEffect(tx, effect, now); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// What a custody evaluation waits for: an effect at the treasury that an arm of ours will post.
+func PostingPaths() treasurycustody.Paths {
+	return treasurycustody.Paths{
+		Owned:  ownedConfirmedEffectsQuery,
+		Branch: func(scope string) string { return treasuryEffectsQuery(scope, treasuryGateOpen) },
+	}
 }

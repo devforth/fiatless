@@ -18,9 +18,9 @@ func TestTreasuryFundingSaysWhyItIsNotCounted(t *testing.T) {
 		network treasuryNetwork
 		binding string
 	}{
-		{"eip155", evmTreasury, ""},
 		{"bitcoin legacy", legacyTreasury, ""},
 		{"a signer bound elsewhere", tronTreasury, "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"},
+		{"an EVM signer bound elsewhere", evmTreasury, "0x4444444444444444444444444444444444444444"},
 	} {
 		t.Run("family off: "+test.name, func(t *testing.T) {
 			f := seedTreasuryNetwork(t, test.network)
@@ -37,6 +37,26 @@ func TestTreasuryFundingSaysWhyItIsNotCounted(t *testing.T) {
 			f.requireReason(t, f.assetID, "family_off")
 		})
 	}
+
+	// Its history cannot certify the treasury, so no catch-up opens its gate; the first Count does.
+	t.Run("EVM needs a count, whatever the spelling of its binding", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, evmTreasury)
+		mustExec(t, f.db, `
+			INSERT INTO chain_signer_bindings (
+				blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
+				main_derivation_path, activated_at, created_by, change_reason
+			) VALUES (?, 'local', 'bip44', 60, upper(?), 'm/44h/60h/0h/0/0', now(), 'test', 'fixture')`,
+			f.blockchainID, f.network.treasury)
+		f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "9"},
+		}})
+		f.completeHistory(t, 1, f.assetID)
+		f.requireIdle(t)
+		f.requireReason(t, f.assetID, "needs_count")
+		if _, open := f.gate(t, f.assetID); open {
+			t.Fatal("an EVM treasury opened its gate without a Count")
+		}
+	})
 
 	t.Run("history incomplete, catching up, counted", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)

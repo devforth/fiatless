@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -164,4 +165,17 @@ func (s *Store) dueIssuedAssets(ctx context.Context, networkIDs []uuid.UUID) ([]
 		return nil, fmt.Errorf("list the XRPL issued payouts that are due: %w", err)
 	}
 	return assets, nil
+}
+
+// The fee every payout holds; the reserve is read from the treasury's own reading, not configured.
+func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
+	if w == nil {
+		return nil
+	}
+	fee := big.NewInt(w.config.FeeDrops)
+	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
+	for _, networkID := range w.config.NetworkIDs {
+		ceilings[networkID] = treasurycustody.PayoutCeiling{Fee: fee, TokenFee: fee, LedgerFee: fee}
+	}
+	return ceilings
 }

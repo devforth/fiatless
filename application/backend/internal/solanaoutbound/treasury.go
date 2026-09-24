@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -173,4 +174,27 @@ func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID) ([]due
 		return nil, fmt.Errorf("list the Solana token payouts that are due: %w", err)
 	}
 	return assets, nil
+}
+
+// The rent-exempt minimums the gate reads from the node, at the values the network has always charged.
+var (
+	rentExemptLamports       = big.NewInt(890_880)
+	tokenAccountRentLamports = big.NewInt(2_039_280)
+)
+
+// A token payout may also pay to create the destination's token account.
+func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
+	if w == nil {
+		return nil
+	}
+	fee := big.NewInt(w.config.FeeLamports)
+	ceiling := treasurycustody.PayoutCeiling{
+		Fee: fee, TokenFee: new(big.Int).Add(fee, tokenAccountRentLamports), LedgerFee: fee,
+		Floor: rentExemptLamports,
+	}
+	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
+	for _, networkID := range w.config.NetworkIDs {
+		ceilings[networkID] = ceiling
+	}
+	return ceilings
 }

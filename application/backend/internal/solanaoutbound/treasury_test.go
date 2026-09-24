@@ -273,3 +273,17 @@ func TestAConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
 	treasury.Lamports = uint64(payoutLamports + testFee + treasuryRentExemptLamports + sweepFee - 1)
 	f.waitsThenPays(t, &treasuryNode{treasury: treasury})
 }
+
+// The overview's payable holds back what this gate does: the fee, the rent floor, and a token account's rent.
+func TestThePayoutCeilingIsTheConfiguredFeeAndTheRentFloor(t *testing.T) {
+	networkID := uuid.New()
+	ceilings := (&Worker{config: WorkerConfig{NetworkIDs: []uuid.UUID{networkID}, FeeLamports: testFee}}).PayoutCeilings()
+	ceiling, ok := ceilings[networkID]
+	if !ok || len(ceilings) != 1 || ceiling.Fee.String() != "5000" || ceiling.TokenFee.String() != "2044280" ||
+		ceiling.LedgerFee.String() != "5000" || ceiling.Floor.String() != "890880" {
+		t.Fatalf("ceilings = %+v, want the fee, the fee plus a token account's rent, and the rent floor", ceilings)
+	}
+	if (*Worker)(nil).PayoutCeilings() != nil {
+		t.Fatal("a network without the lane has a ceiling")
+	}
+}

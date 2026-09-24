@@ -570,3 +570,19 @@ func TestAPayoutTheTronTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
 		t.Fatalf("the younger payout is %s, want broadcast/1", got)
 	}
 }
+
+// The overview's payable holds back what this gate does: a TRC-20 payout may also burn its fee limit.
+func TestThePayoutCeilingAddsTheFeeLimitToATokenPayout(t *testing.T) {
+	networkID := uuid.New()
+	ceilings := (&Worker{config: WorkerConfig{
+		NetworkIDs: []uuid.UUID{networkID}, MaximumFeeSun: big.NewInt(10_000_000), FeeLimitSun: 15_000_000,
+	}}).PayoutCeilings()
+	ceiling, ok := ceilings[networkID]
+	if !ok || len(ceilings) != 1 || ceiling.Fee.String() != "10000000" || ceiling.TokenFee.String() != "25000000" ||
+		ceiling.LedgerFee.String() != "10000000" || ceiling.Floor != nil {
+		t.Fatalf("ceilings = %+v, want the fee ceiling, plus the fee limit for a token", ceilings)
+	}
+	if (*Worker)(nil).PayoutCeilings() != nil {
+		t.Fatal("a network without the lane has a ceiling")
+	}
+}

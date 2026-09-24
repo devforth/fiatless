@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/confirmations"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -90,10 +93,15 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	if err != nil {
 		return err
 	}
-	if !opened {
-		return ErrNoTransaction
+	if opened {
+		return nil
 	}
-	return nil
+	// Bookkeeping for Home and the Count, which evaluates again: it never fails the money lane, and idle stays idle.
+	if err := treasurycustody.EvaluateDue(ctx, p.db, blockchainID, PostingPaths()); err != nil {
+		applog.L().Error("treasury custody evaluation failed",
+			slog.String("blockchain_id", blockchainID.String()), slog.Any("err", err))
+	}
+	return ErrNoTransaction
 }
 
 // Finds confirmed txs that gained a provisional event at their inclusion block (late token admissions).
@@ -576,6 +584,10 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		return err
 	}
 	if treasury {
+		// A Count holds it exclusively, so the pin read here is the newest one.
+		if err := treasurycustody.LockShared(tx, transaction.BlockchainID); err != nil {
+			return err
+		}
 		outside, err := treasuryEffects(tx, transaction.ID)
 		if err != nil {
 			return err

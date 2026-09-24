@@ -449,3 +449,17 @@ func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
 		t.Fatal("the key signed a fee the reserve cannot fund")
 	}
 }
+
+// The overview's payable holds back what this gate does: the configured fee on every payout.
+func TestThePayoutCeilingIsTheConfiguredFee(t *testing.T) {
+	networkID := uuid.New()
+	ceilings := (&Worker{config: WorkerConfig{NetworkIDs: []uuid.UUID{networkID}, FeeDrops: 20}}).PayoutCeilings()
+	ceiling, ok := ceilings[networkID]
+	if !ok || len(ceilings) != 1 || ceiling.Fee.String() != "20" || ceiling.TokenFee.String() != "20" ||
+		ceiling.LedgerFee.String() != "20" || ceiling.Floor != nil {
+		t.Fatalf("ceilings = %+v, want the 20-drop fee on every payout and no configured floor", ceilings)
+	}
+	if (*Worker)(nil).PayoutCeilings() != nil {
+		t.Fatal("a network without the lane has a ceiling")
+	}
+}

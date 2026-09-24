@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/treasurycustody"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -200,4 +201,20 @@ func readTreasuryBalance(
 		return nil, errors.New("the EVM node returned no usable treasury balance")
 	}
 	return new(big.Int).Set(balance), nil
+}
+
+// Each network's fee ceiling; the ledger holds one wei before the fee is priced.
+func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
+	if w == nil {
+		return nil
+	}
+	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.networks))
+	for networkID, network := range w.networks {
+		if network.Policy.MaximumTotalFeeAtomic == nil {
+			continue
+		}
+		fee := new(big.Int).Set(network.Policy.MaximumTotalFeeAtomic)
+		ceilings[networkID] = treasurycustody.PayoutCeiling{Fee: fee, TokenFee: fee, LedgerFee: ledgerFee}
+	}
+	return ceilings
 }

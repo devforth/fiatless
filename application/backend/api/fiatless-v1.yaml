@@ -36,6 +36,8 @@ tags:
     description: Signed events sent to your HTTPS endpoints.
   - name: Operations
     description: Monitoring for the operator.
+  - name: Treasury
+    description: Custody against the ledger, and the Count, for the operator console.
 
 paths:
   /networks:
@@ -999,6 +1001,121 @@ paths:
             text/plain:
               schema:
                 type: string
+
+  /admin/treasury:
+    get:
+      operationId: getTreasury
+      tags: [Treasury]
+      summary: Get treasury custody
+      description: |
+        For the operator console. Every network's treasury, per asset: what is
+        on chain at the install's addresses (`custody`), what the ledger counts
+        for the treasury at the same position (`counted`), and the difference
+        (`gap`) a Count can credit.
+
+        `custody` is the latest reading of the treasury at one block, plus what
+        the install's other addresses hold by their recorded movements at that
+        block; it is `null` until something has read the treasury. `counted` and
+        `gap` are `null` until the reading's block is settled: covered by the
+        scanner, with nothing of the install's at or below it still unconfirmed,
+        unsettled, unlinked or unposted. `gap_state` says what the Count can do:
+        `countable` for a positive gap, `negative` when the ledger counts more
+        than the chain holds, which is an alarm, `none`, `not_settled` with
+        `not_settled_reason`, or `not_read`.
+
+        `payable` is the most a new payout of the asset can take now: never more
+        than the ledger's balance net of every hold, or what the network's payout
+        gate admits from the treasury net of the configured fee ceiling and the
+        balance the treasury must keep. It is `0` where no payout lane runs.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: Every treasury, networks by name and native assets first.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryOverview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /treasury/counts:
+    post:
+      operationId: countTreasury
+      tags: [Treasury]
+      summary: Count treasury money
+      description: |
+        For the operator console. Credits the treasury gap of one asset, at the
+        position the treasury was read at, as one operator adjustment with an
+        audit event. From then on the ledger's automatic counting posts only
+        what lies above that position, so nothing is counted twice. The first
+        Count on a network whose outside movements are counted automatically
+        opens that counting.
+
+        Send back the `position` and the `gap` the overview showed as
+        `expected_gap`, a `reason`, and the id of the audit event the console
+        recorded for the person. The call is refused with `409` when the reading
+        has moved (`reading_moved`), the position is not settled
+        (`not_settled`, with the failing `rule`), the gap changed or was already
+        counted (`count_stale`), there is nothing to count
+        (`nothing_to_count`), or the ledger counts more than the chain holds
+        (`negative_gap`).
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CountTreasuryRequest'
+      responses:
+        '201':
+          description: The count and the adjustment that credited it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryCount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The Count was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryCountConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
 components:
   securitySchemes:
@@ -2716,6 +2833,279 @@ components:
           description: |
             A short code, stored and shown back as `disabled_reason_code`.
             Defaults to `disabled_by_operator`.
+
+    TreasuryOverview:
+      type: object
+      additionalProperties: false
+      required: [networks]
+      properties:
+        networks:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryNetwork'
+
+    TreasuryNetwork:
+      type: object
+      additionalProperties: false
+      required: [network_id, name, namespace, assets]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        namespace:
+          type: string
+          description: The network's family, such as `eip155` or `tron`; empty before its runtime identity exists.
+        assets:
+          type: array
+          description: Every asset that is active, read or on the ledger, the native asset first.
+          items:
+            $ref: '#/components/schemas/TreasuryAsset'
+
+    TreasuryAsset:
+      type: object
+      additionalProperties: false
+      required:
+        - asset_id
+        - symbol
+        - decimals
+        - custody
+        - counted
+        - gap
+        - gap_state
+        - not_settled_reason
+        - ledger
+        - payable
+        - funding
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+        symbol:
+          type: string
+        decimals:
+          type: [integer, 'null']
+          description: Null for an XRPL issued currency, which has no fixed scale.
+        custody:
+          oneOf:
+            - $ref: '#/components/schemas/TreasuryCustody'
+            - type: 'null'
+        counted:
+          oneOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+            - type: 'null'
+          description: What the ledger counts for the treasury at the reading's position; null until it is settled.
+        gap:
+          oneOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+            - type: 'null'
+          description: The treasury on chain minus `counted`; null until the position is settled.
+        gap_state:
+          type: string
+          enum: [not_read, not_settled, none, countable, negative]
+        not_settled_reason:
+          type: [string, 'null']
+          description: |
+            Why the position is not settled: `evaluating`, `awaiting_new_reading`,
+            `not_covered`, `reading_orphaned`, `payout_landed_after_failure`,
+            `sweep_in_reconciliation`, `account_frozen`, `movement_unconfirmed`,
+            `payout_unsettled`, `sweep_unlinked` or `movement_unposted`.
+        ledger:
+          $ref: '#/components/schemas/TreasuryLedger'
+        payable:
+          $ref: '#/components/schemas/ExactAmountString'
+        funding:
+          $ref: '#/components/schemas/TreasuryFunding'
+
+    TreasuryCustody:
+      type: object
+      additionalProperties: false
+      required: [amount, treasury, deposits, deposits_complete, position, block_hash, read_at, source]
+      properties:
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+          description: '`treasury` plus `deposits`: what is on chain at the install''s addresses.'
+        treasury:
+          $ref: '#/components/schemas/ExactAmountString'
+        deposits:
+          allOf:
+            - $ref: '#/components/schemas/SignedExactAmountString'
+          description: The install's other addresses, by their recorded movements at `position`.
+        deposits_complete:
+          type: boolean
+          description: False while a customer address's history is still being read.
+        position:
+          type: integer
+          minimum: 0
+        block_hash:
+          type: [string, 'null']
+        read_at:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum: [node, recorded]
+
+    TreasuryLedger:
+      type: object
+      additionalProperties: false
+      required: [confirmed, held, available]
+      properties:
+        confirmed:
+          $ref: '#/components/schemas/SignedExactAmountString'
+        held:
+          $ref: '#/components/schemas/ExactAmountString'
+        available:
+          $ref: '#/components/schemas/ExactAmountString'
+
+    TreasuryFunding:
+      type: object
+      additionalProperties: false
+      required: [counted, reason, counted_since, last_count]
+      properties:
+        counted:
+          type: boolean
+          description: True while the ledger counts the treasury's outside movements by itself.
+        reason:
+          type: [string, 'null']
+          description: Why not, such as `needs_count`, `history_incomplete` or `family_off`.
+        counted_since:
+          type: [string, 'null']
+          format: date-time
+        last_count:
+          oneOf:
+            - $ref: '#/components/schemas/TreasuryLastCount'
+            - type: 'null'
+
+    TreasuryLastCount:
+      type: object
+      additionalProperties: false
+      required: [position, at, by, amount]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+        at:
+          type: string
+          format: date-time
+        by:
+          type: string
+        amount:
+          $ref: '#/components/schemas/ExactAmountString'
+
+    CountTreasuryRequest:
+      type: object
+      additionalProperties: false
+      required: [network_id, chain_asset_id, position, expected_gap, reason, console_audit_event_id]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        chain_asset_id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 0
+          description: The reading's position, as the overview showed it.
+        expected_gap:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The gap the overview showed; a different gap refuses the Count.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    TreasuryCount:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - chain_asset_id
+        - position
+        - block_hash
+        - treasury_custody
+        - counted
+        - gap
+        - posting_id
+        - audit_event_id
+        - console_audit_event_id
+        - reason
+        - created_by
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        chain_asset_id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 0
+        block_hash:
+          type: [string, 'null']
+        treasury_custody:
+          $ref: '#/components/schemas/ExactAmountString'
+        counted:
+          $ref: '#/components/schemas/SignedExactAmountString'
+        gap:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What the adjustment credited.
+        posting_id:
+          type: string
+          format: uuid
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        created_by:
+          type: string
+          description: The person the console's audit event names.
+        created_at:
+          type: string
+          format: date-time
+
+    TreasuryCountConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [not_settled, reading_moved, count_stale, nothing_to_count, negative_gap]
+            message:
+              type: string
+              minLength: 1
+            rule:
+              type: string
+              description: For `not_settled`, the rule the position fails, as in `not_settled_reason`.
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
 
     ErrorEnvelope:
       type: object

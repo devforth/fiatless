@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -258,5 +259,23 @@ func TestABitcoinPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 	}
 	if node.calls != 1 {
 		t.Fatalf("sent %d times, want once, after the thaw", node.calls)
+	}
+}
+
+// The overview's payable prices coins as this gate does, at the configured ceiling rate.
+func TestThePayoutCeilingPricesCoinsAsTheGateDoes(t *testing.T) {
+	networkID := uuid.New()
+	ceilings := (&Worker{
+		config:      WorkerConfig{NetworkIDs: []uuid.UUID{networkID}},
+		fees:        &PolicyFeeSource{policy: bitcoinutxo.FeeRatePolicy{MaximumSatPerVByte: 500}},
+		inputVBytes: 68,
+	}).PayoutCeilings()
+	ceiling, ok := ceilings[networkID]
+	if !ok || len(ceilings) != 1 || ceiling.SatPerVByte != 500 || ceiling.InputVBytes != 68 ||
+		ceiling.FixedVBytes != fixedVBytes || ceiling.MaxInputs != maxSelectedInputs || fixedVBytes <= 0 {
+		t.Fatalf("ceilings = %+v, want the ceiling rate and the gate's own sizes", ceilings)
+	}
+	if (*Worker)(nil).PayoutCeilings() != nil {
+		t.Fatal("a network without the lane has a ceiling")
 	}
 }

@@ -25,6 +25,8 @@ export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   treasury_incidents: ["balances"],
   treasury_funding_gates: ["balances"],
   treasury_funding_refusals: ["balances"],
+  treasury_custody: ["balances"],
+  treasury_counts: ["balances"],
   xrpl_account_reserves: ["balances"],
   deposit_wallets: ["customers"],
   chain_sync_checkpoints: ["sync"],

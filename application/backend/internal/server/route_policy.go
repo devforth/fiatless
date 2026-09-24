@@ -59,6 +59,9 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/coins/{coin_id}/tokens", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/coins/{coin_id}/resolve-token", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 
+	{http.MethodGet, "/api/v1/admin/treasury", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/treasury/counts", []apiauth.Scope{apiauth.ScopeAdminChains}},
+
 	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/assets", []apiauth.Scope{apiauth.ScopeAdminSweep}},
@@ -89,6 +92,8 @@ var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodGet, "/api/v1/webhook-deliveries"}:                    {},
 	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay"}:       {},
 	{http.MethodGet, "/api/v1/metrics"}:                               {},
+	{http.MethodGet, "/api/v1/admin/treasury"}:                        {},
+	{http.MethodPost, "/api/v1/treasury/counts"}:                      {},
 }
 
 func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicyKey][]apiauth.Scope {

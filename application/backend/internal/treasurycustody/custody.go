@@ -1,0 +1,87 @@
+// Package treasurycustody keeps what each treasury holds on chain at one position, and what the ledger counts there.
+package treasurycustody
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"fiatless/internal/ledger"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const (
+	SourceNode     = "node"
+	SourceRecorded = "recorded"
+)
+
+var ErrInvalidReading = errors.New("invalid treasury custody reading")
+
+// BlockHash is in the family's stored spelling, or empty when the reader has none.
+type Reading struct {
+	BlockchainID, ChainAssetID uuid.UUID
+	Position                   int64
+	BlockHash                  string
+	Source                     string
+	TreasuryBalance            string
+}
+
+// Forward-only upsert: an older position is dropped without error, and a new reading clears the evaluation.
+func Record(ctx context.Context, db *gorm.DB, r Reading) error {
+	if db == nil || r.BlockchainID == uuid.Nil || r.ChainAssetID == uuid.Nil || r.Position < 0 ||
+		(r.Source != SourceNode && r.Source != SourceRecorded) {
+		return fmt.Errorf("%w: network, asset, position and source are required", ErrInvalidReading)
+	}
+	balance, err := ledger.ParseExactAmount(strings.TrimSpace(r.TreasuryBalance))
+	if err != nil || balance.Coefficient().Sign() < 0 {
+		return fmt.Errorf("%w: balance %q is not a non-negative exact amount", ErrInvalidReading, r.TreasuryBalance)
+	}
+	var admitted bool
+	err = db.WithContext(ctx).Raw(`
+		SELECT decimals IS NULL OR scale(trim_scale(?::numeric)) <= decimals
+		  FROM chain_assets WHERE id = ? AND blockchain_id = ?`,
+		balance.String(), r.ChainAssetID, r.BlockchainID).Row().Scan(&admitted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: no asset %s on network %s", ErrInvalidReading, r.ChainAssetID, r.BlockchainID)
+	}
+	if err != nil {
+		return fmt.Errorf("check the custody reading's asset: %w", err)
+	}
+	if !admitted {
+		return fmt.Errorf("%w: balance %s is finer than the asset's decimals", ErrInvalidReading, balance)
+	}
+	if err := db.WithContext(ctx).Exec(`
+		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, block_hash, source, treasury_balance)
+		VALUES (?, ?, ?, NULLIF(btrim(?), ''), ?, ?::numeric)
+		ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
+		   SET position = EXCLUDED.position, block_hash = EXCLUDED.block_hash, source = EXCLUDED.source,
+		       treasury_balance = EXCLUDED.treasury_balance, read_at = clock_timestamp()
+		 WHERE EXCLUDED.position >= treasury_custody.position`,
+		r.BlockchainID, r.ChainAssetID, r.Position, r.BlockHash, r.Source, balance.String()).Error; err != nil {
+		return fmt.Errorf("record the treasury custody reading: %w", err)
+	}
+	return nil
+}
+
+// Every writer of a count or of the treasury branch computes this key; it must never change.
+const countLockKey = `hashtextextended('fiatless:treasury_count:' || ?::text, 0)`
+
+// The treasury branch holds it shared while it reads the pin and posts.
+func LockShared(tx *gorm.DB, blockchainID uuid.UUID) error {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(`+countLockKey+`)`, blockchainID).Error; err != nil {
+		return fmt.Errorf("take the treasury count lock shared: %w", err)
+	}
+	return nil
+}
+
+// A Count and a catch-up hold it exclusively.
+func LockExclusive(tx *gorm.DB, blockchainID uuid.UUID) error {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(`+countLockKey+`)`, blockchainID).Error; err != nil {
+		return fmt.Errorf("take the treasury count lock: %w", err)
+	}
+	return nil
+}

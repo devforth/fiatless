@@ -71,6 +71,9 @@ var databaseRoleAdminReads = append(
 	"treasury_funding_status",
 	// Migration 38: the treasury's XRPL reading, whose reserve the console takes off what can be paid out.
 	"xrpl_account_reserves",
+	// Migration 40: the treasury's custody reading and the counts made of its gap, which Home listens to.
+	"treasury_counts",
+	"treasury_custody",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

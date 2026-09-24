@@ -1,0 +1,860 @@
+package confirmationworker
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/apiauth"
+	"fiatless/internal/dbclock"
+	"fiatless/internal/models"
+	"fiatless/internal/ops"
+	"fiatless/internal/reqctx"
+	"fiatless/internal/routes"
+	"fiatless/internal/routes/publicapi"
+	"fiatless/internal/testutil"
+	"fiatless/internal/treasurycustody"
+	"fiatless/internal/tronoutbound"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
+func (f *treasuryFixture) custodyRow(t *testing.T, asset uuid.UUID) (position int64, balance string, source string) {
+	t.Helper()
+	if err := f.db.Raw(`
+		SELECT position, trim_scale(treasury_balance)::text, source FROM treasury_custody
+		 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.blockchainID, asset).
+		Row().Scan(&position, &balance, &source); err != nil {
+		t.Fatalf("read the custody reading: %v", err)
+	}
+	return position, balance, source
+}
+
+func (f *treasuryFixture) evaluate(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `UPDATE treasury_custody SET evaluated_at = NULL, unsettled_reason = NULL, treasury_counted = NULL
+		WHERE blockchain_id = ?`, f.blockchainID)
+	if err := treasurycustody.EvaluateDue(t.Context(), f.db, f.blockchainID, PostingPaths()); err != nil {
+		t.Fatalf("evaluate the custody: %v", err)
+	}
+}
+
+// Readers race each other and the worker: an older reading changes nothing, a new one clears the evaluation.
+func TestACustodyReadingMovesForwardAndDropsItsEvaluation(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	f.readTreasury(t, f.assetID, 50, "5")
+	f.evaluate(t)
+	if got := f.evaluation(t, f.assetID); !got.Evaluated || got.Counted == nil {
+		t.Fatalf("evaluation = %+v, want settled", got)
+	}
+
+	f.readTreasury(t, f.assetID, 40, "9")
+	if position, balance, _ := f.custodyRow(t, f.assetID); position != 50 || balance != "5" {
+		t.Fatalf("custody = %d/%s after an older reading, want 50/5", position, balance)
+	}
+	f.readTreasury(t, f.assetID, 50, "5")
+	if got := f.evaluation(t, f.assetID); !got.Evaluated {
+		t.Fatal("the same reading again dropped its evaluation")
+	}
+	f.readTreasury(t, f.assetID, 50, "6")
+	if got := f.evaluation(t, f.assetID); got.Evaluated {
+		t.Fatal("a different balance at one position kept the old evaluation")
+	}
+	f.evaluate(t)
+	f.readTreasury(t, f.assetID, 60, "6")
+	if got := f.evaluation(t, f.assetID); got.Evaluated {
+		t.Fatal("a newer reading kept the old evaluation")
+	}
+
+	for _, reading := range []treasurycustody.Reading{
+		{BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: 70, Source: "node", TreasuryBalance: "-1"},
+		{BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: 70, Source: "node", TreasuryBalance: "1.0000001"},
+		{BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: 70, Source: "guess", TreasuryBalance: "1"},
+		{BlockchainID: f.blockchainID, ChainAssetID: uuid.New(), Position: 70, Source: "node", TreasuryBalance: "1"},
+	} {
+		if err := treasurycustody.Record(t.Context(), f.db, reading); !errors.Is(err, treasurycustody.ErrInvalidReading) {
+			t.Errorf("recording %+v = %v, want an invalid reading", reading, err)
+		}
+	}
+	if position, balance, _ := f.custodyRow(t, f.assetID); position != 60 || balance != "6" {
+		t.Fatalf("custody = %d/%s after refused readings, want 60/6", position, balance)
+	}
+}
+
+// The schema holds both rules for any writer, and a count row must be the adjustment it credits.
+func TestTheSchemaGuardsCustodyAndCounts(t *testing.T) {
+	f := seedTreasuryNetwork(t, legacyTreasury)
+	f.readTreasury(t, f.assetID, 50, "5")
+	f.evaluate(t)
+	err := f.db.Exec(`UPDATE treasury_custody SET position = 49 WHERE blockchain_id = ?`, f.blockchainID).Error
+	assertPostgresRefusal(t, err, "55000", "treasury custody moves forward only")
+	mustExec(t, f.db, `UPDATE treasury_custody SET treasury_balance = 7 WHERE blockchain_id = ?`, f.blockchainID)
+	if got := f.evaluation(t, f.assetID); got.Evaluated {
+		t.Fatal("a balance written by hand kept the evaluation of the old one")
+	}
+
+	f.readTreasury(t, f.assetID, 60, "7")
+	count, err := f.countTreasury(t, f.assetID, 60, "7")
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	insert := func(position int64, posting, audit uuid.UUID, gap string) error {
+		return f.db.Exec(`
+			INSERT INTO treasury_counts (
+				blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id,
+				audit_event_id, console_audit_event_id, reason, created_by
+			) VALUES (?, ?, ?, ?::numeric + 1, 1, ?::numeric, ?, ?, ?, 'again', 'owner@example.test')`,
+			f.blockchainID, f.assetID, position, gap, gap, posting, audit, f.consoleAudit(t)).Error
+	}
+	assertPostgresRefusal(t, insert(55, count.PostingID, count.AuditEventID, "7"), "55000", "is not above the pin")
+	// Another adjustment with its own audit event: only its amount differs from the gap.
+	other, otherAudit := uuid.New(), uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'admin_user', 'operator:test', 'treasury.count', 'chain_asset', 'x', clock_timestamp())`,
+		otherAudit)
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			role, source_type, audit_event_id, created_by, effective_at
+		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 3, '3', 'adjustment',
+		         'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
+		    FROM project_asset_postings WHERE id = ?`,
+		other, otherAudit, count.PostingID)
+	assertPostgresRefusal(t, insert(70, other, otherAudit, "2"), "23514", "must be the adjustment that credits its gap")
+	err = f.db.Exec(`UPDATE treasury_counts SET reason = 'edited' WHERE id = ?`, count.ID).Error
+	assertPostgresRefusal(t, err, "55000", "treasury counts are evidence and never change")
+	err = f.db.Exec(`DELETE FROM treasury_counts WHERE id = ?`, count.ID).Error
+	assertPostgresRefusal(t, err, "55000", "treasury counts are evidence and never change")
+}
+
+// Each root posting counts at its own position: the effect's block, the payout's inclusion, the count's reading;
+// a reversal chain nets its root to nothing or to itself. Our other address is not the treasury.
+// The settled payout lane's network, with its signer as the treasury at index 0 and our other address at 1.
+func treasuryOnLane(t *testing.T, lane tronReorgFixture) *treasuryFixture {
+	t.Helper()
+	f := &treasuryFixture{
+		db: lane.db, blockchainID: lane.blockchainID, assetID: lane.assetID, metaID: uuid.New(),
+		walletID: uuid.New(), oursWalletID: uuid.New(), stream: "live:tron:canonical:v1",
+		blocks: map[int64]uuid.UUID{},
+		network: treasuryNetwork{
+			namespace: "tron", decimals: 6, treasury: lane.signer.Address(), ours: tronTreasury.ours,
+			foreign: tronTreasury.foreign,
+		},
+	}
+	processor, err := NewProcessor(f.db, "treasury-lane-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.processor = processor
+	if err := f.db.Raw(`
+		SELECT head.policy_id, policy.version, policy.required_confirmation_count
+		  FROM confirmation_policy_heads AS head JOIN confirmation_policies AS policy ON policy.id = head.policy_id
+		 WHERE head.blockchain_id = ?`, f.blockchainID).Row().Scan(&f.policyID, &f.policyVersion, &f.required); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
+		f.metaID, f.network.treasury, f.blockchainID)
+	mustExec(t, f.db, `
+		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		VALUES (?, ?, ?, 0, 'm/44h/195h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/195h/0h/0/1', now(), now())`,
+		f.walletID, f.network.treasury, f.metaID, f.oursWalletID, f.network.ours, f.metaID)
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 1000 WHERE blockchain_id = ?`, f.blockchainID)
+	return f
+}
+
+func TestCountedAttributesEachRootToItsPosition(t *testing.T) {
+	f := treasuryOnLane(t, seedSettledTronWithdrawal(t))
+
+	post := func(position int64, address, amount string) uuid.UUID {
+		id, _ := f.record(t, treasuryTransaction{position: position, effects: []treasuryEffect{{address: address, amount: amount}}})
+		f.postAsOurs(t, id)
+		return id
+	}
+	reverse := func(transactionID uuid.UUID) {
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			var root models.ProjectAssetPosting
+			if err := tx.Raw(`
+				SELECT posting.* FROM project_asset_postings posting
+				  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
+				  JOIN chain_events event ON event.id = effect.event_id
+				 WHERE event.chain_transaction_id = ?`, transactionID).Scan(&root).Error; err != nil {
+				return err
+			}
+			leaf, err := lockPostingChainLeaf(tx, root)
+			if err != nil {
+				return err
+			}
+			now, err := dbclock.Wall(tx)
+			if err != nil {
+				return err
+			}
+			auditID, err := appendChainEffectCycleAudit(tx, "treasury-attribution-test", transactionID, "tracker", nil,
+				"ledger.chain_effects.reversed", "canonical_chain_reorg", now)
+			if err != nil {
+				return err
+			}
+			return appendExactPostingReversal(tx, "treasury-attribution-test", leaf, auditID, now)
+		}); err != nil {
+			t.Fatalf("reverse the posting: %v", err)
+		}
+	}
+	post(10, f.network.treasury, "5")
+	post(12, f.network.ours, "3")
+	reverse(post(30, f.network.treasury, "7"))
+	reapplied := post(32, f.network.treasury, "11")
+	reverse(reapplied)
+	f.postAsOurs(t, reapplied)
+
+	counted := func(position int64) string {
+		t.Helper()
+		var evaluation treasurycustody.Evaluation
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			var err error
+			evaluation, err = treasurycustody.Evaluate(tx, PostingPaths(), f.blockchainID, f.assetID, position, "")
+			return err
+		}); err != nil {
+			t.Fatalf("evaluate at %d: %v", position, err)
+		}
+		if !evaluation.Settled() {
+			t.Fatalf("position %d is not settled: %s", position, evaluation.Reason)
+		}
+		return evaluation.TreasuryCounted.String()
+	}
+	// The fixture's own funding is an adjustment no Count made: it counts at every position.
+	for _, want := range []struct {
+		position int64
+		counted  string
+	}{
+		{9, "1000"}, {10, "1005"}, {29, "1005"}, {31, "1005"}, {32, "1016"},
+		{41, "1016"}, {42, "1013.08"}, {59, "1013.08"},
+	} {
+		if got := counted(want.position); got != want.counted {
+			t.Errorf("counted at %d = %s, want %s", want.position, got, want.counted)
+		}
+	}
+
+	f.block(t, 60)
+	if err := treasurycustody.Record(t.Context(), f.db, treasurycustody.Reading{
+		BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: 60, BlockHash: f.blockHash(60),
+		Source: treasurycustody.SourceNode, TreasuryBalance: "1100",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.countTreasury(t, f.assetID, 60, "86.92"); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	for position, want := range map[int64]string{59: "1013.08", 60: "1100", 61: "1100"} {
+		if got := counted(position); got != want {
+			t.Errorf("after the count, counted at %d = %s, want %s", position, got, want)
+		}
+	}
+}
+
+// A landed payout the ledger has not settled waits; one that landed while its withdrawal failed needs a person,
+// unless the chain failed it: then it moved no principal and posts only its fee.
+func TestAPayoutInFlightBlocksTheCountAndNamesItself(t *testing.T) {
+	for _, test := range []struct {
+		name, failure, want string
+	}{
+		{"landed and unsettled", "", treasurycustody.ReasonPayoutUnsettled},
+		{"landed after its withdrawal failed", "attempts_exhausted", treasurycustody.ReasonPayoutLandedAfterFailure},
+		{"failed on chain", "protocol_execution_failed", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			lane := seedTronNetwork(t)
+			execution, err := lane.store.Claim(t.Context(), "tron-worker", []uuid.UUID{lane.blockchainID}, time.Minute)
+			if err != nil || execution == nil {
+				t.Fatalf("claim the payout: %v", err)
+			}
+			prepared, err := lane.store.PrepareSignedTransaction(t.Context(), execution.Lease, lane.signer,
+				tronSigningRequest(time.Minute))
+			if err != nil {
+				t.Fatalf("sign the payout: %v", err)
+			}
+			if _, err := lane.store.Broadcast(t.Context(), prepared,
+				func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
+					return tronoutbound.SendAccepted, "node-1", nil
+				}); err != nil {
+				t.Fatalf("broadcast the payout: %v", err)
+			}
+			lane.transactionID = observeTronInclusion(t, lane, prepared.TxHash, 420_000)
+			f := treasuryOnLane(t, lane)
+			if test.failure != "" {
+				mustExec(t, f.db, `
+					UPDATE withdrawals
+					   SET status = 'failed', failure_code = ?, failure_message = 'it failed',
+					       failure_retryable = false, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE id = ?`, test.failure, lane.withdrawalID)
+			}
+			var evaluation treasurycustody.Evaluation
+			if err := f.db.Transaction(func(tx *gorm.DB) error {
+				var err error
+				evaluation, err = treasurycustody.Evaluate(tx, PostingPaths(), f.blockchainID, f.assetID, 50, "")
+				return err
+			}); err != nil {
+				t.Fatalf("evaluate: %v", err)
+			}
+			if evaluation.Reason != test.want {
+				t.Fatalf("reason = %q, want %q", evaluation.Reason, test.want)
+			}
+		})
+	}
+}
+
+// The Tron gate holds back what payouts in flight reserved, and so does the payable the overview reports.
+func TestThePayableHoldsBackAPayoutInFlight(t *testing.T) {
+	lane := seedTronNetwork(t)
+	execution, err := lane.store.Claim(t.Context(), "tron-worker", []uuid.UUID{lane.blockchainID}, time.Minute)
+	if err != nil || execution == nil {
+		t.Fatalf("claim the payout: %v", err)
+	}
+	if _, err := lane.store.PrepareSignedTransaction(t.Context(), execution.Lease, lane.signer,
+		tronSigningRequest(time.Minute)); err != nil {
+		t.Fatalf("sign the payout: %v", err)
+	}
+	f := treasuryOnLane(t, lane)
+	f.readTreasury(t, f.assetID, 500, "20")
+	handler := publicapi.NewTreasuryHandler(f.db, map[uuid.UUID]treasurycustody.PayoutCeiling{
+		f.blockchainID: {Fee: bigInt(1_100_000), TokenFee: bigInt(1_100_000), LedgerFee: bigInt(1_100_000)},
+	}, PostingPaths())
+	// 20 less the 2.5 and 1.1 fee reserved in flight, less the next payout's own 1.1 fee.
+	if body := string(getTreasury(t, handler)); !strings.Contains(body, `"payable":"15.3"`) {
+		t.Fatalf("overview = %s, want 15.3 payable", body)
+	}
+	f.readTreasury(t, f.assetID, 600, "2000")
+	// The ledger's 1000 less the same 3.6 held, less the fee.
+	if body := string(getTreasury(t, handler)); !strings.Contains(body, `"payable":"995.3"`) {
+		t.Fatalf("overview = %s, want 995.3 payable", body)
+	}
+}
+
+// Bitcoin needs no node: its complete walk's confirmed effects are its custody, read below anything unconfirmed.
+func TestBitcoinCustodyIsItsRecordedEffects(t *testing.T) {
+	f := seedTreasuryNetwork(t, legacyTreasury)
+	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{{address: f.network.treasury, amount: "1"}}})
+	f.record(t, treasuryTransaction{position: 20, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "-0.3"}, {address: f.network.foreign, amount: "0.2999"},
+	}})
+	f.record(t, treasuryTransaction{position: 60, stalled: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "5"},
+	}})
+	f.record(t, treasuryTransaction{position: 70, effects: []treasuryEffect{{address: f.network.treasury, amount: "0.01"}}})
+	f.block(t, 59)
+	f.requireIdle(t)
+	var readings int64
+	if err := f.db.Raw(`SELECT count(*) FROM treasury_custody WHERE blockchain_id = ?`, f.blockchainID).
+		Row().Scan(&readings); err != nil || readings != 0 {
+		t.Fatalf("%d readings before the walk completed (%v), want none", readings, err)
+	}
+
+	f.completeHistory(t, 1, f.assetID)
+	f.requireIdle(t)
+	position, balance, source := f.custodyRow(t, f.assetID)
+	if position != 59 || balance != "0.7" || source != treasurycustody.SourceRecorded {
+		t.Fatalf("custody = %d/%s/%s, want 0.7 recorded at 59, below the unconfirmed movement", position, balance, source)
+	}
+	if got := f.evaluation(t, f.assetID); got.Reason != nil || got.Counted == nil || *got.Counted != "0" {
+		t.Fatalf("evaluation = %+v, want settled with nothing counted", got)
+	}
+	if _, err := f.countTreasury(t, f.assetID, 59, "0.7"); err != nil {
+		t.Fatalf("count the recorded custody: %v", err)
+	}
+}
+
+// What the console reads: custody with our other addresses, the ledger, what a payout can take, and the state.
+func TestTheTreasuryOverviewSaysWhatTheCountCanDo(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	token := f.token(t, "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
+	f.depositAddress(t)
+	// On the ledger, never read.
+	tokenAccount := uuid.New()
+	mustExec(t, f.db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+		tokenAccount, f.blockchainID, token)
+	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{{address: f.network.treasury, amount: "40"}}})
+	deposit, _ := f.record(t, treasuryTransaction{position: 12, effects: []treasuryEffect{
+		{address: f.network.ours, amount: "2", wallet: &f.oursWalletID},
+	}})
+	f.postAsOurs(t, deposit)
+	// Above the reading, so not yet in its custody.
+	f.record(t, treasuryTransaction{position: 55, effects: []treasuryEffect{
+		{address: f.network.ours, amount: "3", wallet: &f.oursWalletID},
+	}})
+	f.drain(t)
+	f.readTreasury(t, f.assetID, 50, "40")
+	f.evaluate(t)
+
+	ceilings := map[uuid.UUID]treasurycustody.PayoutCeiling{f.blockchainID: {
+		Fee: bigInt(10_000_000), TokenFee: bigInt(25_000_000), LedgerFee: bigInt(10_000_000),
+	}}
+	handler := publicapi.NewTreasuryHandler(f.db, ceilings, PostingPaths())
+	body := getTreasury(t, handler)
+	var overview struct {
+		Networks []treasurycustody.NetworkOverview `json:"networks"`
+	}
+	if err := json.Unmarshal(body, &overview); err != nil {
+		t.Fatal(err)
+	}
+	var native, trc20 *treasurycustody.AssetOverview
+	for _, network := range overview.Networks {
+		if network.NetworkID != f.blockchainID {
+			continue
+		}
+		for index := range network.Assets {
+			switch network.Assets[index].AssetID {
+			case f.assetID:
+				native = &network.Assets[index]
+			case token:
+				trc20 = &network.Assets[index]
+			}
+		}
+	}
+	if native == nil || trc20 == nil {
+		t.Fatalf("overview = %s, want the network's native asset and its token", body)
+	}
+	if native.GapState != treasurycustody.GapCountable || native.Gap == nil || *native.Gap != "40" ||
+		native.Counted == nil || *native.Counted != "0" || native.Custody == nil ||
+		native.Custody.Amount != "42" || native.Custody.Deposits != "2" || native.Custody.Treasury != "40" {
+		t.Fatalf("native = %+v, want 40 countable of a custody of 40 plus our deposit's 2", native)
+	}
+	if native.Ledger.Confirmed != "2" || native.Payable != "0" {
+		t.Fatalf("native ledger = %+v payable %s, want the deposit's 2 and nothing payable past the 10 TRX fee",
+			native.Ledger, native.Payable)
+	}
+	if trc20.GapState != treasurycustody.GapNotRead || trc20.Custody != nil {
+		t.Fatalf("token = %+v, want not read", trc20)
+	}
+
+	if _, err := f.countTreasury(t, f.assetID, 50, "40"); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	f.evaluate(t)
+	body = getTreasury(t, handler)
+	// The deposit's 2 is on the ledger but not in the treasury, which is what a payout spends.
+	if !strings.Contains(string(body), `"gap_state":"none"`) || !strings.Contains(string(body), `"payable":"30"`) ||
+		!strings.Contains(string(body), `"by":"owner@example.test"`) {
+		t.Fatalf("overview after the count = %s, want no gap, the treasury's 40 less the 10 TRX fee payable, "+
+			"and the count", body)
+	}
+	tokenPayable := func() string {
+		var overview struct {
+			Networks []treasurycustody.NetworkOverview `json:"networks"`
+		}
+		if err := json.Unmarshal(getTreasury(t, handler), &overview); err != nil {
+			t.Fatal(err)
+		}
+		for _, network := range overview.Networks {
+			for _, asset := range network.Assets {
+				if asset.AssetID == token {
+					return asset.Payable
+				}
+			}
+		}
+		t.Fatal("the overview lost the token")
+		return ""
+	}
+	f.readTreasury(t, token, 50, "5")
+	if got := tokenPayable(); got != "0" {
+		t.Fatalf("token payable = %s with nothing on its account, want 0", got)
+	}
+	audit := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', 'x', clock_timestamp())`, audit)
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			role, source_type, audit_event_id, created_by, effective_at
+		) VALUES (?, ?, ?, ?, 'credit', 3, '3', 'adjustment', 'operator_adjustment', ?, 'owner@example.test',
+		          clock_timestamp())`,
+		uuid.New(), tokenAccount, f.blockchainID, token, audit)
+	if got := tokenPayable(); got != "3" {
+		t.Fatalf("token payable = %s with 3 on its account and 5 in the treasury, want 3", got)
+	}
+	f.readTreasury(t, f.assetID, 60, "39")
+	f.evaluate(t)
+	if body = getTreasury(t, handler); !strings.Contains(string(body), `"gap_state":"negative"`) {
+		t.Fatalf("overview with the ledger above the chain = %s, want a negative gap", body)
+	}
+	f.record(t, treasuryTransaction{position: 65, stalled: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "1"},
+	}})
+	f.readTreasury(t, f.assetID, 70, "40")
+	if body = getTreasury(t, handler); !strings.Contains(string(body), `"not_settled_reason":"evaluating"`) {
+		t.Fatalf("overview before the worker evaluates the reading = %s, want it evaluating", body)
+	}
+	f.evaluate(t)
+	if body = getTreasury(t, handler); !strings.Contains(string(body), `"not_settled_reason":"movement_unconfirmed"`) {
+		t.Fatalf("overview with an unconfirmed movement = %s, want it named", body)
+	}
+}
+
+func getTreasury(t *testing.T, handler *publicapi.TreasuryHandler) []byte {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/admin/treasury", nil)
+	digest := sha256.Sum256([]byte("treasury-console-secret"))
+	verifier, err := apiauth.NewVerifier(fmt.Sprintf(`[{"id":"console","sha256":%q,"scopes":["admin:chains"]}]`,
+		hex.EncodeToString(digest[:])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal, ok := verifier.Authenticate("treasury-console-secret")
+	if !ok {
+		t.Fatal("the console key did not authenticate")
+	}
+	request = request.WithContext(apiauth.WithPrincipal(request.Context(), principal))
+	response := httptest.NewRecorder()
+	if err := handler.Overview(response, request); err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	if response.Code != http.StatusOK {
+		t.Fatalf("overview status %d: %s", response.Code, response.Body.String())
+	}
+	requireTheSpec(t, "/admin/treasury", "get", "200", response.Body.Bytes())
+	return response.Body.Bytes()
+}
+
+// The body the handler sent, against the schema the spec documents for it.
+func requireTheSpec(t *testing.T, path, method, status string, body []byte) {
+	t.Helper()
+	doc, err := testutil.LoadOpenAPIDocument("api/fiatless-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, _ := doc.Root["paths"].(map[string]any)
+	item, _ := paths[path].(map[string]any)
+	operation, _ := item[method].(map[string]any)
+	responses, _ := operation["responses"].(map[string]any)
+	response, _ := responses[status].(map[string]any)
+	resolved, err := doc.Resolve(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ := resolved["content"].(map[string]any)
+	media, _ := content["application/json"].(map[string]any)
+	schema, _ := media["schema"].(map[string]any)
+	if schema == nil {
+		t.Fatalf("the spec documents no body for %s %s %s", method, path, status)
+	}
+	var value any
+	if err := json.Unmarshal(body, &value); err != nil {
+		t.Fatalf("the body is not JSON: %v", err)
+	}
+	if problems := doc.Validate(value, schema, "$"); len(problems) > 0 {
+		t.Fatalf("%s %s %s breaks the spec:\n%s\n%s", method, path, status, strings.Join(problems, "\n"), body)
+	}
+}
+
+func bigInt(value int64) *big.Int { return big.NewInt(value) }
+
+// The idle tail evaluates a reading again once its evaluation is 30 seconds old, and not before.
+func TestAnEvaluationIsRedoneOnceItIsStale(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	position := int64(treasuryProcessedPosition + 5)
+	f.readTreasury(t, f.assetID, position, "5")
+	evaluateDue := func() *string {
+		t.Helper()
+		if err := treasurycustody.EvaluateDue(t.Context(), f.db, f.blockchainID, PostingPaths()); err != nil {
+			t.Fatalf("evaluate the custody: %v", err)
+		}
+		return f.evaluation(t, f.assetID).Reason
+	}
+	if got := evaluateDue(); got == nil || *got != treasurycustody.ReasonNotCovered {
+		t.Fatalf("reason = %v above the scanner, want %s", got, treasurycustody.ReasonNotCovered)
+	}
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = ? WHERE blockchain_id = ?`,
+		position+1, f.blockchainID)
+	if got := evaluateDue(); got == nil || *got != treasurycustody.ReasonNotCovered {
+		t.Fatalf("reason = %v, want the fresh evaluation kept", got)
+	}
+	mustExec(t, f.db, `UPDATE treasury_custody SET evaluated_at = evaluated_at - interval '31 seconds'
+		WHERE blockchain_id = ?`, f.blockchainID)
+	if got := evaluateDue(); got != nil {
+		t.Fatalf("reason = %s, want the stale evaluation redone and settled", *got)
+	}
+}
+
+// A reader that moves the reading while the worker evaluates: the old evaluation must not land on the new one,
+// whichever of its position, block or balance moved.
+func TestAnEvaluationLandsOnlyOnTheReadingItRead(t *testing.T) {
+	for _, move := range []struct {
+		name              string
+		position          int64
+		hash, moved       string
+		balance, balance2 string
+	}{
+		{"a newer position", 50, "", "", "5", "5"},
+		{"another block at the position", 50, "canonical", "a-fork's-block", "5", "5"},
+		{"another balance at the position", 50, "", "", "5", "6"},
+	} {
+		t.Run(move.name, func(t *testing.T) {
+			f := seedTreasuryNetwork(t, legacyTreasury)
+			f.block(t, move.position)
+			if move.hash == "canonical" {
+				move.hash = f.blockHash(move.position)
+			}
+			record := func(position int64, hash, balance string) {
+				t.Helper()
+				if err := treasurycustody.Record(context.Background(), f.db, treasurycustody.Reading{
+					BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: position, BlockHash: hash,
+					Source: treasurycustody.SourceNode, TreasuryBalance: balance,
+				}); err != nil {
+					t.Errorf("record the reading: %v", err)
+				}
+			}
+			record(move.position, move.hash, move.balance)
+			position := move.position
+			if move.name == "a newer position" {
+				position = 60
+			}
+			paths := PostingPaths()
+			owned := paths.Owned
+			moved := false
+			paths.Owned = func(scope string) string {
+				if !moved {
+					moved = true
+					record(position, move.moved, move.balance2)
+				}
+				return owned(scope)
+			}
+			if err := treasurycustody.EvaluateDue(t.Context(), f.db, f.blockchainID, paths); err != nil {
+				t.Fatalf("evaluate: %v", err)
+			}
+			if !moved {
+				t.Fatal("the evaluation never read the owned arms, so the reading never moved under it")
+			}
+			if got := f.evaluation(t, f.assetID); got.Evaluated {
+				t.Fatalf("evaluation = %+v: the old reading's evaluation landed on the moved one", got)
+			}
+		})
+	}
+}
+
+// Every writer of the pin and the branch computes this key: a changed one splits the lock during a rolling deploy.
+func TestTheCountLockKeyNeverChanges(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	held := f.db.Begin()
+	t.Cleanup(func() { held.Rollback() })
+	if err := treasurycustody.LockExclusive(held, f.blockchainID); err != nil {
+		t.Fatal(err)
+	}
+	var taken bool
+	if err := f.db.Raw(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('fiatless:treasury_count:' || ?::text, 0))`,
+		f.blockchainID).Row().Scan(&taken); err != nil {
+		t.Fatal(err)
+	}
+	if taken {
+		t.Fatal("the key 'fiatless:treasury_count:<network>' was free while a Count held its lock: the key changed")
+	}
+}
+
+func postCount(t *testing.T, handler *publicapi.TreasuryHandler, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/treasury/counts", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	digest := sha256.Sum256([]byte("treasury-console-secret"))
+	verifier, err := apiauth.NewVerifier(fmt.Sprintf(`[{"id":"console","sha256":%q,"scopes":["admin:chains"]}]`,
+		hex.EncodeToString(digest[:])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal, _ := verifier.Authenticate("treasury-console-secret")
+	// The server's middleware sets both; this router has none.
+	request = request.WithContext(reqctx.WithRequestID(
+		apiauth.WithPrincipal(request.Context(), principal), "count-endpoint-test"))
+	router := routes.NewRouter()
+	handler.Register(router)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	return response
+}
+
+// The console branches on error.code and shows error.rule; the 201 is the count row.
+func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
+	f := seedTreasuryNetwork(t, legacyTreasury)
+	handler := publicapi.NewTreasuryHandler(f.db, nil, PostingPaths())
+	stalled, _ := f.record(t, treasuryTransaction{position: 40, stalled: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "2"},
+	}})
+	f.readTreasury(t, f.assetID, 50, "5")
+	body := func(position int64, gap string) string {
+		return fmt.Sprintf(`{"network_id":%q,"chain_asset_id":%q,"position":%d,"expected_gap":%q,`+
+			`"reason":"topped up","console_audit_event_id":%q}`, f.blockchainID, f.assetID, position, gap, f.consoleAudit(t))
+	}
+	response := postCount(t, handler, body(50, "5"))
+	if response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), `"code":"not_settled"`) ||
+		!strings.Contains(response.Body.String(), `"rule":"movement_unconfirmed"`) {
+		t.Fatalf("status %d %s, want 409 not_settled naming its rule", response.Code, response.Body.String())
+	}
+	requireTheSpec(t, "/treasury/counts", "post", "409", response.Body.Bytes())
+
+	confirmStalled(t, f, stalled)
+	f.readTreasury(t, f.assetID, 60, "5")
+	if response = postCount(t, handler, body(60, "5")); response.Code != http.StatusCreated {
+		t.Fatalf("status %d %s, want 201", response.Code, response.Body.String())
+	}
+	requireTheSpec(t, "/treasury/counts", "post", "201", response.Body.Bytes())
+	if response = postCount(t, handler, `{"network_id":"`+f.blockchainID.String()+`"}`); response.Code != http.StatusBadRequest {
+		t.Fatalf("status %d %s, want 400 for a body without its fields", response.Code, response.Body.String())
+	}
+	requireTheSpec(t, "/treasury/counts", "post", "400", response.Body.Bytes())
+	// Zero is a position, so a missing one is refused rather than read as zero.
+	unplaced := strings.Replace(body(70, "5"), `"position":70,`, "", 1)
+	if response = postCount(t, handler, unplaced); response.Code != http.StatusBadRequest {
+		t.Fatalf("status %d %s, want 400 for a body without a position", response.Code, response.Body.String())
+	}
+	if response = postCount(t, handler, body(70, "-1")); response.Code != http.StatusBadRequest ||
+		!strings.Contains(response.Body.String(), `"code":"invalid_request"`) {
+		t.Fatalf("status %d %s, want 400 for a gap that is not positive", response.Code, response.Body.String())
+	}
+	requireTheSpec(t, "/treasury/counts", "post", "400", response.Body.Bytes())
+	missing := strings.Replace(body(70, "5"), f.assetID.String(), uuid.NewString(), 1)
+	if response = postCount(t, handler, missing); response.Code != http.StatusNotFound {
+		t.Fatalf("status %d %s, want 404 for an asset the network does not hold", response.Code, response.Body.String())
+	}
+	requireTheSpec(t, "/treasury/counts", "post", "404", response.Body.Bytes())
+}
+
+// A reorg case freezes the ledger account: the evaluation names it, and a freeze that lands while a Count
+// runs stops the credit under the account's own lock.
+func TestAFrozenAccountBlocksTheCount(t *testing.T) {
+	t.Run("frozen before", func(t *testing.T) {
+		lane := seedSettledTronWithdrawal(t)
+		f := treasuryOnLane(t, lane)
+		projectCanonicalOrphan(t, f.db, lane.transactionID, "reorg-projector")
+		f.readTreasury(t, f.assetID, 60, "1100")
+		f.evaluate(t)
+		if got := f.evaluation(t, f.assetID); got.Reason == nil || *got.Reason != treasurycustody.ReasonAccountFrozen {
+			t.Fatalf("evaluation = %+v, want the frozen account named", got)
+		}
+		_, err := f.countTreasury(t, f.assetID, 60, "100")
+		requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonAccountFrozen)
+	})
+	t.Run("frozen during", func(t *testing.T) {
+		lane := seedSettledTronWithdrawal(t)
+		f := treasuryOnLane(t, lane)
+		f.readTreasury(t, f.assetID, 60, "1100")
+		paths := PostingPaths()
+		owned := paths.Owned
+		frozen := false
+		paths.Owned = func(scope string) string {
+			if !frozen {
+				frozen = true
+				projectCanonicalOrphan(t, f.db, lane.transactionID, "reorg-projector")
+			}
+			return owned(scope)
+		}
+		// The orphaned payout's settlement is reversed, so the ledger's treasury is its funding alone.
+		_, err := ops.CountTreasury(t.Context(), f.db, f.countRequest(t, f.assetID, 60, "100"), paths)
+		if !frozen {
+			t.Fatal("the count never read the owned arms, so nothing froze during it")
+		}
+		requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonAccountFrozen)
+		if got := f.adjustments(t, f.assetID); len(got) != 0 {
+			t.Fatalf("adjustments = %q, want none into a frozen account", got)
+		}
+	})
+}
+
+// A catch-up and a Count on one network: the Count waits for the catch-up and counts only what it left.
+func TestACatchUpAndACountNeverBothCount(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{{address: f.network.treasury, amount: "100"}}})
+	f.completeHistory(t, 1, f.assetID)
+	f.readTreasury(t, f.assetID, 50, "100")
+	request := f.countRequest(t, f.assetID, 50, "100")
+
+	held := f.db.Begin()
+	t.Cleanup(func() { held.Rollback() })
+	if opened, err := f.processor.openTreasuryGateIn(held, f.blockchainID); err != nil || !opened {
+		t.Fatalf("hold the catch-up: opened %t, %v", opened, err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, err := ops.CountTreasury(context.Background(), f.db, request, PostingPaths())
+		result <- err
+	}()
+	waitForLockWait(t, f.db)
+	if err := held.Commit().Error; err != nil {
+		t.Fatalf("commit the catch-up: %v", err)
+	}
+	select {
+	case err := <-result:
+		requireCountRefusal(t, err, ops.CountNothingToCount, "")
+	case <-time.After(30 * time.Second):
+		t.Fatal("the count never returned")
+	}
+	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(100)) {
+		t.Fatalf("balance = %s, want the backlog posted once", got)
+	}
+}
+
+// A reversal below a Count's position reopens a gap the Count cannot take at the same reading.
+func TestAGapAtAPinnedReadingWaitsForTheNextOne(t *testing.T) {
+	f := seedTreasuryNetwork(t, legacyTreasury)
+	credit, _ := f.record(t, treasuryTransaction{position: 45, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "1"},
+	}})
+	f.postAsOurs(t, credit)
+	f.readTreasury(t, f.assetID, 50, "5")
+	if _, err := f.countTreasury(t, f.assetID, 50, "4"); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		var root models.ProjectAssetPosting
+		if err := tx.Raw(`
+			SELECT posting.* FROM project_asset_postings posting
+			  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
+			  JOIN chain_events event ON event.id = effect.event_id
+			 WHERE event.chain_transaction_id = ?`, credit).Scan(&root).Error; err != nil {
+			return err
+		}
+		now, err := dbclock.Wall(tx)
+		if err != nil {
+			return err
+		}
+		auditID, err := appendChainEffectCycleAudit(tx, "treasury-pin-test", credit, "tracker", nil,
+			"ledger.chain_effects.reversed", "canonical_chain_reorg", now)
+		if err != nil {
+			return err
+		}
+		return appendExactPostingReversal(tx, "treasury-pin-test", root, auditID, now)
+	}); err != nil {
+		t.Fatalf("reverse the credit: %v", err)
+	}
+	f.evaluate(t)
+	handler := publicapi.NewTreasuryHandler(f.db, nil, PostingPaths())
+	if body := string(getTreasury(t, handler)); !strings.Contains(body, `"not_settled_reason":"awaiting_new_reading"`) {
+		t.Fatalf("overview = %s, want the reopened gap to wait for a newer reading", body)
+	}
+
+	// A credit with no position counts everywhere: the ledger passes the pinned reading, which is an alarm.
+	audit := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', 'x', clock_timestamp())`, audit)
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			role, source_type, audit_event_id, created_by, effective_at
+		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 2, '2', 'adjustment',
+		         'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
+		    FROM project_asset_postings WHERE source_type = 'operator_adjustment' AND blockchain_id = ?`,
+		uuid.New(), audit, f.blockchainID)
+	f.evaluate(t)
+	if body := string(getTreasury(t, handler)); !strings.Contains(body, `"gap_state":"negative"`) {
+		t.Fatalf("overview = %s, want a ledger above the pinned reading to stay negative", body)
+	}
+}

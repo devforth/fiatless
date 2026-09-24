@@ -576,11 +576,16 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 	ctx context.Context,
 	networkID uuid.UUID,
 ) ([]ExternalProjectBalanceRecord, error) {
+	return ProjectBalances(ctx, s.db, networkID)
+}
+
+// The merchant's balances; the treasury page reads the same figures.
+func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]ExternalProjectBalanceRecord, error) {
 	if networkID == uuid.Nil {
 		return nil, fmt.Errorf("%w: network_id is required", ErrExternalAPIInvalid)
 	}
 	var known bool
-	if err := s.db.WithContext(ctx).Raw(
+	if err := db.WithContext(ctx).Raw(
 		"SELECT EXISTS (SELECT 1 FROM blockchains WHERE id = ?)", networkID,
 	).Scan(&known).Error; err != nil {
 		return nil, fmt.Errorf("get balance network identity: %w", err)
@@ -590,7 +595,7 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 	}
 
 	var records []ExternalProjectBalanceRecord
-	if err := s.db.WithContext(ctx).Raw(`
+	if err := db.WithContext(ctx).Raw(`
 		WITH canonical_network_health AS (
 			SELECT COALESCE((
 				SELECT CASE

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -184,4 +185,20 @@ func (w *Worker) readTreasury(ctx context.Context, assets []treasuryAsset) (Trea
 		reading.Balances[asset.ID] = new(big.Int).Set(balance)
 	}
 	return reading, errors.Join(failed...)
+}
+
+// A TRC-20 call may burn its fee limit on top of the held ceiling.
+func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
+	if w == nil || w.config.MaximumFeeSun == nil {
+		return nil
+	}
+	fee := new(big.Int).Set(w.config.MaximumFeeSun)
+	ceiling := treasurycustody.PayoutCeiling{
+		Fee: fee, TokenFee: new(big.Int).Add(fee, big.NewInt(w.config.FeeLimitSun)), LedgerFee: fee,
+	}
+	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
+	for _, networkID := range w.config.NetworkIDs {
+		ceilings[networkID] = ceiling
+	}
+	return ceilings
 }

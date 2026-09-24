@@ -1,0 +1,424 @@
+package treasurycustody
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"fiatless/internal/ledger"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Why a position is not settled. The first three need an operator; the rest wait on a lane of ours.
+const (
+	ReasonNotCovered               = "not_covered"
+	ReasonReadingOrphaned          = "reading_orphaned"
+	ReasonPayoutLandedAfterFailure = "payout_landed_after_failure"
+	ReasonSweepInReconciliation    = "sweep_in_reconciliation"
+	ReasonAccountFrozen            = "account_frozen"
+	ReasonMovementUnconfirmed      = "movement_unconfirmed"
+	ReasonPayoutUnsettled          = "payout_unsettled"
+	ReasonSweepUnlinked            = "sweep_unlinked"
+	ReasonMovementUnposted         = "movement_unposted"
+)
+
+// The confirmation worker's posting arms, as SQL with the scope ANDed into each arm's WHERE.
+type Paths struct {
+	// Rows carry effect_id; the arms alias chain_effects effect and chain_events event.
+	Owned func(scope string) string
+	// Rows carry effect_id, chain_asset_id, inclusion_position and at_treasury; the scope aliases transaction.
+	Branch func(scope string) string
+}
+
+// Reason is empty when settled; TreasuryCounted is then what the ledger counts for the treasury at the position.
+type Evaluation struct {
+	Reason          string
+	TreasuryCounted ledger.ExactAmount
+}
+
+func (e Evaluation) Settled() bool { return e.Reason == "" }
+
+type target struct {
+	Treasury string `gorm:"column:treasury"`
+	Native   bool   `gorm:"column:native"`
+}
+
+// Effects store EVM addresses lowercase; the main wallet is EIP-55.
+const treasuryAddress = `CASE WHEN runtime.namespace = 'eip155' THEN lower(meta.main_wallet) ELSE meta.main_wallet END`
+
+func loadTarget(tx *gorm.DB, blockchainID, assetID uuid.UUID) (target, error) {
+	var t target
+	err := tx.Raw(`
+		SELECT `+treasuryAddress+` AS treasury, asset.standard = 'native' AS native
+		  FROM wallet_meta AS meta
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = meta.blockchain_id
+		  JOIN chain_assets AS asset ON asset.blockchain_id = meta.blockchain_id AND asset.id = ?
+		 WHERE meta.blockchain_id = ?`, assetID, blockchainID).Row().Scan(&t.Treasury, &t.Native)
+	if errors.Is(err, sql.ErrNoRows) {
+		return target{}, fmt.Errorf("no treasury holds asset %s on network %s", assetID, blockchainID)
+	}
+	if err != nil {
+		return target{}, fmt.Errorf("load the treasury: %w", err)
+	}
+	return t, nil
+}
+
+// Settled when the live scanner covers the position on the reading's own block, and nothing of ours at the
+// treasury at or below it is still unconfirmed, unsettled, unlinked or unposted.
+func Evaluate(
+	tx *gorm.DB, paths Paths, blockchainID, assetID uuid.UUID, position int64, blockHash string,
+) (Evaluation, error) {
+	if paths.Owned == nil || paths.Branch == nil {
+		return Evaluation{}, errors.New("a custody evaluation needs every posting arm")
+	}
+	t, err := loadTarget(tx, blockchainID, assetID)
+	if err != nil {
+		return Evaluation{}, err
+	}
+	reason, err := unsettled(tx, paths, t, blockchainID, assetID, position, blockHash)
+	if err != nil || reason != "" {
+		return Evaluation{Reason: reason}, err
+	}
+	counted, err := treasuryCounted(tx, t.Treasury, blockchainID, assetID, position)
+	if err != nil {
+		return Evaluation{}, err
+	}
+	return Evaluation{TreasuryCounted: counted}, nil
+}
+
+func unsettled(
+	tx *gorm.DB, paths Paths, t target, blockchainID, assetID uuid.UUID, position int64, blockHash string,
+) (string, error) {
+	var coverage struct {
+		Uncovered bool `gorm:"column:uncovered"`
+		Orphaned  bool `gorm:"column:orphaned"`
+	}
+	if err := tx.Raw(`
+		SELECT NOT EXISTS (
+		           SELECT 1 FROM chain_sync_checkpoints AS checkpoint
+		            WHERE checkpoint.blockchain_id = ? AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+		              AND checkpoint.halted_at IS NULL AND checkpoint.next_position - 1 >= ?) AS uncovered,
+		       (btrim(?) <> '' AND NOT EXISTS (
+		           SELECT 1 FROM chain_blocks AS block
+		            WHERE block.blockchain_id = ? AND block.position = ? AND block.status = 'canonical'
+		              AND block.block_hash = btrim(?))) AS orphaned`,
+		blockchainID, position, blockHash, blockchainID, position, blockHash).Scan(&coverage).Error; err != nil {
+		return "", fmt.Errorf("check the reading's coverage: %w", err)
+	}
+	if coverage.Uncovered {
+		return ReasonNotCovered, nil
+	}
+	if coverage.Orphaned {
+		return ReasonReadingOrphaned, nil
+	}
+
+	// A landed payout is settled once it posted; a protocol failure posts only a fee, and a free one nothing.
+	var payouts struct {
+		Failed    bool `gorm:"column:failed"`
+		Unsettled bool `gorm:"column:unsettled"`
+	}
+	if err := tx.Raw(`
+		SELECT COALESCE(bool_or(withdrawal.status = 'failed'), FALSE) AS failed, count(*) > 0 AS unsettled
+		  FROM signed_transaction_intents AS intent
+		  JOIN withdrawals AS withdrawal ON withdrawal.id = intent.withdrawal_id
+		  JOIN chain_transactions AS landed
+		    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+		 WHERE intent.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
+		   AND (withdrawal.chain_asset_id = ? OR ?)
+		   AND NOT EXISTS (
+		       SELECT 1 FROM project_asset_postings AS settled
+		        WHERE settled.withdrawal_id = withdrawal.id AND settled.source_type = 'withdrawal_settlement')
+		   AND NOT (withdrawal.status = 'failed' AND withdrawal.failure_code = 'protocol_execution_failed')`,
+		blockchainID, position, assetID, t.Native).Scan(&payouts).Error; err != nil {
+		return "", fmt.Errorf("check the payouts landed at the reading: %w", err)
+	}
+	if payouts.Failed {
+		return ReasonPayoutLandedAfterFailure, nil
+	}
+
+	// A consolidation that landed is posted only once its lane links it; a lane that gave up on it never will.
+	var sweeps struct {
+		Stuck    bool `gorm:"column:stuck"`
+		Unlinked bool `gorm:"column:unlinked"`
+	}
+	if err := tx.Raw(`
+		SELECT COALESCE(bool_or(own.stuck), FALSE) AS stuck, count(*) > 0 AS unlinked
+		  FROM (
+		      SELECT leg.status IN ('reconciliation_required', 'operator_attention', 'failed', 'cancelled') AS stuck,
+		             landed.id
+		        FROM evm_sweep_signed_transaction_intents AS intent
+		        JOIN evm_sweep_leg_executions AS leg ON leg.id = intent.evm_sweep_leg_execution_id
+		        JOIN chain_transactions AS landed
+		          ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+		       WHERE intent.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
+		         AND NOT EXISTS (
+		             SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
+		      UNION ALL
+		      SELECT run.status = 'failed', landed.id
+		        FROM bitcoin_sweep_intents AS intent
+		        JOIN bitcoin_sweep_runs AS run ON run.id = intent.run_id
+		        JOIN chain_transactions AS landed
+		          ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
+		       WHERE intent.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?
+		         AND NOT EXISTS (
+		             SELECT 1 FROM bitcoin_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
+		  ) AS own
+		 WHERE EXISTS (
+		     SELECT 1
+		       FROM chain_events AS event
+		       JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		      WHERE event.chain_transaction_id = own.id AND effect.chain_asset_id = ? AND effect.address = ?)`,
+		blockchainID, position, blockchainID, position, assetID, t.Treasury).Scan(&sweeps).Error; err != nil {
+		return "", fmt.Errorf("check the consolidations landed at the reading: %w", err)
+	}
+	if sweeps.Stuck {
+		return ReasonSweepInReconciliation, nil
+	}
+
+	var frozen bool
+	if err := tx.Raw(`
+		SELECT EXISTS (SELECT 1 FROM project_asset_accounts WHERE chain_asset_id = ? AND status <> 'active')`,
+		assetID).Row().Scan(&frozen); err != nil {
+		return "", fmt.Errorf("check the asset's ledger account: %w", err)
+	}
+	if frozen {
+		return ReasonAccountFrozen, nil
+	}
+
+	var unconfirmed bool
+	if err := tx.Raw(`
+		SELECT EXISTS (
+		    SELECT 1
+		      FROM chain_effects AS effect
+		      JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		      JOIN chain_transactions AS transaction
+		        ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
+		     WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
+		       AND event.status = 'observed' AND event.block_position <= ?
+		       AND (transaction.state IN ('detected', 'confirming')
+		            OR (transaction.state = 'confirmed' AND event.block_position = transaction.inclusion_position
+		                AND event.block_hash = transaction.inclusion_block_hash)))`,
+		blockchainID, assetID, t.Treasury, position).Row().Scan(&unconfirmed); err != nil {
+		return "", fmt.Errorf("check the treasury's unconfirmed movements: %w", err)
+	}
+	switch {
+	case unconfirmed:
+		return ReasonMovementUnconfirmed, nil
+	case payouts.Unsettled:
+		return ReasonPayoutUnsettled, nil
+	case sweeps.Unlinked:
+		return ReasonSweepUnlinked, nil
+	}
+
+	owned := paths.Owned(`event.blockchain_id = ? AND effect.chain_asset_id = ? AND event.block_position <= ?
+		  AND effect.address = ?`)
+	placeholders := strings.Count(owned, "?")
+	if placeholders == 0 || placeholders%4 != 0 {
+		return "", errors.New("the owned arms bind something besides their scope")
+	}
+	arguments := make([]any, 0, placeholders+3)
+	for range placeholders / 4 {
+		arguments = append(arguments, blockchainID, assetID, position, t.Treasury)
+	}
+	arguments = append(arguments, blockchainID, assetID, position)
+	var unposted bool
+	if err := tx.Raw(fmt.Sprintf(`
+		SELECT EXISTS (
+		           SELECT 1 FROM (%s) AS owned
+		            WHERE NOT EXISTS (
+		                SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = owned.effect_id))
+		    OR EXISTS (
+		           SELECT 1 FROM (%s) AS outside
+		            WHERE outside.at_treasury AND outside.chain_asset_id = ? AND outside.inclusion_position <= ?
+		              AND NOT EXISTS (
+		                  SELECT 1 FROM project_asset_postings AS posting
+		                   WHERE posting.chain_effect_id = outside.effect_id))`,
+		owned, paths.Branch("transaction.blockchain_id = ?")),
+		arguments...).Row().Scan(&unposted); err != nil {
+		return "", fmt.Errorf("check the treasury's unposted movements: %w", err)
+	}
+	if unposted {
+		return ReasonMovementUnposted, nil
+	}
+	return "", nil
+}
+
+// Each root posting has one position: its effect's block, its payout's inclusion, or its count's. A reversal chain
+// follows its root, so a reversed posting counts nothing. Payouts and counts are the treasury's.
+func treasuryCounted(
+	tx *gorm.DB, treasury string, blockchainID, assetID uuid.UUID, position int64,
+) (ledger.ExactAmount, error) {
+	var counted string
+	if err := tx.Raw(`
+		WITH RECURSIVE chain AS (
+		    SELECT posting.id AS root_id, posting.id, posting.direction, posting.amount
+		      FROM project_asset_postings AS posting
+		     WHERE posting.blockchain_id = ? AND posting.chain_asset_id = ? AND posting.reverses_posting_id IS NULL
+		    UNION ALL
+		    SELECT chain.root_id, reversal.id, reversal.direction, reversal.amount
+		      FROM chain
+		      JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id
+		), roots AS (
+		    SELECT root.id,
+		           CASE root.source_type
+		               WHEN 'chain_effect' THEN event.block_position
+		               WHEN 'withdrawal_settlement' THEN landed.inclusion_position
+		               WHEN 'operator_adjustment' THEN count.position
+		           END AS position
+		      FROM project_asset_postings AS root
+		      LEFT JOIN chain_effects AS effect ON effect.id = root.chain_effect_id
+		      LEFT JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		      LEFT JOIN withdrawals AS withdrawal ON withdrawal.id = root.withdrawal_id
+		      LEFT JOIN chain_transactions AS landed
+		        ON landed.id = withdrawal.chain_transaction_id AND landed.blockchain_id = withdrawal.blockchain_id
+		      LEFT JOIN treasury_counts AS count ON count.posting_id = root.id
+		     WHERE root.blockchain_id = ? AND root.chain_asset_id = ? AND root.reverses_posting_id IS NULL
+		       AND (root.source_type <> 'chain_effect' OR effect.address = ?)
+		)
+		-- A root with no position (an adjustment no Count made) counts at every position: never credited twice.
+		SELECT trim_scale(COALESCE(sum(CASE chain.direction WHEN 'credit' THEN chain.amount ELSE -chain.amount END), 0))::text
+		  FROM chain
+		  JOIN roots ON roots.id = chain.root_id
+		 WHERE COALESCE(roots.position, -1) <= ?`,
+		blockchainID, assetID, blockchainID, assetID, treasury, position).Row().Scan(&counted); err != nil {
+		return ledger.ExactAmount{}, fmt.Errorf("count the ledger's treasury at the reading: %w", err)
+	}
+	amount, err := ledger.ParseExactAmount(counted)
+	if err != nil {
+		return ledger.ExactAmount{}, fmt.Errorf("count the ledger's treasury at the reading: %w", err)
+	}
+	return amount, nil
+}
+
+type pendingReading struct {
+	ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+	Position     int64     `gorm:"column:position"`
+	BlockHash    *string   `gorm:"column:block_hash"`
+	Balance      string    `gorm:"column:treasury_balance"`
+}
+
+// The confirmation worker's idle tail: Bitcoin's reading from its recorded effects, then every reading not
+// evaluated in the last half minute. An evaluation lands only on the reading it read.
+func EvaluateDue(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, paths Paths) error {
+	if err := recordBitcoinCustody(ctx, db, blockchainID); err != nil {
+		return err
+	}
+	var readings []pendingReading
+	if err := db.WithContext(ctx).Raw(`
+		SELECT chain_asset_id, position, block_hash, treasury_balance::text AS treasury_balance
+		  FROM treasury_custody
+		 WHERE blockchain_id = ?
+		   AND (evaluated_at IS NULL OR evaluated_at < clock_timestamp() - interval '30 seconds')
+		 ORDER BY chain_asset_id`, blockchainID).Scan(&readings).Error; err != nil {
+		return fmt.Errorf("list the custody readings to evaluate: %w", err)
+	}
+	for _, reading := range readings {
+		hash := ""
+		if reading.BlockHash != nil {
+			hash = *reading.BlockHash
+		}
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			evaluation, err := Evaluate(tx, paths, blockchainID, reading.ChainAssetID, reading.Position, hash)
+			if err != nil {
+				return err
+			}
+			var reason, counted any
+			if evaluation.Settled() {
+				counted = evaluation.TreasuryCounted.String()
+			} else {
+				reason = evaluation.Reason
+			}
+			return tx.Exec(`
+				UPDATE treasury_custody
+				   SET evaluated_at = clock_timestamp(), unsettled_reason = ?, treasury_counted = ?::numeric
+				 WHERE blockchain_id = ? AND chain_asset_id = ? AND position = ?
+				   AND block_hash IS NOT DISTINCT FROM ? AND treasury_balance = ?::numeric`,
+				reason, counted, blockchainID, reading.ChainAssetID, reading.Position,
+				reading.BlockHash, reading.Balance).Error
+		})
+		if err != nil {
+			return fmt.Errorf("evaluate the custody of asset %s: %w", reading.ChainAssetID, err)
+		}
+	}
+	return nil
+}
+
+// A Bitcoin treasury's walk is complete and every input and output is decoded, so its confirmed effects are its
+// balance: read at the scanner's position, below any treasury movement still unconfirmed.
+func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) error {
+	var rows []struct {
+		AssetID   uuid.UUID `gorm:"column:chain_asset_id"`
+		Position  int64     `gorm:"column:position"`
+		BlockHash string    `gorm:"column:block_hash"`
+		Balance   string    `gorm:"column:balance"`
+	}
+	if err := db.WithContext(ctx).Raw(`
+		WITH treasury AS (
+		    SELECT meta.blockchain_id, meta.main_wallet AS address, native.id AS asset_id,
+		           checkpoint.next_position - 1 AS covered
+		      FROM wallet_meta AS meta
+		      JOIN chain_runtime_identities AS runtime
+		        ON runtime.blockchain_id = meta.blockchain_id AND runtime.namespace = 'bip122'
+		      JOIN chain_assets AS native ON native.blockchain_id = meta.blockchain_id AND native.standard = 'native'
+		      JOIN chain_sync_checkpoints AS checkpoint
+		        ON checkpoint.blockchain_id = meta.blockchain_id
+		       AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$' AND checkpoint.halted_at IS NULL
+		     WHERE meta.blockchain_id = ? AND meta.history_sync_status = 'completed'
+		       AND NOT EXISTS (
+		           SELECT 1 FROM treasury_custody AS fresh
+		            WHERE fresh.blockchain_id = meta.blockchain_id AND fresh.chain_asset_id = native.id
+		              AND fresh.read_at > clock_timestamp() - interval '30 seconds')
+		), settled AS (
+		    SELECT treasury.*, LEAST(treasury.covered, COALESCE((
+		               SELECT min(event.block_position) - 1
+		                 FROM chain_effects AS effect
+		                 JOIN chain_events AS event
+		                   ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		                 JOIN chain_transactions AS transaction
+		                   ON transaction.id = event.chain_transaction_id
+		                  AND transaction.blockchain_id = event.blockchain_id
+		                WHERE effect.chain_asset_id = treasury.asset_id AND effect.address = treasury.address
+		                  AND event.status = 'observed'
+		                  AND (transaction.state IN ('detected', 'confirming')
+		                       OR (transaction.state = 'confirmed'
+		                           AND event.block_position = transaction.inclusion_position
+		                           AND event.block_hash = transaction.inclusion_block_hash))),
+		               treasury.covered)) AS position
+		      FROM treasury
+		)
+		SELECT settled.asset_id AS chain_asset_id, settled.position, block.block_hash,
+		       trim_scale(COALESCE((
+		           SELECT sum(effect.amount)
+		             FROM chain_effects AS effect
+		             JOIN chain_events AS event
+		               ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		            WHERE effect.chain_asset_id = settled.asset_id AND effect.address = settled.address
+		              AND effect.kind IN ('balance_delta', 'fee')
+		              AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+		              AND event.block_position <= settled.position), 0))::text AS balance
+		  FROM settled
+		  JOIN chain_blocks AS block
+		    ON block.blockchain_id = settled.blockchain_id AND block.position = settled.position
+		   AND block.status = 'canonical'
+		 WHERE settled.position >= 0`, blockchainID).Scan(&rows).Error; err != nil {
+		return fmt.Errorf("read the Bitcoin treasury's recorded custody: %w", err)
+	}
+	for _, row := range rows {
+		err := Record(ctx, db, Reading{
+			BlockchainID: blockchainID, ChainAssetID: row.AssetID, Position: row.Position,
+			BlockHash: row.BlockHash, Source: SourceRecorded, TreasuryBalance: row.Balance,
+		})
+		// An incomplete history can sum below zero: no reading beats a wrong one.
+		if errors.Is(err, ErrInvalidReading) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

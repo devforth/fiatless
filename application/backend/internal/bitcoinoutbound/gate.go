@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 	"fiatless/pkg/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
@@ -96,4 +97,25 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 		return ErrInvalidStore
 	}
 	return s.lane.FailUnsignedClaim(ctx, lease, code, message)
+}
+
+// The gate prices coins at this cycle's rate; the ceiling rate bounds every cycle's.
+func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
+	if w == nil {
+		return nil
+	}
+	// NewPolicyFeeSource refuses a ceiling below the 1 sat/vB floor.
+	source, ok := w.fees.(*PolicyFeeSource)
+	if !ok || source == nil {
+		return nil
+	}
+	ceiling := treasurycustody.PayoutCeiling{
+		SatPerVByte: source.policy.MaximumSatPerVByte, FixedVBytes: fixedVBytes,
+		InputVBytes: w.inputVBytes, MaxInputs: maxSelectedInputs,
+	}
+	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
+	for _, networkID := range w.config.NetworkIDs {
+		ceilings[networkID] = ceiling
+	}
+	return ceilings
 }

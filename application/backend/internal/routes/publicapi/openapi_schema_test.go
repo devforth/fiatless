@@ -22,6 +22,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/ops"
 	"fiatless/internal/rates"
 	"fiatless/internal/testutil"
 
@@ -60,7 +61,12 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"listWebhookDeliveries":       {responses: map[string]any{"200": pageEnvelope[webhookDeliveryResponse]{}}},
 	"replayWebhookDelivery":       {responses: map[string]any{"200": webhookDeliveryResponse{}}},
 	// Prometheus text: no JSON body, but its errors are the envelope.
-	"getMetrics": {},
+	"getMetrics":  {},
+	"getTreasury": {responses: map[string]any{"200": treasuryOverviewResponse{}}},
+	// A refused Count names its rule, which the shared envelope has no field for.
+	"countTreasury": {request: countTreasuryRequest{}, responses: map[string]any{
+		"201": ops.TreasuryCount{}, "409": countConflict{},
+	}},
 }
 
 func TestOpenAPISchemasMatchGoTypes(t *testing.T) {
@@ -286,7 +292,7 @@ func checkOpenAPIBodies(doc testutil.OpenAPIDocument, table map[string]openAPIBo
 			goType, mapped := bodies.responses[status]
 			switch {
 			case schema == nil:
-			case !strings.HasPrefix(status, "2"):
+			case !strings.HasPrefix(status, "2") && !mapped:
 				// Named by its $ref, so one shared envelope reports once.
 				label, named := schema["$ref"].(string)
 				if !named {

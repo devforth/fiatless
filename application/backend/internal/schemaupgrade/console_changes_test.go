@@ -336,6 +336,7 @@ func liveTables(f *liveFixture) []liveTable {
 	var reconciliationID, reorgCaseID, sessionID, runID uuid.UUID
 	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
 	var incidentTransactionID, incidentID uuid.UUID
+	var countPostingID, countAuditID, countConsoleAuditID uuid.UUID
 	var reorg struct {
 		withdrawalID, intentID, transactionID, blockID uuid.UUID
 		txHash, blockHash                              string
@@ -405,6 +406,26 @@ func liveTables(f *liveFixture) []liveTable {
 				 WHERE EXCLUDED.observed_ledger >= xrpl_account_reserves.observed_ledger`,
 				f.blockchainID, balance, owners, base, ledger)
 		}}
+	}
+
+	// Record's upsert.
+	custody := func(what string, position int64, balance string) liveWrite {
+		return liveWrite{what, runtime, func(t *testing.T, tx *gorm.DB) {
+			write(t, tx, 1, `
+				INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, block_hash, source, treasury_balance)
+				VALUES (?, ?, ?, NULL, 'node', ?::numeric)
+				ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
+				   SET position = EXCLUDED.position, block_hash = EXCLUDED.block_hash, source = EXCLUDED.source,
+				       treasury_balance = EXCLUDED.treasury_balance, read_at = clock_timestamp()
+				 WHERE EXCLUDED.position >= treasury_custody.position`,
+				f.blockchainID, f.assetID, position, balance)
+		}}
+	}
+	evaluate := func(tx *gorm.DB, t *testing.T) {
+		write(t, tx, 1, `
+			UPDATE treasury_custody
+			   SET evaluated_at = clock_timestamp(), unsettled_reason = NULL, treasury_counted = 5
+			 WHERE blockchain_id = ? AND chain_asset_id = ? AND position = 101`, f.blockchainID, f.assetID)
 	}
 
 	return []liveTable{
@@ -754,6 +775,47 @@ func liveTables(f *liveFixture) []liveTable {
 			},
 			bookkeeping: &liveWrite{"a later reading of the same account", runtime,
 				reading("", 24_000_000, 1, 1_000_000, 104).apply},
+		},
+		{
+			table: "treasury_custody",
+			changes: []liveWrite{
+				custody("a reader records the treasury", 100, "6"),
+				custody("a newer reading", 101, "7"),
+				{"the confirmation worker evaluates it", runtime, func(t *testing.T, tx *gorm.DB) { evaluate(tx, t) }},
+			},
+			bookkeeping: &liveWrite{"the same reading, read and evaluated again", runtime, func(t *testing.T, tx *gorm.DB) {
+				custody("", 101, "7").apply(t, tx)
+				evaluate(tx, t)
+			}},
+		},
+		{
+			table: "treasury_counts",
+			setup: func(t *testing.T) {
+				countAuditID, countConsoleAuditID, countPostingID = uuid.New(), uuid.New(), uuid.New()
+				mustExec(t, f.db, `
+					INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+					VALUES (?, 'admin_user', 'operator:live-test', 'treasury.count', 'chain_asset', ?, clock_timestamp()),
+					       (?, 'admin_user', 'operator-live-test', 'admin_console.treasury.count', 'chain_asset', ?,
+					        clock_timestamp())`,
+					countAuditID, f.assetID.String(), countConsoleAuditID, f.assetID.String())
+				mustExec(t, f.db, `
+					INSERT INTO project_asset_postings (
+						id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+						role, source_type, audit_event_id, created_by, effective_at
+					) VALUES (?, ?, ?, ?, 'credit', 2, '2', 'adjustment', 'operator_adjustment', ?, 'operator-live-test',
+					          clock_timestamp())`,
+					countPostingID, f.accountID, f.blockchainID, f.assetID, countAuditID)
+			},
+			changes: []liveWrite{
+				{"the Count records a count", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						INSERT INTO treasury_counts (
+							blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id,
+							audit_event_id, console_audit_event_id, reason, created_by
+						) VALUES (?, ?, 101, 7, 5, 2, ?, ?, ?, 'topped up by hand', 'operator-live-test')`,
+						f.blockchainID, f.assetID, countPostingID, countAuditID, countConsoleAuditID)
+				}},
+			},
 		},
 		{
 			table: "audit_events",
