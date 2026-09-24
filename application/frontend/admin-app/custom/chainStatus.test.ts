@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   chainAge,
@@ -7,10 +8,12 @@ import {
   chainScannerState,
   explorerAddressUrl,
   fundingNotes,
+  HISTORY_UNCERTIFIABLE,
   networkHeadline,
   networkStatus,
   sweepingLabel,
   sweepPolicyText,
+  treasuryHistoryFailure,
 } from "./chainStatus.js";
 
 const now = Date.parse("2026-09-17T12:00:00Z");
@@ -112,8 +115,9 @@ test("each asset whose treasury top-ups are not counted gets one plain line and 
     assert.ok(note.tip.length > 0, note.text);
   }
   const of = (reason: string) => notes.find((note) => note.key.endsWith(reason))!;
-  assert.match(of("history_unproven").tip, /XRPL_HISTORY_FLOOR_LEDGER at or below the treasury's first ledger/);
-  assert.match(of("history_unproven").tip, /re-walk the treasury/);
+  // No command re-walks a completed walk: the tip says what is true and promises nothing.
+  assert.match(of("history_unproven").tip, /^The node's history cannot prove the treasury's starting balance/);
+  assert.doesNotMatch(of("history_unproven").tip, /XRPL_HISTORY_FLOOR_LEDGER|re-walk|history-resume/);
   assert.match(of("history_incomplete").tip, /history-resume/);
   // Only what needs a person is a warning, and it comes first.
   assert.deepEqual(notes.filter((note) => note.warn).map((note) => note.key), [of("history_unproven").key, of("over_the_cap").key]);
@@ -137,6 +141,45 @@ test("a funding line names its asset, skips an inactive one, and never hides an 
   ]);
   assert.match(notes[0].tip, /'some_new_reason'/);
   assert.deepEqual(fundingNotes([], [], "ethereum"), []);
+});
+
+test("a treasury history the network cannot prove is never sent to history-resume", () => {
+  const funding = [{ chain_asset_id: "sol", reason: "history_incomplete" }];
+  const assets = [{ id: "sol", symbol: "SOL", state: "active" }];
+  // The enrollment pass fails an uncertifiable treasury again, so the history is never read.
+  assert.deepEqual(fundingNotes(funding, assets, "solana", "history_main_wallet_uncertifiable"), [{
+    key: "sol",
+    text: "SOL top-ups to the treasury are not counted.",
+    tip: "This network cannot prove the treasury's history, so a top-up stays on chain without raising the balance.",
+    warn: false,
+  }]);
+  for (const failure of ["history_enrollment_failed", null, undefined]) {
+    const [note] = fundingNotes(funding, assets, "solana", failure);
+    assert.equal(note.text, "SOL top-ups are not counted until the treasury's history is read.", String(failure));
+    assert.match(note.tip, /history-resume/, String(failure));
+  }
+  // The code decides only history_incomplete's line.
+  const [unproven] = fundingNotes([{ chain_asset_id: "xrp", reason: "history_unproven" }], [{ id: "xrp", symbol: "XRP" }], "xrpl", "history_main_wallet_uncertifiable");
+  assert.equal(unproven.warn, true);
+  assert.match(unproven.text, /does not reach its first ledger/);
+});
+
+test("the network page does not offer history-resume for every failure", () => {
+  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
+  assert.equal(/history-resume/.test(page), false, "NetworkDetail.vue hard-codes the history-resume advice");
+  assert.ok(/treasuryHistoryFailure\(history\.value\?\.failure_code\)/.test(page), "the history line does not read the failure code");
+  assert.ok(/fundingNotes\([^;]*history\.value\?\.failure_code\)\)/.test(page), "the funding lines do not read the failure code");
+});
+
+test("a failed treasury history says history-resume only where it can help", () => {
+  assert.deepEqual(treasuryHistoryFailure(HISTORY_UNCERTIFIABLE), {
+    text: "This network cannot prove the treasury's history, so top-ups to the treasury are not counted.",
+    alert: false,
+  });
+  assert.equal(HISTORY_UNCERTIFIABLE, "history_main_wallet_uncertifiable");
+  for (const code of ["history_enrollment_failed", "history_backfill_attempts_exhausted", "", null, undefined]) {
+    assert.deepEqual(treasuryHistoryFailure(code), { text: "Treasury history failed. Run history-resume to retry.", alert: true }, String(code));
+  }
 });
 
 test("a family that cannot count top-ups says what, if anything, would let it", () => {

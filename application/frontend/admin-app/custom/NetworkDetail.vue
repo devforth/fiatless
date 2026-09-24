@@ -16,7 +16,7 @@
           <span v-if="headline.length">{{ headline.join(' · ') }}<template v-if="mayChangeRule"> · <a :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`" class="text-consoleLink hover:underline">Change</a></template></span>
         </p>
         <p v-if="checkpoint?.halted_at" role="alert" class="mt-2 text-sm text-consoleNegative">Halted at block {{ chainPosition(checkpoint.next_position) }}. Fix the cause, then run clear-halt.</p>
-        <p v-else-if="history?.status === 'failed'" role="alert" class="mt-2 text-sm text-consoleNegative" :title="String(history.failure_code ?? '')">Treasury history failed. Run history-resume to retry.</p>
+        <p v-else-if="history?.status === 'failed'" :role="historyFailure.alert ? 'alert' : undefined" class="mt-2 text-sm" :class="historyFailure.alert ? 'text-consoleNegative' : 'text-consoleWarning'" :title="String(history.failure_code ?? '')">{{ historyFailure.text }}</p>
         <p v-for="(message, part) in warnings" :key="part" class="mt-2 text-sm text-consoleWarning">{{ message }}</p>
       </div>
 
@@ -108,7 +108,7 @@ import { networkLabel } from "./coinDeployments";
 import { blockchainExplorer } from "./blockchainExplorer";
 import { runtimeCatalog } from "./catalogData";
 import { TONES } from "./consoleTone";
-import { chainPosition, explorerAddressUrl, fundingNotes, networkHeadline, networkStatus, type ChainRow, type ConfirmationRule, type TreasuryFunding } from "./chainStatus";
+import { chainPosition, explorerAddressUrl, fundingNotes, networkHeadline, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule, type TreasuryFunding } from "./chainStatus";
 import { answerOf, loadSweepAssets, type SweepAsset } from "./sweeps";
 
 type Row = Record<string, any>;
@@ -140,13 +140,14 @@ const history = computed(() => ofNetwork(status.value?.history)[0]);
 const lanes = computed(() => ofNetwork(status.value?.lanes));
 const state = computed(() => status.value ? networkStatus(checkpoint.value, history.value?.status, now.value) : null);
 const headline = computed(() => networkHeadline(checkpoint.value, history.value?.status, rule.value, now.value));
+const historyFailure = computed(() => treasuryHistoryFailure(history.value?.failure_code));
 const mayChangeRule = computed(() => rule.value?.mode === "count" && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
 const symbols = computed(() => Object.fromEntries((sweep.value?.assets ?? []).map((asset) => [asset.id, asset.symbol])));
 // The sweep list first: it carries each asset's state.
 const fundingLines = computed(() => fundingNotes(treasury.value?.funding ?? [], [
   ...(sweep.value?.assets ?? []),
   ...(treasury.value?.balances ?? []).map((balance) => ({ id: balance.chain_asset_id, symbol: balance.symbol })),
-], treasury.value?.chain_code));
+], treasury.value?.chain_code, history.value?.failure_code));
 const walletHref = computed(() => treasury.value?.wallet_id && can(user.value, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}` : "");
 const explorerHref = computed(() => explorerAddressUrl(treasury.value?.explorer_url, treasury.value?.address, treasury.value?.chain_code));
 const explorerHome = computed(() => blockchainExplorer(network.value?.explorer_url));

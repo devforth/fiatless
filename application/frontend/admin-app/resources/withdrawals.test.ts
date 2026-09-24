@@ -57,6 +57,12 @@ test("an open reorg case overrides the status on the list and on the detail, and
   }
 });
 
+test("the status filter offers only what a payout can reach", () => {
+  // Migration 39: nothing moves a payout to cancelled.
+  const status = withdrawals.columns.find((column) => column.name === "status");
+  assert.deepEqual(status?.enum?.map((entry) => entry.value), ["queued", "signing", "broadcast", "confirming", "confirmed", "failed"]);
+});
+
 test("an unreadable reorg case fails the read instead of showing the raw status", async () => {
   const { adminforth } = adminforthWith(async () => { throw new Error("permission denied for table outbound_canonical_reorg_cases"); });
   const rows: Row[] = [{ id: "w1", status: "confirmed" }];

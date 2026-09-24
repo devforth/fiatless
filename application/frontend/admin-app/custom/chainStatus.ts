@@ -46,6 +46,17 @@ function blocksBehind(checkpoint: ChainRow): string | null {
   return `${chainPosition(lag)} ${lag === "1" ? "block" : "blocks"} behind`;
 }
 
+// history-resume cannot help: the enrollment pass fails an uncertifiable treasury again.
+export const HISTORY_UNCERTIFIABLE = "history_main_wallet_uncertifiable";
+const UNPROVABLE = "This network cannot prove the treasury's history";
+
+/** The network page's line for a failed treasury history; an alert only where history-resume can fix it. */
+export function treasuryHistoryFailure(code: unknown): { text: string; alert: boolean } {
+  return code === HISTORY_UNCERTIFIABLE
+    ? { text: `${UNPROVABLE}, so top-ups to the treasury are not counted.`, alert: false }
+    : { text: "Treasury history failed. Run history-resume to retry.", alert: true };
+}
+
 export type NetworkStatus = { label: string; tone: ConsoleTone };
 
 // `checkpoint` is the live canonical stream's row; none means this deployment does not scan the network.
@@ -131,7 +142,9 @@ export type TreasuryFunding = { blockchain_id: string; chain_asset_id: string; r
 
 export type FundingNote = { key: string; text: string; tip: string; warn: boolean };
 
-const FUNDING: Record<string, { text: (symbol: string) => string; tip: string; warn?: true }> = {
+type FundingText = { text: (symbol: string) => string; tip: string; warn?: true };
+
+const FUNDING: Record<string, FundingText> = {
   family_off: {
     text: (symbol) => `${symbol} top-ups to the treasury are not counted.`,
     tip: "Nothing to fix: this network cannot prove the treasury's full history, so a top-up stays on chain without raising the balance.",
@@ -142,7 +155,7 @@ const FUNDING: Record<string, { text: (symbol: string) => string; tip: string; w
   },
   history_unproven: {
     text: (symbol) => `${symbol} top-ups are not counted: the treasury's history does not reach its first ledger.`,
-    tip: "Set XRPL_HISTORY_FLOOR_LEDGER at or below the treasury's first ledger, then re-walk the treasury's history.",
+    tip: "The node's history cannot prove the treasury's starting balance, so a top-up stays on chain without raising the balance.",
     warn: true,
   },
   over_the_cap: {
@@ -154,6 +167,12 @@ const FUNDING: Record<string, { text: (symbol: string) => string; tip: string; w
     text: (symbol) => `${symbol} top-ups will be counted on the next pass.`,
     tip: "Nothing to do: this clears by itself.",
   },
+};
+
+// history_incomplete where the treasury's history cannot be certified: it is never read.
+const UNCERTIFIED_HISTORY: FundingText = {
+  text: FUNDING.family_off.text,
+  tip: `${UNPROVABLE}, so a top-up stays on chain without raising the balance.`,
 };
 
 // family_off outside EVM means the treasury itself does not qualify (treasury_funding_networks).
@@ -170,6 +189,7 @@ export function fundingNotes(
   funding: readonly Pick<TreasuryFunding, "chain_asset_id" | "reason">[],
   assets: readonly { id: string; symbol: string; state?: string }[],
   chainCode: unknown,
+  historyFailure?: unknown,
 ): FundingNote[] {
   const familyOff = typeof chainCode === "string" && Object.hasOwn(FAMILY_OFF_TIPS, chainCode) ? FAMILY_OFF_TIPS[chainCode] : undefined;
   const notes: FundingNote[] = [];
@@ -177,7 +197,8 @@ export function fundingNotes(
     const asset = assets.find((candidate) => candidate.id === row.chain_asset_id);
     if (asset?.state !== undefined && asset.state !== "active") continue;
     const symbol = asset?.symbol || `Asset ${row.chain_asset_id.slice(0, 8)}`;
-    const known = Object.hasOwn(FUNDING, row.reason) ? FUNDING[row.reason] : undefined;
+    const known = row.reason === "history_incomplete" && historyFailure === HISTORY_UNCERTIFIABLE ? UNCERTIFIED_HISTORY
+      : Object.hasOwn(FUNDING, row.reason) ? FUNDING[row.reason] : undefined;
     const tip = row.reason === "family_off" ? familyOff ?? known?.tip : known?.tip;
     notes.push(known && tip
       ? { key: row.chain_asset_id, text: known.text(symbol), tip, warn: known.warn === true }

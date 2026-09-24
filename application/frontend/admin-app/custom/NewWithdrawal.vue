@@ -37,7 +37,7 @@
                 <span v-if="asset" class="absolute right-3 top-2 font-mono text-consoleTextDim">{{ asset.symbol }}</span>
               </div>
               <p id="payout-amount-help" class="payout-help" :class="amountInvalid ? 'text-consoleNegative' : 'text-consoleTextDim'" :title="amountInvalid ? undefined : availableExact">{{ amountInvalid && !amountCheck.ok ? amountCheck.error : availableText }}</p>
-              <p v-if="balanceState === 'ready' && !spendable" class="payout-help text-consoleNegative">Not spendable: payouts are blocked.</p>
+              <p v-if="balanceState === 'ready' && notSpendable" class="payout-help text-consoleWarning">{{ notSpendable }}</p>
             </div>
             <div class="payout-wide">
               <label for="payout-address">Destination</label>
@@ -120,6 +120,7 @@ import {
   errorMessageOf,
   FEE_POLICIES,
   mintSubmissionId,
+  notSpendableReason,
   ownAddressWarning,
   payableAmount,
   validateAddress,
@@ -154,7 +155,7 @@ const sending = ref(false);
 const failure = ref("");
 const result = ref<{ id: string; status: string } | null>(null);
 const available = ref<string | null>(null);
-const spendable = ref(true);
+const notSpendable = ref("");
 const balanceState = ref<"idle" | "loading" | "ready" | "error">("idle");
 
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -194,7 +195,7 @@ function reloadList() {
 }
 
 type TreasuryRow = { blockchain_id: string; chain_code: string; chain_asset_id: string; standard: string; confirmed_amount: string | null; history_complete: boolean | null };
-type LedgerRow = { asset_id: string; held: string; available: string; spendable: boolean };
+type LedgerRow = { asset_id: string; confirmed: string; held: string; available: string; spendable: boolean };
 
 let balanceRead: AbortController | undefined;
 let again = false;
@@ -207,7 +208,7 @@ async function readAvailable(quiet = false) {
   again = false;
   if (!quiet) {
     available.value = null;
-    spendable.value = true;
+    notSpendable.value = "";
     balanceState.value = "idle";
   }
   const option = asset.value;
@@ -230,8 +231,9 @@ async function readAvailable(quiet = false) {
       (row: { blockchain_id: string; last_successful_scan_at?: string | null }) =>
         row.blockchain_id === option.networkId && Boolean(row.last_successful_scan_at),
     );
-    available.value = payableAmount(ledger, treasury, scanned, Array.isArray(chainBody.reserves) ? chainBody.reserves : null);
-    spendable.value = ledger?.spendable !== false;
+    const reserves = Array.isArray(chainBody.reserves) ? chainBody.reserves : null;
+    available.value = payableAmount(ledger, treasury, scanned, reserves);
+    notSpendable.value = notSpendableReason(ledger, option, reserves);
     balanceState.value = "ready";
   } catch {
     if (!controller.signal.aborted && (!quiet || balanceState.value !== "ready")) balanceState.value = "error";

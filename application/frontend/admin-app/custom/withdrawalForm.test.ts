@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -7,6 +8,7 @@ import {
   errorMessageOf,
   FEE_POLICIES,
   mintSubmissionId,
+  notSpendableReason,
   payableAmount,
   parseWithdrawalSubmission,
   readyToPayOut,
@@ -192,6 +194,8 @@ test("the asset select lists only what can be paid out, each naming its network"
   assert.equal(xrp.decimals, null);
   assert.equal(xrp.destinationType, "address");
   assert.equal(xrp.networkId, "n-xrpl");
+  assert.equal(xrp.chainCode, "xrpl");
+  assert.equal(xrp.standard, "native");
   const usdc = options.find((option) => option.value === "a-usdc-sol")!;
   assert.equal(usdc.usesTag, false);
   assert.equal(usdc.destinationType, "wallet_owner");
@@ -268,6 +272,44 @@ test("payouts in progress come off the treasury side too", () => {
   assert.equal(payableAmount({ available: "240", held: "50" }, xrp, true, [{ blockchain_id: "n-xrpl", reserve: "10" }]), "40");
   assert.equal(readyToPayOut("240", "50", "90", "0"), "40");
   assert.equal(readyToPayOut("30", "50", "90", "0"), "30");
+});
+
+test("the payout form does not call every held-back balance blocked", () => {
+  const form = readFileSync(new URL("./NewWithdrawal.vue", import.meta.url), "utf8");
+  assert.equal(/payouts are blocked/i.test(form), false, "NewWithdrawal.vue says 'payouts are blocked' whatever the reason");
+  assert.ok(/notSpendableReason\(ledger, option, reserves\)/.test(form), "the line does not come from notSpendableReason with the reserves");
+});
+
+test("a balance the ledger holds back says which of the API's cases it is", () => {
+  const xrp = { networkId: "n-xrpl", chainCode: "xrpl", standard: "native", symbol: "XRP" };
+  const sol = { networkId: "n-sol", chainCode: "solana", standard: "native", symbol: "SOL" };
+  const usdt = { networkId: "n-eth", chainCode: "ethereum", standard: "evm_erc20", symbol: "USDT" };
+  const reserves = [{ blockchain_id: "n-xrpl", reserve: "10.000000" }];
+  const unspendable = (confirmed: string, held = "0") => ({ confirmed, held, available: "0", spendable: false });
+  const fenced = "Payouts cannot use this balance until the network's scanner catches up or a reorganisation is resolved.";
+  const unknown = "Payouts cannot use this balance right now.";
+  // Spendable, or no ledger row: nothing to say.
+  assert.equal(notSpendableReason({ confirmed: "5", held: "0", spendable: true }, usdt, null), "");
+  assert.equal(notSpendableReason(undefined, xrp, reserves), "");
+  // Below what the treasury must keep, net of holds: native XRP and SOL only.
+  assert.equal(notSpendableReason(unspendable("9.999999"), xrp, reserves), "Below the 10 XRP the treasury must keep.");
+  assert.equal(notSpendableReason(unspendable("12", "3"), xrp, reserves), "Below the 10 XRP the treasury must keep.");
+  assert.equal(notSpendableReason(unspendable("0"), xrp, reserves), "Below the 10 XRP the treasury must keep.");
+  assert.equal(notSpendableReason(unspendable("0.0005"), sol, []), "Below the 0.00089088 SOL the treasury must keep.");
+  assert.equal(notSpendableReason(unspendable("10"), xrp, reserves), fenced, "exactly the reserve is not below it");
+  assert.equal(notSpendableReason(unspendable("5"), { ...xrp, standard: "xrpl_issued", symbol: "USD" }, reserves), fenced);
+  // An XRPL reserve never read, and one this console could not read.
+  assert.equal(notSpendableReason(unspendable("50"), xrp, []), "Waiting for the treasury's XRPL reserve to be read.");
+  assert.equal(notSpendableReason(unspendable("50"), xrp, null), unknown);
+  // Before the first confirmed movement.
+  assert.equal(notSpendableReason(unspendable("0"), usdt, null), "Nothing confirmed to pay out.");
+  // Money in the ledger: a network or reorganisation fence.
+  assert.equal(notSpendableReason(unspendable("100"), usdt, null), fenced);
+  assert.equal(notSpendableReason(unspendable("100", "100"), usdt, null), fenced, "all of it held is not nothing confirmed");
+  // Holds above the confirmed balance, or figures that do not parse: no cause is claimed.
+  assert.equal(notSpendableReason(unspendable("1", "2"), usdt, null), unknown);
+  assert.equal(notSpendableReason(unspendable("0", "5"), usdt, null), unknown);
+  assert.equal(notSpendableReason(unspendable("abc"), usdt, null), unknown);
 });
 
 test("a submission id is a fresh v4 uuid, with or without randomUUID", () => {

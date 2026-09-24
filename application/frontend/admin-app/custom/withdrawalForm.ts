@@ -153,6 +153,8 @@ export interface AssetOption {
   symbol: string;
   network: string;
   networkId: string;
+  chainCode: string;
+  standard: string;
   decimals: number | null;
   usesTag: boolean;
   destinationType: DestinationType;
@@ -182,6 +184,8 @@ export function assetOptions(assets: unknown[], networks: unknown[]): AssetOptio
       symbol,
       network: network.name,
       networkId,
+      chainCode: network.chain_code,
+      standard: String(asset.standard ?? ""),
       decimals: typeof asset.decimals === "number" ? asset.decimals : null,
       usesTag: usesDestinationTag(network.chain_code),
       destinationType: destinationTypeFor(asset.standard),
@@ -232,6 +236,29 @@ export function payableAmount(
   } catch {
     return null;
   }
+}
+
+const NOT_SPENDABLE = "Payouts cannot use this balance right now.";
+
+// Why the ledger answered spendable false, told apart as far as its figures allow; "" when it did not.
+export function notSpendableReason(
+  ledger: { confirmed?: unknown; held?: unknown; spendable?: unknown } | null | undefined,
+  asset: Pick<AssetOption, "networkId" | "chainCode" | "standard" | "symbol">,
+  reserves: TreasuryReserve[] | null,
+): string {
+  if (ledger?.spendable !== false) return "";
+  const floor = treasuryFloor({ blockchain_id: asset.networkId, chain_code: asset.chainCode, standard: asset.standard }, reserves);
+  if (floor === null) return reserves ? "Waiting for the treasury's XRPL reserve to be read." : NOT_SPENDABLE;
+  try {
+    const keep = canonicalExactDecimal(floor);
+    const headroom = addExactDecimals(ledger.confirmed, multiplyExactDecimals(addExactDecimals(ledger.held, keep), "-1"));
+    if (headroom.startsWith("-")) return keep === "0" ? NOT_SPENDABLE : `Below the ${keep} ${asset.symbol} the treasury must keep.`;
+    if (canonicalExactDecimal(ledger.confirmed) === "0") return "Nothing confirmed to pay out.";
+  } catch {
+    return NOT_SPENDABLE;
+  }
+  // With money in the ledger, only a network or reorganisation fence is left.
+  return "Payouts cannot use this balance until the network's scanner catches up or a reorganisation is resolved.";
 }
 
 // randomUUID exists only in secure contexts; getRandomValues keeps plain-http LAN consoles working.

@@ -129,7 +129,6 @@ export default {
         { value: "confirming", label: "Confirming" },
         { value: "confirmed", label: "Confirmed" },
         { value: "failed", label: "Failed" },
-        { value: "cancelled", label: "Cancelled" },
       ],
     },
     {
