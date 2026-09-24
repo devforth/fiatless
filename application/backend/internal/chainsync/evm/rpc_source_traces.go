@@ -181,19 +181,15 @@ func collectCallTransfers(frame callFrame, path []uint64, reverted bool, out *[]
 	}
 }
 
-// Undone if it or an ancestor (traceAddress prefix) errored; block rewards carry no transaction.
+// Undone if it or an ancestor (traceAddress prefix) errored; block rewards carry no transaction. The list has no
+// count, so each transaction needs exactly one root trace: [] or a partial list must not read as no transfers.
 func parityTransfers(traces []parityTrace, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
 	positions := make(map[common.Hash]int, len(block.transactions))
 	for index, transaction := range block.transactions {
 		positions[transaction.Hash] = index
 	}
+	roots := make([]int, len(block.transactions))
 	errored := make(map[common.Hash][][]uint64)
-	for _, trace := range traces {
-		if trace.TransactionHash != nil && trace.Error != "" {
-			errored[*trace.TransactionHash] = append(errored[*trace.TransactionHash], trace.TraceAddress)
-		}
-	}
-	transfers := make([][]InternalTransfer, len(block.transactions))
 	for i, trace := range traces {
 		if trace.TransactionHash == nil {
 			continue
@@ -205,6 +201,24 @@ func parityTransfers(traces []parityTrace, block blockRead, receipts []*types.Re
 		if trace.TransactionPosition != nil && *trace.TransactionPosition != uint64(index) {
 			return nil, fmt.Errorf("trace %d places transaction %s at %d, block has it at %d", i, trace.TransactionHash.Hex(), *trace.TransactionPosition, index)
 		}
+		if len(trace.TraceAddress) == 0 {
+			roots[index]++
+		}
+		if trace.Error != "" {
+			errored[*trace.TransactionHash] = append(errored[*trace.TransactionHash], trace.TraceAddress)
+		}
+	}
+	for index, count := range roots {
+		if count != 1 {
+			return nil, fmt.Errorf("node returned %d root traces for transaction %s", count, block.transactions[index].Hash.Hex())
+		}
+	}
+	transfers := make([][]InternalTransfer, len(block.transactions))
+	for _, trace := range traces {
+		if trace.TransactionHash == nil {
+			continue
+		}
+		index := positions[*trace.TransactionHash]
 		// The root call's value is the observation's own ValueAtomic.
 		if len(trace.TraceAddress) == 0 || !receiptSucceeded(receipts[index]) {
 			continue

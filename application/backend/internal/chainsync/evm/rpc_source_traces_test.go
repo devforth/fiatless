@@ -262,6 +262,50 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 	})
 }
 
+// trace_block answers with a list and no count, so [] or a partial list must not read as "no internal transfers".
+func TestAParityNodeThatDropsTracesIsAnError(t *testing.T) {
+	t.Run("[] for a block with a transaction", func(t *testing.T) {
+		fixture := newRPCSourceFixture(t)
+		rpc := rawFixtureRPC(t, fixture)
+		source := sourceWith(t, rpc, fixture.chainID, nil)
+		_, parity, want := syntheticTraces(fixture)
+		rpc.set(t, "trace_block 0x32", []any{})
+		if _, err := source.Block(context.Background(), 50); err == nil || !strings.Contains(err.Error(), "0 root traces") {
+			t.Fatalf("error = %v, want the empty trace list refused while probing", err)
+		}
+		rpc.set(t, "trace_block 0x32", parity)
+		envelope, err := source.Block(context.Background(), 50)
+		if err != nil || !reflect.DeepEqual(envelope.Observations[0].InternalTransfers, want) {
+			t.Fatalf("transfers = %#v, %v, want %#v", envelope.Observations, err, want)
+		}
+		rpc.set(t, "trace_block 0x32", []any{})
+		if _, err := source.Block(context.Background(), 50); err == nil || !strings.Contains(err.Error(), "0 root traces") {
+			t.Fatalf("error = %v, want the empty trace list refused once trace_block is the method", err)
+		}
+	})
+
+	t.Run("a partial list", func(t *testing.T) {
+		rpc := polygonStateSyncRPC(t)
+		var entries []callTracerEntry
+		if err := json.Unmarshal(fixtureJSON(t, "polygon_93117280_calltracer.json.gz"), &entries); err != nil {
+			t.Fatal(err)
+		}
+		// Every root but the last, the state-sync transaction.
+		var traces []any
+		for index, entry := range entries[:len(entries)-1] {
+			traces = append(traces, map[string]any{
+				"type": "call", "action": map[string]any{"callType": "call", "from": entry.Result.From, "to": entry.Result.To},
+				"traceAddress": []int{}, "transactionHash": entry.TxHash, "transactionPosition": index,
+			})
+		}
+		rpc.set(t, "trace_block 0x58cdb60", traces)
+		_, err := sourceWith(t, rpc, big.NewInt(137), nil).Block(context.Background(), polygonStateSyncBlock)
+		if err == nil || !strings.Contains(err.Error(), "0 root traces for transaction "+polygonStateSyncTx) {
+			t.Fatalf("error = %v, want the state-sync transaction's missing root trace", err)
+		}
+	})
+}
+
 // Sepolia 11,761,117 is empty, and a public node timed out tracing it for 33 hours.
 func TestAnEmptyBlockIsNeverTraced(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
@@ -344,5 +388,13 @@ func TestTraceParsersRefuseTracesThatDoNotMatchTheBlock(t *testing.T) {
 	misplaced.TransactionPosition = &wrongPosition
 	if _, err := parityTransfers([]parityTrace{misplaced}, block, succeeded); err == nil || !strings.Contains(err.Error(), "block has it at 0") {
 		t.Fatalf("misplaced trace_block entry error = %v", err)
+	}
+	// Exactly one root per transaction: a subtrace without its root, or a root twice, is refused.
+	for name, list := range map[string][]parityTrace{
+		"a subtrace without its root": traces[1:], "two roots": {traces[0], traces[0], traces[1]},
+	} {
+		if _, err := parityTransfers(list, block, succeeded); err == nil || !strings.Contains(err.Error(), "root traces for transaction") {
+			t.Fatalf("%s: trace_block error = %v", name, err)
+		}
 	}
 }

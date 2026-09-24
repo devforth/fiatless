@@ -19,9 +19,10 @@ var treasuryCatchUpLimit = 5000
 
 // The branch: confirmed transactions that move the treasury and that no lane of ours signed, settled or linked
 // (hashes are recorded before any send; the foreign keys hold whatever the spelling). It posts their unowned effects
-// at the treasury, and at another address of ours where the ledger already tracked the asset by that block (an
-// untracked balance was never credited); a posted effect stays selected, so a reorg re-applies it. A spent coin our
-// lanes reserved changes only the incident's kind. scope filters transaction; extra filters effect.
+// at the treasury, and the debits at another address of ours where the ledger already tracked the asset by that block
+// (an untracked balance was never credited; a credit there can leave in a transaction that skips the treasury, which
+// is never read); a posted effect stays selected, so a reorg re-applies it. A spent coin our lanes reserved changes
+// only the incident's kind. scope filters transaction; extra filters effect.
 func treasuryEffectsQuery(scope, extra string) string {
 	return fmt.Sprintf(`
 		WITH candidate AS (
@@ -101,7 +102,8 @@ func treasuryEffectsQuery(scope, extra string) string {
 		  FROM candidate
 		  LEFT JOIN tracking
 		    ON tracking.chain_asset_id = candidate.chain_asset_id AND tracking.address = candidate.address
-		 WHERE candidate.at_treasury OR candidate.posted OR tracking.since <= candidate.inclusion_position`,
+		 WHERE candidate.at_treasury OR candidate.posted
+		    OR (candidate.amount::numeric < 0 AND tracking.since <= candidate.inclusion_position)`,
 		scope, extra)
 }
 
