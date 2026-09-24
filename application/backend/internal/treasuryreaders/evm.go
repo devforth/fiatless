@@ -69,7 +69,7 @@ func readEVM(ctx context.Context, db *gorm.DB, networkID uuid.UUID, node EVMNode
 				ctx, holder, common.HexToAddress(*asset.Token), common.HexToHash(block.Hash))
 		}
 		if err == nil {
-			err = record(ctx, db, networkID, asset, block.Position, block.Hash, balance)
+			err = record(ctx, db, networkID, asset, block.Position, block.Hash, balance, nil)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("read the EVM treasury's asset %s: %w", asset.ID, err))

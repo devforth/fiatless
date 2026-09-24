@@ -14,15 +14,18 @@ import (
 	"gorm.io/gorm"
 )
 
-// Tron serves balances at its head only.
+// The solidified state: no transaction still in a pool and no block that can still fork is in it.
 type TronNode interface {
-	Heads(context.Context) (scan.Heads, error)
-	AccountBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
-	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
+	SolidifiedHead(context.Context) (scan.Head, error)
+	Account(ctx context.Context, address string) (TronAccount, error)
+	TRC20Balance(ctx context.Context, contract, holder string) (*big.Int, error)
 }
 
-// A head balance also counts transactions still in the node's pool; one lands within these blocks or never.
-const tronSettleBlocks = 20
+// In sun.
+type TronAccount struct{ Spendable, Staked *big.Int }
+
+// The nodes behind one endpoint can stand a block apart; a reading's window allows two either side.
+const tronSkewBlocks = 2
 
 var errNoBalance = errors.New("the Tron node returned no balance")
 
@@ -37,10 +40,11 @@ type Tron struct {
 
 type tronReading struct {
 	treasury string
-	// The head before and after the balance reads.
+	// The solidified head before and after the balance reads.
 	from, to scan.Head
 	assets   []treasuryAsset
 	balances map[uuid.UUID]*big.Int
+	staked   *big.Int
 }
 
 func NewTron(db *gorm.DB, networkID uuid.UUID, node TronNode) (*Tron, error) {
@@ -56,29 +60,26 @@ func TronTaskName(networkID uuid.UUID) string {
 
 func (r *Tron) Task() tasks.Task { return task(TronTaskName(r.networkID), r.Run) }
 
-// A reading is kept a tick later: once the scanner holds the settle blocks past it, and a new read agrees.
+// A reading waits until the scanner holds its window; no new read is taken meanwhile.
 func (r *Tron) Run(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.pending != nil {
-		covered, err := coveredThrough(ctx, r.db, r.networkID)
-		if err != nil {
-			return err
-		}
-		if covered < int64(r.pending.to.Position)+tronSettleBlocks {
-			return nil
+	var readErr error
+	if r.pending == nil {
+		if r.pending, readErr = r.read(ctx); r.pending == nil {
+			return readErr
 		}
 	}
-	current, readErr := r.read(ctx)
-	if current == nil {
+	covered, err := coveredThrough(ctx, r.db, r.networkID)
+	if err != nil {
+		return errors.Join(readErr, err)
+	}
+	if covered < int64(r.pending.to.Position)+tronSkewBlocks {
 		return readErr
 	}
-	previous := r.pending
-	r.pending = current
-	if previous == nil {
-		return readErr
-	}
-	return errors.Join(readErr, r.keep(ctx, previous, current))
+	reading := r.pending
+	r.pending = nil
+	return errors.Join(readErr, r.keep(ctx, reading))
 }
 
 func (r *Tron) read(ctx context.Context) (*tronReading, error) {
@@ -86,21 +87,22 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 	if err != nil || len(assets) == 0 {
 		return nil, err
 	}
-	before, err := r.node.Heads(ctx)
+	before, err := r.node.SolidifiedHead(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the Tron head: %w", err)
+		return nil, fmt.Errorf("read the Tron solidified head: %w", err)
 	}
 	reading := &tronReading{
-		treasury: treasury, from: before.Observed, assets: assets,
-		balances: make(map[uuid.UUID]*big.Int, len(assets)),
+		treasury: treasury, from: before, assets: assets, balances: make(map[uuid.UUID]*big.Int, len(assets)),
 	}
 	var failed []error
 	for _, asset := range assets {
 		var balance *big.Int
 		if asset.Native {
-			balance, err = r.node.AccountBalanceAtHead(ctx, treasury)
+			var account TronAccount
+			account, err = r.node.Account(ctx, treasury)
+			balance, reading.staked = account.Spendable, account.Staked
 		} else {
-			balance, err = r.node.TRC20BalanceAtHead(ctx, *asset.Token, treasury)
+			balance, err = r.node.TRC20Balance(ctx, *asset.Token, treasury)
 		}
 		if err == nil && balance == nil {
 			err = errNoBalance
@@ -111,50 +113,51 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 		}
 		reading.balances[asset.ID] = new(big.Int).Set(balance)
 	}
-	after, err := r.node.Heads(ctx)
+	after, err := r.node.SolidifiedHead(ctx)
 	if err != nil {
-		return nil, errors.Join(append(failed, fmt.Errorf("read the Tron head: %w", err))...)
+		return nil, errors.Join(append(failed, fmt.Errorf("read the Tron solidified head: %w", err))...)
 	}
-	if after.Observed.Position < before.Observed.Position {
+	if after.Position < before.Position {
 		return nil, errors.Join(append(failed, fmt.Errorf(
-			"the Tron head moved from %d to %d between reads", before.Observed.Position, after.Observed.Position))...)
+			"the Tron solidified head moved from %d to %d between reads", before.Position, after.Position))...)
 	}
-	reading.to = after.Observed
+	reading.to = after
 	return reading, errors.Join(failed...)
 }
 
-// Kept at the later head when both heads are canonical, no treasury movement of the asset lies after the first
-// head through the settle blocks, and the next read, taken past them, holds the same balance.
-func (r *Tron) keep(ctx context.Context, previous, current *tronReading) error {
-	settled := int64(previous.to.Position) + tronSettleBlocks
-	if int64(current.from.Position) < settled {
-		return nil
+// Kept at the later head when no treasury movement of the asset lies in the window. A solidified block the scanner
+// does not hold as canonical is an error: the solidity node serves another chain.
+func (r *Tron) keep(ctx context.Context, reading *tronReading) error {
+	for _, head := range []scan.Head{reading.from, reading.to} {
+		var canonical bool
+		if err := r.db.WithContext(ctx).Raw(`
+			SELECT EXISTS (
+			       SELECT 1 FROM chain_blocks
+			        WHERE blockchain_id = ? AND position = ? AND status = 'canonical' AND block_hash = ?)`,
+			r.networkID, int64(head.Position), head.Hash).Row().Scan(&canonical); err != nil {
+			return fmt.Errorf("check the Tron solidified block: %w", err)
+		}
+		if !canonical {
+			return fmt.Errorf("the Tron solidified block %d (%s) is not the scanner's canonical block",
+				head.Position, head.Hash)
+		}
 	}
 	var failed []error
-	for _, asset := range previous.assets {
-		balance, read := previous.balances[asset.ID]
-		again, reread := current.balances[asset.ID]
-		if !read || !reread || again.Cmp(balance) != 0 {
+	for _, asset := range reading.assets {
+		balance, read := reading.balances[asset.ID]
+		if !read {
 			continue
 		}
 		var quiet bool
 		if err := r.db.WithContext(ctx).Raw(`
-			SELECT EXISTS (
-			           SELECT 1 FROM chain_blocks
-			            WHERE blockchain_id = ? AND position = ? AND status = 'canonical' AND block_hash = ?)
-			   AND EXISTS (
-			           SELECT 1 FROM chain_blocks
-			            WHERE blockchain_id = ? AND position = ? AND status = 'canonical' AND block_hash = ?)
-			   AND NOT EXISTS (
-			           SELECT 1
-			             FROM chain_effects AS effect
-			             JOIN chain_events AS event
-			               ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-			            WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
-			              AND event.block_position > ? AND event.block_position <= ?)`,
-			r.networkID, int64(previous.from.Position), previous.from.Hash,
-			r.networkID, int64(previous.to.Position), previous.to.Hash,
-			r.networkID, asset.ID, previous.treasury, int64(previous.from.Position), settled,
+			SELECT NOT EXISTS (
+			       SELECT 1
+			         FROM chain_effects AS effect
+			         JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+			        WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
+			          AND event.block_position > ? AND event.block_position <= ?)`,
+			r.networkID, asset.ID, reading.treasury,
+			int64(reading.from.Position)-tronSkewBlocks, int64(reading.to.Position)+tronSkewBlocks,
 		).Row().Scan(&quiet); err != nil {
 			failed = append(failed, fmt.Errorf("check the Tron treasury's movements: %w", err))
 			continue
@@ -162,8 +165,12 @@ func (r *Tron) keep(ctx context.Context, previous, current *tronReading) error {
 		if !quiet {
 			continue
 		}
-		if err := record(ctx, r.db, r.networkID, asset, int64(previous.to.Position), previous.to.Hash,
-			balance); err != nil {
+		var staked *big.Int
+		if asset.Native {
+			staked = reading.staked
+		}
+		if err := record(ctx, r.db, r.networkID, asset, int64(reading.to.Position), reading.to.Hash,
+			balance, staked); err != nil {
 			failed = append(failed, fmt.Errorf("record the Tron treasury's asset %s: %w", asset.ID, err))
 		}
 	}

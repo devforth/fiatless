@@ -53,7 +53,7 @@ func readSolana(ctx context.Context, db *gorm.DB, networkID uuid.UUID, node Sola
 	for _, asset := range assets {
 		slot, balance, err := solanaBalance(ctx, node, owner, asset)
 		if err == nil {
-			err = record(ctx, db, networkID, asset, slot, "", balance)
+			err = record(ctx, db, networkID, asset, slot, "", balance, nil)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("read the Solana treasury's asset %s: %w", asset.ID, err))

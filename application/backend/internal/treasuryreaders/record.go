@@ -79,7 +79,7 @@ func RecordNative(ctx context.Context, db *gorm.DB, networkID uuid.UUID, positio
 	if len(native) != 1 {
 		return fmt.Errorf("network %s has no native asset to record custody for", networkID)
 	}
-	return record(ctx, db, networkID, native[0], position, "", atomic)
+	return record(ctx, db, networkID, native[0], position, "", atomic, nil)
 }
 
 type treasuryAsset struct {
@@ -124,16 +124,25 @@ func loadTreasury(
 	return rows[0].Treasury, assets, nil
 }
 
+// Staked is nil where the family keeps no stake.
 func record(
 	ctx context.Context, db *gorm.DB, networkID uuid.UUID, asset treasuryAsset, position int64, blockHash string,
-	atomic *big.Int,
+	atomic, staked *big.Int,
 ) error {
 	balance, err := ledger.ExactAmountFromAtomic(atomic, asset.Decimals)
 	if err != nil {
 		return fmt.Errorf("convert the treasury balance: %w", err)
 	}
-	return Record(ctx, db, treasurycustody.Reading{
+	reading := treasurycustody.Reading{
 		BlockchainID: networkID, ChainAssetID: asset.ID, Position: position, BlockHash: blockHash,
 		Source: treasurycustody.SourceNode, TreasuryBalance: balance.String(),
-	})
+	}
+	if staked != nil {
+		amount, err := ledger.ExactAmountFromAtomic(staked, asset.Decimals)
+		if err != nil {
+			return fmt.Errorf("convert the treasury's stake: %w", err)
+		}
+		reading.StakedBalance = amount.String()
+	}
+	return Record(ctx, db, reading)
 }

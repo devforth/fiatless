@@ -23,6 +23,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 	"fiatless/internal/treasuryreaders"
@@ -34,6 +35,7 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 	"gorm.io/gorm"
 )
 
@@ -262,12 +264,14 @@ func TestTheComposedXRPLObserverRecordsTheTreasury(t *testing.T) {
 }
 
 // A Tron node whose chain grows on demand, every block empty, and whose treasury holds a fixed balance.
+// As java-tron: the wallet answers from the head state, which counts the pool.
 type tronCustodyTestNode struct {
 	api.UnimplementedWalletServer
 	genesis []byte
 	start   time.Time
 	head    atomic.Int64
 	balance int64
+	pooled  int64
 	asked   atomic.Value
 }
 
@@ -308,35 +312,71 @@ func (n *tronCustodyTestNode) GetTransactionInfoByBlockNum(context.Context, *api
 
 func (n *tronCustodyTestNode) GetAccount(_ context.Context, account *core.Account) (*core.Account, error) {
 	n.asked.Store(hex.EncodeToString(account.GetAddress()))
-	return &core.Account{Address: account.GetAddress(), Balance: n.balance}, nil
+	return &core.Account{Address: account.GetAddress(), Balance: n.balance + n.pooled}, nil
 }
 
-func startTronCustodyTestNode(t *testing.T, balance int64) (*tronCustodyTestNode, string) {
+// The node's solidity service, on its own port: the state at the solidified block, 18 behind the head as on Nile.
+type tronSolidityTestNode struct {
+	api.UnimplementedWalletSolidityServer
+	node *tronCustodyTestNode
+}
+
+const tronSolidifiedLag = 18
+
+func (s tronSolidityTestNode) GetNowBlock2(context.Context, *api.EmptyMessage) (*api.BlockExtention, error) {
+	return s.node.block(max(s.node.head.Load()-tronSolidifiedLag, 1)), nil
+}
+
+// The Nile treasury's stake as the node reported it: 4000 TRX frozen or delegated.
+func (s tronSolidityTestNode) GetAccount(_ context.Context, account *core.Account) (*core.Account, error) {
+	s.node.asked.Store(hex.EncodeToString(account.GetAddress()))
+	return &core.Account{
+		Address: account.GetAddress(), Balance: s.node.balance,
+		FrozenV2: []*core.Account_FreezeV2{
+			{Amount: 2_562_000_000}, {Type: core.ResourceCode_ENERGY, Amount: 1_000_000_000},
+			{Type: core.ResourceCode_TRON_POWER},
+		},
+		DelegatedFrozenV2BalanceForBandwidth: 438_000_000,
+	}, nil
+}
+
+// The wallet's address, then the solidity service's.
+func startTronCustodyTestNode(t *testing.T, balance, pooled int64) (*tronCustodyTestNode, string, string) {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
 	suffix, err := hex.DecodeString(strings.TrimPrefix(tronruntime.NileReference, "0x"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	node := &tronCustodyTestNode{genesis: make([]byte, 32), start: time.Now().Add(-time.Hour), balance: balance}
+	node := &tronCustodyTestNode{
+		genesis: make([]byte, 32), start: time.Now().Add(-time.Hour), balance: balance, pooled: pooled,
+	}
 	copy(node.genesis[28:], suffix)
 	node.head.Store(1)
-	server := grpc.NewServer()
-	api.RegisterWalletServer(server, node)
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-	return node, listener.Addr().String()
+	wallet, solidity := grpc.NewServer(), grpc.NewServer()
+	api.RegisterWalletServer(wallet, node)
+	api.RegisterWalletSolidityServer(solidity, tronSolidityTestNode{node: node})
+	addresses := make([]string, 0, 2)
+	for _, server := range []*grpc.Server{wallet, solidity} {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(server.Stop)
+		addresses = append(addresses, listener.Addr().String())
+	}
+	return node, addresses[0], addresses[1]
 }
 
-// Through the real client, source and scanner: a head reading is kept once the scanner holds the blocks past it.
-func TestTheComposedTronReaderRecordsTheTreasury(t *testing.T) {
+// Scans to 30 and reads, then to 60 and reads, through the real client, source and scanner.
+func readComposedTronTreasury(t *testing.T, pooled int64) (*gorm.DB, uuid.UUID, *tronCustodyTestNode) {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	node, address := startTronCustodyTestNode(t, 2_061_889_039)
-	chain, err := provisionTronChain(t, db, address, map[string]string{"TRON_RPS": "1000"})
+	node, address, solidity := startTronCustodyTestNode(t, 2_061_889_039, pooled)
+	chain, err := provisionTronChain(t, db, address, map[string]string{
+		"TRON_RPS": "1000", "TRON_SOLIDITY_NODE_ADDRESS": solidity,
+	})
 	if err != nil {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
@@ -346,25 +386,29 @@ func TestTheComposedTronReaderRecordsTheTreasury(t *testing.T) {
 	if !ok {
 		t.Fatal("no live scanner task")
 	}
-	scanTo := func(head int64) {
+	for _, head := range []int64{30, 60} {
 		node.head.Store(head)
 		if err := live.Do(context.Background()); err != nil {
 			t.Fatalf("scan to %d: %v", head, err)
 		}
+		if err := reader.Do(context.Background()); err != nil {
+			t.Fatalf("read at head %d: %v", head, err)
+		}
 	}
-	scanTo(30)
-	if err := reader.Do(context.Background()); err != nil {
-		t.Fatalf("first read: %v", err)
-	}
-	scanTo(60)
-	if err := reader.Do(context.Background()); err != nil {
-		t.Fatalf("second read: %v", err)
-	}
+	return db, networkID, node
+}
+
+// The reading is the solidified state at its block, so a transfer still in the node's pool is not in it.
+func TestTheComposedTronReaderLeavesAPooledTransferOut(t *testing.T) {
+	db, networkID, node := readComposedTronTreasury(t, 1_000_000)
 	reading := nativeCustody(t, db, networkID)
-	want := hex.EncodeToString(node.id(30))
-	if reading.Position != 30 || reading.BlockHash == nil || *reading.BlockHash != want ||
-		reading.Balance != "2061.889039" {
-		t.Fatalf("custody = %+v, want 2061.889039 at 30 (%s)", reading, want)
+	if reading.Balance != "2061.889039" {
+		t.Fatalf("custody = %s, want 2061.889039: the pooled 1 TRX is on no block yet", reading.Balance)
+	}
+	solidified := int64(30 - tronSolidifiedLag)
+	want := hex.EncodeToString(node.id(solidified))
+	if reading.Position != solidified || reading.BlockHash == nil || *reading.BlockHash != want {
+		t.Fatalf("custody = %+v, want the solidified block %d (%s)", reading, solidified, want)
 	}
 	treasury, err := tronaddress.NewTronAddressFromBase58(treasuryOf(t, db, networkID))
 	if err != nil {
@@ -372,5 +416,132 @@ func TestTheComposedTronReaderRecordsTheTreasury(t *testing.T) {
 	}
 	if asked, _ := node.asked.Load().(string); asked != hex.EncodeToString(treasury.Bytes()) {
 		t.Fatalf("the reader asked about %q, want the treasury %s", asked, treasury)
+	}
+}
+
+// Staked TRX is recorded apart from the spendable balance.
+func TestTheComposedTronReaderRecordsTheStakeApart(t *testing.T) {
+	db, networkID, _ := readComposedTronTreasury(t, 0)
+	var staked []string
+	if err := db.Raw(`
+		SELECT COALESCE(trim_scale(custody.staked_balance)::text, 'NULL')
+		  FROM treasury_custody AS custody
+		  JOIN chain_assets AS asset ON asset.id = custody.chain_asset_id AND asset.standard = 'native'
+		 WHERE custody.blockchain_id = ?`, networkID).Scan(&staked).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(staked) != 1 || staked[0] != "4000" {
+		t.Fatalf("staked = %v, want the 4000 TRX frozen or delegated", staked)
+	}
+	if reading := nativeCustody(t, db, networkID); reading.Balance != "2061.889039" {
+		t.Fatalf("custody = %s, want the spendable 2061.889039 alone", reading.Balance)
+	}
+}
+
+// Keeps the API key each call carried.
+type tronSolidityKeySpy struct {
+	api.UnimplementedWalletSolidityServer
+	mu   sync.Mutex
+	keys []string
+}
+
+func (s *tronSolidityKeySpy) GetNowBlock2(ctx context.Context, _ *api.EmptyMessage) (*api.BlockExtention, error) {
+	incoming, _ := metadata.FromIncomingContext(ctx)
+	s.mu.Lock()
+	s.keys = append(s.keys, strings.Join(incoming.Get("tron-pro-api-key"), ","))
+	s.mu.Unlock()
+	id := make([]byte, 32)
+	id[31] = 0x5d
+	return &api.BlockExtention{Blockid: id, BlockHeader: &core.BlockHeader{RawData: &core.BlockHeaderRaw{Number: 7}}}, nil
+}
+
+func (s *tronSolidityKeySpy) last() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keys[len(s.keys)-1]
+}
+
+// As the wallet's connection: the API key on every call, TLS when switched on, and TRON_RPS as the ceiling.
+func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
+	spy := &tronSolidityKeySpy{}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	api.RegisterWalletSolidityServer(server, spy)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	address := listener.Addr().String()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	for _, key := range []string{"key-123", ""} {
+		node, err := treasuryreaders.DialTronSolidity(address, 0, false, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := node.SolidifiedHead(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if sent := spy.last(); sent != key {
+			t.Fatalf("the call carried key %q, want %q", sent, key)
+		}
+	}
+
+	secure, err := treasuryreaders.DialTronSolidity(address, 0, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secure.SolidifiedHead(ctx); err == nil || !strings.Contains(err.Error(), "handshake") {
+		t.Fatalf("a TLS client against a plaintext server = %v, want the handshake refused", err)
+	}
+
+	limited, err := treasuryreaders.DialTronSolidity(address, 0.5, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := limited.SolidifiedHead(ctx); err != nil {
+		t.Fatal(err)
+	}
+	soon, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	if _, err := limited.SolidifiedHead(soon); err == nil || !strings.Contains(err.Error(), "rate limit") {
+		t.Fatalf("a second call inside the 2 s interval = %v, want the limiter to refuse it", err)
+	}
+}
+
+// The node's own host on java-tron's solidity port, unless configured or TronGrid's mainnet.
+func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
+	for _, tc := range []struct {
+		mode                 config.Mode
+		node, solidity, want string
+	}{
+		{config.ModeTestnet, "", "", "grpc.nile.trongrid.io:50061"},
+		{config.ModeMainnet, "", "", "grpc.trongrid.io:50052"},
+		{config.ModeMainnet, "10.0.3.9:50051", "", "10.0.3.9:50061"},
+		{config.ModeTestnet, "[::1]:50051", "", "[::1]:50061"},
+		{config.ModeTestnet, "tron-node", "", "tron-node:50061"},
+		{config.ModeMainnet, "10.0.3.9:50051", "10.0.3.10:50071", "10.0.3.10:50071"},
+	} {
+		chain := &tronChain{cfg: tronConfig{Mode: tc.mode, NodeAddress: tc.node, SolidityNodeAddress: tc.solidity}}
+		if got := chain.solidityNodeAddress(); got != tc.want {
+			t.Fatalf("%s, node %q, solidity %q: reads %q, want %q", tc.mode, tc.node, tc.solidity, got, tc.want)
+		}
+	}
+}
+
+// The reader's connection passes the wallet's transport gate too.
+func TestTronInitGatesTheSolidityConnection(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	chain := &tronChain{cfg: tronConfig{
+		Mnemonic: tronCompositionMnemonic, NodeAddress: "127.0.0.1:50051", SolidityNodeAddress: "grpc.trongrid.io:50052",
+	}}
+	_, err := chain.Init(Deps{
+		Context: context.Background(), Mode: config.ModeMainnet, DB: db, Repos: repositories.NewRepositories(db),
+	})
+	if err == nil || !strings.Contains(err.Error(), "grpc.trongrid.io:50052") ||
+		!strings.Contains(err.Error(), "TRON_NODE_TLS=true") {
+		t.Fatalf("mainnet plaintext to a public solidity endpoint = %v, want it refused by name", err)
 	}
 }

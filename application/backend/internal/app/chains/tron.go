@@ -44,6 +44,8 @@ type tronConfig struct {
 	NodeTLS     bool    `env:"TRON_NODE_TLS, default=false"`
 	NodeAPIKey  string  `env:"TRON_API_KEY"`
 	RPS         float64 `env:"TRON_RPS, default=10"`
+	// The same node's WalletSolidity port; empty derives it (solidityNodeAddress).
+	SolidityNodeAddress string `env:"TRON_SOLIDITY_NODE_ADDRESS"`
 
 	// No static default for TronscanBaseURL either: the host depends on MODE (tronscanBaseURL).
 	TronscanBaseURL string  `env:"TRONSCAN_BASE_URL"`
@@ -99,10 +101,10 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	c.deps = d
 
 	// Before the dial: the client sends the API key on every call, so an insecure channel leaks it at once.
-	if err := tronTransportGate(
-		c.cfg.Mode, c.nodeAddress(), c.cfg.NodeTLS, c.cfg.NodeAPIKey,
-	); err != nil {
-		return false, err
+	for _, address := range []string{c.nodeAddress(), c.solidityNodeAddress()} {
+		if err := tronTransportGate(c.cfg.Mode, address, c.cfg.NodeTLS, c.cfg.NodeAPIKey); err != nil {
+			return false, err
+		}
 	}
 
 	grpcClient, err := tron_grpc.NewTronClient(c.nodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
@@ -308,22 +310,13 @@ type tronOutboundNode struct {
 	*evmsweep.TronSweepNode
 }
 
-// Heads as the scanner reads them, balances through the sweep lane's read-only node.
-type tronCustodyNode struct {
-	*tronsync.RPCSource
-	*evmsweep.TronSweepNode
-}
-
 func (c *tronChain) buildCustodyReader(networkID uuid.UUID) (*treasuryreaders.Tron, error) {
-	heads, err := tronsync.NewRPCSource(c.node, tronsync.RPCSourceConfig{})
+	node, err := treasuryreaders.DialTronSolidity(
+		c.solidityNodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	balances, err := evmsweep.NewTronSweepNode(c.grpcClient)
-	if err != nil {
-		return nil, err
-	}
-	return treasuryreaders.NewTron(c.deps.DB, networkID, tronCustodyNode{heads, balances})
+	return treasuryreaders.NewTron(c.deps.DB, networkID, node)
 }
 
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
@@ -390,6 +383,21 @@ func (c *tronChain) nodeAddress() string {
 		return "grpc.trongrid.io:50051"
 	}
 	return "grpc.nile.trongrid.io:50051"
+}
+
+// java-tron serves WalletSolidity on 50061 unless configured; TronGrid's mainnet serves it on 50052.
+func (c *tronChain) solidityNodeAddress() string {
+	if c.cfg.SolidityNodeAddress != "" {
+		return c.cfg.SolidityNodeAddress
+	}
+	if c.cfg.NodeAddress == "" && c.network() == models.TronMainnet {
+		return "grpc.trongrid.io:50052"
+	}
+	host, _, err := net.SplitHostPort(c.nodeAddress())
+	if err != nil {
+		host = c.nodeAddress()
+	}
+	return net.JoinHostPort(host, "50061")
 }
 
 func (c *tronChain) tronscanBaseURL() string {
