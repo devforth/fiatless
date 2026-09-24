@@ -23,7 +23,18 @@ func workerConfig() WorkerConfig {
 	}
 }
 
-type stubNode struct{}
+// A treasury that funds every fixture payout, for tests about something else.
+type fundedTreasury struct{}
+
+func (fundedTreasury) AccountBalanceAtHead(context.Context, string) (*big.Int, error) {
+	return big.NewInt(1_000_000_000_000), nil
+}
+
+func (fundedTreasury) TRC20BalanceAtHead(context.Context, string, string) (*big.Int, error) {
+	return big.NewInt(1_000_000_000_000), nil
+}
+
+type stubNode struct{ fundedTreasury }
 
 func (stubNode) NowBlock(context.Context) (*api.BlockExtention, error) {
 	return &api.BlockExtention{

@@ -129,14 +129,16 @@ func (s *Store) ClaimForNetworks(
 		seen[networkID] = struct{}{}
 		allowed = append(allowed, networkID)
 	}
-	return s.claim(ctx, owner, leaseDuration, allowed)
+	return s.claim(ctx, owner, leaseDuration, allowed, "")
 }
 
+// filter is raw SQL ANDed into the candidate selection, built in this package, never from input.
 func (s *Store) claim(
 	ctx context.Context,
 	owner string,
 	leaseDuration time.Duration,
 	networkIDs []uuid.UUID,
+	filter string,
 ) (*Execution, error) {
 	owner = strings.TrimSpace(owner)
 	leaseMicros := leaseDuration.Microseconds()
@@ -246,7 +248,7 @@ func (s *Store) claim(
 					SELECT 1 FROM withdrawal_reservations AS reservation
 					 WHERE reservation.withdrawal_id = withdrawal.id
 					   AND reservation.status = 'active'
-				   )
+				   )`+filter+`
 				 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED
 				 FOR SHARE OF checkpoint

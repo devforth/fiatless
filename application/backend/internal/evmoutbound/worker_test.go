@@ -29,6 +29,37 @@ type fakeOutboundNode struct {
 	pending   bool
 	lookupErr error
 	sendErr   error
+	// The treasury; nil funds every fixture payout.
+	native, tokens      *big.Int
+	nativeErr, tokenErr error
+	balanceReads        []balanceRead
+}
+
+type balanceRead struct {
+	account, contract common.Address
+	block             common.Hash
+}
+
+var fundedTreasury = new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil)
+
+func (n *fakeOutboundNode) BalanceAtCanonicalHash(
+	_ context.Context, account common.Address, block common.Hash,
+) (*big.Int, error) {
+	n.balanceReads = append(n.balanceReads, balanceRead{account: account, block: block})
+	if n.native == nil {
+		return fundedTreasury, n.nativeErr
+	}
+	return new(big.Int).Set(n.native), n.nativeErr
+}
+
+func (n *fakeOutboundNode) ERC20BalanceAtCanonicalHash(
+	_ context.Context, account, contract common.Address, block common.Hash,
+) (*big.Int, error) {
+	n.balanceReads = append(n.balanceReads, balanceRead{account: account, contract: contract, block: block})
+	if n.tokens == nil {
+		return fundedTreasury, n.tokenErr
+	}
+	return new(big.Int).Set(n.tokens), n.tokenErr
 }
 
 func (n *fakeOutboundNode) PendingNonceAt(context.Context, common.Address) (uint64, error) {

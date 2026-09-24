@@ -10,6 +10,7 @@ import (
 )
 
 type answeringNode struct {
+	fundedTreasury
 	accepted bool
 	wire     []byte
 }

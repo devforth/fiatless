@@ -286,9 +286,19 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 	if err != nil {
 		return nil, err
 	}
+	treasury, err := evmsweep.NewTronSweepNode(c.grpcClient)
+	if err != nil {
+		return nil, err
+	}
 	return tronoutbound.NewWorker(
-		store, tronoutbound.NewNodeRPC(c.grpcClient), signer,
+		store, tronOutboundNode{tronoutbound.NewNodeRPC(c.grpcClient), treasury}, signer,
 		c.cfg.Outbound.WorkerConfig(networkID))
+}
+
+// Sends through the outbound node, reads the treasury through the sweep lane's read-only one.
+type tronOutboundNode struct {
+	*tronoutbound.NodeRPC
+	*evmsweep.TronSweepNode
 }
 
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {

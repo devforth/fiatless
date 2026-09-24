@@ -18,6 +18,9 @@ type Node interface {
 	NowBlock(context.Context) (*api.BlockExtention, error)
 	// An unknown outcome is an error, never a rejection.
 	BroadcastRaw(ctx context.Context, wire []byte) (accepted bool, reference string, err error)
+	// Spendable sun, frozen excluded; a missing account is zero.
+	AccountBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
+	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
 }
 
 type WorkerConfig struct {
@@ -70,10 +73,25 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	execution, err := w.store.Claim(
-		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	due, err := w.store.dueTreasuryAssets(ctx, w.config.NetworkIDs)
+	if err != nil || len(due) == 0 {
+		return err
+	}
+	// Before the claim, so the gate holds back what this reading cannot fund; the fence reuses it.
+	// Unclaimed on a failed read: a claim spends an attempt, and an unanswered read is not a delivery.
+	treasury, err := w.readTreasury(ctx, due)
+	if len(treasury.Balances) == 0 {
+		return fmt.Errorf("read the Tron treasury: %w", err)
+	}
+	return errors.Join(err, w.processFundable(ctx, treasury))
+}
+
+func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) error {
+	execution, err := w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
+		w.config.LeaseDuration, treasury, w.config.MaximumFeeSun, w.config.FeeLimitSun)
 	if errors.Is(err, ErrNoWork) {
-		return nil
+		return w.store.markTreasuryHeldBack(ctx, w.config.NetworkIDs, treasury,
+			w.config.MaximumFeeSun, w.config.FeeLimitSun)
 	}
 	if err != nil {
 		return err
@@ -96,6 +114,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		Reference: reference, ExpirationAfter: w.config.ExpirationWindow,
 		MaximumFeeSun: new(big.Int).Set(w.config.MaximumFeeSun),
 		FeeLimitSun:   w.config.FeeLimitSun, ProviderID: w.config.ProviderID,
+		Treasury: &treasury,
 	}
 	prepared, err := w.store.PrepareSignedTransaction(
 		ctx, execution.Lease, w.signer, request)
@@ -105,7 +124,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
-		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+		code := "signing_failed"
+		if errors.Is(err, ErrTreasuryUnderfunded) {
+			code = treasuryHeldBackCode
+		}
+		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}
 
 	_, err = w.store.Broadcast(ctx, prepared,

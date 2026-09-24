@@ -43,6 +43,10 @@ type NodeRPC interface {
 	HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error)
 	TransactionByHash(ctx context.Context, hash common.Hash) (*types.Transaction, bool, error)
 	SendRawTransaction(ctx context.Context, wire []byte) (common.Hash, error)
+	BalanceAtCanonicalHash(ctx context.Context, account common.Address, blockHash common.Hash) (*big.Int, error)
+	ERC20BalanceAtCanonicalHash(
+		ctx context.Context, account, contract common.Address, blockHash common.Hash,
+	) (*big.Int, error)
 }
 
 type Network struct {
@@ -103,9 +107,20 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 }
 
 func (w *Worker) ProcessNext(ctx context.Context) error {
-	execution, err := w.store.ClaimForNetworks(ctx, w.owner, w.leaseDuration, w.networkIDs)
+	// Before the claim: a claim spends an attempt, and an unanswered read is not a delivery.
+	reading, err := w.readTreasuries(ctx)
+	if len(reading) == 0 {
+		return err
+	}
+	return errors.Join(err, w.processFundable(ctx, reading))
+}
+
+func (w *Worker) processFundable(ctx context.Context, reading treasuryReading) error {
+	// Only networks whose treasury was read: an unread one claims nothing, uncovered payouts included.
+	read, _ := reading.ids()
+	execution, err := w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading)
 	if errors.Is(err, ErrNoWithdrawal) {
-		return nil
+		return w.store.markTreasuryHeldBack(ctx, reading)
 	}
 	if err != nil {
 		return err

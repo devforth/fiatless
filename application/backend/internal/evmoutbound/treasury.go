@@ -1,0 +1,210 @@
+package evmoutbound
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/big"
+	"sort"
+	"strings"
+	"time"
+
+	"fiatless/internal/sqlfrag"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/google/uuid"
+)
+
+// Signing past the treasury's balance is refused by the node or reverts on chain and burns the fee.
+const treasuryHeldBackCode = "treasury_funds_insufficient"
+
+type treasuryBalance struct {
+	blockchainID uuid.UUID
+	atomic       *big.Int
+	// The network's fee ceiling: no estimate the lane signs can hold more.
+	maximumFee *big.Int
+}
+
+// The worker's pre-claim read of every due network's treasury, by chain asset.
+type treasuryReading map[uuid.UUID]treasuryBalance
+
+// The ledger may cover it (never stricter than the reservation: a held fee is at least one unit) but the
+// treasury cannot with the fee ceiling. Unread cannot fund; no other payout is in flight to subtract.
+func treasuryHeldBack(reading treasuryReading) string {
+	return fmt.Sprintf(`EXISTS (
+	SELECT 1
+	  FROM chain_assets AS asset
+	  JOIN chain_assets AS native
+	    ON native.blockchain_id = candidate.blockchain_id AND native.standard = 'native'
+	  LEFT JOIN (VALUES %[1]s) AS funds(chain_asset_id, atomic, fee) ON funds.chain_asset_id = asset.id
+	  LEFT JOIN (VALUES %[1]s) AS gas(chain_asset_id, atomic, fee) ON gas.chain_asset_id = native.id
+	 WHERE asset.id = candidate.chain_asset_id
+	   AND %[2]s >= candidate.amount
+	   AND %[3]s - CASE WHEN asset.id = native.id THEN candidate.amount ELSE 0 END > 0
+	   AND NOT COALESCE(
+	       gas.atomic >= gas.fee + CASE WHEN asset.id = native.id
+	                                   THEN candidate.amount * power(10::numeric, asset.decimals)
+	                                   ELSE 0 END
+	       AND (asset.id = native.id OR
+	            funds.atomic >= candidate.amount * power(10::numeric, asset.decimals)),
+	       FALSE))`,
+		treasuryValues(reading), ledgerAvailable("asset"), ledgerAvailable("native"))
+}
+
+// Mirrors validate_new_withdrawal_reservation: posted minus every active hold but this payout's own.
+func ledgerAvailable(asset string) string {
+	return `(COALESCE((
+	           SELECT sum(CASE WHEN posting.direction = 'credit' THEN posting.amount ELSE -posting.amount END)
+	             FROM project_asset_accounts AS account
+	             JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
+	            WHERE account.chain_asset_id = ` + asset + `.id AND account.status = 'active'), 0)
+	       - COALESCE((
+	           SELECT sum(hold.amount)
+	             FROM active_project_asset_holds AS hold
+	             JOIN project_asset_accounts AS account ON account.id = hold.project_asset_account_id
+	            WHERE account.chain_asset_id = ` + asset + `.id AND account.status = 'active'
+	              AND NOT (hold.hold_kind = 'withdrawal' AND hold.owner_id = candidate.id)), 0))`
+}
+
+// Node-read numbers and database ids only, never input; sorted so one reading is one statement.
+func treasuryValues(reading treasuryReading) string {
+	rows := make([]string, 0, len(reading)+1)
+	for assetID, balance := range reading {
+		rows = append(rows, fmt.Sprintf("('%s'::uuid, %s::numeric, %s::numeric)",
+			assetID, balance.atomic, balance.maximumFee))
+	}
+	sort.Strings(rows)
+	return strings.Join(append([]string{"(NULL::uuid, NULL::numeric, NULL::numeric)"}, rows...), ", ")
+}
+
+func (reading treasuryReading) ids() (networkIDs, assetIDs []uuid.UUID) {
+	seen := make(map[uuid.UUID]bool)
+	for assetID, balance := range reading {
+		assetIDs = append(assetIDs, assetID)
+		if !seen[balance.blockchainID] {
+			seen[balance.blockchainID] = true
+			networkIDs = append(networkIDs, balance.blockchainID)
+		}
+	}
+	return networkIDs, assetIDs
+}
+
+// A gate, not a spend: the claim spends an attempt, so a payout the treasury cannot fund waits unclaimed.
+func (s *Store) claimFundable(
+	ctx context.Context, owner string, leaseDuration time.Duration,
+	networkIDs []uuid.UUID, reading treasuryReading,
+) (*Execution, error) {
+	return s.claim(ctx, owner, leaseDuration, networkIDs, `
+				   AND NOT EXISTS (
+					SELECT 1 FROM withdrawals AS candidate
+					 WHERE candidate.id = withdrawal.id AND `+treasuryHeldBack(reading)+`)`)
+}
+
+// Names why a payout waits: an unclaimed row records nothing on its own. Only assets this reading saw.
+func (s *Store) markTreasuryHeldBack(ctx context.Context, reading treasuryReading) error {
+	networkIDs, assetIDs := reading.ids()
+	if err := s.db.WithContext(ctx).Exec(`
+		UPDATE withdrawals AS candidate
+		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE candidate.blockchain_id IN ?
+		   AND candidate.chain_asset_id IN ?
+		   AND candidate.status = 'queued'
+		   AND candidate.last_error IS DISTINCT FROM ?
+		   AND `+treasuryHeldBack(reading),
+		treasuryHeldBackCode, networkIDs, assetIDs, treasuryHeldBackCode).Error; err != nil {
+		return fmt.Errorf("record the EVM payouts waiting on the treasury: %w", err)
+	}
+	return nil
+}
+
+type treasuryAsset struct {
+	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	ID           uuid.UUID `gorm:"column:id"`
+	Contract     *string   `gorm:"column:contract"`
+	Treasury     string    `gorm:"column:treasury"`
+	// The scanner's newest canonical block: every settled payout is already in its state.
+	BlockHash string `gorm:"column:block_hash"`
+}
+
+// The assets a due payout needs read, native first and always, on networks the claim could serve.
+func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) ([]treasuryAsset, error) {
+	var assets []treasuryAsset
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT DISTINCT withdrawal.blockchain_id, asset.id,
+		       asset.identity ->> 'contract_address' AS contract, asset.standard <> 'native' AS token,
+		       lower(signer.main_address) AS treasury, checkpoint.last_block_hash AS block_hash
+		  FROM withdrawals AS withdrawal
+		  JOIN chain_assets AS asset
+		    ON asset.blockchain_id = withdrawal.blockchain_id
+		   AND (asset.id = withdrawal.chain_asset_id OR asset.standard = 'native')
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = withdrawal.blockchain_id
+		  JOIN chain_sync_checkpoints AS checkpoint
+		    ON checkpoint.blockchain_id = withdrawal.blockchain_id
+		   AND checkpoint.stream = 'live:evm:canonical:v1'
+		   AND `+sqlfrag.HealthyCheckpoint+`
+		 WHERE withdrawal.blockchain_id IN ?
+		   AND withdrawal.status = 'queued'
+		   AND withdrawal.next_attempt_at <= clock_timestamp()
+		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		   AND asset.standard IN ('native', 'evm_erc20')
+		 ORDER BY withdrawal.blockchain_id, token, asset.id
+	`, networkIDs).Scan(&assets).Error; err != nil {
+		return nil, fmt.Errorf("look for a due EVM withdrawal: %w", err)
+	}
+	return assets, nil
+}
+
+// A network whose native balance cannot be read claims nothing; a token that cannot be read holds back
+// only its own payouts.
+func (w *Worker) readTreasuries(ctx context.Context) (treasuryReading, error) {
+	assets, err := w.store.dueTreasuryAssets(ctx, w.networkIDs)
+	if err != nil {
+		return nil, err
+	}
+	reading := make(treasuryReading, len(assets))
+	unread := make(map[uuid.UUID]bool)
+	var failed []error
+	for _, asset := range assets {
+		if unread[asset.BlockchainID] {
+			continue
+		}
+		network := w.networks[asset.BlockchainID]
+		balance, err := readTreasuryBalance(ctx, network, asset, w.observationTimeout)
+		if err != nil {
+			// Native sorts first: without it nothing on the network can pay a fee.
+			unread[asset.BlockchainID] = asset.Contract == nil
+			failed = append(failed, fmt.Errorf("read the EVM treasury of %s: %w", asset.BlockchainID, err))
+			continue
+		}
+		reading[asset.ID] = treasuryBalance{
+			blockchainID: asset.BlockchainID, atomic: balance,
+			maximumFee: new(big.Int).Set(network.Policy.MaximumTotalFeeAtomic),
+		}
+	}
+	return reading, errors.Join(failed...)
+}
+
+func readTreasuryBalance(
+	ctx context.Context, network Network, asset treasuryAsset, timeout time.Duration,
+) (*big.Int, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	treasury, block := common.HexToAddress(asset.Treasury), common.HexToHash(asset.BlockHash)
+	var (
+		balance *big.Int
+		err     error
+	)
+	if asset.Contract == nil {
+		balance, err = network.Node.BalanceAtCanonicalHash(ctx, treasury, block)
+	} else {
+		balance, err = network.Node.ERC20BalanceAtCanonicalHash(
+			ctx, treasury, common.HexToAddress(*asset.Contract), block)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if balance == nil || balance.Sign() < 0 {
+		return nil, errors.New("the EVM node returned no usable treasury balance")
+	}
+	return new(big.Int).Set(balance), nil
+}

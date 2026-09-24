@@ -17,6 +17,7 @@ import (
 const tronBurnAddress = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 
 type brokenNode struct {
+	fundedTreasury
 	block *api.BlockExtention
 	err   error
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 const preparationProviderID = "evm-json-rpc-primary"
@@ -30,7 +31,12 @@ type preparationFixture struct {
 
 func seedPreparationFixture(t *testing.T) preparationFixture {
 	t.Helper()
-	db := testutil.NewPostgresDB(t)
+	return seedPreparationNetwork(t, testutil.NewPostgresDB(t), "8453")
+}
+
+// A whole EIP-155 network in db: chain, assets, runtime identity, signer binding and checkpoint.
+func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) preparationFixture {
+	t.Helper()
 	now := databaseTime(t, db)
 	createdAt := now.Add(-2 * time.Minute)
 	signer := testWallet(t, strings.Repeat("1", 64))
@@ -43,7 +49,7 @@ func seedPreparationFixture(t *testing.T) preparationFixture {
 	})
 	chainID := uuid.New()
 	createModel(t, db, &models.Chain{
-		ID: chainID, Code: "evm-8453", Name: "Prepare EVM", Symbol: "PETH",
+		ID: chainID, Code: "evm-" + reference, Name: "Prepare EVM", Symbol: "PETH",
 		NativeCoinID: &nativeCoinID, IsActive: true,
 	})
 	blockchainID := uuid.New()
@@ -91,7 +97,7 @@ func seedPreparationFixture(t *testing.T) preparationFixture {
 		})
 	}
 	createModel(t, db, &models.ChainRuntimeIdentity{
-		BlockchainID: blockchainID, Namespace: "eip155", Reference: "8453",
+		BlockchainID: blockchainID, Namespace: "eip155", Reference: reference,
 		ActivatedAt: now.Add(-time.Minute), CreatedBy: "evm-prepare-test",
 		ChangeReason: "test runtime identity", CreatedAt: createdAt,
 	})

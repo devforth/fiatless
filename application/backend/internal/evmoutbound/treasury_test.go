@@ -1,0 +1,376 @@
+package evmoutbound
+
+import (
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/testutil"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const (
+	// testOutboundPolicy's MaximumTotalFeeAtomic: no fee the lane signs can hold more.
+	feeCeilingWei = 100_000_000_000_000_000
+	oneEther      = 1_000_000_000_000_000_000
+	// 1.25 tokens of six decimals.
+	tokenPayoutAtomic = 1_250_000
+	// seedHealthyEVMCheckpoint's last block.
+	checkpointBlock = "0x1111111111111111111111111111111111111111111111111111111111111111"
+)
+
+// Runs the lane as the role it has in production; the fixture was seeded as the owner.
+func asRuntime(
+	t *testing.T, fixture preparationFixture, nodes map[uuid.UUID]NodeRPC, run func(*Worker),
+) {
+	t.Helper()
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := NewStore(runtime)
+		if err != nil {
+			t.Fatalf("build the runtime store: %v", err)
+		}
+		networks := make(map[uuid.UUID]Network, len(nodes))
+		for networkID, node := range nodes {
+			networks[networkID] = Network{
+				Provider: preparationProviderID, Node: node,
+				Signer: testWallet(t, strings.Repeat("1", 64)), Policy: testOutboundPolicy(),
+			}
+		}
+		worker, err := newWorker(store, "evm-treasury-worker", 2*time.Minute, time.Second, networks)
+		if err != nil {
+			t.Fatalf("build the worker: %v", err)
+		}
+		run(worker)
+	})
+}
+
+func cycle(t *testing.T, worker *Worker, cycles int) {
+	t.Helper()
+	for index := 0; index < cycles; index++ {
+		if err := worker.ProcessNext(t.Context()); err != nil {
+			t.Fatalf("cycle %d: %v", index, err)
+		}
+	}
+}
+
+func payoutState(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) string {
+	t.Helper()
+	var state string
+	if err := fixture.db.Raw(`
+		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') || '/' ||
+		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||
+		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE id = ?`, withdrawalID).Scan(&state).Error; err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func assertWaiting(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) {
+	t.Helper()
+	if got, want := payoutState(t, fixture, withdrawalID),
+		"queued/0/"+treasuryHeldBackCode+"/0/0"; got != want {
+		t.Fatalf("status/attempts/last_error/intents/holds = %s, want %s", got, want)
+	}
+}
+
+func parkPayout(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) {
+	t.Helper()
+	if err := fixture.db.Exec(`
+		UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour'
+		 WHERE id = ?`, withdrawalID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Waits while one unit short, pays at exactly enough: the bound is inclusive.
+func waitsThenPays(
+	t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID, node *fakeOutboundNode, fund func(),
+) {
+	t.Helper()
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 3)
+		assertWaiting(t, fixture, withdrawalID)
+		if len(node.sent) != 0 {
+			t.Fatalf("sent %d times while the treasury could not fund it", len(node.sent))
+		}
+		fund()
+		cycle(t, worker, 1)
+	})
+	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("status/attempts once fundable = %s, want broadcast/1", got)
+	}
+	if len(node.sent) != 1 {
+		t.Fatalf("sent %d times once fundable, want 1", len(node.sent))
+	}
+}
+
+// Every read is the treasury's, at the scanner's newest block; contract is the token read's.
+func assertTreasuryReads(t *testing.T, fixture preparationFixture, node *fakeOutboundNode, contract string) {
+	t.Helper()
+	tokenReads := 0
+	for _, read := range node.balanceReads {
+		if read.account != common.HexToAddress(fixture.signerAddress) ||
+			read.block != common.HexToHash(checkpointBlock) {
+			t.Fatalf("read %+v, want the treasury %s at block %s", read, fixture.signerAddress, checkpointBlock)
+		}
+		if read.contract != (common.Address{}) {
+			tokenReads++
+			if read.contract != common.HexToAddress(contract) {
+				t.Fatalf("token read at %s, want the payout's contract %s", read.contract.Hex(), contract)
+			}
+		}
+	}
+	if (contract != "") != (tokenReads > 0) {
+		t.Fatalf("%d token reads, want them exactly when a token payout is due", tokenReads)
+	}
+}
+
+func fund(balance *big.Int) func() {
+	return func() { balance.Add(balance, big.NewInt(1)) }
+}
+
+func TestANativePayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// Covered but not due, so unread: it must not be marked as waiting on the treasury.
+	parked := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
+	parkPayout(t, fixture, parked)
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		native: big.NewInt(oneEther + feeCeilingWei - 1)}
+	waitsThenPays(t, fixture, withdrawalID, node, fund(node.native))
+	assertTreasuryReads(t, fixture, node, "")
+	if got := payoutState(t, fixture, parked); got != "queued/0/-/0/0" {
+		t.Fatalf("a payout whose asset was never read is %s, want queued/0/-/0/0", got)
+	}
+}
+
+func TestAnERC20PayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		tokens: big.NewInt(tokenPayoutAtomic - 1)}
+	waitsThenPays(t, fixture, withdrawalID, node, fund(node.tokens))
+	assertTreasuryReads(t, fixture, node, storeContract)
+}
+
+// The treasury pays the fee in the native asset, up to the network's fee ceiling.
+func TestAnERC20PayoutWaitsUntilTheTreasuryCanPayItsFee(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		tokens: big.NewInt(tokenPayoutAtomic), native: big.NewInt(feeCeilingWei - 1)}
+	waitsThenPays(t, fixture, withdrawalID, node, fund(node.native))
+}
+
+// C2: not held back; claimed and failed on its first attempt with nothing signed.
+func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFundIt(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		token          bool
+		amount, ledger string
+	}{
+		{"short of the principal", false, "1.0", "0.5"},
+		{"ERC-20 short of the principal", true, "1.25", "1.0"},
+		// The fee holds at least one wei, so nothing left after the principal certainly cannot pay it.
+		{"nothing left for the fee", false, "1.0", "1.0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			asset := fixture.nativeAssetID
+			if test.token {
+				asset = fixture.tokenAssetID
+				fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+			}
+			withdrawalID := createPreparationWithdrawal(t, fixture, asset, test.amount)
+			fundPreparationAccount(t, fixture, asset, test.ledger)
+			node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+				native: big.NewInt(0), tokens: big.NewInt(0)}
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+				func(worker *Worker) { cycle(t, worker, 1) })
+			var got string
+			if err := fixture.db.Raw(`
+				SELECT status || '/' || attempt_count || '/' || COALESCE(failure_code, '-') || '/' ||
+				       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id)
+				  FROM withdrawals AS w WHERE id = ?`, withdrawalID).Scan(&got).Error; err != nil {
+				t.Fatal(err)
+			}
+			if want := "failed/1/insufficient_balance/0"; got != want {
+				t.Fatalf("status/attempts/failure/intents = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// A ledger the reservation would accept is covered: a stricter gate would release it to be signed.
+func TestTheEVMGateIsNeverStricterThanTheReservation(t *testing.T) {
+	t.Run("ERC-20: a ledger holding exactly the amount", func(t *testing.T) {
+		fixture := seedPreparationFixture(t)
+		withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+		fundPreparationAccount(t, fixture, fixture.tokenAssetID, "1.25")
+		fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+		node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), tokens: big.NewInt(0)}
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+			func(worker *Worker) { cycle(t, worker, 2) })
+		assertWaiting(t, fixture, withdrawalID)
+	})
+	t.Run("native: a fee's worth left after the principal", func(t *testing.T) {
+		fixture := seedPreparationFixture(t)
+		withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+		fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1.01")
+		node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), native: big.NewInt(0)}
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+			func(worker *Worker) { cycle(t, worker, 2) })
+		assertWaiting(t, fixture, withdrawalID)
+	})
+}
+
+// A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
+func TestATreasuryTheEVMNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	covered := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// Readable, but its fee is native: it waits too, and is not marked as a treasury hold.
+	token := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
+	// The ledger cannot cover it, yet nothing is claimed while the treasury is unread.
+	uncovered := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "50")
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		nativeErr: errors.New("429 Too Many Requests")}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		// More cycles than max_attempts.
+		for index := 0; index < 12; index++ {
+			err := worker.ProcessNext(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "429 Too Many Requests") {
+				t.Fatalf("cycle %d = %v, want the node's error", index, err)
+			}
+		}
+		for _, id := range []uuid.UUID{covered, token, uncovered} {
+			if got := payoutState(t, fixture, id); got != "queued/0/-/0/0" {
+				t.Fatalf("status/attempts/last_error/intents/holds = %s, want queued/0/-/0/0: nothing may be claimed", got)
+			}
+		}
+		node.nativeErr = nil
+		cycle(t, worker, 1)
+	})
+	if got := payoutState(t, fixture, covered); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the covered payout once the node answers is %s, want broadcast/1", got)
+	}
+}
+
+// A contract whose balanceOf fails holds back its own payouts, not the native ones.
+func TestATokenTheEVMNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	native := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	token := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		tokenErr: errors.New("execution reverted")}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		for index := 0; index < 2; index++ {
+			err := worker.ProcessNext(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "execution reverted") {
+				t.Fatalf("cycle %d = %v, want the token read's error", index, err)
+			}
+		}
+	})
+	if got := payoutState(t, fixture, native); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the native payout is %s, want broadcast/1", got)
+	}
+	if got := payoutState(t, fixture, token); got != "queued/0/-/0/0" {
+		t.Fatalf("the unread token's payout is %s, want queued/0/-/0/0 (unclaimed, not marked)", got)
+	}
+}
+
+func TestAnIdleEVMCycleAsksTheNodeNothing(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	parkPayout(t, fixture, withdrawalID)
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+		func(worker *Worker) { cycle(t, worker, 1) })
+	if len(node.balanceReads) != 0 {
+		t.Fatalf("an idle cycle read the treasury %d times", len(node.balanceReads))
+	}
+}
+
+// One worker serves every EVM network: a node outage on one must not stall the others' payouts.
+func TestOneEVMNetworkWhoseTreasuryCannotBeReadDoesNotStallAnother(t *testing.T) {
+	down := seedPreparationFixture(t)
+	up := seedPreparationNetwork(t, down.db, "8454")
+	stalled := createPreparationWithdrawal(t, down, down.nativeAssetID, "1.0")
+	fundPreparationAccount(t, down, down.nativeAssetID, "5")
+	uncovered := createPreparationWithdrawal(t, down, down.nativeAssetID, "50")
+	paid := createPreparationWithdrawal(t, up, up.nativeAssetID, "1.0")
+	fundPreparationAccount(t, up, up.nativeAssetID, "5")
+	downNode := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		nativeErr: errors.New("503 Service Unavailable")}
+	upNode := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, down, map[uuid.UUID]NodeRPC{down.blockchainID: downNode, up.blockchainID: upNode},
+		func(worker *Worker) {
+			err := worker.ProcessNext(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "503 Service Unavailable") {
+				t.Fatalf("the cycle = %v, want the unread network's error", err)
+			}
+		})
+	for _, id := range []uuid.UUID{stalled, uncovered} {
+		if got := payoutState(t, down, id); got != "queued/0/-/0/0" {
+			t.Fatalf("a payout on the unread network is %s, want queued/0/-/0/0", got)
+		}
+	}
+	if got := payoutState(t, up, paid); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the readable network's payout is %s, want broadcast/1", got)
+	}
+}
+
+// Held back is not head of line: a younger payout the treasury can fund goes first.
+func TestAPayoutTheEVMTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	large := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	small := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "0.2")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// 0.2 ETH and the fee ceiling fit; the older 1.0 ETH and the ceiling do not.
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		native: big.NewInt(600_000_000_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+		func(worker *Worker) { cycle(t, worker, 2) })
+	assertWaiting(t, fixture, large)
+	if got := payoutState(t, fixture, small); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the younger payout is %s, want broadcast/1", got)
+	}
+}
+
+// The fence: the lane claims nothing while a payout is in flight, even when a stale balance covers it.
+func TestTwoEVMPayoutsThatFitAloneButNotTogetherAreNeverBothSigned(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// Either fits alone; the first is not yet on chain, so the node still shows its amount.
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+		native: big.NewInt(2*(oneEther+feeCeilingWei) - 1)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+		func(worker *Worker) { cycle(t, worker, 3) })
+	if got := payoutState(t, fixture, first); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the first payout is %s, want broadcast/1", got)
+	}
+	if got := payoutState(t, fixture, second); got != "queued/0/-/0/0" {
+		t.Fatalf("the second payout is %s while the first is in flight, want queued/0/-/0/0", got)
+	}
+	if len(node.sent) != 1 {
+		t.Fatalf("sent %d times, want only the first payout", len(node.sent))
+	}
+}

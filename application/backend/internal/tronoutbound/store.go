@@ -78,6 +78,8 @@ type SigningRequest struct {
 	// FeeLimitSun caps energy on a contract call; ignored for a native transfer.
 	FeeLimitSun int64
 	ProviderID  string
+	// The worker's pre-claim read; nil skips the treasury fence (direct callers only).
+	Treasury *TreasuryReading
 }
 
 func (s *Store) Claim(
@@ -86,11 +88,21 @@ func (s *Store) Claim(
 	networkIDs []uuid.UUID,
 	leaseDuration time.Duration,
 ) (*Execution, error) {
+	return s.claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{})
+}
+
+func (s *Store) claim(
+	ctx context.Context,
+	owner string,
+	networkIDs []uuid.UUID,
+	leaseDuration time.Duration,
+	options outbound.ClaimOptions,
+) (*Execution, error) {
 	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
 	var execution Execution
-	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{},
+	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, options,
 		func(tx *gorm.DB, lease Lease) error {
 			loaded, err := loadExecution(tx, lease)
 			if err != nil {
@@ -192,6 +204,12 @@ func (s *Store) PrepareSignedTransaction(
 			accounts, err := outbound.LockAccounts(tx, lease, execution.NativeChainAssetID)
 			if err != nil {
 				return outbound.Signed{}, err
+			}
+			if request.Treasury != nil {
+				if err := checkTreasury(tx, lease, *request.Treasury,
+					request.MaximumFeeSun, request.FeeLimitSun); err != nil {
+					return outbound.Signed{}, err
+				}
 			}
 			principalHold, feeHold, err := outbound.HoldsFor(
 				accounts, lease, principal, execution.NativeChainAssetID, maximumFee)

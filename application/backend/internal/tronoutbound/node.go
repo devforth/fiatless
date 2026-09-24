@@ -59,5 +59,3 @@ func (n *NodeRPC) BroadcastRaw(
 	// A definite refusal; only the node's code is kept, never its message.
 	return false, result.Code.String(), nil
 }
-
-var _ Node = (*NodeRPC)(nil)

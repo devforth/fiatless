@@ -1,0 +1,569 @@
+package tronoutbound
+
+import (
+	"context"
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/testutil"
+	tronaddress "fiatless/pkg/blockchains/tron/address"
+	api "fiatless/pkg/proto/tron/api"
+	core "fiatless/pkg/proto/tron/core"
+
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
+const (
+	treasuryMaximumFeeSun = 1_100_000
+	treasuryFeeLimitSun   = 15_000_000
+	// The adoption fixture's native payout: 2.5 TRX.
+	nativePayoutSun = 2_500_000
+	// seedTRC20Payout's payout: 7.5 tokens of six decimals.
+	tokenPayoutAtomic = 7_500_000
+	plentySun         = 1_000_000_000
+)
+
+type treasuryRead struct{ contract, holder string }
+
+type treasuryNode struct {
+	trx, tokens       int64
+	readErr, tokenErr error
+	reads             []treasuryRead
+	sent              int
+}
+
+func (n *treasuryNode) NowBlock(context.Context) (*api.BlockExtention, error) {
+	return &api.BlockExtention{
+		Blockid:     make([]byte, 32),
+		BlockHeader: &core.BlockHeader{RawData: &core.BlockHeaderRaw{Number: 7}},
+	}, nil
+}
+
+func (n *treasuryNode) BroadcastRaw(context.Context, []byte) (bool, string, error) {
+	n.sent++
+	return true, "SUCCESS", nil
+}
+
+func (n *treasuryNode) AccountBalanceAtHead(_ context.Context, address string) (*big.Int, error) {
+	n.reads = append(n.reads, treasuryRead{holder: address})
+	return big.NewInt(n.trx), n.readErr
+}
+
+func (n *treasuryNode) TRC20BalanceAtHead(_ context.Context, contract, holder string) (*big.Int, error) {
+	n.reads = append(n.reads, treasuryRead{contract: contract, holder: holder})
+	return big.NewInt(n.tokens), n.tokenErr
+}
+
+func (f adoptionFixture) treasuryWorker(t *testing.T, store *Store, node Node) *Worker {
+	t.Helper()
+	return f.treasuryWorkerAs(t, store, node, "tron-treasury")
+}
+
+func (f adoptionFixture) treasuryWorkerAs(t *testing.T, store *Store, node Node, owner string) *Worker {
+	t.Helper()
+	worker, err := NewWorker(store, node, f.signer, WorkerConfig{
+		Owner: owner, NetworkIDs: f.networks(),
+		LeaseDuration: 2 * time.Minute, ExpirationWindow: time.Minute,
+		MaximumFeeSun: big.NewInt(treasuryMaximumFeeSun), FeeLimitSun: treasuryFeeLimitSun,
+		RetryDelay: 0, ProviderID: "tron-node",
+	})
+	if err != nil {
+		t.Fatalf("build the treasury worker: %v", err)
+	}
+	return worker
+}
+
+// Runs the lane as the role it has in production; the fixture was seeded as the owner.
+func (f adoptionFixture) asRuntime(t *testing.T, node Node, run func(store *Store, worker *Worker)) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := NewStore(runtime)
+		if err != nil {
+			t.Fatalf("build the runtime store: %v", err)
+		}
+		run(store, f.treasuryWorker(t, store, node))
+	})
+}
+
+func (f adoptionFixture) cycle(t *testing.T, worker *Worker, cycles int) {
+	t.Helper()
+	for index := 0; index < cycles; index++ {
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("cycle %d: %v", index, err)
+		}
+	}
+}
+
+type trc20Payout struct {
+	assetID, withdrawalID uuid.UUID
+	contract              string
+}
+
+// A 7.5-token payout of a new TRC-20 asset whose ledger holds 1000.
+func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
+	t.Helper()
+	raw := make([]byte, 21)
+	raw[0] = 0x41
+	for index := 1; index < len(raw); index++ {
+		raw[index] = 0x33
+	}
+	contract, err := tronaddress.NewTronAddressFromBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payout := trc20Payout{
+		assetID:  provisioning.DeriveCanonicalAssetID(f.blockchainID, "tron:trc20:"+contract.String()),
+		contract: contract.String(),
+	}
+	coinID, accountID, auditID := uuid.New(), uuid.New(), uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO coins (id, code, name, symbol, is_active)
+		VALUES (?, ?, 'Tether', 'USDT', true)`, coinID, "usdt-"+f.blockchainID.String()[:8])
+	mustExec(t, f.db, `
+		INSERT INTO chain_assets (
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity,
+			registered_revision
+		) VALUES (?, ?, ?, ?, 'tron_trc20', 'atomic_integer', 6,
+			jsonb_build_object('contract_address', ?::text), 1)`,
+		payout.assetID, f.blockchainID, coinID, "tron:trc20:"+payout.contract, payout.contract)
+	mustExec(t, f.db, `
+		INSERT INTO chain_asset_states (
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
+			sweep_enabled, allowlist_revision, verified_position, verification
+		) VALUES (?, ?, 'active', true, true, false, 1, 0, '{"source":"test"}'::jsonb)`,
+		payout.assetID, f.blockchainID)
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+		VALUES (?, ?, ?, 'active', '{"tron_treasury_test":true}'::jsonb)`,
+		accountID, f.blockchainID, payout.assetID)
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (
+			id, actor_type, actor_id, action, target_type, target_id,
+			metadata, occurred_at, created_at
+		) VALUES (?, 'system', 'tron-treasury-test', 'tron.balance.seed',
+			'project_asset_account', ?, '{}'::jsonb, now(), now())`, auditID, accountID.String())
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
+			direction, amount, raw_amount, role, source_type, audit_event_id,
+			created_by, effective_at, created_at
+		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
+			'operator_adjustment', ?, 'tron-treasury-test', now(), now())`,
+		uuid.New(), accountID, f.blockchainID, payout.assetID, auditID)
+	payout.withdrawalID = f.seedPayout(t, payout.assetID, "7.5")
+	return payout
+}
+
+// Another payout to the fixture's destination, created after the fixture's own.
+func (f adoptionFixture) seedPayout(t *testing.T, assetID uuid.UUID, amount string) uuid.UUID {
+	t.Helper()
+	withdrawalID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, allowlist_revision,
+			source, amount, raw_amount, destination_type, destination_address,
+			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at
+		) SELECT ?, blockchain_id, ?, 1, 'treasury', ?::numeric, ?, 'address', destination_address,
+			'normal', 'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp()
+		    FROM withdrawals WHERE id = ?`,
+		withdrawalID, assetID, amount, amount, f.withdrawalID)
+	return withdrawalID
+}
+
+func (f adoptionFixture) park(t *testing.T, withdrawalID uuid.UUID) {
+	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour'
+		 WHERE id = ?`, withdrawalID)
+}
+
+// Brings the asset's posted ledger balance to exactly amount, as an operator adjustment would.
+func (f adoptionFixture) setLedger(t *testing.T, assetID uuid.UUID, amount string) {
+	t.Helper()
+	auditID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (
+			id, actor_type, actor_id, action, target_type, target_id,
+			metadata, occurred_at, created_at
+		) SELECT ?, 'system', 'tron-treasury-test', 'tron.balance.adjust',
+			'project_asset_account', id::text, '{}'::jsonb, now(), now()
+		  FROM project_asset_accounts WHERE chain_asset_id = ?`, auditID, assetID)
+	mustExec(t, f.db, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id,
+			direction, amount, raw_amount, role, source_type, audit_event_id,
+			created_by, effective_at, created_at
+		)
+		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id,
+		       'debit', posted.total - ?::numeric, (posted.total - ?::numeric)::text,
+		       'adjustment', 'operator_adjustment', ?, 'tron-treasury-test', now(), now()
+		  FROM project_asset_accounts AS account
+		 CROSS JOIN LATERAL (
+		       SELECT sum(CASE WHEN direction = 'credit' THEN amount ELSE -amount END) AS total
+		         FROM project_asset_postings WHERE project_asset_account_id = account.id) AS posted
+		 WHERE account.chain_asset_id = ?`, amount, amount, auditID, assetID)
+}
+
+func (f adoptionFixture) assertWaiting(t *testing.T, withdrawalID uuid.UUID) {
+	t.Helper()
+	if got, want := f.text(t, `
+		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') || '/' ||
+		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||
+		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE id = ?`, withdrawalID),
+		"queued/0/"+treasuryHeldBackCode+"/0/0"; got != want {
+		t.Fatalf("status/attempts/last_error/intents/holds = %s, want %s", got, want)
+	}
+}
+
+func (f adoptionFixture) assertPaid(t *testing.T, withdrawalID uuid.UUID, node *treasuryNode) {
+	t.Helper()
+	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		withdrawalID); got != "broadcast/1" {
+		t.Fatalf("status/attempts once fundable = %s, want broadcast/1", got)
+	}
+	if node.sent != 1 {
+		t.Fatalf("sent %d times once fundable, want 1", node.sent)
+	}
+}
+
+// Waits while one unit short, pays at exactly enough: the bound is inclusive.
+func (f adoptionFixture) waitsThenPays(
+	t *testing.T, withdrawalID uuid.UUID, node *treasuryNode, fund func(),
+) {
+	t.Helper()
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		f.cycle(t, worker, 3)
+		f.assertWaiting(t, withdrawalID)
+		if node.sent != 0 {
+			t.Fatalf("sent %d times while the treasury could not fund it", node.sent)
+		}
+		fund()
+		f.cycle(t, worker, 1)
+	})
+	f.assertPaid(t, withdrawalID, node)
+}
+
+func TestATRXPayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	// Not due, so unread: it must not be marked as waiting on the treasury.
+	token := f.seedTRC20Payout(t)
+	f.park(t, token.withdrawalID)
+	node := &treasuryNode{trx: nativePayoutSun + treasuryMaximumFeeSun - 1}
+	f.waitsThenPays(t, f.withdrawalID, node, func() { node.trx++ })
+	if got := f.text(t, `SELECT COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`,
+		token.withdrawalID); got != "-" {
+		t.Fatalf("a payout whose asset was never read is marked %q", got)
+	}
+}
+
+func TestATRC20PayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	payout := f.seedTRC20Payout(t)
+	f.park(t, f.withdrawalID)
+	node := &treasuryNode{trx: plentySun, tokens: tokenPayoutAtomic - 1}
+	f.waitsThenPays(t, payout.withdrawalID, node, func() { node.tokens++ })
+
+	// The token read asks the payout's contract about the treasury, never the other way round.
+	for _, read := range node.reads {
+		if read.holder != f.signer.Address() ||
+			(read.contract != "" && read.contract != payout.contract) {
+			t.Fatalf("read %+v, want the treasury %s at contract %s",
+				read, f.signer.Address(), payout.contract)
+		}
+	}
+	if !strings.Contains(fmtReads(node.reads), payout.contract) {
+		t.Fatalf("the token balance was never read: %s", fmtReads(node.reads))
+	}
+}
+
+// The treasury pays the fee in TRX, and a contract call may burn its fee limit in energy.
+func TestATRC20PayoutWaitsUntilTheTreasuryCanPayItsFee(t *testing.T) {
+	f := newAdoptionFixture(t)
+	payout := f.seedTRC20Payout(t)
+	f.park(t, f.withdrawalID)
+	node := &treasuryNode{
+		trx: treasuryMaximumFeeSun + treasuryFeeLimitSun - 1, tokens: tokenPayoutAtomic,
+	}
+	f.waitsThenPays(t, payout.withdrawalID, node, func() { node.trx++ })
+}
+
+func fmtReads(reads []treasuryRead) string {
+	var parts []string
+	for _, read := range reads {
+		parts = append(parts, read.contract+"@"+read.holder)
+	}
+	return strings.Join(parts, " ")
+}
+
+// C2: not held back; claimed and failed on its first attempt with nothing signed.
+func TestATronPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFundIt(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		seed func(t *testing.T, f adoptionFixture) uuid.UUID
+	}{
+		{"TRX: one sun short of the amount and the held fee", func(t *testing.T, f adoptionFixture) uuid.UUID {
+			f.setLedger(t, f.assetID, "3.599999")
+			return f.withdrawalID
+		}},
+		{"TRC-20: one unit short of the amount", func(t *testing.T, f adoptionFixture) uuid.UUID {
+			payout := f.seedTRC20Payout(t)
+			f.park(t, f.withdrawalID)
+			f.setLedger(t, payout.assetID, "7.499999")
+			return payout.withdrawalID
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			withdrawalID := test.seed(t, f)
+			node := &treasuryNode{}
+			f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
+			if got, want := f.text(t, `
+				SELECT status || '/' || attempt_count || '/' || COALESCE(failure_code, '-') || '/' ||
+				       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id)
+				  FROM withdrawals AS w WHERE id = ?`, withdrawalID),
+				"failed/1/insufficient_balance/0"; got != want {
+				t.Fatalf("status/attempts/failure/intents = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// A ledger that covers the payout exactly is covered: a stricter gate would release it to be signed.
+func TestTheTronGateIsNeverStricterThanTheReservation(t *testing.T) {
+	t.Run("TRX: amount plus the held fee", func(t *testing.T) {
+		f := newAdoptionFixture(t)
+		f.setLedger(t, f.assetID, "3.6")
+		node := &treasuryNode{}
+		f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 2) })
+		f.assertWaiting(t, f.withdrawalID)
+	})
+	t.Run("TRC-20: the amount, and the held fee in TRX", func(t *testing.T) {
+		f := newAdoptionFixture(t)
+		payout := f.seedTRC20Payout(t)
+		f.park(t, f.withdrawalID)
+		f.setLedger(t, payout.assetID, "7.5")
+		f.setLedger(t, f.assetID, "1.1")
+		node := &treasuryNode{}
+		f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 2) })
+		f.assertWaiting(t, payout.withdrawalID)
+	})
+}
+
+// A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
+func TestATreasuryTheTronNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	// Readable, but its fee is TRX: it waits too, and is not marked as a treasury hold.
+	token := f.seedTRC20Payout(t)
+	// The ledger cannot cover it, yet nothing is claimed while the treasury is unread.
+	uncovered := f.seedPayout(t, f.assetID, "500")
+	node := &treasuryNode{trx: plentySun, tokens: plentySun,
+		readErr: errors.New("rpc error: code = Unavailable")}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		// More cycles than max_attempts.
+		for cycle := 0; cycle < 12; cycle++ {
+			err := worker.ProcessNext(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "code = Unavailable") {
+				t.Fatalf("cycle %d = %v, want the node's error", cycle, err)
+			}
+		}
+		for _, id := range []uuid.UUID{f.withdrawalID, token.withdrawalID, uncovered} {
+			if got := f.text(t, `
+				SELECT status || '/' || attempt_count || '/' || lease_fencing_token || '/' ||
+				       COALESCE(last_error, '-')
+				  FROM withdrawals WHERE id = ?`, id); got != "queued/0/0/-" {
+				t.Fatalf("status/attempts/fence/last_error = %s, want queued/0/0/-: nothing may be claimed", got)
+			}
+		}
+		node.readErr = nil
+		f.cycle(t, worker, 1)
+	})
+	f.assertPaid(t, f.withdrawalID, node)
+}
+
+// A contract whose balanceOf fails holds back its own payouts, not the TRX ones.
+func TestATokenTheTronNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
+	f := newAdoptionFixture(t)
+	token := f.seedTRC20Payout(t)
+	node := &treasuryNode{trx: plentySun, tokens: plentySun,
+		tokenErr: errors.New("Tron constant call failed: REVERT opcode executed")}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := 0; cycle < 2; cycle++ {
+			err := worker.ProcessNext(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "REVERT opcode executed") {
+				t.Fatalf("cycle %d = %v, want the token read's error", cycle, err)
+			}
+		}
+	})
+	f.assertPaid(t, f.withdrawalID, node)
+	if got := f.text(t, `
+		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-')
+		  FROM withdrawals WHERE id = ?`, token.withdrawalID); got != "queued/0/-" {
+		t.Fatalf("the unread token's payout is %s, want queued/0/- (unclaimed, not marked)", got)
+	}
+}
+
+func TestAnIdleTronCycleAsksTheNodeNothing(t *testing.T) {
+	f := newAdoptionFixture(t)
+	f.park(t, f.withdrawalID)
+	node := &treasuryNode{trx: plentySun}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
+	if len(node.reads) != 0 {
+		t.Fatalf("an idle cycle read the treasury %d times", len(node.reads))
+	}
+}
+
+// The balance still shows what another payout will spend: its holds come off the headroom.
+func TestTwoTronPayoutsThatFitAloneButNotTogetherAreNeverBothSigned(t *testing.T) {
+	f := newAdoptionFixture(t)
+	second := f.seedPayout(t, f.assetID, "2.5")
+	const oneFits = nativePayoutSun + treasuryMaximumFeeSun
+	node := &treasuryNode{trx: 2*oneFits - 1}
+	f.asRuntime(t, node, func(store *Store, worker *Worker) {
+		f.cycle(t, worker, 2)
+		if got := f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "broadcast" {
+			t.Fatalf("the first payout is %s, want broadcast", got)
+		}
+		f.assertWaiting(t, second)
+
+		// The fence: a replica whose gate raced the first signing claims it anyway.
+		execution, err := store.Claim(context.Background(), "other-replica", f.networks(), time.Minute)
+		if err != nil {
+			t.Fatalf("claim ungated: %v", err)
+		}
+		if execution.Lease.WithdrawalID != second {
+			t.Fatalf("claimed %s, want the waiting payout %s", execution.Lease.WithdrawalID, second)
+		}
+		reference := make([]byte, 32)
+		_, err = store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer,
+			SigningRequest{
+				Reference: ReferenceBlock{Number: 7, ID: reference}, ExpirationAfter: time.Minute,
+				MaximumFeeSun: big.NewInt(treasuryMaximumFeeSun), FeeLimitSun: treasuryFeeLimitSun,
+				ProviderID: "tron-node",
+				Treasury: &TreasuryReading{Balances: map[uuid.UUID]*big.Int{
+					f.assetID: big.NewInt(2*oneFits - 1),
+				}},
+			})
+		if !errors.Is(err, ErrTreasuryUnderfunded) {
+			t.Fatalf("prepare = %v, want ErrTreasuryUnderfunded", err)
+		}
+	})
+	if got := f.scalar(t, `SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?`,
+		second); got != 0 {
+		t.Fatalf("the refused payout has %d signed intents, want 0", got)
+	}
+	if node.sent != 1 {
+		t.Fatalf("sent %d times, want only the first payout", node.sent)
+	}
+}
+
+func (f adoptionFixture) assertRaced(t *testing.T, when string) {
+	t.Helper()
+	if got, want := f.text(t, `
+		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') || '/' ||
+		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID),
+		"queued/1/"+treasuryHeldBackCode+"/0"; got != want {
+		t.Fatalf("the raced payout once %s is %s, want %s", when, got, want)
+	}
+}
+
+type racingNode struct {
+	treasuryNode
+	race func()
+}
+
+func (n *racingNode) NowBlock(ctx context.Context) (*api.BlockExtention, error) {
+	if race := n.race; race != nil {
+		n.race = nil
+		race()
+	}
+	return n.treasuryNode.NowBlock(ctx)
+}
+
+// The race the fence is for: another replica signs between this worker's gate and its signing.
+func TestAPayoutWhoseGateRacedAnotherReplicaIsReleasedByTheFence(t *testing.T) {
+	f := newAdoptionFixture(t)
+	second := f.seedPayout(t, f.assetID, "2.5")
+	const oneFits = nativePayoutSun + treasuryMaximumFeeSun
+	node := &racingNode{treasuryNode: treasuryNode{trx: 2*oneFits - 1}}
+	replicaNode := &treasuryNode{trx: 2*oneFits - 1}
+	var err error
+	f.asRuntime(t, node, func(store *Store, worker *Worker) {
+		replica := f.treasuryWorkerAs(t, store, replicaNode, "tron-replica")
+		node.race = func() {
+			if err := replica.ProcessNext(context.Background()); err != nil {
+				t.Errorf("the replica's cycle: %v", err)
+			}
+		}
+		err = worker.ProcessNext(context.Background())
+		if !errors.Is(err, ErrTreasuryUnderfunded) {
+			t.Fatalf("the raced cycle = %v, want ErrTreasuryUnderfunded", err)
+		}
+		// Named by the release itself: until its retry is due no idle cycle marks it.
+		f.assertRaced(t, "released")
+		// The next gate sees the replica's holds: it waits without another attempt.
+		f.cycle(t, worker, 1)
+	})
+	f.assertRaced(t, "held back")
+	if got := f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, second); got != "broadcast" {
+		t.Fatalf("the replica's payout is %s, want broadcast", got)
+	}
+	if node.sent != 0 || replicaNode.sent != 1 {
+		t.Fatalf("sent %d here and %d by the replica, want 0 and 1", node.sent, replicaNode.sent)
+	}
+}
+
+// Pins the gate against the sweep lane's table: a real hold needs a whole consolidation fixture.
+func (f adoptionFixture) holdSweepFee(t *testing.T, blockchainID uuid.UUID, sun int64, status string) {
+	t.Helper()
+	mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations DISABLE TRIGGER USER`)
+	for _, key := range []string{"account", "erc20_plan", "item", "native_asset", "native_plan", "settlement"} {
+		mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations
+			DROP CONSTRAINT IF EXISTS fk_evm_sweep_fee_reservations_`+key)
+	}
+	amount := decimal.NewFromInt(sun).Shift(-6).String()
+	released := status == "released"
+	mustExec(t, f.db, `
+		INSERT INTO evm_sweep_fee_reservations (
+			id, evm_sweep_item_id, blockchain_id, native_chain_asset_id, project_asset_account_id,
+			erc20_plan_id, plan_generation, amount, raw_amount, reservation_token, reserved_by,
+			status, release_reason_code, released_by, terminal_at
+		) VALUES (gen_random_uuid(), gen_random_uuid(), ?, ?, gen_random_uuid(),
+			gen_random_uuid(), 1, ?::numeric, ?, gen_random_uuid(), 'tron-sweep-test',
+			?, CASE WHEN ? THEN 'session_cancelled' END,
+			CASE WHEN ? THEN 'tron-sweep-test' END, CASE WHEN ? THEN now() END)`,
+		blockchainID, f.assetID, amount, amount, status, released, released, released)
+}
+
+// A two-leg TRC-20 consolidation's top-up leaves the treasury: its fee hold comes off the headroom.
+func TestATronConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
+	f := newAdoptionFixture(t)
+	const sweepFee = 7_000_000
+	f.holdSweepFee(t, f.blockchainID, sweepFee, "active")
+	// Neither spends this treasury's TRX.
+	f.holdSweepFee(t, f.blockchainID, plentySun, "released")
+	f.holdSweepFee(t, uuid.New(), plentySun, "active")
+	node := &treasuryNode{trx: nativePayoutSun + treasuryMaximumFeeSun + sweepFee - 1}
+	f.waitsThenPays(t, f.withdrawalID, node, func() { node.trx++ })
+}
+
+// Held back is not head of line: a younger payout the treasury can fund goes first.
+func TestAPayoutTheTronTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
+	f := newAdoptionFixture(t)
+	small := f.seedPayout(t, f.assetID, "0.5")
+	// 0.5 TRX and its fee fit; the older 2.5 TRX and its fee do not.
+	node := &treasuryNode{trx: 3_000_000}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 2) })
+	f.assertWaiting(t, f.withdrawalID)
+	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		small); got != "broadcast/1" {
+		t.Fatalf("the younger payout is %s, want broadcast/1", got)
+	}
+}
