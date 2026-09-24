@@ -21,6 +21,7 @@ import auditEventsResource from "./resources/audit_events.js";
 import adminRolesResource, { setPermissionCatalog } from "./resources/admin_roles.js";
 import { fileURLToPath } from "url";
 import path from "path";
+import { closeApiDocs } from "./api/closedRoutes.js";
 import { CONSOLE_STYLES } from "./theme.js";
 import { initInternalApi } from "./api/fiatless.js";
 import { initSweepsApi } from "./api/sweeps.js";
@@ -317,6 +318,7 @@ export const admin = new AdminForth({
 
 async function startAdminApp(): Promise<void> {
   const app = express();
+  closeApiDocs(app, CONSOLE_BASE_URL);
   app.use(express.json());
 
   initInternalApi(app, admin);
