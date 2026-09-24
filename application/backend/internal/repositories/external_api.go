@@ -959,7 +959,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		WalletID   uuid.UUID `gorm:"column:wallet_id"`
 		ExternalID string    `gorm:"column:external_id"`
 	}
-	// Customer payments, by transaction.confirmed's rule: positive, from a sender that is not ours.
+	// Customer payments, by transaction.confirmed's rule: positive, in a transaction no wallet of ours sent or pays in.
 	if err := s.db.WithContext(ctx).Raw(movement+`
 		SELECT movement.chain_transaction_id, wallet.id AS wallet_id, wallet.external_id,
 		       movement.chain_asset_id, SUM(movement.amount) AS amount

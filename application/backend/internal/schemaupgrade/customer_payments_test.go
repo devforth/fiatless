@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/sqlfrag"
 	"fiatless/internal/testutil"
 )
 
@@ -128,6 +129,10 @@ func TestCustomerPaymentsLeaveOutTheGatewaysOwnMoney(t *testing.T) {
 
 	treasuryCredit := f.transfer(t, treasury, "500000", payer)
 
+	// No sender, as on Bitcoin: only the treasury's own debit keeps the payout out.
+	payout := f.transfer(t, f.depositAddress, "250", "")
+	f.effectOn(t, payout, 1, "balance_delta", treasury, "-250.5")
+
 	rows := readPayments(t, f.db, f.blockchainID)
 	for _, excluded := range []struct {
 		what        string
@@ -136,6 +141,7 @@ func TestCustomerPaymentsLeaveOutTheGatewaysOwnMoney(t *testing.T) {
 		{"a treasury top-up (the sender is the treasury)", topUp.transactionID},
 		{"a sweep out of the deposit wallet", sweep.transactionID},
 		{"a credit to the treasury", treasuryCredit.transactionID},
+		{"a payout from the treasury into the deposit wallet", payout.transactionID},
 	} {
 		for _, row := range rows {
 			if row.ChainTransactionID == excluded.transaction.String() {
@@ -171,6 +177,26 @@ func TestCustomerPaymentsExcludeATreasurySenderInAnyCaseOnEIP155(t *testing.T) {
 	}
 	if rows[0].DepositAddress != deposit {
 		t.Errorf("deposit_address = %q, want the stored EIP-55 spelling %q", rows[0].DepositAddress, deposit)
+	}
+}
+
+// The console, transaction.* events and getTransaction apply one rule: a change to the fragment needs a migration.
+func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
+	view := strings.Join(strings.Fields(migrationFunction(t,
+		"42_our_own_spends_pay_no_customer.up.sql", "VIEW public.customer_payments AS", ";\n")), " ")
+	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment")), " ") + ";"
+	if !strings.HasSuffix(view, rule) {
+		t.Errorf("customer_payments does not end with sqlfrag.SentByOwnWallet:\nview: %s\nrule: %s", view, rule)
+	}
+}
+
+// prove-reversible cannot see this: its up-one re-applies version 42 before the dump.
+func TestVersionFortyTwosDownRestoresVersionThirtyFoursViewVerbatim(t *testing.T) {
+	installed := migrationFunction(t, "34_customer_payments_are_a_view.up.sql", "VIEW public.customer_payments AS", ";\n")
+	restored := migrationFunction(t, "42_our_own_spends_pay_no_customer.down.sql", "VIEW public.customer_payments AS", ";\n")
+	if installed != restored {
+		t.Errorf("version 42's down does not restore version 34's view verbatim.\ninstalled:\n%s\nrestored:\n%s",
+			installed, restored)
 	}
 }
 

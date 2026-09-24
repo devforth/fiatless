@@ -17,7 +17,7 @@ Payouts draw on one balance per asset, shared by the whole install. Read it with
 
 ## Send a payout
 
-Send `source: "treasury"`, an `asset_id`, a decimal-string `amount`, a `destination` and a `fee_policy`. Every payout leaves from the treasury.
+Send `source: "treasury"`, an `asset_id`, a decimal-string `amount`, a `destination` and a `fee_policy`. Every payout leaves from the treasury. A payout into one of your customers' addresses is not reported as a payment to them.
 
 | Network | `destination` |
 |---|---|

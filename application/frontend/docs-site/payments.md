@@ -8,27 +8,23 @@ No event is sent before `confirmed`. A payment that is `detected` or `confirming
 
 ## Handle an event
 
-Store each event once by its `id`. Events can arrive twice, late and out of order, so apply them by `canonicality_generation`, never by arrival.
+Store each event once by its `id`. Events can arrive twice, late and out of order, so apply them by `canonicality_generation` and then `occurred_at`, never by arrival.
 
-A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A `transaction.reverted` can arrive for a payment you never saw confirmed.
+A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A credit that posts late, such as a token listed after the payment, repeats `transaction.confirmed` for the same `canonicality_generation`. A `transaction.reverted` can arrive for a payment you never saw confirmed.
 
 Sweeps and EVM payouts send these events too. On other networks, follow a payout by its `withdrawal.*` events. Only a positive entry in `amounts` is money in.
 
 ## Credit a customer
 
-`wallets` lists the customers a transaction paid: each customer address that received money from outside your install, with its `wallet_id`, your `external_id` and what it received per asset, fee excluded. A transaction one of your own addresses sent pays no customer, so a sweep, a gas top-up or a payout from your treasury lists none.
+`wallets` lists the customers a transaction paid: each customer address that received money from outside your install, with its `wallet_id`, your `external_id` and what it received per asset, fee excluded. A transaction that takes money from one of your own addresses pays no customer. A sweep, a gas top-up or a payout from your treasury lists none.
 
-Set a credit, never add to it. Keep the amount you credited per `transaction_id`, `wallet_id` and `asset_id`, and the highest `canonicality_generation` you have applied per `transaction_id`. For each event:
+Set a credit, never add to it. Keep the amount you credited per `transaction_id`, `wallet_id` and `asset_id`, and the last event you applied per `transaction_id`. Apply one event per `transaction_id` at a time, under a row lock or a conditional update on what you stored. For each event:
 
-1. If its `canonicality_generation` is lower than the highest you applied, ignore it. Otherwise it becomes the highest.
+1. Skip it unless it is newer: a higher `canonicality_generation`, or the same one with a later `occurred_at`. It then becomes the last event you applied.
 2. On `transaction.confirmed`, set each amount to the one its `wallets` lists, and to 0 where it lists none.
 3. On `transaction.reverted`, set each amount to 0.
 
-A customer's balance is the sum of their amounts. Whatever order the events arrive in, it ends where the chain did.
-
-::: warning
-Bitcoin records no sender, so there a payout from your treasury into a customer address is listed as a payment to that customer.
-:::
+A customer's balance is the sum of their amounts. Applied this way, it ends where the chain did, whatever order the events arrive in.
 
 ## Amounts
 

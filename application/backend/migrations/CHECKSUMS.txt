@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 41 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 42 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 42.
+# NEXT repair starts at version 43.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -144,6 +144,8 @@ a45210e1e920793250a8d5397b05ba0bd90cf692e0adf5b5e545d2ff7b0f4e71  40_treasury_cu
 75db3f370b06f5ca6e10114036cf2493097f9b141300b6478e18ff4a4f8c9568  40_treasury_custody_and_the_count.up.sql
 63871fdcb55ddbc2a0f9c48f4ff91297eb56bebd8509193abb43c122349f04ee  41_staked_trx_and_a_count_of_zero.down.sql
 1ad8db0ea9ae4b32a35a1652e3d2ef3b7f4a412c5aab7a7e90f3a7e9bc1e16ff  41_staked_trx_and_a_count_of_zero.up.sql
+8b22a274ebbc553c2705a342965a64c7a74c22ef4a52ce311f00f2533437a42b  42_our_own_spends_pay_no_customer.down.sql
+a52bbf083239bf64db17ec1fd9897a7b15201386e9439938adf80e44f7149d7d  42_our_own_spends_pay_no_customer.up.sql
 28712fee07a347940736c9b3dbf6a954980e6d27b05fba160763acd11cdb77b5  3_ledger_confirmations_reorg_outbox.down.sql
 dee9765ec9994df564a594493a3cae59c9a4eaf4e2af38e2744ec2ef002718c1  3_ledger_confirmations_reorg_outbox.up.sql
 ba20d35e1696caf8f528f2a2bca8020df68c4cee16fdb2fce2f0e486da1f8540  4_withdrawals_signing_outbound_state.down.sql

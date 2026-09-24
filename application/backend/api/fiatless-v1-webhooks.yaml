@@ -324,7 +324,7 @@ webhooks:
   transaction.confirmed:
     post:
       summary: Payment confirmed
-      description: The transaction met its network's confirmation policy; a reorganisation can still revert it.
+      description: The transaction met its network's confirmation policy; a reorganisation can still revert it. A customer credit that posts later repeats it with the same canonicality_generation.
       requestBody:
         required: true
         content:
@@ -932,17 +932,19 @@ components:
             $ref: '#/components/schemas/EventAmount'
           description: >-
             The signed change to the install's funds per asset, network fee excluded, as getTransaction
-            reports it. Negative is money leaving the install. Absent when nothing the install owns moved.
+            reports it. Negative is money leaving the install. Absent when nothing the install owns moved. A
+            repeated confirmation states it whole again.
         wallets:
           type: array
           items:
             $ref: '#/components/schemas/EventWallet'
           description: >-
             The customers the transaction paid, sorted by wallet_id: each customer address that received money
-            from outside the install, with what it received per asset. A transaction one of the install's own
-            addresses sent pays no customer: a sweep, a gas top-up, or a payout from the treasury. Bitcoin records
-            no sender, so there a payout into a customer address is listed. transaction.reverted repeats the list of
-            the confirmation it undoes. Absent when the transaction paid no customer.
+            from outside the install, with what it received per asset. A transaction that takes money from one of
+            the install's own addresses pays no customer: a sweep, a gas top-up, or a payout from the treasury. A
+            repeated transaction.confirmed lists every customer again, so set each credit and never add to it.
+            transaction.reverted names every customer its generation's confirmations named. Absent when the
+            transaction paid no customer.
         inclusion_block_hash:
           type: string
           minLength: 1
@@ -954,7 +956,9 @@ components:
         canonicality_generation:
           type: integer
           minimum: 1
-          description: Counts the transaction's moves into confirmed or reverted, so each one is a new event.
+          description: >-
+            Counts the transaction's moves into confirmed or reverted. A repeated confirmation keeps its
+            generation, so order events by canonicality_generation and then occurred_at.
         reorg_generation:
           type: integer
           minimum: 1

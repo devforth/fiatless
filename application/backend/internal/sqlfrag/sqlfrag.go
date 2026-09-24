@@ -16,20 +16,30 @@ const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.halt_reason IS NULL
 	AND checkpoint.last_error IS NULL`
 
-// customer_payments' sender rule (migration 34), which this must match: one of the network's own wallets sent it.
-// Split from the view's CASE so the exact arm is an index probe; eip155's lower() arm still scans the wallets.
+// customer_payments' rule (migration 42), which this must match: one of the network's own wallets sent it or pays in it.
+// Each arm is an index probe; eip155's lower() arms use idx_wallets_lower_address.
 func SentByOwnWallet(transaction string) string {
+	return `(` + ownWallet(transaction, transaction+`.sender_address`) + `
+		OR EXISTS (
+			SELECT 1 FROM chain_events AS spent_event
+			  JOIN chain_effects AS spent
+			    ON spent.event_id = spent_event.id AND spent.blockchain_id = spent_event.blockchain_id
+			 WHERE spent_event.chain_transaction_id = ` + transaction + `.id AND spent.amount < 0
+			   AND ` + ownWallet(transaction, `spent.address`) + `))`
+}
+
+func ownWallet(transaction, address string) string {
 	return `(EXISTS (
 			SELECT 1 FROM wallets AS own JOIN wallet_meta AS meta ON meta.id = own.meta_id
 			 WHERE meta.blockchain_id = ` + transaction + `.blockchain_id
-			   AND own.address = ` + transaction + `.sender_address)
+			   AND own.address = ` + address + `)
 		OR (EXISTS (
 			SELECT 1 FROM chain_runtime_identities AS runtime
 			 WHERE runtime.blockchain_id = ` + transaction + `.blockchain_id AND runtime.namespace = 'eip155')
 		AND EXISTS (
 			SELECT 1 FROM wallets AS own JOIN wallet_meta AS meta ON meta.id = own.meta_id
 			 WHERE meta.blockchain_id = ` + transaction + `.blockchain_id
-			   AND lower(own.address) = lower(` + transaction + `.sender_address))))`
+			   AND lower(own.address) = lower(` + address + `))))`
 }
 
 // nowExpr stays a parameter: CURRENT_TIMESTAMP and clock_timestamp() differ inside a transaction.

@@ -2,11 +2,16 @@
 package confirmationworker
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -312,10 +317,7 @@ func (p *Processor) advanceTx(
 	if err := p.resolveOutboundCanonicalReorg(ctx, tx, transaction, now); err != nil {
 		return err
 	}
-	if err := p.resolveSweepCanonicalReorg(ctx, tx, transaction, now); err != nil {
-		return err
-	}
-	return p.appendStatusOutbox(tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
+	return p.resolveSweepCanonicalReorg(ctx, tx, transaction, now)
 }
 
 func confirmationUpdates(
@@ -624,7 +626,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 			return err
 		}
 	}
-	// A link that arrived after confirmation must still be notified; the outbox deduplicates per transaction, status and scope.
+	// Announces the confirmation, or repeats it when a late link or late event changed what it announced.
 	return p.appendStatusOutbox(
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
 }
@@ -807,6 +809,13 @@ func (p *Processor) appendStatusOutbox(
 	if wallets != nil {
 		payload["wallets"] = wallets
 	}
+	if status == models.ChainTransactionStateConfirmed {
+		repeat, announce, err := confirmationRepeat(tx, transaction.ID, payload["canonicality_generation"], wallets)
+		if err != nil || !announce {
+			return err
+		}
+		scope += repeat
+	}
 	payloadBytes, _ := json.Marshal(payload)
 	record := models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: "chain-transaction:" + transaction.ID.String() + ":" + string(status) + ":" + scope,
@@ -825,30 +834,56 @@ type statusOutboxWallet struct {
 	Amounts    []map[string]string `json:"amounts"`
 }
 
-// Customer payments: the ledger's deposit-wallet branch, fee excluded, positive, from a sender that is not ours.
-// A revert repeats its generation's confirmation.
+// A late credit repeats the generation's confirmation, keyed by the customers it names; named ones are not repeated.
+func confirmationRepeat(
+	tx *gorm.DB, transactionID uuid.UUID, generation any, wallets json.RawMessage,
+) (string, bool, error) {
+	var named *string
+	if wallets != nil {
+		named = new(string(wallets))
+	}
+	var announced struct {
+		Count int64 `gorm:"column:count"`
+		Same  bool  `gorm:"column:same"`
+	}
+	if err := tx.Raw(`
+		SELECT count(*) AS count, COALESCE(bool_or(payload->'wallets' IS NOT DISTINCT FROM ?::jsonb), false) AS same
+		  FROM outbox_events
+		 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = 'transaction.confirmed'
+		   AND payload->'canonicality_generation' = to_jsonb(?::bigint)
+	`, named, transactionID.String(), generation).Scan(&announced).Error; err != nil {
+		return "", false, fmt.Errorf("load the generation's confirmations: %w", err)
+	}
+	if announced.Count == 0 {
+		return "", true, nil
+	}
+	if announced.Same {
+		return "", false, nil
+	}
+	digest := sha256.Sum256(wallets)
+	return ":" + hex.EncodeToString(digest[:]), true, nil
+}
+
+// Customer payments: the ledger's deposit-wallet branch, fee excluded, positive, in a transaction no wallet of ours
+// sent or pays in. A revert names every customer its generation's confirmations named.
 func statusOutboxWallets(
 	tx *gorm.DB, transactionID uuid.UUID, status models.ChainTransactionState,
 ) (json.RawMessage, error) {
 	if status == models.ChainTransactionStateReverted {
-		var confirmed struct {
-			Wallets *string `gorm:"column:wallets"`
-		}
+		var lists []string
 		if err := tx.Raw(`
-			SELECT confirmed.payload->'wallets' AS wallets
+			SELECT COALESCE(confirmed.payload->'wallets', '[]')::text
 			  FROM outbox_events AS confirmed
 			 WHERE confirmed.aggregate_type = 'chain_transaction'
 			   AND confirmed.aggregate_id = ?
 			   AND confirmed.event_type = 'transaction.confirmed'
 			   AND confirmed.payload->'canonicality_generation' = (
 			       SELECT to_jsonb(canonicality_generation - 1) FROM chain_transactions WHERE id = ?)
-		`, transactionID.String(), transactionID).Scan(&confirmed).Error; err != nil {
-			return nil, fmt.Errorf("load the reverted confirmation's wallets: %w", err)
+			 ORDER BY confirmed.occurred_at, confirmed.id
+		`, transactionID.String(), transactionID).Scan(&lists).Error; err != nil {
+			return nil, fmt.Errorf("load the reverted confirmations' wallets: %w", err)
 		}
-		if confirmed.Wallets == nil {
-			return nil, nil
-		}
-		return json.RawMessage(*confirmed.Wallets), nil
+		return walletUnion(lists)
 	}
 	var rows []struct {
 		WalletID     uuid.UUID `gorm:"column:wallet_id"`
@@ -895,6 +930,39 @@ func statusOutboxWallets(
 		return nil, nil
 	}
 	return json.Marshal(wallets)
+}
+
+// Every customer and asset the lists name, each with its amount in the newest list naming it; lists come oldest first.
+func walletUnion(lists []string) (json.RawMessage, error) {
+	type credit struct{ wallet, asset string }
+	amounts := map[credit]string{}
+	references := map[string]string{}
+	for _, list := range lists {
+		var wallets []statusOutboxWallet
+		if err := json.Unmarshal([]byte(list), &wallets); err != nil {
+			return nil, fmt.Errorf("decode a confirmation's wallets: %w", err)
+		}
+		for _, wallet := range wallets {
+			references[wallet.WalletID] = wallet.ExternalID
+			for _, amount := range wallet.Amounts {
+				amounts[credit{wallet.WalletID, amount["asset_id"]}] = amount["amount"]
+			}
+		}
+	}
+	if len(amounts) == 0 {
+		return nil, nil
+	}
+	var union []statusOutboxWallet
+	for _, key := range slices.SortedFunc(maps.Keys(amounts), func(a, b credit) int {
+		return cmp.Or(strings.Compare(a.wallet, b.wallet), strings.Compare(a.asset, b.asset))
+	}) {
+		if last := len(union) - 1; last < 0 || union[last].WalletID != key.wallet {
+			union = append(union, statusOutboxWallet{WalletID: key.wallet, ExternalID: references[key.wallet]})
+		}
+		wallet := &union[len(union)-1]
+		wallet.Amounts = append(wallet.Amounts, map[string]string{"asset_id": key.asset, "amount": amounts[key]})
+	}
+	return json.Marshal(union)
 }
 
 func statusOutboxScope(

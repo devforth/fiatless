@@ -2097,10 +2097,9 @@ components:
           description: >-
             The customers this transaction paid: one entry per customer address
             that received money from outside your install, sorted by
-            `wallet_id`. A transaction one of your own addresses sent pays no
-            customer, even where it credits a customer address: a sweep, a gas
-            top-up, or a payout from your treasury. Bitcoin records no sender,
-            so there a payout into a customer address is listed as a payment.
+            `wallet_id`. A transaction that takes money from one of your own
+            addresses pays no customer, even where it credits a customer
+            address: a sweep, a gas top-up, or a payout from your treasury.
             Empty when the transaction paid no customer, and once it is
             reverted.
           items:
