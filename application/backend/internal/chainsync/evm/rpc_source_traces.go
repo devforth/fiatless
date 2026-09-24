@@ -63,7 +63,8 @@ func (s *RPCSource) blockInternalTransfers(
 	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
 ) ([][]InternalTransfer, error) {
 	raw, ok := s.rpc.(RawRPC)
-	if !ok {
+	// No transactions, no internal transfers; some nodes hang tracing such a block.
+	if !ok || len(block.transactions) == 0 {
 		return nil, nil
 	}
 	switch mode := s.currentTraceMode(); mode {

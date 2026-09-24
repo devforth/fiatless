@@ -262,6 +262,32 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 	})
 }
 
+// Sepolia 11,761,117 is empty, and a public node timed out tracing it for 33 hours.
+func TestAnEmptyBlockIsNeverTraced(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	rpc := rawFixtureRPC(t, fixture)
+	var block map[string]any
+	if err := json.Unmarshal(rpc.results["eth_getBlockByNumber 0x32"], &block); err != nil {
+		t.Fatal(err)
+	}
+	block["transactions"] = []any{}
+	rpc.set(t, "eth_getBlockByNumber 0x32", block)
+	rpc.set(t, "eth_getBlockReceipts "+fixture.block.Hash().Hex(), []any{})
+	rpc.errs["debug_traceBlockByNumber 0x32"] = errors.New("execution timeout")
+	rpc.errs["trace_block 0x32"] = errors.New("execution timeout")
+
+	envelope, err := sourceWith(t, rpc, fixture.chainID, nil).Block(context.Background(), 50)
+	if err != nil {
+		t.Fatalf("empty block: %v", err)
+	}
+	if len(envelope.Observations) != 0 || envelope.Hash == "" {
+		t.Fatalf("envelope = %#v, want the block with no observations", envelope)
+	}
+	if rpc.count("debug_traceBlockByNumber") != 0 || rpc.count("trace_block") != 0 {
+		t.Fatalf("calls = %v: an empty block needs no trace", rpc.calls)
+	}
+}
+
 func TestTraceParsersRefuseTracesThatDoNotMatchTheBlock(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	callTracer, parity, want := syntheticTraces(fixture)
