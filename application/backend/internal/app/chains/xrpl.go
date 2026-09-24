@@ -53,6 +53,7 @@ type xrplChain struct {
 
 	bundle           *xrplruntime.Bundle
 	withdrawalWorker *xrploutbound.Worker
+	reserveObserver  *xrploutbound.ReserveObserver
 	sweepWorker      *evmsweep.XRPLSweepWorker
 
 	sweepAssetKeys []string
@@ -115,6 +116,14 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("compose XRPL withdrawal worker: %w", err)
 	}
 	c.withdrawalWorker = worker
+	// The payout lane reads the treasury itself; without it, mainnet included, a read-only observer does.
+	if worker == nil {
+		observer, err := c.buildReserveObserver(bundle.NetworkID(), signer.MainAddress)
+		if err != nil {
+			return fmt.Errorf("compose the XRPL treasury reserve observer: %w", err)
+		}
+		c.reserveObserver = observer
+	}
 	sweeper, err := c.buildSweepWorker(bundle.NetworkID(), bundle.ActivationHook())
 	if err != nil {
 		return fmt.Errorf("compose XRPL consolidation worker: %w", err)
@@ -204,6 +213,24 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 		return nil, err
 	}
 	return xrploutbound.NewWorker(store, node, signer, c.cfg.Outbound.WorkerConfig(networkID))
+}
+
+// Own client: reads here must not queue behind the scanner's.
+func (c *xrplChain) buildReserveObserver(
+	networkID uuid.UUID, treasury string,
+) (*xrploutbound.ReserveObserver, error) {
+	store, err := xrploutbound.NewStore(c.deps.DB)
+	if err != nil {
+		return nil, err
+	}
+	node, err := xrploutbound.NewNodeRPC(c.cfg.NodeUrl, &http.Client{
+		Timeout:   xrplNodeTimeout,
+		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return xrploutbound.NewReserveObserver(store, node, treasury, []uuid.UUID{networkID})
 }
 
 func (c *xrplChain) buildSweepWorker(
@@ -315,6 +342,9 @@ func (c *xrplChain) Tasks() []tasks.Task {
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}
+	if c.reserveObserver != nil {
+		out = append(out, c.reserveObserver.Task())
+	}
 	if c.sweepWorker != nil {
 		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
 	}
@@ -397,6 +427,9 @@ func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
 	}
 	if c.withdrawalWorker != nil {
 		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
+	}
+	if c.reserveObserver != nil {
+		expected = append(expected, xrploutbound.ReserveObserverTaskName)
 	}
 	if c.sweepWorker != nil {
 		expected = append(expected, c.sweepWorker.TaskNames(c.cfg.Sweep)...)

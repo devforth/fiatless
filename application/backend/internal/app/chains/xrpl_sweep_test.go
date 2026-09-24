@@ -187,6 +187,14 @@ func xrplSweepTestNode(t *testing.T) string {
 
 func xrplTestNodeReporting(t *testing.T, info map[string]any) string {
 	t.Helper()
+	return xrplTestNodeAnswering(t, info, nil)
+}
+
+// answer serves a method first; false leaves it to the chain's own fixtures.
+func xrplTestNodeAnswering(
+	t *testing.T, info map[string]any, answer func(method string) (any, bool),
+) string {
+	t.Helper()
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Method string           `json:"method"`
@@ -194,6 +202,12 @@ func xrplTestNodeReporting(t *testing.T, info map[string]any) string {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		w.Header().Set("Content-Type", "application/json")
+		if answer != nil {
+			if reply, ok := answer(request.Method); ok {
+				_ = json.NewEncoder(w).Encode(reply)
+				return
+			}
+		}
 		switch request.Method {
 		case "server_info":
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{

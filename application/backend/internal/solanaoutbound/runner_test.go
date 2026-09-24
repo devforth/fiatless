@@ -21,6 +21,11 @@ func (n *fakeNode) Treasury(context.Context, string) (TreasuryBalance, error) {
 	return fundedTreasury, nil
 }
 
+// Funded, as its treasury is.
+func (n *fakeNode) TokenBalance(context.Context, string, string) (uint64, error) {
+	return 1_000_000_000_000, nil
+}
+
 func (n *fakeNode) Window(context.Context) (BlockhashWindow, error) {
 	return BlockhashWindow{}, errors.New("recovery must not take a blockhash")
 }

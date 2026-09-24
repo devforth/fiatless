@@ -32,13 +32,19 @@ type treasuryNode struct {
 	treasury TreasuryBalance
 	readErr  error
 	rent     int64
-	reads    int
-	sent     int
+	// The treasury's balance of every mint, atomic.
+	tokens uint64
+	reads  int
+	sent   int
 }
 
 func (n *treasuryNode) Treasury(context.Context, string) (TreasuryBalance, error) {
 	n.reads++
 	return n.treasury, n.readErr
+}
+
+func (n *treasuryNode) TokenBalance(context.Context, string, string) (uint64, error) {
+	return n.tokens, nil
 }
 
 func (n *treasuryNode) Window(context.Context) (BlockhashWindow, error) {
@@ -134,7 +140,8 @@ func TestATokenPayoutWaitsUntilTheTreasuryCanPayTheFeeAndTheAccountRent(t *testi
 	f := newSPLFixture(t)
 	treasury := fundedTreasury
 	treasury.Lamports = uint64(testFee+treasuryRentExemptLamports+destinationRentLamports) - 1
-	f.waitsThenPays(t, &treasuryNode{treasury: treasury, rent: destinationRentLamports})
+	// Exactly the 2.5 tokens at 6 decimals: only the SOL is short.
+	f.waitsThenPays(t, &treasuryNode{treasury: treasury, rent: destinationRentLamports, tokens: 2_500_000})
 }
 
 // Another payout's holds are lamports the balance still shows but will not have.

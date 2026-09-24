@@ -618,36 +618,30 @@ func (f *outboundFixture) worker(t *testing.T, node Node, fees FeeSource) *Worke
 }
 
 func TestAFailedSigningReleasesTheClaim(t *testing.T) {
-	for name, setup := range map[string]struct {
-		fees  *stubFees
-		funds int64
-	}{
-		"no usable fee estimate": {fees: &stubFees{err: errors.New("no estimate")}, funds: 900_000},
-		// Exactly the payment: past the claim gate, refused by signing.
-		"treasury cannot fund it": {fees: &stubFees{rate: 10}, funds: 500_000},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, setup.funds)
-			worker := f.worker(t, &stubNode{outcome: SendAccepted}, setup.fees)
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	// Past the gate, refused by selection: 100 sat is below a taproot output's dust limit.
+	mustExec(t, f.db, `
+		UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour' WHERE id = ?`,
+		f.withdrawalID)
+	f.withdrawalID = f.seedWithdrawal(t, "0.000001")
+	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 
-			// Logged, not fatal: insufficient funds is a wait. The release is what is asserted.
-			if err := worker.ProcessNext(context.Background()); err != nil {
-				t.Logf("ProcessNext reported: %v", err)
-			}
-
-			if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-				f.withdrawalID); got != "queued" {
-				t.Fatalf("withdrawal is %s after a failed signing, want queued", got)
-			}
-			mustExec(t, f.db, `
-				UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
-				f.withdrawalID)
-			if _, err := f.store.Claim(context.Background(), "worker-2",
-				[]uuid.UUID{f.blockchainID}, time.Minute); err != nil {
-				t.Fatalf("the released withdrawal could not be re-claimed: %v", err)
-			}
-		})
+	err := worker.ProcessNext(context.Background())
+	if !errors.Is(err, bitcoinutxo.ErrDustPayment) {
+		t.Fatalf("ProcessNext = %v, want the selector's refusal", err)
+	}
+	if got := f.scalar(t, `
+		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "queued/1/signing_failed" {
+		t.Fatalf("withdrawal is %s after a failed signing, want queued/1/signing_failed", got)
+	}
+	mustExec(t, f.db, `
+		UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
+		f.withdrawalID)
+	if _, err := f.store.Claim(context.Background(), "worker-2",
+		[]uuid.UUID{f.blockchainID}, time.Minute); err != nil {
+		t.Fatalf("the released withdrawal could not be re-claimed: %v", err)
 	}
 }
 

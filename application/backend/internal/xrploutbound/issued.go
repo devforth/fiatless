@@ -15,6 +15,9 @@ var ErrTrustLineRefused = errors.New("XRPL issued currency cannot be paid")
 // Separate from ErrTrustLineRefused: the fix is XRP, not the trust line.
 var ErrReserveUnmet = errors.New("XRPL account cannot fund the transaction above its reserve")
 
+// The treasury's own line holds too little of the currency: the fix is funding it, and the payout waits for that.
+var ErrIssuedFundsUnmet = errors.New("XRPL treasury line cannot fund the issued amount")
+
 // The codes xrpl_trust_line_refusal returns.
 const (
 	RefusalNotProvisioned      = "trust_line_is_not_provisioned"
@@ -70,6 +73,10 @@ func refuseTrustLine(
 	}
 	if refusal == nil {
 		return nil
+	}
+	if *refusal == RefusalBalanceInsufficient {
+		return fmt.Errorf("%w: %w: %s %s: %s",
+			ErrTrustLineRefused, ErrIssuedFundsUnmet, role, address, *refusal)
 	}
 	return fmt.Errorf("%w: %s %s: %s",
 		ErrTrustLineRefused, role, address, *refusal)

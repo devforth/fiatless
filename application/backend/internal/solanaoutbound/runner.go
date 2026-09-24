@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 
 type Node interface {
 	Treasury(ctx context.Context, address string) (TreasuryBalance, error)
+	TokenBalance(ctx context.Context, owner, mint string) (uint64, error)
 	Window(ctx context.Context) (BlockhashWindow, error)
 	BlockHeight(ctx context.Context) (uint64, error)
 	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
@@ -61,17 +63,19 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if err != nil || !due {
 		return err
 	}
-	// Before the claim, so the gate holds back what this balance cannot fund.
+	// Before the claim, so the gate holds back what these balances cannot fund.
 	treasury, err := w.node.Treasury(ctx, w.signer.Address())
 	if err != nil {
 		// Unclaimed: a claim spends an attempt, and an unanswered read is not a delivery.
 		return err
 	}
+	if treasury.Tokens, err = w.treasuryTokens(ctx); err != nil {
+		return err
+	}
 	execution, err := w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
 		w.config.LeaseDuration, treasury, w.config.FeeLamports)
 	if errors.Is(err, ErrNoWork) {
-		return w.store.markTreasuryHeldBack(
-			ctx, w.config.NetworkIDs, treasury, w.config.FeeLamports)
+		return w.store.markHeldBack(ctx, w.config.NetworkIDs, treasury, w.config.FeeLamports)
 	}
 	if err != nil {
 		return err
@@ -115,13 +119,37 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
 		code := "signing_failed"
-		if errors.Is(err, ErrTreasuryRentFloor) {
+		switch {
+		case errors.Is(err, ErrTreasuryRentFloor):
 			code = treasuryHeldBackCode
+		case errors.Is(err, ErrTreasuryTokensShort):
+			code = fundsHeldBackCode
 		}
 		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.node.Send)
 	return err
+}
+
+// The treasury's account for every mint a due payout sends; a mint that will not parse stays unread, so held back.
+func (w *Worker) treasuryTokens(ctx context.Context) (map[uuid.UUID]uint64, error) {
+	due, err := w.store.dueSPLAssets(ctx, w.config.NetworkIDs)
+	if err != nil {
+		return nil, err
+	}
+	tokens := make(map[uuid.UUID]uint64, len(due))
+	for _, asset := range due {
+		mint, err := chainsolana.NormalizeAddress(asset.Mint)
+		if err != nil {
+			continue
+		}
+		balance, err := w.node.TokenBalance(ctx, w.signer.Address(), mint)
+		if err != nil {
+			return nil, fmt.Errorf("read the Solana treasury's %s balance: %w", mint, err)
+		}
+		tokens[asset.ChainAssetID] = balance
+	}
+	return tokens, nil
 }
 
 // Adoption runs first: a landed transaction is resolved by its hash, never by a timeout.

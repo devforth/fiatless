@@ -31,10 +31,6 @@ func (s *Store) PrepareSignedTransaction(
 		return PreparedTransaction{}, fmt.Errorf(
 			"%w: a positive fee is required", ErrInvalidStore)
 	}
-	if request.Account.Sequence == 0 || request.Account.ValidatedLedger == 0 {
-		return PreparedTransaction{}, fmt.Errorf(
-			"%w: account state is incomplete", ErrInvalidStore)
-	}
 
 	var (
 		sequence   uint32
@@ -49,6 +45,10 @@ func (s *Store) PrepareSignedTransaction(
 		ReleasePriorHoldsReason: "resigned_at_the_same_account_sequence",
 		ProviderID:              request.ProviderID,
 	}, func(tx *gorm.DB, _ time.Time) (outbound.Signed, error) {
+		// After the ledger check: an unfunded treasury has no state, and the ledger's refusal must name itself.
+		if request.Account.Sequence == 0 || request.Account.ValidatedLedger == 0 {
+			return outbound.Signed{}, fmt.Errorf("%w: account state is incomplete", ErrInvalidStore)
+		}
 		execution, err := loadExecution(tx, lease)
 		if err != nil {
 			return outbound.Signed{}, err

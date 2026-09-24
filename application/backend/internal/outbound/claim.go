@@ -237,7 +237,17 @@ func (s *Store) ReleaseUnsignedClaim(
 	})
 }
 
-// Refuses while this fence has a signed intent. Releases no hold: holds, intent and attempt commit together.
+// Each family's proof that nothing a withdrawal signed can land; Bitcoin has none, so its holds wait for an operator.
+var absenceProofs = map[string]string{
+	"xrpl":   "xrpl_signed_send_is_provably_absent",
+	"solana": "solana_signed_send_is_provably_absent",
+	"tron":   "tron_signed_send_is_provably_absent",
+}
+
+// Waits out a send an earlier fence signed; retrying sooner only spends attempts.
+const unprovenSendRetryDelay = time.Minute
+
+// Refuses while this fence has signed; an earlier fence's holds go only once its send is proven absent.
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {
 	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil {
 		return ErrInvalidStore
@@ -256,6 +266,30 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 		}
 		if intents > 0 {
 			return ErrClaimSigned
+		}
+		proof := "false"
+		if function, ok := absenceProofs[s.lane.Protocol]; ok {
+			proof = function + "(withdrawal.id, withdrawal.blockchain_id)"
+		}
+		var held struct {
+			Holding bool `gorm:"column:holding"`
+			Absent  bool `gorm:"column:absent"`
+		}
+		if err := tx.Raw(`
+			SELECT EXISTS (SELECT 1 FROM withdrawal_reservations AS hold
+			                WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active') AS holding,
+			       `+proof+` AS absent
+			  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
+		`, lease.WithdrawalID).Scan(&held).Error; err != nil {
+			return fmt.Errorf("read the %s withdrawal's earlier sends: %w", s.lane.Name, err)
+		}
+		if held.Holding && !held.Absent {
+			return s.releaseClaim(tx, lease, unprovenSendRetryDelay, code)
+		}
+		if held.Holding {
+			if err := ReleaseHolds(tx, lease.WithdrawalID, lease.Owner, code); err != nil {
+				return err
+			}
 		}
 		result := tx.Exec(`
 			UPDATE withdrawals

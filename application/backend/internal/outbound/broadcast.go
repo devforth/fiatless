@@ -72,7 +72,7 @@ func (s *Store) Broadcast(
 			// An unanswered send may still land, so the row must say `broadcast`.
 			return s.MarkBroadcast(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, prepared.TxHash)
 		default:
-			return s.requeue(tx, prepared, retryDelay)
+			return s.requeue(tx, prepared, retryDelay, safeCode)
 		}
 	})
 	if err != nil {
@@ -99,15 +99,17 @@ func (s *Store) MarkBroadcast(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, 
 	return nil
 }
 
-func (s *Store) requeue(tx *gorm.DB, prepared Prepared, retryDelay time.Duration) error {
+// The send's code replaces whatever kept the row queued before: a held-back code must not outlive its claim.
+func (s *Store) requeue(tx *gorm.DB, prepared Prepared, retryDelay time.Duration, code string) error {
 	requeued := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued',
 		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_error = ?, last_error_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, retryDelay.Microseconds(), prepared.WithdrawalID, prepared.WithdrawalFencingToken)
+	`, retryDelay.Microseconds(), code, prepared.WithdrawalID, prepared.WithdrawalFencingToken)
 	if requeued.Error != nil {
 		return fmt.Errorf("requeue the %s withdrawal: %w", s.lane.Name, requeued.Error)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
+	"github.com/google/uuid"
 )
 
 type SendOutcome = outbound.SendOutcome
@@ -142,7 +143,7 @@ func (n *NodeRPC) DestinationAccountRent(
 		&solanarpc.GetAccountInfoOpts{Commitment: n.commitment})
 	switch {
 	case err == nil && info != nil && info.Value != nil:
-		if err := checkTokenAccount(info.Value, owner, mint); err != nil {
+		if _, err := checkTokenAccount(info.Value, owner, mint); err != nil {
 			return 0, err
 		}
 		return 0, nil
@@ -151,6 +152,27 @@ func (n *NodeRPC) DestinationAccountRent(
 	}
 	rent, err := n.rentExempt(ctx, tokenAccountSize)
 	return int64(rent), err
+}
+
+// What the owner's associated account for mint can pay, atomic; one it cannot pay from, or none, holds nothing.
+func (n *NodeRPC) TokenBalance(ctx context.Context, owner, mint string) (uint64, error) {
+	address, err := AssociatedTokenAccount(owner, mint)
+	if err != nil {
+		return 0, err
+	}
+	info, err := n.rpc.GetAccountInfoWithOpts(ctx, solana.MustPublicKeyFromBase58(address),
+		&solanarpc.GetAccountInfoOpts{Commitment: n.commitment})
+	switch {
+	case errors.Is(err, solanarpc.ErrNotFound), err == nil && (info == nil || info.Value == nil):
+		return 0, nil
+	case err != nil:
+		return 0, fmt.Errorf("read the Solana treasury token account: %w", err)
+	}
+	account, err := checkTokenAccount(info.Value, owner, mint)
+	if err != nil {
+		return 0, nil
+	}
+	return account.Amount, nil
 }
 
 func (n *NodeRPC) rentExempt(ctx context.Context, size uint64) (uint64, error) {
@@ -171,6 +193,8 @@ type TreasuryBalance struct {
 	RentExemptLamports uint64
 	// The most a token payout can add: creating the destination's token account.
 	TokenAccountRentLamports uint64
+	// Atomic, per SPL asset of a due payout, read beside it; an asset not read counts as none.
+	Tokens map[uuid.UUID]uint64
 }
 
 func (n *NodeRPC) Treasury(ctx context.Context, address string) (TreasuryBalance, error) {
@@ -199,49 +223,49 @@ func (n *NodeRPC) Treasury(ctx context.Context, address string) (TreasuryBalance
 }
 
 // Program checked first: a Token-2022 account decodes plausibly but has transfer rules this lane lacks.
-func checkTokenAccount(account *solanarpc.Account, owner, mint string) error {
+func checkTokenAccount(account *solanarpc.Account, owner, mint string) (token.Account, error) {
 	if account.Owner != solana.TokenProgramID {
-		return fmt.Errorf("%w: it belongs to program %s, not the SPL Token program",
+		return token.Account{}, fmt.Errorf("%w: it belongs to program %s, not the SPL Token program",
 			ErrDestinationAccountUnusable, account.Owner)
 	}
 	if account.Data == nil {
-		return fmt.Errorf("%w: the node returned no account data",
+		return token.Account{}, fmt.Errorf("%w: the node returned no account data",
 			ErrDestinationAccountUnusable)
 	}
 	raw := account.Data.GetBinary()
 	if len(raw) != tokenAccountSize {
-		return fmt.Errorf("%w: it is %d bytes, not a %d-byte token account",
+		return token.Account{}, fmt.Errorf("%w: it is %d bytes, not a %d-byte token account",
 			ErrDestinationAccountUnusable, len(raw), tokenAccountSize)
 	}
 	var decoded token.Account
 	if err := bin.NewBinDecoder(raw).Decode(&decoded); err != nil {
-		return fmt.Errorf("%w: its data does not decode as a token account: %v",
+		return token.Account{}, fmt.Errorf("%w: its data does not decode as a token account: %v",
 			ErrDestinationAccountUnusable, err)
 	}
 	// Compared as keys: base58 is case significant.
 	expectedMint, err := solana.PublicKeyFromBase58(mint)
 	if err != nil {
-		return fmt.Errorf("%w: unusable mint %q: %v", ErrDestinationAccountUnusable, mint, err)
+		return token.Account{}, fmt.Errorf("%w: unusable mint %q: %v", ErrDestinationAccountUnusable, mint, err)
 	}
 	expectedOwner, err := solana.PublicKeyFromBase58(owner)
 	if err != nil {
-		return fmt.Errorf("%w: unusable owner %q: %v", ErrDestinationAccountUnusable, owner, err)
+		return token.Account{}, fmt.Errorf("%w: unusable owner %q: %v", ErrDestinationAccountUnusable, owner, err)
 	}
 	if decoded.Mint != expectedMint {
-		return fmt.Errorf("%w: it holds mint %s, not %s",
+		return token.Account{}, fmt.Errorf("%w: it holds mint %s, not %s",
 			ErrDestinationAccountUnusable, decoded.Mint, expectedMint)
 	}
 	if decoded.Owner != expectedOwner {
-		return fmt.Errorf("%w: its token owner is %s, not the destination %s",
+		return token.Account{}, fmt.Errorf("%w: its token owner is %s, not the destination %s",
 			ErrDestinationAccountUnusable, decoded.Owner, expectedOwner)
 	}
 	switch decoded.State {
 	case token.Initialized:
-		return nil
+		return decoded, nil
 	case token.Frozen:
-		return fmt.Errorf("%w: it is frozen", ErrDestinationAccountUnusable)
+		return token.Account{}, fmt.Errorf("%w: it is frozen", ErrDestinationAccountUnusable)
 	default:
-		return fmt.Errorf("%w: it is not initialized (state %d)",
+		return token.Account{}, fmt.Errorf("%w: it is not initialized (state %d)",
 			ErrDestinationAccountUnusable, decoded.State)
 	}
 }

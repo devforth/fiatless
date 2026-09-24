@@ -21,6 +21,11 @@ func (n *broadcastNode) Treasury(context.Context, string) (TreasuryBalance, erro
 	return fundedTreasury, nil
 }
 
+func (n *broadcastNode) TokenBalance(context.Context, string, string) (uint64, error) {
+	n.trace = append(n.trace, "tokens")
+	return 1_000_000_000, nil
+}
+
 func (n *broadcastNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
 	n.trace = append(n.trace, "rent")
 	return n.rent, nil
@@ -63,10 +68,10 @@ func TestTheSPLWithdrawalPathPricesRentThenTakesABlockhashThenSendsTheRecordedBy
 	}
 
 	// A blockhash lives ~1 minute; taking it before the slow rent lookup wastes that window.
-	// The treasury is read first: the claim's gate needs it.
-	if !slices.Equal(node.trace, []string{"treasury", "rent", "window", "send"}) {
-		t.Fatalf("the lane called %v, want the treasury read, the rent priced before the "+
-			"blockhash is taken, and the send last", node.trace)
+	// The treasury and its token account are read first: the claim's gate needs them.
+	if !slices.Equal(node.trace, []string{"treasury", "tokens", "rent", "window", "send"}) {
+		t.Fatalf("the lane called %v, want the treasury and its tokens read, the rent priced "+
+			"before the blockhash is taken, and the send last", node.trace)
 	}
 
 	if got := f.intentScalar(t, "rent_lamports"); got != "2039280" {

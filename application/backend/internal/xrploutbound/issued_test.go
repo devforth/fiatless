@@ -33,6 +33,11 @@ type issuedFixture struct {
 
 func newIssuedFixture(t *testing.T, requiresAuthorization bool) *issuedFixture {
 	t.Helper()
+	return newIssuedFixtureOf(t, issuerAddress, requiresAuthorization)
+}
+
+func newIssuedFixtureOf(t *testing.T, issuer string, requiresAuthorization bool) *issuedFixture {
+	t.Helper()
 	f := newFixture(t)
 
 	// Admission refuses an issuer without this row; written as ops.ApproveXRPLIssuer does.
@@ -40,7 +45,7 @@ func newIssuedFixture(t *testing.T, requiresAuthorization bool) *issuedFixture {
 		INSERT INTO xrpl_supported_issuers (
 			blockchain_id, issuer_address, requires_authorization, approved_by, reason
 		) VALUES (?, ?, ?, 'test', 'fixture issuer')`,
-		f.blockchainID, issuerAddress, requiresAuthorization)
+		f.blockchainID, issuer, requiresAuthorization)
 
 	var coinID uuid.UUID
 	if err := f.db.Raw(`
@@ -50,7 +55,7 @@ func newIssuedFixture(t *testing.T, requiresAuthorization bool) *issuedFixture {
 		t.Fatalf("load the native coin: %v", err)
 	}
 
-	asset, err := assets.NewXRPLIssued("USD", issuerAddress)
+	asset, err := assets.NewXRPLIssued("USD", issuer)
 	if err != nil {
 		t.Fatalf("build the issued asset identity: %v", err)
 	}

@@ -88,6 +88,10 @@ func (s *Store) Prepare(
 				return err
 			}
 		}
+		// First, so a payout the ledger cannot hold fails by name before any treasury refusal or signing.
+		if err := s.requireLedgerCoverage(tx, lease); err != nil {
+			return err
+		}
 		now, err := DatabaseTime(tx)
 		if err != nil {
 			return err
@@ -171,11 +175,13 @@ func HoldsFor(
 ) (Hold, Hold, error) {
 	principalAccount, ok := accounts[lease.ChainAssetID]
 	if !ok {
-		return Hold{}, Hold{}, errors.New("active project principal asset account is unavailable")
+		return Hold{}, Hold{}, fmt.Errorf(
+			"%w: active project principal asset account is unavailable", ErrInsufficientBalance)
 	}
 	feeAccount, ok := accounts[nativeAssetID]
 	if !ok {
-		return Hold{}, Hold{}, errors.New("active project native fee account is unavailable")
+		return Hold{}, Hold{}, fmt.Errorf(
+			"%w: active project native fee account is unavailable", ErrInsufficientBalance)
 	}
 	return Hold{Purpose: "principal", AccountID: principalAccount, AssetID: lease.ChainAssetID, Amount: principal},
 		Hold{Purpose: "network_fee", AccountID: feeAccount, AssetID: nativeAssetID, Amount: fee}, nil
@@ -265,6 +271,35 @@ func (s *Store) insertBroadcastAttempt(
 }
 
 var ErrInsufficientBalance = errors.New("insufficient confirmed project asset balance")
+
+// The reservation's own sum for the principal, net of all holds but the payout's own: never stricter than it.
+const LedgerCovers = `COALESCE((
+	SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
+	  FROM project_asset_accounts AS account
+	  JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
+	 WHERE account.blockchain_id = candidate.blockchain_id
+	   AND account.chain_asset_id = candidate.chain_asset_id
+	   AND account.status = 'active' AND account.status_reason_code IS NULL), 0)
+	- COALESCE((
+	SELECT sum(hold.amount)
+	  FROM project_asset_accounts AS account
+	  JOIN active_project_asset_holds AS hold ON hold.project_asset_account_id = account.id
+	 WHERE account.blockchain_id = candidate.blockchain_id
+	   AND account.chain_asset_id = candidate.chain_asset_id
+	   AND (hold.hold_kind <> 'withdrawal' OR hold.owner_id <> candidate.id)), 0)
+	>= candidate.amount`
+
+func (s *Store) requireLedgerCoverage(tx *gorm.DB, lease Lease) error {
+	var covered bool
+	if err := tx.Raw(`SELECT `+LedgerCovers+` FROM withdrawals AS candidate WHERE candidate.id = ?`,
+		lease.WithdrawalID).Row().Scan(&covered); err != nil {
+		return fmt.Errorf("check the %s withdrawal's ledger balance: %w", s.lane.Name, err)
+	}
+	if !covered {
+		return ErrInsufficientBalance
+	}
+	return nil
+}
 
 // A precondition, not a failed delivery: retrying it only burns the attempt budget into attempts_exhausted.
 func IsInsufficientBalance(err error) bool {

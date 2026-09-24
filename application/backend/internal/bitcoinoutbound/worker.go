@@ -9,6 +9,8 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/outbound"
+	"fiatless/pkg/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
 )
@@ -37,6 +39,8 @@ type Worker struct {
 	fees   FeeSource
 	signer *TreasurySigner
 	config WorkerConfig
+	// What one treasury coin adds to a payout's size; the gate prices coins with it.
+	inputVBytes int64
 }
 
 var ErrInvalidWorker = errors.New("invalid Bitcoin outbound worker")
@@ -59,7 +63,14 @@ func NewWorker(
 		return nil, fmt.Errorf(
 			"%w: coin lease must be at least the withdrawal lease", ErrInvalidWorker)
 	}
-	return &Worker{store: store, node: node, fees: fees, signer: signer, config: config}, nil
+	treasuryScript, err := signer.ScriptFor(signer.TreasuryAddress())
+	if err != nil {
+		return nil, fmt.Errorf("%w: treasury script: %v", ErrInvalidWorker, err)
+	}
+	return &Worker{
+		store: store, node: node, fees: fees, signer: signer, config: config,
+		inputVBytes: int64(txsize.InputVBytes(treasuryScript)),
+	}, nil
 }
 
 // Adopt, recover and fence first: those rows hold money the claim cannot reach.
@@ -90,23 +101,26 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		applog.L().Error("bitcoin operator fencing failed; continuing", "error", err)
 	}
 
-	execution, err := w.store.Claim(
-		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
+	due, err := w.store.hasDueWork(ctx, w.config.NetworkIDs)
+	if err != nil || !due {
+		return err
+	}
+	// Before the claim, so the gate prices this cycle's fee; an unanswered read is not a delivery.
+	feeRate, err := w.fees.FeeRate(ctx)
+	if err != nil {
+		return fmt.Errorf("read the Bitcoin fee rate: %w", err)
+	}
+	gate := feeGate{rate: feeRate, inputVBytes: w.inputVBytes}
+	execution, err := w.store.claimFundable(
+		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration, gate)
 	if errors.Is(err, ErrNoWork) {
-		return nil
+		return w.store.markHeldBack(ctx, w.config.NetworkIDs, gate)
 	}
 	if err != nil {
 		return err
 	}
 
 	// From here on every failure path must release the claim, or the withdrawal stays in `signing` forever.
-	feeRate, err := w.fees.FeeRate(ctx)
-	if err != nil {
-		return errors.Join(
-			fmt.Errorf("read the Bitcoin fee rate: %w", err),
-			w.release(ctx, execution.Lease, CodeFeeEstimateUnavailable))
-	}
-
 	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer,
 		SigningRequest{
 			FeeRateSatPerVByte: feeRate,
@@ -114,9 +128,14 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			ProviderID:         w.config.ProviderID,
 		})
 	if err != nil {
+		if outbound.IsInsufficientBalance(err) {
+			// A precondition, not a delivery: fail now rather than retry to the same answer.
+			return w.store.FailUnsignedClaim(ctx, execution.Lease,
+				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+		}
 		code := CodeSigningFailed
 		if errors.Is(err, bitcoinutxo.ErrInsufficientFunds) {
-			code = CodeInsufficientFunds
+			code = CodeTreasuryFundsInsufficient
 		}
 		releaseErr := w.release(ctx, execution.Lease, code)
 		// Insufficient funds is a wait, not a fault, but the claim is still released.

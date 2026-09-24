@@ -142,7 +142,7 @@ func TestFencingIgnoresAWithdrawalThatNeverSigned(t *testing.T) {
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
 	if err := f.store.ReleaseClaim(
-		context.Background(), execution.Lease, 0, CodeFeeEstimateUnavailable); err != nil {
+		context.Background(), execution.Lease, 0, CodeSigningFailed); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 	mustExec(t, f.db, `
