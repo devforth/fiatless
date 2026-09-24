@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  checkCountReason,
+  COUNT_DOOR,
+  countBody,
+  countRefusal,
+  gapLine,
+  lastCountText,
+  mayCount,
+  notSettledWords,
+  parseCountSubmission,
+  payableOf,
+  toCountRequest,
+  typedBack,
+  type TreasuryAsset,
+} from "./treasuryCount.js";
+
+const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
+const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
+
+function asset(extra: Partial<TreasuryAsset> = {}): TreasuryAsset {
+  return {
+    asset_id: ASSET, symbol: "BTC", decimals: 8,
+    custody: {
+      amount: "0.00236473", treasury: "0.00136473", deposits: "0.001", deposits_complete: true, position: 120,
+      block_hash: "00ab", read_at: "2026-09-24T10:00:00Z", source: "recorded",
+    },
+    counted: "0", gap: "0.00136473", gap_state: "countable", not_settled_reason: null,
+    ledger: { confirmed: "0.001", held: "0", available: "0.001" },
+    payable: "0.001",
+    funding: { counted: false, reason: "family_off", counted_since: null, last_count: null },
+    ...extra,
+  };
+}
+
+const holder = { permissions: [COUNT_DOOR] };
+const valid = { network_id: NETWORK, chain_asset_id: ASSET, position: 120, expected_gap: "0.00136473", reason: "Faucet top-up" };
+
+test("a positive gap is uncounted money, and the exact amount stays in the tooltip", () => {
+  assert.deepEqual(gapLine(asset()), { text: "0.00136473 BTC not counted", tone: "warning", exact: "0.00136473 BTC" });
+  const long = gapLine(asset({ symbol: "ETH", gap: "0.337384327759544285" }));
+  assert.equal(long?.text, "0.33738432… ETH not counted");
+  assert.equal(long?.exact, "0.337384327759544285 ETH");
+  assert.equal(gapLine(asset({ gap: "0", gap_state: "none" })), null);
+});
+
+test("a ledger above the chain is a red line, never a count", () => {
+  const negative = asset({ gap: "-12.5", gap_state: "negative" });
+  assert.deepEqual(gapLine(negative), { text: "The ledger counts 12.5 BTC more than the chain holds", tone: "negative", exact: "12.5 BTC" });
+  assert.equal(mayCount(holder, negative), false, "a negative gap offers no button");
+  assert.equal(mayCount({ permissions: ["*"] }, negative), false);
+});
+
+// Hand-written from treasurycustody: every reason the backend sends, and the two the overview adds.
+const REASONS: [string, string, "warning" | "neutral"][] = [
+  ["not_covered", "Waiting for the scanner to reach the reading", "neutral"],
+  ["reading_orphaned", "The reading's block left the chain; waiting for a new reading", "neutral"],
+  ["payout_landed_after_failure", "A payout marked failed landed on chain", "warning"],
+  ["sweep_in_reconciliation", "A consolidation is waiting for reconciliation", "warning"],
+  ["account_frozen", "A reorg froze this asset's ledger account", "warning"],
+  ["movement_unconfirmed", "Waiting for a treasury movement to confirm", "neutral"],
+  ["payout_unsettled", "Waiting for a payout to settle", "neutral"],
+  ["sweep_unlinked", "Waiting for a consolidation to be linked", "neutral"],
+  ["movement_unposted", "Waiting for a treasury movement to reach the ledger", "neutral"],
+  ["evaluating", "Checking the latest reading", "neutral"],
+  ["awaiting_new_reading", "Counted at this reading; waiting for the next one", "neutral"],
+];
+
+test("with no gap to show, the line says why in words, and money in dispute takes the warning tone", () => {
+  for (const [reason, text, tone] of REASONS) {
+    const unsettled = asset({ counted: null, gap: null, gap_state: "not_settled", not_settled_reason: reason });
+    assert.deepEqual(gapLine(unsettled), { text, tone, exact: null }, reason);
+    assert.equal(mayCount(holder, unsettled), false, reason);
+  }
+  assert.deepEqual(gapLine(asset({ custody: null, counted: null, gap: null, gap_state: "not_read" })), { text: "Not read yet", tone: "neutral", exact: null });
+  // Never hidden: an unknown reason or state is named.
+  assert.deepEqual(gapLine(asset({ gap: null, gap_state: "not_settled", not_settled_reason: "new_rule" })), { text: "Not settled (new_rule)", tone: "warning", exact: null });
+  assert.deepEqual(gapLine(asset({ gap: null, gap_state: "something_new" })), { text: "Not settled (something_new)", tone: "warning", exact: null });
+  assert.equal(notSettledWords(null).text, "Not settled (no reason given)");
+});
+
+test("only a holder of the door is offered the Count, and only for a positive gap at a reading", () => {
+  assert.equal(COUNT_DOOR, "custom:treasury.count");
+  assert.equal(mayCount(holder, asset()), true);
+  assert.equal(mayCount({ permissions: ["*"] }, asset()), true, "security_admin holds it through the wildcard");
+  assert.equal(mayCount({ permissions: ["custom:balances.read", "custom:withdrawals.create", "custom:sweeps.run"] }, asset()), false);
+  assert.equal(mayCount(undefined, asset()), false);
+  assert.equal(mayCount(holder, asset({ gap_state: "none", gap: "0" })), false);
+  // The state decides, not a stray positive figure.
+  assert.equal(mayCount(holder, asset({ gap_state: "not_settled", not_settled_reason: "evaluating" })), false);
+  assert.equal(mayCount(holder, asset({ gap_state: "negative" })), false);
+  assert.equal(mayCount(holder, asset({ custody: null })), false);
+  assert.equal(mayCount(holder, asset({ gap: "abc" })), false);
+});
+
+test("a reason follows the backend's rule: 1 to 200 bytes on one line", () => {
+  assert.deepEqual(checkCountReason("  Faucet top-up  "), { ok: true, value: "Faucet top-up" });
+  for (const blank of ["", "   ", undefined, null, 7]) assert.equal(checkCountReason(blank).ok, false, String(blank));
+  assert.deepEqual(checkCountReason("   "), { ok: false, error: "A reason is required" });
+  assert.deepEqual(checkCountReason("one\ntwo"), { ok: false, error: "Keep the reason on one line" });
+  assert.equal(checkCountReason("tab\there").ok, false);
+  assert.equal(checkCountReason("a".repeat(200)).ok, true);
+  assert.equal(checkCountReason("a".repeat(201)).ok, false);
+  // Bytes, as Go's len counts them: 100 Cyrillic letters fit, 101 do not.
+  assert.equal(checkCountReason("я".repeat(100)).ok, true);
+  assert.match((checkCountReason("я".repeat(101)) as { error: string }).error, /at most 200 bytes/);
+});
+
+test("typing the amount back must give the gap itself", () => {
+  assert.equal(typedBack("0.00136473", "0.00136473"), true);
+  assert.equal(typedBack(" 0.001364730 ", "0.00136473"), true, "trailing zeros are the same amount");
+  for (const typed of ["0.0013647", "0.00136474", "1,000", "+0.00136473", "", "abc", null, undefined]) {
+    assert.equal(typedBack(typed, "0.00136473"), false, String(typed));
+  }
+  assert.equal(typedBack("1000", "1,000"), false);
+});
+
+test("a submission is checked at the boundary, and on mainnet only with the amount typed back", () => {
+  assert.deepEqual(parseCountSubmission(valid, "testnet"), { ok: true, value: valid });
+  assert.deepEqual(parseCountSubmission({ ...valid, reason: "  Faucet top-up ", typed_amount: "junk", extra: 1 }, "testnet"), { ok: true, value: valid });
+  assert.deepEqual(parseCountSubmission(valid, "mainnet"), { ok: false, error: "Type the amount exactly as shown to count it" });
+  assert.equal(parseCountSubmission({ ...valid, typed_amount: "0.00136474" }, "mainnet").ok, false);
+  assert.deepEqual(parseCountSubmission({ ...valid, typed_amount: "0.00136473" }, "mainnet"), { ok: true, value: valid });
+
+  const refused = (body: unknown) => parseCountSubmission(body, "testnet");
+  for (const [field, value] of [
+    ["network_id", "tron' OR 1=1"], ["chain_asset_id", undefined],
+    ["position", -1], ["position", 1.5], ["position", "120"], ["position", 2 ** 53], ["position", null],
+    ["expected_gap", "0"], ["expected_gap", "-1"], ["expected_gap", "1e3"], ["expected_gap", 1], ["expected_gap", ""],
+    ["reason", ""], ["reason", "a\nb"],
+  ] as const) {
+    assert.equal(refused({ ...valid, [field]: value }).ok, false, `${field} = ${String(value)}`);
+  }
+  for (const body of [null, undefined, "text", []]) assert.equal(refused(body).ok, false, String(body));
+});
+
+test("the backend gets exactly its six fields, with the console's audit event", () => {
+  const request = toCountRequest(valid, "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d");
+  assert.deepEqual(request, { ...valid, console_audit_event_id: "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d" });
+  assert.deepEqual(Object.keys(request).sort(), ["chain_asset_id", "console_audit_event_id", "expected_gap", "network_id", "position", "reason"]);
+});
+
+test("the dialog posts the reading it showed, and what was typed", () => {
+  assert.deepEqual(countBody(NETWORK, asset(), "Faucet top-up", "0.00136473"), {
+    network_id: NETWORK, chain_asset_id: ASSET, position: 120, expected_gap: "0.00136473", reason: "Faucet top-up", typed_amount: "0.00136473",
+  });
+  assert.equal(parseCountSubmission(countBody(NETWORK, asset(), "Faucet top-up", ""), "testnet").ok, true);
+  assert.equal(parseCountSubmission(countBody(NETWORK, asset({ custody: null }), "Faucet top-up", ""), "testnet").ok, false);
+});
+
+test("every refusal reads in plain words", () => {
+  const conflict = (code: string, rule?: string) => countRefusal(409, { error: { code, message: "backend words", rule } });
+  assert.equal(conflict("reading_moved"), "Nothing was counted: the treasury was read again. Review the new gap, then count.");
+  assert.equal(conflict("count_stale"), "Nothing was counted: the gap changed or was just counted. Review the new gap.");
+  assert.equal(conflict("nothing_to_count"), "Nothing was counted: the ledger already counts everything the treasury holds.");
+  assert.equal(conflict("negative_gap"), "Nothing was counted: the ledger counts more than the treasury holds. That is an alarm, not a count.");
+  assert.equal(conflict("not_settled", "payout_unsettled"), "Nothing was counted: waiting for a payout to settle. Try again once it clears.");
+  assert.equal(conflict("not_settled", "payout_landed_after_failure"), "Nothing was counted: a payout marked failed landed on chain. Resolve it first.");
+  assert.equal(conflict("not_settled", "not_read"), "Nothing was counted: not read yet. Try again once it clears.");
+  // Anything else is shown as its sender wrote it.
+  assert.equal(conflict("brand_new"), "backend words (brand_new)");
+  assert.equal(countRefusal(400, { error: { code: "invalid_request", message: "reason must be 1 to 200 printable characters" } }), "reason must be 1 to 200 printable characters (invalid_request)");
+  assert.equal(countRefusal(403, { error: "Your role does not hold custom:treasury.count" }), "Your role does not hold custom:treasury.count");
+  assert.equal(countRefusal(502, null), "The request failed with status 502");
+});
+
+test("payable is found by asset across networks, and unknown is null, never 0", () => {
+  const networks = [{ assets: [asset({ asset_id: "a", payable: "1.5" })] }, { assets: [asset({ asset_id: "b", payable: "0" })] }];
+  assert.equal(payableOf(networks, "a"), "1.5");
+  assert.equal(payableOf(networks, "b"), "0");
+  assert.equal(payableOf(networks, "c"), null);
+  assert.equal(payableOf(null, "a"), null);
+  assert.equal(payableOf([{ assets: [{ asset_id: "a", payable: 7 }] }], "a"), null);
+});
+
+test("the last count names who, when and how much", () => {
+  const counted = asset({ funding: { counted: true, reason: null, counted_since: "2026-09-24T10:05:00Z", last_count: { position: 120, at: "2026-09-24T10:05:00Z", by: "ops@example.com", amount: "0.00136473" } } });
+  assert.equal(lastCountText(counted, (value) => `at ${String(value)}`), "Last count: 0.00136473 BTC by ops@example.com, at 2026-09-24T10:05:00Z");
+  assert.equal(lastCountText(asset(), String), null);
+});
+
+test("the network page offers the Count only through mayCount, with the deployment's mode", () => {
+  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
+  assert.match(page, /count: mayCount\(user\.value, asset\)/);
+  assert.match(page, /<TreasuryCount :offered="view\.count"/);
+  assert.match(page, /const mode = computed\(\(\) => resolveDeploymentMode\(route\.meta\)\)/);
+  const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
+  assert.match(dialog, /fetch\("\/admin\/api\/treasury\/counts"/);
+  assert.match(dialog, /parseCountSubmission\(countBody\(props\.networkId, shown\.value, reason\.value, typed\.value\), props\.mode\)/);
+  assert.match(dialog, /v-if="mode === 'mainnet'"/);
+  assert.match(dialog, /<button v-if="offered"/);
+});

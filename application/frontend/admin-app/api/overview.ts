@@ -60,14 +60,6 @@ const RESERVES_SQL = `
      AND r.account_address = m.main_wallet
 `;
 
-// $1 is a network id, or NULL for every network.
-export const TREASURY_FUNDING_SQL = `
-  SELECT blockchain_id, chain_asset_id, reason
-    FROM public.treasury_funding_status
-   WHERE NOT counted
-     AND ($1::uuid IS NULL OR blockchain_id = $1::uuid)
-`;
-
 // A retry is not a state change: age comes from the recorded event time. Failures stay listed for a week.
 const ATTENTION_SQL = `
   SELECT pending.*, chain.name AS chain_name, chain.network
@@ -88,12 +80,12 @@ const ATTENTION_SQL = `
 
 export function initOverviewApi(app: express.Application, admin: AdminForth) {
   const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
-  const query = async (sql: string, params?: unknown[]) => (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows;
+  const query = async (sql: string) => (await admin.resource("wallets").dataConnector.client.query(sql)).rows;
   // DB errors can name columns and roles: log the cause, show the operator a state.
   const failed = (what: string, error: unknown) =>
     console.error(`overview ${what} query failed: ${error instanceof Error ? error.message : String(error)}`);
-  const optional = (what: string, sql: string, params?: unknown[]) =>
-    query(sql, params).catch((error: unknown) => { failed(what, error); return null; });
+  const optional = (what: string, sql: string) =>
+    query(sql).catch((error: unknown) => { failed(what, error); return null; });
 
   // These ride this read (same key); a failure of one is that part unknown, not unknown balances.
   app.get(
@@ -102,14 +94,13 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
       requireAction("custom:balances.read", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
         try {
-          const [treasuries, checkpoints, arriving, reserves, funding] = await Promise.all([
+          const [treasuries, checkpoints, arriving, reserves] = await Promise.all([
             query(TREASURY_SQL),
             query(CHECKPOINT_SQL),
             optional("arriving", ARRIVING_SQL),
             optional("reserves", RESERVES_SQL),
-            optional("funding", TREASURY_FUNDING_SQL, [null]),
           ]);
-          res.json({ treasuries, checkpoints, arriving, reserves, funding });
+          res.json({ treasuries, checkpoints, arriving, reserves });
         } catch (error: unknown) {
           failed("treasury", error);
           res.status(503).json({ error: "Treasury balances are unavailable" });

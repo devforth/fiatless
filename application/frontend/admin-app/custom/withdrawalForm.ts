@@ -210,34 +210,6 @@ export function treasuryFloor(
   return reserves?.find((reserve) => reserve.blockchain_id === row.blockchain_id)?.reserve ?? null;
 }
 
-const lower = (a: string, b: string) => (isPositiveExactDecimal(addExactDecimals(a, multiplyExactDecimals(b, "-1"))) ? b : a);
-
-// "Ready to pay out", on Home and in the payout form alike; the network fee is not netted.
-// An unknown treasury side (null) is an unknown answer, unless the ledger has nothing to give anyway.
-export function readyToPayOut(available: unknown, held: unknown, onChain: unknown, floor: unknown): string | null {
-  const ledger = canonicalExactDecimal(available);
-  if (!isPositiveExactDecimal(ledger)) return "0";
-  if (onChain === null || floor === null) return null;
-  const ready = lower(ledger, addExactDecimals(onChain, multiplyExactDecimals(addExactDecimals(floor, held), "-1")));
-  return isPositiveExactDecimal(ready) ? ready : "0";
-}
-
-// Null is unknown, never zero: no ledger row, no treasury row, incomplete history, no successful scan or no floor.
-export function payableAmount(
-  ledger: { available?: unknown; held?: unknown } | null | undefined,
-  treasury: { confirmed_amount?: unknown; history_complete?: unknown; blockchain_id?: unknown; chain_code?: unknown; standard?: unknown } | null | undefined,
-  scanned: boolean,
-  reserves: TreasuryReserve[] | null,
-): string | null {
-  if (!ledger) return null;
-  const known = treasury && treasury.history_complete === true && scanned;
-  try {
-    return readyToPayOut(ledger.available, ledger.held, known ? treasury.confirmed_amount ?? null : null, known ? treasuryFloor(treasury, reserves) : null);
-  } catch {
-    return null;
-  }
-}
-
 const NOT_SPENDABLE = "Payouts cannot use this balance right now.";
 
 // Why the ledger answered spendable false, told apart as far as its figures allow; "" when it did not.

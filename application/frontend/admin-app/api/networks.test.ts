@@ -83,10 +83,8 @@ test("a failed status query answers a state, never the database's words", async 
 });
 
 test("the treasury needs wallets:show, a uuid, and withholds the address without its field key", async () => {
-  const amount = "12345678901234567890.123456789012345678";
   const h = harness(async () => ({ rows: [
-    { wallet_id: "w", address: "protected-address", explorer_url: "https://etherscan.io/tx/{{tx_id}}", chain_code: "ethereum", chain_asset_id: "a", symbol: "ETH", standard: "native", confirmed_amount: amount },
-    { wallet_id: "w", address: "protected-address", explorer_url: null, chain_code: "ethereum", chain_asset_id: null, symbol: null, standard: null, confirmed_amount: null },
+    { wallet_id: "w", address: "protected-address", explorer_url: "https://etherscan.io/tx/{{tx_id}}", chain_code: "ethereum" },
   ] }));
   const route = ":networkId/treasury";
   const refused = await h.get(route, ["blockchains:show", "field:wallets.address"], { networkId: NETWORK });
@@ -103,10 +101,11 @@ test("the treasury needs wallets:show, a uuid, and withholds the address without
   assert.equal(hidden.headers["Cache-Control"], "no-store");
   assert.equal(hidden.body.address, null);
   assert.equal(hidden.body.wallet_id, "w");
-  assert.deepEqual(hidden.body.balances, [{ chain_asset_id: "a", symbol: "ETH", standard: "native", confirmed_amount: amount }]);
   assert.deepEqual(h.queried[0].params, [NETWORK]);
-  assert.match(h.queried[0].sql, /confirmed_amount::text/);
   assert.match(h.queried[0].sql, /WHERE m\.blockchain_id = \$1/);
+  // Its money comes from the custody read; the ledger view is no treasury balance.
+  assert.doesNotMatch(h.queried[0].sql, /wallet_asset_balances|confirmed_amount/);
+  assert.deepEqual(Object.keys(hidden.body).sort(), ["address", "chain_code", "explorer_url", "wallet_id"]);
 
   const visible = await h.get(route, ["wallets:show", "field:wallets.address"], { networkId: NETWORK });
   assert.equal(visible.body.address, "protected-address");
@@ -115,32 +114,5 @@ test("the treasury needs wallets:show, a uuid, and withholds the address without
 test("a network with no treasury answers empty, not an error", async () => {
   const reply = await harness().get(":networkId/treasury", ["*"], { networkId: NETWORK });
   assert.equal(reply.status, 200);
-  assert.deepEqual(reply.body, { wallet_id: null, address: null, explorer_url: null, chain_code: null, balances: [], funding: [] });
-});
-
-test("the treasury names the assets whose top-ups are not counted, and says unknown when it cannot read them", async () => {
-  const uncounted = { blockchain_id: NETWORK, chain_asset_id: "a", reason: "history_unproven" };
-  const h = harness(async (sql) => ({ rows: sql.includes("treasury_funding_status") ? [uncounted] : [] }));
-  const reply = await h.get(":networkId/treasury", ["wallets:show"], { networkId: NETWORK });
-  assert.equal(reply.status, 200);
-  assert.deepEqual(reply.body.funding, [uncounted]);
-  const funding = h.queried.find(({ sql }) => sql.includes("treasury_funding_status"))!;
-  assert.deepEqual(funding.params, [NETWORK]);
-  assert.match(funding.sql, /WHERE NOT counted/);
-
-  const realError = console.error;
-  console.error = () => {};
-  try {
-    const broken = harness(async (sql) => {
-      if (sql.includes("treasury_funding_status")) throw new Error("permission denied for view secret");
-      return { rows: [] };
-    });
-    const unknown = await broken.get(":networkId/treasury", ["wallets:show"], { networkId: NETWORK });
-    assert.equal(unknown.status, 200);
-    assert.equal(unknown.body.funding, null);
-    assert.deepEqual(unknown.body.balances, []);
-    assert.doesNotMatch(JSON.stringify(unknown.body), /secret/);
-  } finally {
-    console.error = realError;
-  }
+  assert.deepEqual(reply.body, { wallet_id: null, address: null, explorer_url: null, chain_code: null });
 });

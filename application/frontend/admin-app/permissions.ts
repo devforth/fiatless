@@ -73,6 +73,12 @@ export const DOORS: readonly Door[] = [
     description: "Closes the alert on a treasury movement made outside Fiatless; the ledger keeps the movement.",
     risk: "high",
   },
+  {
+    door: "treasury.count",
+    label: "Count treasury money",
+    description: "Credits money the treasury holds on chain that the ledger does not count yet, making it payable.",
+    risk: "high",
+  },
 ];
 
 export interface SensitiveField {

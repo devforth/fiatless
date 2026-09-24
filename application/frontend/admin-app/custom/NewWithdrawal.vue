@@ -122,7 +122,6 @@ import {
   mintSubmissionId,
   notSpendableReason,
   ownAddressWarning,
-  payableAmount,
   validateAddress,
   validateAmount,
   validateTag,
@@ -130,6 +129,7 @@ import {
   type FeePolicy,
   type OwnAddress,
 } from "./withdrawalForm";
+import { payableOf } from "./treasuryCount";
 
 const props = defineProps<{ adminUser?: unknown }>();
 
@@ -194,7 +194,6 @@ function reloadList() {
   window.location.reload();
 }
 
-type TreasuryRow = { blockchain_id: string; chain_code: string; chain_asset_id: string; standard: string; confirmed_amount: string | null; history_complete: boolean | null };
 type LedgerRow = { asset_id: string; confirmed: string; held: string; available: string; spendable: boolean };
 
 let balanceRead: AbortController | undefined;
@@ -218,21 +217,18 @@ async function readAvailable(quiet = false) {
   if (!quiet) balanceState.value = "loading";
   try {
     const options = { cache: "no-store" as const, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) };
-    const [chainResponse, ledgerResponse] = await Promise.all([
+    const [chainResponse, ledgerResponse, custodyResponse] = await Promise.all([
       fetch("/admin/api/overview/treasury", options),
       fetch(`/admin/api/overview/ledger?network_id=${encodeURIComponent(option.networkId)}`, options),
+      fetch("/admin/api/treasury", options),
     ]);
-    if (!chainResponse.ok || !ledgerResponse.ok) throw new Error("balances unavailable");
-    const [chainBody, ledgerBody] = await Promise.all([chainResponse.json(), ledgerResponse.json()]);
+    if (!chainResponse.ok || !ledgerResponse.ok || !custodyResponse.ok) throw new Error("balances unavailable");
+    const [chainBody, ledgerBody, custodyBody] = await Promise.all([chainResponse.json(), ledgerResponse.json(), custodyResponse.json()]);
     if (controller.signal.aborted) return;
     const ledger = (ledgerBody.balances ?? []).find((row: LedgerRow) => row.asset_id === id);
-    const treasury = (chainBody.treasuries ?? []).find((row: TreasuryRow) => row.chain_asset_id === id);
-    const scanned = (chainBody.checkpoints ?? []).some(
-      (row: { blockchain_id: string; last_successful_scan_at?: string | null }) =>
-        row.blockchain_id === option.networkId && Boolean(row.last_successful_scan_at),
-    );
     const reserves = Array.isArray(chainBody.reserves) ? chainBody.reserves : null;
-    available.value = payableAmount(ledger, treasury, scanned, reserves);
+    // The payout gates' own figure: fees and what the treasury must keep are already off it.
+    available.value = payableOf(custodyBody.networks, id);
     notSpendable.value = notSpendableReason(ledger, option, reserves);
     balanceState.value = "ready";
   } catch {

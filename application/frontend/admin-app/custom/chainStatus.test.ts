@@ -7,7 +7,7 @@ import {
   chainRecordId,
   chainScannerState,
   explorerAddressUrl,
-  fundingNotes,
+  fundingNote,
   HISTORY_UNCERTIFIABLE,
   networkHeadline,
   networkStatus,
@@ -15,6 +15,7 @@ import {
   sweepPolicyText,
   treasuryHistoryFailure,
 } from "./chainStatus.js";
+import { formatConsoleDateTime } from "./consoleDate.js";
 
 const now = Date.parse("2026-09-17T12:00:00Z");
 const live = { last_successful_scan_at: "2026-09-17T11:59:57Z", scanner_stale: false, scanner_lag: "0", halted_at: null };
@@ -104,76 +105,67 @@ test("identities and block positions preserve resource keys and exact integers",
   assert.equal(chainPosition(null), "—");
 });
 
-test("each asset whose treasury top-ups are not counted gets one plain line and what to do", () => {
-  const reasons = ["family_off", "history_incomplete", "history_unproven", "over_the_cap", "catching_up"];
-  const assets = reasons.map((reason, index) => ({ id: `a${index}-${reason}`, symbol: `S${index}`, state: "active" }));
-  const notes = fundingNotes(assets.map((asset, index) => ({ chain_asset_id: asset.id, reason: reasons[index] })), assets, "xrpl");
-  assert.equal(notes.length, reasons.length);
-  for (const note of notes) {
-    assert.match(note.text, /^S\d top-ups .*counted/, note.text);
-    assert.doesNotMatch(`${note.text} ${note.tip}`, /family_off|history_incomplete|history_unproven|over_the_cap|catching_up/, "no reason code on screen");
-    assert.ok(note.tip.length > 0, note.text);
+const waiting = (reason: string | null) => ({ counted: false, reason, counted_since: null });
+
+test("each asset whose top-ups do not count by themselves gets one plain line and what to do", () => {
+  const reasons = ["family_off", "needs_count", "history_incomplete", "history_unproven", "over_the_cap", "catching_up"];
+  const notes = new Map(reasons.map((reason) => [reason, fundingNote("S", waiting(reason), "xrpl")]));
+  for (const [reason, note] of notes) {
+    assert.match(note.text, /^S top-ups /, reason);
+    assert.doesNotMatch(`${note.text} ${note.tip}`, /family_off|needs_count|history_incomplete|history_unproven|over_the_cap|catching_up/, "no reason code on screen");
+    assert.ok(note.tip.length > 0, reason);
   }
-  const of = (reason: string) => notes.find((note) => note.key.endsWith(reason))!;
-  // No command re-walks a completed walk: the tip says what is true and promises nothing.
-  assert.match(of("history_unproven").tip, /^The node's history cannot prove the treasury's starting balance/);
-  assert.doesNotMatch(of("history_unproven").tip, /XRPL_HISTORY_FLOOR_LEDGER|re-walk|history-resume/);
-  assert.match(of("history_incomplete").tip, /history-resume/);
-  // Only what needs a person is a warning, and it comes first.
-  assert.deepEqual(notes.filter((note) => note.warn).map((note) => note.key), [of("history_unproven").key, of("over_the_cap").key]);
-  assert.deepEqual(notes.slice(0, 2).map((note) => note.warn), [true, true]);
+  // No command re-walks a completed walk: the first Count sets the starting balance instead.
+  assert.match(notes.get("history_unproven")!.tip, /^The node's history cannot prove the treasury's starting balance, so the first Count sets it/);
+  assert.doesNotMatch(notes.get("history_unproven")!.tip, /XRPL_HISTORY_FLOOR_LEDGER|re-walk|history-resume/);
+  assert.equal(notes.get("needs_count")!.text, "S top-ups count by themselves after the first Count.");
+  assert.match(notes.get("over_the_cap")!.tip, /A Count of the gap covers the backlog/);
+  assert.match(notes.get("history_incomplete")!.tip, /history-resume/);
+  // Only what needs a person is a warning.
+  assert.deepEqual(reasons.filter((reason) => notes.get(reason)!.warn), ["needs_count", "history_unproven", "over_the_cap"]);
 });
 
-test("a funding line names its asset, skips an inactive one, and never hides an unknown reason", () => {
-  const funding = [
-    { chain_asset_id: "quarantined", reason: "history_incomplete" },
-    { chain_asset_id: "0123456789abcdef", reason: "family_off" },
-    { chain_asset_id: "held", reason: "some_new_reason" },
-  ];
-  const notes = fundingNotes(funding, [
-    { id: "quarantined", symbol: "OLD", state: "quarantined" },
-    { id: "quarantined", symbol: "OLD" },
-    { id: "held", symbol: "USDT" },
-  ], "ethereum");
-  assert.deepEqual(notes.map((note) => [note.text, note.warn]), [
-    ["USDT top-ups to the treasury are not counted.", true],
-    ["Asset 01234567 top-ups to the treasury are not counted.", false],
-  ]);
-  assert.match(notes[0].tip, /'some_new_reason'/);
-  assert.deepEqual(fundingNotes([], [], "ethereum"), []);
+test("an asset counted by itself says since when, and an unknown reason is never hidden", () => {
+  assert.deepEqual(fundingNote("TRX", { counted: true, reason: null, counted_since: "2026-09-24T10:05:00Z" }, "tron"), {
+    text: `TRX top-ups count by themselves since ${formatConsoleDateTime("2026-09-24T10:05:00Z")}.`,
+    tip: "Money sent to the treasury, or taken from it, outside Fiatless reaches the ledger as it confirms.",
+    warn: false,
+  });
+  assert.equal(fundingNote("TRX", { counted: true, reason: null, counted_since: null }, "tron").text, "TRX top-ups count by themselves.");
+  assert.deepEqual(fundingNote("USDT", waiting("some_new_reason"), "eip155"), {
+    text: "USDT top-ups do not count by themselves.", tip: "No description for 'some_new_reason'.", warn: true,
+  });
+  assert.equal(fundingNote("USDT", waiting(null), "eip155").warn, true);
 });
 
 test("a treasury history the network cannot prove is never sent to history-resume", () => {
-  const funding = [{ chain_asset_id: "sol", reason: "history_incomplete" }];
-  const assets = [{ id: "sol", symbol: "SOL", state: "active" }];
-  // The enrollment pass fails an uncertifiable treasury again, so the history is never read.
-  assert.deepEqual(fundingNotes(funding, assets, "solana", "history_main_wallet_uncertifiable"), [{
-    key: "sol",
-    text: "SOL top-ups to the treasury are not counted.",
-    tip: "This network cannot prove the treasury's history, so a top-up stays on chain without raising the balance.",
-    warn: false,
-  }]);
+  // The enrollment pass fails an uncertifiable treasury again, so the history is never read: the first Count opens it.
+  assert.deepEqual(fundingNote("SOL", waiting("history_incomplete"), "solana", "history_main_wallet_uncertifiable"), {
+    text: "SOL top-ups count by themselves after the first Count.",
+    tip: "This network cannot prove the treasury's history, so the first Count sets its starting balance.",
+    warn: true,
+  });
   for (const failure of ["history_enrollment_failed", null, undefined]) {
-    const [note] = fundingNotes(funding, assets, "solana", failure);
-    assert.equal(note.text, "SOL top-ups are not counted until the treasury's history is read.", String(failure));
+    const note = fundingNote("SOL", waiting("history_incomplete"), "solana", failure);
+    assert.equal(note.text, "SOL top-ups count by themselves once the treasury's history is read.", String(failure));
     assert.match(note.tip, /history-resume/, String(failure));
   }
   // The code decides only history_incomplete's line.
-  const [unproven] = fundingNotes([{ chain_asset_id: "xrp", reason: "history_unproven" }], [{ id: "xrp", symbol: "XRP" }], "xrpl", "history_main_wallet_uncertifiable");
+  const unproven = fundingNote("XRP", waiting("history_unproven"), "xrpl", "history_main_wallet_uncertifiable");
   assert.equal(unproven.warn, true);
-  assert.match(unproven.text, /does not reach its first ledger/);
+  assert.match(unproven.tip, /The node's history cannot prove/);
 });
 
 test("the network page does not offer history-resume for every failure", () => {
   const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
   assert.equal(/history-resume/.test(page), false, "NetworkDetail.vue hard-codes the history-resume advice");
   assert.ok(/treasuryHistoryFailure\(history\.value\?\.failure_code\)/.test(page), "the history line does not read the failure code");
-  assert.ok(/fundingNotes\([^;]*history\.value\?\.failure_code\)\)/.test(page), "the funding lines do not read the failure code");
+  assert.ok(/fundingNote\([^;]*history\.value\?\.failure_code\)/.test(page), "the funding lines do not read the failure code");
 });
 
 test("a failed treasury history says history-resume only where it can help", () => {
   assert.deepEqual(treasuryHistoryFailure(HISTORY_UNCERTIFIABLE), {
-    text: "This network cannot prove the treasury's history, so top-ups to the treasury are not counted.",
+    text: "This network cannot prove the treasury's history, so the first Count sets its starting balance.",
     alert: false,
   });
   assert.equal(HISTORY_UNCERTIFIABLE, "history_main_wallet_uncertifiable");
@@ -182,11 +174,11 @@ test("a failed treasury history says history-resume only where it can help", () 
   }
 });
 
-test("a family that cannot count top-ups says what, if anything, would let it", () => {
-  const tip = (chainCode: unknown) => fundingNotes([{ chain_asset_id: "a", reason: "family_off" }], [], chainCode)[0].tip;
-  // EVM history cannot prove a treasury complete; elsewhere the treasury itself does not qualify.
-  for (const chainCode of ["ethereum", "bsc", "polygon", null]) assert.match(tip(chainCode), /^Nothing to fix/, String(chainCode));
-  assert.match(tip("bitcoin"), /segwit or taproot treasury bound to the payout signer/);
-  for (const chainCode of ["tron", "xrpl", "solana"]) assert.match(tip(chainCode), /payout signer's own address/, chainCode);
-  assert.doesNotMatch(tip("bitcoin"), /Nothing to fix/);
+test("a treasury that does not count top-ups by itself says what would let it", () => {
+  const tip = (namespace: unknown) => fundingNote("A", waiting("family_off"), namespace).tip;
+  // Every family is in the branch now, EVM included: family_off means the treasury itself does not qualify.
+  for (const namespace of ["tron", "xrpl", "solana", "eip155"]) assert.match(tip(namespace), /payout signer's own address/, namespace);
+  assert.match(tip("bip122"), /segwit or taproot treasury bound to the payout signer/);
+  for (const namespace of ["bip122", "eip155", null, "cosmos"]) assert.match(tip(namespace), /shows as a gap to count by hand/, String(namespace));
+  assert.equal(fundingNote("A", waiting("family_off"), "eip155").warn, false);
 });

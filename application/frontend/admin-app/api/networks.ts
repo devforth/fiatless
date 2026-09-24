@@ -1,7 +1,6 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
-import { TREASURY_FUNDING_SQL } from "./overview.js";
 import { sessionCan } from "../permissions.js";
 
 // Live stream only: a history backfill's checkpoint would make a stalled chain look freshly scanned.
@@ -51,23 +50,17 @@ const LANES_SQL = `
    ORDER BY health.task_name
 `;
 
-// LEFT JOINs: a treasury with no effects yet keeps its address, and ::text keeps an 18-decimal tail.
+// The treasury's identity only; its money comes from GET /admin/api/treasury.
 const TREASURY_SQL = `
-  SELECT w.id                     AS wallet_id,
-         m.main_wallet            AS address,
+  SELECT w.id           AS wallet_id,
+         m.main_wallet  AS address,
          chain.explorer_url,
-         family.code              AS chain_code,
-         b.chain_asset_id,
-         b.symbol,
-         b.standard,
-         b.confirmed_amount::text AS confirmed_amount
+         family.code    AS chain_code
     FROM public.wallet_meta AS m
     JOIN public.blockchains AS chain ON chain.id = m.blockchain_id
     JOIN public.chains AS family ON family.id = chain.chain_id
     LEFT JOIN public.wallets AS w ON w.meta_id = m.id AND w.address = m.main_wallet
-    LEFT JOIN public.wallet_asset_balances AS b ON b.wallet_id = w.id
    WHERE m.blockchain_id = $1
-   ORDER BY (b.standard <> 'native'), b.symbol
 `;
 
 export function initNetworksApi(app: express.Application, admin: AdminForth) {
@@ -110,27 +103,13 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
         }
         res.setHeader("Cache-Control", "no-store");
         try {
-          // Funding is null when unreadable: the page says so rather than implying every top-up counts.
-          const [{ rows }, funding] = await Promise.all([
-            client().query(TREASURY_SQL, [networkId]),
-            client().query(TREASURY_FUNDING_SQL, [networkId]).then(
-              (answer: { rows: unknown[] }) => answer.rows,
-              (error: unknown) => {
-                console.error(`treasury funding query failed: ${error instanceof Error ? error.message : String(error)}`);
-                return null;
-              },
-            ),
-          ]);
+          const { rows } = await client().query(TREASURY_SQL, [networkId]);
           const first = rows[0] as Record<string, unknown> | undefined;
           res.json({
             wallet_id: first?.wallet_id ?? null,
             address: first && sessionCan(req.adminUser, "field:wallets.address") ? first.address : null,
             explorer_url: first?.explorer_url ?? null,
             chain_code: first?.chain_code ?? null,
-            balances: rows
-              .filter((row: Record<string, unknown>) => row.chain_asset_id)
-              .map(({ chain_asset_id, symbol, standard, confirmed_amount }: Record<string, unknown>) => ({ chain_asset_id, symbol, standard, confirmed_amount })),
-            funding,
           });
         } catch (error: unknown) {
           unavailable(res, "Treasury", error);

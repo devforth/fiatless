@@ -24,6 +24,7 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter(
 );
 
 // confirmation_policy.configure is deliberately absent: it decides when deposits are final, so it stays with security_admin.
+// So is treasury.count: it credits the ledger, and an operator gets it only by an explicit grant.
 const OPERATOR_DOORS = [
   "reference.read",
   "balances.read",

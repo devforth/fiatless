@@ -4,7 +4,7 @@
     <template v-if="network">
       <LiveUpdates :topics="['sync']" @change="refresh('status')" />
       <LiveUpdates :topics="['sweeps']" @change="refresh('sweep')" />
-      <LiveUpdates :topics="['balances']" @change="refresh('treasury'); refresh('incidents')" />
+      <LiveUpdates :topics="['balances']" @change="refresh('treasury'); refresh('custody'); refresh('incidents')" />
       <div>
         <PageHeader :title="networkLabel(network)">
           <template #actions>
@@ -27,21 +27,40 @@
         </ul>
       </section>
 
-      <section v-if="treasury && (treasury.address || treasury.balances.length || fundingLines.length || treasury.funding === null)" class="space-y-1" aria-labelledby="treasury-heading">
+      <section v-if="treasury?.address || assets.length" class="space-y-2" aria-labelledby="treasury-heading">
         <h2 id="treasury-heading" class="text-base font-semibold"><a v-if="walletHref" :href="walletHref" class="hover:underline">Treasury</a><template v-else>Treasury</template></h2>
-        <p v-if="treasury.address" class="font-mono text-sm" :title="treasury.address">
+        <p v-if="treasury?.address" class="font-mono text-sm" :title="treasury.address">
           {{ shortAddress(treasury.address) }}
           <a v-if="explorerHref" :href="explorerHref" target="_blank" rel="noopener noreferrer" aria-label="Open in explorer (new tab)" class="text-consoleLink">↗</a>
         </p>
-        <ul class="flex flex-wrap gap-x-6 gap-y-1 text-sm tabular-nums">
-          <li v-for="balance in treasury.balances" :key="balance.chain_asset_id" :title="formatAssetAmount(balance.confirmed_amount).exact">
-            {{ formatAssetAmount(balance.confirmed_amount).text }} <span class="text-consoleTextDim">{{ balance.symbol }}</span>
-          </li>
-        </ul>
-        <ul v-if="fundingLines.length" class="space-y-0.5 pt-1 text-sm">
-          <li v-for="line in fundingLines" :key="line.key" :class="line.warn ? 'text-consoleWarning' : 'text-consoleTextDim'">{{ line.text }}<InfoTip :text="line.tip" /></li>
-        </ul>
-        <p v-else-if="treasury.funding === null" class="pt-1 text-sm text-consoleTextDim">Could not read whether top-ups are counted.</p>
+        <div v-if="assets.length" class="overflow-x-auto rounded-md border border-consoleLineStrong bg-consoleSurface">
+          <table class="w-full text-[13px]">
+            <thead>
+              <tr class="bg-consoleRaised text-xs uppercase tracking-[0.04em] text-consoleTextDim">
+                <th scope="col" class="px-4 py-2 text-left font-semibold">Asset</th>
+                <th scope="col" class="px-4 py-2 text-right font-semibold">On chain<InfoTip :text="ON_CHAIN_TIP" /></th>
+                <th scope="col" class="px-4 py-2 text-right font-semibold">Ready to pay out<InfoTip :text="READY_TIP" /></th>
+                <th scope="col" class="px-4 py-2"><span class="sr-only">Count</span></th>
+              </tr>
+            </thead>
+            <tbody v-for="view in assets" :key="view.asset.asset_id" class="border-t border-consoleLine">
+              <tr class="align-top">
+                <td class="px-4 pt-2 font-medium">{{ view.asset.symbol }}</td>
+                <td class="px-4 pt-2 text-right" :title="view.split"><Amount :value="view.asset.custody?.amount ?? null" class="text-[15px] font-semibold" /></td>
+                <td class="px-4 pt-2 text-right"><Amount :value="view.asset.payable" /></td>
+                <td class="px-4 pt-2 text-right"><TreasuryCount :offered="view.count" :network-id="id" :asset="view.asset" :mode="mode" @counted="refresh('custody')" @changed="refresh('custody')" /></td>
+              </tr>
+              <tr>
+                <td></td>
+                <td colspan="3" class="space-y-0.5 px-4 pb-2 pt-1 text-xs">
+                  <p v-if="view.gap" :role="view.gap.tone === 'negative' ? 'alert' : undefined" :class="TONES[view.gap.tone].text" :title="view.gap.exact ?? undefined">{{ view.gap.text }}</p>
+                  <p :class="view.funding.warn ? 'text-consoleWarning' : 'text-consoleTextDim'">{{ view.funding.text }}<InfoTip :text="view.funding.tip" /></p>
+                  <p v-if="view.last" class="text-consoleTextDim">{{ view.last }}</p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" @changed="refresh('sweep')" />
@@ -99,20 +118,24 @@ import SweepNow from "./SweepNow.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
 import InfoTip from "./InfoTip.vue";
+import Amount from "./Amount.vue";
+import TreasuryCount from "./TreasuryCount.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { formatAssetAmount } from "./exactDecimal";
+import { resolveDeploymentMode } from "./deploymentMode";
+import { gapLine, lastCountText, mayCount, ON_CHAIN_TIP, READY_TIP, type TreasuryNetwork } from "./treasuryCount";
 import { shortAddress, foreignKeyOf } from "./addressDisplay";
 import { networkLabel } from "./coinDeployments";
 import { blockchainExplorer } from "./blockchainExplorer";
 import { runtimeCatalog } from "./catalogData";
 import { TONES } from "./consoleTone";
-import { chainPosition, explorerAddressUrl, fundingNotes, networkHeadline, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule, type TreasuryFunding } from "./chainStatus";
+import { chainPosition, explorerAddressUrl, fundingNote, networkHeadline, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
 import { answerOf, loadSweepAssets, type SweepAsset } from "./sweeps";
 
 type Row = Record<string, any>;
-type Treasury = { wallet_id: string | null; address: string | null; explorer_url: string | null; chain_code: string | null; balances: { chain_asset_id: string; symbol: string; confirmed_amount: string }[]; funding: TreasuryFunding[] | null };
+type Treasury = { wallet_id: string | null; address: string | null; explorer_url: string | null; chain_code: string | null };
 type Status = { checkpoints: ChainRow[]; history: ChainRow[]; lanes: ChainRow[] | null };
 
 const route = useRoute();
@@ -127,6 +150,8 @@ const status = ref<Status | null>(null);
 const rule = ref<ConfirmationRule | null>(null);
 const sweep = ref<{ lane_enabled: boolean; assets: SweepAsset[] } | null>(null);
 const treasury = ref<Treasury | null>(null);
+const custody = ref<TreasuryNetwork | null>(null);
+const mode = computed(() => resolveDeploymentMode(route.meta));
 const incidents = ref<any[]>([]);
 const cases = ref<{ kind: string; status: string; at: unknown; href: string }[]>([]);
 const error = ref("");
@@ -143,11 +168,14 @@ const headline = computed(() => networkHeadline(checkpoint.value, history.value?
 const historyFailure = computed(() => treasuryHistoryFailure(history.value?.failure_code));
 const mayChangeRule = computed(() => rule.value?.mode === "count" && can(user.value, "confirmation_policy_heads:show") && can(user.value, "custom:confirmation_policy.configure"));
 const symbols = computed(() => Object.fromEntries((sweep.value?.assets ?? []).map((asset) => [asset.id, asset.symbol])));
-// The sweep list first: it carries each asset's state.
-const fundingLines = computed(() => fundingNotes(treasury.value?.funding ?? [], [
-  ...(sweep.value?.assets ?? []),
-  ...(treasury.value?.balances ?? []).map((balance) => ({ id: balance.chain_asset_id, symbol: balance.symbol })),
-], treasury.value?.chain_code, history.value?.failure_code));
+const assets = computed(() => (custody.value?.assets ?? []).map((asset) => ({
+  asset,
+  split: asset.custody ? `Treasury ${formatAssetAmount(asset.custody.treasury).exact}, deposit addresses ${formatAssetAmount(asset.custody.deposits).exact}${asset.custody.deposits_complete ? "" : " (a deposit address's history is still being read)"}` : undefined,
+  gap: gapLine(asset),
+  funding: fundingNote(asset.symbol, asset.funding, custody.value?.namespace, history.value?.failure_code),
+  last: lastCountText(asset, formatConsoleDateTime),
+  count: mayCount(user.value, asset),
+})));
 const walletHref = computed(() => treasury.value?.wallet_id && can(user.value, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}` : "");
 const explorerHref = computed(() => explorerAddressUrl(treasury.value?.explorer_url, treasury.value?.address, treasury.value?.chain_code));
 const explorerHome = computed(() => blockchainExplorer(network.value?.explorer_url));
@@ -191,6 +219,7 @@ const parts: Record<string, () => unknown> = {
     .then((rows) => { rule.value = rows.find((row) => row.id === id.value)?.confirmation_policy ?? null; }),
   sweep: () => can(user.value, "blockchains:show") && loadSweep(),
   treasury: () => can(user.value, "wallets:show") && fetch(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`, { cache: "no-store" }).then((response) => answerOf<Treasury>(response)).then((answer) => { treasury.value = answer; }),
+  custody: () => can(user.value, "custom:balances.read") && fetch("/admin/api/treasury", { cache: "no-store" }).then((response) => answerOf<{ networks?: TreasuryNetwork[] }>(response)).then((answer) => { custody.value = (answer.networks ?? []).find((row) => row.network_id === id.value) ?? null; }),
   incidents: () => can(user.value, "custom:balances.read") && fetch(`/admin/api/treasury-incidents?network_id=${encodeURIComponent(id.value)}`, { cache: "no-store" }).then((response) => answerOf<{ incidents: Row[] }>(response)).then((answer) => { incidents.value = Array.isArray(answer.incidents) ? answer.incidents : []; }),
   cases: () => Promise.all([
     openCases("outbound_reconciliation_cases", "Reconciliation", { field: "status", operator: "in", value: ["pending", "retry", "running", "operator_attention"] }),

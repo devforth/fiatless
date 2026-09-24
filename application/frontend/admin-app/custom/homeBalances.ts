@@ -2,25 +2,16 @@
 
 import { formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS } from "./exactDecimal.js";
 import { referenceState, type Rate } from "./rates.js";
-import { readyToPayOut, treasuryFloor, type TreasuryReserve } from "./withdrawalForm.js";
-import type { TreasuryFunding } from "./chainStatus.js";
+import { gapLine, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
 
+/** A row of /overview/treasury: it names the network and the asset's coin. */
 export type TreasuryRow = {
   blockchain_id: string;
   chain_name: string;
   network?: string | null;
-  chain_code?: string | null;
-  wallet_id: string | null;
-  treasury_history_sync_status: string | null;
   chain_asset_id: string | null;
   coin_code: string | null;
-  symbol: string | null;
-  standard?: string | null;
-  confirmed_amount: string | null;
 };
-export type LedgerBalance = { asset_id: string; confirmed: string; held: string; available: string };
-/** Per network; null when that network's ledger could not be read. */
-export type Ledgers = Record<string, LedgerBalance[] | null>;
 export type ArrivingRow = { blockchain_id: string; chain_asset_id: string; symbol: string | null; amount: string };
 /** The runtime asset catalog: names assets the treasury has never held. */
 export type AssetInfo = { id: string; symbol?: string; coin_id?: string };
@@ -35,72 +26,78 @@ export type HomeRow = {
   key: string;
   symbol: string;
   network: string;
-  balance: string | null;
+  /** On chain at our addresses: the treasury's reading and what the deposit addresses hold at its block. */
+  onChain: string | null;
+  /** A deposit address's history is still being read, so onChain may be off. */
+  partial: boolean;
   usd: string | null;
   ready: string | null;
   arriving: string | null;
-  /** Top-ups sent straight to the treasury are not in this balance. */
-  uncounted: boolean;
+  gap: GapLine | null;
 };
-
-// Confirmed at the treasury, or null while its address or history is unresolved: a partial history is not a balance.
-function treasuryConfirmed(network: TreasuryRow | undefined, row: TreasuryRow | undefined): string | null {
-  if (!network?.wallet_id || network.treasury_history_sync_status !== "completed") return null;
-  return row?.confirmed_amount ?? "0";
-}
 
 function usdValue(amount: string | null, rate: Rate | undefined, now: number): string | null {
   if (amount === null || !rate?.price || !isPositiveExactDecimal(rate.price) || !referenceState(rate, now).eligible) return null;
   return formatAssetAmount(multiplyExactDecimals(amount, rate.price), USD_DECIMALS).text;
 }
 
+// Ready is the backend's payable: what the payout gates admit now, net of fees and floors.
 export function homeBalanceRows(
+  networks: TreasuryNetwork[],
   treasuries: TreasuryRow[],
-  ledgers: Ledgers,
   arriving: ArrivingRow[] | null,
   rates: Rate[],
   now: number,
   assets: AssetInfo[] = [],
-  reserves: TreasuryReserve[] | null = null,
-  funding: TreasuryFunding[] | null = null,
 ): HomeRow[] {
-  const networks = new Map<string, TreasuryRow>();
-  const held = new Map<string, TreasuryRow>();
+  const labels = new Map<string, string>();
+  const coins = new Map<string, string>();
   for (const row of treasuries) {
-    if (!networks.has(row.blockchain_id)) networks.set(row.blockchain_id, row);
-    if (row.chain_asset_id) held.set(row.chain_asset_id, row);
+    if (!labels.has(row.blockchain_id)) labels.set(row.blockchain_id, [row.chain_name, row.network].filter(Boolean).join(" "));
+    if (row.chain_asset_id && row.coin_code) coins.set(row.chain_asset_id, row.coin_code);
   }
   const incoming = new Map((arriving ?? []).map((row) => [row.chain_asset_id, row]));
   const catalog = new Map(assets.map((asset) => [asset.id, asset]));
-  const uncounted = new Set((funding ?? []).map((row) => row.chain_asset_id));
+  const rateOf = (assetId: string) => rates.find((entry) =>
+    (coins.has(assetId) && entry.coin_code === coins.get(assetId)) || (catalog.get(assetId)?.coin_id && entry.coin_id === catalog.get(assetId)?.coin_id));
+  const arrivingOf = (assetId: string) => (arriving === null ? null : incoming.get(assetId)?.amount ?? "0");
 
-  const keys = new Map<string, string>();
-  for (const row of treasuries) if (row.chain_asset_id) keys.set(row.chain_asset_id, row.blockchain_id);
-  for (const [network, balances] of Object.entries(ledgers)) for (const balance of balances ?? []) keys.set(balance.asset_id, network);
-  for (const row of arriving ?? []) keys.set(row.chain_asset_id, row.blockchain_id);
-
-  return [...keys].map(([assetId, networkId]) => {
-    const network = networks.get(networkId);
-    const treasury = held.get(assetId);
-    const info = catalog.get(assetId);
-    const balances = ledgers[networkId];
-    const ledger = balances === null || balances === undefined ? null : balances.find((row) => row.asset_id === assetId) ?? { confirmed: "0", held: "0", available: "0" };
-    const onChain = treasuryConfirmed(network, treasury);
-    // Nothing at the treasury leaves nothing to pay out, whatever it must keep.
-    const floor = treasury ? treasuryFloor(treasury, reserves) : "0";
-    const rate = rates.find((entry) => (treasury?.coin_code && entry.coin_code === treasury.coin_code) || (info?.coin_id && entry.coin_id === info.coin_id));
-    const balance = ledger?.confirmed ?? null;
-    return {
-      key: assetId,
-      symbol: treasury?.symbol || info?.symbol || incoming.get(assetId)?.symbol || "—",
-      network: [network?.chain_name, network?.network].filter(Boolean).join(" "),
-      balance,
-      usd: usdValue(balance, rate, now),
-      ready: ledger ? readyToPayOut(ledger.available, ledger.held, onChain, floor) : null,
-      arriving: arriving === null ? null : incoming.get(assetId)?.amount ?? "0",
-      uncounted: uncounted.has(assetId),
-    };
-  }).sort((a, b) => a.network.localeCompare(b.network)); // stable: keeps the treasury's native-first order
+  const rows: HomeRow[] = [];
+  const seen = new Set<string>();
+  for (const network of networks) {
+    for (const asset of network.assets) {
+      seen.add(asset.asset_id);
+      const onChain = asset.custody?.amount ?? null;
+      rows.push({
+        key: asset.asset_id,
+        symbol: asset.symbol || catalog.get(asset.asset_id)?.symbol || "—",
+        network: labels.get(network.network_id) || network.name,
+        onChain,
+        partial: asset.custody !== null && asset.custody.deposits_complete === false,
+        usd: usdValue(onChain, rateOf(asset.asset_id), now),
+        ready: asset.payable,
+        arriving: arrivingOf(asset.asset_id),
+        gap: gapLine(asset),
+      });
+    }
+  }
+  // Money arriving for an asset the treasury read does not list still shows.
+  for (const row of arriving ?? []) {
+    if (seen.has(row.chain_asset_id)) continue;
+    seen.add(row.chain_asset_id);
+    rows.push({
+      key: row.chain_asset_id,
+      symbol: row.symbol || catalog.get(row.chain_asset_id)?.symbol || "—",
+      network: labels.get(row.blockchain_id) ?? "",
+      onChain: null,
+      partial: false,
+      usd: null,
+      ready: null,
+      arriving: row.amount,
+      gap: null,
+    });
+  }
+  return rows.sort((a, b) => a.network.localeCompare(b.network)); // stable: keeps native first within a network
 }
 
 // At the head means scanner_lag = 0, the same test the backend applies before it reserves a payout.

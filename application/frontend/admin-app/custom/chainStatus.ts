@@ -1,5 +1,6 @@
 import type { ConsoleTone } from "./consoleTone.js";
 import { canonicalExactDecimal } from "./exactDecimal.js";
+import { formatConsoleDateTime } from "./consoleDate.js";
 
 export type ChainRow = Record<string, unknown>;
 
@@ -53,7 +54,7 @@ const UNPROVABLE = "This network cannot prove the treasury's history";
 /** The network page's line for a failed treasury history; an alert only where history-resume can fix it. */
 export function treasuryHistoryFailure(code: unknown): { text: string; alert: boolean } {
   return code === HISTORY_UNCERTIFIABLE
-    ? { text: `${UNPROVABLE}, so top-ups to the treasury are not counted.`, alert: false }
+    ? { text: `${UNPROVABLE}, so the first Count sets its starting balance.`, alert: false }
     : { text: "Treasury history failed. Run history-resume to retry.", alert: true };
 }
 
@@ -137,30 +138,37 @@ export function explorerAddressUrl(template: unknown, address: unknown, chainCod
   }
 }
 
-/** An asset whose treasury top-ups the ledger does not count, and why (treasury_funding_status). */
-export type TreasuryFunding = { blockchain_id: string; chain_asset_id: string; reason: string };
+/** Whether the ledger counts treasury top-ups by itself (treasury_funding_status), and since when. */
+export type FundingState = { counted: boolean; reason: string | null; counted_since: string | null };
 
-export type FundingNote = { key: string; text: string; tip: string; warn: boolean };
+export type FundingNote = { text: string; tip: string; warn: boolean };
 
 type FundingText = { text: (symbol: string) => string; tip: string; warn?: true };
 
+const FIRST_COUNT: FundingText = {
+  text: (symbol) => `${symbol} top-ups count by themselves after the first Count.`,
+  tip: `${UNPROVABLE}, so the first Count sets its starting balance.`,
+  warn: true,
+};
+
 const FUNDING: Record<string, FundingText> = {
   family_off: {
-    text: (symbol) => `${symbol} top-ups to the treasury are not counted.`,
-    tip: "Nothing to fix: this network cannot prove the treasury's full history, so a top-up stays on chain without raising the balance.",
+    text: (symbol) => `${symbol} top-ups do not count by themselves.`,
+    tip: "This treasury does not qualify for automatic counting, so each top-up shows as a gap to count by hand.",
   },
+  needs_count: FIRST_COUNT,
   history_incomplete: {
-    text: (symbol) => `${symbol} top-ups are not counted until the treasury's history is read.`,
+    text: (symbol) => `${symbol} top-ups count by themselves once the treasury's history is read.`,
     tip: "This runs by itself. If the treasury history failed, run history-resume for it.",
   },
   history_unproven: {
-    text: (symbol) => `${symbol} top-ups are not counted: the treasury's history does not reach its first ledger.`,
-    tip: "The node's history cannot prove the treasury's starting balance, so a top-up stays on chain without raising the balance.",
+    text: FIRST_COUNT.text,
+    tip: "The node's history cannot prove the treasury's starting balance, so the first Count sets it.",
     warn: true,
   },
   over_the_cap: {
-    text: (symbol) => `${symbol} top-ups are not counted: too many past movements to post at once.`,
-    tip: "It re-checks every hour but will not clear by itself. Ask an engineer to post the backlog.",
+    text: (symbol) => `${symbol} top-ups do not count by themselves: too many past movements to post at once.`,
+    tip: "It re-checks every hour but will not clear by itself. A Count of the gap covers the backlog and starts counting.",
     warn: true,
   },
   catching_up: {
@@ -169,40 +177,38 @@ const FUNDING: Record<string, FundingText> = {
   },
 };
 
-// history_incomplete where the treasury's history cannot be certified: it is never read.
-const UNCERTIFIED_HISTORY: FundingText = {
-  text: FUNDING.family_off.text,
-  tip: `${UNPROVABLE}, so a top-up stays on chain without raising the balance.`,
-};
-
-// family_off outside EVM means the treasury itself does not qualify (treasury_funding_networks).
-const SIGNER_ADDRESS = "Counting needs this treasury to be the payout signer's own address. Until it is, a top-up stays on chain without raising the balance.";
+// family_off: the treasury is not in treasury_funding_networks.
+const SIGNER_ADDRESS = "Automatic counting needs this treasury to be the payout signer's own address. Until it is, each top-up shows as a gap to count by hand.";
 const FAMILY_OFF_TIPS: Record<string, string> = {
-  bitcoin: "Only a segwit or taproot treasury bound to the payout signer counts top-ups. A top-up to this one stays on chain without raising the balance.",
+  bip122: "Only a segwit or taproot treasury bound to the payout signer counts top-ups by itself. Each top-up to this one shows as a gap to count by hand.",
   tron: SIGNER_ADDRESS,
   xrpl: SIGNER_ADDRESS,
   solana: SIGNER_ADDRESS,
+  eip155: SIGNER_ADDRESS,
 };
 
-// One line per asset whose treasury top-ups are not counted; an asset known to be inactive gets none.
-export function fundingNotes(
-  funding: readonly Pick<TreasuryFunding, "chain_asset_id" | "reason">[],
-  assets: readonly { id: string; symbol: string; state?: string }[],
-  chainCode: unknown,
+// One line per asset; an unknown reason is shown, never hidden.
+export function fundingNote(
+  symbol: string,
+  funding: FundingState,
+  namespace: unknown,
   historyFailure?: unknown,
-): FundingNote[] {
-  const familyOff = typeof chainCode === "string" && Object.hasOwn(FAMILY_OFF_TIPS, chainCode) ? FAMILY_OFF_TIPS[chainCode] : undefined;
-  const notes: FundingNote[] = [];
-  for (const row of funding) {
-    const asset = assets.find((candidate) => candidate.id === row.chain_asset_id);
-    if (asset?.state !== undefined && asset.state !== "active") continue;
-    const symbol = asset?.symbol || `Asset ${row.chain_asset_id.slice(0, 8)}`;
-    const known = row.reason === "history_incomplete" && historyFailure === HISTORY_UNCERTIFIABLE ? UNCERTIFIED_HISTORY
-      : Object.hasOwn(FUNDING, row.reason) ? FUNDING[row.reason] : undefined;
-    const tip = row.reason === "family_off" ? familyOff ?? known?.tip : known?.tip;
-    notes.push(known && tip
-      ? { key: row.chain_asset_id, text: known.text(symbol), tip, warn: known.warn === true }
-      : { key: row.chain_asset_id, text: `${symbol} top-ups to the treasury are not counted.`, tip: `No description for '${row.reason}'.`, warn: true });
+): FundingNote {
+  if (funding.counted) {
+    const since = formatConsoleDateTime(funding.counted_since);
+    return {
+      text: `${symbol} top-ups count by themselves${since ? ` since ${since}` : ""}.`,
+      tip: "Money sent to the treasury, or taken from it, outside Fiatless reaches the ledger as it confirms.",
+      warn: false,
+    };
   }
-  return notes.sort((a, b) => Number(b.warn) - Number(a.warn) || a.text.localeCompare(b.text));
+  const reason = funding.reason ?? "";
+  // history_incomplete where the treasury's history cannot be certified: it is never read.
+  const known = reason === "history_incomplete" && historyFailure === HISTORY_UNCERTIFIABLE ? FIRST_COUNT
+    : Object.hasOwn(FUNDING, reason) ? FUNDING[reason] : undefined;
+  if (!known) {
+    return { text: `${symbol} top-ups do not count by themselves.`, tip: `No description for '${reason}'.`, warn: true };
+  }
+  const familyOff = typeof namespace === "string" && Object.hasOwn(FAMILY_OFF_TIPS, namespace) ? FAMILY_OFF_TIPS[namespace] : undefined;
+  return { text: known.text(symbol), tip: reason === "family_off" ? familyOff ?? known.tip : known.tip, warn: known.warn === true };
 }

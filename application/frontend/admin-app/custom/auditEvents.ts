@@ -9,7 +9,7 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   networks: { label: "Networks and sync", patterns: ["chain_sync_checkpoint.%", "history.%", "ledger.%", "admin_console.blockchains.%", "admin_console.confirmation_policy.%"] },
   prices: { label: "Prices", patterns: ["admin_console.rate_sources.%"] },
   accounts: { label: "Users and roles", patterns: ["admin_console.admin_roles.%", "admin_console.admin_users.%"] },
-  treasury: { label: "Treasury incidents", patterns: ["admin_console.treasury_incidents.%"] },
+  treasury: { label: "Treasury", patterns: ["admin_console.treasury_incidents.%", "admin_console.treasury.%", "treasury.%"] },
 };
 const PEOPLE = ["admin_user", "operator", "user"];
 
@@ -32,6 +32,8 @@ export function auditFilters(input: AuditFilters): Filter[] {
 
 const VERBS: Record<string, string> = {
   "admin_console.treasury_incidents.acknowledge": "acknowledged a treasury incident",
+  "admin_console.treasury.count": "requested a treasury count",
+  "treasury.count": "counted treasury money",
   "withdrawal.canonical_reorg_detected": "opened a reorg case",
   "withdrawal.canonical_reorg_resolved": "resolved a reorg case",
   "sweep.canonical_reorg_detected": "detected a reorged sweep",

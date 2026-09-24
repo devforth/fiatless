@@ -80,8 +80,9 @@ export function buildConsoleAuditRow(
 export async function recordConsoleAudit(
   events: ConsoleAuditSink,
   entry: ConsoleAuditEntry,
+  id?: string,
 ): Promise<void> {
-  const row = buildConsoleAuditRow(entry);
+  const row = buildConsoleAuditRow(entry, id);
   const result = await events.create(row);
   if (!result?.ok) {
     throw new Error(
@@ -90,12 +91,14 @@ export async function recordConsoleAudit(
   }
 }
 
+// `id` lets a door name the row it wrote when the backend must find it.
 export async function guardWithAudit(
   events: ConsoleAuditSink,
   entry: ConsoleAuditEntry,
+  id?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
-    await recordConsoleAudit(events, entry);
+    await recordConsoleAudit(events, entry, id);
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }

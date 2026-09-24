@@ -1,124 +1,115 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { homeBalanceRows, networksDelayed, waited, type TreasuryRow } from "./homeBalances.js";
 import type { Rate } from "./rates.js";
+import type { TreasuryAsset, TreasuryNetwork } from "./treasuryCount.js";
 
 const NOW = Date.parse("2026-09-22T12:00:00Z");
 const NET = "net";
-const treasury = (asset: string | null, confirmed: string | null, extra: Partial<TreasuryRow> = {}): TreasuryRow => ({
-  blockchain_id: NET, chain_name: "Ethereum", network: "sepolia", wallet_id: "wallet",
-  treasury_history_sync_status: "completed", chain_asset_id: asset, coin_code: "eth", symbol: "ETH",
-  confirmed_amount: confirmed, ...extra,
-});
+
+function asset(extra: Partial<TreasuryAsset> = {}): TreasuryAsset {
+  return {
+    asset_id: "eth", symbol: "ETH", decimals: 18,
+    custody: {
+      amount: "5.5", treasury: "5", deposits: "0.5", deposits_complete: true, position: 100,
+      block_hash: "0xabc", read_at: "2026-09-22T11:59:00Z", source: "node",
+    },
+    counted: "5", gap: "0", gap_state: "none", not_settled_reason: null,
+    ledger: { confirmed: "9", held: "0", available: "9" },
+    payable: "3.2",
+    funding: { counted: true, reason: null, counted_since: "2026-09-20T10:00:00Z", last_count: null },
+    ...extra,
+  };
+}
+
+const network = (assets: TreasuryAsset[], extra: Partial<TreasuryNetwork> = {}): TreasuryNetwork =>
+  ({ network_id: NET, name: "Ethereum", namespace: "eip155", assets, ...extra });
+const named: TreasuryRow[] = [{ blockchain_id: NET, chain_name: "Ethereum", network: "SEPOLIA", chain_asset_id: "eth", coin_code: "eth" }];
 const rate = (extra: Partial<Rate> = {}): Rate => ({
   coin_id: "coin-eth", coin_code: "eth", quote_currency: "USD", price: "2000", status: "fresh", source_count: 2,
   sources: ["a", "b"], as_of: "2026-09-22T11:59:00Z", expires_at: "2026-09-22T12:05:00Z", usable_for_quote: true,
   observations: [], ...extra,
 });
 
-test("ready to pay out is the ledger's available when the ledger is lower", () => {
-  const [row] = homeBalanceRows([treasury("eth", "5")], { [NET]: [{ asset_id: "eth", confirmed: "4", held: "0", available: "3" }] }, [], [], NOW);
-  assert.equal(row.balance, "4");
-  assert.equal(row.ready, "3");
+test("the main figure is what is on chain, and ready to pay out is the backend's payable", () => {
+  const [row] = homeBalanceRows([network([asset()])], named, [], [], NOW);
+  assert.equal(row.onChain, "5.5", "custody: the treasury and the deposit addresses");
+  // Neither the ledger's 9 nor the chain's 5.5: what the payout gates admit, fees and floors off.
+  assert.equal(row.ready, "3.2");
+  assert.equal(row.network, "Ethereum SEPOLIA");
+  assert.equal(row.symbol, "ETH");
+  assert.equal(row.gap, null, "nothing to say when the ledger counts it all");
 });
 
-test("ready to pay out is the treasury's confirmed amount when the treasury is lower", () => {
-  // Deposits not yet swept are in the ledger but not at the treasury, so they cannot be paid out yet.
-  const [row] = homeBalanceRows([treasury("eth", "1.5")], { [NET]: [{ asset_id: "eth", confirmed: "9", held: "0", available: "8" }] }, [], [], NOW);
-  assert.equal(row.ready, "1.5");
+test("an unread treasury has no figure and says so; ready stays the backend's answer", () => {
+  const [row] = homeBalanceRows([network([asset({ custody: null, counted: null, gap: null, gap_state: "not_read", payable: "0" })])], named, [], [rate()], NOW);
+  assert.equal(row.onChain, null);
+  assert.equal(row.usd, null);
+  assert.equal(row.ready, "0");
+  assert.deepEqual(row.gap, { text: "Not read yet", tone: "neutral", exact: null });
 });
 
-test("an unread ledger or arriving read leaves its figures unknown, never zero", () => {
-  const [row] = homeBalanceRows([treasury("eth", "5")], { [NET]: null }, null, [], NOW);
-  assert.equal(row.balance, null);
-  assert.equal(row.ready, null);
-  assert.equal(row.arriving, null);
-  assert.equal(homeBalanceRows([treasury("eth", "5")], { [NET]: null }, [], [], NOW)[0].arriving, "0");
+test("the gap reads in words: uncounted money, and the alarm when the ledger is above the chain", () => {
+  const rows = homeBalanceRows([network([
+    asset({ asset_id: "btc", symbol: "BTC", gap: "0.00136473", gap_state: "countable" }),
+    asset({ asset_id: "eth", gap: "-0.5", gap_state: "negative" }),
+  ])], named, [], [], NOW);
+  assert.deepEqual(rows.map((row) => row.gap), [
+    { text: "0.00136473 BTC not counted", tone: "warning", exact: "0.00136473 BTC" },
+    { text: "The ledger counts 0.5 ETH more than the chain holds", tone: "negative", exact: "0.5 ETH" },
+  ]);
 });
 
-test("a treasury with unfinished history makes ready unknown", () => {
-  const [row] = homeBalanceRows(
-    [treasury("eth", "5", { treasury_history_sync_status: "running" })],
-    { [NET]: [{ asset_id: "eth", confirmed: "4", held: "0", available: "3" }] }, [], [], NOW,
-  );
-  assert.equal(row.balance, "4");
-  assert.equal(row.ready, null);
-  const [empty] = homeBalanceRows(
-    [treasury("eth", "5", { treasury_history_sync_status: "running" })],
-    { [NET]: [{ asset_id: "eth", confirmed: "4", held: "4", available: "0" }] }, [], [], NOW,
-  );
-  assert.equal(empty.ready, "0", "nothing available in the ledger is nothing to pay out");
+test("a custody whose deposit history is still being read is flagged partial", () => {
+  const complete = asset();
+  const partial = asset({ custody: { ...complete.custody!, deposits_complete: false } });
+  assert.equal(homeBalanceRows([network([complete])], named, [], [], NOW)[0].partial, false);
+  assert.equal(homeBalanceRows([network([partial])], named, [], [], NOW)[0].partial, true);
 });
 
-test("ready to pay out keeps what the treasury must keep and what payouts in progress hold", () => {
-  const xrpl = (asset: string, confirmed: string, standard = "native") =>
-    treasury(asset, confirmed, { blockchain_id: "xrpl", chain_code: "xrpl", standard, coin_code: "xrp", symbol: "XRP" });
-  const reserves = [{ blockchain_id: "xrpl", reserve: "10.000000" }];
-  const ready = (rows: TreasuryRow[], available: string, held: string, reserveList: typeof reserves | null, network = "xrpl", asset = "xrp") =>
-    homeBalanceRows(rows, { [network]: [{ asset_id: asset, confirmed: available, held, available }] }, [], [], NOW, [], reserveList)[0].ready;
-  // The skeptic's reproduction: 290 in the ledger, 100 XRP at the treasury above a 10 XRP reserve.
-  assert.equal(ready([xrpl("xrp", "100")], "290", "0", reserves), "90");
-  assert.equal(ready([xrpl("xrp", "100")], "240", "50", reserves), "40");
-  // A reserve never observed or unreadable is unknown, never zero, unless the ledger has nothing to give.
-  assert.equal(ready([xrpl("xrp", "100")], "290", "0", null), null);
-  assert.equal(ready([xrpl("xrp", "100")], "290", "0", []), null);
-  assert.equal(ready([xrpl("xrp", "100")], "0", "0", null), "0");
-  // An issued currency keeps no reserve of its own.
-  assert.equal(ready([xrpl("usd", "100", "xrpl_issued")], "290", "0", null, "xrpl", "usd"), "100");
-  // Nothing at the treasury is nothing to pay out, whatever it must keep.
-  assert.equal(ready([treasury(null, null, { blockchain_id: "xrpl", chain_code: "xrpl" })], "290", "0", null), "0");
-  const sol = treasury("sol", "1", { blockchain_id: "sol", chain_code: "solana", standard: "native" });
-  assert.equal(ready([sol], "4.99910912", "0", null, "sol", "sol"), "0.99910912");
+test("the round-2 marker is gone: Home shows the gap line instead", () => {
+  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /uncounted|Top-ups sent straight/);
+  assert.match(page, /row\.gap\.text/);
+  assert.match(page, /read\("\/admin\/api\/treasury"\)/);
+  assert.doesNotMatch(page, /overview\/ledger/, "Home reads the ledger through the treasury read now");
 });
 
-test("a balance whose treasury top-ups are not counted carries a marker, and only that one", () => {
+test("arriving is exact, unknown when unread, and an asset only arriving still gets a row", () => {
   const rows = homeBalanceRows(
-    [treasury("eth", "5"), treasury("usdt", "7", { symbol: "USDT" })],
-    { [NET]: [] }, [], [], NOW, [], [], [{ blockchain_id: NET, chain_asset_id: "eth", reason: "family_off" }],
+    [network([asset()])], named,
+    [
+      { blockchain_id: NET, chain_asset_id: "eth", symbol: "ETH", amount: "0.000000000000000001" },
+      { blockchain_id: NET, chain_asset_id: "usdc", symbol: "USDC", amount: "2.5" },
+    ],
+    [], NOW, [{ id: "usdc", symbol: "USDC.e", coin_id: "coin-usdc" }],
   );
-  assert.deepEqual(rows.map((row) => [row.key, row.uncounted]), [["eth", true], ["usdt", false]]);
-  assert.equal(homeBalanceRows([treasury("eth", "5")], { [NET]: [] }, [], [], NOW, [], [], null)[0].uncounted, false);
+  assert.deepEqual(rows.map((row) => [row.symbol, row.arriving, row.onChain, row.ready]), [
+    ["ETH", "0.000000000000000001", "5.5", "3.2"],
+    ["USDC", "2.5", null, null],
+  ]);
+  assert.equal(homeBalanceRows([network([asset()])], named, null, [], NOW)[0].arriving, null);
+  assert.equal(homeBalanceRows([network([asset()])], named, [], [], NOW)[0].arriving, "0");
 });
 
-test("an asset only in the ledger and arriving gets a row, named from the catalog", () => {
-  const rows = homeBalanceRows(
-    [treasury(null, null)],
-    { [NET]: [{ asset_id: "usdc", confirmed: "10", held: "0", available: "10" }] },
-    [{ blockchain_id: NET, chain_asset_id: "usdc", symbol: "USDC", amount: "2.5" }],
-    [rate({ coin_id: "coin-usdc", coin_code: "usdc", price: "1" })], NOW, [{ id: "usdc", symbol: "USDC.e", coin_id: "coin-usdc" }],
-  );
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].symbol, "USDC.e");
-  assert.equal(rows[0].network, "Ethereum sepolia");
-  // Nothing at the treasury yet: nothing can be paid out.
-  assert.equal(rows[0].ready, "0");
-  assert.equal(rows[0].arriving, "2.5");
-  assert.equal(rows[0].usd, "10");
+test("a network the names read does not know keeps the treasury's own name", () => {
+  const [row] = homeBalanceRows([network([asset()], { name: "Ethereum" })], [], [], [], NOW);
+  assert.equal(row.network, "Ethereum");
 });
 
-test("exact decimals keep all 18 places through min and USD", () => {
-  const amount = "123456789.123456789012345678";
-  const [row] = homeBalanceRows(
-    [treasury("eth", "123456789.123456789012345679")],
-    { [NET]: [{ asset_id: "eth", confirmed: amount, held: "0", available: amount }] },
-    [{ blockchain_id: NET, chain_asset_id: "eth", symbol: "ETH", amount: "0.000000000000000001" }],
-    [rate({ price: "1" })], NOW,
-  );
-  assert.equal(row.ready, amount);
-  assert.equal(row.arriving, "0.000000000000000001");
-  assert.equal(row.usd, "123,456,789.12");
-});
-
-test("USD is omitted when the rate is not eligible", () => {
-  const ledgers = { [NET]: [{ asset_id: "eth", confirmed: "2", held: "0", available: "2" }] };
-  const usd = (entry: Rate) => homeBalanceRows([treasury("eth", "2")], ledgers, [], [entry], NOW)[0].usd;
-  assert.equal(usd(rate()), "4,000");
+test("USD is of the on-chain figure, exactly, and omitted when the rate is not eligible", () => {
+  const usd = (entry: Rate, extra: Partial<TreasuryAsset> = {}) => homeBalanceRows([network([asset(extra)])], named, [], [entry], NOW)[0].usd;
+  assert.equal(usd(rate()), "11,000");
+  assert.equal(usd(rate({ price: "1" }), { custody: { ...asset().custody!, amount: "123456789.123456789012345678" } }), "123,456,789.12");
   assert.equal(usd(rate({ status: "disputed" })), null);
   assert.equal(usd(rate({ usable_for_quote: false })), null);
   assert.equal(usd(rate({ expires_at: "2026-09-22T11:00:00Z" })), null);
   assert.equal(usd(rate({ price: null })), null);
-  assert.equal(homeBalanceRows([treasury("eth", "2")], ledgers, [], [], NOW)[0].usd, null);
+  // No coin code for the asset: the catalog's coin id finds the rate.
+  const viaCatalog = homeBalanceRows([network([asset()])], [], [], [rate({ coin_code: "other" })], NOW, [{ id: "eth", coin_id: "coin-eth" }]);
+  assert.equal(viaCatalog[0].usd, "11,000");
 });
 
 test("a network is delayed unless it is scanned, at the head, fresh and not halted", () => {
