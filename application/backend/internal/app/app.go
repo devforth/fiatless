@@ -139,6 +139,14 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		provisioned = append(provisioned, chain)
 	}
 	a.Chains = provisioned
+	// Also from a chain Init left disabled: every one of its networks may have been left out.
+	for _, chain := range configuredChains {
+		if reporter, ok := chain.(chains.NetworkFailureReporter); ok {
+			for _, err := range reporter.NetworkFailures() {
+				a.ChainFailures = append(a.ChainFailures, ChainFailure{Chain: chain.Name(), Err: err})
+			}
+		}
+	}
 
 	if err := markComposedChains(ctx, database, a.Chains); err != nil {
 		return nil, err
@@ -222,15 +230,37 @@ func buildWithdrawalExhaustionTask(
 	return &task, nil
 }
 
-// chains.is_active means composed here: every sweep and outbound selector joins on it.
+const composedChainsLock = "fiatless:chains.is_active"
+
+// Shared by every replica and joined by money selectors: raise what this replica composed; lower only a
+// seeded family nothing ever provisioned (a staged dynamic chain stays the operator's).
 func markComposedChains(ctx context.Context, database *gorm.DB, enabled []chains.Chain) error {
-	err := database.WithContext(ctx).Exec(`
-		UPDATE chains
-		   SET is_active = EXISTS (
-		           SELECT 1 FROM blockchains
-		            WHERE blockchains.chain_id = chains.id AND blockchains.id IN ?),
-		       updated_at = CURRENT_TIMESTAMP
-	`, chains.EnabledBlockchainIDs(enabled)).Error
+	composed := chains.EnabledBlockchainIDs(enabled)
+	seeded := make([]uuid.UUID, 0, len(constants.Chains))
+	for _, family := range constants.Chains {
+		seeded = append(seeded, family.ChainID())
+	}
+	err := database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialized: a replica must not lower a family on a read taken before another raised it.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, composedChainsLock).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			UPDATE chains SET is_active = true, updated_at = CURRENT_TIMESTAMP
+			 WHERE NOT is_active
+			   AND id IN (SELECT chain_id FROM blockchains WHERE id IN ?)
+		`, composed).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`
+			UPDATE chains SET is_active = false, updated_at = CURRENT_TIMESTAMP
+			 WHERE is_active AND id IN ?
+			   AND NOT EXISTS (
+			       SELECT 1 FROM blockchains
+			         JOIN chain_runtime_identities AS identity ON identity.blockchain_id = blockchains.id
+			        WHERE blockchains.chain_id = chains.id)
+		`, seeded).Error
+	})
 	if err != nil {
 		return fmt.Errorf("mark the composed chains active: %w", err)
 	}

@@ -120,13 +120,19 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 			test.configure(chain)
 			// Past the canonical gate, or Init refuses before the preflight under test.
 			chain.cfg.CanonicalEnabled = true
-			_, err := chain.Init(Deps{
+			enabled, err := chain.Init(Deps{
 				Context: context.Background(), Mode: config.ModeTestnet,
 				DB: db, Repos: repositories.NewRepositories(db),
 				DynamicEVMAdmissionTimeout: time.Second,
 			})
-			if err == nil || !strings.Contains(err.Error(), "built-in EVM node identity preflight failed") {
-				t.Fatalf("wrong-chain admission error = %v", err)
+			// Left out and reported, not fatal: the process keeps every other chain.
+			if err != nil || enabled {
+				t.Fatalf("wrong-chain node: enabled=%v err=%v, want the network left out", enabled, err)
+			}
+			failures := chain.NetworkFailures()
+			if len(failures) != 1 ||
+				!strings.Contains(failures[0].Error(), "built-in EVM node identity preflight failed") {
+				t.Fatalf("recorded failures = %v, want the built-in identity preflight", failures)
 			}
 
 			var bindingCount, metaCount, walletCount int64
@@ -148,6 +154,27 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 					bindingCount, metaCount, walletCount)
 			}
 		})
+	}
+}
+
+// Only a node that fails admission is left out: a custody refusal still stops Init.
+func TestABuiltinCustodyRefusalIsNotLeftOut(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain := &evmChain{cfg: evmConfig{
+		CanonicalEnabled: true, EthereumMnemonic: dynamicTestMnemonic,
+		EthereumNodeUrl: newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
+	}}
+	_, err := chain.Init(Deps{
+		Context: context.Background(), Mode: config.ModeMainnet,
+		DB: db, Repos: repositories.NewRepositories(db),
+		DynamicEVMAdmissionTimeout: time.Second,
+	})
+	if err == nil || !strings.Contains(err.Error(), "requires an explicitly provisioned mainnet signer binding") {
+		t.Fatalf("mainnet Init without a signer binding = %v, want the custody refusal", err)
+	}
+	if failures := chain.NetworkFailures(); len(failures) != 0 {
+		t.Fatalf("a custody refusal was left out as a network failure: %v", failures)
 	}
 }
 

@@ -164,7 +164,8 @@ EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"base-indexer","environment":"mainnet"
 ```
 
 Each node identity preflight is bounded by a fixed 15s admission timeout, and
-at most 32 active dynamic rows are admitted as one startup set.
+at most 32 active dynamic rows are admitted as one startup set. A node that
+fails its preflight leaves only its own network out; `/readyz` names it.
 `EVM_DYNAMIC_ALLOW_PRIVATE_RPC` defaults to `false`; despite its historical
 name, the exception applies to both dynamic node and indexer transports.
 

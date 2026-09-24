@@ -116,7 +116,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 	seenChainIDs := make(map[int64]uuid.UUID, len(configured))
 	for _, network := range configured {
 		if err := validateNetwork(network); err != nil {
-			return nil, err
+			return nil, networkFailure(network.BlockchainID, err)
 		}
 		if _, duplicate := seenNetworks[network.BlockchainID]; duplicate {
 			return nil, fmt.Errorf("%w: duplicate blockchain %s", ErrInvalidConfiguration, network.BlockchainID)
@@ -132,20 +132,20 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 	for _, network := range configured {
 		boundChainID, err := runtimeconfig.LoadEVMRuntimeIdentity(ctx, db, network.BlockchainID)
 		if err != nil {
-			return nil, fmt.Errorf("%w: network %s runtime identity: %v", ErrInvalidConfiguration, network.BlockchainID, err)
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s runtime identity: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
 		if boundChainID != network.ChainID {
-			return nil, fmt.Errorf(
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf(
 				"%w: network %s runtime identity eip155:%d differs from configured eip155:%d",
 				ErrInvalidConfiguration, network.BlockchainID, boundChainID, network.ChainID,
-			)
+			))
 		}
 		if err := runtimeconfig.VerifyRPCChainID(ctx, network.Node, network.ChainID); err != nil {
-			return nil, fmt.Errorf("%w: network %s node identity: %v", ErrInvalidConfiguration, network.BlockchainID, err)
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s node identity: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
 		snapshot, err := runtimeconfig.LoadEVMRuntimeSnapshot(ctx, db, network.BlockchainID)
 		if err != nil {
-			return nil, fmt.Errorf("%w: network %s runtime snapshot: %v", ErrInvalidConfiguration, network.BlockchainID, err)
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s runtime snapshot: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
 		source, err := chainevm.NewRPCSource(network.Node, chainevm.RPCSourceConfig{
 			ChainID:             bigChainID(network.ChainID),
@@ -156,7 +156,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			return nil, fmt.Errorf("%w: network %s node source: %v", ErrInvalidConfiguration, network.BlockchainID, err)
 		}
 		if _, err := source.Heads(ctx); err != nil {
-			return nil, fmt.Errorf("%w: network %s finality-tag preflight: %v", ErrInvalidConfiguration, network.BlockchainID, err)
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s finality-tag preflight: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
 		prepared = append(prepared, preparedNetwork{configured: network, snapshot: snapshot, source: source})
 	}
@@ -296,7 +296,7 @@ func (b *Bundle) Provision(ctx context.Context) error {
 			return err
 		}
 		if err := runtimeconfig.VerifyRPCChainID(ctx, network.node, network.chainID); err != nil {
-			return fmt.Errorf("provision canonical EVM network %s node identity: %w", network.id, err)
+			return networkFailure(network.id, fmt.Errorf("provision canonical EVM network %s node identity: %w", network.id, err))
 		}
 	}
 	scanners := make([]scan.ProvisionScanner, len(b.networks))
@@ -340,10 +340,10 @@ func (b *Bundle) preflightHistoryCoverage(
 			if errors.Is(err, historyevm.ErrTerminalCoverageUnprovable) {
 				continue
 			}
-			return fmt.Errorf(
+			return networkFailure(network.id, fmt.Errorf(
 				"network %s history stream %s terminal coverage is unavailable",
 				network.id, stream,
-			)
+			))
 		}
 	}
 	return nil
@@ -534,6 +534,11 @@ func validateNetwork(network Network) error {
 		)
 	}
 	return nil
+}
+
+// The runtime stays all-or-nothing; this only tells a caller which network to leave out before retrying.
+func networkFailure(blockchainID uuid.UUID, err error) error {
+	return &scan.NetworkError{BlockchainID: blockchainID, Err: err}
 }
 
 func interfaceNil(value any) bool {

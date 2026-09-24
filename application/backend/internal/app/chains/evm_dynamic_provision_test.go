@@ -144,10 +144,17 @@ func seedDynamicMetaNetwork(
 	t *testing.T, db *gorm.DB, chainID int64,
 ) uuid.UUID {
 	t.Helper()
+	return seedDynamicMetaNetworkOn(t, db, chainID, "dynamic-provision-node")
+}
+
+func seedDynamicMetaNetworkOn(
+	t *testing.T, db *gorm.DB, chainID int64, nodeProfile string,
+) uuid.UUID {
+	t.Helper()
 	meta, err := json.Marshal(runtimeconfig.DynamicEVMMetaV1{
 		SchemaVersion: 1, Environment: "testnet", ChainID: chainID,
 		SignerProfile: "dynamic-provision-signer",
-		NodeProfile:   "dynamic-provision-node",
+		NodeProfile:   nodeProfile,
 		// Required: the global ETHERSCAN_* settings cover built-ins only.
 		IndexerProfile: "dynamic-provision-indexer",
 		Slip44:         uint32(dynamicProvisionSlip44), NativeDecimals: 18,

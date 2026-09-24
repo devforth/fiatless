@@ -53,6 +53,12 @@ func (r *Registry) RegisterEVMManager(chainID int64, manager EVMWalletManager) e
 	return nil
 }
 
+func (r *Registry) RemoveEVMManager(chainID int64) {
+	if r != nil {
+		delete(r.evmManagers, chainID)
+	}
+}
+
 func (r *Registry) GetEVMManager(chainId int64) (EVMWalletManager, error) {
 	manager, ok := r.evmManagers[chainId]
 	if !ok {

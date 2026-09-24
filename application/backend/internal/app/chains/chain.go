@@ -93,6 +93,11 @@ type Provisioner interface {
 	Provision(context.Context) error
 }
 
+// Networks a chain left out of this process; the chain may still compose the others.
+type NetworkFailureReporter interface {
+	NetworkFailures() []error
+}
+
 type ActivationHookProvider interface {
 	ActivationHook() walletallocation.ActivationHook
 }

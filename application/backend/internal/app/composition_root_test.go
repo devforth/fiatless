@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // The CAIP-2 reference is the truncated genesis hash, so another genesis is a node on the wrong network.
@@ -68,7 +69,8 @@ func bitcoinGenesisNode(t *testing.T, genesisPrefix string) string {
 }
 
 // envconfig reads os.Getenv directly, so this needs t.Setenv and cannot run in parallel.
-func composeEnvironment(t *testing.T, nodeURL string) {
+// Returns the owner connection, for staging rows the runtime role cannot write.
+func composeEnvironment(t *testing.T, nodeURL string) *gorm.DB {
 	t.Helper()
 	admin := testutil.NewPostgresDB(t)
 	t.Setenv("DATABASE_DSN", testutil.PostgresRoleDSN(t, admin, testutil.PostgresRuntimeRole))
@@ -80,6 +82,7 @@ func composeEnvironment(t *testing.T, nodeURL string) {
 			"abandon abandon abandon abandon abandon about")
 	t.Setenv("BITCOIN_NODE_URL", nodeURL)
 	t.Setenv("BITCOIN_CANONICAL_ENABLED", "true")
+	return admin
 }
 
 // What matters is that the misconfigured chain cannot move money, not that the process dies.

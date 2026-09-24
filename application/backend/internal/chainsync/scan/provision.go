@@ -65,6 +65,16 @@ type ProvisionBoundary struct {
 // Runs after every boundary is prepared, before the checkpoint transaction starts.
 type ProvisionPreflight func(context.Context, []ProvisionBoundary) error
 
+// Pins a failure on one network, so a caller composing several can go on without it.
+type NetworkError struct {
+	BlockchainID uuid.UUID
+	Err          error
+}
+
+func (e *NetworkError) Error() string { return e.Err.Error() }
+
+func (e *NetworkError) Unwrap() error { return e.Err }
+
 // Node reads happen before the shared transaction; results keep input order.
 func ProvisionAll(ctx context.Context, scanners ...ProvisionScanner) ([]Result, error) {
 	return provisionAll(ctx, nil, scanners...)
@@ -101,7 +111,8 @@ func provisionAll(
 	for index, scanner := range scanners {
 		prepared[index], err = scanner.prepareProvision(ctx, index)
 		if err != nil {
-			return nil, fmt.Errorf("prepare scanner %s: %w", scanner.provisionIdentity().blockchainID, err)
+			id := scanner.provisionIdentity().blockchainID
+			return nil, &NetworkError{BlockchainID: id, Err: fmt.Errorf("prepare scanner %s: %w", id, err)}
 		}
 	}
 	if preflight != nil {
@@ -130,7 +141,8 @@ func provisionAll(
 		for index := range ordered {
 			result, err := ordered[index].persist(tx)
 			if err != nil {
-				return fmt.Errorf("persist scanner %s: %w", ordered[index].identity.blockchainID, err)
+				id := ordered[index].identity.blockchainID
+				return &NetworkError{BlockchainID: id, Err: fmt.Errorf("persist scanner %s: %w", id, err)}
 			}
 			results[ordered[index].index] = result
 		}

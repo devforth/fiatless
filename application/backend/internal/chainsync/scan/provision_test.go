@@ -161,6 +161,7 @@ func TestProvisionAllSecondNetworkPersistenceFailureRollsBackFirst(t *testing.T)
 	if !errors.Is(err, ErrInvalidConfiguration) {
 		t.Fatalf("second-network persistence error = %v", err)
 	}
+	requirePinnedOn(t, err, second.blockchainID)
 	if results != nil {
 		t.Fatalf("failed atomic provision returned results: %#v", results)
 	}
@@ -184,6 +185,32 @@ func TestProvisionAllSecondNetworkPersistenceFailureRollsBackFirst(t *testing.T)
 	}
 	if checkpoints != 0 || blocks != 0 {
 		t.Fatalf("rows after rolled-back provision checkpoints/blocks = %d/%d", checkpoints, blocks)
+	}
+}
+
+// A caller provisioning several networks must learn which one its node failed on.
+func TestProvisionAllPinsAnUnreadableAnchorOnItsNetwork(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	readable := newProvisionFixture(t, db,
+		uuid.MustParse("00000000-0000-0000-0000-000000000026"), 2, 916, true)
+	unreadable := newProvisionFixture(t, db,
+		uuid.MustParse("00000000-0000-0000-0000-000000000027"), 3, 917, true)
+	unreadable.source.mu.Lock()
+	unreadable.source.blockErrors[3] = errors.New("provider no longer serves this block")
+	unreadable.source.mu.Unlock()
+
+	_, err := ProvisionAll(context.Background(), readable.scanner, unreadable.scanner)
+	if err == nil || !strings.Contains(err.Error(), "provider no longer serves this block") {
+		t.Fatalf("unreadable anchor provision error = %v", err)
+	}
+	requirePinnedOn(t, err, unreadable.blockchainID)
+}
+
+func requirePinnedOn(t *testing.T, err error, blockchainID uuid.UUID) {
+	t.Helper()
+	var pinned *NetworkError
+	if !errors.As(err, &pinned) || pinned.BlockchainID != blockchainID {
+		t.Fatalf("%v is not pinned on network %s", err, blockchainID)
 	}
 }
 

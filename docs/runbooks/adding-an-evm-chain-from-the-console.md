@@ -5,7 +5,8 @@ network: it writes the `coins`, `chains`, `blockchains` and native `tokens`
 rows for the chain, with a schema-v1 `blockchains.meta` that names three
 deployment-owned profiles. Nothing goes live on Save. The running backend does
 not hot-load a chain; the next controlled restart admits every staged row, or
-refuses to start. This is testnet only: `POST /api/v1/blockchains` is not
+refuses to start on a row that does not resolve (see "Activate" below). This
+is testnet only: `POST /api/v1/blockchains` is not
 mounted on mainnet, and mainnet networks are provisioned by
 [`canonical-evm-runtime-provisioning.md`](canonical-evm-runtime-provisioning.md).
 
@@ -96,10 +97,12 @@ profile at the chosen coin type, writes the immutable `chain_signer_bindings`
 row (testnet does this itself; mainnet requires a reviewed row), seeds the
 `eip155:<chain id>` runtime identity, the confirmation policy
 (`EVM_CANONICAL_CONFIRMATIONS`) and allowlist revision 1 with the native
-asset, and schedules the live, confirmation and watchdog tasks. One bad row
-aborts the whole startup, built-in networks included: an unreachable node or
-a missing indexer key at restart is a process that does not come up, not a
-chain that is skipped.
+asset, and schedules the live, confirmation and watchdog tasks. A row whose
+metadata or profiles do not resolve (for example a missing indexer key)
+still aborts the whole startup. A node that is unreachable, answers for
+another chain, or cannot be provisioned only leaves its own network out: the
+backend starts with every other network and chain, `/readyz` answers
+`degraded` naming the network, and the next restart tries it again.
 
 ## Verify it is live
 

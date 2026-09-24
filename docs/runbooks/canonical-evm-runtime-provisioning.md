@@ -677,7 +677,9 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   configuration is rejected again by `App.New`;
 - every intended active dynamic row is admitted as one strict schema-v1 set;
   malformed metadata, unresolved environment references, identity collisions,
-  signer/RPC failure, or one bad row prevents all dynamic registry publication;
+  signer failure, or one bad row prevents all dynamic registry publication; a
+  node that fails its probe leaves only its own network out, and `/readyz`
+  names it;
 - root `MODE` mismatch, any reserved built-in chain ID, native decimals other
   than `18`, a dynamic row count above the configured cap, or a node probe beyond
   the configured admission deadline fails closed;
@@ -690,7 +692,7 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   private/loopback fixture remains reachable, path/query provider secrets are
   absent from surfaced errors, and testnet uses the exact `ethereum-env` or
   `bsc-env` profile with coin type `60`;
-- dynamic testnet signer binding occurs only after the whole dynamic set passes
+- dynamic testnet signer binding occurs only after every admitted network passes
   node and signer preflight; exact replay is idempotent,
   wallet/profile/path drift fails, future activation is refused, concurrent
   replicas converge under deterministic advisory locks/database time, and one

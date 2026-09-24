@@ -515,10 +515,36 @@ func TestNewBundleValidationIsAllOrNothing(t *testing.T) {
 	if err == nil || bundle != nil || !strings.Contains(err.Error(), "runtime identity") {
 		t.Fatalf("partial runtime result = bundle:%v err:%v", bundle, err)
 	}
+	requirePinnedOn(t, err, missingID)
 	if calls := valid.node.calls(); calls.chainID == 0 || calls.numericHeader == 0 {
 		t.Fatalf("valid first network was not preflighted before later failure: %+v", calls)
 	}
 	assertRuntimeHasNoStartupWrites(t, db)
+}
+
+// The caller leaves the network out and composes the rest; a loader that cannot read it is its alone.
+func TestNewBundlePinsAnUnreadableSnapshotOnItsNetwork(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	if err := db.Exec(`DELETE FROM confirmation_policy_heads WHERE blockchain_id = ?`,
+		fixture.network.BlockchainID).Error; err != nil {
+		t.Fatalf("remove the network's policy head: %v", err)
+	}
+	_, err := evmruntime.NewBundle(
+		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
+	)
+	if err == nil || !strings.Contains(err.Error(), "runtime snapshot") {
+		t.Fatalf("snapshot refusal = %v", err)
+	}
+	requirePinnedOn(t, err, fixture.network.BlockchainID)
+}
+
+func requirePinnedOn(t *testing.T, err error, blockchainID uuid.UUID) {
+	t.Helper()
+	var pinned *scan.NetworkError
+	if !errors.As(err, &pinned) || pinned.BlockchainID != blockchainID {
+		t.Fatalf("%v is not pinned on network %s, so the other networks go down with it", err, blockchainID)
+	}
 }
 
 func TestNewBundleRejectsUnboundedExistingWalletEnrollment(t *testing.T) {
@@ -554,6 +580,7 @@ func TestNewBundleRejectsMissingDependenciesWithoutStartupWrites(t *testing.T) {
 			if err == nil || bundle != nil || !errors.Is(err, evmruntime.ErrInvalidConfiguration) {
 				t.Fatalf("invalid dependency result = bundle:%v err:%v", bundle, err)
 			}
+			requirePinnedOn(t, err, fixture.network.BlockchainID)
 			assertRuntimeHasNoStartupWrites(t, db)
 		})
 	}
@@ -600,6 +627,7 @@ func TestNewBundleRejectsRPCIdentityMismatch(t *testing.T) {
 	if err == nil || bundle != nil || !strings.Contains(err.Error(), "differs from configured 1") {
 		t.Fatalf("RPC identity mismatch result = bundle:%v err:%v", bundle, err)
 	}
+	requirePinnedOn(t, err, fixture.network.BlockchainID)
 	assertRuntimeHasNoStartupWrites(t, db)
 }
 
@@ -616,6 +644,7 @@ func TestNewBundleRejectsConfiguredIdentityThatDiffersFromImmutableDatabaseBindi
 	if err == nil || bundle != nil || !strings.Contains(err.Error(), "runtime identity eip155:1 differs from configured eip155:56") {
 		t.Fatalf("database identity mismatch result = bundle:%v err:%v", bundle, err)
 	}
+	requirePinnedOn(t, err, fixture.network.BlockchainID)
 	if calls := mismatchedNode.calls(); calls != (nodeCallSnapshot{}) {
 		t.Fatalf("database identity mismatch reached the RPC endpoint: %+v", calls)
 	}
@@ -643,6 +672,7 @@ func TestProvisionRechecksEveryRPCIdentityBeforeAnyStartupWrite(t *testing.T) {
 		!strings.Contains(err.Error(), "differs from configured 56") {
 		t.Fatalf("switched RPC provision error = %v", err)
 	}
+	requirePinnedOn(t, err, highID)
 	lowAfter, highAfter := low.node.calls(), high.node.calls()
 	if lowAfter.chainID != lowBefore.chainID+1 || highAfter.chainID != highBefore.chainID+1 {
 		t.Fatalf(
@@ -701,6 +731,7 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 	if err == nil || !errors.Is(err, scan.ErrHalted) {
 		t.Fatalf("atomic runtime provision error = %v", err)
 	}
+	requirePinnedOn(t, err, secondID)
 	if bundle.Ready() || bundle.Tasks() != nil || bundle.ActivationHook() != nil {
 		t.Fatal("failed atomic provision exposed runtime readiness, tasks, or activation")
 	}
@@ -738,6 +769,7 @@ func TestProvisionRejectsHistoricalCoverageBeforeAnyCheckpointWrite(t *testing.T
 		!strings.Contains(err.Error(), "terminal coverage is unavailable") {
 		t.Fatalf("history coverage admission error = %v", err)
 	}
+	requirePinnedOn(t, err, fixture.network.BlockchainID)
 	if verifier.calls != 1 {
 		t.Fatalf("history coverage verifier calls = %d, want fail-fast 1", verifier.calls)
 	}
@@ -863,6 +895,7 @@ func TestNewBundleFailsClosedWhenRequiredFinalityTagIsUnavailable(t *testing.T) 
 				!strings.Contains(err.Error(), test.tag+" EVM head") {
 				t.Fatalf("required %s tag result = bundle:%v err:%v", test.tag, bundle, err)
 			}
+			requirePinnedOn(t, err, fixture.network.BlockchainID)
 			assertRuntimeHasNoStartupWrites(t, db)
 		})
 	}

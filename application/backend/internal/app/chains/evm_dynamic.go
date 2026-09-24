@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"time"
 
@@ -82,7 +83,9 @@ func (c *evmChain) addDynamic(d Deps) error {
 	prepared := make([]preparedDynamicEVM, 0, len(specs))
 	closePrepared := func() {
 		for _, item := range prepared {
-			item.rpc.Close()
+			if item.rpc != nil {
+				item.rpc.Close()
+			}
 		}
 	}
 	for _, spec := range specs {
@@ -105,8 +108,12 @@ func (c *evmChain) addDynamic(d Deps) error {
 		err := runtimeconfig.VerifyRPCChainID(preflightCtx, item.rpc, item.runtime.chainID)
 		cancel()
 		if err != nil {
-			closePrepared()
-			return fmt.Errorf("verify dynamic EVM node identity for %s: %w", item.runtime.blockchainID, &dynamicNodeAdmissionError{cause: err})
+			// Before any custody write: only this network is left out.
+			item.rpc.Close()
+			item.rpc = nil
+			c.dropNetwork(item.runtime.chainID, fmt.Errorf("verify dynamic EVM node identity for %s: %w",
+				item.runtime.blockchainID, &dynamicNodeAdmissionError{cause: err}))
+			continue
 		}
 		ethClient := ethereum.NewEthereum(item.rpc, item.runtime.chainID)
 		generator := wallet.NewBIP44KeyGenerator(item.runtime.signer.mnemonic, item.runtime.signer.passphrase)
@@ -131,6 +138,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 		}
 		item.sweepResolver = sweepResolver
 	}
+	prepared = slices.DeleteFunc(prepared, func(item preparedDynamicEVM) bool { return item.rpc == nil })
 	if err := admitDynamicSignerBindings(ctx, d.DB, c.cfg.Mode, prepared); err != nil {
 		closePrepared()
 		return err
@@ -141,7 +149,7 @@ func (c *evmChain) addDynamic(d Deps) error {
 			return fmt.Errorf("initialize dynamic EVM wallet manager for %s: %w", prepared[index].runtime.blockchainID, err)
 		}
 	}
-	// Publish only after every dynamic network has passed every check: all or nothing.
+	// Publish only after every admitted network has passed every check: all or nothing.
 	for _, item := range prepared {
 		if err := c.registry.RegisterEVMManager(item.runtime.chainID, item.manager); err != nil {
 			closePrepared()

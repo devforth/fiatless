@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"fiatless/internal/chainsync/evm/provisioning"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/evmoutbound"
@@ -100,9 +102,15 @@ type evmChain struct {
 
 	sweepAssetKeys map[uuid.UUID][]string
 	assetRevisions map[uuid.UUID]int64
+
+	// Networks left out of this process, with why.
+	networkFailures []error
+	droppedChainIDs []int64
 }
 
 func (c *evmChain) Name() string { return "EVM (Ethereum/BSC)" }
+
+func (c *evmChain) NetworkFailures() []error { return c.networkFailures }
 
 func (c *evmChain) Config() any { return &c.cfg }
 
@@ -187,12 +195,12 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	}
 
 	if c.cfg.EthereumMnemonic != "" {
-		if err := c.addEthereum(d); err != nil {
+		if err := c.addEthereum(d); err != nil && !c.leftOut(getEVMChainID(c.ethNetwork()), err) {
 			return false, err
 		}
 	}
 	if c.cfg.BSCMnemonic != "" {
-		if err := c.addBSC(d); err != nil {
+		if err := c.addBSC(d); err != nil && !c.leftOut(getBSCChainID(c.bscNetwork()), err) {
 			return false, err
 		}
 	}
@@ -204,6 +212,26 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	}
 
 	return c.registry.HasEVMManagers(), nil
+}
+
+// Only a node that fails admission leaves its network out; any other error stays the chain's.
+func (c *evmChain) leftOut(chainID int64, err error) bool {
+	var unadmitted *builtinEVMNodeAdmissionError
+	if !errors.As(err, &unadmitted) {
+		return false
+	}
+	c.dropNetwork(chainID, err)
+	return true
+}
+
+// Leaves one network out of this process and reports it; the others compose without it.
+func (c *evmChain) dropNetwork(chainID int64, err error) {
+	err = fmt.Errorf("network eip155:%d: %w", chainID, err)
+	c.networkFailures = append(c.networkFailures, err)
+	c.droppedChainIDs = append(c.droppedChainIDs, chainID)
+	applog.L().Error("EVM network left out; the others continue", "error", err)
+	// Every consumer reads the registry, so this is what takes the network out.
+	c.registry.RemoveEVMManager(chainID)
 }
 
 func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
@@ -321,15 +349,13 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err := c.validateDynamicNativeDecimals(ctx); err != nil {
 		return fmt.Errorf("validate dynamic EVM native decimals: %w", err)
 	}
-	bundle, err := evmruntime.NewBundle(ctx, c.deps.DB, networks, c.cfg.CanonicalRuntime)
+	bundle, networks, err := c.provisionBundle(ctx, networks)
 	if err != nil {
-		return fmt.Errorf("compose canonical EVM runtime: %w", err)
-	}
-	if err := bundle.Provision(ctx); err != nil {
-		return fmt.Errorf("provision canonical EVM runtime: %w", err)
+		return err
 	}
 
-	chainIDs := make([]int64, 0, len(c.registry.GetEVMManagers()))
+	// A network left out keeps its operator policy: refusing that policy would take the rest down too.
+	chainIDs := slices.Clone(c.droppedChainIDs)
 	for chainID := range c.registry.GetEVMManagers() {
 		chainIDs = append(chainIDs, chainID)
 	}
@@ -375,6 +401,34 @@ func (c *evmChain) Provision(ctx context.Context) error {
 
 	applog.L().Info("canonical EVM runtime provisioned", "networks", len(networks))
 	return nil
+}
+
+// A failed runtime wrote nothing, so the network it blames is left out and the rest composed again.
+func (c *evmChain) provisionBundle(
+	ctx context.Context, networks []evmruntime.Network,
+) (*evmruntime.Bundle, []evmruntime.Network, error) {
+	for {
+		bundle, err := evmruntime.NewBundle(ctx, c.deps.DB, networks, c.cfg.CanonicalRuntime)
+		if err != nil {
+			err = fmt.Errorf("compose canonical EVM runtime: %w", err)
+		} else if err = bundle.Provision(ctx); err != nil {
+			err = fmt.Errorf("provision canonical EVM runtime: %w", err)
+		} else {
+			return bundle, networks, nil
+		}
+		var failed *scan.NetworkError
+		if len(networks) < 2 || !errors.As(err, &failed) {
+			return nil, nil, err
+		}
+		index := slices.IndexFunc(networks, func(network evmruntime.Network) bool {
+			return network.BlockchainID == failed.BlockchainID
+		})
+		if index < 0 {
+			return nil, nil, err
+		}
+		c.dropNetwork(networks[index].ChainID, err)
+		networks = slices.Delete(networks, index, index+1)
+	}
 }
 
 func evmAllowlistRevisions(
@@ -971,6 +1025,7 @@ var (
 	_ SweepSessionOpenerProvider     = (*evmChain)(nil)
 	_ LiveRevisionProvider           = (*evmChain)(nil)
 	_ TokenDescriberProvider         = (*evmChain)(nil)
+	_ NetworkFailureReporter         = (*evmChain)(nil)
 )
 
 // One worker drives every EVM network, so "sweep now" on one of them ticks them all.

@@ -138,6 +138,7 @@ jobs:
       - name: Race-test the remaining concurrent packages
         run: >-
           go test -race -count=1 -p=1
+          ./internal/app
           ./internal/app/chains
           ./internal/chainsync/bitcoin
           ./internal/chainsync/scan

@@ -51,7 +51,14 @@ func evmCompositionNode(t *testing.T) string {
 
 func evmCompositionNodeFor(t *testing.T, chainID int64) string {
 	t.Helper()
-	const head = int64(100)
+	head := &atomic.Int64{}
+	head.Store(100)
+	return evmCompositionNodeAt(t, chainID, head)
+}
+
+// Serves whatever head the test stores last, so a scanner has new blocks to read.
+func evmCompositionNodeAt(t *testing.T, chainID int64, tip *atomic.Int64) string {
+	t.Helper()
 	block := func(number int64) map[string]any {
 		encoded, err := json.Marshal(evmCompositionHeaderFor(chainID, number))
 		if err != nil {
@@ -72,6 +79,7 @@ func evmCompositionNodeFor(t *testing.T, chainID int64) string {
 			ID     json.RawMessage `json:"id"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&request)
+		head := tip.Load()
 		var result any
 		switch request.Method {
 		case "eth_chainId":
