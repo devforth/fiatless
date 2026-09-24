@@ -73,6 +73,9 @@ func StartSharedPostgres() (func(), error) {
 		tcpostgres.WithDatabase(adminDBName),
 		tcpostgres.WithUsername(testDBUser),
 		tcpostgres.WithPassword(testDBPassword),
+		// Nothing a test writes must outlive the container, so it never reaches the disk.
+		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
+		testcontainers.WithCmdArgs("-c", "full_page_writes=off", "-c", "max_wal_size=64MB"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
@@ -171,7 +174,8 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 
 	name := fmt.Sprintf("test_%d", dbSeq.Add(1))
 	if err := s.admin.Exec(fmt.Sprintf(
-		"CREATE DATABASE %s TEMPLATE %s OWNER %s", name, templateDBName, PostgresSchemaOwner,
+		// FILE_COPY: the default WAL_LOG strategy writes the whole template into the WAL for every test.
+		"CREATE DATABASE %s TEMPLATE %s OWNER %s STRATEGY FILE_COPY", name, templateDBName, PostgresSchemaOwner,
 	)).Error; err != nil {
 		t.Fatalf("create test db %s: %v", name, err)
 	}
