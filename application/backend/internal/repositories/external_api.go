@@ -647,6 +647,24 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 			    ON reorg_case.id = fence.case_id
 			 WHERE fence.blockchain_id = ?
 			   AND reorg_case.status <> 'resolved'
+		),
+		-- XRP and SOL the treasury must keep and can never pay out; NULL is an XRPL reserve not yet observed.
+		treasury_floor AS (
+			SELECT runtime.blockchain_id,
+			       CASE runtime.namespace
+			         WHEN 'solana' THEN 0.00089088
+			         WHEN 'xrpl' THEN (
+			             SELECT (reserve.reserve_base_drops +
+			                     reserve.owner_count * reserve.reserve_increment_drops) * 0.000001
+			               FROM chain_signer_bindings AS treasury
+			               JOIN xrpl_account_reserves AS reserve
+			                 ON reserve.blockchain_id = treasury.blockchain_id
+			                AND reserve.account_address = treasury.main_address
+			              WHERE treasury.blockchain_id = runtime.blockchain_id)
+			       END AS amount
+			  FROM chain_runtime_identities AS runtime
+			 WHERE runtime.blockchain_id = ?
+			   AND runtime.namespace IN ('xrpl', 'solana')
 		)
 		SELECT ?::uuid AS network_id,
 		       balance_assets.chain_asset_id,
@@ -655,18 +673,15 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 		       CASE
 			           WHEN canonical_network_health.healthy IS NOT TRUE OR
 			                account.status IS DISTINCT FROM 'active' OR
-			                COALESCE(posting_totals.confirmed, 0) <
-			                COALESCE(active_hold_totals.held, 0) OR
+			                (payable.headroom < 0) IS NOT FALSE OR
 		                unresolved_reorg_fences.project_asset_account_id IS NOT NULL
 		           THEN 0
-		           ELSE COALESCE(posting_totals.confirmed, 0) -
-		                COALESCE(active_hold_totals.held, 0)
+		           ELSE payable.headroom
 		       END AS available,
 		       NOT (
 			           canonical_network_health.healthy IS NOT TRUE OR
 			           account.status IS DISTINCT FROM 'active' OR
-			           COALESCE(posting_totals.confirmed, 0) <
-			           COALESCE(active_hold_totals.held, 0) OR
+			           (payable.headroom < 0) IS NOT FALSE OR
 		           unresolved_reorg_fences.project_asset_account_id IS NOT NULL
 		       ) AS spendable
 		  FROM balance_assets
@@ -680,10 +695,20 @@ func (s *SQLExternalAPIStore) GetProjectBalances(
 		    ON active_hold_totals.project_asset_account_id = account.id
 		  LEFT JOIN unresolved_reorg_fences
 		    ON unresolved_reorg_fences.project_asset_account_id = account.id
+		  LEFT JOIN chain_assets AS asset
+		    ON asset.id = balance_assets.chain_asset_id
+		  LEFT JOIN treasury_floor
+		    ON asset.standard = 'native'
+		 CROSS JOIN LATERAL (
+		       SELECT COALESCE(posting_totals.confirmed, 0) -
+		              COALESCE(active_hold_totals.held, 0) -
+		              CASE WHEN treasury_floor.blockchain_id IS NULL THEN 0
+		                   ELSE treasury_floor.amount END AS headroom
+		 ) AS payable
 		 ORDER BY balance_assets.chain_asset_id ASC
 	`,
 		networkID, networkID, networkID, networkID,
-		networkID, networkID, networkID, networkID,
+		networkID, networkID, networkID, networkID, networkID,
 	).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("get project balances: %w", err)
 	}

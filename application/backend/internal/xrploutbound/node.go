@@ -17,6 +17,9 @@ import (
 
 const maxResponseBytes = 4 << 20
 
+// rippled's actNotFound: for the treasury, an account never funded, which holds no XRP at all.
+var ErrAccountNotFound = errors.New("XRPL account does not exist")
+
 type SendOutcome = outbound.SendOutcome
 
 const (
@@ -285,8 +288,12 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 		return fmt.Errorf("XRPL %s returned malformed JSON: %w", method, err)
 	}
 	if status.Result.Status == "error" || status.Result.Error != "" {
-		return fmt.Errorf("XRPL %s failed: %s (%s)",
+		failed := fmt.Errorf("XRPL %s failed: %s (%s)",
 			method, status.Result.Error, status.Result.ErrorMessage)
+		if status.Result.Error == "actNotFound" {
+			return fmt.Errorf("%w: %w", ErrAccountNotFound, failed)
+		}
+		return failed
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
 		return fmt.Errorf("decode XRPL %s response: %w", method, err)

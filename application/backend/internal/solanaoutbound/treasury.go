@@ -17,9 +17,8 @@ var ErrTreasuryRentFloor = errors.New("Solana treasury would fall below its rent
 
 const treasuryHeldBackCode = "treasury_rent_exempt_minimum_insufficient"
 
-// A payout the node's balance, net of other payouts' holds, cannot fund above the floor; numbers only, never input.
+// A payout the node's balance, net of other payouts' and consolidations' holds, cannot fund above the floor.
 // ponytail: token payouts always count the ~0.002 SOL account rent; gate on the looked-up rent if that ever blocks one.
-// ponytail: in-flight sweep fees (5000 lamports a leg) are not subtracted; add evm_sweep_fee_reservations if that tight.
 func treasuryHeldBack(treasury TreasuryBalance, feeLamports int64) string {
 	return fmt.Sprintf(`EXISTS (
 	SELECT 1
@@ -35,6 +34,12 @@ func treasuryHeldBack(treasury TreasuryBalance, feeLamports int64) string {
 	              WHERE hold.blockchain_id = candidate.blockchain_id
 	                AND hold.status = 'active'
 	                AND hold.withdrawal_id <> candidate.id), 0)
+	       -- the treasury pays the fee of every consolidation, and the first SPL sweep of a mint its token account
+	       - 1000000000 * COALESCE((
+	             SELECT sum(sweep.amount)
+	               FROM evm_sweep_fee_reservations AS sweep
+	              WHERE sweep.blockchain_id = candidate.blockchain_id
+	                AND sweep.status = 'active'), 0)
 	       < 0)`,
 		treasury.Lamports, treasury.RentExemptLamports, feeLamports,
 		treasury.TokenAccountRentLamports)

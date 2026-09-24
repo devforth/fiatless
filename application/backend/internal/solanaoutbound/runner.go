@@ -62,29 +62,19 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 	// Before the claim, so the gate holds back what this balance cannot fund.
-	treasury, observeErr := w.node.Treasury(ctx, w.signer.Address())
-	var execution *Execution
-	if observeErr != nil {
-		// Ungated: the release below spends the attempt, so an unreadable treasury never wedges the queue.
-		execution, err = w.store.Claim(
-			ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
-	} else {
-		execution, err = w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
-			w.config.LeaseDuration, treasury, w.config.FeeLamports)
+	treasury, err := w.node.Treasury(ctx, w.signer.Address())
+	if err != nil {
+		// Unclaimed: a claim spends an attempt, and an unanswered read is not a delivery.
+		return err
 	}
+	execution, err := w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
+		w.config.LeaseDuration, treasury, w.config.FeeLamports)
 	if errors.Is(err, ErrNoWork) {
-		if observeErr != nil {
-			return nil
-		}
 		return w.store.markTreasuryHeldBack(
 			ctx, w.config.NetworkIDs, treasury, w.config.FeeLamports)
 	}
 	if err != nil {
 		return err
-	}
-	if observeErr != nil {
-		return errors.Join(observeErr,
-			w.release(ctx, execution.Lease, "treasury_balance_unavailable"))
 	}
 
 	// Asked before the blockhash: the lookup is slow and the blockhash is perishable.

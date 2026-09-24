@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -198,19 +199,70 @@ func TestAnIdleSolanaCycleAsksTheNodeNothing(t *testing.T) {
 	}
 }
 
-// Unreadable is not held back: the payout spends its attempts as before and never waits forever.
-func TestATreasuryTheSolanaNodeCannotReadStillSpendsTheAttempt(t *testing.T) {
+// A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
+func TestATreasuryTheSolanaNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
 	f := newFixture(t)
-	node := &treasuryNode{readErr: errors.New("connection refused")}
+	node := &treasuryNode{treasury: fundedTreasury, readErr: errors.New("429 Too Many Requests")}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		err := worker.ProcessNext(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "connection refused") {
-			t.Fatalf("cycle = %v, want the node's error", err)
+		// More cycles than max_attempts.
+		for cycle := 0; cycle < 12; cycle++ {
+			err := worker.ProcessNext(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "429 Too Many Requests") {
+				t.Fatalf("cycle %d = %v, want the node's error", cycle, err)
+			}
+		}
+		if got := f.scalar(t, `
+			SELECT status || '/' || attempt_count || '/' || lease_fencing_token FROM withdrawals WHERE id = ?`,
+			f.withdrawalID); got != "queued/0/0" {
+			t.Fatalf("status/attempts/fence = %s, want queued/0/0: nothing may be claimed", got)
+		}
+
+		node.readErr = nil
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("the node answers again: %v", err)
 		}
 	})
-	if got := f.scalar(t, `
-		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "queued/1/treasury_balance_unavailable" {
-		t.Fatalf("status/attempts/last_error = %s, want queued/1/treasury_balance_unavailable", got)
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast/1" {
+		t.Fatalf("status/attempts after the node recovered = %s, want broadcast/1", got)
 	}
+	if node.sent != 1 {
+		t.Fatalf("sent %d times, want 1", node.sent)
+	}
+}
+
+// Pins the gate against the sweep lane's table: a real hold needs a whole consolidation fixture.
+func (f *fixture) holdSweepFee(t *testing.T, blockchainID uuid.UUID, lamports int64, status string) {
+	t.Helper()
+	mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations DISABLE TRIGGER USER`)
+	for _, key := range []string{"account", "erc20_plan", "item", "native_asset", "native_plan", "settlement"} {
+		mustExec(t, f.db, `ALTER TABLE evm_sweep_fee_reservations
+			DROP CONSTRAINT IF EXISTS fk_evm_sweep_fee_reservations_`+key)
+	}
+	amount := decimal.NewFromInt(lamports).Shift(-lamportDecimals).String()
+	released := status == "released"
+	mustExec(t, f.db, `
+		INSERT INTO evm_sweep_fee_reservations (
+			id, evm_sweep_item_id, blockchain_id, native_chain_asset_id, project_asset_account_id,
+			erc20_plan_id, plan_generation, amount, raw_amount, reservation_token, reserved_by,
+			status, release_reason_code, released_by, terminal_at
+		) VALUES (gen_random_uuid(), gen_random_uuid(), ?, ?, gen_random_uuid(),
+			gen_random_uuid(), 1, ?::numeric, ?, gen_random_uuid(), 'solana-sweep-test',
+			?, CASE WHEN ? THEN 'session_cancelled' END,
+			CASE WHEN ? THEN 'solana-sweep-test' END, CASE WHEN ? THEN now() END)`,
+		blockchainID, f.nativeAssetID, amount, amount, status, released, released, released)
+}
+
+// The treasury pays every consolidation's fee, and the first SPL sweep of a mint its own token account.
+func TestAConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
+	f := newFixture(t)
+	const sweepFee = destinationRentLamports + 2*testFee
+	f.holdSweepFee(t, f.blockchainID, sweepFee, "active")
+	// Neither spends this treasury's lamports.
+	f.holdSweepFee(t, f.blockchainID, 1_000_000_000, "released")
+	f.holdSweepFee(t, uuid.New(), 1_000_000_000, "active")
+
+	treasury := fundedTreasury
+	treasury.Lamports = uint64(payoutLamports + testFee + treasuryRentExemptLamports + sweepFee - 1)
+	f.waitsThenPays(t, &treasuryNode{treasury: treasury})
 }

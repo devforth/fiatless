@@ -441,7 +441,7 @@ func (n *issuedNode) TrustLine(
 }
 
 func (n *issuedNode) Submit(context.Context, string) (SendOutcome, string, error) {
-	return SendAccepted, "", nil
+	return SendAccepted, "rippled-1", nil
 }
 
 func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {

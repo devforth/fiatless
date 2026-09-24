@@ -59,34 +59,27 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
-	due, err := w.store.hasDueWithdrawal(ctx, w.config.NetworkIDs)
-	if err != nil || !due {
+	needed, err := w.store.needsTreasuryRead(ctx, w.config.NetworkIDs, w.signer.Address())
+	if err != nil || !needed {
 		return err
 	}
 	// Before the claim, so the reserve gate reads this cycle's balance; signing reuses it.
-	account, observeErr := w.observeReserve(ctx)
-	var execution *Execution
-	if observeErr != nil {
-		// Ungated: the release below spends the attempt, so a treasury the node cannot read never wedges the queue.
-		execution, err = w.store.Claim(
-			ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
-	} else {
-		execution, err = w.store.claimFundable(
-			ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration, w.config.FeeDrops)
+	account, err := w.observeReserve(ctx)
+	if errors.Is(err, ErrAccountNotFound) {
+		// Never funded, it holds no XRP: every payout waits for funds, as Solana's zero balance does.
+		return w.store.markReserveHeldBack(ctx, w.config.NetworkIDs, w.config.FeeDrops, true)
 	}
+	if err != nil {
+		// Unclaimed: a claim spends an attempt, and an unanswered read is not a delivery.
+		return fmt.Errorf("read the XRPL treasury: %w", err)
+	}
+	execution, err := w.store.claimFundable(
+		ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration, w.config.FeeDrops)
 	if errors.Is(err, ErrNoWork) {
-		if observeErr != nil {
-			return nil
-		}
-		return w.store.markReserveHeldBack(ctx, w.config.NetworkIDs, w.config.FeeDrops)
+		return w.store.markReserveHeldBack(ctx, w.config.NetworkIDs, w.config.FeeDrops, false)
 	}
 	if err != nil {
 		return err
-	}
-	if observeErr != nil {
-		return errors.Join(
-			fmt.Errorf("read the XRPL account state: %w", observeErr),
-			w.release(ctx, execution.Lease, "account_state_unavailable"))
 	}
 
 	// Refresh every cycle: a stale line the issuer has since frozen burns the fee.
@@ -115,7 +108,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// Recorded for native payouts too: the reserve gate and the fence both read it.
+// The gate, the fence and /api/v1/balances all read it.
 func (w *Worker) observeReserve(ctx context.Context) (AccountState, error) {
 	account, err := w.node.AccountState(ctx, w.signer.Address())
 	if err != nil {

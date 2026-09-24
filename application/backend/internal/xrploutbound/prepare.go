@@ -63,7 +63,7 @@ func (s *Store) PrepareSignedTransaction(
 		if err := checkIssuedPayment(tx, execution, request.FeeDrops); err != nil {
 			return outbound.Signed{}, err
 		}
-		if err := checkNativeReserve(tx, execution, request.FeeDrops); err != nil {
+		if err := checkReserve(tx, execution, request.FeeDrops); err != nil {
 			return outbound.Signed{}, err
 		}
 		accounts, err := outbound.LockAccounts(tx, lease, execution.NativeChainAssetID)
