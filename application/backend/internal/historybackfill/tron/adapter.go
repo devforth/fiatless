@@ -49,6 +49,8 @@ type DiscoveryPage struct {
 type Discovery interface {
 	BlocksForAddress(ctx context.Context, address string, offset, limit int) (DiscoveryPage, error)
 	BlocksForToken(ctx context.Context, address, contract string, offset, limit int) (DiscoveryPage, error)
+	// IndexedThrough is the newest block Tronscan has indexed.
+	IndexedThrough(ctx context.Context) (int64, error)
 }
 
 type BlockSource interface {
@@ -190,6 +192,12 @@ func (a *Adapter) fetchPage(
 	contracts := append([]string(nil), snapshot.Contracts...)
 	sort.Strings(contracts)
 
+	// A floor needs no proof: nothing precedes it and live has scanned the wallet since.
+	if job.HistoryFloorPosition == nil && state.Offset == 0 {
+		if err := a.verifyIndexedThrough(ctx, boundary.Position); err != nil {
+			return historybackfill.Page{}, err
+		}
+	}
 	discovered, err := a.discover(ctx, job.Address, contracts, state)
 	if err != nil {
 		return historybackfill.Page{}, err
@@ -252,6 +260,22 @@ func (a *Adapter) discover(
 		return DiscoveryPage{Exhausted: true}, historybackfill.PermanentFailure("history_tron_cursor_invalid",
 			fmt.Errorf("unknown phase %q", state.Phase))
 	}
+}
+
+// Before a walk's first page: rows indexed later land above the offset, so a walk begun below H misses them.
+func (a *Adapter) verifyIndexedThrough(ctx context.Context, boundary int64) error {
+	tip, err := a.discovery.IndexedThrough(ctx)
+	if err != nil {
+		return err
+	}
+	if tip < boundary {
+		return historybackfill.RetryableFailure("history_tron_index_behind_boundary",
+			fmt.Errorf(
+				"Tronscan has indexed through block %d but this job's frozen boundary is %d, "+
+					"so a short page cannot mean this address has no more history",
+				tip, boundary))
+	}
+	return nil
 }
 
 // Tronscan's largest count, and the sentinel it reports as total for every address-filtered TRC-20

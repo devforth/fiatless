@@ -236,6 +236,11 @@ func composedTronChain(t *testing.T, db *gorm.DB) composedChain {
 	seedBuiltinBindingNetworks(t, db)
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/block" {
+			// Tronscan's tip, past any boundary: the treasury's walk has no floor and reads it first.
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"number": 1 << 40}}})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "data": []any{}})
 	}))
 	t.Cleanup(index.Close)

@@ -11,6 +11,7 @@ import (
 type TronscanClient interface {
 	ListTransactions(ctx context.Context, address string, startTS, endTS int64, start, limit int) (tronscan.TransactionPage, error)
 	ListTRC20Transfers(ctx context.Context, address, contract string, startTS, endTS int64, start, limit int) (tronscan.TRC20Page, error)
+	LatestBlock(ctx context.Context) (int64, error)
 }
 
 type TronscanDiscovery struct {
@@ -58,6 +59,14 @@ func (d *TronscanDiscovery) BlocksForToken(
 	}
 	return discoveryPage(blocksOf(page.Transfers, func(t tronscan.TRC20Transfer) int64 { return t.Block }),
 		len(page.Transfers), page.Total, limit), nil
+}
+
+// Tronscan indexes a block's transactions and TRC-20 transfers with the block itself.
+func (d *TronscanDiscovery) IndexedThrough(ctx context.Context) (int64, error) {
+	if d == nil || d.client == nil {
+		return 0, errors.New("Tron history discovery is not composed")
+	}
+	return d.client.LatestBlock(ctx)
 }
 
 func blocksOf[T any](rows []T, block func(T) int64) []int64 {

@@ -202,6 +202,23 @@ func (c *Client) ListTransactions(ctx context.Context, address string, startTS, 
 	return TransactionPage{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Rows: envelope.Data}, nil
 }
 
+// LatestBlock is the newest block Tronscan has indexed.
+func (c *Client) LatestBlock(ctx context.Context) (int64, error) {
+	q := url.Values{"sort": {"-number"}, "start": {"0"}, "limit": {"1"}}
+	var envelope struct {
+		Data []struct {
+			Number int64 `json:"number"`
+		} `json:"data"`
+	}
+	if err := c.get(ctx, "/api/block", q, &envelope); err != nil {
+		return 0, err
+	}
+	if len(envelope.Data) == 0 {
+		return 0, errors.New("tronscan /api/block: no block in the response")
+	}
+	return envelope.Data[0].Number, nil
+}
+
 type TRXPage struct {
 	Total     int64
 	Transfers []TRXTransfer

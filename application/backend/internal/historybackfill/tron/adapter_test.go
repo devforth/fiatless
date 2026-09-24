@@ -34,6 +34,17 @@ type stubDiscovery struct {
 	err        error
 	// cancel fires as the call fails: shutdown mid-call returns a truncated body, not the cancellation.
 	cancel func()
+	// tip is Tronscan's indexed tip; nil reports an index past any boundary.
+	tip      *int64
+	tipReads int
+}
+
+func (s *stubDiscovery) IndexedThrough(context.Context) (int64, error) {
+	s.tipReads++
+	if s.tip == nil {
+		return 1 << 40, nil
+	}
+	return *s.tip, nil
 }
 
 func (s *stubDiscovery) BlocksForAddress(

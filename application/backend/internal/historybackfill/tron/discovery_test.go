@@ -8,8 +8,13 @@ import (
 )
 
 type stubTronscan struct {
-	trx   tronscan.TransactionPage
-	trc20 tronscan.TRC20Page
+	trx    tronscan.TransactionPage
+	trc20  tronscan.TRC20Page
+	latest int64
+}
+
+func (s *stubTronscan) LatestBlock(context.Context) (int64, error) {
+	return s.latest, nil
 }
 
 func (s *stubTronscan) ListTransactions(
@@ -22,6 +27,17 @@ func (s *stubTronscan) ListTRC20Transfers(
 	context.Context, string, string, int64, int64, int, int,
 ) (tronscan.TRC20Page, error) {
 	return s.trc20, nil
+}
+
+func TestDiscoveryReportsTronscansNewestBlockAsItsTip(t *testing.T) {
+	discovery, err := NewTronscanDiscovery(&stubTronscan{latest: 71248949})
+	if err != nil {
+		t.Fatalf("compose discovery: %v", err)
+	}
+	tip, err := discovery.IndexedThrough(context.Background())
+	if err != nil || tip != 71248949 {
+		t.Fatalf("tip = %d (err %v), want Tronscan's newest block 71248949", tip, err)
+	}
 }
 
 // Total must come from the envelope and Rows must count unfiltered rows; 3 rows, 2 with a block, and

@@ -33,6 +33,11 @@ func (emptyDiscovery) BlocksForToken(
 	return historytron.DiscoveryPage{Exhausted: true}, nil
 }
 
+// Past any boundary: the pre-cutover wallet has no floor, so its walk waits for this.
+func (emptyDiscovery) IndexedThrough(context.Context) (int64, error) {
+	return 1 << 40, nil
+}
+
 // Drives the task Tasks would schedule, so dropping enrollment from the composition fails here.
 func TestTheHistoryTaskEnrollsAPreCutoverWallet(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

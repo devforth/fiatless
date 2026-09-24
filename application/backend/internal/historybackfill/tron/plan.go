@@ -17,8 +17,8 @@ func ActivationPlan(
 	return historybackfill.ActivationPlan{
 		BlockchainID: blockchainID, CheckpointStream: chaintron.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
-		// A walk is checked against Tronscan's row count (TRC-20: only its 10,000-row
-		// ceiling), so an address without a floor can be certified.
+		// Without a floor a walk waits for Tronscan's tip to reach H and is held to its row
+		// count (TRC-20: only its 10,000-row ceiling).
 		CertifiesPreexistingAddresses: true,
 		Streams: []historybackfill.StreamPlan{
 			{

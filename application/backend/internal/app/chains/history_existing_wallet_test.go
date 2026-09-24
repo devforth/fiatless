@@ -863,6 +863,11 @@ func composedTronHistoryClaiming(
 	claimedTotal := &atomic.Int64{}
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/block" {
+			// Tronscan's tip, past any boundary: an imported wallet has no floor and reads it first.
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"number": 1 << 40}}})
+			return
+		}
 		// Tronscan omits total unless asked; total 0 with no rows is the honest empty answer.
 		_ = json.NewEncoder(w).Encode(
 			map[string]any{"total": claimedTotal.Load(), "data": []any{}})

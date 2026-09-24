@@ -40,6 +40,34 @@ func TestListTRC20SendsWindowParams(t *testing.T) {
 	}
 }
 
+// total, rangeTotal and the block number differ, so reading the wrong field fails.
+func TestLatestBlockReadsTheNewestIndexedBlock(t *testing.T) {
+	var path, sort, limit string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, sort, limit = r.URL.Path, r.URL.Query().Get("sort"), r.URL.Query().Get("limit")
+		_, _ = w.Write([]byte(`{"total":10000,"rangeTotal":71248950,"data":[{"number":71248949,"confirmed":false}]}`))
+	}))
+	defer server.Close()
+	tip, err := NewClient(server.URL, "", 0, nil).LatestBlock(context.Background())
+	if err != nil || tip != 71248949 {
+		t.Fatalf("tip = %d (err %v), want 71248949", tip, err)
+	}
+	if path != "/api/block" || sort != "-number" || limit != "1" {
+		t.Fatalf("asked %s sort=%q limit=%q, want the newest block from /api/block", path, sort, limit)
+	}
+}
+
+// An error page names no block, so it must not read as block 0 or any other tip.
+func TestLatestBlockRefusesAnAnswerWithNoBlock(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"total":0,"data":[]}`))
+	}))
+	defer server.Close()
+	if tip, err := NewClient(server.URL, "", 0, nil).LatestBlock(context.Background()); err == nil {
+		t.Fatalf("an answer with no block produced tip %d, want an error", tip)
+	}
+}
+
 func TestListTRC20FallsBackToDataField(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"total":1,"data":[{"transaction_id":"tx2","quant":"5"}]}`))
