@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
@@ -199,40 +200,237 @@ func TestTheMixedTransactionLeavesTheWebhookPayloadAndTransactionAmountsAsBefore
 	}
 }
 
-// Our own money between two of our addresses changes nothing but the fee, whether history or live.
-func TestMovementsBetweenTheTreasuryAndOurDepositAddressNetToTheFee(t *testing.T) {
-	f := seedTreasuryNetwork(t, tronTreasury)
-	f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
-		{address: f.network.treasury, amount: "50"},
-	}})
-	topUp := func(position int64, pending bool) uuid.UUID {
-		id, _ := f.record(t, treasuryTransaction{position: position, pending: pending, effects: []treasuryEffect{
-			{address: f.network.treasury, amount: "-10"},
-			{address: f.network.ours, amount: "10"},
-			{address: f.network.treasury, amount: "-1.1", fee: true},
+// Only the treasury's side of a move with another of our addresses posts. That address's balance is not the
+// ledger's (a third party's payment to it never posted), so a move either way can leave the ledger below the
+// chain but never above it.
+func TestOnlyTheTreasurysSideOfAMoveWithOurOtherAddressPosts(t *testing.T) {
+	t.Run("treasury to our address", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.record(t, treasuryTransaction{position: 5, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "50"},
 		}})
-		return id
+		topUp := func(position int64, pending bool) uuid.UUID {
+			id, _ := f.record(t, treasuryTransaction{position: position, pending: pending, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "-10"},
+				{address: f.network.ours, amount: "10"},
+				{address: f.network.treasury, amount: "-1.1", fee: true},
+			}})
+			return id
+		}
+		backlog := topUp(6, false)
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		if got, want := f.posted(t, backlog), []string{
+			f.network.treasury + " debit 10", f.network.treasury + " debit 1.1",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("backlog move postings = %q, want the treasury's side alone %q", got, want)
+		}
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("38.9")) {
+			t.Fatalf("balance after the backlog move = %s, want 50 - 10 - 1.1", got)
+		}
+
+		live := topUp(7, true)
+		f.drain(t)
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("27.8")) {
+			t.Fatalf("balance after the live move = %s, want another 11.1 less", got)
+		}
+		incidents := f.incidents(t)
+		// The treasury key signed it outside Fiatless: the older deployment, or someone with the key.
+		if len(incidents) != 1 || incidents[0].TransactionID != live ||
+			!incidents[0].Amount.Equal(decimal.RequireFromString("-11.1")) {
+			t.Fatalf("incidents = %+v, want the live move's -11.1 alone", incidents)
+		}
+		f.requireIncidentsMatchPostings(t)
+	})
+
+	t.Run("our address to the treasury", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		inflow, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+			{address: f.network.foreign, amount: "-100"},
+			{address: f.network.ours, amount: "100"},
+		}})
+		f.drain(t)
+		if got := f.posted(t, inflow); len(got) != 0 {
+			t.Fatalf("a payment to our other address posted %q, want nothing: no lane owns it", got)
+		}
+		// The older deployment, or an operator's wallet app, recovers it into the treasury.
+		move, _ := f.record(t, treasuryTransaction{position: 21, pending: true, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-99"},
+			{address: f.network.treasury, amount: "99"},
+			{address: f.network.ours, amount: "-1", fee: true},
+		}})
+		f.drain(t)
+		if got, want := f.posted(t, move), []string{f.network.treasury + " credit 99"}; !slices.Equal(got, want) {
+			t.Fatalf("move postings = %q, want the treasury's credit alone %q", got, want)
+		}
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("99")) {
+			t.Fatalf("balance = %s, want the 99 the treasury gained", got)
+		}
+		if incidents := f.incidents(t); len(incidents) != 0 {
+			t.Fatalf("incidents = %+v, want none: the treasury was only credited", incidents)
+		}
+		if err := f.reserve(t, "99"); err != nil {
+			t.Fatalf("a payout could not reserve the recovered 99: %v", err)
+		}
+		testutil.RequireRefusal(t, f.reserve(t, "1"), "23514",
+			"insufficient confirmed project asset balance for reservation", "reserve beyond the recovered 99")
+	})
+}
+
+// The gate is the asset's coverage certificate: a re-walk for another token, or one that fails, cannot stop it.
+func TestAnOpenAssetKeepsPostingWhileItsTreasuryIsRewalked(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "walk pending", true: "walk failed"}[failed], func(t *testing.T) {
+			f := seedTreasuryNetwork(t, tronTreasury)
+			f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "100"},
+			}})
+			f.completeHistory(t, 1, f.assetID)
+			f.drain(t)
+			f.rewalk(t)
+			if failed {
+				f.failWalk(t)
+			}
+			topUp, _ := f.record(t, treasuryTransaction{position: 30, pending: true, effects: []treasuryEffect{
+				{address: f.network.foreign, amount: "-50"},
+				{address: f.network.treasury, amount: "50"},
+			}})
+			spend, _ := f.record(t, treasuryTransaction{position: 31, pending: true, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "-80"},
+				{address: f.network.foreign, amount: "80"},
+			}})
+			f.drain(t)
+
+			if got, want := f.posted(t, topUp), []string{f.network.treasury + " credit 50"}; !slices.Equal(got, want) {
+				t.Fatalf("top-up postings during the walk = %q, want %q", got, want)
+			}
+			if got, want := f.posted(t, spend), []string{f.network.treasury + " debit 80"}; !slices.Equal(got, want) {
+				t.Fatalf("outside spend postings during the walk = %q, want %q", got, want)
+			}
+			if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("70")) {
+				t.Fatalf("balance = %s, want 100 + 50 - 80, as on chain", got)
+			}
+			incidents := f.incidents(t)
+			if len(incidents) != 1 || incidents[0].TransactionID != spend || incidents[0].Kind != "outside_outflow" {
+				t.Fatalf("incidents = %+v, want one outside_outflow on the spend", incidents)
+			}
+			f.requireIncidentsMatchPostings(t)
+			if err := f.reserve(t, "70"); err != nil {
+				t.Fatalf("a payout could not reserve what the treasury holds: %v", err)
+			}
+			testutil.RequireRefusal(t, f.reserve(t, "1"), "23514",
+				"insufficient confirmed project asset balance for reservation", "reserve money that left")
+		})
 	}
-	backlog := topUp(6, false)
+}
+
+// An incident states a movement the ledger took: one raised for an unposted debit would tell the operator the
+// ledger kept money it never took out.
+func TestNoIncidentIsRaisedForADebitTheLedgerHasNotTaken(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
 	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
-	if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("48.9")) {
-		t.Fatalf("balance after the backlog move = %s, want 50 less the 1.1 fee", got)
+	// Confirmed after the gate opened, and not yet materialised.
+	spend, _ := f.record(t, treasuryTransaction{position: 30, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "-5"},
+		{address: f.network.foreign, amount: "5"},
+	}})
+	if err := f.db.Transaction(func(tx *gorm.DB) error { return raiseTreasuryIncidents(tx, spend) }); err != nil {
+		t.Fatalf("raise before posting: %v", err)
 	}
-	if got := f.posted(t, backlog); len(got) != 3 {
-		t.Fatalf("backlog move postings = %q, want both sides and the fee", got)
+	if incidents := f.incidents(t); len(incidents) != 0 {
+		t.Fatalf("incidents before the debit posted = %+v, want none", incidents)
+	}
+	f.drain(t)
+	if incidents := f.incidents(t); len(incidents) != 1 || incidents[0].TransactionID != spend {
+		t.Fatalf("incidents once the late claim posted it = %+v, want the spend's", incidents)
+	}
+	f.requireIncidentsMatchPostings(t)
+}
+
+// A reorged treasury posting that re-confirms while the treasury re-walks is re-applied at once, not stranded.
+func TestAReorgedTreasuryPostingReconfirmedDuringARewalkIsReapplied(t *testing.T) {
+	for _, test := range []struct {
+		name, amount, want string
+	}{
+		{"credit", "12", "112"},
+		{"debit", "-60", "40"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := seedTreasuryNetwork(t, tronTreasury)
+			f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "100"},
+			}})
+			f.completeHistory(t, 1, f.assetID)
+			f.drain(t)
+			moved, _ := f.record(t, treasuryTransaction{position: 50, pending: true, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: test.amount},
+			}})
+			f.drain(t)
+			projectCanonicalOrphan(t, f.db, moved, "treasury-reorg-test")
+			if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("100")) {
+				t.Fatalf("balance after the reorg = %s, want the movement reversed", got)
+			}
+
+			f.rewalk(t)
+			f.reinclude(t, moved, 60)
+			f.drain(t)
+			if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString(test.want)) {
+				t.Fatalf("balance after re-inclusion during the walk = %s, want %s", got, test.want)
+			}
+			f.completeHistory(t, 1, f.assetID)
+			f.drain(t)
+			f.requireIdle(t)
+			if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString(test.want)) {
+				t.Fatalf("balance after the walk completed = %s, want %s once", got, test.want)
+			}
+		})
+	}
+}
+
+// The candidates are read in one statement and each gate opens in another: the gate's own statement re-reads the
+// walk status, so a re-walk that starts in between opens nothing, and the catch-up stays whole for later.
+func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	// Imported newest first, as Tronscan pages.
+	f.record(t, treasuryTransaction{position: 20, history: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "-60"},
+		{address: f.network.foreign, amount: "60"},
+	}})
+	f.record(t, treasuryTransaction{position: 10, history: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "100"},
+	}})
+	f.completeHistory(t, 1, f.assetID)
+	f.rewalk(t)
+	var positions []int64
+	if err := f.db.Raw(openTreasuryGateSQL(), f.blockchainID, f.assetID, f.blockchainID, f.assetID).
+		Scan(&positions).Error; err != nil {
+		t.Fatalf("run the gate statement: %v", err)
+	}
+	if len(positions) != 0 {
+		t.Fatalf("the gate statement opened at %v while the walk was pending", positions)
+	}
+	if _, opened := f.gate(t, f.assetID); opened {
+		t.Fatal("a gate exists after the statement refused")
 	}
 
-	live := topUp(7, true)
+	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
-	if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("47.8")) {
-		t.Fatalf("balance after the live move = %s, want another 1.1 less", got)
+	if position, opened := f.gate(t, f.assetID); !opened || position != 20 {
+		t.Fatalf("gate = %d/%t, want opened at the backlog's top block 20", position, opened)
 	}
-	incidents := f.incidents(t)
-	// The treasury key signed it outside Fiatless: the older deployment, or someone with the key.
-	if len(incidents) != 1 || incidents[0].TransactionID != live ||
-		!incidents[0].Amount.Equal(decimal.RequireFromString("-11.1")) {
-		t.Fatalf("incidents = %+v, want the live move's -11.1 alone", incidents)
+	var writers int64
+	if err := f.db.Raw(`SELECT count(DISTINCT xmin::text) FROM project_asset_postings`).
+		Scan(&writers).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := f.balance(t, f.assetID); writers != 1 || !got.Equal(decimal.RequireFromString("40")) {
+		t.Fatalf("balance %s written by %d transactions, want 40 by the one catch-up", got, writers)
+	}
+	if incidents := f.incidents(t); len(incidents) != 0 {
+		t.Fatalf("incidents = %+v, want none: the debit was history", incidents)
 	}
 }
 
@@ -296,7 +494,8 @@ func TestTheCatchUpPostsTheWholeBacklogInOneTransactionInChainOrder(t *testing.T
 		 ORDER BY posting.ctid`).Scan(&order).Error; err != nil {
 		t.Fatal(err)
 	}
-	if want := []uuid.UUID{first, second, third, third}; !slices.Equal(order, want) {
+	// The third's credit to our other address is not the ledger's: only the treasury's side posts.
+	if want := []uuid.UUID{first, second, third}; !slices.Equal(order, want) {
 		t.Fatalf("posting order = %v, want %v", order, want)
 	}
 	var writers int64
@@ -311,12 +510,13 @@ func TestTheCatchUpPostsTheWholeBacklogInOneTransactionInChainOrder(t *testing.T
 	if position, opened := f.gate(t, f.assetID); !opened || position != 30 {
 		t.Fatalf("gate = %d/%t, want opened at the backlog's top block 30", position, opened)
 	}
-	if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("9")) {
-		t.Fatalf("balance = %s, want 15 - 6 - 4 + 4", got)
+	if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("5")) {
+		t.Fatalf("balance = %s, want 15 - 6 - 4", got)
 	}
 }
 
-func TestTheCatchUpIsBoundedAndABacklogOverTheBoundStaysClosed(t *testing.T) {
+// A backlog over the bound stays closed and says so; its refusal is not recounted on every idle pass.
+func TestACatchUpOverTheBoundIsRefusedOnceAndSaysSo(t *testing.T) {
 	f := seedTreasuryNetwork(t, tronTreasury)
 	for position := int64(1); position <= 3; position++ {
 		f.record(t, treasuryTransaction{position: position, effects: []treasuryEffect{
@@ -335,11 +535,29 @@ func TestTheCatchUpIsBoundedAndABacklogOverTheBoundStaysClosed(t *testing.T) {
 	if got := f.balance(t, f.assetID); !got.IsZero() {
 		t.Fatalf("balance = %s, want nothing posted", got)
 	}
+	f.requireReason(t, f.assetID, "over_the_cap")
 
+	// Counted again, this pass would open the gate: it is not, until the refusal is an hour old.
 	treasuryCatchUpLimit = 3
+	f.requireIdle(t)
+	if _, opened := f.gate(t, f.assetID); opened {
+		t.Fatal("the refused backlog was recounted on the next idle pass")
+	}
+	mustExec(t, f.db, `
+		UPDATE treasury_funding_refusals SET refused_at = refused_at - interval '61 minutes'
+		 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.blockchainID, f.assetID)
 	f.drain(t)
 	if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("3")) {
 		t.Fatalf("balance = %s, want the whole backlog of 3", got)
+	}
+	var openedAt time.Time
+	if err := f.db.Raw(`SELECT opened_at FROM treasury_funding_gates WHERE blockchain_id = ? AND chain_asset_id = ?`,
+		f.blockchainID, f.assetID).Row().Scan(&openedAt); err != nil {
+		t.Fatal(err)
+	}
+	if status := f.status(t, f.assetID); !status.Counted || status.Reason != nil ||
+		status.CountedSince == nil || !status.CountedSince.Equal(openedAt) {
+		t.Fatalf("status = %+v, want counted since the gate opened at %s", status, openedAt)
 	}
 }
 
@@ -360,22 +578,28 @@ func TestTheGateStaysClosedUntilTheTreasuryHistoryCoversTheAsset(t *testing.T) {
 		}
 	})
 
-	t.Run("re-walk pauses posting and catches up afterwards", func(t *testing.T) {
+	t.Run("an asset with no gate waits for a re-walk to complete", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
+		token := f.token(t, "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
 		f.completeHistory(t, 1, f.assetID)
 		f.drain(t)
-		f.rewalk(t)
-		credit, _ := f.record(t, treasuryTransaction{position: 60, pending: true, effects: []treasuryEffect{
-			{address: f.network.treasury, amount: "8"},
+		credit, _ := f.record(t, treasuryTransaction{position: 10, history: true, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "7", asset: token},
 		}})
+		// A walk covering the token completed, but a newer one is running: the walk status still opens gates.
+		f.completeHistory(t, 1, f.assetID, token)
+		f.rewalk(t)
 		f.drain(t)
-		if got := f.posted(t, credit); len(got) != 0 {
-			t.Fatalf("postings during the re-walk = %q, want none", got)
+		if _, opened := f.gate(t, token); opened {
+			t.Fatal("the token's gate opened while the treasury was re-walked")
 		}
-		f.completeHistory(t, 1, f.assetID)
+		if got := f.posted(t, credit); len(got) != 0 {
+			t.Fatalf("token postings during the re-walk = %q, want none", got)
+		}
+		f.completeHistory(t, 1, f.assetID, token)
 		f.drain(t)
 		if got := f.posted(t, credit); len(got) != 1 {
-			t.Fatalf("postings after the re-walk = %q, want the paused credit", got)
+			t.Fatalf("token postings after the re-walk = %q, want its credit", got)
 		}
 	})
 
@@ -522,6 +746,10 @@ func TestOnlyFamiliesWhoseTreasuryHistoryCertifiesPost(t *testing.T) {
 			credit, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 				{address: f.network.treasury, amount: "1"},
 			}})
+			if test.network.namespace == "xrpl" {
+				// The node's reading adds up to the walked history, so the walk reached the account's creation.
+				f.readXRPLTreasury(t, 1_000_000, 15)
+			}
 			f.completeHistory(t, 1, f.assetID)
 			f.drain(t)
 			f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{

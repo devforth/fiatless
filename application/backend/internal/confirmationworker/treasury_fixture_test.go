@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/testutil"
@@ -294,6 +295,111 @@ func (f *treasuryFixture) rewalk(t *testing.T) {
 	mustExec(t, f.db, `
 		UPDATE wallet_meta SET history_sync_status = 'pending', history_sync_completed_at = NULL
 		 WHERE id = ?`, f.metaID)
+}
+
+// The re-walk ends as failHistoryStatus writes it, for example at Tronscan's 10,000-row ceiling.
+func (f *treasuryFixture) failWalk(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE wallet_meta
+		   SET history_sync_status = 'failed', history_sync_completed_at = NULL,
+		       history_sync_failure_code = 'history_tron_coverage_incomplete',
+		       history_sync_failure_message = 'the walk reached the provider ceiling',
+		       history_sync_failure_retryable = false
+		 WHERE id = ?`, f.metaID)
+}
+
+// Re-included the way the canonical writer resurrects a reverted transaction: the same event and effect rows.
+func (f *treasuryFixture) reinclude(t *testing.T, transactionID uuid.UUID, position int64) {
+	t.Helper()
+	blockID := f.block(t, position)
+	mustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET inclusion_block_id = ?, inclusion_position = ?, inclusion_block_hash = ?,
+		       state = 'detected', confirmation_calculated_at = clock_timestamp(),
+		       processed_position = NULL, scanner_stale = true, scanner_lag = NULL,
+		       confirmed_at = NULL, reverted_at = NULL,
+		       current_confirmation_count = 0, remaining_confirmation_count = required_confirmation_count,
+		       progress_percent = 0, required_position = ? + required_confirmation_count - 1,
+		       current_phase = NULL, updated_at = clock_timestamp()
+		 WHERE id = ?`, blockID, position, f.blockHash(position), position, transactionID)
+	mustExec(t, f.db, `
+		UPDATE chain_events
+		   SET block_id = ?, block_position = ?, block_hash = ?, status = 'observed',
+		       finality = 'provisional', updated_at = clock_timestamp()
+		 WHERE chain_transaction_id = ? AND status = 'orphaned'`,
+		blockID, position, f.blockHash(position), transactionID)
+}
+
+// Every incident states exactly the treasury movement the ledger posted for its transaction and asset.
+func (f *treasuryFixture) requireIncidentsMatchPostings(t *testing.T) {
+	t.Helper()
+	var mismatches []string
+	if err := f.db.Raw(`
+		SELECT incident.kind || ' ' || trim_scale(incident.amount)::text || ' posted ' ||
+		       COALESCE(trim_scale(posted.amount)::text, 'nothing')
+		  FROM treasury_incidents incident
+		  LEFT JOIN LATERAL (
+		      SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END) AS amount
+		        FROM project_asset_postings posting
+		        JOIN chain_effects effect ON effect.id = posting.chain_effect_id
+		        JOIN chain_events event ON event.id = effect.event_id
+		       WHERE event.chain_transaction_id = incident.chain_transaction_id
+		         AND effect.chain_asset_id = incident.chain_asset_id
+		         AND effect.address = ?
+		         AND posting.source_type = 'chain_effect') posted ON true
+		 WHERE incident.blockchain_id = ? AND posted.amount IS DISTINCT FROM incident.amount`,
+		f.network.treasury, f.blockchainID).Scan(&mismatches).Error; err != nil {
+		t.Fatalf("compare incidents with postings: %v", err)
+	}
+	if len(mismatches) != 0 {
+		t.Fatalf("incidents the ledger does not agree with: %q", mismatches)
+	}
+}
+
+type treasuryFundingStatus struct {
+	Counted      bool       `gorm:"column:counted"`
+	CountedSince *time.Time `gorm:"column:counted_since"`
+	Reason       *string    `gorm:"column:reason"`
+}
+
+// What the console reads: whether the asset's treasury funding is counted, since when, or why not.
+func (f *treasuryFixture) status(t *testing.T, asset uuid.UUID) treasuryFundingStatus {
+	t.Helper()
+	var rows []treasuryFundingStatus
+	if err := f.db.Raw(`
+		SELECT counted, counted_since, reason FROM treasury_funding_status
+		 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.blockchainID, asset).Scan(&rows).Error; err != nil {
+		t.Fatalf("read the treasury funding status: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("treasury funding status rows = %d, want one per network and asset", len(rows))
+	}
+	return rows[0]
+}
+
+func (f *treasuryFixture) requireReason(t *testing.T, asset uuid.UUID, want string) {
+	t.Helper()
+	status := f.status(t, asset)
+	if status.Counted || status.CountedSince != nil || status.Reason == nil || *status.Reason != want {
+		reason := "NULL"
+		if status.Reason != nil {
+			reason = *status.Reason
+		}
+		t.Fatalf("treasury funding status = counted %t since %v because %s, want not counted because %s",
+			status.Counted, status.CountedSince, reason, want)
+	}
+}
+
+// The XRPL payout lane's account_info reading of the treasury, as RecordReserve writes it.
+func (f *treasuryFixture) readXRPLTreasury(t *testing.T, drops int64, ledger int64) {
+	t.Helper()
+	mustExec(t, f.db, `
+		INSERT INTO xrpl_account_reserves (
+			blockchain_id, account_address, xrp_balance_drops, owner_count,
+			reserve_base_drops, reserve_increment_drops, observed_ledger, observed_at
+		) VALUES (?, ?, ?, 0, 1000000, 200000, ?, clock_timestamp())`,
+		f.blockchainID, f.network.treasury, drops, ledger)
 }
 
 func (f *treasuryFixture) drain(t *testing.T) DrainResult {

@@ -162,25 +162,41 @@ func (f *outboundFixture) branchPostings(t *testing.T, transactionID uuid.UUID) 
 		 WHERE event.chain_transaction_id = ? AND effect.address = ?`, transactionID, f.treasury)
 }
 
-// A payout's coin is reserved before it is signed: a spend of it we did not sign is a malleated payout or a
-// stolen key, never outside money, so it is raised and not posted. Our own signed spend is neither.
-func TestABitcoinSpendOfAReservedCoinPostsNothingAndRaisesAnIncident(t *testing.T) {
+// The ledger's confirmed native balance: the fixture's 1 BTC adjustment and every posting since.
+func (f *outboundFixture) ledgerBalance(t *testing.T) string {
+	t.Helper()
+	return f.scalar(t, `
+		SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))::text
+		  FROM project_asset_postings WHERE chain_asset_id = ?`, f.assetID)
+}
+
+// Signed before any spend: the payout's coin is reserved by it.
+func (f *outboundFixture) signPayout(t *testing.T, coinTxID string) PreparedTransaction {
+	t.Helper()
+	f.fund(t, coinTxID, 0, 900_000)
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("sign the payout: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status FROM bitcoin_utxos WHERE txid = ?`, coinTxID); got != "reserved" {
+		t.Fatalf("the payout's coin is %s, want reserved", got)
+	}
+	return prepared
+}
+
+// A payout's coin spent by a transaction we did not sign: the treasury (segwit or taproot, so the payout's txid
+// cannot have been altered) was spent by another key holder. The spend posts like any outside debit, once: the
+// payout can never land, and settlement takes only its own txid, so nothing debits it again. The parked payout's
+// holds keep available below the chain until it is resolved. Our own signed spend is neither posted nor raised.
+func TestABitcoinSpendOfAReservedCoinIsDebitedAndRaised(t *testing.T) {
 	for _, ours := range []bool{false, true} {
 		name := map[bool]string{false: "a spend we did not sign", true: "our own signed payout"}[ours]
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.openTreasuryBranch(t)
 			coinTxID := "0x" + nonPalindromicTxID
-			f.fund(t, coinTxID, 0, 900_000)
-			execution := f.claim(t)
-			prepared, err := f.store.PrepareSignedTransaction(
-				context.Background(), execution.Lease, f.signer, f.request())
-			if err != nil {
-				t.Fatalf("sign the payout: %v", err)
-			}
-			if got := f.scalar(t, `SELECT status FROM bitcoin_utxos WHERE txid = ?`, coinTxID); got != "reserved" {
-				t.Fatalf("the payout's coin is %s, want reserved", got)
-			}
+			prepared := f.signPayout(t, coinTxID)
 			txid := "0x" + strings.Repeat("7c", 32)
 			if ours {
 				txid = prepared.TxID
@@ -191,20 +207,126 @@ func TestABitcoinSpendOfAReservedCoinPostsNothingAndRaisesAnIncident(t *testing.
 				[]treasuryOutput{{address: destination, sats: 500_000}, {address: f.treasury, sats: 398_000}})
 			f.drainConfirmations(t)
 
-			if got := f.branchPostings(t, spend); got != "0" {
-				t.Fatalf("the reserved coin's spend posted %s treasury effects, want none", got)
-			}
 			incidents := f.treasuryIncidents(t)
 			if ours {
+				if got := f.branchPostings(t, spend); got != "0" {
+					t.Fatalf("our own payout posted %s treasury effects through the branch, want none", got)
+				}
 				if len(incidents) != 0 {
 					t.Fatalf("our own payout raised %+v, want nothing", incidents)
 				}
 				return
 			}
+			if got := f.branchPostings(t, spend); got != "2" {
+				t.Fatalf("the spend posted %s treasury effects, want its input and its change", got)
+			}
+			if got := f.ledgerBalance(t); got != "0.99498" {
+				t.Fatalf("ledger = %s, want 1 - 0.009 + 0.00398, as on chain", got)
+			}
 			if len(incidents) != 1 || incidents[0].Kind != "reserved_input_spent" || incidents[0].Amount != "-0.00502" {
 				t.Fatalf("incidents = %+v, want one reserved_input_spent of -0.00502", incidents)
 			}
+			if got := f.scalar(t, `SELECT count(*)::text FROM withdrawal_reservations
+				 WHERE withdrawal_id = ? AND status = 'active'`, f.withdrawalID); got != "2" {
+				t.Fatalf("the parked payout holds %s reservations, want its principal and fee still held", got)
+			}
 		})
+	}
+}
+
+// Only the reserved coin was the payout's: the unreserved one it spent alongside is debited too, and so is the
+// reserved one, because the ledger must not keep money that has left.
+func TestAnOutsideSpendOfAReservedAndAnUnreservedCoinDebitsBoth(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.openTreasuryBranch(t)
+	reserved := "0x" + nonPalindromicTxID
+	f.signPayout(t, reserved)
+	unreserved := "0x" + strings.Repeat("d4", 32)
+	f.fund(t, unreserved, 1, 5_000_000)
+	outside, _ := taprootAddress(t, testKey(9))
+	spend := f.landSpend(t, "0x"+strings.Repeat("6b", 32),
+		[]consolidationCoin{
+			{outpoint: reserved + ":0", address: f.treasury, sats: 900_000},
+			{outpoint: unreserved + ":1", address: f.treasury, sats: 5_000_000},
+		},
+		[]treasuryOutput{{address: outside, sats: 5_890_000}})
+	f.drainConfirmations(t)
+
+	if got := f.branchPostings(t, spend); got != "2" {
+		t.Fatalf("the spend posted %s treasury effects, want both inputs", got)
+	}
+	if got := f.ledgerBalance(t); got != "0.941" {
+		t.Fatalf("ledger = %s, want 1 - 0.059, as on chain", got)
+	}
+	incidents := f.treasuryIncidents(t)
+	if len(incidents) != 1 || incidents[0].Kind != "reserved_input_spent" || incidents[0].Amount != "-0.059" {
+		t.Fatalf("incidents = %+v, want one reserved_input_spent of -0.059", incidents)
+	}
+}
+
+// Confirmed before the gate opened: the catch-up posts it like the rest of the history, and raises nothing.
+func TestABacklogSpendOfAReservedCoinPostsAtTheCatchUp(t *testing.T) {
+	f := newOutboundFixture(t)
+	reserved := "0x" + nonPalindromicTxID
+	f.signPayout(t, reserved)
+	outside, _ := taprootAddress(t, testKey(9))
+	spend := f.landSpend(t, "0x"+strings.Repeat("6b", 32),
+		[]consolidationCoin{{outpoint: reserved + ":0", address: f.treasury, sats: 900_000}},
+		[]treasuryOutput{{address: outside, sats: 890_000}})
+	f.openTreasuryBranch(t)
+
+	if got := f.branchPostings(t, spend); got != "1" {
+		t.Fatalf("the backlog spend posted %s treasury effects, want its input", got)
+	}
+	if got := f.ledgerBalance(t); got != "0.991" {
+		t.Fatalf("ledger = %s, want 1 - 0.009, as on chain", got)
+	}
+	if incidents := f.treasuryIncidents(t); len(incidents) != 0 {
+		t.Fatalf("incidents = %+v, want none: the catch-up is history", incidents)
+	}
+}
+
+// Someone else consolidates deposit coins our sweep reserved: the owned deposit debits and the treasury credit
+// both post, so the ledger moves by the fee alone, and the spend of our reserved coins is raised.
+func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.openTreasuryBranch(t)
+	settings := f.sweepSettings()
+	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), settings); err != nil {
+		t.Fatalf("open a sweep: %v", err)
+	}
+	if err := worker.SweepNext(context.Background(), settings); err != nil {
+		t.Fatalf("run the consolidation: %v", err)
+	}
+	spend := f.landSpend(t, "0x"+strings.Repeat("5e", 32), f.reservedCoins(t),
+		[]treasuryOutput{{address: f.treasury, sats: 990_000}})
+	// As the live writer stores it: the active deposit wallets own their inputs, and the transaction is visible.
+	mustExec(t, f.db, `
+		UPDATE chain_effects effect SET wallet_id = wallet.id
+		  FROM wallets wallet, chain_events event
+		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ?
+		   AND wallet.address = effect.address AND wallet."index" > 0`, spend)
+	mustExec(t, f.db, `
+		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		VALUES (?, ?, 'deposit', now())`, spend, f.blockchainID)
+	f.drainConfirmations(t)
+
+	delta := f.scalar(t, `
+		SELECT COALESCE(trim_scale(sum(CASE posting.direction WHEN 'credit' THEN posting.amount
+		                                                        ELSE -posting.amount END)), 0)::text
+		  FROM project_asset_postings posting
+		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
+		  JOIN chain_events event ON event.id = effect.event_id
+		 WHERE event.chain_transaction_id = ?`, spend)
+	if delta != "-0.0001" {
+		t.Fatalf("the ledger moved %s for a 1,000,000 sat move with a 10,000 sat fee, want -0.0001", delta)
+	}
+	incidents := f.treasuryIncidents(t)
+	if len(incidents) != 1 || incidents[0].Kind != "reserved_input_spent" || incidents[0].Amount != "0.0099" {
+		t.Fatalf("incidents = %+v, want one reserved_input_spent of 0.0099", incidents)
 	}
 }
 

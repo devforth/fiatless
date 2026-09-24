@@ -55,8 +55,12 @@ func TestATreasuryIncidentIsAcknowledgedOnceAndOtherwiseImmutable(t *testing.T) 
 		testutil.RequireRefusal(t, db.Exec(`UPDATE treasury_incidents SET acknowledged_at = NULL,
 			acknowledged_by = NULL, acknowledgement_reason = NULL WHERE id = ?`, incidentID).Error,
 			"55000", "is already acknowledged", "withdraw an acknowledgement")
-		testutil.RequireRefusal(t, db.Exec(`SELECT count(*) FROM treasury_funding_gates`).Error,
-			"42501", "permission denied", "the console reads the gates")
+		// Migration 37: the console reads the gates, and never moves one.
+		if err := db.Exec(`SELECT count(*) FROM treasury_funding_gates`).Error; err != nil {
+			t.Fatalf("the console reads the gates: %v", err)
+		}
+		testutil.RequireRefusal(t, db.Exec(`UPDATE treasury_funding_gates SET opened_position = 0`).Error,
+			"42501", "permission denied", "the console moves a gate")
 	})
 
 	// The owner holds every privilege, so what stops it is the guard.

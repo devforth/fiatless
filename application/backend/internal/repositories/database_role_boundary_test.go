@@ -66,6 +66,9 @@ var databaseRoleAdminReads = append(
 	"market_rate_provider_polls",
 	// Migration 36: the console lists open treasury incidents and acknowledges them.
 	"treasury_incidents",
+	// Migration 37: whether treasury funding is counted per network and asset, since when, or why not.
+	"treasury_funding_gates",
+	"treasury_funding_status",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
