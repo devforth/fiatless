@@ -10,6 +10,8 @@
         <strong>Fiatless</strong><span>console</span>
       </h1>
 
+      <LoginArt />
+
       <div class="fiatless-login-environment">
         <div class="fiatless-login-host">
           <span class="fiatless-login-mode" :class="mode" :aria-label="`This deployment is ${label}`">
@@ -47,6 +49,7 @@ import { computed, nextTick, onMounted, onUnmounted, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
+import LoginArt from "./LoginArt.vue";
 import { chainHue } from "./chainHue";
 import { deploymentModeLabel, resolveDeploymentMode } from "./deploymentMode";
 import { formatConsoleDateTime } from "./consoleDate";
@@ -163,6 +166,7 @@ html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-modal-head
 .fiatless-login-lockup strong { font-weight: 600; }
 .fiatless-login-lockup span { color: #85909c; }
 .fiatless-login-lockup svg { flex-shrink: 0; }
+.fiatless-login-art { align-self: center; max-width: 80%; height: auto; }
 .fiatless-login-environment { display: flex; flex-direction: column; gap: 14px; }
 .fiatless-login-host { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .fiatless-login-hostname { font: 13px/1.5 ui-monospace, monospace; color: #9aa7b4; overflow-wrap: anywhere; }
@@ -210,5 +214,9 @@ html.dark #authentication-modal:has(.fiatless-login-layout) input[aria-invalid=t
   html.dark #authentication-modal:has(.fiatless-login-layout) .af-login-modal-error { grid-column: 1; margin-left: 24px; margin-right: 24px; max-width: none; }
   html.dark #authentication-modal:has(.fiatless-login-layout) input:not([type=checkbox]) { height: 44px; font-size: 16px; }
   html.dark #authentication-modal:has(.fiatless-login-layout) button[type=submit] { height: 44px; }
+}
+/* Gone before the panel could have to grow to hold it, so it never moves the form or the environment. */
+@media (max-width: 760px), (max-height: 600px) {
+  .fiatless-login-art { display: none; }
 }
 </style>
