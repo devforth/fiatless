@@ -471,8 +471,8 @@ func withdrawalPrincipalAmounts(
 		return nil, errors.New("withdrawal outbox event has no exact amount")
 	}
 	return []map[string]string{{
-		"chain_asset_id": chainAssetID.String(),
-		"amount":         amount,
+		"asset_id": chainAssetID.String(),
+		"amount":   amount,
 	}}, nil
 }
 

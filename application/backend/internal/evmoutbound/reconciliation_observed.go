@@ -2,7 +2,6 @@ package evmoutbound
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -185,19 +184,9 @@ func appendObservedReconciliationEvent(
 	state observedReconciliationState,
 	now time.Time,
 ) error {
-	payload, err := observedReconciliationPayload(state)
-	if err != nil {
-		return err
-	}
-	result := tx.Exec(`
-		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type,
-			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
-		          ?::jsonb, ?, ?, ?)
-	`, deterministicObservedReconciliationUUID("event", state.caseRow.CaseID, state.caseRow.Fence),
-		withdrawalBroadcastEventKey(state.evidence.WithdrawalID),
-		state.evidence.WithdrawalID.String(), string(payload), now, now, now)
+	result := insertWithdrawalBroadcastEvent(tx,
+		deterministicObservedReconciliationUUID("event", state.caseRow.CaseID, state.caseRow.Fence),
+		state.evidence.WithdrawalID, now)
 	if result.Error != nil {
 		return fmt.Errorf("append observed EVM withdrawal broadcast event: %w", result.Error)
 	}
@@ -225,52 +214,16 @@ func verifyObservedReconciliationReplay(
 		return ErrObservedReconciliationConflict
 	}
 
-	payload, err := observedReconciliationPayload(state)
+	exact, err := withdrawalBroadcastEventReplayed(tx,
+		deterministicObservedReconciliationUUID("event", caseRow.CaseID, caseRow.Fence),
+		state.evidence.WithdrawalID, *caseRow.ResolvedAt)
 	if err != nil {
-		return err
-	}
-	var exact bool
-	query := tx.Raw(`
-		SELECT EXISTS (
-			SELECT 1 FROM outbox_events
-			 WHERE id = ?
-			   AND deduplication_key = ?
-			   AND event_type = 'withdrawal.broadcast'
-			   AND aggregate_type = 'withdrawal'
-			   AND aggregate_id = ?
-			   AND schema_version = 1
-			   AND payload = ?::jsonb
-			   AND occurred_at = ?
-			   AND available_at = ?
-			   AND created_at = ?
-		)
-	`, deterministicObservedReconciliationUUID("event", caseRow.CaseID, caseRow.Fence),
-		withdrawalBroadcastEventKey(state.evidence.WithdrawalID),
-		state.evidence.WithdrawalID.String(), string(payload), *caseRow.ResolvedAt,
-		*caseRow.ResolvedAt, *caseRow.ResolvedAt).Scan(&exact)
-	if query.Error != nil {
-		return fmt.Errorf("verify observed EVM withdrawal broadcast event: %w", query.Error)
+		return fmt.Errorf("verify observed EVM withdrawal broadcast event: %w", err)
 	}
 	if !exact {
 		return ErrObservedReconciliationConflict
 	}
 	return nil
-}
-
-func observedReconciliationPayload(state observedReconciliationState) ([]byte, error) {
-	payload, err := json.Marshal(withdrawalBroadcastPayload{
-		WithdrawalID:              state.evidence.WithdrawalID.String(),
-		NetworkID:                 state.evidence.BlockchainID.String(),
-		AssetID:                   state.lifecycle.ChainAssetID.String(),
-		TxHash:                    state.evidence.TxHash,
-		Status:                    "broadcast",
-		BroadcastAttemptID:        state.evidence.OriginalBroadcastAttemptID.String(),
-		SignedTransactionIntentID: state.evidence.SignedTransactionIntentID.String(),
-	})
-	if err != nil {
-		return nil, errors.New("encode safe observed EVM withdrawal broadcast event")
-	}
-	return payload, nil
 }
 
 func deterministicObservedReconciliationUUID(kind string, caseID uuid.UUID, fence int64) uuid.UUID {

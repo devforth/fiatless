@@ -355,7 +355,7 @@ func assertRepeatedReorgOutbox(
 			t.Fatal(err)
 		}
 		if event.EventType != "transaction."+status || event.DeduplicationKey != wantKey ||
-			payload["canonicality_generation"] != fmt.Sprintf("%d", generation) ||
+			payload["canonicality_generation"] != float64(generation) ||
 			payload[coordinateKey] != blockHash {
 			t.Fatalf("repeated-reorg status event %d = event:%#v payload:%#v", generation, event, payload)
 		}

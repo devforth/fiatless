@@ -420,27 +420,46 @@ func ownedTransactionAmounts(
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       string    `gorm:"column:amount"`
 	}
-	// The UNION names the transaction once per branch.
+	// The UNION names the transaction once per branch, and the payout arm once more.
 	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
-	arguments := make([]any, 0, strings.Count(inner, "?"))
-	for range strings.Count(inner, "?") {
+	arguments := make([]any, 0, strings.Count(inner, "?")+1)
+	for range strings.Count(inner, "?") + 1 {
 		arguments = append(arguments, transactionID)
 	}
+	// The payout arm is getTransaction's, less an execution that failed: it moved no principal.
 	query := fmt.Sprintf(`
-		SELECT owned.chain_asset_id, SUM(owned.amount::numeric)::text AS amount
-		  FROM (%s) AS owned
-		 WHERE owned.kind <> 'fee'
-		 GROUP BY owned.chain_asset_id
-		 ORDER BY owned.chain_asset_id
+		SELECT movement.chain_asset_id, SUM(movement.amount)::text AS amount
+		  FROM (
+		       SELECT owned.chain_asset_id, owned.amount::numeric AS amount
+		         FROM (%s) AS owned
+		        WHERE owned.kind <> 'fee'
+		       UNION ALL
+		       SELECT withdrawal.chain_asset_id, -withdrawal.amount
+		         FROM withdrawals AS withdrawal
+		         JOIN chain_transactions AS chain_tx
+		           ON chain_tx.id = withdrawal.chain_transaction_id
+		          AND chain_tx.blockchain_id = withdrawal.blockchain_id
+		        WHERE withdrawal.chain_transaction_id = ?
+		          AND withdrawal.status <> 'failed'
+		          AND chain_tx.state <> 'reverted'
+		          AND chain_tx.succeeded IS NOT FALSE
+		       ) AS movement
+		 GROUP BY movement.chain_asset_id
+		 ORDER BY movement.chain_asset_id
 	`, inner)
 	if err := tx.Raw(query, arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load owned transaction amounts: %w", err)
 	}
 	amounts := make([]map[string]string, 0, len(rows))
 	for _, row := range rows {
+		// Written as REST writes it: no trailing zeros.
+		amount, err := ledger.ParseExactAmount(row.Amount)
+		if err != nil {
+			return nil, fmt.Errorf("load owned transaction amounts: %w", err)
+		}
 		amounts = append(amounts, map[string]string{
-			"chain_asset_id": row.ChainAssetID.String(),
-			"amount":         row.Amount,
+			"asset_id": row.ChainAssetID.String(),
+			"amount":   amount.String(),
 		})
 	}
 	return amounts, nil
@@ -784,7 +803,7 @@ func statusOutboxScope(
 	tx *gorm.DB,
 	transaction *models.ChainTransaction,
 	status models.ChainTransactionState,
-) (string, map[string]string, error) {
+) (string, map[string]any, error) {
 	if tx == nil || transaction == nil || transaction.ID == uuid.Nil {
 		return "", nil, errors.New("invalid transaction status outbox scope")
 	}
@@ -797,16 +816,16 @@ func statusOutboxScope(
 			return "", nil, errors.New("confirmed transaction status event has no inclusion block hash")
 		}
 		scope := fmt.Sprintf("%s:canonicality-generation:%d", *transaction.InclusionBlockHash, canonicalityGeneration)
-		payload := map[string]string{
+		payload := map[string]any{
 			"inclusion_block_hash":    *transaction.InclusionBlockHash,
-			"canonicality_generation": fmt.Sprintf("%d", canonicalityGeneration),
+			"canonicality_generation": canonicalityGeneration,
 		}
 		generation, found, err := latestOutboundReorgGeneration(tx, transaction.ID, false)
 		if err != nil {
 			return "", nil, err
 		}
 		if found {
-			payload["reorg_generation"] = fmt.Sprintf("%d", generation)
+			payload["reorg_generation"] = generation
 		}
 		return scope, payload, nil
 	}
@@ -833,16 +852,16 @@ func statusOutboxScope(
 		return "", nil, errors.New("reverted transaction status event has no canonical former inclusion")
 	}
 	scope := fmt.Sprintf("%s:canonicality-generation:%d", coordinate.BlockHash, canonicalityGeneration)
-	payload := map[string]string{
+	payload := map[string]any{
 		"former_inclusion_block_hash": coordinate.BlockHash,
-		"canonicality_generation":     fmt.Sprintf("%d", canonicalityGeneration),
+		"canonicality_generation":     canonicalityGeneration,
 	}
 	generation, found, err := latestOutboundReorgGeneration(tx, transaction.ID, true)
 	if err != nil {
 		return "", nil, err
 	}
 	if found {
-		payload["reorg_generation"] = fmt.Sprintf("%d", generation)
+		payload["reorg_generation"] = generation
 	}
 	return scope, payload, nil
 }

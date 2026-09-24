@@ -789,7 +789,7 @@ func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
 		   AND event.event_type = 'withdrawal.confirmed'
 		   AND event.payload ->> 'tx_hash' = withdrawal.tx_hash
 		   AND event.payload -> 'amounts' = jsonb_build_array(jsonb_build_object(
-		           'chain_asset_id', withdrawal.chain_asset_id::text,
+		           'asset_id', withdrawal.chain_asset_id::text,
 		           'amount', withdrawal.raw_amount))
 	`, f.withdrawalID); got != "1" {
 		t.Fatal("the confirmed Bitcoin withdrawal announced nothing, or not what it paid")

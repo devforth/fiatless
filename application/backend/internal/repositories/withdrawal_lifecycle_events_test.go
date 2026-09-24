@@ -73,7 +73,7 @@ func requireMoney(t *testing.T, payload map[string]any, assetID uuid.UUID, amoun
 	if !ok {
 		t.Fatalf("payload amount entry = %v, want an object", raw[0])
 	}
-	if entry["chain_asset_id"] != assetID.String() || entry["amount"] != amount {
+	if entry["asset_id"] != assetID.String() || entry["amount"] != amount {
 		t.Fatalf("payload amount entry = %v, want asset %s amount %s",
 			entry, assetID, amount)
 	}

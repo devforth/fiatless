@@ -202,6 +202,13 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 	}
 
 	t.Cleanup(func() {
+		sharedMu.RLock()
+		live := shared == s
+		sharedMu.RUnlock()
+		// A test that stopped its own container left nothing to check.
+		if live {
+			CheckWebhookEvents(t, db)
+		}
 		closeGorm(db)
 		if err := s.admin.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name)).Error; err != nil {
 			t.Logf("drop test db %s: %v", name, err)

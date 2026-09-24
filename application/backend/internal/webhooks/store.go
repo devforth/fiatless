@@ -33,7 +33,14 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-const mainWalletAggregate = "main_wallet"
+// A merchant receives these aggregates' events and no others (treasury, sweeps).
+func Delivered(aggregateType string) bool {
+	switch aggregateType {
+	case "deposit_wallet", "chain_transaction", "withdrawal":
+		return true
+	}
+	return false
+}
 
 // Published means every active endpoint has a delivery row, not that the network was reached.
 func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
@@ -58,8 +65,7 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			return fmt.Errorf("load unpublished outbox events: %w", err)
 		}
 		for _, event := range events {
-			// Treasury events are not a merchant's to receive; nothing else filters them out.
-			if event.AggregateType != mainWalletAggregate {
+			if Delivered(event.AggregateType) {
 				if err := tx.Exec(`
 					INSERT INTO webhook_deliveries (
 						id, outbox_event_id, webhook_endpoint_id,

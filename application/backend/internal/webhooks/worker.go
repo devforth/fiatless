@@ -98,7 +98,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
-	body, err := envelopeBody(*claim)
+	body, err := EnvelopeBody(*claim)
 	if err != nil {
 		return w.store.MarkAttemptFailed(ctx, *claim, 0, "envelope_encode_failed")
 	}
@@ -156,7 +156,8 @@ func (w *Worker) deliver(
 	return response.StatusCode, nil
 }
 
-func envelopeBody(claim Claim) ([]byte, error) {
+// The exact bytes a delivery sends and signs.
+func EnvelopeBody(claim Claim) ([]byte, error) {
 	payload := claim.Payload
 	if len(payload) == 0 {
 		payload = []byte("{}")

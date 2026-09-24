@@ -256,7 +256,7 @@ func TestRecoverExpiredUnsignedClaimOutboxConflictRollsBackTransition(t *testing
 		DeduplicationKey: "withdrawal:" + withdrawalID.String() + ":" + unsignedClaimRetryEvent +
 			":unsigned_claim:1",
 		EventType: "conflicting.event", AggregateType: "withdrawal", AggregateID: withdrawalID.String(),
-		SchemaVersion: 1, Payload: datatypes.JSON([]byte(`{}`)),
+		SchemaVersion: 1, Payload: datatypes.JSON([]byte(`{"fixture":true}`)),
 		OccurredAt: now, AvailableAt: now, CreatedAt: now,
 	}
 	createModel(t, fixture.db, &event)

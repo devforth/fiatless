@@ -73,7 +73,7 @@ func TestAcceptBroadcastOutboxConflictRollsBackEverything(t *testing.T) {
 		DeduplicationKey: withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID),
 		EventType:        "withdrawal.broadcast", AggregateType: "withdrawal",
 		AggregateID: fixture.prepared.WithdrawalID.String(), SchemaVersion: 1,
-		Payload:    datatypes.JSON([]byte(`{"status":"conflicting"}`)),
+		Payload:    datatypes.JSON([]byte(`{"fixture":true,"status":"conflicting"}`)),
 		OccurredAt: now, AvailableAt: now, CreatedAt: now,
 	}
 	createModel(t, fixture.db, &conflicting)

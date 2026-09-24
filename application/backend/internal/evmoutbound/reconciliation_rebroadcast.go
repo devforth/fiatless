@@ -3,7 +3,6 @@ package evmoutbound
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -297,7 +296,7 @@ func (s *Store) AcceptReconciliationRebroadcast(
 		if err := resolveAcceptedReconciliationCase(tx, prepared, now); err != nil {
 			return err
 		}
-		return appendReconciliationWithdrawalBroadcastEvent(tx, prepared, state, now)
+		return appendReconciliationWithdrawalBroadcastEvent(tx, prepared, now)
 	})
 	return normalizeReconciliationRebroadcastError(err)
 }
@@ -866,23 +865,12 @@ func finishAmbiguousReconciliationCase(
 func appendReconciliationWithdrawalBroadcastEvent(
 	tx *gorm.DB,
 	prepared PreparedReconciliationRebroadcast,
-	state reconciliationRebroadcastTransition,
 	now time.Time,
 ) error {
-	payload, err := reconciliationWithdrawalBroadcastPayload(prepared, state)
-	if err != nil {
-		return err
-	}
-	result := tx.Exec(`
-		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type,
-			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
-		          ?::jsonb, ?, ?, ?)
-	`, deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
-		prepared.ReconciliationFencingToken),
-		withdrawalBroadcastEventKey(prepared.WithdrawalID), prepared.WithdrawalID.String(),
-		string(payload), now, now, now)
+	result := insertWithdrawalBroadcastEvent(tx,
+		deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
+			prepared.ReconciliationFencingToken),
+		prepared.WithdrawalID, now)
 	if result.Error != nil {
 		return fmt.Errorf("append reconciled EVM withdrawal broadcast event: %w", result.Error)
 	}
@@ -912,31 +900,12 @@ func verifyAcceptedReconciliationRebroadcastReplay(
 		return ErrReconciliationRebroadcastConflict
 	}
 
-	payload, err := reconciliationWithdrawalBroadcastPayload(prepared, state)
+	exact, err := withdrawalBroadcastEventReplayed(tx,
+		deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
+			prepared.ReconciliationFencingToken),
+		prepared.WithdrawalID, *attempt.CompletedAt)
 	if err != nil {
-		return err
-	}
-	var exact bool
-	query := tx.Raw(`
-		SELECT EXISTS (
-			SELECT 1 FROM outbox_events
-			 WHERE id = ?
-			   AND deduplication_key = ?
-			   AND event_type = 'withdrawal.broadcast'
-			   AND aggregate_type = 'withdrawal'
-			   AND aggregate_id = ?
-			   AND schema_version = 1
-			   AND payload = ?::jsonb
-			   AND occurred_at = ?
-			   AND available_at = ?
-			   AND created_at = ?
-		)
-	`, deterministicReconciliationRebroadcastUUID("event", prepared.CaseID,
-		prepared.ReconciliationFencingToken),
-		withdrawalBroadcastEventKey(prepared.WithdrawalID), prepared.WithdrawalID.String(),
-		string(payload), *attempt.CompletedAt, *attempt.CompletedAt, *attempt.CompletedAt).Scan(&exact)
-	if query.Error != nil {
-		return fmt.Errorf("verify reconciled EVM withdrawal broadcast event: %w", query.Error)
+		return fmt.Errorf("verify reconciled EVM withdrawal broadcast event: %w", err)
 	}
 	if !exact {
 		return ErrReconciliationRebroadcastConflict
@@ -1168,25 +1137,6 @@ func validPreparedReconciliationRebroadcast(prepared PreparedReconciliationRebro
 		prepared.PrincipalAmount != "" && prepared.MaximumFeeAmount != "" &&
 		validReconciliationOwner(prepared.Owner) && providerIDPattern.MatchString(prepared.ProviderID) &&
 		canonicalEVMTransactionHash(prepared.TxHash) && !prepared.StartedAt.IsZero()
-}
-
-func reconciliationWithdrawalBroadcastPayload(
-	prepared PreparedReconciliationRebroadcast,
-	state reconciliationRebroadcastTransition,
-) ([]byte, error) {
-	payload, err := json.Marshal(withdrawalBroadcastPayload{
-		WithdrawalID:              prepared.WithdrawalID.String(),
-		NetworkID:                 prepared.BlockchainID.String(),
-		AssetID:                   state.lifecycle.ChainAssetID.String(),
-		TxHash:                    state.evidence.TxHash,
-		Status:                    "broadcast",
-		BroadcastAttemptID:        prepared.BroadcastAttemptID.String(),
-		SignedTransactionIntentID: prepared.SignedTransactionIntentID.String(),
-	})
-	if err != nil {
-		return nil, errors.New("encode safe reconciled EVM withdrawal broadcast event")
-	}
-	return payload, nil
 }
 
 func deterministicReconciliationRebroadcastUUID(kind string, caseID uuid.UUID, fence int64) uuid.UUID {

@@ -397,7 +397,7 @@ func TestTheConfirmationEventCarriesWhatMoved(t *testing.T) {
 	}
 	var decoded struct {
 		Amounts []struct {
-			ChainAssetID string `json:"chain_asset_id"`
+			ChainAssetID string `json:"asset_id"`
 			Amount       string `json:"amount"`
 		} `json:"amounts"`
 	}

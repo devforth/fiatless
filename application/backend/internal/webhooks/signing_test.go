@@ -1,10 +1,11 @@
-package webhooks
+package webhooks_test
 
 import (
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fiatless/internal/testutil"
+	"fiatless/internal/webhooks"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,9 +14,9 @@ import (
 	"github.com/google/uuid"
 )
 
-func testSigner(t *testing.T) *Signer {
+func testSigner(t *testing.T) *webhooks.Signer {
 	t.Helper()
-	signer, err := NewSigner(bytes.Repeat([]byte("k"), 32))
+	signer, err := webhooks.NewSigner(bytes.Repeat([]byte("k"), 32))
 	if err != nil {
 		t.Fatalf("new signer: %v", err)
 	}
@@ -23,8 +24,8 @@ func testSigner(t *testing.T) *Signer {
 }
 
 func TestSignerRejectsShortKeys(t *testing.T) {
-	if _, err := NewSigner(bytes.Repeat([]byte("k"), 31)); err != ErrInvalidSigningKey {
-		t.Fatalf("short key error = %v, want ErrInvalidSigningKey", err)
+	if _, err := webhooks.NewSigner(bytes.Repeat([]byte("k"), 31)); err != webhooks.ErrInvalidSigningKey {
+		t.Fatalf("short key error = %v, want webhooks.ErrInvalidSigningKey", err)
 	}
 }
 
@@ -120,7 +121,7 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(signature, "w="+strconv.Itoa(int(FreshnessWindow/time.Second))) {
+	if !strings.Contains(signature, "w="+strconv.Itoa(int(webhooks.FreshnessWindow/time.Second))) {
 		t.Fatalf("signature %q does not carry the freshness window", signature)
 	}
 
@@ -130,9 +131,9 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 		want       error
 	}{
 		{"delivered now", signedAt, nil},
-		{"inside the window", signedAt.Add(FreshnessWindow - time.Second), nil},
-		{"receiver clock is ahead", signedAt.Add(-FreshnessWindow + time.Second), nil},
-		{"replayed after the window", signedAt.Add(FreshnessWindow + time.Second), testutil.ErrWebhookSignatureExpired},
+		{"inside the window", signedAt.Add(webhooks.FreshnessWindow - time.Second), nil},
+		{"receiver clock is ahead", signedAt.Add(-webhooks.FreshnessWindow + time.Second), nil},
+		{"replayed after the window", signedAt.Add(webhooks.FreshnessWindow + time.Second), testutil.ErrWebhookSignatureExpired},
 		{"replayed hours later", signedAt.Add(6 * time.Hour), testutil.ErrWebhookSignatureExpired},
 		{"predated far ahead", signedAt.Add(-6 * time.Hour), testutil.ErrWebhookSignatureExpired},
 	} {
@@ -145,7 +146,7 @@ func TestAReceiverEnforcesTheFreshnessWindow(t *testing.T) {
 
 	t.Run("stretched window", func(t *testing.T) {
 		stretched := strings.Replace(signature,
-			"w="+strconv.Itoa(int(FreshnessWindow/time.Second)), "w=31536000", 1)
+			"w="+strconv.Itoa(int(webhooks.FreshnessWindow/time.Second)), "w=31536000", 1)
 		if stretched == signature {
 			t.Fatal("the window was not rewritten; the test proves nothing")
 		}
@@ -195,31 +196,31 @@ func TestADuplicateDeliveryIsOneEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := testutil.VerifyWebhookSignature(
-		secret, stale, first.Add(FreshnessWindow+time.Second), body,
+		secret, stale, first.Add(webhooks.FreshnessWindow+time.Second), body,
 	); !errors.Is(err, testutil.ErrWebhookSignatureExpired) {
 		t.Fatalf("replayed first attempt error = %v, want testutil.ErrWebhookSignatureExpired", err)
 	}
 }
 
 func TestRetryDelayGrowsAndCaps(t *testing.T) {
-	if got := RetryDelay(1); got != retryBaseDelay {
-		t.Fatalf("first retry = %s, want %s", got, retryBaseDelay)
+	if got := webhooks.RetryDelay(1); got != webhooks.RetryBaseDelay {
+		t.Fatalf("first retry = %s, want %s", got, webhooks.RetryBaseDelay)
 	}
-	if got := RetryDelay(2); got != 2*retryBaseDelay {
-		t.Fatalf("second retry = %s, want %s", got, 2*retryBaseDelay)
+	if got := webhooks.RetryDelay(2); got != 2*webhooks.RetryBaseDelay {
+		t.Fatalf("second retry = %s, want %s", got, 2*webhooks.RetryBaseDelay)
 	}
 	previous := time.Duration(0)
 	for attempt := 1; attempt <= 40; attempt++ {
-		delay := RetryDelay(attempt)
+		delay := webhooks.RetryDelay(attempt)
 		if delay < previous {
 			t.Fatalf("retry delay shrank at attempt %d", attempt)
 		}
-		if delay > retryMaxDelay {
-			t.Fatalf("retry delay %s exceeded the cap %s", delay, retryMaxDelay)
+		if delay > webhooks.RetryMaxDelay {
+			t.Fatalf("retry delay %s exceeded the cap %s", delay, webhooks.RetryMaxDelay)
 		}
 		previous = delay
 	}
-	if RetryDelay(40) != retryMaxDelay {
+	if webhooks.RetryDelay(40) != webhooks.RetryMaxDelay {
 		t.Fatal("retry delay never reached its cap")
 	}
 }

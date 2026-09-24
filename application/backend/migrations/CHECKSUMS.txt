@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 38 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 39 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 39.
+# NEXT repair starts at version 40.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -138,6 +138,8 @@ ac3ed54b6dfe30fa4407b55d28a11f7b98018258185118d4046b1480f32f7694  36_treasury_mo
 d558002b100282cdf6350937cd065694acf6d89a4702352c5cd2d92cd1b13082  37_treasury_funding_says_why.up.sql
 fc496d862d2b6de57ddff6e8acb5af27e3fb5d3b06247bf171a23601105c682f  38_console_hears_treasury_funding.down.sql
 ed213888d8ad9ddd0a4fee620e69f5f703896483d41b33bc52dc62ddbbda6b78  38_console_hears_treasury_funding.up.sql
+ed2a35b7234efb25363c23c7313cf45e6478222cf708156003f9d0a5a5215ff9  39_payout_events_have_one_shape.down.sql
+daad5dd2a3bb3425f636bad1c29f5085f4b94af75b27077b5841533bebd46f6d  39_payout_events_have_one_shape.up.sql
 28712fee07a347940736c9b3dbf6a954980e6d27b05fba160763acd11cdb77b5  3_ledger_confirmations_reorg_outbox.down.sql
 dee9765ec9994df564a594493a3cae59c9a4eaf4e2af38e2744ec2ef002718c1  3_ledger_confirmations_reorg_outbox.up.sql
 ba20d35e1696caf8f528f2a2bca8020df68c4cee16fdb2fce2f0e486da1f8540  4_withdrawals_signing_outbound_state.down.sql

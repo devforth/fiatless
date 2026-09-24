@@ -48,7 +48,7 @@ func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) 
 		!after.WithdrawalBroadcastAt.Equal(*after.ResolvedAt) || after.WithdrawalLeaseOwner != nil ||
 		after.WithdrawalLeaseStart != nil || after.WithdrawalLeaseEnd != nil ||
 		after.ActiveHolds != 2 || after.OutboxEvents != 1 || after.ReconciliationAttempts != 0 ||
-		after.EventAttemptID == nil || *after.EventAttemptID != fixture.prepared.BroadcastAttemptID.String() ||
+		after.EventLifecycleShape == nil || !*after.EventLifecycleShape ||
 		after.EventTxHash == nil || *after.EventTxHash != fixture.prepared.TxHash ||
 		!bytes.Equal(after.IntentBytes, originalWire) {
 		t.Fatalf("resolved observed reconciliation state = %+v", after.redacted())
@@ -164,7 +164,7 @@ func TestResolveObservedReconciliationEvidenceConflictsRollBack(t *testing.T) {
 				id, deduplication_key, event_type, aggregate_type,
 				aggregate_id, schema_version, payload, occurred_at, available_at, created_at
 			) VALUES (?, ?, 'withdrawal.broadcast', 'withdrawal', ?, 1,
-			          '{"conflicting":true}'::jsonb, ?, ?, ?)
+			          '{"fixture":true,"conflicting":true}'::jsonb, ?, ?, ?)
 		`, uuid.New(), withdrawalBroadcastEventKey(lease.WithdrawalID),
 			lease.WithdrawalID.String(), now, now, now)
 		if result.Error != nil || result.RowsAffected != 1 {
@@ -205,7 +205,7 @@ type observedReconciliationSnapshot struct {
 	ActiveHolds            int64   `gorm:"column:active_holds"`
 	OutboxEvents           int64   `gorm:"column:outbox_events"`
 	ReconciliationAttempts int64   `gorm:"column:reconciliation_attempts"`
-	EventAttemptID         *string `gorm:"column:event_attempt_id"`
+	EventLifecycleShape    *bool   `gorm:"column:event_lifecycle_shape"`
 	EventTxHash            *string `gorm:"column:event_tx_hash"`
 	EventPayload           string  `gorm:"column:event_payload"`
 	IntentBytes            []byte  `gorm:"column:signed_transaction_bytes"`
@@ -264,8 +264,8 @@ func loadObservedReconciliationSnapshot(
 		         WHERE event.deduplication_key = ?) AS outbox_events,
 		       (SELECT count(*) FROM outbound_broadcast_attempts AS attempt
 		         WHERE attempt.reconciliation_case_id = reconciliation.id) AS reconciliation_attempts,
-		       (SELECT event.payload ->> 'broadcast_attempt_id' FROM outbox_events AS event
-		         WHERE event.deduplication_key = ? LIMIT 1) AS event_attempt_id,
+		       (SELECT event.payload = public.withdrawal_event_payload(withdrawal) FROM outbox_events AS event
+		         WHERE event.deduplication_key = ? LIMIT 1) AS event_lifecycle_shape,
 		       (SELECT event.payload ->> 'tx_hash' FROM outbox_events AS event
 		         WHERE event.deduplication_key = ? LIMIT 1) AS event_tx_hash,
 		       COALESCE((SELECT event.payload::text FROM outbox_events AS event
