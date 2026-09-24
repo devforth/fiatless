@@ -180,18 +180,24 @@ func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 		name           string
 		token          bool
 		amount, ledger string
+		// An ERC-20 payout's fee ledger; empty leaves the network with no native account.
+		native string
 	}{
-		{"short of the principal", false, "1.0", "0.5"},
-		{"ERC-20 short of the principal", true, "1.25", "1.0"},
+		{"short of the principal", false, "1.0", "0.5", ""},
+		{"ERC-20 short of the principal", true, "1.25", "1.0", "1"},
 		// The fee holds at least one wei, so nothing left after the principal certainly cannot pay it.
-		{"nothing left for the fee", false, "1.0", "1.0"},
+		{"nothing left for the fee", false, "1.0", "1.0", ""},
+		// A missing account is a shortfall, not a fence.
+		{"ERC-20 with no native account for its fee", true, "1.25", "100", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := seedPreparationFixture(t)
 			asset := fixture.nativeAssetID
 			if test.token {
 				asset = fixture.tokenAssetID
-				fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+				if test.native != "" {
+					fundPreparationAccount(t, fixture, fixture.nativeAssetID, test.native)
+				}
 			}
 			withdrawalID := createPreparationWithdrawal(t, fixture, asset, test.amount)
 			fundPreparationAccount(t, fixture, asset, test.ledger)
@@ -208,6 +214,9 @@ func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 			}
 			if want := "failed/1/insufficient_balance/0"; got != want {
 				t.Fatalf("status/attempts/failure/intents = %s, want %s", got, want)
+			}
+			if len(node.calls) != 0 {
+				t.Fatalf("asked the node to estimate %d times for a payout the ledger cannot cover", len(node.calls))
 			}
 		})
 	}
@@ -372,5 +381,102 @@ func TestTwoEVMPayoutsThatFitAloneButNotTogetherAreNeverBothSigned(t *testing.T)
 	}
 	if len(node.sent) != 1 {
 		t.Fatalf("sent %d times, want only the first payout", len(node.sent))
+	}
+}
+
+func setFrozen(t *testing.T, fixture preparationFixture, assetID uuid.UUID, frozen bool) {
+	t.Helper()
+	status, reason := "active", any(nil)
+	if frozen {
+		status, reason = "frozen", "operator_frozen"
+	}
+	if err := fixture.db.Exec(`
+		UPDATE project_asset_accounts SET status = ?, status_reason_code = ?,
+		       lock_version = lock_version + 1, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND chain_asset_id = ?`,
+		status, reason, fixture.blockchainID, assetID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Freezes a payout's own account inside its claim, as a fence landing just after the claim would.
+func freezeOnClaim(t *testing.T, fixture preparationFixture) (stop func()) {
+	t.Helper()
+	for _, statement := range []string{`
+		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
+		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+		BEGIN
+			UPDATE project_asset_accounts
+			   SET status = 'frozen', status_reason_code = 'operator_frozen',
+			       lock_version = lock_version + 1, updated_at = clock_timestamp()
+			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
+			RETURN NULL;
+		END $$`, `
+		CREATE TRIGGER test_freeze_on_claim AFTER UPDATE ON withdrawals FOR EACH ROW
+		WHEN (OLD.status = 'queued' AND NEW.status = 'signing') EXECUTE FUNCTION test_freeze_on_claim()`,
+	} {
+		if err := fixture.db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		if err := fixture.db.Exec(`DROP TRIGGER test_freeze_on_claim ON withdrawals`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A reorg fence freezes an account and lifts: the payout waits unclaimed through it and pays once it thaws.
+func TestAnEVMPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	setFrozen(t, fixture, fixture.nativeAssetID, true)
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 2)
+		if got := payoutState(t, fixture, withdrawalID); got != "queued/0/-/0/0" {
+			t.Fatalf("while frozen = %s, want queued/0/-/0/0", got)
+		}
+		setFrozen(t, fixture, fixture.nativeAssetID, false)
+		cycle(t, worker, 1)
+	})
+	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("once thawed = %s, want broadcast/1", got)
+	}
+}
+
+// A freeze after the claim is requeued, not failed: the claim's attempt is gone, the next one waits for the thaw.
+func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	stop := freezeOnClaim(t, fixture)
+	due := func() {
+		if err := fixture.db.Exec(`UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
+			withdrawalID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 1)
+		stop()
+		for _, when := range []string{"requeued", "while frozen"} {
+			if got := payoutState(t, fixture, withdrawalID); got != "queued/1/project_account_frozen/0/0" {
+				t.Fatalf("%s = %s, want queued/1/project_account_frozen/0/0", when, got)
+			}
+			due()
+			cycle(t, worker, 1)
+		}
+		setFrozen(t, fixture, fixture.nativeAssetID, false)
+		due()
+		cycle(t, worker, 1)
+	})
+	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/2/") {
+		t.Fatalf("once thawed = %s, want broadcast/2", got)
+	}
+	if len(node.sent) != 1 {
+		t.Fatalf("sent %d times, want once, after the thaw", len(node.sent))
 	}
 }

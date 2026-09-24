@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -248,6 +249,10 @@ func (s *Store) claim(
 					SELECT 1 FROM withdrawal_reservations AS reservation
 					 WHERE reservation.withdrawal_id = withdrawal.id
 					   AND reservation.status = 'active'
+				   )
+				   AND NOT EXISTS (
+					SELECT 1 FROM withdrawals AS candidate
+					 WHERE candidate.id = withdrawal.id AND `+outbound.AccountFrozen+`
 				   )`+filter+`
 				 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED

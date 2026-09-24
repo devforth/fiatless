@@ -108,6 +108,8 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			code = reserveHeldBackCode
 		case errors.Is(err, ErrIssuedFundsUnmet):
 			code = fundsHeldBackCode
+		case errors.Is(err, outbound.ErrAccountFrozen):
+			code = outbound.AccountFrozenCode
 		}
 		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}

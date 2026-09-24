@@ -205,6 +205,7 @@ const (
 	CodeSigningFailed = safeErrorCode("signing_failed")
 	// The payout waits for the treasury's coins; the gate and a claim that raced it both name it so.
 	CodeTreasuryFundsInsufficient = safeErrorCode("treasury_funds_insufficient")
+	CodeAccountFrozen             = safeErrorCode(outbound.AccountFrozenCode)
 )
 
 // Claim matches only `queued`, so a signing that produced nothing must release or the row strands.

@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
 
 	"github.com/ethereum/go-ethereum"
@@ -129,6 +130,11 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading) e
 	network, ok := w.networks[execution.BlockchainID]
 	if !ok {
 		return w.store.FailPreBroadcast(ctx, execution.Lease, "network_not_wired", "no outbound RPC worker is wired for this network")
+	}
+	if err := w.store.checkLedger(ctx, execution.Lease); err != nil {
+		cleanupContext, cancel := w.persistenceContext(ctx)
+		defer cancel()
+		return w.handlePrepareError(cleanupContext, execution.Lease, err)
 	}
 	observationContext, cancelObservation := context.WithTimeout(ctx, w.observationTimeout)
 	estimate, err := w.estimate(observationContext, network, execution)
@@ -442,6 +448,8 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 	switch {
 	case errors.Is(err, ErrInsufficientBalance):
 		return w.store.FailPreBroadcast(ctx, lease, "insufficient_balance", "insufficient confirmed balance for withdrawal")
+	case errors.Is(err, outbound.ErrAccountFrozen):
+		return w.requeue(ctx, lease, outbound.AccountFrozenCode)
 	case errors.Is(err, ErrSigningFailed):
 		return w.store.FailPreBroadcast(ctx, lease, "signing_failed", "local transaction signing failed")
 	default:

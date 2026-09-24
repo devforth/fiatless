@@ -2,6 +2,7 @@ package evmoutbound
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,8 +17,15 @@ func (s *Store) allNetworkIDs() []uuid.UUID {
 	return ids
 }
 
+// A claim whose own lease lapsed before it returned rolled back whole: a host that slow claims again, with a longer lease.
 func (s *Store) claimAllNetworks(ctx context.Context, owner string, leaseDuration time.Duration) (*Execution, error) {
-	return s.ClaimForNetworks(ctx, owner, leaseDuration, s.allNetworkIDs())
+	for {
+		execution, err := s.ClaimForNetworks(ctx, owner, leaseDuration, s.allNetworkIDs())
+		if !errors.Is(err, ErrLeaseLost) || leaseDuration > time.Minute {
+			return execution, err
+		}
+		leaseDuration *= 2
+	}
 }
 
 func (s *Store) claimReconciliationAllNetworks(ctx context.Context, owner string, leaseDuration time.Duration) (ReconciliationLease, error) {

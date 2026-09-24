@@ -7,7 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/ledger"
+	"fiatless/internal/outbound"
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // An operator adjustment: postings never look at holds, so the ledger can fall below them.
@@ -117,20 +122,15 @@ func TestARejectedPayoutTheLedgerNoLongerCoversKeepsItsHoldsUntilItsSendIsProvab
 
 // Held back means waiting for the treasury; a payout the ledger cannot cover waits for nothing.
 func TestAPayoutTheLedgerCannotCoverFailsAtOnceWhileTheReserveIsShort(t *testing.T) {
-	for name, shortfall := range map[string]func(f *fixture){
+	for name, debit := range map[string]string{
 		// 1000 XRP less 995: short of the 12.5 payout.
-		"debited below it": func(f *fixture) { f.adjust(t, f.assetID, "debit", "995") },
-		// A frozen account's balance is nothing a reservation can take.
-		"its account frozen": func(f *fixture) {
-			mustExec(t, f.db, `
-				UPDATE project_asset_accounts SET status = 'frozen', status_reason_code = 'operator_frozen',
-				       lock_version = lock_version + 1, updated_at = clock_timestamp()
-				 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.blockchainID, f.assetID)
-		},
+		"debited below it": "995",
+		// The fee holds the same account: one drop short of 12.5 XRP and its 12-drop fee.
+		"a drop short of its fee": "987.499989",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			shortfall(f)
+			f.adjust(t, f.assetID, "debit", debit)
 			node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops - 1}
 			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 				for cycle := 0; cycle < 2; cycle++ {
@@ -146,6 +146,172 @@ func TestAPayoutTheLedgerCannotCoverFailsAtOnceWhileTheReserveIsShort(t *testing
 				t.Fatalf("signed %d and submitted %d for a payout the ledger cannot cover", f.signer.seq, node.submitted)
 			}
 		})
+	}
+}
+
+// Never stricter than the reservation: exactly the principal and its fee is covered, so it waits for the treasury.
+func TestALedgerHoldingExactlyThePayoutAndItsFeeWaitsForTheTreasury(t *testing.T) {
+	f := newFixture(t)
+	// 1000 XRP less 987.499988: 12.5 and the 12-drop fee, nothing more.
+	f.adjust(t, f.assetID, "debit", "987.499988")
+	node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops - 1}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := 0; cycle < 2; cycle++ {
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Fatalf("cycle %d: %v", cycle, err)
+			}
+		}
+		f.assertWaiting(t, f.withdrawalID)
+		node.balance++
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("a funded treasury: %v", err)
+		}
+	})
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast/1" {
+		t.Fatalf("once funded = %s, want broadcast/1", got)
+	}
+}
+
+// The label names the gate's wait; a payout a drop short of its fee is not waiting for the treasury, whenever it is due.
+func TestAPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.T) {
+	f := newFixture(t)
+	// 1000 XRP less 987.499989: a drop short of the fixture's 12.5 and its fee, plenty for 1 XRP and its fee.
+	f.adjust(t, f.assetID, "debit", "987.499989")
+	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour'
+		WHERE id = ?`, f.withdrawalID)
+	small := f.seedPayout(t, "1")
+	node := &reserveNode{balance: reserveBaseDrops + 1_000_000 + testFeeDrops - 1}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("a held-back cycle: %v", err)
+		}
+	})
+	f.assertWaiting(t, small)
+	if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/-/0/0" {
+		t.Fatalf("the payout short of its fee = %s, want queued/0/-/-/0/0", got)
+	}
+}
+
+// A freeze committed after the ledger check still reads as a freeze under the lock; a missing account as a shortfall.
+func TestLockAccountsTellsAFrozenAccountFromAMissingOne(t *testing.T) {
+	f := newIssuedFixture(t, false)
+	lock := func(lease outbound.Lease) (accounts map[uuid.UUID]uuid.UUID, err error) {
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			err = runtime.Transaction(func(tx *gorm.DB) error {
+				var lockErr error
+				accounts, lockErr = outbound.LockAccounts(tx, lease, f.assetID)
+				return lockErr
+			})
+		})
+		return accounts, err
+	}
+	issued := outbound.Lease{BlockchainID: f.blockchainID, ChainAssetID: f.issuedAssetID}
+	f.setFrozen(t, f.assetID, true)
+	if _, err := lock(issued); !errors.Is(err, outbound.ErrAccountFrozen) {
+		t.Fatalf("LockAccounts with the fee account frozen = %v, want ErrAccountFrozen", err)
+	}
+	f.setFrozen(t, f.assetID, false)
+	if accounts, err := lock(issued); err != nil || len(accounts) != 2 {
+		t.Fatalf("LockAccounts once thawed = %v, %v, want both accounts", accounts, err)
+	}
+
+	unaccounted := outbound.Lease{BlockchainID: f.blockchainID, ChainAssetID: uuid.New()}
+	accounts, err := lock(unaccounted)
+	if err != nil {
+		t.Fatalf("LockAccounts with no principal account = %v, want no error", err)
+	}
+	amount, _ := ledger.ParseExactAmount("1")
+	if _, _, err := outbound.HoldsFor(accounts, unaccounted, amount, f.assetID, amount); !outbound.IsInsufficientBalance(err) {
+		t.Fatalf("HoldsFor with no principal account = %v, want an insufficient balance", err)
+	}
+}
+
+func (f *fixture) setFrozen(t *testing.T, assetID uuid.UUID, frozen bool) {
+	t.Helper()
+	status, reason := "active", any(nil)
+	if frozen {
+		status, reason = "frozen", "operator_frozen"
+	}
+	mustExec(t, f.db, `
+		UPDATE project_asset_accounts SET status = ?, status_reason_code = ?,
+		       lock_version = lock_version + 1, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND chain_asset_id = ?`, status, reason, f.blockchainID, assetID)
+}
+
+// Freezes a payout's own account inside its claim, as a fence landing just after the claim would.
+func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
+	t.Helper()
+	mustExec(t, db, `
+		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
+		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+		BEGIN
+			UPDATE project_asset_accounts
+			   SET status = 'frozen', status_reason_code = 'operator_frozen',
+			       lock_version = lock_version + 1, updated_at = clock_timestamp()
+			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
+			RETURN NULL;
+		END $$`)
+	mustExec(t, db, `
+		CREATE TRIGGER test_freeze_on_claim AFTER UPDATE ON withdrawals FOR EACH ROW
+		WHEN (OLD.status = 'queued' AND NEW.status = 'signing') EXECUTE FUNCTION test_freeze_on_claim()`)
+	return func() { mustExec(t, db, `DROP TRIGGER test_freeze_on_claim ON withdrawals`) }
+}
+
+// A frozen account is a reorg fence that lifts: the payout waits unclaimed, spending nothing, and pays after.
+func TestAPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
+	f := newFixture(t)
+	f.setFrozen(t, f.assetID, true)
+	node := &reserveNode{balance: 50_000_000}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := 0; cycle < 2; cycle++ {
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Fatalf("cycle %d: %v", cycle, err)
+			}
+		}
+		if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/-/0/0" {
+			t.Fatalf("while frozen = %s, want queued/0/-/-/0/0", got)
+		}
+		f.setFrozen(t, f.assetID, false)
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("once thawed: %v", err)
+		}
+	})
+	if got := f.outcome(t, f.withdrawalID); got != "broadcast/1/-/-/2/1" {
+		t.Fatalf("once thawed = %s, want broadcast/1/-/-/2/1", got)
+	}
+	if node.submitted != 1 {
+		t.Fatalf("submitted %d times, want 1", node.submitted)
+	}
+}
+
+// A freeze after the claim is released, not failed: the claim's attempt is gone, the next one waits for the thaw.
+func TestAPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
+	f := newFixture(t)
+	stop := freezeOnClaim(t, f.db)
+	node := &reserveNode{balance: 50_000_000}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		// The release reports the freeze; the row is what must say it waits.
+		_ = worker.ProcessNext(context.Background())
+		stop()
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("a cycle while frozen: %v", err)
+		}
+		if got := f.outcome(t, f.withdrawalID); got != "queued/1/-/project_account_frozen/0/0" {
+			t.Fatalf("while frozen = %s, want queued/1/-/project_account_frozen/0/0", got)
+		}
+		f.setFrozen(t, f.assetID, false)
+		f.due(t, f.withdrawalID)
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("once thawed: %v", err)
+		}
+	})
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast/2" {
+		t.Fatalf("once thawed = %s, want broadcast/2", got)
+	}
+	if f.signer.seq != 1 {
+		t.Fatalf("signed %d times, want once, after the thaw", f.signer.seq)
 	}
 }
 
@@ -300,13 +466,10 @@ func TestATreasuryThatIssuesTheCurrencyIsNeverShortOfIt(t *testing.T) {
 	}
 }
 
-// Without an XRP account to hold the fee there is nothing to reserve against: a precondition, not a delivery.
-func TestAnIssuedPayoutWithNoActiveXRPAccountFailsAsInsufficientBalance(t *testing.T) {
+// The XRP account pays the fee: frozen, it fences an issued payout as surely as the principal's own would.
+func TestAnIssuedPayoutWhoseXRPAccountIsFrozenWaitsUnclaimed(t *testing.T) {
 	f := newIssuedFixture(t, false)
-	mustExec(t, f.db, `
-		UPDATE project_asset_accounts SET status = 'frozen', status_reason_code = 'operator_frozen',
-		       lock_version = lock_version + 1, updated_at = clock_timestamp()
-		 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.blockchainID, f.assetID)
+	f.setFrozen(t, f.assetID, true)
 	node := &issuedNode{
 		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1},
 		line: TrustLine{
@@ -315,15 +478,48 @@ func TestAnIssuedPayoutWithNoActiveXRPAccountFailsAsInsufficientBalance(t *testi
 		},
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := 0; cycle < 2; cycle++ {
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Fatalf("cycle %d: %v", cycle, err)
+			}
+		}
+		if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/-/0/0" {
+			t.Fatalf("while the XRP account is frozen = %s, want queued/0/-/-/0/0", got)
+		}
+		f.setFrozen(t, f.assetID, false)
 		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("a payout with no XRP account: %v", err)
+			t.Fatalf("once thawed: %v", err)
+		}
+	})
+	if got := f.outcome(t, f.withdrawalID); got != "broadcast/1/-/-/2/1" {
+		t.Fatalf("once thawed = %s, want broadcast/1/-/-/2/1", got)
+	}
+}
+
+// The fee hold is XRP: a ledger that cannot hold it fails the payout, however short the treasury's line.
+func TestAnIssuedPayoutTheXRPLedgerCannotCoverFailsAtOnce(t *testing.T) {
+	f := newIssuedFixture(t, false)
+	// 1000 XRP less 999.999989: one drop short of the 12-drop fee.
+	f.adjust(t, f.assetID, "debit", "999.999989")
+	node := &issuedNode{
+		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 13_000_000, OwnerCount: 1},
+		line: TrustLine{
+			Present: true, Balance: "9999999999999998", Limit: "20000000000000000",
+			Authorized: true, ObservedLedger: 900,
+		},
+	}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := 0; cycle < 2; cycle++ {
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Fatalf("cycle %d: %v", cycle, err)
+			}
 		}
 	})
 	if got := f.outcome(t, f.withdrawalID); got != "failed/1/insufficient_balance/insufficient_balance/0/0" {
 		t.Fatalf("outcome = %s, want failed/1/insufficient_balance/insufficient_balance/0/0", got)
 	}
 	if f.signer.seen != nil {
-		t.Fatal("the key signed a payout with no fee account")
+		t.Fatal("the key signed a payout whose fee the ledger cannot hold")
 	}
 }
 

@@ -175,3 +175,88 @@ func TestARequeuedBitcoinPayoutKeepsItsHoldsWhenTheLedgerFallsShort(t *testing.T
 		t.Fatalf("sent %d times for a re-sign the ledger cannot cover", node.calls)
 	}
 }
+
+func (f *outboundFixture) setFrozen(t *testing.T, frozen bool) {
+	t.Helper()
+	status, reason := "active", any(nil)
+	if frozen {
+		status, reason = "frozen", "operator_frozen"
+	}
+	mustExec(t, f.db, `
+		UPDATE project_asset_accounts SET status = ?, status_reason_code = ?,
+		       lock_version = lock_version + 1, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND chain_asset_id = ?`, status, reason, f.blockchainID, f.assetID)
+}
+
+func (f *outboundFixture) due(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, f.withdrawalID)
+}
+
+// Freezes a payout's own account inside its claim, as a fence landing just after the claim would.
+func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
+	t.Helper()
+	mustExec(t, db, `
+		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
+		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+		BEGIN
+			UPDATE project_asset_accounts
+			   SET status = 'frozen', status_reason_code = 'operator_frozen',
+			       lock_version = lock_version + 1, updated_at = clock_timestamp()
+			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
+			RETURN NULL;
+		END $$`)
+	mustExec(t, db, `
+		CREATE TRIGGER test_freeze_on_claim AFTER UPDATE ON withdrawals FOR EACH ROW
+		WHEN (OLD.status = 'queued' AND NEW.status = 'signing') EXECUTE FUNCTION test_freeze_on_claim()`)
+	return func() { mustExec(t, db, `DROP TRIGGER test_freeze_on_claim ON withdrawals`) }
+}
+
+// A reorg fence freezes an account and lifts: the payout waits unclaimed through it and pays once it thaws.
+func TestABitcoinPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.setFrozen(t, true)
+	node := &stubNode{outcome: SendAccepted}
+	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
+		f.cycles(t, worker, 2)
+		if got := f.outcome(t); got != "queued/0/-/-/0/0/0" {
+			t.Fatalf("while frozen = %s, want queued/0/-/-/0/0/0", got)
+		}
+		f.setFrozen(t, false)
+		f.cycles(t, worker, 1)
+	})
+	if got := f.outcome(t); got != "broadcast/1/-/-/2/1/1" {
+		t.Fatalf("once thawed = %s, want broadcast/1/-/-/2/1/1", got)
+	}
+}
+
+// A freeze after the claim is released, not failed: the claim's attempt is gone, the next one waits for the thaw.
+func TestABitcoinPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	stop := freezeOnClaim(t, f.db)
+	node := &stubNode{outcome: SendAccepted}
+	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
+		// The release reports the freeze; the row is what must say it waits.
+		_ = worker.ProcessNext(context.Background())
+		stop()
+		for _, when := range []string{"released", "while frozen"} {
+			if got := f.outcome(t); got != "queued/1/-/project_account_frozen/0/0/0" {
+				t.Fatalf("%s = %s, want queued/1/-/project_account_frozen/0/0/0", when, got)
+			}
+			f.due(t)
+			f.cycles(t, worker, 1)
+		}
+		f.setFrozen(t, false)
+		f.due(t)
+		f.cycles(t, worker, 1)
+	})
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast/2" {
+		t.Fatalf("once thawed = %s, want broadcast/2", got)
+	}
+	if node.calls != 1 {
+		t.Fatalf("sent %d times, want once, after the thaw", node.calls)
+	}
+}

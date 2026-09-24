@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -79,7 +80,8 @@ func tokenAtomic(tokens map[uuid.UUID]uint64) string {
 
 // Held back only while the ledger would reserve it: one the ledger cannot cover is claimed and fails by name.
 func heldBackFor(treasury TreasuryBalance, feeLamports int64) string {
-	return `(` + heldBackReason(treasury, feeLamports) + ` IS NOT NULL AND ` + outbound.LedgerCovers + `)`
+	return `(` + heldBackReason(treasury, feeLamports) + ` IS NOT NULL AND ` +
+		outbound.LedgerCovers(big.NewInt(feeLamports)) + `)`
 }
 
 // A gate, not a spend: the claim spends an attempt, so a payout the treasury cannot fund must wait unclaimed.
@@ -128,7 +130,7 @@ func (s *Store) markHeldBack(
 		  FROM (SELECT candidate.id, `+heldBackReason(treasury, feeLamports)+` AS reason
 		          FROM withdrawals AS candidate
 		         WHERE candidate.blockchain_id IN ? AND candidate.status = 'queued'
-		           AND `+outbound.LedgerCovers+`) AS held
+		           AND `+outbound.LedgerCovers(big.NewInt(feeLamports))+`) AS held
 		 WHERE target.id = held.id AND held.reason IS NOT NULL
 		   AND target.last_error IS DISTINCT FROM held.reason`, networkIDs).Error; err != nil {
 		return fmt.Errorf("record the Solana payouts waiting on the treasury: %w", err)

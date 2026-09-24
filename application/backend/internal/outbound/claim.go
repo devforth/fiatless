@@ -137,7 +137,9 @@ func (s *Store) Claim(
 			                 AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
 			                 AND checkpoint.allowlist_revision = candidate.allowlist_revision
 			                 AND `+sqlfrag.HealthyCheckpoint+`
-			          )`+options.CandidateFilter+`
+			          )
+			          -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
+			          AND NOT `+AccountFrozen+options.CandidateFilter+`
 			        ORDER BY candidate.created_at, candidate.id
 			        FOR UPDATE SKIP LOCKED
 			        LIMIT 1

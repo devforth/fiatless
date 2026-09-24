@@ -47,11 +47,13 @@ type adoptionFixture struct {
 type adoptionSigner struct {
 	key     *ecdsa.PrivateKey
 	address string
+	signed  int
 }
 
 func (s *adoptionSigner) Address() string { return s.address }
 
 func (s *adoptionSigner) Sign(digest []byte) ([]byte, error) {
+	s.signed++
 	return crypto.Sign(digest, s.key)
 }
 

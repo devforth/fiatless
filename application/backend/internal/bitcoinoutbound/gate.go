@@ -46,7 +46,7 @@ func (g feeGate) heldBack() string {
 	            WINDOW taken AS (ORDER BY coin.amount_sat DESC, coin.id)) AS prefix
 	     WHERE prefix.inputs <= %d
 	       AND prefix.funded >= candidate.amount * 100000000 + %d * (%d + prefix.inputs * %d))
-	AND %s)`, maxSelectedInputs, g.rate, fixedVBytes, g.inputVBytes, outbound.LedgerCovers)
+	AND %s)`, maxSelectedInputs, g.rate, fixedVBytes, g.inputVBytes, outbound.LedgerCovers(nil))
 }
 
 // A gate, not a spend: the claim spends an attempt, so a payout the treasury cannot fund must wait unclaimed.

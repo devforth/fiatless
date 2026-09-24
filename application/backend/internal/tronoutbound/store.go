@@ -186,7 +186,8 @@ func (s *Store) PrepareSignedTransaction(
 	}
 
 	var signed SignedTransaction
-	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{ProviderID: request.ProviderID},
+	prepared, err := s.lane.Prepare(ctx, lease,
+		outbound.PrepareOptions{ProviderID: request.ProviderID, LedgerFee: request.MaximumFeeSun},
 		func(tx *gorm.DB, now time.Time) (outbound.Signed, error) {
 			execution, err := loadExecution(tx, lease)
 			if err != nil {

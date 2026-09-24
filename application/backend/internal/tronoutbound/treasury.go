@@ -38,37 +38,20 @@ func treasuryHeldBack(reading TreasuryReading, maximumFeeSun *big.Int, feeLimitS
 	  LEFT JOIN (VALUES %[1]s) AS funds(chain_asset_id, atomic) ON funds.chain_asset_id = asset.id
 	  LEFT JOIN (VALUES %[1]s) AS gas(chain_asset_id, atomic) ON gas.chain_asset_id = native.id
 	 WHERE asset.id = candidate.chain_asset_id
-	   AND %[2]s >= candidate.amount
-	   AND (%[3]s - CASE WHEN asset.id = native.id THEN candidate.amount ELSE 0 END)
-	       * power(10::numeric, native.decimals) >= %[4]s
+	   AND %[2]s
 	   AND NOT COALESCE(
-	       gas.atomic - %[5]s - COALESCE((
+	       gas.atomic - %[4]s - COALESCE((
 	           SELECT sum(sweep.amount) FROM evm_sweep_fee_reservations AS sweep
 	            WHERE sweep.blockchain_id = candidate.blockchain_id AND sweep.status = 'active'), 0)
 	           * power(10::numeric, native.decimals)
 	       >= CASE WHEN asset.id = native.id
-	               THEN %[4]s + candidate.amount * power(10::numeric, asset.decimals)
-	               ELSE %[6]s END
+	               THEN %[3]s + candidate.amount * power(10::numeric, asset.decimals)
+	               ELSE %[5]s END
 	       AND (asset.id = native.id OR
-	            funds.atomic - %[7]s >= candidate.amount * power(10::numeric, asset.decimals)),
+	            funds.atomic - %[6]s >= candidate.amount * power(10::numeric, asset.decimals)),
 	       FALSE))`,
-		treasuryValues(reading), ledgerAvailable("asset"), ledgerAvailable("native"),
+		treasuryValues(reading), outbound.LedgerCovers(fee),
 		fee.String(), othersHeld("native"), tokenFee.String(), othersHeld("asset"))
-}
-
-// Mirrors validate_new_withdrawal_reservation: posted minus every active hold but this payout's own.
-func ledgerAvailable(asset string) string {
-	return `(COALESCE((
-	           SELECT sum(CASE WHEN posting.direction = 'credit' THEN posting.amount ELSE -posting.amount END)
-	             FROM project_asset_accounts AS account
-	             JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
-	            WHERE account.chain_asset_id = ` + asset + `.id AND account.status = 'active'), 0)
-	       - COALESCE((
-	           SELECT sum(hold.amount)
-	             FROM active_project_asset_holds AS hold
-	             JOIN project_asset_accounts AS account ON account.id = hold.project_asset_account_id
-	            WHERE account.chain_asset_id = ` + asset + `.id AND account.status = 'active'
-	              AND NOT (hold.hold_kind = 'withdrawal' AND hold.owner_id = candidate.id)), 0))`
 }
 
 // Other in-flight payouts' holds on the asset, atomic: the balance still shows money they will spend.

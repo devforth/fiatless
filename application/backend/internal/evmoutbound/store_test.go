@@ -540,9 +540,7 @@ func TestStoreClaimDoesNotReclaimExpiredSigningWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initial claim: %v", err)
 	}
-	if err := fixture.db.Exec("SELECT pg_sleep(2.1)").Error; err != nil {
-		t.Fatalf("advance beyond database lease: %v", err)
-	}
+	waitForRecoveryLeaseExpiry(t, fixture.db, execution.Lease.WithdrawalID)
 	if _, err := fixture.store.claimAllNetworks(t.Context(), "replacement-worker", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
 		t.Fatalf("replacement claim error = %v, want ErrNoWithdrawal", err)
 	}

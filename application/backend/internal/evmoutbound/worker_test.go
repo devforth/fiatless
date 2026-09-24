@@ -70,8 +70,22 @@ func (n *fakeOutboundNode) SuggestGasPrice(context.Context) (*big.Int, error) {
 	return new(big.Int).Set(n.gasPrice), nil
 }
 
+// As geth does: no estimate for a value above the treasury's balance or a token transfer above its tokens.
 func (n *fakeOutboundNode) EstimateGas(_ context.Context, call ethereum.CallMsg) (uint64, error) {
 	n.calls = append(n.calls, call)
+	native, tokens := fundedTreasury, fundedTreasury
+	if n.native != nil {
+		native = n.native
+	}
+	if n.tokens != nil {
+		tokens = n.tokens
+	}
+	if call.Value != nil && call.Value.Cmp(native) > 0 {
+		return 0, errors.New("insufficient funds for transfer")
+	}
+	if len(call.Data) == 4+32+32 && new(big.Int).SetBytes(call.Data[4+32:]).Cmp(tokens) > 0 {
+		return 0, errors.New("execution reverted: ERC20: transfer amount exceeds balance")
+	}
 	if n.gasLimit == 0 {
 		return 21_000, nil
 	}

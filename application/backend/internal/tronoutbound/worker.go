@@ -125,8 +125,11 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
 		code := "signing_failed"
-		if errors.Is(err, ErrTreasuryUnderfunded) {
+		switch {
+		case errors.Is(err, ErrTreasuryUnderfunded):
 			code = treasuryHeldBackCode
+		case errors.Is(err, outbound.ErrAccountFrozen):
+			code = outbound.AccountFrozenCode
 		}
 		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}

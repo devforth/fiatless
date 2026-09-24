@@ -331,6 +331,9 @@ func TestATronPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 				"failed/1/insufficient_balance/0"; got != want {
 				t.Fatalf("status/attempts/failure/intents = %s, want %s", got, want)
 			}
+			if f.signer.signed != 0 {
+				t.Fatalf("the key signed %d times for a payout the ledger cannot cover", f.signer.signed)
+			}
 		})
 	}
 }

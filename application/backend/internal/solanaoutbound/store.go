@@ -235,6 +235,7 @@ func (s *Store) PrepareSignedTransaction(
 		// One active hold per purpose (uq_withdrawal_reservations_active): release the prior attempt's first.
 		ReleasePriorHoldsReason: "resigned_after_blockhash_expiry",
 		ProviderID:              request.ProviderID,
+		LedgerFee:               big.NewInt(request.FeeLamports),
 	}, func(tx *gorm.DB, _ time.Time) (outbound.Signed, error) {
 		execution, err := loadExecution(tx, lease)
 		if err != nil {

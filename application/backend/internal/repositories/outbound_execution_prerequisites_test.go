@@ -347,7 +347,11 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
 	const owner = "expired-signing-worker"
-	now := time.Now().UTC()
+	var now time.Time
+	if err := db.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+		t.Fatalf("read the database clock: %v", err)
+	}
+	now = now.UTC()
 	createdAt := now.Add(-time.Hour)
 	nextAttemptAt := createdAt.Add(time.Minute)
 	amount := testutil.MustParseExactAmount("1")
@@ -364,17 +368,6 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&withdrawal).Error; err != nil {
 		t.Fatalf("create old queued withdrawal: %v", err)
 	}
-	leaseAcquiredAt := now.Add(-20 * time.Minute)
-	leaseExpiresAt := now.Add(2 * time.Second)
-	if err := db.Table("withdrawals").Where("id = ?", withdrawal.ID).Updates(map[string]any{
-		"status": models.WithdrawalStatusSigning, "attempt_count": 1,
-		"next_attempt_at": nil, "last_attempt_at": leaseAcquiredAt,
-		"lease_owner": owner, "lease_acquired_at": leaseAcquiredAt,
-		"lease_expires_at": leaseExpiresAt, "lease_fencing_token": 1,
-		"updated_at": now,
-	}).Error; err != nil {
-		t.Fatalf("claim withdrawal with short live lease: %v", err)
-	}
 
 	nonceState := EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
@@ -382,9 +375,6 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		NextNonce:            testutil.MustParseExactAmount("7"),
 		ObservedPendingNonce: testutil.MustParseExactAmount("7"),
 		ObservedAt:           now, Metadata: datatypes.JSON([]byte(`{}`)),
-	}
-	if err := db.Omit(clause.Associations).Create(&nonceState).Error; err != nil {
-		t.Fatalf("create expired-lease nonce state: %v", err)
 	}
 	allocation := EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: nonceState.ID,
@@ -394,9 +384,6 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		WithdrawalFencingToken: 1, AllocatedBy: owner,
 		Status:   EVMNonceAllocationStatusAllocated,
 		Metadata: datatypes.JSON([]byte(`{}`)),
-	}
-	if err := db.Omit(clause.Associations).Create(&allocation).Error; err != nil {
-		t.Fatalf("persist allocation under expired pre-broadcast lease: %v", err)
 	}
 	signedBytes := []byte{0x02, 0x01, 0x07}
 	digest := sha256.Sum256(signedBytes)
@@ -412,10 +399,47 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		Serializer: "eip-1559-rlp-v1", SignerKeyReference: "kms://test/expired",
 		SignerKeyVersion: "1", SignedBy: owner, SignedAt: now,
 	}
-	if err := db.Omit(clause.Associations).Create(&intent).Error; err != nil {
-		t.Fatalf("persist signed evidence before lease expiry: %v", err)
+	// The evidence needs a live lease, so it commits with the claim or not at all: a seed slower than its lease
+	// rolls back and runs again under a longer one. The database stamps the lease; nothing backdates it.
+	var seedErr error
+	for lease := 2 * time.Second; lease <= time.Minute; lease *= 2 {
+		seedErr = db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(`
+				UPDATE withdrawals
+				   SET status = 'signing', attempt_count = 1, next_attempt_at = NULL,
+				       last_attempt_at = clock_timestamp() - interval '20 minutes',
+				       lease_owner = ?, lease_acquired_at = clock_timestamp() - interval '20 minutes',
+				       lease_expires_at = clock_timestamp() + make_interval(secs => ?),
+				       lease_fencing_token = 1, updated_at = clock_timestamp()
+				 WHERE id = ?`, owner, lease.Seconds(), withdrawal.ID).Error; err != nil {
+				return err
+			}
+			for _, row := range []any{&nonceState, &allocation, &intent} {
+				if err := tx.Omit(clause.Associations).Create(row).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if seedErr == nil || !strings.Contains(seedErr.Error(), "stale, expired, or non-signing worker") {
+			break
+		}
 	}
-	if err := db.Exec("SELECT pg_sleep(2.1)").Error; err != nil {
+	if seedErr != nil {
+		t.Fatalf("claim and persist signed evidence under a live lease: %v", seedErr)
+	}
+	var lease struct {
+		AcquiredAt time.Time `gorm:"column:lease_acquired_at"`
+		ExpiresAt  time.Time `gorm:"column:lease_expires_at"`
+	}
+	if err := db.Raw(`SELECT lease_acquired_at, lease_expires_at FROM withdrawals WHERE id = ?`,
+		withdrawal.ID).Scan(&lease).Error; err != nil {
+		t.Fatalf("read the signing lease: %v", err)
+	}
+	// Waits out the lease itself: the schema refuses shortening one.
+	if err := db.Exec(`
+		SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM lease_expires_at - clock_timestamp()) + 0.05, 0)::double precision)
+		  FROM withdrawals WHERE id = ?`, withdrawal.ID).Error; err != nil {
 		t.Fatalf("cross pre-broadcast lease boundary: %v", err)
 	}
 
@@ -445,9 +469,9 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	}
 	if err := db.Table("outbound_reconciliation_cases").Where("id = ?", reconciliation.ID).Updates(map[string]any{
 		"status":        OutboundReconciliationStatusRunning,
-		"attempt_count": 1, "next_attempt_at": nil, "last_attempt_at": leaseAcquiredAt,
-		"lease_owner": "expired-reconciler", "lease_acquired_at": leaseAcquiredAt,
-		"lease_expires_at": leaseExpiresAt, "lease_fencing_token": 1,
+		"attempt_count": 1, "next_attempt_at": nil, "last_attempt_at": lease.AcquiredAt,
+		"lease_owner": "expired-reconciler", "lease_acquired_at": lease.AcquiredAt,
+		"lease_expires_at": lease.ExpiresAt, "lease_fencing_token": 1,
 		"updated_at": now,
 	}).Error; err != nil {
 		t.Fatalf("claim reconciliation with already expired but schema-valid lease: %v", err)

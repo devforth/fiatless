@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -28,8 +29,11 @@ type treasuryBalance struct {
 // The worker's pre-claim read of every due network's treasury, by chain asset.
 type treasuryReading map[uuid.UUID]treasuryBalance
 
-// The ledger may cover it (never stricter than the reservation: a held fee is at least one unit) but the
-// treasury cannot with the fee ceiling. Unread cannot fund; no other payout is in flight to subtract.
+// Any fee the reservation holds is at least one wei; the real one is priced after the claim.
+var ledgerFee = big.NewInt(1)
+
+// The ledger may cover it but the treasury cannot with the fee ceiling. Unread cannot fund; no other payout is in
+// flight to subtract.
 func treasuryHeldBack(reading treasuryReading) string {
 	return fmt.Sprintf(`EXISTS (
 	SELECT 1
@@ -39,8 +43,7 @@ func treasuryHeldBack(reading treasuryReading) string {
 	  LEFT JOIN (VALUES %[1]s) AS funds(chain_asset_id, atomic, fee) ON funds.chain_asset_id = asset.id
 	  LEFT JOIN (VALUES %[1]s) AS gas(chain_asset_id, atomic, fee) ON gas.chain_asset_id = native.id
 	 WHERE asset.id = candidate.chain_asset_id
-	   AND %[2]s >= candidate.amount
-	   AND %[3]s - CASE WHEN asset.id = native.id THEN candidate.amount ELSE 0 END > 0
+	   AND %[2]s
 	   AND NOT COALESCE(
 	       gas.atomic >= gas.fee + CASE WHEN asset.id = native.id
 	                                   THEN candidate.amount * power(10::numeric, asset.decimals)
@@ -48,22 +51,12 @@ func treasuryHeldBack(reading treasuryReading) string {
 	       AND (asset.id = native.id OR
 	            funds.atomic >= candidate.amount * power(10::numeric, asset.decimals)),
 	       FALSE))`,
-		treasuryValues(reading), ledgerAvailable("asset"), ledgerAvailable("native"))
+		treasuryValues(reading), outbound.LedgerCovers(ledgerFee))
 }
 
-// Mirrors validate_new_withdrawal_reservation: posted minus every active hold but this payout's own.
-func ledgerAvailable(asset string) string {
-	return `(COALESCE((
-	           SELECT sum(CASE WHEN posting.direction = 'credit' THEN posting.amount ELSE -posting.amount END)
-	             FROM project_asset_accounts AS account
-	             JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
-	            WHERE account.chain_asset_id = ` + asset + `.id AND account.status = 'active'), 0)
-	       - COALESCE((
-	           SELECT sum(hold.amount)
-	             FROM active_project_asset_holds AS hold
-	             JOIN project_asset_accounts AS account ON account.id = hold.project_asset_account_id
-	            WHERE account.chain_asset_id = ` + asset + `.id AND account.status = 'active'
-	              AND NOT (hold.hold_kind = 'withdrawal' AND hold.owner_id = candidate.id)), 0))`
+// Before the node: it cannot estimate what the treasury cannot fund, and the ledger's refusal names itself.
+func (s *Store) checkLedger(ctx context.Context, lease Lease) error {
+	return outbound.CheckLedger(s.db.WithContext(ctx), lease.WithdrawalID, ledgerFee)
 }
 
 // Node-read numbers and database ids only, never input; sorted so one reading is one statement.

@@ -124,6 +124,8 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			code = treasuryHeldBackCode
 		case errors.Is(err, ErrTreasuryTokensShort):
 			code = fundsHeldBackCode
+		case errors.Is(err, outbound.ErrAccountFrozen):
+			code = outbound.AccountFrozenCode
 		}
 		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}

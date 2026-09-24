@@ -3,6 +3,7 @@ package xrploutbound
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"time"
 
 	"fiatless/internal/outbound"
@@ -65,7 +66,8 @@ func heldBackReasonFor(feeDrops int64, unfunded bool) string {
 
 // Held back only while the ledger would reserve it: one the ledger cannot cover is claimed and fails by name.
 func heldBackFor(feeDrops int64, unfunded bool) string {
-	return `(` + heldBackReasonFor(feeDrops, unfunded) + ` IS NOT NULL AND ` + outbound.LedgerCovers + `)`
+	return `(` + heldBackReasonFor(feeDrops, unfunded) + ` IS NOT NULL AND ` +
+		outbound.LedgerCovers(big.NewInt(feeDrops)) + `)`
 }
 
 // A gate, not a spend: the claim spends an attempt, so a payout the treasury cannot fund must wait unclaimed.
@@ -110,7 +112,7 @@ func (s *Store) markHeldBack(
 		  FROM (SELECT candidate.id, `+heldBackReasonFor(feeDrops, unfunded)+` AS reason
 		          FROM withdrawals AS candidate
 		         WHERE candidate.blockchain_id IN ? AND candidate.status = 'queued'
-		           AND `+outbound.LedgerCovers+`) AS held
+		           AND `+outbound.LedgerCovers(big.NewInt(feeDrops))+`) AS held
 		 WHERE target.id = held.id AND held.reason IS NOT NULL
 		   AND target.last_error IS DISTINCT FROM held.reason`, networkIDs).Error; err != nil {
 		return fmt.Errorf("record the XRPL payouts waiting on the treasury: %w", err)

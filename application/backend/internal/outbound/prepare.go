@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgconn"
+	"math/big"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -70,6 +71,8 @@ type PrepareOptions struct {
 	// uq_withdrawal_reservations_active allows one active hold per purpose, so prior holds go first. Empty keeps them.
 	ReleasePriorHoldsReason string
 	ProviderID              string
+	// The native fee hold, atomic, for the ledger check; nil where it is unknown before signing (Bitcoin).
+	LedgerFee *big.Int
 }
 
 // Holds, signed intent, sidecar and started attempt commit in one transaction.
@@ -89,7 +92,7 @@ func (s *Store) Prepare(
 			}
 		}
 		// First, so a payout the ledger cannot hold fails by name before any treasury refusal or signing.
-		if err := s.requireLedgerCoverage(tx, lease); err != nil {
+		if err := CheckLedger(tx, lease.WithdrawalID, options.LedgerFee); err != nil {
 			return err
 		}
 		now, err := DatabaseTime(tx)
@@ -144,10 +147,12 @@ func (s *Store) Prepare(
 	return prepared, nil
 }
 
+// Locks whatever the status, so a freeze that landed after the ledger check still reads as a freeze.
 func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+		Status       string    `gorm:"column:status"`
 	}
 	var rows []accountRow
 	assetIDs := []uuid.UUID{lease.ChainAssetID}
@@ -155,16 +160,20 @@ func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.U
 		assetIDs = append(assetIDs, nativeAssetID)
 	}
 	if err := tx.Raw(`
-		SELECT id, chain_asset_id FROM project_asset_accounts
+		SELECT id, chain_asset_id, status FROM project_asset_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id IN ?
-		   AND status = 'active' AND status_reason_code IS NULL
 		 ORDER BY id FOR UPDATE
 	`, lease.BlockchainID, assetIDs).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("lock project asset accounts: %w", err)
 	}
 	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
 	for _, row := range rows {
-		accounts[row.ChainAssetID] = row.ID
+		switch row.Status {
+		case "active":
+			accounts[row.ChainAssetID] = row.ID
+		case "frozen":
+			return nil, ErrAccountFrozen
+		}
 	}
 	return accounts, nil
 }
@@ -272,30 +281,65 @@ func (s *Store) insertBroadcastAttempt(
 
 var ErrInsufficientBalance = errors.New("insufficient confirmed project asset balance")
 
-// The reservation's own sum for the principal, net of all holds but the payout's own: never stricter than it.
-const LedgerCovers = `COALESCE((
-	SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
-	  FROM project_asset_accounts AS account
-	  JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
-	 WHERE account.blockchain_id = candidate.blockchain_id
-	   AND account.chain_asset_id = candidate.chain_asset_id
-	   AND account.status = 'active' AND account.status_reason_code IS NULL), 0)
-	- COALESCE((
-	SELECT sum(hold.amount)
-	  FROM project_asset_accounts AS account
-	  JOIN active_project_asset_holds AS hold ON hold.project_asset_account_id = account.id
-	 WHERE account.blockchain_id = candidate.blockchain_id
-	   AND account.chain_asset_id = candidate.chain_asset_id
-	   AND (hold.hold_kind <> 'withdrawal' OR hold.owner_id <> candidate.id)), 0)
-	>= candidate.amount`
+// A fence that lifts (a reorg case), never a shortfall: the payout waits for the thaw.
+var ErrAccountFrozen = errors.New("a project asset account the withdrawal needs is frozen")
 
-func (s *Store) requireLedgerCoverage(tx *gorm.DB, lease Lease) error {
-	var covered bool
-	if err := tx.Raw(`SELECT `+LedgerCovers+` FROM withdrawals AS candidate WHERE candidate.id = ?`,
-		lease.WithdrawalID).Row().Scan(&covered); err != nil {
-		return fmt.Errorf("check the %s withdrawal's ledger balance: %w", s.lane.Name, err)
+// What a claim released over a frozen account records; the claim filter then keeps it unclaimed.
+const AccountFrozenCode = "project_account_frozen"
+
+// The account of the payout's asset or of its network's fee asset is frozen.
+const AccountFrozen = `EXISTS (
+	SELECT 1
+	  FROM project_asset_accounts AS frozen
+	  JOIN chain_assets AS frozen_asset ON frozen_asset.id = frozen.chain_asset_id
+	 WHERE frozen.blockchain_id = candidate.blockchain_id AND frozen.status = 'frozen'
+	   AND (frozen.chain_asset_id = candidate.chain_asset_id OR frozen_asset.standard = 'native'))`
+
+// The reservation's own sums, net of every hold but the payout's own, never stricter than it: the principal's
+// account covers it, and the native account feeAtomic after it (the same account for a native payout).
+func LedgerCovers(feeAtomic *big.Int) string {
+	fee := "0"
+	if feeAtomic != nil {
+		fee = feeAtomic.String()
 	}
-	if !covered {
+	return fmt.Sprintf(`EXISTS (
+	SELECT 1
+	  FROM chain_assets AS covered_native
+	 WHERE covered_native.blockchain_id = candidate.blockchain_id AND covered_native.standard = 'native'
+	   AND %[1]s >= candidate.amount
+	              + CASE WHEN covered_native.id = candidate.chain_asset_id THEN %[3]s ELSE 0 END
+	   AND CASE WHEN covered_native.id = candidate.chain_asset_id THEN TRUE ELSE %[2]s >= %[3]s END)`,
+		ledgerAvailable("candidate.chain_asset_id"), ledgerAvailable("covered_native.id"),
+		fee+"::numeric / power(10::numeric, covered_native.decimals)")
+}
+
+// Mirrors validate_new_withdrawal_reservation: posted to the active account minus its holds but the payout's own.
+func ledgerAvailable(asset string) string {
+	return `(COALESCE((
+	    SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
+	      FROM project_asset_accounts AS account
+	      JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
+	     WHERE account.chain_asset_id = ` + asset + ` AND account.status = 'active'), 0)
+	  - COALESCE((
+	    SELECT sum(hold.amount)
+	      FROM project_asset_accounts AS account
+	      JOIN active_project_asset_holds AS hold ON hold.project_asset_account_id = account.id
+	     WHERE account.chain_asset_id = ` + asset + `
+	       AND (hold.hold_kind <> 'withdrawal' OR hold.owner_id <> candidate.id)), 0))`
+}
+
+// Frozen first: a fenced account's balance reads as nothing, and a fence is no reason to fail.
+func CheckLedger(tx *gorm.DB, withdrawalID uuid.UUID, feeAtomic *big.Int) error {
+	var frozen, covered bool
+	if err := tx.Raw(`SELECT `+AccountFrozen+`, `+LedgerCovers(feeAtomic)+`
+		  FROM withdrawals AS candidate WHERE candidate.id = ?`,
+		withdrawalID).Row().Scan(&frozen, &covered); err != nil {
+		return fmt.Errorf("check the withdrawal's ledger balance: %w", err)
+	}
+	switch {
+	case frozen:
+		return ErrAccountFrozen
+	case !covered:
 		return ErrInsufficientBalance
 	}
 	return nil

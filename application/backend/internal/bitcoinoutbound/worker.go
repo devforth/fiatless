@@ -134,8 +134,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
 		code := CodeSigningFailed
-		if errors.Is(err, bitcoinutxo.ErrInsufficientFunds) {
+		switch {
+		case errors.Is(err, bitcoinutxo.ErrInsufficientFunds):
 			code = CodeTreasuryFundsInsufficient
+		case errors.Is(err, outbound.ErrAccountFrozen):
+			code = CodeAccountFrozen
 		}
 		releaseErr := w.release(ctx, execution.Lease, code)
 		// Insufficient funds is a wait, not a fault, but the claim is still released.
