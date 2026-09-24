@@ -1,0 +1,93 @@
+{
+  "webhook_timeout_s": 10,
+  "webhook_max_attempts": 12,
+  "webhook_first_retry_s": 10,
+  "webhook_last_attempt_after": "5 h 41 min",
+  "signature_window_s": 300,
+  "idempotency_ttl_h": 24,
+  "wallet_transitions": [
+    [
+      "allocating",
+      "active"
+    ],
+    [
+      "allocating",
+      "failed"
+    ],
+    [
+      "allocating",
+      "queued"
+    ],
+    [
+      "queued",
+      "allocating"
+    ],
+    [
+      "queued",
+      "failed"
+    ]
+  ],
+  "wallet_final": [
+    "active",
+    "failed"
+  ],
+  "withdrawal_transitions": [
+    [
+      "broadcast",
+      "confirmed"
+    ],
+    [
+      "broadcast",
+      "confirming"
+    ],
+    [
+      "broadcast",
+      "failed"
+    ],
+    [
+      "broadcast",
+      "queued"
+    ],
+    [
+      "confirming",
+      "confirmed"
+    ],
+    [
+      "confirming",
+      "failed"
+    ],
+    [
+      "queued",
+      "broadcast"
+    ],
+    [
+      "queued",
+      "cancelled"
+    ],
+    [
+      "queued",
+      "failed"
+    ],
+    [
+      "queued",
+      "signing"
+    ],
+    [
+      "signing",
+      "broadcast"
+    ],
+    [
+      "signing",
+      "failed"
+    ],
+    [
+      "signing",
+      "queued"
+    ]
+  ],
+  "withdrawal_final": [
+    "cancelled",
+    "confirmed",
+    "failed"
+  ]
+}
