@@ -39,7 +39,7 @@ import (
 )
 
 // Pages whose run blocks execute, relative to this package; the site's pages join the fixture here.
-var docsExamplePages = []string{docsExampleFixture}
+var docsExamplePages = []string{docsExampleFixture, "../../../frontend/docs-site/quickstart.md"}
 
 const (
 	docsExampleFixture = "testdata/docs_example_fixture.md"

@@ -6,6 +6,8 @@ export const FAMILIES = {
     statuses: 'WalletStatus',
     facts: 'wallet',
     settled: 'active',
+    // History-sync events carry the history's status, not the wallet's.
+    skip: 'wallet.history_sync.',
   },
   transaction: {
     title: 'Payment events',
@@ -57,7 +59,7 @@ export function buildRails({ spec, catalog, facts }) {
     }
     const events = {}
     for (const type of known) {
-      if (!type.startsWith(`${family}.`)) continue
+      if (!type.startsWith(`${family}.`) || (f.skip && type.startsWith(f.skip))) continue
       const { example } = eventBody(catalog, type)
       if (example === undefined) throw new Error(`${family} rail: event ${type} has no example in the catalog`)
       const status = example.data?.status
