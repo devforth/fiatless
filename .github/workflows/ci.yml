@@ -179,7 +179,7 @@ jobs:
         env:
           REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
           REDOCLY_TELEMETRY: "off"
-        run: npx --yes @redocly/cli@2.40.0 lint docs/openapi/fiatless-v1.yaml --extends=minimal
+        run: npx --yes @redocly/cli@2.40.0 lint application/backend/api/fiatless-v1.yaml --extends=minimal
 
   images:
     name: API and admin images

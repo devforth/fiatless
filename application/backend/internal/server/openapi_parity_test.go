@@ -18,7 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const openAPIPath = "../../../../docs/openapi/fiatless-v1.yaml"
+const openAPIPath = "../../api/fiatless-v1.yaml"
 
 type openAPIDocument struct {
 	Servers []struct {
