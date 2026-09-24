@@ -91,21 +91,10 @@ func (s *Store) PrepareSignedTransaction(
 			return outbound.Signed{}, err
 		}
 		lastLedger = request.Account.ValidatedLedger + request.LedgerWindow
-		payment := map[string]any{
-			"TransactionType":    "Payment",
-			"Account":            execution.SourceAddress,
-			"Destination":        execution.DestinationAddress,
-			"Amount":             paymentAmount(execution),
-			"Fee":                strconv.FormatInt(request.FeeDrops, 10),
-			"Sequence":           sequence,
-			"LastLedgerSequence": lastLedger,
-		}
-		if execution.DestinationTag != nil {
-			payment["DestinationTag"] = *execution.DestinationTag
-		}
 
 		var hash string
-		blob, hash, err = signer.Sign(payment)
+		blob, hash, err = signer.Sign(
+			withdrawalPayment(execution, request.FeeDrops, sequence, lastLedger))
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
@@ -115,6 +104,15 @@ func (s *Store) PrepareSignedTransaction(
 		raw, err := hex.DecodeString(blob)
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: signer returned a non-hex blob: %v", ErrSigningFailed, err)
+		}
+		// The signer's word is not evidence: the bytes must hash to its id and say exactly this payment.
+		if err := RequireBlobHash(raw, hash); err != nil {
+			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
+		}
+		// Built afresh, not the map handed over: a signer that edits it in place must not edit the check.
+		if err := VerifySignedPayment(raw,
+			withdrawalPayment(execution, request.FeeDrops, sequence, lastLedger)); err != nil {
+			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
 		return outbound.Signed{
 			Wire: raw, TxHash: NormalizeHash(hash),
@@ -136,6 +134,24 @@ func (s *Store) PrepareSignedTransaction(
 		Prepared: prepared, AccountSequence: sequence, LastLedgerSequence: lastLedger,
 		FeeDrops: request.FeeDrops, blob: blob,
 	}, nil
+}
+
+func withdrawalPayment(
+	execution Execution, feeDrops int64, sequence, lastLedger uint32,
+) map[string]any {
+	payment := map[string]any{
+		"TransactionType":    "Payment",
+		"Account":            execution.SourceAddress,
+		"Destination":        execution.DestinationAddress,
+		"Amount":             paymentAmount(execution),
+		"Fee":                strconv.FormatInt(feeDrops, 10),
+		"Sequence":           sequence,
+		"LastLedgerSequence": lastLedger,
+	}
+	if execution.DestinationTag != nil {
+		payment["DestinationTag"] = *execution.DestinationTag
+	}
+	return payment
 }
 
 // Amounts are strings: a JSON number would be a float64 and lose precision.

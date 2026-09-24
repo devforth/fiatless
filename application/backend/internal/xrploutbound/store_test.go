@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/testutil"
 
+	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -29,12 +30,14 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// Real-shaped classic addresses; case significant.
+// Real-shaped classic addresses; case significant. The treasury is the genesis account, whose key is public.
 const (
 	treasuryAddress    = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
+	treasurySeed       = "snoPBrXtMeMyMHUVTgbuqAfg1SUTb"
 	destinationAddress = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"
 )
 
+// Signs for real: the lane decodes the bytes, so an invented blob would be refused.
 type fakeSigner struct {
 	address string
 	seen    map[string]any
@@ -46,9 +49,11 @@ func (s *fakeSigner) Address() string { return s.address }
 func (s *fakeSigner) Sign(payment map[string]any) (string, string, error) {
 	s.seen = payment
 	s.seq++
-	// A distinct hash per signing, in rippled's UPPERCASE bare hex.
-	hash := strings.ToUpper(fmt.Sprintf("%064x", s.seq))
-	return fmt.Sprintf("120000%02x", s.seq), hash, nil
+	treasury, err := xrpl_wallet.FromSeed(treasurySeed, "")
+	if err != nil {
+		return "", "", err
+	}
+	return treasury.Sign(payment)
 }
 
 type fixture struct {

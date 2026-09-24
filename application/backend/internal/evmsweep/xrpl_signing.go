@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
+	"fiatless/internal/models"
 	"fiatless/internal/xrploutbound"
 
 	"gorm.io/gorm"
@@ -21,6 +23,44 @@ type XRPLSignedSweep struct {
 	SignedAtLedger     uint32
 	FeeDrops           int64
 	SourceAddress      string
+	DestinationAddress string
+	AmountDrops        int64
+}
+
+// The one Payment a consolidation signs; the bytes are decoded against the same map.
+// No SendMax or partial-payment flag: both let the ledger deliver less than planned.
+func xrplSweepPaymentFields(
+	source, destination string, amountDrops, feeDrops int64, sequence, lastLedger uint32,
+) map[string]any {
+	return map[string]any{
+		"TransactionType": "Payment",
+		"Account":         source,
+		"Destination":     destination,
+		// A drops string: the total supply in drops exceeds float64's exact range.
+		"Amount":             strconv.FormatInt(amountDrops, 10),
+		"Fee":                strconv.FormatInt(feeDrops, 10),
+		"Sequence":           sequence,
+		"LastLedgerSequence": lastLedger,
+	}
+}
+
+// Rebuilt from the plan and the sidecar's window, for bytes read back after they were persisted.
+func xrplPlannedPayment(
+	source string, plan *models.EVMSweepNativePlan, sequence, lastLedger uint32,
+) (map[string]any, error) {
+	if plan == nil {
+		return nil, fmt.Errorf("%w: an XRPL consolidation has no native plan", ErrExecutionConflict)
+	}
+	amount, err := xrplDropAmount(plan.AmountAtomic.Coefficient())
+	if err != nil {
+		return nil, err
+	}
+	fee, err := xrplDropAmount(plan.MaximumFeeAtomic.Coefficient())
+	if err != nil {
+		return nil, err
+	}
+	return xrplSweepPaymentFields(
+		source, plan.DestinationAddress, amount, fee, sequence, lastLedger), nil
 }
 
 func (signed XRPLSignedSweep) sha256Digest() [sha256.Size]byte {
@@ -158,10 +198,17 @@ func validXRPLSigningInput(
 			ErrCustodyIdentity, signed.SourceAddress, execution.SourceAddress,
 		)
 	}
+	// Read back out of the bytes: the hash alone would let a signer pay anyone anything.
+	if err := xrploutbound.VerifySignedPayment(signed.WireBytes, xrplSweepPaymentFields(
+		signed.SourceAddress, signed.DestinationAddress, signed.AmountDrops, signed.FeeDrops,
+		signed.AccountSequence, signed.LastLedgerSequence,
+	)); err != nil {
+		return fmt.Errorf("%w: %v", ErrExecutionSigning, err)
+	}
 	return nil
 }
 
-// Does not decode amount and destination (Tron and Solana do); add that before any issued-currency lane.
+// Every field is decoded against the plan and the sidecar, so bytes an older build persisted are proven too.
 func verifyPersistedXRPLSweep(
 	wire []byte,
 	txHash string,
@@ -171,6 +218,7 @@ func verifyPersistedXRPLSweep(
 	sidecarSource string,
 	accountSequence uint32,
 	lastLedgerSequence uint32,
+	plan *models.EVMSweepNativePlan,
 ) error {
 	if err := xrploutbound.RequireBlobHash(wire, txHash); err != nil {
 		return fmt.Errorf(
@@ -197,6 +245,16 @@ func verifyPersistedXRPLSweep(
 		return fmt.Errorf(
 			"%w: the XRPL sidecar disagrees with the signed intent's identity",
 			ErrExecutionConflict,
+		)
+	}
+	planned, err := xrplPlannedPayment(expectedSource, plan, accountSequence, lastLedgerSequence)
+	if err != nil {
+		return err
+	}
+	if err := xrploutbound.VerifySignedPayment(wire, planned); err != nil {
+		return fmt.Errorf(
+			"%w: persisted XRPL sweep bytes are not the planned payment: %v",
+			ErrExecutionConflict, err,
 		)
 	}
 	return nil

@@ -521,7 +521,7 @@ type sweepBroadcastIntentRow struct {
 	SolanaBlockhash *string `gorm:"column:solana_recent_blockhash"`
 	SolanaHorizon   *int64  `gorm:"column:solana_last_valid_block_height"`
 	SolanaFeePayer  *string `gorm:"column:solana_fee_payer_address"`
-	// XRPL sidecar: neither value is recoverable from the bytes without an XRPL binary decoder.
+	// XRPL sidecar: the typed window the no-send proof reads; the decoded bytes must agree with it.
 	XRPLSource     *string `gorm:"column:xrpl_source_address"`
 	XRPLSequence   *int64  `gorm:"column:xrpl_account_sequence"`
 	XRPLLastLedger *int64  `gorm:"column:xrpl_last_ledger_sequence"`
@@ -1747,7 +1747,7 @@ func verifySolanaSweepBroadcastEvidence(
 	return nil
 }
 
-// No XRPL decoder: the destination is checked against the leg pinned before signing, not the bytes.
+// The bytes are decoded against the plan: destination, amount and fee are read from them, not assumed.
 func verifyXRPLSweepBroadcastEvidence(
 	state sweepBroadcastState,
 	identity SourceSignerIdentity,
@@ -1782,5 +1782,6 @@ func verifyXRPLSweepBroadcastEvidence(
 		*state.Intent.XRPLSource,
 		uint32(*state.Intent.XRPLSequence),
 		uint32(*state.Intent.XRPLLastLedger),
+		state.Evidence.nativePlan,
 	)
 }

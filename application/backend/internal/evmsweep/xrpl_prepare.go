@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strconv"
 	"time"
 
 	"fiatless/internal/models"
@@ -98,7 +97,7 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 		}
 
 		replayed, found, err := loadPersistedXRPLSweepAttempt(
-			tx, lease, ids, authority.Execution.SourceAddress,
+			tx, lease, ids, authority.Execution.SourceAddress, authority.Evidence.nativePlan,
 		)
 		if err != nil {
 			return err
@@ -171,13 +170,14 @@ func (s *ExecutionStore) PrepareXRPLSignedAttempt(
 
 type xrplSweepPlan struct {
 	source             string
+	destination        string
+	amountDrops        int64
 	accountSequence    uint32
 	signedAtLedger     uint32
 	lastLedgerSequence uint32
 	feeDrops           int64
 }
 
-// No SendMax or partial-payment flag: both let the ledger deliver less than planned.
 func xrplSweepPayment(
 	authority preparationAuthority,
 	resolved ResolvedXRPLSourceSigner,
@@ -257,23 +257,17 @@ func xrplSweepPayment(
 		)
 	}
 
-	payment := map[string]any{
-		"TransactionType": "Payment",
-		"Account":         authority.Execution.SourceAddress,
-		"Destination":     plan.DestinationAddress,
-		// A drops string: the total supply in drops exceeds float64's exact range.
-		"Amount":             strconv.FormatInt(amount, 10),
-		"Fee":                strconv.FormatInt(feeDrops, 10),
-		"Sequence":           reading.Sequence,
-		"LastLedgerSequence": uint32(lastLedger),
-	}
-	return payment, xrplSweepPlan{
+	sweep := xrplSweepPlan{
 		source:             authority.Execution.SourceAddress,
+		destination:        plan.DestinationAddress,
+		amountDrops:        amount,
 		accountSequence:    reading.Sequence,
 		signedAtLedger:     reading.ValidatedLedger,
 		lastLedgerSequence: uint32(lastLedger),
 		feeDrops:           feeDrops,
-	}, nil
+	}
+	return xrplSweepPaymentFields(sweep.source, sweep.destination, sweep.amountDrops,
+		sweep.feeDrops, sweep.accountSequence, sweep.lastLedgerSequence), sweep, nil
 }
 
 func decodeXRPLSignedSweep(
@@ -308,6 +302,8 @@ func decodeXRPLSignedSweep(
 		SignedAtLedger:     plan.signedAtLedger,
 		FeeDrops:           plan.feeDrops,
 		SourceAddress:      plan.source,
+		DestinationAddress: plan.destination,
+		AmountDrops:        plan.amountDrops,
 	}, nil
 }
 
@@ -333,6 +329,7 @@ func loadPersistedXRPLSweepAttempt(
 	lease PreparationLease,
 	ids deterministicExecutionIDs,
 	expectedSourceAddress string,
+	plan *models.EVMSweepNativePlan,
 ) (PreparedSweepAttempt, bool, error) {
 	var row struct {
 		IntentID                uuid.UUID `gorm:"column:intent_id"`
@@ -435,7 +432,7 @@ func loadPersistedXRPLSweepAttempt(
 	if err := verifyPersistedXRPLSweep(
 		row.SignedTransactionBytes, row.TxHash, digest, identity,
 		expectedSourceAddress, row.SidecarSource,
-		uint32(row.AccountSequence), uint32(row.LastLedgerSequence),
+		uint32(row.AccountSequence), uint32(row.LastLedgerSequence), plan,
 	); err != nil {
 		return PreparedSweepAttempt{}, false, err
 	}

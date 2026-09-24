@@ -4,13 +4,14 @@ import (
 	"strings"
 	"testing"
 
+	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 
 	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
 )
 
-func deterministicSigner(t *testing.T, seedByte byte) *KeySigner {
+func deterministicWallet(t *testing.T, seedByte byte) *xrpl_wallet.Wallet {
 	t.Helper()
 	seed := make([]byte, 32)
 	for index := range seed {
@@ -20,7 +21,12 @@ func deterministicSigner(t *testing.T, seedByte byte) *KeySigner {
 	if err != nil {
 		t.Fatalf("derive a master key: %v", err)
 	}
-	signer, err := NewKeySigner(xrplwallet.FromBip32Key(key))
+	return xrplwallet.FromBip32Key(key)
+}
+
+func deterministicSigner(t *testing.T, seedByte byte) *KeySigner {
+	t.Helper()
+	signer, err := NewKeySigner(deterministicWallet(t, seedByte))
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
 	}

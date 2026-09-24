@@ -23,6 +23,7 @@ import (
 	"fiatless/internal/xrploutbound"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 
+	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
 	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/ethereum/go-ethereum/crypto"
 	solanago "github.com/gagliardetto/solana-go"
@@ -784,17 +785,19 @@ type xrplReorgFixture struct {
 	withdrawalID uuid.UUID
 }
 
-// rippled's UPPERCASE bare hex; normalising it is the lane's job, not the signer's.
+// Signs for real with the genesis account's well-known key: the lane decodes what it is handed.
 type xrplReorgSigner struct {
 	address string
-	seq     int
 }
 
 func (s *xrplReorgSigner) Address() string { return s.address }
 
-func (s *xrplReorgSigner) Sign(map[string]any) (string, string, error) {
-	s.seq++
-	return fmt.Sprintf("120000%02x", s.seq), strings.ToUpper(fmt.Sprintf("%064x", s.seq)), nil
+func (s *xrplReorgSigner) Sign(payment map[string]any) (string, string, error) {
+	treasury, err := xrpl_wallet.FromSeed("snoPBrXtMeMyMHUVTgbuqAfg1SUTb", "")
+	if err != nil {
+		return "", "", err
+	}
+	return treasury.Sign(payment)
 }
 
 // Re-signs via a tem-class rejection, which consumes no sequence, so the retry reuses the same one.
