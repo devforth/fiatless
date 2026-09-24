@@ -130,11 +130,18 @@ type transactionAmountResponse struct {
 	Amount  ledger.ExactAmount `json:"amount"`
 }
 
+type transactionWalletResponse struct {
+	WalletID   uuid.UUID                   `json:"wallet_id"`
+	ExternalID string                      `json:"external_id"`
+	Amounts    []transactionAmountResponse `json:"amounts"`
+}
+
 type transactionResponse struct {
 	ID               uuid.UUID                         `json:"id"`
 	NetworkID        uuid.UUID                         `json:"network_id"`
 	TxHash           string                            `json:"tx_hash"`
 	Amounts          []transactionAmountResponse       `json:"amounts"`
+	Wallets          []transactionWalletResponse       `json:"wallets"`
 	Sources          []models.ProjectTransactionSource `json:"sources"`
 	Status           models.ChainTransactionState      `json:"status"`
 	Inclusion        *transactionInclusionResponse     `json:"inclusion"`
@@ -298,18 +305,20 @@ func toTransactionResponse(record repositories.ExternalTransactionRecord) transa
 		}
 	}
 	sources := append([]models.ProjectTransactionSource{}, record.Sources...)
-	amounts := make([]transactionAmountResponse, 0, len(record.Amounts))
-	for _, amount := range record.Amounts {
-		amounts = append(amounts, transactionAmountResponse{
-			AssetID: amount.ChainAssetID,
-			Amount:  amount.Amount,
+	wallets := make([]transactionWalletResponse, 0, len(record.Wallets))
+	for _, wallet := range record.Wallets {
+		wallets = append(wallets, transactionWalletResponse{
+			WalletID:   wallet.WalletID,
+			ExternalID: wallet.ExternalID,
+			Amounts:    toTransactionAmountResponses(wallet.Amounts),
 		})
 	}
 	return transactionResponse{
 		ID:        record.ID,
 		NetworkID: record.NetworkID,
 		TxHash:    record.TxHash,
-		Amounts:   amounts,
+		Amounts:   toTransactionAmountResponses(record.Amounts),
+		Wallets:   wallets,
 		Sources:   sources,
 		Status:    record.State,
 		Inclusion: inclusion,
@@ -339,6 +348,14 @@ func toTransactionResponse(record repositories.ExternalTransactionRecord) transa
 		CreatedAt:        record.CreatedAt,
 		UpdatedAt:        record.UpdatedAt,
 	}
+}
+
+func toTransactionAmountResponses(records []repositories.ExternalTransactionAmountRecord) []transactionAmountResponse {
+	amounts := make([]transactionAmountResponse, 0, len(records))
+	for _, amount := range records {
+		amounts = append(amounts, transactionAmountResponse{AssetID: amount.ChainAssetID, Amount: amount.Amount})
+	}
+	return amounts
 }
 
 func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalResponse {

@@ -8,19 +8,25 @@ No event is sent before `confirmed`. A payment that is `detected` or `confirming
 
 ## Handle an event
 
-Store each event once by its `id`, then read `getTransaction` and act on its current `status`. Events can arrive twice, late and out of order.
+Store each event once by its `id`. Events can arrive twice, late and out of order: per `transaction_id`, act only on the highest `canonicality_generation`.
 
 A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A `transaction.reverted` can arrive for a payment you never saw confirmed.
 
 Sweeps and EVM payouts send these events too. On other networks, follow a payout by its `withdrawal.*` events. Only a positive entry in `amounts` is money in.
 
+## Credit a customer
+
+`wallets` lists each customer address the transaction moved money at. Each entry has its `wallet_id`, your `external_id` and its signed `amounts` per asset, fee excluded. Credit the customer that `external_id` names with each positive amount.
+
+A negative amount, such as a sweep to the treasury, takes nothing from the customer. `transaction.reverted` repeats the `wallets` of the confirmation it undoes: take back what you credited for it.
+
+::: warning
+A gas top-up or a payout into a customer address can also read positive in `wallets`, while `amounts` reads `0`. Credit a customer only when `amounts` is positive for that asset too.
+:::
+
 ## Amounts
 
 `amounts` lists, per asset, the signed change to the install's funds. The network fee is not part of it: `getTransaction` reports it as `fee`.
-
-::: warning
-Payment events and `getTransaction` name no customer: they carry no `wallet_id` or `external_id`. Their `amounts` are the install's total, even when one transaction pays several customers.
-:::
 
 ## Find payments
 

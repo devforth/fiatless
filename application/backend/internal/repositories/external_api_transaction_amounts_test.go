@@ -66,6 +66,10 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 			}
 		})
 	}
+	// A payout into a customer address reads positive there while the install nets it to zero.
+	assertTransactionWallets(t, db, depositTx, customerWallet(t, db, walletID, fixture.TokenAssetID, "100.5"))
+	assertTransactionWallets(t, db, withdrawalTx)
+	assertTransactionWallets(t, db, selfTx, customerWallet(t, db, walletID, fixture.TokenAssetID, "7"))
 
 	records, err := store.ListTransactions(t.Context(),
 		repositories.TransactionListQuery{Limit: 10})

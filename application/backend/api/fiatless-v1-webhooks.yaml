@@ -345,6 +345,12 @@ webhooks:
                 amounts:
                   - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
                     amount: '0.015'
+                wallets:
+                  - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: customer-42
+                    amounts:
+                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                        amount: '0.015'
                 inclusion_block_hash: '0x000000000000000a3c2b1f0e9d8c7b6a5f4e3d2c1b0a99887766554433221100'
                 canonicality_generation: 1
       responses:
@@ -371,6 +377,15 @@ webhooks:
                 network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
                 tx_hash: '0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbcc'
                 status: reverted
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.015'
+                wallets:
+                  - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: customer-42
+                    amounts:
+                      - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                        amount: '0.015'
                 former_inclusion_block_hash: '0x000000000000000a3c2b1f0e9d8c7b6a5f4e3d2c1b0a99887766554433221100'
                 canonicality_generation: 2
       responses:
@@ -791,6 +806,24 @@ components:
           pattern: '^-?[0-9]+(\.[0-9]+)?$'
           description: A decimal string in the asset's own units.
 
+    EventWallet:
+      type: object
+      additionalProperties: false
+      required: [wallet_id, external_id, amounts]
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+          description: The customer address, as getWallet reads it.
+        external_id:
+          type: string
+          description: Your reference for the customer, as you sent it to createWallet.
+        amounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventAmount'
+          description: The signed change at this address per asset. Positive is money in; a sweep reads negative.
+
     WalletEvent:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'
@@ -890,6 +923,14 @@ components:
           description: >-
             The signed change to the install's funds per asset, network fee excluded, as getTransaction
             reports it. Negative is money leaving the install. Absent when nothing the install owns moved.
+        wallets:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventWallet'
+          description: >-
+            Each customer address the transaction moved money at, sorted by wallet_id, with its own signed
+            amounts per asset, network fee excluded. transaction.reverted repeats the list of the confirmation it
+            undoes. Absent when no customer address moved.
         inclusion_block_hash:
           type: string
           minLength: 1

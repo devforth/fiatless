@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,28 @@ func TestExternalAPITransactionPageAmountsReconcileWithProjectBalances(t *testin
 	if got := perTransaction[withdrawalTx]; got != "-0.25" {
 		t.Fatalf("the withdrawal reported %q, want \"-0.25\"", got)
 	}
+
+	// The sweep names the address it emptied, down by what the treasury's posting received.
+	var treasuryCredit string
+	if err := db.Raw(`
+		SELECT posting.amount::text FROM project_asset_postings AS posting
+		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
+		  JOIN chain_events AS event ON event.id = effect.event_id
+		 WHERE event.chain_transaction_id = ? AND effect.wallet_id IS NULL AND posting.role = 'chain_effect'`,
+		sweepTx).Scan(&treasuryCredit).Error; err != nil || treasuryCredit == "" {
+		t.Fatalf("read the sweep's treasury credit: %q (err %v)", treasuryCredit, err)
+	}
+	customer := customerWallet(t, db, *fixture.wallet.WalletID, assetID, "2")
+	swept := customerWallet(t, db, *fixture.wallet.WalletID, assetID,
+		testutil.MustParseExactAmount(treasuryCredit).Neg().String())
+	for transactionID, want := range map[uuid.UUID][]namedWallet{depositTx: {customer}, sweepTx: {swept}} {
+		assertTransactionWallets(t, db, transactionID, want...)
+		if events := transactionEventWallets(t, db, transactionID, "transaction.confirmed"); len(events) != 1 ||
+			!reflect.DeepEqual(events[0], want) {
+			t.Fatalf("transaction.confirmed wallets = %+v, want %+v", events, want)
+		}
+	}
+	assertTransactionWallets(t, db, withdrawalTx)
 }
 
 // The filter is <> 'fee', not = 'balance_delta': Bitcoin has other kinds an allowlist would drop.

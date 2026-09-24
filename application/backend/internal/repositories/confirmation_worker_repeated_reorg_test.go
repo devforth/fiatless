@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -22,7 +24,7 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 	network := newCanonicalWriterNetwork(t, db, "confirmation-repeated-reorg")
 	controlled := "0x" + strings.Repeat("aa", 20)
 	uncontrolled := "0x" + strings.Repeat("bb", 20)
-	network.seedWallet(t, controlled, true)
+	customer := customerWallet(t, db, network.seedWallet(t, controlled, true).walletID, network.assetID, "2")
 	checkpointID := seedConfirmationCheckpoint(t, network, 114, 114)
 
 	writer, err := canonical.NewWriter(
@@ -46,12 +48,15 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 	transaction := loadRepeatedReorgTransaction(t, db, network.blockchainID, batch.Transactions[0].TxHash)
 	assertRepeatedReorgTransaction(t, transaction, models.ChainTransactionStateConfirmed, 1)
 	assertRepeatedReorgPostingState(t, db, network.assetID, 1, "2")
+	assertTransactionWallets(t, db, transaction.ID, customer)
 
 	firstReorgAt := time.Now().UTC().Truncate(time.Microsecond)
 	reverseRepeatedReorgDeposit(t, db, processor, network, transaction.ID, firstReorgAt)
 	transaction = loadRepeatedReorgTransaction(t, db, network.blockchainID, transaction.TxHash)
 	assertRepeatedReorgTransaction(t, transaction, models.ChainTransactionStateReverted, 2)
 	assertRepeatedReorgPostingState(t, db, network.assetID, 2, "0")
+	// The read shows the chain as it is now; the reverted event keeps the list to reverse.
+	assertTransactionWallets(t, db, transaction.ID)
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		return processor.ReverseReorgTx(t.Context(), tx, transaction.ID, firstReorgAt.Add(time.Microsecond))
@@ -67,6 +72,7 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 	transaction = loadRepeatedReorgTransaction(t, db, network.blockchainID, transaction.TxHash)
 	assertRepeatedReorgTransaction(t, transaction, models.ChainTransactionStateConfirmed, 3)
 	assertRepeatedReorgPostingState(t, db, network.assetID, 3, "2")
+	assertTransactionWallets(t, db, transaction.ID, customer)
 	if err := processor.ProcessNext(t.Context(), network.blockchainID, confirmationTestStream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
 		t.Fatalf("replay same-hash deposit confirmation = %v, want ErrNoTransaction", err)
 	}
@@ -87,6 +93,18 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 	assertRepeatedReorgPostingAncestry(t, db, transaction.ID)
 	assertRepeatedReorgAudits(t, db, transaction)
 	assertRepeatedReorgOutbox(t, db, network.blockHash, transaction.ID)
+	// Events orphan before each reversal here, so only a list kept from the confirmation reaches the revert.
+	for _, eventType := range []string{"transaction.confirmed", "transaction.reverted"} {
+		events := transactionEventWallets(t, db, transaction.ID, eventType)
+		if len(events) != 2 {
+			t.Fatalf("%s events = %d, want 2", eventType, len(events))
+		}
+		for index, wallets := range events {
+			if !reflect.DeepEqual(wallets, []namedWallet{customer}) {
+				t.Fatalf("%s #%d wallets = %+v, want the one customer address %+v", eventType, index+1, wallets, customer)
+			}
+		}
+	}
 
 	var outboundCases int64
 	if err := db.Model(&models.OutboundCanonicalReorgCase{}).
@@ -360,4 +378,72 @@ func assertRepeatedReorgOutbox(
 			t.Fatalf("repeated-reorg status event %d = event:%#v payload:%#v", generation, event, payload)
 		}
 	}
+}
+
+// A customer address as transaction.* events and getTransaction name it.
+type namedWallet struct {
+	WalletID   string              `json:"wallet_id"`
+	ExternalID string              `json:"external_id"`
+	Amounts    []map[string]string `json:"amounts"`
+}
+
+// The customer address over an internal wallet row, moved by one amount of one asset.
+func customerWallet(t *testing.T, db *gorm.DB, walletID, assetID uuid.UUID, amount string) namedWallet {
+	t.Helper()
+	var deposit struct {
+		ID         uuid.UUID `gorm:"column:id"`
+		ExternalID string    `gorm:"column:external_id"`
+	}
+	if err := db.Raw(`SELECT id, external_id FROM deposit_wallets WHERE wallet_id = ?`, walletID).
+		Scan(&deposit).Error; err != nil || deposit.ID == uuid.Nil {
+		t.Fatalf("load the customer address of wallet %s: %+v (err %v)", walletID, deposit, err)
+	}
+	return namedWallet{
+		WalletID: deposit.ID.String(), ExternalID: deposit.ExternalID,
+		Amounts: []map[string]string{{"asset_id": assetID.String(), "amount": amount}},
+	}
+}
+
+func assertTransactionWallets(t *testing.T, db *gorm.DB, transactionID uuid.UUID, want ...namedWallet) {
+	t.Helper()
+	store, err := repositories.NewSQLExternalAPIStore(db, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.GetTransaction(t.Context(), transactionID)
+	if err != nil {
+		t.Fatalf("getTransaction: %v", err)
+	}
+	var got []namedWallet
+	for _, wallet := range record.Wallets {
+		named := namedWallet{WalletID: wallet.WalletID.String(), ExternalID: wallet.ExternalID}
+		for _, amount := range wallet.Amounts {
+			named.Amounts = append(named.Amounts, map[string]string{
+				"asset_id": amount.ChainAssetID.String(), "amount": amount.Amount.String(),
+			})
+		}
+		got = append(got, named)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("getTransaction wallets = %+v, want %+v", got, want)
+	}
+}
+
+// Each event's wallets, oldest first; nil where an event names none.
+func transactionEventWallets(t *testing.T, db *gorm.DB, transactionID uuid.UUID, eventType string) [][]namedWallet {
+	t.Helper()
+	var payloads []string
+	if err := db.Raw(`
+		SELECT COALESCE(payload->'wallets', 'null')::text FROM outbox_events
+		 WHERE aggregate_id = ? AND event_type = ?
+		 ORDER BY occurred_at, id`, transactionID.String(), eventType).Scan(&payloads).Error; err != nil {
+		t.Fatal(err)
+	}
+	lists := make([][]namedWallet, len(payloads))
+	for index, payload := range payloads {
+		if err := json.Unmarshal([]byte(payload), &lists[index]); err != nil {
+			t.Fatalf("%s wallets %q: %v", eventType, payload, err)
+		}
+	}
+	return lists
 }

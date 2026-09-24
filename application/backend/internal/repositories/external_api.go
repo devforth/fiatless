@@ -271,11 +271,19 @@ type ExternalTransactionAmountRecord struct {
 	Amount             ledger.ExactAmount `gorm:"column:amount"`
 }
 
+// A customer address's part of Amounts: its own signed change per asset.
+type ExternalTransactionWalletRecord struct {
+	WalletID   uuid.UUID
+	ExternalID string
+	Amounts    []ExternalTransactionAmountRecord
+}
+
 type ExternalTransactionRecord struct {
 	ID                         uuid.UUID
 	NetworkID                  uuid.UUID
 	TxHash                     string
 	Amounts                    []ExternalTransactionAmountRecord `gorm:"-"`
+	Wallets                    []ExternalTransactionWalletRecord `gorm:"-"`
 	Sources                    []models.ProjectTransactionSource `gorm:"-"`
 	SourcesCSV                 string                            `gorm:"column:sources_csv" json:"-"`
 	InclusionPosition          *int64
@@ -851,12 +859,13 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	for _, record := range records {
 		transactionIDs = append(transactionIDs, record.ID)
 	}
-	var rows []ExternalTransactionAmountRecord
-	if err := s.db.WithContext(ctx).Raw(`
+	// Only the first arm names a customer address.
+	movement := `
 		WITH project_movement AS (
 			SELECT event.chain_transaction_id AS chain_transaction_id,
 			       effect.chain_asset_id AS chain_asset_id,
-			       effect.amount AS amount
+			       effect.amount AS amount,
+			       wallet.id AS deposit_wallet_id
 			  FROM chain_effects effect
 			  JOIN chain_events event
 			    ON event.id = effect.event_id
@@ -871,7 +880,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			UNION ALL
 			SELECT event.chain_transaction_id,
 			       effect.chain_asset_id,
-			       effect.amount
+			       effect.amount,
+			       NULL::uuid
 			  FROM chain_effects effect
 			  JOIN chain_events event
 			    ON event.id = effect.event_id
@@ -894,7 +904,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			UNION ALL
 			SELECT event.chain_transaction_id,
 			       effect.chain_asset_id,
-			       effect.amount
+			       effect.amount,
+			       NULL::uuid
 			  FROM chain_effects effect
 			  JOIN chain_events event
 			    ON event.id = effect.event_id
@@ -914,7 +925,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			UNION ALL
 			SELECT withdrawal.chain_transaction_id,
 			       withdrawal.chain_asset_id,
-			       -withdrawal.amount
+			       -withdrawal.amount,
+			       NULL::uuid
 			  FROM withdrawals withdrawal
 			  JOIN chain_transactions chain_tx
 			    ON chain_tx.id = withdrawal.chain_transaction_id
@@ -924,20 +936,47 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			   AND chain_tx.state <> 'reverted'
 			   -- A transaction that failed on chain moved no principal, as transaction.confirmed says.
 			   AND chain_tx.succeeded IS NOT FALSE
-		)
+		)`
+	arguments := []any{transactionIDs, transactionIDs, transactionIDs, transactionIDs}
+	var rows []ExternalTransactionAmountRecord
+	if err := s.db.WithContext(ctx).Raw(movement+`
 		SELECT chain_transaction_id,
 		       chain_asset_id,
 		       SUM(amount) AS amount
 		  FROM project_movement
 		 GROUP BY chain_transaction_id, chain_asset_id
 		 ORDER BY chain_transaction_id, chain_asset_id
-	`, transactionIDs, transactionIDs,
-		transactionIDs, transactionIDs).Scan(&rows).Error; err != nil {
+	`, arguments...).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load external transaction amounts: %w", err)
+	}
+	var walletRows []struct {
+		ExternalTransactionAmountRecord
+		WalletID   uuid.UUID `gorm:"column:wallet_id"`
+		ExternalID string    `gorm:"column:external_id"`
+	}
+	if err := s.db.WithContext(ctx).Raw(movement+`
+		SELECT movement.chain_transaction_id, wallet.id AS wallet_id, wallet.external_id,
+		       movement.chain_asset_id, SUM(movement.amount) AS amount
+		  FROM project_movement AS movement
+		  JOIN deposit_wallets AS wallet ON wallet.id = movement.deposit_wallet_id
+		 GROUP BY movement.chain_transaction_id, wallet.id, wallet.external_id, movement.chain_asset_id
+		 ORDER BY movement.chain_transaction_id, wallet.id, movement.chain_asset_id
+	`, arguments...).Scan(&walletRows).Error; err != nil {
+		return fmt.Errorf("load external transaction wallets: %w", err)
 	}
 	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(rows))
 	for _, row := range rows {
 		byTransaction[row.ChainTransactionID] = append(byTransaction[row.ChainTransactionID], row)
+	}
+	walletsByTransaction := make(map[uuid.UUID][]ExternalTransactionWalletRecord, len(walletRows))
+	for _, row := range walletRows {
+		wallets := walletsByTransaction[row.ChainTransactionID]
+		if last := len(wallets) - 1; last < 0 || wallets[last].WalletID != row.WalletID {
+			wallets = append(wallets, ExternalTransactionWalletRecord{WalletID: row.WalletID, ExternalID: row.ExternalID})
+		}
+		wallet := &wallets[len(wallets)-1]
+		wallet.Amounts = append(wallet.Amounts, row.ExternalTransactionAmountRecord)
+		walletsByTransaction[row.ChainTransactionID] = wallets
 	}
 	for _, record := range records {
 		amounts := byTransaction[record.ID]
@@ -945,6 +984,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			amounts = make([]ExternalTransactionAmountRecord, 0)
 		}
 		record.Amounts = amounts
+		record.Wallets = walletsByTransaction[record.ID]
 	}
 	return nil
 }

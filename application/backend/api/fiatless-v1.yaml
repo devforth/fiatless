@@ -1882,6 +1882,38 @@ components:
             Summed over a page, `amount` moves `confirmed` by the same total,
             less the fees your install paid. `fee` does not say who paid it.
 
+    TransactionWallet:
+      type: object
+      additionalProperties: false
+      required: [wallet_id, external_id, amounts]
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+          description: The customer address, as `getWallet` reads it.
+        external_id:
+          type: string
+          description: Your reference for the customer, as you sent it to `createWallet`.
+        amounts:
+          type: array
+          description: >-
+            The signed change at this address, one row per asset, sorted by
+            `asset_id`. Positive is money in; negative is money out, such as a
+            sweep to the treasury. The network fee is not included.
+          items:
+            type: object
+            additionalProperties: false
+            required: [asset_id, amount]
+            properties:
+              asset_id:
+                type: string
+                format: uuid
+                description: The asset, within the transaction's `network_id`.
+              amount:
+                allOf:
+                  - $ref: '#/components/schemas/SignedExactAmountString'
+                description: The signed change in this asset at this address.
+
     TransactionSource:
       type: string
       enum: [deposit, withdrawal, sweep, manual]
@@ -1898,6 +1930,7 @@ components:
         - network_id
         - tx_hash
         - amounts
+        - wallets
         - sources
         - status
         - inclusion
@@ -1935,6 +1968,18 @@ components:
             install owns moved.
           items:
             $ref: '#/components/schemas/TransactionAmount'
+        wallets:
+          type: array
+          description: >-
+            The customer addresses in `amounts`: one entry per address this
+            transaction moved money at, sorted by `wallet_id`, each with its
+            own signed change per asset. A payment reads positive at the
+            address it paid; a sweep reads negative at the address it empties.
+            A gas top-up or a payout into a customer address can read positive
+            there too, while `amounts` nets it to `0`. Empty when no customer
+            address moved.
+          items:
+            $ref: '#/components/schemas/TransactionWallet'
         sources:
           type: array
           minItems: 1

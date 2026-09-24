@@ -787,6 +787,13 @@ func (p *Processor) appendStatusOutbox(
 	if len(amounts) > 0 {
 		payload["amounts"] = amounts
 	}
+	wallets, err := statusOutboxWallets(tx, transaction.ID, status)
+	if err != nil {
+		return err
+	}
+	if wallets != nil {
+		payload["wallets"] = wallets
+	}
 	payloadBytes, _ := json.Marshal(payload)
 	record := models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: "chain-transaction:" + transaction.ID.String() + ":" + string(status) + ":" + scope,
@@ -797,6 +804,81 @@ func (p *Processor) appendStatusOutbox(
 		return fmt.Errorf("append transaction status outbox: %w", err)
 	}
 	return nil
+}
+
+type statusOutboxWallet struct {
+	WalletID   string              `json:"wallet_id"`
+	ExternalID string              `json:"external_id"`
+	Amounts    []map[string]string `json:"amounts"`
+}
+
+// The ledger's deposit-wallet branch, fee excluded; a revert repeats its generation's confirmation.
+func statusOutboxWallets(
+	tx *gorm.DB, transactionID uuid.UUID, status models.ChainTransactionState,
+) (json.RawMessage, error) {
+	if status == models.ChainTransactionStateReverted {
+		var confirmed struct {
+			Wallets *string `gorm:"column:wallets"`
+		}
+		if err := tx.Raw(`
+			SELECT confirmed.payload->'wallets' AS wallets
+			  FROM outbox_events AS confirmed
+			 WHERE confirmed.aggregate_type = 'chain_transaction'
+			   AND confirmed.aggregate_id = ?
+			   AND confirmed.event_type = 'transaction.confirmed'
+			   AND confirmed.payload->'canonicality_generation' = (
+			       SELECT to_jsonb(canonicality_generation - 1) FROM chain_transactions WHERE id = ?)
+		`, transactionID.String(), transactionID).Scan(&confirmed).Error; err != nil {
+			return nil, fmt.Errorf("load the reverted confirmation's wallets: %w", err)
+		}
+		if confirmed.Wallets == nil {
+			return nil, nil
+		}
+		return json.RawMessage(*confirmed.Wallets), nil
+	}
+	var rows []struct {
+		WalletID     uuid.UUID `gorm:"column:wallet_id"`
+		ExternalID   string    `gorm:"column:external_id"`
+		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+		Amount       string    `gorm:"column:amount"`
+	}
+	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
+	arguments := make([]any, strings.Count(inner, "?"))
+	for index := range arguments {
+		arguments[index] = transactionID
+	}
+	// Only the deposit-wallet branch owns an effect that names a wallet.
+	if err := tx.Raw(fmt.Sprintf(`
+		SELECT deposit.id AS wallet_id, deposit.external_id, owned.chain_asset_id,
+		       SUM(owned.amount::numeric)::text AS amount
+		  FROM (%s) AS owned
+		  JOIN chain_effects AS effect ON effect.id = owned.effect_id
+		  JOIN deposit_wallets AS deposit
+		    ON deposit.wallet_id = effect.wallet_id AND deposit.blockchain_id = effect.blockchain_id
+		 WHERE owned.kind <> 'fee'
+		 GROUP BY deposit.id, deposit.external_id, owned.chain_asset_id
+		 ORDER BY deposit.id, owned.chain_asset_id
+	`, inner), arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
+	}
+	var wallets []statusOutboxWallet
+	for _, row := range rows {
+		amount, err := ledger.ParseExactAmount(row.Amount)
+		if err != nil {
+			return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
+		}
+		if last := len(wallets) - 1; last < 0 || wallets[last].WalletID != row.WalletID.String() {
+			wallets = append(wallets, statusOutboxWallet{WalletID: row.WalletID.String(), ExternalID: row.ExternalID})
+		}
+		wallet := &wallets[len(wallets)-1]
+		wallet.Amounts = append(wallet.Amounts, map[string]string{
+			"asset_id": row.ChainAssetID.String(), "amount": amount.String(),
+		})
+	}
+	if len(wallets) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(wallets)
 }
 
 func statusOutboxScope(
