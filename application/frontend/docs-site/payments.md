@@ -1,10 +1,8 @@
 # Payments
 
-A payment is confirmed when `transaction.confirmed` arrives and `getTransaction` shows `status: "confirmed"`. It is still not final: a chain reorganisation can revert it, which sends `transaction.reverted`.
+A payment is confirmed when `transaction.confirmed` arrives and `getTransaction` shows `status: "confirmed"`. It is still not final: a reorg can revert it, which sends `transaction.reverted`.
 
 <StatusRail family="transaction" current="confirmed" />
-
-`confirmed` can become `reverted`, and `confirmed` again.
 
 No event is sent before `confirmed`. A payment that is `detected` or `confirming` shows only in `getTransaction` and `listTransactions`, where `confirmations` tracks its progress. Each network's `confirmation_policy` sets when a payment counts as confirmed.
 

@@ -151,7 +151,7 @@ webhooks:
   transaction.reverted:
     post:
       summary: Payment reverted
-      description: A reorganisation removed the confirmed transaction; it can confirm again later.
+      description: A reorg removed the confirmed transaction; it can confirm again later.
       requestBody:
         required: true
         content:
@@ -357,8 +357,8 @@ webhooks:
 
   withdrawal.reorg_detected:
     post:
-      summary: Payout reorganised out
-      description: A reorganisation removed the payout's settled transaction; its outcome is being re-established.
+      summary: Payout reorg detected
+      description: A reorg removed the payout's settled transaction; its outcome is being re-established.
       requestBody:
         required: true
         content:
@@ -388,7 +388,7 @@ webhooks:
   withdrawal.reconfirmed:
     post:
       summary: Payout confirmed again
-      description: After a reorganisation, the payout's transaction confirmed again.
+      description: After a reorg, the payout's transaction confirmed again.
       requestBody:
         required: true
         content:
@@ -418,7 +418,7 @@ webhooks:
   withdrawal.refailed:
     post:
       summary: Payout failed again
-      description: After a reorganisation, the payout's failure stands.
+      description: After a reorg, the payout's failure stands.
       requestBody:
         required: true
         content:
@@ -562,7 +562,7 @@ components:
         reorg_generation:
           type: integer
           minimum: 1
-          description: Present once a payout's transaction was reorganised.
+          description: Present once a reorg removed a payout's transaction.
 
     WithdrawalEvent:
       allOf:
@@ -602,14 +602,14 @@ components:
           description: The payout's asset and positive amount.
         last_settled_status:
           type: string
-          description: The status before the reorganisation; only in reorganisation events.
+          description: The status before the reorg; only in reorg events.
         generation:
           type: integer
           minimum: 1
-          description: Only in reorganisation events.
+          description: Only in reorg events.
         former_inclusion_block_hash:
           type: string
           description: Only in withdrawal.reorg_detected.
         inclusion_block_hash:
           type: string
-          description: Only in the events that close a reorganisation.
+          description: Only in the events that close a reorg.

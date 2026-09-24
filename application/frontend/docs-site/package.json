@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "gen": "node .vitepress/gen.mjs",
-    "test": "node --test \".vitepress/*.test.mjs\"",
+    "test": "node --test \".vitepress/*.test.mjs\" \"examples/**/*.test.mjs\"",
     "dev": "npm run gen && vitepress dev",
     "build": "npm test && npm run gen && vitepress build",
     "preview": "vitepress preview"

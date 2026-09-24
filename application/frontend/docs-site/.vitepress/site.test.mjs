@@ -60,6 +60,19 @@ test('an event family without a page, or an event without an example, fails', ()
   assert.throws(() => render(bare), /event withdrawal\.failed has no example/)
 })
 
+test('an event body may be a $ref, and its example may sit under examples', () => {
+  const moved = inputs()
+  const body = moved.catalog.webhooks['withdrawal.failed'].post.requestBody
+  const media = body.content['application/json']
+  const { example } = media
+  delete media.example
+  media.examples = { failed: { value: example } }
+  moved.catalog.components.requestBodies = { Failed: body }
+  moved.catalog.webhooks['withdrawal.failed'].post.requestBody = { $ref: '#/components/requestBodies/Failed' }
+  assert.deepEqual(JSON.parse(render(moved)['.generated/events/withdrawal.failed.json']), example)
+  assert.ok(buildRails(moved).withdrawal.states.find((s) => s.name === 'failed').events.includes('withdrawal.failed'))
+})
+
 test('the merged spec keeps merchant operations, adds the catalog and drops what nothing uses', () => {
   const { spec, catalog } = inputs()
   const doc = parse(mergedSpec(spec, catalog))
@@ -77,15 +90,22 @@ test('a component the two files define differently fails the merge', () => {
   assert.throws(() => mergedSpec(spec, catalog), /components\.schemas\.CursorPage differs between fiatless-v1\.yaml and the event catalog/)
 })
 
-test('a missing catalog or facts.json falls back to its fixture, loudly', (t) => {
+test('a missing spec, catalog or facts.json fails the build instead of borrowing a fixture', () => {
   const dir = tempDir()
-  copyFileSync(join(fixtures, 'fiatless-v1.yaml'), join(dir, 'fiatless-v1.yaml'))
-  const warn = t.mock.method(console, 'warn', () => {})
-  const loaded = loadInputs(dir)
-  assert.deepEqual(loaded.facts, inputs().facts)
-  const said = warn.mock.calls.map((call) => call.arguments[0]).join('')
-  assert.match(said, /fiatless-v1-webhooks\.yaml is missing[\s\S]*Do not publish this site/)
-  assert.match(said, /facts\.json is missing/)
+  for (const name of ['fiatless-v1.yaml', 'fiatless-v1-webhooks.yaml', 'facts.json']) {
+    assert.throws(() => loadInputs(dir), { code: 'ENOENT', path: join(dir, name) })
+    copyFileSync(join(fixtures, name), join(dir, name))
+  }
+  assert.deepEqual(loadInputs(dir), inputs())
+})
+
+test('an error code without a description fails the build', () => {
+  const bare = inputs()
+  delete bare.spec.components.schemas.ErrorCode['x-enum-descriptions'].resource_conflict
+  assert.throws(() => render(bare), /^Error: ErrorCode has no x-enum-descriptions for resource_conflict$/)
+  const blank = inputs()
+  blank.spec.components.schemas.ErrorCode['x-enum-descriptions'] = ['Malformed input.', ' ']
+  assert.throws(() => render(blank), /ErrorCode has no x-enum-descriptions for resource_conflict$/)
 })
 
 test('{{ facts.key }} becomes its value, and a key facts.json lacks fails the page', async () => {
@@ -97,8 +117,8 @@ test('{{ facts.key }} becomes its value, and a key facts.json lacks fails the pa
 
 test('a backticked identifier must be a name the contracts define', async () => {
   const known = [
-    'createWallet', 'external_id', 'page.next_cursor', 'cursor', 'withdrawal.failed', 'queued', 'reconciliation_required',
-    'resource_conflict', 'wallets:write', 'idempotency_ttl_h', 'insufficient_balance', 'null',
+    'createWallet', 'external_id', 'page.next_cursor', 'data.address', 'failure.code', 'cursor', 'withdrawal.failed',
+    'queued', 'reconciliation_required', 'resource_conflict', 'wallets:write', 'idempotency_ttl_h', 'insufficient_balance', 'null',
   ]
   await page('ok.md', known.map((name) => `\`${name}\``).join(' '))
   await page('shapes.md', '`202` `X-Request-ID` `status: "queued"` `$FIATLESS_URL` `2xx`')
@@ -107,6 +127,31 @@ test('a backticked identifier must be a name the contracts define', async () => 
     page('bad.md', 'Call `createWalet`, then wait for `withdrawl.failed` and `page.next_cursors`.'),
     /bad\.md: `createWalet`, `withdrawl\.failed`, `page\.next_cursors` is not an operationId, field, event type, error code or enum value/,
   )
+})
+
+test('property paths follow $ref, allOf, anyOf and array items, and end at a cycle', () => {
+  const ref = (name) => ({ $ref: `#/components/schemas/${name}` })
+  const spec = {
+    components: {
+      schemas: {
+        Page: { type: 'object', properties: { data: { type: 'array', items: ref('Item') } } },
+        Item: { allOf: [ref('Base'), { properties: { extra: { anyOf: [ref('Leaf'), { type: 'null' }] } } }] },
+        Base: { type: 'object', properties: { id: { type: 'string' }, parent: ref('Item') } },
+        Leaf: { type: 'object', properties: { note: { type: 'string' } } },
+      },
+    },
+  }
+  const { fields } = knownIdentifiers({ spec, catalog: {}, facts: {} })
+  for (const path of ['data.id', 'data.parent', 'data.extra.note', 'extra.note']) assert.ok(fields.has(path), path)
+  assert.ok(!fields.has('data.note'))
+})
+
+test('a dotted name must be a real property path, and facts.json lends no states', async () => {
+  // Each part is a property somewhere, but no object holds external_id under page, or address under status.
+  await assert.rejects(page('paths.md', '`page.external_id` `status.address`'), /paths\.md: `page\.external_id`, `status\.address` is not/)
+  // The live trigger still allows cancelled, so facts.json names it; the public enum does not.
+  assert.ok(JSON.stringify(data.facts.withdrawal_transitions).includes('"cancelled"'))
+  await assert.rejects(page('facts.md', 'A payout is never `cancelled`.'), /facts\.md: `cancelled` is not/)
 })
 
 test('the rails draw the spec enum, facts.json edges and catalog events', () => {
@@ -123,6 +168,31 @@ test('the rails draw the spec enum, facts.json edges and catalog events', () => 
   assert.deepEqual(rails.wallet.back, [{ to: 'queued', from: ['allocating'] }])
   assert.deepEqual(shape('transaction'), ['step detected', 'step confirming', 'step confirmed', 'step reverted'])
   assert.deepEqual(rails.transaction.states.map((s) => s.events.length), [0, 0, 1, 1])
+  assert.deepEqual(rails.transaction.flips, [{ from: 'confirmed', to: 'reverted' }])
+  assert.deepEqual(rails.withdrawal.flips, [])
+})
+
+test('each state lists the events whose catalog example announces it', () => {
+  const events = (family, from = inputs()) => Object.fromEntries(buildRails(from)[family].states.map((s) => [s.name, s.events]))
+  assert.deepEqual(events('withdrawal'), {
+    queued: ['withdrawal.queued'],
+    signing: ['withdrawal.signing'],
+    broadcast: ['withdrawal.broadcast'],
+    confirming: ['withdrawal.confirming'],
+    confirmed: ['withdrawal.confirmed', 'withdrawal.reconfirmed'],
+    failed: ['withdrawal.failed', 'withdrawal.attempts_exhausted', 'withdrawal.refailed'],
+    reconciliation_required: ['withdrawal.reorg_detected'],
+  })
+  // wallet.allocation.requested repeats the request and announces no status.
+  assert.deepEqual(events('wallet'), {
+    queued: ['wallet.allocation.retry_scheduled'],
+    allocating: ['wallet.allocation.started'],
+    active: ['wallet.activated'],
+    failed: ['wallet.allocation.failed'],
+  })
+  const moved = inputs()
+  moved.catalog.webhooks['withdrawal.signing'].post.requestBody.content['application/json'].example.data.status = 'broadcast'
+  assert.deepEqual(events('withdrawal', moved).broadcast, ['withdrawal.signing', 'withdrawal.broadcast'])
 })
 
 test('a rail naming a state or event the contracts lack fails', () => {
@@ -149,6 +219,20 @@ test('a rail naming a state or event the contracts lack fails', () => {
   const moving = inputs()
   moving.facts.withdrawal_transitions.push(['confirming', 'reconciliation_required'])
   assert.throws(() => buildRails(moving), /withdrawal rail: reconciliation_required moves in facts\.json, so it is not an overlay/)
+
+  const announcing = inputs()
+  announcing.catalog.webhooks['withdrawal.queued'].post.requestBody.content['application/json'].example.data.status = 'cancelled'
+  assert.throws(() => buildRails(announcing), /^Error: withdrawal rail: unknown state cancelled, not in WithdrawalStatus$/)
+
+  const silent = inputs()
+  delete silent.catalog.webhooks['wallet.activated'].post.requestBody.content['application/json'].example
+  assert.throws(() => buildRails(silent), /^Error: wallet rail: event wallet\.activated has no example in the catalog$/)
+
+  // No event names reverted here, so only the hand-kept line can name it.
+  const unflipped = inputs()
+  delete unflipped.catalog.webhooks['transaction.reverted']
+  unflipped.spec.components.schemas.TransactionStatus.enum.pop()
+  assert.throws(() => buildRails(unflipped), /^Error: transaction rail: unknown state reverted, not in TransactionStatus$/)
 })
 
 test('StatusRail refuses an unknown family or state, naming the page', () => {

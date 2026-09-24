@@ -21,10 +21,10 @@ Every `withdrawal.*` event: the fields its `data` can carry, then each event wit
 | `amounts` | object[] | The payout's asset and positive amount. |
 | `amounts[].asset_id` | uuid |  |
 | `amounts[].amount` | string | Decimal string in asset units. |
-| `last_settled_status` | string | Optional. The status before the reorganisation; only in reorganisation events. |
-| `generation` | integer | Optional. Only in reorganisation events. |
+| `last_settled_status` | string | Optional. The status before the reorg; only in reorg events. |
+| `generation` | integer | Optional. Only in reorg events. |
 | `former_inclusion_block_hash` | string | Optional. Only in withdrawal.reorg_detected. |
-| `inclusion_block_hash` | string | Optional. Only in the events that close a reorganisation. |
+| `inclusion_block_hash` | string | Optional. Only in the events that close a reorg. |
 
 ## withdrawal.queued {#withdrawal.queued}
 
@@ -231,7 +231,7 @@ Every attempt was spent and nothing was sent. Sent instead of withdrawal.failed.
 
 ## withdrawal.reorg_detected {#withdrawal.reorg_detected}
 
-A reorganisation removed the payout's settled transaction; its outcome is being re-established.
+A reorg removed the payout's settled transaction; its outcome is being re-established.
 
 <p class="fl-caption">Example · from the catalog</p>
 
@@ -264,7 +264,7 @@ A reorganisation removed the payout's settled transaction; its outcome is being 
 
 ## withdrawal.reconfirmed {#withdrawal.reconfirmed}
 
-After a reorganisation, the payout's transaction confirmed again.
+After a reorg, the payout's transaction confirmed again.
 
 <p class="fl-caption">Example · from the catalog</p>
 
@@ -297,7 +297,7 @@ After a reorganisation, the payout's transaction confirmed again.
 
 ## withdrawal.refailed {#withdrawal.refailed}
 
-After a reorganisation, the payout's failure stands.
+After a reorg, the payout's failure stands.
 
 <p class="fl-caption">Example · from the catalog</p>
 

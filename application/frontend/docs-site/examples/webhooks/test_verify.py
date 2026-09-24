@@ -58,6 +58,11 @@ class VerifyTest(unittest.TestCase):
     def test_ignores_unknown_header_keys(self):
         self.assertTrue(verify(SECRET, HEADER + ",v0=00,x", BODY, NOW))
 
+    def test_splits_each_part_at_its_first_equals_sign(self):
+        trailing = re.sub(r"v1=([0-9a-f]+)", r"v1=\1=00", HEADER)
+        self.assertNotEqual(trailing, HEADER)
+        self.fails("malformed signature", SECRET, trailing, BODY, NOW)
+
     def test_rejects_a_header_missing_t_w_or_v1(self):
         for key in ("t", "w", "v1"):
             stripped = ",".join(p for p in HEADER.split(",") if not p.startswith(f"{key}="))

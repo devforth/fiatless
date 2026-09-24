@@ -15,7 +15,7 @@ const steps = computed(() => rail.value.states.filter((s) => s.kind === 'step'))
 const finals = computed(() => rail.value.states.filter((s) => s.kind === 'final'))
 const overlays = computed(() => rail.value.states.filter((s) => s.kind === 'overlay'))
 const glyph = (s) => (s.kind === 'step' ? '○' : s.settled ? '■' : '✕')
-const list = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).formatToParts(names)
+const list = (names, type = 'conjunction') => new Intl.ListFormat('en', { type }).formatToParts(names)
 </script>
 
 <template>
@@ -42,6 +42,9 @@ const list = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).forma
     <p v-for="b in rail.back" :key="b.to" class="fl-rail-note">
       Can return to <code>{{ b.to }}</code> from <template v-for="(p, i) in list(b.from)" :key="i"><code v-if="p.type === 'element'">{{ p.value }}</code><template v-else>{{ p.value }}</template></template>.
     </p>
+    <p v-for="x in rail.flips" :key="x.from" class="fl-rail-note">
+      <code>{{ x.from }}</code> can become <code>{{ x.to }}</code>, and <code>{{ x.from }}</code> again.
+    </p>
     <p v-for="n in rail.notes" :key="n.event" class="fl-rail-note">{{ n.text }} <code>{{ n.event }}</code>.</p>
     <p
       v-for="s in overlays"
@@ -51,7 +54,7 @@ const list = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).forma
       :aria-current="s.name === current ? 'step' : undefined"
     >
       <template v-if="s.note">{{ s.note }}: </template><span class="fl-rail-glyph" aria-hidden="true">▲</span>
-      <code>{{ s.name }}</code><template v-for="e in s.events" :key="e">, sent as <code>{{ e }}</code></template>
+      <code>{{ s.name }}</code><template v-if="s.events.length">, sent as <template v-for="(p, i) in list(s.events, 'disjunction')" :key="i"><code v-if="p.type === 'element'">{{ p.value }}</code><template v-else>{{ p.value }}</template></template></template>.
     </p>
   </figure>
 </template>
@@ -84,8 +87,11 @@ const list = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).forma
   grid-row: 1 / -1;
 }
 
+/* Every head leaves the same room below the name, so events line up and the strike covers none. */
 .fl-rail-head {
+  position: relative;
   display: block;
+  padding-bottom: 8px;
   white-space: nowrap;
 }
 
@@ -127,8 +133,15 @@ const list = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).forma
   line-height: 1rem;
 }
 
+/* A name that wraps at its dot hangs, so each event reads as one. */
 .fl-rail-events > span {
   display: block;
+  padding-left: 1ch;
+  text-indent: -1ch;
+}
+
+.fl-rail-events > span + span {
+  margin-top: 4px;
 }
 
 /* The connector runs behind each step name to the next state; the name masks it. */
@@ -161,15 +174,11 @@ const list = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).forma
 }
 
 /* The strike: the mark's middle arm under the documented state. */
-.fl-rail li.current .fl-rail-name {
-  position: relative;
-}
-
-.fl-rail li.current .fl-rail-name::after {
+.fl-rail li.current .fl-rail-head::after {
   content: '';
   position: absolute;
   left: 0;
-  bottom: -5px;
+  bottom: 2px;
   width: 16px;
   border-bottom: 4px solid var(--vp-c-brand-1);
 }
@@ -233,7 +242,7 @@ const list = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).forma
 
   .fl-rail li::before,
   .fl-rail li::after,
-  .fl-rail li.current .fl-rail-name::after {
+  .fl-rail li.current .fl-rail-head::after {
     display: none;
   }
 

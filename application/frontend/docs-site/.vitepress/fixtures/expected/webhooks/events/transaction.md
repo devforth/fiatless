@@ -22,7 +22,7 @@ Every `transaction.*` event: the fields its `data` can carry, then each event wi
 | `inclusion_block_hash` | string | Optional. Only in transaction.confirmed. |
 | `former_inclusion_block_hash` | string | Optional. Only in transaction.reverted. |
 | `canonicality_generation` | integer |  |
-| `reorg_generation` | integer | Optional. Present once a payout's transaction was reorganised. |
+| `reorg_generation` | integer | Optional. Present once a reorg removed a payout's transaction. |
 
 ## transaction.confirmed {#transaction.confirmed}
 
@@ -57,7 +57,7 @@ The transaction met its network's confirmation policy.
 
 ## transaction.reverted {#transaction.reverted}
 
-A reorganisation removed the confirmed transaction; it can confirm again later.
+A reorg removed the confirmed transaction; it can confirm again later.
 
 <p class="fl-caption">Example · from the catalog</p>
 

@@ -3,7 +3,10 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 // secret: the whole "whsec_…" string. rawBody: the request bytes, before any parsing.
 export function verifyFiatlessSignature(secret, header, rawBody, now = Date.now() / 1000) {
   const { t, w, v1 } = Object.fromEntries(
-    String(header ?? '').split(',').map((part) => part.trim().split('=')),
+    String(header ?? '').split(',').map((part) => {
+      const [key, ...value] = part.trim().split('=')
+      return [key, value.join('=')]
+    }),
   )
   if (!/^\d+$/.test(t) || !/^[1-9]\d*$/.test(w) || !/^[0-9a-f]{64}$/i.test(v1)) {
     throw new Error('malformed signature')

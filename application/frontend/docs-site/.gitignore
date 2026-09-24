@@ -6,3 +6,4 @@ node_modules/
 /.generated/
 /api/
 /webhooks/events/
+__pycache__/

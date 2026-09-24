@@ -1,38 +1,26 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { STATUS_CODES } from 'node:http'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parse, stringify } from 'yaml'
-import { FAMILIES } from './rails.mjs'
+import { FAMILIES, eventBody } from './rails.mjs'
 import { tokensCss } from './tokens.mjs'
 
 export const siteRoot = fileURLToPath(new URL('..', import.meta.url))
 const apiDir = join(siteRoot, '../../backend/api')
-const fixtureDir = join(siteRoot, '.vitepress/fixtures')
 const METHODS = ['get', 'put', 'post', 'patch', 'delete']
 
 // Written by generate(), never by hand; the prose identifier rule skips them.
 const GENERATED = ['api/', 'webhooks/events/', '.generated/']
 export const isGenerated = (path) => GENERATED.some((dir) => path.startsWith(dir))
 
-function source(dir, name) {
-  const real = join(dir, name)
-  if (existsSync(real)) return real
-  const fixture = join(fixtureDir, name)
-  console.warn(
-    `\n  WARNING  ${relative(siteRoot, real)} is missing.\n` +
-      `  WARNING  Building from ${relative(siteRoot, fixture)}. Do not publish this site.\n`,
-  )
-  return fixture
-}
-
-// The catalog and facts.json fall back to fixtures until lanes B and C land them; the spec never does.
+// A missing file fails the build: the site is made from the code's contracts or not at all.
 export function loadInputs(dir = apiDir) {
-  const read = (path) => readFileSync(path, 'utf8')
+  const read = (name) => readFileSync(join(dir, name), 'utf8')
   return {
-    spec: parse(read(join(dir, 'fiatless-v1.yaml'))),
-    catalog: parse(read(source(dir, 'fiatless-v1-webhooks.yaml'))),
-    facts: JSON.parse(read(source(dir, 'facts.json'))),
+    spec: parse(read('fiatless-v1.yaml')),
+    catalog: parse(read('fiatless-v1-webhooks.yaml')),
+    facts: JSON.parse(read('facts.json')),
   }
 }
 
@@ -44,7 +32,7 @@ function ref(doc, pointer) {
   return node
 }
 
-const deref = (doc, node) => (node?.$ref ? deref(doc, ref(doc, node.$ref)) : node)
+export const deref = (doc, node) => (node?.$ref ? deref(doc, ref(doc, node.$ref)) : node)
 
 // Peels $ref, a one-branch allOf and a null branch; `name` is the first schema name met.
 function unwrap(doc, schema) {
@@ -277,10 +265,10 @@ function errorsTable(spec) {
   const codes = spec.components?.schemas?.ErrorCode
   if (!codes?.enum) throw new Error('fiatless-v1.yaml has no ErrorCode enum')
   const text = codes['x-enum-descriptions'] ?? {}
-  const missing = codes.enum.filter((c, i) => !(Array.isArray(text) ? text[i] : text[c]))
-  if (missing.length) console.warn(`\n  WARNING  ErrorCode has no x-enum-descriptions for ${missing.join(', ')}.\n`)
-  const rows = codes.enum.map((c, i) => [code(c), (Array.isArray(text) ? text[i] : text[c]) ?? ''])
-  return `${table(rows, ['Code', 'Meaning'])}\n`
+  const meaning = (c, i) => (Array.isArray(text) ? text[i] : text[c])
+  const missing = codes.enum.filter((c, i) => typeof meaning(c, i) !== 'string' || !meaning(c, i).trim())
+  if (missing.length) throw new Error(`ErrorCode has no x-enum-descriptions for ${missing.join(', ')}`)
+  return `${table(codes.enum.map((c, i) => [code(c), meaning(c, i)]), ['Code', 'Meaning'])}\n`
 }
 
 // Event catalog.
@@ -292,10 +280,9 @@ function catalogEvents(catalog) {
     const family = type.split('.')[0]
     if (!FAMILIES[family]) throw new Error(`event ${type}: no page for the event family "${family}"`)
     const op = item.post ?? {}
-    const media = deref(catalog, op.requestBody)?.content?.['application/json']
-    const example = media?.example ?? Object.values(media?.examples ?? {})[0]?.value
+    const { schema, example } = eventBody(catalog, type)
     if (example === undefined) throw new Error(`event ${type} has no example`)
-    const data = unwrap(catalog, objectOf(catalog, media.schema).properties.data).s
+    const data = unwrap(catalog, objectOf(catalog, schema).properties.data).s
     if (!Object.keys(objectOf(catalog, data).properties).length) throw new Error(`event ${type}: data has no properties`)
     if (dataOf.has(family) && JSON.stringify(dataOf.get(family)) !== JSON.stringify(data)) {
       throw new Error(`event ${type}: every ${family}.* event must share one data schema`)

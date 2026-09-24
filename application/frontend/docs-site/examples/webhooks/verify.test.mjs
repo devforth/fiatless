@@ -58,6 +58,12 @@ test('ignores unknown header keys', () => {
   assert.ok(verify(secret, `${header},v0=00,x`, body, now))
 })
 
+test('splits each part at its first =', () => {
+  const trailing = header.replace(/v1=([0-9a-f]+)/, 'v1=$1=00')
+  assert.notEqual(trailing, header)
+  fails('malformed signature', secret, trailing, body, now)
+})
+
 test('rejects a header missing t, w or v1', () => {
   for (const key of ['t', 'w', 'v1']) {
     const stripped = header.split(',').filter((part) => !part.startsWith(`${key}=`)).join(',')

@@ -1,4 +1,4 @@
-// Kept by hand: the page and wording for each family, and the event each state sends.
+// Kept by hand: each family's page and wording. Its events come from the catalog.
 export const FAMILIES = {
   wallet: {
     title: 'Wallet events',
@@ -6,21 +6,13 @@ export const FAMILIES = {
     statuses: 'WalletStatus',
     facts: 'wallet',
     settled: 'active',
-    events: {
-      queued: ['wallet.allocation.requested', 'wallet.allocation.retry_scheduled'],
-      allocating: ['wallet.allocation.started'],
-      active: ['wallet.activated'],
-      failed: ['wallet.allocation.failed'],
-    },
   },
   transaction: {
     title: 'Payment events',
     label: 'Payment',
     statuses: 'TransactionStatus',
-    events: {
-      confirmed: ['transaction.confirmed'],
-      reverted: ['transaction.reverted'],
-    },
+    // No trigger limits a transaction's states, so this return is kept by hand.
+    flips: [['confirmed', 'reverted']],
   },
   withdrawal: {
     title: 'Payout events',
@@ -28,18 +20,16 @@ export const FAMILIES = {
     statuses: 'WithdrawalStatus',
     facts: 'withdrawal',
     settled: 'confirmed',
-    events: {
-      queued: ['withdrawal.queued'],
-      signing: ['withdrawal.signing'],
-      broadcast: ['withdrawal.broadcast'],
-      confirming: ['withdrawal.confirming'],
-      confirmed: ['withdrawal.confirmed'],
-      failed: ['withdrawal.failed'],
-      reconciliation_required: ['withdrawal.reorg_detected'],
-    },
     notes: [['Retries ran out: sent as', 'withdrawal.attempts_exhausted']],
     overlays: { reconciliation_required: 'After a reorg' },
   },
+}
+
+// An event's JSON body in the catalog: its schema and its one example.
+export function eventBody(catalog, type) {
+  const resolve = (node) => (node?.$ref ? resolve(node.$ref.slice(2).split('/').reduce((n, key) => n?.[key], catalog)) : node)
+  const media = resolve(catalog.webhooks?.[type]?.post?.requestBody)?.content?.['application/json']
+  return { schema: media?.schema, example: media?.example ?? Object.values(media?.examples ?? {})[0]?.value }
 }
 
 const isPair = (p) => Array.isArray(p) && p.length === 2 && p.every((s) => typeof s === 'string')
@@ -50,7 +40,7 @@ function factList(facts, key, valid) {
   return value
 }
 
-// States and their order come from the spec enum, finals and back-edges from facts.json, events from the catalog.
+// States come from the spec enum, finals and back-edges from facts.json, events from each example's data.status.
 export function buildRails({ spec, catalog, facts }) {
   const known = new Set(Object.keys(catalog.webhooks ?? {}))
   const rails = {}
@@ -65,12 +55,17 @@ export function buildRails({ spec, catalog, facts }) {
       if (!enumeration.includes(name)) throw new Error(`${family} rail: unknown state ${name}, not in ${f.statuses}`)
       return name
     }
-    for (const [name, events] of Object.entries(f.events)) {
-      state(name)
-      events.forEach(event)
+    const events = {}
+    for (const type of known) {
+      if (!type.startsWith(`${family}.`)) continue
+      const { example } = eventBody(catalog, type)
+      if (example === undefined) throw new Error(`${family} rail: event ${type} has no example in the catalog`)
+      const status = example.data?.status
+      if (status !== undefined) (events[state(status)] ??= []).push(type)
     }
     Object.keys(f.overlays ?? {}).forEach(state)
     const notes = (f.notes ?? []).map(([text, name]) => ({ text, event: event(name) }))
+    const flips = (f.flips ?? []).map(([from, to]) => ({ from: state(from), to: state(to) }))
 
     // Facts may name states the public enum hides; the rail draws public ones only.
     const edges = f.facts
@@ -90,7 +85,7 @@ export function buildRails({ spec, catalog, facts }) {
       name,
       kind: kind(name),
       settled: name === f.settled,
-      events: f.events[name] ?? [],
+      events: events[name] ?? [],
       note: f.overlays?.[name],
     }))
     const steps = states.filter((s) => s.kind === 'step').map((s) => s.name)
@@ -100,7 +95,7 @@ export function buildRails({ spec, catalog, facts }) {
         back.set(to, [...(back.get(to) ?? []), from].sort((a, b) => steps.indexOf(a) - steps.indexOf(b)))
       }
     }
-    rails[family] = { label: f.label, states, back: [...back].map(([to, from]) => ({ to, from })), notes }
+    rails[family] = { label: f.label, states, back: [...back].map(([to, from]) => ({ to, from })), notes, flips }
   }
   return rails
 }

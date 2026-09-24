@@ -38,15 +38,39 @@
   outline-offset: 2px;
 }
 
-/* Weights 400 and 600 only. */
+/* Weights 400 and 600 only. The theme's scoped rules outrank plain selectors, hence !important. */
 .vp-doc a,
+.vp-doc .header-anchor,
+.vp-doc [class*='language-'] > span.lang,
+.vp-doc [class*='language-'] > button.copy.copied::before,
+.vp-code-group .tabs label {
+  font-weight: 400;
+}
+
 .VPNavMenuLink,
 .VPNavBarSearchButton,
-.VPSidebar .VPSidebarItem .text,
+.VPNavBarSearchButton kbd,
+.VPSidebar .VPSidebarItem.level-1 .text,
+.VPDocAsideOutline .content,
 .VPDocAsideOutline .outline-link,
 .VPLocalNav .menu,
-.VPLocalNavOutlineDropdown button {
-  font-weight: 400;
+.VPLocalNavOutlineDropdown button,
+.VPLocalNavOutlineDropdown .top-link,
+.VPLocalSearchBox .title-icon,
+.NotFound .quote,
+.NotFound .link {
+  font-weight: 400 !important;
+}
+
+.VPSkipLink,
+.VPLocalSearchBox .title.main,
+.NotFound .title {
+  font-weight: 600 !important;
+}
+
+/* The 404 title is in sentence case, so it drops the tracking meant for capitals. */
+.NotFound h1.title {
+  letter-spacing: normal;
 }
 
 /* The mark, in the accent colour. */
@@ -184,10 +208,16 @@
   }
 }
 
-/* Tables wrap instead of scrolling; only code scrolls sideways. */
+/* Tables wrap instead of scrolling; only code scrolls sideways. Table and code edges take the stronger line. */
 .vp-doc table {
   display: table;
   width: 100%;
+}
+
+.vp-doc tr,
+.vp-doc th,
+.vp-doc td {
+  border-color: var(--vp-c-border);
 }
 
 .vp-doc tr:nth-child(2n) {
@@ -220,7 +250,7 @@
 
   .vp-doc tr {
     border: 0;
-    border-top: 1px solid var(--vp-c-divider);
+    border-top: 1px solid var(--vp-c-border);
     padding: 0.5rem 0 0.5rem 1rem;
   }
 
@@ -246,12 +276,23 @@
 
 /* Code: raised, a 1 px edge, the console's row look on highlighted lines, copy always shown on touch. */
 .vp-doc div[class*='language-'] {
-  border: 1px solid var(--vp-c-divider);
+  border: 1px solid var(--vp-c-border);
+}
+
+/* A code group is one framed block: its tabs take the same edge, and the block's top edge divides them. */
+.vp-code-group .tabs {
+  border: 1px solid var(--vp-c-border);
+  border-bottom: 0;
+  box-shadow: none;
 }
 
 @media (min-width: 640px) {
   .vp-doc div[class*='language-'] {
     border-radius: var(--fl-radius-block);
+  }
+
+  .vp-code-group .tabs {
+    border-radius: var(--fl-radius-block) var(--fl-radius-block) 0 0;
   }
 }
 
@@ -311,20 +352,28 @@
   border-radius: var(--fl-radius-control);
 }
 
-/* Phones: 16 px gutters. */
-@media (max-width: 639px) {
+/* One column below 960 px: 16 px gutters. */
+@media (max-width: 959px) {
   .VPDoc,
+  .VPNavBar .wrapper,
   .VPLocalNav .menu,
   .VPLocalNavOutlineDropdown > button {
     padding-right: 16px !important;
     padding-left: 16px !important;
   }
+}
 
+/* The menu button's own padding is the right gutter. */
+@media (max-width: 767px) {
   .VPNavBar .wrapper {
-    padding-left: 16px !important;
+    padding-right: 0 !important;
   }
+}
 
-  .vp-doc div[class*='language-'] {
+/* Phones: code runs to the screen edges, code-group tabs included. */
+@media (max-width: 639px) {
+  .vp-doc div[class*='language-'],
+  .vp-code-group .tabs {
     margin-right: -16px;
     margin-left: -16px;
     border-right: 0;

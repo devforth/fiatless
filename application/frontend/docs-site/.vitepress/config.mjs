@@ -74,6 +74,12 @@ export default defineConfig({
     sidebar: { '/api/': reference, '/': guides },
     outline: { level: [2, 3], label: 'On this page' },
     docFooter: { prev: false, next: false },
+    notFound: {
+      title: 'Page not found',
+      quote: 'This page does not exist. Search the docs, or start from the overview.',
+      linkText: 'Go to the overview',
+      linkLabel: 'Go to the overview',
+    },
     search: {
       provider: 'local',
       options: {
