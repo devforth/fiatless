@@ -81,8 +81,9 @@ func treasuryEffectsQuery(scope, extra string) string {
 		             WHERE ours.meta_id = moved.meta_id
 		               AND CASE WHEN moved.namespace = 'eip155' THEN lower(ours.address) ELSE ours.address END
 		                   = effect.address))
-		       -- The pin: a Count credited everything at or below its position.
+		       -- The pin: a Count credited the treasury's side at or below its position, never our other address's.
 		       AND (EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id)
+		            OR effect.address <> moved.treasury_address
 		            OR moved.inclusion_position > COALESCE((
 		                SELECT max(pin.position) FROM treasury_counts pin
 		                 WHERE pin.blockchain_id = effect.blockchain_id AND pin.chain_asset_id = effect.chain_asset_id), -1))

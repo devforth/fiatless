@@ -1026,7 +1026,10 @@ paths:
         `payable` is the most a new payout of the asset can take now: never more
         than the ledger's balance net of every hold, or what the network's payout
         gate admits from the treasury net of the configured fee ceiling and the
-        balance the treasury must keep. It is `0` where no payout lane runs.
+        balance the treasury must keep. The gate's treasury is the reading less
+        what the ledger took from the treasury above it. It is `0` where no
+        payout lane runs, and for a Solana token: its gate pays from the
+        associated token account alone, which no reading records.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1066,7 +1069,11 @@ paths:
 
         Send back the `position` and the `gap` the overview showed as
         `expected_gap`, a `reason`, and the id of the audit event the console
-        recorded for the person. The call is refused with `409` when the reading
+        recorded for the person, a few minutes ago at most, for this network,
+        asset, position and gap. An `expected_gap` of `0` starts the automatic
+        counting of an asset with no gap whose `funding.reason` is
+        `needs_count`: it credits nothing and records no audit event of its
+        own. The call is refused with `409` when the reading
         has moved (`reading_moved`), the position is not settled
         (`not_settled`, with the failing `rule`), the gap changed or was already
         counted (`count_stale`), there is nothing to count
@@ -2921,7 +2928,7 @@ components:
     TreasuryCustody:
       type: object
       additionalProperties: false
-      required: [amount, treasury, deposits, deposits_complete, position, block_hash, read_at, source]
+      required: [amount, treasury, deposits, staked, deposits_complete, position, block_hash, read_at, source]
       properties:
         amount:
           allOf:
@@ -2933,6 +2940,14 @@ components:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
           description: The install's other addresses, by their recorded movements at `position`.
+        staked:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: |
+            What the treasury holds staked at `position`, such as TRX frozen or
+            still unfreezing. Shown apart: never in `amount` or the gap. Null
+            when the reading has none.
         deposits_complete:
           type: boolean
           description: False while a customer address's history is still being read.
@@ -3011,9 +3026,13 @@ components:
           minimum: 0
           description: The reading's position, as the overview showed it.
         expected_gap:
-          allOf:
+          anyOf:
             - $ref: '#/components/schemas/PositiveExactAmountString'
-          description: The gap the overview showed; a different gap refuses the Count.
+            - type: string
+              const: '0'
+          description: |
+            The gap the overview showed; a different gap refuses the Count. `0`
+            starts counting an asset with no gap that waits for its first Count.
         reason:
           type: string
           minLength: 1
@@ -3063,13 +3082,15 @@ components:
         gap:
           allOf:
             - $ref: '#/components/schemas/ExactAmountString'
-          description: What the adjustment credited.
+          description: What the adjustment credited; `0` for a Count that started counting.
         posting_id:
-          type: string
+          type: [string, 'null']
           format: uuid
+          description: The adjustment that credited `gap`; null when `gap` is `0`.
         audit_event_id:
-          type: string
+          type: [string, 'null']
           format: uuid
+          description: The Count's own audit event; null when `gap` is `0`.
         console_audit_event_id:
           type: string
           format: uuid

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fiatless/internal/apiauth"
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
@@ -103,21 +104,26 @@ func TestTheSchemaGuardsCustodyAndCounts(t *testing.T) {
 	if got := f.evaluation(t, f.assetID); got.Evaluated {
 		t.Fatal("a balance written by hand kept the evaluation of the old one")
 	}
+	for _, staked := range []string{"-1", "NaN", "Infinity"} {
+		err := f.db.Exec(`UPDATE treasury_custody SET staked_balance = ?::numeric WHERE blockchain_id = ?`,
+			staked, f.blockchainID).Error
+		testutil.RequireRefusal(t, err, "23514", "ck_treasury_custody_staked", "stake "+staked)
+	}
 
 	f.readTreasury(t, f.assetID, 60, "7")
 	count, err := f.countTreasury(t, f.assetID, 60, "7")
 	if err != nil {
 		t.Fatalf("count: %v", err)
 	}
-	insert := func(position int64, posting, audit uuid.UUID, gap string) error {
+	insert := func(position int64, posting, audit any, gap string) error {
 		return f.db.Exec(`
 			INSERT INTO treasury_counts (
 				blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id,
 				audit_event_id, console_audit_event_id, reason, created_by
 			) VALUES (?, ?, ?, ?::numeric + 1, 1, ?::numeric, ?, ?, ?, 'again', 'owner@example.test')`,
-			f.blockchainID, f.assetID, position, gap, gap, posting, audit, f.consoleAudit(t)).Error
+			f.blockchainID, f.assetID, position, gap, gap, posting, audit, f.consoleAudit(t, f.assetID, position, gap)).Error
 	}
-	assertPostgresRefusal(t, insert(55, count.PostingID, count.AuditEventID, "7"), "55000", "is not above the pin")
+	assertPostgresRefusal(t, insert(55, *count.PostingID, *count.AuditEventID, "7"), "55000", "is not above the pin")
 	// Another adjustment with its own audit event: only its amount differs from the gap.
 	other, otherAudit := uuid.New(), uuid.New()
 	mustExec(t, f.db, `
@@ -131,8 +137,18 @@ func TestTheSchemaGuardsCustodyAndCounts(t *testing.T) {
 		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 3, '3', 'adjustment',
 		         'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
 		    FROM project_asset_postings WHERE id = ?`,
-		other, otherAudit, count.PostingID)
+		other, otherAudit, *count.PostingID)
 	assertPostgresRefusal(t, insert(70, other, otherAudit, "2"), "23514", "must be the adjustment that credits its gap")
+	assertPostgresRefusal(t, insert(75, nil, nil, "2"), "23514", "must be the adjustment that credits its gap")
+	testutil.RequireRefusal(t, insert(76, nil, nil, "-1"), "23514", "ck_treasury_counts_amounts", "a negative count")
+	// A Count of zero credits nothing: no adjustment and no audit event of its own.
+	testutil.RequireRefusal(t, insert(80, other, nil, "0"), "23514", "ck_treasury_counts_amounts",
+		"a count of zero with an adjustment")
+	testutil.RequireRefusal(t, insert(80, nil, otherAudit, "0"), "23514", "ck_treasury_counts_amounts",
+		"a count of zero with an audit event")
+	if err := insert(80, nil, nil, "0"); err != nil {
+		t.Fatalf("a count of zero: %v", err)
+	}
 	err = f.db.Exec(`UPDATE treasury_counts SET reason = 'edited' WHERE id = ?`, count.ID).Error
 	assertPostgresRefusal(t, err, "55000", "treasury counts are evidence and never change")
 	err = f.db.Exec(`DELETE FROM treasury_counts WHERE id = ?`, count.ID).Error
@@ -337,6 +353,149 @@ func TestThePayableHoldsBackAPayoutInFlight(t *testing.T) {
 	// The ledger's 1000 less the same 3.6 held, less the fee.
 	if body := string(getTreasury(t, handler)); !strings.Contains(body, `"payable":"995.3"`) {
 		t.Fatalf("overview = %s, want 995.3 payable", body)
+	}
+}
+
+// Owner answer 5: staked TRX is shown apart. It is never in custody's amount or the gap, and a change of it alone
+// keeps the reading's evaluation.
+func TestStakedMoneyIsShownApart(t *testing.T) {
+	f := seedTreasuryNetwork(t, tronTreasury)
+	record := func(position int64, staked string) error {
+		t.Helper()
+		f.block(t, position)
+		return treasurycustody.Record(t.Context(), f.db, treasurycustody.Reading{
+			BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: position, BlockHash: f.blockHash(position),
+			Source: treasurycustody.SourceNode, TreasuryBalance: "40", StakedBalance: staked,
+		})
+	}
+	handler := publicapi.NewTreasuryHandler(f.db, nil, PostingPaths())
+	if err := record(50, "3562.000000"); err != nil {
+		t.Fatalf("record the reading: %v", err)
+	}
+	f.evaluate(t)
+	native, _ := json.Marshal(overviewAsset(t, handler, f.assetID))
+	if !strings.Contains(string(native), `"staked":"3562"`) || !strings.Contains(string(native), `"amount":"40"`) ||
+		!strings.Contains(string(native), `"gap":"40"`) {
+		t.Fatalf("asset = %s, want the 3562 staked apart from the 40 of custody and gap", native)
+	}
+	if err := record(50, "3000"); err != nil {
+		t.Fatalf("record the reading: %v", err)
+	}
+	if got := f.evaluation(t, f.assetID); !got.Evaluated {
+		t.Fatal("a change of the staked amount alone dropped the reading's evaluation")
+	}
+	if got, _ := json.Marshal(overviewAsset(t, handler, f.assetID).Custody); !strings.Contains(string(got), `"staked":"3000"`) {
+		t.Fatalf("custody = %s, want the newer 3000 staked", got)
+	}
+	if err := record(51, ""); err != nil {
+		t.Fatalf("record the reading: %v", err)
+	}
+	if got := overviewAsset(t, handler, f.assetID).Custody.Staked; got != nil {
+		t.Fatalf("staked = %s, want unknown when the reading has none", *got)
+	}
+	for _, staked := range []string{"-1", "1.0000001", "3 TRX"} {
+		if err := record(52, staked); !errors.Is(err, treasurycustody.ErrInvalidReading) {
+			t.Errorf("recording %q staked = %v, want an invalid reading", staked, err)
+		}
+	}
+}
+
+// The overview's entry for asset.
+func overviewAsset(t *testing.T, handler *publicapi.TreasuryHandler, asset uuid.UUID) treasurycustody.AssetOverview {
+	t.Helper()
+	body := getTreasury(t, handler)
+	var overview struct {
+		Networks []treasurycustody.NetworkOverview `json:"networks"`
+	}
+	if err := json.Unmarshal(body, &overview); err != nil {
+		t.Fatal(err)
+	}
+	for _, network := range overview.Networks {
+		for _, entry := range network.Assets {
+			if entry.AssetID == asset {
+				return entry
+			}
+		}
+	}
+	t.Fatalf("overview = %s, want asset %s", body, asset)
+	return treasurycustody.AssetOverview{}
+}
+
+// The checker's P3: the gates read the chain now. A payout that landed above the reading has left the treasury, so
+// the payable leaves it out; a credit above the reading waits for the reading that shows it.
+func TestThePayableLeavesOutWhatLeftTheTreasuryAfterItsReading(t *testing.T) {
+	f := treasuryOnLane(t, seedSettledTronWithdrawal(t))
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		handler := publicapi.NewTreasuryHandler(runtime, map[uuid.UUID]treasurycustody.PayoutCeiling{
+			f.blockchainID: {Fee: bigInt(1_100_000), TokenFee: bigInt(1_100_000), LedgerFee: bigInt(1_100_000)},
+		}, PostingPaths())
+		// Below the settled 2.5 payout and its 0.42 fee, which landed at 42.
+		f.readTreasury(t, f.assetID, 41, "20")
+		if got := overviewAsset(t, handler, f.assetID).Payable; got != "15.98" {
+			t.Fatalf("payable = %s, want 20 less the 2.92 paid at 42, less the next payout's 1.1 fee", got)
+		}
+		// A reading at the payout's own block already shows it gone.
+		if err := treasurycustody.Record(t.Context(), f.db, treasurycustody.Reading{
+			BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: 42, BlockHash: strings.Repeat("5b", 32),
+			Source: treasurycustody.SourceNode, TreasuryBalance: "17.08",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := overviewAsset(t, handler, f.assetID).Payable; got != "15.98" {
+			t.Fatalf("payable = %s, want the reading at the payout's block less the fee alone", got)
+		}
+		f.readTreasury(t, f.assetID, 60, "17.08")
+		if got := overviewAsset(t, handler, f.assetID).Payable; got != "15.98" {
+			t.Fatalf("payable = %s, want the reading past the payout less the fee", got)
+		}
+		credit, _ := f.record(t, treasuryTransaction{position: 70, effects: []treasuryEffect{
+			{address: f.network.treasury, amount: "5"},
+		}})
+		f.postAsOurs(t, credit)
+		if got := overviewAsset(t, handler, f.assetID).Payable; got != "15.98" {
+			t.Fatalf("payable = %s, want a credit above the reading left out until a reading shows it", got)
+		}
+	})
+}
+
+// Solana's gate pays an SPL token from the treasury's associated token account alone, which no reading records;
+// custody sums every token account the treasury owns. So nothing is payable, rather than more than the gate sends.
+func TestNoSPLIsPayableWhileItsTokenAccountIsUnread(t *testing.T) {
+	f := seedTreasuryNetwork(t, solanaTreasury)
+	mint := "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+	spl := provisioning.DeriveCanonicalAssetID(f.blockchainID, "solana:spl:"+mint)
+	mustExec(t, f.db, `
+		INSERT INTO chain_assets (
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
+		) VALUES (?, ?, ?, ?, 'solana_spl', 'atomic_integer', 6, jsonb_build_object('mint', ?::text), 1)`,
+		spl, f.blockchainID, f.coinID, "solana:spl:"+mint, mint)
+	for asset, amount := range map[uuid.UUID]string{f.assetID: "1", spl: "3"} {
+		audit := uuid.New()
+		mustExec(t, f.db, `
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+			VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', ?, clock_timestamp())`,
+			audit, asset.String())
+		mustExec(t, f.db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+			uuid.New(), f.blockchainID, asset)
+		mustExec(t, f.db, `
+			INSERT INTO project_asset_postings (
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+				role, source_type, audit_event_id, created_by, effective_at
+			) SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'credit', ?::numeric, ?,
+			         'adjustment', 'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
+			    FROM project_asset_accounts AS account WHERE account.chain_asset_id = ?`,
+			uuid.New(), amount, amount, audit, asset)
+	}
+	f.readTreasury(t, f.assetID, 50, "1")
+	f.readTreasury(t, spl, 50, "5")
+	handler := publicapi.NewTreasuryHandler(f.db, map[uuid.UUID]treasurycustody.PayoutCeiling{f.blockchainID: {
+		Fee: bigInt(5_000), TokenFee: bigInt(5_000 + 2_039_280), LedgerFee: bigInt(5_000), Floor: bigInt(890_880),
+	}}, PostingPaths())
+	if got := overviewAsset(t, handler, f.assetID).Payable; got != "0.99910412" {
+		t.Fatalf("SOL payable = %s, want 1 less its rent-exempt minimum and the fee", got)
+	}
+	if got := overviewAsset(t, handler, spl).Payable; got != "0" {
+		t.Fatalf("SPL payable = %s, want nothing while its associated token account is unread", got)
 	}
 }
 
@@ -688,10 +847,12 @@ func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 		{address: f.network.treasury, amount: "2"},
 	}})
 	f.readTreasury(t, f.assetID, 50, "5")
-	body := func(position int64, gap string) string {
+	bodyOf := func(asset uuid.UUID, position int64, gap string) string {
 		return fmt.Sprintf(`{"network_id":%q,"chain_asset_id":%q,"position":%d,"expected_gap":%q,`+
-			`"reason":"topped up","console_audit_event_id":%q}`, f.blockchainID, f.assetID, position, gap, f.consoleAudit(t))
+			`"reason":"topped up","console_audit_event_id":%q}`, f.blockchainID, asset, position, gap,
+			f.consoleAudit(t, asset, position, gap))
 	}
+	body := func(position int64, gap string) string { return bodyOf(f.assetID, position, gap) }
 	response := postCount(t, handler, body(50, "5"))
 	if response.Code != http.StatusConflict ||
 		!strings.Contains(response.Body.String(), `"code":"not_settled"`) ||
@@ -717,11 +878,10 @@ func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 	}
 	if response = postCount(t, handler, body(70, "-1")); response.Code != http.StatusBadRequest ||
 		!strings.Contains(response.Body.String(), `"code":"invalid_request"`) {
-		t.Fatalf("status %d %s, want 400 for a gap that is not positive", response.Code, response.Body.String())
+		t.Fatalf("status %d %s, want 400 for a negative gap", response.Code, response.Body.String())
 	}
 	requireTheSpec(t, "/treasury/counts", "post", "400", response.Body.Bytes())
-	missing := strings.Replace(body(70, "5"), f.assetID.String(), uuid.NewString(), 1)
-	if response = postCount(t, handler, missing); response.Code != http.StatusNotFound {
+	if response = postCount(t, handler, bodyOf(uuid.New(), 70, "5")); response.Code != http.StatusNotFound {
 		t.Fatalf("status %d %s, want 404 for an asset the network does not hold", response.Code, response.Body.String())
 	}
 	requireTheSpec(t, "/treasury/counts", "post", "404", response.Body.Bytes())

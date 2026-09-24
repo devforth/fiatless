@@ -2,7 +2,12 @@ package confirmationworker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,14 +22,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// The console's row for the person, written before its door calls the Count.
-func (f *treasuryFixture) consoleAudit(t *testing.T) uuid.UUID {
+// The console's row for the person, as its door writes it before calling the Count.
+func (f *treasuryFixture) consoleAudit(t *testing.T, asset uuid.UUID, position int64, gap string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 		VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.treasury.count', 'chain_asset', ?,
-		        clock_timestamp())`, id, f.assetID.String())
+		        jsonb_build_object('network_id', ?::text, 'position', ?::bigint, 'expected_gap', ?::text,
+		                           'reason', 'topped up from the exchange'),
+		        clock_timestamp())`, id, asset.String(), f.blockchainID.String(), position, gap)
 	return id
 }
 
@@ -44,7 +51,8 @@ func (f *treasuryFixture) countRequest(t *testing.T, asset uuid.UUID, position i
 	t.Helper()
 	return ops.CountRequest{
 		NetworkID: f.blockchainID, ChainAssetID: asset, Position: position, ExpectedGap: gap,
-		Reason: "topped up from the exchange", ConsoleAuditEventID: f.consoleAudit(t), Operator: "operator:test",
+		Reason: "topped up from the exchange", ConsoleAuditEventID: f.consoleAudit(t, asset, position, gap),
+		Operator: "operator:test",
 	}
 }
 
@@ -265,11 +273,203 @@ func TestTheCountRefusesWhatItCannotCount(t *testing.T) {
 		if _, err := ops.CountTreasury(t.Context(), f.db, request, PostingPaths()); err != nil {
 			t.Fatalf("count: %v", err)
 		}
-		f.readTreasury(t, f.assetID, 60, "6")
-		replayed := request
-		replayed.Position, replayed.ExpectedGap = 60, "1"
-		if _, err := ops.CountTreasury(t.Context(), f.db, replayed, PostingPaths()); !errors.Is(err, ops.ErrInvalidCount) {
+		// The same request again: past its row it would meet count_stale.
+		if _, err := ops.CountTreasury(t.Context(), f.db, request, PostingPaths()); !errors.Is(err, ops.ErrInvalidCount) {
 			t.Fatalf("count backed by a spent row = %v, want invalid", err)
+		}
+	})
+	t.Run("zero on an asset that is not waiting for its first Count", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.readTreasury(t, f.assetID, 50, "0")
+		_, err := f.countTreasury(t, f.assetID, 50, "0")
+		requireCountRefusal(t, err, ops.CountNothingToCount, "")
+	})
+	t.Run("zero where there is a gap", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, evmTreasury)
+		f.readTreasury(t, f.assetID, 50, "1")
+		_, err := f.countTreasury(t, f.assetID, 50, "0")
+		requireCountRefusal(t, err, ops.CountStale, "")
+	})
+}
+
+// The checker's P2: a key holder cannot put a Count on a console user through another row of theirs. The row must be
+// the console's record of this very Count, a few minutes old at most.
+func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
+	f := seedTreasuryNetwork(t, legacyTreasury)
+	f.readTreasury(t, f.assetID, 50, "5")
+	type row struct {
+		action, target, network string
+		position                int64
+		gap, age                string
+	}
+	write := func(r row) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		mustExec(t, f.db, `
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
+			VALUES (?, 'admin_user', 'another@example.test', ?, 'chain_asset', ?,
+			        jsonb_build_object('network_id', ?::text, 'position', ?::bigint, 'expected_gap', ?::text,
+			                           'reason', 'topped up'),
+			        clock_timestamp() - ?::interval)`, id, r.action, r.target, r.network, r.position, r.gap, r.age)
+		return id
+	}
+	count := func(audit uuid.UUID) (ops.TreasuryCount, error) {
+		return ops.CountTreasury(t.Context(), f.db, ops.CountRequest{
+			NetworkID: f.blockchainID, ChainAssetID: f.assetID, Position: 50, ExpectedGap: "5",
+			Reason: "topped up", ConsoleAuditEventID: audit, Operator: "operator:test",
+		}, PostingPaths())
+	}
+	this := row{"admin_console.treasury.count", f.assetID.String(), f.blockchainID.String(), 50, "5", "0 seconds"}
+	monthOld := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'admin_user', 'another@example.test', 'admin_console.sweeps.run', 'blockchain', ?,
+		        clock_timestamp() - interval '30 days')`, monthOld, f.blockchainID.String())
+	for _, test := range []struct {
+		name  string
+		audit uuid.UUID
+	}{
+		{"a month-old sweep run", monthOld},
+		{"another console action", write(row{"admin_console.sweeps.run", this.target, this.network, 50, "5", this.age})},
+		{"another asset", write(row{this.action, uuid.NewString(), this.network, 50, "5", this.age})},
+		{"another network", write(row{this.action, this.target, uuid.NewString(), 50, "5", this.age})},
+		{"another position", write(row{this.action, this.target, this.network, 49, "5", this.age})},
+		{"another gap", write(row{this.action, this.target, this.network, 50, "4", this.age})},
+		{"older than a few minutes", write(row{this.action, this.target, this.network, 50, "5", "10 minutes"})},
+		{"stamped ahead of the database clock", write(row{this.action, this.target, this.network, 50, "5", "-10 minutes"})},
+	} {
+		if _, err := count(test.audit); !errors.Is(err, ops.ErrInvalidCount) {
+			t.Errorf("a count backed by %s = %v, want invalid", test.name, err)
+		}
+	}
+	if got := f.adjustments(t, f.assetID); len(got) != 0 {
+		t.Fatalf("adjustments = %q, want none from a row that is not this Count's", got)
+	}
+	counted, err := count(write(this))
+	if err != nil {
+		t.Fatalf("count backed by its own row: %v", err)
+	}
+	if counted.CreatedBy != "another@example.test" {
+		t.Fatalf("created_by = %q, want the person the row names", counted.CreatedBy)
+	}
+}
+
+// The checker's P4: an EVM treasury the ledger already counts in full has no gap to credit, so its first Count is
+// a start: no adjustment and no audit event of its own, only the pin and the gate. Outside spends then post.
+func TestAZeroGapStartsEVMCounting(t *testing.T) {
+	f := seedTreasuryNetwork(t, evmTreasury)
+	swept, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "1"},
+	}})
+	f.postAsOurs(t, swept)
+	f.readTreasury(t, f.assetID, 50, "1")
+	f.requireIdle(t)
+	f.requireReason(t, f.assetID, "needs_count")
+	if body := string(getTreasury(t, publicapi.NewTreasuryHandler(f.db, nil, PostingPaths()))); !strings.Contains(
+		body, `"gap_state":"none"`) {
+		t.Fatalf("overview = %s, want no gap", body)
+	}
+
+	request := fmt.Sprintf(`{"network_id":%q,"chain_asset_id":%q,"position":50,"expected_gap":"0",`+
+		`"reason":"start counting","console_audit_event_id":%q}`,
+		f.blockchainID, f.assetID, f.consoleAudit(t, f.assetID, 50, "0"))
+	var response *httptest.ResponseRecorder
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		response = postCount(t, publicapi.NewTreasuryHandler(runtime, nil, PostingPaths()), request)
+	})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status %d %s, want 201", response.Code, response.Body.String())
+	}
+	requireTheSpec(t, "/treasury/counts", "post", "201", response.Body.Bytes())
+	var started map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	if started["gap"] != "0" || started["counted"] != "1" || started["posting_id"] != nil || started["audit_event_id"] != nil {
+		t.Fatalf("start = %s, want a gap of 0 with no adjustment and no audit event", response.Body.String())
+	}
+	if position, opened := f.gate(t, f.assetID); !opened || position != 50 {
+		t.Fatalf("gate = %d/%t, want the start to open it at 50", position, opened)
+	}
+	if status := f.status(t, f.assetID); !status.Counted || status.Reason != nil {
+		t.Fatalf("status = %+v, want counted since the start", status)
+	}
+	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(1)) {
+		t.Fatalf("balance = %s, want the swept 1 alone", got)
+	}
+	payouts := publicapi.NewTreasuryHandler(f.db, map[uuid.UUID]treasurycustody.PayoutCeiling{f.blockchainID: {
+		Fee: bigInt(1_000_000_000_000_000), TokenFee: bigInt(1_000_000_000_000_000), LedgerFee: bigInt(1),
+	}}, PostingPaths())
+	if got := overviewAsset(t, payouts, f.assetID).Payable; got != "0.999" {
+		t.Fatalf("payable = %s, want the 1 read less the 0.001 fee ceiling", got)
+	}
+
+	spend, _ := f.record(t, treasuryTransaction{position: 60, pending: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "-0.4"},
+		{address: f.network.treasury, amount: "-0.000021", fee: true},
+	}})
+	f.drain(t)
+	if got := f.posted(t, spend); len(got) != 2 {
+		t.Fatalf("postings of the outside spend = %q, want its debit and its fee", got)
+	}
+	if incidents := f.incidents(t); len(incidents) != 1 || incidents[0].TransactionID != spend {
+		t.Fatalf("incidents = %+v, want the outside spend raised", incidents)
+	}
+	if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("0.599979")) {
+		t.Fatalf("balance = %s, want 1 less the 0.400021 spent", got)
+	}
+	if got := overviewAsset(t, payouts, f.assetID).Payable; got != "0.598979" {
+		t.Fatalf("payable = %s, want the 1 read less the 0.400021 spent above it and the fee ceiling", got)
+	}
+}
+
+// The checker's P1 and P1b: the pin leaves the treasury's side to the Count, not the debit of our other address.
+// Hidden below the pin, that debit never posts, and the ledger counts the money it moved twice.
+func TestThePinLeavesOurOtherAddressesDebitToTheBranch(t *testing.T) {
+	t.Run("EVM before its first Count", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, evmTreasury)
+		f.track(t, 10, "2")
+		recovery, _ := f.record(t, treasuryTransaction{position: 30, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-2"}, {address: f.network.treasury, amount: "2"},
+		}})
+		f.drain(t)
+		f.readTreasury(t, f.assetID, 50, "2")
+		if _, err := f.countTreasury(t, f.assetID, 50, "2"); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		f.drain(t)
+		if got, want := f.posted(t, recovery), []string{f.network.ours + " debit 2"}; !slices.Equal(got, want) {
+			t.Fatalf("postings of the move = %q, want our address's debit alone %q", got, want)
+		}
+		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(held) || !held.Equal(decimal.NewFromInt(2)) {
+			t.Fatalf("the ledger reads %s against %s held, want exactly the 2 held", got, held)
+		}
+	})
+	t.Run("Tron, its tracking posted late and a Count before the late claim", func(t *testing.T) {
+		f := seedTreasuryNetwork(t, tronTreasury)
+		f.completeHistory(t, 1, f.assetID)
+		f.drain(t)
+		recovery, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-4.99"}, {address: f.network.treasury, amount: "4.99"},
+			{address: f.network.ours, amount: "-0.01", fee: true},
+		}})
+		f.drain(t)
+		// The money it moved, posted only now, as a late sweep link posts it.
+		f.track(t, 10, "5")
+		// The reading also finds 6 that no history showed.
+		f.readTreasury(t, f.assetID, 50, "10.99")
+		if _, err := f.countTreasury(t, f.assetID, 50, "6"); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		f.drain(t)
+		if got, want := f.posted(t, recovery), []string{
+			f.network.ours + " debit 4.99", f.network.treasury + " credit 4.99", f.network.ours + " debit 0.01",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("postings of the move = %q, want both sides %q", got, want)
+		}
+		// The treasury's 10.99, and nothing left at our address.
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("10.99")) {
+			t.Fatalf("the ledger reads %s, want the 10.99 on chain", got)
 		}
 	})
 }
@@ -451,7 +651,7 @@ func TestTheCustodyAndTheCountRunAsTheRuntimeRole(t *testing.T) {
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := treasurycustody.Record(t.Context(), runtime, treasurycustody.Reading{
 			BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Position: 50, BlockHash: f.blockHash(50),
-			Source: treasurycustody.SourceNode, TreasuryBalance: "8",
+			Source: treasurycustody.SourceNode, TreasuryBalance: "8", StakedBalance: "3",
 		}); err != nil {
 			t.Fatalf("record as the runtime role: %v", err)
 		}
@@ -543,7 +743,7 @@ func TestTheBranchWaitsForACountAndReadsItsPin(t *testing.T) {
 	if err := treasurycustody.LockExclusive(held, f.blockchainID); err != nil {
 		t.Fatal(err)
 	}
-	auditID, consoleID := uuid.New(), f.consoleAudit(t)
+	auditID, consoleID := uuid.New(), f.consoleAudit(t, f.assetID, 70, "5")
 	for _, statement := range []string{
 		`INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 		 VALUES (@audit, 'admin_user', 'operator:test', 'treasury.count', 'chain_asset', 'x', clock_timestamp())`,

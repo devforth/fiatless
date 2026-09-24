@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -51,24 +52,26 @@ type CountRequest struct {
 }
 
 type TreasuryCount struct {
-	ID                  uuid.UUID `gorm:"column:id" json:"id"`
-	NetworkID           uuid.UUID `gorm:"column:blockchain_id" json:"network_id"`
-	ChainAssetID        uuid.UUID `gorm:"column:chain_asset_id" json:"chain_asset_id"`
-	Position            int64     `gorm:"column:position" json:"position"`
-	BlockHash           *string   `gorm:"column:block_hash" json:"block_hash"`
-	TreasuryCustody     string    `gorm:"column:treasury_custody" json:"treasury_custody"`
-	Counted             string    `gorm:"column:counted" json:"counted"`
-	Gap                 string    `gorm:"column:gap" json:"gap"`
-	PostingID           uuid.UUID `gorm:"column:posting_id" json:"posting_id"`
-	AuditEventID        uuid.UUID `gorm:"column:audit_event_id" json:"audit_event_id"`
-	ConsoleAuditEventID uuid.UUID `gorm:"column:console_audit_event_id" json:"console_audit_event_id"`
-	Reason              string    `gorm:"column:reason" json:"reason"`
-	CreatedBy           string    `gorm:"column:created_by" json:"created_by"`
-	CreatedAt           time.Time `gorm:"column:created_at" json:"created_at"`
+	ID              uuid.UUID `gorm:"column:id" json:"id"`
+	NetworkID       uuid.UUID `gorm:"column:blockchain_id" json:"network_id"`
+	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id" json:"chain_asset_id"`
+	Position        int64     `gorm:"column:position" json:"position"`
+	BlockHash       *string   `gorm:"column:block_hash" json:"block_hash"`
+	TreasuryCustody string    `gorm:"column:treasury_custody" json:"treasury_custody"`
+	Counted         string    `gorm:"column:counted" json:"counted"`
+	Gap             string    `gorm:"column:gap" json:"gap"`
+	// Nil for a Count of zero, which credits nothing.
+	PostingID           *uuid.UUID `gorm:"column:posting_id" json:"posting_id"`
+	AuditEventID        *uuid.UUID `gorm:"column:audit_event_id" json:"audit_event_id"`
+	ConsoleAuditEventID uuid.UUID  `gorm:"column:console_audit_event_id" json:"console_audit_event_id"`
+	Reason              string     `gorm:"column:reason" json:"reason"`
+	CreatedBy           string     `gorm:"column:created_by" json:"created_by"`
+	CreatedAt           time.Time  `gorm:"column:created_at" json:"created_at"`
 }
 
 // Credits a settled positive treasury gap as one operator_adjustment, pinned at the reading's position so the
 // treasury branch never posts what it counted. One transaction, under the lock the branch and catch-up take.
+// A gap of zero on an asset waiting for its first Count starts its counting: the pin and the gate, nothing credited.
 func CountTreasury(
 	ctx context.Context, db *gorm.DB, request CountRequest, paths treasurycustody.Paths,
 ) (TreasuryCount, error) {
@@ -82,8 +85,8 @@ func CountTreasury(
 		return TreasuryCount{}, fmt.Errorf("%w: reason must be 1 to 200 printable characters", ErrInvalidCount)
 	}
 	expected, err := ledger.ParseExactAmount(strings.TrimSpace(request.ExpectedGap))
-	if err != nil || expected.Coefficient().Sign() <= 0 {
-		return TreasuryCount{}, fmt.Errorf("%w: expected_gap must be a positive exact amount", ErrInvalidCount)
+	if err != nil || expected.Coefficient().Sign() < 0 {
+		return TreasuryCount{}, fmt.Errorf("%w: expected_gap must be a non-negative exact amount", ErrInvalidCount)
 	}
 
 	var count TreasuryCount
@@ -91,7 +94,7 @@ func CountTreasury(
 		if err := treasurycustody.LockExclusive(tx, request.NetworkID); err != nil {
 			return err
 		}
-		person, err := consoleAuditActor(tx, request.ConsoleAuditEventID)
+		person, err := consoleAuditActor(tx, request, expected)
 		if err != nil {
 			return err
 		}
@@ -161,36 +164,50 @@ func CountTreasury(
 		if err != nil {
 			return fmt.Errorf("compute the treasury gap: %w", err)
 		}
+		start := false
+		if gap.IsZero() && expected.IsZero() {
+			if err := tx.Raw(`
+				SELECT EXISTS (
+				    SELECT 1 FROM treasury_funding_status
+				     WHERE blockchain_id = ? AND chain_asset_id = ? AND reason = 'needs_count')`,
+				request.NetworkID, request.ChainAssetID).Row().Scan(&start); err != nil {
+				return fmt.Errorf("read the treasury's funding status: %w", err)
+			}
+		}
 		switch {
 		case gap.Coefficient().Sign() < 0:
 			return &CountRefusal{Code: CountNegativeGap, Message: fmt.Sprintf(
 				"the ledger counts %s more than the treasury holds; this is an alarm, not a count", gap.Abs())}
-		case gap.IsZero():
+		case gap.IsZero() && !start:
 			return &CountRefusal{Code: CountNothingToCount, Message: "the ledger already counts what the treasury holds"}
 		case gap.Cmp(expected) != 0:
 			return &CountRefusal{Code: CountStale, Message: fmt.Sprintf(
 				"the gap is now %s, not %s; review it again", gap, expected)}
 		}
 
-		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator:   operator,
-			Action:     "treasury.count",
-			TargetType: "chain_asset",
-			TargetID:   request.ChainAssetID.String(),
-			Before:     map[string]any{"treasury_counted": evaluation.TreasuryCounted.String()},
-			After:      map[string]any{"treasury_counted": custody.String()},
-			Metadata: map[string]any{
-				"reason": reason, "blockchain_id": request.NetworkID.String(), "position": reading.Position,
-				"block_hash": reading.BlockHash, "treasury_custody": custody.String(), "gap": gap.String(),
-				"console_audit_event_id": request.ConsoleAuditEventID.String(), "counted_by": person,
-			},
-		})
-		if err != nil {
-			return err
-		}
-		postingID, err := creditAdjustment(tx, request.NetworkID, request.ChainAssetID, gap, auditID, person, reason)
-		if err != nil {
-			return err
+		var auditID, postingID *uuid.UUID
+		if !start {
+			audit, err := recordAuditTx(tx, auditEntry{
+				Operator:   operator,
+				Action:     "treasury.count",
+				TargetType: "chain_asset",
+				TargetID:   request.ChainAssetID.String(),
+				Before:     map[string]any{"treasury_counted": evaluation.TreasuryCounted.String()},
+				After:      map[string]any{"treasury_counted": custody.String()},
+				Metadata: map[string]any{
+					"reason": reason, "blockchain_id": request.NetworkID.String(), "position": reading.Position,
+					"block_hash": reading.BlockHash, "treasury_custody": custody.String(), "gap": gap.String(),
+					"console_audit_event_id": request.ConsoleAuditEventID.String(), "counted_by": person,
+				},
+			})
+			if err != nil {
+				return err
+			}
+			posting, err := creditAdjustment(tx, request.NetworkID, request.ChainAssetID, gap, audit, person, reason)
+			if err != nil {
+				return err
+			}
+			auditID, postingID = &audit, &posting
 		}
 		if err := tx.Raw(`
 			INSERT INTO treasury_counts (
@@ -221,27 +238,41 @@ func CountTreasury(
 	return count, nil
 }
 
-// The console writes the row as fiatless_admin, which the database confines to admin_console.* actions.
-func consoleAuditActor(tx *gorm.DB, id uuid.UUID) (string, error) {
+// The console's door writes this row as fiatless_admin, stamped by the database, right before it calls: the row
+// must record this very Count, or any key holder could put a Count on a console user.
+func consoleAuditActor(tx *gorm.DB, request CountRequest, expected ledger.ExactAmount) (string, error) {
+	id := request.ConsoleAuditEventID
 	var audit struct {
-		ActorType string `gorm:"column:actor_type"`
-		ActorID   string `gorm:"column:actor_id"`
-		Action    string `gorm:"column:action"`
-		Used      bool   `gorm:"column:used"`
+		ActorType, ActorID, Action, TargetID string
+		Network, Position, Gap               sql.NullString
+		Fresh, Used                          bool
 	}
 	err := tx.Raw(`
-		SELECT audit.actor_type, audit.actor_id, audit.action,
-		       EXISTS (SELECT 1 FROM treasury_counts WHERE console_audit_event_id = audit.id) AS used
+		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id,
+		       audit.after_state ->> 'network_id', audit.after_state ->> 'position',
+		       audit.after_state ->> 'expected_gap',
+		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp(),
+		       EXISTS (SELECT 1 FROM treasury_counts WHERE console_audit_event_id = audit.id)
 		  FROM audit_events AS audit WHERE audit.id = ?`, id).
-		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.Used)
+		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID,
+		&audit.Network, &audit.Position, &audit.Gap, &audit.Fresh, &audit.Used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidCount, id)
 	}
 	if err != nil {
 		return "", fmt.Errorf("read the console audit event: %w", err)
 	}
-	if audit.ActorType != "admin_user" || !strings.HasPrefix(audit.Action, "admin_console.") {
-		return "", fmt.Errorf("%w: audit event %s is not a console operator's action", ErrInvalidCount, id)
+	if audit.ActorType != "admin_user" || audit.Action != "admin_console.treasury.count" {
+		return "", fmt.Errorf("%w: audit event %s is not a console operator's count", ErrInvalidCount, id)
+	}
+	network, _ := uuid.Parse(audit.Network.String)
+	gap, gapErr := ledger.ParseExactAmount(audit.Gap.String)
+	if !strings.EqualFold(audit.TargetID, request.ChainAssetID.String()) || network != request.NetworkID ||
+		audit.Position.String != strconv.FormatInt(request.Position, 10) || gapErr != nil || gap.Cmp(expected) != 0 {
+		return "", fmt.Errorf("%w: console audit event %s records another count", ErrInvalidCount, id)
+	}
+	if !audit.Fresh {
+		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes", ErrInvalidCount, id)
 	}
 	if audit.Used {
 		return "", fmt.Errorf("%w: console audit event %s already backs a count", ErrInvalidCount, id)

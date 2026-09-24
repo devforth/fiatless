@@ -32,6 +32,8 @@ type Custody struct {
 	Amount   string `json:"amount"`
 	Treasury string `json:"treasury"`
 	Deposits string `json:"deposits"`
+	// Staked at the treasury: not in Amount, never in the gap; nil when not read.
+	Staked *string `json:"staked"`
 	// False while a deposit address's history is still being walked: its share may be short.
 	DepositsComplete bool      `json:"deposits_complete"`
 	Position         int64     `json:"position"`
@@ -97,6 +99,7 @@ type overviewRow struct {
 	ReadAt           *time.Time `gorm:"column:read_at"`
 	Source           *string    `gorm:"column:source"`
 	TreasuryBalance  *string    `gorm:"column:treasury_balance"`
+	StakedBalance    *string    `gorm:"column:staked_balance"`
 	UnsettledReason  *string    `gorm:"column:unsettled_reason"`
 	TreasuryCounted  *string    `gorm:"column:treasury_counted"`
 	Deposits         string     `gorm:"column:deposits"`
@@ -118,13 +121,14 @@ type overviewRow struct {
 
 // An asset is listed once it is active, read, or on the ledger. Deposits sum our other addresses' recorded
 // effects at the reading's position; the gate inputs are each payout gate's own sources.
-const overviewSQL = `
+var overviewSQL = `
 	SELECT meta.blockchain_id AS network_id, chain.name, COALESCE(runtime.namespace, '') AS namespace,
 	       asset.id AS asset_id, coin.symbol, asset.decimals,
 	       asset.standard IN ('native', 'evm_erc20', 'tron_trc20', 'solana_spl', 'xrpl_issued') AS payable,
 	       asset.standard = 'native' AS native, native.id AS native_asset_id, native.decimals AS native_decimals,
 	       custody.position, custody.block_hash, custody.read_at, custody.source,
-	       custody.treasury_balance::text AS treasury_balance, custody.unsettled_reason,
+	       custody.treasury_balance::text AS treasury_balance, custody.staked_balance::text AS staked_balance,
+	       custody.unsettled_reason,
 	       custody.treasury_counted::text AS treasury_counted,
 	       trim_scale(COALESCE((
 	           SELECT sum(effect.amount)
@@ -172,7 +176,13 @@ const overviewSQL = `
 	                SELECT line.balance FROM xrpl_trust_lines AS line
 	                 WHERE line.blockchain_id = asset.blockchain_id AND line.account_address = signer.main_address
 	                   AND line.chain_asset_id = asset.id)
-	            ELSE custody.treasury_balance
+	            -- The gates read the chain now: the reading, less what the ledger took from the treasury above it.
+	            -- Solana's pays a token from its associated account alone, which no reading records.
+	            WHEN runtime.namespace IN ('tron', 'solana', 'eip155') AND asset.standard <> 'solana_spl' THEN
+	                custody.treasury_balance + LEAST(0, COALESCE((
+	                    SELECT sum(posted.amount)
+	                      FROM (` + treasuryPostings("asset.blockchain_id", "asset.id", treasuryAddress) + `) AS posted
+	                     WHERE posted.position > custody.position), 0))
 	        END)::text AS gate_treasury,
 	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited
 	  FROM wallet_meta AS meta
@@ -295,6 +305,10 @@ func assetOverview(row overviewRow) (AssetOverview, error) {
 		Amount: treasury.Add(deposits).String(), Treasury: treasury.String(), Deposits: deposits.String(),
 		DepositsComplete: row.DepositsComplete, Position: *row.Position, BlockHash: row.BlockHash,
 		ReadAt: *row.ReadAt, Source: *row.Source,
+	}
+	if row.StakedBalance != nil {
+		staked := trimmed(*row.StakedBalance)
+		asset.Custody.Staked = &staked
 	}
 	// The schema keeps both NULL until the worker evaluates the reading.
 	reason := ""

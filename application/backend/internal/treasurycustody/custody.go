@@ -28,6 +28,8 @@ type Reading struct {
 	BlockHash                  string
 	Source                     string
 	TreasuryBalance            string
+	// Staked at the treasury, shown apart and never in the gap; empty when unknown.
+	StakedBalance string
 }
 
 // Forward-only upsert: an older position is dropped without error, and a new reading clears the evaluation.
@@ -40,11 +42,21 @@ func Record(ctx context.Context, db *gorm.DB, r Reading) error {
 	if err != nil || balance.Coefficient().Sign() < 0 {
 		return fmt.Errorf("%w: balance %q is not a non-negative exact amount", ErrInvalidReading, r.TreasuryBalance)
 	}
+	var staked *string
+	if text := strings.TrimSpace(r.StakedBalance); text != "" {
+		amount, err := ledger.ParseExactAmount(text)
+		if err != nil || amount.Coefficient().Sign() < 0 {
+			return fmt.Errorf("%w: staked %q is not a non-negative exact amount", ErrInvalidReading, r.StakedBalance)
+		}
+		text = amount.String()
+		staked = &text
+	}
 	var admitted bool
 	err = db.WithContext(ctx).Raw(`
-		SELECT decimals IS NULL OR scale(trim_scale(?::numeric)) <= decimals
+		SELECT decimals IS NULL
+		       OR scale(trim_scale(?::numeric)) <= decimals AND COALESCE(scale(trim_scale(?::numeric)), 0) <= decimals
 		  FROM chain_assets WHERE id = ? AND blockchain_id = ?`,
-		balance.String(), r.ChainAssetID, r.BlockchainID).Row().Scan(&admitted)
+		balance.String(), staked, r.ChainAssetID, r.BlockchainID).Row().Scan(&admitted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: no asset %s on network %s", ErrInvalidReading, r.ChainAssetID, r.BlockchainID)
 	}
@@ -52,16 +64,19 @@ func Record(ctx context.Context, db *gorm.DB, r Reading) error {
 		return fmt.Errorf("check the custody reading's asset: %w", err)
 	}
 	if !admitted {
-		return fmt.Errorf("%w: balance %s is finer than the asset's decimals", ErrInvalidReading, balance)
+		return fmt.Errorf("%w: balance %s or staked %q is finer than the asset's decimals",
+			ErrInvalidReading, balance, r.StakedBalance)
 	}
 	if err := db.WithContext(ctx).Exec(`
-		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, block_hash, source, treasury_balance)
-		VALUES (?, ?, ?, NULLIF(btrim(?), ''), ?, ?::numeric)
+		INSERT INTO treasury_custody (
+			blockchain_id, chain_asset_id, position, block_hash, source, treasury_balance, staked_balance
+		) VALUES (?, ?, ?, NULLIF(btrim(?), ''), ?, ?::numeric, ?::numeric)
 		ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
 		   SET position = EXCLUDED.position, block_hash = EXCLUDED.block_hash, source = EXCLUDED.source,
-		       treasury_balance = EXCLUDED.treasury_balance, read_at = clock_timestamp()
+		       treasury_balance = EXCLUDED.treasury_balance, staked_balance = EXCLUDED.staked_balance,
+		       read_at = clock_timestamp()
 		 WHERE EXCLUDED.position >= treasury_custody.position`,
-		r.BlockchainID, r.ChainAssetID, r.Position, r.BlockHash, r.Source, balance.String()).Error; err != nil {
+		r.BlockchainID, r.ChainAssetID, r.Position, r.BlockHash, r.Source, balance.String(), staked).Error; err != nil {
 		return fmt.Errorf("record the treasury custody reading: %w", err)
 	}
 	return nil

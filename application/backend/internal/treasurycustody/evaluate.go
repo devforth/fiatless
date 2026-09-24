@@ -247,22 +247,11 @@ func unsettled(
 	return "", nil
 }
 
-// Each root posting has one position: its effect's block, its payout's inclusion, or its count's. A reversal chain
-// follows its root, so a reversed posting counts nothing. Payouts and counts are the treasury's.
-func treasuryCounted(
-	tx *gorm.DB, treasury string, blockchainID, assetID uuid.UUID, position int64,
-) (ledger.ExactAmount, error) {
-	var counted string
-	if err := tx.Raw(`
-		WITH RECURSIVE chain AS (
-		    SELECT posting.id AS root_id, posting.id, posting.direction, posting.amount
-		      FROM project_asset_postings AS posting
-		     WHERE posting.blockchain_id = ? AND posting.chain_asset_id = ? AND posting.reverses_posting_id IS NULL
-		    UNION ALL
-		    SELECT chain.root_id, reversal.id, reversal.direction, reversal.amount
-		      FROM chain
-		      JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id
-		), roots AS (
+// The treasury's postings, each at its root's position (effect block, payout inclusion, count); reversals follow
+// their root. Payouts and counts are the treasury's. The arguments are SQL expressions.
+func treasuryPostings(network, asset, treasury string) string {
+	return fmt.Sprintf(`
+		WITH RECURSIVE roots AS (
 		    SELECT root.id,
 		           CASE root.source_type
 		               WHEN 'chain_effect' THEN event.block_position
@@ -276,15 +265,30 @@ func treasuryCounted(
 		      LEFT JOIN chain_transactions AS landed
 		        ON landed.id = withdrawal.chain_transaction_id AND landed.blockchain_id = withdrawal.blockchain_id
 		      LEFT JOIN treasury_counts AS count ON count.posting_id = root.id
-		     WHERE root.blockchain_id = ? AND root.chain_asset_id = ? AND root.reverses_posting_id IS NULL
-		       AND (root.source_type <> 'chain_effect' OR effect.address = ?)
+		     WHERE root.blockchain_id = %[1]s AND root.chain_asset_id = %[2]s AND root.reverses_posting_id IS NULL
+		       AND (root.source_type <> 'chain_effect' OR effect.address = %[3]s)
+		), chain AS (
+		    SELECT roots.position, posting.id, posting.direction, posting.amount
+		      FROM roots JOIN project_asset_postings AS posting ON posting.id = roots.id
+		    UNION ALL
+		    SELECT chain.position, reversal.id, reversal.direction, reversal.amount
+		      FROM chain
+		      JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id
 		)
-		-- A root with no position (an adjustment no Count made) counts at every position: never credited twice.
-		SELECT trim_scale(COALESCE(sum(CASE chain.direction WHEN 'credit' THEN chain.amount ELSE -chain.amount END), 0))::text
-		  FROM chain
-		  JOIN roots ON roots.id = chain.root_id
-		 WHERE COALESCE(roots.position, -1) <= ?`,
-		blockchainID, assetID, blockchainID, assetID, treasury, position).Row().Scan(&counted); err != nil {
+		SELECT position, CASE direction WHEN 'credit' THEN amount ELSE -amount END AS amount FROM chain`,
+		network, asset, treasury)
+}
+
+func treasuryCounted(
+	tx *gorm.DB, treasury string, blockchainID, assetID uuid.UUID, position int64,
+) (ledger.ExactAmount, error) {
+	var counted string
+	if err := tx.Raw(`
+		SELECT trim_scale(COALESCE(sum(posted.amount), 0))::text
+		  FROM (`+treasuryPostings("?", "?", "?")+`) AS posted
+		 -- A root with no position (an adjustment no Count made) counts at every position: never credited twice.
+		 WHERE COALESCE(posted.position, -1) <= ?`,
+		blockchainID, assetID, treasury, position).Row().Scan(&counted); err != nil {
 		return ledger.ExactAmount{}, fmt.Errorf("count the ledger's treasury at the reading: %w", err)
 	}
 	amount, err := ledger.ParseExactAmount(counted)
