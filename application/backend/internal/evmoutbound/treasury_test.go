@@ -222,6 +222,39 @@ func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 	}
 }
 
+// Retries ran out before anything was signed: announced as withdrawal.attempts_exhausted, as on every other lane.
+func TestAnEVMPayoutOutOfAttemptsBeforeSigningEndsAttemptsExhausted(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
+	if err := fixture.db.Exec(`UPDATE withdrawals SET max_attempts = 1 WHERE id = ?`, withdrawalID).Error; err != nil {
+		t.Fatal(err)
+	}
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), estimateErr: errors.New("upstream timeout")}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+		func(worker *Worker) { cycle(t, worker, 1) })
+
+	var got string
+	if err := fixture.db.Raw(`
+		SELECT status || '/' || COALESCE(failure_code, '-') || '/' || COALESCE(last_error, '-')
+		  FROM withdrawals WHERE id = ?`, withdrawalID).Scan(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if want := "failed/attempts_exhausted/rpc_estimate_failed"; got != want {
+		t.Fatalf("status/failure/last error = %s, want %s", got, want)
+	}
+	var events []string
+	if err := fixture.db.Raw(`
+		SELECT event_type FROM outbox_events
+		 WHERE aggregate_id = ? AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
+		 ORDER BY occurred_at`, withdrawalID.String()).Scan(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0] != "withdrawal.attempts_exhausted" {
+		t.Fatalf("terminal events = %v, want exactly [withdrawal.attempts_exhausted]", events)
+	}
+}
+
 // A ledger the reservation would accept is covered: a stricter gate would release it to be signed.
 func TestTheEVMGateIsNeverStricterThanTheReservation(t *testing.T) {
 	t.Run("ERC-20: a ledger holding exactly the amount", func(t *testing.T) {

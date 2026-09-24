@@ -33,6 +33,7 @@ type fakeOutboundNode struct {
 	native, tokens      *big.Int
 	nativeErr, tokenErr error
 	balanceReads        []balanceRead
+	estimateErr         error
 }
 
 type balanceRead struct {
@@ -73,6 +74,9 @@ func (n *fakeOutboundNode) SuggestGasPrice(context.Context) (*big.Int, error) {
 // As geth does: no estimate for a value above the treasury's balance or a token transfer above its tokens.
 func (n *fakeOutboundNode) EstimateGas(_ context.Context, call ethereum.CallMsg) (uint64, error) {
 	n.calls = append(n.calls, call)
+	if n.estimateErr != nil {
+		return 0, n.estimateErr
+	}
 	native, tokens := fundedTreasury, fundedTreasury
 	if n.native != nil {
 		native = n.native

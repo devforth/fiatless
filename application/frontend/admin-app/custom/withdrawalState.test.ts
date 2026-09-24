@@ -104,6 +104,10 @@ test("an error on a payout still in flight gets one neutral line; the raw answer
     assert.doesNotMatch(waiting.why, /treasury_/, "the code itself is not shown");
     assert.notEqual(waiting.tone, "negative", code);
   }
+  const frozen = withdrawalView({ status: "queued", last_error: "project_account_frozen" });
+  assert.equal(frozen.reason, "Waiting for a reorg to resolve");
+  assert.doesNotMatch(frozen.why, /project_account_frozen/, "the code itself is not shown");
+  assert.notEqual(frozen.tone, "negative");
   assert.equal(withdrawalView({ status: "cancelled", last_error: "old" }).reason, "");
 });
 

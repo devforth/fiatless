@@ -461,7 +461,7 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 func (w *Worker) requeue(ctx context.Context, lease Lease, code string) error {
 	err := w.store.RetryPreBroadcast(ctx, lease, w.retryDelay, code)
 	if errors.Is(err, ErrAttemptsExhausted) {
-		return w.store.FailPreBroadcast(ctx, lease, code, "withdrawal preparation attempts exhausted")
+		return w.store.ExhaustPreBroadcast(ctx, lease, code)
 	}
 	return err
 }

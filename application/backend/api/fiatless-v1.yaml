@@ -578,16 +578,19 @@ paths:
         not sent: follow it with `getWithdrawal` or its `withdrawal.*` events.
 
         `available` in `listBalances` must cover the amount, and the native
-        asset's `available` the network fee. A payout it does not cover fails
-        with `insufficient_balance`, and nothing is signed. One it covers but
-        the treasury cannot fund yet stays `queued`, spending no attempt, with
-        `waiting_reason` set, until the treasury can fund it.
+        asset's `available` the network fee. While `spendable` is `true`, a
+        payout it does not cover fails with `insufficient_balance`, and nothing
+        is sent. One it covers but the treasury cannot fund yet stays `queued`,
+        spending no attempt, with `waiting_reason` set, until the treasury can
+        fund it. While `spendable` is `false` (a reorg is being resolved, or the
+        network's scanner is behind), the payout waits in `queued` with no
+        `waiting_reason`.
 
         On native XRP and SOL, a payout that reaches into the treasury's
         reserve is not refused: it waits like one the treasury cannot fund. On
-        EVM, a payout `available` does not cover fails at once only if the
-        treasury holds its amount. Otherwise it is retried until its attempts
-        run out, then fails.
+        EVM and Bitcoin the fee is priced after the claim: a payout whose fee
+        `available` cannot cover may first wait with `treasury_underfunded`,
+        then fails with `insufficient_balance` once the treasury can fund it.
       x-required-scopes: [withdrawals:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'

@@ -568,7 +568,7 @@ webhooks:
   withdrawal.retry_scheduled:
     post:
       summary: Payout signing retried
-      description: On an EVM network, a signing attempt stopped before anything was signed, so the payout is queued again.
+      description: On an EVM network, a signing claim lapsed before anything was signed, so the payout is queued again. Other retries send no event.
       requestBody:
         required: true
         content:

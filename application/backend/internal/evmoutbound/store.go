@@ -609,11 +609,21 @@ func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.D
 
 // The code and message must already be safe to expose.
 func (s *Store) FailPreBroadcast(ctx context.Context, lease Lease, safeCode, safeMessage string) error {
+	return s.failPreBroadcast(ctx, lease, safeCode, safeCode, safeMessage)
+}
+
+// Keeps the last retry's code readable; the lifecycle trigger announces withdrawal.attempts_exhausted.
+func (s *Store) ExhaustPreBroadcast(ctx context.Context, lease Lease, lastCode string) error {
+	return s.failPreBroadcast(ctx, lease, outbound.AttemptsExhaustedCode, lastCode,
+		"withdrawal preparation attempts exhausted")
+}
+
+func (s *Store) failPreBroadcast(ctx context.Context, lease Lease, safeCode, lastCode, safeMessage string) error {
 	if err := validateLease(lease); err != nil {
 		return err
 	}
 	safeMessage = strings.TrimSpace(safeMessage)
-	if !validSafeCode(safeCode) || safeMessage == "" || len(safeMessage) > 500 {
+	if !validSafeCode(safeCode) || !validSafeCode(lastCode) || safeMessage == "" || len(safeMessage) > 500 {
 		return errors.New("invalid EVM withdrawal failure result")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -636,7 +646,7 @@ func (s *Store) FailPreBroadcast(ctx context.Context, lease Lease, safeCode, saf
 			 WHERE id = ? AND status = 'signing'
 			   AND lease_owner = ? AND lease_fencing_token = ?
 			   AND lease_expires_at > clock_timestamp()
-		`, safeCode, safeCode, safeMessage, lease.WithdrawalID, lease.Owner, lease.FencingToken)
+		`, lastCode, safeCode, safeMessage, lease.WithdrawalID, lease.Owner, lease.FencingToken)
 		if result.Error != nil {
 			return fmt.Errorf("fail EVM withdrawal before broadcast: %w", result.Error)
 		}

@@ -91,11 +91,14 @@ export function displayStatus(status: unknown, openCaseStatus: unknown): string 
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
-// Codes the payout lanes stamp on a queued payout the ledger covers but the treasury cannot fund yet.
-const WAITING: Record<string, string> = {
-  treasury_reserve_insufficient: "Sending now would dip into the XRPL account reserve. It goes out once the treasury has enough above it.",
-  treasury_rent_exempt_minimum_insufficient: "Sending now would take the Solana treasury below its rent-exempt minimum. It goes out once funds arrive.",
-  treasury_funds_insufficient: "The treasury cannot fund it yet. It goes out once the treasury holds enough.",
+const TREASURY_WAIT = "Waiting for treasury funds";
+
+// Codes the payout lanes stamp on a queued payout that waits rather than fails.
+const WAITING: Record<string, { reason: string; why: string }> = {
+  treasury_reserve_insufficient: { reason: TREASURY_WAIT, why: "Sending now would dip into the XRPL account reserve. It goes out once the treasury has enough above it." },
+  treasury_rent_exempt_minimum_insufficient: { reason: TREASURY_WAIT, why: "Sending now would take the Solana treasury below its rent-exempt minimum. It goes out once funds arrive." },
+  treasury_funds_insufficient: { reason: TREASURY_WAIT, why: "The treasury cannot fund it yet. It goes out once the treasury holds enough." },
+  project_account_frozen: { reason: "Waiting for a reorg to resolve", why: "A reorg froze the account this payout draws on. Nothing was sent. It continues once the reorg is resolved." },
 };
 
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
@@ -109,7 +112,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   const hash = text(record?.tx_hash);
   const lastError = text(record?.last_error);
   // A claim keeps last_error, so past the queue a waiting code is stale and says nothing.
-  const waiting = Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : "";
+  const waiting = Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : undefined;
 
   let chainProof = status === "failed" ? "No chain outcome recorded" : status === "cancelled" ? "Never broadcast" : "";
   if (hash && status !== "confirmed" && status !== "confirming") {
@@ -132,8 +135,8 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
     reason = "Orphaned by a chain reorg";
     why = "An open reorg case overrides this payout's status until it is resolved.";
   } else if (!reason && waiting && status === "queued") {
-    reason = "Waiting for treasury funds";
-    why = waiting;
+    reason = waiting.reason;
+    why = waiting.why;
   } else if (!reason && !waiting && IN_FLIGHT.has(status) && lastError) {
     reason = "An attempt recorded an error";
     why = lastError;

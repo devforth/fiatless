@@ -37,15 +37,14 @@ A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before yo
 
 | Short of | What happens |
 |---|---|
-| `available` | The payout fails with `insufficient_balance`, and nothing is sent. |
+| `available`, while `spendable` is `true` | The payout fails with `insufficient_balance`, and nothing is sent. |
 | Treasury funds, while `available` covers it | The payout waits in `queued`, spending no attempt, until the treasury can fund it. Its `waiting_reason` is `treasury_underfunded`. |
+| A reorg, or a scanner that is behind (`spendable` is `false`) | The payout waits in `queued` with no `waiting_reason`. The rows above apply once it ends. |
 
 Where networks differ:
 
 - On native XRP and SOL, a payout that reaches into the treasury's reserve is not refused. It waits like one the treasury cannot fund.
-- On EVM, a payout `available` does not cover fails at once only if the treasury holds its amount. Otherwise it is retried until its attempts run out, then fails.
-
-While a network's scanner is behind, its payouts wait in `queued`. That wait sets no `waiting_reason`.
+- On EVM and Bitcoin, the fee is priced after the claim. A payout whose fee `available` cannot cover may first wait with `treasury_underfunded`, then fail with `insufficient_balance`.
 
 ::: warning
 A waiting payout cannot be cancelled, so a second payout sent as a retry can pay twice.
@@ -55,7 +54,7 @@ A waiting payout cannot be cancelled, so a second payout sent as a retry can pay
 
 <StatusRail family="withdrawal" current="queued" />
 
-Each status sends its event at most once per payout, so read `getWithdrawal` for the current status. On EVM, a signing attempt that stops before signing anything returns the payout to `queued` and sends `withdrawal.retry_scheduled`.
+Each status sends its event at most once per payout, so read `getWithdrawal` for the current status. On EVM, a payout whose signing claim lapses before anything was signed returns to `queued` and sends `withdrawal.retry_scheduled`. Other retries send no event.
 
 | Event | Meaning |
 |---|---|
