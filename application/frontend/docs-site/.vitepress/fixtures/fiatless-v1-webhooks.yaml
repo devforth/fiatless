@@ -1,0 +1,615 @@
+openapi: 3.1.0
+info:
+  title: Fiatless webhook events (fixture)
+  version: 1.0.0
+  description: Stand-in for application/backend/api/fiatless-v1-webhooks.yaml. Never publish a site built from it.
+
+webhooks:
+  wallet.allocation.requested:
+    post:
+      summary: Address requested
+      description: createWallet queued the address; the event repeats the request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c01
+              type: wallet.allocation.requested
+              aggregate_type: deposit_wallet
+              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+              schema_version: 1
+              occurred_at: '2026-09-24T09:00:02Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                external_id: '8842'
+                asset_ids: [311d52dc-f56b-40b3-b77d-b68fab806e29]
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  wallet.allocation.started:
+    post:
+      summary: Allocation started
+      description: An attempt to derive the address began.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c02
+              type: wallet.allocation.started
+              aggregate_type: deposit_wallet
+              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+              schema_version: 1
+              occurred_at: '2026-09-24T09:00:03Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: allocating
+                attempt: 1
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  wallet.allocation.retry_scheduled:
+    post:
+      summary: Allocation retry scheduled
+      description: The attempt failed and will be retried; the address is queued again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c03
+              type: wallet.allocation.retry_scheduled
+              aggregate_type: deposit_wallet
+              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+              schema_version: 1
+              occurred_at: '2026-09-24T09:00:04Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: queued
+                attempt: 1
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  wallet.activated:
+    post:
+      summary: Address active
+      description: The address is ready. The event carries no address; read it with getWallet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c04
+              type: wallet.activated
+              aggregate_type: deposit_wallet
+              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+              schema_version: 1
+              occurred_at: '2026-09-24T09:00:08Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: active
+                attempt: 2
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  wallet.allocation.failed:
+    post:
+      summary: Allocation failed
+      description: The address will not be created; getWallet shows the failure.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c05
+              type: wallet.allocation.failed
+              aggregate_type: deposit_wallet
+              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+              schema_version: 1
+              occurred_at: '2026-09-24T09:05:00Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: failed
+                attempt: 3
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  transaction.confirmed:
+    post:
+      summary: Payment confirmed
+      description: The transaction met its network's confirmation policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransactionEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c06
+              type: transaction.confirmed
+              aggregate_type: chain_transaction
+              aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+              schema_version: 1
+              occurred_at: '2026-09-24T09:20:00Z'
+              data:
+                transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                tx_hash: '0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccd'
+                status: confirmed
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '12.5'
+                inclusion_block_hash: '0x9c1e5f0a7b3d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e'
+                canonicality_generation: 0
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  transaction.reverted:
+    post:
+      summary: Payment reverted
+      description: A reorganisation removed the confirmed transaction; it can confirm again later.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransactionEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c07
+              type: transaction.reverted
+              aggregate_type: chain_transaction
+              aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+              schema_version: 1
+              occurred_at: '2026-09-24T09:31:00Z'
+              data:
+                transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                tx_hash: '0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccd'
+                status: reverted
+                former_inclusion_block_hash: '0x9c1e5f0a7b3d2c4e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e'
+                canonicality_generation: 1
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.queued:
+    post:
+      summary: Payout queued
+      description: createWithdrawal accepted the payout.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c08
+              type: withdrawal.queued
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:00:00Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: queued
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.signing:
+    post:
+      summary: Payout signing
+      description: A worker is signing the payout.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c09
+              type: withdrawal.signing
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:00:01Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: signing
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.broadcast:
+    post:
+      summary: Payout broadcast
+      description: A node accepted the signed transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c10
+              type: withdrawal.broadcast
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:00:03Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: broadcast
+                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.confirming:
+    post:
+      summary: Payout confirming
+      description: The transaction is on chain, below the confirmation policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c11
+              type: withdrawal.confirming
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:01:00Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: confirming
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.confirmed:
+    post:
+      summary: Payout confirmed
+      description: The payout arrived. This status is final.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c12
+              type: withdrawal.confirmed
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:10:00Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: confirmed
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.failed:
+    post:
+      summary: Payout failed
+      description: The payout will not be sent. Read failure_code, then create a new payout to try again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c13
+              type: withdrawal.failed
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:00:02Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: failed
+                failure_code: insufficient_balance
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.attempts_exhausted:
+    post:
+      summary: Payout attempts exhausted
+      description: Every attempt was spent and nothing was sent. Sent instead of withdrawal.failed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c14
+              type: withdrawal.attempts_exhausted
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T11:00:00Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: failed
+                failure_code: attempts_exhausted
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.reorg_detected:
+    post:
+      summary: Payout reorganised out
+      description: A reorganisation removed the payout's settled transaction; its outcome is being re-established.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c15
+              type: withdrawal.reorg_detected
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:20:00Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: reconciliation_required
+                last_settled_status: confirmed
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                generation: 1
+                former_inclusion_block_hash: '0x1f3a5c7e9b0d2f4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a'
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.reconfirmed:
+    post:
+      summary: Payout confirmed again
+      description: After a reorganisation, the payout's transaction confirmed again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c16
+              type: withdrawal.reconfirmed
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:30:00Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: confirmed
+                last_settled_status: confirmed
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                generation: 1
+                inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+  withdrawal.refailed:
+    post:
+      summary: Payout failed again
+      description: After a reorganisation, the payout's failure stands.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WithdrawalEvent' }
+            example:
+              id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c17
+              type: withdrawal.refailed
+              aggregate_type: withdrawal
+              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+              schema_version: 1
+              occurred_at: '2026-09-24T10:30:00Z'
+              data:
+                withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                status: failed
+                last_settled_status: failed
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: '0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e'
+                generation: 1
+                inclusion_block_hash: '0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a'
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.01'
+      responses: { '2XX': { $ref: '#/components/responses/Delivered' } }
+
+components:
+  responses:
+    Delivered:
+      description: Any 2xx answer marks the delivery delivered.
+
+  schemas:
+    EventEnvelope:
+      type: object
+      additionalProperties: false
+      required: [id, type, aggregate_type, aggregate_id, schema_version, occurred_at, data]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The event's id; deduplicate on it.
+        type:
+          type: string
+        aggregate_type:
+          type: string
+          enum: [deposit_wallet, chain_transaction, withdrawal]
+        aggregate_id:
+          type: string
+          format: uuid
+        schema_version:
+          type: integer
+          const: 1
+        occurred_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+
+    EventAmount:
+      type: object
+      additionalProperties: false
+      required: [asset_id, amount]
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+        amount:
+          type: string
+          description: Decimal string in asset units.
+
+    WalletEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            data: { $ref: '#/components/schemas/WalletEventData' }
+
+    WalletEventData:
+      type: object
+      additionalProperties: false
+      required: [wallet_id, network_id]
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+          description: Same as aggregate_id.
+        network_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, allocating, active, failed]
+          description: The address status after this event; omitted from wallet.allocation.requested.
+        attempt:
+          type: integer
+          minimum: 1
+          description: The allocation attempt; omitted from wallet.allocation.requested.
+        external_id:
+          type: string
+          description: Only in wallet.allocation.requested.
+        asset_ids:
+          type: array
+          items: { type: string, format: uuid }
+          description: Only in wallet.allocation.requested.
+
+    TransactionEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            data: { $ref: '#/components/schemas/TransactionEventData' }
+
+    TransactionEventData:
+      type: object
+      additionalProperties: false
+      required: [transaction_id, network_id, tx_hash, status, canonicality_generation]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+          description: Same as aggregate_id.
+        network_id:
+          type: string
+          format: uuid
+        tx_hash:
+          type: string
+        status:
+          type: string
+          enum: [confirmed, reverted]
+        amounts:
+          type: array
+          items: { $ref: '#/components/schemas/EventAmount' }
+          description: The signed change to the install's funds per asset; omitted when nothing the install owns moved.
+        inclusion_block_hash:
+          type: string
+          description: Only in transaction.confirmed.
+        former_inclusion_block_hash:
+          type: string
+          description: Only in transaction.reverted.
+        canonicality_generation:
+          type: integer
+          minimum: 0
+        reorg_generation:
+          type: integer
+          minimum: 1
+          description: Present once a payout's transaction was reorganised.
+
+    WithdrawalEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            data: { $ref: '#/components/schemas/WithdrawalEventData' }
+
+    WithdrawalEventData:
+      type: object
+      additionalProperties: false
+      required: [withdrawal_id, network_id, status, amounts]
+      properties:
+        withdrawal_id:
+          type: string
+          format: uuid
+          description: Same as aggregate_id.
+        network_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, signing, broadcast, confirming, confirmed, failed, reconciliation_required]
+          description: The payout status after this event.
+        transaction_id:
+          type: string
+          format: uuid
+          description: Omitted until linked.
+        tx_hash:
+          type: string
+          description: Omitted until sent.
+        failure_code:
+          type: string
+          description: Omitted unless failed.
+        amounts:
+          type: array
+          items: { $ref: '#/components/schemas/EventAmount' }
+          description: The payout's asset and positive amount.
+        last_settled_status:
+          type: string
+          description: The status before the reorganisation; only in reorganisation events.
+        generation:
+          type: integer
+          minimum: 1
+          description: Only in reorganisation events.
+        former_inclusion_block_hash:
+          type: string
+          description: Only in withdrawal.reorg_detected.
+        inclusion_block_hash:
+          type: string
+          description: Only in the events that close a reorganisation.

@@ -1,0 +1,264 @@
+openapi: 3.1.0
+info:
+  title: Fixture REST spec for the generator tests
+  version: 1.0.0
+servers:
+  - url: /api/v1
+security:
+  - BearerAuth: []
+tags:
+  - name: Wallets
+  - name: Webhooks
+  - name: Operations
+
+paths:
+  /wallets:
+    get:
+      operationId: listWallets
+      tags: [Wallets]
+      summary: List customer addresses.
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/Cursor'
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/WalletStatus' }
+      responses:
+        '200':
+          description: One page of addresses.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WalletPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createWallet
+      tags: [Wallets]
+      summary: Create customer address
+      description: |
+        Queues a new address. It is ready after `wallet.activated`; a
+        <placeholder> outside code stays text.
+      x-required-scopes: [wallets:write]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateWalletRequest' }
+      responses:
+        '202':
+          description: Address queued.
+          headers:
+            X-Request-ID: { $ref: '#/components/headers/XRequestID' }
+            Location:
+              description: Polling URL.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Wallet' }
+              examples:
+                queued:
+                  value:
+                    id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: '8842'
+                    status: queued
+                    address: null
+                    failure: null
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /wallets/{id}:
+    get:
+      operationId: getWallet
+      tags: [Wallets]
+      summary: Get customer address
+      x-required-scopes: [ledger:read]
+      parameters:
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: Current state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Wallet' }
+
+  /webhook-deliveries/{id}/replay:
+    post:
+      operationId: replayWebhookDelivery
+      tags: [Webhooks]
+      summary: Replay a delivery
+      x-required-scopes: [webhooks:manage]
+      parameters:
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: The new delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delivery' }
+
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: [Operations]
+      summary: Read metrics
+      x-required-scopes: [admin:metrics]
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminOnly' }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+
+  parameters:
+    XRequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      schema: { type: string }
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The previous page's `page.next_cursor`.
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique per POST.
+      schema: { type: string }
+    ResourceID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  headers:
+    XRequestID:
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid Bearer credential.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: |
+        Incompatible state | the code is `resource_conflict`.
+
+        A second paragraph that the table leaves out.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    WalletStatus:
+      type: string
+      enum: [queued, allocating, active, failed]
+
+    TransactionStatus:
+      type: string
+      enum: [detected, confirming, confirmed, reverted]
+
+    WithdrawalStatus:
+      type: string
+      enum: [queued, signing, broadcast, confirming, confirmed, failed, reconciliation_required]
+
+    CreateWalletRequest:
+      type: object
+      additionalProperties: false
+      required: [network_id, external_id, asset_ids]
+      properties:
+        network_id: { type: string, format: uuid }
+        external_id:
+          type: string
+          description: Customer reference, unique per network.
+        asset_ids:
+          type: array
+          items: { type: string, format: uuid }
+        address_type:
+          anyOf:
+            - { $ref: '#/components/schemas/AddressType' }
+            - { type: 'null' }
+
+    AddressType:
+      type: string
+      enum: [p2tr, evm_hex]
+
+    Wallet:
+      type: object
+      additionalProperties: false
+      required: [id, external_id, status, address, failure]
+      properties:
+        id: { type: string, format: uuid }
+        external_id: { type: string }
+        status: { $ref: '#/components/schemas/WalletStatus' }
+        address:
+          type: [string, 'null']
+          description: Null until active.
+        failure:
+          oneOf:
+            - { $ref: '#/components/schemas/AsyncFailure' }
+            - { type: 'null' }
+
+    AsyncFailure:
+      type: object
+      required: [code, retryable]
+      properties:
+        code: { type: string }
+        retryable: { type: boolean }
+
+    WalletPage:
+      type: object
+      required: [data, page]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Wallet' }
+        page: { $ref: '#/components/schemas/CursorPage' }
+
+    CursorPage:
+      type: object
+      required: [next_cursor, has_more]
+      properties:
+        next_cursor: { type: [string, 'null'] }
+        has_more: { type: boolean }
+
+    Delivery:
+      type: object
+      required: [id, replay_generation]
+      properties:
+        id: { type: string, format: uuid }
+        replay_generation: { type: integer, minimum: 0 }
+
+    ErrorCode:
+      type: string
+      enum: [invalid_request, resource_conflict]
+      x-enum-descriptions:
+        invalid_request: Malformed input. Fix the request; do not retry it unchanged.
+        resource_conflict: The resource is in another state. Read it with `getWallet`.
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code]
+          properties:
+            code: { $ref: '#/components/schemas/ErrorCode' }
+
+    AdminOnly:
+      type: object
+      properties:
+        secret_count: { type: integer }

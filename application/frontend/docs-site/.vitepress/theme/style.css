@@ -1,0 +1,333 @@
+/* Colours and fonts come from .generated/tokens.css; this file sets type, spacing and the quiet parts. */
+
+:root {
+  --vp-nav-height: 3.5rem;
+  --vp-nav-home-bg-color: var(--vp-nav-bg-color);
+  --vp-backdrop-bg-color: var(--vp-c-bg-alt);
+  --vp-shadow-1: none;
+  --vp-shadow-2: none;
+  --vp-shadow-3: none;
+  --vp-shadow-4: none;
+  --vp-shadow-5: none;
+  --vp-code-font-size: 0.875em;
+  --vp-code-line-height: 1.375rem;
+  --vp-code-color: var(--vp-c-text-1);
+  --vp-code-bg: var(--vp-c-bg-alt);
+  --vp-code-block-color: var(--vp-c-text-1);
+  --vp-code-line-highlight-color: var(--vp-c-brand-soft);
+  --vp-code-copy-code-bg: var(--vp-c-bg-alt);
+  --vp-code-copy-code-hover-bg: var(--vp-c-bg);
+  --vp-custom-block-font-size: 0.875rem;
+  --vp-custom-block-warning-bg: var(--vp-c-bg-alt);
+  --vp-custom-block-warning-code-bg: var(--vp-c-bg);
+  --vp-custom-block-danger-bg: var(--vp-c-bg-alt);
+  --vp-custom-block-danger-code-bg: var(--vp-c-bg);
+}
+
+/* No motion (design-principles.md). */
+*,
+*::before,
+*::after {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--vp-c-brand-2);
+  outline-offset: 2px;
+}
+
+/* Weights 400 and 600 only. */
+.vp-doc a,
+.VPNavMenuLink,
+.VPNavBarSearchButton,
+.VPSidebar .VPSidebarItem .text,
+.VPDocAsideOutline .outline-link,
+.VPLocalNav .menu,
+.VPLocalNavOutlineDropdown button {
+  font-weight: 400;
+}
+
+/* The mark, in the accent colour. */
+.fl-mark {
+  display: inline-flex;
+  flex: none;
+  margin-right: 8px;
+  width: 24px;
+  height: 24px;
+  color: var(--vp-c-brand-1);
+}
+
+.fl-mark svg {
+  width: 100%;
+  height: 100%;
+}
+
+.VPNavBar .divider-line {
+  background-color: var(--vp-nav-divider-color);
+}
+
+/* Type: title, heading, subheading, body, small, label. */
+.vp-doc h1 {
+  font-size: 1.625rem;
+  line-height: 2.125rem;
+  letter-spacing: -0.02em;
+}
+
+.vp-doc h2 {
+  margin: 3rem 0 0.75rem;
+  border-top: 0;
+  padding-top: 0;
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  letter-spacing: -0.01em;
+}
+
+.vp-doc h2 .header-anchor {
+  top: 0;
+}
+
+.vp-doc h3 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.0625rem;
+  line-height: 1.625rem;
+  letter-spacing: 0;
+}
+
+@media (min-width: 640px) {
+  .vp-doc h1 {
+    font-size: 1.875rem;
+    line-height: 2.375rem;
+  }
+
+  .vp-doc h2 {
+    font-size: 1.3125rem;
+    line-height: 1.875rem;
+  }
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.625rem;
+}
+
+/* Amounts and ids line up. */
+.vp-doc code {
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-doc p {
+  max-width: 68ch;
+}
+
+.fl-label,
+.VPSidebar .VPSidebarItem.level-0 > .item > .text {
+  color: var(--vp-c-text-3);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.vp-doc .fl-label {
+  margin: 1.5rem 0 0.5rem;
+}
+
+.vp-doc .fl-label code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.vp-doc .fl-caption {
+  margin: 1rem 0 0.25rem;
+  color: var(--vp-c-text-2);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.vp-doc .fl-caption + div[class*='language-'] {
+  margin-top: 0;
+}
+
+/* Sidebar: group labels, then rows; the active row takes the selected fill and an accent edge. */
+.VPSidebar .VPSidebarItem.level-0 > .item > .text {
+  padding: 0 0 0.5rem;
+}
+
+.VPSidebar .VPSidebarItem.level-1 > .item {
+  border-radius: var(--fl-radius-control);
+  padding: 0 0.5rem;
+}
+
+/* A border, not an inset shadow, so forced colours keep it. */
+.VPSidebar .VPSidebarItem.level-1.is-active > .item {
+  border-left: 2px solid var(--vp-c-brand-1);
+  border-radius: 0 var(--fl-radius-control) var(--fl-radius-control) 0;
+  padding-left: calc(0.5rem - 2px);
+  background: var(--vp-c-brand-soft);
+}
+
+.VPSidebar .VPSidebarItem.level-1.is-active > .item .link > .text {
+  color: var(--vp-c-text-1);
+}
+
+@media (max-width: 959px) {
+  .VPSidebar .VPSidebarItem.level-1 > .item .link {
+    min-height: 44px;
+  }
+}
+
+/* Tables wrap instead of scrolling; only code scrolls sideways. */
+.vp-doc table {
+  display: table;
+  width: 100%;
+}
+
+.vp-doc tr:nth-child(2n) {
+  background-color: var(--vp-c-bg);
+}
+
+.vp-doc th,
+.vp-doc td {
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+}
+
+.vp-doc th {
+  color: var(--vp-c-text-2);
+}
+
+/* Phones stack each row: the name, then the rest on the next line. */
+@media (max-width: 639px) {
+  .vp-doc table,
+  .vp-doc tbody,
+  .vp-doc tr,
+  .vp-doc td {
+    display: block;
+  }
+
+  .vp-doc thead {
+    display: none;
+  }
+
+  .vp-doc tr {
+    border: 0;
+    border-top: 1px solid var(--vp-c-divider);
+    padding: 0.5rem 0 0.5rem 1rem;
+  }
+
+  .vp-doc td {
+    border: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .vp-doc td:first-child {
+    margin-left: -1rem;
+  }
+
+  .vp-doc td + td {
+    display: inline;
+    color: var(--vp-c-text-2);
+  }
+
+  .vp-doc td + td:has(+ td:not(:empty))::after {
+    content: ' · ';
+  }
+}
+
+/* Code: raised, a 1 px edge, the console's row look on highlighted lines, copy always shown on touch. */
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--vp-c-divider);
+}
+
+@media (min-width: 640px) {
+  .vp-doc div[class*='language-'] {
+    border-radius: var(--fl-radius-block);
+  }
+}
+
+.vp-doc [class*='language-'] code .highlighted {
+  box-shadow: inset 2px 0 0 var(--vp-c-brand-1);
+}
+
+@media (hover: none) {
+  .vp-doc [class*='language-'] > button.copy {
+    opacity: 1;
+  }
+
+  .vp-doc [class*='language-'] > span.lang {
+    display: none;
+  }
+}
+
+/* Callouts: warning for money at risk, danger for secrets and irreversible sends. */
+.vp-doc .custom-block.warning,
+.vp-doc .custom-block.danger {
+  border: 0;
+  border-left: 4px solid var(--vp-c-warning-1);
+  border-radius: 0 var(--fl-radius-block) var(--fl-radius-block) 0;
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .custom-block.danger {
+  border-left-color: var(--vp-c-danger-1);
+}
+
+.vp-doc .custom-block.warning .custom-block-title {
+  color: var(--vp-c-warning-1);
+}
+
+.vp-doc .custom-block.danger .custom-block-title {
+  color: var(--vp-c-danger-1);
+}
+
+.vp-doc .custom-block.warning code,
+.vp-doc .custom-block.danger code {
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc .custom-block.warning a,
+.vp-doc .custom-block.danger a {
+  color: var(--vp-c-brand-1);
+}
+
+/* Search: an opaque backdrop and an edged dialog, since nothing casts a shadow. */
+.VPLocalSearchBox .shell {
+  border: 1px solid var(--vp-c-border);
+  border-radius: var(--fl-radius-dialog);
+}
+
+.VPNavBarSearchButton {
+  border: 1px solid var(--fl-field-edge);
+  border-radius: var(--fl-radius-control);
+}
+
+/* Phones: 16 px gutters. */
+@media (max-width: 639px) {
+  .VPDoc,
+  .VPLocalNav .menu,
+  .VPLocalNavOutlineDropdown > button {
+    padding-right: 16px !important;
+    padding-left: 16px !important;
+  }
+
+  .VPNavBar .wrapper {
+    padding-left: 16px !important;
+  }
+
+  .vp-doc div[class*='language-'] {
+    margin-right: -16px;
+    margin-left: -16px;
+    border-right: 0;
+    border-left: 0;
+  }
+}

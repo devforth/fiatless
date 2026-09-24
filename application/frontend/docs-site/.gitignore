@@ -1,0 +1,8 @@
+node_modules/
+/.vitepress/dist/
+/.vitepress/cache/
+/.vitepress/.temp/
+# Written by .vitepress/gen.mjs.
+/.generated/
+/api/
+/webhooks/events/
