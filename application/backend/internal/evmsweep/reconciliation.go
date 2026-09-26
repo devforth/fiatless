@@ -909,7 +909,11 @@ func finishRunningSweepReconciliation(
 		CaseID: reconciliation.ID,
 		Code:   safeCode,
 	}
-	if reconciliation.AttemptCount >= reconciliation.MaxAttempts {
+	// A fee below the base fee is back-pressure, not a delivery: the claim is refunded and never escalates.
+	refund := 0
+	if safeCode == sweepReconciliationFeeBelowBaseCode {
+		refund = 1
+	} else if reconciliation.AttemptCount >= reconciliation.MaxAttempts {
 		if err := requestSweepReconciliationAttention(
 			tx,
 			reconciliation,
@@ -924,6 +928,7 @@ func finishRunningSweepReconciliation(
 	result := tx.Exec(`
 		UPDATE evm_sweep_reconciliation_cases
 		   SET status = 'retry',
+		       attempt_count = attempt_count - ?,
 		       next_attempt_at =
 		           clock_timestamp() + (? * INTERVAL '1 microsecond'),
 		       lease_owner = NULL, lease_acquired_at = NULL,
@@ -932,7 +937,7 @@ func finishRunningSweepReconciliation(
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'running'
 		   AND lease_owner = ? AND lease_fencing_token = ?
-	`, delay.Microseconds(), safeCode, reconciliation.ID,
+	`, refund, delay.Microseconds(), safeCode, reconciliation.ID,
 		*reconciliation.LeaseOwner, reconciliation.LeaseFence)
 	if err := requireSweepReconciliationRow(result); err != nil {
 		return SweepReconciliationOutcome{}, false, err
@@ -1027,7 +1032,7 @@ func classifySweepReconciliationObservation(
 			sweepReconciliationBytesMismatchCode
 	}
 	if observation.PendingNonce == signedNonce {
-		// Bytes no block will take are not sent; the retries that run out raise attention.
+		// Bytes no block will take are not sent; the retry is refunded, so a spike never runs the budget out.
 		if feeCapBelow(expectedBytes, observation.HeadBaseFeeAtomic) {
 			return sweepReconciliationDecisionRetry, sweepReconciliationFeeBelowBaseCode
 		}

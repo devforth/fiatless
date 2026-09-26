@@ -4,9 +4,9 @@ The **Add EVM Chain** dialog on the Blockchains screen stages one EIP-155
 network: it writes the `coins`, `chains`, `blockchains` and native `tokens`
 rows for the chain, with a schema-v1 `blockchains.meta` that names three
 deployment-owned profiles. Nothing goes live on Save. The running backend does
-not hot-load a chain; the next controlled restart admits every staged row, or
-refuses to start on a row that does not resolve (see "Activate" below). This
-is testnet only: `POST /api/v1/blockchains` is not
+not hot-load a chain; the next controlled restart admits every staged row that
+resolves and leaves out, naming it in `/readyz`, one that does not (see
+"Activate" below). This is testnet only: `POST /api/v1/blockchains` is not
 mounted on mainnet, and mainnet networks are provisioned by
 [`canonical-evm-runtime-provisioning.md`](canonical-evm-runtime-provisioning.md).
 
@@ -51,9 +51,10 @@ refusal; it cannot supply any of it.
    selected chain ID. Nothing is written when it does not.
 5. **`EVM_CANONICAL_TERMINAL_VERIFIER=node_state`** (or
    `provider_boundary_block`). It has no code default; without it the restart
-   refuses to start any EVM network. `node_state` proves each wallet from the
-   chain's own node and asks the indexer nothing; the chain still needs the
-   indexer profile from item 3, and its key must resolve.
+   leaves every EVM network out, each named in `/readyz`, while the other
+   chains run. `node_state` proves each wallet from the chain's own node and
+   asks the indexer nothing; the chain still needs the indexer profile from
+   item 3, and its key must resolve.
 6. **The backend can reach `https://chainid.network`.** The dialog's chain
    list is fetched from there (cached for an hour). Without egress the dialog
    opens with "Could not load the chain registry".
@@ -100,16 +101,19 @@ profile at the chosen coin type, writes the immutable `chain_signer_bindings`
 row (testnet does this itself; mainnet requires a reviewed row), seeds the
 `eip155:<chain id>` runtime identity, the confirmation policy
 (`EVM_CANONICAL_CONFIRMATIONS`) and allowlist revision 1 with the native
-asset, and schedules the live, confirmation and watchdog tasks. A row whose
-metadata or profiles do not resolve (for example a missing indexer key)
-still aborts the whole startup. A node that is unreachable, answers for
-another chain, or cannot be provisioned only leaves its own network out: the
-backend starts with every other network and chain, `/readyz` answers
-`degraded` naming the network, and the next restart tries it again.
+asset, and schedules the live, confirmation and watchdog tasks. A row that
+fails any of these steps only leaves its own network out: metadata or
+profiles that do not resolve (for example a missing indexer key), a node that
+is unreachable or answers for another chain, a signer binding that differs,
+or a runtime that cannot be provisioned. The backend starts with every other
+network and chain, `/readyz` answers `degraded` naming the network and why,
+and the next restart tries it again.
 
 ## Verify it is live
 
-- `GET /readyz` on the backend answers `ready`.
+- `GET /readyz` on the backend answers `ready`. A `degraded` answer whose
+  `chains` check names `network eip155:<chain id>` gives the reason the chain
+  was left out; fix it and restart.
 - **Chain Sync** in the sidebar shows a checkpoint whose `blockchain_id` is
   the uuid from the Save message, with `scanner_stale = false` and a
   `next_position` that advances.

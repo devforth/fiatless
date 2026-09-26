@@ -909,7 +909,7 @@ func statusOutboxWallets(
 		 GROUP BY deposit.id, deposit.external_id, owned.chain_asset_id
 		HAVING SUM(owned.amount::numeric) > 0
 		 ORDER BY deposit.id, owned.chain_asset_id
-	`, inner, sqlfrag.SentByOwnWallet("payment")), arguments...).Scan(&rows).Error; err != nil {
+	`, inner, sqlfrag.SentByOwnWallet("payment", "owned.chain_asset_id")), arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var wallets []statusOutboxWallet

@@ -19,19 +19,29 @@ GET /readyz
 ```
 
 Unauthenticated, `200` when the replica is serving. It returns JSON with one
-entry per check (`database`, `schema`, `tasks`, `money_lanes`) and a status of
-`ready`, `starting` or `degraded`. Both un-ready answers are `503`, and the
-body names the check that decided.
+entry per check (`database`, `schema`, `chains`, `tasks`, `money_lanes`) and a
+status of `ready`, `starting` or `degraded`. Both un-ready answers are `503`,
+and the body names the check that decided.
 
 * `starting` — a lane has not completed its first cycle yet. Nothing is wrong;
   this is a rollout. Do not page.
 * `degraded` — a lane stopped, is failing every cycle, is wedged inside a run,
-  or the schema is behind. Someone is paged.
+  the schema is behind, or a configured chain or network was left out at
+  startup. Someone is paged.
 
-The endpoint is unauthenticated, so its body deliberately carries only facts
-the process composed itself — check names, counts, lane names. It never echoes
-a database or provider error string, because those contain the node endpoint
-and a node endpoint usually contains an API key. The reason for a failure is in
+A failed `chains` check names each chain or network left out and why: its own
+configuration, node, signer binding or provisioning failed, so nothing watches
+it and it hands out no address. The rest of the process keeps running and
+nothing restarts it, since a restart policy acts on exit, not on health. Fix
+the cause and restart; until then the replica stays `degraded`, and an
+orchestrator that routes on readiness keeps it out of rotation.
+
+The endpoint is unauthenticated, so every other check carries only facts the
+process composed itself — check names, counts, lane names — and never echoes a
+database or provider error string, because those contain the node endpoint and
+a node endpoint usually contains an API key. `chains` is the exception: it
+prints each refusal as recorded, and a refusal from a node that could not be
+reached can include that node's URL. The reason for a lane failure is in
 `task_health.last_error` (query below) and in the process log.
 
 **2. Ask the database what the lanes did.**
@@ -74,7 +84,7 @@ metric named on this page is one this build actually exports.
 | Consolidation (EVM) | `sum by (status) (fiatless_evm_sweep_sessions)` and `sum by (status) (fiatless_evm_sweep_items)` | Treasury funding, planning then per-wallet work. |
 | Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Same, for the chain where it blocks payouts first. |
 | Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` and `sum by (status) (fiatless_evm_sweep_reorg_cases)` | Orphaned money transactions. |
-| Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; nothing retries them. |
+| Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; on EVM only the exact signed transaction landing closes one without a human. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` | Receiver-side failures. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
@@ -243,12 +253,31 @@ Withdrawals are accepted but not claimed. Customer-visible.
 ### OutboundReconciliationNeedsAnOperator
 
 The lane could not determine what happened on chain and parked the case rather
-than guessing. Nothing retries a parked case — it stays until a human resolves
-it, and the funds stay uncertain until then.
+than guessing. On EVM, one thing still closes a parked case without you: when
+the scanner records the case's exact signed transaction, the reconciliation
+task adopts it and the payout settles as usual (not a case parked on invalid
+evidence). Otherwise it stays until a human resolves it, and the funds stay
+uncertain until then.
+
+On EVM, `attention_reason_code` says why it was parked:
+
+* `reconciliation_attempts_exhausted` — the retries ran out;
+  `last_safe_error_code` says on what. `reconciliation_max_fee_below_base_fee`
+  there means the signed max fee stayed below the head's base fee, so the
+  bytes were never re-sent.
+* `max_fee_below_base_fee` — a flag beside a broadcast payout that no block
+  takes at its fee.
+* `nonce_consumed_elsewhere` — a flag: another transaction from the treasury
+  took the payout's nonce. Our key signed something the gateway did not send;
+  treat it as an incident.
+
+A flag releases nothing, and the payout keeps its holds. It closes itself if
+the exact bytes land.
 
 Resolution is an audited operator action. Read the case, establish the on-chain
-truth from a second source, then resolve it through the audited path rather
-than by updating rows.
+truth from a second source, then resolve it through the audited path
+(`fiatless resolve-case`) rather than by updating rows. Resolving moves no
+money: the lane still settles a payout only from canonical evidence.
 
 ### OutboundReorgCasesOpen
 
@@ -282,8 +311,21 @@ balance is spent.
 
 ### SweepReconciliationNeedsAnOperator
 
-The sweep lane's equivalent of the outbound case: a settlement it could not
-resolve, parked for a human. Nothing retries it.
+The sweep lane's equivalent of the outbound case, with the same exit: a leg
+whose exact signed transaction lands is adopted and settles as usual, and
+`attention_reason_code` says why the rest were parked. On EVM the two flags
+sit beside a broadcast leg as their own case, generation 2 for
+`max_fee_below_base_fee` and 3 for `nonce_consumed_elsewhere`. A flag moves
+nothing: the leg's fee hold and its address's nonce lane stay held until the
+exact bytes land. There is no operator door for a sweep case; read them with:
+
+```sql
+SELECT id, blockchain_id, evm_sweep_leg_execution_id, generation,
+       attention_reason_code, last_safe_error_code, attention_requested_at
+  FROM evm_sweep_reconciliation_cases
+ WHERE status = 'operator_attention'
+ ORDER BY attention_requested_at;
+```
 
 ### SweepReorgCasesOpen
 

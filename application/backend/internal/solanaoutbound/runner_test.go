@@ -58,6 +58,7 @@ func TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot(t *testing.T) {
 	f.held(t, 100_000, 100_100)
 
 	node := &fakeNode{height: 100_101, heightAt: map[uint64]uint64{watermarkSlot: 100_000}}
+	f.recordIngestedHeight(t, 100_000)
 	worker, err := NewWorker(f.store, node, f.signer, WorkerConfig{
 		Owner: "recovery", NetworkIDs: []uuid.UUID{f.blockchainID},
 		LeaseDuration: time.Minute, FeeLamports: 5000,
@@ -79,6 +80,7 @@ func TestRecoveryMeasuresItsHorizonAtTheScannersOwnSlot(t *testing.T) {
 	}
 
 	node.heightAt[watermarkSlot] = 100_100
+	f.recordIngestedHeight(t, 100_100)
 	if err := worker.RecoverExpired(context.Background()); err != nil {
 		t.Fatalf("recovery cycle after ingestion caught up: %v", err)
 	}

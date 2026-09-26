@@ -84,6 +84,18 @@ func (store *fakeSweepWorkerStore) broadcastLegsNotLanded(
 	return nil, nil
 }
 
+func (store *fakeSweepWorkerStore) escalatedUnderpricedLegs(context.Context, []uuid.UUID) ([]broadcastLegCheck, error) {
+	return nil, nil
+}
+
+func (store *fakeSweepWorkerStore) consumedLegCandidates(context.Context, []uuid.UUID) ([]consumedLegCheck, error) {
+	return nil, nil
+}
+
+func (store *fakeSweepWorkerStore) releaseConsumedLeg(context.Context, consumedLegCheck, uint64, string, string) error {
+	return nil
+}
+
 func (store *fakeSweepWorkerStore) flagLeg(context.Context, broadcastLegCheck, string, string) error {
 	return nil
 }

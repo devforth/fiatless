@@ -71,6 +71,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/metrics", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/admin/treasury", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/treasury/counts", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/admin/withdrawals/" + id + "/fail-consumed-nonce", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/blockchains/evm/available", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/blockchains", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: legacy401},
@@ -115,6 +116,9 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/treasury/counts", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/treasury/counts", secret: allScopes, body: `{"network_id":"` + id + `"}`, status: 415,
 			want: `{"error":{"code":"unsupported_media_type","message":"Content-Type must be application/json"},"request_id":"route-table"}`, echoesID: true},
+		{method: "POST", path: "/api/v1/admin/withdrawals/" + id + "/fail-consumed-nonce", secret: readOnly, status: 403, want: public403, echoesID: true},
+		{method: "POST", path: "/api/v1/admin/withdrawals/not-a-uuid/fail-consumed-nonce", secret: allScopes, status: 400,
+			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
 
 		// Fixture handlers have no repositories: a request that decodes panics, and the recovered 500 proves the order.
 		{method: "GET", path: "/api/v1/coins?includeInactive=maybe", secret: allScopes, status: 400, want: invalid("IncludeInactive"), echoesID: true},

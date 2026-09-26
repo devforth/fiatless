@@ -66,6 +66,8 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// Counting treasury money is an operator's job on mainnet too.
 	publicapi.NewTreasuryHandler(appDatabase(a), chains.CollectPayoutCeilings(a.Chains),
 		confirmationworker.PostingPaths()).Register(router)
+	// So is ending a payout whose nonce another transaction took.
+	publicapi.NewConsumedPayoutHandler(appDatabase(a)).Register(router)
 
 	// Operator doors mutate configuration or move treasury money: testnet only.
 	if a.Config.Mode != config.ModeMainnet {

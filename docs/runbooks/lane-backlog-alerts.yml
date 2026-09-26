@@ -155,7 +155,7 @@ groups:
 
       - alert: OutboundReconciliationNeedsAnOperator
         # The lane could not decide what happened on chain and parked the case.
-        # Nothing retries it.
+        # On EVM only its exact signed transaction landing closes it without a human.
         expr: fiatless_outbound_reconciliation_cases{status="operator_attention"} > 0
         for: 5m
         labels:

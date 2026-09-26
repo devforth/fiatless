@@ -61,6 +61,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 
 	{http.MethodGet, "/api/v1/admin/treasury", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/treasury/counts", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail-consumed-nonce", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
@@ -85,15 +86,16 @@ var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodPost, "/api/v1/withdrawals"}:      {},
 	{http.MethodGet, "/api/v1/withdrawals/{id}"}:  {},
 
-	{http.MethodPost, "/api/v1/webhook-endpoints"}:                    {},
-	{http.MethodGet, "/api/v1/webhook-endpoints"}:                     {},
-	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/disable"}:       {},
-	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/rotate-secret"}: {},
-	{http.MethodGet, "/api/v1/webhook-deliveries"}:                    {},
-	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay"}:       {},
-	{http.MethodGet, "/api/v1/metrics"}:                               {},
-	{http.MethodGet, "/api/v1/admin/treasury"}:                        {},
-	{http.MethodPost, "/api/v1/treasury/counts"}:                      {},
+	{http.MethodPost, "/api/v1/webhook-endpoints"}:                          {},
+	{http.MethodGet, "/api/v1/webhook-endpoints"}:                           {},
+	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/disable"}:             {},
+	{http.MethodPost, "/api/v1/webhook-endpoints/{id}/rotate-secret"}:       {},
+	{http.MethodGet, "/api/v1/webhook-deliveries"}:                          {},
+	{http.MethodPost, "/api/v1/webhook-deliveries/{id}/replay"}:             {},
+	{http.MethodGet, "/api/v1/metrics"}:                                     {},
+	{http.MethodGet, "/api/v1/admin/treasury"}:                              {},
+	{http.MethodPost, "/api/v1/treasury/counts"}:                            {},
+	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail-consumed-nonce"}: {},
 }
 
 func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicyKey][]apiauth.Scope {

@@ -31,6 +31,8 @@ type broadcastLegCheck struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	WireBytes     []byte    `gorm:"column:wire_bytes"`
 	AnchorHash    string    `gorm:"column:anchor_hash"`
+	// Still in reconciliation, its case escalated on the fee: sent again, never flagged.
+	Escalated bool `gorm:"column:escalated"`
 }
 
 // Legs broadcast longer than olderThan ago whose exact hash no canonical transaction carries.
@@ -86,6 +88,66 @@ func (s *ExecutionStore) broadcastLegsNotLanded(
 	return legs, nil
 }
 
+// Legs whose reconciliation ran out its budget on a fee below the base fee, their bytes still not on chain.
+func (s *ExecutionStore) escalatedUnderpricedLegs(
+	ctx context.Context,
+	networkIDs []uuid.UUID,
+) ([]broadcastLegCheck, error) {
+	allowed, err := normalizeExecutionNetworks(networkIDs)
+	if s == nil || s.db == nil || ctx == nil || err != nil {
+		return nil, ErrInvalidSweepReconciliation
+	}
+	var legs []broadcastLegCheck
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT execution.id AS execution_id,
+		       intent.id AS intent_id,
+		       execution.blockchain_id,
+		       allocation.address AS source_address,
+		       allocation.nonce::text AS nonce,
+		       intent.tx_hash,
+		       intent.signed_transaction_bytes AS wire_bytes,
+		       checkpoint.last_block_hash AS anchor_hash,
+		       TRUE AS escalated
+		  FROM evm_sweep_reconciliation_cases AS reconciliation
+		  JOIN evm_sweep_leg_executions AS execution
+		    ON execution.id = reconciliation.evm_sweep_leg_execution_id
+		   AND execution.blockchain_id = reconciliation.blockchain_id
+		  JOIN evm_sweep_signed_transaction_intents AS intent
+		    ON intent.id = reconciliation.signed_transaction_intent_id
+		   AND intent.evm_sweep_leg_execution_id = execution.id
+		   AND intent.blockchain_id = execution.blockchain_id
+		  JOIN evm_sweep_nonce_allocations AS allocation
+		    ON allocation.id = intent.evm_sweep_nonce_allocation_id
+		   AND allocation.evm_sweep_leg_execution_id = execution.id
+		   AND allocation.blockchain_id = execution.blockchain_id
+		  JOIN chain_sync_checkpoints AS checkpoint
+		    ON checkpoint.blockchain_id = execution.blockchain_id
+		   AND checkpoint.stream = 'live:evm:canonical:v1'
+		   AND `+sqlfrag.HealthyCheckpoint+`
+		 WHERE reconciliation.blockchain_id IN ?
+		   AND reconciliation.status = 'operator_attention'
+		   AND reconciliation.attention_reason_code = ?
+		   AND reconciliation.last_safe_error_code = ?
+		   AND execution.status = 'reconciliation_required'
+		   AND allocation.status = 'reconciliation_required'
+		   AND intent.protocol = 'evm'
+		   AND allocation.nonce IS NOT NULL
+		   AND NOT EXISTS (
+		       SELECT 1
+		         FROM chain_transactions AS landed
+		        WHERE landed.blockchain_id = execution.blockchain_id
+		          AND landed.tx_hash = intent.tx_hash
+		          AND landed.state <> 'reverted'
+		   )
+		 ORDER BY random()
+		 LIMIT ?
+	`, allowed, sweepReconciliationExhaustedCode, sweepReconciliationFeeBelowBaseCode, evictedLegBatch).
+		Scan(&legs).Error; err != nil {
+		return nil, fmt.Errorf("find EVM sweep legs escalated on their fee: %w", err)
+	}
+	return legs, nil
+}
+
 // The persisted bytes decode to the leg's own hash, sender and nonce, or they are not sent.
 func (leg broadcastLegCheck) transaction() (*types.Transaction, common.Address, error) {
 	var signed types.Transaction
@@ -109,7 +171,11 @@ func (w *SweepWorker) rebroadcastEvictedLegs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, leg := range legs {
+	escalated, err := w.store.escalatedUnderpricedLegs(ctx, w.networkIDs)
+	if err != nil {
+		return err
+	}
+	for _, leg := range append(legs, escalated...) {
 		network, ok := w.networks[leg.BlockchainID]
 		if !ok {
 			continue
@@ -152,6 +218,9 @@ func (w *SweepWorker) recoverBroadcastLeg(
 		}
 		// The scanner has this block and not our hash: the nonce went to another transaction.
 		if nonce > signed.Nonce() {
+			if leg.Escalated {
+				return nil
+			}
 			return w.store.flagLeg(ctx, leg, w.owner, consumedLegCode)
 		}
 	}
@@ -161,6 +230,9 @@ func (w *SweepWorker) recoverBroadcastLeg(
 	}
 	cancelRead()
 	if head.BaseFee != nil && signed.GasFeeCap().Cmp(head.BaseFee) < 0 {
+		if leg.Escalated {
+			return nil
+		}
 		return w.store.flagLeg(ctx, leg, w.owner, underpricedLegCode)
 	}
 	if held {

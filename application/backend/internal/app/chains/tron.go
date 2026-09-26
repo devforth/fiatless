@@ -312,7 +312,7 @@ type tronOutboundNode struct {
 
 func (c *tronChain) buildCustodyReader(networkID uuid.UUID) (*treasuryreaders.Tron, error) {
 	node, err := treasuryreaders.DialTronSolidity(
-		c.solidityNodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
+		c.solidityNodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient())
 	if err != nil {
 		return nil, err
 	}

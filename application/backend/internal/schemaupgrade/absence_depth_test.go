@@ -19,24 +19,24 @@ const (
 )
 
 // By slug, not version: the version is renumbered at merge.
-func absenceDepthMigration(t *testing.T, direction string) string {
+func migrationBySlug(t *testing.T, slug, direction string) string {
 	t.Helper()
 	entries, err := os.ReadDir(testutil.MigrationsDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), absenceDepthSlug+"."+direction+".sql") {
+		if strings.HasSuffix(entry.Name(), slug+"."+direction+".sql") {
 			return entry.Name()
 		}
 	}
-	t.Fatalf("no %s migration named *%s", direction, absenceDepthSlug)
+	t.Fatalf("no %s migration named *%s", direction, slug)
 	return ""
 }
 
 // prove-reversible cannot see this: its up-one re-applies the migration before the dump.
 func TestTheAbsenceDepthRollbackRestoresEveryProofVerbatim(t *testing.T) {
-	down := absenceDepthMigration(t, "down")
+	down := migrationBySlug(t, absenceDepthSlug, "down")
 	for _, tc := range []struct{ installed, signature, end string }{
 		{chainTimeExpiry, sweepLegTrigger, "\n$function$;"},
 		{chainTimeExpiry, tronSweepExpiry, "\n$$;"},
@@ -59,7 +59,7 @@ func TestTheAbsenceDepthRollbackRestoresEveryProofVerbatim(t *testing.T) {
 
 // Both bodies are copied by hand: the XRPL window may move by one ledger and nothing else may change.
 func TestTheXRPLWindowMovesOneLedgerAndNothingElse(t *testing.T) {
-	up := absenceDepthMigration(t, "up")
+	up := migrationBySlug(t, absenceDepthSlug, "up")
 	for _, tc := range []struct{ installed, signature, end, old, new string }{
 		{chainTimeExpiry, sweepLegTrigger, "\n$function$;",
 			"                           AND checkpoint.next_position > xrpl_last_ledger\n",

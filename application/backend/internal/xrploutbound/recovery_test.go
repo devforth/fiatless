@@ -7,16 +7,19 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// next_position is the next ledger to scan, so ingested-through is one below it.
+// A successful scan step: next_position is the next ledger to scan, and the checkpoint is healthy.
 func (f *fixture) ingestThrough(t *testing.T, position int64) {
 	t.Helper()
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints
-		   SET next_position = ?, version = version + 1, updated_at = now()
+		   SET next_position = ?, version = version + 1, last_successful_scan_at = now(),
+		       `+testutil.HealthyCheckpoint+`, updated_at = now()
 		 WHERE blockchain_id = ? AND stream = 'live:xrpl:canonical:v1'`,
 		position+1, f.blockchainID)
 }

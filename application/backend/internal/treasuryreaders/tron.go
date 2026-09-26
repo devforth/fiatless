@@ -17,15 +17,20 @@ import (
 // The solidified state: no transaction still in a pool and no block that can still fork is in it.
 type TronNode interface {
 	SolidifiedHead(context.Context) (scan.Head, error)
-	Account(ctx context.Context, address string) (TronAccount, error)
+	// Spendable TRX at block at.
+	Account(ctx context.Context, address string, at scan.Head) (TronAccount, error)
 	TRC20Balance(ctx context.Context, contract, holder string) (*big.Int, error)
 }
 
-// In sun.
-type TronAccount struct{ Spendable, Staked *big.Int }
+// In sun. Since is the block the node names for Spendable: the one asked for, or the last before it the balance
+// changed in.
+type TronAccount struct {
+	Spendable, Staked *big.Int
+	Since             scan.Head
+}
 
-// The nodes behind one endpoint can stand a block apart; a reading's window allows two either side.
-const tronSkewBlocks = 2
+// A token balance names no block: the backend that answered may lag or lead the heads by this much.
+const tronBackendLagBlocks = 100
 
 var errNoBalance = errors.New("the Tron node returned no balance")
 
@@ -46,6 +51,8 @@ type tronReading struct {
 	assets   []treasuryAsset
 	balances map[uuid.UUID]*big.Int
 	staked   *big.Int
+	// The block the TRX balance was answered at.
+	since uint64
 }
 
 func NewTron(db *gorm.DB, networkID uuid.UUID, node TronNode) (*Tron, error) {
@@ -87,7 +94,7 @@ func (r *Tron) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(readErr, err)
 	}
-	if covered < int64(r.second.to.Position)+tronSkewBlocks {
+	if covered < int64(r.second.to.Position)+tronBackendLagBlocks {
 		return readErr
 	}
 	first, second := r.first, r.second
@@ -125,8 +132,10 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 		var balance *big.Int
 		if asset.Native {
 			var account TronAccount
-			account, err = r.node.Account(ctx, treasury)
-			balance, reading.staked = account.Spendable, account.Staked
+			if account, err = r.node.Account(ctx, treasury, before); err == nil {
+				err = answeredAt(account.Since, before)
+			}
+			balance, reading.staked, reading.since = account.Spendable, account.Staked, account.Since.Position
 		} else {
 			balance, err = r.node.TRC20Balance(ctx, *asset.Token, treasury)
 		}
@@ -151,8 +160,17 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 	return reading, errors.Join(failed...)
 }
 
-// Kept at the second read's head when no treasury movement of the asset lies in the pair's window. A solidified block
-// the scanner does not hold as canonical is an error: the solidity node serves another chain.
+// A balance answered at a later block, or at the block's height on another chain, is not the one asked for.
+func answeredAt(named, asked scan.Head) error {
+	if named.Position < asked.Position || named == asked {
+		return nil
+	}
+	return fmt.Errorf("the Tron node answered the balance at block %d (%s), not at block %d (%s)",
+		named.Position, named.Hash, asked.Position, asked.Hash)
+}
+
+// Kept at the second read's head when no treasury movement of the asset lies in its window. A solidified block the
+// scanner does not hold as canonical is an error: the solidity node serves another chain.
 func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 	for _, head := range []scan.Head{first.from, first.to, second.from, second.to} {
 		var canonical bool
@@ -174,6 +192,15 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 		if _, confirmed := first.balances[asset.ID]; !read || !confirmed {
 			continue
 		}
+		after, through := int64(first.from.Position)-tronBackendLagBlocks, int64(second.to.Position)+tronBackendLagBlocks
+		if asset.Native {
+			// Unchanged since the block the node answered at, through the reading's.
+			after, through = int64(min(first.since, second.since)), int64(second.to.Position)
+			if err := r.movedWhereNamed(ctx, asset.ID, second.treasury, balance, first, second); err != nil {
+				failed = append(failed, err)
+				continue
+			}
+		}
 		var quiet bool
 		if err := r.db.WithContext(ctx).Raw(`
 			SELECT NOT EXISTS (
@@ -182,8 +209,7 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 			         JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
 			        WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
 			          AND event.block_position > ? AND event.block_position <= ?)`,
-			r.networkID, asset.ID, second.treasury,
-			int64(first.from.Position)-tronSkewBlocks, int64(second.to.Position)+tronSkewBlocks,
+			r.networkID, asset.ID, second.treasury, after, through,
 		).Row().Scan(&quiet); err != nil {
 			failed = append(failed, fmt.Errorf("check the Tron treasury's movements: %w", err))
 			continue
@@ -201,6 +227,34 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// java-tron names the block asked for only when the balance changed in it, or at 0 with no record of the account; the
+// treasury not moving there means a node answered without the block.
+func (r *Tron) movedWhereNamed(
+	ctx context.Context, asset uuid.UUID, treasury string, balance *big.Int, reads ...*tronReading,
+) error {
+	for _, read := range reads {
+		if balance.Sign() == 0 || read.since != read.from.Position {
+			continue
+		}
+		var moved bool
+		if err := r.db.WithContext(ctx).Raw(`
+			SELECT EXISTS (
+			       SELECT 1
+			         FROM chain_effects AS effect
+			         JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+			        WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
+			          AND event.block_position = ?)`,
+			r.networkID, asset, treasury, int64(read.from.Position)).Row().Scan(&moved); err != nil {
+			return fmt.Errorf("check the Tron treasury's movements: %w", err)
+		}
+		if !moved {
+			return fmt.Errorf("the Tron node answered the balance at block %d as changed in it, where the treasury "+
+				"did not move", read.from.Position)
+		}
+	}
+	return nil
 }
 
 // The newest position the scanner holds, or -1 while it holds none or is halted.

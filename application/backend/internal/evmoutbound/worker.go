@@ -233,7 +233,7 @@ func (w *Worker) ReconcileNext(ctx context.Context) error {
 	}
 	// A case adoption refuses must not starve the rest of the network's reconciliation.
 	return errors.Join(adoptErr, w.store.closeLandedPayoutFlags(ctx, w.owner, w.networkIDs),
-		w.reconcileClaimed(ctx), w.rebroadcastEvictedPayouts(ctx))
+		w.proveConsumedPayoutNonces(ctx), w.reconcileClaimed(ctx), w.rebroadcastEvictedPayouts(ctx))
 }
 
 // Never rebuilds the transaction. A missing hash may only be rebroadcast byte-exact,
@@ -294,7 +294,7 @@ func (w *Worker) reconcileClaimed(ctx context.Context) error {
 	if headErr != nil || head == nil {
 		return w.retryReconciliation(ctx, lease, reconciliationLookupFailedCode)
 	}
-	// Bytes no block will take are not sent; the retries that run out raise attention.
+	// Bytes no block will take are not sent; the retry is refunded, so a spike never runs the budget out.
 	if head.BaseFee != nil && signed.GasFeeCap().Cmp(head.BaseFee) < 0 {
 		return w.retryReconciliation(ctx, lease, reconciliationFeeBelowBaseCode)
 	}

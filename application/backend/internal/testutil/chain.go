@@ -60,6 +60,9 @@ func BuryCheckpointBlock(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stre
 	MoveCheckpoint(t, db, blockchainID, stream, tip+depth)
 }
 
+// HealthyCheckpoint is the health a successful scan step writes (SQL assignments).
+const HealthyCheckpoint = `scanner_stale = false, scanner_lag = 0, halted_at = NULL, halt_reason = NULL, last_error = NULL`
+
 // UnhealthyCheckpoints are checkpoint states (SQL assignments) no absence proof may read past;
 // the first two are what the scanner writes.
 var UnhealthyCheckpoints = []struct{ Name, Set string }{

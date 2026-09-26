@@ -68,8 +68,8 @@ func TestAnUnderpricedEVMWithdrawalIsNotSentAgainFromReconciliation(t *testing.T
 	}
 }
 
-// The budget runs out on a fee that stays too low: an operator is asked, and nothing is released.
-func TestAnEVMWithdrawalThatStaysUnderpricedAsksAnOperator(t *testing.T) {
+// A fee that stays too low is back-pressure: the case keeps waiting, spends nothing and moves nothing.
+func TestAnEVMWithdrawalThatStaysUnderpricedKeepsItsBudget(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	node := underpricedNode(signed, 1)
@@ -80,8 +80,8 @@ func TestAnEVMWithdrawalThatStaysUnderpricedAsksAnOperator(t *testing.T) {
 		}
 	}
 	state := loadUnderpricedCase(t, fixture)
-	if state.Status != "operator_attention" || state.LastSafeCode == nil || *state.LastSafeCode != feeBelowBaseCode {
-		t.Fatalf("after its budget the case is %+v, want attention naming the fee", state)
+	if state.Status != "retry" || state.LastSafeCode == nil || *state.LastSafeCode != feeBelowBaseCode {
+		t.Fatalf("after 25 ticks the case is %+v, want a retry naming the fee", state)
 	}
 	if payout := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID); payout.Withdrawal != "signing" ||
 		payout.Allocation != "reconciliation_required" || payout.ActiveHolds != 2 || payout.Attempts != 1 ||

@@ -359,14 +359,19 @@ func (f *fixture) held(t *testing.T, height, lastValid uint64) PreparedTransacti
 // Also records the height on the checkpoint block, where the schema's own proof reads it.
 func (f *fixture) recover(t *testing.T, currentHeight, ingestedHeight uint64) error {
 	t.Helper()
+	f.recordIngestedHeight(t, ingestedHeight)
+	return f.store.RecoverExpired(context.Background(), "recovery",
+		[]uuid.UUID{f.blockchainID}, currentHeight, f.ingestion(ingestedHeight), time.Second)
+}
+
+func (f *fixture) recordIngestedHeight(t *testing.T, height uint64) {
+	t.Helper()
 	mustExec(t, f.db, `
 		UPDATE chain_blocks
 		   SET metadata = metadata || jsonb_build_object('block_height', ?::bigint)
 		 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
 		              WHERE blockchain_id = ? AND stream = 'live:solana:canonical:v1')`,
-		ingestedHeight, f.blockchainID)
-	return f.store.RecoverExpired(context.Background(), "recovery",
-		[]uuid.UUID{f.blockchainID}, currentHeight, f.ingestion(ingestedHeight), time.Second)
+		height, f.blockchainID)
 }
 
 func (f *fixture) status(t *testing.T) string {

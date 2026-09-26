@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
 
+	"fiatless/internal/chainsync/scan"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 	api "fiatless/pkg/proto/tron/api"
 	core "fiatless/pkg/proto/tron/core"
@@ -44,6 +46,21 @@ func (s *soliditySpy) TriggerConstantContract(
 	return s.call, nil
 }
 
+// The full node's wallet, which alone answers a balance at a block.
+type walletSpy struct {
+	api.WalletClient
+	answer *core.AccountBalanceResponse
+	err    error
+	asked  []*core.AccountBalanceRequest
+}
+
+func (s *walletSpy) GetAccountBalance(
+	_ context.Context, request *core.AccountBalanceRequest, _ ...grpc.CallOption,
+) (*core.AccountBalanceResponse, error) {
+	s.asked = append(s.asked, request)
+	return s.answer, s.err
+}
+
 // A Nile solidified block as the node served it.
 func solidifiedBlock(t *testing.T) *api.BlockExtention {
 	t.Helper()
@@ -53,6 +70,24 @@ func solidifiedBlock(t *testing.T) *api.BlockExtention {
 	}
 	header := &core.BlockHeader{RawData: &core.BlockHeaderRaw{Number: 71_248_822}}
 	return &api.BlockExtention{Blockid: id, BlockHeader: header}
+}
+
+func solidifiedHead() scan.Head {
+	return scan.Head{Position: 71_248_822, Hash: "00000000043f2bb6cce5d3dbc0c3d7ad7af84ab3e22e42875bb9ee6641ee0d30"}
+}
+
+// Nile's answer for its treasury at a later block: unchanged since the block it last moved in.
+const lastMovedID = "00000000043ad26530392ce1e3b839b5493c6c525de501554eca3bdc7f74fa5d"
+
+func balanceSince(t *testing.T, sun, number int64, id string) *core.AccountBalanceResponse {
+	t.Helper()
+	hash, err := hex.DecodeString(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &core.AccountBalanceResponse{
+		Balance: sun, BlockIdentifier: &core.BlockBalanceTrace_BlockIdentifier{Hash: hash, Number: number},
+	}
 }
 
 func balanceWord(sun int64) [][]byte {
@@ -94,23 +129,25 @@ func TestTronSolidityReadsTheSolidifiedState(t *testing.T) {
 		FrozenSupply: []*core.Account_Frozen{{FrozenBalance: 1 << 15}},
 	}
 	spy.call = &api.TransactionExtention{Result: &api.Return{Result: true}, ConstantResult: balanceWord(7_250_000)}
-	node := &TronSolidity{client: spy}
+	wallet := &walletSpy{answer: balanceSince(t, 2_061_889_039, 70_963_813, lastMovedID)}
+	node := &TronSolidity{client: spy, wallet: wallet}
 	ctx := context.Background()
 
 	head, err := node.SolidifiedHead(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if head.Position != 71_248_822 || head.Hash != "00000000043f2bb6cce5d3dbc0c3d7ad7af84ab3e22e42875bb9ee6641ee0d30" {
+	if head != solidifiedHead() {
 		t.Fatalf("head = %+v, want the block in Tron's stored spelling", head)
 	}
-	account, err := node.Account(ctx, tronFamily.treasury)
+	account, err := node.Account(ctx, tronFamily.treasury, head)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account.Spendable.Int64() != 2_061_889_039 || account.Staked.Int64() != 1023 {
-		t.Fatalf("account = %s spendable, %s staked; want 2061889039 and the 1023 our stake holds",
-			account.Spendable, account.Staked)
+	if account.Spendable.Int64() != 2_061_889_039 || account.Staked.Int64() != 1023 ||
+		account.Since != (scan.Head{Position: 70_963_813, Hash: lastMovedID}) {
+		t.Fatalf("account = %s spendable since %+v, %s staked; want 2061889039 since the block it last moved in, "+
+			"and the 1023 our stake holds", account.Spendable, account.Since, account.Staked)
 	}
 	balance, err := node.TRC20Balance(ctx, tronFamily.token, tronFamily.treasury)
 	if err != nil {
@@ -124,6 +161,17 @@ func TestTronSolidityReadsTheSolidifiedState(t *testing.T) {
 	if asked := spy.asked[1].(*core.Account); !bytes.Equal(asked.GetAddress(), treasury) {
 		t.Fatalf("asked for account %x, want the treasury %x", asked.GetAddress(), treasury)
 	}
+	if len(wallet.asked) != 1 {
+		t.Fatalf("the balance history was asked %d times, want once", len(wallet.asked))
+	}
+	at := wallet.asked[0]
+	if !bytes.Equal(at.GetAccountIdentifier().GetAddress(), treasury) ||
+		hex.EncodeToString(at.GetBlockIdentifier().GetHash()) != head.Hash ||
+		at.GetBlockIdentifier().GetNumber() != int64(head.Position) {
+		t.Fatalf("the balance was asked for %x at %d (%x), want the treasury at the solidified block %d (%s)",
+			at.GetAccountIdentifier().GetAddress(), at.GetBlockIdentifier().GetNumber(),
+			at.GetBlockIdentifier().GetHash(), head.Position, head.Hash)
+	}
 	call := spy.asked[2].(*core.TriggerSmartContract)
 	data := "70a08231" + strings.Repeat("0", 24) + hex.EncodeToString(treasury[1:])
 	if !bytes.Equal(call.GetOwnerAddress(), treasury) || !bytes.Equal(call.GetContractAddress(), token) ||
@@ -133,15 +181,21 @@ func TestTronSolidityReadsTheSolidifiedState(t *testing.T) {
 	}
 }
 
-// An account the chain has not created answers empty, and holds nothing.
+// An account the chain has not created answers empty, and holds nothing; with no change to name, the answer names
+// the block asked for.
 func TestTronSolidityReadsAMissingAccountAsEmpty(t *testing.T) {
-	node := &TronSolidity{client: &soliditySpy{account: &core.Account{}}}
-	account, err := node.Account(context.Background(), tronFamily.treasury)
+	head := solidifiedHead()
+	node := &TronSolidity{
+		client: &soliditySpy{account: &core.Account{}},
+		wallet: &walletSpy{answer: balanceSince(t, 0, int64(head.Position), head.Hash)},
+	}
+	account, err := node.Account(context.Background(), tronFamily.treasury, head)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account.Spendable.Sign() != 0 || account.Staked.Sign() != 0 {
-		t.Fatalf("a missing account = %s spendable, %s staked; want nothing", account.Spendable, account.Staked)
+	if account.Spendable.Sign() != 0 || account.Staked.Sign() != 0 || account.Since != head {
+		t.Fatalf("a missing account = %s spendable since %+v, %s staked; want nothing, at the block asked",
+			account.Spendable, account.Since, account.Staked)
 	}
 }
 
@@ -163,14 +217,61 @@ func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 			t.Fatalf("%s: read as head %+v, %v; want %q", name, head, err, tc.refusal)
 		}
 	}
+	head := solidifiedHead()
 	for name, account := range map[string]*core.Account{
 		"a negative frozen amount": {FrozenV2: []*core.Account_FreezeV2{{Amount: 8}, {Amount: -1}}},
 		"a negative unlocking":     {UnfrozenV2: []*core.Account_UnFreezeV2{{UnfreezeAmount: -1}}},
 	} {
-		node := &TronSolidity{client: &soliditySpy{account: account}}
-		if got, err := node.Account(context.Background(), tronFamily.treasury); err == nil ||
+		node := &TronSolidity{
+			client: &soliditySpy{account: account},
+			wallet: &walletSpy{answer: balanceSince(t, 0, int64(head.Position), head.Hash)},
+		}
+		if got, err := node.Account(context.Background(), tronFamily.treasury, head); err == nil ||
 			!strings.Contains(err.Error(), "negative stake") {
 			t.Fatalf("%s: read as %+v, %v", name, got, err)
+		}
+	}
+	unavailable := errors.New("number: 71248822 is not found")
+	for name, tc := range map[string]struct {
+		at      scan.Head
+		answer  *core.AccountBalanceResponse
+		err     error
+		refusal string
+	}{
+		// java-tron without balance history answers 0 at the block asked for.
+		"no balance history": {
+			at: head, answer: balanceSince(t, 0, int64(head.Position), head.Hash),
+			refusal: "is 0 sun, the solidified account's 2061889039 sun",
+		},
+		"another balance": {
+			at: head, answer: balanceSince(t, 2_061_889_038, 70_963_813, lastMovedID),
+			refusal: "is 2061889038 sun, the solidified account's 2061889039 sun",
+		},
+		"no block named": {
+			at: head, answer: &core.AccountBalanceResponse{Balance: 2_061_889_039}, refusal: "names no block",
+		},
+		"a short block id": {
+			at: head, answer: balanceSince(t, 2_061_889_039, 70_963_813, lastMovedID[2:]), refusal: "names no block",
+		},
+		"a negative block number": {
+			at: head, answer: balanceSince(t, 2_061_889_039, -1, lastMovedID), refusal: "names no block",
+		},
+		"a node lacking the block": {
+			at: head, err: unavailable, refusal: "read the Tron balance at block 71248822: number: 71248822 is not found",
+		},
+		"a block with no id to ask at": {
+			at:      scan.Head{Position: head.Position, Hash: "not-hex"},
+			answer:  balanceSince(t, 2_061_889_039, 70_963_813, lastMovedID),
+			refusal: "the Tron block 71248822's id",
+		},
+	} {
+		node := &TronSolidity{
+			client: &soliditySpy{account: &core.Account{Balance: 2_061_889_039}},
+			wallet: &walletSpy{answer: tc.answer, err: tc.err},
+		}
+		if got, err := node.Account(context.Background(), tronFamily.treasury, tc.at); err == nil ||
+			!strings.Contains(err.Error(), tc.refusal) {
+			t.Fatalf("%s: read as %+v, %v; want %q", name, got, err, tc.refusal)
 		}
 	}
 	for name, call := range map[string]*api.TransactionExtention{

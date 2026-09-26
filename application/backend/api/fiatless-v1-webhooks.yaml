@@ -942,10 +942,11 @@ components:
             The customers the transaction paid, sorted by wallet_id: each customer address that received money
             from outside the install, with what it received per asset. A transaction sent by one of the install's
             own addresses pays no customer: a sweep, a gas top-up, or a payout from the treasury. A Bitcoin
-            transaction names no sender, so one that spends from any of the install's own addresses pays none. A
-            repeated transaction.confirmed lists every customer again, so set each credit and never add to it.
-            transaction.reverted names every customer its generation's confirmations named. Absent when the
-            transaction paid no customer.
+            transaction names no sender, so one that spends from any of the install's own addresses pays none. One
+            anyone else sends pays no customer in an asset it takes, on balance, from one of the install's own
+            addresses, such as a token issuer's transfer out of the treasury. A repeated transaction.confirmed
+            lists every customer again, so set each credit and never add to it. transaction.reverted names every
+            customer its generation's confirmations named. Absent when the transaction paid no customer.
         inclusion_block_hash:
           type: string
           minLength: 1

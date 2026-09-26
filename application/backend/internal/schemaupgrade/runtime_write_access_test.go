@@ -103,6 +103,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"treasury_incidents":     "an incident is evidence; only fiatless_admin acknowledges it",
 		// Migration 40: a count is the evidence behind its adjustment and the pin; the Count only inserts.
 		"treasury_counts": "a count is evidence; the Count inserts it and nothing edits it",
+		"evm_nonce_consumption_proofs": "a nonce consumption proof is evidence; the lanes insert it " +
+			"and nothing edits it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -123,6 +125,7 @@ func deleteWithheld() map[string]string {
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",
 		"bitcoin_sweep_transaction_links", "bitcoin_transaction_intents",
 		"bitcoin_utxo_ingestion_cursors", "bitcoin_utxo_reservations", "bitcoin_utxos",
+		"evm_nonce_consumption_proofs",
 		"evm_sweep_balance_observations", "evm_sweep_broadcast_attempts",
 		"evm_sweep_canonical_reorg_account_fences", "evm_sweep_canonical_reorg_cases",
 		"evm_sweep_erc20_balance_observations", "evm_sweep_erc20_plan_legs",

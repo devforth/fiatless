@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -273,6 +274,8 @@ type tronCustodyTestNode struct {
 	balance int64
 	pooled  int64
 	asked   atomic.Value
+	// The block the balance history was last asked at.
+	balanceAt atomic.Int64
 }
 
 func (n *tronCustodyTestNode) id(number int64) []byte {
@@ -313,6 +316,21 @@ func (n *tronCustodyTestNode) GetTransactionInfoByBlockNum(context.Context, *api
 func (n *tronCustodyTestNode) GetAccount(_ context.Context, account *core.Account) (*core.Account, error) {
 	n.asked.Store(hex.EncodeToString(account.GetAddress()))
 	return &core.Account{Address: account.GetAddress(), Balance: n.balance + n.pooled}, nil
+}
+
+// As java-tron with balance history: only its own block at the height, and the treasury unchanged since genesis. The
+// pool is on no block.
+func (n *tronCustodyTestNode) GetAccountBalance(
+	_ context.Context, request *core.AccountBalanceRequest,
+) (*core.AccountBalanceResponse, error) {
+	at := request.GetBlockIdentifier()
+	n.balanceAt.Store(at.GetNumber())
+	if at.GetNumber() > n.head.Load() || !bytes.Equal(at.GetHash(), n.id(at.GetNumber())) {
+		return nil, errors.New("number and hash do not match")
+	}
+	return &core.AccountBalanceResponse{
+		Balance: n.balance, BlockIdentifier: &core.BlockBalanceTrace_BlockIdentifier{Hash: n.genesis},
+	}, nil
 }
 
 // The node's solidity service, on its own port: the state at the solidified block, 18 behind the head as on Nile.
@@ -368,7 +386,8 @@ func startTronCustodyTestNode(t *testing.T, balance, pooled int64) (*tronCustody
 	return node, addresses[0], addresses[1]
 }
 
-// Scans to 30 and reads, then to 60 and reads again to confirm, through the real client, source and scanner.
+// Scans to 30 and reads, then to 60 and reads again to confirm, through the real client, source and scanner; kept once
+// the scanner holds 100 blocks past the later read.
 func readComposedTronTreasury(t *testing.T, pooled int64) (*gorm.DB, uuid.UUID, *tronCustodyTestNode) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -386,10 +405,13 @@ func readComposedTronTreasury(t *testing.T, pooled int64) (*gorm.DB, uuid.UUID, 
 	if !ok {
 		t.Fatal("no live scanner task")
 	}
-	for _, head := range []int64{30, 60} {
+	for _, head := range []int64{30, 60, 60 + 100} {
 		node.head.Store(head)
-		if err := live.Do(context.Background()); err != nil {
-			t.Fatalf("scan to %d: %v", head, err)
+		// One drain scans at most 60 blocks.
+		for range 2 {
+			if err := live.Do(context.Background()); err != nil {
+				t.Fatalf("scan to %d: %v", head, err)
+			}
 		}
 		if err := reader.Do(context.Background()); err != nil {
 			t.Fatalf("read at head %d: %v", head, err)
@@ -416,6 +438,9 @@ func TestTheComposedTronReaderLeavesAPooledTransferOut(t *testing.T) {
 	}
 	if asked, _ := node.asked.Load().(string); asked != hex.EncodeToString(treasury.Bytes()) {
 		t.Fatalf("the reader asked about %q, want the treasury %s", asked, treasury)
+	}
+	if at := node.balanceAt.Load(); at != solidified {
+		t.Fatalf("the wallet's balance history was asked at %d, want the solidified block %d", at, solidified)
 	}
 }
 
@@ -475,9 +500,14 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 	address := listener.Addr().String()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// The chain's own wallet client, dialed and tested apart; never called here.
+	wallet := api.NewWalletClient(nil)
+	if _, err := treasuryreaders.DialTronSolidity(address, 0, false, "", nil); err == nil {
+		t.Fatal("a reader with no wallet to read the balance history from was dialed")
+	}
 
 	for _, key := range []string{"key-123", ""} {
-		node, err := treasuryreaders.DialTronSolidity(address, 0, false, key)
+		node, err := treasuryreaders.DialTronSolidity(address, 0, false, key, wallet)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -489,7 +519,7 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 		}
 	}
 
-	secure, err := treasuryreaders.DialTronSolidity(address, 0, true, "")
+	secure, err := treasuryreaders.DialTronSolidity(address, 0, true, "", wallet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +527,7 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 		t.Fatalf("a TLS client against a plaintext server = %v, want the handshake refused", err)
 	}
 
-	limited, err := treasuryreaders.DialTronSolidity(address, 0.5, false, "")
+	limited, err := treasuryreaders.DialTronSolidity(address, 0.5, false, "", wallet)
 	if err != nil {
 		t.Fatal(err)
 	}

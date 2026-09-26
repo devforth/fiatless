@@ -1,6 +1,7 @@
 package repositories_test
 
 import (
+	"bytes"
 	"math/big"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/testutil"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -57,28 +59,224 @@ func TestAnUnderpricedEVMSweepLegIsNotSentAgainFromReconciliation(t *testing.T) 
 	}
 }
 
-// The budget runs out on a fee that stays too low: an operator is asked, and nothing is released.
-func TestAnEVMSweepLegThatStaysUnderpricedAsksAnOperator(t *testing.T) {
-	fixture, prepared := driveSweepToReconciliation(t)
-	signed := signedSweepLeg(t, prepared)
-	node := &recoveryNode{pending: prepared.Nonce, baseFee: new(big.Int).Add(signed.GasFeeCap(), big.NewInt(1))}
-	worker := newRecoveryWorker(t, fixture.db, fixture, node)
-	for tick := 0; tick < 60; tick++ {
-		if loadRecoveredSweep(t, fixture, prepared).CaseStatus == "operator_attention" {
-			break
-		}
+// spikeTicks runs the reconciliation task once per retry delay, past the case's whole budget.
+func spikeTicks(t *testing.T, db *gorm.DB, fixture preparedFixture, node *recoveryNode, ticks int) {
+	t.Helper()
+	worker := newRecoveryWorker(t, db, fixture, node)
+	for tick := 0; tick < ticks; tick++ {
 		runSweepLaneTask(t, worker, "canonical-evm-sweep-reconciliation")
 		time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
 	}
+}
+
+// A fee that stays too low is back-pressure: the case keeps waiting, spends nothing and moves nothing.
+func TestAnEVMSweepLegThatStaysUnderpricedKeepsItsBudget(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+	signed := signedSweepLeg(t, prepared)
+	node := &recoveryNode{pending: prepared.Nonce, baseFee: aboveCap(signed, 1)}
+	spikeTicks(t, fixture.db, fixture, node, 25)
 	state := loadRecoveredSweep(t, fixture, prepared)
-	if state.CaseStatus != "operator_attention" || state.Attention == nil ||
-		*state.Attention != "reconciliation_attempts_exhausted" || state.LastSafeCode == nil ||
-		*state.LastSafeCode != sweepFeeBelowBaseCode {
-		t.Fatalf("after its budget the case is %+v, want attention naming the fee", state)
+	if state.CaseStatus != "retry" || state.LastSafeCode == nil || *state.LastSafeCode != sweepFeeBelowBaseCode ||
+		state.CaseAttempts != 0 {
+		t.Fatalf("after 25 ticks the case is %+v, want a retry naming the fee that spent nothing", state)
 	}
 	if state.Execution != "reconciliation_required" || state.Allocation != "reconciliation_required" ||
 		state.Hold != "active" || state.Attempts != 1 || len(node.sent) != 0 {
 		t.Fatalf("an underpriced leg moved: %+v, sent %d", state, len(node.sent))
+	}
+}
+
+// A spike longer than the whole budget spends none of it; once the fee falls under the cap the exact bytes go out.
+func TestATransientBaseFeeSpikeNeverStrandsAnAmbiguousSweepLeg(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+	signed := signedSweepLeg(t, prepared)
+	node := &recoveryNode{pending: prepared.Nonce, baseFee: aboveCap(signed, 1)}
+	// As the runtime role: the refund is a write the schema must admit for it.
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		spikeTicks(t, runtime, fixture, node, 25)
+	})
+	if state := loadRecoveredSweep(t, fixture, prepared); state.CaseStatus != "retry" || state.CaseAttempts != 0 ||
+		len(node.sent) != 0 {
+		t.Fatalf("after 25 spike ticks the case is %+v with %d sends, want a retry that spent nothing",
+			state, len(node.sent))
+	}
+
+	node.baseFee = aboveCap(signed, -1)
+	// An hour's grace keeps the resent leg away from the eviction check for the rest of the tick.
+	runSweepLaneTask(t, newRecoveryWorkerWithGrace(t, fixture.db, fixture, node, time.Hour),
+		"canonical-evm-sweep-reconciliation")
+	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], prepared.SignedTransactionBytes()) {
+		t.Fatalf("sent %d times after the spike, want the exact persisted bytes once", len(node.sent))
+	}
+	state := loadRecoveredSweep(t, fixture, prepared)
+	if state.CaseStatus != "resolved" || state.Resolution == nil || *state.Resolution != "rebroadcast_accepted" ||
+		state.Execution != "broadcast" || state.Hold != "active" {
+		t.Fatalf("after the spike the leg is %+v, want it rebroadcast and its hold kept", state)
+	}
+}
+
+// The spike arrives on the claim that reaches the budget: that claim is refunded too, never escalated.
+func TestAFeeSpikeOnTheLastSweepAttemptStillSpendsNothing(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+	for {
+		lease := claimSweepReconciliationLease(t, fixture)
+		if _, err := fixture.store.RetrySweepReconciliation(t.Context(), lease, time.Millisecond,
+			"reconciliation_lookup_failed"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		if lease.AttemptCount == lease.MaxAttempts-1 {
+			break
+		}
+	}
+	signed := signedSweepLeg(t, prepared)
+	spikeTicks(t, fixture.db, fixture, &recoveryNode{pending: prepared.Nonce, baseFee: aboveCap(signed, 1)}, 3)
+	if state := loadRecoveredSweep(t, fixture, prepared); state.CaseStatus != "retry" || state.CaseAttempts != 19 ||
+		state.LastSafeCode == nil || *state.LastSafeCode != sweepFeeBelowBaseCode {
+		t.Fatalf("a spike on the last attempt left the case %+v, want a retry still at 19", state)
+	}
+}
+
+// The refund is the only way an attempt comes back, and it needs its own proof that nothing was sent.
+func TestTheSchemaRefundsASweepClaimOnlyForAFeeThatSentNothing(t *testing.T) {
+	const refund = `
+		UPDATE evm_sweep_reconciliation_cases
+		   SET status = 'retry', attempt_count = attempt_count - 1,
+		       next_attempt_at = clock_timestamp() + interval '1 hour',
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_safe_error_code = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE evm_sweep_leg_execution_id = ? AND status = 'running'`
+	const refusal = "EVM sweep reconciliation retry requires terminalized send evidence and a classified schedule"
+	for name, tc := range map[string]struct {
+		code    string
+		attempt string
+		refused bool
+	}{
+		"the fee, nothing sent":            {code: sweepFeeBelowBaseCode},
+		"another code":                     {code: "reconciliation_lookup_failed", refused: true},
+		"the fee, an attempt was rejected": {code: sweepFeeBelowBaseCode, attempt: "rejected", refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture, prepared := driveSweepToReconciliation(t)
+			lease := claimSweepReconciliationLease(t, fixture)
+			if tc.attempt != "" {
+				observation, err := evmsweep.NewNotFoundSweepReconciliationObservation(
+					preparationProviderID, prepared.Nonce)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, authorization, err := fixture.store.ApplySweepReconciliationObservation(
+					t.Context(), lease, observation, time.Hour)
+				if err != nil || authorization == nil {
+					t.Fatalf("open the rebroadcast attempt: %v", err)
+				}
+				testutil.MustExec(t, fixture.db, `
+					UPDATE evm_sweep_broadcast_attempts
+					   SET status = 'rejected', safe_error_code = 'reconciliation_nonce_ahead',
+					       safe_context = '{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"rejected"}'::jsonb,
+					       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE id = ?`, authorization.BroadcastAttemptID)
+			}
+			err := fixture.db.Exec(refund, tc.code, prepared.ExecutionID).Error
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("the refund of a claim the fee sent nothing on was refused: %v", err)
+				}
+				if state := loadRecoveredSweep(t, fixture, prepared); state.CaseAttempts != 0 {
+					t.Fatalf("the refunded case is %+v, want no attempt spent", state)
+				}
+				return
+			}
+			testutil.RequireRefusal(t, err, "40001", refusal, "refund with "+name)
+		})
+	}
+}
+
+// escalateSweepOnAnUnderpricedFee leaves the case where a spike longer than the budget used to: in attention on the fee.
+func escalateSweepOnAnUnderpricedFee(t *testing.T, fixture preparedFixture, prepared evmsweep.PreparedSweepAttempt) {
+	t.Helper()
+	claimSweepReconciliationLease(t, fixture)
+	testutil.MustExec(t, fixture.db, `
+		UPDATE evm_sweep_reconciliation_cases
+		   SET status = 'operator_attention', next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_safe_error_code = ?, last_error_at = clock_timestamp(),
+		       attention_reason_code = 'reconciliation_attempts_exhausted',
+		       attention_requested_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE evm_sweep_leg_execution_id = ? AND status = 'running'`, sweepFeeBelowBaseCode, prepared.ExecutionID)
+	if state := loadRecoveredSweep(t, fixture, prepared); state.CaseStatus != "operator_attention" {
+		t.Fatalf("the fixture is not an escalated fee case: %+v", state)
+	}
+}
+
+func TestAnEscalatedUnderpricedSweepLegIsSentAgainOnceTheFeeFalls(t *testing.T) {
+	for name, tc := range map[string]struct {
+		node func(*testing.T, preparedFixture, *types.Transaction) *recoveryNode
+		sent int
+	}{
+		"the fee fell under the cap": {sent: 1,
+			node: func(_ *testing.T, _ preparedFixture, signed *types.Transaction) *recoveryNode {
+				return &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, -1)}
+			}},
+		"the fee is still above the cap": {
+			node: func(_ *testing.T, _ preparedFixture, signed *types.Transaction) *recoveryNode {
+				return &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, 1)}
+			}},
+		// At the scanner's block only: at a confirmed one the proof would release the leg instead.
+		"another transaction took the nonce": {
+			node: func(t *testing.T, fixture preparedFixture, signed *types.Transaction) *recoveryNode {
+				hashes := deepenSweepConfirmations(t, fixture, 2, fixture.block.Position+1)
+				return &recoveryNode{baseFee: aboveCap(signed, -1), noncesAt: map[common.Hash]uint64{
+					hashes[fixture.block.Position]:   signed.Nonce(),
+					hashes[fixture.block.Position+1]: signed.Nonce() + 1,
+				}}
+			}},
+		"the node still holds it": {
+			node: func(_ *testing.T, _ preparedFixture, signed *types.Transaction) *recoveryNode {
+				return &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, -1), found: signed}
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture, prepared := driveSweepToReconciliation(t)
+			escalateSweepOnAnUnderpricedFee(t, fixture, prepared)
+			node := tc.node(t, fixture, signedSweepLeg(t, prepared))
+			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				if err := runReconciliation(newRecoveryWorker(t, runtime, fixture, node)); err != nil {
+					t.Fatalf("reconcile: %v", err)
+				}
+			})
+			if len(node.sent) != tc.sent {
+				t.Fatalf("sent %d times, want %d", len(node.sent), tc.sent)
+			}
+			for _, wire := range node.sent {
+				if !bytes.Equal(wire, prepared.SignedTransactionBytes()) {
+					t.Fatal("the resend was not the persisted bytes")
+				}
+			}
+			// Nothing moves until the bytes land; adoption then takes the escalated case.
+			if state := loadRecoveredSweep(t, fixture, prepared); state.CaseStatus != "operator_attention" ||
+				state.Execution != "reconciliation_required" || state.Hold != "active" || state.Attempts != 1 {
+				t.Fatalf("a resend moved the leg: %+v", state)
+			}
+			if flags := loadLegFlags(t, fixture, prepared); len(flags) != 0 {
+				t.Fatalf("an escalated leg was flagged: %+v", flags)
+			}
+		})
+	}
+}
+
+// Only a case that escalated on the fee: another escalated case is the operator's.
+func TestAnEscalatedSweepLegOnAnotherCodeIsNotSentAgain(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+	escalateSweepByUnansweredLookups(t, fixture, prepared)
+	signed := signedSweepLeg(t, prepared)
+	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, -1)}
+	if err := runReconciliation(newRecoveryWorker(t, fixture.db, fixture, node)); err != nil {
+		t.Fatal(err)
+	}
+	if len(node.sent) != 0 || node.lookups != 0 {
+		t.Fatalf("an escalated case that is not the fee's was looked up %d times and sent %d times",
+			node.lookups, len(node.sent))
 	}
 }
 
@@ -172,10 +370,14 @@ func TestABroadcastEVMSweepLegBelowTheBaseFeeIsFlaggedNotSent(t *testing.T) {
 	}
 }
 
-// Its nonce taken at a block the scanner holds without our hash: another transaction consumed it.
+// Its nonce taken at the scanner's block, not yet at a confirmed one: flagged for an operator, not released.
 func TestAnEVMSweepLegWhoseNonceWentElsewhereIsFlaggedNotReleased(t *testing.T) {
 	fixture, prepared, signed := evictionFixture(t)
-	node := &recoveryNode{canonicalNonce: signed.Nonce() + 1}
+	hashes := deepenSweepConfirmations(t, fixture, 2, fixture.block.Position+1)
+	node := &recoveryNode{noncesAt: map[common.Hash]uint64{
+		hashes[fixture.block.Position]:   signed.Nonce(),
+		hashes[fixture.block.Position+1]: signed.Nonce() + 1,
+	}}
 	// Twice, as the runtime role: a second tick finds the flag and opens nothing.
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		worker := newRecoveryWorker(t, runtime, fixture, node)

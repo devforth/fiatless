@@ -1,6 +1,7 @@
 # Provisioning a mainnet signer binding
 
-You are here because a mainnet chain refused to start with:
+You are here because a mainnet chain was left out at startup, and `/readyz`
+and the log name it with:
 
 ```
 mainnet network requires an explicitly provisioned signer binding: blockchain <uuid>
@@ -40,8 +41,8 @@ it against what you expect. The binding must record what the process derives,
 not what a document says it should be.
 
 ```bash
-# Start the process with the mainnet mnemonic configured. It will refuse to
-# boot, and the refusal names the blockchain_id you need.
+# Start the process with the mainnet mnemonic configured. It leaves the chain
+# out, and the refusal names the blockchain_id you need.
 docker compose logs backend | grep 'requires an explicitly provisioned signer binding'
 ```
 
@@ -97,7 +98,7 @@ COMMIT;
 ## After
 
 Restart the process. It now **verifies** the row against the configuration on
-every startup and refuses if any field differs:
+every startup and leaves the chain out if any field differs:
 
 ```
 signer binding does not match this deployment's custody identity

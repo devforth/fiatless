@@ -67,6 +67,9 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"countTreasury": {request: countTreasuryRequest{}, responses: map[string]any{
 		"201": ops.TreasuryCount{}, "409": countConflict{},
 	}},
+	"failConsumedNoncePayout": {request: failConsumedPayoutRequest{}, responses: map[string]any{
+		"200": ops.FailedConsumedPayout{}, "409": consumedPayoutConflict{},
+	}},
 }
 
 func TestOpenAPISchemasMatchGoTypes(t *testing.T) {
@@ -141,7 +144,8 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 	for operationID, call := range map[string]apiHandler{
 		"getWallet": handler.GetWallet, "getTransaction": handler.GetTransaction, "getWithdrawal": handler.GetWithdrawal,
 		"disableWebhookEndpoint": handler.DisableWebhookEndpoint, "rotateWebhookEndpointSecret": handler.RotateWebhookEndpointSecret,
-		"replayWebhookDelivery": handler.ReplayWebhookDelivery,
+		"replayWebhookDelivery":   handler.ReplayWebhookDelivery,
+		"failConsumedNoncePayout": NewConsumedPayoutHandler(nil).Fail,
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/", nil)
 		request.SetPathValue("id", "not-a-uuid")

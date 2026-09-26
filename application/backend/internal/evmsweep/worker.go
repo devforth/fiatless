@@ -368,6 +368,9 @@ type sweepWorkerStore interface {
 		[]uuid.UUID,
 		time.Duration,
 	) ([]broadcastLegCheck, error)
+	escalatedUnderpricedLegs(context.Context, []uuid.UUID) ([]broadcastLegCheck, error)
+	consumedLegCandidates(context.Context, []uuid.UUID) ([]consumedLegCheck, error)
+	releaseConsumedLeg(context.Context, consumedLegCheck, uint64, string, string) error
 	flagLeg(context.Context, broadcastLegCheck, string, string) error
 	closeLandedLegFlags(context.Context, string, []uuid.UUID) error
 }
@@ -613,7 +616,7 @@ func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 	}
 	// A case adoption refuses must not starve the rest of the network's reconciliation.
 	return errors.Join(adoptErr, w.store.closeLandedLegFlags(ctx, w.owner, w.networkIDs),
-		w.reconcileClaimed(ctx), w.rebroadcastEvictedLegs(ctx))
+		w.releaseConsumedLegs(ctx), w.reconcileClaimed(ctx), w.rebroadcastEvictedLegs(ctx))
 }
 
 // Only an explicit ethereum.NotFound may reach the pending-nonce check; only an exact nonce reaches the send.

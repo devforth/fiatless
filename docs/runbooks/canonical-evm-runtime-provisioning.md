@@ -31,11 +31,17 @@ enable a mainnet network.
 - `MODE` must be exactly `testnet` or `mainnet`. It is the one root authority
   for every chain; no chain-specific setting may override it. Configuration is
   validated before opening the database and is revalidated by `App.New`.
-- Mainnet refuses any configured EVM network unless
-  `EVM_CANONICAL_ENABLED=true` and `EVM_OUTBOUND_ENABLED=true`. Canonical
-  provisioning occurs before wallet allocation is composed. The admitted task
-  set must contain only the exact `canonical-evm-*` plan described below:
-  ingestion base `3*N+1` plus four global outbound tasks, `3*N+5` total.
+- A configured EVM network needs `EVM_CANONICAL_ENABLED=true`, the default, in
+  every mode. Mainnet refuses `EVM_SWEEP_ENABLED`, and refuses
+  `EVM_OUTBOUND_ENABLED` without a composed sweep lane, so mainnet EVM runs
+  deposit-only today. Each of these refusals leaves the whole EVM chain out of
+  the process and names it in `/readyz`. Canonical provisioning occurs before
+  wallet allocation is composed. The admitted task set must contain only the
+  exact `canonical-evm-*` plan described below.
+- A misconfigured network is left out, not fatal: the process starts with every
+  other network and chain, and `/readyz` answers `degraded` with a `chains`
+  check naming each one left out and why. A left-out network is not an
+  activation; see section 8.
 - Do not call a deployment production-ready merely because startup gates or
   component tests pass. Every mainnet annex, lifecycle, security, observability,
   backup/restore, soak, and canary gate remains required.
@@ -107,20 +113,24 @@ Record a redacted environment manifest and resolve every shared setting listed
 below in your own sign-off record. At minimum:
 
 - set `MODE=mainnet` and `EVM_CANONICAL_ENABLED=true` for a mainnet activation;
-- set `EVM_OUTBOUND_ENABLED=true` for mainnet and provide strict
-  `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
-  initialized EVM chain ID;
-- record the lease, observation, broadcast, retry, and all four outbound poll
-  values even when they equal their safe development defaults; a default is
-  not mainnet approval;
+- leave `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED` unset on mainnet, where
+  both are refused today (see "Safety rules"). Where outbound runs, provide
+  strict `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
+  configured EVM chain ID, a network left out at startup included;
+- record `EVM_OUTBOUND_POLL_INTERVAL` even when it equals its default; a
+  default is not mainnet approval. The four outbound tasks' cadences derive
+  from it, and the lease, observation, broadcast and retry timings are fixed in
+  code;
 - select an explicit `EVM_CANONICAL_TERMINAL_VERIFIER`: `node_state` (the
-  one that certifies on mainnet, see section 5) or the weaker
-  `provider_boundary_block` proxy;
+  one accepted on mainnet, see section 5) or the weaker
+  `provider_boundary_block` proxy; unset or unknown, every EVM network is left
+  out;
 - configure built-in node endpoints/rates; `ETHERSCAN_API_KEY` is needed only
-  when the verifier is not `node_state`, which never asks an indexer;
+  when the verifier is not `node_state`, which never asks an indexer, and a
+  built-in network without it is then left out;
 - configure the three dynamic profile catalogs and keep the selected profiles in
   the same environment as root `MODE` (admission is bounded by a fixed 15s
-  timeout and 32 networks);
+  timeout and 32 networks; above that, no dynamic network is admitted);
 - record `EVM_MAX_REORG_DEPTH` and `EVM_HISTORY_MAXIMUM_ATTEMPTS` even when the
   approved value equals a code default; the scanner/watchdog/confirmation
   schedule, the checkpoint age and the history worker timings are fixed in
@@ -139,20 +149,20 @@ deleted along with its settings. Setting them has no effect. Under
 at page size `100`, start block `0`, `txlist + tokentx`, with internal traces
 disabled. Under `node_state` no indexer client is composed at all.
 
-Application task planning is all-or-nothing. Before the first task is
-registered, a provider panic, an empty result from an enabled provider, invalid
-name/function/timeout/cycle, duplicate name, or canonical EVM plan mismatch
-aborts startup. For `N` admitted EVM networks, distinguish the exact ingestion
-base—one live, confirmation, and watchdog task per network plus one global
-history task (`3*N+1`)—from the outbound extension. Enabling outbound adds the
-four global broadcast, settlement, recovery, and reconciliation tasks, for
-`3*N+5` total. Mainnet requires the extended plan. An application with no
+Each chain's task set is checked on its own before anything is scheduled. An
+enabled chain that returns no tasks, or an EVM plan that differs from the one
+below, leaves that chain out and names it in `/readyz`; the other chains still
+schedule. A task-provider panic, an invalid name, function, timeout or cycle,
+or a duplicate name across the whole plan still stops the process before the
+first task is registered. The EVM plan is one `canonical-evm-live-`,
+`canonical-evm-confirmation-`, `canonical-evm-watchdog-` and
+`canonical-evm-treasury-custody-` task per admitted network, each suffixed with
+its blockchain UUID, plus one global `canonical-evm-history-backfill`. Enabling
+outbound adds the four global `canonical-evm-withdrawal-broadcast`,
+`-settlement`, `-recovery` and `-reconciliation` tasks, and a composed sweep
+lane adds its own `canonical-evm-sweep-*` tasks. An application with no
 enabled task provider may intentionally be API-only; an enabled provider cannot
 silently return no tasks.
-
-Do not accept `3*N+4` evidence from an intermediate build that exposes only
-broadcast, settlement, and recovery. Mainnet stays blocked until the
-reconciliation executor and fourth global task are complete.
 
 ## Dynamic EVM metadata schema v1
 
@@ -182,8 +192,9 @@ late failure rolls the whole aggregate back, and concurrent identical requests
 serialize. Success is HTTP `202` with `status=pending_restart`, the deterministic
 blockchain ID, and a metadata digest. It does not hot-load the new network. On a
 controlled restart, the process must still resolve all references and pass node,
-signer, migration-1 binding, canonical provisioning, and task-plan admission.
-The route is not mounted on mainnet.
+signer, migration-1 binding, canonical provisioning, and task-plan admission; a
+network that fails its own checks is left out and named in `/readyz` while the
+others start. The route is not mounted on mainnet.
 
 This remains a restart-based control plane. Connection-time DNS validation and
 redirect refusal are enforced, but hot activation/removal is not implemented.
@@ -642,19 +653,23 @@ For each configured network, prove all of these before calling `Provision`:
    wallet at a time, so this network-wide preflight skips it without a node
    call.
 
+A network that fails any of these at startup is left out, and `/readyz` names
+it; the others are provisioned without it.
+
 Two verifiers are selectable, and they prove different things.
 
-`node_state` proves a wallet this deployment allocated from the network's own
-node. It reads the account at the live scanner's latest block C, bound to C's
-hash with `requireCanonical`, and requires all of these: the frozen boundary B
-is still the node's block at its height; C is at or above B; the nonce is 0;
-there is no code; and every balance of the job's assets equals what the ledger
-credits the wallet through C, in any confirmation state. Nonces only grow, so
-nonce 0 at C covers B too, and every walk checks it, a resumed one included. A
-deposit the scanner recorded before activation is linked to the wallet on a
-page of its own before the proof counts it. Reading at C instead of B keeps the
-proof inside the recent state a non-archive node still serves; a node that
-serves no recent state fails the wallet with
+`node_state` is the verifier accepted on mainnet, and the one
+`production.env.reference` sets. It proves a wallet this deployment allocated
+from the network's own node. It reads the account at the live scanner's latest
+block C, bound to C's hash with `requireCanonical`, and requires all of these:
+the frozen boundary B is still the node's block at its height; C is at or above
+B; the nonce is 0; there is no code; and every balance of the job's assets
+equals what the ledger credits the wallet through C, in any confirmation state.
+Nonces only grow, so nonce 0 at C covers B too, and every walk checks it, a
+resumed one included. A deposit the scanner recorded before activation is
+linked to the wallet on a page of its own before the proof counts it. Reading
+at C instead of B keeps the proof inside the recent state a non-archive node
+still serves; a node that serves no recent state fails the wallet with
 `history_evm_node_state_unservable` on the job's last attempt. The refusals are
 named: `history_evm_node_state_balance_mismatch`, `_nonce_nonzero`,
 `_code_present` and `_boundary_reorged`. `fiatless history-resume` refuses a
@@ -672,12 +687,11 @@ Do not record endpoint credentials or raw provider responses. Record a redacted
 test ID, provider documentation reference, position/hash, time, latency, and
 pass/fail result.
 
-If the verifier name is `provider_boundary_block`, stop unless the network's
-mainnet annex explicitly acknowledges that the proof does not establish account
-or log index completeness. Setting
-`EVM_CANONICAL_TERMINAL_VERIFIER=provider_boundary_block` is configuration, not
-approval and not enforcement of the ADR annex. Testnet use does not grant
-mainnet approval.
+On mainnet, select `node_state`. `provider_boundary_block` still composes
+there, but every deposit wallet's history then fails as
+`history_evm_terminal_coverage_unprovable`, so none is ever certified or swept.
+Setting either value is configuration, not approval, and testnet use does not
+grant mainnet approval.
 
 ## 6. Dry-run on a disposable database and testnet
 
@@ -701,14 +715,16 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
 
 - an unknown `MODE` fails before database use and a programmatically invalid
   configuration is rejected again by `App.New`;
-- every intended active dynamic row is admitted as one strict schema-v1 set;
-  malformed metadata, unresolved environment references, identity collisions,
-  signer failure, or one bad row prevents all dynamic registry publication; a
-  node that fails its probe leaves only its own network out, and `/readyz`
-  names it;
-- root `MODE` mismatch, any reserved built-in chain ID, native decimals other
-  than `18`, a dynamic row count above the configured cap, or a node probe beyond
-  the configured admission deadline fails closed;
+- every intended active dynamic row is admitted on its own against strict
+  schema v1; malformed metadata, an unresolved environment reference, an
+  identity collision, a signer failure, or a node that fails its probe leaves
+  only that row's network out, `/readyz` names it, and every other network is
+  admitted;
+- a row whose environment is not root `MODE`, a reserved built-in chain ID,
+  native decimals other than `18`, or a node probe beyond the configured
+  admission deadline leaves that row out; a dynamic row count above the
+  configured cap leaves every dynamic row out, and the built-in networks still
+  start;
 - dynamic node and indexer connections reject mixed public/private DNS answers,
   environment-proxy routing, redirects, and WS/WSS node URLs; an allow-private
   test fixture proves the explicit exception without weakening those controls;
@@ -718,17 +734,18 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   private/loopback fixture remains reachable, path/query provider secrets are
   absent from surfaced errors, and testnet uses the exact `ethereum-env` or
   `bsc-env` profile with coin type `60`;
-- dynamic testnet signer binding occurs only after every admitted network passes
-  node and signer preflight; exact replay is idempotent,
-  wallet/profile/path drift fails, future activation is refused, concurrent
-  replicas converge under deterministic advisory locks/database time, and one
-  failing binding leaves no partial dynamic set;
+- each dynamic network's testnet signer binding is written in its own
+  transaction, only after that network passes node and signer preflight; exact
+  replay is idempotent, wallet/profile/path drift or a future activation leaves
+  that network out, and concurrent replicas converge under deterministic
+  advisory locks/database time;
 - the testnet Back Office sends references only; exact and concurrent replay is
   idempotent, conflict is visible, late failure rolls back all four catalog
   rows, and success returns `202 pending_restart` rather than claiming live use;
-- construction fails for a missing/mismatched identity, policy, allowlist,
-  node chain ID, required tag, terminal verifier, or stream set;
-- a failure on any network leaves all new checkpoint/block counts at zero;
+- a missing/mismatched identity, policy, allowlist, node chain ID, required
+  tag, terminal verifier, or stream set leaves that network out;
+- a network that fails provisioning writes no checkpoint or block, and the
+  other networks are provisioned without it;
 - successful provisioning creates exactly one checkpoint per network;
 - observed-only networks anchor at
   `max(0, observed_head - max_reorg_depth)`;
@@ -739,14 +756,15 @@ Then exercise a testnet runtime bundle with the exact intended configuration:
   exposed;
 - the task names are exactly the canonical names this runbook lists and
   contain no `EVMBlocks`, `WalletSync`, or `legacy` name;
-- outbound disabled proves the ingestion base `3*N+1`; outbound enabled proves
-  `3*N+5` and includes exactly one global
+- outbound disabled proves the ingestion plan alone; outbound enabled adds
+  exactly one global
   `canonical-evm-withdrawal-broadcast`,
   `canonical-evm-withdrawal-settlement`,
   `canonical-evm-withdrawal-recovery`, and
   `canonical-evm-withdrawal-reconciliation` task;
-- a task-provider panic, enabled-provider empty result, invalid task, or
-  duplicate name produces zero scheduled tasks;
+- an enabled chain's empty result or plan mismatch leaves that chain out while
+  the others schedule; a task-provider panic, an invalid task, or a duplicate
+  name produces zero scheduled tasks;
 - an empty block still detects policy-head drift and does not advance;
 - indexer failure, reorg beyond the limit, and canonical content conflict fail
   closed with the expected durable state.
@@ -815,11 +833,10 @@ approved.
 During the controlled window:
 
 1. deploy the reviewed manifest with exact `MODE=mainnet`,
-   `EVM_CANONICAL_ENABLED=true`, `EVM_OUTBOUND_ENABLED=true`, all shared
-   canonical and outbound values, the exact outbound policy JSON, and the
-   complete intended built-in/dynamic network set, including the three
-   deployment-owned dynamic catalogs and explicit admission timeout/network
-   cap;
+   `EVM_CANONICAL_ENABLED=true`, `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`,
+   `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED` unset, all shared canonical
+   values, and the complete intended built-in/dynamic network set, including
+   the three deployment-owned dynamic catalogs;
 2. stop the previous deployment so no legacy or duplicate EVM task can run;
 3. take the approved backup and record restoration evidence;
 4. apply migrations with checksums and inspect the runtime-identity and
@@ -834,30 +851,73 @@ During the controlled window:
    deposit/withdraw/sweep flags before enabling its external operation;
 8. re-run identity, allowlist, policy, node, tag, terminal-coverage, dynamic
    metadata/signer-reference, and SSRF checks;
-9. construct and atomically provision the complete intended bundle;
-10. require `Ready=true` before scheduling tasks or accepting wallet activation;
-11. verify all checkpoints, the ingestion base `3*N+1` task names, the four
-    global outbound task names, and the exact enabled total `3*N+5`;
+9. start the process: it provisions every network that passes and leaves out
+   any that does not, naming it in `/readyz`;
+10. require `/readyz` to answer `ready`, with no chain or network named in its
+    `chains` check, before accepting wallet activation;
+11. verify every network's checkpoint and the exact task names this runbook
+    lists;
 12. drain existing-wallet enrollment to `remaining=0`;
 13. enable external traffic only after health/lag/history/conflict alerts are
     receiving data and the approved soak/canary gate passes.
 
-If any check fails, keep external activation disabled. Atomic provisioning can
-be retried after fixing the external/configuration cause; do not create a
-partial bundle by skipping the failed network.
+If any check fails, or `/readyz` names a network it left out, keep external
+activation disabled. The process keeps running every other network; that is
+containment, not an activation. Fix the external or configuration cause and
+restart. Do not drop the failed network from the manifest to turn `/readyz`
+green.
+
+## Signed legs recover from chain evidence
+
+With outbound or sweeping on, a signed payout or sweep leg that may have
+reached the network is recovered only from the exact bytes persisted when it
+was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
+`canonical-evm-withdrawal-reconciliation` for payouts and
+`canonical-evm-sweep-reconciliation` for sweep legs, handle four cases:
+
+- **Exact adoption, escalated cases included.** When the scanner records a
+  leg's exact signed hash, in any state but `reverted`, the leg returns to
+  `broadcast` and settles as usual, even if its case already waits in
+  `operator_attention`; a payout's case then closes with a worker audit row. A
+  case escalated because its persisted evidence is invalid stays with the
+  operator.
+- **Byte-exact resend of an evicted leg.** A `broadcast` leg the scanner has
+  not recorded after the retry delay is looked up on the node. If the node lost
+  it and its nonce is still unconsumed at the scanner's latest block, read by
+  that block's hash on a healthy checkpoint, the persisted bytes are sent again
+  unchanged. No attempt is spent, nothing changes state, and the hold stays. A
+  leg the node reports mined is left to the scanner.
+- **Fee attention.** Bytes whose max fee per gas is below the head's base fee
+  are never sent. A `broadcast` leg in that state, whether or not the node
+  still holds it, is flagged `max_fee_below_base_fee`; a case in reconciliation
+  retries under `reconciliation_max_fee_below_base_fee` and, once its retries
+  run out, waits in `operator_attention`.
+- **Consumed-nonce flag.** An evicted `broadcast` leg whose nonce another
+  transaction consumed by the scanner's latest block is flagged
+  `nonce_consumed_elsewhere`. Our key signed something the gateway did not
+  send: treat it as an incident.
+
+A flag is an attention case beside the leg: an `outbound_reconciliation_cases`
+row for a payout, shown on the console Reconciliation page, or an
+`evm_sweep_reconciliation_cases` row of generation 2 (fee) or 3 (nonce) for a
+sweep leg. It moves no money: the holds and the address's nonce lane stay
+held, settlement never waits on it, and it closes itself only when the exact
+bytes land. `fiatless resolve-case` closes a payout's case after review but
+releases nothing, and a sweep case has no operator door. The alerts that page
+on these cases are in [`lane-backlog-alerts.md`](lane-backlog-alerts.md).
 
 ## Rollback and correction limitations
 
 ### Before commit
 
 Use `ROLLBACK` for the current operator transaction. The testnet Back Office
-catalog transaction, each built-in binding transaction, and the whole-set
-dynamic signer-binding transaction each roll their own partial rows back. A
-successfully committed exact testnet signer binding may remain if later manager
-initialization or canonical provisioning fails; restart revalidates it rather
-than replacing it. A terminal-coverage or all-network provisioning failure
-occurs before checkpoint persistence or rolls the shared checkpoint transaction
-back.
+catalog transaction and each built-in or dynamic network's signer-binding
+transaction each roll their own partial rows back. A successfully committed
+exact testnet signer binding may remain if later manager initialization or
+canonical provisioning fails; restart revalidates it rather than replacing it.
+A terminal-coverage or provisioning failure occurs before checkpoint
+persistence or rolls the shared checkpoint transaction back; the networks that
+did not fail are then provisioned again without the one that did.
 
 ### Immutable runtime identity
 
@@ -937,8 +997,8 @@ Retain the approved, redacted artifacts this runbook asks for:
 - the exact outbound environment manifest and policy JSON digest,
   per-network gas/fee approvals, native/ERC-20 estimation and fee-mode fixtures,
   and ambiguous reconciliation evidence;
-- exact ingestion base `3*N+1` task evidence, four global outbound task
-  evidence, enabled total `3*N+5`, and existing-wallet `remaining=0` evidence;
+- the exact task names of the composed plan, a `/readyz` answer that names no
+  left-out chain or network, and existing-wallet `remaining=0` evidence;
 - normal/race/integration/reorg/outage test results;
 - alert screenshots or query evidence;
 - approvers, UTC activation time, rollback owner, and change ticket.

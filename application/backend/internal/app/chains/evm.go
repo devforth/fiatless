@@ -532,6 +532,10 @@ func (c *evmChain) buildSweepWorker(
 					"model, so EVM_OUTBOUND_POLICIES_JSON must cover this chain"))
 			continue
 		}
+		if err := refuseUnpolicedSweepAssets(c.deps.DB, blockchainID, "EVM"); err != nil {
+			skip(chainID, err)
+			continue
+		}
 		resolver, ok := c.dynamicSweepResolver[chainID]
 		if !ok {
 			mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
@@ -564,15 +568,10 @@ func (c *evmChain) buildSweepWorker(
 		}
 		networks = append(networks, network)
 		composed[blockchainID] = struct{}{}
-
-		assetKeys := policies.EIP155AssetKeys(chainID)
-		if err := refuseUnpolicedSweepAssets(c.deps.DB, blockchainID, "EVM"); err != nil {
-			return nil, nil, err
-		}
 		if c.sweepAssetKeys == nil {
 			c.sweepAssetKeys = make(map[uuid.UUID][]string, 4)
 		}
-		c.sweepAssetKeys[blockchainID] = assetKeys
+		c.sweepAssetKeys[blockchainID] = policies.EIP155AssetKeys(chainID)
 	}
 
 	if len(networks) == 0 {

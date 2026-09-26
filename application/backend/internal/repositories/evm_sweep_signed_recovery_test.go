@@ -38,11 +38,13 @@ type recoveryNode struct {
 
 	// The nonce at the block eth_getTransactionCount names, and what it was asked.
 	canonicalNonce uint64
-	nonceErr       error
-	nonceReads     []gethrpc.BlockNumberOrHash
-	baseFee        *big.Int
-	headErr        error
-	noHead         bool
+	// Per block, overriding canonicalNonce.
+	noncesAt   map[common.Hash]uint64
+	nonceErr   error
+	nonceReads []gethrpc.BlockNumberOrHash
+	baseFee    *big.Int
+	headErr    error
+	noHead     bool
 	// found is reported mined rather than pending.
 	mined bool
 }
@@ -60,6 +62,11 @@ func (node *recoveryNode) CallContext(_ context.Context, result any, method stri
 		return node.nonceErr
 	}
 	nonce := hexutil.Uint64(node.canonicalNonce)
+	if selector.BlockHash != nil {
+		if answer, ok := node.noncesAt[*selector.BlockHash]; ok {
+			nonce = hexutil.Uint64(answer)
+		}
+	}
 	*(result.(**hexutil.Uint64)) = &nonce
 	return nil
 }
@@ -126,40 +133,52 @@ func newRecoveryWorkerWithGrace(
 	retryDelay time.Duration,
 ) *evmsweep.SweepWorker {
 	t.Helper()
-	policies := sweepPolicySet(t, fixture.asset)
+	return newRecoveryWorkerOver(t, db, fixture.asset, fixture.resolver, node, retryDelay)
+}
+
+func newRecoveryWorkerOver(
+	t *testing.T,
+	db *gorm.DB,
+	asset outboundAssetFixture,
+	resolver evmsweep.SourceSignerResolver,
+	node *recoveryNode,
+	retryDelay time.Duration,
+) *evmsweep.SweepWorker {
+	t.Helper()
+	policies := sweepPolicySet(t, asset)
 	planning, err := evmsweep.NewStore(db, policies)
 	if err != nil {
 		t.Fatal(err)
 	}
-	executions, err := evmsweep.NewExecutionStore(db, policies, fixture.resolver)
+	executions, err := evmsweep.NewExecutionStore(db, policies, resolver)
 	if err != nil {
 		t.Fatal(err)
 	}
 	feePolicy := testSweepFeePolicy()
 	nativeObservation, err := evmsweep.NewNativeObservationNetwork(
-		fixture.asset.BlockchainID, recoveryChainID, preparationProviderID, node)
+		asset.BlockchainID, recoveryChainID, preparationProviderID, node)
 	if err != nil {
 		t.Fatal(err)
 	}
 	erc20Observation, err := evmsweep.NewERC20ObservationNetwork(
-		fixture.asset.BlockchainID, recoveryChainID, preparationProviderID, node)
+		asset.BlockchainID, recoveryChainID, preparationProviderID, node)
 	if err != nil {
 		t.Fatal(err)
 	}
 	nativePlanning, err := evmsweep.NewNativePlanningNetwork(
-		fixture.asset.BlockchainID, recoveryChainID, preparationProviderID, node, feePolicy,
+		asset.BlockchainID, recoveryChainID, preparationProviderID, node, feePolicy,
 		models.WithdrawalFeePolicyNormal)
 	if err != nil {
 		t.Fatal(err)
 	}
 	erc20Planning, err := evmsweep.NewERC20PlanningNetwork(
-		fixture.asset.BlockchainID, recoveryChainID, preparationProviderID, node, feePolicy,
+		asset.BlockchainID, recoveryChainID, preparationProviderID, node, feePolicy,
 		models.WithdrawalFeePolicyNormal)
 	if err != nil {
 		t.Fatal(err)
 	}
 	network, err := evmsweep.NewSweepWorkerNetwork(
-		fixture.asset.BlockchainID, recoveryChainID, preparationProviderID, node,
+		asset.BlockchainID, recoveryChainID, preparationProviderID, node,
 		evmsweep.SweepPlanningViews{
 			NativeObservation: nativeObservation, ERC20Observation: erc20Observation,
 			NativePlanning: nativePlanning, ERC20Planning: erc20Planning,

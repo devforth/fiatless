@@ -315,6 +315,69 @@ func TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames(t *testing.T) {
 	}
 }
 
+// addEVMSweepCompositionNetwork composes a second network into the fixture's chain, the way the first one is.
+func addEVMSweepCompositionNetwork(t *testing.T, chain *evmChain, db *gorm.DB, chainID int64) uuid.UUID {
+	t.Helper()
+	blockchainID := seedDynamicBindingNetwork(t, db, chainID)
+	if err := provisioning.SeedEVMCanonical(
+		context.Background(), db, []provisioning.Network{{
+			BlockchainID: blockchainID, ChainID: chainID,
+			NativeDecimals: 18, RequiredConfirmations: 12,
+		}}, "evm-sweep-composition-test"); err != nil {
+		t.Fatalf("seed canonical EVM config: %v", err)
+	}
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 10, true)
+	if err != nil {
+		t.Fatalf("build node client: %v", err)
+	}
+	t.Cleanup(node.Close)
+	manager := &evmSweepResolverManager{
+		blockchainID: blockchainID,
+		wallet: evmSweepResolverDerivedWallet(
+			t, keywallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), 60, 0),
+	}
+	if err := chain.registry.RegisterEVMManager(chainID, manager); err != nil {
+		t.Fatalf("register EVM manager: %v", err)
+	}
+	resolver, err := newRegistryEVMSweepSourceSignerResolver(
+		manager, wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), chainID, 60)
+	if err != nil {
+		t.Fatalf("compose the dynamic sweep resolver: %v", err)
+	}
+	chain.dynamicRuntime[chainID] = dynamicEVMRuntime{
+		blockchainID: blockchainID, chainID: chainID,
+		provider: "evm-sweep-composition-other", nativeDecimals: 18, slip44: 60,
+	}
+	chain.dynamicSweepResolver[chainID] = resolver
+	chain.canonicalRPC[chainID] = node
+	return blockchainID
+}
+
+func TestAnUnpolicedAssetLeavesOnlyItsNetworkOutOfTheSweepLane(t *testing.T) {
+	chain, db, healthyID := evmSweepCompositionFixture(t, config.ModeTestnet)
+	enterEVMNativeSweepPolicy(t, db, healthyID)
+	const otherChainID int64 = 10
+	otherID := addEVMSweepCompositionNetwork(t, chain, db, otherChainID)
+	operatorEnableEVMSweepAsset(t, db, otherID)
+	operatorEnableUnpolicedEVMToken(t, db, otherID, "0x00000000000000000000000000000000000000BE")
+
+	feePolicies := evmSweepCompositionFeePolicies()
+	feePolicies[otherChainID] = feePolicies[evmSweepCompositionChainID]
+	worker, sweeping, err := chain.buildSweepWorker(t.Context(), feePolicies)
+	if err != nil {
+		t.Fatalf("one network's unpoliced asset refused every network's lane: %v", err)
+	}
+	if worker == nil {
+		t.Fatal("no sweep worker composed although a healthy network existed")
+	}
+	if _, ok := sweeping[healthyID]; !ok || len(sweeping) != 1 {
+		t.Fatalf("sweep networks = %v, want exactly the healthy one", sweeping)
+	}
+	if _, ok := chain.sweepAssetKeys[otherID]; ok {
+		t.Fatal("the skipped network still advertises sweep asset keys")
+	}
+}
+
 func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
 

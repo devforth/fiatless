@@ -1124,6 +1124,75 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/withdrawals/{id}/fail-consumed-nonce:
+    post:
+      operationId: failConsumedNoncePayout
+      tags: [Withdrawals]
+      summary: Fail consumed-nonce payout
+      description: |
+        For the operator console. Ends an EVM payout that can never be paid
+        because another transaction from the treasury took its nonce. The payout
+        fails with `nonce_consumed_elsewhere`, its amount and fee are available
+        again, and its reconciliation cases are closed. Nothing is sent.
+
+        The call is refused with `409` unless the payout still waits on its
+        signed transaction (`payout_not_awaiting_its_nonce`), no reconciliation
+        of it is running (`reconciliation_in_flight`), and the reconciliation
+        task has proven, at a block the chain has confirmed, that the treasury's
+        nonce is past the payout's while the payout's own transaction is not on
+        chain (`nonce_not_proven_consumed`).
+
+        Send `consumer_is_not_this_payout: true` only once a person has checked
+        that the transaction that took the nonce did not pay this payout in its
+        place, with a `reason` and the id of the audit event the console
+        recorded for that person, a few minutes ago at most, for this payout,
+        reason and attestation.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FailConsumedNoncePayoutRequest'
+      responses:
+        '200':
+          description: The failed payout and the proof it was failed on.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FailedConsumedNoncePayout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsumedNoncePayoutConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     BearerAuth:
@@ -2101,8 +2170,10 @@ components:
             no customer, even where it credits a customer address: a sweep, a
             gas top-up, or a payout from your treasury. A Bitcoin transaction
             names no sender, so one that spends from any of your own addresses
-            pays no customer. Empty when the transaction paid no customer, and
-            once it is reverted.
+            pays no customer. A transaction anyone else sends pays no customer
+            in an asset it takes, on balance, from one of your own addresses,
+            such as a token issuer's transfer out of your treasury. Empty when
+            the transaction paid no customer, and once it is reverted.
           items:
             $ref: '#/components/schemas/TransactionWallet'
         sources:
@@ -3122,6 +3193,104 @@ components:
             rule:
               type: string
               description: For `not_settled`, the rule the position fails, as in `not_settled_reason`.
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    FailConsumedNoncePayoutRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, consumer_is_not_this_payout, console_audit_event_id]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        consumer_is_not_this_payout:
+          type: boolean
+          const: true
+          description: A person checked that the transaction that took the nonce is not this payout.
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    FailedConsumedNoncePayout:
+      type: object
+      additionalProperties: false
+      required:
+        - withdrawal_id
+        - network_id
+        - status
+        - failure_code
+        - tx_hash
+        - nonce
+        - proof_block_position
+        - proof_block_hash
+        - account_nonce
+        - released_holds
+        - audit_event_id
+        - console_audit_event_id
+        - failed_by
+      properties:
+        withdrawal_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: failed
+        failure_code:
+          type: string
+          const: nonce_consumed_elsewhere
+        tx_hash:
+          type: string
+          description: The payout's own transaction, which never reached the chain.
+        nonce:
+          type: string
+          description: The payout's nonce.
+        proof_block_position:
+          type: integer
+          minimum: 0
+          description: The confirmed block the treasury's nonce was read at.
+        proof_block_hash:
+          type: string
+        account_nonce:
+          type: string
+          description: The treasury's nonce at that block, past the payout's.
+        released_holds:
+          type: integer
+          description: The holds given back, the amount's and the fee's.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        failed_by:
+          type: string
+          description: The person the console's audit event names.
+
+    ConsumedNoncePayoutConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [nonce_not_proven_consumed, payout_not_awaiting_its_nonce, reconciliation_in_flight]
+            message:
+              type: string
+              minLength: 1
         request_id:
           type: string
           minLength: 1

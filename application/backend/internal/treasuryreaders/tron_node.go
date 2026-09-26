@@ -21,13 +21,20 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-// The node's WalletSolidity service, which java-tron serves on a port of its own.
+// The node's WalletSolidity service, which java-tron serves on a port of its own, and the full node's wallet, the
+// only one that answers a balance at a block.
 type TronSolidity struct {
 	client api.WalletSolidityClient
+	wallet api.WalletClient
 }
 
 // As the wallet client: plaintext unless useTLS, the API key on every call, TRON_RPS as the ceiling.
-func DialTronSolidity(address string, rps float64, useTLS bool, apiKey string) (*TronSolidity, error) {
+func DialTronSolidity(
+	address string, rps float64, useTLS bool, apiKey string, wallet api.WalletClient,
+) (*TronSolidity, error) {
+	if wallet == nil {
+		return nil, errors.New("the Tron custody reader needs the full node's wallet")
+	}
 	creds := insecure.NewCredentials()
 	if useTLS {
 		creds = credentials.NewTLS(&tls.Config{})
@@ -45,7 +52,7 @@ func DialTronSolidity(address string, rps float64, useTLS bool, apiKey string) (
 	if err != nil {
 		return nil, fmt.Errorf("dial the Tron solidity node: %w", err)
 	}
-	return &TronSolidity{client: api.NewWalletSolidityClient(conn)}, nil
+	return &TronSolidity{client: api.NewWalletSolidityClient(conn), wallet: wallet}, nil
 }
 
 func (n *TronSolidity) SolidifiedHead(ctx context.Context) (scan.Head, error) {
@@ -64,11 +71,16 @@ func (n *TronSolidity) SolidifiedHead(ctx context.Context) (scan.Head, error) {
 	return scan.Head{Position: uint64(raw.GetNumber()), Hash: hash}, nil
 }
 
-// An account the chain has not created yet holds nothing. Staked is frozen, delegated to others or unlocking.
-func (n *TronSolidity) Account(ctx context.Context, address string) (TronAccount, error) {
+// Spendable from the balance history at block at, which must equal the solidified account's. An account the chain has
+// not created yet holds nothing. Staked is frozen, delegated to others or unlocking, as solidified.
+func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head) (TronAccount, error) {
 	owner, err := tronaddress.NewTronAddressFromBase58(address)
 	if err != nil {
 		return TronAccount{}, err
+	}
+	id, err := hex.DecodeString(at.Hash)
+	if err != nil {
+		return TronAccount{}, fmt.Errorf("the Tron block %d's id: %w", at.Position, err)
 	}
 	account, err := n.client.GetAccount(ctx, &core.Account{Address: owner.Bytes()})
 	if err != nil {
@@ -96,7 +108,27 @@ func (n *TronSolidity) Account(ctx context.Context, address string) (TronAccount
 		}
 		staked.Add(staked, big.NewInt(sun))
 	}
-	return TronAccount{Spendable: big.NewInt(account.GetBalance()), Staked: staked}, nil
+	answer, err := n.wallet.GetAccountBalance(ctx, &core.AccountBalanceRequest{
+		AccountIdentifier: &core.AccountIdentifier{Address: owner.Bytes()},
+		BlockIdentifier:   &core.BlockBalanceTrace_BlockIdentifier{Hash: id, Number: int64(at.Position)},
+	})
+	if err != nil {
+		return TronAccount{}, fmt.Errorf("read the Tron balance at block %d: %w", at.Position, err)
+	}
+	named := answer.GetBlockIdentifier()
+	since, err := chainhash.Block(chainhash.Tron, hex.EncodeToString(named.GetHash()))
+	if err != nil || named.GetNumber() < 0 {
+		return TronAccount{}, fmt.Errorf("the Tron balance at block %d names no block: %v", at.Position, named)
+	}
+	// A node without storage.balance.history.lookup answers 0 at every block.
+	if answer.GetBalance() != account.GetBalance() {
+		return TronAccount{}, fmt.Errorf("the Tron balance at block %d is %d sun, the solidified account's %d sun",
+			at.Position, answer.GetBalance(), account.GetBalance())
+	}
+	return TronAccount{
+		Spendable: big.NewInt(answer.GetBalance()), Staked: staked,
+		Since: scan.Head{Position: uint64(named.GetNumber()), Hash: since},
+	}, nil
 }
 
 func (n *TronSolidity) TRC20Balance(ctx context.Context, contract, holder string) (*big.Int, error) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -252,6 +253,85 @@ func consolePayments(t *testing.T, fixture lateLinkFixture) []statusOutboxWallet
 	return wallets
 }
 
+// Writes transaction at its block, confirms it and reads it as the role that does all three in production. Returns its
+// id and whom transaction.confirmed, getTransaction and customer_payments name.
+func confirmAndName(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, transaction canonical.Transaction,
+	options ...canonical.Option,
+) (uuid.UUID, map[string][]statusOutboxWallet) {
+	t.Helper()
+	block := transaction.Block
+	var rest []statusOutboxWallet
+	var transactionID uuid.UUID
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		writer, err := canonical.NewWriter(runtime, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write(t.Context(), canonical.Batch{
+			BlockchainID: blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceNode,
+			Provider: "own-spend:test", Status: models.ChainEventStatusCanonical,
+			Finality: models.ChainFinalityProvisional, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
+			ObservationMeta: []byte(`{"rpc":"own-spend"}`), Transactions: []canonical.Transaction{transaction},
+		}); err != nil {
+			t.Fatalf("write the transaction: %v", err)
+		}
+		if err := runtime.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
+			blockchainID, transaction.TxHash).Row().Scan(&transactionID); err != nil {
+			t.Fatalf("load the transaction: %v", err)
+		}
+		mustExec(t, runtime, `
+			INSERT INTO chain_sync_checkpoints (
+				id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision,
+				version, observed_position, observed_hash, node_heads_observed_at, last_successful_scan_at,
+				scanner_stale, scanner_lag
+			) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, now(), now(), false, 0)`,
+			uuid.New(), blockchainID, stream, block.Position+1, block.ID, block.Hash, block.Position, block.Hash)
+		processor, err := NewProcessor(runtime, "own-spend-test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := processor.ProcessNext(t.Context(), blockchainID, stream); err != nil {
+			t.Fatalf("confirm the transaction: %v", err)
+		}
+		store, err := repositories.NewSQLExternalAPIStore(runtime, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := store.GetTransaction(t.Context(), transactionID)
+		if err != nil {
+			t.Fatalf("getTransaction: %v", err)
+		}
+		rest = restWallets(record)
+	})
+
+	fixture := lateLinkFixture{db: db, transactionID: transactionID}
+	var event []statusOutboxWallet
+	if raw, named := confirmedEventPayload(t, fixture)["wallets"]; named {
+		if err := json.Unmarshal(raw, &event); err != nil {
+			t.Fatalf("transaction.confirmed wallets %s: %v", raw, err)
+		}
+	}
+	return transactionID, map[string][]statusOutboxWallet{
+		"transaction.confirmed": event,
+		"getTransaction":        rest,
+		"customer_payments":     consolePayments(t, fixture),
+	}
+}
+
+// Each of our wallets' net per asset in the transaction, before any own-spend rule: "address asset amount".
+func walletNets(t *testing.T, db *gorm.DB, transactionID uuid.UUID) []string {
+	t.Helper()
+	var nets []string
+	if err := db.Raw(`
+		SELECT wallet.address || ' ' || net.chain_asset_id || ' ' || trim_scale(net.wallet_amount)
+		  FROM wallet_transactions AS net JOIN wallets AS wallet ON wallet.id = net.wallet_id
+		 WHERE net.chain_transaction_id = ? ORDER BY 1`, transactionID).Scan(&nets).Error; err != nil {
+		t.Fatalf("read the wallets' nets: %v", err)
+	}
+	return nets
+}
+
 // customer_payments' rule in the event, getTransaction and the console alike; the install's amounts keep every leg.
 func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 	const outsider = "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb"
@@ -287,9 +367,9 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 			sender: func(f lateLinkFixture) *string { return ptr(strings.ToLower(f.treasuryAddress)) }, eip155: true, total: "12.5"},
 		{name: "the treasury pays in lower case, a different address on tron",
 			sender: outside, payer: lowerTreasury, paying: "13", paid: true, total: "12.5"},
-		// An outsider signed it; where there is a signer, only the signer makes a spend ours.
+		// An outsider signed it, and the treasury ends it with less of the asset: an issuer's forced transfer, say.
 		{name: "the treasury pays in lower case on eip155",
-			sender: outside, payer: lowerTreasury, paying: "13", eip155: true, paid: true, total: "12.5"},
+			sender: outside, payer: lowerTreasury, paying: "13", eip155: true, total: "12.5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := seedConfirmedTransactionWithoutVisibility(t)

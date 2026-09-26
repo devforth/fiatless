@@ -411,10 +411,8 @@ func openSweepRebroadcastAttempt(
 		reconciliation.LeaseOwner == nil {
 		return SweepRebroadcastAuthorization{}, ErrSweepReconciliationConflict
 	}
-	if reconciliation.AttemptCount != int(reconciliation.LeaseFence) {
-		return SweepRebroadcastAuthorization{}, ErrSweepReconciliationConflict
-	}
-	attemptNumber := reconciliation.AttemptCount + 1
+	// The fence, not the count: a refunded claim keeps its fence.
+	attemptNumber := int(reconciliation.LeaseFence) + 1
 	if attemptNumber <= 1 {
 		return SweepRebroadcastAuthorization{}, ErrSweepReconciliationConflict
 	}

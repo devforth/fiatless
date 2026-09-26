@@ -218,7 +218,7 @@ func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 	definitions := customerPaymentsDefinitions(t)
 	newest := definitions[len(definitions)-1]
 	view := strings.Join(strings.Fields(migrationFunction(t, newest, customerPaymentsView, ";\n")), " ")
-	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment")), " ") + ";"
+	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment", "wt.chain_asset_id")), " ") + ";"
 	if !strings.HasSuffix(view, rule) {
 		t.Errorf("%s: customer_payments does not end with sqlfrag.SentByOwnWallet:\nview: %s\nrule: %s", newest, view, rule)
 	}

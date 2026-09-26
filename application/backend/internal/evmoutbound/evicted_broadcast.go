@@ -41,6 +41,8 @@ type broadcastPayoutCheck struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	WireBytes     []byte    `gorm:"column:wire_bytes"`
 	AnchorHash    string    `gorm:"column:anchor_hash"`
+	// Still signing, its reconciliation escalated on the fee: sent again, never flagged.
+	Escalated bool `gorm:"column:escalated"`
 }
 
 // Payouts broadcast longer than olderThan ago whose exact hash no canonical transaction carries.
@@ -96,6 +98,62 @@ func (s *Store) broadcastPayoutsNotLanded(
 	return payouts, nil
 }
 
+// Payouts whose reconciliation ran out its budget on a fee below the base fee, their bytes still not on chain.
+func (s *Store) escalatedUnderpricedPayouts(ctx context.Context, networkIDs []uuid.UUID) ([]broadcastPayoutCheck, error) {
+	allowed, err := normalizeReconciliationNetworkAllowlist(networkIDs)
+	if err != nil {
+		return nil, err
+	}
+	var payouts []broadcastPayoutCheck
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT withdrawal.id AS withdrawal_id,
+		       intent.id AS intent_id,
+		       withdrawal.blockchain_id,
+		       allocation.address AS source_address,
+		       allocation.nonce::text AS nonce,
+		       intent.tx_hash,
+		       intent.signed_transaction_bytes AS wire_bytes,
+		       checkpoint.last_block_hash AS anchor_hash,
+		       TRUE AS escalated
+		  FROM outbound_reconciliation_cases AS reconciliation
+		  JOIN signed_transaction_intents AS intent
+		    ON intent.id = reconciliation.signed_transaction_intent_id
+		   AND intent.withdrawal_id = reconciliation.withdrawal_id
+		   AND intent.blockchain_id = reconciliation.blockchain_id
+		  JOIN withdrawals AS withdrawal
+		    ON withdrawal.id = intent.withdrawal_id
+		   AND withdrawal.blockchain_id = intent.blockchain_id
+		  JOIN evm_nonce_allocations AS allocation
+		    ON allocation.id = intent.evm_nonce_allocation_id
+		   AND allocation.withdrawal_id = withdrawal.id
+		   AND allocation.blockchain_id = withdrawal.blockchain_id
+		  JOIN chain_sync_checkpoints AS checkpoint
+		    ON checkpoint.blockchain_id = withdrawal.blockchain_id
+		   AND checkpoint.stream = 'live:evm:canonical:v1'
+		   AND `+sqlfrag.HealthyCheckpoint+`
+		 WHERE reconciliation.blockchain_id IN ?
+		   AND reconciliation.status = 'operator_attention'
+		   AND reconciliation.attention_reason_code = ?
+		   AND reconciliation.last_safe_error_code = ?
+		   AND withdrawal.status = 'signing'
+		   AND allocation.status = 'reconciliation_required'
+		   AND intent.protocol = 'evm'
+		   AND NOT EXISTS (
+		       SELECT 1
+		         FROM chain_transactions AS landed
+		        WHERE landed.blockchain_id = withdrawal.blockchain_id
+		          AND landed.tx_hash = intent.tx_hash
+		          AND landed.state <> 'reverted'
+		   )
+		 ORDER BY random()
+		 LIMIT ?
+	`, allowed, reconciliationExhaustedCode, reconciliationFeeBelowBaseCode, evictedPayoutBatch).
+		Scan(&payouts).Error; err != nil {
+		return nil, fmt.Errorf("find EVM withdrawals escalated on their fee: %w", err)
+	}
+	return payouts, nil
+}
+
 // The persisted bytes decode to the payout's own hash, sender and nonce, or they are not sent.
 func (payout broadcastPayoutCheck) transaction() (*types.Transaction, common.Address, error) {
 	var signed types.Transaction
@@ -119,7 +177,11 @@ func (w *Worker) rebroadcastEvictedPayouts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, payout := range payouts {
+	escalated, err := w.store.escalatedUnderpricedPayouts(ctx, w.networkIDs)
+	if err != nil {
+		return err
+	}
+	for _, payout := range append(payouts, escalated...) {
 		network, ok := w.networks[payout.BlockchainID]
 		if !ok {
 			continue
@@ -156,6 +218,9 @@ func (w *Worker) recoverBroadcastPayout(ctx context.Context, network Network, pa
 		}
 		// The scanner has this block and not our hash: the nonce went to another transaction.
 		if nonce > signed.Nonce() {
+			if payout.Escalated {
+				return nil
+			}
 			return w.store.flagPayout(ctx, payout, w.owner, consumedPayoutCode)
 		}
 	}
@@ -165,6 +230,9 @@ func (w *Worker) recoverBroadcastPayout(ctx context.Context, network Network, pa
 	}
 	cancelRead()
 	if head.BaseFee != nil && signed.GasFeeCap().Cmp(head.BaseFee) < 0 {
+		if payout.Escalated {
+			return nil
+		}
 		return w.store.flagPayout(ctx, payout, w.owner, underpricedPayoutCode)
 	}
 	if held {

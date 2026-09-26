@@ -137,8 +137,16 @@ on the project from your API key in SQL regardless of what the cursor says.
 | `TRON_API_KEY`                      | Tron       | (Any valid TronGrid API key)             | `your-trongrid-api-key`              | _(None; required by TronGrid)_ |
 
 `MODE` is the single process-wide network authority. Chain-specific settings
-cannot override it, and a dynamic profile whose `environment` differs from
-`MODE` fails startup.
+cannot override it, and a dynamic network whose metadata or profiles name
+another `environment` is left out.
+
+A chain or network whose own configuration fails — an unreadable value, a node
+that is down or serves another chain, a signer binding that differs — is left
+out of the process rather than stopping it. Every other chain keeps running,
+and `/readyz` answers `degraded` (`503`) with a `chains` check that names each
+one left out and why. Nothing restarts the process for it: fix the cause and
+restart. Only process-wide settings such as `MODE`, the database and
+`API_AUTH_KEYS_JSON` still stop startup.
 
 ## Dynamic EVM schema v1
 
@@ -150,10 +158,10 @@ An active dynamic EVM network stores only this strict, secret-free record in
 ```
 
 Schema v1 supports exactly 18 native decimals. Chain IDs `1`, `56`, `97`, and
-`11155111` are reserved for built-in Ethereum/BSC networks. Unknown fields,
-trailing JSON, missing profiles, cross-environment or cross-chain profiles, and
-an invalid row anywhere in the active set fail startup without publishing a
-partial dynamic registry.
+`11155111` are reserved for built-in Ethereum/BSC networks. A row with unknown
+fields, trailing JSON, missing profiles, or cross-environment or cross-chain
+profiles is never published: that network alone is left out, `/readyz` names
+it, and every other network starts.
 
 Deployment-owned catalogs—not database metadata—own providers, endpoints,
 environment-variable names, API-key references, and rates:
@@ -164,9 +172,12 @@ EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"base-node","environment":"mainnet","chai
 EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"base-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"BASE_EVM_INDEXER_API_KEY","rps":2}]'
 ```
 
-Each node identity preflight is bounded by a fixed 15s admission timeout, and
-at most 32 active dynamic rows are admitted as one startup set. A node that
-fails its preflight leaves only its own network out; `/readyz` names it.
+Each node identity preflight is bounded by a fixed 15s admission timeout. Each
+active dynamic row is admitted on its own: one whose node fails its preflight,
+or whose signer binding, wallet namespace or native decimals disagree, leaves
+only its own network out, and `/readyz` names it. Above 32 active dynamic rows
+none is admitted, because which to keep would be arbitrary: each is named, and
+the built-in networks still start.
 `EVM_DYNAMIC_ALLOW_PRIVATE_RPC` defaults to `false`; despite its historical
 name, the exception applies to both dynamic node and indexer transports.
 
@@ -212,13 +223,27 @@ logs, or AdminForth — and there is no Back Office screen for progress: the
 `.env.example` is the authoritative list of these settings (gated by
 `TestEveryEnvironmentVariableIsDocumented`), including the per-chain
 `*_HISTORY_*` and shared `HISTORY_BACKFILL_*` worker bounds. The two tables
-below cover only the indexer credentials for the two families that need them.
+below cover only the indexer credentials of the two families that can use one.
 
 ### EVM (Ethereum, BSC, dynamic chains) — Etherscan V2
 
+An EVM wallet's history completes only through the terminal verifier
+`EVM_CANONICAL_TERMINAL_VERIFIER`, which has no code default: unset or unknown,
+every EVM network is left out and `/readyz` names each. `node_state` is the one
+the production reference sets and the one accepted on mainnet. It asks no
+indexer: it proves a wallet this deployment allocated from the network's own
+node. The block the wallet's history was frozen at must still be the node's,
+and at the live scanner's latest block the address must have nonce 0 and no
+code, and each requested asset's balance must equal what the ledger credits the
+wallet. A wallet that fails is not certified and is never swept, and
+`fiatless history-resume` refuses one whose nonce or code shows earlier use.
+Only the other verifier, `provider_boundary_block`, reads the settings below;
+it proves just that the provider serves the boundary block, so on mainnet it
+never completes a wallet's history.
+
 | Environment Variable | Acceptable Values | Default |
 |---|---|---|
-| `ETHERSCAN_API_KEY` | (Etherscan V2 multichain key) | _(none — required for any configured built-in EVM network unless `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`, which asks no indexer; otherwise the canonical EVM runtime refuses to start without it)_ |
+| `ETHERSCAN_API_KEY` | (Etherscan V2 multichain key) | _(none — read only when the verifier is not `node_state`; a built-in EVM network without it is then left out and named in `/readyz`)_ |
 | `ETHERSCAN_BASE_URL` | (V2 API base URL) | `https://api.etherscan.io/v2/api` |
 | `ETHERSCAN_RPS` | requests/sec | `2` |
 

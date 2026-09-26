@@ -271,12 +271,17 @@ func (s *Store) RetryReconciliation(
 		if state.Status != "running" || state.Owner == nil || *state.Owner != lease.Owner || !state.Live {
 			return ErrReconciliationLeaseLost
 		}
-		if state.AttemptCount >= state.MaxAttempts {
+		// A fee below the base fee is back-pressure, not a delivery: the claim is refunded and never escalates.
+		refund := 0
+		if safeErrorCode == reconciliationFeeBelowBaseCode {
+			refund = 1
+		} else if state.AttemptCount >= state.MaxAttempts {
 			return escalateRunningReconciliation(tx, state, safeErrorCode)
 		}
 		result := tx.Exec(`
 			UPDATE outbound_reconciliation_cases
 			   SET status = 'retry',
+			       attempt_count = attempt_count - ?,
 			       next_attempt_at = clock_timestamp() + (? * INTERVAL '1 microsecond'),
 			       lease_owner = NULL,
 			       lease_acquired_at = NULL,
@@ -289,7 +294,7 @@ func (s *Store) RetryReconciliation(
 			   AND lease_owner = ?
 			   AND lease_fencing_token = ?
 			   AND lease_expires_at > clock_timestamp()
-		`, delay.Microseconds(), safeErrorCode, lease.CaseID, lease.Owner, lease.FencingToken)
+		`, refund, delay.Microseconds(), safeErrorCode, lease.CaseID, lease.Owner, lease.FencingToken)
 		if result.Error != nil {
 			return fmt.Errorf("retry EVM reconciliation safely: %w", result.Error)
 		}

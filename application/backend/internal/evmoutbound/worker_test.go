@@ -36,8 +36,9 @@ type fakeOutboundNode struct {
 	nativeErr, tokenErr error
 	balanceReads        []balanceRead
 	estimateErr         error
-	// The treasury nonce eth_getTransactionCount reports at the block it names.
+	// The treasury nonce eth_getTransactionCount reports at the block it names; noncesAt overrides it per block.
 	canonicalNonce uint64
+	noncesAt       map[common.Hash]uint64
 	nonceErr       error
 	nonceReads     []gethrpc.BlockNumberOrHash
 	// The head read fails, or answers nothing at all.
@@ -58,6 +59,11 @@ func (n *fakeOutboundNode) CallContext(_ context.Context, result any, method str
 		return n.nonceErr
 	}
 	nonce := hexutil.Uint64(n.canonicalNonce)
+	if selector.BlockHash != nil {
+		if at, ok := n.noncesAt[*selector.BlockHash]; ok {
+			nonce = hexutil.Uint64(at)
+		}
+	}
 	*(result.(**hexutil.Uint64)) = &nonce
 	return nil
 }

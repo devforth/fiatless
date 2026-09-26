@@ -966,7 +966,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		  FROM project_movement AS movement
 		  JOIN deposit_wallets AS wallet ON wallet.id = movement.deposit_wallet_id
 		  JOIN chain_transactions AS payment ON payment.id = movement.chain_transaction_id
-		 WHERE NOT `+sqlfrag.SentByOwnWallet("payment")+`
+		 WHERE NOT `+sqlfrag.SentByOwnWallet("payment", "movement.chain_asset_id")+`
 		 GROUP BY movement.chain_transaction_id, wallet.id, wallet.external_id, movement.chain_asset_id
 		HAVING SUM(movement.amount) > 0
 		 ORDER BY movement.chain_transaction_id, wallet.id, movement.chain_asset_id
