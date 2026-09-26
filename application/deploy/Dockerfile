@@ -34,7 +34,8 @@ COPY application/frontend/admin-app/resources ./resources
 # *.test.ts at this level by explicit path, and a runner given a missing path
 # skips it silently, so an enumerated COPY would drop tests without failing.
 COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
-RUN npm run build
+# spaBuildDir ships empty: the runtime refills it at start, and user node cannot create it in /code.
+RUN npm run build && rm -rf .adminforth && mkdir .adminforth
 
 # The standalone API image is the production-oriented backend target.
 FROM alpine:${ALPINE_VERSION} AS api-runtime

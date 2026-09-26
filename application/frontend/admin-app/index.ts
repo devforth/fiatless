@@ -19,9 +19,13 @@ import reconciliationCasesResource from "./resources/outbound_reconciliation_cas
 import reorgCasesResource from "./resources/outbound_canonical_reorg_cases.js";
 import auditEventsResource from "./resources/audit_events.js";
 import adminRolesResource, { setPermissionCatalog } from "./resources/admin_roles.js";
+import agentSessionsResource from "./resources/agent_sessions.js";
+import agentTurnsResource from "./resources/agent_turns.js";
+import { assistantPlugins, installAssistant, startAssistant } from "./assistant.js";
 import { fileURLToPath } from "url";
 import path from "path";
 import { closeApiDocs } from "./api/closedRoutes.js";
+import { initSecurityHeaders } from "./securityHeaders.js";
 import { CONSOLE_STYLES } from "./theme.js";
 import { initInternalApi } from "./api/fiatless.js";
 import { initSweepsApi } from "./api/sweeps.js";
@@ -31,6 +35,7 @@ import { initWalletsApi } from "./api/wallets.js";
 import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
 import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
 import { initTreasuryApi } from "./api/treasury.js";
+import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
 import {
@@ -49,7 +54,9 @@ import {
   withPermissionGates,
 } from "./permissions.js";
 import { seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
+import { PgKeyValueAdapter, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
 import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
+import { withTwoFactor } from "./twoFactor.js";
 
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 // AdminForth imports this module to bundle the SPA; the placeholder URL is never used to connect.
@@ -120,7 +127,7 @@ const CONSOLE_PAGES: {
 ];
 
 const consoleResources = withPermissionGates([
-  usersResource,
+  withTwoFactor(usersResource, appMode),
   adminRolesResource,
   chainsResource,
   blockchainsResource,
@@ -137,6 +144,8 @@ const consoleResources = withPermissionGates([
   reconciliationCasesResource,
   reorgCasesResource,
   auditEventsResource,
+  agentSessionsResource,
+  agentTurnsResource,
 ]);
 
 for (const resource of consoleResources) {
@@ -217,6 +226,8 @@ const UNLISTED_SECTIONS = {
   chain_sync_checkpoints: "Blockchain",
   confirmation_policy_heads: "Blockchain",
   wallets: "Blockchain",
+  agent_sessions: "System",
+  agent_turns: "System",
 };
 
 // Resolve the custom list route when navigating from the sidebar.
@@ -247,6 +258,8 @@ function adminRoles(): RoleStore {
 // Set once the database is discovered; a subscription before that has nothing to resync.
 let liveRelay: LiveRelay | null = null;
 
+const consoleSessions = new PgKeyValueAdapter(() => admin.resource("admin_users").dataConnector.client);
+
 export const admin = new AdminForth({
   baseUrl: CONSOLE_BASE_URL,
   auth: {
@@ -257,8 +270,9 @@ export const admin = new AdminForth({
     loginPromptHTML: "No self-service reset. Ask an administrator to set a new password.",
     // Resolved per request onto adminUser, not dbUser: AdminForth strips undeclared dbUser keys before the browser sees them.
     adminUserAuthorize: [permissionResolvingHook(adminRoles)],
-    websocketTopicAuth: liveTopicAuth(adminRoles),
+    websocketTopicAuth: liveTopicAuth(adminRoles, consoleSessions, (pk) => admin.getUserByPk(pk)),
     websocketSubscribed: (topic, adminUser) => liveRelay?.resync(topic, adminUser),
+    clientIpHeader: clientIpHeaderOf(process.env),
   },
   customization: {
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
@@ -306,6 +320,8 @@ export const admin = new AdminForth({
     ],
     // Global CSS enters here: vue-uses.ts imports console.css, which AdminForth loads after Tailwind's utilities.
     vueUsesFile: "@@/vue-uses.ts",
+    // Per checkout: the default, os.tmpdir()/adminforth/fiatless, is shared by every checkout on the host.
+    spaBuildDir: fileURLToPath(new URL(".adminforth", import.meta.url)),
   },
   dataSources: [
     {
@@ -315,10 +331,14 @@ export const admin = new AdminForth({
   ],
   resources: consoleResources,
   menu: withMenuVisibility(CONSOLE_MENU),
+  globalPlugins: [consoleSessionsPlugin(consoleSessions, () => admin), ...assistantPlugins(process.env)],
 });
+installAssistant(admin, CONSOLE_CATALOG_INPUT);
+registerAssistantHomeTool(admin);
 
 async function startAdminApp(): Promise<void> {
   const app = express();
+  initSecurityHeaders(app, admin);
   closeApiDocs(app, CONSOLE_BASE_URL);
   app.use(express.json());
 
@@ -377,6 +397,7 @@ async function startAdminApp(): Promise<void> {
   console.log("Bundling AdminForth SPA done.");
 
   admin.express.serve(app);
+  startAssistant(admin);
   // Last, so a failed startup still exits: the listener holds a connection and retries forever.
   liveRelay = initLiveUpdates(admin);
   admin.express.listen(port, () => {

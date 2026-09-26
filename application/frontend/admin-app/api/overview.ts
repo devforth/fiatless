@@ -6,7 +6,7 @@ import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiat
 // ::text on every amount: the connector mutates pg's global parsers, and a Number would drop an 18-decimal tail.
 
 // LEFT JOINs: an unresolved treasury keeps its row, and a network with nothing at the treasury has one row of NULLs.
-const TREASURY_SQL = `
+export const TREASURY_SQL = `
   SELECT m.blockchain_id,
          chain.name                  AS chain_name,
          chain.network,
@@ -43,7 +43,7 @@ const CHECKPOINT_SQL = `
    WHERE stream ~ '^live:[a-z0-9-]+:canonical:v1$'
 `;
 
-const ARRIVING_SQL = `
+export const ARRIVING_SQL = `
   SELECT blockchain_id, chain_asset_id, symbol, sum(amount)::text AS amount
     FROM public.customer_payments
    WHERE state IN ('detected', 'confirming')
@@ -61,7 +61,7 @@ const RESERVES_SQL = `
 `;
 
 // A retry is not a state change: age comes from the recorded event time. Failures stay listed for a week.
-const ATTENTION_SQL = `
+export const ATTENTION_SQL = `
   SELECT pending.*, chain.name AS chain_name, chain.network
     FROM (
       SELECT id, blockchain_id, chain_asset_id, status, failure_code, tx_hash, amount::text AS amount,

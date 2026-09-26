@@ -1,0 +1,744 @@
+import assert from "node:assert/strict";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import test from "node:test";
+import AdminForth, { AdminForthBaseConnector, AdminForthDataTypes } from "adminforth";
+import type { AdminForthResource, AdminForthResourceColumn, IAdminForthAndOrFilter, IAdminForthSort } from "adminforth";
+import { bootstrapAdminUser } from "./bootstrapAdmin.js";
+import { DOORS, SERVER_ONLY_FIELDS, WILDCARD, catalogInputFromConfig, catalogKeys, doorKey, withPermissionGates } from "./permissions.js";
+import { seedRoleGrants } from "./seedRoles.js";
+import {
+  CONFIRM_LOGIN_PATH,
+  REPLAYED_CODE,
+  SPEND_STEP_SQL,
+  TWO_FACTOR_RESET,
+  TWO_FACTOR_SECRET,
+  twoFactorOptions,
+  withoutServerOnlyUpdates,
+} from "./twoFactor.js";
+import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
+
+// Tokens are signed and checked inside this process only.
+process.env.ADMINFORTH_SECRET = randomBytes(32).toString("hex");
+
+type Row = Record<string, unknown>;
+const tables = new Map<string, Row[]>();
+const writes: string[] = [];
+const refusingWrites = new Set<string>();
+
+const rowsOf = (table: string): Row[] => {
+  if (!tables.has(table)) tables.set(table, []);
+  return tables.get(table)!;
+};
+
+function matches(row: Row, filter: unknown): boolean {
+  if (!filter) return true;
+  if (Array.isArray(filter)) return filter.every((node) => matches(row, node));
+  const node = filter as { operator?: string; field?: string; value?: unknown; subFilters?: unknown[] };
+  if (node.subFilters) {
+    return node.operator === "or"
+      ? node.subFilters.some((sub) => matches(row, sub))
+      : node.subFilters.every((sub) => matches(row, sub));
+  }
+  const text = (value: unknown) => (value === null || value === undefined ? "" : String(value));
+  const actual = text(row[node.field ?? ""]);
+  switch (node.operator) {
+    case "eq": return actual === text(node.value);
+    case "ne": return actual !== text(node.value);
+    case "in": return (node.value as unknown[]).map(text).includes(actual);
+    case "like":
+    case "ilike": {
+      const pattern = text(node.value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".");
+      return new RegExp(`^${pattern}$`, node.operator === "ilike" ? "i" : "").test(actual);
+    }
+    default: throw new Error(`the memory connector does not model ${node.operator}`);
+  }
+}
+
+// user-sessions stores sign-ins through the connector's pool (sessionStore.ts): SESSION_SQL over a Map.
+const sessions = new Map<string, string>();
+const refusingSql = new Set<string>();
+const sessionClient = {
+  async query(sql: string, params: unknown[]) {
+    if (refusingSql.has(sql)) throw new Error("the session table refused the statement");
+    const key = String(params[0]);
+    if (sql === SESSION_SQL.get) return { rows: sessions.has(key) ? [{ value: sessions.get(key) }] : [] };
+    if (sql === SESSION_SQL.revokeAll) {
+      writes.push(`revoke sessions ${key}`);
+      for (const stored of [...sessions.keys()]) if (stored.startsWith(key)) sessions.delete(stored);
+      return { rows: [] };
+    }
+    // Twofa's replay guard runs its UPDATE through the same pool.
+    if (sql === SPEND_STEP_SQL) {
+      const account = rowsOf("admin_users").find((candidate) => candidate.id === key);
+      const last = account?.twofa_last_step as number | null | undefined;
+      if (!account || (last != null && last >= Number(params[1]))) return { rows: [] };
+      account.twofa_last_step = Number(params[1]);
+      return { rows: [{ id: key }] };
+    }
+    if (sql === SESSION_SQL.set) sessions.set(key, String(params[1]));
+    else if (sql === SESSION_SQL.revoke) sessions.delete(key);
+    else if (sql !== SESSION_SQL.sweep) throw new Error(`unexpected SQL: ${sql}`);
+    return { rows: [] };
+  },
+};
+
+// Just enough of a database for AdminForth's own endpoints, hooks and the plugin to run unmodified.
+class MemoryConnector extends AdminForthBaseConnector {
+  async setupClient(): Promise<void> {
+    this.client = sessionClient;
+  }
+
+  async discoverFields(resource: AdminForthResource) {
+    const fields: Record<string, AdminForthResourceColumn> = {};
+    for (const column of resource.columns) {
+      if (column.virtual) continue;
+      fields[column.name] = {
+        name: column.name,
+        type: column.type ?? AdminForthDataTypes.STRING,
+        primaryKey: Boolean(column.primaryKey),
+      } as AdminForthResourceColumn;
+    }
+    return fields;
+  }
+
+  getFieldValue(_field: AdminForthResourceColumn, value: unknown) {
+    return value;
+  }
+
+  setFieldValue(_field: AdminForthResourceColumn, value: unknown) {
+    return value;
+  }
+
+  async getDataWithOriginalTypes({ resource, limit, offset, sort, filters }: {
+    resource: AdminForthResource;
+    limit: number;
+    offset: number;
+    sort: IAdminForthSort[];
+    filters: IAdminForthAndOrFilter;
+  }) {
+    const found = rowsOf(resource.table).filter((row) => matches(row, filters));
+    for (const { field, direction } of [...(sort ?? [])].reverse()) {
+      found.sort((a, b) => String(a[field] ?? "").localeCompare(String(b[field] ?? "")) * (direction === "desc" ? -1 : 1));
+    }
+    const start = offset ?? 0;
+    return found.slice(start, limit ? start + limit : undefined).map((row) => ({ ...row }));
+  }
+
+  async getCount({ resource, filters }: { resource: AdminForthResource; filters: IAdminForthAndOrFilter }) {
+    return rowsOf(resource.table).filter((row) => matches(row, filters)).length;
+  }
+
+  async getAggregateWithOriginalTypes({ resource, filters }: { resource: AdminForthResource; filters: IAdminForthAndOrFilter }) {
+    return [{ count: rowsOf(resource.table).filter((row) => matches(row, filters)).length }];
+  }
+
+  async createRecordOriginalValues({ resource, record }: { resource: AdminForthResource; record: Row }) {
+    if (refusingWrites.has(resource.table)) throw new Error(`${resource.table} refused the write`);
+    writes.push(`create ${resource.table}`);
+    rowsOf(resource.table).push({ ...record });
+    return record[this.getPrimaryKey(resource)] as string;
+  }
+
+  async updateRecordOriginalValues({ resource, recordId, newValues }: { resource: AdminForthResource; recordId: unknown; newValues: Row }) {
+    if (refusingWrites.has(resource.table)) throw new Error(`${resource.table} refused the write`);
+    writes.push(`update ${resource.table} ${Object.keys(newValues).join(",")}`);
+    const key = this.getPrimaryKey(resource);
+    const row = rowsOf(resource.table).find((candidate) => String(candidate[key]) === String(recordId));
+    if (row) Object.assign(row, newValues);
+  }
+}
+
+type Endpoint = { path: string; noAuth?: boolean; handler: (input: unknown) => Promise<unknown> };
+
+async function start() {
+  const { admin } = await import("./index.js");
+  const config = admin.config as unknown as {
+    databaseConnectors?: Record<string, unknown>;
+    customization: { brandNameSlug: string };
+    auth: { afterSessionCreated: unknown[] };
+    resources: AdminForthResource[];
+  };
+  config.databaseConnectors = { ...(config.databaseConnectors ?? {}), postgresql: MemoryConnector };
+  await admin.discoverDatabases();
+  const endpoints = new Map<string, Endpoint>();
+  (admin as unknown as { restApi: { registerEndpoints(server: unknown): void } }).restApi.registerEndpoints({
+    endpoint: (endpoint: Endpoint) => endpoints.set(endpoint.path, endpoint),
+  });
+  const slug = config.customization.brandNameSlug;
+  return { admin, config, endpoints, AUTH: `adminforth_${slug}_jwt`, PENDING: `adminforth_${slug}_2FaTemporaryJWT` };
+}
+
+let started: ReturnType<typeof start> | null = null;
+const harness = () => (started ??= start());
+
+type Jar = Map<string, string>;
+interface Reply {
+  status: number;
+  body: any;
+  cookies: Jar;
+}
+
+// What AdminForth's express wrapper does around a handler, minus the socket.
+async function call(path: string, { body = {}, jar = new Map(), headers = {} }: { body?: unknown; jar?: Jar; headers?: Record<string, string> } = {}): Promise<Reply> {
+  const { admin, endpoints } = await harness();
+  const endpoint = endpoints.get(path);
+  assert.ok(endpoint, `no endpoint ${path}`);
+  const cookies = [...jar].map(([key, value]) => ({ key, value }));
+  const response = {
+    headers: [] as [string, string][],
+    status: 200,
+    setHeader(name: string, value: string) {
+      this.headers.push([name, value]);
+    },
+    setStatus(code: number) {
+      this.status = code;
+    },
+    blobStream() {
+      throw new Error("no stream in tests");
+    },
+  };
+  let adminUser: unknown;
+  if (!endpoint.noAuth) {
+    const extra = { body, query: {}, headers, cookies, requestUrl: path, meta: {}, response };
+    const authorized = await admin.auth.authorizeByCookies({ cookies, response, extra } as never);
+    if (authorized.status !== "ok") return { status: 401, body: null, cookies: new Map() };
+    adminUser = authorized.adminUser;
+  }
+  const output = await endpoint.handler({
+    body, query: {}, headers, cookies, adminUser, response, requestUrl: path,
+    tr: async (message: string) => message, abortSignal: new AbortController().signal,
+  });
+  const set: Jar = new Map();
+  for (const [name, value] of response.headers) {
+    if (name.toLowerCase() !== "set-cookie") continue;
+    const [pair] = value.split(";");
+    const at = pair.indexOf("=");
+    if (pair.slice(at + 1)) set.set(pair.slice(0, at), pair.slice(at + 1));
+  }
+  return { status: response.status, body: output, cookies: set };
+}
+
+// RFC 6238 from the stored secret, independent of the plugin's own TOTP library.
+function totp(secret: string, at = Date.now()): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...secret.toUpperCase()].map((char) => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
+  const digest = createHmac("sha1", key).update(counter).digest();
+  const offset = digest[digest.length - 1] & 0xf;
+  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+// A code the plugin cannot accept: not valid in any step near now.
+function wrongCode(secret: string): string {
+  const valid = new Set([-2, -1, 0, 1, 2].map((step) => totp(secret, Date.now() + step * 30_000)));
+  let code = Number(totp(secret));
+  while (valid.has(String(code).padStart(6, "0"))) code = (code + 1) % 1_000_000;
+  return String(code).padStart(6, "0");
+}
+
+const newSecret = () => {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  return [...randomBytes(32)].map((byte) => alphabet[byte % 32]).join("");
+};
+
+const PASSWORD = "Correct-Horse-7-Battery";
+let passwordHash: Promise<string> | null = null;
+
+async function account(role: string, secret: string | null = newSecret()) {
+  const id = randomUUID();
+  const email = `${role}-${id.slice(0, 8)}@example.com`;
+  rowsOf("admin_users").push({
+    id, email, role, created_at: new Date().toISOString(),
+    password_hash: await (passwordHash ??= AdminForth.Utils.generatePasswordHash(PASSWORD)),
+    [TWO_FACTOR_SECRET]: secret,
+  });
+  return { id, email, role, secret };
+}
+
+const row = (id: string) => rowsOf("admin_users").find((candidate) => candidate.id === id)!;
+
+function role(name: string, permissions: string[]) {
+  rowsOf("admin_roles").push({ name, label: name, permissions });
+}
+
+async function sessionOf(user: { id: string; email: string }): Promise<Jar> {
+  const { admin, AUTH } = await harness();
+  const sessionId = randomUUID();
+  sessions.set(`${SESSION_COLLECTION}:${user.id}:${sessionId}`, "{}");
+  return new Map([[AUTH, admin.auth.issueJWT({ username: user.email, pk: user.id, sessionId }, "auth", "1h")]]);
+}
+
+async function secondStep(user: { email: string }, headers: Record<string, string> = {}) {
+  const { PENDING, AUTH } = await harness();
+  const first = await call("/login", { body: { username: user.email, password: PASSWORD, rememberMe: false }, headers });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.ok(!first.cookies.has(AUTH), "the password alone issued a session");
+  assert.ok(first.cookies.get(PENDING), "no second step was started");
+  return { redirectTo: first.body.redirectTo as string, jar: new Map([[PENDING, first.cookies.get(PENDING)!]]) };
+}
+
+const payloadOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
+
+test.before(async () => {
+  role("security_admin", [WILDCARD]);
+  const { config } = await harness();
+  for (const seeded of seedRoleGrants(catalogInputFromConfig(config as never))) role(seeded.name, seeded.permissions);
+});
+
+test("signing in takes a code: none and a wrong one are refused, one computed from the stored secret passes", async () => {
+  const { AUTH } = await harness();
+  const boss = await account("security_admin");
+  const { redirectTo, jar } = await secondStep(boss);
+  assert.equal(redirectTo, "/confirm2fa");
+  assert.equal((await call("/check_auth", { jar })).status, 401, "a pending second step already opens the console");
+
+  for (const [what, body] of [["no code", {}], ["a wrong code", { code: wrongCode(boss.secret!) }]] as const) {
+    const refused = await call(CONFIRM_LOGIN_PATH, { body, jar });
+    assert.equal(refused.status, 403, what);
+    assert.ok(!refused.cookies.has(AUTH), `${what} opened a session`);
+  }
+
+  // The plugin's passkey sign-in skips the code; it must stay off.
+  const passkey = await call("/plugin/twofa/confirmLoginWithPasskey", { body: { passkeyResponse: { response: "{}" } }, jar });
+  assert.equal(passkey.status, 403);
+  assert.match(passkey.body.error, /passkeys is not allowed/);
+  assert.ok(!passkey.cookies.has(AUTH), "a passkey opened a session");
+
+  const stored = () => [...sessions.keys()].filter((key) => key.startsWith(`${SESSION_COLLECTION}:${boss.id}:`));
+  assert.deepEqual(stored(), [], "the password step or a refused code recorded a session");
+  const passed = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(boss.secret!) }, jar });
+  assert.equal(passed.status, 200, JSON.stringify(passed.body));
+  assert.equal(passed.body.allowedLogin, true);
+  // Password, then the code, then user-sessions records the session the cookie names; check_auth needs that record.
+  assert.deepEqual(stored(), [`${SESSION_COLLECTION}:${boss.id}:${payloadOf(passed.cookies.get(AUTH)!).sessionId}`]);
+  assert.equal((await call("/check_auth", { jar: new Map([[AUTH, passed.cookies.get(AUTH)!]]) })).status, 200);
+});
+
+test("no account may skip setting up a factor", async () => {
+  const { AUTH } = await harness();
+  const fresh = await account("operator", null);
+  const { redirectTo, jar } = await secondStep(fresh);
+  assert.equal(redirectTo, "/setup2fa");
+  assert.equal((await call("/plugin/twofa/skip-allow", { jar })).body.skipAllowed, false);
+  const skipped = await call(CONFIRM_LOGIN_PATH, { body: { skip: true }, jar });
+  assert.equal(skipped.status, 403);
+  assert.ok(!skipped.cookies.has(AUTH), "skipping opened a session");
+  assert.equal(row(fresh.id)[TWO_FACTOR_SECRET], null);
+
+  const plugin = (await harness()).config.resources
+    .find((resource) => resource.resourceId === "admin_users")!.plugins!
+    .find((candidate) => candidate.constructor.name === "TwoFactorsAuthPlugin") as unknown as { options: object };
+  // No usersFilterToApply or usersFilterToAllowSkipSetup: nothing exempts an account or offers a skip.
+  assert.deepEqual(Object.keys(plugin.options).sort(),
+    ["customBrandPrefix", "timeStepWindow", "totpSetupValidityPeriod", "twoFaSecretFieldName"]);
+});
+
+test("the bootstrap security admin sets up a factor at its first sign-in", async () => {
+  const created: Row[] = [];
+  const password = randomBytes(12).toString("hex");
+  await bootstrapAdminUser({
+    users: { count: async () => 0, create: async (record) => { created.push(record as unknown as Row); return { ok: true }; } },
+    environment: { ADMINFORTH_BOOTSTRAP_EMAIL: "owner@example.com", ADMINFORTH_BOOTSTRAP_PASSWORD: password },
+    mode: "testnet",
+    hashPassword: AdminForth.Utils.generatePasswordHash,
+  });
+  const id = randomUUID();
+  rowsOf("admin_users").push({ ...created[0], id, created_at: new Date().toISOString() });
+
+  const { PENDING, AUTH } = await harness();
+  const first = await call("/login", { body: { username: "owner@example.com", password, rememberMe: false } });
+  assert.equal(first.body.redirectTo, "/setup2fa");
+  const jar = new Map([[PENDING, first.cookies.get(PENDING)!]]);
+  const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
+  // The authenticator entry names the deployment from its mode, never from brandName.
+  assert.equal(setup.issuer, "Fiatless Testnet");
+  assert.match(setup.newSecret, /^[A-Z2-7]{32}$/);
+
+  const confirmed = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(setup.newSecret) }, jar });
+  assert.equal(confirmed.body.allowedLogin, true);
+  assert.ok(confirmed.cookies.get(AUTH));
+  assert.equal(row(id)[TWO_FACTOR_SECRET], setup.newSecret);
+  const next = await call("/login", { body: { username: "owner@example.com", password, rememberMe: false } });
+  assert.equal(next.body.redirectTo, "/confirm2fa");
+});
+
+test("a session needs a factor on record: one from before enrolment or before a reset is refused", async () => {
+  const user = await account("operator", null);
+  const jar = await sessionOf(user);
+  assert.equal((await call("/check_auth", { jar })).status, 401, "a session with no factor on record opened the console");
+  row(user.id)[TWO_FACTOR_SECRET] = newSecret();
+  assert.equal((await call("/check_auth", { jar })).status, 200);
+  row(user.id)[TWO_FACTOR_SECRET] = null;
+  assert.equal((await call("/check_auth", { jar })).status, 401, "clearing the factor left the session open");
+});
+
+test("the authenticator entry names the deployment, and an unreadable mode reads as testnet", () => {
+  assert.equal(twoFactorOptions("mainnet").customBrandPrefix, "Fiatless Mainnet");
+  assert.equal(twoFactorOptions("testnet").customBrandPrefix, "Fiatless Testnet");
+  for (const unreadable of [undefined, "", "Fiatless mainnet", 1]) {
+    assert.equal(twoFactorOptions(unreadable).customBrandPrefix, "Fiatless Testnet", String(unreadable));
+  }
+});
+
+test("the second step answers only after the session is recorded, with the request that made it", async () => {
+  const { config } = await harness();
+  const recorded: { pk: unknown; extra?: { headers?: Record<string, string> } }[] = [];
+  const hook = async ({ pk, extra }: { pk: unknown; extra?: { headers?: Record<string, string> } }) => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    recorded.push({ pk, extra });
+  };
+  config.auth.afterSessionCreated.push(hook);
+  try {
+    const user = await account("operator");
+    const { jar } = await secondStep(user);
+    const passed = await call(CONFIRM_LOGIN_PATH, {
+      body: { code: totp(user.secret!) }, jar, headers: { "user-agent": "second-factor-test" },
+    });
+    assert.equal(passed.body.allowedLogin, true);
+    assert.equal(recorded.length, 1, "the answer went out before the session was recorded");
+    assert.equal(recorded[0].pk, user.id);
+    assert.equal(recorded[0].extra?.headers?.["user-agent"], "second-factor-test");
+
+    config.auth.afterSessionCreated.push(async () => { throw new Error("the session store is down"); });
+    const next = await secondStep(user);
+    await assert.rejects(call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!, Date.now() + 30_000) }, jar: next.jar }), /session store is down/);
+  } finally {
+    config.auth.afterSessionCreated.splice(config.auth.afterSessionCreated.indexOf(hook));
+  }
+});
+
+test("codes are limited per account, whatever client address a request claims", async () => {
+  const user = await account("operator");
+  const { jar } = await secondStep(user);
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    const reply = await call(CONFIRM_LOGIN_PATH, {
+      body: { code: wrongCode(user.secret!) }, jar, headers: { "x-forwarded-for": `8.8.${attempt}.8` },
+    });
+    assert.equal(reply.status, 403, `attempt ${attempt}`);
+  }
+  const blocked = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!) }, jar, headers: { "x-forwarded-for": "9.9.9.9" } });
+  assert.equal(blocked.status, 429, "an eleventh code was tried");
+
+  const other = await account("operator");
+  const unaffected = await secondStep(other);
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(other.secret!) }, jar: unaffected.jar })).body.allowedLogin, true);
+});
+
+test("for any role, the secret never appears in a list, show, filter, sort, aggregate or dropdown response", async () => {
+  const { config } = await harness();
+  const everyKey = [...catalogKeys(catalogInputFromConfig(config as never))];
+  role("everything", everyKey);
+  role("helpdesk", ["admin_users:list", "admin_users:show", "admin_users:filter", "admin_users:edit"]);
+  const accounts = await Promise.all(
+    ["security_admin", "everything", "helpdesk", "merchant", "observer", "operator"].map((name) => account(name)),
+  );
+  const secrets = rowsOf("admin_users").map((candidate) => candidate[TWO_FACTOR_SECRET]).filter(Boolean) as string[];
+  const hashes = rowsOf("admin_users").map((candidate) => candidate.password_hash as string);
+  const leaks = (reply: Reply) => [...secrets, ...hashes].filter((value) => JSON.stringify(reply.body).includes(value));
+
+  let listed = 0;
+  for (const user of accounts) {
+    const jar = await sessionOf(user);
+    // A role that may not read accounts is refused before any guard runs.
+    const mayRead = ["security_admin", "everything", "helpdesk"].includes(user.role);
+    const data = (extra: object) => call("/get_resource_data", {
+      jar, body: { resourceId: "admin_users", source: "list", limit: 100, offset: 0, filters: [], sort: [], ...extra },
+    });
+
+    for (const source of ["list", "show", "edit"]) {
+      const reply = await data({ source, filters: source === "list" ? [] : [{ field: "id", operator: "eq", value: user.id }] });
+      assert.deepEqual(leaks(reply), [], `${user.role} ${source}`);
+      if (!reply.body.error && source === "list") listed += reply.body.data.length;
+    }
+    const config = await call("/get_config", { jar });
+    assert.deepEqual(leaks(config), [], `${user.role} get_config`);
+
+    for (const column of SERVER_ONLY_FIELDS.map((field) => field.column)) {
+      const value = row(user.id)[column];
+      for (const [what, query] of [
+        ["an equality filter", { filters: [{ field: column, operator: "eq", value }] }],
+        ["a prefix filter", { filters: [{ field: column, operator: "like", value: "A%" }] }],
+        ["a nested filter", { filters: [{ operator: "or", subFilters: [{ field: column, operator: "eq", value }] }] }],
+        ["a field comparison", { filters: [{ field: "email", operator: "eq", rightField: column }] }],
+        ["a sort", { sort: [{ field: column, direction: "asc" }] }],
+      ] as const) {
+        for (const source of ["list", "show"]) {
+          const reply = await data({ source, ...query });
+          assert.equal(reply.body.error, mayRead ? `Your role may not filter or sort by ${column}.` : "Action is not allowed",
+            `${user.role} ${source}: ${what} on ${column}`);
+        }
+      }
+      // Today every aggregate is refused; should that open, AdminForth's own backendOnly check must refuse these.
+      const control = await call("/aggregate", { jar, body: { resourceId: "admin_users", aggregations: { n: { operation: "count" } } } });
+      for (const [what, body] of [
+        ["a filter", { aggregations: { n: { operation: "count" } }, filters: [{ field: column, operator: "eq", value }] }],
+        ["a group", { aggregations: { n: { operation: "count" } }, groupBy: { type: "field", field: column } }],
+        ["an aggregation", { aggregations: { low: { operation: "min", field: column } } }],
+      ] as const) {
+        const reply = await call("/aggregate", { jar, body: { resourceId: "admin_users", ...body } });
+        assert.ok(!("data" in reply.body), `${user.role} aggregated ${what} on ${column}`);
+        if (control.body.error) assert.equal(reply.body.error, control.body.error, `${user.role}: ${what} on ${column}`);
+        else assert.match(reply.body.error ?? "", new RegExp(`"${column}" cannot be`), `${user.role}: ${what} on ${column}`);
+      }
+    }
+    // The refusals above are specific: an ordinary column still filters for a role that may list.
+    const ordinary = await data({ filters: [{ field: "email", operator: "eq", value: user.email }] });
+    if (mayRead) assert.equal(ordinary.body.data.length, 1, user.role);
+  }
+  assert.ok(listed > 0, "no role listed any account, so the checks above saw nothing");
+
+  // Nor may a generic write set it: only enrolment and the reset door write it.
+  const [boss] = accounts;
+  const planted = { [TWO_FACTOR_SECRET]: newSecret() };
+  const edited = await call("/update_record", {
+    jar: await sessionOf(boss), body: { resourceId: "admin_users", recordId: boss.id, record: planted },
+  });
+  assert.match(edited.body.error ?? "", new RegExp(`"${TWO_FACTOR_SECRET}" cannot be modified`));
+  assert.equal(row(boss.id)[TWO_FACTOR_SECRET], boss.secret);
+  const created = await call("/create_record", {
+    jar: await sessionOf(boss),
+    body: {
+      resourceId: "admin_users", requiredColumnsToSkip: [],
+      record: { email: "planted@example.com", role: "observer", password: PASSWORD, ...planted },
+    },
+  });
+  assert.match(created.body.error ?? "", new RegExp(`"${TWO_FACTOR_SECRET}" cannot be modified`));
+  assert.ok(!rowsOf("admin_users").some((candidate) => candidate.email === "planted@example.com"));
+
+  // A foreign key into admin_users gets a dropdown guard that strips them, for the wildcard too.
+  const [probe] = withPermissionGates([{
+    resourceId: "probe",
+    table: "probe",
+    columns: [{ name: "id", primaryKey: true }, { name: "account", foreignResource: { resourceId: "admin_users" } }],
+  } as never]) as unknown as { columns: { foreignResource?: { hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } } }[] }[];
+  const hooks = probe.columns[1].foreignResource?.hooks?.dropdownList?.beforeDatasourceRequest as ((ctx: unknown) => Promise<{ ok: boolean }>)[];
+  for (const column of SERVER_ONLY_FIELDS.map((field) => field.column)) {
+    const query = {
+      filters: [{ field: column, operator: "like", value: "A%" }, { field: "email", operator: "eq", value: "x" }],
+      sort: [{ field: column, direction: "asc" }],
+    };
+    for (const hook of hooks) assert.equal((await hook({ query, adminUser: { permissions: [WILDCARD] } })).ok, true);
+    assert.deepEqual(query, { filters: [{ field: "email", operator: "eq", value: "x" }], sort: [] }, column);
+  }
+});
+
+test("every server-only column is declared backendOnly and hidden, and the secret is one of them", async () => {
+  const { config } = await harness();
+  const declared: string[] = [];
+  for (const resource of config.resources) {
+    for (const column of resource.columns) {
+      if (column.backendOnly === true) declared.push(`${resource.resourceId}.${column.name}`);
+    }
+  }
+  const listed = SERVER_ONLY_FIELDS.map((field) => `${field.resourceId}.${field.column}`);
+  assert.deepEqual(declared.sort(), [...listed].sort());
+  assert.ok(listed.includes(`admin_users.${TWO_FACTOR_SECRET}`));
+  const secret = config.resources.find((resource) => resource.resourceId === "admin_users")!.columns
+    .find((column) => column.name === TWO_FACTOR_SECRET)!;
+  assert.ok(Object.values(secret.showIn ?? {}).every((shown) => shown === false), JSON.stringify(secret.showIn));
+});
+
+test("a show page is never sent a server-only column, even a socket that holds every key", async () => {
+  const { admin } = await harness();
+  const target = await account("operator", null);
+  // An enrolled account: the socket rule reads the factor on record before any topic.
+  const watcher = await account("security_admin");
+  const received: { updates?: Row }[] = [];
+  const broker = admin.websocket as unknown as { deadCheckerRunning: boolean; registerWsClient(client: unknown): void };
+  broker.deadCheckerRunning = true;
+  let onMessage: (message: Buffer) => Promise<void> = async () => {};
+  broker.registerWsClient({
+    id: randomUUID(),
+    adminUser: { pk: watcher.id, dbUser: { id: watcher.id, role: "security_admin" }, permissions: [WILDCARD] },
+    topics: new Set(),
+    lastPing: Date.now(),
+    send: (message: string) => {
+      const parsed = JSON.parse(message);
+      if (parsed.type === "message") received.push(parsed.data);
+    },
+    close: () => {},
+    onMessage: (handler: (message: Buffer) => Promise<void>) => { onMessage = handler; },
+    onClose: () => {},
+  });
+  await onMessage(Buffer.from(JSON.stringify({ type: "subscribe", topic: `/showPage/admin_users/${target.id}` })));
+
+  // Enrolling writes the new secret through the connector, which publishes its values to the show page.
+  const { jar } = await secondStep(target);
+  const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(setup.newSecret) }, jar })).body.allowedLogin, true);
+  assert.equal(row(target.id)[TWO_FACTOR_SECRET], setup.newSecret);
+  assert.ok(received.length > 0, "the show page got no update at all, so nothing was checked");
+  for (const message of received) {
+    assert.ok(!JSON.stringify(message).includes(setup.newSecret), "the new secret reached a show page");
+    assert.deepEqual(Object.keys(message.updates ?? {}).filter((column) => SERVER_ONLY_FIELDS.some((field) => field.column === column)), []);
+  }
+
+  const other = { resourceId: "admin_roles", recordId: "x", updates: { password_hash: "kept" } };
+  assert.deepEqual(withoutServerOnlyUpdates("/showPage/admin_roles/x", other), other);
+  assert.deepEqual(withoutServerOnlyUpdates("/live/audit", { updates: { twofa_secret: "s" } }), { updates: { twofa_secret: "s" } });
+});
+
+test("a reset needs its key, writes the audit row first, and makes the account set up again", async () => {
+  const { config } = await harness();
+  const action = (config.resources.find((resource) => resource.resourceId === "admin_users")!.options as unknown as {
+    actions: { id: string; name: string }[];
+  }).actions.find((candidate) => candidate.name === "Reset two-factor")!;
+  role("resetter", ["admin_users:show", TWO_FACTOR_RESET]);
+  role("helpdesk_only", ["admin_users:list", "admin_users:show", "admin_users:edit"]);
+  const reset = async (actor: { id: string; email: string }, target: { id: string }) =>
+    call("/start_custom_action", {
+      jar: await sessionOf(actor),
+      body: { resourceId: "admin_users", actionId: action.id, recordId: target.id },
+    });
+  const auditedFor = (id: string) => rowsOf("audit_events").filter((event) => event.target_id === id);
+
+  const target = await account("operator");
+  const unchanged = (why: string, whom = target) => {
+    assert.equal(row(whom.id)[TWO_FACTOR_SECRET], whom.secret, why);
+    assert.equal(auditedFor(whom.id).length, 0, why);
+  };
+
+  // Same role, so only the missing key can refuse it.
+  const helpdesk = await account("helpdesk_only");
+  const colleague = await account("helpdesk_only");
+  assert.match((await reset(helpdesk, colleague)).body.error ?? "", /not allowed/);
+  unchanged("reset without the key", colleague);
+
+  const resetter = await account("resetter");
+  const refused = await reset(resetter, target);
+  assert.match(refused.body.error ?? "", /your own role does not hold/);
+  unchanged("reset of an account that outranks the actor");
+
+  const boss = await account("security_admin");
+  refusingWrites.add("audit_events");
+  try {
+    assert.ok((await reset(boss, target)).body.error);
+  } finally {
+    refusingWrites.delete("audit_events");
+  }
+  unchanged("reset whose audit row could not be written");
+
+  const own = await reset(boss, boss);
+  assert.match(own.body.error ?? "", /your own two-factor/);
+  assert.equal(row(boss.id)[TWO_FACTOR_SECRET], boss.secret);
+  assert.equal(auditedFor(boss.id).length, 0, "a refused self-reset was audited as done");
+
+  const open = await sessionOf(target);
+  assert.equal((await call("/check_auth", { jar: open })).status, 200);
+  writes.length = 0;
+  const done = await reset(boss, target);
+  assert.equal(done.body.ok, true, JSON.stringify(done.body));
+  assert.deepEqual(writes, [
+    "create audit_events",
+    `update admin_users ${TWO_FACTOR_SECRET}`,
+    `revoke sessions ${SESSION_COLLECTION}:${target.id}:`,
+  ]);
+  const [event] = auditedFor(target.id);
+  assert.equal(event.action, "admin_console.admin_users.twofa_reset");
+  assert.equal(event.actor_id, boss.email);
+  assert.ok(!JSON.stringify(event).includes(target.secret!), "the audit row carries the secret");
+  assert.equal(row(target.id)[TWO_FACTOR_SECRET], null);
+  assert.equal((await call("/check_auth", { jar: open })).status, 401, "the reset left the account signed in");
+  assert.equal((await secondStep(target)).redirectTo, "/setup2fa");
+
+  // A holder may reset an account it does not outrank.
+  const peer = await account("resetter");
+  assert.equal((await reset(resetter, peer)).body.ok, true);
+
+  const input = catalogInputFromConfig(config as never);
+  assert.ok(catalogKeys(input).has(TWO_FACTOR_RESET));
+  assert.equal(DOORS.find((door) => doorKey(door.door) === TWO_FACTOR_RESET)?.risk, "high");
+  for (const seeded of seedRoleGrants(input)) assert.ok(!seeded.permissions.includes(TWO_FACTOR_RESET), seeded.name);
+  // The plugin's sign-in steps are routes, not grantable pages.
+  assert.deepEqual([...catalogKeys(input)].filter((key) => /2fa/.test(key)), []);
+});
+
+const resetAction = async () => {
+  const { config } = await harness();
+  return (config.resources.find((resource) => resource.resourceId === "admin_users")!.options as unknown as {
+    actions: { id: string; name: string }[];
+  }).actions.find((candidate) => candidate.name === "Reset two-factor")!;
+};
+
+test("a reset signs the account out for good: after it enrols again, a session from before is refused over HTTP and on the socket", async () => {
+  const { admin, AUTH } = await harness();
+  const action = await resetAction();
+  const boss = await account("security_admin");
+  const target = await account("operator");
+  const before = await sessionOf(target);
+  const other = await account("operator");
+  const bystander = await sessionOf(other);
+  const subscribe = admin.config.auth!.websocketTopicAuth!;
+  // What the websocket holds: the token verified when it connected, before the reset.
+  const socket = await admin.auth.verify(before.get(AUTH)!, "auth");
+  assert.equal((await call("/check_auth", { jar: before })).status, 200);
+  assert.equal(await subscribe("/live/payouts", socket as never), true);
+  assert.equal(await subscribe(`/showPage/withdrawals/${randomUUID()}`, socket as never), true);
+
+  const bossJar = await sessionOf(boss);
+  const reset = () => call("/start_custom_action", {
+    jar: bossJar, body: { resourceId: "admin_users", actionId: action.id, recordId: target.id },
+  });
+
+  // A reset whose sessions cannot be ended says so, and can be run again.
+  refusingSql.add(SESSION_SQL.revokeAll);
+  try {
+    assert.match((await reset()).body.error ?? "", /its open sessions were not ended/);
+  } finally {
+    refusingSql.delete(SESSION_SQL.revokeAll);
+  }
+  assert.equal((await reset()).body.ok, true);
+  // A token from before sessions carries no session id; only the factor rule, read from the account now, stops its socket.
+  const sessionless = await admin.auth.verify(admin.auth.issueJWT({ username: target.email, pk: target.id }, "auth", "1h"), "auth");
+  assert.equal(await subscribe("/live/payouts", sessionless as never), false, "a socket of an account with no factor subscribes");
+
+  // The owner sets up a new authenticator: the factor is on record again.
+  const { redirectTo, jar } = await secondStep(target);
+  assert.equal(redirectTo, "/setup2fa");
+  const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
+  const enrolled = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(setup.newSecret) }, jar });
+  assert.equal(enrolled.body.allowedLogin, true);
+  assert.equal(row(target.id)[TWO_FACTOR_SECRET], setup.newSecret);
+
+  assert.equal((await call("/check_auth", { jar: before })).status, 401, "a session from before the reset came back with the new factor");
+  assert.equal(await subscribe("/live/payouts", socket as never), false, "its open socket still subscribes");
+  assert.equal(await subscribe(`/showPage/withdrawals/${randomUUID()}`, socket as never), false);
+  // Only the reset account: its new session and another account's stay open.
+  assert.equal((await call("/check_auth", { jar: new Map([[AUTH, enrolled.cookies.get(AUTH)!]]) })).status, 200);
+  assert.equal((await call("/check_auth", { jar: bystander })).status, 200);
+});
+
+test("a code signs in once: the same code, or an earlier step's, is refused until the next step", async (t) => {
+  const { AUTH } = await harness();
+  // Mid-step, and still until ticked, so no step boundary moves under the test.
+  const start = (Math.floor(Date.now() / 30_000) + 1) * 30_000 + 12_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const user = await account("operator");
+  const signIn = async (at: number) => call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!, at) }, jar: (await secondStep(user)).jar });
+
+  const first = await signIn(start);
+  assert.equal(first.body.allowedLogin, true, JSON.stringify(first.body));
+  for (const [what, at] of [["the same code", start], ["the previous step's code", start - 30_000]] as const) {
+    const replayed = await signIn(at);
+    assert.equal(replayed.status, 403, what);
+    assert.equal(replayed.body.error, REPLAYED_CODE, what);
+    assert.ok(!replayed.cookies.has(AUTH), `${what} opened a session`);
+  }
+  // The window reaches one step ahead; that code is new, and spends its step too.
+  assert.equal((await signIn(start + 30_000)).body.allowedLogin, true);
+  t.mock.timers.tick(30_000);
+  assert.equal((await signIn(start + 30_000)).body.error, REPLAYED_CODE, "the next step's code, used early, came back");
+  t.mock.timers.tick(30_000);
+  assert.equal((await signIn(start + 60_000)).body.allowedLogin, true);
+
+  // Enrolling spends its code as well: it cannot sign in a second time.
+  const fresh = await account("operator", null);
+  const { jar } = await secondStep(fresh);
+  const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
+  const code = totp(setup.newSecret, start + 60_000);
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code }, jar })).body.allowedLogin, true);
+  const again = await call(CONFIRM_LOGIN_PATH, { body: { code }, jar: (await secondStep(fresh)).jar });
+  assert.equal(again.body.error, REPLAYED_CODE);
+});

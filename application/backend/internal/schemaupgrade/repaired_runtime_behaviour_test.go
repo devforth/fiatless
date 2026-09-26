@@ -60,10 +60,14 @@ func TestTheAbsenceProofsAreCallableByRuntimeAndNotVacuous(t *testing.T) {
 // readiness.checkSchema's statement verbatim: a paraphrase could pass while /readyz still fails.
 const runtimeVersionQuery = `SELECT version, dirty FROM public.schema_migrations`
 
-// Exactly the tables fiatless_runtime may not read: console credentials and console roles.
+// Exactly the tables fiatless_runtime may not read: console credentials, roles, sign-in sessions and
+// assistant transcripts.
 var runtimeUnreadableTables = []string{
+	"admin_console_sessions",
 	"admin_roles",
 	"admin_users",
+	"agent_sessions",
+	"agent_turns",
 }
 
 // Both directions: too little and /readyz fails; too much and the console tables leak.

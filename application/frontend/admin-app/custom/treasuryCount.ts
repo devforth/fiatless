@@ -42,7 +42,7 @@ export type TreasuryNetwork = { network_id: string; name: string; namespace: str
 type Words = { text: string; person?: true };
 
 // `person`: no lane of ours clears it.
-const NOT_SETTLED: Record<string, Words> = {
+export const NOT_SETTLED: Record<string, Words> = {
   not_read: { text: "Not read yet" },
   evaluating: { text: "Checking the latest reading" },
   awaiting_new_reading: { text: "Counted at this reading; waiting for the next one" },

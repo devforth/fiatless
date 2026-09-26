@@ -79,6 +79,19 @@ export const DOORS: readonly Door[] = [
     description: "Credits money the treasury holds on chain that the ledger does not count yet, making it payable.",
     risk: "high",
   },
+  { door: "sessions.manage", label: "Revoke other users' sessions", description: "See where other accounts are signed in, and sign them out.", risk: "high" },
+  {
+    door: "twofa.reset",
+    label: "Reset another user's two-factor sign-in",
+    description: "Clears an account's authenticator and signs it out. Whoever next signs in with its password sets up a new one.",
+    risk: "high",
+  },
+  {
+    door: "assistant.use",
+    label: "Ask the assistant",
+    description: "A read-only assistant. Questions and the records it reads go to the configured AI provider.",
+    risk: "high",
+  },
 ];
 
 export interface SensitiveField {
@@ -130,6 +143,12 @@ export const SENSITIVE_FIELDS: readonly SensitiveField[] = [
   { resourceId: "audit_events", column: "before_state", label: "Recorded before-state", risk: "high" },
   { resourceId: "audit_events", column: "after_state", label: "Recorded after-state", risk: "high" },
   { resourceId: "audit_events", column: "metadata", label: "Recorded metadata", risk: "high" },
+];
+
+// No key reveals these, the wildcard included: declared backendOnly: true, and nobody may filter or sort by them.
+export const SERVER_ONLY_FIELDS: readonly { readonly resourceId: string; readonly column: string }[] = [
+  { resourceId: "admin_users", column: "password_hash" },
+  { resourceId: "admin_users", column: "twofa_secret" },
 ];
 
 export function resourceKey(resourceId: string, action: ResourceAction): PermissionKey {
@@ -258,12 +277,12 @@ export function withPermissionGates<T extends ResourceShape>(resources: readonly
 // Filtering or sorting by a withheld column is a yes/no oracle over its value;
 // AdminForth checks backendOnly filters only on /aggregate, not on the list path.
 function sensitiveQueryGuard(id: string, mode: "refuse" | "strip" = "refuse") {
-  const guarded = SENSITIVE_FIELDS.filter((field) => field.resourceId === id);
+  const guarded = [...SENSITIVE_FIELDS, ...SERVER_ONLY_FIELDS].filter((field) => field.resourceId === id);
   if (guarded.length === 0) return null;
 
   return async ({ query, adminUser }: { query?: unknown; adminUser?: unknown }) => {
     const hidden = guarded
-      .filter((field) => !sessionCan(adminUser, fieldKey(field.resourceId, field.column)))
+      .filter((field) => SERVER_ONLY_FIELDS.includes(field) || !sessionCan(adminUser, fieldKey(field.resourceId, field.column)))
       .map((field) => field.column);
     if (hidden.length === 0) return { ok: true };
 
@@ -565,7 +584,7 @@ function labelOf(item: MenuItemShape): string | null {
 export interface ConsoleConfigShape {
   readonly resources?: readonly ResourceShape[];
   readonly menu?: readonly MenuItemShape[];
-  readonly customization?: { readonly customPages?: readonly { readonly path?: string }[] };
+  readonly customization?: { readonly customPages?: readonly { readonly path?: string; readonly component?: { readonly meta?: Readonly<Record<string, unknown>> } }[] };
   /** resourceId -> section title, for resources the menu does not place. */
   readonly sections?: Readonly<Record<string, string>>;
 }
@@ -602,6 +621,8 @@ export function catalogInputFromConfig(config: ConsoleConfigShape): CatalogInput
   }
 
   const pages = (config.customization?.customPages ?? [])
+    // Pages without the console chrome are sign-in steps; no menu entry reaches them.
+    .filter((page) => page.component?.meta?.sidebarAndHeader !== "none")
     .map((page) => page.path)
     .filter((path): path is string => typeof path === "string" && path.length > 0)
     // A custom page that renders an existing resource is governed by that resource's grants.

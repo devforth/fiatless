@@ -74,6 +74,11 @@ var databaseRoleAdminReads = append(
 	// Migration 40: the treasury's custody reading and the counts made of its gap, which Home listens to.
 	"treasury_counts",
 	"treasury_custody",
+	// Migration 46: console sign-in sessions, which the console also writes and revokes.
+	"admin_console_sessions",
+	// Migration 48: the console assistant's conversations, written by the console only.
+	"agent_sessions",
+	"agent_turns",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
@@ -379,8 +384,10 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	}
 	// The reviewed console write surface: a new grant must fail here until someone accepts it.
 	// treasury_incidents: the three acknowledgement columns only, migration 36; a trigger allows one acknowledgement.
-	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_roles", "admin_users", "audit_events", "treasury_incidents"}) {
-		t.Fatalf("AdminForth mutable relations = %v, want [admin_roles admin_users audit_events treasury_incidents]", got)
+	// admin_console_sessions: console sign-in sessions, migration 46.
+	// agent_sessions, agent_turns: the assistant's conversations, migration 48.
+	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns", "audit_events", "treasury_incidents"}) {
+		t.Fatalf("AdminForth mutable relations = %v, want [admin_console_sessions admin_roles admin_users agent_sessions agent_turns audit_events treasury_incidents]", got)
 	}
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {

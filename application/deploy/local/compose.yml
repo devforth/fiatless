@@ -105,6 +105,15 @@ services:
       FIATLESS_BASE_URL: http://fiatless:8080
       # Server-only credential. Never rename this to a VITE_* variable.
       FIATLESS_API_KEY: fiatless-local-admin-key
+      # The console assistant stays off while the chosen provider's key is empty.
+      CONSOLE_ASSISTANT_PROVIDER: ${CONSOLE_ASSISTANT_PROVIDER:-}
+      CONSOLE_ASSISTANT_MODEL: ${CONSOLE_ASSISTANT_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # 1 reports CSP violations without blocking them, for the rollout walk.
+      CONSOLE_CSP_REPORT_ONLY: ${CONSOLE_CSP_REPORT_ONLY:-}
+      # The client-address header a proxy in front overwrites; empty trusts X-Forwarded-For, which a client can forge.
+      ADMINFORTH_CLIENT_IP_HEADER: ${ADMINFORTH_CLIENT_IP_HEADER:-}
     ports:
       - "127.0.0.1:${ADMIN_PORT:-3500}:3500"
     depends_on:

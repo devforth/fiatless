@@ -16,8 +16,8 @@ import {
   resourceKey,
 } from "./permissions.js";
 
-// Separation of duties: no seeded role reaches accounts or roles; only security_admin (*) does.
-const IDENTITY_RESOURCES = new Set(["admin_users", "admin_roles"]);
+// Separation of duties: no seeded role reaches accounts, roles or assistant transcripts; only security_admin (*) does.
+const SECURITY_ADMIN_RESOURCES = new Set(["admin_users", "admin_roles", "agent_sessions", "agent_turns"]);
 
 const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter(
   (action) => !MUTATING_ACTIONS.includes(action),
@@ -65,7 +65,7 @@ export function seedRoleGrants(input: CatalogInput): SeedRole[] {
 
   for (const resource of input.resources) {
     const id = resourceIdOf(resource);
-    if (id === "" || IDENTITY_RESOURCES.has(id)) continue;
+    if (id === "" || SECURITY_ADMIN_RESOURCES.has(id)) continue;
     const gateable = gateableActions(resource);
     for (const action of gateable) {
       const key = resourceKey(id, action);

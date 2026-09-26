@@ -5,7 +5,7 @@ import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
 
 // Symbol via the linked movement, keyed by its transaction: the console role cannot read chain_assets.
 // ponytail: newest 100 open incidents; page it if an incident storm ever outgrows that.
-const OPEN_SQL = `
+export const OPEN_INCIDENTS_SQL = `
   SELECT i.id,
          i.blockchain_id,
          chain.name           AS chain_name,
@@ -85,7 +85,7 @@ export function initTreasuryIncidentsApi(app: express.Application, admin: AdminF
         }
         res.setHeader("Cache-Control", "no-store");
         try {
-          const { rows } = await client().query(OPEN_SQL, [networkId ?? null]);
+          const { rows } = await client().query(OPEN_INCIDENTS_SQL, [networkId ?? null]);
           res.json({ incidents: rows });
         } catch (error: unknown) {
           unavailable(res, error);

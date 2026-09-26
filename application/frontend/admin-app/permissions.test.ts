@@ -460,7 +460,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 83,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 90,
     "the permission vocabulary changed size without a decision");
 });
 

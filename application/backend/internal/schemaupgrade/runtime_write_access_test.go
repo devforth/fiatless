@@ -15,6 +15,9 @@ var runtimeUnwritableTables = map[string]string{
 		"and no backend lane authenticates an operator",
 	"admin_roles": "what each console role may do (migration 19); a role table the " +
 		"runtime can write is a privilege escalation with extra steps",
+	"admin_console_sessions": "who is signed in to the console (migration 46); only the console ends a session",
+	"agent_sessions":         "the console assistant's conversations (migration 48); console-owned",
+	"agent_turns":            "the console assistant's transcripts (migration 48); console-owned",
 	"schema_migrations": "golang-migrate's own bookkeeping, written by the migrate " +
 		"container as fiatless_schema_owner before the application starts",
 }
@@ -64,18 +67,27 @@ func TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf(t *testing.T) {
 // Per verb, the tables fiatless_runtime may not touch, each with the mechanism that withholds it.
 var runtimeWithheld = map[string]map[string]string{
 	"SELECT": {
-		"admin_roles": "console authority; fiatless_admin owns it",
-		"admin_users": "console credentials; fiatless_admin owns it",
+		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
+		"admin_roles":            "console authority; fiatless_admin owns it",
+		"admin_users":            "console credentials; fiatless_admin owns it",
+		"agent_sessions":         "assistant conversations; fiatless_admin owns them",
+		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
 	},
 	"INSERT": {
-		"admin_roles":       "console authority; fiatless_admin owns it",
-		"admin_users":       "console credentials; fiatless_admin owns it",
-		"schema_migrations": "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
+		"admin_roles":            "console authority; fiatless_admin owns it",
+		"admin_users":            "console credentials; fiatless_admin owns it",
+		"agent_sessions":         "assistant conversations; fiatless_admin owns them",
+		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
+		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
 	},
 	"UPDATE": {
-		"admin_roles":       "console authority; fiatless_admin owns it",
-		"admin_users":       "console credentials; fiatless_admin owns it",
-		"schema_migrations": "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
+		"admin_roles":            "console authority; fiatless_admin owns it",
+		"admin_users":            "console credentials; fiatless_admin owns it",
+		"agent_sessions":         "assistant conversations; fiatless_admin owns them",
+		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
+		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
 		"xrpl_supported_issuers": "an admitted issuer is immutable evidence; " +
 			"approve-xrpl-issuer inserts, nothing edits",
 		// Protocol sidecars: a no-send proof reads them, so they must not change after signing.
@@ -100,9 +112,12 @@ func deleteWithheld() map[string]string {
 	const evidence = "money-path evidence: the lane appends and advances, never erases (migration 23)"
 	const consoleOwned = "console-owned; fiatless_admin owns it"
 	withheld := map[string]string{
-		"admin_roles":       consoleOwned,
-		"admin_users":       consoleOwned,
-		"schema_migrations": "golang-migrate's bookkeeping, written by the migrate container",
+		"admin_console_sessions": consoleOwned,
+		"admin_roles":            consoleOwned,
+		"admin_users":            consoleOwned,
+		"agent_sessions":         consoleOwned,
+		"agent_turns":            consoleOwned,
+		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
 	}
 	for _, table := range []string{
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",
@@ -173,6 +188,36 @@ func TestRuntimePrivilegeComplementIsExactForEveryVerb(t *testing.T) {
 		if len(runtimeWithheld[privilege]) == 0 {
 			t.Fatalf("no table withholds %s at all, not even admin_users; "+
 				"the catalog query is wrong or a blanket grant has been issued", privilege)
+		}
+	}
+}
+
+// Migration 47: a column grant reopens a withheld table without showing in the table checks above.
+func TestOnlyTheConsoleReachesTheSecondFactorSecret(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	db := testutil.NewPostgresDB(t)
+
+	for _, column := range []string{"twofa_secret", "twofa_last_step"} {
+		for _, check := range []struct {
+			role, privilege string
+			want            bool
+		}{
+			{testutil.PostgresAdminRole, "SELECT", true},
+			{testutil.PostgresAdminRole, "UPDATE", true},
+			{testutil.PostgresRuntimeRole, "SELECT", false},
+			{testutil.PostgresRuntimeRole, "INSERT", false},
+			{testutil.PostgresRuntimeRole, "UPDATE", false},
+			{testutil.PostgresRuntimeRole, "REFERENCES", false},
+		} {
+			var held bool
+			if err := db.Raw(`SELECT has_column_privilege(?, 'public.admin_users', ?, ?)`,
+				check.role, column, check.privilege).Scan(&held).Error; err != nil {
+				t.Fatalf("read %s %s on admin_users.%s: %v", check.role, check.privilege, column, err)
+			}
+			if held != check.want {
+				t.Errorf("%s holds %s on admin_users.%s = %t, want %t",
+					check.role, check.privilege, column, held, check.want)
+			}
 		}
 	}
 }

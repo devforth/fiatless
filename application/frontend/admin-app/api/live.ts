@@ -1,4 +1,4 @@
-import type { IAdminForth } from "adminforth";
+import type { IAdminForth, KeyValueAdapter } from "adminforth";
 import {
   LIVE_CHANNEL,
   LIVE_TOPICS,
@@ -10,6 +10,8 @@ import {
   type LiveTopic,
 } from "../custom/liveTopics.js";
 import { can, permissionsForRole, type RoleStore } from "../permissions.js";
+import { sessionIsLive } from "../sessionStore.js";
+import { hasFactorOnRecord } from "../twoFactor.js";
 
 // The part of pg's PoolClient the listener uses; the connector's pool is untyped.
 interface ListenClient {
@@ -124,9 +126,17 @@ function tableOf(payload: string | undefined): string {
 }
 
 // The socket's session never ran adminUserAuthorize, so it has a role but no permissions: read the grants here, uncached.
-export function liveTopicAuth(storeFor: () => RoleStore) {
+export function liveTopicAuth(
+  storeFor: () => RoleStore,
+  sessions: Pick<KeyValueAdapter, "get">,
+  accountOf: (pk: string) => Promise<unknown>,
+) {
   return async (topic: string, adminUser: unknown): Promise<boolean> => {
     if (!adminUser) return false;
+    // Nor did the session plugin's check: a revoked session must not subscribe.
+    if (!(await sessionIsLive(sessions, adminUser))) return false;
+    // Nor the factor rule; read the account now, as the socket's copy predates any reset since it connected.
+    if (!hasFactorOnRecord(await accountOf(String((adminUser as { pk?: unknown }).pk)))) return false;
     if (topic.startsWith(SHOW_PAGE_PREFIX)) return true;
     const live = liveTopicOf(topic);
     if (live === null) return false;

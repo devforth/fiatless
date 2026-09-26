@@ -6,6 +6,7 @@ import { initLiveUpdates, liveTopicAuth } from "./live.js";
 import { LIVE_TOPICS, TOPIC_DEBOUNCE_MS, liveTopicPath, type LiveTopic } from "../custom/liveTopics.js";
 import { WILDCARD, type RoleStore } from "../permissions.js";
 import { seedRoleGrants } from "../seedRoles.js";
+import { SESSION_COLLECTION } from "../sessionStore.js";
 
 class FakeClient extends EventEmitter {
   readonly queries: string[] = [];
@@ -236,6 +237,19 @@ function roles(grants: Record<string, unknown>): () => RoleStore {
   });
 }
 
+// Stored sessions, keyed as the sessions plugin keys them.
+function sessions(stored: string[] = [], reads: string[] = []) {
+  return {
+    get: async (key: string, collection?: string) => {
+      reads.push(`${collection}:${key}`);
+      return stored.includes(`${collection}:${key}`) ? "{}" : null;
+    },
+  };
+}
+
+// The account as the database holds it at subscription time: enrolled.
+const enrolled = async (pk: string) => ({ id: pk, twofa_secret: "ENROLLED" });
+
 async function admittedTopics(auth: ReturnType<typeof liveTopicAuth>, who: unknown): Promise<LiveTopic[]> {
   const admitted: LiveTopic[] = [];
   for (const topic of LIVE_TOPICS) {
@@ -248,14 +262,14 @@ test("the seeded merchant follows payouts and its other money topics, never swee
   const { CONSOLE_CATALOG_INPUT } = await import("../index.js");
   const merchant = seedRoleGrants(CONSOLE_CATALOG_INPUT).find((role) => role.name === "merchant");
   assert.ok(merchant);
-  const auth = liveTopicAuth(roles({ merchant: merchant.permissions }));
+  const auth = liveTopicAuth(roles({ merchant: merchant.permissions }), sessions(), enrolled);
   assert.deepEqual(await admittedTopics(auth, viewer("merchant")), [
     "transactions", "payouts", "customers", "sync", "balances", "cases", "prices",
   ]);
 });
 
 test("the wildcard opens every live topic; no session, no role, or a role without grants opens none", async () => {
-  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD], emptied: [] }));
+  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD], emptied: [] }), sessions(), enrolled);
   assert.deepEqual(await admittedTopics(auth, viewer("security_admin")), [...LIVE_TOPICS]);
   for (const who of [null, undefined, {}, { dbUser: {} }, viewer("deleted_role"), viewer("emptied"), viewer(7)]) {
     assert.deepEqual(await admittedTopics(auth, who), [], JSON.stringify(who));
@@ -264,10 +278,45 @@ test("the wildcard opens every live topic; no session, no role, or a role withou
 
 test("a revoked grant refuses the next subscription", async () => {
   const grants: Record<string, string[]> = { merchant: ["withdrawals:list"] };
-  const auth = liveTopicAuth(roles(grants));
+  const auth = liveTopicAuth(roles(grants), sessions(), enrolled);
   assert.equal(await auth("/live/payouts", viewer("merchant")), true);
   grants.merchant = [];
   assert.equal(await auth("/live/payouts", viewer("merchant")), false);
+});
+
+test("a revoked session subscribes to nothing, a show page included; a live one keeps its topics", async () => {
+  const stored = [`${SESSION_COLLECTION}:u1:live`];
+  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD] }), sessions(stored), enrolled);
+  const signedIn = (sessionId: string) => ({ ...viewer("security_admin"), sessionId });
+  assert.deepEqual(await admittedTopics(auth, signedIn("live")), [...LIVE_TOPICS]);
+  assert.equal(await auth("/showPage/withdrawals/1", signedIn("live")), true);
+  assert.deepEqual(await admittedTopics(auth, signedIn("revoked")), []);
+  assert.equal(await auth("/showPage/withdrawals/1", signedIn("revoked")), false);
+});
+
+test("a token from before the sessions plugin carries no session id and is judged on its grants alone", async () => {
+  const reads: string[] = [];
+  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD] }), sessions([], reads), enrolled);
+  assert.deepEqual(await admittedTopics(auth, viewer("security_admin")), [...LIVE_TOPICS]);
+  assert.deepEqual(reads, []);
+  await auth("/live/payouts", { ...viewer("security_admin"), sessionId: "s9" });
+  assert.deepEqual(reads, [`${SESSION_COLLECTION}:u1:s9`]);
+});
+
+test("an account with no factor on record subscribes to nothing, as the database says now, not as the socket connected", async () => {
+  const factor: Record<string, string | null> = { u1: "ENROLLED" };
+  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD] }), sessions(), async (pk) =>
+    Object.hasOwn(factor, pk) ? { id: pk, twofa_secret: factor[pk] } : null);
+  // A token with no session id passes the session check, so only the factor rule stands here.
+  const socket = { ...viewer("security_admin"), dbUser: { ...viewer("security_admin").dbUser, twofa_secret: "ENROLLED" } };
+  assert.deepEqual(await admittedTopics(auth, socket), [...LIVE_TOPICS]);
+  assert.equal(await auth("/showPage/withdrawals/1", socket), true);
+
+  factor.u1 = null;
+  assert.deepEqual(await admittedTopics(auth, socket), [], "a reset account's open socket still subscribes");
+  assert.equal(await auth("/showPage/withdrawals/1", socket), false);
+  delete factor.u1;
+  assert.equal(await auth("/showPage/withdrawals/1", socket), false, "a deleted account's socket subscribes");
 });
 
 test("an unknown live topic or any other topic is refused before a role is read", async () => {
@@ -277,7 +326,7 @@ test("an unknown live topic or any other topic is refused before a role is read"
       lookups += 1;
       return { permissions: [WILDCARD] };
     },
-  }));
+  }), sessions(), enrolled);
   for (const topic of [
     "/live/secrets", "/live/", "/live/payouts/1", "/live/PAYOUTS", "/payouts", "payouts",
     "/showpage/withdrawals/1", "/api/live/payouts", "",
@@ -288,13 +337,16 @@ test("an unknown live topic or any other topic is refused before a role is read"
 });
 
 test("AdminForth's show-page topic stays open to a signed-in viewer and closed to an anonymous socket", async () => {
-  const auth = liveTopicAuth(roles({}));
+  const auth = liveTopicAuth(roles({}), sessions(), enrolled);
   assert.equal(await auth("/showPage/withdrawals/0192f6c1-7c1e-7d2a-9d8e-3f1b2c4d5e6f", viewer("merchant")), true);
   assert.equal(await auth("/showPage/withdrawals/0192f6c1-7c1e-7d2a-9d8e-3f1b2c4d5e6f", null), false);
 });
 
-test("the console installs this topic auth, not AdminForth's default that admits any signed-in viewer", async () => {
+test("the console installs this topic auth, not AdminForth's default that admits any signed-in viewer", async (t) => {
   const { admin } = await import("../index.js");
+  const { getUserByPk } = admin;
+  admin.getUserByPk = enrolled as typeof admin.getUserByPk;
+  t.after(() => void (admin.getUserByPk = getUserByPk));
   const auth = admin.config.auth?.websocketTopicAuth;
   assert.ok(auth);
   assert.equal(await auth("/live/secrets", viewer("security_admin") as never), false);

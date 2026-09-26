@@ -23,11 +23,17 @@
   },
   "packageManager": "npm@11.19.0",
   "dependencies": {
+    "@adminforth/agent": "2.8.2",
+    "@adminforth/completion-adapter-anthropic-messages": "1.2.3",
+    "@adminforth/completion-adapter-openai-responses": "1.1.6",
     "@adminforth/connector-postgres": "1.1.0",
     "@adminforth/foreign-inline-list": "1.11.4",
+    "@adminforth/two-factors-auth": "4.4.7",
+    "@adminforth/user-sessions": "1.1.1",
     "@dotenvx/dotenvx": "2.28.0",
-    "adminforth": "^3.24.6",
-    "express": "5.2.1"
+    "adminforth": "3.29.0",
+    "express": "5.2.1",
+    "node-2fa": "2.0.3"
   },
   "devDependencies": {
     "@types/express": "5.0.6",
@@ -36,7 +42,7 @@
     "typescript": "7.0.2"
   },
   "allowScripts": {
-    "esbuild@0.28.1": true,
-    "adminforth@3.24.6": true
+    "esbuild@0.28.1": false,
+    "adminforth@3.29.0": false
   }
 }

@@ -83,6 +83,10 @@ services:
     image: ${FIATLESS_ADMIN_IMAGE:?supply the pinned admin-runtime image digest}
     env_file:
       - ${FIATLESS_ADMIN_ENV_FILE:?supply the path to the rendered admin environment file}
+    # Required, so the console never falls back to a forgeable X-Forwarded-For or ships without choosing its CSP mode.
+    environment:
+      ADMINFORTH_CLIENT_IP_HEADER: ${ADMINFORTH_CLIENT_IP_HEADER:?name the client-address header your TLS terminator overwrites}
+      CONSOLE_CSP_REPORT_ONLY: ${CONSOLE_CSP_REPORT_ONLY:?supply 0 to enforce the console CSP or 1 to only report}
     ports:
       - "127.0.0.1:${FIATLESS_ADMIN_PORT:?supply the loopback port the TLS terminator forwards to}:3500"
     depends_on:

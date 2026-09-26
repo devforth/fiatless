@@ -1,4 +1,4 @@
-import AdminForth, { AdminForthDataTypes } from "adminforth";
+import AdminForth, { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
 import type {
   AdminForthResourceInput,
   AdminForthResource,
@@ -8,6 +8,9 @@ import type {
 import { randomUUID } from "crypto";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { refuseIfAmplifying, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
+import { allowedFor } from "../permissions.js";
+import { revokeSessionsOf } from "../sessionStore.js";
+import { TWO_FACTOR_RESET, TWO_FACTOR_SECRET } from "../twoFactor.js";
 
 function auditSink(adminforth: IAdminForth): ConsoleAuditSink {
   return adminforth.resource("audit_events") as unknown as ConsoleAuditSink;
@@ -37,6 +40,51 @@ export default {
     showFieldGroups: [
       { groupName: "Account", columns: ["email", "role"] },
       { groupName: "Identifiers", columns: ["created_at", "id"] },
+    ],
+    actions: [
+      {
+        name: "Reset two-factor",
+        icon: "hugeicons:reset-password",
+        showIn: { list: false, showButton: true },
+        customComponent: "@@/TwoFactorReset.vue",
+        allowed: allowedFor(TWO_FACTOR_RESET),
+        action: async ({ adminforth, adminUser, recordId }) => {
+          // Otherwise a stolen session plus the password re-enrols the thief's own device.
+          if (String(recordId) === String(adminUser.dbUser?.id)) {
+            return { ok: false, error: "You cannot reset your own two-factor sign-in. Ask another security admin." };
+          }
+          const users = adminforth.resource("admin_users");
+          const account = await users.get([{ field: "id", operator: AdminForthFilterOperators.EQ, value: recordId }]);
+          if (!account) return { ok: false, error: "No such account." };
+
+          // As on edit: clearing the factor of an account that outranks you is half a takeover.
+          const outranking = await refuseIfAmplifying(
+            accountsView(adminforth), adminUser, account.role, `Resetting the two-factor sign-in of ${account.email}`,
+          );
+          if (outranking) return outranking;
+
+          const recorded = await guardWithAudit(auditSink(adminforth), {
+            adminUser,
+            action: "admin_users.twofa_reset",
+            targetType: "admin_user",
+            targetId: recordId,
+            before: { email: account.email },
+            metadata: { was_set_up: Boolean(account[TWO_FACTOR_SECRET]) },
+          });
+          if (!recorded.ok) return recorded;
+
+          const cleared = await users.update(recordId, { [TWO_FACTOR_SECRET]: null });
+          if (!cleared?.ok) return { ok: false, error: cleared?.error ?? "The two-factor sign-in was not reset." };
+          // The cleared factor stops open sessions only until the owner enrols again; revoked, they stay stopped.
+          try {
+            await revokeSessionsOf(users.dataConnector.client, recordId);
+          } catch (error: unknown) {
+            console.error(`two-factor reset: sessions not revoked: ${error instanceof Error ? error.message : String(error)}`);
+            return { ok: false, error: `The two-factor sign-in of ${account.email} was reset, but its open sessions were not ended. Reset it again.` };
+          }
+          return { ok: true, successMessage: `${account.email} is signed out and sets up a new authenticator at the next sign-in.` };
+        },
+      },
     ],
   },
   columns: [
@@ -103,6 +151,13 @@ export default {
     },
     {
       name: "password_hash",
+      type: AdminForthDataTypes.STRING,
+      backendOnly: true,
+      showIn: { all: false },
+    },
+    {
+      // Also in SERVER_ONLY_FIELDS: backendOnly alone still lets a list request filter and sort by it.
+      name: "twofa_secret",
       type: AdminForthDataTypes.STRING,
       backendOnly: true,
       showIn: { all: false },
