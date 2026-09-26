@@ -73,7 +73,7 @@ metric named on this page is one this build actually exports.
 | Panel | Query | Reads as |
 | --- | --- | --- |
 | Lane heartbeat | `max by (task) (fiatless_task_heartbeat_age_seconds)` | Flat lines are healthy lanes; a climbing line is a lane going silent. |
-| Lane failures | `max by (task) (fiatless_task_consecutive_failures)` | Anything above zero is a lane doing no work while heart-beating. |
+| Lane failures | `max by (task) (fiatless_task_consecutive_failures)` | Anything above zero is a lane doing no work while heart-beating, except the Tron custody fallback's one failure per start (see **LaneFailingEveryCycle**). |
 | Lane run time | `max by (task) (fiatless_task_running_seconds)` | A sawtooth is normal; a ramp that never resets is a wedged run. |
 | Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Per-network ingestion lag. |
 | Scanner progress | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_position)` | Should rise monotonically; flat means stalled. |
@@ -172,7 +172,20 @@ signal.
 
 `task_health.last_error` carries the reason. Almost always a provider, node or
 credential fault rather than a backlog. Fix the dependency; the count resets to
-zero on the first success and the alert clears itself.
+zero after two clean cycles in a row and the alert clears itself.
+
+One failure per start is expected and is not a lane doing no work. On a Tron
+node without balance history (java-tron without
+`storage.balance.history.lookup = true`; see README.md's `TRON_NODE_ADDRESS`),
+after each start the first cycle of `canonical-tron-treasury-custody-<network>`
+that has to fall back fails with a `last_error` naming
+`tron_trx_custody_fallback`. Its count sits at 1 until two clean cycles clear
+it, below this alert's threshold, and `last_error` keeps the text until another
+failure replaces it. TRX custody is still recorded, from the node's solidified
+account, but on the ±100-block lag bound TRC-20 tokens use
+(`internal/treasuryreaders/tron.go`): a reading is kept only if the treasury
+did not move within 100 blocks of its reads, which assumes the node answers
+within 100 blocks of its solidified head.
 
 ### LaneRunWedged
 
@@ -364,8 +377,11 @@ for the next session. The release waits for a running reconciliation of the
 leg and for every other leg of its plan to settle. The alert clears then, but
 the incident stands: our key signed something the gateway did not send.
 
-Nothing else closes a parked sweep case, and there is no operator door for one;
-read them with:
+Nothing else closes a parked sweep case, and there is no operator door for one.
+Off mainnet, the console's Reconciliation page lists these cases read-only,
+oldest first, to holders of `outbound_reconciliation_cases:list`: how long each
+has waited, its leg and asset, its network and its reason. For their ids and
+generations, read them with:
 
 ```sql
 SELECT id, blockchain_id, evm_sweep_leg_execution_id, generation,

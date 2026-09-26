@@ -1,5 +1,7 @@
 // Ownership is resolved server-side (wallet_transactions list hook), so the browser never gets every address we own.
 
+import { isNonZeroExactDecimal, isPositiveExactDecimal } from "./exactDecimal.js";
+
 export const ADDRESS_ANNOTATIONS: Record<string, string> = {
   sender_address: "_sender_wallet_id",
   recipient_address: "_recipient_wallet_id",
@@ -62,4 +64,13 @@ export function addressIdentity(
     return { ...base, kind: "ours", walletId };
   }
   return { ...base, kind: "external", walletId: null };
+}
+
+// A reverted or zero movement has no direction; its recipient may be a token contract.
+export function counterpartyField(
+  record: Record<string, unknown> | null | undefined,
+): "sender_address" | "recipient_address" | null {
+  const amount = record?.wallet_amount;
+  if (record?.state === "reverted" || !isNonZeroExactDecimal(amount)) return null;
+  return isPositiveExactDecimal(amount) ? "sender_address" : "recipient_address";
 }

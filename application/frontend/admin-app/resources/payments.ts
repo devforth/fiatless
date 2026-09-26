@@ -76,11 +76,11 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
       name: "state",
       label: "Status",
       type: AdminForthDataTypes.STRING,
+      // No "reverted": a reverted transaction moves 0, and customer_payments lists amounts above 0 only.
       enum: [
         { value: "detected", label: "Pending" },
         { value: "confirming", label: "Confirming" },
         { value: "confirmed", label: "Confirmed" },
-        { value: "reverted", label: "Reverted" },
       ],
       components: { list: "@@/TransactionConfirmation.vue", show: "@@/TransactionState.vue" },
     },

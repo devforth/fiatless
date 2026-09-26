@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
   ADDRESSES_UNRESOLVED,
   ADDRESS_ANNOTATIONS,
   addressIdentity,
+  counterpartyField,
   foreignKeyOf,
   shortAddress,
 } from "./addressDisplay.js";
@@ -101,4 +103,18 @@ test("a foreign key that is absent or malformed is null, never a label", () => {
   ]) {
     assert.equal(foreignKeyOf(record as Record<string, unknown>, "blockchain_id"), null, JSON.stringify(record));
   }
+});
+
+test("a reverted or zero movement names no counterparty, so a token contract never reads as its recipient", () => {
+  const erc20 = { sender_address: "0xdepositor", recipient_address: "0xtokencontract" };
+  assert.equal(counterpartyField({ ...erc20, state: "reverted", wallet_amount: "0" }), null);
+  assert.equal(counterpartyField({ ...erc20, state: "reverted", wallet_amount: "10" }), null);
+  assert.equal(counterpartyField({ ...erc20, state: "confirmed", wallet_amount: "0.000" }), null);
+  assert.equal(counterpartyField({ ...erc20, state: "confirmed", wallet_amount: null }), null);
+  assert.equal(counterpartyField({ ...erc20, state: "confirmed", wallet_amount: "10" }), "sender_address");
+  assert.equal(counterpartyField({ ...erc20, state: "detected", wallet_amount: "-10" }), "recipient_address");
+  const cell = readFileSync(new URL("./TransactionCounterparty.vue", import.meta.url), "utf8");
+  assert.match(cell, /const field = computed\(\(\) => counterpartyField\(props\.record\)\);/);
+  assert.match(cell, /<span v-if="!field" [^>]*>—<\/span>\s*<template v-else>\s*<span [^>]*>\{\{ credit \? 'from' : 'to' \}\}<\/span>/);
+  assert.doesNotMatch(cell, /isPositiveExactDecimal/, "the cell decides direction itself");
 });

@@ -926,7 +926,8 @@ that proof is what releases it:
   address is free again, and the next session plans it from its recorded
   balances. The release waits while a reconciliation of the leg is running,
   while a send of its bytes is in flight, and until every other leg of its plan
-  has settled. There is no operator door for a sweep case.
+  has settled. There is no operator door for a sweep case; off mainnet, the
+  console's Reconciliation page lists the ones waiting for a person, read-only.
 - **A payout is failed only by a person**, through the audited door
   `POST /api/v1/admin/withdrawals/{id}/fail-consumed-nonce` (`admin:chains`,
   mounted on mainnet too), which the console's Reconciliation page calls beside
