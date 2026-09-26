@@ -849,7 +849,7 @@ func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 	f.readTreasury(t, f.assetID, 50, "5")
 	bodyOf := func(asset uuid.UUID, position int64, gap string) string {
 		return fmt.Sprintf(`{"network_id":%q,"chain_asset_id":%q,"position":%d,"expected_gap":%q,`+
-			`"reason":"topped up","console_audit_event_id":%q}`, f.blockchainID, asset, position, gap,
+			`"reason":"topped up from the exchange","console_audit_event_id":%q}`, f.blockchainID, asset, position, gap,
 			f.consoleAudit(t, asset, position, gap))
 	}
 	body := func(position int64, gap string) string { return bodyOf(f.assetID, position, gap) }

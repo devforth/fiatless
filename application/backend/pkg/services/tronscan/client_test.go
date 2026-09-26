@@ -68,18 +68,23 @@ func TestLatestBlockRefusesAnAnswerWithNoBlock(t *testing.T) {
 	}
 }
 
+// An empty token_transfers beside a filled data is not an empty page.
 func TestListTRC20FallsBackToDataField(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"total":1,"data":[{"transaction_id":"tx2","quant":"5"}]}`))
-	}))
-	defer server.Close()
-	client := NewClient(server.URL, "", 0, nil)
-	page, err := client.ListTRC20Transfers(context.Background(), "Tw", "Tc", 0, 0, 0, 50)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(page.Transfers) != 1 || page.Transfers[0].TransactionID != "tx2" {
-		t.Fatalf("data-field fallback failed: %+v", page.Transfers)
+	for _, body := range []string{
+		`{"total":1,"data":[{"transaction_id":"tx2","quant":"5"}]}`,
+		`{"total":1,"token_transfers":[],"data":[{"transaction_id":"tx2","quant":"5"}]}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		page, err := NewClient(server.URL, "", 0, nil).ListTRC20Transfers(context.Background(), "Tw", "Tc", 0, 0, 0, 50)
+		server.Close()
+		if err != nil {
+			t.Fatalf("%s: list: %v", body, err)
+		}
+		if len(page.Transfers) != 1 || page.Transfers[0].TransactionID != "tx2" {
+			t.Fatalf("%s: data-field fallback failed: %+v", body, page.Transfers)
+		}
 	}
 }
 
@@ -150,6 +155,54 @@ func TestBothListersAskForTheirTotal(t *testing.T) {
 					"coverage proof reads", asked)
 			}
 		})
+	}
+}
+
+// An error answered with HTTP 200 has no list and no count; read as an empty page, it would end a walk.
+func TestAPageWithoutItsListOrItsTotalIsRefused(t *testing.T) {
+	for _, lister := range []struct {
+		name  string
+		lists []string
+		call  func(*Client) error
+	}{
+		{"transactions", []string{"data"}, func(c *Client) error {
+			_, err := c.ListTransactions(context.Background(), "TTest", 0, 0, 0, 10)
+			return err
+		}},
+		{"trc20", []string{"token_transfers", "data"}, func(c *Client) error {
+			_, err := c.ListTRC20Transfers(context.Background(), "TTest", "TContract", 0, 0, 0, 10)
+			return err
+		}},
+		{"trx", []string{"data"}, func(c *Client) error {
+			_, err := c.ListTRXTransfers(context.Background(), "TTest", 0, 0, 0, 10)
+			return err
+		}},
+	} {
+		bodies := map[string]bool{
+			`{}`:                                 true,
+			`{"Error":"request rate exceeded"}`:  true,
+			`{"total":10000}`:                    true,
+			`{"total":10000,"rangeTotal":10000}`: true,
+		}
+		for _, list := range lister.lists {
+			bodies[`{"total":3,"`+list+`":null}`] = true
+			bodies[`{"`+list+`":[]}`] = true
+			bodies[`{"total":null,"`+list+`":[]}`] = true
+			bodies[`{"rangeTotal":10000,"`+list+`":[]}`] = true
+			// An empty page is a page, and a count is not held to Tronscan's 10000 sentinel.
+			bodies[`{"total":0,"`+list+`":[]}`] = false
+			bodies[`{"total":7,"`+list+`":[]}`] = false
+			bodies[`{"total":10000,"`+list+`":[]}`] = false
+		}
+		for body, refused := range bodies {
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+			err := lister.call(NewClient(server.URL, "", 0, nil))
+			server.Close()
+			if refused && !errors.Is(err, ErrNotAPage) || !refused && err != nil {
+				t.Errorf("%s: %s read with error %v, want refused=%v", lister.name, body, err, refused)
+			}
+		}
 	}
 }
 

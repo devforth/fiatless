@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -57,15 +58,13 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("validate application config: %w", err)
 	}
-	dynamicEVMProfiles, err := runtimeconfig.ParseDynamicProfileCatalog(
+	// Only dynamic EVM networks read the catalog: a nil one leaves each of them out, not the process.
+	dynamicEVMProfiles, catalogErr := runtimeconfig.ParseDynamicProfileCatalog(
 		cfg.DynamicEVM.SignerProfilesJSON,
 		cfg.DynamicEVM.NodeProfilesJSON,
 		cfg.DynamicEVM.IndexerProfilesJSON,
 		cfg.DynamicEVM.AllowPrivateRPC,
 	)
-	if err != nil {
-		return nil, fmt.Errorf("parse dynamic EVM profile catalog: %w", err)
-	}
 	applog.Init(cfg.Mode != config.ModeMainnet, slog.LevelInfo)
 
 	database, err := db.Connect(ctx, cfg.Database.ConnectionString())
@@ -92,6 +91,9 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		DynamicEVMProfiles: dynamicEVMProfiles,
 		Scheduler:          scheduler,
 	}
+	if catalogErr != nil {
+		a.leaveOut("dynamic EVM profile catalog", catalogErr)
+	}
 
 	deps := chains.Deps{
 		Context: ctx, Mode: cfg.Mode, Repos: repos, Scheduler: a.Scheduler,
@@ -103,20 +105,25 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 
 	configuredChains := chains.All()
+	// A chain's own configuration or Init failing leaves out that chain; MODE and the database stay fatal.
+	readable := make([]chains.Chain, 0, len(configuredChains))
 	for _, chain := range configuredChains {
 		if err := envconfig.Process(ctx, chain.Config()); err != nil {
-			return nil, fmt.Errorf("%s config: %w", chain.Name(), err)
+			a.leaveOut(chain.Name(), fmt.Errorf("read configuration: %w", err))
+			continue
 		}
 		// MODE is owned by the validated root config; apply it before anything resolves a network, disabled chains too.
 		if err := chain.ApplyProcessMode(cfg.Mode); err != nil {
 			return nil, fmt.Errorf("apply %s process mode: %w", chain.Name(), err)
 		}
+		readable = append(readable, chain)
 	}
 
-	for _, chain := range configuredChains {
+	for _, chain := range readable {
 		enabled, err := chain.Init(deps)
 		if err != nil {
-			return nil, fmt.Errorf("init %s: %w", chain.Name(), err)
+			a.leaveOut(chain.Name(), fmt.Errorf("initialize: %w", err))
+			continue
 		}
 		if !enabled {
 			applog.L().Info("chain not configured, skipping", "chain", chain.Name())
@@ -129,11 +136,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	provisioned := make([]chains.Chain, 0, len(a.Chains))
 	for _, chain := range a.Chains {
 		if err := composeChain(ctx, repos, chain); err != nil {
-			a.ChainFailures = append(a.ChainFailures,
-				ChainFailure{Chain: chain.Name(), Err: err})
-			applog.L().Error(
-				"chain did not compose; the process continues without it",
-				"chain", chain.Name(), "error", err)
+			a.leaveOut(chain.Name(), err)
 			continue
 		}
 		provisioned = append(provisioned, chain)
@@ -175,11 +178,29 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	return a, nil
 }
 
-// Checked alone: the router panics on a store error, which would take every chain down with this one.
+// Absent from Chains looks like never configured, so the reason is kept for readiness.
+func (a *App) leaveOut(chain string, err error) {
+	a.ChainFailures = append(a.ChainFailures, ChainFailure{Chain: chain, Err: err})
+	applog.L().Error("chain did not compose; the process continues without it",
+		"chain", chain, "error", err)
+}
+
+// Checked alone: the router panics on a store error and StartTasks refuses a bad task set, either taking every chain down.
 func composeChain(ctx context.Context, repos *repositories.Repositories, chain chains.Chain) error {
 	if provisioner, ok := chain.(chains.Provisioner); ok {
 		if err := provisioner.Provision(ctx); err != nil {
 			return err
+		}
+	}
+	if provider, ok := chain.(chains.TaskProvider); ok {
+		provided := provider.Tasks()
+		if validator, ok := chain.(chains.TaskSetValidator); ok {
+			if err := validator.ValidateTasks(provided); err != nil {
+				return fmt.Errorf("validate tasks: %w", err)
+			}
+		}
+		if len(provided) == 0 {
+			return errors.New("composed no tasks")
 		}
 	}
 	only := []chains.Chain{chain}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/provisioning"
+	chaintron "fiatless/internal/chainsync/tron"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
@@ -368,6 +369,7 @@ func (f adoptionFixture) waitForExpiry(t *testing.T, expiration time.Time) {
 	f.ingestPastExpiry(t)
 }
 
+// ingestPastExpiry commits a block stamped now and buries it below the scanner's rewind depth.
 func (f adoptionFixture) ingestPastExpiry(t *testing.T) {
 	t.Helper()
 	var now time.Time
@@ -375,6 +377,7 @@ func (f adoptionFixture) ingestPastExpiry(t *testing.T) {
 		t.Fatalf("read the database time: %v", err)
 	}
 	f.ingestBlockAt(t, now)
+	f.buryChain(t, chaintron.AbsenceProofDepth)
 }
 
 func (f adoptionFixture) ingestBlockAt(t *testing.T, blockTime time.Time) {
@@ -382,22 +385,19 @@ func (f adoptionFixture) ingestBlockAt(t *testing.T, blockTime time.Time) {
 	position := f.scalar(t, `
 		SELECT next_position FROM chain_sync_checkpoints
 		 WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1'`, f.blockchainID)
-	blockID := uuid.New()
-	blockHash := fmt.Sprintf("tron-block-%d", position)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, fmt.Sprintf("tron-block-%d", position-1), blockTime)
-	mustExec(t, f.db, `
-		UPDATE chain_sync_checkpoints
-		   SET version = version + 1, next_position = ?, last_block_id = ?,
-		       last_block_hash = ?, observed_position = ?, observed_hash = ?,
-		       node_heads_observed_at = now(), last_successful_scan_at = now(),
-		       updated_at = now()
-		 WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1'`,
-		position+1, blockID, blockHash, position, blockHash, f.blockchainID)
+		uuid.New(), f.blockchainID, position, fmt.Sprintf("tron-block-%d", position),
+		fmt.Sprintf("tron-block-%d", position-1), blockTime)
+	testutil.MoveCheckpoint(t, f.db, f.blockchainID, "live:tron:canonical:v1", position)
+}
+
+func (f adoptionFixture) buryChain(t *testing.T, blocks int64) {
+	t.Helper()
+	testutil.BuryCheckpointBlock(t, f.db, f.blockchainID, "live:tron:canonical:v1", blocks)
 }
 
 func (f adoptionFixture) waitForClock(t *testing.T, expiration time.Time) {

@@ -100,8 +100,8 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 	t.Run("the chain is not ingested past the window", func(t *testing.T) {
 		f := newFixture(t)
 		f.park(t)
-		// One short of the intent's LastLedgerSequence of 1020.
-		f.ingestThrough(t, 1019)
+		// The intent's LastLedgerSequence of 1020 is read, but the scanner may still rewind it.
+		f.ingestThrough(t, closedAfter(1020)-1)
 		if err := f.store.Recover(context.Background(), "worker-1",
 			[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
 			t.Fatalf("recovery one ledger short of the window = %v, want ErrNothingToRecover", err)
@@ -116,7 +116,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 		f := newFixture(t)
 		prepared := f.park(t)
 		f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
-		f.ingestThrough(t, 1020)
+		f.ingestThrough(t, closedAfter(1020))
 		if err := f.store.Recover(context.Background(), "worker-1",
 			[]uuid.UUID{f.blockchainID}, time.Second); !errors.Is(err, ErrNothingToRecover) {
 			t.Fatalf("recovery of a landed transaction = %v, want ErrNothingToRecover", err)
@@ -130,7 +130,7 @@ func TestRecoveryNeedsIngestionPastTheWindowAndAnAbsentHash(t *testing.T) {
 	t.Run("ingested past the window with no hash on chain", func(t *testing.T) {
 		f := newFixture(t)
 		f.park(t)
-		f.ingestThrough(t, 1020)
+		f.ingestThrough(t, closedAfter(1020))
 		// No retry delay, or the re-sign claimed below would see no work.
 		if err := f.store.Recover(context.Background(), "worker-1",
 			[]uuid.UUID{f.blockchainID}, 0); err != nil {

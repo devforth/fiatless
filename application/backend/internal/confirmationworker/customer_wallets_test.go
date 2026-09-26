@@ -287,8 +287,9 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 			sender: func(f lateLinkFixture) *string { return ptr(strings.ToLower(f.treasuryAddress)) }, eip155: true, total: "12.5"},
 		{name: "the treasury pays in lower case, a different address on tron",
 			sender: outside, payer: lowerTreasury, paying: "13", paid: true, total: "12.5"},
+		// An outsider signed it; where there is a signer, only the signer makes a spend ours.
 		{name: "the treasury pays in lower case on eip155",
-			sender: outside, payer: lowerTreasury, paying: "13", eip155: true, total: "12.5"},
+			sender: outside, payer: lowerTreasury, paying: "13", eip155: true, paid: true, total: "12.5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := seedConfirmedTransactionWithoutVisibility(t)
@@ -550,7 +551,8 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 	}
 }
 
-// A late debit at the treasury makes the payment our own spend: the repeat names no one, the revert both confirmations' customers.
+// The fixture names no sender, so a late debit at the treasury makes the payment our own spend: the repeat names no one,
+// the revert both confirmations' customers.
 func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)

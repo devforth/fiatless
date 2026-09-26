@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 
 	"github.com/google/uuid"
 )
@@ -96,6 +99,12 @@ func (f *fixture) reappear(t *testing.T, txHash string, position int64) {
 		blockID, position, blockHash, f.blockchainID, txHash)
 }
 
+// The scanner may still rewind this many of the last ledgers it read.
+const rewindDepth = int64(xrplruntime.MaxReorgDepth)
+
+// closedAfter is the ledger whose ingestion proves a window over: its last ledger plus the rewind depth.
+func closedAfter(lastLedger int64) int64 { return lastLedger + rewindDepth }
+
 func (f *fixture) provablyAbsent(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `SELECT xrpl_signed_send_is_provably_absent(?, ?)::text`,
@@ -111,10 +120,10 @@ func TestAPayoutReorgedAwayIsReleasedOnceItsWindowCloses(t *testing.T) {
 			f.observeOutcomeAt(t, reorged, 12, true, 1008)
 			f.revert(t, reorged)
 
-			// A reverted payout can still reappear inside its window: nothing may move yet.
-			f.ingestThrough(t, signing.lastLedger-1)
+			// The window's last ledger is read, but the scanner may still rewind it and read the payout in it.
+			f.ingestThrough(t, closedAfter(signing.lastLedger)-1)
 			if got := f.provablyAbsent(t); got != "false" {
-				t.Fatalf("absence proven with a window still open: %s", got)
+				t.Fatalf("absence proven while the window's end can still be rewound: %s", got)
 			}
 			if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
 				t.Fatalf("recovery one ledger short = %v, want ErrNothingToRecover", err)
@@ -123,7 +132,7 @@ func TestAPayoutReorgedAwayIsReleasedOnceItsWindowCloses(t *testing.T) {
 				t.Fatalf("active holds = %s while the payout can still land, want 2", got)
 			}
 
-			f.ingestThrough(t, signing.lastLedger)
+			f.ingestThrough(t, closedAfter(signing.lastLedger))
 			if got := f.provablyAbsent(t); got != "true" {
 				t.Fatalf("a payout reorged away and never seen again is not provably "+
 					"absent after its window: %s", got)
@@ -154,7 +163,7 @@ func TestAPayoutThatReappearsAfterAReorgIsAdopted(t *testing.T) {
 			f.observeOutcomeAt(t, reappeared, 12, true, 1008)
 			f.revert(t, reappeared)
 			f.reappear(t, reappeared, 1012)
-			f.ingestThrough(t, signing.lastLedger)
+			f.ingestThrough(t, closedAfter(signing.lastLedger))
 
 			if got := f.provablyAbsent(t); got != "false" {
 				t.Fatalf("a payout back on chain is provably absent: %s", got)
@@ -193,7 +202,7 @@ func TestAParkedPayoutThatReappearsIsSettledNotReleased(t *testing.T) {
 			f.observeOutcomeAt(t, reappeared, 12, true, 1008)
 			f.revert(t, reappeared)
 			f.reappear(t, reappeared, 1012)
-			f.ingestThrough(t, signing.lastLedger)
+			f.ingestThrough(t, closedAfter(signing.lastLedger))
 
 			if got := f.provablyAbsent(t); got != "false" {
 				t.Fatalf("a parked payout back on chain is provably absent: %s", got)
@@ -211,5 +220,70 @@ func TestAParkedPayoutThatReappearsIsSettledNotReleased(t *testing.T) {
 				t.Fatalf("withdrawal is %s, want confirmed", got)
 			}
 		})
+	}
+}
+
+// A one-ledger rewind of the window's last ledger brings the payout back: it must settle, not be released and hang.
+func TestAPayoutRewoundAtItsWindowsLastLedgerSettles(t *testing.T) {
+	f := newFixture(t)
+	hash := f.signings(t, false, SendAmbiguous)[0].TxHash
+	f.observeOutcomeAt(t, hash, 12, true, 1008)
+	f.revert(t, hash)
+	f.ingestThrough(t, 1020)
+	if got := f.provablyAbsent(t); got != "false" {
+		t.Fatalf("absent while ledger 1020 can still be rewound: %s", got)
+	}
+	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
+		t.Fatalf("recovery at the window's last ledger = %v, want ErrNothingToRecover", err)
+	}
+	if got := f.activeHolds(t); got != "2" {
+		t.Fatalf("active holds = %s, want both kept", got)
+	}
+
+	f.reappear(t, hash, 1020)
+	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
+		t.Fatalf("settle the payout the rewind brought back: %v", err)
+	}
+	if got := f.status(t); got != "confirmed" {
+		t.Fatalf("withdrawal is %s, want confirmed", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM project_asset_postings
+		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 12.5`, f.withdrawalID); got != "1" {
+		t.Fatalf("principal postings = %s, want the one payment that left the treasury", got)
+	}
+}
+
+// Released at its window's last ledger, the payout could be re-signed at the next sequence and both signings land.
+func TestAPayoutRewoundAtItsWindowsLastLedgerIsNeverSignedTwice(t *testing.T) {
+	f := newFixture(t)
+	first := f.signings(t, false, SendAmbiguous)[0]
+	f.observeOutcomeAt(t, first.TxHash, 12, true, 1008)
+	f.revert(t, first.TxHash)
+	f.ingestThrough(t, 1020)
+	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
+		t.Fatalf("recovery at the window's last ledger = %v, want ErrNothingToRecover", err)
+	}
+	if _, err := f.store.Claim(context.Background(), "worker-2",
+		[]uuid.UUID{f.blockchainID}, 5*time.Minute); !errors.Is(err, ErrNoWork) {
+		t.Fatalf("a second signing could be claimed: %v", err)
+	}
+
+	f.reappear(t, first.TxHash, 1020)
+	f.ingestThrough(t, 1030)
+	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
+		t.Fatalf("settle the first signing: %v", err)
+	}
+	if got := f.status(t); got != "confirmed" {
+		t.Fatalf("withdrawal is %s, want confirmed", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID); got != "1" {
+		t.Fatalf("signings = %s, want only the one that landed", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM project_asset_postings
+		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 12.5`, f.withdrawalID); got != "1" {
+		t.Fatalf("principal postings = %s, want the one payment", got)
 	}
 }

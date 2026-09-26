@@ -123,6 +123,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 		"canonical-xrpl-sweep-recovery":       false,
 		"canonical-xrpl-sweep-expiry":         false,
 		"canonical-xrpl-sweep-reconciliation": false,
+		"canonical-xrpl-sweep-unpreparable":   false,
 	}
 	scheduled := worker.Tasks(chain.cfg.Sweep)
 	if len(scheduled) != len(want) {

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"fiatless/internal/config"
+	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
 )
 
 // The refusal must precede any custody state; the nil registry proves it, since Init creates it right after the gate.
@@ -51,24 +53,24 @@ func TestMainnetEVMConsolidationContainment(t *testing.T) {
 		}
 	})
 
-	t.Run("mainnet deposit-only passes the gate", func(t *testing.T) {
-		chain := newChain(false)
-
-		_, err := chain.Init(Deps{Mode: config.ModeMainnet})
-		if err == nil || !strings.Contains(err.Error(), nextGateError) {
-			t.Fatalf("mainnet deposit-only must reach real composition, got %v", err)
+	// Past the gate the unreachable node leaves its network out, which is what reaching composition looks like.
+	reachesComposition := func(t *testing.T, chain *evmChain, mode config.Mode) {
+		t.Helper()
+		db := testutil.NewPostgresDB(t)
+		if _, err := chain.Init(Deps{Mode: mode, DB: db, Repos: repositories.NewRepositories(db)}); err != nil {
+			t.Fatalf("Init refused: %v", err)
 		}
+		failures := chain.NetworkFailures()
+		if len(failures) != 1 || !strings.Contains(failures[0].Error(), nextGateError) {
+			t.Fatalf("%s must reach real composition, got %v", mode, failures)
+		}
+	}
+
+	t.Run("mainnet deposit-only passes the gate", func(t *testing.T) {
+		reachesComposition(t, newChain(false), config.ModeMainnet)
 	})
 
 	t.Run("testnet sweeping passes the gate", func(t *testing.T) {
-		chain := newChain(true)
-
-		_, err := chain.Init(Deps{Mode: config.ModeTestnet})
-		if err == nil || !strings.Contains(err.Error(), nextGateError) {
-			t.Fatalf("testnet sweeping must reach real composition, got %v", err)
-		}
-		if strings.Contains(err.Error(), "refused on mainnet") {
-			t.Fatalf("the mainnet containment fired off mainnet: %v", err)
-		}
+		reachesComposition(t, newChain(true), config.ModeTestnet)
 	})
 }

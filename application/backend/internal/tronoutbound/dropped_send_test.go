@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	chaintron "fiatless/internal/chainsync/tron"
+
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -195,6 +197,7 @@ func TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T
 
 	// A block stamped exactly at the expiration is not past it: the next block may still carry it.
 	fixture.ingestBlockAt(t, prepared.Expiration)
+	fixture.buryChain(t, chaintron.AbsenceProofDepth)
 	if err := fixture.worker(t).RecoverExpired(context.Background()); err != nil {
 		t.Fatalf("recovery at the expiration boundary: %v", err)
 	}

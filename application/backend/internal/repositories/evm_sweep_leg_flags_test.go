@@ -1,0 +1,378 @@
+package repositories_test
+
+import (
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/evmsweep"
+	"fiatless/internal/testutil"
+
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const sweepFeeBelowBaseCode = "reconciliation_max_fee_below_base_fee"
+
+func signedSweepLeg(t *testing.T, prepared evmsweep.PreparedSweepAttempt) *types.Transaction {
+	t.Helper()
+	var signed types.Transaction
+	if err := signed.UnmarshalBinary(prepared.SignedTransactionBytes()); err != nil {
+		t.Fatal(err)
+	}
+	return &signed
+}
+
+func TestAnUnderpricedEVMSweepLegIsNotSentAgainFromReconciliation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		aboveCap int64
+		sent     int
+	}{
+		"base fee one above the cap": {aboveCap: 1},
+		"base fee at the cap":        {aboveCap: 0, sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture, prepared := driveSweepToReconciliation(t)
+			signed := signedSweepLeg(t, prepared)
+			node := &recoveryNode{
+				pending: prepared.Nonce,
+				baseFee: new(big.Int).Add(signed.GasFeeCap(), big.NewInt(tc.aboveCap)),
+			}
+			runSweepLaneTask(t, newRecoveryWorker(t, fixture.db, fixture, node),
+				"canonical-evm-sweep-reconciliation")
+			if len(node.sent) != tc.sent {
+				t.Fatalf("sent %d times, want %d", len(node.sent), tc.sent)
+			}
+			if tc.sent > 0 {
+				return
+			}
+			state := loadRecoveredSweep(t, fixture, prepared)
+			if state.CaseStatus != "retry" || state.LastSafeCode == nil ||
+				*state.LastSafeCode != sweepFeeBelowBaseCode || state.Attempts != 1 {
+				t.Fatalf("an underpriced leg left the case %+v, want a retry naming the fee and no attempt", state)
+			}
+		})
+	}
+}
+
+// The budget runs out on a fee that stays too low: an operator is asked, and nothing is released.
+func TestAnEVMSweepLegThatStaysUnderpricedAsksAnOperator(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+	signed := signedSweepLeg(t, prepared)
+	node := &recoveryNode{pending: prepared.Nonce, baseFee: new(big.Int).Add(signed.GasFeeCap(), big.NewInt(1))}
+	worker := newRecoveryWorker(t, fixture.db, fixture, node)
+	for tick := 0; tick < 60; tick++ {
+		if loadRecoveredSweep(t, fixture, prepared).CaseStatus == "operator_attention" {
+			break
+		}
+		runSweepLaneTask(t, worker, "canonical-evm-sweep-reconciliation")
+		time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
+	}
+	state := loadRecoveredSweep(t, fixture, prepared)
+	if state.CaseStatus != "operator_attention" || state.Attention == nil ||
+		*state.Attention != "reconciliation_attempts_exhausted" || state.LastSafeCode == nil ||
+		*state.LastSafeCode != sweepFeeBelowBaseCode {
+		t.Fatalf("after its budget the case is %+v, want attention naming the fee", state)
+	}
+	if state.Execution != "reconciliation_required" || state.Allocation != "reconciliation_required" ||
+		state.Hold != "active" || state.Attempts != 1 || len(node.sent) != 0 {
+		t.Fatalf("an underpriced leg moved: %+v, sent %d", state, len(node.sent))
+	}
+}
+
+const (
+	legFeeAttentionCode  = "max_fee_below_base_fee"
+	legNonceConsumedCode = "nonce_consumed_elsewhere"
+)
+
+// Empty where the column is NULL.
+type legFlag struct {
+	Reason      string `gorm:"column:reason_code"`
+	Generation  int64  `gorm:"column:generation"`
+	Status      string `gorm:"column:status"`
+	Attention   string `gorm:"column:attention_reason_code"`
+	LastSafe    string `gorm:"column:last_safe_error_code"`
+	CreatedBy   string `gorm:"column:created_by"`
+	Resolution  string `gorm:"column:resolution_code"`
+	ResolvedBy  string `gorm:"column:resolution_actor_id"`
+	AttemptLink string `gorm:"column:broadcast_attempt_id"`
+}
+
+func loadLegFlags(t *testing.T, fixture preparedFixture, prepared evmsweep.PreparedSweepAttempt) []legFlag {
+	t.Helper()
+	var flags []legFlag
+	if err := fixture.db.Raw(`
+		SELECT reason_code, generation, status,
+		       COALESCE(attention_reason_code, '') AS attention_reason_code,
+		       COALESCE(last_safe_error_code, '') AS last_safe_error_code, created_by,
+		       COALESCE(resolution_code, '') AS resolution_code,
+		       COALESCE(resolution_actor_id, '') AS resolution_actor_id,
+		       COALESCE(broadcast_attempt_id::text, '') AS broadcast_attempt_id
+		  FROM evm_sweep_reconciliation_cases
+		 WHERE evm_sweep_leg_execution_id = ? AND reason_code IN ?
+		 ORDER BY generation`, prepared.ExecutionID,
+		[]string{legFeeAttentionCode, legNonceConsumedCode}).Scan(&flags).Error; err != nil {
+		t.Fatal(err)
+	}
+	return flags
+}
+
+func aboveCap(signed *types.Transaction, by int64) *big.Int {
+	return new(big.Int).Add(signed.GasFeeCap(), big.NewInt(by))
+}
+
+func TestABroadcastEVMSweepLegBelowTheBaseFeeIsFlaggedNotSent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		held  bool
+		above int64
+		flags int
+		sent  int
+	}{
+		"evicted, one above the cap": {above: 1, flags: 1},
+		"held, one above the cap":    {held: true, above: 1, flags: 1},
+		"evicted, at the cap":        {sent: 1},
+		"held, at the cap":           {held: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture, prepared, signed := evictionFixture(t)
+			node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, tc.above)}
+			if tc.held {
+				node.found = signed
+			}
+			// Twice, as the runtime role: a second tick finds the flag and opens nothing.
+			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				worker := newRecoveryWorker(t, runtime, fixture, node)
+				for tick := 0; tick < 2; tick++ {
+					if err := runReconciliation(worker); err != nil {
+						t.Fatalf("tick %d: %v", tick, err)
+					}
+				}
+			})
+			if len(node.sent) != tc.sent*2 {
+				t.Fatalf("sent %d times over two ticks, want %d", len(node.sent), tc.sent*2)
+			}
+			flags := loadLegFlags(t, fixture, prepared)
+			if len(flags) != tc.flags {
+				t.Fatalf("%d flags, want %d: %+v", len(flags), tc.flags, flags)
+			}
+			if tc.flags > 0 {
+				if flag := flags[0]; flag.Generation != 2 || flag.Status != "operator_attention" ||
+					flag.Attention != legFeeAttentionCode || flag.LastSafe != legFeeAttentionCode ||
+					flag.CreatedBy != "evm-recovery-worker" || flag.AttemptLink != "" {
+					t.Fatalf("the flag is %+v", flag)
+				}
+			}
+			if state := loadEvictedLeg(t, fixture, prepared); state.Execution != "broadcast" ||
+				state.Allocation != "broadcast" || state.Hold != "active" || sweepAttempts(t, fixture, prepared) != 1 {
+				t.Fatalf("flagging moved the leg: %+v", state)
+			}
+		})
+	}
+}
+
+// Its nonce taken at a block the scanner holds without our hash: another transaction consumed it.
+func TestAnEVMSweepLegWhoseNonceWentElsewhereIsFlaggedNotReleased(t *testing.T) {
+	fixture, prepared, signed := evictionFixture(t)
+	node := &recoveryNode{canonicalNonce: signed.Nonce() + 1}
+	// Twice, as the runtime role: a second tick finds the flag and opens nothing.
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		worker := newRecoveryWorker(t, runtime, fixture, node)
+		for tick := 0; tick < 2; tick++ {
+			if err := runReconciliation(worker); err != nil {
+				t.Fatalf("tick %d: %v", tick, err)
+			}
+		}
+	})
+	flags := loadLegFlags(t, fixture, prepared)
+	if len(flags) != 1 || flags[0].Reason != legNonceConsumedCode || flags[0].Generation != 3 ||
+		flags[0].Status != "operator_attention" || flags[0].Attention != legNonceConsumedCode ||
+		flags[0].AttemptLink != "" || len(node.sent) != 0 {
+		t.Fatalf("flags %+v, sent %d; want one consumed-nonce flag at generation 3 and no send", flags, len(node.sent))
+	}
+	// Nothing is released and the address lane stays held: an operator decides.
+	if state := loadEvictedLeg(t, fixture, prepared); state.Execution != "broadcast" ||
+		state.Allocation != "broadcast" || state.Hold != "active" || state.Item != "reserved" {
+		t.Fatalf("the flagged leg moved: %+v", state)
+	}
+}
+
+// Stuck below the base fee, then its nonce went elsewhere: each is its own flag.
+func TestAnEVMSweepLegCarriesAFlagForEachReason(t *testing.T) {
+	fixture, prepared, signed := evictionFixture(t)
+	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, 1), found: signed}
+	worker := newRecoveryWorker(t, fixture.db, fixture, node)
+	if err := runReconciliation(worker); err != nil {
+		t.Fatal(err)
+	}
+	node.found, node.canonicalNonce = nil, signed.Nonce()+1
+	if err := runReconciliation(worker); err != nil {
+		t.Fatal(err)
+	}
+	flags := loadLegFlags(t, fixture, prepared)
+	if len(flags) != 2 || flags[0].Reason != legFeeAttentionCode || flags[1].Reason != legNonceConsumedCode {
+		t.Fatalf("flags %+v, want the fee flag and then the consumed-nonce flag", flags)
+	}
+}
+
+// A mined transaction is not a stuck one.
+func TestAMinedEVMSweepLegIsNeverFlagged(t *testing.T) {
+	fixture, prepared, signed := evictionFixture(t)
+	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, 1), found: signed, mined: true}
+	if err := runReconciliation(newRecoveryWorker(t, fixture.db, fixture, node)); err != nil {
+		t.Fatal(err)
+	}
+	if flags := loadLegFlags(t, fixture, prepared); len(flags) != 0 || len(node.sent) != 0 ||
+		len(node.nonceReads) != 0 {
+		t.Fatalf("flagged %+v, sent %d, read the nonce %d times; want none", flags, len(node.sent), len(node.nonceReads))
+	}
+}
+
+// Its reconciliation case holds generation 1; the flag sits beside it.
+func TestAnEVMSweepLegReconciledEarlierIsFlaggedBesideItsCase(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+	signed := signedSweepLeg(t, prepared)
+	runSweepLaneTask(t, newRecoveryWorker(t, fixture.db, fixture, &recoveryNode{found: signed}),
+		"canonical-evm-sweep-reconciliation")
+	if state := sweepReconciliationState(t, fixture.db, prepared); state.CaseStatus != "resolved" ||
+		state.Execution != "broadcast" {
+		t.Fatalf("the node's exact bytes left the leg %+v, want it broadcast", state)
+	}
+	time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
+	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, 1)}
+	if err := runReconciliation(newRecoveryWorker(t, fixture.db, fixture, node)); err != nil {
+		t.Fatal(err)
+	}
+	if flags := loadLegFlags(t, fixture, prepared); len(flags) != 1 || flags[0].Generation != 2 {
+		t.Fatalf("flags %+v, want one at generation 2", flags)
+	}
+}
+
+func TestAFlaggedEVMSweepLegClosesItsFlagOnceItLands(t *testing.T) {
+	for name, tc := range map[string]struct {
+		closed bool
+		reason string
+	}{
+		"underpriced, then it landed":      {closed: true, reason: legFeeAttentionCode},
+		"consumed, then it landed":         {closed: true, reason: legNonceConsumedCode},
+		"underpriced, a reorg reverted it": {reason: legFeeAttentionCode},
+	} {
+		closed := tc.closed
+		t.Run(name, func(t *testing.T) {
+			fixture, prepared, signed := evictionFixture(t)
+			node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, 1)}
+			if tc.reason == legNonceConsumedCode {
+				node.canonicalNonce++
+			}
+			if err := runReconciliation(newRecoveryWorker(t, fixture.db, fixture, node)); err != nil {
+				t.Fatal(err)
+			}
+			if closed {
+				seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
+				// Settlement does not wait on the flag.
+				if result, err := settleSweepOnce(t, fixture); err != nil || !result.Linked {
+					t.Fatalf("settle the flagged leg = %+v, %v; want it linked", result, err)
+				}
+			} else {
+				seedRevertedSweepTransaction(t, fixture, prepared.TxHash)
+			}
+			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				if err := runReconciliation(newRecoveryWorker(t, runtime, fixture, node)); err != nil {
+					t.Fatal(err)
+				}
+			})
+			flags := loadLegFlags(t, fixture, prepared)
+			if len(flags) != 1 {
+				t.Fatalf("%d flags, want the one", len(flags))
+			}
+			flag := flags[0]
+			if flag.Reason != tc.reason {
+				t.Fatalf("the flag says %s, want %s", flag.Reason, tc.reason)
+			}
+			if !closed {
+				if flag.Status != "operator_attention" {
+					t.Fatalf("a reverted landing closed the flag: %+v", flag)
+				}
+				return
+			}
+			if flag.Status != "resolved" || flag.Resolution != "observed_exact_transaction" ||
+				flag.ResolvedBy != "evm-recovery-worker" || flag.Attention != tc.reason {
+				t.Fatalf("the landed flag is %+v, want it closed by the worker, its reason kept", flag)
+			}
+		})
+	}
+}
+
+func TestTheSchemaHoldsAnAttentionCaseBesideALegToItsShape(t *testing.T) {
+	const insert = `
+		INSERT INTO evm_sweep_reconciliation_cases (
+			id, blockchain_id, evm_sweep_leg_execution_id, signed_transaction_intent_id,
+			broadcast_attempt_id, generation, reason_code, status, next_attempt_at,
+			attention_reason_code, attention_requested_at, created_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, clock_timestamp(), 'schema-probe')`
+	type row struct {
+		attempt    *uuid.UUID
+		generation int
+		status     string
+		reason     string
+	}
+	flag := func(fixture preparedFixture, prepared evmsweep.PreparedSweepAttempt, shape row) error {
+		if shape.reason == "" {
+			shape.reason = legFeeAttentionCode
+		}
+		return fixture.db.Exec(insert, uuid.New(), fixture.asset.BlockchainID, prepared.ExecutionID,
+			prepared.SignedIntentID, shape.attempt, shape.generation, shape.reason, shape.status,
+			shape.reason).Error
+	}
+	good := row{generation: 2, status: "operator_attention"}
+	const shapeRefusal = "an attention case opens in attention at its reason's generation, with no attempt"
+	for name, tc := range map[string]struct {
+		broadcast bool
+		shape     func(evmsweep.PreparedSweepAttempt) row
+		message   string
+	}{
+		"generation 1": {broadcast: true, message: shapeRefusal,
+			shape: func(evmsweep.PreparedSweepAttempt) row { return row{generation: 1, status: "operator_attention"} }},
+		"an attempt": {broadcast: true, message: shapeRefusal,
+			shape: func(prepared evmsweep.PreparedSweepAttempt) row {
+				return row{attempt: &prepared.BroadcastAttemptID, generation: 2, status: "operator_attention"}
+			}},
+		"pending": {broadcast: true, message: shapeRefusal,
+			shape: func(evmsweep.PreparedSweepAttempt) row { return row{generation: 2, status: "pending"} }},
+		"a consumed nonce at the fee's generation": {broadcast: true, message: shapeRefusal,
+			shape: func(evmsweep.PreparedSweepAttempt) row {
+				return row{generation: 2, status: "operator_attention", reason: legNonceConsumedCode}
+			}},
+		"a leg in reconciliation": {message: "an attention case needs a broadcast leg",
+			shape: func(evmsweep.PreparedSweepAttempt) row { return good }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fixture preparedFixture
+			var prepared evmsweep.PreparedSweepAttempt
+			if tc.broadcast {
+				fixture, prepared = seedBroadcastSweep(t)
+			} else {
+				fixture, prepared = driveSweepToReconciliation(t)
+			}
+			err := flag(fixture, prepared, tc.shape(prepared))
+			if postgresCode(err) != "23514" || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("an attention case shaped as %s = %v, want %q", name, err, tc.message)
+			}
+		})
+	}
+	t.Run("one per signed leg and reason", func(t *testing.T) {
+		fixture, prepared := seedBroadcastSweep(t)
+		if err := flag(fixture, prepared, good); err != nil {
+			t.Fatalf("the fee attention case was refused: %v", err)
+		}
+		consumed := row{generation: 3, status: "operator_attention", reason: legNonceConsumedCode}
+		if err := flag(fixture, prepared, consumed); err != nil {
+			t.Fatalf("the consumed-nonce case beside it was refused: %v", err)
+		}
+		err := flag(fixture, prepared, good)
+		if postgresCode(err) != "23505" || !strings.Contains(err.Error(), "uq_evm_sweep_reconciliation_generation") {
+			t.Fatalf("a second fee attention case for the leg = %v, want the generation uniqueness", err)
+		}
+	})
+}

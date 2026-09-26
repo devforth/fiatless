@@ -3,13 +3,20 @@ package chains
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 
+	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/config"
 	historyevm "fiatless/internal/historybackfill/evm"
+	"fiatless/internal/testutil"
 	"fiatless/pkg/services/etherscan"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 )
 
@@ -19,25 +26,56 @@ func (boundaryStub) GetBlockByNumber(context.Context, int64, int64) (etherscan.B
 	return etherscan.BlockIdentity{}, nil
 }
 
+// An account nothing ever touched, at the one block it knows.
+type untouchedNode struct{ header *types.Header }
+
+func (n untouchedNode) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	return n.header, nil
+}
+
+func (untouchedNode) CallContext(_ context.Context, result any, method string, _ ...any) error {
+	nonce, ok := result.(*hexutil.Uint64)
+	if !ok || method != "eth_getTransactionCount" {
+		return fmt.Errorf("unexpected %s", method)
+	}
+	*nonce = 0
+	return nil
+}
+
+func (untouchedNode) BalanceAtCanonicalHash(context.Context, common.Address, common.Hash) (*big.Int, error) {
+	return new(big.Int), nil
+}
+
+func (untouchedNode) ERC20BalanceAtCanonicalHash(
+	context.Context, common.Address, common.Address, common.Hash,
+) (*big.Int, error) {
+	return new(big.Int), nil
+}
+
+func (untouchedNode) CodeAtCanonicalHash(context.Context, common.Address, common.Hash) ([]byte, error) {
+	return []byte{}, nil
+}
+
 func TestSelectCanonicalTerminalVerifier(t *testing.T) {
 	client := boundaryStub{}
+	node := untouchedNode{header: &types.Header{Number: big.NewInt(1_000), Extra: []byte("boundary")}}
 
 	t.Run("empty selection is refused", func(t *testing.T) {
-		verifier, err := selectCanonicalTerminalVerifier("", client, config.ModeTestnet)
+		verifier, err := selectCanonicalTerminalVerifier("", client, node, nil, config.ModeTestnet)
 		if err == nil || verifier != nil {
 			t.Fatalf("empty verifier = %v, %v; want refusal", verifier, err)
 		}
 	})
 
 	t.Run("whitespace-only selection is refused", func(t *testing.T) {
-		verifier, err := selectCanonicalTerminalVerifier("   ", client, config.ModeTestnet)
+		verifier, err := selectCanonicalTerminalVerifier("   ", client, node, nil, config.ModeTestnet)
 		if err == nil || verifier != nil {
 			t.Fatalf("blank verifier = %v, %v; want refusal", verifier, err)
 		}
 	})
 
 	t.Run("unknown selection is refused", func(t *testing.T) {
-		verifier, err := selectCanonicalTerminalVerifier("indexed_through_v9", client, config.ModeTestnet)
+		verifier, err := selectCanonicalTerminalVerifier("indexed_through_v9", client, node, nil, config.ModeTestnet)
 		if err == nil || verifier != nil {
 			t.Fatalf("unknown verifier = %v, %v; want refusal", verifier, err)
 		}
@@ -45,7 +83,7 @@ func TestSelectCanonicalTerminalVerifier(t *testing.T) {
 
 	t.Run("explicit provider_boundary_block opt-in is honored off mainnet", func(t *testing.T) {
 		verifier, err := selectCanonicalTerminalVerifier(
-			"provider_boundary_block", client, config.ModeTestnet)
+			"provider_boundary_block", client, node, nil, config.ModeTestnet)
 		if err != nil {
 			t.Fatalf("provider_boundary_block error = %v", err)
 		}
@@ -61,7 +99,7 @@ func TestSelectCanonicalTerminalVerifier(t *testing.T) {
 
 	t.Run("provider_boundary_block cannot certify mainnet completion", func(t *testing.T) {
 		verifier, err := selectCanonicalTerminalVerifier(
-			"provider_boundary_block", client, config.ModeMainnet)
+			"provider_boundary_block", client, node, nil, config.ModeMainnet)
 		if err != nil {
 			t.Fatalf("mainnet selection error = %v", err)
 		}
@@ -77,6 +115,53 @@ func TestSelectCanonicalTerminalVerifier(t *testing.T) {
 			t.Fatalf("the refusal does not name the selected verifier: %v", err)
 		}
 	})
+
+	// Certification itself is proved end to end by TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode.
+	t.Run("node_state is selected on mainnet and testnet and never refuses as unprovable", func(t *testing.T) {
+		db := testutil.NewPostgresDB(t)
+		for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+			verifier, err := selectCanonicalTerminalVerifier("node_state", client, node, db, mode)
+			if err != nil || verifier == nil || verifier.Name() != historyevm.TerminalVerifierNodeState {
+				t.Fatalf("%s node_state = %v, %v", mode, verifier, err)
+			}
+			probe := boundaryProbe()
+			probe.FrozenBlockHash = strings.ToLower(node.header.Hash().Hex())
+			floor := probe.FrozenPosition
+			native := chainevm.Asset{ChainAssetID: uuid.New(), Decimals: 18}
+			probe.WalletID, probe.Address, probe.FloorPosition = uuid.New(), "0x"+strings.Repeat("7", 40), &floor
+			probe.Assets = historyevm.AssetSnapshot{Revision: 1, Native: &native}
+			if _, err := verifier.VerifyTerminal(context.Background(), probe); errors.Is(
+				err, historyevm.ErrTerminalCoverageUnprovable) {
+				t.Fatalf("%s node_state refused a named wallet as unprovable: %v", mode, err)
+			}
+		}
+		if _, err := selectCanonicalTerminalVerifier(
+			"node_state", client, node, nil, config.ModeMainnet); err == nil {
+			t.Fatal("node_state composed without the ledger it compares the node against")
+		}
+	})
+}
+
+// Only node_state drops the key; a verifier that asks Etherscan still refuses to compose without one.
+func TestAnEtherscanVerifierStillNeedsItsKey(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain := loadEVMChain(t, db, evmCompositionNode(t), map[string]string{
+		"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block", "ETHERSCAN_API_KEY": "",
+	}, config.ModeTestnet)
+	// Each network is left out on its own refusal; with none left the chain fails.
+	if err := chain.Provision(context.Background()); !errors.Is(err, errNoEVMNetworkRemains) {
+		t.Fatalf("provider_boundary_block without a key = %v, want no network left to compose", err)
+	}
+	failures := chain.NetworkFailures()
+	if len(failures) == 0 {
+		t.Fatal("provider_boundary_block without a key left out no network")
+	}
+	for _, failure := range failures {
+		if !strings.Contains(failure.Error(), "requires an Etherscan API key") {
+			t.Fatalf("provider_boundary_block without a key left a network out for %v, want the key refusal", failure)
+		}
+	}
 }
 
 // Well-formed, so a refusal is the verifier's own decision, not request validation.
@@ -88,4 +173,7 @@ func boundaryProbe() historyevm.TerminalVerificationRequest {
 	}
 }
 
-var _ historyevm.BoundaryBlockClient = boundaryStub{}
+var (
+	_ historyevm.BoundaryBlockClient = boundaryStub{}
+	_ historyevm.NodeStateReader     = untouchedNode{}
+)

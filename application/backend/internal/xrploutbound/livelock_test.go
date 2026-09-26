@@ -118,7 +118,7 @@ func (f *fixture) signAndSendQueued(t *testing.T, worker *Worker) {
 	t.Fatal("queued withdrawals did not drain in four passes")
 }
 
-// Ingests exactly past the oldest open window, so windows close one at a time in signing order.
+// Ingests exactly far enough to close the oldest open window, so windows close one at a time in signing order.
 func (f *fixture) closeOldestWindow(t *testing.T, node *simulatedNode) {
 	t.Helper()
 	var oldest *int64
@@ -126,19 +126,20 @@ func (f *fixture) closeOldestWindow(t *testing.T, node *simulatedNode) {
 		SELECT min(intent.last_ledger_sequence)
 		  FROM xrpl_transaction_intents AS intent
 		 WHERE intent.blockchain_id = ?
-		   AND intent.last_ledger_sequence >= (
+		   AND intent.last_ledger_sequence + ? >= (
 		       SELECT checkpoint.next_position FROM chain_sync_checkpoints AS checkpoint
 		        WHERE checkpoint.blockchain_id = intent.blockchain_id
 		          AND checkpoint.stream = 'live:xrpl:canonical:v1')
-	`, f.blockchainID).Row().Scan(&oldest); err != nil {
+	`, f.blockchainID, rewindDepth).Row().Scan(&oldest); err != nil {
 		t.Fatalf("find the oldest open window: %v", err)
 	}
 	if oldest == nil {
 		return
 	}
-	f.ingestThrough(t, *oldest)
-	if node.validated <= *oldest {
-		node.validated = *oldest + 1
+	closed := closedAfter(*oldest)
+	f.ingestThrough(t, closed)
+	if node.validated <= closed {
+		node.validated = closed + 1
 	}
 }
 

@@ -283,6 +283,9 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		{"no lease owner", func(c *tronruntime.Config) { c.Owner = "" }, "lease owner"},
 		{"no confirmations", func(c *tronruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *tronruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
+		{"a rewind deeper than the absence proofs trust", func(c *tronruntime.Config) {
+			c.MaxReorgDepth = chaintron.AbsenceProofDepth + 1
+		}, "the depth the absence proofs trust"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("tron-runtime-test")
@@ -292,6 +295,11 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 				t.Fatalf("error = %v, want one mentioning %q", err, test.want)
 			}
 		})
+	}
+	deepest := testConfig("tron-runtime-test")
+	deepest.MaxReorgDepth = chaintron.AbsenceProofDepth
+	if _, err := tronruntime.New(db, node, network, deepest); err != nil {
+		t.Fatalf("a rewind exactly as deep as the absence proofs trust was refused: %v", err)
 	}
 
 	_, err := tronruntime.New(db, node, tronruntime.Network{

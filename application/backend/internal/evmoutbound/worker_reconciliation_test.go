@@ -119,6 +119,22 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 			wantCode: reconciliationNonceAdvancedCode,
 		},
 		{
+			name: "head unreadable",
+			node: func(*testing.T, reconciliationFixture) *fakeOutboundNode {
+				return &fakeOutboundNode{
+					nonce: 7, gasPrice: big.NewInt(1_000_000_000), headerErr: errors.New("header not found"),
+				}
+			},
+			wantCode: reconciliationLookupFailedCode,
+		},
+		{
+			name: "no head",
+			node: func(*testing.T, reconciliationFixture) *fakeOutboundNode {
+				return &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000), noHeader: true}
+			},
+			wantCode: reconciliationLookupFailedCode,
+		},
+		{
 			name: "observed bytes mismatch",
 			node: func(_ *testing.T, _ reconciliationFixture) *fakeOutboundNode {
 				return &fakeOutboundNode{

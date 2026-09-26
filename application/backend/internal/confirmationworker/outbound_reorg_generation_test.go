@@ -16,6 +16,7 @@ import (
 
 	assetidentity "fiatless/internal/assets"
 	"fiatless/internal/chainsync/provisioning"
+	chaintron "fiatless/internal/chainsync/tron"
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/testutil"
@@ -367,11 +368,12 @@ func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 			}); err != nil {
 			t.Fatalf("reject the first Tron attempt: %v", err)
 		}
-		waitForTronExpiration(t, fixture.db, fixture.blockchainID, prepared.Expiration)
+		restoreChain := waitForTronExpiration(t, fixture.db, fixture.blockchainID, prepared.Expiration)
 		if _, err := fixture.store.RecoverNext(context.Background(), "tron-recovery",
 			[]uuid.UUID{fixture.blockchainID}, 0); err != nil {
 			t.Fatalf("recover the expired Tron attempt: %v", err)
 		}
+		restoreChain()
 	}
 
 	execution, err := fixture.store.Claim(
@@ -416,8 +418,9 @@ func tronSigningRequest(window time.Duration) tronoutbound.SigningRequest {
 	}
 }
 
-// The absence proof reads the newest block's time, so stamp it from the database clock, not Go's.
-func waitForTronExpiration(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, expiration time.Time) {
+// The absence proof reads a block stamped past the expiration from the database clock, buried below
+// the rewind depth. The returned func moves the checkpoint back, clear of the blocks the scanner writes next.
+func waitForTronExpiration(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, expiration time.Time) func() {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -430,15 +433,27 @@ func waitForTronExpiration(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, ex
 				UPDATE chain_blocks
 				   SET block_time = clock_timestamp(), updated_at = clock_timestamp()
 				 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
-				              WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1')`,
-				blockchainID).Error; err != nil {
+				              WHERE blockchain_id = ? AND stream = ?)`,
+				blockchainID, chaintron.Stream).Error; err != nil {
 				t.Fatalf("stamp the checkpoint's block past the expiration: %v", err)
 			}
-			return
+			var stamped int64
+			if err := db.Raw(`
+				SELECT next_position - 1 FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`,
+				blockchainID, chaintron.Stream).Scan(&stamped).Error; err != nil {
+				t.Fatalf("read the Tron checkpoint: %v", err)
+			}
+			testutil.BuryCheckpointBlock(t, db, blockchainID, chaintron.Stream, chaintron.AbsenceProofDepth)
+			return func() {
+				testutil.MoveCheckpoint(t, db, blockchainID, chaintron.Stream, stamped)
+				mustExec(t, db, `DELETE FROM chain_blocks WHERE blockchain_id = ? AND position = ?`,
+					blockchainID, stamped+chaintron.AbsenceProofDepth)
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("the Tron reference-block window never closed")
+	return nil
 }
 
 func solanaRents(resign bool, rent int64) []int64 {

@@ -1,0 +1,81 @@
+package testutil
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// MoveCheckpoint is a successful scan's write: the stream's checkpoint at the canonical block at position, healthy.
+func MoveCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, position int64) {
+	t.Helper()
+	MustExec(t, db, `
+		UPDATE chain_sync_checkpoints AS checkpoint
+		   SET version = checkpoint.version + 1, next_position = block.position + 1,
+		       last_block_id = block.id, last_block_hash = block.block_hash,
+		       observed_position = block.position, observed_hash = block.block_hash,
+		       node_heads_observed_at = now(), last_successful_scan_at = now(),
+		       scanner_stale = false, scanner_lag = 0, halted_at = NULL, halt_reason = NULL,
+		       last_error = NULL, updated_at = now()
+		  FROM chain_blocks AS block
+		 WHERE block.blockchain_id = checkpoint.blockchain_id AND block.position = ?
+		   AND block.status = 'canonical'
+		   AND checkpoint.blockchain_id = ? AND checkpoint.stream = ?`,
+		position, blockchainID, stream)
+	var next int64
+	if err := db.Raw(`
+		SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`,
+		blockchainID, stream).Scan(&next).Error; err != nil || next != position+1 {
+		t.Fatalf("the %s checkpoint did not move to block %d: next_position=%d err=%v", stream, position, next, err)
+	}
+}
+
+// BuryCheckpointBlock moves the checkpoint to a block `depth` positions above the one it points at, stamped
+// as that one is: only its depth changes. The positions between stay empty for fixtures that fill them later.
+func BuryCheckpointBlock(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, depth int64) {
+	t.Helper()
+	var tip int64
+	if err := db.Raw(`
+		SELECT next_position - 1 FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`,
+		blockchainID, stream).Scan(&tip).Error; err != nil {
+		t.Fatalf("read the %s checkpoint: %v", stream, err)
+	}
+	// A canonical block a fixture already wrote there becomes the tip as it is.
+	MustExec(t, db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at
+		) SELECT gen_random_uuid(), buried.blockchain_id, buried.position + ?,
+		         lpad(to_hex(buried.position + ?), 64, '0'), buried.block_hash,
+		         buried.block_time, 'canonical', 'finalized', now(), now()
+		    FROM chain_blocks AS buried
+		   WHERE buried.blockchain_id = ? AND buried.position = ? AND buried.status = 'canonical'
+		     AND NOT EXISTS (
+		         SELECT 1 FROM chain_blocks AS taken
+		          WHERE taken.blockchain_id = buried.blockchain_id
+		            AND taken.position = buried.position + ?
+		            AND taken.status IN ('canonical', 'skipped'))`,
+		depth, depth, blockchainID, tip, depth)
+	MoveCheckpoint(t, db, blockchainID, stream, tip+depth)
+}
+
+// UnhealthyCheckpoints are checkpoint states (SQL assignments) no absence proof may read past;
+// the first two are what the scanner writes.
+var UnhealthyCheckpoints = []struct{ Name, Set string }{
+	{"halted on a reorg deeper than it may rewind", `
+		halted_at = clock_timestamp(), halt_reason = 'reorg_depth_exceeded',
+		last_error = 'reorg_depth_exceeded', scanner_stale = true, scanner_lag = NULL`},
+	{"fenced while it investigates a reorg", `
+		scanner_stale = true, scanner_lag = NULL, last_error = 'reorg_projection_pending'`},
+	{"halted", `halted_at = clock_timestamp(), halt_reason = 'reorg_depth_exceeded'`},
+	{"stale", `scanner_stale = true`},
+	{"failing", `last_error = 'read_head_failed'`},
+}
+
+func SetCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream, set string) {
+	t.Helper()
+	MustExec(t, db, `
+		UPDATE chain_sync_checkpoints SET `+set+`, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND stream = ?`, blockchainID, stream)
+}

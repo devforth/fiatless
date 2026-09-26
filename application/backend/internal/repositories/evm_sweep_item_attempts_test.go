@@ -95,6 +95,10 @@ func (node *unobservableSweepNode) SendRawTransaction(
 	return common.Hash{}, errUnobservableSweepNode
 }
 
+func (node *unobservableSweepNode) CallContext(context.Context, any, string, ...any) error {
+	return errUnobservableSweepNode
+}
+
 type sweepFixtureNode interface {
 	evmsweep.SweepWorkerNode
 	evmsweep.NativeBalanceRPC

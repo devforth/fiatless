@@ -244,18 +244,18 @@ func consoleAuditActor(tx *gorm.DB, request CountRequest, expected ledger.ExactA
 	id := request.ConsoleAuditEventID
 	var audit struct {
 		ActorType, ActorID, Action, TargetID string
-		Network, Position, Gap               sql.NullString
+		Network, Position, Gap, Reason       sql.NullString
 		Fresh, Used                          bool
 	}
 	err := tx.Raw(`
 		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id,
 		       audit.after_state ->> 'network_id', audit.after_state ->> 'position',
-		       audit.after_state ->> 'expected_gap',
+		       audit.after_state ->> 'expected_gap', audit.after_state ->> 'reason',
 		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp(),
 		       EXISTS (SELECT 1 FROM treasury_counts WHERE console_audit_event_id = audit.id)
 		  FROM audit_events AS audit WHERE audit.id = ?`, id).
 		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID,
-		&audit.Network, &audit.Position, &audit.Gap, &audit.Fresh, &audit.Used)
+		&audit.Network, &audit.Position, &audit.Gap, &audit.Reason, &audit.Fresh, &audit.Used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidCount, id)
 	}
@@ -268,7 +268,8 @@ func consoleAuditActor(tx *gorm.DB, request CountRequest, expected ledger.ExactA
 	network, _ := uuid.Parse(audit.Network.String)
 	gap, gapErr := ledger.ParseExactAmount(audit.Gap.String)
 	if !strings.EqualFold(audit.TargetID, request.ChainAssetID.String()) || network != request.NetworkID ||
-		audit.Position.String != strconv.FormatInt(request.Position, 10) || gapErr != nil || gap.Cmp(expected) != 0 {
+		audit.Position.String != strconv.FormatInt(request.Position, 10) || gapErr != nil || gap.Cmp(expected) != 0 ||
+		audit.Reason.String != request.Reason {
 		return "", fmt.Errorf("%w: console audit event %s records another count", ErrInvalidCount, id)
 	}
 	if !audit.Fresh {

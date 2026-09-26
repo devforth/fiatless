@@ -160,8 +160,12 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if err := validateSnapshot(snapshot, job); err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_asset_snapshot_invalid", err)
 	}
+	// The wallet's own state on the node is the whole proof, so no index is ever asked.
+	if verifier, ok := a.verifier.(*nodeStateVerifier); ok {
+		return a.nodeStatePage(ctx, verifier, job, boundary, state, snapshot)
+	}
 	if state.Complete {
-		if err := a.verifyTerminal(ctx, job, boundary); err != nil {
+		if err := a.verifyTerminal(ctx, job, boundary, snapshot); err != nil {
 			return historybackfill.Page{}, err
 		}
 		batch, batchErr := historybackfill.NewBatch(job, boundary, nil, a.observedAt())
@@ -191,7 +195,7 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	}
 	// A short page is only the provider's assertion of exhaustion.
 	if rowCount < a.config.PageSize {
-		if err := a.verifyTerminal(ctx, job, boundary); err != nil {
+		if err := a.verifyTerminal(ctx, job, boundary, snapshot); err != nil {
 			return historybackfill.Page{}, err
 		}
 	}
@@ -213,6 +217,8 @@ type cursor struct {
 	AssetIndex int    `json:"asset_index,omitempty"`
 	Direction  string `json:"direction,omitempty"`
 	Complete   bool   `json:"complete,omitempty"`
+	// node_state only: the unlinked records at the wallet were re-delivered.
+	Relinked bool `json:"relinked,omitempty"`
 }
 
 func parseCursor(raw json.RawMessage, stream string) (cursor, error) {

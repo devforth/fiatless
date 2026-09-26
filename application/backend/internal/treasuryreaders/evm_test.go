@@ -236,7 +236,8 @@ func TestAPinnedReadingIsNotHeld(t *testing.T) {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 		VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.treasury.count', 'chain_asset', ?,
-		        jsonb_build_object('network_id', ?::text, 'position', 90, 'expected_gap', '1.5'), clock_timestamp())`,
+		        jsonb_build_object('network_id', ?::text, 'position', 90, 'expected_gap', '1.5', 'reason', 'opening balance'),
+		        clock_timestamp())`,
 		audit, f.native.String(), f.networkID.String())
 	if _, err := ops.CountTreasury(context.Background(), f.db, ops.CountRequest{
 		NetworkID: f.networkID, ChainAssetID: f.native, Position: 90, ExpectedGap: "1.5",

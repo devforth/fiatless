@@ -300,7 +300,7 @@ func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
 	type row struct {
 		action, target, network string
 		position                int64
-		gap, age                string
+		gap, reason, age        string
 	}
 	write := func(r row) uuid.UUID {
 		t.Helper()
@@ -309,8 +309,8 @@ func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 			VALUES (?, 'admin_user', 'another@example.test', ?, 'chain_asset', ?,
 			        jsonb_build_object('network_id', ?::text, 'position', ?::bigint, 'expected_gap', ?::text,
-			                           'reason', 'topped up'),
-			        clock_timestamp() - ?::interval)`, id, r.action, r.target, r.network, r.position, r.gap, r.age)
+			                           'reason', ?::text),
+			        clock_timestamp() - ?::interval)`, id, r.action, r.target, r.network, r.position, r.gap, r.reason, r.age)
 		return id
 	}
 	count := func(audit uuid.UUID) (ops.TreasuryCount, error) {
@@ -319,27 +319,34 @@ func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
 			Reason: "topped up", ConsoleAuditEventID: audit, Operator: "operator:test",
 		}, PostingPaths())
 	}
-	this := row{"admin_console.treasury.count", f.assetID.String(), f.blockchainID.String(), 50, "5", "0 seconds"}
+	this := row{"admin_console.treasury.count", f.assetID.String(), f.blockchainID.String(), 50, "5", "topped up", "0 seconds"}
 	monthOld := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 		VALUES (?, 'admin_user', 'another@example.test', 'admin_console.sweeps.run', 'blockchain', ?,
 		        clock_timestamp() - interval '30 days')`, monthOld, f.blockchainID.String())
+	const notACount, another, stale = "is not a console operator's count", "records another count", "not from the last few minutes"
 	for _, test := range []struct {
-		name  string
-		audit uuid.UUID
+		name, refusal string
+		audit         uuid.UUID
 	}{
-		{"a month-old sweep run", monthOld},
-		{"another console action", write(row{"admin_console.sweeps.run", this.target, this.network, 50, "5", this.age})},
-		{"another asset", write(row{this.action, uuid.NewString(), this.network, 50, "5", this.age})},
-		{"another network", write(row{this.action, this.target, uuid.NewString(), 50, "5", this.age})},
-		{"another position", write(row{this.action, this.target, this.network, 49, "5", this.age})},
-		{"another gap", write(row{this.action, this.target, this.network, 50, "4", this.age})},
-		{"older than a few minutes", write(row{this.action, this.target, this.network, 50, "5", "10 minutes"})},
-		{"stamped ahead of the database clock", write(row{this.action, this.target, this.network, 50, "5", "-10 minutes"})},
+		{"a month-old sweep run", notACount, monthOld},
+		{"another console action", notACount,
+			write(row{"admin_console.sweeps.run", this.target, this.network, 50, "5", this.reason, this.age})},
+		{"another asset", another, write(row{this.action, uuid.NewString(), this.network, 50, "5", this.reason, this.age})},
+		{"another network", another, write(row{this.action, this.target, uuid.NewString(), 50, "5", this.reason, this.age})},
+		{"another position", another, write(row{this.action, this.target, this.network, 49, "5", this.reason, this.age})},
+		{"another gap", another, write(row{this.action, this.target, this.network, 50, "4", this.reason, this.age})},
+		{"another reason", another,
+			write(row{this.action, this.target, this.network, 50, "5", "topped up from the faucet", this.age})},
+		{"the reason in another case", another, write(row{this.action, this.target, this.network, 50, "5", "Topped up", this.age})},
+		{"older than a few minutes", stale,
+			write(row{this.action, this.target, this.network, 50, "5", this.reason, "10 minutes"})},
+		{"stamped ahead of the database clock", stale,
+			write(row{this.action, this.target, this.network, 50, "5", this.reason, "-10 minutes"})},
 	} {
-		if _, err := count(test.audit); !errors.Is(err, ops.ErrInvalidCount) {
-			t.Errorf("a count backed by %s = %v, want invalid", test.name, err)
+		if _, err := count(test.audit); !errors.Is(err, ops.ErrInvalidCount) || !strings.Contains(err.Error(), test.refusal) {
+			t.Errorf("a count backed by %s = %v, want invalid: %s", test.name, err, test.refusal)
 		}
 	}
 	if got := f.adjustments(t, f.assetID); len(got) != 0 {
@@ -371,7 +378,7 @@ func TestAZeroGapStartsEVMCounting(t *testing.T) {
 	}
 
 	request := fmt.Sprintf(`{"network_id":%q,"chain_asset_id":%q,"position":50,"expected_gap":"0",`+
-		`"reason":"start counting","console_audit_event_id":%q}`,
+		`"reason":"topped up from the exchange","console_audit_event_id":%q}`,
 		f.blockchainID, f.assetID, f.consoleAudit(t, f.assetID, 50, "0"))
 	var response *httptest.ResponseRecorder
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

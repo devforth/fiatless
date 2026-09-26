@@ -24,6 +24,11 @@ type TerminalVerificationRequest struct {
 	FrozenPosition    int64
 	FrozenBlockHash   string
 	AllowlistRevision int64
+	// The wallet being walked; empty on the provisioning preflight, which names none.
+	WalletID      uuid.UUID
+	Address       string
+	FloorPosition *int64
+	Assets        AssetSnapshot
 }
 
 // IndexedThrough is a true index watermark only when the verifier's contract says so.
@@ -151,6 +156,7 @@ func (a *Adapter) verifyTerminal(
 	ctx context.Context,
 	job historybackfill.Job,
 	boundary historybackfill.FrozenBoundary,
+	snapshot AssetSnapshot,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -177,10 +183,20 @@ func (a *Adapter) verifyTerminal(
 		BlockchainID: job.BlockchainID, ChainID: a.chainID, Provider: job.Provider,
 		Stream: job.Stream, FrozenPosition: boundary.Position,
 		FrozenBlockHash: boundary.BlockHash, AllowlistRevision: job.AllowlistRevision,
+		WalletID: job.WalletID, Address: job.Address, FloorPosition: job.HistoryFloorPosition, Assets: snapshot,
 	}
-	_, err := VerifyTerminalCoverage(ctx, a.verifier, request)
-	if err != nil {
+	if _, err := VerifyTerminalCoverage(ctx, a.verifier, request); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		var named *historybackfill.SafeError
+		if errors.As(err, &named) {
+			// The last attempt names the node rather than a spent budget.
+			if named.Code == nodeStateUnavailableCode && job.AttemptCount+1 >= job.MaxAttempts {
+				return &historybackfill.SafeError{
+					Code: nodeStateUnservableCode, PublicMessage: named.PublicMessage, Cause: err,
+				}
+			}
 			return err
 		}
 		// Unprovable is permanent: retrying forever hides it at 'running', while 'failed' is resumable.

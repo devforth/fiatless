@@ -864,8 +864,8 @@ func confirmationRepeat(
 	return ":" + hex.EncodeToString(digest[:]), true, nil
 }
 
-// Customer payments: the ledger's deposit-wallet branch, fee excluded, positive, in a transaction no wallet of ours
-// sent or pays in. A revert names every customer its generation's confirmations named.
+// Customer payments: the ledger's deposit-wallet branch, fee excluded, positive, not sqlfrag.SentByOwnWallet.
+// A revert names every customer its generation's confirmations named.
 func statusOutboxWallets(
 	tx *gorm.DB, transactionID uuid.UUID, status models.ChainTransactionState,
 ) (json.RawMessage, error) {

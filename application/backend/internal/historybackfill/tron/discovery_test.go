@@ -2,8 +2,15 @@ package tron
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"fiatless/internal/chainsync/scan"
+	chaintron "fiatless/internal/chainsync/tron"
+	"fiatless/internal/historybackfill"
 	"fiatless/pkg/services/tronscan"
 )
 
@@ -94,6 +101,41 @@ func TestDiscoveryReportsRowsAndTotalUnjudged(t *testing.T) {
 			}
 			if !page.Exhausted {
 				t.Fatal("3 rows against a limit of 5 is a short page; the walk must end")
+			}
+		})
+	}
+}
+
+// An error answered with HTTP 200 names no rows and no count; the walk retries instead of reading an empty history.
+func TestAnErrorBodyFromTronscanNeverCompletesAWalk(t *testing.T) {
+	for _, walk := range []struct {
+		name      string
+		contracts []string
+		cursor    json.RawMessage
+	}{
+		{"trx", nil, nil},
+		{"trc20", []string{usdtContract}, tokenWalkStart},
+	} {
+		t.Run(walk.name, func(t *testing.T) {
+			index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/block" {
+					_, _ = w.Write([]byte(`{"data":[{"number":5000}]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"Error":"request rate exceeded the allowed_rps(5)"}`))
+			}))
+			defer index.Close()
+			discovery, err := NewTronscanDiscovery(tronscan.NewClient(index.URL, "", 0, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			adapter, blockchainID := newPagedTestAdapter(t, discovery,
+				&stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}, walk.contracts)
+			page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, walk.cursor))
+			var safe *historybackfill.SafeError
+			if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || !safe.Retryable ||
+				!errors.Is(err, tronscan.ErrNotAPage) || page.Done {
+				t.Fatalf("got page %+v err %v, want a retryable history_tron_provider_unavailable refusal", page, err)
 			}
 		})
 	}

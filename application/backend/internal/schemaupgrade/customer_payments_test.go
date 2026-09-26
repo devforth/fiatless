@@ -2,6 +2,9 @@ package schemaupgrade
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -180,23 +183,57 @@ func TestCustomerPaymentsExcludeATreasurySenderInAnyCaseOnEIP155(t *testing.T) {
 	}
 }
 
+const customerPaymentsView = "VIEW public.customer_payments AS"
+
+// The up migrations that define customer_payments, oldest first, found by content.
+func customerPaymentsDefinitions(t *testing.T) []string {
+	t.Helper()
+	ups, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := func(name string) int {
+		prefix, _, _ := strings.Cut(name, "_")
+		number, err := strconv.Atoi(prefix)
+		if err != nil {
+			t.Fatalf("migration %s has no numeric version", name)
+		}
+		return number
+	}
+	var names []string
+	for _, up := range ups {
+		if name := filepath.Base(up); strings.Contains(migrationText(t, name), customerPaymentsView) {
+			names = append(names, name)
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int { return version(a) - version(b) })
+	if len(names) < 3 {
+		t.Fatalf("customer_payments is defined by %v, want at least three versions", names)
+	}
+	return names
+}
+
 // The console, transaction.* events and getTransaction apply one rule: a change to the fragment needs a migration.
 func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
-	view := strings.Join(strings.Fields(migrationFunction(t,
-		"42_our_own_spends_pay_no_customer.up.sql", "VIEW public.customer_payments AS", ";\n")), " ")
+	definitions := customerPaymentsDefinitions(t)
+	newest := definitions[len(definitions)-1]
+	view := strings.Join(strings.Fields(migrationFunction(t, newest, customerPaymentsView, ";\n")), " ")
 	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment")), " ") + ";"
 	if !strings.HasSuffix(view, rule) {
-		t.Errorf("customer_payments does not end with sqlfrag.SentByOwnWallet:\nview: %s\nrule: %s", view, rule)
+		t.Errorf("%s: customer_payments does not end with sqlfrag.SentByOwnWallet:\nview: %s\nrule: %s", newest, view, rule)
 	}
 }
 
-// prove-reversible cannot see this: its up-one re-applies version 42 before the dump.
-func TestVersionFortyTwosDownRestoresVersionThirtyFoursViewVerbatim(t *testing.T) {
-	installed := migrationFunction(t, "34_customer_payments_are_a_view.up.sql", "VIEW public.customer_payments AS", ";\n")
-	restored := migrationFunction(t, "42_our_own_spends_pay_no_customer.down.sql", "VIEW public.customer_payments AS", ";\n")
-	if installed != restored {
-		t.Errorf("version 42's down does not restore version 34's view verbatim.\ninstalled:\n%s\nrestored:\n%s",
-			installed, restored)
+// prove-reversible cannot see this: its up-one re-applies the version before the dump.
+func TestEachCustomerPaymentsDownRestoresTheViewBeforeItVerbatim(t *testing.T) {
+	definitions := customerPaymentsDefinitions(t)
+	for index := 1; index < len(definitions); index++ {
+		installed := migrationFunction(t, definitions[index-1], customerPaymentsView, ";\n")
+		down := strings.TrimSuffix(definitions[index], ".up.sql") + ".down.sql"
+		if restored := migrationFunction(t, down, customerPaymentsView, ";\n"); restored != installed {
+			t.Errorf("%s does not restore %s's view verbatim.\ninstalled:\n%s\nrestored:\n%s",
+				down, definitions[index-1], installed, restored)
+		}
 	}
 }
 

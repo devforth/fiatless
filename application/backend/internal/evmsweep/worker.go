@@ -48,6 +48,8 @@ type SweepWorkerNode interface {
 		common.Hash,
 	) (*types.Transaction, bool, error)
 	SendRawTransaction(context.Context, []byte) (common.Hash, error)
+	// The nonce at a canonical block, by hash: an evicted leg is told from a spent nonce only there.
+	CallContext(ctx context.Context, result any, method string, args ...any) error
 }
 
 // Mandatory: without the front half the worker claims work nothing creates, which looks like an idle lane.
@@ -355,6 +357,19 @@ type sweepWorkerStore interface {
 		SweepPendingNonceCallback,
 		SweepRawSendCallback,
 	) (SweepReconciliationOutcome, error)
+	AdoptLandedSweep(
+		context.Context,
+		string,
+		time.Duration,
+		[]uuid.UUID,
+	) (uuid.UUID, error)
+	broadcastLegsNotLanded(
+		context.Context,
+		[]uuid.UUID,
+		time.Duration,
+	) ([]broadcastLegCheck, error)
+	flagLeg(context.Context, broadcastLegCheck, string, string) error
+	closeLandedLegFlags(context.Context, string, []uuid.UUID) error
 }
 
 var _ sweepWorkerStore = (*ExecutionStore)(nil)
@@ -584,11 +599,25 @@ func (w *SweepWorker) SettleNext(ctx context.Context) error {
 	return err
 }
 
-// Only an explicit ethereum.NotFound may reach the pending-nonce check; only an exact nonce reaches the send.
+// The scanner's record first: it answers a case the node cannot, and one already escalated.
 func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
+	_, adoptErr := w.store.AdoptLandedSweep(ctx, w.owner, w.leaseDuration, w.networkIDs)
+	if adoptErr == nil {
+		return nil
+	}
+	if errors.Is(adoptErr, ErrNoLandedSweep) {
+		adoptErr = nil
+	}
+	// A case adoption refuses must not starve the rest of the network's reconciliation.
+	return errors.Join(adoptErr, w.store.closeLandedLegFlags(ctx, w.owner, w.networkIDs),
+		w.reconcileClaimed(ctx), w.rebroadcastEvictedLegs(ctx))
+}
+
+// Only an explicit ethereum.NotFound may reach the pending-nonce check; only an exact nonce reaches the send.
+func (w *SweepWorker) reconcileClaimed(ctx context.Context) error {
 	lease, err := w.store.ClaimSweepReconciliation(
 		ctx,
 		w.owner,
@@ -658,6 +687,14 @@ func (w *SweepWorker) ReconcileNext(ctx context.Context) error {
 		)
 		if err != nil {
 			return retryAfterObservation(sweepReconciliationLookupFailedCode)
+		}
+		// Only a resend needs the base fee.
+		if pendingNonce == lease.Nonce {
+			head, headErr := network.node.HeaderByNumber(observationContext, nil)
+			if headErr != nil || head == nil {
+				return retryAfterObservation(sweepReconciliationLookupFailedCode)
+			}
+			observation.HeadBaseFeeAtomic = head.BaseFee
 		}
 	default:
 		return retryAfterObservation(sweepReconciliationLookupFailedCode)

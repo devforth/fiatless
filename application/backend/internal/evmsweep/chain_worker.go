@@ -219,6 +219,18 @@ func (w *chainSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	return err
 }
 
+// Family-neutral: the leg never signed, so no chain proof is needed.
+func (w *chainSweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
+	if w == nil || ctx == nil {
+		return ErrInvalidSweepWorker
+	}
+	_, err := TerminaliseExhaustedPreparation(ctx, w.executions.db, w.owner, w.networkIDs)
+	if errors.Is(err, ErrNoExhaustedPreparation) {
+		return nil
+	}
+	return err
+}
+
 // The other exit from reconciliation_required: the ambiguous send landed.
 func (w *chainSweepWorker) AdoptLanded(ctx context.Context) error {
 	if w == nil || ctx == nil {

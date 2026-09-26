@@ -133,6 +133,7 @@ on the project from your API key in SQL regardless of what the cursor says.
 | `TRON_WALLET_MNEMONIC`              | Tron       | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
 | `XRPL_WALLET_MNEMONIC`              | XRPL       | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
 | `TRON_NODE_ADDRESS`                 | Tron       | (Any Tron gRPC endpoint)                 | `grpc.trongrid.io:50051`             | _MODE-aware: `grpc.trongrid.io:50051` (mainnet) / `grpc.nile.trongrid.io:50051` (testnet)_ |
+| `TRON_SOLIDITY_NODE_ADDRESS`        | Tron       | (The node's WalletSolidity gRPC endpoint, read for treasury custody) | `grpc.trongrid.io:50052` | _`TRON_NODE_ADDRESS`'s host on `50052` for `grpc.trongrid.io`, on `50061` (java-tron's default) for any other host_ |
 | `TRON_API_KEY`                      | Tron       | (Any valid TronGrid API key)             | `your-trongrid-api-key`              | _(None; required by TronGrid)_ |
 
 `MODE` is the single process-wide network authority. Chain-specific settings
@@ -217,7 +218,7 @@ below cover only the indexer credentials for the two families that need them.
 
 | Environment Variable | Acceptable Values | Default |
 |---|---|---|
-| `ETHERSCAN_API_KEY` | (Etherscan V2 multichain key) | _(none — required for any configured built-in EVM network; the canonical EVM runtime refuses to start without it)_ |
+| `ETHERSCAN_API_KEY` | (Etherscan V2 multichain key) | _(none — required for any configured built-in EVM network unless `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`, which asks no indexer; otherwise the canonical EVM runtime refuses to start without it)_ |
 | `ETHERSCAN_BASE_URL` | (V2 API base URL) | `https://api.etherscan.io/v2/api` |
 | `ETHERSCAN_RPS` | requests/sec | `2` |
 
@@ -245,8 +246,8 @@ nor a log index.
 
 Just an example of env var extending. Neither table below is implemented — no
 variable in them appears outside this file, and none is in `.env.example`, which
-is the authoritative list. Tron's node is selected today by `TRON_NODE_ADDRESS`
-and `TRON_API_KEY`, above.
+is the authoritative list. Tron's node is selected today by `TRON_NODE_ADDRESS`,
+`TRON_SOLIDITY_NODE_ADDRESS` and `TRON_API_KEY`, above.
 
 #### Custom blockchains
 

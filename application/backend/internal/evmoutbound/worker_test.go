@@ -12,7 +12,9 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 )
 
@@ -34,6 +36,30 @@ type fakeOutboundNode struct {
 	nativeErr, tokenErr error
 	balanceReads        []balanceRead
 	estimateErr         error
+	// The treasury nonce eth_getTransactionCount reports at the block it names.
+	canonicalNonce uint64
+	nonceErr       error
+	nonceReads     []gethrpc.BlockNumberOrHash
+	// The head read fails, or answers nothing at all.
+	headerErr error
+	noHeader  bool
+}
+
+func (n *fakeOutboundNode) CallContext(_ context.Context, result any, method string, args ...any) error {
+	if method != "eth_getTransactionCount" || len(args) != 2 {
+		return errors.New("fake outbound node answers only eth_getTransactionCount")
+	}
+	selector, ok := args[1].(gethrpc.BlockNumberOrHash)
+	if !ok {
+		return errors.New("the nonce was not read at a block selector")
+	}
+	n.nonceReads = append(n.nonceReads, selector)
+	if n.nonceErr != nil {
+		return n.nonceErr
+	}
+	nonce := hexutil.Uint64(n.canonicalNonce)
+	*(result.(**hexutil.Uint64)) = &nonce
+	return nil
 }
 
 type balanceRead struct {
@@ -104,6 +130,9 @@ func (n *fakeOutboundNode) SuggestGasTipCap(context.Context) (*big.Int, error) {
 }
 
 func (n *fakeOutboundNode) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+	if n.headerErr != nil || n.noHeader {
+		return nil, n.headerErr
+	}
 	if n.header == nil {
 		return &types.Header{Number: big.NewInt(1)}, nil
 	}

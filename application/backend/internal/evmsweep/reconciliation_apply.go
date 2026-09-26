@@ -489,7 +489,7 @@ func acceptSweepRebroadcast(
 var ErrNoLandedSweep = errors.New("no landed sweep leg to adopt")
 
 // The chain holds the exact signed hash, not reverted: the leg goes back to broadcast and settles as usual.
-// No attempt is spent on a leg that has not landed; that one is the expiry exit's.
+// An escalated case is adopted too. No attempt is spent on a leg that has not landed.
 func (s *ExecutionStore) AdoptLandedSweep(
 	ctx context.Context,
 	owner string,
@@ -520,9 +520,21 @@ func (s *ExecutionStore) AdoptLandedSweep(
 		if err != nil {
 			return err
 		}
+		// Another replica adopted or claimed it between the find and the locks.
+		if state.Reconciliation == nil || state.Execution.Status != "reconciliation_required" ||
+			!adoptableSweepCaseStatus(state.Reconciliation.Status) {
+			return ErrNoLandedSweep
+		}
 		if !validSweepReconciliationRootState(state) ||
 			verifySweepBroadcastEvidence(state) != nil {
 			return ErrSweepReconciliationConflict
+		}
+		if state.Reconciliation.Status == "operator_attention" {
+			if err := resolveEscalatedSweepReconciliationCase(tx, state, owner); err != nil {
+				return err
+			}
+			adopted = state.Execution.ExecutionID
+			return nil
 		}
 		reconciliation, err := claimReadySweepReconciliation(
 			tx, state.Locator, *state.Reconciliation, owner, leaseDuration,
@@ -580,6 +592,14 @@ func findLandedSweepCandidate(
 		   AND root_attempt.signed_transaction_intent_id = intent.id
 		 WHERE reconciliation.blockchain_id IN ?
 		   AND execution.status = 'reconciliation_required'
+		   AND (
+		       (reconciliation.status IN ('pending','retry')
+		        AND reconciliation.next_attempt_at <= clock_timestamp()
+		        AND reconciliation.attempt_count < reconciliation.max_attempts)
+		       -- Invalid persisted evidence stays with the operator: it cannot say what landed.
+		       OR (reconciliation.status = 'operator_attention'
+		           AND reconciliation.attention_reason_code <> ?)
+		   )
 		   AND EXISTS (
 		       SELECT 1
 		         FROM chain_transactions AS landed
@@ -589,7 +609,7 @@ func findLandedSweepCandidate(
 		   )
 		 ORDER BY reconciliation.created_at, reconciliation.id
 		 LIMIT 1
-	`, networkIDs).Scan(&locator)
+	`, networkIDs, sweepReconciliationEvidenceInvalidCode).Scan(&locator)
 	if result.Error != nil {
 		return sweepBroadcastLocator{}, false,
 			fmt.Errorf("find a landed sweep leg: %w", result.Error)
@@ -619,6 +639,53 @@ func resolveSweepReconciliationCase(
 	if err != nil {
 		return err
 	}
+	if err := returnSweepLegToBroadcast(tx, state, now); err != nil {
+		return err
+	}
+	result := tx.Exec(`
+		UPDATE evm_sweep_reconciliation_cases
+		   SET status = 'resolved', resolution_code = ?,
+		       resolution_actor_id = lease_owner, resolved_at = ?,
+		       lease_owner = NULL, lease_acquired_at = NULL,
+		       lease_expires_at = NULL, updated_at = ?
+		 WHERE id = ? AND status = 'running'
+		   AND lease_owner = ? AND lease_fencing_token = ?
+	`, resolutionCode, now, now, reconciliation.ID,
+		*reconciliation.LeaseOwner, reconciliation.LeaseFence)
+	return requireSweepReconciliationRow(result)
+}
+
+// No claim: an escalated case has no lease; its attention evidence stays on the resolved row.
+func resolveEscalatedSweepReconciliationCase(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	actor string,
+) error {
+	if state.Reconciliation == nil || !validSweepReconciliationOwner(actor) {
+		return ErrSweepReconciliationConflict
+	}
+	now, err := sweepBroadcastDatabaseTime(tx)
+	if err != nil {
+		return err
+	}
+	if err := returnSweepLegToBroadcast(tx, state, now); err != nil {
+		return err
+	}
+	result := tx.Exec(`
+		UPDATE evm_sweep_reconciliation_cases
+		   SET status = 'resolved', resolution_code = ?,
+		       resolution_actor_id = ?, resolved_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'operator_attention'
+	`, sweepReconciliationObservedResolution, actor, now, now,
+		state.Reconciliation.ID)
+	return requireSweepReconciliationRow(result)
+}
+
+func returnSweepLegToBroadcast(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	now time.Time,
+) error {
 	result := tx.Exec(`
 		UPDATE evm_sweep_nonce_allocations
 		   SET status = 'broadcast', broadcast_at = ?, updated_at = ?
@@ -641,20 +708,11 @@ func resolveSweepReconciliationCase(
 	`, now, state.Execution.ExecutionID, state.Item.ItemID,
 		state.Session.SessionID,
 		state.Session.BlockchainID)
-	if err := requireSweepReconciliationRow(result); err != nil {
-		return err
-	}
-	result = tx.Exec(`
-		UPDATE evm_sweep_reconciliation_cases
-		   SET status = 'resolved', resolution_code = ?,
-		       resolution_actor_id = lease_owner, resolved_at = ?,
-		       lease_owner = NULL, lease_acquired_at = NULL,
-		       lease_expires_at = NULL, updated_at = ?
-		 WHERE id = ? AND status = 'running'
-		   AND lease_owner = ? AND lease_fencing_token = ?
-	`, resolutionCode, now, now, reconciliation.ID,
-		*reconciliation.LeaseOwner, reconciliation.LeaseFence)
 	return requireSweepReconciliationRow(result)
+}
+
+func adoptableSweepCaseStatus(status string) bool {
+	return status == "pending" || status == "retry" || status == "operator_attention"
 }
 
 func renewLockedSweepReconciliationLease(

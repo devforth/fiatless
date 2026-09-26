@@ -83,6 +83,12 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Tron runtime requires a database and a node RPC")
 	}
+	// A deeper rewind could orphan the block an absence proof released a hold on.
+	if config.MaxReorgDepth > tron.AbsenceProofDepth {
+		return nil, fmt.Errorf(
+			"TRON_CANONICAL_MAX_REORG_DEPTH %d exceeds %d, the depth the absence proofs trust",
+			config.MaxReorgDepth, tron.AbsenceProofDepth)
+	}
 	source, err := tron.NewRPCSource(rpc, tron.RPCSourceConfig{})
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron source: %w", err)

@@ -157,24 +157,50 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 	}
 }
 
-// Only a node that fails admission is left out: a custody refusal still stops Init.
-func TestABuiltinCustodyRefusalIsNotLeftOut(t *testing.T) {
+// A custody refusal is the network's own: it leaves out that network, writes nothing, and stops nothing else.
+func TestABuiltinCustodyRefusalLeavesOutOnlyItsNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain := &evmChain{cfg: evmConfig{
 		CanonicalEnabled: true, EthereumMnemonic: dynamicTestMnemonic,
 		EthereumNodeUrl: newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
+		BSCMnemonic: dynamicTestMnemonic, BSCNodeUrl: newBuiltinChainIDRPCServer(t, 56).URL, BSCRPS: 1,
 	}}
-	_, err := chain.Init(Deps{
+	// BSC's binding is provisioned, as mainnet requires; Ethereum's is not.
+	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
+	address, path := deriveBuiltinBindingIdentity(t, bsc, "")
+	now := time.Now().UTC()
+	if err := db.Create(&models.ChainSignerBinding{
+		BlockchainID: bsc, SignerProfile: bscEnvSignerProfile, DerivationScheme: "bip44",
+		CoinType: int64(utils.EthereumCoinType), MainAddress: address, MainDerivationPath: path,
+		ActivatedAt: now, CreatedBy: "test", ChangeReason: "provisioned", CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("provision the BSC binding: %v", err)
+	}
+
+	enabled, err := chain.Init(Deps{
 		Context: context.Background(), Mode: config.ModeMainnet,
 		DB: db, Repos: repositories.NewRepositories(db),
 		DynamicEVMAdmissionTimeout: time.Second,
 	})
-	if err == nil || !strings.Contains(err.Error(), "requires an explicitly provisioned mainnet signer binding") {
-		t.Fatalf("mainnet Init without a signer binding = %v, want the custody refusal", err)
+	if err != nil || !enabled {
+		t.Fatalf("mainnet Init with one unbound network: enabled=%v err=%v, want BSC composed", enabled, err)
 	}
-	if failures := chain.NetworkFailures(); len(failures) != 0 {
-		t.Fatalf("a custody refusal was left out as a network failure: %v", failures)
+	if got := chain.RuntimeBlockchainIDs(); len(got) != 1 || got[0] != bsc {
+		t.Fatalf("runtime networks = %v, want only BSC", got)
+	}
+	failures := chain.NetworkFailures()
+	if len(failures) != 1 || !strings.Contains(failures[0].Error(), "network eip155:1:") ||
+		!strings.Contains(failures[0].Error(), "requires an explicitly provisioned mainnet signer binding") {
+		t.Fatalf("failures = %v, want Ethereum left out for its custody refusal", failures)
+	}
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	var metas int64
+	if err := db.Model(&models.WalletMeta{}).Where("blockchain_id = ?", ethereum).Count(&metas).Error; err != nil {
+		t.Fatal(err)
+	}
+	if metas != 0 {
+		t.Fatalf("the refused network wrote %d wallet namespaces", metas)
 	}
 }
 

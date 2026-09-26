@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/xrploutbound"
 
 	"github.com/google/uuid"
@@ -58,7 +59,24 @@ func TestAnXRPLRefusedSendIsReleasedByTheExpiryExit(t *testing.T) {
 		UPDATE evm_sweep_leg_executions SET status = 'expired_unsent', updated_at = clock_timestamp() WHERE id = ?
 	`, executionID).Error, "55000", "ledger")
 
-	fixture.advanceChain(t, horizon)
+	// The last ledger is read, but the scanner may still rewind it and read the bytes in it.
+	closed := horizon + int64(xrplruntime.MaxReorgDepth)
+	fixture.advanceChain(t, closed-1)
+	if err := fixture.worker.TerminaliseExpired(ctx); err != nil {
+		t.Fatalf("the exit at the last ledger: %v", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT count(*) FROM evm_sweep_leg_executions AS execution
+		  JOIN evm_sweep_fee_reservations AS reservation ON reservation.id = execution.fee_reservation_id
+		 WHERE execution.id = ? AND execution.status = 'reconciliation_required' AND reservation.status = 'active'
+	`, executionID); got != 1 {
+		t.Fatal("the exit moved the leg while the last ledger could still be rewound")
+	}
+	requireSweepRefusal(t, fixture.db.Exec(`
+		UPDATE evm_sweep_leg_executions SET status = 'expired_unsent', updated_at = clock_timestamp() WHERE id = ?
+	`, executionID).Error, "55000", "ledger")
+
+	fixture.advanceChain(t, closed)
 
 	if err := fixture.worker.TerminaliseExpired(ctx); err != nil {
 		t.Fatalf("terminalise the refused XRPL consolidation: %v", err)

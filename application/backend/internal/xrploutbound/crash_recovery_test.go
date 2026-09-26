@@ -103,12 +103,12 @@ func TestACrashBetweenSigningAndSubmittingParksUntilSomethingIsProven(t *testing
 		t.Fatalf("active holds = %s, want both kept while the transaction may "+
 			"still be included", got)
 	}
-	f.ingestThrough(t, 1019)
+	f.ingestThrough(t, closedAfter(1020)-1)
 	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery one ledger short = %v, want ErrNothingToRecover", err)
 	}
 
-	f.ingestThrough(t, 1020)
+	f.ingestThrough(t, closedAfter(1020))
 	if err := f.recover(t); err != nil {
 		t.Fatalf("recover a provably unsent signing: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 		t.Fatalf("active holds = %s, want both kept", got)
 	}
 
-	f.ingestThrough(t, 1020)
+	f.ingestThrough(t, closedAfter(1020))
 	if err := f.recover(t); err != nil {
 		t.Fatalf("close the exhausted withdrawal: %v", err)
 	}
@@ -326,7 +326,7 @@ func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 func TestAQueuedWithdrawalWithAttemptsLeftIsNotTouched(t *testing.T) {
 	f := newFixture(t)
 	f.park(t)
-	f.ingestThrough(t, 1020)
+	f.ingestThrough(t, closedAfter(1020))
 	if err := f.recover(t); err != nil {
 		t.Fatalf("requeue the parked withdrawal: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestALiveLeaseIsLeftAlone(t *testing.T) {
 		context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	f.ingestThrough(t, 1020)
+	f.ingestThrough(t, closedAfter(1020))
 
 	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("recovery under a live lease = %v, want ErrNothingToRecover", err)

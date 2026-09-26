@@ -113,9 +113,11 @@ below in your own sign-off record. At minimum:
 - record the lease, observation, broadcast, retry, and all four outbound poll
   values even when they equal their safe development defaults; a default is
   not mainnet approval;
-- select an explicit `EVM_CANONICAL_TERMINAL_VERIFIER`; the only currently
-  selectable implementation is the weaker `provider_boundary_block` proxy;
-- configure built-in node endpoints/rates and `ETHERSCAN_API_KEY` as applicable;
+- select an explicit `EVM_CANONICAL_TERMINAL_VERIFIER`: `node_state` (the
+  one that certifies on mainnet, see section 5) or the weaker
+  `provider_boundary_block` proxy;
+- configure built-in node endpoints/rates; `ETHERSCAN_API_KEY` is needed only
+  when the verifier is not `node_state`, which never asks an indexer;
 - configure the three dynamic profile catalogs and keep the selected profiles in
   the same environment as root `MODE` (admission is bounded by a fixed 15s
   timeout and 32 networks);
@@ -131,10 +133,11 @@ below in your own sign-off record. At minimum:
 `EVM_WALLET_SYNC_ENABLED`, `EVM_WALLET_SYNC_CONFIRMATIONS`,
 `ETHERSCAN_PAGE_SIZE` and `ETHERSCAN_MAX_PAGES_PER_RUN` no longer exist: they
 belonged to the superseded recurring wallet-sync engine, which has been
-deleted along with its settings. Setting them has no effect. Canonical
-history reuses only `ETHERSCAN_API_KEY`, `ETHERSCAN_BASE_URL` and
-`ETHERSCAN_RPS`; its historical shape is fixed in code at page size `100`,
-start block `0`, `txlist + tokentx`, with internal traces disabled.
+deleted along with its settings. Setting them has no effect. Under
+`provider_boundary_block`, canonical history reuses only `ETHERSCAN_API_KEY`,
+`ETHERSCAN_BASE_URL` and `ETHERSCAN_RPS`; its historical shape is fixed in code
+at page size `100`, start block `0`, `txlist + tokentx`, with internal traces
+disabled. Under `node_state` no indexer client is composed at all.
 
 Application task planning is all-or-nothing. Before the first task is
 registered, a provider panic, an empty result from an enabled provider, invalid
@@ -629,18 +632,41 @@ For each configured network, prove all of these before calling `Provision`:
 3. If the policy is `safe_tag`, the node returns a valid standard `safe` header.
 4. If the policy is `finalized_tag`, the node returns a valid standard
    `finalized` header.
-5. The historical client implements normal transaction and ERC-20 log
-   capabilities for the same numeric chain ID.
-6. The terminal verifier is called for both `evm_txlist` and `evm_tokentx`
-   with the exact planned UUID/chain/provider/position/hash/revision request,
-   and returns matching evidence indexed through at least that position.
+5. Under `provider_boundary_block`, the historical client implements normal
+   transaction and ERC-20 log capabilities for the same numeric chain ID.
+   `node_state` composes no historical client.
+6. Under `provider_boundary_block`, the terminal verifier is called for both
+   `evm_txlist` and `evm_tokentx` with the exact planned
+   UUID/chain/provider/position/hash/revision request, and returns matching
+   evidence indexed through at least that position. `node_state` proves one
+   wallet at a time, so this network-wide preflight skips it without a node
+   call.
 
-The current binary exposes no strong indexed-through verifier. The only
-selectable implementation is `provider_boundary_block`, which checks that the
-provider serves the exact boundary block/hash but cannot prove account or log
-index completeness below it. A future strong verifier's documented contract
-must cover complete stream results from the fixed historical start block `0`
-through its returned `indexed_through` position.
+Two verifiers are selectable, and they prove different things.
+
+`node_state` proves a wallet this deployment allocated from the network's own
+node. It reads the account at the live scanner's latest block C, bound to C's
+hash with `requireCanonical`, and requires all of these: the frozen boundary B
+is still the node's block at its height; C is at or above B; the nonce is 0;
+there is no code; and every balance of the job's assets equals what the ledger
+credits the wallet through C, in any confirmation state. Nonces only grow, so
+nonce 0 at C covers B too, and every walk checks it, a resumed one included. A
+deposit the scanner recorded before activation is linked to the wallet on a
+page of its own before the proof counts it. Reading at C instead of B keeps the
+proof inside the recent state a non-archive node still serves; a node that
+serves no recent state fails the wallet with
+`history_evm_node_state_unservable` on the job's last attempt. The refusals are
+named: `history_evm_node_state_balance_mismatch`, `_nonce_nonzero`,
+`_code_present` and `_boundary_reorged`. `fiatless history-resume` refuses a
+wallet that failed on `_nonce_nonzero` or `_code_present`, because that address
+was never fresh; the Count covers its balance. An address this deployment did
+not allocate has no history floor and is never certified.
+
+`provider_boundary_block` checks that the provider serves the exact boundary
+block/hash but cannot prove account or log index completeness below it, so on
+mainnet it never certifies completion. A future strong indexer verifier's
+documented contract must cover complete stream results from the fixed
+historical start block `0` through its returned `indexed_through` position.
 
 Do not record endpoint credentials or raw provider responses. Record a redacted
 test ID, provider documentation reference, position/hash, time, latency, and

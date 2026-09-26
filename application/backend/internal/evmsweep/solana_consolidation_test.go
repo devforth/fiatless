@@ -751,9 +751,9 @@ func TestTheSolanaSweepWorkerRefusesAnIncoherentComposition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a coherent Solana lane was refused: %v", err)
 	}
-	// Six loops plus the two exits from an ambiguous send: expiry and adoption.
+	// Six loops plus three exits: expiry and adoption of an ambiguous send, and an unpreparable leg.
 	names := worker.TaskNames(SolanaSweepTaskConfig{})
-	if len(names) != 8 {
+	if len(names) != 9 {
 		t.Fatalf("the Solana lane schedules %d loops: %v", len(names), names)
 	}
 	for _, name := range names {

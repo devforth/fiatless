@@ -291,7 +291,8 @@ func expiredUnsentCandidateSQL() string {
 		       -- XRPL such a leg had no exit at all.
 		       ` + rejectedBeforeSendProof + `
 		       OR (
-		           -- Proof two, Tron: the schema's own proof, on the chain's clock, never the wall clock.
+		           -- Proof two, Tron: the schema's own proof, on the chain's clock, never the wall clock,
+		           -- from a block the scanner can no longer rewind, on a healthy checkpoint.
 		           sidecar.expiration IS NOT NULL
 		           AND tron_sweep_expiration_has_passed(intent.id)
 		       )
@@ -310,7 +311,8 @@ func expiredUnsentCandidateSQL() string {
 		                  AND checkpoint.halted_at IS NULL
 		                  AND checkpoint.halt_reason IS NULL
 		                  AND checkpoint.last_error IS NULL
-		                  AND checkpoint.next_position > xrpl_sidecar.last_ledger_sequence
+		                  -- One past the last ledger: the scanner may still rewind that one.
+		                  AND checkpoint.next_position > xrpl_sidecar.last_ledger_sequence + 1
 		           )
 		       )
 		       OR (

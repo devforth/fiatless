@@ -3,6 +3,7 @@ package chains
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,8 +17,14 @@ import (
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
+	"fiatless/internal/constants"
+	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
+	evm_wallet "fiatless/internal/wallets/evm"
+	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
+	"fiatless/pkg/registry"
+	"fiatless/pkg/wallet"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
@@ -98,6 +105,136 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 			t.Fatalf("a chain-wide refusal was blamed on a network: %v", failures)
 		}
 	})
+}
+
+// A chain-wide setting fails every network, and each is reported with it: no one network is blamed alone.
+func TestAChainWideVerifierRefusalReportsEveryNetwork(t *testing.T) {
+	networks := newIsolatedEVMNetworks(t)
+	chain := networks.boot(t, map[string]string{"EVM_CANONICAL_TERMINAL_VERIFIER": ""})
+	if err := chain.Provision(context.Background()); !errors.Is(err, errNoEVMNetworkRemains) {
+		t.Fatalf("Provision without a terminal verifier = %v, want no network left to compose", err)
+	}
+	failures := chain.NetworkFailures()
+	if len(failures) != 2 {
+		t.Fatalf("failures = %v, want both networks reported", failures)
+	}
+	for _, chainID := range []int64{isolatedHealthyChainID, isolatedFailingChainID} {
+		reported := slices.ContainsFunc(failures, func(err error) bool {
+			return strings.Contains(err.Error(), fmt.Sprintf("network eip155:%d:", chainID)) &&
+				strings.Contains(err.Error(), "EVM_CANONICAL_TERMINAL_VERIFIER")
+		})
+		if !reported {
+			t.Fatalf("eip155:%d is not reported with the verifier refusal: %v", chainID, failures)
+		}
+	}
+	if got := chain.RuntimeBlockchainIDs(); len(got) != 0 {
+		t.Fatalf("networks %v still run without a terminal verifier", got)
+	}
+}
+
+// A network's own node client and indexer are checked alone: missing either leaves out that network only.
+func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) {
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(node.Close)
+	chain := &evmChain{
+		cfg: evmConfig{
+			Mode: config.ModeTestnet, CanonicalTerminalVerifier: "provider_boundary_block",
+			EtherscanAPIKey: "composition-test-key", EtherscanRPS: 1,
+		},
+		registry:        registry.NewRegistry(),
+		builtinChainIDs: map[int64]bool{evmSepoliaChainID: true, 97: true},
+		dynamicIndexer:  map[int64]evmIndexerMeta{},
+		canonicalRPC:    map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, isolatedHealthyChainID: node},
+	}
+	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	for chainID, blockchainID := range map[int64]uuid.UUID{
+		evmSepoliaChainID: sepolia, 97: constants.GetBSCBlockchainID(models.BSCTestnet),
+		isolatedHealthyChainID: uuid.New(),
+	} {
+		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
+			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, blockchainID, 60,
+		)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	networks, err := chain.canonicalNetworks()
+	if err != nil {
+		t.Fatalf("canonicalNetworks = %v, want the composable network kept", err)
+	}
+	if len(networks) != 1 || networks[0].BlockchainID != sepolia {
+		t.Fatalf("networks = %+v, want only Sepolia", networks)
+	}
+	if got := chain.RuntimeBlockchainIDs(); len(got) != 1 || got[0] != sepolia {
+		t.Fatalf("still registered: %v, want only Sepolia", got)
+	}
+	for chainID, reason := range map[int64]string{
+		97: "no raw node client", isolatedHealthyChainID: "no resolved indexer profile",
+	} {
+		reported := slices.ContainsFunc(chain.NetworkFailures(), func(err error) bool {
+			return strings.Contains(err.Error(), fmt.Sprintf("network eip155:%d:", chainID)) &&
+				strings.Contains(err.Error(), reason)
+		})
+		if !reported {
+			t.Fatalf("eip155:%d is not reported for %q: %v", chainID, reason, chain.NetworkFailures())
+		}
+	}
+}
+
+// Over the cap no row is admitted, since which to keep would be arbitrary; nothing fails the chain.
+func TestTooManyDynamicNetworksAreLeftOutTogether(t *testing.T) {
+	networks := newIsolatedEVMNetworks(t)
+	chain := &evmChain{cfg: evmConfig{CanonicalEnabled: true}}
+	enabled, err := chain.Init(Deps{
+		Context: context.Background(), Mode: config.ModeTestnet,
+		DB: networks.db, Repos: repositories.NewRepositories(networks.db),
+		DynamicEVMProfiles: networks.catalog, DynamicEVMAdmissionTimeout: 5 * time.Second,
+		DynamicEVMMaxNetworks: 1, DynamicEVMAllowPrivateRPC: true,
+	})
+	if err != nil || enabled {
+		t.Fatalf("Init over the cap: enabled=%v err=%v, want every dynamic network left out", enabled, err)
+	}
+	failures := chain.NetworkFailures()
+	if len(failures) != 2 {
+		t.Fatalf("failures = %v, want both dynamic networks", failures)
+	}
+	for _, failure := range failures {
+		if !strings.Contains(failure.Error(), "exceeds configured maximum 1") {
+			t.Fatalf("failure %v does not say why", failure)
+		}
+	}
+	if !slices.Contains(chain.droppedChainIDs, isolatedHealthyChainID) ||
+		!slices.Contains(chain.droppedChainIDs, isolatedFailingChainID) {
+		t.Fatalf("dropped %v: the operator's policies for both must stay accepted", chain.droppedChainIDs)
+	}
+}
+
+// A dynamic row claiming a built-in's chain id is refused without taking the built-in out.
+func TestARefusedDynamicRowNeverRemovesTheNetworkItClaims(t *testing.T) {
+	chain := &evmChain{
+		cfg:      evmConfig{Mode: config.ModeMainnet, CanonicalEnabled: true},
+		deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentMainnet, 137)},
+		registry: registry.NewRegistry(),
+	}
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	if err := chain.registry.RegisterEVMManager(1, evm_wallet.NewWalletManager(
+		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, ethereum, 60,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	claiming := dynamicTestBlockchain(t, 1, validDynamicMeta(runtimeconfig.DynamicEnvironmentMainnet, 1))
+	if reason := refusedDynamicSpec(t, chain, claiming, 1); !strings.Contains(reason, "reserved") {
+		t.Fatalf("refused for the wrong reason: %v", reason)
+	}
+	if _, err := chain.registry.GetEVMManager(1); err != nil {
+		t.Fatal("a refused dynamic row removed the running built-in network it claimed")
+	}
+	if slices.Contains(chain.droppedChainIDs, 1) {
+		t.Fatal("the running built-in network is also counted as left out; its outbound policy would be duplicated")
+	}
 }
 
 type isolatedEVMNetworks struct {

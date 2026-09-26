@@ -49,8 +49,11 @@ refusal; it cannot supply any of it.
 4. **The node is up and serves that chain.** Save calls `eth_chainId` on the
    node profile's URL and refuses within 15 s if it does not answer with the
    selected chain ID. Nothing is written when it does not.
-5. **`EVM_CANONICAL_TERMINAL_VERIFIER=provider_boundary_block`.** It has no
-   code default; without it the restart refuses to start any EVM network.
+5. **`EVM_CANONICAL_TERMINAL_VERIFIER=node_state`** (or
+   `provider_boundary_block`). It has no code default; without it the restart
+   refuses to start any EVM network. `node_state` proves each wallet from the
+   chain's own node and asks the indexer nothing; the chain still needs the
+   indexer profile from item 3, and its key must resolve.
 6. **The backend can reach `https://chainid.network`.** The dialog's chain
    list is fetched from there (cached for an hour). Without egress the dialog
    opens with "Could not load the chain registry".

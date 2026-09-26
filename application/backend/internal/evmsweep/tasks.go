@@ -137,6 +137,7 @@ type laneWorker interface {
 	sweepLoops
 	TerminaliseExpired(context.Context) error
 	AdoptLanded(context.Context) error
+	ReleaseUnpreparableSweeps(context.Context) error
 }
 
 func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
@@ -150,6 +151,9 @@ func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	}, tasks.Task{
 		Name: prefix + "reconciliation", Timeout: time.Minute,
 		CycleDelay: &exits, Do: w.AdoptLanded,
+	}, tasks.Task{
+		Name: prefix + "unpreparable", Timeout: time.Minute,
+		CycleDelay: &exits, Do: w.ReleaseUnpreparableSweeps,
 	})
 }
 

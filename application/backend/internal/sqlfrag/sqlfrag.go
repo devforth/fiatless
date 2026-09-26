@@ -16,16 +16,16 @@ const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.halt_reason IS NULL
 	AND checkpoint.last_error IS NULL`
 
-// customer_payments' rule (migration 42), which this must match: one of the network's own wallets sent it or pays in it.
+// customer_payments' rule, verbatim: one of the network's wallets signed it or, with no signer (Bitcoin), pays in it.
 // Each arm is an index probe; eip155's lower() arms use idx_wallets_lower_address.
 func SentByOwnWallet(transaction string) string {
 	return `(` + ownWallet(transaction, transaction+`.sender_address`) + `
-		OR EXISTS (
+		OR (` + transaction + `.sender_address IS NULL AND EXISTS (
 			SELECT 1 FROM chain_events AS spent_event
 			  JOIN chain_effects AS spent
 			    ON spent.event_id = spent_event.id AND spent.blockchain_id = spent_event.blockchain_id
 			 WHERE spent_event.chain_transaction_id = ` + transaction + `.id AND spent.amount < 0
-			   AND ` + ownWallet(transaction, `spent.address`) + `))`
+			   AND ` + ownWallet(transaction, `spent.address`) + `)))`
 }
 
 func ownWallet(transaction, address string) string {

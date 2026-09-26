@@ -338,7 +338,7 @@ func TestTwoRejectedPayoutsDoNotHoldEachOtherBackForever(t *testing.T) {
 			}
 		}
 
-		f.ingestThrough(t, 1020)
+		f.ingestThrough(t, closedAfter(1020))
 		for cycle := 0; cycle < 2; cycle++ {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("closed windows, cycle %d: %v", cycle, err)

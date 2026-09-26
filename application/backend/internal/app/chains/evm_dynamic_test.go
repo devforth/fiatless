@@ -26,11 +26,11 @@ func TestDynamicEVMMetadataV1(t *testing.T) {
 	}
 	blockchain := dynamicTestBlockchain(t, 137, validDynamicMeta(runtimeconfig.DynamicEnvironmentMainnet, 137))
 
-	specs, err := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain})
-	if err != nil {
-		t.Fatalf("dynamicEVMSpecs: %v", err)
+	specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain})
+	if failures := chain.NetworkFailures(); len(failures) != 0 || len(specs) != 1 {
+		t.Fatalf("dynamicEVMSpecs left the network out: %v", failures)
 	}
-	if len(specs) != 1 || specs[0].chainID != 137 || specs[0].nativeDecimals != 18 ||
+	if specs[0].chainID != 137 || specs[0].nativeDecimals != 18 ||
 		specs[0].provider != "approved-rpc" || specs[0].signer.id != "evm-hot-a" {
 		t.Fatalf("unexpected dynamic spec identity: count=%d chain=%d decimals=%d provider=%q signer=%q",
 			len(specs), specs[0].chainID, specs[0].nativeDecimals, specs[0].provider, specs[0].signer.id)
@@ -105,9 +105,7 @@ func TestDynamicEVMMetadataV1RejectsUnsafeInputs(t *testing.T) {
 				registry: registry.NewRegistry(),
 			}
 			blockchain := dynamicTestBlockchain(t, test.chainID, test.meta)
-			if _, err := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain}); err == nil {
-				t.Fatal("unsafe dynamic metadata was accepted")
-			}
+			refusedDynamicSpec(t, chain, blockchain, test.chainID)
 		})
 	}
 }
@@ -120,9 +118,42 @@ func TestCanonicalDynamicEVMRejectsLegacyMetadata(t *testing.T) {
 	blockchain := dynamicTestBlockchain(t, 137, map[string]any{
 		"chain_id": 137, "rpc_url": "https://rpc.example.com",
 	})
-	if _, err := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain}); err == nil {
-		t.Fatal("canonical mode accepted legacy raw-RPC metadata")
+	refusedDynamicSpec(t, chain, blockchain, 137)
+}
+
+// A row whose code names no chain id is still reported, and licenses no network's outbound policy.
+func TestARefusedDynamicRowWithoutAChainIDIsStillReported(t *testing.T) {
+	chain := &evmChain{
+		cfg:      evmConfig{Mode: config.ModeTestnet, CanonicalEnabled: true},
+		deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentTestnet, 137)},
+		registry: registry.NewRegistry(),
 	}
+	blockchain := dynamicTestBlockchain(t, 137, validDynamicMeta(runtimeconfig.DynamicEnvironmentTestnet, 137))
+	blockchain.Chain.Code = "custom"
+	if specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain}); len(specs) != 0 {
+		t.Fatalf("a row with an inconsistent parent was admitted: %+v", specs)
+	}
+	failures := chain.NetworkFailures()
+	if len(failures) != 1 || !strings.HasPrefix(failures[0].Error(), "dynamic EVM network: ") ||
+		!strings.Contains(failures[0].Error(), "inconsistent active chain parent") {
+		t.Fatalf("failures = %v, want the row reported without a chain id", failures)
+	}
+	if len(chain.droppedChainIDs) != 0 {
+		t.Fatalf("dropped %v: a row naming no chain id names no network's policy", chain.droppedChainIDs)
+	}
+}
+
+// A refused row is left out and reported under the chain id its code names; the reason is returned.
+func refusedDynamicSpec(t *testing.T, chain *evmChain, blockchain *models.Blockchain, chainID int64) string {
+	t.Helper()
+	if specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain}); len(specs) != 0 {
+		t.Fatalf("unsafe dynamic metadata was accepted: %+v", specs)
+	}
+	failures := chain.NetworkFailures()
+	if len(failures) != 1 || !strings.Contains(failures[0].Error(), fmt.Sprintf("network eip155:%d:", chainID)) {
+		t.Fatalf("failures = %v, want the refused row left out as eip155:%d", failures, chainID)
+	}
+	return failures[0].Error()
 }
 
 func TestTestnetDynamicEVMAdmitsMetadataV1FromStagingRoute(t *testing.T) {
@@ -134,8 +165,8 @@ func TestTestnetDynamicEVMAdmitsMetadataV1FromStagingRoute(t *testing.T) {
 		registry: registry.NewRegistry(),
 	}
 	blockchain := dynamicTestBlockchain(t, 137, validDynamicMeta(runtimeconfig.DynamicEnvironmentTestnet, 137))
-	if _, err := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain}); err != nil {
-		t.Fatalf("testnet rejected staged metadata v1: %v", err)
+	if specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain}); len(specs) != 1 {
+		t.Fatalf("testnet rejected staged metadata v1: %v", chain.NetworkFailures())
 	}
 }
 
@@ -154,12 +185,8 @@ func TestDynamicEVMRefusesPreV1MetadataThatSelectsAnIndexerSecret(t *testing.T) 
 					"api_key_env": "DATABASE_PASSWORD",
 				},
 			})
-			_, err := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain})
-			if err == nil {
-				t.Fatal("pre-v1 metadata selecting an indexer secret was accepted")
-			}
-			if !strings.Contains(err.Error(), `unknown field "indexer"`) {
-				t.Fatalf("refused for the wrong reason: %v", err)
+			if reason := refusedDynamicSpec(t, chain, blockchain, 137); !strings.Contains(reason, `unknown field "indexer"`) {
+				t.Fatalf("refused for the wrong reason: %v", reason)
 			}
 		})
 	}

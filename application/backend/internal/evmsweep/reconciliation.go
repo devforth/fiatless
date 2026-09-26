@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
@@ -29,6 +31,7 @@ const (
 	sweepReconciliationPreSendFailedCode   = "reconciliation_pre_send_failed"
 	sweepReconciliationSendAmbiguousCode   = "reconciliation_send_ambiguous"
 	sweepReconciliationCallbackInvalidCode = "reconciliation_callback_contract_invalid"
+	sweepReconciliationFeeBelowBaseCode    = "reconciliation_max_fee_below_base_fee"
 
 	sweepReconciliationObservedResolution    = "observed_exact_transaction"
 	sweepReconciliationRebroadcastResolution = "rebroadcast_accepted"
@@ -104,6 +107,8 @@ type SweepReconciliationObservation struct {
 	ProviderID   string
 	TxHash       string
 	PendingNonce uint64
+	// The head's base fee with a NotFound; nil where the chain has none.
+	HeadBaseFeeAtomic *big.Int
 
 	transactionBytes []byte
 }
@@ -1022,6 +1027,10 @@ func classifySweepReconciliationObservation(
 			sweepReconciliationBytesMismatchCode
 	}
 	if observation.PendingNonce == signedNonce {
+		// Bytes no block will take are not sent; the retries that run out raise attention.
+		if feeCapBelow(expectedBytes, observation.HeadBaseFeeAtomic) {
+			return sweepReconciliationDecisionRetry, sweepReconciliationFeeBelowBaseCode
+		}
 		return sweepReconciliationDecisionRebroadcast, ""
 	}
 	if observation.PendingNonce > signedNonce {
@@ -1030,6 +1039,18 @@ func classifySweepReconciliationObservation(
 	}
 	return sweepReconciliationDecisionRetry,
 		sweepReconciliationNonceBehindCode
+}
+
+// Undecodable bytes are not judged here: evidence verification refuses them first.
+func feeCapBelow(wire []byte, baseFee *big.Int) bool {
+	if baseFee == nil {
+		return false
+	}
+	var signed types.Transaction
+	if err := signed.UnmarshalBinary(wire); err != nil {
+		return false
+	}
+	return signed.GasFeeCap().Cmp(baseFee) < 0
 }
 
 var sweepReconciliationOwnerPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)

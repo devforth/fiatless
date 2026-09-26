@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/provisioning"
+	chaintron "fiatless/internal/chainsync/tron"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/internal/tronoutbound"
@@ -508,6 +509,8 @@ func expireTronTransaction(t *testing.T, fixture tronOutboundFixture) {
 		 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints
 		              WHERE blockchain_id = ? AND stream = 'live:tron:canonical:v1')`,
 		fixture.blockchainID)
+	testutil.BuryCheckpointBlock(t, fixture.db, fixture.blockchainID, "live:tron:canonical:v1",
+		chaintron.AbsenceProofDepth)
 }
 
 func seedTronLandedTransaction(t *testing.T, fixture tronOutboundFixture, txHash string) {

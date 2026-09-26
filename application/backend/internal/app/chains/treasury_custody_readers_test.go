@@ -368,7 +368,7 @@ func startTronCustodyTestNode(t *testing.T, balance, pooled int64) (*tronCustody
 	return node, addresses[0], addresses[1]
 }
 
-// Scans to 30 and reads, then to 60 and reads, through the real client, source and scanner.
+// Scans to 30 and reads, then to 60 and reads again to confirm, through the real client, source and scanner.
 func readComposedTronTreasury(t *testing.T, pooled int64) (*gorm.DB, uuid.UUID, *tronCustodyTestNode) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -405,7 +405,7 @@ func TestTheComposedTronReaderLeavesAPooledTransferOut(t *testing.T) {
 	if reading.Balance != "2061.889039" {
 		t.Fatalf("custody = %s, want 2061.889039: the pooled 1 TRX is on no block yet", reading.Balance)
 	}
-	solidified := int64(30 - tronSolidifiedLag)
+	solidified := int64(60 - tronSolidifiedLag)
 	want := hex.EncodeToString(node.id(solidified))
 	if reading.Position != solidified || reading.BlockHash == nil || *reading.BlockHash != want {
 		t.Fatalf("custody = %+v, want the solidified block %d (%s)", reading, solidified, want)
@@ -511,7 +511,7 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 	}
 }
 
-// The node's own host on java-tron's solidity port, unless configured or TronGrid's mainnet.
+// The node's own host on java-tron's solidity port, unless configured; TronGrid's mainnet host on 50052, whatever port.
 func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
 	for _, tc := range []struct {
 		mode                 config.Mode
@@ -523,6 +523,10 @@ func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
 		{config.ModeTestnet, "[::1]:50051", "", "[::1]:50061"},
 		{config.ModeTestnet, "tron-node", "", "tron-node:50061"},
 		{config.ModeMainnet, "10.0.3.9:50051", "10.0.3.10:50071", "10.0.3.10:50071"},
+		{config.ModeMainnet, "grpc.trongrid.io:50051", "", "grpc.trongrid.io:50052"},
+		{config.ModeMainnet, "GRPC.TronGrid.io:443", "", "GRPC.TronGrid.io:50052"},
+		{config.ModeMainnet, "grpc.trongrid.io", "", "grpc.trongrid.io:50052"},
+		{config.ModeTestnet, "grpc.nile.trongrid.io:50051", "", "grpc.nile.trongrid.io:50061"},
 	} {
 		chain := &tronChain{cfg: tronConfig{Mode: tc.mode, NodeAddress: tc.node, SolidityNodeAddress: tc.solidity}}
 		if got := chain.solidityNodeAddress(); got != tc.want {

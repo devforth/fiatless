@@ -21,6 +21,9 @@ const apiKeyHeader = "TRON-PRO-API-KEY"
 
 var ErrRateLimited = errors.New("tronscan: rate limited")
 
+// Tronscan answers some errors as HTTP 200; without its list or its total, an answer is no page at all.
+var ErrNotAPage = errors.New("the answer names no list or no total")
+
 type Client struct {
 	baseURL string
 	apiKey  string
@@ -64,11 +67,11 @@ func (b *FlexBool) UnmarshalJSON(data []byte) error {
 }
 
 // Tronscan caps total at 10000; under-reporting would let verifyWalkCoverage complete an unread wallet.
-func reportedTotal(total, rangeTotal int64) int64 {
-	if rangeTotal > total {
-		return rangeTotal
+func listed[T any](path string, total *int64, rangeTotal int64, rows *[]T) (int64, []T, error) {
+	if total == nil || rows == nil {
+		return 0, nil, fmt.Errorf("tronscan %s: %w", path, ErrNotAPage)
 	}
-	return total
+	return max(*total, rangeTotal), *rows, nil
 }
 
 type TRC20Transfer struct {
@@ -110,20 +113,24 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 	}
 
 	var envelope struct {
-		Total      int64 `json:"total"`
-		RangeTotal int64 `json:"rangeTotal"`
+		Total      *int64 `json:"total"`
+		RangeTotal int64  `json:"rangeTotal"`
 		// The documented field is token_transfers; some deployments answer with data.
-		TokenTransfers []TRC20Transfer `json:"token_transfers"`
-		Data           []TRC20Transfer `json:"data"`
+		TokenTransfers *[]TRC20Transfer `json:"token_transfers"`
+		Data           *[]TRC20Transfer `json:"data"`
 	}
 	if err := c.get(ctx, "/api/token_trc20/transfers", q, &envelope); err != nil {
 		return TRC20Page{}, err
 	}
 	transfers := envelope.TokenTransfers
-	if len(transfers) == 0 {
+	if transfers == nil || (len(*transfers) == 0 && envelope.Data != nil) {
 		transfers = envelope.Data
 	}
-	return TRC20Page{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Transfers: transfers}, nil
+	total, rows, err := listed("/api/token_trc20/transfers", envelope.Total, envelope.RangeTotal, transfers)
+	if err != nil {
+		return TRC20Page{}, err
+	}
+	return TRC20Page{Total: total, Transfers: rows}, nil
 }
 
 // Older deployments name a few fields differently; both spellings decode.
@@ -192,14 +199,18 @@ func (c *Client) ListTransactions(ctx context.Context, address string, startTS, 
 		q.Set("end_timestamp", strconv.FormatInt(endTS, 10))
 	}
 	var envelope struct {
-		Total      int64            `json:"total"`
-		RangeTotal int64            `json:"rangeTotal"`
-		Data       []TransactionRow `json:"data"`
+		Total      *int64            `json:"total"`
+		RangeTotal int64             `json:"rangeTotal"`
+		Data       *[]TransactionRow `json:"data"`
 	}
 	if err := c.get(ctx, "/api/transaction", q, &envelope); err != nil {
 		return TransactionPage{}, err
 	}
-	return TransactionPage{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Rows: envelope.Data}, nil
+	total, rows, err := listed("/api/transaction", envelope.Total, envelope.RangeTotal, envelope.Data)
+	if err != nil {
+		return TransactionPage{}, err
+	}
+	return TransactionPage{Total: total, Rows: rows}, nil
 }
 
 // LatestBlock is the newest block Tronscan has indexed.
@@ -244,14 +255,18 @@ func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, 
 	}
 
 	var envelope struct {
-		Total      int64         `json:"total"`
-		RangeTotal int64         `json:"rangeTotal"` // total is capped at 10000
-		Data       []TRXTransfer `json:"data"`
+		Total      *int64         `json:"total"`
+		RangeTotal int64          `json:"rangeTotal"` // total is capped at 10000
+		Data       *[]TRXTransfer `json:"data"`
 	}
 	if err := c.get(ctx, "/api/transfer/trx", q, &envelope); err != nil {
 		return TRXPage{}, err
 	}
-	return TRXPage{Total: reportedTotal(envelope.Total, envelope.RangeTotal), Transfers: envelope.Data}, nil
+	total, rows, err := listed("/api/transfer/trx", envelope.Total, envelope.RangeTotal, envelope.Data)
+	if err != nil {
+		return TRXPage{}, err
+	}
+	return TRXPage{Total: total, Transfers: rows}, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {

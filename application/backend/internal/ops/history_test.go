@@ -176,6 +176,47 @@ func TestResumingAWalletThatDidNotFailIsRefused(t *testing.T) {
 	}
 }
 
+// A nonce or code never returns to zero, so no later walk can make that address fresh.
+func TestResumingAnAddressThatFailedTheFreshnessCheckIsRefused(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID := seedHistoryOpsNetwork(t, db)
+	for _, tc := range []struct {
+		code      string
+		resumable bool
+	}{
+		{"history_evm_node_state_nonce_nonzero", false},
+		{"history_evm_node_state_code_present", false},
+		// A balance is proved again on the next walk.
+		{"history_evm_node_state_balance_mismatch", true},
+	} {
+		walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
+		testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_sync_failure_code = ? WHERE id = ?`,
+			tc.code, walletID)
+		_, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
+			DepositWalletID: walletID, Operator: "operator", Reason: "try again",
+		})
+		if tc.resumable {
+			if err != nil {
+				t.Fatalf("%s: resume = %v, want it to go ahead", tc.code, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrHistoryNeverFresh) {
+			t.Fatalf("%s: resume = %v, want ErrHistoryNeverFresh", tc.code, err)
+		}
+		var status string
+		if err := db.Table("deposit_wallets").Where("id = ?", walletID).
+			Pluck("history_sync_status", &status).Error; err != nil || status != "failed" {
+			t.Fatalf("%s: the refused resume left the wallet %q (%v), want failed", tc.code, status, err)
+		}
+		var audits int64
+		if err := db.Table("audit_events").Where("action = 'history.resume' AND target_id = ?",
+			walletID.String()).Count(&audits).Error; err != nil || audits != 0 {
+			t.Fatalf("%s: a refused resume wrote %d audit events (%v)", tc.code, audits, err)
+		}
+	}
+}
+
 func seedHistoryOpsNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 	now := time.Now().UTC().Add(-time.Second)

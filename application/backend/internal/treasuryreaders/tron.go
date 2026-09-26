@@ -34,8 +34,9 @@ type Tron struct {
 	networkID uuid.UUID
 	node      TronNode
 
-	mu      sync.Mutex
-	pending *tronReading
+	mu sync.Mutex
+	// A read waiting for the next tick's; with it, the agreeing pair waiting for the scanner.
+	first, second *tronReading
 }
 
 type tronReading struct {
@@ -60,26 +61,51 @@ func TronTaskName(networkID uuid.UUID) string {
 
 func (r *Tron) Task() tasks.Task { return task(TronTaskName(r.networkID), r.Run) }
 
-// A reading waits until the scanner holds its window; no new read is taken meanwhile.
+// A read counts only when the next tick's read agrees; the pair waits until the scanner holds its window, and no new
+// read is taken meanwhile.
 func (r *Tron) Run(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var readErr error
-	if r.pending == nil {
-		if r.pending, readErr = r.read(ctx); r.pending == nil {
+	if r.second == nil {
+		var current *tronReading
+		if current, readErr = r.read(ctx); current == nil {
 			return readErr
 		}
+		if r.first == nil {
+			r.first = current
+			return readErr
+		}
+		if !agree(r.first, current) {
+			// One of them came from a backend behind the rest, or the balance moved: neither is kept.
+			r.first = nil
+			return readErr
+		}
+		r.second = current
 	}
 	covered, err := coveredThrough(ctx, r.db, r.networkID)
 	if err != nil {
 		return errors.Join(readErr, err)
 	}
-	if covered < int64(r.pending.to.Position)+tronSkewBlocks {
+	if covered < int64(r.second.to.Position)+tronSkewBlocks {
 		return readErr
 	}
-	reading := r.pending
-	r.pending = nil
-	return errors.Join(readErr, r.keep(ctx, reading))
+	first, second := r.first, r.second
+	r.first, r.second = nil, nil
+	return errors.Join(readErr, r.keep(ctx, first, second))
+}
+
+// The second read follows the first and returns the same balance for every asset both read.
+func agree(first, second *tronReading) bool {
+	if second.from.Position < first.to.Position {
+		return false
+	}
+	for id, balance := range second.balances {
+		if earlier, read := first.balances[id]; read && earlier.Cmp(balance) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Tron) read(ctx context.Context) (*tronReading, error) {
@@ -125,10 +151,10 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 	return reading, errors.Join(failed...)
 }
 
-// Kept at the later head when no treasury movement of the asset lies in the window. A solidified block the scanner
-// does not hold as canonical is an error: the solidity node serves another chain.
-func (r *Tron) keep(ctx context.Context, reading *tronReading) error {
-	for _, head := range []scan.Head{reading.from, reading.to} {
+// Kept at the second read's head when no treasury movement of the asset lies in the pair's window. A solidified block
+// the scanner does not hold as canonical is an error: the solidity node serves another chain.
+func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
+	for _, head := range []scan.Head{first.from, first.to, second.from, second.to} {
 		var canonical bool
 		if err := r.db.WithContext(ctx).Raw(`
 			SELECT EXISTS (
@@ -143,9 +169,9 @@ func (r *Tron) keep(ctx context.Context, reading *tronReading) error {
 		}
 	}
 	var failed []error
-	for _, asset := range reading.assets {
-		balance, read := reading.balances[asset.ID]
-		if !read {
+	for _, asset := range second.assets {
+		balance, read := second.balances[asset.ID]
+		if _, confirmed := first.balances[asset.ID]; !read || !confirmed {
 			continue
 		}
 		var quiet bool
@@ -156,8 +182,8 @@ func (r *Tron) keep(ctx context.Context, reading *tronReading) error {
 			         JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
 			        WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
 			          AND event.block_position > ? AND event.block_position <= ?)`,
-			r.networkID, asset.ID, reading.treasury,
-			int64(reading.from.Position)-tronSkewBlocks, int64(reading.to.Position)+tronSkewBlocks,
+			r.networkID, asset.ID, second.treasury,
+			int64(first.from.Position)-tronSkewBlocks, int64(second.to.Position)+tronSkewBlocks,
 		).Row().Scan(&quiet); err != nil {
 			failed = append(failed, fmt.Errorf("check the Tron treasury's movements: %w", err))
 			continue
@@ -167,9 +193,9 @@ func (r *Tron) keep(ctx context.Context, reading *tronReading) error {
 		}
 		var staked *big.Int
 		if asset.Native {
-			staked = reading.staked
+			staked = second.staked
 		}
-		if err := record(ctx, r.db, r.networkID, asset, int64(reading.to.Position), reading.to.Hash,
+		if err := record(ctx, r.db, r.networkID, asset, int64(second.to.Position), second.to.Hash,
 			balance, staked); err != nil {
 			failed = append(failed, fmt.Errorf("record the Tron treasury's asset %s: %w", asset.ID, err))
 		}

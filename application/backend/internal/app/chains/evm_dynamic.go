@@ -9,8 +9,11 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -46,11 +49,8 @@ type dynamicEVMRuntime struct {
 
 type preparedDynamicEVM struct {
 	runtime            dynamicEVMRuntime
-	rpc                *eth_client.EthereumClient
-	manager            *evm_wallet.WalletManager
 	mainAddress        string
 	mainDerivationPath string
-	sweepResolver      *registryEVMSweepSourceSignerResolver
 }
 
 func (c *evmChain) addDynamic(d Deps) error {
@@ -65,109 +65,125 @@ func (c *evmChain) addDynamic(d Deps) error {
 	if len(blockchains) == 0 {
 		return nil
 	}
+	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, true); err != nil {
+		return err
+	}
 	maxNetworks := d.DynamicEVMMaxNetworks
 	if maxNetworks <= 0 {
 		maxNetworks = 32
 	}
 	if len(blockchains) > maxNetworks {
-		return fmt.Errorf("active dynamic EVM network count %d exceeds configured maximum %d", len(blockchains), maxNetworks)
+		// Which rows to admit would be arbitrary, so none is; the built-in networks still compose.
+		err := fmt.Errorf("active dynamic EVM network count %d exceeds configured maximum %d", len(blockchains), maxNetworks)
+		for _, blockchain := range blockchains {
+			c.leaveOutDynamic(dynamicRowChainID(blockchain), err)
+		}
+		return nil
 	}
-	if err := requireCanonicalEVM(c.cfg.CanonicalEnabled, true); err != nil {
-		return err
-	}
-
-	specs, err := c.dynamicEVMSpecs(blockchains)
-	if err != nil {
-		return err
-	}
-	prepared := make([]preparedDynamicEVM, 0, len(specs))
-	closePrepared := func() {
-		for _, item := range prepared {
-			if item.rpc != nil {
-				item.rpc.Close()
-			}
+	for _, spec := range c.dynamicEVMSpecs(blockchains) {
+		if err := c.admitDynamic(ctx, d, spec); err != nil {
+			c.leaveOutDynamic(spec.chainID, err)
 		}
-	}
-	for _, spec := range specs {
-		rpcClient, err := eth_client.NewRestrictedEthereumClient(
-			spec.rpcURL, spec.rps, spec.allowPrivate,
-		)
-		if err != nil {
-			closePrepared()
-			return fmt.Errorf("create dynamic EVM node client for %s: %w", spec.blockchainID, err)
-		}
-		prepared = append(prepared, preparedDynamicEVM{runtime: spec, rpc: rpcClient})
-	}
-	for index := range prepared {
-		item := &prepared[index]
-		admissionTimeout := d.DynamicEVMAdmissionTimeout
-		if admissionTimeout <= 0 {
-			admissionTimeout = 15 * time.Second
-		}
-		preflightCtx, cancel := context.WithTimeout(ctx, admissionTimeout)
-		err := runtimeconfig.VerifyRPCChainID(preflightCtx, item.rpc, item.runtime.chainID)
-		cancel()
-		if err != nil {
-			// Before any custody write: only this network is left out.
-			item.rpc.Close()
-			item.rpc = nil
-			c.dropNetwork(item.runtime.chainID, fmt.Errorf("verify dynamic EVM node identity for %s: %w",
-				item.runtime.blockchainID, &dynamicNodeAdmissionError{cause: err}))
-			continue
-		}
-		ethClient := ethereum.NewEthereum(item.rpc, item.runtime.chainID)
-		generator := wallet.NewBIP44KeyGenerator(item.runtime.signer.mnemonic, item.runtime.signer.passphrase)
-		item.manager = evm_wallet.NewWalletManager(
-			generator, ethClient, d.Repos, item.runtime.blockchainID, item.runtime.slip44,
-		)
-		// Derive before Init so a malformed signer fails before wallet metadata is written.
-		mainWallet, err := item.manager.GetMainWallet()
-		if err != nil {
-			closePrepared()
-			return fmt.Errorf("derive dynamic EVM main wallet for %s: %w", item.runtime.blockchainID, err)
-		}
-		item.mainAddress = mainWallet.GetAddress().String()
-		item.mainDerivationPath = generator.GetDerivationPath(item.runtime.slip44, 0, 0, 0)
-		// Composed here while the secret is in scope: the publish loop drops the mnemonic.
-		sweepResolver, err := newRegistryEVMSweepSourceSignerResolver(
-			item.manager, generator, item.runtime.chainID, item.runtime.slip44)
-		if err != nil {
-			closePrepared()
-			return fmt.Errorf(
-				"compose dynamic EVM sweep signer for %s: %w", item.runtime.blockchainID, err)
-		}
-		item.sweepResolver = sweepResolver
-	}
-	prepared = slices.DeleteFunc(prepared, func(item preparedDynamicEVM) bool { return item.rpc == nil })
-	if err := admitDynamicSignerBindings(ctx, d.DB, c.cfg.Mode, prepared); err != nil {
-		closePrepared()
-		return err
-	}
-	for index := range prepared {
-		if err := prepared[index].manager.Init(); err != nil {
-			closePrepared()
-			return fmt.Errorf("initialize dynamic EVM wallet manager for %s: %w", prepared[index].runtime.blockchainID, err)
-		}
-	}
-	// Publish only after every admitted network has passed every check: all or nothing.
-	for _, item := range prepared {
-		if err := c.registry.RegisterEVMManager(item.runtime.chainID, item.manager); err != nil {
-			closePrepared()
-			return fmt.Errorf("register dynamic EVM wallet manager for %s: %w", item.runtime.blockchainID, err)
-		}
-		c.canonicalRPC[item.runtime.chainID] = item.rpc
-		c.dynamicIndexer[item.runtime.chainID] = item.runtime.indexer
-		// Retain only non-secret provenance: no mnemonics, passphrases or credential-bearing RPC URLs.
-		c.dynamicRuntime[item.runtime.chainID] = dynamicEVMRuntime{
-			blockchainID:   item.runtime.blockchainID,
-			chainID:        item.runtime.chainID,
-			provider:       item.runtime.provider,
-			nativeDecimals: item.runtime.nativeDecimals,
-			slip44:         item.runtime.slip44,
-		}
-		c.dynamicSweepResolver[item.runtime.chainID] = item.sweepResolver
 	}
 	return nil
+}
+
+// Publishes a network only after it passed every check; a failure leaves out that network alone.
+func (c *evmChain) admitDynamic(ctx context.Context, d Deps, spec dynamicEVMRuntime) error {
+	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.rpcURL, spec.rps, spec.allowPrivate)
+	if err != nil {
+		return fmt.Errorf("create dynamic EVM node client for %s: %w", spec.blockchainID, err)
+	}
+	published := false
+	defer func() {
+		if !published {
+			rpcClient.Close()
+		}
+	}()
+	admissionTimeout := d.DynamicEVMAdmissionTimeout
+	if admissionTimeout <= 0 {
+		admissionTimeout = 15 * time.Second
+	}
+	preflightCtx, cancel := context.WithTimeout(ctx, admissionTimeout)
+	err = runtimeconfig.VerifyRPCChainID(preflightCtx, rpcClient, spec.chainID)
+	cancel()
+	if err != nil {
+		// Before any custody write.
+		return fmt.Errorf("verify dynamic EVM node identity for %s: %w",
+			spec.blockchainID, &dynamicNodeAdmissionError{cause: err})
+	}
+	generator := wallet.NewBIP44KeyGenerator(spec.signer.mnemonic, spec.signer.passphrase)
+	manager := evm_wallet.NewWalletManager(
+		generator, ethereum.NewEthereum(rpcClient, spec.chainID), d.Repos, spec.blockchainID, spec.slip44,
+	)
+	// Derive before Init so a malformed signer fails before wallet metadata is written.
+	mainWallet, err := manager.GetMainWallet()
+	if err != nil {
+		return fmt.Errorf("derive dynamic EVM main wallet for %s: %w", spec.blockchainID, err)
+	}
+	// Composed here while the secret is in scope: the published runtime keeps no mnemonic.
+	sweepResolver, err := newRegistryEVMSweepSourceSignerResolver(manager, generator, spec.chainID, spec.slip44)
+	if err != nil {
+		return fmt.Errorf("compose dynamic EVM sweep signer for %s: %w", spec.blockchainID, err)
+	}
+	if err := admitDynamicSignerBindings(ctx, d.DB, c.cfg.Mode, []preparedDynamicEVM{{
+		runtime:            spec,
+		mainAddress:        mainWallet.GetAddress().String(),
+		mainDerivationPath: generator.GetDerivationPath(spec.slip44, 0, 0, 0),
+	}}); err != nil {
+		return err
+	}
+	if err := manager.Init(); err != nil {
+		return fmt.Errorf("initialize dynamic EVM wallet manager for %s: %w", spec.blockchainID, err)
+	}
+	if err := c.registry.RegisterEVMManager(spec.chainID, manager); err != nil {
+		return fmt.Errorf("register dynamic EVM wallet manager for %s: %w", spec.blockchainID, err)
+	}
+	published = true
+	c.canonicalRPC[spec.chainID] = rpcClient
+	c.dynamicIndexer[spec.chainID] = spec.indexer
+	// Retain only non-secret provenance: no mnemonics, passphrases or credential-bearing RPC URLs.
+	c.dynamicRuntime[spec.chainID] = dynamicEVMRuntime{
+		blockchainID:   spec.blockchainID,
+		chainID:        spec.chainID,
+		provider:       spec.provider,
+		nativeDecimals: spec.nativeDecimals,
+		slip44:         spec.slip44,
+	}
+	c.dynamicSweepResolver[spec.chainID] = sweepResolver
+	return nil
+}
+
+// Never registered, so the registry is untouched: a row naming a built-in's chain ID must not remove it.
+func (c *evmChain) leaveOutDynamic(chainID int64, err error) {
+	if chainID <= 0 {
+		err = fmt.Errorf("dynamic EVM network: %w", err)
+		c.networkFailures = append(c.networkFailures, err)
+		applog.L().Error("EVM network left out; the others continue", "error", err)
+		return
+	}
+	c.reportLeftOut(chainID, err)
+	if _, registered := c.registry.GetEVMManagers()[chainID]; !registered &&
+		!slices.Contains(c.droppedChainIDs, chainID) {
+		// Its operator policy stays accepted, as for any network left out.
+		c.droppedChainIDs = append(c.droppedChainIDs, chainID)
+	}
+}
+
+// The console stages every dynamic row as code evm-<chain id>, so a row with unreadable metadata is still named.
+func dynamicRowChainID(blockchain *models.Blockchain) int64 {
+	if blockchain == nil {
+		return 0
+	}
+	digits, found := strings.CutPrefix(blockchain.Chain.Code, "evm-")
+	if !found {
+		return 0
+	}
+	chainID, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || chainID <= 0 {
+		return 0
+	}
+	return chainID
 }
 
 type dynamicNodeAdmissionError struct{ cause error }
@@ -300,7 +316,8 @@ func validateWalletNamespace(
 	return nil
 }
 
-func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) ([]dynamicEVMRuntime, error) {
+// A row that fails its metadata or profile admission is left out; the rest are returned.
+func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) []dynamicEVMRuntime {
 	profiles := c.deps.DynamicEVMProfiles
 	existing := c.registry.GetEVMManagers()
 	seenChainIDs := make(map[int64]struct{}, len(existing)+len(blockchains))
@@ -323,20 +340,22 @@ func (c *evmChain) dynamicEVMSpecs(blockchains []*models.Blockchain) ([]dynamicE
 	out := make([]dynamicEVMRuntime, 0, len(sorted))
 	for _, blockchain := range sorted {
 		spec, err := c.decodeDynamicEVMSpec(blockchain, profiles)
+		if err == nil {
+			if _, duplicate := seenChainIDs[spec.chainID]; duplicate {
+				err = fmt.Errorf("dynamic EVM chain ID %d collides with another enabled EVM network", spec.chainID)
+			} else if _, duplicate := seenBlockchainIDs[spec.blockchainID]; duplicate {
+				err = fmt.Errorf("dynamic EVM blockchain %s is duplicated", spec.blockchainID)
+			}
+		}
 		if err != nil {
-			return nil, err
-		}
-		if _, duplicate := seenChainIDs[spec.chainID]; duplicate {
-			return nil, fmt.Errorf("dynamic EVM chain ID %d collides with another enabled EVM network", spec.chainID)
-		}
-		if _, duplicate := seenBlockchainIDs[spec.blockchainID]; duplicate {
-			return nil, fmt.Errorf("dynamic EVM blockchain %s is duplicated", spec.blockchainID)
+			c.leaveOutDynamic(dynamicRowChainID(blockchain), err)
+			continue
 		}
 		seenChainIDs[spec.chainID] = struct{}{}
 		seenBlockchainIDs[spec.blockchainID] = struct{}{}
 		out = append(out, spec)
 	}
-	return out, nil
+	return out
 }
 
 // The row names profile IDs only; node URLs, secrets and API-key envs come from the profile JSON.

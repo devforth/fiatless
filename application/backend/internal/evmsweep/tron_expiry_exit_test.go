@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	chaintron "fiatless/internal/chainsync/tron"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -101,6 +102,45 @@ func TestALandedTronLegIsAdoptedNotExpired(t *testing.T) {
 	requireLeg(t, f.core(), "broadcast", "active")
 }
 
+// A block past the expiration proves nothing while the scanner could still rewind it: the bytes could land on the new branch.
+func TestATronExpiryWaitsUntilItsBlockIsBelowTheRewindDepth(t *testing.T) {
+	f := newTronSweepFixture(t)
+	f.sendAmbiguously(t)
+	executionID := f.tronExecution(t)
+
+	f.commitTronBlock(t, "1 millisecond")
+	f.buryTronChain(t, chaintron.AbsenceProofDepth-1)
+	runLaneTask(t, f.laneTasks(), "expiry")
+	requireLeg(t, f.core(), "reconciliation_required", "active")
+	requireSweepRefusal(t, f.expireDirectly(executionID), "55000", "expiration the scanner has not passed")
+
+	f.buryTronChain(t, 1)
+	runLaneTask(t, f.laneTasks(), "expiry")
+	requireLeg(t, f.core(), "expired_unsent", "released")
+}
+
+// A halted or fenced scanner may be about to orphan the very block the proof reads.
+func TestAnUnhealthyTronScannerProvesNoExpiry(t *testing.T) {
+	for _, state := range testutil.UnhealthyCheckpoints {
+		t.Run(state.Name, func(t *testing.T) {
+			f := newTronSweepFixture(t)
+			f.sendAmbiguously(t)
+			executionID := f.tronExecution(t)
+			f.advanceTronChain(t, "1 millisecond")
+			testutil.SetCheckpoint(t, f.db, f.blockchainID, TronProfile.CheckpointStream, state.Set)
+
+			runLaneTask(t, f.laneTasks(), "expiry")
+			requireLeg(t, f.core(), "reconciliation_required", "active")
+			requireSweepRefusal(t, f.expireDirectly(executionID), "55000", "expiration the scanner has not passed")
+
+			// The control: the scanner's next successful step makes the same chain a proof.
+			f.buryTronChain(t, 1)
+			runLaneTask(t, f.laneTasks(), "expiry")
+			requireLeg(t, f.core(), "expired_unsent", "released")
+		})
+	}
+}
+
 func (f *tronSweepFixture) tronExecution(t *testing.T) uuid.UUID {
 	t.Helper()
 	return uuid.MustParse(f.text(t, `
@@ -113,13 +153,19 @@ func (f *tronSweepFixture) expireDirectly(executionID uuid.UUID) error {
 		 WHERE id = ?`, executionID).Error
 }
 
-// advanceTronChain commits the next block, stamped at the sidecar's expiration plus offset, as the scanner does.
+// advanceTronChain commits a block stamped at the sidecar's expiration plus offset, then buries it past the rewind depth.
 func (f *tronSweepFixture) advanceTronChain(t *testing.T, offset string) {
+	t.Helper()
+	f.commitTronBlock(t, offset)
+	f.buryTronChain(t, chaintron.AbsenceProofDepth)
+}
+
+// commitTronBlock commits the next block, stamped at the sidecar's expiration plus offset, as the scanner does.
+func (f *tronSweepFixture) commitTronBlock(t *testing.T, offset string) {
 	t.Helper()
 	position := f.scalar(t, `
 		SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?
 	`, f.blockchainID, TronProfile.CheckpointStream)
-	blockID := uuid.New()
 	blockHash := f.seed.blockHash(t, fmt.Sprintf("%02x", 0x40+position%64))
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (
@@ -128,14 +174,11 @@ func (f *tronSweepFixture) advanceTronChain(t *testing.T, offset string) {
 		) SELECT ?, ?, ?, ?, ?, sidecar.expiration + CAST(? AS interval),
 		         'canonical', 'finalized', now(), now()
 		    FROM tron_sweep_transaction_intents AS sidecar WHERE sidecar.blockchain_id = ?`,
-		blockID, f.blockchainID, position, blockHash, f.seed.blockHash(t, "3c"), offset, f.blockchainID)
-	testutil.MustExec(t, f.db, `
-		UPDATE chain_sync_checkpoints
-		   SET version = version + 1, next_position = ?, last_block_id = ?,
-		       last_block_hash = ?, observed_position = ?, observed_hash = ?,
-		       node_heads_observed_at = now(), last_successful_scan_at = now(),
-		       updated_at = now()
-		 WHERE blockchain_id = ? AND stream = ?`,
-		position+1, blockID, blockHash, position, blockHash,
-		f.blockchainID, TronProfile.CheckpointStream)
+		uuid.New(), f.blockchainID, position, blockHash, f.seed.blockHash(t, "3c"), offset, f.blockchainID)
+	testutil.MoveCheckpoint(t, f.db, f.blockchainID, TronProfile.CheckpointStream, position)
+}
+
+func (f *tronSweepFixture) buryTronChain(t *testing.T, blocks int64) {
+	t.Helper()
+	testutil.BuryCheckpointBlock(t, f.db, f.blockchainID, TronProfile.CheckpointStream, blocks)
 }

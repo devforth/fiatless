@@ -63,6 +63,33 @@ type fakeSweepWorkerStore struct {
 	rebroadcastPendingCalled int
 	rebroadcastRawCalled     int
 	rebroadcastRawErr        error
+
+	adoptCalls int
+	adoptErr   error
+}
+
+func (store *fakeSweepWorkerStore) AdoptLandedSweep(
+	context.Context, string, time.Duration, []uuid.UUID,
+) (uuid.UUID, error) {
+	store.adoptCalls++
+	if store.adoptErr != nil {
+		return uuid.Nil, store.adoptErr
+	}
+	return uuid.Nil, ErrNoLandedSweep
+}
+
+func (store *fakeSweepWorkerStore) broadcastLegsNotLanded(
+	context.Context, []uuid.UUID, time.Duration,
+) ([]broadcastLegCheck, error) {
+	return nil, nil
+}
+
+func (store *fakeSweepWorkerStore) flagLeg(context.Context, broadcastLegCheck, string, string) error {
+	return nil
+}
+
+func (store *fakeSweepWorkerStore) closeLandedLegFlags(context.Context, string, []uuid.UUID) error {
+	return nil
 }
 
 func (store *fakeSweepWorkerStore) ClaimPreparation(
@@ -335,6 +362,9 @@ func (node *fakeSweepWorkerNode) HeaderByNumber(
 		if node.headErr != nil {
 			return nil, node.headErr
 		}
+		if node.head == nil {
+			return nil, nil
+		}
 		return types.CopyHeader(node.head), nil
 	}
 	node.referenceCalls++
@@ -409,6 +439,11 @@ func (node *fakeSweepWorkerNode) SendRawTransaction(
 
 func (*fakeSweepWorkerNode) String() string {
 	return "https://operator:mnemonic-secret@rpc.invalid"
+}
+
+// The canonical nonce read is not a unit-test concern: these tests hold no broadcast leg.
+func (node *fakeSweepWorkerNode) CallContext(context.Context, any, string, ...any) error {
+	return errors.New("fake sweep worker node has no raw RPC")
 }
 
 func (node *fakeSweepWorkerNode) order() []string {
@@ -867,8 +902,9 @@ func TestSweepWorkerReconciliationRebroadcastsOnlyOnExactNonce(t *testing.T) {
 		!bytes.Equal(fixture.node.sends[0], fixture.wire) {
 		t.Fatal("exact nonce did not rebroadcast exact immutable bytes once")
 	}
+	// The head is read so an underpriced rebroadcast is never authorized.
 	if got := strings.Join(fixture.node.order(), ","); got !=
-		"chain_id,lookup,pending_nonce,chain_id,pending_nonce,send" {
+		"chain_id,lookup,pending_nonce,head,chain_id,pending_nonce,send" {
 		t.Fatalf("reconciliation provider call order = %s", got)
 	}
 }
@@ -898,6 +934,8 @@ func TestSweepWorkerReconciliationPreliminaryNonceDriftNeverAuthorizesSend(
 			fixture.enableReconciliation(
 				testCase.nonce(fixture.prepared.Nonce),
 			)
+			// A drifted nonce is never resent, so the head is not asked.
+			fixture.node.headErr = errors.New("secret head error")
 
 			if err := fixture.worker.ReconcileNext(t.Context()); err != nil {
 				t.Fatalf("ReconcileNext() error = %v", err)
@@ -1005,6 +1043,22 @@ func TestSweepWorkerReconciliationReadFailuresRetryWithoutSend(t *testing.T) {
 			mutate: func(node *fakeSweepWorkerNode) {
 				node.lookupErr = ethereum.NotFound
 				node.nonceErr = errors.New("secret pending nonce error")
+			},
+			wantCode: sweepReconciliationLookupFailedCode,
+		},
+		{
+			name: "not-found head read error",
+			mutate: func(node *fakeSweepWorkerNode) {
+				node.lookupErr = ethereum.NotFound
+				node.headErr = errors.New("secret head error")
+			},
+			wantCode: sweepReconciliationLookupFailedCode,
+		},
+		{
+			name: "not-found head missing",
+			mutate: func(node *fakeSweepWorkerNode) {
+				node.lookupErr = ethereum.NotFound
+				node.head = nil
 			},
 			wantCode: sweepReconciliationLookupFailedCode,
 		},

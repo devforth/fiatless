@@ -100,7 +100,7 @@ func TestARejectedPayoutTheLedgerNoLongerCoversKeepsItsHoldsUntilItsSendIsProvab
 			t.Fatalf("while the send could land = %s, want queued/2/-/insufficient_balance/2/1", got)
 		}
 
-		f.ingestThrough(t, 1020)
+		f.ingestThrough(t, closedAfter(1020))
 		f.due(t, f.withdrawalID)
 		if err := worker.ProcessNext(context.Background()); err != nil {
 			t.Fatalf("a re-sign once the send is provably absent: %v", err)

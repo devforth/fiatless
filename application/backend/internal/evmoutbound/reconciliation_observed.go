@@ -49,29 +49,39 @@ func (s *Store) ResolveObservedReconciliation(
 			if !liveReconciliationRebroadcastLease(state.caseRow, lease) {
 				return ErrReconciliationLeaseLost
 			}
-			if !readyObservedReconciliation(state) {
-				return ErrObservedReconciliationConflict
-			}
 		default:
 			return ErrObservedReconciliationConflict
 		}
-
-		now, err := dbclock.Wall(tx)
-		if err != nil {
-			return err
-		}
-		if err := markObservedReconciliationNonce(tx, state, now); err != nil {
-			return err
-		}
-		if err := markObservedReconciliationWithdrawal(tx, state, now); err != nil {
-			return err
-		}
-		if err := resolveObservedReconciliationCase(tx, lease, now); err != nil {
-			return err
-		}
-		return appendObservedReconciliationEvent(tx, state, now)
+		return applyObservedReconciliation(tx, state, func(now time.Time) error {
+			return resolveObservedReconciliationCase(tx, lease, now)
+		})
 	})
 	return normalizeObservedReconciliationError(err)
+}
+
+// The payout and its nonce go to broadcast on the exact signed hash; resolveCase closes the case.
+func applyObservedReconciliation(
+	tx *gorm.DB,
+	state observedReconciliationState,
+	resolveCase func(time.Time) error,
+) error {
+	if !readyObservedReconciliation(state) {
+		return ErrObservedReconciliationConflict
+	}
+	now, err := dbclock.Wall(tx)
+	if err != nil {
+		return err
+	}
+	if err := markObservedReconciliationNonce(tx, state, now); err != nil {
+		return err
+	}
+	if err := markObservedReconciliationWithdrawal(tx, state, now); err != nil {
+		return err
+	}
+	if err := resolveCase(now); err != nil {
+		return err
+	}
+	return appendObservedReconciliationEvent(tx, state, now)
 }
 
 func lockObservedReconciliationState(

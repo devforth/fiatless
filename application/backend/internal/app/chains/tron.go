@@ -385,17 +385,17 @@ func (c *tronChain) nodeAddress() string {
 	return "grpc.nile.trongrid.io:50051"
 }
 
-// java-tron serves WalletSolidity on 50061 unless configured; TronGrid's mainnet serves it on 50052.
+// java-tron serves WalletSolidity on 50061 unless configured; TronGrid's mainnet host serves it on 50052.
 func (c *tronChain) solidityNodeAddress() string {
 	if c.cfg.SolidityNodeAddress != "" {
 		return c.cfg.SolidityNodeAddress
 	}
-	if c.cfg.NodeAddress == "" && c.network() == models.TronMainnet {
-		return "grpc.trongrid.io:50052"
-	}
 	host, _, err := net.SplitHostPort(c.nodeAddress())
 	if err != nil {
 		host = c.nodeAddress()
+	}
+	if strings.EqualFold(host, "grpc.trongrid.io") {
+		return net.JoinHostPort(host, "50052")
 	}
 	return net.JoinHostPort(host, "50061")
 }

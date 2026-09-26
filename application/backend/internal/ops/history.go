@@ -10,9 +10,13 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	historyevm "fiatless/internal/historybackfill/evm"
 )
 
 var ErrHistoryNotFailed = errors.New("wallet history is not in the failed state")
+
+var ErrHistoryNeverFresh = errors.New("the address failed the freshness check, so no walk can certify it")
 
 type HistoryNetworkStatus struct {
 	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
@@ -190,6 +194,11 @@ func ResumeWalletHistory(
 		}
 		if current.SyncStatus != "failed" {
 			return fmt.Errorf("%w: it is %s", ErrHistoryNotFailed, current.SyncStatus)
+		}
+		// Owner rule: an address that failed the freshness check is never treated as fresh; the Count covers it.
+		switch code := derefString(current.FailureCode); code {
+		case historyevm.NodeStateNonceNonzeroCode, historyevm.NodeStateCodePresentCode:
+			return fmt.Errorf("%w (%s)", ErrHistoryNeverFresh, code)
 		}
 
 		// Every failure column clears together: the CHECK ties the status to which of them are populated.

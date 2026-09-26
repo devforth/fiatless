@@ -84,28 +84,33 @@ func TestADeadDynamicEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
 	}
 }
 
-// The four rows the console's Add EVM Chain door stages.
 func stageDynamicEVMNetwork(t *testing.T, db *gorm.DB, chainID int64) {
 	t.Helper()
-	code := fmt.Sprintf("evm-%d", chainID)
-	coinID := constants.DeriveCoinID(code + "-native")
-	chainRowID := constants.DeriveChainID(code)
-	blockchainID := constants.DeriveBlockchainID(code)
-	encoded, err := json.Marshal(runtimeconfig.DynamicEVMMetaV1{
+	stageDynamicEVMNetworkWith(t, db, runtimeconfig.DynamicEVMMetaV1{
 		SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion, Environment: "testnet",
 		ChainID: chainID, SignerProfile: "app-signer", NodeProfile: "app-node",
 		IndexerProfile: "app-indexer", Slip44: 60, NativeDecimals: 18,
 	})
+}
+
+// The four rows the console's Add EVM Chain door stages.
+func stageDynamicEVMNetworkWith(t *testing.T, db *gorm.DB, meta runtimeconfig.DynamicEVMMetaV1) {
+	t.Helper()
+	code := fmt.Sprintf("evm-%d", meta.ChainID)
+	coinID := constants.DeriveCoinID(code + "-native")
+	chainRowID := constants.DeriveChainID(code)
+	blockchainID := constants.DeriveBlockchainID(code)
+	encoded, err := json.Marshal(meta)
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta := datatypes.JSON(encoded)
+	stored := datatypes.JSON(encoded)
 	for _, row := range []any{
 		&models.Coin{ID: coinID, Code: code + "-native", Name: code, Symbol: "DYN", IsActive: true},
 		&models.Chain{ID: chainRowID, Code: code, Name: code, Symbol: "DYN",
 			NativeCoinID: &coinID, IsActive: true},
 		&models.Blockchain{ID: blockchainID, ChainID: chainRowID, Name: code, Symbol: "DYN",
-			Network: "EVM", Meta: &meta},
+			Network: "EVM", Meta: &stored},
 		&models.Token{ID: constants.DeriveTokenID(blockchainID, ""), CoinID: coinID,
 			Name: code, Symbol: "DYN", Type: models.TokenTypeNative, Decimals: 18,
 			BlockchainID: blockchainID},

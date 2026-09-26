@@ -34,6 +34,7 @@ const (
 	reconciliationSendFailedCode            = "reconciliation_send_failed"
 	reconciliationAcceptanceUnknownCode     = "reconciliation_acceptance_unknown"
 	reconciliationInterruptedAfterStartCode = "reconciliation_interrupted_after_start"
+	reconciliationFeeBelowBaseCode          = "reconciliation_max_fee_below_base_fee"
 )
 
 type NodeRPC interface {
@@ -45,6 +46,8 @@ type NodeRPC interface {
 	TransactionByHash(ctx context.Context, hash common.Hash) (*types.Transaction, bool, error)
 	SendRawTransaction(ctx context.Context, wire []byte) (common.Hash, error)
 	BalanceAtCanonicalHash(ctx context.Context, account common.Address, blockHash common.Hash) (*big.Int, error)
+	// The nonce at a canonical block, by hash: an evicted send is told from a spent nonce only there.
+	CallContext(ctx context.Context, result any, method string, args ...any) error
 	ERC20BalanceAtCanonicalHash(
 		ctx context.Context, account, contract common.Address, blockHash common.Hash,
 	) (*big.Int, error)
@@ -219,9 +222,23 @@ func (w *Worker) RecoverExpired(ctx context.Context) error {
 	return w.store.RecoverExpiredUnsignedClaimForNetworks(ctx, w.owner, w.networkIDs)
 }
 
+// The scanner's record first: it answers a case the node cannot, and one already escalated.
+func (w *Worker) ReconcileNext(ctx context.Context) error {
+	_, adoptErr := w.store.AdoptLandedWithdrawal(ctx, w.owner, w.leaseDuration, w.networkIDs)
+	if adoptErr == nil {
+		return nil
+	}
+	if errors.Is(adoptErr, ErrNothingLanded) {
+		adoptErr = nil
+	}
+	// A case adoption refuses must not starve the rest of the network's reconciliation.
+	return errors.Join(adoptErr, w.store.closeLandedPayoutFlags(ctx, w.owner, w.networkIDs),
+		w.reconcileClaimed(ctx), w.rebroadcastEvictedPayouts(ctx))
+}
+
 // Never rebuilds the transaction. A missing hash may only be rebroadcast byte-exact,
 // and only after the account nonce proves it has not advanced past the transaction's.
-func (w *Worker) ReconcileNext(ctx context.Context) error {
+func (w *Worker) reconcileClaimed(ctx context.Context) error {
 	lease, err := w.store.ClaimReconciliationForNetworks(
 		ctx, w.owner, w.leaseDuration, w.networkIDs,
 	)
@@ -264,12 +281,22 @@ func (w *Worker) ReconcileNext(ctx context.Context) error {
 	}
 
 	pendingNonce, nonceErr := network.Node.PendingNonceAt(observationContext, sender)
-	cancelObservation()
 	if nonceErr != nil {
+		cancelObservation()
 		return w.retryReconciliation(ctx, lease, reconciliationNonceLookupFailedCode)
 	}
 	if pendingNonce > signed.Nonce() {
+		cancelObservation()
 		return w.retryReconciliation(ctx, lease, reconciliationNonceAdvancedCode)
+	}
+	head, headErr := network.Node.HeaderByNumber(observationContext, nil)
+	cancelObservation()
+	if headErr != nil || head == nil {
+		return w.retryReconciliation(ctx, lease, reconciliationLookupFailedCode)
+	}
+	// Bytes no block will take are not sent; the retries that run out raise attention.
+	if head.BaseFee != nil && signed.GasFeeCap().Cmp(head.BaseFee) < 0 {
+		return w.retryReconciliation(ctx, lease, reconciliationFeeBelowBaseCode)
 	}
 
 	lease, err = w.store.RenewReconciliation(ctx, lease, w.leaseDuration)

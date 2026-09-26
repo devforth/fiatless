@@ -194,14 +194,15 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 		return false, err
 	}
 
+	// Every step of a built-in network is its own (node, key, custody), so a failure leaves out only it.
 	if c.cfg.EthereumMnemonic != "" {
-		if err := c.addEthereum(d); err != nil && !c.leftOut(getEVMChainID(c.ethNetwork()), err) {
-			return false, err
+		if err := c.addEthereum(d); err != nil {
+			c.dropNetwork(getEVMChainID(c.ethNetwork()), err)
 		}
 	}
 	if c.cfg.BSCMnemonic != "" {
-		if err := c.addBSC(d); err != nil && !c.leftOut(getBSCChainID(c.bscNetwork()), err) {
-			return false, err
+		if err := c.addBSC(d); err != nil {
+			c.dropNetwork(getBSCChainID(c.bscNetwork()), err)
 		}
 	}
 	if err := c.addDynamic(d); err != nil {
@@ -214,24 +215,18 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	return c.registry.HasEVMManagers(), nil
 }
 
-// Only a node that fails admission leaves its network out; any other error stays the chain's.
-func (c *evmChain) leftOut(chainID int64, err error) bool {
-	var unadmitted *builtinEVMNodeAdmissionError
-	if !errors.As(err, &unadmitted) {
-		return false
-	}
-	c.dropNetwork(chainID, err)
-	return true
-}
-
 // Leaves one network out of this process and reports it; the others compose without it.
 func (c *evmChain) dropNetwork(chainID int64, err error) {
-	err = fmt.Errorf("network eip155:%d: %w", chainID, err)
-	c.networkFailures = append(c.networkFailures, err)
+	c.reportLeftOut(chainID, err)
 	c.droppedChainIDs = append(c.droppedChainIDs, chainID)
-	applog.L().Error("EVM network left out; the others continue", "error", err)
 	// Every consumer reads the registry, so this is what takes the network out.
 	c.registry.RemoveEVMManager(chainID)
+}
+
+func (c *evmChain) reportLeftOut(chainID int64, err error) {
+	err = fmt.Errorf("network eip155:%d: %w", chainID, err)
+	c.networkFailures = append(c.networkFailures, err)
+	applog.L().Error("EVM network left out; the others continue", "error", err)
 }
 
 func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
@@ -346,7 +341,7 @@ func (c *evmChain) Provision(ctx context.Context) error {
 			return fmt.Errorf("seed canonical EVM config: %w", err)
 		}
 	}
-	if err := c.validateDynamicNativeDecimals(ctx); err != nil {
+	if networks, err = c.validateDynamicNativeDecimals(ctx, networks); err != nil {
 		return fmt.Errorf("validate dynamic EVM native decimals: %w", err)
 	}
 	bundle, networks, err := c.provisionBundle(ctx, networks)
@@ -765,19 +760,29 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 	managers := c.registry.GetEVMManagers()
 	networks := make([]evmruntime.Network, 0, len(managers))
+	// Each network's own indexer key and verifier: a failure leaves out that network alone.
 	for chainID, manager := range managers {
 		node, ok := c.canonicalRPC[chainID]
 		if !ok || node == nil {
-			return nil, fmt.Errorf("canonical EVM chain %d has no raw node client", chainID)
+			c.dropNetwork(chainID, errors.New("no raw node client"))
+			continue
 		}
-		history, err := c.canonicalEtherscanClient(chainID)
-		if err != nil {
-			return nil, err
+		var history historyevm.Client = historyevm.NoIndexer{}
+		var boundary historyevm.BoundaryBlockClient
+		// node_state never asks an indexer, so it needs no Etherscan key.
+		if strings.TrimSpace(c.cfg.CanonicalTerminalVerifier) != historyevm.TerminalVerifierNodeState {
+			client, err := c.canonicalEtherscanClient(chainID)
+			if err != nil {
+				c.dropNetwork(chainID, err)
+				continue
+			}
+			history, boundary = client, client
 		}
 		verifier, err := selectCanonicalTerminalVerifier(
-			c.cfg.CanonicalTerminalVerifier, history, c.cfg.Mode)
+			c.cfg.CanonicalTerminalVerifier, boundary, node, c.deps.DB, c.cfg.Mode)
 		if err != nil {
-			return nil, fmt.Errorf("canonical EVM chain %d: %w", chainID, err)
+			c.dropNetwork(chainID, err)
+			continue
 		}
 		networks = append(networks, evmruntime.Network{
 			BlockchainID:     manager.GetBlockchainID(),
@@ -789,7 +794,7 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 		})
 	}
 	if len(networks) == 0 {
-		return nil, errors.New("canonical EVM mode is enabled but no EVM network is configured")
+		return nil, errNoEVMNetworkRemains
 	}
 	return networks, nil
 }
@@ -860,11 +865,15 @@ func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, e
 }
 
 func selectCanonicalTerminalVerifier(
-	kind string, client historyevm.BoundaryBlockClient, mode config.Mode,
+	kind string, client historyevm.BoundaryBlockClient, node historyevm.NodeStateReader,
+	db *gorm.DB, mode config.Mode,
 ) (historyevm.TerminalVerifier, error) {
 	switch strings.TrimSpace(kind) {
 	case "":
 		return nil, errors.New("EVM_CANONICAL_ENABLED requires an explicit EVM_CANONICAL_TERMINAL_VERIFIER; refusing to mark history terminal without an operator-approved verifier")
+	case historyevm.TerminalVerifierNodeState:
+		// Reads the wallet's own state from this network's node, so it certifies on mainnet too.
+		return historyevm.NewNodeStateVerifier(db, node)
 	case "provider_boundary_block":
 		// Mainnet: nothing re-runs a completed wallet, so an unproven completion would miss a deposit forever.
 		if mode == config.ModeMainnet {
