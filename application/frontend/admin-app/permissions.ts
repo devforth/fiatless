@@ -62,6 +62,12 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "withdrawals.fail_consumed_nonce",
+    label: "Fail a payout whose nonce was taken",
+    description: "Ends an EVM payout another transaction replaced on chain; its amount and fee become available again.",
+    risk: "high",
+  },
+  {
     door: "sweeps.run",
     label: "Run a sweep",
     description: "Opens a consolidation session, or gates an asset for sweeping.",

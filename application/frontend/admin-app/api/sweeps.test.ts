@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit } from "./sweeps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
+import { showsSweepCases, sweepCaseLine } from "../custom/sweeps.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -93,12 +94,13 @@ async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>): Promise<
   }
 }
 
-test("the sweep routes are exactly four, all under the console prefix", () => {
+test("the sweep routes are exactly five, all under the console prefix", () => {
   const { routes } = harness();
   assert.deepEqual(
     [...routes.keys()].sort(),
     [
       `GET ${CONSOLE_API_BASE}/sweeps/assets`,
+      `GET ${CONSOLE_API_BASE}/sweeps/cases`,
       `GET ${CONSOLE_API_BASE}/sweeps/sessions`,
       `POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`,
       `POST ${CONSOLE_API_BASE}/sweeps/sessions`,
@@ -240,4 +242,87 @@ test("the audit builders name the target and never the service key", () => {
   assert.equal(policy.targetType, "chain_asset");
   assert.deepEqual(policy.after, { sweep_enabled: false, minimum_sweep_amount: null, retain_amount: null, reason: "fee spike" });
   assert.equal(sweepPolicyAudit(operator as never, ASSET, { sweep_enabled: false }).after.reason, null);
+});
+
+const CASE_READER = session("observer", ["outbound_reconciliation_cases:list"]);
+const LEG = "4c2b1a09-8f7e-4d6c-9b5a-3e2d1c0b9a88";
+const sweepCase = (reason: string, lastCode: string | null) => ({
+  id: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", network_id: NETWORK, chain_name: "Ethereum", network: "sepolia",
+  leg_id: LEG, leg_kind: "native_transfer", symbol: "ETH", reason, last_code: lastCode,
+  attention_requested_at: "2026-09-26T08:00:00Z", age_seconds: 5400,
+});
+
+async function readCases(adminUser: unknown, answer: unknown, status = 200) {
+  const h = harness();
+  const { captured, res } = response();
+  const stub = async (url: string, init?: { method?: string }) => {
+    h.fetched.push({ url, method: init?.method });
+    return new Response(JSON.stringify(answer), { status, headers: { "content-type": "application/json" } });
+  };
+  await withProxy(stub as never, () => h.routes.get(`GET ${CONSOLE_API_BASE}/sweeps/cases`)!({ adminUser, query: {} }, res));
+  return { ...captured, fetched: h.fetched, audited: h.rows };
+}
+
+test("sweep cases are for whoever reads payout cases, and nobody else", async () => {
+  for (const permissions of [[BLOCKCHAINS_SHOW, SWEEPS_RUN, "outbound_reconciliation_cases:show"], []]) {
+    const refused = await readCases(session("operator", permissions), { cases: [], total: 0 });
+    assert.equal(refused.status, 403);
+    assert.deepEqual(refused.body, { error: "Your role does not hold outbound_reconciliation_cases:list" });
+    assert.deepEqual(refused.fetched, []);
+  }
+  const read = await readCases(CASE_READER, { cases: [], total: 0 });
+  assert.equal(read.status, undefined, "answered with the default 200");
+  assert.deepEqual(read.body, { cases: [], total: 0 });
+  assert.equal(read.fetched.length, 1);
+  assert.equal(new URL(read.fetched[0].url).pathname + new URL(read.fetched[0].url).search, "/api/v1/sweeps/cases");
+  assert.equal(read.fetched[0].method, "GET");
+  assert.deepEqual(read.audited, [], "a read wrote an audit row");
+});
+
+test("a sweep case leaves the console with its listed fields only, never an address or a hash", async () => {
+  const planted = {
+    ...sweepCase("nonce_consumed_elsewhere", "nonce_consumed_elsewhere"),
+    source_address: "0x52908400098527886e0f7030069857d2e4169ee7",
+    destination_address: "0xtreasury00000000000000000000000000000000",
+    tx_hash: "0xfeedfeedfeed",
+  };
+  // The backend sends the oldest hundred; total says how many wait in all.
+  const read = await readCases(CASE_READER, { cases: [planted], total: 130, treasury: "0xtreasury" });
+  assert.deepEqual(read.body, { cases: [sweepCase("nonce_consumed_elsewhere", "nonce_consumed_elsewhere")], total: 130 });
+  assert.doesNotMatch(JSON.stringify(read.body), /0x5290|0xtreasury|0xfeed/);
+});
+
+test("a backend that cannot list the cases is a state, not rows", async () => {
+  // A refusal that happens to carry a list is still a refusal.
+  for (const [answer, status] of [[{ error: "private detail" }, 500], [{ detail: "no list" }, 200], [null, 404], [{ cases: [], total: 0 }, 503]] as const) {
+    const read = await readCases(CASE_READER, answer, status);
+    assert.equal(read.status, status === 200 ? 502 : status);
+    assert.deepEqual(read.body, { error: "Sweep cases are unavailable" });
+  }
+});
+
+test("the page reads sweep cases off mainnet only, and only for a case reader", () => {
+  assert.equal(showsSweepCases({ mode: "testnet" }, true), true);
+  assert.equal(showsSweepCases({}, true), true, "an unset mode reads as testnet, as everywhere in the console");
+  assert.equal(showsSweepCases({ mode: "mainnet" }, true), false);
+  assert.equal(showsSweepCases({ mode: " MAINNET " }, true), false);
+  assert.equal(showsSweepCases({ mode: "testnet" }, false), false);
+});
+
+test("each reason reads as words, with the last code beside it when it says more", () => {
+  const line = (reason: string, last: string | null) => sweepCaseLine(sweepCase(reason, last));
+  assert.deepEqual(line("max_fee_below_base_fee", "max_fee_below_base_fee"), {
+    leg: "Transfer · ETH", reason: "No block takes it at its signed fee", lastCode: "", waited: "1 h",
+  });
+  assert.equal(line("nonce_consumed_elsewhere", "nonce_consumed_elsewhere").reason, "Another transaction took its nonce");
+  assert.deepEqual(line("reconciliation_attempts_exhausted", "reconciliation_lookup_failed"), {
+    leg: "Transfer · ETH", reason: "Reconciliation ran out of attempts", lastCode: "Last: reconciliation lookup failed", waited: "1 h",
+  });
+  // A code nobody worded yet still shows, as words; an Object key is no wording.
+  assert.equal(line("reappearance_timed_out", null).reason, "reappearance timed out");
+  assert.equal(line("constructor", null).reason, "constructor");
+  assert.equal(sweepCaseLine({ ...sweepCase("x", null), leg_kind: "__proto__" }).leg, "  proto   · ETH");
+  assert.equal(sweepCaseLine({ ...sweepCase("x", null), leg_kind: "gas_top_up", symbol: "USDT" }).leg, "Gas top-up · USDT");
+  assert.equal(sweepCaseLine({ ...sweepCase("x", null), age_seconds: 59 }).waited, "0 min");
+  assert.equal(sweepCaseLine({ ...sweepCase("x", null), age_seconds: 3 * 86400 }).waited, "3 d");
 });

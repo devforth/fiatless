@@ -145,9 +145,10 @@ func TestTronSolidityReadsTheSolidifiedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if account.Spendable.Int64() != 2_061_889_039 || account.Staked.Int64() != 1023 ||
-		account.Since != (scan.Head{Position: 70_963_813, Hash: lastMovedID}) {
-		t.Fatalf("account = %s spendable since %+v, %s staked; want 2061889039 since the block it last moved in, "+
-			"and the 1023 our stake holds", account.Spendable, account.Since, account.Staked)
+		account.Since != (scan.Head{Position: 70_963_813, Hash: lastMovedID}) || account.Unbound != nil {
+		t.Fatalf("account = %s spendable since %+v (unbound: %v), %s staked; want 2061889039 since the block it "+
+			"last moved in, and the 1023 our stake holds", account.Spendable, account.Since, account.Unbound,
+			account.Staked)
 	}
 	balance, err := node.TRC20Balance(ctx, tronFamily.token, tronFamily.treasury)
 	if err != nil {
@@ -193,9 +194,49 @@ func TestTronSolidityReadsAMissingAccountAsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if account.Spendable.Sign() != 0 || account.Staked.Sign() != 0 || account.Since != head {
-		t.Fatalf("a missing account = %s spendable since %+v, %s staked; want nothing, at the block asked",
-			account.Spendable, account.Since, account.Staked)
+	if account.Spendable.Sign() != 0 || account.Staked.Sign() != 0 || account.Since != head || account.Unbound != nil {
+		t.Fatalf("a missing account = %s spendable since %+v (unbound: %v), %s staked; want nothing, at the block "+
+			"asked", account.Spendable, account.Since, account.Unbound, account.Staked)
+	}
+}
+
+// A node without balance history answers 0 at every block (TronGrid mainnet, 2026-09-26), and one without the API or
+// the block fails: the balance is the solidified account's, with no block to bind it.
+func TestTronSolidityReadsTheSolidifiedAccountWhereTheNodeGivesNoBalanceAtABlock(t *testing.T) {
+	head := solidifiedHead()
+	unavailable := errors.New("number: 71248822 is not found")
+	for name, tc := range map[string]struct {
+		wallet *walletSpy
+		reason string
+	}{
+		"no balance history": {
+			wallet: &walletSpy{answer: balanceSince(t, 0, int64(head.Position), head.Hash)},
+			reason: "the Tron balance at block 71248822 is 0 sun, the solidified account's 2061889039 sun",
+		},
+		"an error": {
+			wallet: &walletSpy{err: unavailable},
+			reason: "read the Tron balance at block 71248822: number: 71248822 is not found",
+		},
+	} {
+		node := &TronSolidity{
+			client: &soliditySpy{account: &core.Account{
+				Balance: 2_061_889_039, FrozenV2: []*core.Account_FreezeV2{{Amount: 4_000_000_000}},
+			}},
+			wallet: tc.wallet,
+		}
+		account, err := node.Account(context.Background(), tronFamily.treasury, head)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if account.Spendable.Int64() != 2_061_889_039 || account.Staked.Int64() != 4_000_000_000 ||
+			account.Since != (scan.Head{}) {
+			t.Fatalf("%s: account = %s spendable since %+v, %s staked; want the solidified 2061889039 at no block, "+
+				"and its 4000000000 staked", name, account.Spendable, account.Since, account.Staked)
+		}
+		if account.Unbound == nil || account.Unbound.Error() != tc.reason ||
+			tc.wallet.err != nil && !errors.Is(account.Unbound, tc.wallet.err) {
+			t.Fatalf("%s: unbound because %v, want %q", name, account.Unbound, tc.reason)
+		}
 	}
 }
 
@@ -231,18 +272,11 @@ func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 			t.Fatalf("%s: read as %+v, %v", name, got, err)
 		}
 	}
-	unavailable := errors.New("number: 71248822 is not found")
 	for name, tc := range map[string]struct {
 		at      scan.Head
 		answer  *core.AccountBalanceResponse
-		err     error
 		refusal string
 	}{
-		// java-tron without balance history answers 0 at the block asked for.
-		"no balance history": {
-			at: head, answer: balanceSince(t, 0, int64(head.Position), head.Hash),
-			refusal: "is 0 sun, the solidified account's 2061889039 sun",
-		},
 		"another balance": {
 			at: head, answer: balanceSince(t, 2_061_889_038, 70_963_813, lastMovedID),
 			refusal: "is 2061889038 sun, the solidified account's 2061889039 sun",
@@ -256,9 +290,6 @@ func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 		"a negative block number": {
 			at: head, answer: balanceSince(t, 2_061_889_039, -1, lastMovedID), refusal: "names no block",
 		},
-		"a node lacking the block": {
-			at: head, err: unavailable, refusal: "read the Tron balance at block 71248822: number: 71248822 is not found",
-		},
 		"a block with no id to ask at": {
 			at:      scan.Head{Position: head.Position, Hash: "not-hex"},
 			answer:  balanceSince(t, 2_061_889_039, 70_963_813, lastMovedID),
@@ -267,7 +298,7 @@ func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 	} {
 		node := &TronSolidity{
 			client: &soliditySpy{account: &core.Account{Balance: 2_061_889_039}},
-			wallet: &walletSpy{answer: tc.answer, err: tc.err},
+			wallet: &walletSpy{answer: tc.answer},
 		}
 		if got, err := node.Account(context.Background(), tronFamily.treasury, tc.at); err == nil ||
 			!strings.Contains(err.Error(), tc.refusal) {

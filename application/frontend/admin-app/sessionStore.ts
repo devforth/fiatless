@@ -138,7 +138,15 @@ function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): I
             response.setStatus(403);
             return { error: "Not allowed to manage sessions of this user" };
           }
-          const account = await accountNamed(adminforth().resource("admin_users"), body.userPk);
+          let account: Record<string, any> | null;
+          try {
+            account = await accountNamed(adminforth().resource("admin_users"), body.userPk);
+          } catch (error: unknown) {
+            // DB errors can name columns and roles: log the cause, answer with a state, never "no such account".
+            console.error(`sessions door: the account could not be read: ${error instanceof Error ? error.message : String(error)}`);
+            response.setStatus(503);
+            return { error: "The account could not be read." };
+          }
           if (!account) {
             response.setStatus(404);
             return { error: "No such account." };

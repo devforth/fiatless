@@ -1,4 +1,6 @@
 // Every fetch spells its absolute path so consoleRoutes.test.ts can check it sits under the cookie's /admin path.
+import { resolveDeploymentMode } from "./deploymentMode.js";
+import { minutesText } from "./homeBalances.js";
 
 export type SweepSession = {
   id: string;
@@ -104,6 +106,49 @@ export async function loadSweepAssets(
   return answerOf(
     await fetch(`/admin/api/sweeps/assets?network_id=${encodeURIComponent(networkId)}`, getJSON()),
   );
+}
+
+/** An EVM sweep case waiting for a person (GET /admin/api/sweeps/cases). */
+export type SweepCase = {
+  id: string;
+  network_id: string;
+  chain_name: string;
+  network: string | null;
+  leg_id: string;
+  leg_kind: string;
+  symbol: string;
+  reason: string;
+  last_code: string | null;
+  attention_requested_at: string;
+  age_seconds: number;
+};
+
+export async function loadSweepCases(): Promise<{ cases: SweepCase[]; total: number }> {
+  return answerOf(await fetch(`/admin/api/sweeps/cases`, getJSON()));
+}
+
+// Mainnet refuses the EVM sweep lane at startup and mounts no sweep route.
+export function showsSweepCases(routeMeta: { mode?: unknown } | null | undefined, readsCases: boolean): boolean {
+  return readsCases && resolveDeploymentMode(routeMeta) !== "mainnet";
+}
+
+const LEG_KINDS: Record<string, string> = { native_transfer: "Transfer", token_transfer: "Token transfer", gas_top_up: "Gas top-up" };
+const SWEEP_REASONS: Record<string, string> = {
+  max_fee_below_base_fee: "No block takes it at its signed fee",
+  nonce_consumed_elsewhere: "Another transaction took its nonce",
+  reconciliation_attempts_exhausted: "Reconciliation ran out of attempts",
+};
+const words = (code: unknown) => typeof code === "string" && code !== "" ? code.replaceAll("_", " ") : "not recorded";
+const worded = (table: Record<string, string>, code: string) => Object.hasOwn(table, code) ? table[code] : words(code);
+
+/** One row of the page: a code nobody has worded yet shows as words, never dropped. */
+export function sweepCaseLine(item: SweepCase) {
+  return {
+    leg: `${worded(LEG_KINDS, item.leg_kind)} · ${item.symbol}`,
+    reason: worded(SWEEP_REASONS, item.reason),
+    lastCode: item.last_code && item.last_code !== item.reason ? `Last: ${words(item.last_code)}` : "",
+    waited: minutesText(Math.floor(item.age_seconds / 60)),
+  };
 }
 
 export async function setSweepPolicy(

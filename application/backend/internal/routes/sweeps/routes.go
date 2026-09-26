@@ -41,6 +41,62 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/sweeps/sessions", apperr.Wrap(h.ListSessions))
 	router.Handle("GET /api/v1/sweeps/assets", apperr.Wrap(h.ListAssets))
 	router.Handle("POST /api/v1/sweeps/assets/{chain_asset_id}", apperr.Wrap(h.SetAssetPolicy))
+	router.Handle("GET /api/v1/sweeps/cases", apperr.Wrap(h.ListCases))
+}
+
+// An EVM sweep case waiting for a person. No address or hash: the console shows this to every case reader.
+type AttentionCase struct {
+	ID          uuid.UUID `gorm:"column:id" json:"id"`
+	NetworkID   uuid.UUID `gorm:"column:blockchain_id" json:"network_id"`
+	ChainName   string    `gorm:"column:chain_name" json:"chain_name"`
+	Network     *string   `gorm:"column:network" json:"network"`
+	LegID       uuid.UUID `gorm:"column:leg_id" json:"leg_id"`
+	LegKind     string    `gorm:"column:leg_kind" json:"leg_kind"`
+	Symbol      string    `gorm:"column:symbol" json:"symbol"`
+	Reason      string    `gorm:"column:reason" json:"reason"`
+	LastCode    *string   `gorm:"column:last_code" json:"last_code"`
+	RequestedAt time.Time `gorm:"column:attention_requested_at" json:"attention_requested_at"`
+	AgeSeconds  int64     `gorm:"column:age_seconds" json:"age_seconds"`
+	Total       int64     `gorm:"column:total" json:"-"`
+}
+
+type casesResponse struct {
+	Cases []AttentionCase `json:"cases"`
+	Total int64           `json:"total"`
+}
+
+// Oldest first; the age is the database's clock.
+func (h *Handler) ListCases(w http.ResponseWriter, r *http.Request) error {
+	if h == nil || h.db == nil {
+		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
+	}
+	cases := make([]AttentionCase, 0)
+	result := h.db.WithContext(r.Context()).Raw(`
+		SELECT reconciliation.id, reconciliation.blockchain_id, chain.name AS chain_name, chain.network,
+		       leg.id AS leg_id, leg.kind AS leg_kind, coin.symbol,
+		       reconciliation.attention_reason_code AS reason,
+		       reconciliation.last_safe_error_code AS last_code,
+		       reconciliation.attention_requested_at,
+		       floor(extract(epoch FROM clock_timestamp() - reconciliation.attention_requested_at))::bigint
+		           AS age_seconds,
+		       count(*) OVER () AS total
+		  FROM evm_sweep_reconciliation_cases AS reconciliation
+		  JOIN evm_sweep_leg_executions AS leg ON leg.id = reconciliation.evm_sweep_leg_execution_id
+		  JOIN blockchains AS chain ON chain.id = reconciliation.blockchain_id
+		  JOIN chain_assets AS asset ON asset.id = leg.chain_asset_id
+		  JOIN coins AS coin ON coin.id = asset.coin_id
+		 WHERE reconciliation.status = 'operator_attention'
+		 ORDER BY reconciliation.attention_requested_at, reconciliation.id
+		 LIMIT 100
+	`).Scan(&cases)
+	if result.Error != nil {
+		return apperr.E(apperr.Internal, "could not list the sweep cases", result.Error)
+	}
+	var total int64
+	if len(cases) > 0 {
+		total = cases[0].Total
+	}
+	return utils.RespondWithJSON(w, http.StatusOK, casesResponse{Cases: cases, Total: total})
 }
 
 type Session struct {

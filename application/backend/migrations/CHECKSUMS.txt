@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 53 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 54 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 54.
+# NEXT repair starts at version 55.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -172,6 +172,8 @@ ca07b6c1b448e5bce86b0c65cf92f47a9bc58f3511cc0ecdfa2dc65350010a44  51_what_a_stra
 a2be680546d33d3b2ba8805179a576d73269e7fba4c975aacdde8c2741c4a7cd  52_absence_is_proven_only_by_a_healthy_scanner.up.sql
 f0500c05a486eaa10ae0aa563a12957320f29253980138035e6d960c09292870  53_a_fee_spike_spends_nothing_and_a_consumed_nonce_releases.down.sql
 99cee597420680d78c07c8898abaa312a45471fc969c764e46cd542b7b4d6b00  53_a_fee_spike_spends_nothing_and_a_consumed_nonce_releases.up.sql
+8266f4fb2569865d8a1229b23d36e07051c2338c89a86bbb265c0940ed73d338  54_a_reincluded_transaction_counts_only_its_live_events.down.sql
+ce80a7fd7e5b61fb04dc7682e586b4343fd59cb8ea6cee1206b8402f4ea4d7ee  54_a_reincluded_transaction_counts_only_its_live_events.up.sql
 296ffd9600d93edf269e641807913a1e10611e73018ec01034d18da2ac891279  5_consolidation_holds_bitcoin_utxos.down.sql
 6a2e3146eaa87830c1ecbde5cf286d218cc7c04a3b9c54d3d92699fa7eead3d2  5_consolidation_holds_bitcoin_utxos.up.sql
 f2ff7b7fd720d14b584d122ab3078fe015bfa247c615c1866ea4609f7f95ab2c  6_external_api_idempotency_webhooks.down.sql

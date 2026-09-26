@@ -422,6 +422,47 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 	}
 }
 
+// A reorg orphans events: a re-inclusion at another key keeps the old one beside the live one, and a reverted
+// transaction has only orphaned ones. Both stay listed; only live events count.
+func TestWalletTransactionsCountOnlyNonOrphanedEvents(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	address := "TWalletTransactionsOrphanAddr12345"
+	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
+
+	reincluded := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "10")
+	firstInclusion := seededEffect{transactionID: reincluded.transactionID, eventID: uuid.New()}
+	mustExec(t, f.db, `
+		INSERT INTO chain_events (
+			id, blockchain_id, chain_transaction_id, event_key, tx_id, event_kind,
+			source, status, finality, allowlist_revision, event_time
+		) SELECT ?, blockchain_id, chain_transaction_id, event_key || ':first', tx_id, event_kind,
+		         source, 'orphaned', 'provisional', allowlist_revision, event_time
+		    FROM chain_events WHERE id = ?`, firstInclusion.eventID, reincluded.eventID)
+	f.effectOn(t, firstInclusion, 0, "balance_delta", address, "10")
+	reverted := f.effect(t, "reverted", "orphaned", "provisional", "balance_delta", address, "7")
+
+	var rows []struct {
+		ChainTransactionID string `gorm:"column:chain_transaction_id"`
+		Amount             string `gorm:"column:amount"`
+	}
+	if err := f.db.Raw(`
+		SELECT chain_transaction_id::text AS chain_transaction_id,
+		       COALESCE(trim_scale(wallet_amount)::text, 'NULL') AS amount
+		  FROM wallet_transactions WHERE wallet_id = ? ORDER BY event_time`, f.walletID).Scan(&rows).Error; err != nil {
+		t.Fatalf("read wallet_transactions: %v", err)
+	}
+	if len(rows) != 2 || rows[0].ChainTransactionID != reincluded.transactionID.String() ||
+		rows[1].ChainTransactionID != reverted.transactionID.String() {
+		t.Fatalf("wallet_transactions = %+v, want the re-included and the reverted transaction", rows)
+	}
+	if rows[0].Amount != "10" {
+		t.Errorf("re-included wallet_amount = %s, want 10: the orphaned first inclusion counted", rows[0].Amount)
+	}
+	if rows[1].Amount != "0" {
+		t.Errorf("reverted wallet_amount = %s, want 0: a reverted transaction moves nothing", rows[1].Amount)
+	}
+}
+
 func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
 	t.Cleanup(startPostgres(t))
 	address := "TBalanceViewRollbackWalletAddress1"

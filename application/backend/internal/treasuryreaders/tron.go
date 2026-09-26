@@ -17,22 +17,27 @@ import (
 // The solidified state: no transaction still in a pool and no block that can still fork is in it.
 type TronNode interface {
 	SolidifiedHead(context.Context) (scan.Head, error)
-	// Spendable TRX at block at.
+	// Spendable TRX at block at, or unbound where the node cannot give it there.
 	Account(ctx context.Context, address string, at scan.Head) (TronAccount, error)
 	TRC20Balance(ctx context.Context, contract, holder string) (*big.Int, error)
 }
 
 // In sun. Since is the block the node names for Spendable: the one asked for, or the last before it the balance
-// changed in.
+// changed in. Unbound says why the node named none; Spendable is then the solidified account's.
 type TronAccount struct {
 	Spendable, Staked *big.Int
 	Since             scan.Head
+	Unbound           error
 }
 
 // A token balance names no block: the backend that answered may lag or lead the heads by this much.
 const tronBackendLagBlocks = 100
 
 var errNoBalance = errors.New("the Tron node returned no balance")
+
+// Returned once per start, so the task's health names the fallback.
+var ErrTRXCustodyFallback = errors.New("tron_trx_custody_fallback: the Tron node gives no TRX balance at a block, " +
+	"so TRX custody is kept on the tokens' bounded-lag window")
 
 type Tron struct {
 	db        *gorm.DB
@@ -42,6 +47,8 @@ type Tron struct {
 	mu sync.Mutex
 	// A read waiting for the next tick's; with it, the agreeing pair waiting for the scanner.
 	first, second *tronReading
+	// The fallback was named since the start.
+	noted bool
 }
 
 type tronReading struct {
@@ -53,6 +60,8 @@ type tronReading struct {
 	staked   *big.Int
 	// The block the TRX balance was answered at.
 	since uint64
+	// Why the TRX balance is bound to no block; nil when it is.
+	unbound error
 }
 
 func NewTron(db *gorm.DB, networkID uuid.UUID, node TronNode) (*Tron, error) {
@@ -78,6 +87,10 @@ func (r *Tron) Run(ctx context.Context) error {
 		var current *tronReading
 		if current, readErr = r.read(ctx); current == nil {
 			return readErr
+		}
+		if current.unbound != nil && !r.noted {
+			r.noted = true
+			readErr = errors.Join(readErr, fmt.Errorf("%w: %w", ErrTRXCustodyFallback, current.unbound))
 		}
 		if r.first == nil {
 			r.first = current
@@ -136,6 +149,7 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 				err = answeredAt(account.Since, before)
 			}
 			balance, reading.staked, reading.since = account.Spendable, account.Staked, account.Since.Position
+			reading.unbound = account.Unbound
 		} else {
 			balance, err = r.node.TRC20Balance(ctx, *asset.Token, treasury)
 		}
@@ -193,7 +207,8 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 			continue
 		}
 		after, through := int64(first.from.Position)-tronBackendLagBlocks, int64(second.to.Position)+tronBackendLagBlocks
-		if asset.Native {
+		// TRX either read left unbound takes the tokens' window.
+		if asset.Native && first.unbound == nil && second.unbound == nil {
 			// Unchanged since the block the node answered at, through the reading's.
 			after, through = int64(min(first.since, second.since)), int64(second.to.Position)
 			if err := r.movedWhereNamed(ctx, asset.ID, second.treasury, balance, first, second); err != nil {

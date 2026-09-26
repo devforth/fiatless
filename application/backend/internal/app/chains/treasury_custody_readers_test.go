@@ -276,6 +276,8 @@ type tronCustodyTestNode struct {
 	asked   atomic.Value
 	// The block the balance history was last asked at.
 	balanceAt atomic.Int64
+	// As TronGrid mainnet: no balance history, so 0 at every block.
+	noHistory bool
 }
 
 func (n *tronCustodyTestNode) id(number int64) []byte {
@@ -327,6 +329,9 @@ func (n *tronCustodyTestNode) GetAccountBalance(
 	n.balanceAt.Store(at.GetNumber())
 	if at.GetNumber() > n.head.Load() || !bytes.Equal(at.GetHash(), n.id(at.GetNumber())) {
 		return nil, errors.New("number and hash do not match")
+	}
+	if n.noHistory {
+		return &core.AccountBalanceResponse{BlockIdentifier: at}, nil
 	}
 	return &core.AccountBalanceResponse{
 		Balance: n.balance, BlockIdentifier: &core.BlockBalanceTrace_BlockIdentifier{Hash: n.genesis},
@@ -390,9 +395,20 @@ func startTronCustodyTestNode(t *testing.T, balance, pooled int64) (*tronCustody
 // the scanner holds 100 blocks past the later read.
 func readComposedTronTreasury(t *testing.T, pooled int64) (*gorm.DB, uuid.UUID, *tronCustodyTestNode) {
 	t.Helper()
+	db, networkID, node, reads := readComposedTron(t, pooled, true)
+	if err := errors.Join(reads...); err != nil {
+		t.Fatal(err)
+	}
+	return db, networkID, node
+}
+
+// Each read's outcome, on a node with or without balance history.
+func readComposedTron(t *testing.T, pooled int64, history bool) (*gorm.DB, uuid.UUID, *tronCustodyTestNode, []error) {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	node, address, solidity := startTronCustodyTestNode(t, 2_061_889_039, pooled)
+	node.noHistory = !history
 	chain, err := provisionTronChain(t, db, address, map[string]string{
 		"TRON_RPS": "1000", "TRON_SOLIDITY_NODE_ADDRESS": solidity,
 	})
@@ -405,6 +421,7 @@ func readComposedTronTreasury(t *testing.T, pooled int64) (*gorm.DB, uuid.UUID, 
 	if !ok {
 		t.Fatal("no live scanner task")
 	}
+	var reads []error
 	for _, head := range []int64{30, 60, 60 + 100} {
 		node.head.Store(head)
 		// One drain scans at most 60 blocks.
@@ -413,11 +430,26 @@ func readComposedTronTreasury(t *testing.T, pooled int64) (*gorm.DB, uuid.UUID, 
 				t.Fatalf("scan to %d: %v", head, err)
 			}
 		}
-		if err := reader.Do(context.Background()); err != nil {
-			t.Fatalf("read at head %d: %v", head, err)
-		}
+		reads = append(reads, reader.Do(context.Background()))
 	}
-	return db, networkID, node
+	return db, networkID, node, reads
+}
+
+// TronGrid mainnet keeps no balance history: TRX is kept on the tokens' window instead, and the first read names it.
+func TestTheComposedTronReaderRecordsTRXWhereTheNodeKeepsNoBalanceHistory(t *testing.T) {
+	db, networkID, node, reads := readComposedTron(t, 1_000_000, false)
+	if len(reads) != 3 || !errors.Is(reads[0], treasuryreaders.ErrTRXCustodyFallback) ||
+		!strings.Contains(reads[0].Error(), "is 0 sun, the solidified account's 2061889039 sun") ||
+		errors.Join(reads[1:]...) != nil {
+		t.Fatalf("the reads = %v, want the fallback named by the first alone, with its cause", reads)
+	}
+	reading := nativeCustody(t, db, networkID)
+	solidified := int64(60 - tronSolidifiedLag)
+	want := hex.EncodeToString(node.id(solidified))
+	if reading.Balance != "2061.889039" || reading.Position != solidified || reading.BlockHash == nil ||
+		*reading.BlockHash != want {
+		t.Fatalf("custody = %+v, want the solidified 2061.889039 at block %d (%s)", reading, solidified, want)
+	}
 }
 
 // The reading is the solidified state at its block, so a transfer still in the node's pool is not in it.

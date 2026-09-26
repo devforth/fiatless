@@ -70,6 +70,12 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "No payout sender runs for this network. Nothing was signed or sent.",
     broadcast: false,
   },
+  nonce_consumed_elsewhere: {
+    reason: "Nonce taken elsewhere · funds released",
+    why: "Another treasury transaction took this payout's nonce, so it can never be paid. An operator failed it on the chain's proof; its amount and fee are available again.",
+    broadcast: true,
+    chainProof: "Its nonce went to another transaction",
+  },
 };
 
 export const PAYOUT_FAILURE_CODES = Object.keys(FAILURES);

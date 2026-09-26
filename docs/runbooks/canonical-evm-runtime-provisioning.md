@@ -883,28 +883,67 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
   operator.
 - **Byte-exact resend of an evicted leg.** A `broadcast` leg the scanner has
   not recorded after the retry delay is looked up on the node. If the node lost
-  it and its nonce is still unconsumed at the scanner's latest block, read by
-  that block's hash on a healthy checkpoint, the persisted bytes are sent again
-  unchanged. No attempt is spent, nothing changes state, and the hold stays. A
-  leg the node reports mined is left to the scanner.
-- **Fee attention.** Bytes whose max fee per gas is below the head's base fee
-  are never sent. A `broadcast` leg in that state, whether or not the node
-  still holds it, is flagged `max_fee_below_base_fee`; a case in reconciliation
-  retries under `reconciliation_max_fee_below_base_fee` and, once its retries
-  run out, waits in `operator_attention`.
-- **Consumed-nonce flag.** An evicted `broadcast` leg whose nonce another
+  it, its nonce is still unconsumed at the scanner's latest block, read by that
+  block's hash on a healthy checkpoint, and its max fee per gas covers the
+  head's base fee, the persisted bytes are sent again unchanged. No attempt is
+  spent, nothing changes state, and the hold stays. A leg the node reports
+  mined is left to the scanner.
+- **A base-fee spike spends no attempt.** Bytes whose max fee per gas is below
+  the head's base fee are not sent again. A reconciliation that finds them so
+  sends nothing and gets its claim back: it retries under
+  `reconciliation_max_fee_below_base_fee` with its attempt count unchanged, so
+  the case never escalates however long the spike lasts, and the first claim
+  after the base fee is back within its cap sends the exact bytes. A
+  `broadcast` leg in that state, whether or not the node still holds it, is
+  flagged `max_fee_below_base_fee`; if the node lost it, the resend above sends
+  it once the base fee is back within its cap. A case that ran out its retries
+  on the fee before migration 53 (`reconciliation_attempts_exhausted`, last code
+  `reconciliation_max_fee_below_base_fee`) is sent again byte for byte by that
+  same resend. It is never flagged, and its landing is adopted as above.
+- **Consumed nonce.** An evicted `broadcast` leg whose nonce another
   transaction consumed by the scanner's latest block is flagged
-  `nonce_consumed_elsewhere`. Our key signed something the gateway did not
-  send: treat it as an incident.
+  `nonce_consumed_elsewhere`. For that leg, or one in reconciliation, the task
+  then reads the sending account's nonce at the block the chain's confirmation
+  policy calls confirmed, by that block's hash on a healthy checkpoint. When
+  the nonce there is past the leg's and the leg's own hash is not on chain, the
+  node's answer is kept in `evm_nonce_consumption_proofs`, which admits a row
+  only at a canonical block the chain has confirmed and never changes one. Our
+  key signed something the gateway did not send: treat it as an incident.
 
 A flag is an attention case beside the leg: an `outbound_reconciliation_cases`
 row for a payout, shown on the console Reconciliation page, or an
 `evm_sweep_reconciliation_cases` row of generation 2 (fee) or 3 (nonce) for a
-sweep leg. It moves no money: the holds and the address's nonce lane stay
-held, settlement never waits on it, and it closes itself only when the exact
-bytes land. `fiatless resolve-case` closes a payout's case after review but
-releases nothing, and a sweep case has no operator door. The alerts that page
-on these cases are in [`lane-backlog-alerts.md`](lane-backlog-alerts.md).
+sweep leg. A flag moves no money: the holds and the address's nonce lane stay
+held, settlement never waits on it, and it closes itself when the exact bytes
+land. `fiatless resolve-case` closes a payout's case after review but releases
+nothing. A nonce proven consumed means the leg's own bytes can never land, and
+that proof is what releases it:
+
+- **A sweep leg is released by the task itself**, in the transaction that
+  records its proof: the leg parks as `nonce_consumed_elsewhere`, its nonce
+  allocation becomes `replaced`, every open case beside it resolves under that
+  code, its item is skipped and its fee hold goes back to the project. The
+  address is free again, and the next session plans it from its recorded
+  balances. The release waits while a reconciliation of the leg is running,
+  while a send of its bytes is in flight, and until every other leg of its plan
+  has settled. There is no operator door for a sweep case.
+- **A payout is failed only by a person**, through the audited door
+  `POST /api/v1/admin/withdrawals/{id}/fail-consumed-nonce` (`admin:chains`,
+  mounted on mainnet too), which the console's Reconciliation page calls beside
+  the payout's case. It acts only on a decision the console recorded in the
+  last five minutes: an `admin_console.withdrawals.fail_consumed_nonce` audit
+  row by an admin user, naming this payout, the reason and the person's
+  attestation that the transaction that took the nonce is not this payout. In
+  one transaction it marks the allocation `replaced`, fails the payout with
+  `nonce_consumed_elsewhere` (not retryable, announced as `withdrawal.failed`),
+  releases both of its holds and cancels every open case, audited as
+  `withdrawal.failed_on_consumed_nonce`. It answers `409` without a proof that
+  still stands (canonical, confirmed, the payout's own hash not on chain), while
+  a reconciliation of the payout is running, and for a payout no longer waiting
+  on its signed nonce.
+
+The alerts that page on these cases are in
+[`lane-backlog-alerts.md`](lane-backlog-alerts.md).
 
 ## Rollback and correction limitations
 

@@ -26,6 +26,7 @@ export type HomeRow = {
   key: string;
   symbol: string;
   network: string;
+  networkId: string;
   /** On chain at our addresses: the treasury's reading and what the deposit addresses hold at its block. */
   onChain: string | null;
   /** A deposit address's history is still being read, so onChain may be off. */
@@ -73,6 +74,7 @@ export function homeBalanceRows(
         key: asset.asset_id,
         symbol: asset.symbol || catalog.get(asset.asset_id)?.symbol || "—",
         network: labels.get(network.network_id) || network.name,
+        networkId: network.network_id,
         onChain,
         partial: asset.custody !== null && asset.custody.deposits_complete === false,
         usd: usdValue(onChain, rateOf(asset.asset_id), now),
@@ -91,6 +93,7 @@ export function homeBalanceRows(
       key: row.chain_asset_id,
       symbol: row.symbol || catalog.get(row.chain_asset_id)?.symbol || "—",
       network: labels.get(row.blockchain_id) ?? "",
+      networkId: row.blockchain_id,
       onChain: null,
       partial: false,
       usd: null,
@@ -111,7 +114,10 @@ export function networksDelayed(checkpoints: Checkpoint[]): number {
 }
 
 export function waited(since: string | null, now: number): string {
-  const minutes = since === null ? NaN : Math.floor((now - Date.parse(since)) / 60000);
+  return minutesText(since === null ? NaN : Math.floor((now - Date.parse(since)) / 60000));
+}
+
+export function minutesText(minutes: number): string {
   if (!Number.isFinite(minutes)) return "";
   if (minutes < 60) return `${Math.max(minutes, 0)} min`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)} h`;

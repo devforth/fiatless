@@ -25,11 +25,12 @@ type tronNode struct {
 	staked *big.Int
 	token  *big.Int
 	// The block the TRX balance is answered at; nil names the block asked for, as a node ignoring it would.
-	since     func(asked scan.Head) scan.Head
-	nativeErr error
-	headErr   error
-	tokenErr  error
-	calls     int
+	since func(asked scan.Head) scan.Head
+	// Set, the TRX balance is bound to no block, as a node without balance history answers.
+	unbound  error
+	headErr  error
+	tokenErr error
+	calls    int
 	// Where the TRX balance was asked.
 	asked []int64
 }
@@ -50,11 +51,14 @@ func (n *tronNode) Account(_ context.Context, address string, at scan.Head) (Tro
 	if address != tronFamily.treasury {
 		return TronAccount{}, errors.New("not the treasury")
 	}
+	if n.unbound != nil {
+		return TronAccount{Spendable: n.native, Staked: n.staked, Unbound: n.unbound}, nil
+	}
 	since := at
 	if n.since != nil {
 		since = n.since(at)
 	}
-	return TronAccount{Spendable: n.native, Staked: n.staked, Since: since}, n.nativeErr
+	return TronAccount{Spendable: n.native, Staked: n.staked, Since: since}, nil
 }
 
 func (n *tronNode) TRC20Balance(_ context.Context, contract, holder string) (*big.Int, error) {
@@ -192,7 +196,7 @@ func TestTronWaitsForTheScannerToHoldTheWindow(t *testing.T) {
 }
 
 // The node answers the TRX balance as unchanged since block 90: a movement after it, up to the later head (126), could
-// be in either read or neither. Another address's movement hides nothing.
+// be in either read or neither. Another address's movement hides nothing. The tokens' window would drop 127.
 func TestTronDropsATRXReadingAMovementCouldHideIn(t *testing.T) {
 	for _, tc := range []struct {
 		at   int64
@@ -233,6 +237,94 @@ func TestTronDropsATokenReadingALaggingBackendCouldHideAMovementFrom(t *testing.
 			f.requireNoCustody(t, f.token)
 		}
 		f.requireCustody(t, f.native, 326, f.family.hash(326), "5")
+	}
+}
+
+// A node without balance history: the pair's TRX, the solidified account's, is kept as a token's, at the later head
+// with its stake. The first read names the fallback with its cause.
+func TestTronKeepsTRXAsATokenWhereTheNodeGivesNoBalanceAtABlock(t *testing.T) {
+	f := seedNetwork(t, tronFamily)
+	f.scanThrough(t, tronScanned, nil)
+	node := tronBalances()
+	node.unbound = errors.New("no balance history")
+	reader := f.tronReader(t, node)
+	if err := f.runTron(t, reader); !errors.Is(err, ErrTRXCustodyFallback) || !errors.Is(err, node.unbound) {
+		t.Fatalf("the first read = %v, want the fallback named with its cause", err)
+	}
+	f.requireNoCustody(t, f.native)
+	f.runTronTicks(t, reader, 1)
+	f.requireCustody(t, f.native, 126, f.family.hash(126), "5")
+	f.requireCustody(t, f.token, 126, f.family.hash(126), "7.25")
+	if staked := f.stakedOf(t, f.native); staked != "4000" {
+		t.Fatalf("the native stake = %s, want the second read's 4000", staked)
+	}
+}
+
+// TRX that either read left unbound is kept as a token's: a movement from 100 blocks before the first head (300)
+// through 100 after the later one (326) could hide in it. A bound pair's window would drop 200 and keep 426.
+func TestTronDropsAnUnboundTRXReadingAMovementCouldHideIn(t *testing.T) {
+	for _, tc := range []struct {
+		unbound [2]bool
+		at      int64
+		kept    bool
+	}{
+		{[2]bool{true, true}, 200, true}, {[2]bool{true, true}, 201, false},
+		{[2]bool{true, true}, 426, false}, {[2]bool{true, true}, 427, true},
+		{[2]bool{true, false}, 200, true}, {[2]bool{true, false}, 426, false},
+		{[2]bool{false, true}, 200, true}, {[2]bool{false, true}, 426, false},
+	} {
+		f := seedNetwork(t, tronFamily)
+		f.scanThrough(t, 427, nil)
+		f.movement(t, tc.at, f.native, tronFamily.treasury, "1")
+		f.movement(t, tc.at, f.token, tronFamily.ours, "1")
+		node := tronBalances()
+		// A bound read names the movement, or a block before the heads.
+		node.since = lastMovedAt(60)
+		if tc.at < 300 {
+			node.since = lastMovedAt(tc.at)
+		}
+		node.heads = []int64{300, 302, 325, 326}
+		reader := f.tronReader(t, node)
+		for read, unbound := range tc.unbound {
+			node.unbound = nil
+			if unbound {
+				node.unbound = errors.New("no balance history")
+			}
+			if err := f.runTron(t, reader); err != nil && !errors.Is(err, ErrTRXCustodyFallback) {
+				t.Fatalf("unbound %v, a movement at %d: read %d = %v", tc.unbound, tc.at, read+1, err)
+			}
+		}
+		if tc.kept {
+			f.requireCustody(t, f.native, 326, f.family.hash(326), "5")
+		} else if row := f.custody(t, f.native); row != nil {
+			t.Fatalf("unbound %v, a movement at %d: kept %s at %d", tc.unbound, tc.at, row.Balance, row.Position)
+		}
+		f.requireCustody(t, f.token, 326, f.family.hash(326), "7.25")
+	}
+}
+
+// Named once per start, not on every tick.
+func TestTronNamesTheTRXFallbackOncePerStart(t *testing.T) {
+	f := seedNetwork(t, tronFamily)
+	f.scanThrough(t, 176+tronBackendLagBlocks, nil)
+	node := tronBalances()
+	node.unbound = errors.New("no balance history")
+	node.heads = []int64{100, 102, 125, 126, 150, 151, 175, 176, 200, 201}
+	reader := f.tronReader(t, node)
+	named := 0
+	for range 4 {
+		if err := f.runTron(t, reader); errors.Is(err, ErrTRXCustodyFallback) {
+			named++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.requireCustody(t, f.native, 126, f.family.hash(126), "5")
+	if named != 1 {
+		t.Fatalf("four ticks named the fallback %d times, want once", named)
+	}
+	if err := f.runTron(t, f.tronReader(t, node)); !errors.Is(err, ErrTRXCustodyFallback) {
+		t.Fatalf("the next start's first read = %v, want the fallback named", err)
 	}
 }
 
@@ -372,20 +464,20 @@ func TestTronKeepsTRXOnlyWhileNothingMovedSinceTheBlockTheNodeNamed(t *testing.T
 
 // Round 5's checker: a backend stale on both ticks answers what the treasury held before a payout at 97 (6 TRX,
 // 8.25 tokens) under fresh heads, 100/102 then 120/122. Its TRX answer names the block it last saw the balance change
-// in, before the payout, or it cannot answer at a block it lacks, or it ignores the block and names the one asked;
-// its token answer names no block.
+// in, before the payout, or it cannot answer at a block it lacks and the TRX is kept as a token's, or it ignores the
+// block and names the one asked; its token answer names no block.
 func TestTronKeepsNoReadingABackendStaleOnBothTicksGave(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		payout    bool
-		since     func(scan.Head) scan.Head
-		nativeErr error
-		refusal   string
+		name    string
+		payout  bool
+		since   func(scan.Head) scan.Head
+		unbound error
+		refusal string
 	}{
 		{name: "nothing moved, so the same answers are the chain's", since: lastMovedAt(95)},
 		{name: "a payout at 97", payout: true, since: lastMovedAt(95)},
-		{name: "a payout at 97, and a backend lacking the block", payout: true, since: lastMovedAt(95),
-			nativeErr: errors.New("number: 100 is not found"), refusal: "number: 100 is not found"},
+		{name: "a payout at 97, and a backend lacking the block", payout: true,
+			unbound: errors.New("number: 100 is not found"), refusal: "number: 100 is not found"},
 		{name: "a payout at 97, and a node ignoring the block", payout: true,
 			refusal: "answered the balance at block 100 as changed in it"},
 	} {
@@ -396,7 +488,7 @@ func TestTronKeepsNoReadingABackendStaleOnBothTicksGave(t *testing.T) {
 			f.movement(t, 97, f.token, tronFamily.treasury, "-1")
 		}
 		node := tronBalances()
-		node.native, node.token, node.nativeErr = big.NewInt(6_000_000), big.NewInt(8_250_000), tc.nativeErr
+		node.native, node.token, node.unbound = big.NewInt(6_000_000), big.NewInt(8_250_000), tc.unbound
 		node.heads = []int64{100, 102, 120, 122}
 		node.since = tc.since
 		reader := f.tronReader(t, node)
@@ -419,24 +511,28 @@ func TestTronKeepsNoReadingABackendStaleOnBothTicksGave(t *testing.T) {
 
 // Round 5's checker: the heads come from backends stuck at 100/102 then 102/103, while the balances come from fresh
 // ones that already hold a deposit of 1 made at 110. A node with balance history answers TRX at the heads' own
-// blocks, where the chain holds 5; one ignoring the block answers 6 and names the block asked. The token balance,
-// 8.25, names no block and is dropped.
+// blocks, where the chain holds 5; one ignoring the block answers 6 and names the block asked; one without history
+// answers 6 at no block. The token balance, 8.25, names no block and is dropped.
 func TestTronKeepsNoReadingStuckHeadsGave(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		since   func(scan.Head) scan.Head
+		unbound error
 		sun     int64
 		refusal string
 	}{
 		{name: "a node with balance history", since: lastMovedAt(50), sun: 5_000_000},
 		{name: "a node ignoring the block", sun: 6_000_000, refusal: "answered the balance at block 100 as changed in it"},
+		{name: "a node without balance history", unbound: errors.New("no balance history"), sun: 6_000_000,
+			refusal: "tron_trx_custody_fallback"},
 	} {
 		f := seedNetwork(t, tronFamily)
 		f.scanThrough(t, 103+tronBackendLagBlocks, nil)
 		f.movement(t, 110, f.native, tronFamily.treasury, "1")
 		f.movement(t, 110, f.token, tronFamily.treasury, "1")
 		node := tronBalances()
-		node.native, node.token, node.since = big.NewInt(tc.sun), big.NewInt(8_250_000), tc.since
+		node.native, node.token, node.since, node.unbound = big.NewInt(tc.sun), big.NewInt(8_250_000), tc.since,
+			tc.unbound
 		node.heads = []int64{100, 102, 102, 103}
 		reader := f.tronReader(t, node)
 		err := errors.Join(f.runTron(t, reader), f.runTron(t, reader))

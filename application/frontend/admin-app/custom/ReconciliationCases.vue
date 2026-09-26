@@ -39,7 +39,7 @@
               <td><LedgerChain :record="payoutOf(row) || row" /></td>
               <td><span class="case-status" :class="String(row.status)">{{ statusLabel(row.status) }}</span></td>
               <td class="amount mono"><template v-if="payoutOf(row)"><span :title="amountOf(row).exact">{{ amountOf(row).text }}<span v-if="amountOf(row).truncated">…</span></span><span class="asset-symbol"> {{ payoutOf(row)?._asset_symbol || '' }}</span></template><span v-else class="unavailable">{{ can(core.adminUser, 'withdrawals:list') ? '—' : 'withheld' }}</span></td>
-              <td class="reason" :title="row.last_safe_error_code ? `Last probe: ${words(row.last_safe_error_code)}` : undefined">{{ words(row.attention_reason_code || row.reason_code) }}</td>
+              <td class="reason" :title="row.last_safe_error_code ? `Last probe: ${words(row.last_safe_error_code)}` : undefined">{{ words(row.attention_reason_code || row.reason_code) }}<div v-if="mayFail && offersConsumedNonceExit(row) && foreignKeyOf(row, 'withdrawal_id')" class="case-action"><FailConsumedPayout :withdrawal-id="foreignKeyOf(row, 'withdrawal_id') || ''" :amount="payoutOf(row) ? `${amountOf(row).exact} ${payoutOf(row)?._asset_symbol || ''}`.trim() : undefined" @failed="refresh" @changed="refresh" /></div></td>
             </tr>
           </tbody>
         </table>
@@ -49,11 +49,37 @@
         <div><button type="button" :disabled="loading || page === 0" @click="changePage(-1)">Previous</button><button type="button" :disabled="loading || (total !== null ? (page + 1) * LIMIT >= total : rows.length < LIMIT)" @click="changePage(1)">Next</button></div>
       </footer>
     </section>
+
+    <!-- Read only: no console action moves a sweep leg. -->
+    <section v-if="sweepsShown" class="sweep-cases" aria-labelledby="sweep-cases-title">
+      <h2 id="sweep-cases-title">Sweep cases</h2>
+      <p class="register-count">EVM sweep legs waiting for a person, oldest first.</p>
+      <!-- A failed re-read keeps the last rows it had. -->
+      <p v-if="sweepError" role="alert" class="supplemental-error">{{ sweepError }}</p>
+      <p v-if="sweepCases === null" v-show="!sweepError" role="status" class="state-panel">Reading sweep cases…</p>
+      <p v-else-if="!sweepCases.length" class="state-panel">No sweep case needs a person.</p>
+      <div v-else class="table-scroll">
+        <table>
+          <caption class="sr-only">EVM sweep cases waiting for an operator, oldest first</caption>
+          <thead><tr><th>Waiting</th><th>Leg</th><th>Network</th><th>Reason</th></tr></thead>
+          <tbody>
+            <tr v-for="item in sweepCases" :key="item.id">
+              <td class="timestamp" :title="date(item.attention_requested_at)">{{ sweepCaseLine(item).waited }}</td>
+              <td>{{ sweepCaseLine(item).leg }} <span class="mono unavailable">{{ short(item.leg_id) }}</span></td>
+              <td><LedgerChain :record="{ _chain_name: item.chain_name, _chain_network: item.network }" /></td>
+              <td class="reason">{{ sweepCaseLine(item).reason }}<span v-if="sweepCaseLine(item).lastCode" class="unavailable"> · {{ sweepCaseLine(item).lastCode }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="sweepCases && sweepTotal > sweepCases.length" class="register-count">The oldest {{ sweepCases.length }} of {{ sweepTotal }}.</p>
+    </section>
   </main>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { useCoreStore } from '@/stores/core';
 import { callAdminForthApi } from '@/utils';
 import { can } from './can';
@@ -61,6 +87,9 @@ import { foreignKeyOf } from './addressDisplay';
 import { formatConsoleDateTime } from './consoleDate';
 import { formatAssetAmount } from './exactDecimal';
 import { CONSOLE_BASE_URL } from './consoleUrl';
+import { CONSUMED_NONCE_DOOR, offersConsumedNonceExit } from './consumedNonce';
+import { loadSweepCases, showsSweepCases, sweepCaseLine, type SweepCase } from './sweeps';
+import FailConsumedPayout from './FailConsumedPayout.vue';
 import LedgerChain from './LedgerChain.vue';
 import PageHeader from './PageHeader.vue';
 import LiveUpdates from './LiveUpdates.vue';
@@ -71,6 +100,12 @@ const LIMIT = 25;
 const core = useCoreStore();
 const mayRead = computed(() => can(core.adminUser, 'outbound_reconciliation_cases:list'));
 const mayFilter = computed(() => can(core.adminUser, 'outbound_reconciliation_cases:filter'));
+const mayFail = computed(() => can(core.adminUser, CONSUMED_NONCE_DOOR));
+const route = useRoute();
+const sweepsShown = computed(() => showsSweepCases(route.meta, mayRead.value));
+const sweepCases = ref<SweepCase[] | null>(null);
+const sweepTotal = ref(0);
+const sweepError = ref('');
 const rows = ref<Row[]>([]);
 const networks = ref<Row[]>([]);
 const payouts = ref<Record<string, Row>>({});
@@ -100,8 +135,21 @@ async function read(resourceId: string, requestedFilters: Filter[], limit: numbe
 // Reads run one at a time, so a signal's answer never lands over a newer page or filter; signals that wait share one read.
 let reads = Promise.resolve();
 let waiting = false;
-// Cases and their payouts land together, so amounts never blink to "—".
+async function readSweeps() {
+  if (!sweepsShown.value) return;
+  try {
+    const answer = await loadSweepCases();
+    sweepCases.value = answer.cases;
+    sweepTotal.value = answer.total;
+    sweepError.value = '';
+  } catch (cause) { sweepError.value = cause instanceof Error ? cause.message : 'Sweep cases unavailable.'; }
+}
+// Cases and their payouts land together, so amounts never blink to "—". Sweep cases ride the same read.
 async function readPage() {
+  const sweeps = readSweeps();
+  try { await readPayoutCases(); } finally { await sweeps; }
+}
+async function readPayoutCases() {
   const result = await read('outbound_reconciliation_cases', filters.value, LIMIT, page.value * LIMIT);
   const ids = [...new Set(result.data.map((row: Row) => foreignKeyOf(row, 'withdrawal_id')).filter(Boolean))];
   let found: Record<string, Row> | null = {};
@@ -186,6 +234,9 @@ tbody tr:hover { background:#151C23; }
 .case-status.operator_attention { background:#3A2E17; color:#F2B45C; border-color:#5C4620; }
 .case-status.resolved { background:#15362A; color:#5DD6A0; border-color:#275443; }
 .reason { min-width:200px; line-height:1.4; }
+.case-action { margin-top:4px; }
+.sweep-cases { margin-top:28px; }
+.sweep-cases h2 { margin:0 0 4px; font-size:15px; font-weight:600; color:#E9EEF4; }
 .case-pagination { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 0; color:#9AA7B4; font-size:12px; }.case-pagination div { display:flex; align-items:center; gap:12px; }
 .error,.supplemental-error { color:#FF8A80; }.supplemental-error { margin:8px 0; }
 @media(max-width:800px) { .reconciliation-page { padding:18px 16px; }.case-pagination { flex-wrap:wrap; } }

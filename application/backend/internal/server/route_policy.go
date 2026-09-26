@@ -67,6 +67,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/assets", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodPost, "/api/v1/sweeps/assets/{chain_asset_id}", []apiauth.Scope{apiauth.ScopeAdminSweep}},
+	{http.MethodGet, "/api/v1/sweeps/cases", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 }
 
 var apiRoutePolicies = mustBuildRoutePolicies(apiRoutePolicyDefinitions)

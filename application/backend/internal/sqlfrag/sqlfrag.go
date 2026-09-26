@@ -17,7 +17,8 @@ const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.last_error IS NULL`
 
 // customer_payments' rule for a credit in asset, verbatim: one of the network's wallets signed it, pays in it with no
-// signer (Bitcoin), or ends it with less of asset. eip155's lower() arms use idx_wallets_lower_address.
+// signer (Bitcoin), or ends its live (non-orphaned) events with less of asset. eip155's lower() arms use
+// idx_wallets_lower_address.
 func SentByOwnWallet(transaction, asset string) string {
 	return `(` + ownWallet(transaction, transaction+`.sender_address`) + `
 		OR (` + transaction + `.sender_address IS NULL AND EXISTS (
@@ -31,6 +32,7 @@ func SentByOwnWallet(transaction, asset string) string {
 			  JOIN chain_effects AS spent
 			    ON spent.event_id = spent_event.id AND spent.blockchain_id = spent_event.blockchain_id
 			 WHERE spent_event.chain_transaction_id = ` + transaction + `.id AND spent.chain_asset_id = ` + asset + `
+			   AND spent_event.status <> 'orphaned'
 			   AND ` + ownWallet(transaction, `spent.address`) + `
 			 GROUP BY spent.address
 			HAVING sum(spent.amount) < 0))`

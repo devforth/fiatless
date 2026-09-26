@@ -153,7 +153,9 @@ async function liveConsole(t: TestContext) {
   const { admin } = await import("./index.js");
   const table = sessionTable();
   const audits: Row[] = [];
-  const state = { auditFails: false };
+  // accountError: what the connector throws on the next account reads.
+  const state: { auditFails: boolean; accountError?: Error } = { auditFails: false };
+  const accountReads: unknown[] = [];
   const users = new Map<string, Row>();
   const grants: Record<string, string[]> = {
     operator: ["admin_users:show", "admin_users:list"],
@@ -165,6 +167,8 @@ async function liveConsole(t: TestContext) {
       // id is a uuid column: compared by value, and text that is no uuid is refused.
       get: async (filters: { field?: unknown; operator?: unknown; value?: unknown }[]) => {
         assert.deepEqual([filters.length, filters[0]?.field, filters[0]?.operator], [1, "id", "eq"]);
+        accountReads.push(filters[0].value);
+        if (state.accountError) throw state.accountError;
         return users.get(pgUuid(filters[0].value)) ?? null;
       },
     },
@@ -242,7 +246,7 @@ async function liveConsole(t: TestContext) {
     return { status: response.status, output: output as Row };
   };
 
-  return { admin, table, audits, state, endpoints, session, signIn, status, socketUser, call };
+  return { admin, table, audits, state, accountReads, endpoints, session, signIn, status, socketUser, call };
 }
 
 test("the console keeps sessions in Postgres, reads the client address from its header, and trusts no country header", async (t) => {
@@ -417,6 +421,54 @@ test("an id that names no account is refused before any row or revoke, a malform
   }
   assert.deepEqual(live.table.log, [], "a refused call was audited or reached the store");
   assert.equal(await live.status(bystander.cookie), 200);
+});
+
+// The grant comes first: answering 404 to one id and 403 to another would tell who has an account.
+test("without the grant, any id is refused before an account is read, unknown and malformed ones included", async (t) => {
+  const live = await liveConsole(t);
+  const operator = live.session("operator");
+  const bystander = live.session("operator");
+  for (const who of [operator, bystander]) await live.signIn(who);
+  live.table.log.length = 0;
+
+  const refused = { status: 403, output: { error: "Not allowed to manage sessions of this user" } };
+  for (const userPk of [randomUUID(), randomUUID().toUpperCase(), "not-a-uuid", `{${bystander.pk}`, `${bystander.pk}-`, "", bystander.pk]) {
+    assert.deepEqual(await live.call("/plugin/user-sessions/list", operator, { userPk }), { status: 200, output: { allowed: false, sessions: [] } }, userPk);
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke", operator, { sessionId: bystander.sessionId, userPk }), refused, userPk);
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", operator, { userPk }), refused, userPk);
+  }
+  assert.deepEqual(live.accountReads, [], "an account was read for a caller without the grant");
+  assert.deepEqual(live.table.log, [], "a refused call was audited or reached the store");
+  assert.equal(await live.status(bystander.cookie), 200);
+});
+
+test("an account read that fails for any reason but a malformed id answers 503, audits nothing and revokes nothing", async (t) => {
+  const live = await liveConsole(t);
+  const admin = live.session("security_admin");
+  const target = live.session("operator");
+  for (const who of [admin, target]) await live.signIn(who);
+  live.table.log.length = 0;
+
+  const unavailable = { status: 503, output: { error: "The account could not be read." } };
+  const errors: string[] = [];
+  const logged = console.error;
+  console.error = (line: unknown) => void errors.push(String(line));
+  t.after(() => { console.error = logged; });
+  for (const code of ["08006", "57P01", "42501", undefined]) {
+    live.state.accountError = Object.assign(new Error(`connector failed with ${code}`), { code });
+    assert.deepEqual(await live.call("/plugin/user-sessions/list", admin, { userPk: target.pk }), unavailable, String(code));
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk: target.pk }), unavailable, String(code));
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: target.pk }), unavailable, String(code));
+  }
+  console.error = logged;
+  assert.deepEqual(live.table.log, [], "a failed read was audited or reached the store");
+  assert.equal(await live.status(target.cookie), 200);
+  // The cause stays in the log; the caller gets a state.
+  assert.equal(errors.filter((line) => /connector failed with/.test(line)).length, 12, errors.join("\n"));
+
+  // Only a malformed id is "no such account".
+  live.state.accountError = Object.assign(new Error("invalid input syntax for type uuid"), { code: "22P02" });
+  assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: target.pk }), { status: 404, output: { error: "No such account." } });
 });
 
 test("the plugin serves exactly its list and two revokes", async (t) => {

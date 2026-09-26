@@ -71,8 +71,9 @@ func (n *TronSolidity) SolidifiedHead(ctx context.Context) (scan.Head, error) {
 	return scan.Head{Position: uint64(raw.GetNumber()), Hash: hash}, nil
 }
 
-// Spendable from the balance history at block at, which must equal the solidified account's. An account the chain has
-// not created yet holds nothing. Staked is frozen, delegated to others or unlocking, as solidified.
+// Spendable from the balance history at block at, which must equal the solidified account's; unbound, the solidified
+// account's, where the node gives none there. An account the chain has not created yet holds nothing. Staked is
+// frozen, delegated to others or unlocking, as solidified.
 func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head) (TronAccount, error) {
 	owner, err := tronaddress.NewTronAddressFromBase58(address)
 	if err != nil {
@@ -108,22 +109,29 @@ func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head
 		}
 		staked.Add(staked, big.NewInt(sun))
 	}
+	unbound := func(reason error) (TronAccount, error) {
+		return TronAccount{Spendable: big.NewInt(account.GetBalance()), Staked: staked, Unbound: reason}, nil
+	}
 	answer, err := n.wallet.GetAccountBalance(ctx, &core.AccountBalanceRequest{
 		AccountIdentifier: &core.AccountIdentifier{Address: owner.Bytes()},
 		BlockIdentifier:   &core.BlockBalanceTrace_BlockIdentifier{Hash: id, Number: int64(at.Position)},
 	})
 	if err != nil {
-		return TronAccount{}, fmt.Errorf("read the Tron balance at block %d: %w", at.Position, err)
+		return unbound(fmt.Errorf("read the Tron balance at block %d: %w", at.Position, err))
 	}
 	named := answer.GetBlockIdentifier()
 	since, err := chainhash.Block(chainhash.Tron, hex.EncodeToString(named.GetHash()))
 	if err != nil || named.GetNumber() < 0 {
 		return TronAccount{}, fmt.Errorf("the Tron balance at block %d names no block: %v", at.Position, named)
 	}
-	// A node without storage.balance.history.lookup answers 0 at every block.
 	if answer.GetBalance() != account.GetBalance() {
-		return TronAccount{}, fmt.Errorf("the Tron balance at block %d is %d sun, the solidified account's %d sun",
+		mismatch := fmt.Errorf("the Tron balance at block %d is %d sun, the solidified account's %d sun",
 			at.Position, answer.GetBalance(), account.GetBalance())
+		// A node without storage.balance.history.lookup answers 0 at every block.
+		if answer.GetBalance() == 0 {
+			return unbound(mismatch)
+		}
+		return TronAccount{}, mismatch
 	}
 	return TronAccount{
 		Spendable: big.NewInt(answer.GetBalance()), Staked: staked,

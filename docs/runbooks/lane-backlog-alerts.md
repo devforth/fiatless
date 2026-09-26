@@ -84,7 +84,7 @@ metric named on this page is one this build actually exports.
 | Consolidation (EVM) | `sum by (status) (fiatless_evm_sweep_sessions)` and `sum by (status) (fiatless_evm_sweep_items)` | Treasury funding, planning then per-wallet work. |
 | Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Same, for the chain where it blocks payouts first. |
 | Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` and `sum by (status) (fiatless_evm_sweep_reorg_cases)` | Orphaned money transactions. |
-| Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; on EVM only the exact signed transaction landing closes one without a human. |
+| Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; on EVM only the exact signed transaction landing, or for a sweep leg its nonce proven taken, closes one without a human. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` | Receiver-side failures. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
@@ -262,22 +262,53 @@ uncertain until then.
 On EVM, `attention_reason_code` says why it was parked:
 
 * `reconciliation_attempts_exhausted` — the retries ran out;
-  `last_safe_error_code` says on what. `reconciliation_max_fee_below_base_fee`
-  there means the signed max fee stayed below the head's base fee, so the
-  bytes were never re-sent.
+  `last_safe_error_code` says on what. A signed max fee below the head's base
+  fee spends no attempt, so a fee spike never escalates a case. A case that ran
+  out on the fee before migration 53 (`reconciliation_max_fee_below_base_fee`
+  there) is sent again byte for byte once the node has lost it, its nonce is
+  still unconsumed at the scanner's latest block and the base fee is back
+  within its cap; its landing then closes it.
 * `max_fee_below_base_fee` — a flag beside a broadcast payout that no block
-  takes at its fee.
+  takes at its fee. If the node lost it, the same bytes go out again once the
+  base fee is back within its cap.
 * `nonce_consumed_elsewhere` — a flag: another transaction from the treasury
   took the payout's nonce. Our key signed something the gateway did not send;
   treat it as an incident.
 
-A flag releases nothing, and the payout keeps its holds. It closes itself if
-the exact bytes land.
+A flag moves nothing by itself, and the payout keeps its holds; it closes
+itself if the exact bytes land.
 
 Resolution is an audited operator action. Read the case, establish the on-chain
 truth from a second source, then resolve it through the audited path
 (`fiatless resolve-case`) rather than by updating rows. Resolving moves no
 money: the lane still settles a payout only from canonical evidence.
+
+A payout whose nonce was taken has one more exit, and it is a person's. The
+reconciliation task reads the treasury's nonce at the block the chain's
+confirmation policy calls confirmed, for a payout in reconciliation or one
+flagged `nonce_consumed_elsewhere`, and records the node's answer in
+`evm_nonce_consumption_proofs` once it is past the payout's while the payout's
+own hash is not on chain. That proof moves nothing. With it, fail the payout
+from the console's Reconciliation page, beside its case, once you have checked
+on chain that the transaction which took the nonce is not this payout: the
+door records your attestation of exactly that. The payout fails with
+`nonce_consumed_elsewhere`, both of its holds go back to the project and every
+open case closes, audited under your name. The door refuses without the proof,
+while a reconciliation of the payout is running, and for a payout no longer
+waiting on its signed nonce. Read the proof with:
+
+```sql
+SELECT allocation.nonce, intent.tx_hash, proof.block_position,
+       proof.block_hash, proof.account_nonce, proof.observed_at
+  FROM evm_nonce_allocations AS allocation
+  JOIN signed_transaction_intents AS intent
+    ON intent.evm_nonce_allocation_id = allocation.id
+  LEFT JOIN evm_nonce_consumption_proofs AS proof
+    ON proof.blockchain_id = allocation.blockchain_id
+   AND proof.address = lower(allocation.address)
+   AND proof.nonce = allocation.nonce
+ WHERE allocation.withdrawal_id = '<withdrawal id>';
+```
 
 ### OutboundReorgCasesOpen
 
@@ -315,9 +346,26 @@ The sweep lane's equivalent of the outbound case, with the same exit: a leg
 whose exact signed transaction lands is adopted and settles as usual, and
 `attention_reason_code` says why the rest were parked. On EVM the two flags
 sit beside a broadcast leg as their own case, generation 2 for
-`max_fee_below_base_fee` and 3 for `nonce_consumed_elsewhere`. A flag moves
-nothing: the leg's fee hold and its address's nonce lane stay held until the
-exact bytes land. There is no operator door for a sweep case; read them with:
+`max_fee_below_base_fee` and 3 for `nonce_consumed_elsewhere`. A fee flag
+moves nothing: the leg's fee hold and its address's nonce lane stay held until
+the exact bytes land, and if the node lost them they go out again once the
+base fee is back within its cap. As for payouts, a fee spike spends no attempt
+and never escalates a case, and one that ran out on the fee before migration 53
+is sent again byte for byte the same way.
+
+A leg whose nonce was taken is released without you. Once the reconciliation
+task reads the source account's nonce past the leg's at the block the chain's
+confirmation policy calls confirmed, with the leg's own hash not on chain, it
+records that answer in `evm_nonce_consumption_proofs` and, in the same
+transaction, parks the leg as `nonce_consumed_elsewhere`, marks its nonce
+allocation `replaced`, resolves every open case beside it under that code and
+skips its item, and its fee hold goes back to the project. The address is free
+for the next session. The release waits for a running reconciliation of the
+leg and for every other leg of its plan to settle. The alert clears then, but
+the incident stands: our key signed something the gateway did not send.
+
+Nothing else closes a parked sweep case, and there is no operator door for one;
+read them with:
 
 ```sql
 SELECT id, blockchain_id, evm_sweep_leg_execution_id, generation,

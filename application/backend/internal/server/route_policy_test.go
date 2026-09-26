@@ -36,8 +36,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 38 {
-		t.Fatalf("policy count = %d, want 38", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 39 {
+		t.Fatalf("policy count = %d, want 39", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -94,6 +94,7 @@ func TestMainnetRouterMountsOnlyDurablePublicAPI(t *testing.T) {
 		{http.MethodGet, "/api/v1/transactions/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/bitcoin-flow"},
 		{http.MethodPost, "/api/v1/sweeps/sessions"},
 		{http.MethodPost, "/api/v1/sweeps/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f"},
+		{http.MethodGet, "/api/v1/sweeps/cases"},
 		{http.MethodGet, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/tokens/describe?contract=x"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets"},
 		{http.MethodPost, "/api/v1/blockchains/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/assets/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/enable"},

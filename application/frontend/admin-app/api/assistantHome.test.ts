@@ -358,6 +358,69 @@ test("a gap state or a failure code off the known lists leaves as null, an addre
   }
 });
 
+test("an address as a token's symbol or as a network's name never reaches the model (F9)", async () => {
+  reset();
+  const EVM = "0x52908400098527886e0f7030069857d2e4169ee7";
+  const XRPL = "rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY";
+  const BECH32 = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+  // Longer than a symbol may be, though no address: still not passed on.
+  const LONG = "SEVENTEEN_LETTERS";
+  // Every word fits, the whole is past the cap.
+  const WIDE = "Aaaaaaaaaaaaaaaa Bbbbbbbbbbbbbbbb Cccccccccccccccc Dddddddddddddddd";
+  const STRANGER = "3c2d1e0f-9a8b-4c7d-8e6f-5a4b3c2d1e0f";
+  const [trx, usdt] = NETWORKS[0].assets;
+  // A token names itself: its contract's symbol() answers what it likes.
+  backend = async () => Response.json({ networks: [
+    { ...NETWORKS[0], assets: [{ ...trx, symbol: EVM }, usdt] },
+    // A network the database does not name: only the backend's name, an address here, could label it.
+    { network_id: STRANGER, name: XRPL, namespace: "xrpl", assets: [{ ...usdt, asset_id: EXTRA, symbol: LONG }] },
+  ] });
+  rowsFor = (sql) => {
+    if (sql === ARRIVING_SQL) return [{ blockchain_id: NETWORK, chain_asset_id: INCIDENT, symbol: BECH32, amount: "3" }];
+    if (sql === ATTENTION_SQL) return [{ ...payout(), chain_asset_id: TRX }, { ...payout(), chain_asset_id: USDT, chain_name: WIDE, network: "sepolia" }];
+    if (sql === OPEN_INCIDENTS_SQL) {
+      return [
+        { ...homeRows(sql)[0], symbol: XRPL },
+        { ...homeRows(sql)[0], id: PAYOUT, symbol: "TRX", chain_name: EVM, network: null },
+      ];
+    }
+    return homeRows(sql);
+  };
+
+  const owner = await asker([WILDCARD]);
+  const read = await handle(owner);
+  assert.equal(read.status, 200, read.message);
+  const pairs = (list: Row[]) => list.map((item) => [item.symbol, item.network]);
+  assert.deepEqual(pairs(read.output.assets).sort(), [[null, "Tron NILE"], [null, "Tron NILE"], [null, null], ["USDT", "Tron NILE"]].sort());
+  assert.deepEqual(pairs(read.output.attention), [[null, "Tron NILE"], ["USDT", null]]);
+  assert.deepEqual(pairs(read.output.incidents), [[null, "Tron NILE"], ["TRX", null]]);
+
+  const seen = await ask(owner);
+  assert.match(seen, /Tron NILE/, "the model did not get the database's own label");
+  for (const value of [EVM, XRPL, BECH32, LONG, WIDE]) {
+    assert.ok(!seen.includes(value), `${value} reached the model`);
+  }
+
+  // The schema holds the same line.
+  const { admin, route } = await home();
+  const valid = (asset: Row) => admin.openApi.validateResponseSchema(route, { ...read.output, assets: [{ ...read.output.assets[0], ...asset }] }).valid;
+  assert.equal(valid({ symbol: "USDT.e", network: "BNB Smart Chain testnet" }), true);
+  for (const address of [EVM, XRPL, BECH32, TREASURY_ADDRESS]) {
+    assert.equal(valid({ symbol: address }), false, `symbol ${address}`);
+    assert.equal(valid({ network: address }), false, `network ${address}`);
+    assert.equal(valid({ network: `Tron ${address}` }), false, `network Tron ${address}`);
+  }
+  assert.equal(valid({ symbol: LONG }), false);
+  assert.equal(valid({ network: WIDE }), false);
+  const incident = (item: Row) => admin.openApi.validateResponseSchema(route, { ...read.output, incidents: [{ ...read.output.incidents[1], ...item }] }).valid;
+  const attention = (item: Row) => admin.openApi.validateResponseSchema(route, { ...read.output, attention: [{ ...read.output.attention[0], ...item }] }).valid;
+  for (const check of [incident, attention]) {
+    assert.equal(check({ symbol: "TRX", network: "Tron NILE" }), true);
+    assert.equal(check({ symbol: EVM }), false);
+    assert.equal(check({ network: EVM }), false);
+  }
+});
+
 test("payouts need withdrawals:list, and list at most 50 of the total", async () => {
   reset();
   const balancesOnly = await handle(await asker([ASSISTANT_KEY, BALANCES]));

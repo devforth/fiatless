@@ -123,8 +123,20 @@ func (f evmCustomers) confirm(
 	t *testing.T, from string, logs []chainevm.LogObservation, internal []chainevm.InternalTransfer,
 ) (uuid.UUID, map[string][]statusOutboxWallet) {
 	t.Helper()
+	return confirmAndName(t, f.db, f.blockchainID, chainevm.Stream,
+		f.call(t, "0x"+strings.Repeat("ab", 32), from, logs, internal), f.addressMode())
+}
+
+func (f evmCustomers) addressMode() canonical.Option {
+	return canonical.WithAddressMode(f.blockchainID, canonical.AddressCaseInsensitive)
+}
+
+// The call from from in a new canonical block at position 100, decoded by the real decoder.
+func (f evmCustomers) call(
+	t *testing.T, blockHash, from string, logs []chainevm.LogObservation, internal []chainevm.InternalTransfer,
+) canonical.Transaction {
+	t.Helper()
 	const position = 100
-	blockHash := "0x" + strings.Repeat("ab", 32)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
@@ -149,8 +161,15 @@ func (f evmCustomers) confirm(
 	if err != nil {
 		t.Fatal(err)
 	}
-	return confirmAndName(t, f.db, f.blockchainID, chainevm.Stream, transaction,
-		canonical.WithAddressMode(f.blockchainID, canonical.AddressCaseInsensitive))
+	return transaction
+}
+
+// The scanner's reorg: the transaction reverts, its events orphan and its block leaves the canonical chain.
+func (f evmCustomers) reorg(t *testing.T, transactionID uuid.UUID, blockHash string) {
+	t.Helper()
+	revertThroughTheScanner(t, lateLinkFixture{db: f.db, transactionID: transactionID})
+	mustExec(t, f.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE blockchain_id = ? AND block_hash = ?`,
+		f.blockchainID, blockHash)
 }
 
 // A stranger's call pays customers A and B in ether (traced) and an allowlisted token, and one Transfer log moves a
@@ -301,5 +320,112 @@ func TestAStrangersCallThatTakesFromOurWalletsPaysNoCustomerInThatAsset(t *testi
 				}
 			}
 		})
+	}
+}
+
+// The transaction's token events by status: a re-inclusion at other log indexes keeps the old ones, orphaned.
+func (f evmCustomers) tokenEvents(t *testing.T, transactionID uuid.UUID) map[string]int {
+	t.Helper()
+	var rows []struct {
+		Status string `gorm:"column:status"`
+		Count  int    `gorm:"column:count"`
+	}
+	if err := f.db.Raw(`
+		SELECT status, count(*) AS count FROM chain_events
+		 WHERE chain_transaction_id = ? AND event_key LIKE '%:erc20:%' GROUP BY status`,
+		transactionID).Scan(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	events := map[string]int{}
+	for _, row := range rows {
+		events[row.Status] = row.Count
+	}
+	return events
+}
+
+// A reorg re-includes a stranger's call at other log indexes, re-executed: it paid the treasury before and takes from
+// it now. The orphaned events must not offset the live net, or customer A is named again.
+func TestAReincludedCallIsJudgedByItsLiveEventsOnly(t *testing.T) {
+	f := seedEVMCustomers(t)
+	orphanedBlock, liveBlock := "0x"+strings.Repeat("ab", 32), "0x"+strings.Repeat("ba", 32)
+	paidA := []statusOutboxWallet{{WalletID: f.depositA.String(), ExternalID: "customer-a1",
+		Amounts: []map[string]string{{"asset_id": f.token.String(), "amount": "2"}}}}
+	transactionID, reads := f.confirm(t, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(3, f.contract, f.stranger, f.treasury, 3_000_000),
+		erc20TransferLog(4, f.contract, f.stranger, f.customerA, 2_000_000),
+	}, nil)
+	for read, got := range reads {
+		if !reflect.DeepEqual(got, paidA) {
+			t.Fatalf("the first inclusion pays the treasury, yet %s names %+v, want %+v", read, got, paidA)
+		}
+	}
+
+	f.reorg(t, transactionID, orphanedBlock)
+	again, reads := confirmAndName(t, f.db, f.blockchainID, chainevm.Stream, f.call(t, liveBlock, f.stranger,
+		[]chainevm.LogObservation{
+			erc20TransferLog(7, f.contract, f.treasury, f.stranger, 3_000_000),
+			erc20TransferLog(8, f.contract, f.stranger, f.customerA, 2_000_000),
+		}, nil), f.addressMode())
+	if events := f.tokenEvents(t, transactionID); again != transactionID ||
+		!reflect.DeepEqual(events, map[string]int{"orphaned": 2, "canonical": 2}) {
+		t.Fatalf("the fixture is not one transaction re-included at other log indexes: %s then %s, %v",
+			transactionID, again, events)
+	}
+	for read, got := range reads {
+		if got != nil {
+			t.Errorf("%s names %+v, want no one: the live inclusion takes 3 from the treasury", read, got)
+		}
+	}
+	want := []string{f.customerA + " " + f.token.String() + " 2", f.treasury + " " + f.token.String() + " -3"}
+	slices.Sort(want)
+	if nets := walletNets(t, f.db, transactionID); !reflect.DeepEqual(nets, want) {
+		t.Errorf("wallet_transactions nets %v, want the live inclusion's %v", nets, want)
+	}
+}
+
+// A deposit re-included at another log index keeps its orphaned event: every read, Home's arriving sum too, counts 10.
+func TestAReincludedTokenDepositIsCountedOnce(t *testing.T) {
+	f := seedEVMCustomers(t)
+	orphanedBlock, liveBlock := "0x"+strings.Repeat("ab", 32), "0x"+strings.Repeat("ba", 32)
+	transactionID, _ := f.confirm(t, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(3, f.contract, f.stranger, f.customerA, 10_000_000)}, nil)
+	f.reorg(t, transactionID, orphanedBlock)
+	live := f.call(t, liveBlock, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(5, f.contract, f.stranger, f.customerA, 10_000_000)}, nil)
+	if again := writeAsScanner(t, f.db, f.blockchainID, live, f.addressMode()); again != transactionID ||
+		!reflect.DeepEqual(f.tokenEvents(t, transactionID), map[string]int{"orphaned": 1, "canonical": 1}) {
+		t.Fatalf("the fixture is not one deposit re-included at another log index: %s then %s, %v",
+			transactionID, again, f.tokenEvents(t, transactionID))
+	}
+
+	// Home's query, as the console's role.
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+		var arriving string
+		if err := console.Raw(`
+			SELECT COALESCE(trim_scale(sum(amount))::text, 'none') FROM customer_payments
+			 WHERE blockchain_id = ? AND state IN ('detected', 'confirming')`, f.blockchainID).Scan(&arriving).Error; err != nil {
+			t.Fatal(err)
+		}
+		if arriving != "10" {
+			t.Errorf("Home's arriving sum = %s, want 10", arriving)
+		}
+	})
+
+	reads := confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, live.Block)
+	// Else the event read would be the first inclusion's, which names the same 10.
+	if confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: transactionID},
+		"transaction.confirmed"); len(confirmed) != 2 {
+		t.Fatalf("transaction.confirmed events = %d, want one per inclusion", len(confirmed))
+	}
+	want := []statusOutboxWallet{{WalletID: f.depositA.String(), ExternalID: "customer-a1",
+		Amounts: []map[string]string{{"asset_id": f.token.String(), "amount": "10"}}}}
+	for read, got := range reads {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s names %+v, want %+v", read, got, want)
+		}
+	}
+	nets, wantNets := walletNets(t, f.db, transactionID), []string{f.customerA + " " + f.token.String() + " 10"}
+	if !reflect.DeepEqual(nets, wantNets) {
+		t.Errorf("wallet_transactions nets %v, want %v", nets, wantNets)
 	}
 }

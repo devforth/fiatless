@@ -142,7 +142,7 @@ test("every described failure has a one-line reason that fits under the pill", (
     "attempts_exhausted", "insufficient_balance", "signing_failed",
     "rejected_before_send", "node_rejected", "protocol_execution_failed",
     "send_outcome_unknown", "unsigned_claim_lease_expired",
-    "reconciliation_lease_expired", "network_not_wired",
+    "reconciliation_lease_expired", "network_not_wired", "nonce_consumed_elsewhere",
   ];
   assert.deepEqual([...PAYOUT_FAILURE_CODES].sort(), [...codes].sort());
   for (const code of codes) {

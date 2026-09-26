@@ -48,6 +48,8 @@ const VERBS: Record<string, string> = {
   "chain_asset.xrpl_issuer.approve": "approved an XRPL issuer",
   "history.resume": "resumed the history walk",
   "admin_console.withdrawals.create": "requested a payout",
+  "admin_console.withdrawals.fail_consumed_nonce": "asked to fail a payout whose nonce was taken",
+  "withdrawal.failed_on_consumed_nonce": "failed a payout whose nonce was taken",
   "admin_console.assets.admit": "requested asset admission",
   "admin_console.assets.enable": "requested asset activation",
   "admin_console.coins.create": "requested coin creation",

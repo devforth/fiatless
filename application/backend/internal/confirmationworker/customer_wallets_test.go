@@ -253,15 +253,11 @@ func consolePayments(t *testing.T, fixture lateLinkFixture) []statusOutboxWallet
 	return wallets
 }
 
-// Writes transaction at its block, confirms it and reads it as the role that does all three in production. Returns its
-// id and whom transaction.confirmed, getTransaction and customer_payments name.
-func confirmAndName(
-	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, transaction canonical.Transaction,
-	options ...canonical.Option,
-) (uuid.UUID, map[string][]statusOutboxWallet) {
+// Writes transaction at its block as the scanner does, as the runtime role; returns its id.
+func writeAsScanner(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, transaction canonical.Transaction, options ...canonical.Option,
+) uuid.UUID {
 	t.Helper()
-	block := transaction.Block
-	var rest []statusOutboxWallet
 	var transactionID uuid.UUID
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		writer, err := canonical.NewWriter(runtime, options...)
@@ -280,12 +276,39 @@ func confirmAndName(
 			blockchainID, transaction.TxHash).Row().Scan(&transactionID); err != nil {
 			t.Fatalf("load the transaction: %v", err)
 		}
+	})
+	return transactionID
+}
+
+// Writes transaction at its block, confirms it and reads it as the role that does all three in production. Returns its
+// id and whom transaction.confirmed, getTransaction and customer_payments name.
+func confirmAndName(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, transaction canonical.Transaction,
+	options ...canonical.Option,
+) (uuid.UUID, map[string][]statusOutboxWallet) {
+	t.Helper()
+	transactionID := writeAsScanner(t, db, blockchainID, transaction, options...)
+	return transactionID, confirmNamed(t, db, blockchainID, stream, transactionID, transaction.Block)
+}
+
+// Moves the stream's checkpoint to block and confirms; the event read is the newest transaction.confirmed.
+func confirmNamed(
+	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string, transactionID uuid.UUID,
+	block canonical.BlockReference,
+) map[string][]statusOutboxWallet {
+	t.Helper()
+	var rest []statusOutboxWallet
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		mustExec(t, runtime, `
 			INSERT INTO chain_sync_checkpoints (
 				id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision,
 				version, observed_position, observed_hash, node_heads_observed_at, last_successful_scan_at,
 				scanner_stale, scanner_lag
-			) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, now(), now(), false, 0)`,
+			) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, now(), now(), false, 0)
+			ON CONFLICT (blockchain_id, stream) DO UPDATE
+			   SET next_position = EXCLUDED.next_position, last_block_id = EXCLUDED.last_block_id,
+			       last_block_hash = EXCLUDED.last_block_hash, observed_position = EXCLUDED.observed_position,
+			       observed_hash = EXCLUDED.observed_hash, version = chain_sync_checkpoints.version + 1`,
 			uuid.New(), blockchainID, stream, block.Position+1, block.ID, block.Hash, block.Position, block.Hash)
 		processor, err := NewProcessor(runtime, "own-spend-test")
 		if err != nil {
@@ -306,14 +329,12 @@ func confirmAndName(
 	})
 
 	fixture := lateLinkFixture{db: db, transactionID: transactionID}
-	var event []statusOutboxWallet
-	if raw, named := confirmedEventPayload(t, fixture)["wallets"]; named {
-		if err := json.Unmarshal(raw, &event); err != nil {
-			t.Fatalf("transaction.confirmed wallets %s: %v", raw, err)
-		}
+	confirmed := transactionEvents(t, fixture, "transaction.confirmed")
+	if len(confirmed) == 0 {
+		t.Fatal("the confirmation sent no transaction.confirmed")
 	}
-	return transactionID, map[string][]statusOutboxWallet{
-		"transaction.confirmed": event,
+	return map[string][]statusOutboxWallet{
+		"transaction.confirmed": confirmed[len(confirmed)-1].Wallets,
 		"getTransaction":        rest,
 		"customer_payments":     consolePayments(t, fixture),
 	}

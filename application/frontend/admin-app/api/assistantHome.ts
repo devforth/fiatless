@@ -44,6 +44,12 @@ const GAP_STATES = ["none", "countable", "negative", "not_read", "not_settled"];
 const AMOUNT = { type: ["string", "null"], pattern: "^-?[0-9]+(\\.[0-9]+)?$" };
 const CODE = { type: ["string", "null"], pattern: "^[a-z0-9_]{1,64}$" };
 const TEXT = { type: ["string", "null"], maxLength: 200 };
+// No address format fits in 16 characters, so neither a symbol nor a label's word of this shape can carry one.
+const SYMBOL_PATTERN = "^[A-Za-z0-9.+_-]{1,16}$";
+const LABEL_PATTERN = "^[A-Za-z0-9.+_-]{1,16}( [A-Za-z0-9.+_-]{1,16}){0,4}$";
+const LABEL_LENGTH = 64;
+const SYMBOL = { type: ["string", "null"], pattern: SYMBOL_PATTERN };
+const LABEL = { type: ["string", "null"], maxLength: LABEL_LENGTH, pattern: LABEL_PATTERN };
 // Home's own wording or the fixed fallback: a reason Home does not know never leaves as text.
 const GAP_REASON = { type: ["string", "null"], enum: [...Object.values(NOT_SETTLED).map((words) => words.text), UNRECOGNISED, null] };
 const oneOf = (values: string[]) => ({ type: ["string", "null"], enum: [...values, null] });
@@ -51,6 +57,13 @@ const oneOf = (values: string[]) => ({ type: ["string", "null"], enum: [...value
 // A value off the list leaves as null: pattern-shaped text can still be an address.
 const listed = (values: string[], value: unknown): string | null =>
   typeof value === "string" && values.includes(value) ? value : null;
+// A token's symbol comes from its own contract; the label only from the database, never the backend's name.
+const symbolText = (value: unknown): string | null =>
+  typeof value === "string" && new RegExp(SYMBOL_PATTERN).test(value) ? value : null;
+function labelText(name: unknown, network: unknown): string | null {
+  const label = [name, network].filter(Boolean).join(" ");
+  return label.length <= LABEL_LENGTH && new RegExp(LABEL_PATTERN).test(label) ? label : null;
+}
 const object = (properties: Record<string, unknown>, type: string | string[] = "object") =>
   ({ type, additionalProperties: false, required: Object.keys(properties), properties });
 
@@ -59,8 +72,8 @@ const HOME_RESPONSE_SCHEMA = object({
   assets: {
     type: "array",
     items: object({
-      symbol: TEXT,
-      network: TEXT,
+      symbol: SYMBOL,
+      network: LABEL,
       on_chain: AMOUNT,
       on_chain_partial: { type: "boolean" },
       staked: AMOUNT,
@@ -78,8 +91,8 @@ const HOME_RESPONSE_SCHEMA = object({
     items: object({
       id: TEXT,
       amount: AMOUNT,
-      symbol: TEXT,
-      network: TEXT,
+      symbol: SYMBOL,
+      network: LABEL,
       status: CODE,
       failure_code: oneOf(PAYOUT_FAILURE_CODES),
       waiting_since: TEXT,
@@ -89,7 +102,7 @@ const HOME_RESPONSE_SCHEMA = object({
   attention_total: { type: ["integer", "null"] },
   incidents: {
     type: ["array", "null"],
-    items: object({ id: TEXT, amount: AMOUNT, symbol: TEXT, network: TEXT, kind: CODE, detected_at: TEXT }),
+    items: object({ id: TEXT, amount: AMOUNT, symbol: SYMBOL, network: LABEL, kind: CODE, detected_at: TEXT }),
   },
 });
 
@@ -130,14 +143,15 @@ function homeOverview(
 ) {
   const rows = homeBalanceRows(networks, treasuries, arriving, [], now);
   const assets = new Map(networks.flatMap((network) => network.assets.map((asset) => [asset.asset_id, asset] as const)));
-  const symbolOf = (assetId: string) => rows.find((row) => row.key === assetId)?.symbol ?? null;
+  const labels = new Map(treasuries.map((row) => [row.blockchain_id, labelText(row.chain_name, row.network)]));
+  const symbolOf = (assetId: string) => symbolText(rows.find((row) => row.key === assetId)?.symbol);
   return {
     assets: rows.map((row) => {
       const asset = assets.get(row.key);
       const reason = asset?.gap_state === "not_settled" ? notSettledReason(asset.not_settled_reason) : null;
       return {
-        symbol: row.symbol,
-        network: row.network,
+        symbol: symbolText(row.symbol),
+        network: labels.get(row.networkId) ?? null,
         on_chain: row.onChain,
         on_chain_partial: row.partial,
         staked: asset?.custody?.staked ?? null,
@@ -157,7 +171,7 @@ function homeOverview(
         id: item.id,
         amount: item.amount,
         symbol: symbolOf(item.chain_asset_id),
-        network: [item.chain_name, item.network].filter(Boolean).join(" "),
+        network: labelText(item.chain_name, item.network),
         status: item.status,
         failure_code: listed(PAYOUT_FAILURE_CODES, item.failure_code),
         waiting_since: since,
@@ -168,8 +182,8 @@ function homeOverview(
     incidents: incidents?.map((incident) => ({
       id: incident.id,
       amount: incident.amount,
-      symbol: incident.symbol,
-      network: [incident.chain_name, incident.network].filter(Boolean).join(" "),
+      symbol: symbolText(incident.symbol),
+      network: labelText(incident.chain_name, incident.network),
       kind: incident.kind,
       detected_at: new Date(incident.detected_at).toISOString(),
     })) ?? null,

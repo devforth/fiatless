@@ -35,6 +35,7 @@ import { initWalletsApi } from "./api/wallets.js";
 import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
 import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
 import { initTreasuryApi } from "./api/treasury.js";
+import { initConsumedPayoutApi } from "./api/consumedPayout.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
@@ -350,6 +351,7 @@ async function startAdminApp(): Promise<void> {
   initBitcoinFlowApi(app, admin, appMode);
   initTreasuryIncidentsApi(app, admin);
   initTreasuryApi(app, admin, appMode);
+  initConsumedPayoutApi(app, admin);
 
   const port = 3500;
 

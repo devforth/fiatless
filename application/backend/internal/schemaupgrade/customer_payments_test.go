@@ -183,10 +183,13 @@ func TestCustomerPaymentsExcludeATreasurySenderInAnyCaseOnEIP155(t *testing.T) {
 	}
 }
 
-const customerPaymentsView = "VIEW public.customer_payments AS"
+const (
+	customerPaymentsView   = "VIEW public.customer_payments AS"
+	walletTransactionsView = "VIEW public.wallet_transactions AS"
+)
 
-// The up migrations that define customer_payments, oldest first, found by content.
-func customerPaymentsDefinitions(t *testing.T) []string {
+// The up migrations that define view, oldest first, found by content; fewer than least is a vacuous pass.
+func viewDefinitions(t *testing.T, view string, least int) []string {
 	t.Helper()
 	ups, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*.up.sql"))
 	if err != nil {
@@ -202,20 +205,20 @@ func customerPaymentsDefinitions(t *testing.T) []string {
 	}
 	var names []string
 	for _, up := range ups {
-		if name := filepath.Base(up); strings.Contains(migrationText(t, name), customerPaymentsView) {
+		if name := filepath.Base(up); strings.Contains(migrationText(t, name), view) {
 			names = append(names, name)
 		}
 	}
 	slices.SortFunc(names, func(a, b string) int { return version(a) - version(b) })
-	if len(names) < 3 {
-		t.Fatalf("customer_payments is defined by %v, want at least three versions", names)
+	if len(names) < least {
+		t.Fatalf("%q is defined by %v, want at least %d versions", view, names, least)
 	}
 	return names
 }
 
 // The console, transaction.* events and getTransaction apply one rule: a change to the fragment needs a migration.
 func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
-	definitions := customerPaymentsDefinitions(t)
+	definitions := viewDefinitions(t, customerPaymentsView, 3)
 	newest := definitions[len(definitions)-1]
 	view := strings.Join(strings.Fields(migrationFunction(t, newest, customerPaymentsView, ";\n")), " ")
 	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment", "wt.chain_asset_id")), " ") + ";"
@@ -225,14 +228,16 @@ func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 }
 
 // prove-reversible cannot see this: its up-one re-applies the version before the dump.
-func TestEachCustomerPaymentsDownRestoresTheViewBeforeItVerbatim(t *testing.T) {
-	definitions := customerPaymentsDefinitions(t)
-	for index := 1; index < len(definitions); index++ {
-		installed := migrationFunction(t, definitions[index-1], customerPaymentsView, ";\n")
-		down := strings.TrimSuffix(definitions[index], ".up.sql") + ".down.sql"
-		if restored := migrationFunction(t, down, customerPaymentsView, ";\n"); restored != installed {
-			t.Errorf("%s does not restore %s's view verbatim.\ninstalled:\n%s\nrestored:\n%s",
-				down, definitions[index-1], installed, restored)
+func TestEachDownRestoresTheViewBeforeItVerbatim(t *testing.T) {
+	for view, least := range map[string]int{customerPaymentsView: 3, walletTransactionsView: 2} {
+		definitions := viewDefinitions(t, view, least)
+		for index := 1; index < len(definitions); index++ {
+			installed := migrationFunction(t, definitions[index-1], view, ";\n")
+			down := strings.TrimSuffix(definitions[index], ".up.sql") + ".down.sql"
+			if restored := migrationFunction(t, down, view, ";\n"); restored != installed {
+				t.Errorf("%s does not restore %s's view verbatim.\ninstalled:\n%s\nrestored:\n%s",
+					down, definitions[index-1], installed, restored)
+			}
 		}
 	}
 }

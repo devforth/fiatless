@@ -1,7 +1,12 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+import { CONSOLE_API_BASE, callFiatless, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+
+const SWEEP_CASE_FIELDS = [
+  "id", "network_id", "chain_name", "network", "leg_id", "leg_kind", "symbol", "reason", "last_code",
+  "attention_requested_at", "age_seconds",
+] as const;
 
 // No reason field: opening a session only runs the lane's own tick sooner.
 export function sweepSessionAudit(
@@ -68,6 +73,29 @@ export function initSweepsApi(app: express.Application, admin: AdminForth) {
         }
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, `/api/v1/sweeps/assets?network_id=${networkId}`, "GET");
+      }),
+    ),
+  );
+
+  // Read-only, for whoever reads payout cases, so no field key covers it: only the listed fields leave.
+  app.get(
+    `${CONSOLE_API_BASE}/sweeps/cases`,
+    admin.express.authorize(
+      requireAction("outbound_reconciliation_cases:list", async (_req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        const upstream = await callFiatless("/api/v1/sweeps/cases", "GET");
+        if (!upstream.ok) {
+          res.status(upstream.status).json({ error: upstream.error });
+          return;
+        }
+        const body = (await upstream.response.json().catch(() => null)) as { cases?: unknown; total?: unknown } | null;
+        if (!upstream.response.ok || !Array.isArray(body?.cases)) {
+          res.status(upstream.response.ok ? 502 : upstream.response.status).json({ error: "Sweep cases are unavailable" });
+          return;
+        }
+        const cases = body.cases.map((item: Record<string, unknown>) =>
+          Object.fromEntries(SWEEP_CASE_FIELDS.map((field) => [field, item?.[field] ?? null])));
+        res.json({ cases, total: typeof body.total === "number" ? body.total : cases.length });
       }),
     ),
   );
