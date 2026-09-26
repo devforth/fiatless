@@ -1,4 +1,4 @@
-import AdminForth, { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
+import AdminForth, { AdminForthDataTypes } from "adminforth";
 import type {
   AdminForthResourceInput,
   AdminForthResource,
@@ -9,7 +9,7 @@ import { randomUUID } from "crypto";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { refuseIfAmplifying, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
 import { allowedFor } from "../permissions.js";
-import { revokeSessionsOf } from "../sessionStore.js";
+import { accountNamed, revokeSessionsOf } from "../sessionStore.js";
 import { TWO_FACTOR_RESET, TWO_FACTOR_SECRET } from "../twoFactor.js";
 
 function auditSink(adminforth: IAdminForth): ConsoleAuditSink {
@@ -49,13 +49,15 @@ export default {
         customComponent: "@@/TwoFactorReset.vue",
         allowed: allowedFor(TWO_FACTOR_RESET),
         action: async ({ adminforth, adminUser, recordId }) => {
+          const users = adminforth.resource("admin_users");
+          const account = await accountNamed(users, recordId);
+          if (!account) return { ok: false, error: "No such account." };
+          // The stored spelling: the self-check, the audit row and the session keys compare it as text.
+          const id = String(account.id);
           // Otherwise a stolen session plus the password re-enrols the thief's own device.
-          if (String(recordId) === String(adminUser.dbUser?.id)) {
+          if (id === String(adminUser.dbUser?.id)) {
             return { ok: false, error: "You cannot reset your own two-factor sign-in. Ask another security admin." };
           }
-          const users = adminforth.resource("admin_users");
-          const account = await users.get([{ field: "id", operator: AdminForthFilterOperators.EQ, value: recordId }]);
-          if (!account) return { ok: false, error: "No such account." };
 
           // As on edit: clearing the factor of an account that outranks you is half a takeover.
           const outranking = await refuseIfAmplifying(
@@ -67,17 +69,17 @@ export default {
             adminUser,
             action: "admin_users.twofa_reset",
             targetType: "admin_user",
-            targetId: recordId,
+            targetId: id,
             before: { email: account.email },
             metadata: { was_set_up: Boolean(account[TWO_FACTOR_SECRET]) },
           });
           if (!recorded.ok) return recorded;
 
-          const cleared = await users.update(recordId, { [TWO_FACTOR_SECRET]: null });
+          const cleared = await users.update(id, { [TWO_FACTOR_SECRET]: null });
           if (!cleared?.ok) return { ok: false, error: cleared?.error ?? "The two-factor sign-in was not reset." };
           // The cleared factor stops open sessions only until the owner enrols again; revoked, they stay stopped.
           try {
-            await revokeSessionsOf(users.dataConnector.client, recordId);
+            await revokeSessionsOf(users.dataConnector.client, id);
           } catch (error: unknown) {
             console.error(`two-factor reset: sessions not revoked: ${error instanceof Error ? error.message : String(error)}`);
             return { ok: false, error: `The two-factor sign-in of ${account.email} was reset, but its open sessions were not ended. Reset it again.` };

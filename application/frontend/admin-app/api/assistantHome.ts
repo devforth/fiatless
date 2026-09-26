@@ -4,6 +4,7 @@ import { isAssistantTurn } from "../assistant.js";
 import { sessionCan } from "../permissions.js";
 import { homeBalanceRows, waited, type ArrivingRow, type TreasuryRow } from "../custom/homeBalances.js";
 import { NOT_SETTLED, type TreasuryNetwork } from "../custom/treasuryCount.js";
+import { PAYOUT_FAILURE_CODES } from "../custom/withdrawalState.js";
 import { callFiatless } from "./fiatless.js";
 import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
 import { OPEN_INCIDENTS_SQL } from "./treasuryIncidents.js";
@@ -37,11 +38,19 @@ type IncidentRow = {
   detected_at: string | Date;
 };
 
+// The backend's gap states (treasurycustody/overview.go).
+const GAP_STATES = ["none", "countable", "negative", "not_read", "not_settled"];
+
 const AMOUNT = { type: ["string", "null"], pattern: "^-?[0-9]+(\\.[0-9]+)?$" };
 const CODE = { type: ["string", "null"], pattern: "^[a-z0-9_]{1,64}$" };
 const TEXT = { type: ["string", "null"], maxLength: 200 };
 // Home's own wording or the fixed fallback: a reason Home does not know never leaves as text.
 const GAP_REASON = { type: ["string", "null"], enum: [...Object.values(NOT_SETTLED).map((words) => words.text), UNRECOGNISED, null] };
+const oneOf = (values: string[]) => ({ type: ["string", "null"], enum: [...values, null] });
+
+// A value off the list leaves as null: pattern-shaped text can still be an address.
+const listed = (values: string[], value: unknown): string | null =>
+  typeof value === "string" && values.includes(value) ? value : null;
 const object = (properties: Record<string, unknown>, type: string | string[] = "object") =>
   ({ type, additionalProperties: false, required: Object.keys(properties), properties });
 
@@ -58,7 +67,7 @@ const HOME_RESPONSE_SCHEMA = object({
       ledger: object({ confirmed: AMOUNT, held: AMOUNT, available: AMOUNT }, ["object", "null"]),
       ready_to_pay_out: AMOUNT,
       arriving: AMOUNT,
-      gap_state: CODE,
+      gap_state: oneOf(GAP_STATES),
       gap: AMOUNT,
       gap_reason_code: CODE,
       gap_reason: GAP_REASON,
@@ -72,7 +81,7 @@ const HOME_RESPONSE_SCHEMA = object({
       symbol: TEXT,
       network: TEXT,
       status: CODE,
-      failure_code: CODE,
+      failure_code: oneOf(PAYOUT_FAILURE_CODES),
       waiting_since: TEXT,
       waited: TEXT,
     }),
@@ -135,7 +144,7 @@ function homeOverview(
         ledger: asset ? { confirmed: asset.ledger.confirmed, held: asset.ledger.held, available: asset.ledger.available } : null,
         ready_to_pay_out: row.ready,
         arriving: row.arriving,
-        gap_state: asset?.gap_state ?? null,
+        gap_state: listed(GAP_STATES, asset?.gap_state),
         gap: asset?.gap ?? null,
         gap_reason_code: reason?.code ?? null,
         gap_reason: reason?.text ?? null,
@@ -150,7 +159,7 @@ function homeOverview(
         symbol: symbolOf(item.chain_asset_id),
         network: [item.chain_name, item.network].filter(Boolean).join(" "),
         status: item.status,
-        failure_code: item.failure_code,
+        failure_code: listed(PAYOUT_FAILURE_CODES, item.failure_code),
         waiting_since: since,
         waited: waited(since, now),
       };

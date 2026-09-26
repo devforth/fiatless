@@ -228,7 +228,7 @@ test("a publish that throws is logged and never escapes the listener", async (t)
   assert.deepEqual(live.published, [["/live/audit", {}]]);
 });
 
-const viewer = (role: unknown) => ({ pk: "u1", dbUser: { id: "u1", email: "ops@example.com", role } });
+const viewer = (role: unknown) => ({ pk: "u1", sessionId: "s1", dbUser: { id: "u1", email: "ops@example.com", role } });
 
 // Read at call time, so a test can revoke a grant between two subscriptions.
 function roles(grants: Record<string, unknown>): () => RoleStore {
@@ -237,8 +237,8 @@ function roles(grants: Record<string, unknown>): () => RoleStore {
   });
 }
 
-// Stored sessions, keyed as the sessions plugin keys them.
-function sessions(stored: string[] = [], reads: string[] = []) {
+// Stored sessions, keyed as the sessions plugin keys them; by default the viewer's own.
+function sessions(stored: string[] = [`${SESSION_COLLECTION}:u1:s1`], reads: string[] = []) {
   return {
     get: async (key: string, collection?: string) => {
       reads.push(`${collection}:${key}`);
@@ -294,20 +294,25 @@ test("a revoked session subscribes to nothing, a show page included; a live one 
   assert.equal(await auth("/showPage/withdrawals/1", signedIn("revoked")), false);
 });
 
-test("a token from before the sessions plugin carries no session id and is judged on its grants alone", async () => {
+test("a token with no session id subscribes to nothing, a show page included, whatever its grants", async () => {
   const reads: string[] = [];
-  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD] }), sessions([], reads), enrolled);
-  assert.deepEqual(await admittedTopics(auth, viewer("security_admin")), [...LIVE_TOPICS]);
+  const auth = liveTopicAuth(roles({ security_admin: [WILDCARD] }), sessions(undefined, reads), enrolled);
+  // From before the sessions plugin, or minted with the secret: no session to revoke, so none to admit.
+  for (const sessionId of [undefined, null, ""]) {
+    const sessionless = { ...viewer("security_admin"), sessionId };
+    assert.deepEqual(await admittedTopics(auth, sessionless), [], JSON.stringify(sessionId));
+    assert.equal(await auth("/showPage/withdrawals/1", sessionless), false, JSON.stringify(sessionId));
+  }
   assert.deepEqual(reads, []);
-  await auth("/live/payouts", { ...viewer("security_admin"), sessionId: "s9" });
-  assert.deepEqual(reads, [`${SESSION_COLLECTION}:u1:s9`]);
+  assert.deepEqual(await admittedTopics(auth, viewer("security_admin")), [...LIVE_TOPICS]);
+  assert.equal(reads.at(-1), `${SESSION_COLLECTION}:u1:s1`);
 });
 
 test("an account with no factor on record subscribes to nothing, as the database says now, not as the socket connected", async () => {
   const factor: Record<string, string | null> = { u1: "ENROLLED" };
   const auth = liveTopicAuth(roles({ security_admin: [WILDCARD] }), sessions(), async (pk) =>
     Object.hasOwn(factor, pk) ? { id: pk, twofa_secret: factor[pk] } : null);
-  // A token with no session id passes the session check, so only the factor rule stands here.
+  // The session is live, so only the factor rule stands here.
   const socket = { ...viewer("security_admin"), dbUser: { ...viewer("security_admin").dbUser, twofa_secret: "ENROLLED" } };
   assert.deepEqual(await admittedTopics(auth, socket), [...LIVE_TOPICS]);
   assert.equal(await auth("/showPage/withdrawals/1", socket), true);
@@ -344,9 +349,14 @@ test("AdminForth's show-page topic stays open to a signed-in viewer and closed t
 
 test("the console installs this topic auth, not AdminForth's default that admits any signed-in viewer", async (t) => {
   const { admin } = await import("../index.js");
-  const { getUserByPk } = admin;
+  const { getUserByPk, resource } = admin;
   admin.getUserByPk = enrolled as typeof admin.getUserByPk;
-  t.after(() => void (admin.getUserByPk = getUserByPk));
+  // The console's session store reads through this pool: every session is stored.
+  admin.resource = (() => ({ dataConnector: { client: { query: async () => ({ rows: [{ value: "{}" }] }) } } })) as never;
+  t.after(() => {
+    admin.getUserByPk = getUserByPk;
+    admin.resource = resource;
+  });
   const auth = admin.config.auth?.websocketTopicAuth;
   assert.ok(auth);
   assert.equal(await auth("/live/secrets", viewer("security_admin") as never), false);

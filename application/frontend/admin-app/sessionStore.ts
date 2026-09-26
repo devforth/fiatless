@@ -1,8 +1,10 @@
+import { AdminForthFilterOperators } from "adminforth";
 import type {
   IAdminForth,
   IAdminForthAuthenticatedEndpointHandlerInput,
   IAdminForthAuthenticatedEndpointOptions,
   IHttpServer,
+  IOperationalResource,
   KeyValueAdapter,
 } from "adminforth";
 import UserSessionsPlugin from "@adminforth/user-sessions";
@@ -71,10 +73,21 @@ export async function revokeSessionsOf(client: SqlClient, pk: unknown): Promise<
   await client.query(SESSION_SQL.revokeAll, [`${SESSION_COLLECTION}:${pk}:`]);
 }
 
-// The plugin's own rule, for the websocket, which never runs its check: a token with no session id predates it.
+/** The account an id from a request names. Postgres reads a uuid in any case, braced or bare; String(account.id) is its one spelling. */
+export async function accountNamed(users: Pick<IOperationalResource, "get">, id: unknown): Promise<Record<string, any> | null> {
+  try {
+    return await users.get([{ field: "id", operator: AdminForthFilterOperators.EQ, value: id }]);
+  } catch (error: unknown) {
+    // invalid_text_representation: not a uuid in any spelling, so no account.
+    if ((error as { code?: unknown } | null)?.code === "22P02") return null;
+    throw error;
+  }
+}
+
+// The plugin's own rule, for the websocket, which never runs its check. No session id (a token from before sessions, or minted with the secret): no session.
 export async function sessionIsLive(store: Pick<KeyValueAdapter, "get">, adminUser: unknown): Promise<boolean> {
   const { pk, sessionId } = (adminUser ?? {}) as { pk?: unknown; sessionId?: unknown };
-  if (!sessionId) return true;
+  if (!sessionId) return false;
   return Boolean(await store.get(`${pk}:${sessionId}`, SESSION_COLLECTION));
 }
 
@@ -84,6 +97,8 @@ export function clientIpHeaderOf(environment: Record<string, string | undefined>
 }
 
 export const SESSIONS_DOOR = doorKey("sessions.manage");
+
+const SESSIONS_PLUGIN_PATHS = "/plugin/user-sessions/";
 
 // Under admin_users, so the audit log's "Users and roles" filter finds them; actions allow no hyphen.
 const REVOKES: Readonly<Record<string, string>> = {
@@ -103,31 +118,45 @@ function revokeAudit(action: string, { adminUser, body }: IAdminForthAuthenticat
   };
 }
 
-// The plugin writes no audit row. As at every door: the grant first, then the row, then the revoke, refused if the row fails.
-function withRevokeAudit(server: IHttpServer, audit: () => ConsoleAuditSink): IHttpServer {
-  const audited: IHttpServer = Object.create(server);
-  audited.endpoint = ((options: IAdminForthAuthenticatedEndpointOptions) => {
+// The plugin keys sessions by the userPk it is sent, as text, and writes no audit row.
+// As at every door: the grant, then the account, then the row, then the revoke, refused if the row fails.
+function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): IHttpServer {
+  const door: IHttpServer = Object.create(server);
+  door.endpoint = ((options: IAdminForthAuthenticatedEndpointOptions) => {
+    if (!options.path.startsWith(SESSIONS_PLUGIN_PATHS)) return server.endpoint(options);
     const action = REVOKES[options.path];
-    if (!action) return server.endpoint(options);
-    const revoke = options.handler;
+    const handle = options.handler;
     return server.endpoint({
       ...options,
       handler: async (input) => {
         const { adminUser, body, response } = input;
-        if ((body?.userPk ?? adminUser.pk) !== adminUser.pk && !(await mayManageOthers(adminUser))) {
-          response.setStatus(403);
-          return { error: "Not allowed to manage sessions of this user" };
+        let named = input;
+        if (body?.userPk !== undefined && body.userPk !== adminUser.pk) {
+          if (!(await mayManageOthers(adminUser))) {
+            // The listing answers { allowed: false } itself.
+            if (!action) return handle(input);
+            response.setStatus(403);
+            return { error: "Not allowed to manage sessions of this user" };
+          }
+          const account = await accountNamed(adminforth().resource("admin_users"), body.userPk);
+          if (!account) {
+            response.setStatus(404);
+            return { error: "No such account." };
+          }
+          named = { ...input, body: { ...body, userPk: String(account.id) } };
         }
-        const recorded = await guardWithAudit(audit(), revokeAudit(action, input));
-        if (!recorded.ok) {
-          response.setStatus(503);
-          return { error: recorded.error };
+        if (action) {
+          const recorded = await guardWithAudit(adminforth().resource("audit_events") as unknown as ConsoleAuditSink, revokeAudit(action, named));
+          if (!recorded.ok) {
+            response.setStatus(503);
+            return { error: recorded.error };
+          }
         }
-        return revoke(input);
+        return handle(named);
       },
     });
   }) as IHttpServer["endpoint"];
-  return audited;
+  return door;
 }
 
 export function consoleSessionsPlugin(store: KeyValueAdapter, adminforth: () => IAdminForth): UserSessionsPlugin {
@@ -139,7 +168,6 @@ export function consoleSessionsPlugin(store: KeyValueAdapter, adminforth: () => 
     canManageOtherUsersSessions: mayManageOthers,
   });
   const setup = plugin.setupEndpoints.bind(plugin);
-  plugin.setupEndpoints = (server) =>
-    setup(withRevokeAudit(server, () => adminforth().resource("audit_events") as unknown as ConsoleAuditSink));
+  plugin.setupEndpoints = (server) => setup(withSessionsDoor(server, adminforth));
   return plugin;
 }

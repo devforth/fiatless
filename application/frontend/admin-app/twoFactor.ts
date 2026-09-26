@@ -65,9 +65,11 @@ class TwoFactorsAuthPlugin extends Plugin {
     const broker = adminforth.websocket as unknown as { publish(topic: string, data: unknown, filter?: unknown): Promise<void> };
     const publish = broker.publish.bind(broker);
     broker.publish = (topic, data, filter) => publish(topic, withoutServerOnlyUpdates(topic, data), filter);
-    // No factor on record, no session: one opened before enrolment or before a reset stops at once.
-    (adminforth.config.auth!.adminUserAuthorize as AdminUserAuthorizeFunction[]).push(async (context) =>
-      hasFactorOnRecord(context?.adminUser?.dbUser) ? { allowed: true } : { allowed: false, error: "No second factor on record." });
+    // No session id, or no factor on record: refused. user-sessions admits a token without a session id, which skips both.
+    (adminforth.config.auth!.adminUserAuthorize as AdminUserAuthorizeFunction[]).push(async (context) => {
+      if (!context?.adminUser?.sessionId) return { allowed: false, error: "No session. Sign in again." };
+      return hasFactorOnRecord(context.adminUser.dbUser) ? { allowed: true } : { allowed: false, error: "No second factor on record." };
+    });
   }
 
   setupEndpoints(server: IHttpServer): void {

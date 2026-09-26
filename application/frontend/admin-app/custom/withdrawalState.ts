@@ -65,7 +65,14 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "An open operator case decides what happens next.",
     broadcast: true,
   },
+  network_not_wired: {
+    reason: "No sender for this network · funds untouched",
+    why: "No payout sender runs for this network. Nothing was signed or sent.",
+    broadcast: false,
+  },
 };
+
+export const PAYOUT_FAILURE_CODES = Object.keys(FAILURES);
 
 const STATUSES: Record<string, { label: string; tone: ConsoleTone }> = {
   queued: { label: "Queued", tone: "neutral" },

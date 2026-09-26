@@ -1,5 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import express from "express";
@@ -22,6 +23,25 @@ process.env.ADMINFORTH_CLIENT_IP_HEADER = " X-Console-Client ";
 process.env.ADMINFORTH_SECRET = "sessions-test-secret";
 
 type Row = Record<string, unknown>;
+
+// Postgres's uuid input: any case, braces, a hyphen after any group of four digits; anything else is 22P02.
+function pgUuid(text: unknown): string {
+  const match = /^(\{?)((?:[0-9a-f]{4}-?){7}[0-9a-f]{4})(\}?)$/i.exec(String(text));
+  if (!match || match[1].length !== match[3].length) {
+    throw Object.assign(new Error(`invalid input syntax for type uuid: "${String(text)}"`), { code: "22P02" });
+  }
+  const hex = match[2].replaceAll("-", "").toLowerCase();
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+// Spellings of one uuid that Postgres reads as the same value.
+const SPELLINGS: ((id: string) => string)[] = [
+  (id) => id.toUpperCase(),
+  (id) => `{${id}}`,
+  (id) => id.replaceAll("-", ""),
+  (id) => `{${id.replaceAll("-", "").toUpperCase()}}`,
+  (id) => id.replaceAll("-", "").match(/.{4}/g)!.join("-"),
+];
 
 // SESSION_SQL on a Map; the Go suite runs the same statements against Postgres.
 function sessionTable() {
@@ -140,7 +160,14 @@ async function liveConsole(t: TestContext) {
     security_admin: [WILDCARD],
   };
   const resources: Record<string, unknown> = {
-    admin_users: { dataConnector: { client: table.client } },
+    admin_users: {
+      dataConnector: { client: table.client },
+      // id is a uuid column: compared by value, and text that is no uuid is refused.
+      get: async (filters: { field?: unknown; operator?: unknown; value?: unknown }[]) => {
+        assert.deepEqual([filters.length, filters[0]?.field, filters[0]?.operator], [1, "id", "eq"]);
+        return users.get(pgUuid(filters[0].value)) ?? null;
+      },
+    },
     admin_roles: {
       get: async (filters: { value?: unknown }[]) => {
         const name = String(filters[0]?.value);
@@ -179,7 +206,9 @@ async function liveConsole(t: TestContext) {
   await once(server, "listening");
   const probe = `http://127.0.0.1:${(server.address() as AddressInfo).port}/admin/probe`;
 
-  const session = (pk: string, role: string, sessionId = `${pk}-browser`): Session => {
+  // An account as Postgres returns it: a lower-case uuid id.
+  const session = (role: string, sessionId = randomUUID()): Session => {
+    const pk = randomUUID();
     // Enrolled: twoFactor.ts refuses any session whose account has no second factor on record.
     users.set(pk, { id: pk, email: `${pk}@example.test`, role, twofa_secret: "ENROLLED" });
     return { pk, username: `${pk}@example.test`, role, sessionId, cookie: "" };
@@ -224,14 +253,14 @@ test("the console keeps sessions in Postgres, reads the client address from its 
   assert.equal(plugin.options.countryHeader, "");
   assert.equal(live.admin.config.auth!.clientIpHeader, "X-Console-Client");
 
-  const owner = live.session("u1", "operator");
+  const owner = live.session("operator");
   await live.signIn(owner, {
     "x-console-client": "1.1.1.1",
     "x-forwarded-for": "9.9.9.9",
     "cf-ipcountry": "NL",
     "user-agent": "console-test",
   });
-  const stored = JSON.parse(live.table.rows.get(`${SESSION_COLLECTION}:u1:u1-browser`)!.value);
+  const stored = JSON.parse(live.table.rows.get(`${SESSION_COLLECTION}:${owner.pk}:${owner.sessionId}`)!.value);
   assert.equal(stored.ip, "1.1.1.1");
   assert.equal(stored.country, null);
   assert.equal(stored.user_agent, "console-test");
@@ -239,7 +268,7 @@ test("the console keeps sessions in Postgres, reads the client address from its 
 
 test("a stored session answers 200; once revoked it answers 401 and its socket subscribes to nothing", async (t) => {
   const live = await liveConsole(t);
-  const owner = live.session("u1", "operator");
+  const owner = live.session("operator");
   await live.signIn(owner);
   assert.equal(await live.status(owner.cookie), 200);
   const subscribe = live.admin.config.auth!.websocketTopicAuth!;
@@ -253,34 +282,44 @@ test("a stored session answers 200; once revoked it answers 401 and its socket s
   assert.equal(await subscribe("/showPage/withdrawals/1", await live.socketUser(owner)), false);
 });
 
-test("a token whose session was never stored answers 401; one issued before the plugin carries no session id and passes", async (t) => {
+test("a token whose session was never stored answers 401, and so does one with no session id", async (t) => {
   const live = await liveConsole(t);
-  live.session("u1", "operator");
+  const owner = live.session("operator");
   const token = (payload: Row) => `adminforth_fiatless_jwt=${live.admin.auth.issueJWT(payload, "auth", 3600)}`;
-  assert.equal(await live.status(token({ username: "u1@example.test", pk: "u1", sessionId: "never-stored" })), 401);
-  assert.equal(await live.status(token({ username: "u1@example.test", pk: "u1" })), 200);
+  assert.equal(await live.status(token({ username: owner.username, pk: owner.pk, sessionId: "never-stored" })), 401);
+  // From before the sessions plugin, or minted with the secret: no session to revoke, so no way in.
+  for (const sessionId of [undefined, null, ""]) {
+    assert.equal(await live.status(token({ username: owner.username, pk: owner.pk, sessionId })), 401, JSON.stringify(sessionId));
+  }
+  const socket = await live.admin.auth.verify(token({ username: owner.username, pk: owner.pk }).split("=")[1], "auth");
+  assert.equal(await live.admin.config.auth!.websocketTopicAuth!("/showPage/withdrawals/1", socket as never), false);
+  // The same account with a stored session is let in: the refusals above are the missing session id.
+  await live.signIn(owner);
+  assert.equal(await live.status(owner.cookie), 200);
 });
 
 test("anyone may revoke their own session; another user's need custom:sessions.manage", async (t) => {
   const live = await liveConsole(t);
-  const target = live.session("u1", "operator");
-  const operator = live.session("u2", "operator");
-  const admin = live.session("u3", "security_admin");
+  const target = live.session("operator");
+  const operator = live.session("operator");
+  const admin = live.session("security_admin");
   for (const who of [target, operator, admin]) await live.signIn(who);
 
   const refused = { status: 403, output: { error: "Not allowed to manage sessions of this user" } };
-  assert.deepEqual(await live.call("/plugin/user-sessions/revoke", operator, { sessionId: target.sessionId, userPk: "u1" }), refused);
-  assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", operator, { userPk: "u1" }), refused);
-  assert.deepEqual(await live.call("/plugin/user-sessions/list", operator, { userPk: "u1" }), {
-    status: 200,
-    output: { allowed: false, sessions: [] },
-  });
+  for (const userPk of [target.pk, ...SPELLINGS.map((spell) => spell(target.pk))]) {
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke", operator, { sessionId: target.sessionId, userPk }), refused);
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", operator, { userPk }), refused);
+    assert.deepEqual(await live.call("/plugin/user-sessions/list", operator, { userPk }), {
+      status: 200,
+      output: { allowed: false, sessions: [] },
+    });
+  }
   assert.equal(await live.status(target.cookie), 200, "a refused revoke still ended the session");
   assert.deepEqual(live.table.log, [], "a refused revoke was recorded or reached the store");
 
-  const listed = await live.call("/plugin/user-sessions/list", admin, { userPk: "u1" });
+  const listed = await live.call("/plugin/user-sessions/list", admin, { userPk: target.pk });
   assert.deepEqual((listed.output.sessions as Row[]).map((row) => row.sessionId), [target.sessionId]);
-  assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: "u1" }), {
+  assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: target.pk }), {
     status: 200,
     output: { ok: true, revoked: 1 },
   });
@@ -296,16 +335,16 @@ test("anyone may revoke their own session; another user's need custom:sessions.m
 
 test("each revoke is audited before it runs, and refused when the audit row cannot be written", async (t) => {
   const live = await liveConsole(t);
-  const target = live.session("u1", "operator");
-  const admin = live.session("u3", "security_admin");
+  const target = live.session("operator");
+  const admin = live.session("security_admin");
   for (const who of [target, admin]) await live.signIn(who);
 
   live.state.auditFails = true;
-  assert.deepEqual(await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk: "u1" }), {
+  assert.deepEqual(await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk: target.pk }), {
     status: 503,
     output: { error: "Could not record console audit evidence: audit trail unavailable" },
   });
-  assert.equal((await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: "u1" })).status, 503);
+  assert.equal((await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: target.pk })).status, 503);
   assert.deepEqual(live.table.log, [
     "audit admin_console.admin_users.revoke_session",
     "audit admin_console.admin_users.revoke_other_sessions",
@@ -314,22 +353,70 @@ test("each revoke is audited before it runs, and refused when the audit row cann
 
   live.state.auditFails = false;
   live.table.log.length = 0;
-  await live.call("/plugin/user-sessions/list", admin, { userPk: "u1" });
+  await live.call("/plugin/user-sessions/list", admin, { userPk: target.pk });
   assert.deepEqual(live.table.log, [], "a listing is not audited");
-  await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk: "u1" });
+  await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk: target.pk });
   await live.call("/plugin/user-sessions/revoke-others", admin, {});
   assert.deepEqual(live.table.log, [
     "audit admin_console.admin_users.revoke_session",
-    `revoke ${SESSION_COLLECTION}:u1:u1-browser`,
+    `revoke ${SESSION_COLLECTION}:${target.pk}:${target.sessionId}`,
     "audit admin_console.admin_users.revoke_other_sessions",
   ]);
   assert.deepEqual(
     live.audits.map((row) => [row.action, row.actor_id, row.target_type, row.target_id, row.metadata]),
     [
-      ["admin_console.admin_users.revoke_session", "u3@example.test", "admin_user", "u1", { session_id: "u1-browser", actor_role: "security_admin" }],
-      ["admin_console.admin_users.revoke_other_sessions", "u3@example.test", "admin_user", "u3", { actor_role: "security_admin" }],
+      ["admin_console.admin_users.revoke_session", admin.username, "admin_user", target.pk, { session_id: target.sessionId, actor_role: "security_admin" }],
+      ["admin_console.admin_users.revoke_other_sessions", admin.username, "admin_user", admin.pk, { actor_role: "security_admin" }],
     ],
   );
+});
+
+test("any spelling of an account's id reaches its sessions: listed, revoked one by one or all, and audited under the stored id", async (t) => {
+  const live = await liveConsole(t);
+  const admin = live.session("security_admin");
+  await live.signIn(admin);
+  const audited = () => live.audits.map((row) => [row.action, row.target_id]);
+
+  for (const spell of SPELLINGS) {
+    for (const door of ["list", "revoke", "revoke-others"]) {
+      const target = live.session("operator");
+      await live.signIn(target);
+      const userPk = spell(target.pk);
+      const what = `${door} ${userPk}`;
+      assert.equal(await live.status(target.cookie), 200, what);
+      live.audits.length = 0;
+
+      if (door === "list") {
+        const listed = await live.call("/plugin/user-sessions/list", admin, { userPk });
+        assert.deepEqual((listed.output.sessions as Row[]).map((row) => row.sessionId), [target.sessionId], what);
+        continue;
+      }
+      const reply = door === "revoke"
+        ? await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk })
+        : await live.call("/plugin/user-sessions/revoke-others", admin, { userPk });
+      assert.deepEqual(reply, { status: 200, output: door === "revoke" ? { ok: true } : { ok: true, revoked: 1 } }, what);
+      assert.equal(await live.status(target.cookie), 401, `${what}: the session is still open`);
+      assert.deepEqual(audited(), [[`admin_console.admin_users.${door === "revoke" ? "revoke_session" : "revoke_other_sessions"}`, target.pk]], what);
+    }
+  }
+  assert.equal(await live.status(admin.cookie), 200, "revoking another account ended the caller's session");
+});
+
+test("an id that names no account is refused before any row or revoke, a malformed one included", async (t) => {
+  const live = await liveConsole(t);
+  const admin = live.session("security_admin");
+  const bystander = live.session("operator");
+  for (const who of [admin, bystander]) await live.signIn(who);
+  live.table.log.length = 0;
+
+  for (const userPk of [randomUUID(), randomUUID().toUpperCase(), "not-a-uuid", `{${bystander.pk}`, `${bystander.pk}-`, ""]) {
+    const refused = { status: 404, output: { error: "No such account." } };
+    assert.deepEqual(await live.call("/plugin/user-sessions/list", admin, { userPk }), refused, userPk);
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke", admin, { sessionId: bystander.sessionId, userPk }), refused, userPk);
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", admin, { userPk }), refused, userPk);
+  }
+  assert.deepEqual(live.table.log, [], "a refused call was audited or reached the store");
+  assert.equal(await live.status(bystander.cookie), 200);
 });
 
 test("the plugin serves exactly its list and two revokes", async (t) => {

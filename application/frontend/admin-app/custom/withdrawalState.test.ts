@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { attemptsView, displayStatus, payoutSteps, withdrawalView } from "./withdrawalState.js";
+import { PAYOUT_FAILURE_CODES, attemptsView, displayStatus, payoutSteps, withdrawalView } from "./withdrawalState.js";
 
 test("exhausted attempts report the lane's absence proof without denying broadcasts", () => {
   const view = withdrawalView({ status: "failed", failure_code: "attempts_exhausted" });
@@ -142,8 +142,9 @@ test("every described failure has a one-line reason that fits under the pill", (
     "attempts_exhausted", "insufficient_balance", "signing_failed",
     "rejected_before_send", "node_rejected", "protocol_execution_failed",
     "send_outcome_unknown", "unsigned_claim_lease_expired",
-    "reconciliation_lease_expired",
+    "reconciliation_lease_expired", "network_not_wired",
   ];
+  assert.deepEqual([...PAYOUT_FAILURE_CODES].sort(), [...codes].sort());
   for (const code of codes) {
     const view = withdrawalView({ status: "failed", failure_code: code });
     assert.ok(view.reason.length > 0, `${code} has no reason`);

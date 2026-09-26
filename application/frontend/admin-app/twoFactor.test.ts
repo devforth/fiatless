@@ -30,19 +30,42 @@ const rowsOf = (table: string): Row[] => {
   return tables.get(table)!;
 };
 
-function matches(row: Row, filter: unknown): boolean {
+// Postgres's uuid input: any case, braces, a hyphen after any group of four digits; anything else is 22P02.
+function pgUuid(text: unknown): string {
+  const match = /^(\{?)((?:[0-9a-f]{4}-?){7}[0-9a-f]{4})(\}?)$/i.exec(String(text));
+  if (!match || match[1].length !== match[3].length) {
+    throw Object.assign(new Error(`invalid input syntax for type uuid: "${String(text)}"`), { code: "22P02" });
+  }
+  const hex = match[2].replaceAll("-", "").toLowerCase();
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+// Spellings of one uuid that Postgres reads as the same value.
+const SPELLINGS: ((id: string) => string)[] = [
+  (id) => id.toUpperCase(),
+  (id) => `{${id}}`,
+  (id) => id.replaceAll("-", ""),
+  (id) => `{${id.replaceAll("-", "").toUpperCase()}}`,
+  (id) => id.replaceAll("-", "").match(/.{4}/g)!.join("-"),
+];
+
+// admin_users.id is a uuid column: Postgres compares it by value, whatever the spelling.
+const byValue = (table: string, field: unknown, value: unknown) =>
+  table === "admin_users" && field === "id" && value !== null && value !== undefined ? pgUuid(value) : value;
+
+function matches(row: Row, filter: unknown, table: string): boolean {
   if (!filter) return true;
-  if (Array.isArray(filter)) return filter.every((node) => matches(row, node));
+  if (Array.isArray(filter)) return filter.every((node) => matches(row, node, table));
   const node = filter as { operator?: string; field?: string; value?: unknown; subFilters?: unknown[] };
   if (node.subFilters) {
     return node.operator === "or"
-      ? node.subFilters.some((sub) => matches(row, sub))
-      : node.subFilters.every((sub) => matches(row, sub));
+      ? node.subFilters.some((sub) => matches(row, sub, table))
+      : node.subFilters.every((sub) => matches(row, sub, table));
   }
   const text = (value: unknown) => (value === null || value === undefined ? "" : String(value));
   const actual = text(row[node.field ?? ""]);
   switch (node.operator) {
-    case "eq": return actual === text(node.value);
+    case "eq": return actual === text(byValue(table, node.field, node.value));
     case "ne": return actual !== text(node.value);
     case "in": return (node.value as unknown[]).map(text).includes(actual);
     case "like":
@@ -116,7 +139,7 @@ class MemoryConnector extends AdminForthBaseConnector {
     sort: IAdminForthSort[];
     filters: IAdminForthAndOrFilter;
   }) {
-    const found = rowsOf(resource.table).filter((row) => matches(row, filters));
+    const found = rowsOf(resource.table).filter((row) => matches(row, filters, resource.table));
     for (const { field, direction } of [...(sort ?? [])].reverse()) {
       found.sort((a, b) => String(a[field] ?? "").localeCompare(String(b[field] ?? "")) * (direction === "desc" ? -1 : 1));
     }
@@ -125,11 +148,11 @@ class MemoryConnector extends AdminForthBaseConnector {
   }
 
   async getCount({ resource, filters }: { resource: AdminForthResource; filters: IAdminForthAndOrFilter }) {
-    return rowsOf(resource.table).filter((row) => matches(row, filters)).length;
+    return rowsOf(resource.table).filter((row) => matches(row, filters, resource.table)).length;
   }
 
   async getAggregateWithOriginalTypes({ resource, filters }: { resource: AdminForthResource; filters: IAdminForthAndOrFilter }) {
-    return [{ count: rowsOf(resource.table).filter((row) => matches(row, filters)).length }];
+    return [{ count: rowsOf(resource.table).filter((row) => matches(row, filters, resource.table)).length }];
   }
 
   async createRecordOriginalValues({ resource, record }: { resource: AdminForthResource; record: Row }) {
@@ -141,9 +164,10 @@ class MemoryConnector extends AdminForthBaseConnector {
 
   async updateRecordOriginalValues({ resource, recordId, newValues }: { resource: AdminForthResource; recordId: unknown; newValues: Row }) {
     if (refusingWrites.has(resource.table)) throw new Error(`${resource.table} refused the write`);
-    writes.push(`update ${resource.table} ${Object.keys(newValues).join(",")}`);
+    // With the id as the caller spelled it: Postgres would not care, the session keys and the audit do.
+    writes.push(`update ${resource.table} ${String(recordId)} ${Object.keys(newValues).join(",")}`);
     const key = this.getPrimaryKey(resource);
-    const row = rowsOf(resource.table).find((candidate) => String(candidate[key]) === String(recordId));
+    const row = rowsOf(resource.table).find((candidate) => String(candidate[key]) === String(byValue(resource.table, key, recordId)));
     if (row) Object.assign(row, newValues);
   }
 }
@@ -543,15 +567,17 @@ test("every server-only column is declared backendOnly and hidden, and the secre
 test("a show page is never sent a server-only column, even a socket that holds every key", async () => {
   const { admin } = await harness();
   const target = await account("operator", null);
-  // An enrolled account: the socket rule reads the factor on record before any topic.
+  // An enrolled account with a stored session: the socket rule reads both before any topic.
   const watcher = await account("security_admin");
+  const watching = randomUUID();
+  sessions.set(`${SESSION_COLLECTION}:${watcher.id}:${watching}`, "{}");
   const received: { updates?: Row }[] = [];
   const broker = admin.websocket as unknown as { deadCheckerRunning: boolean; registerWsClient(client: unknown): void };
   broker.deadCheckerRunning = true;
   let onMessage: (message: Buffer) => Promise<void> = async () => {};
   broker.registerWsClient({
     id: randomUUID(),
-    adminUser: { pk: watcher.id, dbUser: { id: watcher.id, role: "security_admin" }, permissions: [WILDCARD] },
+    adminUser: { pk: watcher.id, sessionId: watching, dbUser: { id: watcher.id, role: "security_admin" }, permissions: [WILDCARD] },
     topics: new Set(),
     lastPing: Date.now(),
     send: (message: string) => {
@@ -632,7 +658,7 @@ test("a reset needs its key, writes the audit row first, and makes the account s
   assert.equal(done.body.ok, true, JSON.stringify(done.body));
   assert.deepEqual(writes, [
     "create audit_events",
-    `update admin_users ${TWO_FACTOR_SECRET}`,
+    `update admin_users ${target.id} ${TWO_FACTOR_SECRET}`,
     `revoke sessions ${SESSION_COLLECTION}:${target.id}:`,
   ]);
   const [event] = auditedFor(target.id);
@@ -690,9 +716,7 @@ test("a reset signs the account out for good: after it enrols again, a session f
     refusingSql.delete(SESSION_SQL.revokeAll);
   }
   assert.equal((await reset()).body.ok, true);
-  // A token from before sessions carries no session id; only the factor rule, read from the account now, stops its socket.
-  const sessionless = await admin.auth.verify(admin.auth.issueJWT({ username: target.email, pk: target.id }, "auth", "1h"), "auth");
-  assert.equal(await subscribe("/live/payouts", sessionless as never), false, "a socket of an account with no factor subscribes");
+  assert.equal(await subscribe("/live/payouts", socket as never), false, "its open socket subscribes after the reset");
 
   // The owner sets up a new authenticator: the factor is on record again.
   const { redirectTo, jar } = await secondStep(target);
@@ -708,6 +732,74 @@ test("a reset signs the account out for good: after it enrols again, a session f
   // Only the reset account: its new session and another account's stay open.
   assert.equal((await call("/check_auth", { jar: new Map([[AUTH, enrolled.cookies.get(AUTH)!]]) })).status, 200);
   assert.equal((await call("/check_auth", { jar: bystander })).status, 200);
+});
+
+// Sets up a new authenticator for an account whose factor was reset.
+async function enrolAgain(user: { email: string }) {
+  const { jar } = await secondStep(user);
+  const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: totp(setup.newSecret) }, jar })).body.allowedLogin, true);
+}
+
+test("any spelling of an account's id resets that account under its stored id: its sessions stay ended after it enrols again", async () => {
+  const action = await resetAction();
+  const bossJar = await sessionOf(await account("security_admin"));
+  for (const spell of SPELLINGS) {
+    const target = await account("operator");
+    const before = await sessionOf(target);
+    const recordId = spell(target.id);
+    writes.length = 0;
+    const done = await call("/start_custom_action", { jar: bossJar, body: { resourceId: "admin_users", actionId: action.id, recordId } });
+    assert.equal(done.body.ok, true, `${recordId}: ${JSON.stringify(done.body)}`);
+    assert.deepEqual(writes, [
+      "create audit_events",
+      `update admin_users ${target.id} ${TWO_FACTOR_SECRET}`,
+      `revoke sessions ${SESSION_COLLECTION}:${target.id}:`,
+    ], recordId);
+    const audited = rowsOf("audit_events").filter((event) => event.action === "admin_console.admin_users.twofa_reset" && event.target_id === target.id);
+    assert.equal(audited.length, 1, `${recordId}: the audit row names another spelling`);
+
+    await enrolAgain(target);
+    assert.equal((await call("/check_auth", { jar: before })).status, 401, `${recordId}: a session from before the reset came back`);
+  }
+});
+
+test("no spelling of your own id resets your own two-factor sign-in", async () => {
+  const action = await resetAction();
+  const boss = await account("security_admin");
+  const bossJar = await sessionOf(boss);
+  const audits = rowsOf("audit_events").length;
+  for (const recordId of SPELLINGS.map((spell) => spell(boss.id))) {
+    const own = await call("/start_custom_action", { jar: bossJar, body: { resourceId: "admin_users", actionId: action.id, recordId } });
+    assert.match(own.body.error ?? "", /your own two-factor/, recordId);
+  }
+  assert.equal(row(boss.id)[TWO_FACTOR_SECRET], boss.secret);
+  assert.equal(rowsOf("audit_events").length, audits, "a refused self-reset was audited");
+  assert.equal((await call("/check_auth", { jar: bossJar })).status, 200, "a refused self-reset ended the session");
+});
+
+test("a token with no session id opens nothing, over HTTP or on the socket, before a reset or after the account enrols again", async () => {
+  const { admin, AUTH } = await harness();
+  const action = await resetAction();
+  const target = await account("operator");
+  const subscribe = admin.config.auth!.websocketTopicAuth!;
+  // From before the sessions plugin, or minted with the secret.
+  const sessionless = admin.auth.issueJWT({ username: target.email, pk: target.id }, "auth", "1h");
+  const socket = await admin.auth.verify(sessionless, "auth");
+  const refused = async (when: string) => {
+    assert.equal((await call("/check_auth", { jar: new Map([[AUTH, sessionless]]) })).status, 401, `${when}: over HTTP`);
+    assert.equal(await subscribe("/live/payouts", socket as never), false, `${when}: a live topic`);
+    assert.equal(await subscribe(`/showPage/withdrawals/${randomUUID()}`, socket as never), false, `${when}: a show page`);
+  };
+  // The same account with a session is let in, so the refusals are about the session id.
+  assert.equal((await call("/check_auth", { jar: await sessionOf(target) })).status, 200);
+  await refused("enrolled");
+
+  const bossJar = await sessionOf(await account("security_admin"));
+  const done = await call("/start_custom_action", { jar: bossJar, body: { resourceId: "admin_users", actionId: action.id, recordId: target.id } });
+  assert.equal(done.body.ok, true);
+  await enrolAgain(target);
+  await refused("after a reset and a new enrolment");
 });
 
 test("a code signs in once: the same code, or an earlier step's, is refused until the next step", async (t) => {

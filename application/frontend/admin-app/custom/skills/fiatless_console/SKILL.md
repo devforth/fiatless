@@ -28,7 +28,7 @@ A queued payout that waits says why in `last_error`:
 - `project_account_frozen`: a reorg froze the account; it continues once the reorg is resolved.
 
 A failed payout names its cause in `failure_code`:
-- `insufficient_balance`, `signing_failed`, `rejected_before_send`, `unsigned_claim_lease_expired`: nothing reached the network.
+- `insufficient_balance`, `signing_failed`, `rejected_before_send`, `unsigned_claim_lease_expired`, `network_not_wired`: nothing reached the network.
 - `attempts_exhausted`: every retry was used and no chain payment was recorded.
 - `node_rejected`: the node refused the broadcast; the recorded hash must be checked before calling it unpaid.
 - `protocol_execution_failed`: the contract call failed on chain and the fee was spent.
@@ -50,7 +50,7 @@ Reorgs: a block holding a payout left the chain. `open` (watching), `reappeared`
 - `gap_state`: `none` (the ledger counts all the treasury holds), `countable` (the treasury holds `gap` more than the ledger counts; an administrator can count it on the network's page), `negative` (the ledger counts more than the chain holds: an alarm for a person, never counted), `not_read` (no reading yet), `not_settled` (`gap_reason` says what it waits for and `gap_reason_code` names it; a reason Home does not know reads "Not settled (unrecognised reason)" with a null code).
 - `arriving` (Arriving): customer payments seen on chain and not yet confirmed.
 
-`attention` lists the payouts under Home's Needs attention: waiting 30 minutes or more, or failed in the last 7 days, longest waiting first, at most 50 of `attention_total`. It is null when your role cannot list payouts or they could not be read.
+`attention` lists the payouts under Home's Needs attention: waiting 30 minutes or more, or failed in the last 7 days, longest waiting first, at most 50 of `attention_total`. It is null when your role cannot list payouts or they could not be read. A `failure_code` or `gap_state` this console does not know reads null.
 
 `incidents` lists the open treasury incidents, also under Needs attention: treasury movements Fiatless did not make. `kind` is `outside_outflow` (the treasury moved funds outside Fiatless; `amount` is signed, negative when funds left) or `reserved_input_spent` (a coin reserved for a payout was spent outside Fiatless). They need a person; an administrator acknowledges them on Home. It is null when they could not be read. A null figure is unknown, never zero.
 

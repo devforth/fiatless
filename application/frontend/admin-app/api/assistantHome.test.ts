@@ -5,6 +5,7 @@ import express from "express";
 import { prepareApiBasedTools } from "@adminforth/agent/dist/tools/apiBasedTools.js";
 
 import { ASSISTANT_KEY, ASSISTANT_TOOLS, READ_ACTION, assistantGate, pruneAssistantTools, toolNameOf } from "../assistant.js";
+import { PAYOUT_FAILURE_CODES } from "../custom/withdrawalState.js";
 import { WILDCARD, catalogKeys } from "../permissions.js";
 import { HOME_TOOL_PATH } from "./assistantHome.js";
 import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
@@ -316,6 +317,45 @@ test("a not-settled reason Home does not know leaves only as the fixed text, wit
     admin.openApi.validateResponseSchema(route, { ...read.output, assets: [{ ...read.output.assets[0], gap_reason: reason }] }).valid;
   assert.equal(valid("Waiting for a treasury movement to confirm"), true);
   assert.equal(valid(`Not settled (reading at ${DEPOSIT_ADDRESS})`), false);
+});
+
+test("a gap state or a failure code off the known lists leaves as null, an address included (F6)", async () => {
+  reset();
+  const BECH32 = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+  const EVM = "0x52908400098527886e0f7030069857d2e4169ee7";
+  // Code-shaped, and still addresses: both pass ^[a-z0-9_]{1,64}$.
+  const offList = [BECH32, EVM, "some_future_state", "constructor", "__proto__", "", 7, null];
+  const known = ["none", "countable", "negative", "not_read", "not_settled"];
+  const withGap = (gapState: unknown, index: number) =>
+    ({ ...NETWORKS[0].assets[0], asset_id: `${TRX.slice(0, -2)}${String(index).padStart(2, "0")}`, gap_state: gapState });
+  backend = async () => Response.json({ networks: [{ ...NETWORKS[0], assets: [...offList, ...known].map(withGap) }] });
+  const skill = readFileSync(new URL("../custom/skills/fiatless_console/SKILL.md", import.meta.url), "utf8");
+  for (const code of [...known, ...PAYOUT_FAILURE_CODES]) assert.match(skill, new RegExp(`\`${code}\``), `the skill does not explain ${code}`);
+  const failures = [...offList, ...PAYOUT_FAILURE_CODES];
+  // No arrivals, so every asset row is one of the above.
+  rowsFor = (sql) =>
+    sql === ATTENTION_SQL ? failures.map((failure_code) => ({ ...payout(), failure_code })) : sql === ARRIVING_SQL ? [] : homeRows(sql);
+
+  const owner = await asker([WILDCARD]);
+  const read = await handle(owner);
+  assert.equal(read.status, 200, read.message);
+  assert.deepEqual(read.output.assets.map((asset: Row) => asset.gap_state), [...offList.map(() => null), ...known]);
+  assert.deepEqual(read.output.attention.map((item: Row) => item.failure_code), [...offList.map(() => null), ...PAYOUT_FAILURE_CODES]);
+  const seen = await ask(owner);
+  assert.match(seen, /network_not_wired/, "the model did not get the listed values");
+  for (const value of [BECH32, EVM, "some_future_state", "constructor", "__proto__"]) {
+    assert.ok(!seen.includes(value), `${value} reached the model`);
+  }
+
+  // The schema holds the same lists.
+  const { admin, route } = await home();
+  const valid = (asset: Row, item: Row) =>
+    admin.openApi.validateResponseSchema(route, { ...read.output, assets: [{ ...read.output.assets[0], ...asset }], attention: [{ ...read.output.attention[0], ...item }] }).valid;
+  assert.equal(valid({ gap_state: "negative" }, { failure_code: "network_not_wired" }), true);
+  for (const address of [BECH32, EVM]) {
+    assert.equal(valid({ gap_state: address }, {}), false, address);
+    assert.equal(valid({}, { failure_code: address }), false, address);
+  }
 });
 
 test("payouts need withdrawals:list, and list at most 50 of the total", async () => {
