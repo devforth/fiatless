@@ -3,6 +3,7 @@ package solanaoutbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,8 @@ type treasuryNode struct {
 	tokens uint64
 	reads  int
 	sent   int
+	// Reads after the claim that the node does not answer.
+	windowErr, rentErr error
 }
 
 func (n *treasuryNode) Treasury(context.Context, string) (TreasuryBalance, error) {
@@ -48,6 +51,9 @@ func (n *treasuryNode) TokenBalance(context.Context, string, string) (uint64, er
 }
 
 func (n *treasuryNode) Window(context.Context) (BlockhashWindow, error) {
+	if n.windowErr != nil {
+		return BlockhashWindow{}, n.windowErr
+	}
 	return BlockhashWindow{
 		Blockhash: testBlockhash, CurrentHeight: 100_000, LastValidBlockHeight: 100_100,
 	}, nil
@@ -65,7 +71,7 @@ func (n *treasuryNode) Send(context.Context, string) (SendOutcome, string, error
 }
 
 func (n *treasuryNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
-	return n.rent, nil
+	return n.rent, n.rentErr
 }
 
 // Runs the lane as the role it has in production; the fixture was seeded as the owner.
@@ -235,6 +241,65 @@ func TestATreasuryTheSolanaNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testin
 	}
 	if node.sent != 1 {
 		t.Fatalf("sent %d times, want 1", node.sent)
+	}
+}
+
+// An unanswered read after the claim is back-pressure: at a one-attempt budget's edge nothing is spent. As runtime.
+func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
+	unanswered := errors.New("429 Too Many Requests")
+	for _, test := range []struct {
+		name, code string
+		fixture    func(*testing.T) *fixture
+		node       *treasuryNode
+		// An earlier fence's dead intent must not refuse this fence's refund.
+		recovered bool
+	}{
+		{name: "the blockhash", code: "blockhash_unavailable", fixture: newFixture,
+			node: &treasuryNode{treasury: fundedTreasury, windowErr: unanswered}},
+		{name: "the destination token account", code: "destination_token_account_unknown", fixture: newSPLFixture,
+			node: &treasuryNode{treasury: fundedTreasury, rent: destinationRentLamports, tokens: 2_500_000,
+				rentErr: unanswered}},
+		{name: "the blockhash, after a recovered episode", code: "blockhash_unavailable", fixture: newFixture,
+			node: &treasuryNode{treasury: fundedTreasury, windowErr: unanswered}, recovered: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := test.fixture(t)
+			attempts := 0
+			if test.recovered {
+				f.held(t, 100_000, 100_100)
+				if err := f.recover(t, 100_101, 100_101); err != nil {
+					t.Fatalf("recover the first episode: %v", err)
+				}
+				f.makeClaimable(t)
+				attempts = 1
+			}
+			mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count + 1 WHERE id = ?`, f.withdrawalID)
+			f.asRuntime(t, test.node, func(_ *Store, worker *Worker) {
+				for cycle := 0; cycle < 12; cycle++ {
+					if err := worker.ProcessNext(context.Background()); err == nil ||
+						!strings.Contains(err.Error(), "429 Too Many Requests") {
+						t.Fatalf("cycle %d = %v, want the node's error", cycle, err)
+					}
+				}
+				if got, want := f.scalar(t, `
+					SELECT status || '/' || attempt_count || '/' || last_error FROM withdrawals WHERE id = ?`,
+					f.withdrawalID), fmt.Sprintf("queued/%d/%s", attempts, test.code); got != want {
+					t.Fatalf("after 12 unanswered reads the payout is %s, want %s", got, want)
+				}
+				if test.recovered {
+					// A retry signs past the first episode's window, which this node's blockhash is not.
+					return
+				}
+				test.node.windowErr, test.node.rentErr = nil, nil
+				if err := worker.ProcessNext(context.Background()); err != nil {
+					t.Fatalf("the node answers again: %v", err)
+				}
+				if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+					f.withdrawalID); got != "broadcast/1" {
+					t.Fatalf("status/attempts once the node answers = %s, want broadcast/1", got)
+				}
+			})
+		})
 	}
 }
 

@@ -3,12 +3,14 @@ package evmoutbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 
 	"fiatless/internal/models"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
 type TransferFeeQuoteRPC interface {
@@ -20,6 +22,9 @@ type TransferFeeRPC interface {
 	TransferFeeQuoteRPC
 	EstimateGas(context.Context, ethereum.CallMsg) (uint64, error)
 }
+
+// The node refused to run the transfer, or its gas is past the ceiling: unlike back-pressure, a retry cannot help.
+var ErrTransferRefused = errors.New("EVM transfer refused")
 
 type TransferFeeEstimate struct {
 	ObservedBlockPosition int64
@@ -50,6 +55,11 @@ func EstimateTransferFee(
 		return TransferFeeEstimate{}, errors.New("invalid EVM fee-estimation request")
 	}
 	estimatedGas, err := node.EstimateGas(ctx, call)
+	// A JSON-RPC error is the node's answer; a 429 or a timeout never reaches one.
+	var answer gethrpc.Error
+	if errors.As(err, &answer) {
+		return TransferFeeEstimate{}, fmt.Errorf("%w: %w", ErrTransferRefused, err)
+	}
 	if err != nil {
 		return TransferFeeEstimate{}, err
 	}
@@ -70,7 +80,7 @@ func PriceTransferFee(
 		return TransferFeeEstimate{}, errors.New("invalid EVM fee-pricing request")
 	}
 	if _, err := policy.gasLimit(estimatedGas); err != nil {
-		return TransferFeeEstimate{}, err
+		return TransferFeeEstimate{}, fmt.Errorf("%w: %w", ErrTransferRefused, err)
 	}
 	if _, err := policy.multiplier(feePolicy); err != nil {
 		return TransferFeeEstimate{}, err

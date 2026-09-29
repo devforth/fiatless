@@ -7,28 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/outbound"
-	api "fiatless/pkg/proto/tron/api"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
-
-// The first head read fails, so the first claim is released and the payout signs at generation 2.
-type onceFailingNowBlock struct {
-	*treasuryNode
-	failed bool
-}
-
-func (n *onceFailingNowBlock) NowBlock(ctx context.Context) (*api.BlockExtention, error) {
-	if !n.failed {
-		n.failed = true
-		return nil, errors.New("rpc error: code = Unavailable")
-	}
-	return n.treasuryNode.NowBlock(ctx)
-}
 
 const injectedRefusal = "the ledger refuses this settlement"
 
@@ -122,14 +108,16 @@ func TestARefusedSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T) {
 			f := newAdoptionFixture(t)
 			token := f.seedTRC20Payout(t)
 			f.park(t, f.withdrawalID)
-			node := &onceFailingNowBlock{treasuryNode: &treasuryNode{trx: plentySun, tokens: plentySun}}
-			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-				if err := worker.ProcessNext(context.Background()); err == nil ||
-					!strings.Contains(err.Error(), "Unavailable") {
-					t.Fatalf("the first claim = %v, want the head read's error", err)
+			node := &treasuryNode{trx: plentySun, tokens: plentySun}
+			f.asRuntime(t, node, func(store *Store, worker *Worker) {
+				// A first claim spent unsigned, so the token payout signs at generation 2.
+				spent, err := store.Claim(context.Background(), "tron-treasury", f.networks(), time.Minute)
+				if err != nil || spent.Lease.WithdrawalID != token.withdrawalID {
+					t.Fatalf("the first claim = %v, want the token payout", err)
 				}
-				mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
-					token.withdrawalID)
+				if err := store.ReleaseClaim(context.Background(), spent.Lease, 0, "signing_failed"); err != nil {
+					t.Fatalf("release the first claim: %v", err)
+				}
 				f.cycle(t, worker, 1)
 				mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
 					f.withdrawalID)

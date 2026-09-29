@@ -30,8 +30,9 @@ type SupersededCase struct {
 	AuditEventID uuid.UUID
 }
 
-// Ends the payout's open reorg case and thaws what only it froze. The schema admits it only for an unsettled payout
-// whose transaction is still reverted, and on EVM only once its nonce is proven taken.
+// Ends the payout's open reorg case and thaws what only it froze. The schema admits an unsettled payout whose
+// transaction is still reverted (on EVM once its nonce is proven taken), or a settled one whose transaction came back
+// with the other outcome, once its reversals are re-debited.
 func SupersedeReorgCase(tx *gorm.DB, withdrawalID uuid.UUID, by Supersession) (SupersededCase, error) {
 	var open struct {
 		ID                 uuid.UUID `gorm:"column:id"`

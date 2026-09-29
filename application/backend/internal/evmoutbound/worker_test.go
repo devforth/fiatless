@@ -335,12 +335,13 @@ func TestWorkerProcessNextRequeuesFeeAboveConfiguredCeiling(t *testing.T) {
 	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
 		t.Fatalf("process capped withdrawal: %v", err)
 	}
+	// A price past the ceiling is back-pressure: requeued with its attempt refunded.
 	var withdrawal models.Withdrawal
 	if err := fixture.db.First(&withdrawal, "id = ?", withdrawalID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 1 {
-		t.Fatalf("capped withdrawal state = %s/%d, want queued/1", withdrawal.Status, withdrawal.AttemptCount)
+	if withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 0 {
+		t.Fatalf("capped withdrawal state = %s/%d, want queued/0", withdrawal.Status, withdrawal.AttemptCount)
 	}
 	if len(node.sent) != 0 {
 		t.Fatal("fee-capped withdrawal reached network send")

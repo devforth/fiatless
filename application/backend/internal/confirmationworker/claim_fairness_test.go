@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -225,6 +226,83 @@ func TestADecisionThatKeepsFailingDoesNotHoldTheQueue(t *testing.T) {
 	}
 	if state != "detected" {
 		t.Fatalf("stuck transaction state = %q, want its failed decision rolled back", state)
+	}
+}
+
+const refusedAtCommit = "a deferred check refuses this at commit"
+
+// A check on table deferred to COMMIT, refusing every row event it fires on where when holds.
+func refuseAtCommit(t *testing.T, db *gorm.DB, table, event, when string) {
+	t.Helper()
+	mustExec(t, db, `
+		CREATE FUNCTION test_refuse_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION '`+refusedAtCommit+`' USING ERRCODE = '23514';
+		END $$`)
+	mustExec(t, db, `
+		CREATE CONSTRAINT TRIGGER test_refuse_at_commit AFTER `+event+` ON `+table+`
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (`+when+`) EXECUTE FUNCTION test_refuse_at_commit()`)
+}
+
+// Drains the network's confirmations as the lane's role.
+func drainAsRuntime(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string) (DrainResult, error) {
+	t.Helper()
+	var result DrainResult
+	var err error
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		processor, processorErr := NewProcessor(runtime, "commit-refusal-test")
+		if processorErr != nil {
+			t.Fatal(processorErr)
+		}
+		result, err = Drain(t.Context(), processor, blockchainID, stream, 10)
+	})
+	return result, err
+}
+
+// The drain parked transactionID on the refusal and went on to catch up.
+func requireParkedAtCommit(t *testing.T, result DrainResult, err error, transactionID uuid.UUID) {
+	t.Helper()
+	var parked *TransactionError
+	if !errors.As(err, &parked) || parked.TransactionID != transactionID || !strings.Contains(err.Error(), refusedAtCommit) {
+		t.Fatalf("drain error = %v, want transaction %s parked on the refusal at commit", err, transactionID)
+	}
+	if result.Disposition != DrainCaughtUp {
+		t.Fatalf("drain result = %+v, want it caught up past the parked transaction", result)
+	}
+}
+
+// A late materialisation refused at COMMIT is parked like one refused at its statement, not claimed first forever.
+func TestALateMaterialisationRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	linkTransactionToProject(t, fixture)
+	refuseAtCommit(t, fixture.db, "project_asset_postings", "INSERT",
+		"NEW.chain_effect_id = '"+fixture.ownedEffectID.String()+"'")
+
+	result, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, lateLinkStream)
+	requireParkedAtCommit(t, result, err, fixture.transactionID)
+	if count := chainEffectPostings(t, fixture); count != 0 {
+		t.Fatalf("chain-effect postings after the refused commit = %d, want 0", count)
+	}
+
+	mustExec(t, fixture.db, `DROP TRIGGER test_refuse_at_commit ON project_asset_postings`)
+	if _, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, lateLinkStream); err != nil {
+		t.Fatalf("drain once the check admits it: %v", err)
+	}
+	if count := chainEffectPostings(t, fixture); count != 1 {
+		t.Fatalf("chain-effect postings once the check admits it = %d, want 1", count)
+	}
+}
+
+// A failure before any claim names no transaction: the drain stops at once instead of parking one never claimed.
+func TestAFailureBeforeAnyClaimStopsTheDrain(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	result, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, "live:absent:canonical:v1")
+	var parked *TransactionError
+	if err == nil || errors.As(err, &parked) || !strings.Contains(err.Error(), "confirmation checkpoint is unavailable") {
+		t.Fatalf("drain error = %v, want the missing checkpoint's own error with nothing parked", err)
+	}
+	if result != (DrainResult{}) {
+		t.Fatalf("drain result = %+v, want it stopped at once", result)
 	}
 }
 

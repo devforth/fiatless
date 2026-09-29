@@ -267,9 +267,11 @@ func TestAnOPStackPayoutAboveTheTotalFeeCeilingIsNeverSigned(t *testing.T) {
 	if err := fixture.db.First(&withdrawal, "id = ?", withdrawalID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(node.sent) != 0 || withdrawal.Status != models.WithdrawalStatusQueued ||
+	// A fee spike is back-pressure: the payout waits for the fee to fall, spending nothing.
+	if len(node.sent) != 0 || withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 0 ||
 		withdrawal.LastError == nil || *withdrawal.LastError != "rpc_estimate_failed" {
-		t.Fatalf("payout = %s (%v), %d sends; want it requeued unsigned", withdrawal.Status, withdrawal.LastError, len(node.sent))
+		t.Fatalf("payout = %s/%d attempts (%v), %d sends; want it requeued unsigned with its attempt refunded",
+			withdrawal.Status, withdrawal.AttemptCount, withdrawal.LastError, len(node.sent))
 	}
 	if _, held := networkFeeHold(t, fixture, withdrawalID); held {
 		t.Fatal("a hold above the network's total fee ceiling was reserved")

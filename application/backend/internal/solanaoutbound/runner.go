@@ -87,14 +87,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		rent, err = w.node.DestinationAccountRent(
 			ctx, execution.DestinationAddress, execution.Mint)
 		if err != nil {
-			// Distinct codes: unknown may pass on retry, unusable will not.
-			code := "destination_token_account_unknown"
+			read := fmt.Errorf("read the Solana destination token account: %w", err)
+			// Unusable is an answer and spends the attempt; unknown is back-pressure and does not.
 			if errors.Is(err, ErrDestinationAccountUnusable) {
-				code = "destination_token_account_unusable"
+				return errors.Join(read, w.release(ctx, execution.Lease, "destination_token_account_unusable"))
 			}
-			return errors.Join(
-				fmt.Errorf("read the Solana destination token account: %w", err),
-				w.release(ctx, execution.Lease, code))
+			return errors.Join(read, w.deferClaim(ctx, execution.Lease, "destination_token_account_unknown"))
 		}
 	}
 
@@ -102,7 +100,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("read a Solana blockhash window: %w", err),
-			w.release(ctx, execution.Lease, "blockhash_unavailable"))
+			w.deferClaim(ctx, execution.Lease, "blockhash_unavailable"))
 	}
 
 	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer,
@@ -213,6 +211,14 @@ func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error)
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
+	}
+	return nil
+}
+
+// Back-pressure: the node did not answer, so the claim goes back with its attempt refunded.
+func (w *Worker) deferClaim(ctx context.Context, lease Lease, code string) error {
+	if err := w.store.lane.DeferUnsignedClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
+		return fmt.Errorf("defer the claim after %s: %w", code, err)
 	}
 	return nil
 }

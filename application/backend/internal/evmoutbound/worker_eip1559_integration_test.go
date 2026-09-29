@@ -85,12 +85,13 @@ func TestWorkerEIP1559RejectsCapsBeforeSend(t *testing.T) {
 				t.Fatalf("reservations = %d, want 0", got)
 			}
 
+			// A price past the ceiling is back-pressure: requeued with its attempt refunded.
 			var withdrawal models.Withdrawal
 			if err := fixture.db.First(&withdrawal, "id = ?", withdrawalID).Error; err != nil {
 				t.Fatalf("load capped withdrawal: %v", err)
 			}
-			if withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 1 {
-				t.Fatalf("capped withdrawal state = %s/%d, want queued/1",
+			if withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 0 {
+				t.Fatalf("capped withdrawal state = %s/%d, want queued/0",
 					withdrawal.Status, withdrawal.AttemptCount)
 			}
 		})

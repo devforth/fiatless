@@ -86,3 +86,8 @@ func AssertPayoutReorgsResolved(t *testing.T, db *gorm.DB, withdrawalID uuid.UUI
 	t.Helper()
 	assertPayoutReorgsResolved(t, db, withdrawalID, cases)
 }
+
+func FlippedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
+	t.Helper()
+	return flippedPayout(t, db, withdrawalID)
+}

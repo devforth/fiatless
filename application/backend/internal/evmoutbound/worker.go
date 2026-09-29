@@ -176,7 +176,11 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading, r
 		// Only node reads happened, nothing durable, so a plain requeue is safe.
 		cleanupContext, cancel := w.persistenceContext(ctx)
 		defer cancel()
-		return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_failed")
+		if errors.Is(err, ErrTransferRefused) {
+			return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_refused")
+		}
+		// Back-pressure: an unanswered read or a price past the ceiling spends no attempt.
+		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
 	}
 	renewed, err := w.store.Renew(ctx, execution.Lease, w.leaseDuration)
 	if err != nil {

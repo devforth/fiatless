@@ -210,7 +210,7 @@ func (s *Store) ReleaseClaim(
 		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
 	return s.transaction(ctx, func(tx *gorm.DB) error {
-		return s.releaseClaim(tx, lease, retryDelay, code)
+		return s.releaseClaim(tx, lease, retryDelay, code, 0)
 	})
 }
 
@@ -218,6 +218,19 @@ func (s *Store) ReleaseClaim(
 // Scoped to the fence, not the withdrawal: an earlier episode's intent is already resolved.
 func (s *Store) ReleaseUnsignedClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
+) error {
+	return s.releaseUnsigned(ctx, lease, retryDelay, code, 0)
+}
+
+// Back-pressure: nothing was sent, so the attempt is refunded; the schema admits only its no-send codes.
+func (s *Store) DeferUnsignedClaim(
+	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
+) error {
+	return s.releaseUnsigned(ctx, lease, retryDelay, code, 1)
+}
+
+func (s *Store) releaseUnsigned(
+	ctx context.Context, lease Lease, retryDelay time.Duration, code string, refund int,
 ) error {
 	if s == nil || s.db == nil || ctx == nil || lease.WithdrawalID == uuid.Nil || retryDelay < 0 {
 		return ErrInvalidStore
@@ -236,7 +249,7 @@ func (s *Store) ReleaseUnsignedClaim(
 		if intents > 0 {
 			return ErrClaimSigned
 		}
-		return s.releaseClaim(tx, lease, retryDelay, code)
+		return s.releaseClaim(tx, lease, retryDelay, code, refund)
 	})
 }
 
@@ -287,7 +300,7 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 			return fmt.Errorf("read the %s withdrawal's earlier sends: %w", s.lane.Name, err)
 		}
 		if held.Holding && !held.Absent {
-			return s.releaseClaim(tx, lease, unprovenSendRetryDelay, code)
+			return s.releaseClaim(tx, lease, unprovenSendRetryDelay, code, 0)
 		}
 		if held.Holding {
 			if err := ReleaseHolds(tx, lease.WithdrawalID, lease.Owner, code); err != nil {
@@ -313,17 +326,18 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 	})
 }
 
-func (s *Store) releaseClaim(tx *gorm.DB, lease Lease, retryDelay time.Duration, code string) error {
+func (s *Store) releaseClaim(tx *gorm.DB, lease Lease, retryDelay time.Duration, code string, refund int) error {
 	// last_error carries the code, never a raw error: the column is surfaced.
 	result := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued',
 		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       attempt_count = attempt_count - ?,
 		       last_error = ?, last_error_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, retryDelay.Microseconds(), code, lease.WithdrawalID, lease.FencingToken)
+	`, retryDelay.Microseconds(), refund, code, lease.WithdrawalID, lease.FencingToken)
 	if result.Error != nil {
 		return fmt.Errorf("release the %s withdrawal claim: %w", s.lane.Name, result.Error)
 	}

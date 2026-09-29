@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -95,7 +96,7 @@ func TestAFeeOverrunWithNoPayerOfOursIsRefused(t *testing.T) {
 	fixture := seedCanonicalSettlementFixtureCharging(t, models.ChainTransactionStateConfirmed,
 		true, true, true, testSignerAddress, "0.000125", "125000000000000")
 	_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
-	if !errors.Is(err, ErrFeeOverrunUnnamed) {
+	if !errors.Is(err, outbound.ErrFeeOverrunUnnamed) {
 		t.Fatalf("settle = %v, want ErrFeeOverrunUnnamed", err)
 	}
 	if incidents := feeHoldOverruns(t, fixture.broadcast.db, fixture.transaction.ID); len(incidents) != 0 {

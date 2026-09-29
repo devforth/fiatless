@@ -36,7 +36,8 @@ Operator actions (each records an audit_events row):
                and lift the account freeze it holds. The payout keeps what it
                holds. The database refuses a settled payout's case, a
                transaction back on chain, and an EVM case whose nonce is not
-               proven taken.
+               proven taken, except a settled payout's transaction back with
+               the other outcome: that payout keeps what it settled.
                -case <uuid>         the outbound_canonical_reorg_cases row
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
@@ -239,7 +240,9 @@ func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, a
 The accounts only this case froze are active again, and the payout keeps what it
 holds: it settles if its transaction lands again, and on Tron, Solana and XRPL
 its lane requeues it once the chain proves the send absent. A Bitcoin payout
-has no such proof and stays with an operator.
+has no such proof and stays with an operator. A settled payout whose
+transaction came back with the other outcome keeps the status and charges it
+settled with, so the chain disagrees with it: reconcile it by hand.
 `, result.CaseID, result.BlockchainID, result.WithdrawalID, result.TxHash, result.AuditEventID)
 	return nil
 }

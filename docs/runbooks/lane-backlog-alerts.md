@@ -195,9 +195,12 @@ refused item keeps its holds and is retried whenever nothing else is ready, and
 each retry fails the cycle, which is what keeps this alert up. A sweep leg
 refused at its fee keeps its transaction link, so the treasury's credit still
 posts. A refusal is not back-pressure: the chain's evidence and the held
-amounts disagree (a fee above its hold, a sender that is not ours), which is a
-defect to fix, not to wait out. Once the fix is deployed, the next retry
-settles the item; nothing is released by hand. Find the items:
+amounts disagree (a sender that is not ours, or a fee past its hold that no
+wallet of ours paid), which is a defect to fix, not to wait out. A fee past its
+hold is not refused on its own, on any chain: the payout or leg settles at the
+fee the chain charged, beside a `fee_hold_overrun` treasury incident at the
+wallet that paid. Once the fix is deployed, the next retry settles the item;
+nothing is released by hand. Find the items:
 
 ```sql
 SELECT id, blockchain_id, status, last_error_at FROM withdrawals
@@ -286,6 +289,21 @@ Withdrawals are accepted but not claimed. Customer-visible.
    Payouts are serial per network. A consolidation holds the treasury only
    while it spends from it: a two-leg ERC-20 plan gives it back once its gas
    top-up settles.
+5. Is a node read after the claim failing? One that goes unanswered spends no
+   attempt: the payout goes back to the queue, its attempt refunded, with
+   `last_error` naming the read, and waits the outage out. Tron's head block
+   (`reference_block_unavailable`), Solana's blockhash
+   (`blockhash_unavailable`) or destination token account
+   (`destination_token_account_unknown`), an XRPL destination's trust line
+   (`trust_line_unavailable`), and the EVM estimate, including a price past the
+   fee ceiling (`rpc_estimate_failed`). Fix the provider; a price past the
+   ceiling waits until the fee falls or the ceiling is raised. What the node
+   answers about the payout itself still spends the attempt: an unusable
+   destination token account, an XRPL destination with no account
+   (`trust_line_account_not_found`), an EVM transfer the node refuses to run or
+   whose gas passes the gas ceiling (`rpc_estimate_refused`). Any JSON-RPC error
+   body from `eth_estimateGas` counts as such an answer, so a provider that
+   rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
 
 ### OutboundReconciliationNeedsAnOperator
 
@@ -388,20 +406,29 @@ is sent. A settled payout's debits are reversed until the case ends.
 A case ends without you when its exact transaction confirms again, which also
 restores a settled payout's debits. A re-inclusion with the same outcome counts,
 at another height and at another fee too: the ledger then charges the fee that
-block charged. On Tron, Solana and XRPL it also ends when
+block charged. So does one with the other outcome, and the payout takes it: a
+confirmed payout re-included as failed becomes failed
+(`protocol_execution_failed`), its principal and any account rent stay reversed,
+the ledger charges the fee the failed inclusion burned, and the merchant
+receives `withdrawal.failed`; a failed payout re-included as succeeded becomes
+confirmed, its principal and any rent are charged again, even where the
+project's balance no longer covers them, and the merchant receives
+`withdrawal.confirmed`. A re-inclusion reorganised out again before it confirms
+leaves the case as it was. On Tron, Solana and XRPL it also ends when
 the lane proves the send absent (its window closed and the scanner read every
 block that could hold it): in that transaction the lane requeues the payout, or
 fails it once its attempts are spent, and the case records the proof's code as
 `superseded_reason_code`. On EVM the consumed-nonce door above fails the payout
 and ends its case with it.
 
-On EVM the lane re-sends the payout's exact signed bytes itself, broadcast or
-confirming, while a healthy node does not hold them, the treasury nonce is
-still unconsumed at the scanner's latest block and the base fee is within the
-cap. Those bytes carry the same nonce, so they can land at most once, and
-their confirmation resolves the case and thaws the accounts. If another
-transaction took the nonce the payout is flagged `nonce_consumed_elsewhere`
-and stays; treat that as an incident.
+On EVM the lane re-sends the payout's exact signed bytes itself, broadcast,
+confirming, or settled with its case still open, while a healthy node does not
+hold them, the treasury nonce is still unconsumed at the scanner's latest block
+and the base fee is within the cap. Those bytes carry the same nonce, so they
+can land at most once, and their confirmation resolves the case and thaws the
+accounts. If another transaction took the nonce an unsettled payout is flagged
+`nonce_consumed_elsewhere` and stays; treat that as an incident. A settled
+payout is never flagged: its open case already names it.
 
 What nothing else closes, a Bitcoin payout's case (no window to prove closed)
 or one left open by a payout requeued before the upgrade that added these
@@ -417,11 +444,17 @@ case (its reversed debits would become spendable while its bytes can still
 land; only their reappearance ends it), a transaction back on chain, and an EVM
 case whose nonce is not proven taken.
 
-A re-inclusion with the other outcome (failed where it had succeeded, or the
-reverse) keeps the case open and its accounts fenced, and the confirmation lane
-reports `reappeared outbound transaction outcome conflicts with ...` for it every
-cycle. Its transaction is back on chain, so the door refuses it too: no door
-closes that case yet.
+One settled case the door does end: the one whose transaction is back on chain
+with the other outcome (failed where it had succeeded, or the reverse), for when
+the confirmation lane reports an error for that transaction every cycle instead
+of ending the case itself. The lane sets that transaction aside for the cycle,
+even when the database refuses it only at commit, and confirms the network's
+other transactions meanwhile. The door first re-debits what the reorg reversed,
+so the payout keeps the status and the charges it settled with, then thaws the
+network. The chain now disagrees with that payout, so reconcile it by hand
+before you close the incident: a payout that stays confirmed never reached the
+customer, and one that stays failed did, although the ledger still counts its
+amount as the project's.
 
 Establish whether the transaction was re-included at a different height before
 anything is re-broadcast. Signing one withdrawal twice is a double payout.

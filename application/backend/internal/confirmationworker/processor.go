@@ -49,6 +49,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	if p == nil || p.db == nil || blockchainID == uuid.Nil || strings.TrimSpace(checkpointStream) == "" {
 		return errors.New("invalid confirmation processing request")
 	}
+	var claimed uuid.UUID
 	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		checkpoint, err := loadCheckpoint(tx, blockchainID, checkpointStream)
 		if err != nil {
@@ -62,17 +63,18 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
+		claimed = transaction.ID
 		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
 		if transaction.State == models.ChainTransactionStateReverted {
-			return decisionError(transaction.ID, p.ReverseReorgTx(ctx, tx, transaction.ID, now))
+			return p.ReverseReorgTx(ctx, tx, transaction.ID, now)
 		}
-		return decisionError(transaction.ID, p.advanceTx(ctx, tx, &transaction, checkpoint, continuousPosition, now))
+		return p.advanceTx(ctx, tx, &transaction, checkpoint, continuousPosition, now)
 	})
 	if !errors.Is(err, ErrNoTransaction) {
-		return err
+		return decisionError(claimed, err)
 	}
 	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The treasury's claim last: reading its history cannot delay a late link or a late token admission.
@@ -81,17 +83,18 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
+		claimed = transaction.ID
 		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
 		}
 		if err := promoteLateEvents(tx, &transaction, now); err != nil {
-			return decisionError(transaction.ID, err)
+			return err
 		}
-		return decisionError(transaction.ID, p.materializeConfirmedEffects(ctx, tx, &transaction, now))
+		return p.materializeConfirmedEffects(ctx, tx, &transaction, now)
 	})
 	if !errors.Is(err, ErrNoTransaction) {
-		return err
+		return decisionError(claimed, err)
 	}
 	// Last, so a catch-up never delays confirmations or late claims.
 	opened, err := p.openTreasuryGate(ctx, blockchainID)
@@ -139,11 +142,12 @@ func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now ti
 	return nil
 }
 
-func decisionError(transactionID uuid.UUID, err error) error {
-	if err == nil {
-		return nil
+// Once a transaction is claimed, any failure is its own, a refusal at COMMIT included, so the drain parks it.
+func decisionError(claimed uuid.UUID, err error) error {
+	if err == nil || claimed == uuid.Nil {
+		return err
 	}
-	return &TransactionError{TransactionID: transactionID, Err: err}
+	return &TransactionError{TransactionID: claimed, Err: err}
 }
 
 // One statement per predicate so idx_chain_transactions_state bounds each; an OR would scan the whole chain.
@@ -311,10 +315,11 @@ func (p *Processor) advanceTx(
 	if !confirmed {
 		return nil
 	}
-	if err := p.materializeConfirmedEffects(ctx, tx, transaction, now); err != nil {
+	// First: a payout that took its re-inclusion's other outcome is announced as what it now is.
+	if err := p.resolveOutboundCanonicalReorg(ctx, tx, transaction, now); err != nil {
 		return err
 	}
-	if err := p.resolveOutboundCanonicalReorg(ctx, tx, transaction, now); err != nil {
+	if err := p.materializeConfirmedEffects(ctx, tx, transaction, now); err != nil {
 		return err
 	}
 	return p.resolveSweepCanonicalReorg(ctx, tx, transaction, now)

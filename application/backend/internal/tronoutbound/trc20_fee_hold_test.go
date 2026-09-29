@@ -93,6 +93,57 @@ func TestATRC20PayoutChargedWithinItsFeeLimitAndBandwidthSettles(t *testing.T) {
 	}
 }
 
+// The treasury's index-0 wallets row: an overrun names the wallet that paid it.
+func (f adoptionFixture) seedTreasuryWallet(t *testing.T) uuid.UUID {
+	t.Helper()
+	metaID, walletID := uuid.New(), uuid.New()
+	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
+		metaID, f.signer.Address(), f.blockchainID)
+	mustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0')`, walletID, f.signer.Address(), metaID)
+	return walletID
+}
+
+// A bandwidth price rise can charge past the hold: settled at the chain's fee beside an incident, as runtime.
+func TestATronPayoutChargedPastItsHoldSettlesAndNamesTheOverrun(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		pastSun int64
+		overrun string
+	}{
+		{name: "at the hold"},
+		{name: "one sun past the hold", pastSun: 1, overrun: "-0.000001"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			treasury := f.seedTreasuryWallet(t)
+			withdrawalID, txHash := f.sendTRC20WithShippedDefaults(t)
+			chargedSun := shippedTaskConfig(t).MaximumFeeSun + test.pastSun
+			f.observeOutcome(t, txHash, chargedSun, true)
+			f.settleWithShippedDefaults(t)
+
+			if got := f.text(t, `SELECT status || '/' || (SELECT count(*) FROM withdrawal_reservations
+				WHERE withdrawal_id = w.id AND status = 'active') FROM withdrawals AS w WHERE id = ?`,
+				withdrawalID); got != "confirmed/0" {
+				t.Fatalf("status/active holds = %s, want confirmed/0", got)
+			}
+			if held, posted := f.payoutFees(t, withdrawalID); held != "15.4" ||
+				posted != decimal.NewFromInt(chargedSun).Shift(-6).String() {
+				t.Fatalf("fee held %s and posted %s, want 15.4 held and the %d sun charged", held, posted, chargedSun)
+			}
+			incidents := f.text(t, `SELECT COALESCE(string_agg(wallet_id::text || ' ' || trim_scale(amount)::text, ','), '-')
+				  FROM treasury_incidents WHERE kind = 'fee_hold_overrun'`)
+			want := "-"
+			if test.overrun != "" {
+				want = treasury.String() + " " + test.overrun
+			}
+			if incidents != want {
+				t.Fatalf("fee_hold_overrun incidents = %s, want %s", incidents, want)
+			}
+		})
+	}
+}
+
 // OUT_OF_ENERGY burns the whole fee limit and delivers nothing: the worst case, with the largest bandwidth.
 func TestATRC20PayoutThatRanOutOfEnergyFailsAndPostsItsWholeFee(t *testing.T) {
 	f := newAdoptionFixture(t)

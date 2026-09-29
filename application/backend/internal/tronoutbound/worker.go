@@ -73,7 +73,7 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 			"%w: expiration window must be shorter than the lease duration",
 			ErrInvalidWorker)
 	}
-	// Settlement refuses a fee above its hold, so the hold must cover the most either kind of payout burns.
+	// The hold is the most either kind of payout burns at today's prices; a charge past it settles beside an incident.
 	bound := new(big.Int).Add(big.NewInt(config.FeeLimitSun), big.NewInt(trc20BandwidthCeilingSun))
 	if bound.Cmp(big.NewInt(accountActivatingPayoutSun)) < 0 {
 		bound.SetInt64(accountActivatingPayoutSun)
@@ -120,12 +120,12 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("read Tron reference block: %w", err),
-			w.release(ctx, execution.Lease, "reference_block_unavailable"))
+			w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
 	}
 	reference, err := ReferenceBlockOf(block)
 	if err != nil {
 		return errors.Join(err,
-			w.release(ctx, execution.Lease, "reference_block_unavailable"))
+			w.deferClaim(ctx, execution.Lease, "reference_block_unavailable"))
 	}
 
 	request := SigningRequest{
@@ -171,6 +171,14 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
+	}
+	return nil
+}
+
+// Back-pressure: the node did not answer, so the claim goes back with its attempt refunded.
+func (w *Worker) deferClaim(ctx context.Context, lease Lease, code string) error {
+	if err := w.store.lane.DeferUnsignedClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
+		return fmt.Errorf("defer the claim after %s: %w", code, err)
 	}
 	return nil
 }

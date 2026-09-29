@@ -505,6 +505,12 @@ func (s *solanaReorgSigner) Sign(solanaoutbound.TransferPlan) (string, string, e
 // One rent per attempt; non-zero funds the destination token account, two entries re-sign via recovery.
 func seedSettledSolanaLane(t *testing.T, spl bool, rents ...int64) laneOrphan {
 	t.Helper()
+	return settleSolanaLane(t, spl, true, rents...)
+}
+
+// succeeded is the landed transaction's outcome: a failed one settles only its fee.
+func settleSolanaLane(t *testing.T, spl, succeeded bool, rents ...int64) laneOrphan {
+	t.Helper()
 	if len(rents) == 0 || len(rents) > 2 {
 		t.Fatalf("a Solana lane fixture needs one rent per attempt, got %d", len(rents))
 	}
@@ -565,11 +571,11 @@ func seedSettledSolanaLane(t *testing.T, spl bool, rents ...int64) laneOrphan {
 		}); err != nil {
 		t.Fatalf("broadcast the Solana withdrawal: %v", err)
 	}
-	transactionID := observeSolanaInclusion(t, fixture, prepared.TxHash, prepared.FeeLamports)
+	transactionID := observeSolanaInclusion(t, fixture, prepared.TxHash, prepared.FeeLamports, succeeded)
 	if err := fixture.store.SettleNext(context.Background(), "solana-settler"); err != nil {
 		t.Fatalf("settle the Solana withdrawal: %v", err)
 	}
-	assertWithdrawalConfirmed(t, fixture.db, fixture.withdrawalID)
+	assertWithdrawalSettled(t, fixture.db, fixture.withdrawalID, succeeded)
 	return laneOrphan{
 		db: fixture.db, withdrawalID: fixture.withdrawalID, transactionID: transactionID,
 	}
@@ -740,7 +746,7 @@ func seedSPLAsset(t *testing.T, fixture *solanaReorgFixture) uuid.UUID {
 }
 
 func observeSolanaInclusion(
-	t *testing.T, fixture *solanaReorgFixture, txHash string, feeLamports int64,
+	t *testing.T, fixture *solanaReorgFixture, txHash string, feeLamports int64, succeeded bool,
 ) uuid.UUID {
 	t.Helper()
 	blockHash := "0x" + strings.Repeat("8c", 32)
@@ -763,9 +769,9 @@ func observeSolanaInclusion(
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 11, ?, 'confirmed', true, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, 11, ?, 'confirmed', ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		txID, fixture.blockchainID, txHash, blockID, blockHash, solanaSourcePubkey,
+		txID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, solanaSourcePubkey,
 		feeDisplay, strconv.FormatInt(feeLamports, 10), policyID, version, required, required)
 
 	eventID := uuid.New()
@@ -822,6 +828,12 @@ func (s *xrplReorgSigner) Sign(payment map[string]any) (string, string, error) {
 // Re-signs via a tem-class rejection, which consumes no sequence, so the retry reuses the same one.
 func seedSettledXRPLLane(t *testing.T, resign bool) laneOrphan {
 	t.Helper()
+	return settleXRPLLane(t, resign, true)
+}
+
+// succeeded false lands the payment tec-class: it claims its fee and delivers nothing.
+func settleXRPLLane(t *testing.T, resign, succeeded bool) laneOrphan {
+	t.Helper()
 	fixture := seedXRPLNetwork(t)
 
 	if resign {
@@ -862,11 +874,11 @@ func seedSettledXRPLLane(t *testing.T, resign bool) laneOrphan {
 		}); err != nil {
 		t.Fatalf("broadcast the XRPL withdrawal: %v", err)
 	}
-	transactionID := observeXRPLInclusion(t, fixture, prepared.TxHash, prepared.FeeDrops)
+	transactionID := observeXRPLInclusion(t, fixture, prepared.TxHash, prepared.FeeDrops, succeeded)
 	if err := fixture.store.SettleNext(context.Background(), "xrpl-settler"); err != nil {
 		t.Fatalf("settle the XRPL withdrawal: %v", err)
 	}
-	assertWithdrawalConfirmed(t, fixture.db, fixture.withdrawalID)
+	assertWithdrawalSettled(t, fixture.db, fixture.withdrawalID, succeeded)
 	return laneOrphan{
 		db: fixture.db, withdrawalID: fixture.withdrawalID, transactionID: transactionID,
 	}
@@ -956,7 +968,7 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 }
 
 func observeXRPLInclusion(
-	t *testing.T, fixture *xrplReorgFixture, txHash string, feeDrops int64,
+	t *testing.T, fixture *xrplReorgFixture, txHash string, feeDrops int64, succeeded bool,
 ) uuid.UUID {
 	t.Helper()
 	blockHash := "0x" + strings.Repeat("7a", 32)
@@ -979,9 +991,9 @@ func observeXRPLInclusion(
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', true, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		txID, fixture.blockchainID, txHash, blockID, blockHash, xrplTreasuryAddress,
+		txID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, xrplTreasuryAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
 
 	mustExec(t, fixture.db, `
@@ -1042,13 +1054,22 @@ func confirmationPolicyHead(
 
 func assertWithdrawalConfirmed(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
 	t.Helper()
+	assertWithdrawalSettled(t, db, withdrawalID, true)
+}
+
+func assertWithdrawalSettled(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, succeeded bool) {
+	t.Helper()
+	want := models.WithdrawalStatusConfirmed
+	if !succeeded {
+		want = models.WithdrawalStatusFailed
+	}
 	var status string
 	if err := db.Raw(`SELECT status FROM withdrawals WHERE id = ?`,
 		withdrawalID).Row().Scan(&status); err != nil {
 		t.Fatalf("read the settled withdrawal: %v", err)
 	}
-	if status != string(models.WithdrawalStatusConfirmed) {
-		t.Fatalf("the fixture withdrawal is %s, want confirmed", status)
+	if status != string(want) {
+		t.Fatalf("the fixture withdrawal is %s, want %s", status, want)
 	}
 }
 

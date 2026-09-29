@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/testutil"
 	"fiatless/internal/withdrawalreaper"
 	api "fiatless/pkg/proto/tron/api"
+
+	"gorm.io/gorm"
 )
 
 // The zero address: the builder refuses it, so a withdrawal to it can never be signed.
@@ -48,6 +51,7 @@ const withdrawalState = `
 	            THEN ' ready' ELSE ' not-ready' END
 	  FROM withdrawals WHERE id = ?`
 
+// Back-pressure, not a delivery: the claim is released with its attempt refunded.
 func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -66,7 +70,7 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 				t.Fatal("a cycle with no usable reference block reported success")
 			}
 			if got, want := fixture.text(t, withdrawalState, fixture.withdrawalID),
-				"queued - reference_block_unavailable attempts=1 fence=1 lease=none ready"; got != want {
+				"queued - reference_block_unavailable attempts=0 fence=1 lease=none ready"; got != want {
 				t.Fatalf("withdrawal after the failed cycle = %q, want %q", got, want)
 			}
 			if got := fixture.scalar(t, `
@@ -86,9 +90,9 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 			if got := fixture.scalar(t, `
 				SELECT count(*) FROM withdrawals
 				 WHERE id = ? AND status = 'signing' AND lease_owner = 'tron-recovery'
-				   AND lease_fencing_token = 2 AND attempt_count = 2
+				   AND lease_fencing_token = 2 AND attempt_count = 1
 			`, fixture.withdrawalID); got != 1 {
-				t.Fatalf("withdrawal after the retry = %q, want it claimed under fence 2",
+				t.Fatalf("withdrawal after the retry = %q, want it claimed under fence 2 on its first attempt",
 					fixture.text(t, withdrawalState, fixture.withdrawalID))
 			}
 			if got := fixture.scalar(t, `
@@ -96,6 +100,119 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 				 WHERE withdrawal_id = ? AND withdrawal_fencing_token = 2
 			`, fixture.withdrawalID); got != 1 {
 				t.Fatalf("signed intents under fence 2 = %d, want the retry's one", got)
+			}
+		})
+	}
+}
+
+// Past the whole budget and a reaper pass, a timing-out head read spends nothing. As runtime.
+func TestAHeadReadThatKeepsTimingOutSpendsNoAttempt(t *testing.T) {
+	fixture := newAdoptionFixture(t)
+	ctx := context.Background()
+	budget := fixture.scalar(t, `SELECT max_attempts FROM withdrawals WHERE id = ?`, fixture.withdrawalID)
+	node := brokenNode{err: errors.New("rpc error: code = DeadlineExceeded desc = context deadline exceeded")}
+	fixture.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := int64(0); cycle < budget+2; cycle++ {
+			if err := worker.ProcessNext(ctx); err == nil || !strings.Contains(err.Error(), "DeadlineExceeded") {
+				t.Fatalf("cycle %d = %v, want the head read's timeout", cycle, err)
+			}
+		}
+	})
+	var reaped int
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		reaper, err := withdrawalreaper.NewStore(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reaped, err = reaper.FailExhausted(ctx, fixture.networks(), 50); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got, want := fixture.text(t, withdrawalState, fixture.withdrawalID), fmt.Sprintf(
+		"queued - reference_block_unavailable attempts=0 fence=%d lease=none ready", budget+2); got != want || reaped != 0 {
+		t.Fatalf("after %d timed-out head reads the withdrawal is %q with %d reaped, want %q and none",
+			budget+2, got, reaped, want)
+	}
+}
+
+// As runtime, clause by clause: only a claim sent back to the queue, by one, for a no-send code, unsigned, is refunded.
+func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
+	const (
+		release = `
+			UPDATE withdrawals
+			   SET status = 'queued', next_attempt_at = clock_timestamp(),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       attempt_count = attempt_count - ?, last_error = ?, last_error_at = clock_timestamp()
+			 WHERE id = ?`
+		fail = `
+			UPDATE withdrawals
+			   SET status = 'failed', next_attempt_at = NULL,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       failure_code = 'attempts_exhausted', failure_message = 'refund probe', failure_retryable = FALSE,
+			       completed_at = clock_timestamp(),
+			       attempt_count = attempt_count - ?, last_error = ?, last_error_at = clock_timestamp()
+			 WHERE id = ?`
+		noSend = "reference_block_unavailable"
+	)
+	ctx := context.Background()
+	claim := func(t *testing.T, f adoptionFixture) Lease {
+		t.Helper()
+		execution, err := f.store.Claim(ctx, "tron-worker", f.networks(), 2*time.Minute)
+		if err != nil {
+			t.Fatalf("claim: %v", err)
+		}
+		return execution.Lease
+	}
+	spend := func(t *testing.T, f adoptionFixture) {
+		t.Helper()
+		if err := f.store.ReleaseClaim(ctx, claim(t, f), 0, "signing_failed"); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+	}
+	for _, test := range []struct {
+		name      string
+		setUp     func(t *testing.T, f adoptionFixture)
+		statement string
+		refund    int
+		code      string
+		admitted  bool
+	}{
+		{"a claim released for a no-send code", func(t *testing.T, f adoptionFixture) { claim(t, f) },
+			release, 1, noSend, true},
+		{"a code the schema does not name", func(t *testing.T, f adoptionFixture) { claim(t, f) },
+			release, 1, "signing_failed", false},
+		{"two attempts at once", func(t *testing.T, f adoptionFixture) { spend(t, f); claim(t, f) },
+			release, 2, noSend, false},
+		{"a claim whose fence signed", func(t *testing.T, f adoptionFixture) {
+			if _, err := f.store.PrepareSignedTransaction(ctx, claim(t, f), f.signer, SigningRequest{
+				Reference:       ReferenceBlock{Number: 1, ID: make([]byte, 32)},
+				ExpirationAfter: time.Minute, MaximumFeeSun: big.NewInt(1_100_000), ProviderID: "tron-node",
+			}); err != nil {
+				t.Fatalf("sign: %v", err)
+			}
+		}, release, 1, noSend, false},
+		{"a row already back in the queue", spend, release, 1, noSend, false},
+		{"a claim that failed instead", func(t *testing.T, f adoptionFixture) { claim(t, f) },
+			fail, 1, noSend, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			test.setUp(t, f)
+			before := f.scalar(t, `SELECT attempt_count FROM withdrawals WHERE id = ?`, f.withdrawalID)
+			var err error
+			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				err = runtime.Exec(test.statement, test.refund, test.code, f.withdrawalID).Error
+			})
+			if !test.admitted {
+				testutil.RequireRefusal(t, err, "23514",
+					"withdrawal attempt count may change only on a fenced signing claim", test.name)
+				return
+			}
+			if err != nil {
+				t.Fatalf("the refund was refused: %v", err)
+			}
+			if got := f.scalar(t, `SELECT attempt_count FROM withdrawals WHERE id = ?`, f.withdrawalID); got != before-1 {
+				t.Fatalf("attempts = %d after the refund, want %d", got, before-1)
 			}
 		})
 	}

@@ -569,6 +569,17 @@ func (s *Store) Renew(ctx context.Context, lease Lease, leaseDuration time.Durat
 
 // Refused once any reservation, nonce, signature or attempt exists: that evidence cannot be discarded.
 func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.Duration, safeErrorCode string) error {
+	return s.retryPreBroadcast(ctx, lease, delay, safeErrorCode, 0)
+}
+
+// Back-pressure: requeued with the attempt refunded; the schema admits only its no-send codes.
+func (s *Store) DeferPreBroadcast(ctx context.Context, lease Lease, delay time.Duration, safeErrorCode string) error {
+	return s.retryPreBroadcast(ctx, lease, delay, safeErrorCode, 1)
+}
+
+func (s *Store) retryPreBroadcast(
+	ctx context.Context, lease Lease, delay time.Duration, safeErrorCode string, refund int,
+) error {
 	if err := validateLease(lease); err != nil {
 		return err
 	}
@@ -580,7 +591,7 @@ func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.D
 		if err != nil {
 			return err
 		}
-		if state.AttemptCount >= state.MaxAttempts {
+		if refund == 0 && state.AttemptCount >= state.MaxAttempts {
 			return ErrAttemptsExhausted
 		}
 		result := tx.Exec(`
@@ -590,13 +601,14 @@ func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.D
 			       lease_owner = NULL,
 			       lease_acquired_at = NULL,
 			       lease_expires_at = NULL,
+			       attempt_count = attempt_count - ?,
 			       last_error = ?,
 			       last_error_at = clock_timestamp(),
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'signing'
 			   AND lease_owner = ? AND lease_fencing_token = ?
 			   AND lease_expires_at > clock_timestamp()
-		`, delay.Microseconds(), safeErrorCode, lease.WithdrawalID, lease.Owner, lease.FencingToken)
+		`, delay.Microseconds(), refund, safeErrorCode, lease.WithdrawalID, lease.Owner, lease.FencingToken)
 		if result.Error != nil {
 			return fmt.Errorf("retry EVM withdrawal before broadcast: %w", result.Error)
 		}

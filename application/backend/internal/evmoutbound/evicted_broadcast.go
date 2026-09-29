@@ -41,12 +41,12 @@ type broadcastPayoutCheck struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	WireBytes     []byte    `gorm:"column:wire_bytes"`
 	AnchorHash    string    `gorm:"column:anchor_hash"`
-	// Still signing, no open case owns it any more: sent again, never flagged.
+	// Still signing with no open case owning it, or settled with a reorg case naming it: sent again, never flagged.
 	NoFlag bool `gorm:"column:no_flag"`
 }
 
-// Payouts broadcast longer than olderThan ago whose exact hash no canonical transaction carries: a confirming one
-// is there only once a reorg reverted its transaction.
+// Payouts broadcast longer than olderThan ago whose exact hash no canonical transaction carries: a confirming or
+// settled one is there only once a reorg reverted its transaction, and a settled one only while that case is open.
 func (s *Store) broadcastPayoutsNotLanded(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -65,7 +65,8 @@ func (s *Store) broadcastPayoutsNotLanded(
 		       allocation.nonce::text AS nonce,
 		       intent.tx_hash,
 		       intent.signed_transaction_bytes AS wire_bytes,
-		       checkpoint.last_block_hash AS anchor_hash
+		       checkpoint.last_block_hash AS anchor_hash,
+		       withdrawal.status IN ('confirmed', 'failed') AS no_flag
 		  FROM withdrawals AS withdrawal
 		  JOIN signed_transaction_intents AS intent
 		    ON intent.withdrawal_id = withdrawal.id
@@ -80,9 +81,13 @@ func (s *Store) broadcastPayoutsNotLanded(
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 WHERE withdrawal.blockchain_id IN ?
-		   AND withdrawal.status IN ('broadcast', 'confirming')
+		   AND ((withdrawal.status IN ('broadcast', 'confirming') AND allocation.status = 'broadcast') OR
+		        (withdrawal.status IN ('confirmed', 'failed') AND allocation.status = 'confirmed' AND EXISTS (
+		            SELECT 1
+		              FROM outbound_canonical_reorg_cases AS reorg_case
+		             WHERE reorg_case.withdrawal_id = withdrawal.id
+		               AND reorg_case.status <> 'resolved')))
 		   AND intent.protocol = 'evm'
-		   AND allocation.status = 'broadcast'
 		   AND withdrawal.broadcast_at <= clock_timestamp() - (? * INTERVAL '1 microsecond')
 		   AND NOT EXISTS (
 		       SELECT 1

@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -222,36 +223,80 @@ func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 	}
 }
 
-// Retries ran out before anything was signed: announced as withdrawal.attempts_exhausted, as on every other lane.
+// A transfer the node refuses spends its attempt; the last one ends as withdrawal.attempts_exhausted, as on every lane.
 func TestAnEVMPayoutOutOfAttemptsBeforeSigningEndsAttemptsExhausted(t *testing.T) {
-	fixture := seedPreparationFixture(t)
-	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
-	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
-	if err := fixture.db.Exec(`UPDATE withdrawals SET max_attempts = 1 WHERE id = ?`, withdrawalID).Error; err != nil {
-		t.Fatal(err)
-	}
-	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), estimateErr: errors.New("upstream timeout")}
-	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
-		func(worker *Worker) { cycle(t, worker, 1) })
+	for _, test := range []struct {
+		name string
+		node *fakeOutboundNode
+	}{
+		{"the transfer reverts", &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), estimateErr: revertedCall{}}},
+		// 500,000 at the 1.2 headroom is past testOutboundPolicy's 500,000 gas ceiling.
+		{"its gas is past the ceiling", &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), gasLimit: 500_000}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
+			if err := fixture.db.Exec(`UPDATE withdrawals SET max_attempts = 1 WHERE id = ?`, withdrawalID).Error; err != nil {
+				t.Fatal(err)
+			}
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: test.node},
+				func(worker *Worker) { cycle(t, worker, 1) })
 
-	var got string
-	if err := fixture.db.Raw(`
-		SELECT status || '/' || COALESCE(failure_code, '-') || '/' || COALESCE(last_error, '-')
-		  FROM withdrawals WHERE id = ?`, withdrawalID).Scan(&got).Error; err != nil {
-		t.Fatal(err)
+			var got string
+			if err := fixture.db.Raw(`
+				SELECT status || '/' || COALESCE(failure_code, '-') || '/' || COALESCE(last_error, '-')
+				  FROM withdrawals WHERE id = ?`, withdrawalID).Scan(&got).Error; err != nil {
+				t.Fatal(err)
+			}
+			if want := "failed/attempts_exhausted/rpc_estimate_refused"; got != want {
+				t.Fatalf("status/failure/last error = %s, want %s", got, want)
+			}
+			var events []string
+			if err := fixture.db.Raw(`
+				SELECT event_type FROM outbox_events
+				 WHERE aggregate_id = ? AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
+				 ORDER BY occurred_at`, withdrawalID.String()).Scan(&events).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != 1 || events[0] != "withdrawal.attempts_exhausted" {
+				t.Fatalf("terminal events = %v, want exactly [withdrawal.attempts_exhausted]", events)
+			}
+		})
 	}
-	if want := "failed/attempts_exhausted/rpc_estimate_failed"; got != want {
-		t.Fatalf("status/failure/last error = %s, want %s", got, want)
-	}
-	var events []string
-	if err := fixture.db.Raw(`
-		SELECT event_type FROM outbox_events
-		 WHERE aggregate_id = ? AND event_type IN ('withdrawal.failed', 'withdrawal.attempts_exhausted')
-		 ORDER BY occurred_at`, withdrawalID.String()).Scan(&events).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(events) != 1 || events[0] != "withdrawal.attempts_exhausted" {
-		t.Fatalf("terminal events = %v, want exactly [withdrawal.attempts_exhausted]", events)
+}
+
+// An unanswered estimate is back-pressure: at a one-attempt budget's edge, cycle after cycle, nothing is spent.
+func TestARateLimitedEstimateSpendsNoAttempt(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		node *fakeOutboundNode
+	}{
+		{"the estimate is rate-limited", &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+			estimateErr: gethrpc.HTTPError{StatusCode: 429, Status: "429 Too Many Requests"}}},
+		{"the head read times out", &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+			headerErr: errors.New("context deadline exceeded")}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
+			if err := fixture.db.Exec(`UPDATE withdrawals SET max_attempts = 1 WHERE id = ?`, withdrawalID).Error; err != nil {
+				t.Fatal(err)
+			}
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: test.node}, func(worker *Worker) {
+				worker.retryDelay = 0
+				cycle(t, worker, 12)
+				if got, want := payoutState(t, fixture, withdrawalID), "queued/0/rpc_estimate_failed/0/0"; got != want {
+					t.Fatalf("after 12 unanswered estimates the payout is %s, want %s", got, want)
+				}
+				test.node.estimateErr, test.node.headerErr = nil, nil
+				cycle(t, worker, 1)
+			})
+			if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") {
+				t.Fatalf("status/attempts once the node answers = %s, want broadcast/1", got)
+			}
+		})
 	}
 }
 

@@ -501,7 +501,7 @@ webhooks:
   withdrawal.confirmed:
     post:
       summary: Payout confirmed
-      description: The payout arrived. This status is final.
+      description: The payout arrived. This status is final unless a reorganisation includes the payout's transaction again and it fails there; withdrawal.failed then follows.
       requestBody:
         required: true
         content:
@@ -529,7 +529,7 @@ webhooks:
   withdrawal.failed:
     post:
       summary: Payout failed
-      description: The amount did not leave, and failure_code says why. Create a new payout to try again.
+      description: The amount did not leave, and failure_code says why. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, withdrawal.confirmed follows.
       requestBody:
         required: true
         content:
@@ -612,7 +612,7 @@ webhooks:
   withdrawal.reorg_detected:
     post:
       summary: Payout reorganised out
-      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed), when the payout shows its own status.
+      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed), when the payout shows its own status. A settled payout whose transaction confirms again with the other outcome takes it, and withdrawal.failed or withdrawal.confirmed says so.
       requestBody:
         required: true
         content:

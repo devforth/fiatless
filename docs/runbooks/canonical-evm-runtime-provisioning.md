@@ -1001,10 +1001,13 @@ answer spends no attempt, and a network whose L1 fee alone reaches
 L1 fee falls or the ceiling is raised, and the withdrawal task's error names
 the network each tick. A payout whose gas and L1 fee pass the ceiling only
 together is found after its claim, when its gas is estimated: it is requeued as
-`rpc_estimate_failed` and spends that attempt, as an L2 fee spike past the
-ceiling does. A sweep leg prices it at the block its plan observed and records
-it as `rollup_fee_atomic`; a gas top-up carries the token leg's L1 fee to the
-deposit address with its gas. Gas and L1 fee together stay within
+`rpc_estimate_failed` with that attempt refunded, as it is for an L2 fee spike
+past the ceiling or a node that does not answer, and waits queued until the fee
+falls or the ceiling is raised. Only an answer about the transfer itself spends
+the attempt: a node that refuses to run it, or gas past `maximum_gas_limit`
+(`rpc_estimate_refused`). A sweep leg prices it at the block its plan observed
+and records it as `rollup_fee_atomic`; a gas top-up carries the token leg's L1
+fee to the deposit address with its gas. Gas and L1 fee together stay within
 `maximum_total_fee_atomic`, the figure the treasury gate and "Ready to pay out"
 already reserve.
 

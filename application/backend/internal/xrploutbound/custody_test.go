@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -163,6 +164,77 @@ func (n lineFailingNode) TrustLine(ctx context.Context, address, currency, issue
 		return TrustLine{}, errors.New("account_lines timed out")
 	}
 	return n.issuedNode.TrustLine(ctx, address, currency, issuer)
+}
+
+// Answers every line but the payout destination's.
+type destinationLineNode struct {
+	*issuedNode
+	err error
+}
+
+func (n *destinationLineNode) TrustLine(ctx context.Context, address, currency, issuer string) (TrustLine, error) {
+	if address == destinationAddress && n.err != nil {
+		return TrustLine{}, n.err
+	}
+	return n.issuedNode.TrustLine(ctx, address, currency, issuer)
+}
+
+// An unreadable destination line spends nothing; a destination with no account is an answer and spends it. As runtime.
+func TestAnUnreadableDestinationLineSpendsNoAttempt(t *testing.T) {
+	for _, test := range []struct {
+		name, want string
+		err        error
+	}{
+		{"the read times out", "queued/0/trust_line_unavailable", errors.New("account_lines timed out")},
+		{"the destination has no account", "queued/1/trust_line_account_not_found",
+			fmt.Errorf("%w: XRPL account_lines failed: actNotFound", ErrAccountNotFound)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newIssuedFixture(t, false)
+			mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = 1 WHERE id = ?`, f.withdrawalID)
+			mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour' WHERE id = ?`,
+				f.fixture.withdrawalID)
+			node := &destinationLineNode{err: test.err, issuedNode: &issuedNode{
+				account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1},
+				line:    TrustLine{Present: true, Balance: exactIssuedAmount, Limit: "20000000000000000", ObservedLedger: 950},
+			}}
+			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				store, err := NewStore(runtime)
+				if err != nil {
+					t.Fatal(err)
+				}
+				worker, err := NewWorker(store, node, f.signer, WorkerConfig{
+					Owner: "xrpl-lines", ProviderID: "rippled", NetworkIDs: []uuid.UUID{f.blockchainID},
+					LeaseDuration: LeaseDuration, LedgerWindow: 20, FeeDrops: testFeeDrops,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := worker.ProcessNext(context.Background()); err == nil ||
+					!strings.Contains(err.Error(), test.err.Error()) {
+					t.Fatalf("the first cycle = %v, want the destination line's error", err)
+				}
+				for cycle := 1; cycle < 12; cycle++ {
+					_ = worker.ProcessNext(context.Background())
+				}
+				if got := f.scalar(t, `SELECT status || '/' || attempt_count || '/' || last_error
+					  FROM withdrawals WHERE id = ?`, f.withdrawalID); got != test.want {
+					t.Fatalf("after 12 cycles the payout is %s, want %s", got, test.want)
+				}
+				if test.want != "queued/0/trust_line_unavailable" {
+					return
+				}
+				node.err = nil
+				if err := worker.ProcessNext(context.Background()); err != nil {
+					t.Fatalf("the node answers again: %v", err)
+				}
+				if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+					f.withdrawalID); got != "broadcast/1" {
+					t.Fatalf("status/attempts once the node answers = %s, want broadcast/1", got)
+				}
+			})
+		})
+	}
 }
 
 // One currency's line that cannot be read holds back no other currency's custody, and no payout.

@@ -70,9 +70,8 @@ func (p *Processor) projectOutboundCanonicalReorg(
 		Where("withdrawal_id = ? AND status <> ?", candidate.WithdrawalID, models.OutboundCanonicalReorgStatusResolved).
 		First(&existing)
 	if existingResult.Error == nil {
-		if existing.ChainTransactionID != candidate.ChainTransactionID ||
-			existing.FormerInclusionBlockHash != candidate.FormerInclusionBlockHash ||
-			existing.TxHash != candidate.TxHash {
+		// Another inclusion since means one reorganised out before it confirmed: the open case still covers it.
+		if existing.ChainTransactionID != candidate.ChainTransactionID || existing.TxHash != candidate.TxHash {
 			return errors.New("outbound canonical reorg case conflicts with current reverted evidence")
 		}
 		return nil
@@ -395,6 +394,13 @@ func reverseOutboundCanonicalSettlementTips(
 		}
 		reversal := leaf
 		switch {
+		case reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusFailed &&
+			root.Role != models.ProjectAssetPostingRoleNetworkFee:
+			// Taken back when the payout failed on a re-inclusion: this case has nothing of it to reverse.
+			if leaf.Direction != models.ProjectAssetPostingDirectionCredit {
+				return errors.New("a failed payout's principal or rent is still charged")
+			}
+			continue
 		case leaf.Direction == models.ProjectAssetPostingDirectionDebit:
 			reversal = models.ProjectAssetPosting{
 				ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
@@ -456,8 +462,8 @@ func validOutboundCanonicalSettlementRootShape(
 			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
 		}
 	case models.WithdrawalStatusFailed:
-		// A failed tx paid only its fee: the principal was released and any account creation failed too.
-		if len(roots) != 1 || !seen[models.ProjectAssetPostingRoleNetworkFee] {
+		// A failed tx paid only its fee; a principal or rent root is one a failed re-inclusion took back.
+		if seen[models.ProjectAssetPostingRoleNetworkFee] != feeCharged {
 			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
 		}
 	default:
@@ -558,12 +564,9 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if transaction.TxHash != reorgCase.TxHash || transaction.Succeeded == nil {
 		return errors.New("confirmed outbound canonical reorg evidence conflicts with immutable case")
 	}
-	if reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusConfirmed && !*transaction.Succeeded {
-		return errors.New("reappeared outbound transaction outcome conflicts with confirmed withdrawal")
-	}
-	if reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusFailed && *transaction.Succeeded {
-		return errors.New("reappeared outbound transaction outcome conflicts with failed withdrawal")
-	}
+	succeeded := *transaction.Succeeded
+	changed := (reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusConfirmed && !succeeded) ||
+		(reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusFailed && succeeded)
 
 	if reorgCase.Status == models.OutboundCanonicalReorgStatusOpen {
 		update := tx.Model(&models.OutboundCanonicalReorgCase{}).
@@ -582,12 +585,18 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 		reorgCase.ReappearedAt = &now
 	}
 
-	auditID, err := appendOutboundCanonicalReappearanceAudit(tx, p.workerID, reorgCase, *transaction.InclusionBlockHash, now)
+	auditID, err := appendOutboundCanonicalReappearanceAudit(
+		tx, p.workerID, reorgCase, *transaction.InclusionBlockHash, succeeded, now)
 	if err != nil {
 		return err
 	}
 	if err := redebitOutboundCanonicalReorgPostings(tx, p.workerID, reorgCase, auditID, now); err != nil {
 		return err
+	}
+	if changed {
+		if err := p.settleChangedOutcome(tx, reorgCase, succeeded, auditID, now); err != nil {
+			return err
+		}
 	}
 	if err := p.rederiveOutboundNetworkFee(tx, reorgCase, transaction, auditID, now); err != nil {
 		return err
@@ -607,6 +616,10 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if err := outbound.ThawReorgCaseAccounts(tx, reorgCase.ID, now); err != nil {
 		return err
 	}
+	if changed {
+		// withdrawal.failed or withdrawal.confirmed says so, as any settlement does.
+		return nil
+	}
 
 	eventType := "withdrawal.reorg_resolved"
 	if reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusConfirmed {
@@ -624,13 +637,14 @@ func appendOutboundCanonicalReappearanceAudit(
 	workerID string,
 	reorgCase models.OutboundCanonicalReorgCase,
 	blockHash string,
+	succeeded bool,
 	now time.Time,
 ) (uuid.UUID, error) {
 	auditID := uuid.New()
 	metadata, _ := json.Marshal(map[string]any{
 		"case_id": reorgCase.ID.String(), "generation": reorgCase.Generation,
 		"chain_transaction_id": reorgCase.ChainTransactionID.String(),
-		"inclusion_block_hash": blockHash,
+		"inclusion_block_hash": blockHash, "succeeded": succeeded,
 	})
 	audit := models.AuditEvent{
 		ID: auditID, ActorType: models.AuditActorTypeWorker,

@@ -54,7 +54,7 @@ A waiting payout cannot be cancelled, so a second payout sent as a retry can pay
 
 <StatusRail family="withdrawal" current="queued" />
 
-Each status sends its event at most once per payout, so read `getWithdrawal` for the current status. On EVM, a payout whose signing claim lapses before anything was signed returns to `queued` and sends `withdrawal.retry_scheduled`. Other retries send no event.
+Each status sends its event at most once per payout, except after a reorg as described below, so read `getWithdrawal` for the current status. On EVM, a payout whose signing claim lapses before anything was signed returns to `queued` and sends `withdrawal.retry_scheduled`. Other retries send no event.
 
 | Event | Meaning |
 |---|---|
@@ -62,4 +62,4 @@ Each status sends its event at most once per payout, so read `getWithdrawal` for
 | `withdrawal.failed` | Final: the amount did not leave. Read `failure_code`, then create a new payout to try again. |
 | `withdrawal.attempts_exhausted` | Sent instead of `withdrawal.failed` when retries ran out before anything was sent. |
 
-After a reorg, `getWithdrawal` shows `reconciliation_required` until the payout settles again. [Payout events](/webhooks/events/withdrawal) lists every `withdrawal.*` event.
+After a reorg, `getWithdrawal` shows `reconciliation_required` until the payout settles again. Where its transaction lands again with the other outcome, the payout takes it: a confirmed payout sends `withdrawal.failed`, and a failed one sends `withdrawal.confirmed`, even if it sent that event before. [Payout events](/webhooks/events/withdrawal) lists every `withdrawal.*` event.

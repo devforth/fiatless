@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/evmoutbound"
 	"fiatless/internal/ledger"
 	"fiatless/internal/outbound"
 
@@ -475,7 +474,7 @@ func recordSweepFeeSettlement(
 	`, state.Execution.ExecutionID, state.Evidence.feeReservation.ID).Row().Scan(&remaining); err != nil {
 		return fmt.Errorf("read what the EVM sweep fee hold still covers: %w", err)
 	}
-	if err := evmoutbound.RaiseFeeHoldOverrun(
+	if err := outbound.RaiseFeeHoldOverrun(
 		tx, transactionID, state.Evidence.feeReservation.NativeChainAssetID, remaining, posting.Amount,
 	); err != nil {
 		return err

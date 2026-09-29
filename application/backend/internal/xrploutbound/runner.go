@@ -92,7 +92,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	// Refresh every cycle: a stale line the issuer has since frozen burns the fee. An unfunded account has none.
 	if !unfunded {
 		if err := w.observeIssued(ctx, *execution); err != nil {
-			return errors.Join(err, w.release(ctx, execution.Lease, "trust_line_unavailable"))
+			// No account holds no line: an answer, so it spends the attempt; a read that failed is back-pressure.
+			if errors.Is(err, ErrAccountNotFound) {
+				return errors.Join(err, w.release(ctx, execution.Lease, "trust_line_account_not_found"))
+			}
+			return errors.Join(err, w.deferClaim(ctx, execution.Lease, "trust_line_unavailable"))
 		}
 	}
 
@@ -176,6 +180,14 @@ func observeLine(
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
+	}
+	return nil
+}
+
+// Back-pressure: the node did not answer, so the claim goes back with its attempt refunded.
+func (w *Worker) deferClaim(ctx context.Context, lease Lease, code string) error {
+	if err := w.store.lane.DeferUnsignedClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
+		return fmt.Errorf("defer the claim after %s: %w", code, err)
 	}
 	return nil
 }

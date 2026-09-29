@@ -74,6 +74,12 @@ type evmPayoutReinclusion struct {
 
 func settleAnEIP1559Payout(t *testing.T) evmPayoutReinclusion {
 	t.Helper()
+	return settleAnEIP1559PayoutAs(t, true)
+}
+
+// succeeded false lands the payout reverted: it settles failed, charging only the fee.
+func settleAnEIP1559PayoutAs(t *testing.T, succeeded bool) evmPayoutReinclusion {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	key, err := crypto.HexToECDSA(strings.Repeat("1", 64))
 	if err != nil {
@@ -103,7 +109,11 @@ func settleAnEIP1559Payout(t *testing.T) evmPayoutReinclusion {
 	if err := store.AcceptBroadcast(t.Context(), prepared, prepared.TxHash); err != nil {
 		t.Fatalf("broadcast: %v", err)
 	}
-	transactionID := observeEVMInclusion(t, db, node, blockchainID, assetID, prepared, sender)
+	observe, settledCharge := observeEVMInclusion, "2.500021"
+	if !succeeded {
+		observe, settledCharge = observeRevertedEVMInclusion, "0.000021"
+	}
+	transactionID := observe(t, db, node, blockchainID, assetID, prepared, sender)
 	if settled, err := store.ProcessNextCanonicalWithdrawalForNetworks(
 		t.Context(), "evm-settler", []uuid.UUID{blockchainID}); err != nil || !settled.Settled {
 		t.Fatalf("settle: %+v %v", settled, err)
@@ -114,8 +124,8 @@ func settleAnEIP1559Payout(t *testing.T) evmPayoutReinclusion {
 	if signed.Type() != types.DynamicFeeTxType {
 		t.Fatalf("premise: the lane signed type %d, not EIP-1559", signed.Type())
 	}
-	if charged := confirmationworker.PayoutCharged(t, db, withdrawalID, transactionID); charged != "2.500021" {
-		t.Fatalf("premise: the settled payout charged %s, want 2.500021", charged)
+	if charged := confirmationworker.PayoutCharged(t, db, withdrawalID, transactionID); charged != settledCharge {
+		t.Fatalf("premise: the settled payout charged %s, want %s", charged, settledCharge)
 	}
 
 	bundle, err := evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{

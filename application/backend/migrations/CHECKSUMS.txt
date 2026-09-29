@@ -27,9 +27,9 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 64 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 66 are
 # repairs on top of it and are already taken, so the
-# NEXT repair starts at version 65.
+# NEXT repair starts at version 67.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -193,6 +193,10 @@ e83e773f83bd42a0edec2c4919417578e7b5065095be86ec2c5176fc1cf93894  63_an_op_stack
 23354d69fc9a19cb8173f5e8ae1c162592ae5a04c8061908eb189c849729053d  63_an_op_stack_fee_overrun_is_recorded_not_refused.up.sql
 2b9061920cc7a9e1fe64618cc016443d5588e399ace0439b6d3607d396fe3ec8  64_a_reinclusion_elsewhere_carries_its_own_outcome.down.sql
 83bb97b63bfcb9a6f091c329e4b319fba9040db315a01c02701fc3299370594c  64_a_reinclusion_elsewhere_carries_its_own_outcome.up.sql
+09d86afd14fc2b2d410f2f91d367569c5d2901b1e6a88eb9631c8a7d53612651  65_a_payout_takes_the_outcome_of_its_reinclusion.down.sql
+810e57ed6311d6646f6ef0b96e0416df720509a129679b5e447ac0a1745463d3  65_a_payout_takes_the_outcome_of_its_reinclusion.up.sql
+810dab7a7a8bc2f288f2fa0416b0183c6326e6ea63cfe70e548d21ab25cdd121  66_a_node_that_did_not_answer_spends_no_payout_attempt.down.sql
+5e3c159a75258b370ea56aba9b2d7910554e79eaf566ddd264dbb5439cb0e8ba  66_a_node_that_did_not_answer_spends_no_payout_attempt.up.sql
 f2ff7b7fd720d14b584d122ab3078fe015bfa247c615c1866ea4609f7f95ab2c  6_external_api_idempotency_webhooks.down.sql
 76c0ece4a87dbc65c5a405d8aa39b0d88a03b9c30c5bc20767b71f3a9992b0b6  6_external_api_idempotency_webhooks.up.sql
 a282bef870ff5343ff042adf8a3b643f616d254bbcba84df629b513eeb68c979  7_operator_audit_task_health_security.down.sql

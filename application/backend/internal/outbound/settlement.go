@@ -144,6 +144,47 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 	return refused
 }
 
+var ErrFeeOverrunUnnamed = errors.New("a fee past its hold was paid by no wallet of ours")
+
+// A charge past its hold stands as the chain took it; the schema admits it only beside this incident at the payer.
+func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, charged string) error {
+	result := tx.Exec(`
+		INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+		SELECT spent.blockchain_id, spent.id, payer.id, ?, ?::numeric - ?::numeric, 'fee_hold_overrun'
+		  FROM chain_transactions AS spent
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = spent.blockchain_id
+		  JOIN wallet_meta AS meta ON meta.blockchain_id = spent.blockchain_id
+		  JOIN wallets AS payer
+		    ON payer.meta_id = meta.id
+		   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
+		            THEN lower(payer.address) = lower(spent.sender_address)
+		            ELSE payer.address = spent.sender_address END
+		 WHERE spent.id = ? AND ?::numeric > ?::numeric
+		 ORDER BY payer.index, payer.id
+		 LIMIT 1
+		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`,
+		assetID, held, charged, transactionID, charged, held)
+	if result.Error != nil {
+		return fmt.Errorf("raise the fee hold overrun: %w", result.Error)
+	}
+	if result.RowsAffected == 1 {
+		return nil
+	}
+	var unnamed bool
+	if err := tx.Raw(`
+		SELECT ?::numeric > ?::numeric AND NOT EXISTS (
+		    SELECT 1 FROM treasury_incidents
+		     WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = 'fee_hold_overrun'
+		       AND amount = ?::numeric - ?::numeric)`,
+		charged, held, transactionID, assetID, held, charged).Row().Scan(&unnamed); err != nil {
+		return fmt.Errorf("check the fee hold overrun: %w", err)
+	}
+	if unnamed {
+		return ErrFeeOverrunUnnamed
+	}
+	return nil
+}
+
 // Idempotent: (chain_transaction_id, role) is the primary key.
 func LinkWithdrawalProjectRole(
 	tx *gorm.DB, lane string, transactionID, blockchainID uuid.UUID, now time.Time,
@@ -253,6 +294,9 @@ func (s *Store) settleHolds(
 					return ErrStateConflict
 				}
 				continue
+			}
+			if err := RaiseFeeHoldOverrun(tx, candidate.TransactionID, hold.ChainAssetID, hold.Amount, amountText); err != nil {
+				return err
 			}
 		}
 		amount, err := ledger.ParseExactAmount(amountText)
