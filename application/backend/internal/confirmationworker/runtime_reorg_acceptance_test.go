@@ -71,10 +71,7 @@ func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compose the Tron runtime: %v", err)
 			}
-			// Before Provision: it re-reads the checkpoint's anchor from the node and fails on one it cannot serve.
 			armTheStreamAtTheFork(t, db, inclusion, "live:tron:canonical:v1")
-
-			// Provision before forking: it refuses a checkpoint the node disagrees with.
 			if err := bundle.Provision(t.Context()); err != nil {
 				t.Fatalf("provision the Tron runtime: %v", err)
 			}

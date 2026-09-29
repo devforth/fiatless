@@ -111,6 +111,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
+		var refused treasuryLineRefused
+		if errors.As(err, &refused) {
+			return w.store.FailUnsignedClaim(ctx, execution.Lease, string(refused), refused.Error())
+		}
 		code := "signing_failed"
 		switch {
 		case errors.Is(err, ErrReserveUnmet):

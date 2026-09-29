@@ -27,9 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 66 are
-# repairs on top of it and are already taken, so the
-# NEXT repair starts at version 67.
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 71 are
+# repairs on top of it and are already taken (67, 69 and 70 were reserved for
+# parallel lanes and never used; they stay unused, because `migrate up` on a
+# database at 71 would skip them), so the
+# NEXT repair starts at version 72.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -197,8 +199,12 @@ e83e773f83bd42a0edec2c4919417578e7b5065095be86ec2c5176fc1cf93894  63_an_op_stack
 810e57ed6311d6646f6ef0b96e0416df720509a129679b5e447ac0a1745463d3  65_a_payout_takes_the_outcome_of_its_reinclusion.up.sql
 810dab7a7a8bc2f288f2fa0416b0183c6326e6ea63cfe70e548d21ab25cdd121  66_a_node_that_did_not_answer_spends_no_payout_attempt.down.sql
 5e3c159a75258b370ea56aba9b2d7910554e79eaf566ddd264dbb5439cb0e8ba  66_a_node_that_did_not_answer_spends_no_payout_attempt.up.sql
+f5798b610a4ba4759c6c18f2b6a45d8c0c33fc3a20a5e0782f54a86a2029d393  68_reorg_cases_share_a_freeze_and_a_sweep_case_has_a_door.down.sql
+f6a2fcbd42c73ab3d77c01b8f5154017e808fa8be55b60250450de551a2c7695  68_reorg_cases_share_a_freeze_and_a_sweep_case_has_a_door.up.sql
 f2ff7b7fd720d14b584d122ab3078fe015bfa247c615c1866ea4609f7f95ab2c  6_external_api_idempotency_webhooks.down.sql
 76c0ece4a87dbc65c5a405d8aa39b0d88a03b9c30c5bc20767b71f3a9992b0b6  6_external_api_idempotency_webhooks.up.sql
+ce3fcd2a1c13075d3e393f0dc588f04b52729b9a49a38baf59330521e3bf7f03  71_a_bitcoin_payout_resends_its_signed_bytes.down.sql
+0cea09e9e6132c87c4c33ce980fb7c3e84da12bbc24dc601602dfb15a7473bc6  71_a_bitcoin_payout_resends_its_signed_bytes.up.sql
 a282bef870ff5343ff042adf8a3b643f616d254bbcba84df629b513eeb68c979  7_operator_audit_task_health_security.down.sql
 14de5ea8f8362b37eb9508ea0cd98456aaaf09adda7ed74be30a9c1e7240f1b0  7_operator_audit_task_health_security.up.sql
 a9944bf92008125acf96459c62cc8f159d299b8031ba6cedca9b4333c94cb7d6  8_functions_triggers_views_constraints_grants.down.sql

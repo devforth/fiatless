@@ -251,8 +251,7 @@ func TestSweepTaskConfigProjectsWorkerBoundsThatConstruct(t *testing.T) {
 		"canonical-evm-sweep-session", "canonical-evm-sweep-planning",
 		"canonical-evm-sweep-reserve", "canonical-evm-sweep-broadcast",
 		"canonical-evm-sweep-settlement", "canonical-evm-sweep-recovery",
-		"canonical-evm-sweep-reconciliation", "canonical-evm-sweep-reorg-escalation",
-		"canonical-evm-sweep-unpreparable",
+		"canonical-evm-sweep-reconciliation", "canonical-evm-sweep-unpreparable",
 	}
 	if derived := worker.TaskNames(config); len(derived) != len(emitted) {
 		t.Fatalf("TaskNames derived %d names from %d tasks", len(derived), len(emitted))

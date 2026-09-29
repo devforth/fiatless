@@ -74,12 +74,23 @@ func refuseTrustLine(
 	if refusal == nil {
 		return nil
 	}
-	if *refusal == RefusalBalanceInsufficient {
+	// No line holds none of the currency: a wait for funds, as the gate reads it.
+	if *refusal == RefusalBalanceInsufficient || direction == "send" && *refusal == RefusalNotProvisioned {
 		return fmt.Errorf("%w: %w: %s %s: %s",
 			ErrTrustLineRefused, ErrIssuedFundsUnmet, role, address, *refusal)
 	}
+	if direction == "send" {
+		return fmt.Errorf("%w: %w", ErrTrustLineRefused, treasuryLineRefused(*refusal))
+	}
 	return fmt.Errorf("%w: %s %s: %s",
 		ErrTrustLineRefused, role, address, *refusal)
+}
+
+// The treasury's own line refuses to send for more than its balance, as under the issuer's freeze: no retry can pass.
+type treasuryLineRefused string
+
+func (code treasuryLineRefused) Error() string {
+	return "the XRPL treasury's trust line cannot send this currency: " + string(code)
 }
 
 type TrustLineObservation struct {

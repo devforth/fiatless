@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"fiatless/internal/confirmationworker"
-	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -152,12 +151,18 @@ func reorgSweepTransaction(t *testing.T, fixture sweepReorgFixture) {
 
 func reappearSweepTransaction(t *testing.T, fixture sweepReorgFixture) {
 	t.Helper()
+	reappearTransactionAt(t, fixture, fixture.transactionID, fixture.blockPosition+2)
+}
+
+// Restores the transaction's orphaned events at their block and confirms it with the checkpoint at next.
+func reappearTransactionAt(t *testing.T, fixture sweepReorgFixture, transactionID uuid.UUID, next int64) {
+	t.Helper()
 	now := sweepReorgNow(t, fixture.db)
 	if err := fixture.db.Exec(`
 		UPDATE chain_events
 		   SET status = 'canonical', finality = 'confirmed', updated_at = ?
 		 WHERE chain_transaction_id = ?
-	`, now, fixture.transactionID).Error; err != nil {
+	`, now, transactionID).Error; err != nil {
 		t.Fatalf("restore canonical events: %v", err)
 	}
 	if err := fixture.db.Exec(`
@@ -179,13 +184,10 @@ func reappearSweepTransaction(t *testing.T, fixture sweepReorgFixture) {
 		        LIMIT 1
 		  ) AS inclusion
 		 WHERE transaction.id = ?
-	`, now, now, fixture.transactionID, fixture.transactionID).Error; err != nil {
+	`, now, now, transactionID, transactionID).Error; err != nil {
 		t.Fatalf("restore canonical transaction: %v", err)
 	}
-	advanceConfirmationCheckpoint(
-		t, fixture.db, fixture.checkpointID,
-		fixture.blockPosition+2, fixture.blockPosition+2,
-	)
+	advanceConfirmationCheckpoint(t, fixture.db, fixture.checkpointID, next, next)
 	confirmSweepThroughRuntime(t, fixture.db, fixture.blockchainID)
 }
 
@@ -334,60 +336,6 @@ func TestEVMSweepReorgFencesSettledLegAndResolvesOnExactReappearance(t *testing.
 	if got := sweepTransactionNet(t, fixture.db, fixture.transactionID); got.Cmp(wantSettledNet) != 0 {
 		t.Fatalf("re-settled net = %s, want %s", got.RatString(), wantSettledNet.RatString())
 	}
-}
-
-func TestEVMSweepReorgParksCaseThatNeverReappears(t *testing.T) {
-	fixture := settleSweepForReorg(t)
-	reorgSweepTransaction(t, fixture)
-	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "reorg_pending")
-
-	// Checked while the case is still open: once parked, any network would return zero.
-	foreign, err := evmsweep.ParkStaleReorgCases(
-		context.Background(), fixture.db, "sweep-reorg-escalation",
-		[]uuid.UUID{uuid.New()}, time.Microsecond, 10)
-	if err != nil || foreign != 0 {
-		t.Fatalf("escalation over an unwired network parked %d cases (err=%v), want 0",
-			foreign, err)
-	}
-	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "reorg_pending")
-
-	// detected_at is immutable, so narrow the window instead of aging the case.
-	parked, err := evmsweep.ParkStaleReorgCases(
-		context.Background(), fixture.db, "sweep-reorg-escalation",
-		[]uuid.UUID{fixture.blockchainID}, time.Microsecond, 10)
-	if err != nil {
-		t.Fatalf("park stale reorg cases: %v", err)
-	}
-	if parked != 1 {
-		t.Fatalf("parked %d cases, want 1", parked)
-	}
-
-	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "operator_attention")
-	assertSweepAccountFrozen(t, fixture.db, fixture.accountID, true)
-	if got := sweepScalar(t, fixture.db, `
-		SELECT count(*) FROM evm_sweep_canonical_reorg_cases
-		 WHERE evm_sweep_leg_execution_id = ?
-		   AND status = 'operator_attention'
-		   AND attention_reason_code = 'reappearance_timed_out'
-	`, fixture.executionID); got != 1 {
-		t.Fatalf("parked reorg cases = %d, want 1", got)
-	}
-	if got := sweepScalar(t, fixture.db, `
-		SELECT count(*) FROM outbox_events
-		 WHERE event_type = 'sweep.reorg_operator_attention' AND aggregate_id = ?
-	`, fixture.executionID.String()); got != 1 {
-		t.Fatal("escalation emitted no operator evidence")
-	}
-
-	again, err := evmsweep.ParkStaleReorgCases(
-		context.Background(), fixture.db, "sweep-reorg-escalation",
-		[]uuid.UUID{fixture.blockchainID}, time.Microsecond, 10)
-	if err != nil || again != 0 {
-		t.Fatalf("second escalation pass = %d, %v", again, err)
-	}
-	reappearSweepTransaction(t, fixture)
-	assertSweepExecutionStatus(t, fixture.db, fixture.executionID, "operator_attention")
-	assertSweepAccountFrozen(t, fixture.db, fixture.accountID, true)
 }
 
 func TestEVMSweepReorgEmitsIntegratorEvidence(t *testing.T) {

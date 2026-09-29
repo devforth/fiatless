@@ -15,6 +15,7 @@ import (
 
 	"fiatless/internal/apperr"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -28,7 +29,12 @@ import (
 	"gorm.io/gorm"
 )
 
-var dynamicEVMConfigConflict = errors.New("dynamic EVM configuration conflicts with the existing immutable resource")
+var (
+	dynamicEVMConfigConflict = errors.New("dynamic EVM configuration conflicts with the existing immutable resource")
+	dynamicEVMLimitReached   = errors.New("dynamic EVM network limit reached")
+)
+
+const dynamicEVMStagingLock = "fiatless:dynamic-evm-staging"
 
 // Testnet only: mainnet activation stays an audited provisioning operation.
 type Handler struct {
@@ -92,6 +98,11 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 	if err := provisionDynamicEVM(r.Context(), h.repos.DB, prepared); err != nil {
 		if errors.Is(err, dynamicEVMConfigConflict) {
 			return apperr.E(apperr.Conflict, "Dynamic EVM configuration conflicts with the existing chain", err)
+		}
+		if errors.Is(err, dynamicEVMLimitReached) {
+			return apperr.E(apperr.Conflict, fmt.Sprintf(
+				"Dynamic EVM network limit reached: a restart admits at most %d; deactivate one first",
+				config.DynamicEVMMaxNetworks), err)
 		}
 		return apperr.E(apperr.Internal, "Failed to stage dynamic EVM configuration", err)
 	}
@@ -234,11 +245,29 @@ func (e *dynamicNodePreflightError) Unwrap() error {
 
 func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCreate) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// One staging at a time, or two could each see room under the cap.
+		if err := tx.Exec(
+			"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", dynamicEVMStagingLock,
+		).Error; err != nil {
+			return fmt.Errorf("lock dynamic EVM staging: %w", err)
+		}
 		if err := tx.Exec(
 			"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
 			prepared.chain.Code,
 		).Error; err != nil {
 			return fmt.Errorf("lock dynamic EVM chain identity: %w", err)
+		}
+		// A restart admits no dynamic network past the cap, so one more would leave them all out.
+		var staged int64
+		if err := tx.Raw(`
+			SELECT count(*) FROM blockchains
+			  JOIN chains ON chains.id = blockchains.chain_id
+			 WHERE blockchains.network = 'EVM' AND chains.is_active AND blockchains.id <> ?
+		`, prepared.blockchain.ID).Scan(&staged).Error; err != nil {
+			return fmt.Errorf("count staged dynamic EVM networks: %w", err)
+		}
+		if staged >= config.DynamicEVMMaxNetworks {
+			return fmt.Errorf("%w: %d are staged", dynamicEVMLimitReached, staged)
 		}
 		repos := repositories.NewRepositories(tx)
 		if err := ensureExactCoin(ctx, repos, prepared.coin); err != nil {

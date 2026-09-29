@@ -39,6 +39,10 @@ const heldBackReason = `(
 	         THEN 'treasury_reserve_insufficient'
 	         WHEN asset.standard = 'xrpl_issued'
 	              AND treasury.main_address <> asset.identity ->> 'issuer'
+	              -- A line refused for more than its balance, such as the issuer's freeze, is no wait: the claim fails it.
+	              AND COALESCE(xrpl_trust_line_refusal(candidate.blockchain_id, treasury.main_address, asset.id,
+	                                                   candidate.amount, 'send'), '')
+	                  IN ('', 'trust_line_balance_is_insufficient', 'trust_line_is_not_provisioned')
 	              AND COALESCE(line.balance, 0) - COALESCE((
 	                    SELECT sum(hold.amount)
 	                      FROM withdrawal_reservations AS hold

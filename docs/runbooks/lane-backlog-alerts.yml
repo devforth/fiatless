@@ -235,12 +235,13 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#sweepreconciliationnotresolving
 
       - alert: SweepReorgCasesOpen
-        expr: fiatless_evm_sweep_reorg_cases{status="open"} > 0
+        # A parked case holds the network's freeze as an open one does.
+        expr: sum(fiatless_evm_sweep_reorg_cases{status=~"open|operator_attention"}) > 0
         for: 15m
         labels:
           severity: page
         annotations:
-          summary: "A settled sweep transaction was orphaned by a chain reorganisation."
+          summary: "A settled sweep transaction was orphaned by a chain reorganisation; the network's payouts wait."
           runbook: docs/runbooks/lane-backlog-alerts.md#sweepreorgcasesopen
 
   - name: fiatless-webhooks

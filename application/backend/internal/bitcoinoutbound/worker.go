@@ -124,7 +124,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 
 	// From here on every failure path must release the claim, or the withdrawal stays in `signing` forever.
-	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer,
+	prepared, err := w.store.PrepareSend(ctx, execution.Lease, w.signer,
 		SigningRequest{
 			FeeRateSatPerVByte: feeRate,
 			CoinLeaseDuration:  w.config.CoinLeaseDuration,

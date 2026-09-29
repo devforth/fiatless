@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -163,11 +162,6 @@ func (c *evmChain) leaveOutDynamic(chainID int64, err error) {
 		return
 	}
 	c.reportLeftOut(chainID, err)
-	if _, registered := c.registry.GetEVMManagers()[chainID]; !registered &&
-		!slices.Contains(c.droppedChainIDs, chainID) {
-		// Its operator policy stays accepted, as for any network left out.
-		c.droppedChainIDs = append(c.droppedChainIDs, chainID)
-	}
 }
 
 // The console stages every dynamic row as code evm-<chain id>, so a row with unreadable metadata is still named.

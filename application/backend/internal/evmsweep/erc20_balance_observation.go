@@ -503,23 +503,46 @@ func loadConfirmedSweepAtomic(
 	}
 	var raw string
 	result := tx.Raw(`
-		SELECT COALESCE(SUM(effect.amount), 0)::text
-		  FROM chain_effects AS effect
-		  JOIN chain_events AS event
-		    ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		  JOIN chain_transactions AS chain_tx
-		    ON chain_tx.id = event.chain_transaction_id
-		   AND chain_tx.blockchain_id = event.blockchain_id
-		 WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ?
-		   AND effect.wallet_id = ?
-		   AND `+profile.addressExpression("effect.address")+` = ?
-		   AND (effect.kind = 'balance_delta' OR (? AND effect.kind = 'fee'))
-		   AND event.status = 'canonical'
-		   AND event.finality IN ('confirmed','finalized')
-		   AND event.block_position <= ?
-		   AND chain_tx.state = 'confirmed'
-	`, blockchainID, chainAssetID, walletID, profile.comparableAddress(address),
-		includeFee, referencePosition).Scan(&raw)
+		-- The linked part floors as it runs: a fee past what the project sent there spent money it never counted.
+		SELECT (COALESCE(SUM(owned.amount), 0) - LEAST(COALESCE(MIN(owned.linked), 0), 0))::text
+		  FROM (
+		      SELECT effect.amount,
+		             SUM(effect.amount) FILTER (WHERE effect.wallet_id IS NULL) OVER (
+		                 ORDER BY event.block_position, event.chain_transaction_id, effect.id) AS linked
+		        FROM (
+		            SELECT id, blockchain_id, event_id, wallet_id, amount, kind
+		              FROM chain_effects
+		             WHERE wallet_id = ? AND chain_asset_id = ?
+		               AND `+profile.addressExpression("address")+` = ?
+		            UNION ALL
+		            -- A leg's effect in an unrequested asset names no wallet: owned by its link, compared as stored, as the ledger does.
+		            SELECT unnamed.id, unnamed.blockchain_id, unnamed.event_id, unnamed.wallet_id, unnamed.amount,
+		                   unnamed.kind
+		              FROM chain_effects AS unnamed
+		             WHERE unnamed.wallet_id IS NULL AND unnamed.chain_asset_id = ? AND unnamed.address = ?
+		               AND EXISTS (
+		                   SELECT 1
+		                     FROM chain_events AS linked_event
+		                     JOIN evm_sweep_transaction_links AS link
+		                       ON link.chain_transaction_id = linked_event.chain_transaction_id
+		                    WHERE linked_event.id = unnamed.event_id
+		               )
+		        ) AS effect
+		        JOIN chain_events AS event
+		          ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		        JOIN chain_transactions AS chain_tx
+		          ON chain_tx.id = event.chain_transaction_id
+		         AND chain_tx.blockchain_id = event.blockchain_id
+		       WHERE effect.blockchain_id = ?
+		         AND (effect.kind = 'balance_delta' OR (? AND effect.kind = 'fee'))
+		         AND event.status = 'canonical'
+		         AND event.finality IN ('confirmed','finalized')
+		         AND event.block_position <= ?
+		         AND chain_tx.state = 'confirmed'
+		  ) AS owned
+	`, walletID, chainAssetID, profile.comparableAddress(address),
+		chainAssetID, profile.comparableAddress(address),
+		blockchainID, includeFee, referencePosition).Scan(&raw)
 	if result.Error != nil {
 		return nil, fmt.Errorf("load confirmed EVM sweep balance: %w", result.Error)
 	}

@@ -475,9 +475,10 @@ func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
 	}
 
 	// The issued withdrawal is the oldest queued row, so this is its cycle.
-	refusal := worker.ProcessNext(context.Background())
-	if refusal == nil || !strings.Contains(refusal.Error(), RefusalIssuerFroze) {
-		t.Fatalf("want the issuer's freeze named, got %v", refusal)
+	cycleErr := worker.ProcessNext(context.Background())
+	if got := f.scalar(t, `SELECT status || '/' || COALESCE(failure_code, '-') FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "failed/"+RefusalIssuerFroze {
+		t.Fatalf("payout = %s (the cycle answered %v), want failed by the issuer's freeze", got, cycleErr)
 	}
 
 	wantAsked := treasuryAddress + "|USD|" + issuerAddress

@@ -145,10 +145,14 @@ func (s *Store) RecoverExpired(
 			   AND withdrawal.status IN ('signing', 'broadcast', 'queued')
 			   -- Something was signed. A claim that died before it produced an
 			   -- intent is RequeueStrandedClaims', not a proof about intents.
+			   -- A signing row needs its own fence's intent: a re-sign committed after this snapshot is never released.
 			   AND EXISTS (
-			       SELECT 1 FROM solana_transaction_intents AS intent
+			       SELECT 1 FROM signed_transaction_intents AS intent
 			        WHERE intent.withdrawal_id = withdrawal.id
 			          AND intent.blockchain_id = withdrawal.blockchain_id
+			          AND intent.protocol = 'solana'
+			          AND (withdrawal.status <> 'signing' OR
+			               intent.withdrawal_fencing_token = withdrawal.lease_fencing_token)
 			   )
 			   -- (1) every intent for this withdrawal has aged out. ALL, not any:
 			   -- one still-valid blockhash means a transaction that can still land.

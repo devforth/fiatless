@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -19,7 +20,9 @@ import (
 
 const (
 	sweepCanonicalReorgReason        = "canonical_chain_reorg"
-	sweepCanonicalReorgAccountReason = "evm_sweep_canonical_reorg"
+	sweepCanonicalReorgAccountReason = outbound.SweepReorgFreezeReason
+	// What a failed first inclusion parks its leg as (evmsweep's sweepExecutionFailedReason).
+	sweepLegFailedReason = "protocol_execution_failed"
 )
 
 // Postings reverse through ReverseReorgTx; this file only fences accounts and drives the sweep state.
@@ -271,8 +274,7 @@ func freezeSweepCanonicalReorgAccounts(
 				return errors.New("EVM sweep canonical reorg account changed concurrently")
 			}
 		case models.ProjectAssetAccountStatusFrozen:
-			if account.StatusReasonCode == nil ||
-				*account.StatusReasonCode != sweepCanonicalReorgAccountReason {
+			if !outbound.IsReorgFreeze(account.StatusReasonCode) {
 				return errors.New("EVM sweep canonical reorg account is frozen by another safety owner")
 			}
 		default:
@@ -304,7 +306,7 @@ func markSweepExecutionReorgPending(tx *gorm.DB, executionID uuid.UUID, now time
 	return nil
 }
 
-// Only the exact same transaction resolves the case; any divergence parks it for a human.
+// The exact same transaction resolves the case with the outcome it has now; other divergence parks it for a human.
 func (p *Processor) resolveSweepCanonicalReorg(
 	ctx context.Context,
 	tx *gorm.DB,
@@ -350,9 +352,19 @@ func (p *Processor) resolveSweepCanonicalReorg(
 		reorgCase.ReappearedAt = &now
 	}
 
-	// Re-settle before resolving: the leg guard needs a 'reappeared' case, and the fence barrier needs nothing on the fences.
-	if err := resettleSweepExecution(tx, reorgCase.EVMSweepLegExecutionID, now); err != nil {
-		return err
+	// Before resolving: the leg guard needs a 'reappeared' case, and the fence barrier needs nothing on the fences.
+	legStatus := "settled"
+	if *transaction.Succeeded {
+		if err := resettleSweepExecution(tx, reorgCase.EVMSweepLegExecutionID, now); err != nil {
+			return err
+		}
+	} else {
+		// Failed where it had succeeded: the leg parks as a failed first inclusion does; the ledger follows the chain.
+		legStatus = "operator_attention"
+		if err := parkReorgPendingSweepExecution(
+			tx, reorgCase.EVMSweepLegExecutionID, sweepLegFailedReason, now); err != nil {
+			return err
+		}
 	}
 	update := tx.Model(&models.EVMSweepCanonicalReorgCase{}).
 		Where("id = ? AND status = 'reappeared'", reorgCase.ID).
@@ -366,12 +378,12 @@ func (p *Processor) resolveSweepCanonicalReorg(
 	if update.RowsAffected != 1 {
 		return errors.New("EVM sweep canonical reorg resolution changed concurrently")
 	}
-	if err := unfreezeResolvedSweepReorgAccounts(tx, reorgCase.ID, now); err != nil {
+	if err := outbound.ThawSweepReorgCaseAccounts(tx, reorgCase.ID, now); err != nil {
 		return err
 	}
 	reorgCase.Status = models.EVMSweepCanonicalReorgStatusResolved
 	reorgCase.ResolvedAt = &now
-	return appendSweepCanonicalReorgEvent(tx, reorgCase, "sweep.reorg_resolved", "settled", now)
+	return appendSweepCanonicalReorgEvent(tx, reorgCase, "sweep.reorg_resolved", legStatus, now)
 }
 
 func sweepReappearanceDivergence(
@@ -383,9 +395,6 @@ func sweepReappearanceDivergence(
 	}
 	if transaction.Succeeded == nil {
 		return "reappeared_outcome_unknown"
-	}
-	if !*transaction.Succeeded {
-		return "reappeared_transaction_failed"
 	}
 	if transaction.SenderAddress == nil ||
 		!sameChainAddress(*transaction.SenderAddress, reorgCase.SourceAddress) {
@@ -427,8 +436,19 @@ func (p *Processor) parkSweepCanonicalReorg(
 	if update.RowsAffected != 1 {
 		return errors.New("EVM sweep canonical reorg case changed concurrently")
 	}
+	if err := parkReorgPendingSweepExecution(tx, reorgCase.EVMSweepLegExecutionID, reasonCode, now); err != nil {
+		return err
+	}
+	reorgCase.Status = models.EVMSweepCanonicalReorgStatusOperatorAttention
+	reorgCase.OperatorAttentionAt = &now
+	reorgCase.AttentionReasonCode = &reasonCode
+	return appendSweepCanonicalReorgEvent(
+		tx, reorgCase, "sweep.reorg_operator_attention", "operator_attention", now)
+}
+
+func parkReorgPendingSweepExecution(tx *gorm.DB, executionID uuid.UUID, reasonCode string, now time.Time) error {
 	execution := tx.Table("evm_sweep_leg_executions").
-		Where("id = ? AND status = 'reorg_pending'", reorgCase.EVMSweepLegExecutionID).
+		Where("id = ? AND status = 'reorg_pending'", executionID).
 		Updates(map[string]any{
 			"status":                 "operator_attention",
 			"attention_reason_code":  reasonCode,
@@ -441,11 +461,7 @@ func (p *Processor) parkSweepCanonicalReorg(
 	if execution.RowsAffected != 1 {
 		return errors.New("EVM sweep execution left reorg_pending concurrently")
 	}
-	reorgCase.Status = models.EVMSweepCanonicalReorgStatusOperatorAttention
-	reorgCase.OperatorAttentionAt = &now
-	reorgCase.AttentionReasonCode = &reasonCode
-	return appendSweepCanonicalReorgEvent(
-		tx, reorgCase, "sweep.reorg_operator_attention", "operator_attention", now)
+	return nil
 }
 
 func resettleSweepExecution(tx *gorm.DB, executionID uuid.UUID, now time.Time) error {
@@ -457,69 +473,6 @@ func resettleSweepExecution(tx *gorm.DB, executionID uuid.UUID, now time.Time) e
 	}
 	if result.RowsAffected != 1 {
 		return errors.New("EVM sweep execution left reorg_pending concurrently")
-	}
-	return nil
-}
-
-// unfreezeResolvedSweepReorgAccounts thaws only accounts no other unresolved
-// case still owns.
-func unfreezeResolvedSweepReorgAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
-	var accounts []models.ProjectAssetAccount
-	if err := tx.Raw(`
-		SELECT account.*
-		  FROM project_asset_accounts account
-		 WHERE account.id IN (
-		       SELECT fence.project_asset_account_id
-		         FROM evm_sweep_canonical_reorg_account_fences fence
-		        WHERE fence.case_id = ?
-		 )
-		 ORDER BY account.id
-		 FOR UPDATE OF account
-	`, caseID).Scan(&accounts).Error; err != nil {
-		return fmt.Errorf("lock resolved EVM sweep reorg accounts: %w", err)
-	}
-	for _, account := range accounts {
-		var otherOwners int64
-		if err := tx.Table("evm_sweep_canonical_reorg_account_fences AS fence").
-			Joins("JOIN evm_sweep_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id").
-			Where("fence.project_asset_account_id = ? AND fence.case_id <> ? AND reorg_case.status <> 'resolved'",
-				account.ID, caseID).
-			Count(&otherOwners).Error; err != nil {
-			return fmt.Errorf("inspect EVM sweep reorg account ownership: %w", err)
-		}
-		if otherOwners > 0 {
-			continue
-		}
-		// An outbound withdrawal reorg may hold the same account.
-		var outboundOwners int64
-		if err := tx.Table("outbound_canonical_reorg_account_fences AS fence").
-			Joins("JOIN outbound_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id").
-			Where("fence.project_asset_account_id = ? AND reorg_case.status <> 'resolved'", account.ID).
-			Count(&outboundOwners).Error; err != nil {
-			return fmt.Errorf("inspect outbound reorg account ownership: %w", err)
-		}
-		if outboundOwners > 0 {
-			continue
-		}
-		if account.Status != models.ProjectAssetAccountStatusFrozen ||
-			account.StatusReasonCode == nil ||
-			*account.StatusReasonCode != sweepCanonicalReorgAccountReason {
-			continue
-		}
-		result := tx.Model(&models.ProjectAssetAccount{}).
-			Where("id = ? AND status = 'frozen' AND lock_version = ?", account.ID, account.LockVersion).
-			Updates(map[string]any{
-				"status":             models.ProjectAssetAccountStatusActive,
-				"status_reason_code": nil,
-				"lock_version":       account.LockVersion + 1,
-				"updated_at":         now,
-			})
-		if result.Error != nil {
-			return fmt.Errorf("thaw resolved EVM sweep reorg account: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return errors.New("resolved EVM sweep reorg account changed concurrently")
-		}
 	}
 	return nil
 }

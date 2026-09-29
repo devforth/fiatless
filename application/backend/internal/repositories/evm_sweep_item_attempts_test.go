@@ -261,28 +261,3 @@ func TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts(t *testing.T)
 			completed, err)
 	}
 }
-
-func TestEVMSweepReorgEscalationIsScheduledAndRuns(t *testing.T) {
-	fixture := newNativeObservationFixture(t, "1")
-	worker := newSweepWorkerOverNode(
-		t, fixture.db, fixture.asset, &unobservableSweepNode{}, &preparationResolver{},
-	)
-
-	tasks := worker.Tasks(evmsweep.SweepTaskConfig{
-		Owner: "reorg-escalation-worker", LeaseDuration: 2 * time.Minute,
-		PlanningPageSize: 100, PollInterval: 30 * time.Second,
-	})
-	var scheduled func(context.Context) error
-	for _, task := range tasks {
-		if task.Name == "canonical-evm-sweep-reorg-escalation" {
-			scheduled = task.Do
-		}
-	}
-	if scheduled == nil {
-		t.Fatalf("the lane schedules no reorg escalation loop: %d tasks emitted",
-			len(tasks))
-	}
-	if err := scheduled(context.Background()); err != nil {
-		t.Fatalf("the scheduled reorg escalation loop failed: %v", err)
-	}
-}

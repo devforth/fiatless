@@ -17,8 +17,6 @@ const (
 	HoldInSigning BroadcastPolicy = iota
 	// A rejected send consumed no sequence, so it requeues; an unanswered one parks in `broadcast` (XRPL).
 	RequeueRejectedParkAmbiguous
-	// The retry spends the same outpoints, so the chain admits at most one (Bitcoin).
-	RequeueUnlessAccepted
 )
 
 // Sends outside the transaction so a hanging node holds no row locks.

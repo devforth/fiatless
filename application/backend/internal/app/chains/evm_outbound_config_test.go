@@ -44,12 +44,12 @@ func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 
 func TestEVMOutboundConfigResolveExactPolicySet(t *testing.T) {
 	config := validEVMOutboundConfig("[" + validEVMOutboundPolicyJSON(1) + "," + validEVMOutboundPolicyJSON(56) + "]")
-	policies, enabled, err := config.resolve([]int64{56, 1})
+	policies, enabled, refused, err := config.resolve([]int64{56, 1})
 	if err != nil {
 		t.Fatalf("resolve EVM outbound config: %v", err)
 	}
-	if !enabled || len(policies) != 2 {
-		t.Fatalf("resolved EVM outbound config = enabled=%t policies=%d", enabled, len(policies))
+	if !enabled || len(policies) != 2 || len(refused) != 0 {
+		t.Fatalf("resolved EVM outbound config = enabled=%t policies=%d refused=%v", enabled, len(policies), refused)
 	}
 	for _, chainID := range []int64{1, 56} {
 		policy := policies[chainID]
@@ -65,9 +65,9 @@ func TestEVMOutboundConfigResolveExactPolicySet(t *testing.T) {
 	for _, raw := range []string{"", "[]"} {
 		disabled := validEVMOutboundConfig(raw)
 		disabled.Enabled = false
-		policies, enabled, err := disabled.resolve(nil)
-		if err != nil || enabled || policies != nil {
-			t.Fatalf("disabled config = %#v, %t, %v", policies, enabled, err)
+		policies, enabled, refused, err := disabled.resolve(nil)
+		if err != nil || enabled || policies != nil || refused != nil {
+			t.Fatalf("disabled config = %#v, %t, %v, %v", policies, enabled, refused, err)
 		}
 	}
 }
@@ -88,21 +88,53 @@ func TestEVMOutboundConfigRejectsUnsafePolicyAndCoverage(t *testing.T) {
 		{name: "unknown field", config: validEVMOutboundConfig(strings.Replace(valid, `"chain_id":1`, `"chain_id":1,"unknown":true`, 1)), chainIDs: []int64{1}},
 		{name: "trailing value", config: validEVMOutboundConfig("[" + valid + "] {}"), chainIDs: []int64{1}},
 		{name: "null instead of array", config: validEVMOutboundConfig("null"), chainIDs: []int64{1}},
-		{name: "duplicate policy", config: validEVMOutboundConfig("[" + valid + "," + valid + "]"), chainIDs: []int64{1}},
-		{name: "missing policy", config: validEVMOutboundConfig("[" + valid + "]"), chainIDs: []int64{1, 56}},
-		{name: "extra policy", config: validEVMOutboundConfig("[" + valid + "," + validEVMOutboundPolicyJSON(56) + "]"), chainIDs: []int64{1}},
 		{name: "invalid runtime chain", config: validEVMOutboundConfig("[" + valid + "]"), chainIDs: []int64{0}},
 		{name: "duplicate runtime chain", config: validEVMOutboundConfig("[" + valid + "]"), chainIDs: []int64{1, 1}},
-		{name: "noncanonical decimal", config: validEVMOutboundConfig(strings.Replace(valid, `"maximum_fee_per_gas_atomic":"100000000000"`, `"maximum_fee_per_gas_atomic":"0100000000000"`, 1)), chainIDs: []int64{1}},
-		{name: "invalid multiplier", config: validEVMOutboundConfig(strings.Replace(valid, `"gas_headroom_bps":12000`, `"gas_headroom_bps":9999`, 1)), chainIDs: []int64{1}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, _, err := test.config.resolve(test.chainIDs); err == nil {
+			if _, _, _, err := test.config.resolve(test.chainIDs); err == nil {
 				t.Fatal("unsafe EVM outbound configuration was accepted")
 			}
 		})
 	}
+}
+
+// A policy problem refuses its own network, never the others; a policy for no runtime chain is ignored.
+func TestEVMOutboundConfigRefusesOnlyTheNetworkWhosePolicyIsWrong(t *testing.T) {
+	valid1, valid56 := validEVMOutboundPolicyJSON(1), validEVMOutboundPolicyJSON(56)
+	for _, test := range []struct {
+		name, policies, reason string
+	}{
+		{"missing", "[" + valid1 + "]", "missing EVM outbound policy for chain ID 56"},
+		{"duplicate", "[" + valid1 + "," + valid56 + "," + valid56 + "]", "duplicate EVM outbound policy for chain ID 56"},
+		{"noncanonical decimal", "[" + valid1 + "," + strings.Replace(valid56,
+			`"maximum_fee_per_gas_atomic":"100000000000"`, `"maximum_fee_per_gas_atomic":"0100000000000"`, 1) + "]",
+			"validate EVM outbound policy for chain ID 56"},
+		{"invalid multiplier", "[" + valid1 + "," + strings.Replace(valid56,
+			`"gas_headroom_bps":12000`, `"gas_headroom_bps":9999`, 1) + "]",
+			"validate EVM outbound policy for chain ID 56"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			policies, enabled, refused, err := validEVMOutboundConfig(test.policies).resolve([]int64{1, 56})
+			if err != nil || !enabled {
+				t.Fatalf("resolve = enabled %t, %v; want only chain 56 refused", enabled, err)
+			}
+			if len(refused) != 1 || refused[56] == nil || !strings.Contains(refused[56].Error(), test.reason) {
+				t.Fatalf("refused = %v, want chain 56 alone for %q", refused, test.reason)
+			}
+			if _, kept := policies[1]; !kept || len(policies) != 1 {
+				t.Fatalf("policies = %v, want chain 1's alone", policies)
+			}
+		})
+	}
+	t.Run("a policy for no runtime chain", func(t *testing.T) {
+		policies, enabled, refused, err := validEVMOutboundConfig(
+			"[" + valid1 + "," + validEVMOutboundPolicyJSON(80003) + "]").resolve([]int64{1})
+		if err != nil || !enabled || len(refused) != 0 || len(policies) != 1 {
+			t.Fatalf("resolve = %v, %t, %v, %v; want the extra policy ignored", policies, enabled, refused, err)
+		}
+	})
 }
 
 func TestEVMOutboundConfigRejectsDuplicateJSONMembers(t *testing.T) {
@@ -142,7 +174,7 @@ func TestEVMOutboundConfigRejectsAPollIntervalThatCannotWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			config := validEVMOutboundConfig("[" + validEVMOutboundPolicyJSON(1) + "]")
 			config.PollInterval = poll
-			if _, _, err := config.resolve([]int64{1}); err == nil ||
+			if _, _, _, err := config.resolve([]int64{1}); err == nil ||
 				!strings.Contains(err.Error(), "EVM_OUTBOUND_POLL_INTERVAL") {
 				t.Fatalf("poll interval %s: err = %v, want a refusal naming the setting", poll, err)
 			}

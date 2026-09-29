@@ -131,7 +131,6 @@ func TestASweepAndItsGasTopUpAreNeverTheTreasuryBranchs(t *testing.T) {
 
 	gasHash := f.broadcastNext(t, "gas_top_up")
 	f.topUpLands(t, gasHash)
-	f.principalLands(t, gasHash, f.treasury.Address(), f.deposit.Address(), "0.40042", f.nativeAsset)
 	f.drainConfirmations(t)
 	if got := f.treasuryIncidents(t); got != 0 {
 		t.Fatalf("the unlinked top-up raised %d incidents, want none: its intent is ours", got)
@@ -240,7 +239,6 @@ func TestARecoveredGasLeftoverMovesTheLedgerByItsFee(t *testing.T) {
 	f.reserve(t)
 	gasHash := f.broadcastNext(t, "gas_top_up")
 	f.topUpLands(t, gasHash)
-	f.principalLands(t, gasHash, f.treasury.Address(), f.deposit.Address(), "0.40042", f.nativeAsset)
 	if result := f.settle(t); !result.Settled {
 		t.Fatalf("the top-up settled as %+v", result)
 	}

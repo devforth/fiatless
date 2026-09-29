@@ -19,9 +19,9 @@ import (
 const ReorgCaseClosedCode = "closed_by_operator"
 
 var (
-	ErrInvalidReorgCaseRequest = errors.New("invalid outbound reorg case request")
-	ErrReorgCaseNotFound       = errors.New("no such outbound reorg case")
-	ErrReorgCaseResolved       = errors.New("the outbound reorg case is already resolved")
+	ErrInvalidReorgCaseRequest = errors.New("invalid reorg case request")
+	ErrReorgCaseNotFound       = errors.New("no such reorg case")
+	ErrReorgCaseResolved       = errors.New("the reorg case is already resolved")
 )
 
 type SupersedeReorgCaseRequest struct {
@@ -30,9 +30,11 @@ type SupersedeReorgCaseRequest struct {
 	Reason   string
 }
 
+// A payout's case names its withdrawal, a sweep leg's case its execution.
 type SupersededReorgCase struct {
 	CaseID       uuid.UUID
 	WithdrawalID uuid.UUID
+	ExecutionID  uuid.UUID
 	BlockchainID uuid.UUID
 	TxHash       string
 	AuditEventID uuid.UUID
@@ -41,6 +43,7 @@ type SupersededReorgCase struct {
 // Ends an outbound reorg case no lane can close and thaws what only it froze; the payout keeps what it holds. The
 // schema refuses a transaction back on chain, an EVM case whose nonce is not taken, and a settled payout's case, except
 // where its transaction came back with the other outcome: that case's reversals are re-debited first.
+// A sweep leg's reorg case ends the same way; its leg parks for an operator.
 func SupersedeReorgCase(
 	ctx context.Context, db *gorm.DB, request SupersedeReorgCaseRequest,
 ) (SupersededReorgCase, error) {
@@ -69,7 +72,9 @@ func SupersedeReorgCase(
 			return fmt.Errorf("lock the reorg case: %w", found.Error)
 		}
 		if found.RowsAffected != 1 {
-			return ErrReorgCaseNotFound
+			ended, err := supersedeSweepReorgCase(tx, request.CaseID, operator, reason)
+			superseded = ended
+			return err
 		}
 		if reorgCase.Status == string(models.OutboundCanonicalReorgStatusResolved) {
 			return ErrReorgCaseResolved
@@ -96,6 +101,74 @@ func SupersedeReorgCase(
 		return SupersededReorgCase{}, err
 	}
 	return superseded, nil
+}
+
+// The leg parks first, as the case guard requires; the ledger posts sweeps from chain effects, so it needs nothing.
+func supersedeSweepReorgCase(tx *gorm.DB, caseID uuid.UUID, operator, reason string) (SupersededReorgCase, error) {
+	var reorgCase struct {
+		ExecutionID  uuid.UUID `gorm:"column:evm_sweep_leg_execution_id"`
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+		Status       string    `gorm:"column:status"`
+		Generation   int64     `gorm:"column:generation"`
+		TxHash       string    `gorm:"column:tx_hash"`
+	}
+	found := tx.Raw(`
+		SELECT evm_sweep_leg_execution_id, blockchain_id, status, generation, tx_hash
+		  FROM evm_sweep_canonical_reorg_cases WHERE id = ? FOR UPDATE`, caseID).Scan(&reorgCase)
+	if found.Error != nil {
+		return SupersededReorgCase{}, fmt.Errorf("lock the sweep reorg case: %w", found.Error)
+	}
+	if found.RowsAffected != 1 {
+		return SupersededReorgCase{}, ErrReorgCaseNotFound
+	}
+	if reorgCase.Status == string(models.EVMSweepCanonicalReorgStatusResolved) {
+		return SupersededReorgCase{}, ErrReorgCaseResolved
+	}
+	now, err := outbound.DatabaseTime(tx)
+	if err != nil {
+		return SupersededReorgCase{}, err
+	}
+	metadata, err := json.Marshal(map[string]any{
+		"case_id": caseID.String(), "generation": reorgCase.Generation, "code": ReorgCaseClosedCode,
+		"tx_hash": reorgCase.TxHash, "reason": reason,
+	})
+	if err != nil {
+		return SupersededReorgCase{}, fmt.Errorf("encode the sweep reorg case audit: %w", err)
+	}
+	auditID := uuid.New()
+	if err := tx.Exec(`
+		INSERT INTO audit_events (
+			id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at, created_at
+		) VALUES (?, ?, ?, 'sweep.canonical_reorg_superseded', 'evm_sweep_leg_execution', ?, ?::jsonb, ?, ?)`,
+		auditID, models.AuditActorTypeAdminUser, operator, reorgCase.ExecutionID.String(), string(metadata),
+		now, now).Error; err != nil {
+		return SupersededReorgCase{}, fmt.Errorf("append the sweep reorg case audit: %w", err)
+	}
+	if err := tx.Exec(`
+		UPDATE evm_sweep_leg_executions
+		   SET status = 'operator_attention', attention_reason_code = ?, attention_requested_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'reorg_pending'`,
+		ReorgCaseClosedCode, now, now, reorgCase.ExecutionID).Error; err != nil {
+		return SupersededReorgCase{}, fmt.Errorf("park the sweep leg: %w", err)
+	}
+	closed := tx.Exec(`
+		UPDATE evm_sweep_canonical_reorg_cases
+		   SET status = 'resolved', resolved_at = ?, updated_at = ?,
+		       superseded_reason_code = ?, superseded_audit_event_id = ?
+		 WHERE id = ? AND status = ?`, now, now, ReorgCaseClosedCode, auditID, caseID, reorgCase.Status)
+	if closed.Error != nil {
+		return SupersededReorgCase{}, fmt.Errorf("supersede the sweep reorg case: %w", closed.Error)
+	}
+	if closed.RowsAffected != 1 {
+		return SupersededReorgCase{}, outbound.ErrStateConflict
+	}
+	if err := outbound.ThawSweepReorgCaseAccounts(tx, caseID, now); err != nil {
+		return SupersededReorgCase{}, err
+	}
+	return SupersededReorgCase{
+		CaseID: caseID, ExecutionID: reorgCase.ExecutionID, BlockchainID: reorgCase.BlockchainID,
+		TxHash: reorgCase.TxHash, AuditEventID: auditID,
+	}, nil
 }
 
 // Re-debits each reversal the case left standing, so the payout's settlement stands as it did before the reorg.

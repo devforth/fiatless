@@ -593,6 +593,10 @@ paths:
         EVM and Bitcoin the fee is priced after the claim: a payout whose fee
         `available` cannot cover may first wait with `treasury_underfunded`,
         then fails with `insufficient_balance` once the treasury can fund it.
+        An XRPL issued-currency payout whose treasury trust line refuses to
+        send for more than its balance, such as one its issuer froze, does not
+        wait: it fails at once with the refusal as `failure_code`, for example
+        `trust_line_is_frozen_by_the_issuer`.
       x-required-scopes: [withdrawals:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1032,7 +1036,9 @@ paths:
         must keep. The gate's treasury is the reading less
         what the ledger took from the treasury above it. It is `0` where no
         payout lane runs, and for a Solana token: its gate pays from the
-        associated token account alone, which no reading records.
+        associated token account alone, which no reading records. It is also
+        `0` for an XRPL issued currency whose treasury line refuses to send for
+        more than its balance, such as while its issuer has frozen it.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'

@@ -367,30 +367,6 @@ func TestProvisionRejectsHaltedOrNoncanonicalExistingAnchor(t *testing.T) {
 			t.Fatalf("noncanonical anchor provision error = %v", err)
 		}
 	})
-
-	t.Run("node fork ahead of checkpoint", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		fixture := newProvisionFixture(t, db,
-			uuid.MustParse("00000000-0000-0000-0000-000000000043"), 6, 933, true)
-		if _, err := fixture.scanner.Provision(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		forkedAnchor := emptyBlock(6, testHash(934), testHash(932))
-		fixture.source.mu.Lock()
-		fixture.source.blocks[6] = forkedAnchor
-		fixture.source.heads = Heads{
-			Observed:   Head{Position: 8, Hash: testHash(936)},
-			Safe:       &Head{Position: 7, Hash: testHash(935)},
-			Finalized:  &Head{Position: 6, Hash: testHash(934)},
-			ObservedAt: time.Now().UTC(),
-		}
-		fixture.source.mu.Unlock()
-
-		if _, err := fixture.scanner.Provision(context.Background()); !errors.Is(err, ErrInvalidConfiguration) ||
-			!strings.Contains(err.Error(), "node anchor hash differs") {
-			t.Fatalf("forked existing anchor provision error = %v", err)
-		}
-	})
 }
 
 func assertProvisionResult(t *testing.T, result Result, boundary int64) {

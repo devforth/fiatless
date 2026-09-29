@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -18,11 +19,18 @@ import (
 	"gorm.io/gorm"
 )
 
+// Chain id -> the height a reorg replaced: that block and every later one carry other contents.
+var evmTestForks sync.Map
+
 // A real header: the source hashes it itself; the chain id is the state root, so networks never share hashes.
 func evmTestHeader(chainID, number int64) *types.Header {
 	parent := common.Hash{}
 	if number > 0 {
 		parent = evmTestHeader(chainID, number-1).Hash()
+	}
+	extra := []byte{}
+	if fork, forked := evmTestForks.Load(chainID); forked && number >= fork.(int64) {
+		extra = []byte("fork")
 	}
 	return &types.Header{
 		ParentHash: parent, UncleHash: types.EmptyUncleHash,
@@ -30,7 +38,7 @@ func evmTestHeader(chainID, number int64) *types.Header {
 		ReceiptHash: types.EmptyReceiptsHash,
 		Difficulty:  big.NewInt(0), Number: big.NewInt(number),
 		GasLimit: 30_000_000, GasUsed: 0,
-		Time: 1_700_000_000, Extra: []byte{}, BaseFee: big.NewInt(7),
+		Time: 1_700_000_000, Extra: extra, BaseFee: big.NewInt(7),
 	}
 }
 

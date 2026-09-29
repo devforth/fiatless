@@ -121,7 +121,7 @@ func TestCanonicalDynamicEVMRejectsLegacyMetadata(t *testing.T) {
 	refusedDynamicSpec(t, chain, blockchain, 137)
 }
 
-// A row whose code names no chain id is still reported, and licenses no network's outbound policy.
+// A row whose code names no chain id is still reported.
 func TestARefusedDynamicRowWithoutAChainIDIsStillReported(t *testing.T) {
 	chain := &evmChain{
 		cfg:      evmConfig{Mode: config.ModeTestnet, CanonicalEnabled: true},
@@ -137,9 +137,6 @@ func TestARefusedDynamicRowWithoutAChainIDIsStillReported(t *testing.T) {
 	if len(failures) != 1 || !strings.HasPrefix(failures[0].Error(), "dynamic EVM network: ") ||
 		!strings.Contains(failures[0].Error(), "inconsistent active chain parent") {
 		t.Fatalf("failures = %v, want the row reported without a chain id", failures)
-	}
-	if len(chain.droppedChainIDs) != 0 {
-		t.Fatalf("dropped %v: a row naming no chain id names no network's policy", chain.droppedChainIDs)
 	}
 }
 

@@ -1,9 +1,14 @@
 package confirmationworker
 
 import (
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"fiatless/internal/models"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Some cases are unreachable today; the classifier stays exhaustive so it fails closed if one appears.
@@ -53,11 +58,12 @@ func TestSweepReappearanceDivergenceClassifies(t *testing.T) {
 			want: "reappeared_outcome_unknown",
 		},
 		{
+			// The case takes that outcome instead of parking.
 			name: "failed outcome",
 			transaction: models.ChainTransaction{
 				TxHash: hash, Succeeded: &failed, SenderAddress: &matchingSender,
 			},
-			want: "reappeared_transaction_failed",
+			want: "",
 		},
 		{
 			name: "foreign sender",
@@ -116,5 +122,41 @@ func TestSweepReappearanceRefusesACaseFoldedTronSender(t *testing.T) {
 				t.Fatalf("divergence = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// An open case and a parked one both hold the network's freeze, so each is alerted.
+func TestEveryUnresolvedSweepReorgCaseIsAlerted(t *testing.T) {
+	body, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.yml")
+	if err != nil {
+		t.Fatalf("read the alert rules: %v", err)
+	}
+	var rules struct {
+		Groups []struct {
+			Rules []struct {
+				Expr string `yaml:"expr"`
+			} `yaml:"rules"`
+		} `yaml:"groups"`
+	}
+	if err := yaml.Unmarshal(body, &rules); err != nil {
+		t.Fatalf("parse the alert rules: %v", err)
+	}
+	matcher := regexp.MustCompile(`fiatless_evm_sweep_reorg_cases\{status=~?"([^"]*)"\}`)
+	alerted := map[string]bool{}
+	for _, group := range rules.Groups {
+		for _, rule := range group.Rules {
+			for _, match := range matcher.FindAllStringSubmatch(rule.Expr, -1) {
+				for _, status := range strings.Split(match[1], "|") {
+					alerted[status] = true
+				}
+			}
+		}
+	}
+	for _, status := range []models.EVMSweepCanonicalReorgStatus{
+		models.EVMSweepCanonicalReorgStatusOpen, models.EVMSweepCanonicalReorgStatusOperatorAttention,
+	} {
+		if !alerted[string(status)] {
+			t.Errorf("no alert rule covers a sweep reorg case in %s", status)
+		}
 	}
 }

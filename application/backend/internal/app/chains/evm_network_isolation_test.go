@@ -206,10 +206,6 @@ func TestTooManyDynamicNetworksAreLeftOutTogether(t *testing.T) {
 			t.Fatalf("failure %v does not say why", failure)
 		}
 	}
-	if !slices.Contains(chain.droppedChainIDs, isolatedHealthyChainID) ||
-		!slices.Contains(chain.droppedChainIDs, isolatedFailingChainID) {
-		t.Fatalf("dropped %v: the operator's policies for both must stay accepted", chain.droppedChainIDs)
-	}
 }
 
 // A dynamic row claiming a built-in's chain id is refused without taking the built-in out.
@@ -231,9 +227,6 @@ func TestARefusedDynamicRowNeverRemovesTheNetworkItClaims(t *testing.T) {
 	}
 	if _, err := chain.registry.GetEVMManager(1); err != nil {
 		t.Fatal("a refused dynamic row removed the running built-in network it claimed")
-	}
-	if slices.Contains(chain.droppedChainIDs, 1) {
-		t.Fatal("the running built-in network is also counted as left out; its outbound policy would be duplicated")
 	}
 }
 

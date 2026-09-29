@@ -350,7 +350,7 @@ func freezeOutboundCanonicalReorgAccounts(
 				return errors.New("outbound canonical reorg account changed concurrently")
 			}
 		case models.ProjectAssetAccountStatusFrozen:
-			if account.StatusReasonCode == nil || *account.StatusReasonCode != outboundCanonicalReorgAccountReason {
+			if !outbound.IsReorgFreeze(account.StatusReasonCode) {
 				return errors.New("outbound canonical reorg account is frozen by another safety owner")
 			}
 		default:

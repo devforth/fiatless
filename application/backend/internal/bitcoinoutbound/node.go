@@ -65,6 +65,26 @@ func (n *NodeRPC) SendRaw(ctx context.Context, wire []byte) (SendOutcome, string
 	return SendAccepted, normalizeNodeTxID(txid), nil
 }
 
+// What a payout's send records; a re-send the node answered with any but codeNodeRejected spends no attempt.
+const (
+	codeNodeRejected       = "node_rejected"
+	codeSendOutcomeUnknown = "send_outcome_unknown"
+	// Core's "min relay fee not met", "mempool min fee not met", and "insufficient fee" for a cheap replacement.
+	codeFeeBelowNodeFloor = "fee_below_node_floor"
+)
+
+// A refusal over the node's own state or fee floor says nothing about the bytes.
+func refusalCode(err error) string {
+	var refusal *chainbitcoin.RPCError
+	switch {
+	case errors.As(err, &refusal) && refusal.Code == rpcInWarmup:
+		return sweepNodeNotReady
+	case err != nil && (strings.Contains(err.Error(), "fee not met") || strings.Contains(err.Error(), "insufficient fee")):
+		return codeFeeBelowNodeFloor
+	}
+	return codeNodeRejected
+}
+
 // Only an RPCError is the node's decision; anything else (timeout, reset, DNS) is ambiguous.
 func classifySendError(err error) (SendOutcome, string, error) {
 	var rpcError *chainbitcoin.RPCError

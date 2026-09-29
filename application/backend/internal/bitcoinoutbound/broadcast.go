@@ -17,29 +17,87 @@ import (
 
 var ErrStateConflict = outbound.ErrStateConflict
 
+// A refunded re-send waits about a block: the fee floor moves with blocks, and sooner it would crowd newer payouts.
+const resendBackoff = 10 * time.Minute
+
 // Rejected or unknown requeues: the retry spends the same outpoints, so at most one tx can confirm.
+// Sends outside the transaction so a hanging node holds no row locks.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
 	retryDelay time.Duration,
 	send func(context.Context, []byte) (SendOutcome, string, error),
 ) (SendOutcome, error) {
-	if s == nil || s.lane == nil || send == nil {
+	if s == nil || s.db == nil || s.lane == nil || ctx == nil || send == nil ||
+		prepared.BroadcastAttemptID == uuid.Nil || retryDelay < 0 {
 		return "", ErrInvalidStore
 	}
-	return s.lane.Broadcast(ctx, prepared.Prepared, outbound.RequeueUnlessAccepted, retryDelay,
-		func(ctx context.Context, wire []byte) (SendOutcome, string, error) {
-			outcome, providerReference, sendErr := send(ctx, wire)
-			if sendErr != nil && outcome != SendRejected {
-				// A transport failure never reached a decision; only a stated refusal rejects.
-				outcome = SendAmbiguous
-			}
-			if outcome == SendAccepted && strings.TrimSpace(providerReference) == "" {
-				// "Already in the UTXO set" echoes no txid, and ck_outbound_broadcast_attempt_result requires one.
-				providerReference = prepared.TxID
-			}
-			return outcome, providerReference, sendErr
-		})
+	outcome, reference, sendErr := send(ctx, prepared.Wire())
+	if sendErr != nil && outcome != SendRejected {
+		// A transport failure never reached a decision; only a stated refusal rejects.
+		outcome = SendAmbiguous
+	}
+	code := ""
+	switch outcome {
+	case SendAccepted:
+		if strings.TrimSpace(reference) == "" {
+			// "Already in the UTXO set" echoes no txid, and ck_outbound_broadcast_attempt_result requires one.
+			reference = prepared.TxID
+		}
+	case SendRejected:
+		code = refusalCode(sendErr)
+	default:
+		outcome, code = SendAmbiguous, codeSendOutcomeUnknown
+	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		recorded := tx.Exec(`
+			UPDATE outbound_broadcast_attempts
+			   SET status = ?, provider_reference = NULLIF(?, ''), safe_error_code = NULLIF(?, ''),
+			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ? AND attempt_token = ? AND status = 'started'
+		`, string(outcome), reference, code, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken)
+		if recorded.Error != nil {
+			return fmt.Errorf("record the Bitcoin broadcast outcome: %w", recorded.Error)
+		}
+		if recorded.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+		if outcome == SendAccepted {
+			return s.lane.MarkBroadcast(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, prepared.TxHash)
+		}
+		var signedHere bool
+		if err := tx.Raw(`
+			SELECT EXISTS (SELECT 1 FROM signed_transaction_intents
+			                WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?)
+		`, prepared.WithdrawalID, prepared.WithdrawalFencingToken).Row().Scan(&signedHere); err != nil {
+			return fmt.Errorf("read what this Bitcoin claim signed: %w", err)
+		}
+		// A claim that re-sent earlier bytes spent no attempt unless the node refused the bytes themselves.
+		refund, delay := 0, retryDelay
+		if !signedHere && code != codeNodeRejected {
+			refund, delay = 1, resendBackoff
+		}
+		requeued := tx.Exec(`
+			UPDATE withdrawals
+			   SET status = 'queued',
+			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       attempt_count = attempt_count - ?,
+			       last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+		`, delay.Microseconds(), refund, code, prepared.WithdrawalID, prepared.WithdrawalFencingToken)
+		if requeued.Error != nil {
+			return fmt.Errorf("requeue the Bitcoin withdrawal: %w", requeued.Error)
+		}
+		if requeued.RowsAffected != 1 {
+			return ErrStateConflict
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return outcome, nil
 }
 
 // Re-sending the same bytes is safe: a node reports "in mempool" and "already mined" as acceptance.
@@ -92,7 +150,7 @@ func (s *Store) RecoverStrandedSend(
 	if result.RowsAffected == 0 {
 		return "", ErrNoWork
 	}
-	// The only path that reads the bytes back, so the digest is checked here.
+	// The bytes come back out of the database here, so the digest is checked.
 	if digest := sha256.Sum256(stranded.Wire); !bytes.Equal(digest[:], stranded.Digest) {
 		return "", fmt.Errorf(
 			"%w: stored Bitcoin transaction %s does not match its recorded digest",

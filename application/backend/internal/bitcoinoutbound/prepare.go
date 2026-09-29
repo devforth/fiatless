@@ -1,16 +1,21 @@
 package bitcoinoutbound
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/ledger"
 	"fiatless/internal/outbound"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -88,11 +93,17 @@ func (s *Store) PrepareSignedTransaction(
 			}
 			reservation.FeeSat, reservation.ChangeSat = priced.FeeSat, priced.ChangeSat
 			// Any version over these coins may be the one that lands, so the hold covers the dearest.
+			var signedAlready bool
 			if err := tx.Raw(`
-				SELECT COALESCE(max(fee_sat), 0) FROM bitcoin_transaction_intents
+				SELECT COALESCE(max(fee_sat), 0), COALESCE(bool_or(fee_sat = ?), FALSE)
+				  FROM bitcoin_transaction_intents
 				 WHERE withdrawal_id = ? AND reservation_id = ?
-			`, withdrawalID, reservation.ID).Row().Scan(&heldFeeSat); err != nil {
+			`, priced.FeeSat, withdrawalID, reservation.ID).Row().Scan(&heldFeeSat, &signedAlready); err != nil {
 				return outbound.Signed{}, fmt.Errorf("read the fees signed over these coins: %w", err)
+			}
+			// The same coins at the same fee sign the same bytes, and those are stored already.
+			if signedAlready {
+				return outbound.Signed{}, errSignedAlready
 			}
 		} else {
 			reservation, err = bitcoinutxo.ReserveTx(tx, bitcoinutxo.ReserveRequest{
@@ -162,6 +173,102 @@ func (s *Store) PrepareSignedTransaction(
 		Prepared: prepared, CoinReservationID: reservation.ID,
 		TxID: signed.TxID, FeeSat: reservation.FeeSat,
 	}, nil
+}
+
+var errSignedAlready = errors.New("these coins at this fee are signed already")
+
+// Signs anew only above every rate these coins were signed at, and only a fee no version holds and both the coins
+// and the ledger can pay; otherwise the dearest version goes out again byte for byte.
+func (s *Store) PrepareSend(
+	ctx context.Context, lease Lease, signer *TreasurySigner, request SigningRequest,
+) (PreparedTransaction, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return PreparedTransaction{}, ErrInvalidStore
+	}
+	var topRate sql.NullInt64
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT max(fee_rate_sat_per_vbyte) FROM bitcoin_transaction_intents WHERE withdrawal_id = ?
+	`, lease.WithdrawalID).Row().Scan(&topRate); err != nil {
+		return PreparedTransaction{}, fmt.Errorf("read the rates this Bitcoin payout was signed at: %w", err)
+	}
+	if !topRate.Valid {
+		return s.PrepareSignedTransaction(ctx, lease, signer, request)
+	}
+	if request.FeeRateSatPerVByte > topRate.Int64 {
+		prepared, err := s.PrepareSignedTransaction(ctx, lease, signer, request)
+		if !errors.Is(err, errSignedAlready) && !errors.Is(err, bitcoinutxo.ErrInsufficientFunds) &&
+			!outbound.IsInsufficientBalance(err) {
+			return prepared, err
+		}
+	}
+	return s.PrepareResend(ctx, lease, request.ProviderID)
+}
+
+// Opens a send of the dearest version this payout signed, under the live claim: no hold or intent changes.
+func (s *Store) PrepareResend(ctx context.Context, lease Lease, providerID string) (PreparedTransaction, error) {
+	if s == nil || s.db == nil || ctx == nil || strings.TrimSpace(providerID) == "" {
+		return PreparedTransaction{}, ErrInvalidStore
+	}
+	var prepared PreparedTransaction
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// As for a signing: a payout the ledger no longer covers is not paid.
+		if err := outbound.CheckLedger(tx, lease.WithdrawalID, nil); err != nil {
+			return err
+		}
+		var version struct {
+			IntentID      uuid.UUID `gorm:"column:intent_id"`
+			ReservationID uuid.UUID `gorm:"column:reservation_id"`
+			TxID          string    `gorm:"column:txid"`
+			FeeSat        int64     `gorm:"column:fee_sat"`
+			Wire          []byte    `gorm:"column:signed_transaction_bytes"`
+			Digest        []byte    `gorm:"column:signed_transaction_sha256"`
+			Number        int64     `gorm:"column:attempt_number"`
+		}
+		result := tx.Raw(`
+			SELECT version.signed_transaction_intent_id AS intent_id, version.reservation_id, version.txid,
+			       version.fee_sat, signed.signed_transaction_bytes, signed.signed_transaction_sha256,
+			       COALESCE((SELECT max(sent.attempt_number) FROM outbound_broadcast_attempts AS sent
+			                  WHERE sent.signed_transaction_intent_id = signed.id), 0) + 1 AS attempt_number
+			  FROM bitcoin_transaction_intents AS version
+			  JOIN signed_transaction_intents AS signed ON signed.id = version.signed_transaction_intent_id
+			 WHERE version.withdrawal_id = ? AND version.blockchain_id = ?
+			 ORDER BY version.fee_sat DESC, signed.signing_generation DESC
+			 LIMIT 1
+		`, lease.WithdrawalID, lease.BlockchainID).Scan(&version)
+		if result.Error != nil {
+			return fmt.Errorf("load the Bitcoin payout's dearest version: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("%w: the Bitcoin payout has no signed version to send again", ErrSigningFailed)
+		}
+		// The bytes come back out of the database here, so the digest is checked.
+		if digest := sha256.Sum256(version.Wire); !bytes.Equal(digest[:], version.Digest) {
+			return fmt.Errorf("%w: stored Bitcoin transaction %s does not match its recorded digest",
+				ErrStateConflict, version.IntentID)
+		}
+		attemptID, attemptToken := uuid.New(), uuid.New()
+		if err := tx.Exec(`
+			INSERT INTO outbound_broadcast_attempts (
+				id, attempt_token, signed_transaction_intent_id, withdrawal_id,
+				blockchain_id, withdrawal_fencing_token, attempt_number,
+				provider, status, safe_context, worker_id, started_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'started',
+				'{"exact_persisted_bytes":true,"phase":"resend"}'::jsonb, ?, clock_timestamp())
+		`, attemptID, attemptToken, version.IntentID, lease.WithdrawalID, lease.BlockchainID,
+			lease.FencingToken, version.Number, providerID, lease.Owner).Error; err != nil {
+			return fmt.Errorf("open the Bitcoin re-send attempt: %w", err)
+		}
+		prepared = PreparedTransaction{
+			Prepared: outbound.PreparedFrom(lease.WithdrawalID, lease.FencingToken, version.IntentID,
+				attemptID, attemptToken, version.TxID, version.Wire),
+			CoinReservationID: version.ReservationID, TxID: version.TxID, FeeSat: version.FeeSat,
+		}
+		return nil
+	})
+	if err != nil {
+		return PreparedTransaction{}, err
+	}
+	return prepared, nil
 }
 
 func insertBitcoinIntent(

@@ -382,7 +382,7 @@ func lockNativeObservationReference(
 		 CROSS JOIN db_time
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = ?
-		   AND checkpoint.allowlist_revision = ?
+		   AND checkpoint.allowlist_revision >= ?
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		   AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now
 		   AND policy.mode IN ('count','safe_tag','finalized_tag')

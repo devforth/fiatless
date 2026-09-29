@@ -352,7 +352,8 @@ func EvaluateDue(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, paths
 }
 
 // A Bitcoin treasury's walk is complete and every input and output is decoded, so its confirmed effects are its
-// balance: read at the scanner's position, below any treasury movement still unconfirmed.
+// balance: read at the newest confirmed block, which no reorg within the runtime's depth replaces, and below any
+// treasury movement still unconfirmed.
 func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) error {
 	var rows []struct {
 		AssetID   uuid.UUID `gorm:"column:chain_asset_id"`
@@ -363,7 +364,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 	if err := db.WithContext(ctx).Raw(`
 		WITH treasury AS (
 		    SELECT meta.blockchain_id, meta.main_wallet AS address, native.id AS asset_id,
-		           checkpoint.next_position - 1 AS covered
+		           checkpoint.next_position - policy.required_confirmation_count AS covered
 		      FROM wallet_meta AS meta
 		      JOIN chain_runtime_identities AS runtime
 		        ON runtime.blockchain_id = meta.blockchain_id AND runtime.namespace = 'bip122'
@@ -371,6 +372,10 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		      JOIN chain_sync_checkpoints AS checkpoint
 		        ON checkpoint.blockchain_id = meta.blockchain_id
 		       AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$' AND checkpoint.halted_at IS NULL
+		      JOIN confirmation_policy_heads AS head ON head.blockchain_id = meta.blockchain_id
+		      JOIN confirmation_policies AS policy
+		        ON policy.id = head.policy_id AND policy.version = head.policy_version
+		       AND policy.blockchain_id = head.blockchain_id AND policy.mode = 'count'
 		     WHERE meta.blockchain_id = ? AND meta.history_sync_status = 'completed'
 		       AND NOT EXISTS (
 		           SELECT 1 FROM treasury_custody AS fresh

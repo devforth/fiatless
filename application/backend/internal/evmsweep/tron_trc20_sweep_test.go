@@ -339,13 +339,13 @@ func (f *tronTRC20SweepFixture) confirm(
 		feeDisplay, feeDisplay, effectID, f.seed.owner)
 }
 
-// topUpLands credits the top-up to the deposit wallet in both the confirmed ledger and the node's head.
+// topUpLands lands the top-up on the ledger and the node's head; for a token-only wallet no side names a wallet.
 func (f *tronTRC20SweepFixture) topUpLands(t *testing.T, gasHash string) {
 	t.Helper()
 	f.advanceHead(t)
 	f.confirm(t, gasHash, f.treasury.Address(), f.treasuryRow, 100_000)
-	f.creditDeposit(t, f.nativeAsset,
-		decimal.NewFromInt(trc20FixtureTokenCeilingSun).Shift(-6).String())
+	f.principalLands(t, gasHash, f.treasury.Address(), f.deposit.Address(),
+		decimal.NewFromInt(trc20FixtureTokenCeilingSun).Shift(-6).String(), f.nativeAsset)
 	f.node.trx[f.deposit.Address()] = big.NewInt(trc20FixtureTokenCeilingSun)
 }
 

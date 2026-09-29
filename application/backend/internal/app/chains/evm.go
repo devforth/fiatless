@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -107,7 +108,6 @@ type evmChain struct {
 
 	// Networks left out of this process, with why.
 	networkFailures []error
-	droppedChainIDs []int64
 }
 
 func (c *evmChain) Name() string { return "EVM (Ethereum/BSC)" }
@@ -220,7 +220,6 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 // Leaves one network out of this process and reports it; the others compose without it.
 func (c *evmChain) dropNetwork(chainID int64, err error) {
 	c.reportLeftOut(chainID, err)
-	c.droppedChainIDs = append(c.droppedChainIDs, chainID)
 	// Every consumer reads the registry, so this is what takes the network out.
 	c.registry.RemoveEVMManager(chainID)
 }
@@ -328,6 +327,17 @@ func (c *evmChain) Provision(ctx context.Context) error {
 		// Init's requireCanonicalEVM is the gate; refusing here would also refuse an EVM chain with no networks.
 		return nil
 	}
+	// Before any checkpoint, so a network without a valid payout policy is left out alone.
+	chainIDs := slices.Sorted(maps.Keys(c.registry.GetEVMManagers()))
+	policies, outboundEnabled, refused, err := c.cfg.Outbound.resolve(chainIDs)
+	if err != nil {
+		return fmt.Errorf("resolve canonical EVM outbound policy: %w", err)
+	}
+	for _, chainID := range chainIDs {
+		if reason := refused[chainID]; reason != nil {
+			c.dropNetwork(chainID, reason)
+		}
+	}
 	networks, err := c.canonicalNetworks()
 	if err != nil {
 		return err
@@ -349,16 +359,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	bundle, networks, err := c.provisionBundle(ctx, networks)
 	if err != nil {
 		return err
-	}
-
-	// A network left out keeps its operator policy: refusing that policy would take the rest down too.
-	chainIDs := slices.Clone(c.droppedChainIDs)
-	for chainID := range c.registry.GetEVMManagers() {
-		chainIDs = append(chainIDs, chainID)
-	}
-	policies, outboundEnabled, err := c.cfg.Outbound.resolve(chainIDs)
-	if err != nil {
-		return fmt.Errorf("resolve canonical EVM outbound policy: %w", err)
 	}
 	c.opStackNetworks = bundle.OPStackNetworks()
 	sweepWorker, sweepNetworkIDs, err := resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))

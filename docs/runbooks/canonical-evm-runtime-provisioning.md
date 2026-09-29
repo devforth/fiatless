@@ -116,7 +116,8 @@ below in your own sign-off record. At minimum:
 - leave `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED` unset on mainnet, where
   both are refused today (see "Safety rules"). Where outbound runs, provide
   strict `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
-  configured EVM chain ID, a network left out at startup included;
+  configured EVM chain ID. A network without a valid entry is left out alone,
+  and an entry for a chain that is not configured is ignored with a warning;
 - record `EVM_OUTBOUND_POLL_INTERVAL` even when it equals its default; a
   default is not mainnet approval. The four outbound tasks' cadences derive
   from it, and the lease, observation, broadcast and retry timings are fixed in

@@ -15,6 +15,14 @@ import (
 // The status reason a reorg case's freeze carries; the account guards read this exact word.
 const ReorgFreezeReason = "outbound_canonical_reorg"
 
+// A sweep leg's reorg case freezes under its own word.
+const SweepReorgFreezeReason = "evm_sweep_canonical_reorg"
+
+// A payout's and a sweep leg's reorg cases share each other's freeze of an account.
+func IsReorgFreeze(reason *string) bool {
+	return reason != nil && (*reason == ReorgFreezeReason || *reason == SweepReorgFreezeReason)
+}
+
 // Who ends a reorg case, and why its payout no longer waits on that transaction.
 type Supersession struct {
 	ActorType models.AuditActorType
@@ -100,40 +108,56 @@ func SupersedeByProof(tx *gorm.DB, withdrawalID uuid.UUID, owner, code string) e
 	return err
 }
 
-// Thaws the accounts a resolved case fenced, except those another unresolved case still owns.
+// Thaws the accounts a resolved payout case fenced, except those another unresolved reorg case still owns.
 func ThawReorgCaseAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
+	return thawReorgCaseAccounts(tx, "outbound_canonical_reorg_account_fences", caseID, now)
+}
+
+// The same for a resolved sweep leg's case.
+func ThawSweepReorgCaseAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
+	return thawReorgCaseAccounts(tx, "evm_sweep_canonical_reorg_account_fences", caseID, now)
+}
+
+func thawReorgCaseAccounts(tx *gorm.DB, fences string, caseID uuid.UUID, now time.Time) error {
 	var accounts []models.ProjectAssetAccount
 	if err := tx.Raw(`
 		SELECT account.*
 		  FROM project_asset_accounts account
 		 WHERE account.id IN (
 		       SELECT fence.project_asset_account_id
-		         FROM outbound_canonical_reorg_account_fences fence
+		         FROM `+fences+` fence
 		        WHERE fence.case_id = ?
 		 )
 		 ORDER BY account.id
 		 FOR UPDATE OF account
 	`, caseID).Scan(&accounts).Error; err != nil {
-		return fmt.Errorf("lock resolved outbound canonical reorg accounts: %w", err)
+		return fmt.Errorf("lock resolved canonical reorg accounts: %w", err)
 	}
 	for _, account := range accounts {
 		var otherOwners int64
-		if err := tx.Table("outbound_canonical_reorg_account_fences AS fence").
-			Joins("JOIN outbound_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id").
-			Where("fence.project_asset_account_id = ? AND fence.case_id <> ? AND reorg_case.status <> 'resolved'", account.ID, caseID).
-			Count(&otherOwners).Error; err != nil {
-			return fmt.Errorf("inspect outbound canonical reorg account owners: %w", err)
+		if err := tx.Raw(`
+			SELECT (SELECT count(*)
+			          FROM outbound_canonical_reorg_account_fences AS fence
+			          JOIN outbound_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id
+			         WHERE fence.project_asset_account_id = ? AND fence.case_id <> ?
+			           AND reorg_case.status <> 'resolved')
+			     + (SELECT count(*)
+			          FROM evm_sweep_canonical_reorg_account_fences AS fence
+			          JOIN evm_sweep_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id
+			         WHERE fence.project_asset_account_id = ? AND fence.case_id <> ?
+			           AND reorg_case.status <> 'resolved')`,
+			account.ID, caseID, account.ID, caseID).Scan(&otherOwners).Error; err != nil {
+			return fmt.Errorf("inspect canonical reorg account owners: %w", err)
 		}
 		if otherOwners != 0 {
 			continue
 		}
-		if account.Status != models.ProjectAssetAccountStatusFrozen ||
-			account.StatusReasonCode == nil || *account.StatusReasonCode != ReorgFreezeReason {
-			return errors.New("resolved outbound canonical reorg account lost its owned freeze")
+		if account.Status != models.ProjectAssetAccountStatusFrozen || !IsReorgFreeze(account.StatusReasonCode) {
+			return errors.New("resolved canonical reorg account lost its owned freeze")
 		}
 		update := tx.Model(&models.ProjectAssetAccount{}).
 			Where("id = ? AND status = 'frozen' AND status_reason_code = ? AND lock_version = ?",
-				account.ID, ReorgFreezeReason, account.LockVersion).
+				account.ID, *account.StatusReasonCode, account.LockVersion).
 			Updates(map[string]any{
 				"status":             models.ProjectAssetAccountStatusActive,
 				"status_reason_code": nil,
@@ -141,10 +165,10 @@ func ThawReorgCaseAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
 				"updated_at":         now,
 			})
 		if update.Error != nil {
-			return fmt.Errorf("unfreeze resolved outbound canonical reorg account: %w", update.Error)
+			return fmt.Errorf("unfreeze resolved canonical reorg account: %w", update.Error)
 		}
 		if update.RowsAffected != 1 {
-			return errors.New("resolved outbound canonical reorg account changed concurrently")
+			return errors.New("resolved canonical reorg account changed concurrently")
 		}
 	}
 	return nil

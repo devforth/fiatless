@@ -114,17 +114,11 @@ func publishSweepERC20AllowlistRevision(
 		`, revision, fixture.asset.BlockchainID).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec(`
+		// Sessions keep revision 1, as adoption leaves them.
+		return tx.Exec(`
 			UPDATE chain_sync_checkpoints SET allowlist_revision = ?,
 			       updated_at = clock_timestamp()
 			 WHERE blockchain_id = ?
-		`, revision, fixture.asset.BlockchainID).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`
-			UPDATE evm_sweep_sessions SET allowlist_revision = ?,
-			       updated_at = clock_timestamp()
-			 WHERE blockchain_id = ? AND status = 'planned'
 		`, revision, fixture.asset.BlockchainID).Error
 	}); err != nil {
 		t.Fatalf("adopt the two-asset allowlist revision: %v", err)

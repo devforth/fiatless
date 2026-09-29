@@ -153,60 +153,68 @@ type TrustLine struct {
 }
 
 // Scoped by peer: by currency alone, another issuer's same-named currency would match.
+// rippled counts every owner-directory entry against a page, peer or not, so the marker is followed to the end.
 func (n *NodeRPC) TrustLine(
 	ctx context.Context, address, currency, issuer string,
 ) (TrustLine, error) {
-	var reply struct {
-		Result struct {
-			Lines []struct {
-				Account       string `json:"account"`
-				Currency      string `json:"currency"`
-				Balance       string `json:"balance"`
-				Limit         string `json:"limit"`
-				Freeze        bool   `json:"freeze"`
-				FreezePeer    bool   `json:"freeze_peer"`
-				PeerAuthorize bool   `json:"peer_authorized"`
-			} `json:"lines"`
-			LedgerIndex        uint32          `json:"ledger_index"`
-			LedgerCurrentIndex uint32          `json:"ledger_current_index"`
-			Validated          bool            `json:"validated"`
-			Marker             json.RawMessage `json:"marker"`
-		} `json:"result"`
-	}
-	if err := n.call(ctx, "account_lines", map[string]any{
-		"account": address, "peer": issuer, "ledger_index": "validated",
-	}, &reply); err != nil {
-		return TrustLine{}, err
-	}
-	if !reply.Result.Validated {
-		return TrustLine{}, errors.New(
-			"XRPL account_lines did not answer from a validated ledger")
-	}
-	ledger := reply.Result.LedgerIndex
-	if ledger == 0 {
-		ledger = reply.Result.LedgerCurrentIndex
-	}
-	if ledger == 0 {
-		return TrustLine{}, errors.New("XRPL account_lines reported no ledger index")
-	}
-	if len(reply.Result.Marker) > 0 {
-		// A marker means a partial answer, which would read exactly like a missing line.
-		return TrustLine{}, fmt.Errorf(
-			"XRPL account_lines for %s peer %s is paginated; the answer is partial",
-			address, issuer)
-	}
-	for _, line := range reply.Result.Lines {
-		// Exact: addresses are case-significant and a currency's bytes are its identity.
-		if line.Account != issuer || line.Currency != currency {
-			continue
+	params := map[string]any{"account": address, "peer": issuer, "ledger_index": "validated", "limit": 400}
+	var ledger uint32
+	for {
+		var reply struct {
+			Result struct {
+				Lines []struct {
+					Account       string `json:"account"`
+					Currency      string `json:"currency"`
+					Balance       string `json:"balance"`
+					Limit         string `json:"limit"`
+					Freeze        bool   `json:"freeze"`
+					FreezePeer    bool   `json:"freeze_peer"`
+					PeerAuthorize bool   `json:"peer_authorized"`
+				} `json:"lines"`
+				LedgerIndex        uint32          `json:"ledger_index"`
+				LedgerCurrentIndex uint32          `json:"ledger_current_index"`
+				Validated          bool            `json:"validated"`
+				Marker             json.RawMessage `json:"marker"`
+			} `json:"result"`
 		}
-		return TrustLine{
-			Present: true, Balance: line.Balance, Limit: line.Limit,
-			Frozen: line.Freeze, PeerFrozen: line.FreezePeer,
-			Authorized: line.PeerAuthorize, ObservedLedger: ledger,
-		}, nil
+		if err := n.call(ctx, "account_lines", params, &reply); err != nil {
+			return TrustLine{}, err
+		}
+		if !reply.Result.Validated {
+			return TrustLine{}, errors.New(
+				"XRPL account_lines did not answer from a validated ledger")
+		}
+		if ledger == 0 {
+			ledger = reply.Result.LedgerIndex
+			if ledger == 0 {
+				ledger = reply.Result.LedgerCurrentIndex
+			}
+			if ledger == 0 {
+				return TrustLine{}, errors.New("XRPL account_lines reported no ledger index")
+			}
+		}
+		for _, line := range reply.Result.Lines {
+			// Exact: addresses are case-significant and a currency's bytes are its identity.
+			if line.Account != issuer || line.Currency != currency {
+				continue
+			}
+			return TrustLine{
+				Present: true, Balance: line.Balance, Limit: line.Limit,
+				Frozen: line.Freeze, PeerFrozen: line.FreezePeer,
+				Authorized: line.PeerAuthorize, ObservedLedger: ledger,
+			}, nil
+		}
+		// A proxy may send marker: null, which decodes to a 4-byte RawMessage, not an empty one.
+		marker := bytes.TrimSpace(reply.Result.Marker)
+		if len(marker) == 0 || bytes.Equal(marker, []byte("null")) {
+			return TrustLine{Present: false, ObservedLedger: ledger}, nil
+		}
+		if previous, ok := params["marker"].(json.RawMessage); ok && bytes.Equal(marker, previous) {
+			return TrustLine{}, fmt.Errorf("XRPL account_lines for %s returned the marker it was asked with", address)
+		}
+		// Every page from the first answer's ledger: "validated" moves on between calls.
+		params["ledger_index"], params["marker"] = ledger, json.RawMessage(marker)
 	}
-	return TrustLine{Present: false, ObservedLedger: ledger}, nil
 }
 
 // Only a definite never-applied result is rejected: a requeue re-signs, and two live transactions pay twice.

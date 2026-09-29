@@ -163,6 +163,11 @@ Bitcoin has no tokens.
    accepts a payout pinned to the adopted revision or an earlier one while its
    asset stays active and withdraw-enabled.
 
+   Sweeps do the same. A sweep session queued, planned or holding its fee
+   before the admission keeps its revision and finishes, gas top-up and token
+   leg alike, while its asset and the native asset stay active and
+   sweep-enabled. No other sweep on the network waits behind it.
+
    The bounded history lane follows too, on every chain: EVM loads each
    job's assets by that job's own revision, and Tron, Solana and XRPL
    compose the lane inside `LoadAssets`, so the reload rebuilds it against

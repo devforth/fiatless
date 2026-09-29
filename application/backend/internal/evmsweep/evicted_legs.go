@@ -9,12 +9,14 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 )
 
@@ -31,11 +33,13 @@ type broadcastLegCheck struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	WireBytes     []byte    `gorm:"column:wire_bytes"`
 	AnchorHash    string    `gorm:"column:anchor_hash"`
-	// Still in reconciliation, its case escalated: sent again, never flagged.
+	// Still in reconciliation with its case escalated, or settled and reorged out: sent again, never flagged.
 	Escalated bool `gorm:"column:escalated"`
+	// Settled and reorged out: its reorg case pages, so the node refusing its bytes does not fail the lane.
+	Reorged bool `gorm:"column:reorged"`
 }
 
-// Legs broadcast longer than olderThan ago whose exact hash no canonical transaction carries.
+// Legs broadcast over olderThan ago, or settled and reorged out, whose exact hash no canonical transaction carries.
 func (s *ExecutionStore) broadcastLegsNotLanded(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -54,7 +58,9 @@ func (s *ExecutionStore) broadcastLegsNotLanded(
 		       allocation.nonce::text AS nonce,
 		       intent.tx_hash,
 		       intent.signed_transaction_bytes AS wire_bytes,
-		       checkpoint.last_block_hash AS anchor_hash
+		       checkpoint.last_block_hash AS anchor_hash,
+		       execution.status = 'reorg_pending' AS escalated,
+		       execution.status = 'reorg_pending' AS reorged
 		  FROM evm_sweep_leg_executions AS execution
 		  JOIN evm_sweep_signed_transaction_intents AS intent
 		    ON intent.evm_sweep_leg_execution_id = execution.id
@@ -68,8 +74,9 @@ func (s *ExecutionStore) broadcastLegsNotLanded(
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 WHERE execution.blockchain_id IN ?
-		   AND execution.status = 'broadcast'
-		   AND allocation.status = 'broadcast'
+		   -- reorg_pending holds exactly while its reorg case is unresolved.
+		   AND ((execution.status = 'broadcast' AND allocation.status = 'broadcast') OR
+		        (execution.status = 'reorg_pending' AND allocation.status = 'confirmed'))
 		   AND intent.protocol = 'evm'
 		   AND allocation.nonce IS NOT NULL
 		   AND allocation.broadcast_at <= clock_timestamp() - (? * INTERVAL '1 microsecond')
@@ -241,6 +248,13 @@ func (w *SweepWorker) recoverBroadcastLeg(
 	sendContext, cancelSend := context.WithTimeout(ctx, w.broadcastTimeout)
 	defer cancelSend()
 	providerHash, err := network.node.SendRawTransaction(sendContext, bytes.Clone(leg.WireBytes))
+	// A JSON-RPC error is the node's answer, e.g. a source whose funding the reorg replaced.
+	var refusal gethrpc.Error
+	if leg.Reorged && errors.As(err, &refusal) {
+		applog.L().Warn("the node refused a reorged EVM sweep leg's bytes; its reorg case stays open",
+			"execution_id", leg.ExecutionID, "tx_hash", leg.TxHash, "error", err)
+		return nil
+	}
 	if err != nil {
 		return &SweepWorkerNodeError{cause: err}
 	}

@@ -50,10 +50,6 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 			CycleDelay: &poll, Do: w.ReconcileNext,
 		},
 		tasks.Task{
-			Name: "canonical-evm-sweep-reorg-escalation", Timeout: time.Minute,
-			CycleDelay: &poll, Do: w.ParkStaleReorgs,
-		},
-		tasks.Task{
 			Name: "canonical-evm-sweep-unpreparable", Timeout: time.Minute,
 			CycleDelay: &poll, Do: w.ReleaseUnpreparableSweeps,
 		},
@@ -70,23 +66,6 @@ func taskNames(scheduled []tasks.Task) []string {
 		names = append(names, task.Name)
 	}
 	return names
-}
-
-// Far beyond any supported reorg depth; make it configurable if a network's reorgs can outlast it.
-const (
-	staleReorgReappearanceWindow = 30 * time.Minute
-	staleReorgParkBatch          = 25
-)
-
-func (w *SweepWorker) ParkStaleReorgs(ctx context.Context) error {
-	if w == nil || ctx == nil || w.planning == nil {
-		return ErrInvalidSweepWorker
-	}
-	_, err := ParkStaleReorgCases(
-		ctx, w.planning.db, w.owner, w.networkIDs,
-		staleReorgReappearanceWindow, staleReorgParkBatch,
-	)
-	return err
 }
 
 func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {

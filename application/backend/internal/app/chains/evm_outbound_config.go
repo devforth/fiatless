@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/tasks"
 )
@@ -39,60 +40,69 @@ type evmOutboundPolicyConfig struct {
 	MaximumTotalFeeAtomic  string `json:"maximum_total_fee_atomic"`
 }
 
+// refused names each runtime chain without a valid policy; a policy for no runtime chain is ignored.
 func (config evmOutboundConfig) resolve(
 	runtimeChainIDs []int64,
-) (map[int64]evmoutbound.NetworkPolicy, bool, error) {
+) (policies map[int64]evmoutbound.NetworkPolicy, enabled bool, refused map[int64]error, err error) {
 	entries, err := parseEVMOutboundPolicies(config.PoliciesJSON)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if !config.Enabled {
 		if len(entries) != 0 {
-			return nil, false, errors.New("EVM outbound policies require EVM_OUTBOUND_ENABLED=true")
+			return nil, false, nil, errors.New("EVM outbound policies require EVM_OUTBOUND_ENABLED=true")
 		}
-		return nil, false, nil
+		return nil, false, nil, nil
 	}
 	if err := tasks.ValidatePollInterval("EVM_OUTBOUND_POLL_INTERVAL", config.PollInterval); err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if len(runtimeChainIDs) == 0 {
-		return nil, false, errors.New("enabled EVM outbound requires at least one runtime chain")
+		return nil, false, nil, errors.New("enabled EVM outbound requires at least one runtime chain")
 	}
 
 	required := make(map[int64]struct{}, len(runtimeChainIDs))
 	for _, chainID := range runtimeChainIDs {
 		if chainID <= 0 {
-			return nil, false, errors.New("EVM outbound runtime chain IDs must be positive")
+			return nil, false, nil, errors.New("EVM outbound runtime chain IDs must be positive")
 		}
 		if _, duplicate := required[chainID]; duplicate {
-			return nil, false, fmt.Errorf("duplicate EVM outbound runtime chain ID %d", chainID)
+			return nil, false, nil, fmt.Errorf("duplicate EVM outbound runtime chain ID %d", chainID)
 		}
 		required[chainID] = struct{}{}
 	}
 
-	policies := make(map[int64]evmoutbound.NetworkPolicy, len(entries))
+	policies = make(map[int64]evmoutbound.NetworkPolicy, len(entries))
+	refused = make(map[int64]error)
 	for index, entry := range entries {
 		if entry.ChainID <= 0 {
-			return nil, false, fmt.Errorf("EVM outbound policy %d has an invalid chain ID", index)
+			return nil, false, nil, fmt.Errorf("EVM outbound policy %d has an invalid chain ID", index)
 		}
 		if _, ok := required[entry.ChainID]; !ok {
-			return nil, false, fmt.Errorf("EVM outbound policy has unexpected chain ID %d", entry.ChainID)
+			applog.L().Warn("EVM outbound policy names no network this process runs; it is ignored",
+				"chain_id", entry.ChainID)
+			continue
 		}
 		if _, duplicate := policies[entry.ChainID]; duplicate {
-			return nil, false, fmt.Errorf("duplicate EVM outbound policy for chain ID %d", entry.ChainID)
+			refused[entry.ChainID] = fmt.Errorf("duplicate EVM outbound policy for chain ID %d", entry.ChainID)
+			continue
 		}
 		policy, err := entry.policy()
 		if err != nil {
-			return nil, false, fmt.Errorf("validate EVM outbound policy for chain ID %d: %w", entry.ChainID, err)
+			refused[entry.ChainID] = fmt.Errorf("validate EVM outbound policy for chain ID %d: %w", entry.ChainID, err)
+			continue
 		}
 		policies[entry.ChainID] = policy
 	}
 	for _, chainID := range runtimeChainIDs {
-		if _, ok := policies[chainID]; !ok {
-			return nil, false, fmt.Errorf("missing EVM outbound policy for chain ID %d", chainID)
+		if _, ok := policies[chainID]; !ok && refused[chainID] == nil {
+			refused[chainID] = fmt.Errorf("missing EVM outbound policy for chain ID %d", chainID)
 		}
 	}
-	return policies, true, nil
+	for chainID := range refused {
+		delete(policies, chainID)
+	}
+	return policies, true, refused, nil
 }
 
 func parseEVMOutboundPolicies(raw string) ([]evmOutboundPolicyConfig, error) {

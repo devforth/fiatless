@@ -163,6 +163,11 @@ is in that state.
 3. Check for heartbeat write failures in the log: `task heartbeat not
    recorded`. A heartbeat that cannot be written makes a healthy lane look
    dead; the lane keeps working.
+4. Did the release stop scheduling the task? Its last row stays behind and
+   ages. `canonical-evm-sweep-reorg-escalation` is gone: a reorged sweep leg's
+   case stays open until it ends (**SweepReorgCasesOpen**). Once no replica of
+   the old release runs, delete the row:
+   `DELETE FROM task_health WHERE task_name = 'canonical-evm-sweep-reorg-escalation';`
 
 ### LaneFailingEveryCycle
 
@@ -304,6 +309,29 @@ Withdrawals are accepted but not claimed. Customer-visible.
    whose gas passes the gas ceiling (`rpc_estimate_refused`). Any JSON-RPC error
    body from `eth_estimateGas` counts as such an answer, so a provider that
    rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
+6. On XRPL, is the treasury's trust line of the currency refused for more than
+   its balance? A payout waits for funds only while the line is short or
+   missing. One from a line its issuer or this deployment froze, one the
+   issuer has not authorized, or an issuer whose approval was withdrawn fails
+   on its first attempt with the refusal as `failure_code` (for example
+   `trust_line_is_frozen_by_the_issuer`), and "Ready to pay out" shows none of
+   that currency. Lift this deployment's freeze or settle it with the issuer,
+   then send a new payout.
+7. On Bitcoin, is a payout sending the same bytes again? A payout whose send
+   went unanswered or was refused goes back to the queue with its coins held,
+   and each later claim sends the dearest version it signed again, byte for
+   byte. It signs the same coins again only when the node's estimate is above
+   every rate the payout was signed at and both its coins and the project's
+   balance can pay that fee. A re-send the node does not answer
+   (`send_outcome_unknown`), refuses while it starts (`node_not_ready`) or
+   refuses on its fee floor (`fee_below_node_floor`: its mempool or relay
+   minimum, or a replacement that pays too little) spends no attempt and waits
+   about ten minutes. To push one the estimate never re-prices, raise
+   `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the payout's rate and restart; one
+   whose coins or balance cannot pay more waits for the node's floor to fall.
+   Anything else the node refuses about the bytes spends the attempt, and a
+   payout out of attempts is parked (see
+   **OutboundReconciliationNeedsAnOperator**).
 
 ### OutboundReconciliationNeedsAnOperator
 
@@ -334,6 +362,30 @@ On EVM, `attention_reason_code` says why it was parked:
 
 A flag moves nothing by itself, and the payout keeps its holds; it closes
 itself if the exact bytes land.
+
+On Bitcoin, `attention_reason_code` is `bitcoin_signed_attempts_exhausted`,
+when the payout's attempts ran out (each version it signs spends one, and so
+does each send the node refuses over its bytes), or
+`bitcoin_signed_coins_spent_elsewhere`, when a transaction that is not the
+payout's spent one of its coins; treat the second as an incident. A Bitcoin
+transaction never expires, so neither releases anything: the payout keeps its
+holds and coins, and the lane adopts any version of it that lands and settles
+it as usual. Once you have established why the node refused the bytes and that
+it now takes them, send the dearest version yourself with
+`bitcoin-cli sendrawtransaction <raw> 0`. Every version spends the same coins,
+so at most one can confirm, and the lane adopts it once the scanner records it;
+then resolve the case as below.
+
+```sql
+SELECT version.txid, version.fee_rate_sat_per_vbyte,
+       encode(signed.signed_transaction_bytes, 'hex') AS raw
+  FROM bitcoin_transaction_intents AS version
+  JOIN signed_transaction_intents AS signed
+    ON signed.id = version.signed_transaction_intent_id
+ WHERE version.withdrawal_id = '<withdrawal id>'
+ ORDER BY version.fee_sat DESC
+ LIMIT 1;
+```
 
 Resolution is an audited operator action. Read the case, establish the on-chain
 truth from a second source, then resolve it through the audited path
@@ -401,7 +453,9 @@ healthy, and no case is claimed until it is; see **ScannerStreamStalled**.
 A payout's transaction the scanner had seen was orphaned by a chain
 reorganisation. The case freezes the payout's accounts, the network's native
 account among them, and while that account is frozen no payout on the network
-is sent. A settled payout's debits are reversed until the case ends.
+is sent. A settled payout's debits are reversed until the case ends. A sweep
+leg's reorg case may hold the same freeze (**SweepReorgCasesOpen**); the
+account thaws only once both cases end.
 
 A case ends without you when its exact transaction confirms again, which also
 restores a settled payout's debits. A re-inclusion with the same outcome counts,
@@ -480,6 +534,17 @@ SELECT status, count(*), min(created_at) FROM evm_sweep_sessions GROUP BY 1;
 Common causes, cheapest first: wallet history not `completed` (see above), no
 signer binding for the treasury address, the lane disabled by configuration, or
 the source-address mutex held by an item from an earlier session.
+
+A token sweep from an address holding too little of the native asset for its
+fee runs in two legs: the treasury sends the shortfall (the gas top-up), then
+the address sends the token. That includes an address opened for the token
+alone (`asset_ids` without the native asset), the usual USDT invoice: the
+top-up's credit names no wallet there, and the sweep counts it by its sweep
+link, as the ledger does. Native the address already holds from earlier
+top-ups pays the next fee first, so the treasury sends only what is missing.
+A fee that took more than the top-up brought counts the address at zero, and
+the next sweep tops up in full. The leftover is not swept back: native sweeps
+enrol only addresses that requested the native asset.
 
 ### BitcoinConsolidationStalled
 
@@ -583,9 +648,63 @@ falls.
 
 ### SweepReorgCasesOpen
 
-A settled sweep transaction was orphaned. Until it is resolved, the treasury
-credit it produced is not trustworthy — check the ledger effect before
-re-planning that address.
+A settled sweep leg's transaction was orphaned by a chain reorganisation. The
+case freezes the swept asset's account and the network's native account, and
+while the native account is frozen no payout on the network is sent. A
+payout's reorg case and a sweep leg's case can hold that freeze together; it
+lifts only once both end.
+
+A case ends without you when the leg's exact transaction confirms again, at
+any height and fee: the ledger charges the fee that block charged. A
+re-inclusion that failed ends it too: the leg parks as
+`protocol_execution_failed`, as a failed first inclusion does, what it did not
+move stays in the deposit wallet for a later session, and the ledger charges
+only the fee it burned. On EVM the sweep lane sends the leg's exact signed
+bytes again while a healthy node does not hold them, the source's nonce is
+still unconsumed at the scanner's latest block and the base fee is within the
+cap. A case stays open however long this takes, and this alert keeps firing.
+
+A native leg whose funding deposit the reorg replaced cannot pay for itself:
+the node refuses its bytes. The sweep lane logs "the node refused a reorged EVM
+sweep leg's bytes" with the node's reason every cycle, and does not fail for
+it, so this alert is the page. Send the source the leg's value plus its gas
+limit times its max fee per gas from the treasury. The lane's next send lands
+the exact bytes, which take the nonce and end the case.
+
+Off EVM (Tron, Solana, XRPL) nothing sends a reorged leg again. Once its
+transaction has expired with its hash not on chain, its bytes can never land.
+
+What nothing else ends, a leg whose nonce another transaction took
+(`eth_getTransactionCount` at the latest block is past the leg's nonce, and its
+hash is not on chain), an expired leg off EVM, or a case parked on evidence
+that disagrees (`reappeared_outcome_unknown`, `reappeared_sender_mismatch`, or
+`reappearance_timed_out` from before this release), you end with the audited
+door:
+
+```
+fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"
+```
+
+It thaws the accounts only that case froze and parks a leg still waiting on the
+case as `closed_by_operator`; a parked leg keeps its reason. If the bytes land
+later, the ledger still posts them once. Do not use the door while an EVM
+leg's nonce is free: the source's next sweep would be signed past it and wait
+behind it. If that happened, send the leg's intent's `signed_transaction_bytes`
+yourself; they take the nonce and the next sweep follows. The lane does not
+send a leg parked before this release either, so if its nonce is free, send
+its bytes yourself before you use the door.
+
+```sql
+SELECT reorg_case.id, reorg_case.evm_sweep_leg_execution_id, reorg_case.blockchain_id,
+       reorg_case.tx_hash, reorg_case.status, reorg_case.attention_reason_code,
+       reorg_case.detected_at, intent.protocol,
+       encode(intent.signed_transaction_bytes, 'hex') AS signed_transaction_bytes
+  FROM evm_sweep_canonical_reorg_cases AS reorg_case
+  JOIN evm_sweep_signed_transaction_intents AS intent
+    ON intent.id = reorg_case.signed_transaction_intent_id
+ WHERE reorg_case.status <> 'resolved'
+ ORDER BY reorg_case.detected_at;
+```
 
 ### OutboxNotDraining
 

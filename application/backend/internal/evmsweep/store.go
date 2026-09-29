@@ -290,7 +290,7 @@ func (s *Store) ClaimPlanningForNetworks(
 			         `+familyStreamJoinSQL("stream_family", "stream_runtime")+`
 			        WHERE checkpoint.blockchain_id = session.blockchain_id
 			          AND checkpoint.stream = stream_family.checkpoint_stream
-			          AND checkpoint.allowlist_revision = session.allowlist_revision
+			          AND checkpoint.allowlist_revision >= session.allowlist_revision
 			          AND `+sqlfrag.HealthyCheckpoint+`
 			   )
 			 ORDER BY session.created_at, session.id
@@ -532,10 +532,10 @@ func (s *Store) finalizeOneAuthoritativeDriftSession(
 		          AND asset.standard IN ?
 		          AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		          AND asset_state.state = 'active' AND asset_state.sweep_enabled
-		          AND asset_state.allowlist_revision = session.allowlist_revision
-		          AND session.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("session.blockchain_id", "db_time.now")+`
+		          AND asset_state.allowlist_revision >= session.allowlist_revision
+		          AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("session.blockchain_id", "db_time.now")+`
 		          AND native_state.state = 'active' AND native_state.sweep_enabled
-		          AND native_state.allowlist_revision = session.allowlist_revision
+		          AND native_state.allowlist_revision >= session.allowlist_revision
 		          AND native_asset.amount_model = 'atomic_integer'
 		          AND native_asset.decimals IS NOT NULL
 		          AND runtime.reference ~ family.reference_pattern
@@ -861,10 +861,11 @@ func lockPlanningAuthority(
 		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = blockchain.id
 		 WHERE asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		   AND asset_state.state = 'active' AND asset_state.sweep_enabled
-		   AND asset_state.allowlist_revision = ?
+		   -- Revisions only add assets, so a session pinned before an admission still holds.
+		   AND asset_state.allowlist_revision >= ?
 		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "db_time.now")+`
 		   AND native_state.state = 'active' AND native_state.sweep_enabled
-		   AND native_state.allowlist_revision = ?
+		   AND native_state.allowlist_revision >= ?
 		   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
 		   AND runtime.activated_at <= db_time.now AND signer.activated_at <= db_time.now
 		   AND `+treasuryColumn+` = ?
@@ -935,7 +936,7 @@ func lockPlanningCheckpoint(tx *gorm.DB, session planningSessionRow) error {
 		  FROM chain_sync_checkpoints AS checkpoint
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = ?
-		   AND checkpoint.allowlist_revision = ?
+		   AND checkpoint.allowlist_revision >= ?
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 FOR SHARE
 	`, session.BlockchainID, profile.CheckpointStream,

@@ -72,7 +72,7 @@ func finishNativeSweepRound(
 	return next
 }
 
-// Sessions move too: one left on the superseded revision could never claim preparation again.
+// As adoption does: sessions keep the revision they were opened under.
 func adoptSweepAllowlistRevision(
 	t *testing.T,
 	db *gorm.DB,
@@ -86,10 +86,6 @@ func adoptSweepAllowlistRevision(
 		`UPDATE chain_sync_checkpoints SET allowlist_revision = ?,
 		        version = version + 1, updated_at = clock_timestamp()
 		  WHERE blockchain_id = ?`,
-		`UPDATE evm_sweep_sessions SET allowlist_revision = ?,
-		        updated_at = clock_timestamp()
-		  WHERE blockchain_id = ? AND status IN ('queued','planning','planned')
-		    AND completed_at IS NULL`,
 	} {
 		if err := db.Exec(statement, revision, asset.BlockchainID).Error; err != nil {
 			t.Fatalf("adopt allowlist revision %d: %v", revision, err)

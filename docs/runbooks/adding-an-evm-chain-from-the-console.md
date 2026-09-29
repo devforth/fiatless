@@ -62,6 +62,13 @@ refusal; it cannot supply any of it.
    operator-only; observers and security admins get 403.
 8. The chain is not 1, 56, 97 or 11155111 (built-in Ethereum/BSC), and its
    native asset has 18 decimals.
+9. **With `EVM_OUTBOUND_ENABLED=true`, a policy for the chain.** Add its entry
+   to `EVM_OUTBOUND_POLICIES_JSON` before the restart, in either order with
+   Save: an entry for a chain that is not staged is ignored with a warning.
+   Without one the restart leaves this network out (`missing EVM outbound
+   policy`) and runs every other network.
+10. Fewer than 32 staged EVM networks. A restart admits none past 32, so Save
+    refuses a 33rd with `Dynamic EVM network limit reached`.
 
 ## In the console
 
@@ -105,7 +112,8 @@ asset, and schedules the live, confirmation and watchdog tasks. A row that
 fails any of these steps only leaves its own network out: metadata or
 profiles that do not resolve (for example a missing indexer key), a node that
 is unreachable or answers for another chain, a signer binding that differs,
-or a runtime that cannot be provisioned. The backend starts with every other
+no valid outbound policy while payouts are on, or a runtime that cannot be
+provisioned. The backend starts with every other
 network and chain, `/readyz` answers `degraded` naming the network and why,
 and the next restart tries it again.
 
@@ -130,14 +138,15 @@ and the next restart tries it again.
   ```
 
 - Deposits: `POST /api/v1/wallets` with the new network id allocates an
-  address the scanner credits. Sweeping and withdrawals are separate lanes
-  with their own configuration (`EVM_SWEEP_*`, `EVM_OUTBOUND_*`); staging a
-  chain enables neither.
+  address the scanner credits. Withdrawals follow `EVM_OUTBOUND_ENABLED`: while
+  it is on, the network pays out under its own policy (item 9). Sweeping needs
+  `EVM_SWEEP_ENABLED` and the asset's sweep policy.
 
 ## Undo
 
 There is no console-side undo and no delete. To keep a staged chain out of
 the next restart, an operator with database access sets
 `chains.is_active = false` for code `evm-<chain id>`; startup only admits
-blockchains whose chain is active. Rows a restart already wrote — the signer
+blockchains whose chain is active. Its outbound policy may stay; it is
+ignored while the chain is inactive. Rows a restart already wrote — the signer
 binding, runtime identity and allowlist revision — are immutable and stay.

@@ -169,20 +169,24 @@ var overviewSQL = `
 	           SELECT sum(sweep.amount) FROM evm_sweep_fee_reservations AS sweep
 	            WHERE sweep.blockchain_id = asset.blockchain_id AND sweep.status = 'active'), 0) ELSE 0 END)::text AS held,
 	       (CASE
-	            WHEN runtime.namespace = 'xrpl' AND asset.standard = 'native' THEN
-	                xrpl_account_spendable_drops(asset.blockchain_id, signer.main_address)::numeric
-	                / power(10::numeric, asset.decimals)
+	            -- The gates read the chain now: the reading, less what the ledger took from the treasury above it.
+	            WHEN runtime.namespace = 'xrpl' AND asset.standard = 'native' THEN (
+	                SELECT xrpl_account_spendable_drops(reserve.blockchain_id, reserve.account_address)::numeric
+	                       / power(10::numeric, asset.decimals) + ` + takenAbove("reserve.observed_ledger") + `
+	                  FROM xrpl_account_reserves AS reserve
+	                 WHERE reserve.blockchain_id = asset.blockchain_id AND reserve.account_address = signer.main_address)
+	            -- A line refused for anything but its balance, such as the issuer's freeze, sends nothing.
 	            WHEN runtime.namespace = 'xrpl' THEN (
-	                SELECT line.balance FROM xrpl_trust_lines AS line
+	                SELECT CASE WHEN xrpl_trust_line_refusal(line.blockchain_id, line.account_address,
+	                                     line.chain_asset_id, 1, 'send') <> 'trust_line_balance_is_insufficient'
+	                            THEN 0
+	                            ELSE line.balance + ` + takenAbove("line.observed_ledger") + ` END
+	                  FROM xrpl_trust_lines AS line
 	                 WHERE line.blockchain_id = asset.blockchain_id AND line.account_address = signer.main_address
 	                   AND line.chain_asset_id = asset.id)
-	            -- The gates read the chain now: the reading, less what the ledger took from the treasury above it.
 	            -- Solana's pays a token from its associated account alone, which no reading records.
 	            WHEN runtime.namespace IN ('tron', 'solana', 'eip155') AND asset.standard <> 'solana_spl' THEN
-	                custody.treasury_balance + LEAST(0, COALESCE((
-	                    SELECT sum(posted.amount)
-	                      FROM (` + treasuryPostings("asset.blockchain_id", "asset.id", treasuryAddress) + `) AS posted
-	                     WHERE posted.position > custody.position), 0))
+	                custody.treasury_balance + ` + takenAbove("custody.position") + `
 	        END)::text AS gate_treasury,
 	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited
 	  FROM wallet_meta AS meta
@@ -207,6 +211,14 @@ var overviewSQL = `
 	 WHERE state.state = 'active' OR custody.chain_asset_id IS NOT NULL
 	    OR EXISTS (SELECT 1 FROM project_asset_accounts AS account WHERE account.chain_asset_id = asset.id)
 	 ORDER BY chain.name, meta.blockchain_id, asset.standard <> 'native', coin.symbol, asset.asset_key`
+
+// What the ledger took from the asset's treasury above a reading at position: the reading cannot show it yet.
+func takenAbove(position string) string {
+	return `LEAST(0, COALESCE((
+	                    SELECT sum(posted.amount)
+	                      FROM (` + treasuryPostings("asset.blockchain_id", "asset.id", treasuryAddress) + `) AS posted
+	                     WHERE posted.position > ` + position + `), 0))`
+}
 
 // The coins the Bitcoin gate would select, largest first.
 const bitcoinCoinsSQL = `

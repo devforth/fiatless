@@ -38,7 +38,9 @@ Operator actions (each records an audit_events row):
                transaction back on chain, and an EVM case whose nonce is not
                proven taken, except a settled payout's transaction back with
                the other outcome: that payout keeps what it settled.
-               -case <uuid>         the outbound_canonical_reorg_cases row
+               A sweep leg's reorg case ends too; its leg parks for you.
+               -case <uuid>         the outbound_canonical_reorg_cases or
+                                    evm_sweep_canonical_reorg_cases row
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
@@ -216,7 +218,7 @@ owned by the outbound lane, which settles them from canonical evidence.
 func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("supersede-reorg-case", flag.ContinueOnError)
 	set.SetOutput(output)
-	caseID := set.String("case", "", "outbound_canonical_reorg_cases id")
+	caseID := set.String("case", "", "outbound_canonical_reorg_cases or evm_sweep_canonical_reorg_cases id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
 	if err := set.Parse(args); err != nil {
@@ -231,6 +233,18 @@ func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, a
 	})
 	if err != nil {
 		return err
+	}
+	if result.ExecutionID != uuid.Nil {
+		fmt.Fprintf(output, `superseded sweep reorg case %s (chain %s)
+  sweep leg:   %s
+  transaction: %s
+  audit event: %s
+
+The accounts only this case froze are active again. A leg still waiting on the
+case is parked as closed_by_operator; a parked one keeps its reason. If its
+bytes land later the ledger still posts them once, from the chain.
+`, result.CaseID, result.BlockchainID, result.ExecutionID, result.TxHash, result.AuditEventID)
+		return nil
 	}
 	fmt.Fprintf(output, `superseded reorg case %s (chain %s)
   withdrawal:  %s

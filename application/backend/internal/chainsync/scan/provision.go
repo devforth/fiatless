@@ -52,7 +52,8 @@ type preparedExistingCheckpoint struct {
 	id           uuid.UUID
 	version      int64
 	nextPosition int64
-	header       BlockHeader
+	// The stored anchor's position, with the node's hash there when it serves one.
+	anchor BlockHeader
 }
 
 type ProvisionBoundary struct {
@@ -157,8 +158,8 @@ func provisionAll(
 func (p preparedProvision) boundary() ProvisionBoundary {
 	position, hash := p.position, p.anchor.Hash
 	if p.existingCheckpoint != nil {
-		position = p.existingCheckpoint.nextPosition - 1
-		hash = p.existingCheckpoint.header.Hash
+		position = int64(p.existingCheckpoint.anchor.Position)
+		hash = p.existingCheckpoint.anchor.Hash
 	}
 	return ProvisionBoundary{
 		BlockchainID: p.identity.blockchainID, Position: position,
@@ -199,43 +200,49 @@ func validateProvisionScanners(scanners []ProvisionScanner) (*gorm.DB, error) {
 }
 
 func (s *Scanner[O]) prepareProvision(ctx context.Context, index int) (preparedProvision, error) {
+	var checkpoint struct {
+		ID             uuid.UUID
+		Version        int64
+		NextPosition   int64
+		AnchorPosition *int64
+		AnchorHash     *string
+	}
+	load := s.db.WithContext(ctx).Raw(`
+		SELECT checkpoint.id, checkpoint.version, checkpoint.next_position,
+		       anchor.position AS anchor_position, anchor.block_hash AS anchor_hash
+		  FROM chain_sync_checkpoints AS checkpoint
+		  LEFT JOIN chain_blocks AS anchor ON anchor.id = checkpoint.last_block_id
+		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ?
+	`, s.config.BlockchainID, s.config.Stream).Scan(&checkpoint)
+	if load.Error != nil {
+		return preparedProvision{}, fmt.Errorf("preflight existing canonical checkpoint: %w", load.Error)
+	}
+	if load.RowsAffected == 1 {
+		if checkpoint.ID == uuid.Nil || checkpoint.Version <= 0 || checkpoint.NextPosition <= 0 ||
+			checkpoint.AnchorPosition == nil || checkpoint.AnchorHash == nil {
+			return preparedProvision{}, fmt.Errorf("%w: existing checkpoint has no valid H/H+1 identity", ErrInvalidConfiguration)
+		}
+		// The stored anchor, not next_position-1, which may be an empty slot the scanner stepped past.
+		anchor := BlockHeader{Position: uint64(*checkpoint.AnchorPosition), Hash: *checkpoint.AnchorHash}
+		// A preflight checks the node's branch; a fork, empty slot or silent node is the scanner's to resolve.
+		if header, err := s.source.Header(ctx, anchor.Position); err == nil && header.Position == anchor.Position {
+			anchor.Hash = header.Hash
+		}
+		return preparedProvision{
+			index: index, identity: s.provisionIdentity(),
+			existingCheckpoint: &preparedExistingCheckpoint{
+				id: checkpoint.ID, version: checkpoint.Version,
+				nextPosition: checkpoint.NextPosition, anchor: anchor,
+			},
+		}, nil
+	}
+
 	heads, err := s.source.Heads(ctx)
 	if err != nil {
 		return preparedProvision{}, fmt.Errorf("read bootstrap heads: %w", err)
 	}
 	if err := validateHeads(heads); err != nil {
 		return preparedProvision{}, err
-	}
-	var checkpoint struct {
-		ID           uuid.UUID
-		Version      int64
-		NextPosition int64
-	}
-	load := s.db.WithContext(ctx).Raw(`
-		SELECT id, version, next_position
-		FROM chain_sync_checkpoints
-		WHERE blockchain_id = ? AND stream = ?
-	`, s.config.BlockchainID, s.config.Stream).Scan(&checkpoint)
-	if load.Error != nil {
-		return preparedProvision{}, fmt.Errorf("preflight existing canonical checkpoint: %w", load.Error)
-	}
-	if load.RowsAffected == 1 {
-		if checkpoint.ID == uuid.Nil || checkpoint.Version <= 0 || checkpoint.NextPosition <= 0 {
-			return preparedProvision{}, fmt.Errorf("%w: existing checkpoint has no valid H/H+1 identity", ErrInvalidConfiguration)
-		}
-		header, headerErr := s.source.Header(ctx, uint64(checkpoint.NextPosition-1))
-		if headerErr != nil {
-			return preparedProvision{}, fmt.Errorf(
-				"read existing checkpoint anchor header %d: %w", checkpoint.NextPosition-1, headerErr,
-			)
-		}
-		return preparedProvision{
-			index: index, identity: s.provisionIdentity(), heads: heads,
-			existingCheckpoint: &preparedExistingCheckpoint{
-				id: checkpoint.ID, version: checkpoint.Version,
-				nextPosition: checkpoint.NextPosition, header: header,
-			},
-		}, nil
 	}
 	anchorPosition := heads.Observed.Position
 	anchorHash := heads.Observed.Hash
@@ -289,9 +296,7 @@ func (p preparedProvision) persist(tx *gorm.DB) (Result, error) {
 			checkpoint.NextPosition != p.existingCheckpoint.nextPosition {
 			return Result{}, fmt.Errorf("%w: checkpoint changed after node preflight", ErrInvalidConfiguration)
 		}
-		if err := validateExistingProvisionedCheckpoint(
-			tx, identity, checkpoint, p.heads, p.existingCheckpoint.header,
-		); err != nil {
+		if err := validateExistingProvisionedCheckpoint(tx, identity, checkpoint); err != nil {
 			return Result{}, err
 		}
 		return provisionResult(checkpoint), nil
@@ -367,12 +372,11 @@ func lockProvisionAllowlist(tx *gorm.DB, identity provisionIdentity) error {
 	return nil
 }
 
+// Stored state only: a node disagreeing with it is the scanner's to resolve, as under a running process.
 func validateExistingProvisionedCheckpoint(
 	tx *gorm.DB,
 	identity provisionIdentity,
 	checkpoint models.ChainSyncCheckpoint,
-	heads Heads,
-	nodeAnchor BlockHeader,
 ) error {
 	if checkpoint.HaltedAt != nil {
 		return fmt.Errorf("%w: existing checkpoint for blockchain %s is halted", ErrHalted, identity.blockchainID)
@@ -380,25 +384,15 @@ func validateExistingProvisionedCheckpoint(
 	if checkpoint.AllowlistRevision != identity.allowlistRevision {
 		return fmt.Errorf("%w: checkpoint allowlist revision is %d, configured %d", ErrInvalidConfiguration, checkpoint.AllowlistRevision, identity.allowlistRevision)
 	}
+	// No scanner_lag: a reorg fence or a halt clears it, and only the scanner's next step sets it again.
 	if checkpoint.ID == uuid.Nil || checkpoint.BlockchainID != identity.blockchainID || checkpoint.Stream != identity.stream ||
 		checkpoint.NextPosition <= 0 || checkpoint.LastBlockID == nil || *checkpoint.LastBlockID == uuid.Nil ||
 		checkpoint.LastBlockHash == nil || strings.TrimSpace(*checkpoint.LastBlockHash) == "" || checkpoint.Version <= 0 ||
 		checkpoint.ObservedPosition == nil || *checkpoint.ObservedPosition < checkpoint.NextPosition-1 ||
 		checkpoint.ObservedHash == nil || strings.TrimSpace(*checkpoint.ObservedHash) == "" ||
 		checkpoint.NodeHeadsObservedAt == nil || checkpoint.NodeHeadsObservedAt.IsZero() ||
-		checkpoint.LastSuccessfulScanAt == nil || checkpoint.LastSuccessfulScanAt.IsZero() ||
-		checkpoint.ScannerLag == nil || *checkpoint.ScannerLag < 0 {
+		checkpoint.LastSuccessfulScanAt == nil || checkpoint.LastSuccessfulScanAt.IsZero() {
 		return fmt.Errorf("%w: existing checkpoint has no valid H/H+1 anchor", ErrInvalidConfiguration)
-	}
-	observedPosition, err := persistentPosition(heads.Observed.Position)
-	if err != nil || observedPosition < checkpoint.NextPosition-1 {
-		return fmt.Errorf("%w: node observed head is behind the existing checkpoint", ErrInvalidConfiguration)
-	}
-	if observedPosition == checkpoint.NextPosition-1 && heads.Observed.Hash != *checkpoint.LastBlockHash {
-		return fmt.Errorf("%w: node observed hash differs from the existing checkpoint", ErrInvalidConfiguration)
-	}
-	if nodeAnchor.Position != uint64(checkpoint.NextPosition-1) || nodeAnchor.Hash != *checkpoint.LastBlockHash {
-		return fmt.Errorf("%w: node anchor hash differs from the existing checkpoint", ErrInvalidConfiguration)
 	}
 
 	var block models.ChainBlock
@@ -408,8 +402,9 @@ func validateExistingProvisionedCheckpoint(
 	if load.Error != nil {
 		return fmt.Errorf("%w: load existing checkpoint anchor: %v", ErrInvalidConfiguration, load.Error)
 	}
+	// At or below next_position-1: the positions above it may be empty slots the scanner stepped past.
 	if block.ID != *checkpoint.LastBlockID || block.BlockchainID != identity.blockchainID ||
-		block.Position != checkpoint.NextPosition-1 || block.BlockHash == nil || *block.BlockHash != *checkpoint.LastBlockHash ||
+		block.Position >= checkpoint.NextPosition || block.BlockHash == nil || *block.BlockHash != *checkpoint.LastBlockHash ||
 		block.ParentHash == nil || block.BlockTime == nil || block.Status != models.ChainBlockStatusCanonical || !block.Finality.Valid() {
 		return fmt.Errorf("%w: existing checkpoint anchor block is missing, noncanonical, or inconsistent", ErrInvalidConfiguration)
 	}
