@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"fiatless/internal/models"
+	"fiatless/internal/xrploutbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -80,6 +81,9 @@ func (s *Store) ObserveXRPLNativeBalance(
 	}
 
 	reading, err := network.node.AccountAtValidatedLedger(ctx, claim.SourceAddress)
+	if errors.Is(err, xrploutbound.ErrAccountNotFound) {
+		return XRPLObservedAccount{}, s.skipUnfundedXRPLItem(ctx, claim)
+	}
 	if err != nil {
 		return XRPLObservedAccount{}, err
 	}
@@ -119,6 +123,23 @@ func (s *Store) ObserveXRPLNativeBalance(
 		return XRPLObservedAccount{}, err
 	}
 	return observed, nil
+}
+
+// An address nobody funded yet (actNotFound) holds nothing: skipped like any zero balance, never retried as an error.
+func (s *Store) skipUnfundedXRPLItem(ctx context.Context, claim nativeObservationClaim) error {
+	// One-sided like a reading: an account the ledger has credited cannot be missing.
+	if claim.ConfirmedAtomic.Sign() != 0 {
+		return ErrXRPLBalanceBehindLedger
+	}
+	result := s.db.WithContext(ctx).Exec(`
+		UPDATE evm_sweep_items
+		   SET status = 'skipped', skip_reason_code = ?, updated_at = clock_timestamp()
+		 WHERE id = ? AND session_id = ? AND status = 'queued' AND skip_reason_code IS NULL
+	`, models.EVMSweepNativePlanOutcomeZeroBalance, claim.ItemID, claim.Session.SessionID)
+	if err := requireOneRow(result, "skip an unfunded XRPL sweep item", ErrNativeObservationStale); err != nil {
+		return err
+	}
+	return ErrNoReservablePlan
 }
 
 // Returns the database's computed reserve, so the planner's retain and the trigger cannot disagree.

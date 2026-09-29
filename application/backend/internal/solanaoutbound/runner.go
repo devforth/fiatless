@@ -154,11 +154,16 @@ func (w *Worker) treasuryTokens(ctx context.Context) (map[uuid.UUID]uint64, erro
 	return tokens, nil
 }
 
-// Adoption runs first: a landed transaction is resolved by its hash, never by a timeout.
+// A claim whose worker died before signing has no intent, so nothing below would find it.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
+	return errors.Join(w.store.lane.RequeueStrandedClaims(ctx, w.config.NetworkIDs), w.recoverSigned(ctx))
+}
+
+// Adoption runs first: a landed transaction is resolved by its hash, never by a timeout.
+func (w *Worker) recoverSigned(ctx context.Context) error {
 	err := w.store.AdoptLanded(ctx, w.config.NetworkIDs)
 	if err == nil {
 		return nil
@@ -204,7 +209,7 @@ func (w *Worker) ingestionHorizon(ctx context.Context) (IngestionHorizon, error)
 	return IngestionHorizon{Slot: slot, BlockHeight: height}, nil
 }
 
-// Needed because RecoverExpired only sees claims that already wrote an intent.
+// At once: recovery requeues an unsigned claim only once its lease has expired.
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)

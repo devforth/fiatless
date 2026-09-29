@@ -336,6 +336,62 @@ func TestRentSettlementArms(t *testing.T) {
 	})
 }
 
+// An OP-stack L1 fee past its hold is posted as the chain charged it, beside the incident naming exactly the excess.
+func TestAPayoutFeePastItsHoldIsPostedOnlyBesideItsIncident(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedOutboundAssetFixture(t, db)
+	scenario := seedOutboundSettlementScenario(
+		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
+		"0.00125", "1250000000000000", "0.001", true, true, true,
+	)
+	meta := models.WalletMeta{ID: uuid.New(), MainWallet: outboundSettlementSigner, BlockchainID: fixture.BlockchainID}
+	treasury := models.Wallet{
+		ID: uuid.New(), Address: outboundSettlementSigner, MetaID: meta.ID, DerivationPath: "m/44'/60'/0'/0/0",
+	}
+	for _, row := range []any{&meta, &treasury} {
+		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
+			t.Fatalf("seed the treasury wallet: %v", err)
+		}
+	}
+	// The incident and the posting share a transaction, so a refused posting takes its incident with it.
+	settled := func(excess string) error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if excess != "" {
+				if err := tx.Exec(`
+					INSERT INTO treasury_incidents (
+						blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind
+					) VALUES (?, ?, ?, ?, ?::numeric, 'fee_hold_overrun')`,
+					fixture.BlockchainID, scenario.transaction.ID, treasury.ID, fixture.NativeAssetID,
+					excess).Error; err != nil {
+					t.Fatalf("raise the incident: %v", err)
+				}
+			}
+			return settleOutboundScenario(tx, scenario, true, true,
+				scenario.nativeAccount, fixture.NativeAssetID, scenario.fee)
+		})
+	}
+
+	const held = "reservation consumption must reference its matching settlement debit within the held amount"
+	testutil.RequireRefusal(t, settled(""), "23514", held, "post a fee past its hold that no incident names")
+	testutil.RequireRefusal(t, settled("-0.0003"), "23514", held,
+		"post a fee past its hold beside an incident naming another excess")
+	// The reservation guard refuses first; with it off in this private database, the posting guard refuses alone.
+	toggle := func(state string) {
+		if err := db.Exec(`ALTER TABLE withdrawal_reservations ` + state +
+			` TRIGGER withdrawal_reservations_identity_guard`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	toggle("DISABLE")
+	testutil.RequireRefusal(t, settled("-0.0003"), "23514",
+		"withdrawal settlement posting requires one matching consumed reservation",
+		"post a fee past its hold beside another excess, past the reservation guard")
+	toggle("ENABLE")
+	if err := settled("-0.00025"); err != nil {
+		t.Fatalf("post the fee beside the incident naming its excess: %v", err)
+	}
+}
+
 // Nothing else notices a posting whose hold stays active: the reservation points at the posting, not back.
 func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
@@ -353,7 +409,7 @@ func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
 		insertPosting(db, principal),
 		"23514", "withdrawal settlement posting requires one matching consumed reservation",
 		"settle a principal while its hold stays active")
-	t.Logf("arm 380 refused from %s", refusal.Where)
+	t.Logf("arm 387 refused from %s", refusal.Where)
 
 	if err := settleOutboundScenario(db, scenario, true, false,
 		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
@@ -418,7 +474,7 @@ func TestReversalMustInvertItsOriginal(t *testing.T) {
 		insertPosting(db, reversal(testutil.MustParseExactAmount("3"))),
 		"23514", "reversal must exactly invert one posting and have audit provenance",
 		"reverse a four-unit credit with a three-unit debit")
-	t.Logf("arm 403 refused from %s", refusal.Where)
+	t.Logf("arm 410 refused from %s", refusal.Where)
 
 	if err := insertPosting(db, reversal(original.Amount)); err != nil {
 		t.Fatalf("reverse the credit exactly: %v", err)

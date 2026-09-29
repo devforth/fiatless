@@ -68,8 +68,10 @@ const VERBS: Record<string, string> = {
 
 // Unmapped actions never reach prose; the raw code stays on the record page.
 export function auditSentence(row: AuditRow): string {
-  const actor = PEOPLE.includes(String(row.actor_type)) ? "An operator" : row.actor_type === "worker" ? "A worker" : "Automation";
   const action = String(row.action ?? "");
+  // Only the console's own startup writes this one.
+  if (action === "admin_console.admin_roles.seed") return "The console seeded a role’s starting permissions.";
+  const actor = PEOPLE.includes(String(row.actor_type)) ? "An operator" : row.actor_type === "worker" ? "A worker" : "Automation";
   const verb = VERBS[action] ?? (action.startsWith("outbound_reconciliation_case.") ? "resolved a reconciliation case" : "recorded an event");
   return `${actor} ${verb}.`;
 }

@@ -10,6 +10,8 @@ import (
 	"unicode"
 
 	"fiatless/internal/dbclock"
+	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -80,7 +82,7 @@ type consumedPayoutAllocation struct {
 }
 
 // Fails an EVM payout whose nonce another transaction took, once a person attests the consumer is not this payout
-// and a proof at a confirmed block holds. Both holds go back to the project; every open case is cancelled.
+// and a proof at a confirmed block holds. Both holds go back to the project; every open case closes, a reorg case too.
 func FailConsumedPayout(
 	ctx context.Context, db *gorm.DB, request FailConsumedPayoutRequest,
 ) (FailedConsumedPayout, error) {
@@ -140,9 +142,16 @@ func FailConsumedPayout(
 			   FOR UPDATE OF allocation`, request.WithdrawalID).Scan(&signed).Error; err != nil {
 			return fmt.Errorf("lock the payout's nonce allocation: %w", err)
 		}
+		var reorged bool
+		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases
+			WHERE withdrawal_id = ? AND status <> 'resolved')`, request.WithdrawalID).Row().Scan(&reorged); err != nil {
+			return fmt.Errorf("read the payout's reorg case: %w", err)
+		}
 		if len(signed) != 1 ||
 			(withdrawal.Status != "broadcast" || signed[0].Status != "broadcast") &&
-				(withdrawal.Status != "signing" || signed[0].Status != "reconciliation_required") {
+				(withdrawal.Status != "signing" || signed[0].Status != "reconciliation_required") &&
+				// A reorg took the block settlement linked it to.
+				(withdrawal.Status != "confirming" || signed[0].Status != "broadcast" || !reorged) {
 			return &ConsumedPayoutRefusal{Code: ConsumedPayoutNotStuck, Message: fmt.Sprintf(
 				"the payout is %s with no signed transaction waiting on its nonce", withdrawal.Status)}
 		}
@@ -261,6 +270,12 @@ func failConsumedPayoutRows(
 		 WHERE signed_transaction_intent_id = ? AND status IN ('pending','retry','operator_attention')`,
 		ConsumedPayoutCode, person, auditID, now, now, allocation.IntentID).Error; err != nil {
 		return 0, fmt.Errorf("cancel the payout's cases: %w", err)
+	}
+	// The nonce is taken, so the reorged bytes can never land: their case ends and its freeze lifts.
+	if _, err := outbound.SupersedeReorgCase(tx, withdrawalID, outbound.Supersession{
+		ActorType: models.AuditActorTypeAdminUser, Actor: person, Code: ConsumedPayoutCode,
+	}); err != nil {
+		return 0, err
 	}
 	return released.RowsAffected, nil
 }

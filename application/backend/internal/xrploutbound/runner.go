@@ -3,6 +3,7 @@ package xrploutbound
 import (
 	"context"
 	"errors"
+	"fiatless/internal/applog"
 	"fiatless/internal/outbound"
 	"fmt"
 	"strings"
@@ -13,7 +14,6 @@ import (
 
 type Node interface {
 	ReserveReader
-	TrustLine(ctx context.Context, address, currency, issuer string) (TrustLine, error)
 	Submit(ctx context.Context, blob string) (SendOutcome, string, error)
 }
 
@@ -71,7 +71,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return fmt.Errorf("read the XRPL treasury: %w", err)
 	}
 	if !unfunded {
-		if err := w.observeTreasuryLines(ctx); err != nil {
+		read, err := observeIssuedCustody(ctx, w.store, w.node, w.signer.Address(), w.config.NetworkIDs)
+		if err != nil {
+			// Custody alone: it holds back no payout.
+			applog.L().Warn("XRPL treasury custody read failed; payouts continue", "error", err)
+		}
+		if err := w.observeTreasuryLines(ctx, read); err != nil {
 			return err
 		}
 	}
@@ -117,17 +122,17 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	return err
 }
 
-// The treasury's own line for every issued payout that is due, for the gate; the issuer pays from no line.
-func (w *Worker) observeTreasuryLines(ctx context.Context) error {
+// The treasury's own line for every due issued payout, for the gate, unless custody read it; the issuer has none.
+func (w *Worker) observeTreasuryLines(ctx context.Context, read map[uuid.UUID]bool) error {
 	due, err := w.store.dueIssuedAssets(ctx, w.config.NetworkIDs)
 	if err != nil {
 		return err
 	}
 	for _, asset := range due {
-		if asset.Issuer == w.signer.Address() {
+		if asset.Issuer == w.signer.Address() || read[asset.ChainAssetID] {
 			continue
 		}
-		if err := w.observeLine(ctx, asset.BlockchainID, asset.ChainAssetID,
+		if _, err := observeLine(ctx, w.store, w.node, asset.BlockchainID, asset.ChainAssetID,
 			w.signer.Address(), asset.Currency, asset.Issuer); err != nil {
 			return err
 		}
@@ -140,7 +145,7 @@ func (w *Worker) observeIssued(ctx context.Context, execution Execution) error {
 		return nil
 	}
 	for _, address := range []string{execution.SourceAddress, execution.DestinationAddress} {
-		if err := w.observeLine(ctx, execution.Lease.BlockchainID, execution.Lease.ChainAssetID,
+		if _, err := observeLine(ctx, w.store, w.node, execution.Lease.BlockchainID, execution.Lease.ChainAssetID,
 			address, execution.IssuedCurrency, execution.IssuedIssuer); err != nil {
 			return err
 		}
@@ -148,18 +153,19 @@ func (w *Worker) observeIssued(ctx context.Context, execution Execution) error {
 	return nil
 }
 
-func (w *Worker) observeLine(
-	ctx context.Context, blockchainID, chainAssetID uuid.UUID, address, currency, issuer string,
-) error {
-	line, err := w.node.TrustLine(ctx, address, currency, issuer)
+func observeLine(
+	ctx context.Context, store *Store, node ReserveReader, blockchainID, chainAssetID uuid.UUID,
+	address, currency, issuer string,
+) (TrustLine, error) {
+	line, err := node.TrustLine(ctx, address, currency, issuer)
 	if err != nil {
-		return fmt.Errorf("read the XRPL trust line of %s: %w", address, err)
+		return TrustLine{}, fmt.Errorf("read the XRPL trust line of %s: %w", address, err)
 	}
 	if !line.Present {
 		// Written as zero, not skipped: "no line" must overwrite a row that says there is one.
 		line.Limit, line.Balance = "0", "0"
 	}
-	return w.store.RecordTrustLine(ctx, TrustLineObservation{
+	return line, store.RecordTrustLine(ctx, TrustLineObservation{
 		BlockchainID: blockchainID, Address: address, ChainAssetID: chainAssetID,
 		Limit: line.Limit, Balance: line.Balance,
 		Frozen: line.Frozen, PeerFrozen: line.PeerFrozen,

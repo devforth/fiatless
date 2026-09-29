@@ -67,6 +67,7 @@ type networkRuntime struct {
 	id                uuid.UUID
 	chainID           int64
 	allowlistRevision int64
+	opStack           bool
 	node              Node
 	terminalVerifier  historyevm.TerminalVerifier
 	scanner           *scan.Scanner[chainevm.Observation]
@@ -143,6 +144,10 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err := runtimeconfig.VerifyRPCChainID(ctx, network.Node, network.ChainID); err != nil {
 			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s node identity: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
+		opStack, err := chainevm.DetectOPStack(ctx, network.Node)
+		if err != nil {
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s OP-stack check: %v", ErrInvalidConfiguration, network.BlockchainID, err))
+		}
 		snapshot, err := runtimeconfig.LoadEVMRuntimeSnapshot(ctx, db, network.BlockchainID)
 		if err != nil {
 			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s runtime snapshot: %v", ErrInvalidConfiguration, network.BlockchainID, err))
@@ -151,6 +156,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			ChainID:             bigChainID(network.ChainID),
 			RequireSafeTag:      snapshot.Policy.RequireSafeTag(),
 			RequireFinalizedTag: snapshot.Policy.RequireFinalizedTag(),
+			OPStack:             opStack,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s node source: %v", ErrInvalidConfiguration, network.BlockchainID, err)
@@ -252,7 +258,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			id: network.configured.BlockchainID, chainID: network.configured.ChainID,
 			allowlistRevision: network.snapshot.Assets.Revision,
 			node:              network.configured.Node, terminalVerifier: network.configured.TerminalVerifier,
-			scanner: scanner, watchdog: watchdog,
+			scanner: scanner, watchdog: watchdog, opStack: network.source.OPStack(),
 		})
 		networkIDs = append(networkIDs, network.configured.BlockchainID)
 	}
@@ -389,6 +395,20 @@ func (b *Bundle) NetworkIDs() []uuid.UUID {
 		return nil
 	}
 	return append([]uuid.UUID(nil), b.networkIDs...)
+}
+
+// The networks whose GasPriceOracle predeploy has code: their senders also pay an L1 data fee.
+func (b *Bundle) OPStackNetworks() map[uuid.UUID]bool {
+	if b == nil {
+		return nil
+	}
+	networks := make(map[uuid.UUID]bool, len(b.networks))
+	for _, network := range b.networks {
+		if network.opStack {
+			networks[network.id] = true
+		}
+	}
+	return networks
 }
 
 func (b *Bundle) ActivationHook() walletallocation.ActivationHook {

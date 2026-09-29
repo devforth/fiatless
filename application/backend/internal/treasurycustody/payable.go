@@ -13,7 +13,7 @@ type PayoutCeiling struct {
 	Fee *big.Int
 	// What a token payout needs of the native asset on the treasury.
 	TokenFee *big.Int
-	// What the ledger check holds for the fee; EVM holds one wei before pricing, Bitcoin none.
+	// The most preparation holds on the ledger for the fee; Bitcoin prices it per prefix of coins.
 	LedgerFee *big.Int
 	// The native balance the treasury must keep.
 	Floor *big.Int
@@ -21,6 +21,8 @@ type PayoutCeiling struct {
 	// size, and how many coins selection takes at most.
 	SatPerVByte, FixedVBytes, InputVBytes int64
 	MaxInputs                             int
+	// Bitcoin: the ledger also holds a change output's fee, or the dust change a miner takes instead.
+	ChangeVBytes, ChangeDust int64
 }
 
 // A family's gate inputs for one asset, in asset units. Treasury figures are nil when nothing read them.
@@ -53,7 +55,7 @@ func Payable(in PayableInputs) decimal.Decimal {
 	var bound decimal.Decimal
 	switch in.Namespace {
 	case "bip122":
-		bound = decimal.Min(in.Ledger, bitcoinFundable(in.Coins, *in.Ceiling))
+		bound = bitcoinFundable(in.Ledger, in.Coins, *in.Ceiling)
 	case "xrpl", "solana", "tron", "eip155":
 		if in.NativeTreasury == nil {
 			return decimal.Zero
@@ -82,19 +84,22 @@ func Payable(in PayableInputs) decimal.Decimal {
 	return bound
 }
 
-// Largest first, as selection takes them: the best prefix's value net of its fee at the ceiling rate.
-func bitcoinFundable(coins []int64, ceiling PayoutCeiling) decimal.Decimal {
-	best, funded := int64(0), int64(0)
+// Largest first, as selection takes them: the best prefix, each net of what its payout holds at the ceiling rate,
+// on the coins and on the ledger. Selection may take a shorter prefix, which holds less.
+func bitcoinFundable(ledger decimal.Decimal, coins []int64, ceiling PayoutCeiling) decimal.Decimal {
+	best, funded := decimal.Zero, int64(0)
 	for index, coin := range coins {
 		if index >= ceiling.MaxInputs {
 			break
 		}
 		funded += coin
-		if net := funded - ceiling.SatPerVByte*(ceiling.FixedVBytes+int64(index+1)*ceiling.InputVBytes); net > best {
+		fee := ceiling.SatPerVByte * (ceiling.FixedVBytes + int64(index+1)*ceiling.InputVBytes)
+		held := fee + ceiling.SatPerVByte*ceiling.ChangeVBytes + ceiling.ChangeDust
+		if net := decimal.Min(decimal.New(funded-fee, -8), ledger.Sub(decimal.New(held, -8))); net.GreaterThan(best) {
 			best = net
 		}
 	}
-	return decimal.New(best, -8)
+	return best
 }
 
 func atomic(units *big.Int, decimals int32) decimal.Decimal {

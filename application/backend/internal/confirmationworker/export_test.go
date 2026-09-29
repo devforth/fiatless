@@ -76,3 +76,13 @@ func AssertWithdrawalConfirmed(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID
 	t.Helper()
 	assertWithdrawalConfirmed(t, db, withdrawalID)
 }
+
+func PayoutCharged(t *testing.T, db *gorm.DB, withdrawalID, transactionID uuid.UUID) string {
+	t.Helper()
+	return payoutCharged(t, db, withdrawalID, transactionID)
+}
+
+func AssertPayoutReorgsResolved(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, cases int64) {
+	t.Helper()
+	assertPayoutReorgsResolved(t, db, withdrawalID, cases)
+}

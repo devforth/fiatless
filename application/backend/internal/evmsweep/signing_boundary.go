@@ -373,7 +373,7 @@ func persistedGasTopUpRequest(
 	if !applyPersistedFee(
 		&sibling, token.FeeMode, token.LegacyGasPriceAtomic,
 		token.MaxPriorityFeeAtomic, token.MaxFeePerGasAtomic,
-		token.MaximumFeeAtomic,
+		token.MaximumFeeAtomic, token.RollupFeeAtomic,
 	) {
 		return evmoutbound.Request{}, evmoutbound.ProtocolIdentity{}, false
 	}
@@ -403,7 +403,7 @@ func persistedGasTopUpRequest(
 	if !applyPersistedFee(
 		&request, topUp.FeeMode, topUp.LegacyGasPriceAtomic,
 		topUp.MaxPriorityFeeAtomic, topUp.MaxFeePerGasAtomic,
-		topUp.MaximumFeeAtomic,
+		topUp.MaximumFeeAtomic, topUp.RollupFeeAtomic,
 	) {
 		return evmoutbound.Request{}, evmoutbound.ProtocolIdentity{}, false
 	}
@@ -475,6 +475,7 @@ func persistedNativeRequest(
 		plan.MaxPriorityFeeAtomic,
 		plan.MaxFeePerGasAtomic,
 		plan.MaximumFeeAtomic,
+		plan.RollupFeeAtomic,
 	) {
 		return evmoutbound.Request{}, evmoutbound.ProtocolIdentity{}, false
 	}
@@ -554,6 +555,7 @@ func persistedERC20Request(
 		leg.MaxPriorityFeeAtomic,
 		leg.MaxFeePerGasAtomic,
 		leg.MaximumFeeAtomic,
+		leg.RollupFeeAtomic,
 	) {
 		return evmoutbound.Request{}, evmoutbound.ProtocolIdentity{}, false
 	}
@@ -567,14 +569,18 @@ func applyPersistedFee(
 	tip ledger.ExactAmount,
 	cap ledger.ExactAmount,
 	maximum ledger.ExactAmount,
+	rollup ledger.ExactAmount,
 ) bool {
 	if request == nil || request.GasLimit == 0 {
 		return false
 	}
 	maximumValue, maximumOK := positiveAtomicAmount(maximum)
-	if !maximumOK {
+	rollupValue := rollup.Coefficient()
+	if !maximumOK || rollup.Exponent() != 0 || rollupValue.Sign() < 0 {
 		return false
 	}
+	// The gas the transaction signs for; the L1 fee is held beside it.
+	maximumValue.Sub(maximumValue, rollupValue)
 
 	switch mode {
 	case models.EVMSweepFeeModeLegacy:

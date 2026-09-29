@@ -25,6 +25,13 @@ const (
 	reconciliationInvalidCode      = "reconciliation_evidence_invalid"
 )
 
+// Back-pressure, not a delivery: nothing was sent, so the claim is refunded and never escalates.
+var refundedReconciliationCodes = map[string]bool{
+	reconciliationFeeBelowBaseCode:      true,
+	reconciliationLookupFailedCode:      true,
+	reconciliationNonceLookupFailedCode: true,
+}
+
 var (
 	ErrNoReconciliationWork      = errors.New("no ready EVM reconciliation work")
 	ErrReconciliationLeaseLost   = errors.New("EVM reconciliation lease lost")
@@ -271,9 +278,8 @@ func (s *Store) RetryReconciliation(
 		if state.Status != "running" || state.Owner == nil || *state.Owner != lease.Owner || !state.Live {
 			return ErrReconciliationLeaseLost
 		}
-		// A fee below the base fee is back-pressure, not a delivery: the claim is refunded and never escalates.
 		refund := 0
-		if safeErrorCode == reconciliationFeeBelowBaseCode {
+		if refundedReconciliationCodes[safeErrorCode] {
 			refund = 1
 		} else if state.AttemptCount >= state.MaxAttempts {
 			return escalateRunningReconciliation(tx, state, safeErrorCode)
@@ -347,7 +353,7 @@ func selectReconciliationCandidate(
 		  JOIN chain_sync_checkpoints AS checkpoint
 		    ON checkpoint.blockchain_id = reconciliation.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
-		   AND checkpoint.allowlist_revision = withdrawal.allowlist_revision
+		   AND checkpoint.allowlist_revision >= withdrawal.allowlist_revision
 		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("reconciliation.blockchain_id", "(SELECT now FROM db_time)")+`
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		  LEFT JOIN outbound_broadcast_attempts AS attempt

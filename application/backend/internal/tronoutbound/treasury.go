@@ -27,10 +27,9 @@ type TreasuryReading struct {
 }
 
 // The ledger covers it (the reservation's own check) but the treasury, net of in-flight holds, cannot.
-// Unread cannot fund; a TRC-20 call may burn its fee limit on top of the held ceiling.
-func treasuryHeldBack(reading TreasuryReading, maximumFeeSun *big.Int, feeLimitSun int64) string {
+// Unread cannot fund; the held fee covers what either kind of payout can burn.
+func treasuryHeldBack(reading TreasuryReading, maximumFeeSun *big.Int) string {
 	fee := new(big.Int).Set(maximumFeeSun)
-	tokenFee := new(big.Int).Add(fee, big.NewInt(feeLimitSun))
 	return fmt.Sprintf(`EXISTS (
 	SELECT 1
 	  FROM chain_assets AS asset
@@ -47,12 +46,12 @@ func treasuryHeldBack(reading TreasuryReading, maximumFeeSun *big.Int, feeLimitS
 	           * power(10::numeric, native.decimals)
 	       >= CASE WHEN asset.id = native.id
 	               THEN %[3]s + candidate.amount * power(10::numeric, asset.decimals)
-	               ELSE %[5]s END
+	               ELSE %[3]s END
 	       AND (asset.id = native.id OR
-	            funds.atomic - %[6]s >= candidate.amount * power(10::numeric, asset.decimals)),
+	            funds.atomic - %[5]s >= candidate.amount * power(10::numeric, asset.decimals)),
 	       FALSE))`,
 		treasuryValues(reading), outbound.LedgerCovers(fee),
-		fee.String(), othersHeld("native"), tokenFee.String(), othersHeld("asset"))
+		fee.String(), othersHeld("native"), othersHeld("asset"))
 }
 
 // Other in-flight payouts' holds on the asset, atomic: the balance still shows money they will spend.
@@ -88,20 +87,18 @@ func (reading TreasuryReading) assetIDs() []uuid.UUID {
 // A gate, not a spend: the claim spends an attempt, so a payout the treasury cannot fund waits unclaimed.
 func (s *Store) claimFundable(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
-	reading TreasuryReading, maximumFeeSun *big.Int, feeLimitSun int64,
+	reading TreasuryReading, maximumFeeSun *big.Int,
 ) (*Execution, error) {
 	return s.claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{
 		CandidateFilter: `
-			          AND NOT ` + treasuryHeldBack(reading, maximumFeeSun, feeLimitSun),
+			          AND NOT ` + treasuryHeldBack(reading, maximumFeeSun),
 	})
 }
 
 // The fence, under the native account lock every Tron signing takes: the gate can race a replica.
-func checkTreasury(
-	tx *gorm.DB, lease Lease, reading TreasuryReading, maximumFeeSun *big.Int, feeLimitSun int64,
-) error {
+func checkTreasury(tx *gorm.DB, lease Lease, reading TreasuryReading, maximumFeeSun *big.Int) error {
 	var heldBack bool
-	if err := tx.Raw(`SELECT `+treasuryHeldBack(reading, maximumFeeSun, feeLimitSun)+`
+	if err := tx.Raw(`SELECT `+treasuryHeldBack(reading, maximumFeeSun)+`
 		  FROM withdrawals AS candidate WHERE candidate.id = ?`,
 		lease.WithdrawalID).Row().Scan(&heldBack); err != nil {
 		return fmt.Errorf("check the Tron treasury: %w", err)
@@ -114,8 +111,7 @@ func checkTreasury(
 
 // Names why a payout waits: an unclaimed row records nothing on its own. Only assets this reading saw.
 func (s *Store) markTreasuryHeldBack(
-	ctx context.Context, networkIDs []uuid.UUID, reading TreasuryReading,
-	maximumFeeSun *big.Int, feeLimitSun int64,
+	ctx context.Context, networkIDs []uuid.UUID, reading TreasuryReading, maximumFeeSun *big.Int,
 ) error {
 	if err := s.db.WithContext(ctx).Exec(`
 		UPDATE withdrawals AS candidate
@@ -124,7 +120,7 @@ func (s *Store) markTreasuryHeldBack(
 		   AND candidate.chain_asset_id IN ?
 		   AND candidate.status = 'queued'
 		   AND candidate.last_error IS DISTINCT FROM ?
-		   AND `+treasuryHeldBack(reading, maximumFeeSun, feeLimitSun),
+		   AND `+treasuryHeldBack(reading, maximumFeeSun),
 		treasuryHeldBackCode, networkIDs, reading.assetIDs(), treasuryHeldBackCode).Error; err != nil {
 		return fmt.Errorf("record the Tron payouts waiting on the treasury: %w", err)
 	}
@@ -187,15 +183,13 @@ func (w *Worker) readTreasury(ctx context.Context, assets []treasuryAsset) (Trea
 	return reading, errors.Join(failed...)
 }
 
-// A TRC-20 call may burn its fee limit on top of the held ceiling.
+// The held fee covers a TRC-20 call's fee limit and bandwidth, so a token payout needs no more.
 func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
 	if w == nil || w.config.MaximumFeeSun == nil {
 		return nil
 	}
 	fee := new(big.Int).Set(w.config.MaximumFeeSun)
-	ceiling := treasurycustody.PayoutCeiling{
-		Fee: fee, TokenFee: new(big.Int).Add(fee, big.NewInt(w.config.FeeLimitSun)), LedgerFee: fee,
-	}
+	ceiling := treasurycustody.PayoutCeiling{Fee: fee, TokenFee: fee, LedgerFee: fee}
 	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
 	for _, networkID := range w.config.NetworkIDs {
 		ceilings[networkID] = ceiling

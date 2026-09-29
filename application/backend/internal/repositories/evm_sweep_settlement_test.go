@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -331,15 +332,103 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 	}
 }
 
-// The guard raises plain 23514, so Go classifies it by message; this keeps the two agreeing.
-func TestEVMSweepSettlementRefusesAFeeAboveTheHold(t *testing.T) {
-	fixture, prepared := seedBroadcastSweep(t)
+// Past its hold a leg settles at the chain's fee and names the excess at the deposit wallet; run as the lane's role.
+func TestAnEVMSweepFeePastItsHoldSettlesAndNamesTheOverrun(t *testing.T) {
+	fixture, prepared := seedBroadcastSweepChargedPastItsHold(t)
 
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := evmsweep.NewExecutionStore(runtime, sweepPolicySet(t, fixture.asset), fixture.resolver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := store.SettleNextCanonicalSweep(
+			t.Context(), sweepSettlementWorker, []uuid.UUID{fixture.asset.BlockchainID})
+		if err != nil || !result.Settled || !result.ItemSettled {
+			t.Fatalf("settle = %+v, %v; want the leg and its item settled at the chain's fee", result, err)
+		}
+	})
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM evm_sweep_fee_reservations WHERE id = ? AND status = 'consumed'
+	`, fixture.reservation.ID); got != 1 {
+		t.Fatal("the hold was not consumed by the fee the chain charged")
+	}
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*)
+		  FROM treasury_incidents AS incident
+		  JOIN chain_transactions AS spent ON spent.id = incident.chain_transaction_id
+		  JOIN evm_sweep_fee_settlements AS settlement ON settlement.fee_reservation_id = ?
+		 WHERE spent.tx_hash = ? AND incident.kind = 'fee_hold_overrun'
+		   AND incident.wallet_id = ? AND incident.chain_asset_id = ?
+		   AND incident.amount = ?::numeric - settlement.amount
+	`, fixture.reservation.ID, prepared.TxHash, *fixture.wallet.WalletID, fixture.asset.NativeAssetID,
+		fixture.reservation.Amount.String()); got != 1 {
+		t.Fatal("no incident names the one wei past the hold at the deposit wallet that paid it")
+	}
+}
+
+// Past the hold only beside the incident naming exactly this leg's excess; Go classifies the refusal by its message.
+func TestTheSchemaChargesASweepFeePastItsHoldOnlyBesideItsIncident(t *testing.T) {
+	fixture, prepared := seedBroadcastSweepChargedPastItsHold(t)
+	var charge struct {
+		PostingID     uuid.UUID `gorm:"column:posting_id"`
+		TransactionID uuid.UUID `gorm:"column:transaction_id"`
+		Amount        string    `gorm:"column:amount"`
+		Excess        string    `gorm:"column:excess"`
+	}
+	if err := fixture.db.Raw(`
+		SELECT posting.id AS posting_id, event.chain_transaction_id AS transaction_id,
+		       posting.amount::text AS amount, (hold.amount - posting.amount)::text AS excess
+		  FROM project_asset_postings AS posting
+		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
+		  JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		  JOIN evm_sweep_fee_reservations AS hold ON hold.id = ?
+		 WHERE event.tx_id = ? AND posting.role = 'network_fee'`,
+		fixture.reservation.ID, prepared.TxHash).Scan(&charge).Error; err != nil ||
+		charge.PostingID == uuid.Nil || !strings.HasPrefix(charge.Excess, "-") {
+		t.Fatalf("load the fee posting past its hold: %+v, %v", charge, err)
+	}
+	// The incident and the charge share a transaction, so a refused charge takes its incident with it.
+	charged := func(excess string) error {
+		return fixture.db.Transaction(func(tx *gorm.DB) error {
+			if excess != "" {
+				if err := tx.Exec(`
+					INSERT INTO treasury_incidents (
+						blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind
+					) VALUES (?, ?, ?, ?, ?::numeric, 'fee_hold_overrun')`,
+					fixture.asset.BlockchainID, charge.TransactionID, *fixture.wallet.WalletID,
+					fixture.asset.NativeAssetID, excess).Error; err != nil {
+					t.Fatalf("raise the incident: %v", err)
+				}
+			}
+			return tx.Exec(`
+				INSERT INTO evm_sweep_fee_settlements (
+					id, fee_reservation_id, evm_sweep_leg_execution_id, project_asset_posting_id, blockchain_id,
+					amount, settled_by, settled_at, created_at
+				) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?::numeric, 'schema-test', now(), now())`,
+				fixture.reservation.ID, prepared.ExecutionID, charge.PostingID, fixture.asset.BlockchainID,
+				charge.Amount).Error
+		})
+	}
+
+	testutil.RequireRefusal(t, charged(""), "23514", sweepFeeSettlementCeilingMessage,
+		"charge a fee past its hold that no incident names")
+	testutil.RequireRefusal(t, charged(charge.Excess+"1"), "23514", sweepFeeSettlementCeilingMessage,
+		"charge a fee past its hold beside an incident naming another excess")
+	if err := charged(charge.Excess); err != nil {
+		t.Fatalf("charge the fee beside the incident naming its excess %s: %v", charge.Excess, err)
+	}
+}
+
+const sweepFeeSettlementCeilingMessage = "EVM sweep fee settlements exceed their reserved maximum"
+
+// A broadcast native sweep whose confirmed fee is one wei past its hold.
+func seedBroadcastSweepChargedPastItsHold(t *testing.T) (preparedFixture, evmsweep.PreparedSweepAttempt) {
+	t.Helper()
+	fixture, prepared := seedBroadcastSweep(t)
 	overrun := new(big.Int).Add(fixture.plan.MaximumFeeAtomic.Coefficient(), big.NewInt(1))
 	writeSweepCanonicalTransfer(
 		t, fixture, prepared.TxHash, "500000000000000000", overrun.String(),
 	)
-
 	advanceConfirmationCheckpoint(
 		t, fixture.db, fixture.checkpoint.ID,
 		fixture.block.Position+2, fixture.block.Position+2,
@@ -355,15 +444,7 @@ func TestEVMSweepSettlementRefusesAFeeAboveTheHold(t *testing.T) {
 	); err != nil {
 		t.Fatalf("confirm the sweep transfer: %v", err)
 	}
-
-	if _, err := settleSweepOnce(t, fixture); !errors.Is(err, evmsweep.ErrSweepFeeExceedsHold) {
-		t.Fatalf("settling a fee one wei above the hold returned %v, want ErrSweepFeeExceedsHold", err)
-	}
-	if got := sweepScalar(t, fixture.db, `
-		SELECT count(*) FROM evm_sweep_fee_reservations WHERE id = ? AND status = 'consumed'
-	`, fixture.reservation.ID); got != 0 {
-		t.Fatal("the hold was consumed by a fee it could not cover")
-	}
+	return fixture, prepared
 }
 
 func TestEVMSweepSettlementLinkRejectsForeignEvidence(t *testing.T) {

@@ -174,7 +174,7 @@ func requeueStranded(
 	if requeued.RowsAffected != 1 {
 		return ErrStateConflict
 	}
-	return nil
+	return outbound.SupersedeByProof(tx, candidate.WithdrawalID, owner, reason)
 }
 
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {

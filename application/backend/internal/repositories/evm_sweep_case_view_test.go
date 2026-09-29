@@ -106,9 +106,9 @@ func TestTheSweepCaseViewListsEachCaseInAttentionWithNoAddress(t *testing.T) {
 		lastCode string
 	}{
 		"its reconciliation ran out of attempts": {
-			arrange:  escalateSweepByUnansweredLookups,
+			arrange:  escalateSweepByRefusedResends,
 			reason:   "reconciliation_attempts_exhausted",
-			lastCode: "reconciliation_lookup_failed",
+			lastCode: "reconciliation_send_ambiguous",
 		},
 		"no block takes it at its fee": {
 			arrange: func(t *testing.T, fixture preparedFixture, prepared evmsweep.PreparedSweepAttempt) {
@@ -186,7 +186,7 @@ func TestTheSweepCaseViewLeavesOutCasesNoPersonNeeds(t *testing.T) {
 	})
 	t.Run("resolved by its own landing", func(t *testing.T) {
 		fixture, prepared := driveSweepToReconciliation(t)
-		escalateSweepByUnansweredLookups(t, fixture, prepared)
+		escalateSweepByRefusedResends(t, fixture, prepared)
 		seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
 		reconcileAsRuntime(t, fixture, &recoveryNode{pending: prepared.Nonce + 1})
 		if state := loadRecoveredSweep(t, fixture, prepared); state.CaseStatus != "resolved" || state.Attention == nil {

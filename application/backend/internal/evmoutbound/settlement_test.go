@@ -164,6 +164,17 @@ func seedCanonicalSettlementFixture(
 	sender string,
 ) canonicalSettlementFixture {
 	t.Helper()
+	return seedCanonicalSettlementFixtureCharging(
+		t, state, succeeded, includeTransfer, includeFee, sender, settlementFeeAmount, settlementFeeAtomic)
+}
+
+func seedCanonicalSettlementFixtureCharging(
+	t *testing.T,
+	state models.ChainTransactionState,
+	succeeded, includeTransfer, includeFee bool,
+	sender, feeAmount, feeAtomic string,
+) canonicalSettlementFixture {
+	t.Helper()
 	broadcast := seedBroadcastFixture(t)
 	if err := broadcast.store.AcceptBroadcast(t.Context(), broadcast.prepared, broadcast.prepared.TxHash); err != nil {
 		t.Fatalf("accept settlement fixture broadcast: %v", err)
@@ -193,7 +204,7 @@ func seedCanonicalSettlementFixture(
 	}
 	createModel(t, broadcast.db, &block)
 
-	fee := testutil.MustParseExactAmount(settlementFeeAmount)
+	fee := testutil.MustParseExactAmount(feeAmount)
 	current, remaining := int64(0), int64(1)
 	progress := int16(0)
 	processed := position - 1
@@ -212,12 +223,12 @@ func seedCanonicalSettlementFixture(
 		CurrentConfirmationCount: &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: &position, ProcessedPosition: &processed,
 		ConfirmationCalculatedAt: now, ScannerStale: false,
-		Fee: &fee, RawFee: stringPointer(settlementFeeAtomic), SenderAddress: stringPointer(sender),
+		Fee: &fee, RawFee: stringPointer(feeAtomic), SenderAddress: stringPointer(sender),
 		RecipientAddress: &recipient, ConfirmedAt: confirmedAt,
 		Metadata: datatypes.JSON([]byte(`{"source":"node_receipt"}`)), CreatedAt: now, UpdatedAt: now,
 	}
 	createModel(t, broadcast.db, &transaction)
-	seedCanonicalSettlementEvents(t, broadcast, transaction, block, finality, includeTransfer, includeFee, now)
+	seedCanonicalSettlementEvents(t, broadcast, transaction, block, finality, includeTransfer, includeFee, now, feeAtomic)
 	return canonicalSettlementFixture{broadcast: broadcast, transaction: transaction, block: block}
 }
 
@@ -245,6 +256,7 @@ func seedCanonicalSettlementEvents(
 	finality models.ChainFinality,
 	includeTransfer, includeFee bool,
 	now time.Time,
+	feeAtomic string,
 ) {
 	t.Helper()
 	if includeTransfer {
@@ -290,12 +302,12 @@ func seedCanonicalSettlementEvents(
 			EventTime: &now, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 		}
 		createModel(t, broadcast.db, &event)
-		fee := testutil.MustParseExactAmount(settlementFeeAmount)
+		fee := *transaction.Fee
 		effect := models.ChainEffect{
 			ID: uuid.New(), BlockchainID: transaction.BlockchainID, EventID: event.ID,
 			EffectKey: "payer:" + testSignerAddress, EffectIndex: 0,
 			ChainAssetID: canonicalSettlementFeeAssetID(t, broadcast.db, broadcast.prepared.WithdrawalID),
-			Address:      testSignerAddress, Amount: fee.Neg(), RawAmount: "-" + settlementFeeAtomic,
+			Address:      testSignerAddress, Amount: fee.Neg(), RawAmount: "-" + feeAtomic,
 			Kind: models.ChainEffectKindFee, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now,
 		}
 		createModel(t, broadcast.db, &effect)

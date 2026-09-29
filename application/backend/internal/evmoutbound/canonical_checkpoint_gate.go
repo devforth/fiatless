@@ -198,7 +198,7 @@ func lockCanonicalSendAdmission(
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
 		   AND asset_state.withdraw_enabled
-		   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
+		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = configured_chain.native_coin_id
@@ -210,7 +210,7 @@ func lockCanonicalSendAdmission(
 		   AND native_state.blockchain_id = native_asset.blockchain_id
 		   AND native_state.state = 'active'
 		   AND native_state.withdraw_enabled
-		   AND native_state.allowlist_revision = withdrawal.allowlist_revision
+		   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN withdrawal_reservations AS principal
 		    ON principal.id = ?
 		   AND principal.reservation_token = ?
@@ -254,8 +254,8 @@ func lockCanonicalSendAdmission(
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL
-		   AND withdrawal.allowlist_revision = ?
-		   AND withdrawal.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "clock_timestamp()")+`
+		   AND withdrawal.allowlist_revision <= ?
+		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "clock_timestamp()")+`
 		   AND (
 		       configured_chain.code IN ('ethereum', 'bsc') OR
 		       (configured_chain.code = 'evm-' || runtime.reference AND

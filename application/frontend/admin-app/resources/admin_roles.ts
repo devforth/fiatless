@@ -17,6 +17,12 @@ import {
 import { amplification, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 
+// Migration 19's placeholder rows carry this label and nothing else does: the boot fill (seedRoles.ts) takes only those.
+export const SEED_PLACEHOLDER_LABEL =
+  "Seeded at version 19 from an existing account; the console fills the permissions on boot";
+// What a placeholder becomes once an administrator saves it.
+export const RETIRED_PLACEHOLDER_LABEL = "Seeded at version 19 from an existing account";
+
 let permissionCatalog: CatalogSection[] = [];
 
 export function setPermissionCatalog(catalog: CatalogSection[]): void {
@@ -214,6 +220,8 @@ const resource = {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
+        // A saved placeholder is the administrator's: the boot fill must never touch it again.
+        if ((updates.label ?? oldRecord.label) === SEED_PLACEHOLDER_LABEL) updates.label = RETIRED_PLACEHOLDER_LABEL;
         if (updates.permissions !== undefined) {
           const validated = validateGrants(adminforth, updates.permissions, adminUser);
           if (!validated.ok) return validated;

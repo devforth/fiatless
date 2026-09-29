@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
 
@@ -257,6 +258,9 @@ func (s *Store) ClaimPlanningForNetworks(
 		if err := s.finalizeOneExhaustedPlanningSession(tx, allowed); err != nil {
 			return err
 		}
+		if err := s.finalizeOneSupersededSession(tx, allowed); err != nil {
+			return err
+		}
 		authoritativeDrift, err := s.finalizeOneAuthoritativeDriftSession(tx, allowed)
 		if err != nil {
 			return err
@@ -398,6 +402,90 @@ func (s *Store) finalizeOneExhaustedPlanningSession(tx *gorm.DB, networkIDs []uu
 		return nil
 	}
 	return failPlanningSession(tx, row.SessionID, planningAttemptsLimitCode)
+}
+
+// Fails an unplanned session (it holds no fee) whose policy neither this replica nor the console's row still has.
+func (s *Store) finalizeOneSupersededSession(tx *gorm.DB, networkIDs []uuid.UUID) error {
+	current, err := s.currentPolicyDigests(tx, networkIDs)
+	if err != nil {
+		return err
+	}
+	var row struct {
+		SessionID uuid.UUID `gorm:"column:session_id"`
+	}
+	result := tx.Raw(`
+		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
+		SELECT session.id AS session_id
+		  FROM evm_sweep_sessions AS session
+		  -- Without the console's row a replica cannot tell an old policy from another replica's.
+		  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = session.chain_asset_id
+		  JOIN chain_assets AS asset
+		    ON asset.id = session.chain_asset_id AND asset.blockchain_id = session.blockchain_id
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = session.blockchain_id
+		 CROSS JOIN db_time
+		 WHERE session.blockchain_id IN ?
+		   AND (runtime.namespace, runtime.reference, asset.asset_key) IN ?
+		   AND session.sweep_policy_digest NOT IN ?
+		   AND (
+		       session.status = 'queued' OR
+		       (session.status = 'planning' AND session.lease_expires_at <= db_time.now)
+		   )
+		 ORDER BY session.created_at, session.id
+		 FOR UPDATE OF session SKIP LOCKED
+		 LIMIT 1
+	`, networkIDs, s.policies.keyTuples(), current).Scan(&row)
+	if result.Error != nil {
+		return fmt.Errorf("select superseded EVM sweep session: %w", result.Error)
+	}
+	if result.RowsAffected == 0 || row.SessionID == uuid.Nil {
+		return nil
+	}
+	return failPlanningSession(tx, row.SessionID, planningPolicyDriftCode)
+}
+
+// This replica's digests, and each one as it would read with the console's current amounts for its asset.
+func (s *Store) currentPolicyDigests(tx *gorm.DB, networkIDs []uuid.UUID) ([]string, error) {
+	current, err := s.policies.digests()
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Namespace string `gorm:"column:namespace"`
+		Reference string `gorm:"column:reference"`
+		AssetKey  string `gorm:"column:asset_key"`
+		Minimum   string `gorm:"column:minimum_sweep_amount"`
+		Retain    string `gorm:"column:retain_amount"`
+	}
+	if err := tx.Raw(`
+		SELECT runtime.namespace, runtime.reference, asset.asset_key,
+		       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
+		       policy.retain_amount::text AS retain_amount
+		  FROM chain_sweep_policies AS policy
+		  JOIN chain_assets AS asset
+		    ON asset.id = policy.chain_asset_id AND asset.blockchain_id = policy.blockchain_id
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = policy.blockchain_id
+		 WHERE policy.blockchain_id IN ?
+	`, networkIDs).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the console's sweep policies: %w", err)
+	}
+	for _, row := range rows {
+		policy, ok := s.policies.entries[policyKey{
+			namespace: row.Namespace, reference: row.Reference, assetKey: row.AssetKey,
+		}]
+		minimum, minimumErr := ledger.ParseExactAmount(row.Minimum)
+		retain, retainErr := ledger.ParseExactAmount(row.Retain)
+		if !ok || minimumErr != nil || retainErr != nil {
+			continue
+		}
+		// Rendered as composition renders them: numeric::text gives "1.0".
+		policy.MinimumSweepAmount, policy.RetainAmount = minimum.String(), retain.String()
+		digest, err := policy.digest()
+		if err != nil {
+			return nil, err
+		}
+		current = append(current, digest)
+	}
+	return current, nil
 }
 
 func (s *Store) finalizeOneAuthoritativeDriftSession(
@@ -807,6 +895,11 @@ func lockPlanningAuthority(
 }
 
 func (s *Store) lockPlanningPolicy(tx *gorm.DB, session planningSessionRow) error {
+	return s.lockSweepPolicy(tx, session, true)
+}
+
+// sameDigest false admits a session planned under an earlier policy, for work whose amounts are already fixed.
+func (s *Store) lockSweepPolicy(tx *gorm.DB, session planningSessionRow, sameDigest bool) error {
 	row, profile, err := lockPlanningAuthority(tx, session)
 	if err != nil {
 		return err
@@ -823,7 +916,7 @@ func (s *Store) lockPlanningPolicy(tx *gorm.DB, session planningSessionRow) erro
 	if err != nil {
 		return err
 	}
-	if digest != session.SweepPolicyDigest {
+	if sameDigest && digest != session.SweepPolicyDigest {
 		return ErrPolicyUnavailable
 	}
 	return nil

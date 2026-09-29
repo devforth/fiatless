@@ -224,16 +224,23 @@ func runSweepLaneTask(t *testing.T, worker *evmsweep.SweepWorker, name string) {
 	t.Fatalf("the EVM sweep lane schedules no %s task", name)
 }
 
-// escalateByUnansweredLookups spends the case's whole budget on a node that never answers.
-func escalateSweepByUnansweredLookups(t *testing.T, fixture preparedFixture, prepared evmsweep.PreparedSweepAttempt) {
+// escalateSweepByRefusedResends spends the case's whole budget on resends the node refuses.
+func escalateSweepByRefusedResends(t *testing.T, fixture preparedFixture, prepared evmsweep.PreparedSweepAttempt) {
 	t.Helper()
-	worker := newRecoveryWorker(t, fixture.db, fixture,
-		&recoveryNode{lookupErr: errors.New("provider down")})
 	for tick := 0; tick < 60; tick++ {
 		if sweepReconciliationState(t, fixture.db, prepared).CaseStatus == "operator_attention" {
 			return
 		}
-		runSweepLaneTask(t, worker, "canonical-evm-sweep-reconciliation")
+		authorization := authorizeSweepRebroadcastForTest(t, fixture)
+		if _, err := fixture.store.RebroadcastSweepReconciliation(
+			t.Context(), authorization, 30*time.Second, time.Second, recoveryRetryDelay,
+			func(context.Context, uuid.UUID, string) (uint64, error) { return authorization.Nonce, nil },
+			func(context.Context, evmsweep.SweepRebroadcastRequest) (string, error) {
+				return "", errors.New("node refused the transaction")
+			},
+		); err != nil && !errors.Is(err, evmsweep.ErrSweepReconciliationEscalated) {
+			t.Fatalf("refused resend %d: %v", tick, err)
+		}
 		time.Sleep(recoveryRetryDelay + 5*time.Millisecond)
 	}
 	t.Fatalf("the case never escalated: %+v", sweepReconciliationState(t, fixture.db, prepared))
@@ -273,7 +280,7 @@ func loadRecoveredSweep(t *testing.T, fixture preparedFixture, prepared evmsweep
 
 func TestAnEscalatedEVMSweepCaseAdoptsItsLandedTransaction(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
-	escalateSweepByUnansweredLookups(t, fixture, prepared)
+	escalateSweepByRefusedResends(t, fixture, prepared)
 	before := loadRecoveredSweep(t, fixture, prepared)
 
 	seedSweepCanonicalTransaction(t, fixture, prepared.TxHash, "detected")
@@ -340,7 +347,7 @@ func TestAnEscalatedEVMSweepCaseIgnoresARevertedOrForeignLanding(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/escalated=%t", name, escalated), func(t *testing.T) {
 				fixture, prepared := driveSweepToReconciliation(t)
 				if escalated {
-					escalateSweepByUnansweredLookups(t, fixture, prepared)
+					escalateSweepByRefusedResends(t, fixture, prepared)
 				}
 				land(t, fixture, prepared)
 				runSweepLaneTask(t, newRecoveryWorker(t, fixture.db, fixture, &recoveryNode{}),

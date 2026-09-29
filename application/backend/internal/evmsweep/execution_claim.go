@@ -166,19 +166,16 @@ func (s *ExecutionStore) ClaimPreparation(
 		leaseDuration > maxExecutionLeaseDuration {
 		return nil, errors.New("invalid EVM sweep preparation claim")
 	}
-	policyDigests, err := s.policies.digests()
-	if err != nil {
-		return nil, err
-	}
+	policyKeys := s.policies.keyTuples()
 	// No policy yet: nothing this replica may prepare.
-	if len(policyDigests) == 0 {
+	if len(policyKeys) == 0 {
 		return nil, ErrNoPreparation
 	}
 
 	var lease PreparationLease
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		locator, found, err := findPreparationCandidate(
-			tx, allowed, policyDigests,
+			tx, allowed, policyKeys,
 		)
 		if err != nil || !found {
 			if err != nil {
@@ -244,19 +241,23 @@ func (s *ExecutionStore) ClaimPreparation(
 func findPreparationCandidate(
 	tx *gorm.DB,
 	networkIDs []uuid.UUID,
-	policyDigests []string,
+	policyKeys [][]any,
 ) (preparationCandidateLocator, bool, error) {
 	var locator preparationCandidateLocator
 	result := tx.Raw(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		SELECT item.id AS item_id, session.id AS session_id
 		  FROM evm_sweep_sessions AS session
+		  JOIN chain_assets AS asset
+		    ON asset.id = session.chain_asset_id AND asset.blockchain_id = session.blockchain_id
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = session.blockchain_id
 		  JOIN evm_sweep_items AS item ON item.session_id = session.id
 		  JOIN evm_sweep_fee_reservations AS reservation
 		    ON reservation.evm_sweep_item_id = item.id
 		 CROSS JOIN db_time
 		 WHERE session.blockchain_id IN ?
-		   AND session.sweep_policy_digest IN ?
+		   -- The asset's policy, not the session's digest: a plan reserved before a policy change still finishes.
+		   AND (runtime.namespace, runtime.reference, asset.asset_key) IN ?
 		   AND session.status = 'planned'
 		   AND item.status = 'reserved'
 		   AND reservation.status = 'active'
@@ -351,7 +352,7 @@ func findPreparationCandidate(
 		       reservation.created_at,
 		       item.id
 		 LIMIT 1
-	`, networkIDs, policyDigests).Scan(&locator)
+	`, networkIDs, policyKeys).Scan(&locator)
 	if result.Error != nil {
 		return preparationCandidateLocator{}, false,
 			fmt.Errorf("select EVM sweep preparation candidate: %w", result.Error)
@@ -429,7 +430,7 @@ func lockExecutionAuthority(
 	if err != nil {
 		return AssetPolicy{}, err
 	}
-	policy, digest, err := policies.resolve(
+	policy, _, err := policies.resolve(
 		profile.Namespace,
 		authority.Reference,
 		authority.AssetKey,
@@ -440,10 +441,7 @@ func lockExecutionAuthority(
 		// This replica cannot resolve the policy at all: retryable elsewhere.
 		return AssetPolicy{}, ErrPolicyUnavailable
 	}
-	if digest != session.SweepPolicyDigest {
-		// Policy changed since planning: a conflict, not retryable, or every retry burns an attempt.
-		return AssetPolicy{}, ErrExecutionConflict
-	}
+	// No digest check: the amounts were fixed at reservation; only the freshness limits are read from it.
 	if err := lockPlanningCheckpoint(tx, planning); err != nil {
 		return AssetPolicy{}, err
 	}

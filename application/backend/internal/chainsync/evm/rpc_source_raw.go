@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -112,41 +113,79 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 }
 
 // Falls back to per-transaction receipts only when the method is missing, not failing.
-func (s *RPCSource) blockReceipts(ctx context.Context, position uint64, block blockRead) ([]*types.Receipt, error) {
+func (s *RPCSource) blockReceipts(
+	ctx context.Context, position uint64, block blockRead,
+) ([]*types.Receipt, []rollupReceiptFields, error) {
 	raw, ok := s.rpc.(RawRPC)
 	if ok && !s.blockReceiptsDisabled() {
-		receipts, err := s.readBlockReceipts(ctx, raw, position, block)
+		receipts, rollup, err := s.readBlockReceipts(ctx, raw, position, block)
 		switch {
 		case err == nil:
-			return receipts, nil
+			return receipts, rollup, nil
 		case isUnsupportedMethod(err):
 			s.disableBlockReceipts(err)
 		default:
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	return s.receiptsOneByOne(ctx, block.transactions)
 }
 
-func (s *RPCSource) readBlockReceipts(ctx context.Context, raw RawRPC, position uint64, block blockRead) ([]*types.Receipt, error) {
+func (s *RPCSource) readBlockReceipts(
+	ctx context.Context, raw RawRPC, position uint64, block blockRead,
+) ([]*types.Receipt, []rollupReceiptFields, error) {
 	var payload json.RawMessage
 	// By hash, never number: a load-balanced provider can pair one fork's block with another's receipts.
 	if err := raw.CallContext(ctx, &payload, "eth_getBlockReceipts", block.hash); err != nil {
-		return nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
+		return nil, nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
 	}
 	var receipts []*types.Receipt
 	if err := decodeResult(payload, &receipts); err != nil {
-		return nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
+		return nil, nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
 	}
 	if len(receipts) != len(block.transactions) {
-		return nil, fmt.Errorf("node returned %d receipts for %d transactions", len(receipts), len(block.transactions))
+		return nil, nil, fmt.Errorf("node returned %d receipts for %d transactions", len(receipts), len(block.transactions))
 	}
 	for index, receipt := range receipts {
 		if receipt != nil && receipt.TxHash != block.transactions[index].Hash {
-			return nil, fmt.Errorf("receipt %d is for transaction %s, block has %s", index, receipt.TxHash.Hex(), block.transactions[index].Hash.Hex())
+			return nil, nil, fmt.Errorf("receipt %d is for transaction %s, block has %s", index, receipt.TxHash.Hex(), block.transactions[index].Hash.Hex())
 		}
 	}
-	return receipts, nil
+	rollup := make([]rollupReceiptFields, len(receipts))
+	if len(receipts) > 0 {
+		if err := json.Unmarshal(payload, &rollup); err != nil {
+			return nil, nil, fmt.Errorf("eth_getBlockReceipts rollup fees: %w", err)
+		}
+	}
+	return receipts, rollup, nil
+}
+
+// Raw when the node speaks it, so an OP-stack receipt keeps its l1Fee.
+func (s *RPCSource) transactionReceipt(
+	ctx context.Context, hash common.Hash,
+) (*types.Receipt, rollupReceiptFields, error) {
+	raw, ok := s.rpc.(RawRPC)
+	if !ok {
+		receipt, err := s.rpc.TransactionReceipt(ctx, hash)
+		return receipt, rollupReceiptFields{}, err
+	}
+	var payload json.RawMessage
+	if err := raw.CallContext(ctx, &payload, "eth_getTransactionReceipt", hash); err != nil {
+		return nil, rollupReceiptFields{}, err
+	}
+	var receipt *types.Receipt
+	if err := decodeResult(payload, &receipt); err != nil {
+		return nil, rollupReceiptFields{}, err
+	}
+	if receipt == nil {
+		// As ethclient answers a null receipt.
+		return nil, rollupReceiptFields{}, ethereum.NotFound
+	}
+	var rollup rollupReceiptFields
+	if err := json.Unmarshal(payload, &rollup); err != nil {
+		return nil, rollupReceiptFields{}, fmt.Errorf("receipt rollup fees: %w", err)
+	}
+	return receipt, rollup, nil
 }
 
 func (s *RPCSource) blockReceiptsDisabled() bool {
@@ -166,8 +205,11 @@ func (s *RPCSource) disableBlockReceipts(cause error) {
 		"chain_id", s.chainID.String(), "cause", cause.Error())
 }
 
-func (s *RPCSource) receiptsOneByOne(ctx context.Context, transactions []nodeTransaction) ([]*types.Receipt, error) {
+func (s *RPCSource) receiptsOneByOne(
+	ctx context.Context, transactions []nodeTransaction,
+) ([]*types.Receipt, []rollupReceiptFields, error) {
 	receipts := make([]*types.Receipt, len(transactions))
+	rollup := make([]rollupReceiptFields, len(transactions))
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -187,7 +229,7 @@ func (s *RPCSource) receiptsOneByOne(ctx context.Context, transactions []nodeTra
 		go func(index int) {
 			defer group.Done()
 			defer func() { <-slots }()
-			receipt, err := s.rpc.TransactionReceipt(workCtx, transactions[index].Hash)
+			receipt, fields, err := s.transactionReceipt(workCtx, transactions[index].Hash)
 			if err != nil {
 				mu.Lock()
 				if firstErr == nil {
@@ -197,17 +239,17 @@ func (s *RPCSource) receiptsOneByOne(ctx context.Context, transactions []nodeTra
 				cancel()
 				return
 			}
-			receipts[index] = receipt
+			receipts[index], rollup[index] = receipt, fields
 		}(index)
 	}
 	group.Wait()
 	if firstErr != nil {
-		return nil, fmt.Errorf("transaction %d receipt: %w", firstIdx, firstErr)
+		return nil, nil, fmt.Errorf("transaction %d receipt: %w", firstIdx, firstErr)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return receipts, nil
+	return receipts, rollup, nil
 }
 
 // Some hosted providers answer an unsupported method with a string result.

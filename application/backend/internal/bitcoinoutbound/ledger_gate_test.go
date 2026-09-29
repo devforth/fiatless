@@ -268,11 +268,12 @@ func TestThePayoutCeilingPricesCoinsAsTheGateDoes(t *testing.T) {
 	ceilings := (&Worker{
 		config:      WorkerConfig{NetworkIDs: []uuid.UUID{networkID}},
 		fees:        &PolicyFeeSource{policy: bitcoinutxo.FeeRatePolicy{MaximumSatPerVByte: 500}},
-		inputVBytes: 68,
+		inputVBytes: 68, changeVBytes: 31, changeDust: 294,
 	}).PayoutCeilings()
 	ceiling, ok := ceilings[networkID]
 	if !ok || len(ceilings) != 1 || ceiling.SatPerVByte != 500 || ceiling.InputVBytes != 68 ||
-		ceiling.FixedVBytes != fixedVBytes || ceiling.MaxInputs != maxSelectedInputs || fixedVBytes <= 0 {
+		ceiling.FixedVBytes != fixedVBytes || ceiling.MaxInputs != maxSelectedInputs || fixedVBytes <= 0 ||
+		ceiling.ChangeVBytes != 31 || ceiling.ChangeDust != 294 {
 		t.Fatalf("ceilings = %+v, want the ceiling rate and the gate's own sizes", ceilings)
 	}
 	if (*Worker)(nil).PayoutCeilings() != nil {

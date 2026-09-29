@@ -25,8 +25,11 @@ func TestPayableIsWhatTheGatesAdmit(t *testing.T) {
 		Fee: big.NewInt(10_000_000), TokenFee: big.NewInt(25_000_000), LedgerFee: big.NewInt(10_000_000),
 	}
 	evm := &PayoutCeiling{Fee: big.NewInt(1_000_000_000_000_000), TokenFee: big.NewInt(1_000_000_000_000_000),
-		LedgerFee: big.NewInt(1)}
-	bitcoin := &PayoutCeiling{SatPerVByte: 10, FixedVBytes: 53, InputVBytes: 68, MaxInputs: 2}
+		LedgerFee: big.NewInt(1_000_000_000_000_000)}
+	// A P2WPKH treasury: its change output, and the dust below which change goes to the miner.
+	bitcoin := &PayoutCeiling{
+		SatPerVByte: 10, FixedVBytes: 53, InputVBytes: 68, MaxInputs: 2, ChangeVBytes: 31, ChangeDust: 294,
+	}
 
 	for _, test := range []struct {
 		name string
@@ -86,18 +89,33 @@ func TestPayableIsWhatTheGatesAdmit(t *testing.T) {
 			Namespace: "eip155", Payable: true, Native: true, NativeDecimals: 18, Ceiling: evm,
 			Ledger: amount("1"),
 		}, "0"},
-		{"ETH: the ledger holds one wei", PayableInputs{
+		{"ETH: the ledger holds the fee ceiling", PayableInputs{
 			Namespace: "eip155", Payable: true, Native: true, NativeDecimals: 18, Ceiling: evm,
 			Ledger: amount("0.3"), NativeTreasury: pointer("5"),
-		}, "0.299999999999999999"},
+		}, "0.299"},
+		{"an ERC-20 payout waits until the ETH ledger covers the fee ceiling", PayableInputs{
+			Namespace: "eip155", Payable: true, NativeDecimals: 18, Ceiling: evm,
+			Ledger: amount("100"), NativeLedger: amount("0.000999999999999999"), Treasury: pointer("100"),
+			NativeTreasury: pointer("5"),
+		}, "0"},
+		{"an ERC-20 payout with the ETH ledger at the fee ceiling", PayableInputs{
+			Namespace: "eip155", Payable: true, NativeDecimals: 18, Ceiling: evm,
+			Ledger: amount("100"), NativeLedger: amount("0.001"), Treasury: pointer("100"),
+			NativeTreasury: pointer("5"),
+		}, "100"},
 		{"Bitcoin: the best prefix of coins net of its fee at the ceiling rate", PayableInputs{
 			Namespace: "bip122", Payable: true, Native: true, NativeDecimals: 8, Ceiling: bitcoin,
 			Ledger: amount("1"), Coins: []int64{100_000, 50_000, 40_000},
 		}, "0.0014811"},
-		{"Bitcoin: a ledger below the coins", PayableInputs{
+		// One coin: 100_000 sat less 10 * (53 + 68 + 31) and the 294 of dust.
+		{"Bitcoin: a ledger below the coins holds the fee with change", PayableInputs{
 			Namespace: "bip122", Payable: true, Native: true, NativeDecimals: 8, Ceiling: bitcoin,
 			Ledger: amount("0.001"), Coins: []int64{100_000, 50_000, 40_000},
-		}, "0.001"},
+		}, "0.00098186"},
+		{"Bitcoin: a ledger short of every fee pays nothing", PayableInputs{
+			Namespace: "bip122", Payable: true, Native: true, NativeDecimals: 8, Ceiling: bitcoin,
+			Ledger: amount("0.00001814"), Coins: []int64{100_000, 50_000, 40_000},
+		}, "0"},
 		{"no payout lane", PayableInputs{
 			Namespace: "tron", Payable: true, Native: true, NativeDecimals: 6,
 			Ledger: amount("5"), NativeTreasury: pointer("5"),

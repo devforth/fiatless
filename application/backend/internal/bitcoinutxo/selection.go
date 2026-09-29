@@ -238,6 +238,17 @@ func sortedDistinctCandidates(candidates []Candidate) ([]Candidate, error) {
 var ErrNotWorthSweeping = errors.New(
 	"bitcoin consolidation: the coins do not justify their own fee")
 
+// A coin worth no more than its own input fee only shrinks the sweep, so dust cannot crowd out real coins.
+func worthSpending(coins []Candidate, feeRateSatPerVByte int64) []Candidate {
+	kept := make([]Candidate, 0, len(coins))
+	for _, coin := range coins {
+		if coin.AmountSat > feeRateSatPerVByte*int64(txsize.InputVBytes(coin.ScriptPubKey)) {
+			kept = append(kept, coin)
+		}
+	}
+	return kept
+}
+
 // Unlike Select, the fee comes out of the swept total, and there is no change: it would leave coins on a deposit address.
 func Consolidate(
 	coins []Candidate, recipientScript []byte, feeRateSatPerVByte, minimumSweepSat int64,
@@ -287,6 +298,11 @@ func Consolidate(
 		return Selection{}, fmt.Errorf(
 			"%w: %d sat would reach the treasury, below the %d sat dust limit",
 			ErrNotWorthSweeping, treasurySat, dust)
+	}
+	// ck_bitcoin_sweep_intents_fee_below_principal would refuse it; as a wait, a re-price falls back to the old bytes.
+	if feeSat >= treasurySat {
+		return Selection{}, fmt.Errorf(
+			"%w: a %d sat fee to move %d sat", ErrNotWorthSweeping, feeSat, treasurySat)
 	}
 	if treasurySat < minimumSweepSat {
 		return Selection{}, fmt.Errorf(

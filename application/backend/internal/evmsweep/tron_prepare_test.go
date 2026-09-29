@@ -58,7 +58,7 @@ func TestTronRequestCommitsToTheLockedPlan(t *testing.T) {
 	now := time.Now().UTC()
 	reference := tronoutbound.ReferenceBlock{Number: 4242, ID: make([]byte, 32)}
 
-	request, err := tronSweepRequest(authority, resolved, reference, now)
+	request, err := tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, now)
 	if err != nil {
 		t.Fatalf("build a Tron request: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 		erc20Plan: &models.EVMSweepERC20Plan{},
 	}
 	// The TRC-20 builder refuses it for want of leg evidence; the native arm is never reached.
-	_, err := tronSweepRequest(authority, resolved, reference, now)
+	_, err := tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, now)
 	if err == nil || !errors.Is(err, ErrExecutionConflict) ||
 		!strings.Contains(err.Error(), "a TRC-20 sweep leg has no plan or no leg evidence") {
 		t.Fatalf("a TRC-20 plan on the native path gave %v, want the missing-leg conflict", err)
@@ -124,7 +124,7 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 	} {
 		authority, resolved := tronRequestFixture(t)
 		authority.Evidence.nativePlan.Outcome = outcome
-		_, err := tronSweepRequest(authority, resolved, reference, now)
+		_, err := tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, now)
 		if err == nil || !errors.Is(err, ErrExecutionConflict) ||
 			!strings.Contains(err.Error(), "Tron plan has nothing to sign") {
 			t.Fatalf("a %s plan gave %v, want the nothing-to-sign conflict", outcome, err)
@@ -134,7 +134,7 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 	// The builder takes `from` from the signer, so this is the last chance to catch a foreign key.
 	authority, resolved = tronRequestFixture(t)
 	authority.Execution.SourceAddress = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
-	_, err = tronSweepRequest(authority, resolved, reference, now)
+	_, err = tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, now)
 	if !errors.Is(err, ErrCustodyIdentity) {
 		t.Fatalf("a foreign signer gave %v, want ErrCustodyIdentity", err)
 	}
@@ -142,14 +142,14 @@ func TestTronRequestRefusesEverythingItCannotSignHonestly(t *testing.T) {
 	// A destination mismatch is a conflict, not a custody error: the signer still owns the source.
 	authority, resolved = tronRequestFixture(t)
 	authority.Execution.DestinationAddress = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
-	_, err = tronSweepRequest(authority, resolved, reference, now)
+	_, err = tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, now)
 	if err == nil || !errors.Is(err, ErrExecutionConflict) {
 		t.Fatalf("a destination disagreement gave %v, want ErrExecutionConflict", err)
 	}
 
 	// The schema would refuse an epoch timestamp only after signing, rolling the whole transaction back.
 	authority, resolved = tronRequestFixture(t)
-	_, err = tronSweepRequest(authority, resolved, reference, time.Time{})
+	_, err = tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, time.Time{})
 	if err == nil || !errors.Is(err, ErrExecutionSigning) ||
 		!strings.Contains(err.Error(), "Tron sweep signing requires a database timestamp") {
 		t.Fatalf("a zero database clock gave %v, want the unstamped-clock signing refusal", err)

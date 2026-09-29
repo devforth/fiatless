@@ -285,9 +285,10 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 		return ErrSweepWorkerUnwired
 	}
 
+	// EVM charges every failure, node outages included.
 	observationID, err := w.observeForStandard(ctx, network, candidate)
 	if err != nil {
-		return w.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
+		return w.planning.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
 	}
 
 	planningContext, cancelPlanning := context.WithTimeout(ctx, w.observationTimeout)
@@ -316,7 +317,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return w.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
+		return w.planning.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
 	}
 	return nil
 }
@@ -325,13 +326,13 @@ const evmSweepReservationSalt = "evm-sweep-reservation:1"
 
 const sweepItemMaxAttemptsReason = "reservation_attempts_exhausted"
 
-// Every failure counts, node outages included: churn, not loss, since the next round re-enrols the wallet.
-func (w *SweepWorker) chargeSweepItemAttempt(
+// The last attempt skips the item so its session can close: churn, not loss, since the next round re-enrols the wallet.
+func (s *Store) chargeSweepItemAttempt(
 	ctx context.Context,
 	itemID uuid.UUID,
 	cause error,
 ) error {
-	if recordErr := w.planning.chargeItemAttempt(
+	if recordErr := s.chargeItemAttempt(
 		ctx, itemID, sweepItemFailureCode(cause),
 	); recordErr != nil {
 		return errors.Join(cause, recordErr)

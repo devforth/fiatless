@@ -26,6 +26,12 @@ const trc20TransferSelector = "a9059cbb"
 // maxExpirationWindow mirrors Tron's ceiling and ck_tron_transaction_intents_window.
 const maxExpirationWindow = 24 * time.Hour
 
+// The bandwidth Tron bills a transaction: its bytes plus 64 for the result, above the largest this builder signs.
+const (
+	NativeTransferBandwidthBytes = 320
+	TRC20TransferBandwidthBytes  = 400
+)
+
 var (
 	ErrInvalidRequest = errors.New("invalid Tron transaction request")
 	ErrInvalidSigner  = errors.New("invalid Tron transaction signer")

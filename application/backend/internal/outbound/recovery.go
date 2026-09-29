@@ -51,13 +51,13 @@ func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner strin
 	if failed.RowsAffected != 1 {
 		return ErrStateConflict
 	}
-	return nil
+	return SupersedeByProof(tx, withdrawalID, owner, AttemptsExhaustedCode)
 }
 
 // Needs the chain's proof that nothing it signed can pay anyone; the caller releases the holds.
 // ck_withdrawals_prebroadcast refuses a queued row that still carries a hash.
 func RequeueSigning(
-	tx *gorm.DB, withdrawalID uuid.UUID, fence int64, retryDelay time.Duration, reason string,
+	tx *gorm.DB, withdrawalID uuid.UUID, fence int64, retryDelay time.Duration, owner, reason string,
 ) error {
 	requeued := tx.Exec(`
 		UPDATE withdrawals
@@ -75,7 +75,7 @@ func RequeueSigning(
 	if requeued.RowsAffected != 1 {
 		return ErrStateConflict
 	}
-	return nil
+	return SupersedeByProof(tx, withdrawalID, owner, reason)
 }
 
 // Recover may be nil: Bitcoin recovers inside its own sign-and-send.

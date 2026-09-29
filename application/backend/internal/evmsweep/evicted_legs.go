@@ -31,7 +31,7 @@ type broadcastLegCheck struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	WireBytes     []byte    `gorm:"column:wire_bytes"`
 	AnchorHash    string    `gorm:"column:anchor_hash"`
-	// Still in reconciliation, its case escalated on the fee: sent again, never flagged.
+	// Still in reconciliation, its case escalated: sent again, never flagged.
 	Escalated bool `gorm:"column:escalated"`
 }
 
@@ -88,8 +88,8 @@ func (s *ExecutionStore) broadcastLegsNotLanded(
 	return legs, nil
 }
 
-// Legs whose reconciliation ran out its budget on a fee below the base fee, their bytes still not on chain.
-func (s *ExecutionStore) escalatedUnderpricedLegs(
+// Legs in reconciliation whose case escalated, on any code but invalid evidence, their bytes still not on chain.
+func (s *ExecutionStore) escalatedLegsNotLanded(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
 ) ([]broadcastLegCheck, error) {
@@ -126,8 +126,7 @@ func (s *ExecutionStore) escalatedUnderpricedLegs(
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 WHERE reconciliation.blockchain_id IN ?
 		   AND reconciliation.status = 'operator_attention'
-		   AND reconciliation.attention_reason_code = ?
-		   AND reconciliation.last_safe_error_code = ?
+		   AND reconciliation.attention_reason_code <> ?
 		   AND execution.status = 'reconciliation_required'
 		   AND allocation.status = 'reconciliation_required'
 		   AND intent.protocol = 'evm'
@@ -141,9 +140,9 @@ func (s *ExecutionStore) escalatedUnderpricedLegs(
 		   )
 		 ORDER BY random()
 		 LIMIT ?
-	`, allowed, sweepReconciliationExhaustedCode, sweepReconciliationFeeBelowBaseCode, evictedLegBatch).
+	`, allowed, sweepReconciliationEvidenceInvalidCode, evictedLegBatch).
 		Scan(&legs).Error; err != nil {
-		return nil, fmt.Errorf("find EVM sweep legs escalated on their fee: %w", err)
+		return nil, fmt.Errorf("find escalated EVM sweep legs not on chain: %w", err)
 	}
 	return legs, nil
 }
@@ -171,7 +170,7 @@ func (w *SweepWorker) rebroadcastEvictedLegs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	escalated, err := w.store.escalatedUnderpricedLegs(ctx, w.networkIDs)
+	escalated, err := w.store.escalatedLegsNotLanded(ctx, w.networkIDs)
 	if err != nil {
 		return err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/sqlfrag"
 	"fiatless/pkg/chainhash"
 )
 
@@ -36,6 +37,13 @@ const (
 	sweepReconciliationObservedResolution    = "observed_exact_transaction"
 	sweepReconciliationRebroadcastResolution = "rebroadcast_accepted"
 )
+
+// Back-pressure, not a delivery: nothing left the process, so the claim is refunded and never escalates.
+var refundedSweepReconciliationCodes = map[string]bool{
+	sweepReconciliationFeeBelowBaseCode:  true,
+	sweepReconciliationLookupFailedCode:  true,
+	sweepReconciliationPreSendFailedCode: true,
+}
 
 var (
 	ErrNoSweepReconciliation          = errors.New("no ready EVM sweep reconciliation work")
@@ -411,6 +419,11 @@ func findSweepReconciliationCandidate(
 		   AND root_attempt.signed_transaction_intent_id = intent.id
 		   AND root_attempt.evm_sweep_leg_execution_id = execution.id
 		   AND root_attempt.blockchain_id = execution.blockchain_id
+		  -- A node the scanner cannot read is not asked: an outage waits here and spends nothing.
+		  JOIN chain_sync_checkpoints AS checkpoint
+		    ON checkpoint.blockchain_id = reconciliation.blockchain_id
+		   AND checkpoint.stream = 'live:evm:canonical:v1'
+		   AND `+sqlfrag.HealthyCheckpoint+`
 		 CROSS JOIN db_time
 		 WHERE reconciliation.blockchain_id IN ?
 		   AND (
@@ -909,9 +922,8 @@ func finishRunningSweepReconciliation(
 		CaseID: reconciliation.ID,
 		Code:   safeCode,
 	}
-	// A fee below the base fee is back-pressure, not a delivery: the claim is refunded and never escalates.
 	refund := 0
-	if safeCode == sweepReconciliationFeeBelowBaseCode {
+	if refundedSweepReconciliationCodes[safeCode] {
 		refund = 1
 	} else if reconciliation.AttemptCount >= reconciliation.MaxAttempts {
 		if err := requestSweepReconciliationAttention(

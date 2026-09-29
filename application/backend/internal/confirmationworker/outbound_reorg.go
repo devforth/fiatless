@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -18,7 +19,7 @@ import (
 
 const (
 	outboundCanonicalReorgReason        = "canonical_chain_reorg"
-	outboundCanonicalReorgAccountReason = "outbound_canonical_reorg"
+	outboundCanonicalReorgAccountReason = outbound.ReorgFreezeReason
 	outboundEVMProtocol                 = "evm"
 )
 
@@ -119,7 +120,9 @@ func (p *Processor) projectOutboundCanonicalReorg(
 	if err := freezeOutboundCanonicalReorgAccounts(tx, reorgCase, reservations, now); err != nil {
 		return err
 	}
-	if err := reverseOutboundCanonicalSettlementTips(tx, p.workerID, reorgCase, auditID, now); err != nil {
+	if err := reverseOutboundCanonicalSettlementTips(
+		tx, p.workerID, reorgCase, feeWasCharged(reservations), auditID, now,
+	); err != nil {
 		return err
 	}
 	return appendOutboundCanonicalReorgEvent(tx, reorgCase, "withdrawal.reorg_detected", "reconciliation_required", now)
@@ -298,6 +301,16 @@ func loadOutboundCanonicalReorgReservations(
 	return rows, nil
 }
 
+// A fee hold is consumed by the posting that charged it; a free transaction released it instead.
+func feeWasCharged(reservations []outboundCanonicalReorgReservation) bool {
+	for _, reservation := range reservations {
+		if reservation.Purpose == models.WithdrawalReservationPurposeNetworkFee {
+			return reservation.Status == models.WithdrawalReservationStatusConsumed
+		}
+	}
+	return false
+}
+
 func freezeOutboundCanonicalReorgAccounts(
 	tx *gorm.DB,
 	reorgCase models.OutboundCanonicalReorgCase,
@@ -362,6 +375,7 @@ func reverseOutboundCanonicalSettlementTips(
 	tx *gorm.DB,
 	workerID string,
 	reorgCase models.OutboundCanonicalReorgCase,
+	feeCharged bool,
 	auditID uuid.UUID,
 	now time.Time,
 ) error {
@@ -371,7 +385,7 @@ func reverseOutboundCanonicalSettlementTips(
 		Order("role, id").Find(&roots).Error; err != nil {
 		return fmt.Errorf("load outbound canonical settlement roots: %w", err)
 	}
-	if err := validOutboundCanonicalSettlementRootShape(reorgCase.FormerWithdrawalStatus, roots); err != nil {
+	if err := validOutboundCanonicalSettlementRootShape(reorgCase.FormerWithdrawalStatus, roots, feeCharged); err != nil {
 		return err
 	}
 	for _, root := range roots {
@@ -379,20 +393,25 @@ func reverseOutboundCanonicalSettlementTips(
 		if err != nil {
 			return err
 		}
-		if leaf.Direction != models.ProjectAssetPostingDirectionDebit {
+		reversal := leaf
+		switch {
+		case leaf.Direction == models.ProjectAssetPostingDirectionDebit:
+			reversal = models.ProjectAssetPosting{
+				ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
+				BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
+				Direction: models.ProjectAssetPostingDirectionCredit,
+				Amount:    leaf.Amount, RawAmount: leaf.Amount.String(),
+				Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
+				AuditEventID: &auditID, ReversesPostingID: &leaf.ID,
+				CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
+			}
+			if err := tx.Omit(clause.Associations).Create(&reversal).Error; err != nil {
+				return fmt.Errorf("insert outbound canonical orphan reversal: %w", err)
+			}
+		case root.Role == models.ProjectAssetPostingRoleNetworkFee:
+			// A re-derived fee already took the settled one back: that credit is this case's reversal.
+		default:
 			return errors.New("outbound canonical settlement chain is not currently debited")
-		}
-		reversal := models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
-			BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionCredit,
-			Amount:    leaf.Amount, RawAmount: leaf.Amount.String(),
-			Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
-			AuditEventID: &auditID, ReversesPostingID: &leaf.ID,
-			CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
-		}
-		if err := tx.Omit(clause.Associations).Create(&reversal).Error; err != nil {
-			return fmt.Errorf("insert outbound canonical orphan reversal: %w", err)
 		}
 		link := models.OutboundCanonicalReorgPostingLink{
 			CaseID: reorgCase.ID, PostingID: reversal.ID,
@@ -405,9 +424,11 @@ func reverseOutboundCanonicalSettlementTips(
 	return nil
 }
 
+// feeCharged: a free transaction (Tron bandwidth) settled with no network_fee root.
 func validOutboundCanonicalSettlementRootShape(
 	status models.WithdrawalStatus,
 	roots []models.ProjectAssetPosting,
+	feeCharged bool,
 ) error {
 	seen := map[models.ProjectAssetPostingRole]bool{}
 	for _, root := range roots {
@@ -423,12 +444,15 @@ func validOutboundCanonicalSettlementRootShape(
 		}
 	case models.WithdrawalStatusConfirmed:
 		// Rent is optional; with distinct roles, the count then excludes any other role.
-		wanted := 2
+		wanted := 1
+		if feeCharged {
+			wanted++
+		}
 		if seen[models.ProjectAssetPostingRoleRent] {
-			wanted = 3
+			wanted++
 		}
 		if !seen[models.ProjectAssetPostingRolePrincipal] ||
-			!seen[models.ProjectAssetPostingRoleNetworkFee] || len(roots) != wanted {
+			seen[models.ProjectAssetPostingRoleNetworkFee] != feeCharged || len(roots) != wanted {
 			return errors.New("outbound canonical settlement root set conflicts with withdrawal status")
 		}
 	case models.WithdrawalStatusFailed:
@@ -565,6 +589,9 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if err := redebitOutboundCanonicalReorgPostings(tx, p.workerID, reorgCase, auditID, now); err != nil {
 		return err
 	}
+	if err := p.rederiveOutboundNetworkFee(tx, reorgCase, transaction, auditID, now); err != nil {
+		return err
+	}
 	update := tx.Model(&models.OutboundCanonicalReorgCase{}).
 		Where("id = ? AND status = 'reappeared'", reorgCase.ID).
 		Updates(map[string]any{
@@ -577,7 +604,7 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if update.RowsAffected != 1 {
 		return errors.New("outbound canonical reorg resolution changed concurrently")
 	}
-	if err := unfreezeResolvedOutboundCanonicalReorgAccounts(tx, reorgCase.ID, now); err != nil {
+	if err := outbound.ThawReorgCaseAccounts(tx, reorgCase.ID, now); err != nil {
 		return err
 	}
 
@@ -663,55 +690,6 @@ func redebitOutboundCanonicalReorgPostings(
 		}
 		if err := tx.Omit(clause.Associations).Create(&link).Error; err != nil {
 			return fmt.Errorf("link outbound canonical reappearance re-debit: %w", err)
-		}
-	}
-	return nil
-}
-
-func unfreezeResolvedOutboundCanonicalReorgAccounts(tx *gorm.DB, caseID uuid.UUID, now time.Time) error {
-	var accounts []models.ProjectAssetAccount
-	if err := tx.Raw(`
-		SELECT account.*
-		  FROM project_asset_accounts account
-		 WHERE account.id IN (
-		       SELECT fence.project_asset_account_id
-		         FROM outbound_canonical_reorg_account_fences fence
-		        WHERE fence.case_id = ?
-		 )
-		 ORDER BY account.id
-		 FOR UPDATE OF account
-	`, caseID).Scan(&accounts).Error; err != nil {
-		return fmt.Errorf("lock resolved outbound canonical reorg accounts: %w", err)
-	}
-	for _, account := range accounts {
-		var otherOwners int64
-		if err := tx.Table("outbound_canonical_reorg_account_fences AS fence").
-			Joins("JOIN outbound_canonical_reorg_cases AS reorg_case ON reorg_case.id = fence.case_id").
-			Where("fence.project_asset_account_id = ? AND fence.case_id <> ? AND reorg_case.status <> 'resolved'", account.ID, caseID).
-			Count(&otherOwners).Error; err != nil {
-			return fmt.Errorf("inspect outbound canonical reorg account owners: %w", err)
-		}
-		if otherOwners != 0 {
-			continue
-		}
-		if account.Status != models.ProjectAssetAccountStatusFrozen ||
-			account.StatusReasonCode == nil || *account.StatusReasonCode != outboundCanonicalReorgAccountReason {
-			return errors.New("resolved outbound canonical reorg account lost its owned freeze")
-		}
-		update := tx.Model(&models.ProjectAssetAccount{}).
-			Where("id = ? AND status = 'frozen' AND status_reason_code = ? AND lock_version = ?",
-				account.ID, outboundCanonicalReorgAccountReason, account.LockVersion).
-			Updates(map[string]any{
-				"status":             models.ProjectAssetAccountStatusActive,
-				"status_reason_code": nil,
-				"lock_version":       account.LockVersion + 1,
-				"updated_at":         now,
-			})
-		if update.Error != nil {
-			return fmt.Errorf("unfreeze resolved outbound canonical reorg account: %w", update.Error)
-		}
-		if update.RowsAffected != 1 {
-			return errors.New("resolved outbound canonical reorg account changed concurrently")
 		}
 	}
 	return nil

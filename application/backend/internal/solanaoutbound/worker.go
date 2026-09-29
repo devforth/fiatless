@@ -144,7 +144,7 @@ func (s *Store) RecoverExpired(
 			 WHERE withdrawal.blockchain_id IN ?
 			   AND withdrawal.status IN ('signing', 'broadcast', 'queued')
 			   -- Something was signed. A claim that died before it produced an
-			   -- intent is ReleaseClaim's, not a proof about intents.
+			   -- intent is RequeueStrandedClaims', not a proof about intents.
 			   AND EXISTS (
 			       SELECT 1 FROM solana_transaction_intents AS intent
 			        WHERE intent.withdrawal_id = withdrawal.id
@@ -217,7 +217,7 @@ func (s *Store) RecoverExpired(
 			return err
 		}
 		return outbound.RequeueSigning(
-			tx, candidate.WithdrawalID, candidate.Fence, retryDelay,
+			tx, candidate.WithdrawalID, candidate.Fence, retryDelay, owner,
 			"blockhash_expired_without_inclusion")
 	})
 }

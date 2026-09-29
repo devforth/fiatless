@@ -3,10 +3,13 @@ package evmsweep
 import (
 	"context"
 	"errors"
-	"fiatless/internal/ledger"
 	"fmt"
 	"strings"
 	"time"
+
+	"fiatless/internal/evmoutbound"
+	"fiatless/internal/ledger"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -47,7 +50,10 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		return SweepSettlementResult{}, ErrSweepSettlementConflict
 	}
 
-	var result SweepSettlementResult
+	var (
+		result  SweepSettlementResult
+		refused error
+	)
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		candidate, found, err := findSweepSettlementCandidate(tx, allowed)
 		if err != nil {
@@ -56,107 +62,58 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		if !found {
 			return ErrNoSweepSettlement
 		}
-		// Resolve the full locator before taking the shared money-path locks.
-		locator, err := locateSweepBroadcast(tx, sweepSettlementLocator(candidate))
-		if err != nil {
-			return err
-		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
-		if err != nil {
-			return err
-		}
-		if !validSweepSettlementState(state, candidate) {
-			return ErrSweepSettlementConflict
-		}
-		now, err := sweepBroadcastDatabaseTime(tx)
-		if err != nil {
-			return err
-		}
-		result = SweepSettlementResult{
-			ExecutionID:        candidate.ExecutionID,
-			ChainTransactionID: candidate.TransactionID,
-		}
-
-		// Visibility first: ingestion posts effects only for a project that already owns the transaction.
-		if err := ensureSweepTransactionRole(tx, candidate, now); err != nil {
-			return err
-		}
-		linked, err := ensureSweepTransactionLink(tx, state, candidate, workerID, now)
-		if err != nil {
-			return err
-		}
-		result.Linked = linked
-
-		// Linking after confirmation is safe: the confirmation worker re-claims an unposted effect.
-		if candidate.TransactionState != "confirmed" {
-			return nil
-		}
-		if !candidate.TransactionHasOutcome ||
-			candidate.TransactionConfirmedAt == nil ||
-			strings.TrimSpace(candidate.TransactionFee) == "" ||
-			!sweepSettlementSenderMatches(
-				state.Intent.Protocol,
-				candidate.TransactionSender,
-				state.Execution.SourceAddress,
-				// The fee payer on Solana, where the treasury pays and receives; ignored elsewhere.
-				state.Execution.DestinationAddress,
-			) {
-			return ErrSweepSettlementConflict
-		}
-
-		posting, err := lockSweepFeePosting(tx, state, candidate)
-		if err != nil {
-			return err
-		}
-		if posting.ID == uuid.Nil {
-			fee, feeErr := ledger.ParseExactAmount(candidate.TransactionFee)
-			if feeErr != nil {
+		var settleErr error
+		refusal := outbound.Savepoint(tx, func(tx *gorm.DB) error {
+			// Resolve the full locator before taking the shared money-path locks.
+			locator, err := locateSweepBroadcast(tx, sweepSettlementLocator(candidate))
+			if err != nil {
+				return err
+			}
+			state, err := lockSweepBroadcastState(tx, s, locator, false)
+			if err != nil {
+				return err
+			}
+			if !validSweepSettlementState(state, candidate) {
 				return ErrSweepSettlementConflict
 			}
-			if !fee.IsZero() {
-				// Ingestion has not written the fee posting yet; the next pass settles.
+			now, err := sweepBroadcastDatabaseTime(tx)
+			if err != nil {
+				return err
+			}
+			result = SweepSettlementResult{
+				ExecutionID:        candidate.ExecutionID,
+				ChainTransactionID: candidate.TransactionID,
+			}
+
+			// Visibility first: ingestion posts effects only for a project that already owns the transaction.
+			if err := ensureSweepTransactionRole(tx, candidate, now); err != nil {
+				return err
+			}
+			linked, err := ensureSweepTransactionLink(tx, state, candidate, workerID, now)
+			if err != nil {
+				return err
+			}
+			result.Linked = linked
+
+			// Linking after confirmation is safe: the confirmation worker re-claims an unposted effect.
+			if candidate.TransactionState != "confirmed" {
 				return nil
 			}
-			// A free leg has no fee effect to post: waiting would be forever, so settle a zero charge.
-			posting = sweepFeePosting{Amount: "0"}
+			// Its own savepoint: a refused fee keeps the link, which owns the treasury's credit.
+			settleErr = outbound.Savepoint(tx, func(tx *gorm.DB) error {
+				return settleConfirmedSweepLeg(tx, state, candidate, workerID, now, &result)
+			})
+			return nil
+		})
+		if refusal == nil {
+			refusal = settleErr
 		}
-		// Charge the fee before the leg leaves broadcast; close the hold only after the last leg.
-		if err := recordSweepFeeSettlement(
-			tx, state, posting, workerID, now); err != nil {
-			return err
+		if refusal == nil {
+			return nil
 		}
-		if err := confirmSweepNonceAllocation(tx, state, now); err != nil {
-			return err
-		}
-		// A reverted leg must park, not settle, or a token leg the top-up never funded would be released.
-		// The claim stays wide: filtering on succeeded = TRUE would strand every failed leg with its hold.
-		if candidate.TransactionSucceeded {
-			if err := markSweepExecutionSettled(tx, state, now); err != nil {
-				return err
-			}
-		} else {
-			if err := parkFailedSweepExecution(tx, state, now); err != nil {
-				return err
-			}
-			result.Failed = true
-		}
-		consumed, err := consumeSweepFeeHold(tx, state, now)
-		if err != nil {
-			return err
-		}
-		if consumed {
-			if err := markSweepItemSettled(tx, state, now); err != nil {
-				return err
-			}
-			result.ItemSettled = true
-		} else if result.Failed && state.Execution.Kind == "gas_top_up" {
-			// Its token leg can never be created, so nothing will ever spend the rest of the hold.
-			if err := endFailedTopUpPlan(tx, state, workerID, now); err != nil {
-				return err
-			}
-		}
-		result.Settled = true
-		return nil
+		refused = fmt.Errorf("%w: sweep leg %s: %w", outbound.ErrSettlementRefused,
+			candidate.ExecutionID, normalizeSweepSettlementError(refusal))
+		return recordSweepSettlementRefusal(tx, candidate.ExecutionID)
 	})
 	if err != nil {
 		if errors.Is(err, ErrNoSweepSettlement) {
@@ -164,7 +121,100 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		}
 		return SweepSettlementResult{}, normalizeSweepSettlementError(err)
 	}
+	if refused != nil {
+		return SweepSettlementResult{}, refused
+	}
 	return result, nil
+}
+
+func settleConfirmedSweepLeg(
+	tx *gorm.DB,
+	state sweepBroadcastState,
+	candidate sweepSettlementCandidate,
+	workerID string,
+	now time.Time,
+	result *SweepSettlementResult,
+) error {
+	if !candidate.TransactionHasOutcome ||
+		candidate.TransactionConfirmedAt == nil ||
+		strings.TrimSpace(candidate.TransactionFee) == "" ||
+		!sweepSettlementSenderMatches(
+			state.Intent.Protocol,
+			candidate.TransactionSender,
+			state.Execution.SourceAddress,
+			// The fee payer on Solana, where the treasury pays and receives; ignored elsewhere.
+			state.Execution.DestinationAddress,
+		) {
+		return ErrSweepSettlementConflict
+	}
+
+	posting, err := lockSweepFeePosting(tx, state, candidate)
+	if err != nil {
+		return err
+	}
+	if posting.ID == uuid.Nil {
+		fee, feeErr := ledger.ParseExactAmount(candidate.TransactionFee)
+		if feeErr != nil {
+			return ErrSweepSettlementConflict
+		}
+		if !fee.IsZero() {
+			// Ingestion has not written the fee posting yet; the next pass settles.
+			return nil
+		}
+		// A free leg has no fee effect to post: waiting would be forever, so settle a zero charge.
+		posting = sweepFeePosting{Amount: "0"}
+	}
+	// Charge the fee before the leg leaves broadcast; close the hold only after the last leg.
+	if err := recordSweepFeeSettlement(
+		tx, state, posting, candidate.TransactionID, workerID, now); err != nil {
+		return err
+	}
+	if err := confirmSweepNonceAllocation(tx, state, now); err != nil {
+		return err
+	}
+	// A reverted leg must park, not settle, or a token leg the top-up never funded would be released.
+	// The claim stays wide: filtering on succeeded = TRUE would strand every failed leg with its hold.
+	if candidate.TransactionSucceeded {
+		if err := markSweepExecutionSettled(tx, state, now); err != nil {
+			return err
+		}
+	} else {
+		if err := parkFailedSweepExecution(tx, state, now); err != nil {
+			return err
+		}
+		result.Failed = true
+	}
+	consumed, err := consumeSweepFeeHold(tx, state, now)
+	if err != nil {
+		return err
+	}
+	if consumed {
+		if err := markSweepItemSettled(tx, state, now); err != nil {
+			return err
+		}
+		result.ItemSettled = true
+	} else if result.Failed && state.Execution.Kind == "gas_top_up" {
+		// Its token leg can never be created, so nothing will ever spend the rest of the hold.
+		if err := endFailedTopUpPlan(tx, state, workerID, now); err != nil {
+			return err
+		}
+	}
+	result.Settled = true
+	return nil
+}
+
+// findSweepSettlementCandidate orders by this, so a leg that cannot settle never comes first again.
+func recordSweepSettlementRefusal(tx *gorm.DB, executionID uuid.UUID) error {
+	result := tx.Exec(`
+		UPDATE evm_sweep_leg_executions
+		   SET metadata = metadata || jsonb_build_object('settlement_refused_at', clock_timestamp()),
+		       updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'broadcast'
+	`, executionID)
+	if result.Error != nil {
+		return fmt.Errorf("record the refused EVM sweep settlement: %w", result.Error)
+	}
+	return nil
 }
 
 // Family equality (never EqualFold off EVM); on Solana the canonical sender is the fee payer.
@@ -253,7 +303,7 @@ func findSweepSettlementCandidate(
 		   AND execution.status = 'broadcast'
 		   AND allocation.status = 'broadcast'
 		   AND transaction.state IN ('detected','confirming','confirmed')
-		 ORDER BY
+		 ORDER BY (execution.metadata ->> 'settlement_refused_at')::timestamptz NULLS FIRST,
 		       CASE WHEN transaction.state = 'confirmed' THEN 0 ELSE 1 END,
 		       execution.created_at, execution.id
 		 LIMIT 1
@@ -408,9 +458,28 @@ func recordSweepFeeSettlement(
 	tx *gorm.DB,
 	state sweepBroadcastState,
 	posting sweepFeePosting,
+	transactionID uuid.UUID,
 	workerID string,
 	now time.Time,
 ) error {
+	// What the hold still covers once its other legs are charged; the incident names anything past it.
+	var remaining string
+	if err := tx.Raw(`
+		SELECT GREATEST(reservation.amount - COALESCE((
+		    SELECT sum(settlement.amount)
+		      FROM evm_sweep_fee_settlements AS settlement
+		     WHERE settlement.fee_reservation_id = reservation.id
+		       AND settlement.evm_sweep_leg_execution_id <> ?), 0), 0)::text
+		  FROM evm_sweep_fee_reservations AS reservation
+		 WHERE reservation.id = ?
+	`, state.Execution.ExecutionID, state.Evidence.feeReservation.ID).Row().Scan(&remaining); err != nil {
+		return fmt.Errorf("read what the EVM sweep fee hold still covers: %w", err)
+	}
+	if err := evmoutbound.RaiseFeeHoldOverrun(
+		tx, transactionID, state.Evidence.feeReservation.NativeChainAssetID, remaining, posting.Amount,
+	); err != nil {
+		return err
+	}
 	result := tx.Exec(`
 		INSERT INTO evm_sweep_fee_settlements (
 			id, fee_reservation_id, evm_sweep_leg_execution_id,

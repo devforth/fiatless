@@ -1,6 +1,7 @@
 package bitcoinoutbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -45,6 +46,8 @@ type PreparedSweep struct {
 	TreasurySat  int64
 	FeeSat       int64
 	signedBytes  []byte
+	// A crash cut the first send short, so a refusal of the resend proves nothing about it.
+	interrupted bool
 }
 
 // A rebroadcast resends these exact bytes.
@@ -71,6 +74,19 @@ func (s *Store) OpenSweep(
 	}
 	runID := uuid.New()
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// A run out of attempts that holds no coins gives the network's only slot back.
+		if err := tx.Exec(`
+			UPDATE bitcoin_sweep_runs
+			   SET status = 'failed', failure_code = 'attempts_exhausted', next_attempt_at = NULL,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE blockchain_id = ? AND reservation_id IS NULL
+			   AND attempt_count >= max_attempts
+			   AND (status = 'queued' OR
+			        (status = 'signing' AND lease_expires_at <= clock_timestamp()))
+		`, network.BlockchainID).Error; err != nil {
+			return fmt.Errorf("retire an exhausted Bitcoin consolidation: %w", err)
+		}
 		err := requireSweepableCoins(tx, network)
 		if err != nil {
 			return err
@@ -154,28 +170,51 @@ func (s *Store) ClaimSweep(
 			Fence           int64      `gorm:"column:lease_fencing_token"`
 			ReservationID   *uuid.UUID `gorm:"column:reservation_id"`
 		}
-		// Also claims `signing` under a lapsed lease: the retry re-signs the same reserved outpoints.
+		// Also retakes `signing` under a lapsed lease, and `broadcast` once a resend is due and nothing landed.
+		// Signed coins never go back unproven, so a run holding them is re-driven past its budget.
 		result := tx.Raw(`
 			UPDATE bitcoin_sweep_runs AS target
 			   SET status = 'signing', next_attempt_at = NULL,
 			       lease_owner = ?, lease_acquired_at = clock_timestamp(),
 			       lease_expires_at = clock_timestamp() + make_interval(secs => ?),
 			       lease_fencing_token = target.lease_fencing_token + 1,
-			       attempt_count = target.attempt_count + 1,
+			       attempt_count = CASE WHEN picked.free THEN target.attempt_count
+			                            ELSE LEAST(target.attempt_count + 1, target.max_attempts) END,
 			       last_attempt_at = clock_timestamp(),
 			       updated_at = clock_timestamp()
 			  FROM (
-			      SELECT candidate.id
+			      SELECT candidate.id,
+			             -- A resend of accepted bytes, or a retry of a send the node did not decide, is no delivery.
+			             candidate.status = 'broadcast' OR COALESCE((
+			                 SELECT attempt.status = 'ambiguous' OR attempt.safe_error_code = ?
+			                   FROM bitcoin_sweep_broadcast_attempts AS attempt
+			                  WHERE attempt.run_id = candidate.id
+			                  ORDER BY attempt.started_at DESC, attempt.id DESC
+			                  LIMIT 1), FALSE) AS free
 			        FROM bitcoin_sweep_runs AS candidate
 			       WHERE candidate.blockchain_id IN ?
-			         AND candidate.attempt_count < candidate.max_attempts
 			         AND (
 			             (candidate.status = 'queued' AND
+			              candidate.attempt_count < candidate.max_attempts AND
 			              (candidate.next_attempt_at IS NULL OR
 			               candidate.next_attempt_at <= clock_timestamp()))
 			             OR
 			             (candidate.status = 'signing' AND
-			              candidate.lease_expires_at <= clock_timestamp())
+			              candidate.lease_expires_at <= clock_timestamp() AND
+			              (candidate.reservation_id IS NOT NULL OR
+			               candidate.attempt_count < candidate.max_attempts))
+			             OR
+			             (candidate.status = 'broadcast' AND
+			              (candidate.next_attempt_at IS NULL OR
+			               candidate.next_attempt_at <= clock_timestamp()) AND
+			              NOT EXISTS (
+			                  SELECT 1
+			                    FROM bitcoin_sweep_intents AS version
+			                    JOIN chain_transactions AS landed
+			                      ON landed.blockchain_id = version.blockchain_id
+			                     AND landed.tx_hash = version.txid
+			                     AND landed.state <> 'reverted'
+			                   WHERE version.run_id = candidate.id))
 			         )
 			       ORDER BY candidate.created_at
 			       LIMIT 1
@@ -185,7 +224,7 @@ func (s *Store) ClaimSweep(
 			 RETURNING target.id, target.blockchain_id,
 			           target.chain_asset_id, target.treasury_address,
 			           target.lease_fencing_token, target.reservation_id
-		`, owner, leaseDuration.Seconds(), networkIDs).Scan(&claimed)
+		`, owner, leaseDuration.Seconds(), sweepNodeNotReady, networkIDs).Scan(&claimed)
 		if result.Error != nil {
 			return fmt.Errorf("claim a Bitcoin consolidation: %w", result.Error)
 		}
@@ -217,81 +256,188 @@ func (s *Store) PrepareSweep(
 		return PreparedSweep{}, fmt.Errorf(
 			"%w: a positive fee rate and coin lease are required", ErrInvalidSweepPlan)
 	}
+	if err := policy.validate(signer, run); err != nil {
+		return PreparedSweep{}, err
+	}
+	var prepared PreparedSweep
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		prepared, err = s.signSweep(tx, run, signer, feeRateSatPerVByte, policy)
+		return err
+	})
+	if err != nil {
+		return PreparedSweep{}, err
+	}
+	return prepared, nil
+}
+
+func (policy SweepPolicy) validate(signer *TreasurySigner, run SweepRun) error {
 	if strings.TrimSpace(policy.ProviderID) == "" {
-		return PreparedSweep{}, fmt.Errorf(
+		return fmt.Errorf(
 			"%w: a provider is required to open a send attempt", ErrInvalidSweepPlan)
 	}
 	if signer.TreasuryAddress() != run.TreasuryAddress {
-		return PreparedSweep{}, fmt.Errorf(
+		return fmt.Errorf(
 			"%w: the signer holds %s but the run sweeps to %s",
 			ErrInvalidSweepPlan, signer.TreasuryAddress(), run.TreasuryAddress)
 	}
+	return nil
+}
+
+func (s *Store) signSweep(
+	tx *gorm.DB, run SweepRun, signer *TreasurySigner,
+	feeRateSatPerVByte int64, policy SweepPolicy,
+) (PreparedSweep, error) {
 	treasuryScript, err := signer.ScriptFor(run.TreasuryAddress)
 	if err != nil {
 		return PreparedSweep{}, fmt.Errorf("%w: %v", ErrInvalidSweepPlan, err)
 	}
+	reservation, err := s.sweepReservation(
+		tx, run, treasuryScript, feeRateSatPerVByte, policy)
+	if err != nil {
+		return PreparedSweep{}, err
+	}
 
+	signed, err := signer.SignReserved(SigningPlan{
+		Coins:           reservation.Coins,
+		RecipientScript: treasuryScript,
+		RecipientSat:    reservation.ReservedSat - reservation.FeeSat,
+		// No change output: change would leave coins on a deposit address.
+		ChangeScript: nil, ChangeSat: 0,
+	})
+	if err != nil {
+		return PreparedSweep{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
+	}
+	// Catches a signer that changed an output; the relay-floor CHECK covers rate and size.
+	if signed.FeeSat != reservation.FeeSat {
+		return PreparedSweep{}, fmt.Errorf(
+			"%w: signer computed a %d sat fee but the reservation holds %d",
+			ErrSigningFailed, signed.FeeSat, reservation.FeeSat)
+	}
+
+	// Bytes and attempt persist before the send: once confirmed, re-signing is refused, so resending is the only recovery.
+	intentID := uuid.New()
+	digest := sha256.Sum256(signed.Wire)
+	if err := tx.Exec(`
+		INSERT INTO bitcoin_sweep_intents (
+			id, run_id, blockchain_id, reservation_id, txid,
+			input_count, input_total_sat, treasury_sat, fee_sat,
+			treasury_script, fee_rate_sat_per_vbyte, estimated_vsize,
+			signed_transaction_bytes, signed_transaction_sha256)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, intentID, run.ID, run.BlockchainID, reservation.ID,
+		signed.TxID, len(reservation.Coins), reservation.ReservedSat,
+		reservation.ReservedSat-reservation.FeeSat, reservation.FeeSat,
+		treasuryScript, feeRateSatPerVByte, signed.VSize,
+		signed.Wire, digest[:]).Error; err != nil {
+		return PreparedSweep{}, fmt.Errorf("record the Bitcoin sweep intent: %w", err)
+	}
+
+	prepared := PreparedSweep{
+		RunID: run.ID, IntentID: intentID, ReservationID: reservation.ID,
+		TxID: signed.TxID, InputSat: reservation.ReservedSat,
+		TreasurySat: reservation.ReservedSat - reservation.FeeSat,
+		FeeSat:      reservation.FeeSat, signedBytes: signed.Wire,
+	}
+	return prepared, openSweepAttempt(tx, run, policy, &prepared)
+}
+
+func openSweepAttempt(tx *gorm.DB, run SweepRun, policy SweepPolicy, prepared *PreparedSweep) error {
+	prepared.AttemptID, prepared.AttemptToken = uuid.New(), uuid.New()
+	if err := tx.Exec(`
+		INSERT INTO bitcoin_sweep_broadcast_attempts (
+			id, run_id, sweep_intent_id, blockchain_id, attempt_token,
+			run_fencing_token, provider, worker_id, status, started_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'started', clock_timestamp())
+	`, prepared.AttemptID, run.ID, prepared.IntentID, run.BlockchainID,
+		prepared.AttemptToken, run.FencingToken, policy.ProviderID,
+		run.Owner).Error; err != nil {
+		return fmt.Errorf("open the Bitcoin sweep send attempt: %w", err)
+	}
+	return nil
+}
+
+const (
+	// A dropped consolidation goes out again this often; the same inputs cannot confirm twice.
+	sweepRebroadcastInterval = 30 * time.Minute
+	// A version still off chain this long is replaced once the estimate rises above its rate.
+	sweepRepriceAfter = 2 * time.Hour
+)
+
+// Needs no fee estimate: the stored bytes go out again unless the node refused them or they went stale
+// while the estimate rose, and then the same coins are signed dearer.
+func (s *Store) RedriveSweep(
+	ctx context.Context, run SweepRun, signer *TreasurySigner,
+	feeRateSatPerVByte int64, policy SweepPolicy,
+) (PreparedSweep, error) {
+	if s == nil || s.db == nil || ctx == nil || signer == nil || run.ReservationID == nil {
+		return PreparedSweep{}, ErrInvalidStore
+	}
+	if err := policy.validate(signer, run); err != nil {
+		return PreparedSweep{}, err
+	}
 	var prepared PreparedSweep
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		reservation, err := s.sweepReservation(
-			tx, run, treasuryScript, feeRateSatPerVByte, policy)
-		if err != nil {
-			return err
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var latest struct {
+			ID          uuid.UUID `gorm:"column:id"`
+			TxID        string    `gorm:"column:txid"`
+			InputSat    int64     `gorm:"column:input_total_sat"`
+			TreasurySat int64     `gorm:"column:treasury_sat"`
+			FeeSat      int64     `gorm:"column:fee_sat"`
+			TopRate     int64     `gorm:"column:top_rate"`
+			Wire        []byte    `gorm:"column:signed_transaction_bytes"`
+			Digest      []byte    `gorm:"column:signed_transaction_sha256"`
+			Refused     bool      `gorm:"column:refused"`
+			Stale       bool      `gorm:"column:stale"`
+		}
+		result := tx.Raw(`
+			SELECT version.id, version.txid, version.input_total_sat, version.treasury_sat,
+			       version.fee_sat,
+			       (SELECT max(other.fee_rate_sat_per_vbyte) FROM bitcoin_sweep_intents AS other
+			         WHERE other.run_id = run.id) AS top_rate,
+			       version.signed_transaction_bytes, version.signed_transaction_sha256,
+			       COALESCE((SELECT sent.status = 'rejected'
+			                   FROM bitcoin_sweep_broadcast_attempts AS sent
+			                  WHERE sent.sweep_intent_id = version.id
+			                  ORDER BY sent.started_at DESC, sent.id DESC
+			                  LIMIT 1), FALSE) AS refused,
+			       version.created_at <= clock_timestamp() - make_interval(secs => ?) AS stale
+			  FROM bitcoin_sweep_runs AS run
+			  JOIN bitcoin_sweep_intents AS version
+			    ON version.run_id = run.id AND version.reservation_id = run.reservation_id
+			 WHERE run.id = ? AND run.status = 'signing' AND run.lease_fencing_token = ?
+			 ORDER BY version.created_at DESC, version.id DESC
+			 LIMIT 1
+			   FOR UPDATE OF run
+		`, sweepRepriceAfter.Seconds(), run.ID, run.FencingToken).Scan(&latest)
+		if result.Error != nil {
+			return fmt.Errorf("load the Bitcoin consolidation to re-drive: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrSweepConflict
 		}
 
-		signed, err := signer.SignReserved(SigningPlan{
-			Coins:           reservation.Coins,
-			RecipientScript: treasuryScript,
-			RecipientSat:    reservation.ReservedSat - reservation.FeeSat,
-			// No change output: change would leave coins on a deposit address.
-			ChangeScript: nil, ChangeSat: 0,
-		})
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrSigningFailed, err)
+		// Only dearer than every version: the same rate would sign the same bytes, and a cheaper one cannot replace them.
+		if feeRateSatPerVByte > latest.TopRate && (latest.Refused || latest.Stale) {
+			repriced, err := s.signSweep(tx, run, signer, feeRateSatPerVByte, policy)
+			if !errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) {
+				prepared = repriced
+				return err
+			}
 		}
-		// Catches a signer that changed an output; the relay-floor CHECK covers rate and size.
-		if signed.FeeSat != reservation.FeeSat {
+
+		// The bytes come back out of the database here, so the digest is checked.
+		if digest := sha256.Sum256(latest.Wire); !bytes.Equal(digest[:], latest.Digest) {
 			return fmt.Errorf(
-				"%w: signer computed a %d sat fee but the reservation holds %d",
-				ErrSigningFailed, signed.FeeSat, reservation.FeeSat)
+				"%w: stored Bitcoin consolidation %s does not match its recorded digest",
+				ErrSweepConflict, run.ID)
 		}
-
-		// Bytes and attempt persist before the send: once confirmed, re-signing is refused, so resending is the only recovery.
-		intentID := uuid.New()
-		digest := sha256.Sum256(signed.Wire)
-		if err := tx.Exec(`
-			INSERT INTO bitcoin_sweep_intents (
-				id, run_id, blockchain_id, reservation_id, txid,
-				input_count, input_total_sat, treasury_sat, fee_sat,
-				treasury_script, fee_rate_sat_per_vbyte, estimated_vsize,
-				signed_transaction_bytes, signed_transaction_sha256)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, intentID, run.ID, run.BlockchainID, reservation.ID,
-			signed.TxID, len(reservation.Coins), reservation.ReservedSat,
-			reservation.ReservedSat-reservation.FeeSat, reservation.FeeSat,
-			treasuryScript, feeRateSatPerVByte, signed.VSize,
-			signed.Wire, digest[:]).Error; err != nil {
-			return fmt.Errorf("record the Bitcoin sweep intent: %w", err)
-		}
-
 		prepared = PreparedSweep{
-			RunID: run.ID, IntentID: intentID, ReservationID: reservation.ID,
-			AttemptID: uuid.New(), AttemptToken: uuid.New(),
-			TxID: signed.TxID, InputSat: reservation.ReservedSat,
-			TreasurySat: reservation.ReservedSat - reservation.FeeSat,
-			FeeSat:      reservation.FeeSat, signedBytes: signed.Wire,
+			RunID: run.ID, IntentID: latest.ID, ReservationID: *run.ReservationID,
+			TxID: latest.TxID, InputSat: latest.InputSat, TreasurySat: latest.TreasurySat,
+			FeeSat: latest.FeeSat, signedBytes: latest.Wire,
 		}
-		if err := tx.Exec(`
-			INSERT INTO bitcoin_sweep_broadcast_attempts (
-				id, run_id, sweep_intent_id, blockchain_id, attempt_token,
-				run_fencing_token, provider, worker_id, status, started_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'started', clock_timestamp())
-		`, prepared.AttemptID, run.ID, intentID, run.BlockchainID,
-			prepared.AttemptToken, run.FencingToken, policy.ProviderID,
-			run.Owner).Error; err != nil {
-			return fmt.Errorf("open the Bitcoin sweep send attempt: %w", err)
-		}
-		return nil
+		return openSweepAttempt(tx, run, policy, &prepared)
 	})
 	if err != nil {
 		return PreparedSweep{}, err
@@ -356,8 +502,7 @@ const (
 	SweepWaited    SweepRelease = false
 )
 
-// A waited cycle gets its attempt back: ClaimSweep charges one up front, and charged waits would exhaust
-// the run and wedge the network's only in-flight slot. A run holding coins waits out its lease instead.
+// A waited cycle gets its attempt back: ClaimSweep charges one up front. Only a run holding no coins returns to the queue.
 func (s *Store) ReleaseSweepClaim(
 	ctx context.Context, run SweepRun, retryDelay time.Duration,
 	code string, release SweepRelease,

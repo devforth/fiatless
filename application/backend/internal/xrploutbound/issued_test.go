@@ -47,6 +47,16 @@ func newIssuedFixtureOf(t *testing.T, issuer string, requiresAuthorization bool)
 		) VALUES (?, ?, ?, 'test', 'fixture issuer')`,
 		f.blockchainID, issuer, requiresAuthorization)
 
+	assetID, revision := f.admitIssued(t, "USD", issuer)
+	issued := &issuedFixture{fixture: f, issuedAssetID: assetID, revision: revision}
+	issued.seedIssuedAccount(t)
+	issued.withdrawalID = issued.seedIssuedWithdrawal(t, exactIssuedAmount)
+	return issued
+}
+
+// Admitted and enabled for withdrawals as an operator does it; returns the asset and the revision it made.
+func (f *fixture) admitIssued(t *testing.T, currency, issuer string) (uuid.UUID, int64) {
+	t.Helper()
 	var coinID uuid.UUID
 	if err := f.db.Raw(`
 		SELECT chain.native_coin_id FROM chains AS chain
@@ -55,7 +65,7 @@ func newIssuedFixtureOf(t *testing.T, issuer string, requiresAuthorization bool)
 		t.Fatalf("load the native coin: %v", err)
 	}
 
-	asset, err := assets.NewXRPLIssued("USD", issuer)
+	asset, err := assets.NewXRPLIssued(currency, issuer)
 	if err != nil {
 		t.Fatalf("build the issued asset identity: %v", err)
 	}
@@ -75,13 +85,7 @@ func newIssuedFixtureOf(t *testing.T, issuer string, requiresAuthorization bool)
 	}); err != nil {
 		t.Fatalf("enable the issued currency for withdrawals: %v", err)
 	}
-
-	issued := &issuedFixture{
-		fixture: f, issuedAssetID: admitted.ChainAssetID, revision: admitted.Revision,
-	}
-	issued.seedIssuedAccount(t)
-	issued.withdrawalID = issued.seedIssuedWithdrawal(t, exactIssuedAmount)
-	return issued
+	return admitted.ChainAssetID, admitted.Revision
 }
 
 func (f *issuedFixture) seedIssuedAccount(t *testing.T) {

@@ -182,7 +182,7 @@ func (s *Store) claim(
 				  JOIN chain_sync_checkpoints AS checkpoint
 				    ON checkpoint.blockchain_id = withdrawal.blockchain_id
 				   AND checkpoint.stream = 'live:evm:canonical:v1'
-				   AND checkpoint.allowlist_revision = withdrawal.allowlist_revision
+				   AND checkpoint.allowlist_revision >= withdrawal.allowlist_revision
 				   AND `+sqlfrag.HealthyCheckpoint+`
 				 CROSS JOIN db_time
 				 WHERE withdrawal.status = 'queued'
@@ -194,14 +194,14 @@ func (s *Store) claim(
 				   AND withdrawal.destination_memo IS NULL
 				   AND asset_state.state = 'active'
 				   AND asset_state.withdraw_enabled
-				   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
-				   AND withdrawal.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "db_time.now")+`
+				   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
+				   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "db_time.now")+`
 				   AND asset.standard IN ('native', 'evm_erc20')
 				   AND asset.amount_model = 'atomic_integer'
 				   AND asset.decimals IS NOT NULL
 				   AND native_state.state = 'active'
 				   AND native_state.withdraw_enabled
-				   AND native_state.allowlist_revision = withdrawal.allowlist_revision
+				   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
 				   AND native_asset.amount_model = 'atomic_integer'
 				   AND native_asset.decimals IS NOT NULL
 				   AND runtime.namespace = 'eip155'

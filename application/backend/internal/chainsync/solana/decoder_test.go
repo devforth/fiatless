@@ -217,6 +217,60 @@ func TestDecodeSPLTransferCreditsTheOwner(t *testing.T) {
 	}
 }
 
+// SetAuthority hands a token account to a new owner: the old owner loses what it held, the new one gets what is left.
+func TestDecodeAnOwnerChangeMovesTheAccountBetweenOwners(t *testing.T) {
+	decoder, _, _ := testDecoder(t)
+	stranger, customer := payer, payee
+	for _, test := range []struct {
+		name           string
+		before, after  string
+		strangerTokens string
+		want           []string
+	}{
+		// The stranger empties the account into its own second account, then hands the empty one over.
+		{"emptied then handed over", "100000000", "0", "100000000",
+			[]string{"acct:1:pre " + stranger + " -100", "acct:2 " + stranger + " 100"}},
+		{"handed over funded", "100000000", "100000000", "0",
+			[]string{"acct:1:pre " + stranger + " -100", "acct:1:post " + customer + " 100"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			post := []TokenBalance{
+				{AccountIndex: 1, Mint: usdcMint, Owner: &customer, RawAmount: test.after, Decimals: 6},
+			}
+			if test.strangerTokens != "0" {
+				post = append(post, TokenBalance{
+					AccountIndex: 2, Mint: usdcMint, Owner: &stranger, RawAmount: test.strangerTokens, Decimals: 6})
+			}
+			decoded, err := decoder.Decode(Observation{
+				Signature: testSignature(5), BlockHash: testBlockhash(5), Slot: 4,
+				AccountKeys:  []string{stranger, lutAccount, otherMint},
+				PreBalances:  []uint64{5_000_000, 0, 0},
+				PostBalances: []uint64{4_995_000, 0, 0},
+				FeeLamports:  5_000, Succeeded: true,
+				PreTokenBalances: []TokenBalance{
+					{AccountIndex: 1, Mint: usdcMint, Owner: &stranger, RawAmount: test.before, Decimals: 6},
+				},
+				PostTokenBalances: post,
+			})
+			if err != nil {
+				t.Fatalf("decode the owner change: %v", err)
+			}
+			var got []string
+			for _, event := range decoded.Events {
+				if event.EventKind != EventKindSPLTransfer {
+					continue
+				}
+				for _, effect := range event.Effects {
+					got = append(got, effect.EffectKey+" "+effect.Address+" "+effect.Amount.String())
+				}
+			}
+			if strings.Join(got, "; ") != strings.Join(test.want, "; ") {
+				t.Fatalf("SPL effects = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestDecodeIgnoresUnallowlistedMints(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
 	owner := payee

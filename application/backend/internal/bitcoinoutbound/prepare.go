@@ -70,6 +70,7 @@ func (s *Store) PrepareSignedTransaction(
 		if err != nil {
 			return outbound.Signed{}, err
 		}
+		heldFeeSat := int64(0)
 		if reservation != nil {
 			// Re-price the same coins: the fee may change, the coins may not.
 			priced, priceErr := bitcoinutxo.Price(reservation.Coins, bitcoinutxo.SelectionRequest{
@@ -86,6 +87,13 @@ func (s *Store) PrepareSignedTransaction(
 					ErrSigningFailed, reservation.ID, reservation.ReservedSat, priced.InputSat)
 			}
 			reservation.FeeSat, reservation.ChangeSat = priced.FeeSat, priced.ChangeSat
+			// Any version over these coins may be the one that lands, so the hold covers the dearest.
+			if err := tx.Raw(`
+				SELECT COALESCE(max(fee_sat), 0) FROM bitcoin_transaction_intents
+				 WHERE withdrawal_id = ? AND reservation_id = ?
+			`, withdrawalID, reservation.ID).Row().Scan(&heldFeeSat); err != nil {
+				return outbound.Signed{}, fmt.Errorf("read the fees signed over these coins: %w", err)
+			}
 		} else {
 			reservation, err = bitcoinutxo.ReserveTx(tx, bitcoinutxo.ReserveRequest{
 				BlockchainID:    lease.BlockchainID,
@@ -123,7 +131,7 @@ func (s *Store) PrepareSignedTransaction(
 			return outbound.Signed{}, errors.New("invalid durable Bitcoin withdrawal principal")
 		}
 		fee, err := ledger.ExactAmountFromAtomic(
-			big.NewInt(reservation.FeeSat), uint32(execution.NativeDecimals))
+			big.NewInt(max(heldFeeSat, reservation.FeeSat)), uint32(execution.NativeDecimals))
 		if err != nil || fee.IsZero() {
 			return outbound.Signed{}, errors.New("invalid durable Bitcoin network fee")
 		}

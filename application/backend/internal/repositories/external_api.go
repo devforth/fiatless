@@ -1050,8 +1050,9 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 				   AND reorg_case.status <> 'resolved'
 			) THEN 'reconciliation_required' ELSE withdrawal.status END AS effective_status,
 			withdrawal.last_error,
+			-- A superseded case's transaction is dead: the payout's own columns name what pays it.
 			COALESCE((
-				SELECT reorg_case.chain_transaction_id
+				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.chain_transaction_id END
 				  FROM outbound_canonical_reorg_cases reorg_case
 				 WHERE reorg_case.withdrawal_id = withdrawal.id
 				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
@@ -1062,7 +1063,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 				 LIMIT 1
 			), withdrawal.chain_transaction_id) AS chain_transaction_id,
 			COALESCE((
-				SELECT reorg_case.tx_hash
+				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.tx_hash END
 				  FROM outbound_canonical_reorg_cases reorg_case
 				 WHERE reorg_case.withdrawal_id = withdrawal.id
 				   AND reorg_case.blockchain_id = withdrawal.blockchain_id

@@ -275,6 +275,8 @@ func envExampleEVMNode(t *testing.T) string {
 			result = block(envExampleRequestedHeight(request.Params))
 		case "eth_getBlockByHash":
 			result = block(envExampleNodeHead)
+		case "eth_getCode":
+			result = "0x"
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{

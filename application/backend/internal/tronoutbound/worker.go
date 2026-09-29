@@ -43,6 +43,13 @@ type Worker struct {
 
 var ErrInvalidWorker = errors.New("invalid Tron outbound worker")
 
+const (
+	// Burned beside a TRC-20 call's fee limit, at Tron's 1000 sun a byte.
+	trc20BandwidthCeilingSun = TRC20TransferBandwidthBytes * 1000
+	// A TRX payout that activates its recipient: 1 TRX, plus 0.1 TRX in place of its bandwidth.
+	accountActivatingPayoutSun = 1_100_000
+)
+
 func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Worker, error) {
 	if store == nil || node == nil || signer == nil {
 		return nil, ErrInvalidWorker
@@ -66,6 +73,18 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 			"%w: expiration window must be shorter than the lease duration",
 			ErrInvalidWorker)
 	}
+	// Settlement refuses a fee above its hold, so the hold must cover the most either kind of payout burns.
+	bound := new(big.Int).Add(big.NewInt(config.FeeLimitSun), big.NewInt(trc20BandwidthCeilingSun))
+	if bound.Cmp(big.NewInt(accountActivatingPayoutSun)) < 0 {
+		bound.SetInt64(accountActivatingPayoutSun)
+	}
+	if config.MaximumFeeSun.Cmp(bound) < 0 {
+		return nil, fmt.Errorf(
+			"%w: TRON_OUTBOUND_MAX_FEE_SUN %s is below the %s sun a payout can burn "+
+				"(TRON_OUTBOUND_FEE_LIMIT_SUN plus %d sun of bandwidth for a TRC-20 call, "+
+				"%d sun for a TRX payout that activates its recipient)",
+			ErrInvalidWorker, config.MaximumFeeSun, bound, trc20BandwidthCeilingSun, accountActivatingPayoutSun)
+	}
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
 }
 
@@ -88,10 +107,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 
 func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) error {
 	execution, err := w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
-		w.config.LeaseDuration, treasury, w.config.MaximumFeeSun, w.config.FeeLimitSun)
+		w.config.LeaseDuration, treasury, w.config.MaximumFeeSun)
 	if errors.Is(err, ErrNoWork) {
-		return w.store.markTreasuryHeldBack(ctx, w.config.NetworkIDs, treasury,
-			w.config.MaximumFeeSun, w.config.FeeLimitSun)
+		return w.store.markTreasuryHeldBack(ctx, w.config.NetworkIDs, treasury, w.config.MaximumFeeSun)
 	}
 	if err != nil {
 		return err
@@ -149,7 +167,7 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	return err
 }
 
-// Needed because RecoverExpired only sees claims that already wrote an intent.
+// At once: recovery requeues an unsigned claim only once its lease has expired.
 func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	if err := w.store.ReleaseClaim(ctx, lease, w.config.RetryDelay, code); err != nil {
 		return fmt.Errorf("release the claim after %s: %w", code, err)
@@ -157,11 +175,16 @@ func (w *Worker) release(ctx context.Context, lease Lease, code string) error {
 	return nil
 }
 
-// Adoption first: frozen money is the worse mistake. ErrStillLive means nothing is provable yet.
+// A claim whose worker died before signing has no intent, so nothing below would find it.
 func (w *Worker) RecoverExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
+	return errors.Join(w.store.lane.RequeueStrandedClaims(ctx, w.config.NetworkIDs), w.recoverSigned(ctx))
+}
+
+// Adoption first: frozen money is the worse mistake. ErrStillLive means nothing is provable yet.
+func (w *Worker) recoverSigned(ctx context.Context) error {
 	if _, err := w.store.AdoptLandedTransaction(ctx, w.config.NetworkIDs); err != nil &&
 		!errors.Is(err, ErrNothingLanded) {
 		return err

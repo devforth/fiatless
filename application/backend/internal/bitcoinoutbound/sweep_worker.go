@@ -93,7 +93,7 @@ func (w *Worker) OpenSweep(
 	return err
 }
 
-// A refused send leaves the run `signing` with its coins held; ClaimSweep retakes it after the lease.
+// A refused or unanswered send leaves the run `signing` with its coins held; it is re-driven once the lease lapses.
 func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
@@ -113,6 +113,14 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		applog.L().Error("bitcoin consolidation stranded-send recovery failed; continuing",
 			"error", err)
 	}
+	if _, err := w.store.RetireUnlandableSweep(
+		ctx, w.config.NetworkIDs, w.config.Owner,
+	); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNoSweepWork) {
+		applog.L().Error("bitcoin consolidation retirement failed; continuing",
+			"error", err)
+	}
 
 	run, err := w.store.ClaimSweep(ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
 	if errors.Is(err, ErrNoSweepWork) {
@@ -120,6 +128,24 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	}
 	if err != nil {
 		return err
+	}
+	policy := SweepPolicy{
+		MinimumSweepSat:   settings.MinimumSweepSat,
+		CoinLeaseDuration: w.config.CoinLeaseDuration,
+		ProviderID:        w.config.ProviderID,
+	}
+
+	if run.ReservationID != nil {
+		// Signed bytes need no estimate; without one they simply go out again unchanged.
+		feeRate, err := w.fees.FeeRate(ctx)
+		if err != nil {
+			feeRate = 0
+		}
+		prepared, err := w.store.RedriveSweep(ctx, *run, w.signer, feeRate, policy)
+		if err != nil {
+			return err
+		}
+		return w.sendSweep(ctx, prepared)
 	}
 
 	feeRate, err := w.fees.FeeRate(ctx)
@@ -129,11 +155,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 			w.releaseSweep(ctx, *run, "fee_rate_unavailable", SweepWaited))
 	}
 
-	prepared, err := w.store.PrepareSweep(ctx, *run, w.signer, feeRate, SweepPolicy{
-		MinimumSweepSat:   settings.MinimumSweepSat,
-		CoinLeaseDuration: w.config.CoinLeaseDuration,
-		ProviderID:        w.config.ProviderID,
-	})
+	prepared, err := w.store.PrepareSweep(ctx, *run, w.signer, feeRate, policy)
 	if err != nil {
 		// Neither took a reservation, so the claim can go straight back.
 		if errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) ||
@@ -142,8 +164,11 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		}
 		return errors.Join(err, w.releaseSweep(ctx, *run, "signing_failed", SweepAttempted))
 	}
+	return w.sendSweep(ctx, prepared)
+}
 
-	// The outcome is written whatever it is: only a recorded send can be re-sent.
+// The outcome is written whatever it is: only a recorded send can be re-sent.
+func (w *Worker) sendSweep(ctx context.Context, prepared PreparedSweep) error {
 	outcome, err := w.store.SendSweep(ctx, prepared, w.node.SendRaw)
 	if err != nil {
 		return err
@@ -184,10 +209,6 @@ func (w *Worker) releaseSweep(
 	code string, release SweepRelease,
 ) error {
 	err := w.store.ReleaseSweepClaim(ctx, run, w.config.RetryDelay, code, release)
-	// A run that already holds coins cannot return to the queue; it waits out its lease.
-	if errors.Is(err, ErrSweepConflict) && run.ReservationID != nil {
-		return nil
-	}
 	if err != nil {
 		return fmt.Errorf("release the sweep claim after %s: %w", code, err)
 	}

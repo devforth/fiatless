@@ -21,7 +21,8 @@ import (
 
 const (
 	treasuryMaximumFeeSun = 1_100_000
-	treasuryFeeLimitSun   = 15_000_000
+	// The most the hold admits: the rest of it is the TRC-20 bandwidth ceiling.
+	treasuryFeeLimitSun = treasuryMaximumFeeSun - trc20BandwidthCeilingSun
 	// The adoption fixture's native payout: 2.5 TRX.
 	nativePayoutSun = 2_500_000
 	// seedTRC20Payout's payout: 7.5 tokens of six decimals.
@@ -283,14 +284,12 @@ func TestATRC20PayoutTheTreasuryCannotFundWaitsWithoutSpendingAnAttempt(t *testi
 	}
 }
 
-// The treasury pays the fee in TRX, and a contract call may burn its fee limit in energy.
+// The treasury pays the fee in TRX: the held fee, which covers the call's fee limit and bandwidth.
 func TestATRC20PayoutWaitsUntilTheTreasuryCanPayItsFee(t *testing.T) {
 	f := newAdoptionFixture(t)
 	payout := f.seedTRC20Payout(t)
 	f.park(t, f.withdrawalID)
-	node := &treasuryNode{
-		trx: treasuryMaximumFeeSun + treasuryFeeLimitSun - 1, tokens: tokenPayoutAtomic,
-	}
+	node := &treasuryNode{trx: treasuryMaximumFeeSun - 1, tokens: tokenPayoutAtomic}
 	f.waitsThenPays(t, payout.withdrawalID, node, func() { node.trx++ })
 }
 
@@ -571,16 +570,16 @@ func TestAPayoutTheTronTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
 	}
 }
 
-// The overview's payable holds back what this gate does: a TRC-20 payout may also burn its fee limit.
-func TestThePayoutCeilingAddsTheFeeLimitToATokenPayout(t *testing.T) {
+// The overview's payable holds back what this gate does: the held fee, for a token payout too.
+func TestThePayoutCeilingIsTheHeldFeeForATokenPayoutToo(t *testing.T) {
 	networkID := uuid.New()
 	ceilings := (&Worker{config: WorkerConfig{
-		NetworkIDs: []uuid.UUID{networkID}, MaximumFeeSun: big.NewInt(10_000_000), FeeLimitSun: 15_000_000,
+		NetworkIDs: []uuid.UUID{networkID}, MaximumFeeSun: big.NewInt(15_400_000), FeeLimitSun: 15_000_000,
 	}}).PayoutCeilings()
 	ceiling, ok := ceilings[networkID]
-	if !ok || len(ceilings) != 1 || ceiling.Fee.String() != "10000000" || ceiling.TokenFee.String() != "25000000" ||
-		ceiling.LedgerFee.String() != "10000000" || ceiling.Floor != nil {
-		t.Fatalf("ceilings = %+v, want the fee ceiling, plus the fee limit for a token", ceilings)
+	if !ok || len(ceilings) != 1 || ceiling.Fee.String() != "15400000" || ceiling.TokenFee.String() != "15400000" ||
+		ceiling.LedgerFee.String() != "15400000" || ceiling.Floor != nil {
+		t.Fatalf("ceilings = %+v, want the held fee for both kinds and on the ledger", ceilings)
 	}
 	if (*Worker)(nil).PayoutCeilings() != nil {
 		t.Fatal("a network without the lane has a ceiling")

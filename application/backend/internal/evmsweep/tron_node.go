@@ -32,6 +32,8 @@ type TronFeePrices struct {
 	EnergyPerUnit    int64
 	// TRC-20 receipts create no account, so a top-up target is always unactivated.
 	AccountCreationSun int64
+	// The most a contract's dynamic energy factor can rise in one maintenance period, in 1/10000.
+	EnergyIncreaseFactor int64
 }
 
 // Read-only on purpose: the outbound NodeRPC can broadcast, and observation must be unable to send.
@@ -205,11 +207,15 @@ func requireTronTRC20True(constantResult [][]byte) error {
 }
 
 // A reverted constant-call still returns a ConstantResult; skipping this reads revert data as a balance.
+// java-tron reports a revert with result true: the message and the transaction's FAILED ret carry it.
 func tronConstantCallOutcome(extension *api_tronpb.TransactionExtention) error {
 	if extension.Result == nil {
 		return errors.New("Tron constant call carries no result status")
 	}
-	if !extension.Result.Result {
+	transaction := extension.Transaction
+	if !extension.Result.Result || len(extension.Result.Message) > 0 ||
+		(transaction != nil && len(transaction.Ret) > 0 &&
+			transaction.Ret[0].Ret == core_tronpb.Transaction_Result_FAILED) {
 		return fmt.Errorf(
 			"Tron constant call failed: %s",
 			strings.TrimSpace(string(extension.Result.Message)),
@@ -275,19 +281,27 @@ func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, 
 			prices.EnergyPerUnit = parameter.Value
 		case "getCreateNewAccountFeeInSystemContract":
 			prices.AccountCreationSun = parameter.Value
+		case "getDynamicEnergyIncreaseFactor":
+			prices.EnergyIncreaseFactor = parameter.Value
 		}
 	}
-	// A missing key yields zero, and a zero price is a zero ceiling.
+	// A missing key yields zero, and a zero price is a zero ceiling: a missing estimate is the node's, not the item's.
 	if prices.BandwidthPerByte <= 0 || prices.EnergyPerUnit <= 0 {
-		return TronFeePrices{}, fmt.Errorf(
+		return TronFeePrices{}, &TronSweepRPCError{cause: fmt.Errorf(
 			"Tron fee prices are not usable: bandwidth=%d energy=%d",
 			prices.BandwidthPerByte, prices.EnergyPerUnit,
-		)
+		)}
 	}
 	// Account creation may be zero on a chain that does not charge it.
 	if prices.AccountCreationSun < 0 {
 		return TronFeePrices{}, fmt.Errorf(
 			"Tron account creation fee is negative: %d", prices.AccountCreationSun,
+		)
+	}
+	// Zero where the chain has no dynamic energy model.
+	if prices.EnergyIncreaseFactor < 0 {
+		return TronFeePrices{}, fmt.Errorf(
+			"Tron dynamic energy increase factor is negative: %d", prices.EnergyIncreaseFactor,
 		)
 	}
 	return prices, nil

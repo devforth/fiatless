@@ -265,6 +265,15 @@ func (set PolicySet) digests() ([]string, error) {
 	return digests, nil
 }
 
+// (namespace, reference, asset key) per policy, for a SQL row-value IN.
+func (set PolicySet) keyTuples() [][]any {
+	tuples := make([][]any, 0, len(set.entries))
+	for key := range set.entries {
+		tuples = append(tuples, []any{key.namespace, key.reference, key.assetKey})
+	}
+	return tuples
+}
+
 func (set PolicySet) EIP155AssetKeys(chainID int64) []string {
 	if chainID <= 0 {
 		return nil

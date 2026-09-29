@@ -149,7 +149,21 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 		// A withdrawal or an earlier sweep holds this address; the next tick picks another item.
 		return nil
 	}
-	return err
+	if err == nil || sweepBackPressure(ctx, err) {
+		return err
+	}
+	// Charged, so an item that can never be reserved leaves its session instead of holding it open.
+	return w.store.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
+}
+
+// The node did not answer, the scanner is not current, or the tick ran out of time: nothing about the item.
+func sweepBackPressure(ctx context.Context, err error) bool {
+	var tron *TronSweepRPCError
+	var solana *SolanaSweepRPCError
+	var xrpl *XRPLSweepRPCError
+	return ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrCheckpointUnavailable) || errors.Is(err, ErrPlanningEvidenceExpired) ||
+		errors.As(err, &tron) || errors.As(err, &solana) || errors.As(err, &xrpl)
 }
 
 func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {

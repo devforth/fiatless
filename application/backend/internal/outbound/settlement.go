@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,6 +20,44 @@ const ProtocolExecutionFailed = "protocol_execution_failed"
 // A zero fee (ordinary on Tron) releases the fee hold: the ledger refuses a zero posting.
 const FeeNotCharged = "fee_not_charged"
 
+var ErrSettlementRefused = errors.New("settlement refused")
+
+// Stamped on a payout whose settlement was refused, as last_error.
+const SettlementRefusedCode = "settlement_refused"
+
+// A settlement candidate ordering: never refused first, then the least recently refused.
+const RefusedLast = `CASE WHEN withdrawal.last_error = '` + SettlementRefusedCode +
+	`' THEN withdrawal.last_error_at END NULLS FIRST`
+
+// Deferred checks run inside the savepoint, or a refusal they raise would roll back the whole transaction at COMMIT.
+func Savepoint(tx *gorm.DB, body func(tx *gorm.DB) error) error {
+	return tx.Transaction(func(tx *gorm.DB) error {
+		if err := body(tx); err != nil {
+			return err
+		}
+		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
+	})
+}
+
+// A refusal rolls back settle alone and is recorded, so the pass commits and the next one takes another payout.
+func SettleOrRecordRefusal(
+	tx *gorm.DB, withdrawalID uuid.UUID, settle func(tx *gorm.DB) error,
+) (refused, err error) {
+	settleErr := Savepoint(tx, settle)
+	if settleErr == nil {
+		return nil, nil
+	}
+	recorded := tx.Exec(`
+		UPDATE withdrawals
+		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status IN ('broadcast', 'confirming')
+	`, SettlementRefusedCode, withdrawalID)
+	if recorded.Error != nil {
+		return nil, errors.Join(settleErr, fmt.Errorf("record the refused settlement: %w", recorded.Error))
+	}
+	return fmt.Errorf("%w: withdrawal %s: %w", ErrSettlementRefused, withdrawalID, settleErr), nil
+}
+
 type settlementCandidate struct {
 	WithdrawalID  uuid.UUID `gorm:"column:withdrawal_id"`
 	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
@@ -34,7 +73,8 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
 	}
-	return s.transaction(ctx, func(tx *gorm.DB) error {
+	var refused error
+	err := s.transaction(ctx, func(tx *gorm.DB) error {
 		var candidate settlementCandidate
 		result := tx.Raw(`
 			SELECT withdrawal.id AS withdrawal_id,
@@ -57,7 +97,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			       SELECT 1 FROM withdrawal_reservations AS hold
 			        WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active'
 			   )
-			 ORDER BY intent.signing_generation DESC
+			 ORDER BY `+RefusedLast+`, intent.signing_generation DESC
 			 LIMIT 1
 			   FOR UPDATE OF withdrawal SKIP LOCKED
 		`, s.lane.Protocol).Scan(&candidate)
@@ -68,32 +108,40 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			return ErrNothingToSettle
 		}
 
-		now, err := DatabaseTime(tx)
-		if err != nil {
-			return err
-		}
-		// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
-		linked := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
-			       updated_at = ?
-			 WHERE id = ? AND status IN ('broadcast', 'confirming')
-		`, candidate.TransactionID, candidate.TxHash, now, candidate.WithdrawalID)
-		if linked.Error != nil {
-			return fmt.Errorf("link the %s withdrawal: %w", s.lane.Name, linked.Error)
-		}
-		if linked.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		if err := LinkWithdrawalProjectRole(tx, s.lane.Name,
-			candidate.TransactionID, candidate.BlockchainID, now); err != nil {
-			return err
-		}
-		if err := s.settleHolds(tx, candidate, owner, now); err != nil {
-			return err
-		}
-		return s.finishWithdrawal(tx, candidate, failureMessage, now)
+		var err error
+		refused, err = SettleOrRecordRefusal(tx, candidate.WithdrawalID, func(tx *gorm.DB) error {
+			now, err := DatabaseTime(tx)
+			if err != nil {
+				return err
+			}
+			// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
+			linked := tx.Exec(`
+				UPDATE withdrawals
+				   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
+				       updated_at = ?
+				 WHERE id = ? AND status IN ('broadcast', 'confirming')
+			`, candidate.TransactionID, candidate.TxHash, now, candidate.WithdrawalID)
+			if linked.Error != nil {
+				return fmt.Errorf("link the %s withdrawal: %w", s.lane.Name, linked.Error)
+			}
+			if linked.RowsAffected != 1 {
+				return ErrStateConflict
+			}
+			if err := LinkWithdrawalProjectRole(tx, s.lane.Name,
+				candidate.TransactionID, candidate.BlockchainID, now); err != nil {
+				return err
+			}
+			if err := s.settleHolds(tx, candidate, owner, now); err != nil {
+				return err
+			}
+			return s.finishWithdrawal(tx, candidate, failureMessage, now)
+		})
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	return refused
 }
 
 // Idempotent: (chain_transaction_id, role) is the primary key.

@@ -125,8 +125,8 @@ func stuckPayouts() map[string]func(*testing.T) stuckPayout {
 		},
 		"escalated": func(t *testing.T) stuckPayout {
 			fixture := seedReconciliationFixture(t)
-			escalateByUnansweredLookups(t, fixture)
-			return stuckPayout{fixture: fixture.preparationFixture, prepared: fixture.prepared, ticks: 1}
+			escalateByRefusedResends(t, fixture)
+			return stuckPayout{fixture: fixture.preparationFixture, prepared: fixture.prepared, ticks: 1, evicted: true}
 		},
 	}
 }

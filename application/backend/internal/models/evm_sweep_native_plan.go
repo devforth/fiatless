@@ -52,6 +52,7 @@ type EVMSweepNativePlan struct {
 	MaxPriorityFeeAtomic     ledger.ExactAmount        `gorm:"type:numeric;not null"`
 	MaxFeePerGasAtomic       ledger.ExactAmount        `gorm:"type:numeric;not null"`
 	MaximumFeeAtomic         ledger.ExactAmount        `gorm:"type:numeric;not null"`
+	RollupFeeAtomic          ledger.ExactAmount        `gorm:"type:numeric;not null"`
 	AmountAtomic             ledger.ExactAmount        `gorm:"type:numeric;not null"`
 	PlanGeneration           int64                     `gorm:"not null"`
 	FeeQuoteStartedAt        *time.Time                `gorm:"type:timestamptz(6)"`

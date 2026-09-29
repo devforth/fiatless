@@ -77,6 +77,7 @@ func (views SweepPlanningViews) boundTo(blockchainID uuid.UUID, chainID int64, p
 		views.ERC20Planning.chainID == chainID &&
 		views.ERC20Planning.provider == provider &&
 		views.ERC20Planning.node != nil &&
+		views.NativePlanning.opStack == views.ERC20Planning.opStack &&
 		validNativeReservationNetwork(views.NativePlanning) &&
 		validERC20ReservationNetwork(views.ERC20Planning)
 }
@@ -368,7 +369,7 @@ type sweepWorkerStore interface {
 		[]uuid.UUID,
 		time.Duration,
 	) ([]broadcastLegCheck, error)
-	escalatedUnderpricedLegs(context.Context, []uuid.UUID) ([]broadcastLegCheck, error)
+	escalatedLegsNotLanded(context.Context, []uuid.UUID) ([]broadcastLegCheck, error)
 	consumedLegCandidates(context.Context, []uuid.UUID) ([]consumedLegCheck, error)
 	releaseConsumedLeg(context.Context, consumedLegCheck, uint64, string, string) error
 	flagLeg(context.Context, broadcastLegCheck, string, string) error
@@ -591,6 +592,17 @@ func (w *SweepWorker) RecoverExpired(ctx context.Context) error {
 	)
 }
 
+// The networks whose legs also hold the L1 data fee.
+func (w *SweepWorker) OPStackNetworks() map[uuid.UUID]bool {
+	networks := make(map[uuid.UUID]bool)
+	for id, network := range w.networks {
+		if network.views.NativePlanning.opStack {
+			networks[id] = true
+		}
+	}
+	return networks
+}
+
 func (w *SweepWorker) SettleNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -655,7 +667,11 @@ func (w *SweepWorker) reconcileClaimed(ctx context.Context) error {
 		return w.retryReconciliation(ctx, *lease, code)
 	}
 	if err := verifySweepWorkerChainID(observationContext, network); err != nil {
-		return retryAfterObservation(sweepReconciliationNodeIdentityCode)
+		// A node that did not answer is back-pressure; one on another chain is not.
+		if errors.Is(err, ErrSweepWorkerNodeDrift) {
+			return retryAfterObservation(sweepReconciliationNodeIdentityCode)
+		}
+		return retryAfterObservation(sweepReconciliationLookupFailedCode)
 	}
 	observed, _, lookupErr := network.node.TransactionByHash(
 		observationContext,

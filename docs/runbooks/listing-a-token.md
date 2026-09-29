@@ -158,6 +158,11 @@ Bitcoin has no tokens.
    capabilities read the scanner's live revision, so an admission no longer
    turns every asset on the network off until a restart.
 
+   Payouts already queued or in flight keep the revision they were created
+   under and are paid as before: a revision only adds assets, so every lane
+   accepts a payout pinned to the adopted revision or an earlier one while its
+   asset stays active and withdraw-enabled.
+
    The bounded history lane follows too, on every chain: EVM loads each
    job's assets by that job's own revision, and Tron, Solana and XRPL
    compose the lane inside `LoadAssets`, so the reload rebuilds it against
@@ -191,7 +196,10 @@ removed while a token policy on the network remains. Quarantine removes an
 asset's policy.
 
 A new or changed policy takes effect when the backend restarts; removing one
-stops sweeping at the lane's next tick. The network's lane must be on
+stops sweeping at the lane's next tick. A sweep that already holds its fee when
+a changed policy takes effect finishes with the amounts it was planned with;
+wallets the old policy had not reserved yet are planned again under the new
+one. The network's lane must be on
 (`EVM_SWEEP_ENABLED`, `TRON_SWEEP_ENABLED`, `SOLANA_SWEEP_ENABLED`,
 `XRPL_SWEEP_ENABLED`). Bitcoin sweeps by its own configuration and takes no
 policy.

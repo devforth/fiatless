@@ -16,6 +16,7 @@ const unloadableClaimCode = "withdrawal_not_admitted_for_signing"
 
 // FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
 // assetPredicate is spliced in as SQL: package-level constants only, never input.
+// A revision only adds assets, so a payout pinned to an earlier one stays payable while its asset is enabled.
 func ExecutionSource(assetPredicate string) string {
 	return `
 		  FROM withdrawals AS withdrawal
@@ -28,7 +29,7 @@ func ExecutionSource(assetPredicate string) string {
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.state = 'active'
 		   AND asset_state.withdraw_enabled
-		   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
+		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = chain.native_coin_id
@@ -135,7 +136,7 @@ func (s *Store) Claim(
 			                FROM chain_sync_checkpoints AS checkpoint
 			               WHERE checkpoint.blockchain_id = candidate.blockchain_id
 			                 AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-			                 AND checkpoint.allowlist_revision = candidate.allowlist_revision
+			                 AND checkpoint.allowlist_revision >= candidate.allowlist_revision
 			                 AND `+sqlfrag.HealthyCheckpoint+`
 			          )
 			          -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed

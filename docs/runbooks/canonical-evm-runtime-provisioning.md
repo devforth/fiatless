@@ -653,6 +653,9 @@ For each configured network, prove all of these before calling `Provision`:
    wallet at a time, so this network-wide preflight skips it without a node
    call.
 
+7. The node answers `eth_getCode` for the GasPriceOracle predeploy, which
+   decides whether the network is OP-stack (see [OP-stack networks](#op-stack-networks)).
+
 A network that fails any of these at startup is left out, and `/readyz` names
 it; the others are provisioned without it.
 
@@ -878,31 +881,41 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
 - **Exact adoption, escalated cases included.** When the scanner records a
   leg's exact signed hash, in any state but `reverted`, the leg returns to
   `broadcast` and settles as usual, even if its case already waits in
-  `operator_attention`; a payout's case then closes with a worker audit row. A
-  case escalated because its persisted evidence is invalid stays with the
-  operator.
+  `operator_attention` or, for a payout, an operator closed it with
+  `fiatless resolve-case`; an escalated payout case then closes with a worker
+  audit row, and a closed one stays as the operator left it. A case escalated
+  because its persisted evidence is invalid stays with the operator.
 - **Byte-exact resend of an evicted leg.** A `broadcast` leg the scanner has
-  not recorded after the retry delay is looked up on the node. If the node lost
-  it, its nonce is still unconsumed at the scanner's latest block, read by that
+  not recorded after the retry delay is looked up on the node, and so is a
+  `confirming` payout whose transaction a reorg reverted. If the node lost it,
+  its nonce is still unconsumed at the scanner's latest block, read by that
   block's hash on a healthy checkpoint, and its max fee per gas covers the
   head's base fee, the persisted bytes are sent again unchanged. No attempt is
-  spent, nothing changes state, and the hold stays. A leg the node reports
-  mined is left to the scanner.
-- **A base-fee spike spends no attempt.** Bytes whose max fee per gas is below
+  spent, nothing changes state, and the hold stays. A
+  leg the node reports mined is left to the scanner. The same resend covers a
+  leg or payout whose reconciliation case escalated on any code but invalid
+  evidence, and a payout whose case an operator closed: it is never flagged,
+  and its landing is adopted as above.
+- **Back-pressure spends no attempt.** Bytes whose max fee per gas is below
   the head's base fee are not sent again. A reconciliation that finds them so
   sends nothing and gets its claim back: it retries under
   `reconciliation_max_fee_below_base_fee` with its attempt count unchanged, so
   the case never escalates however long the spike lasts, and the first claim
-  after the base fee is back within its cap sends the exact bytes. A
-  `broadcast` leg in that state, whether or not the node still holds it, is
-  flagged `max_fee_below_base_fee`; if the node lost it, the resend above sends
-  it once the base fee is back within its cap. A case that ran out its retries
-  on the fee before migration 53 (`reconciliation_attempts_exhausted`, last code
-  `reconciliation_max_fee_below_base_fee`) is sent again byte for byte by that
-  same resend. It is never flagged, and its landing is adopted as above.
+  after the base fee is back within its cap sends the exact bytes. A node that
+  does not answer is treated the same way: a failed transaction, nonce or head
+  read retries under `reconciliation_lookup_failed` or
+  `reconciliation_nonce_lookup_failed`, and for a sweep leg a failed chain-id
+  read does too, as does a nonce read that fails just before its resend
+  (`reconciliation_pre_send_failed`). Neither lane claims a case while the
+  network's checkpoint is unhealthy. A node that answers and refuses the bytes
+  still spends an attempt per resend. A `broadcast` leg whose fee is below the
+  base fee, whether or not the node still holds it, is flagged
+  `max_fee_below_base_fee`; if the node lost it, the resend above sends it once
+  the base fee is back within its cap.
 - **Consumed nonce.** An evicted `broadcast` leg whose nonce another
   transaction consumed by the scanner's latest block is flagged
-  `nonce_consumed_elsewhere`. For that leg, or one in reconciliation, the task
+  `nonce_consumed_elsewhere`. For that leg, one in reconciliation, or a payout
+  whose block a reorg took after settlement linked it, the task
   then reads the sending account's nonce at the block the chain's confirmation
   policy calls confirmed, by that block's hash on a healthy checkpoint. When
   the nonce there is past the leg's and the leg's own hash is not on chain, the
@@ -916,8 +929,9 @@ row for a payout, shown on the console Reconciliation page, or an
 sweep leg. A flag moves no money: the holds and the address's nonce lane stay
 held, settlement never waits on it, and it closes itself when the exact bytes
 land. `fiatless resolve-case` closes a payout's case after review but releases
-nothing. A nonce proven consumed means the leg's own bytes can never land, and
-that proof is what releases it:
+nothing: the lane keeps resending the payout's bytes while its nonce is
+unconsumed and settles it when they land. A nonce proven consumed means the
+leg's own bytes can never land, and that proof is what releases it:
 
 - **A sweep leg is released by the task itself**, in the transaction that
   records its proof: the leg parks as `nonce_consumed_elsewhere`, its nonce
@@ -937,14 +951,118 @@ that proof is what releases it:
   attestation that the transaction that took the nonce is not this payout. In
   one transaction it marks the allocation `replaced`, fails the payout with
   `nonce_consumed_elsewhere` (not retryable, announced as `withdrawal.failed`),
-  releases both of its holds and cancels every open case, audited as
+  releases both of its holds, cancels every open case and ends the payout's
+  reorg case, lifting that case's account freeze, audited as
   `withdrawal.failed_on_consumed_nonce`. It answers `409` without a proof that
   still stands (canonical, confirmed, the payout's own hash not on chain), while
   a reconciliation of the payout is running, and for a payout no longer waiting
-  on its signed nonce.
+  on its signed nonce. A payout whose block a reorg took after settlement linked
+  it (`confirming` with an open reorg case) still waits on its nonce.
 
 The alerts that page on these cases are in
 [`lane-backlog-alerts.md`](lane-backlog-alerts.md).
+
+## OP-stack networks
+
+**How a network is known to be OP-stack.** At every start the runtime asks each
+network's node for the code at the GasPriceOracle predeploy,
+`0x420000000000000000000000000000000000000F`, at `latest`. Every OP-stack chain
+(Base, Optimism and the rest) has it from genesis. Code there makes the network
+OP-stack; no code makes it an ordinary EVM network; a node that does not answer
+leaves the network out, as a failed chain-id check does. There is no setting to
+override the answer.
+
+**What is recorded.** On an OP-stack network the sender pays gasUsed ×
+effectiveGasPrice, the receipt's `l1Fee` and, since Isthmus, an operator fee.
+Receipts are read as raw JSON so these fields survive, and the recorded fee
+(the fee effect, `chain_transactions.fee`, a payout's `network_fee` posting) is
+their sum. A deposit transaction (type `0x7e`) pays none. A receipt that
+reports `l1Fee` has it added on any network. These receipts stop the network's
+scanner at their block instead of being guessed at: it retries the block every
+tick, its checkpoint reads `scanner_stale` with `last_error =
+read_block_failed`, and the log line names the cause:
+
+- `OP-stack receipt reports no l1Fee`: the provider strips the field. Point the
+  network at an op-geth node, or a provider that passes the field through; the
+  next tick reads the block.
+- `receipt reports only half of the operator fee parameters`: the provider
+  mangles receipts. Point the network at another node, as above.
+- `receipt charges an operator fee scalar, which is not modelled`: the chain
+  turned on a scaled operator fee, whose formula differs between Isthmus and
+  Jovian. This version cannot record it; keep the network out.
+
+**What is held.** Every payout and sweep leg on an OP-stack network also holds
+the L1 data and operator fee, inside its maximum fee: the GasPriceOracle's
+`getL1Fee` for the widest transaction the network's policy can sign, plus
+`getOperatorFee` at its `maximum_gas_limit`, times its `base_fee_headroom_bps`.
+A payout prices it at `latest` before it is claimed, so an oracle that does not
+answer spends no attempt, and a network whose L1 fee alone reaches
+`maximum_total_fee_atomic` claims nothing: its payouts wait queued until the
+L1 fee falls or the ceiling is raised, and the withdrawal task's error names
+the network each tick. A payout whose gas and L1 fee pass the ceiling only
+together is found after its claim, when its gas is estimated: it is requeued as
+`rpc_estimate_failed` and spends that attempt, as an L2 fee spike past the
+ceiling does. A sweep leg prices it at the block its plan observed and records
+it as `rollup_fee_atomic`; a gas top-up carries the token leg's L1 fee to the
+deposit address with its gas. Gas and L1 fee together stay within
+`maximum_total_fee_atomic`, the figure the treasury gate and "Ready to pay out"
+already reserve.
+
+**When the chain charges more.** The L1 fee follows L1 after signing, so no
+hold can bound it. A payout or sweep leg charged past its hold still settles, at
+the fee the chain charged, and raises a treasury incident of kind
+`fee_hold_overrun`: the excess, negative, on the transaction that took the
+charges past the hold, at the wallet that sent it. A two-leg sweep shares one
+hold, so its token leg names an excess its top-up began. The schema
+admits a charge past a hold only beside that incident. It shows on Home with the
+other incidents; acknowledge it once reviewed. Overruns that recur mean the
+headroom is too thin: raise the network's `base_fee_headroom_bps`. A settlement
+refused as `a fee past its hold was paid by no wallet of ours` means the paying
+address has no `wallets` row; the treasury's is its index-0 row.
+
+**Reconcile an OP-stack network that sent before this version.** Fees recorded
+earlier left out every `l1Fee`, so the treasury's ledger, and the native ledger
+of every project that paid out there, sit above the chain by those L1 fees.
+Recorded fees are canonical evidence and are not rewritten. After the deploy:
+
+1. List the sends of ours the old version recorded:
+
+   ```sql
+   SELECT spent.tx_hash, spent.fee
+     FROM chain_transactions AS spent
+     JOIN wallet_meta AS meta ON meta.blockchain_id = spent.blockchain_id
+     JOIN wallets AS ours
+       ON ours.meta_id = meta.id AND lower(ours.address) = lower(spent.sender_address)
+    WHERE spent.blockchain_id = '<network id>'
+      AND spent.state = 'confirmed'
+      AND spent.confirmed_at < '<deploy time>'
+    ORDER BY spent.confirmed_at;
+   ```
+
+2. Read each receipt from an OP-stack node (`eth_getTransactionReceipt`) and sum
+   its `l1Fee`, plus `operatorFeeConstant` where the receipt carries one. A
+   payout's share falls on the project account its `network_fee` posting
+   debited.
+3. On Home the treasury's gap reads negative by the sum over sends from the
+   treasury address; the rest sits on deposit addresses, whose gaps are
+   display-only. A Count cannot credit a ledger above the chain, and this
+   version has no debit door, so keep the figure and the transaction list in
+   the operations log and leave the gap showing. A gap that keeps growing after
+   the deploy is not this: find its cause.
+
+Every transaction the old version recorded there, deposits included, keeps its
+fee without the L1 fee, and the fee is part of what the writer compares when it
+reads a transaction again. A reorg that re-includes such a transaction in
+another block is not a conflict: the transaction takes that block's fee, the
+L1 fee included. This version still refuses it as conflicting content when it
+meets it again unchanged: a reorg that brings back the very block the old
+version read halts the scanner with `canonical_content_conflict`, and a history
+walk (a resumed job, or a new wallet whose history includes a transaction
+already recorded for another of our addresses) fails with
+`history_canonical_content_conflict`. A reorg reaches only blocks within the
+confirmation depth, so deploy when no transaction touching our addresses there
+is younger than that depth, and do not resume there a history job that failed
+before the deploy.
 
 ## Rollback and correction limitations
 

@@ -73,6 +73,7 @@ type EVMSweepERC20PlanLeg struct {
 	MaxPriorityFeeAtomic     ledger.ExactAmount       `gorm:"type:numeric;not null"`
 	MaxFeePerGasAtomic       ledger.ExactAmount       `gorm:"type:numeric;not null"`
 	MaximumFeeAtomic         ledger.ExactAmount       `gorm:"type:numeric;not null"`
+	RollupFeeAtomic          ledger.ExactAmount       `gorm:"type:numeric;not null"`
 }
 
 func (EVMSweepERC20PlanLeg) TableName() string { return "evm_sweep_erc20_plan_legs" }

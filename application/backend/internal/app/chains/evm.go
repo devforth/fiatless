@@ -99,6 +99,8 @@ type evmChain struct {
 	sweepWorker      *evmsweep.SweepWorker
 	// The networks the sweep worker took, not the bundle's: a skipped network must not advertise consolidation.
 	sweepNetworkIDs map[uuid.UUID]struct{}
+	// The bundle's OP-stack networks: their lanes hold the L1 data fee too.
+	opStackNetworks map[uuid.UUID]bool
 
 	sweepAssetKeys map[uuid.UUID][]string
 	assetRevisions map[uuid.UUID]int64
@@ -358,6 +360,7 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("resolve canonical EVM outbound policy: %w", err)
 	}
+	c.opStackNetworks = bundle.OPStackNetworks()
 	sweepWorker, sweepNetworkIDs, err := resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
 	if err != nil {
 		return err
@@ -555,7 +558,8 @@ func (c *evmChain) buildSweepWorker(
 		resolvers[blockchainID] = resolver
 
 		provider := c.canonicalProviderName(chainID)
-		views, err := evmSweepPlanningViews(blockchainID, chainID, provider, node, feePolicy)
+		views, err := evmSweepPlanningViews(
+			blockchainID, chainID, provider, node, feePolicy, c.opStackNetworks[blockchainID])
 		if err != nil {
 			skip(chainID, fmt.Errorf("compose sweep views: %w", err))
 			continue
@@ -633,6 +637,7 @@ func evmSweepPlanningViews(
 	provider string,
 	node *eth_client.EthereumClient,
 	feePolicy evmoutbound.NetworkPolicy,
+	opStack bool,
 ) (evmsweep.SweepPlanningViews, error) {
 	nativeObservation, err := evmsweep.NewNativeObservationNetwork(
 		blockchainID, chainID, provider, node)
@@ -655,6 +660,9 @@ func evmSweepPlanningViews(
 		models.WithdrawalFeePolicyNormal)
 	if err != nil {
 		return evmsweep.SweepPlanningViews{}, err
+	}
+	if opStack {
+		nativePlanning, erc20Planning = nativePlanning.OnOPStack(), erc20Planning.OnOPStack()
 	}
 	return evmsweep.SweepPlanningViews{
 		NativeObservation: nativeObservation,
@@ -693,6 +701,7 @@ func (c *evmChain) buildWithdrawalWorker(policies map[int64]evmoutbound.NetworkP
 			Node:     node,
 			Signer:   mainWallet,
 			Policy:   policies[chainID],
+			OPStack:  c.opStackNetworks[manager.GetBlockchainID()],
 		}
 	}
 	owner := c.cfg.CanonicalRuntime.Owner

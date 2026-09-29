@@ -103,7 +103,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 
 	err := func() error {
 		candidates, err := lockAvailableCoins(
-			tx, request.BlockchainID, request.SourceAddresses, nil, false)
+			tx, request.BlockchainID, request.SourceAddresses, nil, false, candidateWindow)
 		if err != nil {
 			return err
 		}
@@ -147,7 +147,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 // depositWalletsOnly: a main-wallet coin produces no debit when swept, so the treasury would be credited twice.
 func lockAvailableCoins(
 	tx *gorm.DB, blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string,
-	depositWalletsOnly bool,
+	depositWalletsOnly bool, limit int,
 ) ([]Candidate, error) {
 	var rows []struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -194,7 +194,7 @@ func lockAvailableCoins(
 		 ORDER BY coin.amount_sat DESC, coin.id
 		 LIMIT ?
 		   FOR UPDATE OF coin SKIP LOCKED`
-	arguments = append(arguments, candidateWindow)
+	arguments = append(arguments, limit)
 	if err := tx.Raw(query, arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("lock available bitcoin coins: %w", err)
 	}
@@ -485,17 +485,22 @@ func ReserveConsolidationTx(
 		return nil, errors.New("bitcoin consolidation requires a positive lease duration")
 	}
 
+	// At most one transaction's inputs, largest first: the rest wait for the next run.
 	candidates, err := lockAvailableCoins(
-		tx, request.BlockchainID, nil, []string{request.TreasuryAddress}, true)
+		tx, request.BlockchainID, nil, []string{request.TreasuryAddress}, true, maxSelectedInputs)
 	if err != nil {
 		return nil, err
 	}
 	if len(candidates) == 0 {
 		return nil, ErrNothingToConsolidate
 	}
+	worth := worthSpending(candidates, request.FeeRateSatPerVByte)
+	if len(worth) == 0 {
+		return nil, fmt.Errorf("%w: every available coin costs more to spend than it holds",
+			ErrNotWorthSweeping)
+	}
 	selection, err := Consolidate(
-		candidates, request.TreasuryScript,
-		request.FeeRateSatPerVByte, request.MinimumSweepSat)
+		worth, request.TreasuryScript, request.FeeRateSatPerVByte, request.MinimumSweepSat)
 	if err != nil {
 		return nil, err
 	}

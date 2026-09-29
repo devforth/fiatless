@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
 	"math/big"
 	"strings"
 	"testing"
@@ -366,5 +367,36 @@ func TestBuiltContractsCarryTheTypeURLTheNodeUnpacksBy(t *testing.T) {
 				t.Fatalf("a node unpacks the contract by its type_url and cannot: %v", err)
 			}
 		})
+	}
+}
+
+// Tron bills a transaction's bytes plus 64 for its result; both lanes' fee bounds assume the largest the builder signs.
+func TestTheBandwidthBytesCoverTheLargestTransactionsTheBuilderSigns(t *testing.T) {
+	signer := newLocalSigner(t)
+	contract := testAddress(t, 0xaa)
+	for _, test := range []struct {
+		name     string
+		contract *string
+		amount   *big.Int
+		feeLimit int64
+		bytes    int
+	}{
+		{"TRX", nil, big.NewInt(math.MaxInt64), 0, NativeTransferBandwidthBytes},
+		{"TRC-20", &contract, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)),
+			math.MaxInt64, TRC20TransferBandwidthBytes},
+	} {
+		request := baseRequest(t, signer)
+		request.RefBlockNumber = math.MaxInt64
+		request.Timestamp = time.Date(9999, 12, 30, 0, 0, 0, 0, time.UTC)
+		request.Expiration = request.Timestamp.Add(maxExpirationWindow)
+		request.Contract, request.AmountSun, request.FeeLimitSun = test.contract, test.amount, test.feeLimit
+		signed, err := BuildSignedTransaction(signer, request)
+		if err != nil {
+			t.Fatalf("build the largest %s transfer: %v", test.name, err)
+		}
+		if billed := len(signed.WireBytes()) + 64; billed > test.bytes {
+			t.Fatalf("the largest %s transfer is billed %d bytes, above the %d its fee bound assumes",
+				test.name, billed, test.bytes)
+		}
 	}
 }

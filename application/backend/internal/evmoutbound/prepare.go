@@ -41,7 +41,9 @@ type SignedAttemptEstimate struct {
 	LegacyGasPrice        *big.Int
 	MaxPriorityFeePerGas  *big.Int
 	MaxFeePerGas          *big.Int
-	ProviderID            string
+	// An OP-stack network's L1 data and operator fee ceiling, held beside the gas; nil elsewhere.
+	RollupFeeAtomic *big.Int
+	ProviderID      string
 }
 
 type PreparedSignedAttempt struct {
@@ -292,6 +294,12 @@ func validateSignedAttemptEstimate(estimate SignedAttemptEstimate) (validatedSig
 		new(big.Int).SetUint64(estimate.GasLimit),
 		maximumPrice,
 	)
+	if estimate.RollupFeeAtomic != nil {
+		if estimate.RollupFeeAtomic.Sign() < 0 {
+			return validatedSignedAttemptEstimate{}, errors.New("EVM rollup fee must not be negative")
+		}
+		validated.maximumFeeAtomic.Add(validated.maximumFeeAtomic, estimate.RollupFeeAtomic)
+	}
 	if validated.maximumFeeAtomic.Sign() <= 0 || validated.maximumFeeAtomic.BitLen() > 256 {
 		return validatedSignedAttemptEstimate{}, errors.New("maximum EVM fee exceeds uint256")
 	}
@@ -370,7 +378,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
 		   AND asset_state.withdraw_enabled
-		   AND asset_state.allowlist_revision = withdrawal.allowlist_revision
+		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = configured_chain.native_coin_id
@@ -380,7 +388,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND native_state.blockchain_id = native_asset.blockchain_id
 		   AND native_state.state = 'active'
 		   AND native_state.withdraw_enabled
-		   AND native_state.allowlist_revision = withdrawal.allowlist_revision
+		   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
 		 WHERE withdrawal.id = ?
 		   AND withdrawal.blockchain_id = ?
 		   AND withdrawal.chain_asset_id = ?
@@ -388,7 +396,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
 		   AND withdrawal.lease_expires_at > clock_timestamp()
-		   AND withdrawal.allowlist_revision = ?
+		   AND withdrawal.allowlist_revision <= ?
 		 FOR SHARE OF configured_chain, asset_state, native_state
 	`, execution.Lease.WithdrawalID, execution.BlockchainID,
 		execution.ChainAssetID, execution.Lease.Owner, execution.Lease.FencingToken,

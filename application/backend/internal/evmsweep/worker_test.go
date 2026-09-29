@@ -84,7 +84,7 @@ func (store *fakeSweepWorkerStore) broadcastLegsNotLanded(
 	return nil, nil
 }
 
-func (store *fakeSweepWorkerStore) escalatedUnderpricedLegs(context.Context, []uuid.UUID) ([]broadcastLegCheck, error) {
+func (store *fakeSweepWorkerStore) escalatedLegsNotLanded(context.Context, []uuid.UUID) ([]broadcastLegCheck, error) {
 	return nil, nil
 }
 
@@ -1041,6 +1041,14 @@ func TestSweepWorkerReconciliationReadFailuresRetryWithoutSend(t *testing.T) {
 				node.chainID = big.NewInt(2)
 			},
 			wantCode: sweepReconciliationNodeIdentityCode,
+		},
+		{
+			// Unanswered is back-pressure, refunded as a lookup; another chain is not.
+			name: "chain ID read error",
+			mutate: func(node *fakeSweepWorkerNode) {
+				node.chainErr = errors.New("secret chain id error")
+			},
+			wantCode: sweepReconciliationLookupFailedCode,
 		},
 		{
 			name: "nil transaction and nil error",

@@ -112,6 +112,7 @@ func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
 	ceiling := treasurycustody.PayoutCeiling{
 		SatPerVByte: source.policy.MaximumSatPerVByte, FixedVBytes: fixedVBytes,
 		InputVBytes: w.inputVBytes, MaxInputs: maxSelectedInputs,
+		ChangeVBytes: w.changeVBytes, ChangeDust: w.changeDust,
 	}
 	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
 	for _, networkID := range w.config.NetworkIDs {

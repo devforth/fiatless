@@ -1,6 +1,7 @@
 package evmoutbound
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/big"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -28,18 +30,22 @@ func recoveryWorker(t *testing.T, store *Store, networkID uuid.UUID, node NodeRP
 	return worker
 }
 
-// escalateByUnansweredLookups spends every attempt on a node that never answers, as a long outage would.
-func escalateByUnansweredLookups(t *testing.T, fixture reconciliationFixture) {
+// escalateByRefusedResends spends every attempt on a node that answers but refuses the resend, and says so.
+func escalateByRefusedResends(t *testing.T, fixture reconciliationFixture) {
 	t.Helper()
-	node := &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000), lookupErr: errors.New("provider down")}
+	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
+	node := evictionNode(signed)
+	node.header, node.sendErr = underCap(signed), errors.New("node refused the transaction")
 	worker := recoveryWorker(t, fixture.store, fixture.blockchainID, node)
-	for tick := 0; tick < 25; tick++ {
-		if err := worker.ReconcileNext(t.Context()); err != nil {
-			t.Fatalf("tick %d over an unanswering node: %v", tick, err)
+	for tick := 0; tick < 25 && withdrawalCaseStatus(t, fixture.db, fixture.caseID) != "operator_attention"; tick++ {
+		if err := worker.reconcileClaimed(t.Context()); err != nil {
+			t.Fatalf("tick %d over a refusing node: %v", tick, err)
 		}
 	}
-	if status := withdrawalCaseStatus(t, fixture.db, fixture.caseID); status != "operator_attention" {
-		t.Fatalf("after its whole budget the case is %s, want operator_attention", status)
+	if state := loadSpikeCase(t, fixture); state.Status != "operator_attention" || state.LastSafeCode == nil ||
+		*state.LastSafeCode != reconciliationSendFailedCode || state.AttemptCount != 20 || len(node.sent) != 20 {
+		t.Fatalf("after twenty refused resends the case is %+v with %d sends, want it escalated", state,
+			len(node.sent))
 	}
 }
 
@@ -137,7 +143,7 @@ func loadAdoptedPayout(t *testing.T, fixture reconciliationFixture) adoptedPayou
 
 func TestAnEscalatedEVMWithdrawalCaseAdoptsItsLandedTransaction(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	escalateByUnansweredLookups(t, fixture)
+	escalateByRefusedResends(t, fixture)
 	before := loadAdoptedPayout(t, fixture)
 
 	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "detected")
@@ -182,6 +188,76 @@ func TestAnEscalatedEVMWithdrawalCaseAdoptsItsLandedTransaction(t *testing.T) {
 	}
 }
 
+// closeCaseByHand is the runbook's resolve-case, run as the role the console's door runs as.
+func closeCaseByHand(t *testing.T, fixture reconciliationFixture, outcome string) {
+	t.Helper()
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if _, err := ops.ResolveCase(t.Context(), runtime, ops.ResolveCaseRequest{
+			CaseID: fixture.caseID, Outcome: outcome, Code: "operator_checked_on_chain",
+			Operator: "owner@example.test", Reason: "checked the treasury on a second source",
+		}); err != nil {
+			t.Fatalf("resolve-case %s: %v", outcome, err)
+		}
+	})
+}
+
+// resolve-case closes the case, not the payout: its exact bytes landing later still settle it.
+func TestAPayoutWhoseCaseWasClosedByHandSettlesWhenItsBytesLand(t *testing.T) {
+	for _, outcome := range []string{ops.CaseResolved, ops.CaseCancelled} {
+		t.Run(outcome, func(t *testing.T) {
+			fixture := seedReconciliationFixture(t)
+			escalateByRefusedResends(t, fixture)
+			closeCaseByHand(t, fixture, outcome)
+			landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "detected")
+			node := &fakeOutboundNode{nonce: 8, gasPrice: big.NewInt(1_000_000_000)}
+			asRuntime(t, fixture.preparationFixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+				func(worker *Worker) {
+					if err := worker.ReconcileNext(t.Context()); err != nil {
+						t.Fatalf("reconcile a closed payout that landed: %v", err)
+					}
+				})
+			after := loadAdoptedPayout(t, fixture)
+			if after.CaseStatus != outcome || after.Withdrawal != "broadcast" || after.WithdrawalHash == nil ||
+				*after.WithdrawalHash != fixture.prepared.TxHash || after.Allocation != "broadcast" ||
+				after.ActiveHolds != 2 {
+				t.Fatalf("after the landing the payout is %+v, want broadcast on its hash with both holds", after)
+			}
+			if len(node.lookups) != 0 || len(node.sent) != 0 {
+				t.Fatalf("adoption asked the node %d times and sent %d times", len(node.lookups), len(node.sent))
+			}
+			if _, err := fixture.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker"); err != nil {
+				t.Fatalf("settle the adopted payout: %v", err)
+			}
+			if got := loadAdoptedPayout(t, fixture).Withdrawal; got != "confirming" {
+				t.Fatalf("the adopted payout is %s after settlement's first pass, want confirming", got)
+			}
+		})
+	}
+}
+
+// Closed by hand before anything landed: nothing else sends the payout, so the lane does while its nonce is ours.
+func TestAPayoutWhoseCaseWasClosedByHandIsSentAgainUntilItLands(t *testing.T) {
+	fixture := seedReconciliationFixture(t)
+	escalateByRefusedResends(t, fixture)
+	closeCaseByHand(t, fixture, ops.CaseResolved)
+	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
+	node := evictionNode(signed)
+	node.header = underCap(signed)
+	asRuntime(t, fixture.preparationFixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+		func(worker *Worker) {
+			if err := worker.ReconcileNext(t.Context()); err != nil {
+				t.Fatalf("reconcile a closed payout: %v", err)
+			}
+		})
+	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], fixture.prepared.SignedTransactionBytes()) {
+		t.Fatalf("sent %d times, want the exact persisted bytes once", len(node.sent))
+	}
+	if state := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID); state.Withdrawal != "signing" ||
+		state.Allocation != "reconciliation_required" || state.ActiveHolds != 2 {
+		t.Fatalf("a resend moved the payout: %+v", state)
+	}
+}
+
 // The node may have pruned the transaction; the scanner has not.
 func TestALandedEVMWithdrawalIsAdoptedWithoutAskingTheNode(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
@@ -216,7 +292,7 @@ func TestAnEVMWithdrawalIsNeverAdoptedOnAnythingButItsExactLanding(t *testing.T)
 			t.Run(fmt.Sprintf("%s/escalated=%t", name, escalated), func(t *testing.T) {
 				fixture := seedReconciliationFixture(t)
 				if escalated {
-					escalateByUnansweredLookups(t, fixture)
+					escalateByRefusedResends(t, fixture)
 				}
 				land(t, fixture)
 				worker := recoveryWorker(t, fixture.store, fixture.blockchainID,
@@ -271,7 +347,7 @@ func TestAnEscalatedWithdrawalWithInvalidEvidenceIsLeftToTheOperator(t *testing.
 // The schema pins the escalated exit: an audited resolution, the attention evidence untouched.
 func TestAnEscalatedWithdrawalCaseResolvesOnlyWithAnAuditEvent(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	escalateByUnansweredLookups(t, fixture)
+	escalateByRefusedResends(t, fixture)
 	err := fixture.db.Exec(`
 		UPDATE outbound_reconciliation_cases
 		   SET status = 'resolved', resolution_code = 'transaction_observed',

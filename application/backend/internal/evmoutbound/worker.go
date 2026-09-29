@@ -58,6 +58,8 @@ type Network struct {
 	Node     NodeRPC
 	Signer   withdrawal.TransactionSigner
 	Policy   NetworkPolicy
+	// Its GasPriceOracle predeploy has code: every send also pays an L1 data fee.
+	OPStack bool
 }
 
 type WorkerConfig struct {
@@ -113,13 +115,41 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 func (w *Worker) ProcessNext(ctx context.Context) error {
 	// Before the claim: a claim spends an attempt, and an unanswered read is not a delivery.
 	reading, err := w.readTreasuries(ctx)
+	rollup, rollupErr := w.priceRollupFees(ctx, reading)
+	err = errors.Join(err, rollupErr)
 	if len(reading) == 0 {
 		return err
 	}
-	return errors.Join(err, w.processFundable(ctx, reading))
+	return errors.Join(err, w.processFundable(ctx, reading, rollup))
 }
 
-func (w *Worker) processFundable(ctx context.Context, reading treasuryReading) error {
+// Before the claim too: an OP-stack network whose L1 fee cannot be held claims nothing.
+func (w *Worker) priceRollupFees(ctx context.Context, reading treasuryReading) (map[uuid.UUID]*big.Int, error) {
+	networkIDs, _ := reading.ids()
+	fees := make(map[uuid.UUID]*big.Int)
+	var failed []error
+	for _, networkID := range networkIDs {
+		network := w.networks[networkID]
+		if !network.OPStack {
+			continue
+		}
+		observationContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
+		fee, err := RollupFeeCeiling(observationContext, LatestOracle(network.Node), network.Policy)
+		cancel()
+		if err == nil && fee.Cmp(network.Policy.MaximumTotalFeeAtomic) >= 0 {
+			err = errors.New("the L1 data fee alone reaches the total fee ceiling")
+		}
+		if err != nil {
+			reading.drop(networkID)
+			failed = append(failed, fmt.Errorf("price the EVM rollup fee of %s: %w", networkID, err))
+			continue
+		}
+		fees[networkID] = fee
+	}
+	return fees, errors.Join(failed...)
+}
+
+func (w *Worker) processFundable(ctx context.Context, reading treasuryReading, rollup map[uuid.UUID]*big.Int) error {
 	// Only networks whose treasury was read: an unread one claims nothing, uncovered payouts included.
 	read, _ := reading.ids()
 	execution, err := w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading)
@@ -140,7 +170,7 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading) e
 		return w.handlePrepareError(cleanupContext, execution.Lease, err)
 	}
 	observationContext, cancelObservation := context.WithTimeout(ctx, w.observationTimeout)
-	estimate, err := w.estimate(observationContext, network, execution)
+	estimate, err := w.estimate(observationContext, network, execution, rollup[execution.BlockchainID])
 	cancelObservation()
 	if err != nil {
 		// Only node reads happened, nothing durable, so a plain requeue is safe.
@@ -205,6 +235,17 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading) e
 	}
 	transitioned = true
 	return nil
+}
+
+// The networks whose payouts also hold the L1 data fee.
+func (w *Worker) OPStackNetworks() map[uuid.UUID]bool {
+	networks := make(map[uuid.UUID]bool)
+	for id, network := range w.networks {
+		if network.OPStack {
+			networks[id] = true
+		}
+	}
+	return networks
 }
 
 func (w *Worker) SettleNext(ctx context.Context) error {
@@ -405,7 +446,12 @@ func (w *Worker) retryReconciliation(
 	return w.store.RetryReconciliation(cleanupContext, lease, w.retryDelay, code)
 }
 
-func (w *Worker) estimate(ctx context.Context, network Network, execution *Execution) (SignedAttemptEstimate, error) {
+func (w *Worker) estimate(
+	ctx context.Context, network Network, execution *Execution, rollupFee *big.Int,
+) (SignedAttemptEstimate, error) {
+	if network.OPStack != (rollupFee != nil) {
+		return SignedAttemptEstimate{}, errors.New("EVM rollup fee does not match the network")
+	}
 	account := common.HexToAddress(execution.MainAddress)
 	header, err := network.Node.HeaderByNumber(ctx, nil)
 	if err != nil || header == nil || header.Number == nil || header.Number.Sign() < 0 || !header.Number.IsInt64() {
@@ -425,6 +471,11 @@ func (w *Worker) estimate(ctx context.Context, network Network, execution *Execu
 	if err != nil {
 		return SignedAttemptEstimate{}, err
 	}
+	// The total fee ceiling bounds the whole hold, so the treasury gate that assumed it still covers the send.
+	if rollupFee != nil && new(big.Int).Add(feeEstimate.MaximumFeeAtomic, rollupFee).
+		Cmp(network.Policy.MaximumTotalFeeAtomic) > 0 {
+		return SignedAttemptEstimate{}, errors.New("EVM total fee with its L1 data fee exceeds configured ceiling")
+	}
 	position := feeEstimate.ObservedBlockPosition
 	estimate := SignedAttemptEstimate{
 		ObservedPendingNonce:  nonce,
@@ -434,6 +485,7 @@ func (w *Worker) estimate(ctx context.Context, network Network, execution *Execu
 		LegacyGasPrice:        feeEstimate.LegacyGasPrice,
 		MaxPriorityFeePerGas:  feeEstimate.MaxPriorityFeePerGas,
 		MaxFeePerGas:          feeEstimate.MaxFeePerGas,
+		RollupFeeAtomic:       rollupFee,
 	}
 	return estimate, nil
 }

@@ -36,61 +36,73 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var refused error
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		candidate, err := claimSettlement(tx)
 		if err != nil {
 			return err
 		}
-		if candidate.DistinctTxIDs != 1 {
-			return fmt.Errorf(
-				"%w: reservation %s coins were spent by %d different transactions",
-				ErrUnrecognisedSpend, candidate.ReservationID, candidate.DistinctTxIDs)
-		}
-
-		feeSat, err := intentFeeFor(tx, candidate)
-		if err != nil {
-			return err
-		}
-
-		now, err := outbound.DatabaseTime(tx)
-		if err != nil {
-			return err
-		}
-		if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin",
-			candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
-			return err
-		}
-		// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
-		// tx_hash is corrected to the landed tx: validate_withdrawal_confirmation_project_link requires a match.
-		linked := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
-			       updated_at = ?
-			 WHERE id = ? AND status IN ('broadcast', 'confirming')
-		`, candidate.SpendingChainTxID, candidate.SpentByTxID, now,
-			candidate.WithdrawalID)
-		if linked.Error != nil {
-			return fmt.Errorf("link the Bitcoin withdrawal to its transaction: %w", linked.Error)
-		}
-		if linked.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		if err := settleHolds(tx, candidate, feeSat, owner, now); err != nil {
-			return err
-		}
-		result := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'confirmed', completed_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'confirming'
-		`, now, now, candidate.WithdrawalID)
-		if result.Error != nil {
-			return fmt.Errorf("confirm the Bitcoin withdrawal: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-		return nil
+		refused, err = outbound.SettleOrRecordRefusal(tx, candidate.WithdrawalID, func(tx *gorm.DB) error {
+			return settleCandidate(tx, candidate, owner)
+		})
+		return err
 	})
+	if err != nil {
+		return err
+	}
+	return refused
+}
+
+func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) error {
+	if candidate.DistinctTxIDs != 1 {
+		return fmt.Errorf(
+			"%w: reservation %s coins were spent by %d different transactions",
+			ErrUnrecognisedSpend, candidate.ReservationID, candidate.DistinctTxIDs)
+	}
+
+	feeSat, err := intentFeeFor(tx, candidate)
+	if err != nil {
+		return err
+	}
+
+	now, err := outbound.DatabaseTime(tx)
+	if err != nil {
+		return err
+	}
+	if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin",
+		candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
+		return err
+	}
+	// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
+	// tx_hash is corrected to the landed tx: validate_withdrawal_confirmation_project_link requires a match.
+	linked := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
+		       updated_at = ?
+		 WHERE id = ? AND status IN ('broadcast', 'confirming')
+	`, candidate.SpendingChainTxID, candidate.SpentByTxID, now,
+		candidate.WithdrawalID)
+	if linked.Error != nil {
+		return fmt.Errorf("link the Bitcoin withdrawal to its transaction: %w", linked.Error)
+	}
+	if linked.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	if err := settleHolds(tx, candidate, feeSat, owner, now); err != nil {
+		return err
+	}
+	result := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'confirmed', completed_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'confirming'
+	`, now, now, candidate.WithdrawalID)
+	if result.Error != nil {
+		return fmt.Errorf("confirm the Bitcoin withdrawal: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
 }
 
 // An aggregate takes no row lock: a second worker loses in settleHolds, which finds no active hold.
@@ -134,8 +146,8 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 		          AND hold.status = 'active'
 		   )
 		 GROUP BY reservation.id, reservation.withdrawal_id,
-		          reservation.blockchain_id
-		 ORDER BY reservation.terminal_at
+		          reservation.blockchain_id, withdrawal.id
+		 ORDER BY ` + outbound.RefusedLast + `, reservation.terminal_at
 		 LIMIT 1
 	`).Scan(&candidate)
 	if result.Error != nil {

@@ -48,6 +48,13 @@ type ERC20PlanningNetwork struct {
 	policy       evmoutbound.NetworkPolicy
 	feePolicy    models.WithdrawalFeePolicy
 	policyDigest string
+	opStack      bool
+}
+
+// Its legs also hold the L1 data fee the GasPriceOracle prices.
+func (n ERC20PlanningNetwork) OnOPStack() ERC20PlanningNetwork {
+	n.opStack = true
+	return n
 }
 
 func NewERC20PlanningNetwork(
@@ -792,19 +799,26 @@ func priceERC20Plan(
 	if tokenFee.GasLimit > maxDatabaseGasLimit {
 		return erc20PlanEvidence{}, ErrERC20PlanNode
 	}
+	rollupFee, err := planningRollupFee(
+		ctx, network.opStack, network.node, network.policy,
+		common.HexToAddress(claim.Item.SourceAddress), canonicalHash, tokenFee.MaximumFeeAtomic,
+	)
+	if err != nil {
+		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
+	}
+	// The top-up must leave the source able to pay the token leg's L1 fee too.
+	tokenMaximum := new(big.Int).Add(tokenFee.MaximumFeeAtomic, rollupFee)
 
 	proposed.plan.FeePolicy = string(network.feePolicy)
 	proposed.plan.FeePolicyDigest = network.policyDigest
 	proposed.plan.FeeQuoteStartedAt = &quoteStartedAt
-	shortfall := new(big.Int).Sub(
-		new(big.Int).Set(tokenFee.MaximumFeeAtomic), claim.NativeCeiling,
-	)
+	shortfall := new(big.Int).Sub(new(big.Int).Set(tokenMaximum), claim.NativeCeiling)
 	if shortfall.Sign() < 0 {
 		shortfall.SetInt64(0)
 	}
 	tokenOrdinal := int16(0)
 	var dependency *uuid.UUID
-	aggregate := new(big.Int).Set(tokenFee.MaximumFeeAtomic)
+	aggregate := new(big.Int).Set(tokenMaximum)
 	if shortfall.Sign() > 0 {
 		topUpCall := ethereum.CallMsg{
 			From:  common.HexToAddress(proposed.plan.TreasuryAddress),
@@ -826,16 +840,21 @@ func priceERC20Plan(
 		if topUpFee.GasLimit > maxDatabaseGasLimit {
 			return erc20PlanEvidence{}, ErrERC20PlanNode
 		}
+		topUpMaximum := new(big.Int).Add(topUpFee.MaximumFeeAtomic, rollupFee)
+		if topUpMaximum.Cmp(network.policy.MaximumTotalFeeAtomic) > 0 {
+			return erc20PlanEvidence{}, &ERC20PlanningRPCError{
+				cause: errors.New("EVM total fee with its L1 data fee exceeds configured ceiling")}
+		}
 		topUp := buildERC20PlanLeg(
 			proposed.plan.ID, proposed.plan.BlockchainID, 0,
 			models.EVMSweepERC20PlanLegKindGasTopUp, nil,
 			proposed.plan.TreasuryAddress, claim.Item.SourceAddress,
-			shortfall, nil, blockHash, baseFee, network.provider, topUpFee,
+			shortfall, nil, blockHash, baseFee, network.provider, topUpFee, rollupFee,
 		)
 		proposed.legs = append(proposed.legs, topUp)
 		dependency = &proposed.legs[0].ID
 		tokenOrdinal = 1
-		aggregate.Add(aggregate, topUpFee.MaximumFeeAtomic)
+		aggregate.Add(aggregate, topUpMaximum)
 	}
 	if aggregate.Sign() <= 0 || aggregate.BitLen() > 256 {
 		return erc20PlanEvidence{}, ErrERC20PlanNode
@@ -844,7 +863,7 @@ func priceERC20Plan(
 		proposed.plan.ID, proposed.plan.BlockchainID, tokenOrdinal,
 		models.EVMSweepERC20PlanLegKindTokenTransfer, dependency,
 		claim.Item.SourceAddress, claim.Item.TokenContractAddress,
-		new(big.Int), tokenData, blockHash, baseFee, network.provider, tokenFee,
+		new(big.Int), tokenData, blockHash, baseFee, network.provider, tokenFee, rollupFee,
 	))
 	proposed.plan.AggregateMaximumFeeAtomic = exactAtomic(aggregate)
 	return proposed, nil
@@ -864,6 +883,7 @@ func buildERC20PlanLeg(
 	baseFee *big.Int,
 	provider string,
 	fee evmoutbound.TransferFeeEstimate,
+	rollupFee *big.Int,
 ) models.EVMSweepERC20PlanLeg {
 	observedBaseFee := new(big.Int)
 	if baseFee != nil {
@@ -885,7 +905,8 @@ func buildERC20PlanLeg(
 		LegacyGasPriceAtomic: exactAtomic(new(big.Int)),
 		MaxPriorityFeeAtomic: exactAtomic(new(big.Int)),
 		MaxFeePerGasAtomic:   exactAtomic(new(big.Int)),
-		MaximumFeeAtomic:     exactAtomic(fee.MaximumFeeAtomic),
+		MaximumFeeAtomic:     exactAtomic(new(big.Int).Add(fee.MaximumFeeAtomic, rollupFee)),
+		RollupFeeAtomic:      exactAtomic(rollupFee),
 	}
 	if fee.LegacyGasPrice != nil {
 		leg.FeeMode = models.EVMSweepFeeModeLegacy
@@ -942,15 +963,15 @@ func persistERC20Plan(
 					fee_observed_block_position, fee_observed_block_hash,
 					fee_observed_base_fee_atomic, fee_provider, fee_mode, gas_limit,
 					legacy_gas_price_atomic, max_priority_fee_atomic,
-					max_fee_per_gas_atomic, maximum_fee_atomic
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					max_fee_per_gas_atomic, maximum_fee_atomic, rollup_fee_atomic
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			`, leg.ID, leg.ERC20PlanID, leg.BlockchainID, leg.Ordinal, leg.Kind,
 				leg.DependsOnLegID, leg.FromAddress, leg.ToAddress, leg.ValueAtomic.String(),
 				leg.Calldata, leg.CalldataDigest, leg.FeeObservedBlockPosition,
 				leg.FeeObservedBlockHash, leg.FeeObservedBaseFeeAtomic.String(),
 				leg.FeeProvider, leg.FeeMode, leg.GasLimit, leg.LegacyGasPriceAtomic.String(),
 				leg.MaxPriorityFeeAtomic.String(), leg.MaxFeePerGasAtomic.String(),
-				leg.MaximumFeeAtomic.String())
+				leg.MaximumFeeAtomic.String(), leg.RollupFeeAtomic.String())
 			if err := requireOneRow(
 				result, "persist EVM ERC-20 plan leg", ErrERC20PlanConflict,
 			); err != nil {
@@ -1225,17 +1246,18 @@ func validERC20PlanFeeLeg(
 		leg.FeeObservedBaseFeeAtomic.Exponent() != 0 ||
 		leg.MaximumFeeAtomic.Exponent() != 0 ||
 		leg.MaximumFeeAtomic.Cmp(exactAtomic(new(big.Int))) <= 0 ||
-		leg.MaximumFeeAtomic.Cmp(exactAtomic(network.policy.MaximumTotalFeeAtomic)) > 0 {
+		leg.MaximumFeeAtomic.Cmp(exactAtomic(network.policy.MaximumTotalFeeAtomic)) > 0 ||
+		!validRollupFee(leg.RollupFeeAtomic, network.opStack) {
 		return false
 	}
+	gasMaximum := new(big.Int).Sub(leg.MaximumFeeAtomic.Coefficient(), leg.RollupFeeAtomic.Coefficient())
 	switch leg.FeeMode {
 	case models.EVMSweepFeeModeLegacy:
 		price := leg.LegacyGasPriceAtomic.Coefficient()
 		return leg.FeeObservedBaseFeeAtomic.IsZero() && price.Sign() > 0 &&
 			price.Cmp(network.policy.MaximumFeePerGasAtomic) <= 0 &&
 			leg.MaxPriorityFeeAtomic.IsZero() && leg.MaxFeePerGasAtomic.IsZero() &&
-			new(big.Int).Mul(big.NewInt(int64(leg.GasLimit)), price).
-				Cmp(leg.MaximumFeeAtomic.Coefficient()) == 0
+			new(big.Int).Mul(big.NewInt(int64(leg.GasLimit)), price).Cmp(gasMaximum) == 0
 	case models.EVMSweepFeeModeEIP1559:
 		baseFee := leg.FeeObservedBaseFeeAtomic.Coefficient()
 		tip := leg.MaxPriorityFeeAtomic.Coefficient()
@@ -1252,8 +1274,7 @@ func validERC20PlanFeeLeg(
 		expected.Div(expected, new(big.Int).SetUint64(outboundFeeBasisPoints))
 		expected.Add(expected, tip)
 		return expected.Cmp(cap) == 0 &&
-			new(big.Int).Mul(big.NewInt(int64(leg.GasLimit)), cap).
-				Cmp(leg.MaximumFeeAtomic.Coefficient()) == 0
+			new(big.Int).Mul(big.NewInt(int64(leg.GasLimit)), cap).Cmp(gasMaximum) == 0
 	default:
 		return false
 	}
@@ -1349,7 +1370,8 @@ func sameERC20PlanLeg(left, right models.EVMSweepERC20PlanLeg) bool {
 		left.LegacyGasPriceAtomic.Cmp(right.LegacyGasPriceAtomic) == 0 &&
 		left.MaxPriorityFeeAtomic.Cmp(right.MaxPriorityFeeAtomic) == 0 &&
 		left.MaxFeePerGasAtomic.Cmp(right.MaxFeePerGasAtomic) == 0 &&
-		left.MaximumFeeAtomic.Cmp(right.MaximumFeeAtomic) == 0
+		left.MaximumFeeAtomic.Cmp(right.MaximumFeeAtomic) == 0 &&
+		left.RollupFeeAtomic.Cmp(right.RollupFeeAtomic) == 0
 }
 
 func calculateERC20Plan(

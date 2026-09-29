@@ -12,8 +12,8 @@ import (
 
 type TaskConfig struct {
 	Enabled bool `env:"TRON_OUTBOUND_ENABLED, default=false"`
-	// The native fee ceiling held per send; it must cover the worst case.
-	MaximumFeeSun int64 `env:"TRON_OUTBOUND_MAX_FEE_SUN, default=10000000"`
+	// The fee held per send; at least a TRC-20 call's fee limit plus its bandwidth.
+	MaximumFeeSun int64 `env:"TRON_OUTBOUND_MAX_FEE_SUN, default=15400000"`
 	// FeeLimitSun caps energy on a TRC-20 call.
 	FeeLimitSun  int64         `env:"TRON_OUTBOUND_FEE_LIMIT_SUN, default=15000000"`
 	PollInterval time.Duration `env:"TRON_OUTBOUND_POLL_INTERVAL, default=15s"`

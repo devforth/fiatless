@@ -53,90 +53,114 @@ func (s *Store) processNextCanonicalWithdrawal(
 	if s == nil || s.db == nil || workerID == "" || len(workerID) > 255 {
 		return CanonicalSettlementResult{}, ErrCanonicalSettlementConflict
 	}
-	var result CanonicalSettlementResult
+	var (
+		result  CanonicalSettlementResult
+		refused error
+	)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		candidate, err := lockNextCanonicalWithdrawal(tx, networkIDs)
 		if err != nil {
 			return err
 		}
-		result = CanonicalSettlementResult{
-			WithdrawalID: candidate.WithdrawalID, ChainTransactionID: candidate.TransactionID,
-			Status: models.WithdrawalStatus(candidate.WithdrawalStatus),
-		}
-
-		now, err := dbclock.Wall(tx)
-		if err != nil {
+		refused, err = outbound.SettleOrRecordRefusal(tx, candidate.WithdrawalID, func(tx *gorm.DB) error {
+			settled, err := settleCanonicalWithdrawal(tx, candidate, workerID)
+			result = settled
 			return err
-		}
-		if err := outbound.LinkWithdrawalProjectRole(tx, "canonical EVM",
-			candidate.TransactionID, candidate.BlockchainID, now); err != nil {
-			return err
-		}
-		if candidate.WithdrawalStatus == string(models.WithdrawalStatusBroadcast) {
-			if err := linkCanonicalWithdrawal(tx, candidate, now); err != nil {
-				return err
-			}
-			result.Linked = true
-			result.Status = models.WithdrawalStatusConfirming
-		}
-
-		switch models.ChainTransactionState(candidate.TransactionState) {
-		case models.ChainTransactionStateDetected, models.ChainTransactionStateConfirming:
-			if !result.Linked {
-				return ErrCanonicalSettlementConflict
-			}
-			// withdrawals_lifecycle_outbox writes the lifecycle event in this
-			// same transaction.
-			return nil
-		case models.ChainTransactionStateConfirmed:
-			// Continue below.
-		case models.ChainTransactionStateReverted:
-			return ErrCanonicalSettlementConflict
-		default:
-			return ErrCanonicalSettlementConflict
-		}
-
-		if err := validateConfirmedSettlementCandidate(candidate); err != nil {
-			return err
-		}
-		reservations, err := lockCanonicalReservations(tx, candidate)
-		if err != nil {
-			return err
-		}
-		if err := finishCanonicalWithdrawal(tx, candidate, now); err != nil {
-			return err
-		}
-		if candidate.TransactionSucceeded {
-			if err := consumeCanonicalReservation(
-				tx, candidate, reservations.principal, models.ProjectAssetPostingRolePrincipal,
-				candidate.WithdrawalAmount, workerID, now,
-			); err != nil {
-				return err
-			}
-		} else if err := releaseCanonicalPrincipal(tx, reservations.principal, workerID, now); err != nil {
-			return err
-		}
-		if err := consumeCanonicalReservation(
-			tx, candidate, reservations.fee, models.ProjectAssetPostingRoleNetworkFee,
-			candidate.TransactionFee, workerID, now,
-		); err != nil {
-			return err
-		}
-		if err := confirmCanonicalNonceAllocation(tx, candidate, now); err != nil {
-			return err
-		}
-
-		status := models.WithdrawalStatusConfirmed
-		if !candidate.TransactionSucceeded {
-			status = models.WithdrawalStatusFailed
-		}
-		result.Status = status
-		result.Settled = true
-		return nil
+		})
+		return err
 	})
 	if err != nil {
 		return CanonicalSettlementResult{}, err
 	}
+	if refused != nil {
+		return CanonicalSettlementResult{}, refused
+	}
+	return result, nil
+}
+
+func settleCanonicalWithdrawal(
+	tx *gorm.DB,
+	candidate canonicalSettlementCandidate,
+	workerID string,
+) (CanonicalSettlementResult, error) {
+	result := CanonicalSettlementResult{
+		WithdrawalID: candidate.WithdrawalID, ChainTransactionID: candidate.TransactionID,
+		Status: models.WithdrawalStatus(candidate.WithdrawalStatus),
+	}
+
+	now, err := dbclock.Wall(tx)
+	if err != nil {
+		return result, err
+	}
+	if err := outbound.LinkWithdrawalProjectRole(tx, "canonical EVM",
+		candidate.TransactionID, candidate.BlockchainID, now); err != nil {
+		return result, err
+	}
+	if candidate.WithdrawalStatus == string(models.WithdrawalStatusBroadcast) {
+		if err := linkCanonicalWithdrawal(tx, candidate, now); err != nil {
+			return result, err
+		}
+		result.Linked = true
+		result.Status = models.WithdrawalStatusConfirming
+	}
+
+	switch models.ChainTransactionState(candidate.TransactionState) {
+	case models.ChainTransactionStateDetected, models.ChainTransactionStateConfirming:
+		if !result.Linked {
+			return result, ErrCanonicalSettlementConflict
+		}
+		// withdrawals_lifecycle_outbox writes the lifecycle event in this
+		// same transaction.
+		return result, nil
+	case models.ChainTransactionStateConfirmed:
+		// Continue below.
+	case models.ChainTransactionStateReverted:
+		return result, ErrCanonicalSettlementConflict
+	default:
+		return result, ErrCanonicalSettlementConflict
+	}
+
+	if err := validateConfirmedSettlementCandidate(candidate); err != nil {
+		return result, err
+	}
+	reservations, err := lockCanonicalReservations(tx, candidate)
+	if err != nil {
+		return result, err
+	}
+	if err := finishCanonicalWithdrawal(tx, candidate, now); err != nil {
+		return result, err
+	}
+	if candidate.TransactionSucceeded {
+		if err := consumeCanonicalReservation(
+			tx, candidate, reservations.principal, models.ProjectAssetPostingRolePrincipal,
+			candidate.WithdrawalAmount, workerID, now,
+		); err != nil {
+			return result, err
+		}
+	} else if err := releaseCanonicalPrincipal(tx, reservations.principal, workerID, now); err != nil {
+		return result, err
+	}
+	if err := RaiseFeeHoldOverrun(
+		tx, candidate.TransactionID, reservations.fee.ChainAssetID,
+		reservations.fee.Amount, candidate.TransactionFee,
+	); err != nil {
+		return result, err
+	}
+	if err := consumeCanonicalReservation(
+		tx, candidate, reservations.fee, models.ProjectAssetPostingRoleNetworkFee,
+		candidate.TransactionFee, workerID, now,
+	); err != nil {
+		return result, err
+	}
+	if err := confirmCanonicalNonceAllocation(tx, candidate, now); err != nil {
+		return result, err
+	}
+
+	result.Status = models.WithdrawalStatusConfirmed
+	if !candidate.TransactionSucceeded {
+		result.Status = models.WithdrawalStatusFailed
+	}
+	result.Settled = true
 	return result, nil
 }
 
@@ -206,7 +230,8 @@ func lockNextCanonicalWithdrawal(
 		   )
 		   AND (chain.code IN ('ethereum', 'bsc') OR chain.code ~ '^evm-[1-9][0-9]*$')
 		   AND withdrawal.blockchain_id IN ?
-		 ORDER BY CASE transaction.state WHEN 'confirmed' THEN 0 WHEN 'reverted' THEN 1 ELSE 2 END,
+		 ORDER BY `+outbound.RefusedLast+`,
+		          CASE transaction.state WHEN 'confirmed' THEN 0 WHEN 'reverted' THEN 1 ELSE 2 END,
 		          withdrawal.created_at, withdrawal.id
 		 LIMIT 1
 		 FOR UPDATE OF withdrawal, transaction SKIP LOCKED
@@ -309,12 +334,8 @@ func lockCanonicalReservations(tx *gorm.DB, candidate canonicalSettlementCandida
 		reservations.principal.Amount != candidate.WithdrawalAmount {
 		return canonicalReservations{}, ErrCanonicalSettlementConflict
 	}
-	feeHold, err := ledger.ParseExactAmount(reservations.fee.Amount)
-	if err != nil {
-		return canonicalReservations{}, ErrCanonicalSettlementConflict
-	}
-	actualFee, err := ledger.ParseExactAmount(candidate.TransactionFee)
-	if err != nil || feeHold.Cmp(actualFee) < 0 {
+	// A fee past its hold still settles, beside the incident RaiseFeeHoldOverrun writes.
+	if _, err := ledger.ParseExactAmount(reservations.fee.Amount); err != nil {
 		return canonicalReservations{}, ErrCanonicalSettlementConflict
 	}
 	return reservations, nil
@@ -423,6 +444,47 @@ func confirmCanonicalNonceAllocation(tx *gorm.DB, candidate canonicalSettlementC
 	}
 	if result.RowsAffected != 1 {
 		return ErrCanonicalSettlementConflict
+	}
+	return nil
+}
+
+var ErrFeeOverrunUnnamed = errors.New("a fee past its hold was paid by no wallet of ours")
+
+// A charge past its hold stands as the chain took it; the schema admits it only beside this incident at the payer.
+func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, charged string) error {
+	result := tx.Exec(`
+		INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+		SELECT spent.blockchain_id, spent.id, payer.id, ?, ?::numeric - ?::numeric, 'fee_hold_overrun'
+		  FROM chain_transactions AS spent
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = spent.blockchain_id
+		  JOIN wallet_meta AS meta ON meta.blockchain_id = spent.blockchain_id
+		  JOIN wallets AS payer
+		    ON payer.meta_id = meta.id
+		   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
+		            THEN lower(payer.address) = lower(spent.sender_address)
+		            ELSE payer.address = spent.sender_address END
+		 WHERE spent.id = ? AND ?::numeric > ?::numeric
+		 ORDER BY payer.index, payer.id
+		 LIMIT 1
+		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`,
+		assetID, held, charged, transactionID, charged, held)
+	if result.Error != nil {
+		return fmt.Errorf("raise the fee hold overrun: %w", result.Error)
+	}
+	if result.RowsAffected == 1 {
+		return nil
+	}
+	var unnamed bool
+	if err := tx.Raw(`
+		SELECT ?::numeric > ?::numeric AND NOT EXISTS (
+		    SELECT 1 FROM treasury_incidents
+		     WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = 'fee_hold_overrun'
+		       AND amount = ?::numeric - ?::numeric)`,
+		charged, held, transactionID, assetID, held, charged).Row().Scan(&unnamed); err != nil {
+		return fmt.Errorf("check the fee hold overrun: %w", err)
+	}
+	if unnamed {
+		return ErrFeeOverrunUnnamed
 	}
 	return nil
 }

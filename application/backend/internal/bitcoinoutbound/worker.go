@@ -41,6 +41,8 @@ type Worker struct {
 	config WorkerConfig
 	// What one treasury coin adds to a payout's size; the gate prices coins with it.
 	inputVBytes int64
+	// A change output back to the treasury, and the least change that is not dust.
+	changeVBytes, changeDust int64
 }
 
 var ErrInvalidWorker = errors.New("invalid Bitcoin outbound worker")
@@ -69,7 +71,8 @@ func NewWorker(
 	}
 	return &Worker{
 		store: store, node: node, fees: fees, signer: signer, config: config,
-		inputVBytes: int64(txsize.InputVBytes(treasuryScript)),
+		inputVBytes:  int64(txsize.InputVBytes(treasuryScript)),
+		changeVBytes: int64(txsize.OutputVBytes(treasuryScript)), changeDust: txsize.DustLimit(treasuryScript),
 	}, nil
 }
 

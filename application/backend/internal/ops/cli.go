@@ -31,6 +31,16 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
+  supersede-reorg-case
+               End an outbound reorg case whose transaction is not coming back,
+               and lift the account freeze it holds. The payout keeps what it
+               holds. The database refuses a settled payout's case, a
+               transaction back on chain, and an EVM case whose nonce is not
+               proven taken.
+               -case <uuid>         the outbound_canonical_reorg_cases row
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and what it showed
+
   admit-asset  Publish an allowlist revision containing a token. The token is
                admitted INERT: decodable, but nothing may move it yet.
                -chain <uuid>        blockchain id
@@ -93,6 +103,8 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runClearHalt(ctx, db, output, args[1:])
 	case "resolve-case":
 		return runResolveCase(ctx, db, output, args[1:])
+	case "supersede-reorg-case":
+		return runSupersedeReorgCase(ctx, db, output, args[1:])
 	case "admit-asset":
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
@@ -197,6 +209,38 @@ owned by the outbound lane, which settles them from canonical evidence.
 `, result.Status, result.CaseID, result.BlockchainID, result.WithdrawalID,
 		result.AttentionReason, result.AttentionSince.UTC().Format("2006-01-02T15:04:05Z"),
 		result.ResolutionCode, result.AuditEventID)
+	return nil
+}
+
+func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("supersede-reorg-case", flag.ContinueOnError)
+	set.SetOutput(output)
+	caseID := set.String("case", "", "outbound_canonical_reorg_cases id")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what was checked, and what it showed")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*caseID)
+	if err != nil {
+		return fmt.Errorf("-case must be a reorg case uuid: %w", err)
+	}
+	result, err := SupersedeReorgCase(ctx, db, SupersedeReorgCaseRequest{
+		CaseID: id, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `superseded reorg case %s (chain %s)
+  withdrawal:  %s
+  transaction: %s
+  audit event: %s
+
+The accounts only this case froze are active again, and the payout keeps what it
+holds: it settles if its transaction lands again, and on Tron, Solana and XRPL
+its lane requeues it once the chain proves the send absent. A Bitcoin payout
+has no such proof and stays with an operator.
+`, result.CaseID, result.BlockchainID, result.WithdrawalID, result.TxHash, result.AuditEventID)
 	return nil
 }
 

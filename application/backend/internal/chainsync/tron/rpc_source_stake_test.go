@@ -84,6 +84,13 @@ func TestSourceReadsStakeMovementsOffTheWire(t *testing.T) {
 			wantStaked: "0", wantReleased: "0", wantContract: ContractTypeUnfreezeBalanceV2,
 		},
 		{
+			name:       "unfreeze v2 releases the matured unstakes it withdraws",
+			kind:       core.Transaction_Contract_UnfreezeBalanceV2Contract,
+			body:       &core.UnfreezeBalanceV2Contract{OwnerAddress: rawAddress(0x11), UnfreezeBalance: 99_000_000},
+			info:       &core.TransactionInfo{Id: rawHash(0x6a), Result: core.TransactionInfo_SUCESS, WithdrawExpireAmount: 163_000_000},
+			wantStaked: "0", wantReleased: "163000000", wantContract: ContractTypeUnfreezeBalanceV2,
+		},
+		{
 			name:       "withdraw-expire-unfreeze releases the info's withdraw_expire_amount",
 			kind:       core.Transaction_Contract_WithdrawExpireUnfreezeContract,
 			body:       &core.WithdrawExpireUnfreezeContract{OwnerAddress: rawAddress(0x11)},

@@ -70,7 +70,7 @@ func newRawFakeRPC(inner *fakeRPC) *rawFakeRPC {
 	return &rawFakeRPC{fakeRPC: inner, results: map[string]json.RawMessage{}, errs: map[string]error{}}
 }
 
-func (r *rawFakeRPC) CallContext(_ context.Context, result any, method string, args ...any) error {
+func (r *rawFakeRPC) CallContext(ctx context.Context, result any, method string, args ...any) error {
 	key := method
 	if len(args) > 0 {
 		key = method + " " + fmt.Sprint(args[0])
@@ -81,6 +81,16 @@ func (r *rawFakeRPC) CallContext(_ context.Context, result any, method string, a
 	r.mu.Unlock()
 	if err != nil {
 		return err
+	}
+	if payload == nil && method == "eth_getTransactionReceipt" && len(args) == 1 {
+		// Unset receipts answer from the typed fixture, as a node serves both from one store.
+		receipt, receiptErr := r.fakeRPC.TransactionReceipt(ctx, args[0].(common.Hash))
+		if receiptErr != nil {
+			return receiptErr
+		}
+		if payload, err = json.Marshal(receipt); err != nil {
+			return err
+		}
 	}
 	if payload == nil {
 		return methodMissing(method)
@@ -372,7 +382,7 @@ func TestReceiptsOneByOneKeepOrderAndRunConcurrently(t *testing.T) {
 		transactions[index] = nodeTransaction{Hash: common.BigToHash(big.NewInt(int64(index + 1)))}
 	}
 	rpc := &poolRPC{}
-	receipts, err := sourceWith(t, rpc, big.NewInt(1), nil).receiptsOneByOne(context.Background(), transactions)
+	receipts, _, err := sourceWith(t, rpc, big.NewInt(1), nil).receiptsOneByOne(context.Background(), transactions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +396,7 @@ func TestReceiptsOneByOneKeepOrderAndRunConcurrently(t *testing.T) {
 	}
 
 	failing := &poolRPC{fail: transactions[3].Hash}
-	_, err = sourceWith(t, failing, big.NewInt(1), nil).receiptsOneByOne(context.Background(), transactions)
+	_, _, err = sourceWith(t, failing, big.NewInt(1), nil).receiptsOneByOne(context.Background(), transactions)
 	if err == nil || !strings.Contains(err.Error(), "transaction 3 receipt") || !strings.Contains(err.Error(), "node refused") {
 		t.Fatalf("error = %v, want transaction 3's refusal", err)
 	}

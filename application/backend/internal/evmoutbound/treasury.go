@@ -71,6 +71,14 @@ func treasuryValues(reading treasuryReading) string {
 	return strings.Join(append([]string{"(NULL::uuid, NULL::numeric, NULL::numeric)"}, rows...), ", ")
 }
 
+func (reading treasuryReading) drop(networkID uuid.UUID) {
+	for assetID, balance := range reading {
+		if balance.blockchainID == networkID {
+			delete(reading, assetID)
+		}
+	}
+}
+
 func (reading treasuryReading) ids() (networkIDs, assetIDs []uuid.UUID) {
 	seen := make(map[uuid.UUID]bool)
 	for assetID, balance := range reading {
@@ -203,7 +211,7 @@ func readTreasuryBalance(
 	return new(big.Int).Set(balance), nil
 }
 
-// Each network's fee ceiling; the ledger holds one wei before the fee is priced.
+// Each network's fee ceiling: no priced fee preparation holds, on the treasury or the ledger, is above it.
 func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
 	if w == nil {
 		return nil
@@ -214,7 +222,7 @@ func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
 			continue
 		}
 		fee := new(big.Int).Set(network.Policy.MaximumTotalFeeAtomic)
-		ceilings[networkID] = treasurycustody.PayoutCeiling{Fee: fee, TokenFee: fee, LedgerFee: ledgerFee}
+		ceilings[networkID] = treasurycustody.PayoutCeiling{Fee: fee, TokenFee: fee, LedgerFee: fee}
 	}
 	return ceilings
 }

@@ -3,6 +3,7 @@ package bitcoinoutbound
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +148,96 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 	if !strings.HasPrefix(originalFee, strings.TrimRight(posted, "0")) &&
 		posted != originalFee {
 		t.Fatalf("posted fee %s, want the landed transaction's %s", posted, originalFee)
+	}
+}
+
+// A cheaper retry must not shrink the hold: the dearer original may be the one that lands.
+func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	ctx := context.Background()
+
+	// Two answers lost, the second cheaper than the first; the first is the one that lands.
+	var original PreparedTransaction
+	for index, rate := range []int64{40, 20} {
+		claimed := f.claim(t)
+		request := f.request()
+		request.FeeRateSatPerVByte = rate
+		prepared, err := f.store.PrepareSignedTransaction(ctx, claimed.Lease, f.signer, request)
+		if err != nil {
+			t.Fatalf("prepare at %d sat/vB: %v", rate, err)
+		}
+		if index == 0 {
+			original = prepared
+		}
+		if _, err := f.store.Broadcast(ctx, prepared, 0,
+			func(context.Context, []byte) (SendOutcome, string, error) {
+				return SendAmbiguous, "", errors.New("connection reset")
+			}); err != nil {
+			t.Fatalf("broadcast at %d sat/vB: %v", rate, err)
+		}
+	}
+
+	second := f.claim(t)
+	cheaper, err := f.store.PrepareSignedTransaction(ctx, second.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("second prepare: %v", err)
+	}
+	if cheaper.FeeSat >= original.FeeSat {
+		t.Fatalf("the retry signed %d sat against the original's %d; the test needs it cheaper",
+			cheaper.FeeSat, original.FeeSat)
+	}
+	held := func() string {
+		return f.scalar(t, `
+			SELECT (amount * 100000000)::bigint::text FROM withdrawal_reservations
+			 WHERE withdrawal_id = ? AND status = 'active' AND purpose = 'network_fee'`, f.withdrawalID)
+	}
+	if got := held(); got != strconv.FormatInt(original.FeeSat, 10) {
+		t.Fatalf("the fee hold is %s sat after a cheaper retry, want the dearer original's %d", got, original.FeeSat)
+	}
+	if _, err := f.store.Broadcast(ctx, cheaper, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) {
+			return SendRejected, "", errors.New("insufficient fee, rejecting replacement")
+		}); err != nil {
+		t.Fatalf("second broadcast: %v", err)
+	}
+
+	f.observeSpend(t, original.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+	if err := worker.ProcessNext(ctx); err != nil {
+		t.Fatalf("adopt the original: %v", err)
+	}
+	if err := worker.SettleNext(ctx); err != nil {
+		t.Fatalf("settle the original: %v", err)
+	}
+	if got := f.scalar(t, `
+		SELECT w.status || '/' || (SELECT (p.amount * 100000000)::bigint FROM project_asset_postings AS p
+		                            WHERE p.withdrawal_id = w.id AND p.role = 'network_fee')
+		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID); got != "confirmed/"+strconv.FormatInt(original.FeeSat, 10) {
+		t.Fatalf("paid payout is %s, want confirmed with the landed fee %d posted", got, original.FeeSat)
+	}
+
+	// Settlement takes the oldest consumed reservation first, so a stuck one would block this one too.
+	f.fund(t, "0x"+nonPalindromicTxID, 1, 400_000)
+	later := f.seedWithdrawal(t, "0.001")
+	claimed := f.claim(t)
+	if claimed.Lease.WithdrawalID != later {
+		t.Fatalf("claimed %s, want the later payout %s", claimed.Lease.WithdrawalID, later)
+	}
+	sent, err := f.store.PrepareSignedTransaction(ctx, claimed.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("later prepare: %v", err)
+	}
+	if _, err := f.store.Broadcast(ctx, sent, 0,
+		func(context.Context, []byte) (SendOutcome, string, error) { return SendAccepted, sent.TxID, nil }); err != nil {
+		t.Fatalf("later broadcast: %v", err)
+	}
+	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":1"})
+	if err := worker.SettleNext(ctx); err != nil {
+		t.Fatalf("settle the later payout: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, later); got != "confirmed" {
+		t.Fatalf("the later payout is %s, want confirmed", got)
 	}
 }
 

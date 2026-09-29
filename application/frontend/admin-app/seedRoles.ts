@@ -1,5 +1,8 @@
 // Starting grants for the seeded roles: created when missing, never reconciled once the console owns them.
 
+import { AdminForthFilterOperators, type IAdminForth } from "adminforth";
+import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
+import { SEED_PLACEHOLDER_LABEL, validateGrants } from "./resources/admin_roles.js";
 import {
   DOORS,
   MUTATING_ACTIONS,
@@ -119,14 +122,23 @@ export function unknownDoorsIn(names: readonly string[]): string[] {
   return names.filter((name) => !known.has(name));
 }
 
+// No human starts the console: its own writes are attributed to this actor.
+export const CONSOLE_STARTUP_ACTOR = "console-startup";
+
+type Outcome = { ok: boolean; error?: string };
+
 export interface SeedRoleStore {
-  get(name: string): Promise<unknown | null>;
-  create(record: SeedRole): Promise<{ ok: boolean; error?: string }>;
-  fill(name: string, permissions: string[]): Promise<{ ok: boolean; error?: string }>;
+  get(name: string): Promise<{ label?: unknown; permissions?: unknown } | null>;
+  create(record: SeedRole): Promise<Outcome>;
+  /** Replaces the placeholder's label and permissions in one write. */
+  fill(record: SeedRole): Promise<Outcome>;
+  validate(permissions: string[]): { ok: true; permissions: string[] } | { ok: false; error: string };
+  /** Written before the change; a failed record stops it. */
+  audit(record: SeedRole, before: Record<string, unknown> | null): Promise<Outcome>;
 }
 
-// An empty seeded role is the migration's placeholder and gets filled (a deliberately emptied one is refilled too).
-// Failures are reported, not thrown: security_admin always exists, so the console still starts.
+// Creates a missing seeded role and fills an untouched placeholder. A role an administrator saved is
+// theirs, emptied or not. Failures are reported, not thrown: security_admin always exists.
 export async function seedConsoleRoles(
   store: SeedRoleStore,
   roles: readonly SeedRole[],
@@ -141,17 +153,41 @@ export async function seedConsoleRoles(
 
   for (const role of roles) {
     const existing = await store.get(role.name);
-    if (!existing) {
-      const result = await store.create(role);
-      if (result.ok) created.push(role.name);
-      else failed.push({ name: role.name, error: result.error ?? "unknown error" });
+    if (existing && (existing.label !== SEED_PLACEHOLDER_LABEL || grantsOf(existing).length > 0)) continue;
+
+    const validated = store.validate(role.permissions);
+    if (!validated.ok) {
+      failed.push({ name: role.name, error: validated.error });
       continue;
     }
-    if (grantsOf(existing as { permissions?: unknown }).length > 0) continue;
-    const result = await store.fill(role.name, role.permissions);
-    if (result.ok) filled.push(role.name);
-    else failed.push({ name: role.name, error: result.error ?? "unknown error" });
+    const record = { ...role, permissions: validated.permissions };
+    const before = existing ? { label: existing.label, permissions: [] } : null;
+    const audited = await store.audit(record, before);
+    const result = !audited.ok ? audited : existing ? await store.fill(record) : await store.create(record);
+    if (!result.ok) failed.push({ name: role.name, error: result.error ?? "unknown error" });
+    else if (existing) filled.push(role.name);
+    else created.push(role.name);
   }
 
   return { created, filled, failed };
+}
+
+// The store index.ts seeds through, over the console's own data API and audit trail.
+export function consoleRoleStore(admin: IAdminForth): SeedRoleStore {
+  const roles = () => admin.resource("admin_roles");
+  return {
+    get: (name) => roles().get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
+    create: (record) => roles().create(record as never),
+    fill: (record) => roles().update(record.name, { label: record.label, permissions: record.permissions } as never),
+    validate: (permissions) => validateGrants(admin, permissions),
+    audit: (record, before) =>
+      guardWithAudit(admin.resource("audit_events") as unknown as ConsoleAuditSink, {
+        adminUser: { pk: CONSOLE_STARTUP_ACTOR },
+        action: "admin_roles.seed",
+        targetType: "admin_role",
+        targetId: record.name,
+        before,
+        after: { label: record.label, permissions: record.permissions },
+      }),
+  };
 }

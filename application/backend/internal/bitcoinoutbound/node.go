@@ -1,4 +1,5 @@
-// Package bitcoinoutbound is Bitcoin's withdrawal lane; a signed reservation is only consumed, never released.
+// Package bitcoinoutbound is Bitcoin's withdrawal and consolidation lane; a signed withdrawal reservation is only
+// consumed, never released.
 package bitcoinoutbound
 
 import (
@@ -16,6 +17,9 @@ import (
 // Core's RPC_VERIFY_ALREADY_IN_UTXO_SET: already mined, a success.
 // "Already in mempool" returns the txid, not an error, so it has no code here.
 const rpcVerifyAlreadyInUTXOSet = -27
+
+// Core's RPC_IN_WARMUP: a node still starting refuses every call, whatever the bytes.
+const rpcInWarmup = -28
 
 type SendOutcome = outbound.SendOutcome
 

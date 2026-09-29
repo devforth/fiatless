@@ -54,7 +54,7 @@ import {
   withMenuVisibility,
   withPermissionGates,
 } from "./permissions.js";
-import { seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
+import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
 import { PgKeyValueAdapter, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
 import { CONSOLE_BASE_URL } from "./custom/consoleUrl.js";
 import { withTwoFactor } from "./twoFactor.js";
@@ -357,20 +357,9 @@ async function startAdminApp(): Promise<void> {
 
   await admin.discoverDatabases();
 
-  // Roles first: the bootstrap account's role is a foreign key. Seeded roles are created only if absent, never reconciled.
-  const seeded = await seedConsoleRoles(
-    {
-      get: (name) =>
-        admin
-          .resource("admin_roles")
-          .get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
-      create: (record) => admin.resource("admin_roles").create(record as never),
-      // Fills the empty placeholder rows the roles migration created for existing accounts.
-      fill: (name, permissions) =>
-        admin.resource("admin_roles").update(name, { permissions } as never),
-    },
-    seedRoleGrants(CONSOLE_CATALOG_INPUT),
-  );
+  // Roles first: the bootstrap account's role is a foreign key. Seeded roles are created only if absent, never
+  // reconciled; the one fill is migration 19's untouched placeholder.
+  const seeded = await seedConsoleRoles(consoleRoleStore(admin), seedRoleGrants(CONSOLE_CATALOG_INPUT));
   if (seeded.created.length > 0) {
     console.log(`Created console roles: ${seeded.created.join(", ")}`);
   }
@@ -378,7 +367,7 @@ async function startAdminApp(): Promise<void> {
     console.log(`Filled the permissions of seeded console roles: ${seeded.filled.join(", ")}`);
   }
   for (const failure of seeded.failed) {
-    console.error(`Could not create the ${failure.name} role: ${failure.error}`);
+    console.error(`Could not seed the ${failure.name} role: ${failure.error}`);
   }
 
   const bootstrap = await bootstrapAdminUser({

@@ -59,7 +59,12 @@ func (f *outboundFixture) sweepSigner(t *testing.T) *TreasurySigner {
 
 func (f *outboundFixture) sweepWorker(t *testing.T, node Node, fees FeeSource) *Worker {
 	t.Helper()
-	worker, err := NewWorker(f.store, node, fees, f.sweepSigner(t), WorkerConfig{
+	return f.sweepWorkerOn(t, f.store, node, fees)
+}
+
+func (f *outboundFixture) sweepWorkerOn(t *testing.T, store *Store, node Node, fees FeeSource) *Worker {
+	t.Helper()
+	worker, err := NewWorker(store, node, fees, f.sweepSigner(t), WorkerConfig{
 		Owner: "sweep-worker", NetworkIDs: []uuid.UUID{f.blockchainID},
 		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
 		RetryDelay: time.Second, ProviderID: "bitcoin-core",
@@ -403,28 +408,6 @@ func TestARefusedSweepKeepsItsCoins(t *testing.T) {
 		 WHERE blockchain_id = ? AND status = 'reserved'`, fixture.blockchainID); got != "2" {
 		t.Fatalf("%s coins still held after a rejected sweep, want 2", got)
 	}
-	reservationID := fixture.scalar(t, `
-		SELECT reservation_id::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
-	`, fixture.blockchainID)
-	err := fixture.db.Exec(`
-		UPDATE bitcoin_utxos SET status = 'available', reserved_by_reservation_id = NULL,
-		       updated_at = clock_timestamp()
-		 WHERE reserved_by_reservation_id = ?::uuid`, reservationID).Error
-	if err != nil {
-		t.Fatalf("free the coins: %v", err)
-	}
-	err = fixture.db.Exec(`
-		UPDATE bitcoin_utxo_reservations
-		   SET status = 'released', release_reason_code = 'test', released_by = 'test',
-		       terminal_at = clock_timestamp(), lease_owner = NULL,
-		       lease_acquired_at = NULL, lease_expires_at = NULL
-		 WHERE id = ?::uuid`, reservationID).Error
-	if err == nil {
-		t.Fatal("a signed sweep's reservation was released")
-	}
-	if !strings.Contains(err.Error(), "signed by sweep intent") {
-		t.Fatalf("refused with %q, which is not the signed-coins guard", err)
-	}
 }
 
 func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
@@ -535,6 +518,94 @@ func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
 	})
 	if !errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) {
 		t.Fatalf("got %v, want ErrNothingToConsolidate — the treasury coin must be invisible", err)
+	}
+}
+
+// More coins at a funded deposit address, each its own outpoint.
+func (f *outboundFixture) moreDepositCoins(t *testing.T, address string, count int, sats int64) {
+	t.Helper()
+	mustExec(t, f.db, `
+		INSERT INTO bitcoin_utxos (
+			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
+			observed_block_id, observed_position, chain_transaction_id, status)
+		SELECT gen_random_uuid(), model.blockchain_id,
+		       '0x' || encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 0,
+		       model.address, model.script_pubkey, ?,
+		       model.observed_block_id, model.observed_position, model.chain_transaction_id, 'available'
+		  FROM (SELECT * FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ? LIMIT 1) AS model,
+		       generate_series(1, ?)`,
+		sats, f.blockchainID, address, count)
+}
+
+func (f *outboundFixture) sweepCycles(t *testing.T, worker *Worker, cycles int) {
+	t.Helper()
+	settings := f.sweepSettings()
+	for cycle := 0; cycle < cycles; cycle++ {
+		if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), settings); err != nil {
+			t.Fatalf("open cycle %d: %v", cycle, err)
+		}
+		if err := worker.SweepNext(context.Background(), settings); err != nil {
+			t.Fatalf("sweep cycle %d: %v", cycle, err)
+		}
+	}
+}
+
+// One transaction holds 200 inputs; the rest wait for the next run instead of stopping every run.
+func TestMoreDepositCoinsThanOneTransactionHoldsStillConsolidate(t *testing.T) {
+	fixture := newOutboundFixture(t)
+	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 50_000)
+	fixture.moreDepositCoins(t, address, 200, 50_000)
+	node := &stubNode{outcome: SendAccepted}
+	fixture.sweepCycles(t, fixture.sweepWorker(t, node, &stubFees{rate: 2}), 1)
+
+	if node.calls != 1 {
+		t.Fatalf("the node was called %d times with 201 deposit coins, want one consolidation", node.calls)
+	}
+	if got := fixture.scalar(t, `
+		SELECT input_count || '/' || (SELECT count(*) FROM bitcoin_utxos
+		                               WHERE blockchain_id = ? AND status = 'available')
+		  FROM bitcoin_sweep_intents WHERE blockchain_id = ?`,
+		fixture.blockchainID, fixture.blockchainID); got != "200/1" {
+		t.Fatalf("inputs/coins left = %s, want 200/1", got)
+	}
+}
+
+// A stranger's dust sorts last; left in, 199 dust inputs cost more than the real coin brings.
+func TestDustCannotCrowdOutARealDeposit(t *testing.T) {
+	fixture := newOutboundFixture(t)
+	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 100_000)
+	fixture.moreDepositCoins(t, address, 201, 300)
+	node := &stubNode{outcome: SendAccepted}
+	fixture.sweepCycles(t, fixture.sweepWorker(t, node, &stubFees{rate: 20}), 1)
+
+	if node.calls != 1 {
+		t.Fatalf("the node was called %d times; 201 dust coins stopped the real deposit's sweep", node.calls)
+	}
+	if got := fixture.scalar(t, `
+		SELECT input_count || '/' || input_total_sat FROM bitcoin_sweep_intents WHERE blockchain_id = ?`,
+		fixture.blockchainID); got != "1/100000" {
+		t.Fatalf("swept inputs/sat = %s, want the one real coin 1/100000", got)
+	}
+}
+
+// Dust alone is a wait like any sweep not worth making, not a failed delivery.
+func TestDustAloneWaitsWithoutSpendingAttempts(t *testing.T) {
+	fixture := newOutboundFixture(t)
+	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 300)
+	fixture.moreDepositCoins(t, address, 3, 300)
+	node := &stubNode{outcome: SendAccepted}
+	worker, err := NewWorker(fixture.store, node, &stubFees{rate: 20}, fixture.sweepSigner(t), WorkerConfig{
+		Owner: "sweep-worker", NetworkIDs: []uuid.UUID{fixture.blockchainID},
+		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute, ProviderID: "bitcoin-core",
+	})
+	if err != nil {
+		t.Fatalf("build the sweep worker: %v", err)
+	}
+	fixture.sweepCycles(t, worker, 3)
+	if got := fixture.scalar(t, `
+		SELECT status || '/' || attempt_count FROM bitcoin_sweep_runs WHERE blockchain_id = ?`,
+		fixture.blockchainID); got != "queued/0" || node.calls != 0 {
+		t.Fatalf("run = %s after %d sends over dust alone, want queued/0 and no send", got, node.calls)
 	}
 }
 

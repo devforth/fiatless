@@ -1,0 +1,92 @@
+package confirmationworker
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"fiatless/internal/ledger"
+	"fiatless/internal/models"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// A re-inclusion charges its own block's fee: the settled fee comes back off, exactly, and the
+// transaction's live signer fee effect posts instead. Runs after the case's exact re-debits.
+func (p *Processor) rederiveOutboundNetworkFee(
+	tx *gorm.DB,
+	reorgCase models.OutboundCanonicalReorgCase,
+	transaction *models.ChainTransaction,
+	auditID uuid.UUID,
+	now time.Time,
+) error {
+	// Unsettled, the settlement reads the new fee itself; an unknown fee keeps the settled one.
+	if (reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusConfirmed &&
+		reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusFailed) || transaction.Fee == nil {
+		return nil
+	}
+	var roots []models.ProjectAssetPosting
+	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", reorgCase.WithdrawalID,
+		models.ProjectAssetPostingSourceWithdrawalSettlement, models.ProjectAssetPostingRoleNetworkFee).
+		Find(&roots).Error; err != nil {
+		return fmt.Errorf("load the settled network fee: %w", err)
+	}
+	// At most one (uq_project_asset_postings_withdrawal); a free first inclusion settled none.
+	settled := ledger.ExactAmount{}
+	if len(roots) == 1 {
+		settled = roots[0].Amount
+	}
+	if settled.Cmp(*transaction.Fee) == 0 {
+		return nil
+	}
+	if len(roots) == 1 {
+		leaf, err := lockPostingChainLeaf(tx, roots[0])
+		if err != nil {
+			return err
+		}
+		if leaf.Direction != models.ProjectAssetPostingDirectionDebit {
+			return errors.New("the settled network fee is not currently debited")
+		}
+		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
+			return fmt.Errorf("take back the settled network fee: %w", err)
+		}
+	}
+	if transaction.Fee.IsZero() {
+		return nil
+	}
+	if transaction.SenderAddress == nil {
+		return errors.New("a re-included payout names no sender to charge its fee")
+	}
+	var effects []confirmedEffectRow
+	if err := tx.Raw(`
+		SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id,
+		       effect.amount::text AS amount, effect.kind,
+		       COALESCE(event.event_time, clock_timestamp()) AS effective_at, effect.effect_index
+		  FROM chain_effects effect
+		  JOIN chain_events event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		 WHERE event.chain_transaction_id = ?
+		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+		   AND effect.kind = 'fee' AND effect.address = ?
+		 ORDER BY effect.id`, transaction.ID, *transaction.SenderAddress).
+		Scan(&effects).Error; err != nil {
+		return fmt.Errorf("load the re-inclusion's fee effect: %w", err)
+	}
+	if len(effects) != 1 {
+		return fmt.Errorf("a re-included payout has %d live signer fee effects, want 1", len(effects))
+	}
+	charged, err := ledger.ParseExactAmount(effects[0].Amount)
+	if err != nil || charged.Cmp(transaction.Fee.Neg()) != 0 ||
+		(len(roots) == 1 && effects[0].ChainAssetID != roots[0].ChainAssetID) {
+		return errors.New("the re-inclusion's fee effect differs from its recorded fee")
+	}
+	root, leaf, err := p.postEffect(tx, effects[0], now)
+	if err != nil {
+		return err
+	}
+	if leaf.Direction == root.Direction {
+		return nil
+	}
+	// Posted by an earlier cycle and reversed by the reorg since: re-apply it.
+	return appendExactPostingReversal(tx, p.workerID, leaf, auditID, now)
+}

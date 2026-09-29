@@ -18,7 +18,7 @@ var ErrNothingLanded = errors.New("no EVM withdrawal in reconciliation has lande
 var unadoptableAttentionCodes = []string{reconciliationInvalidCode, "invalid_prepared_evidence"}
 
 // The chain holds the exact signed hash, not reverted: the payout goes to broadcast and settles as usual.
-// An escalated case is adopted too; its resolution is audited because the schema demands it of that exit.
+// An escalated case is adopted too, its resolution audited as the schema demands; one closed by hand stays closed.
 func (s *Store) AdoptLandedWithdrawal(
 	ctx context.Context,
 	owner string,
@@ -72,6 +72,10 @@ func (s *Store) AdoptLandedWithdrawal(
 			}); err != nil {
 				return err
 			}
+		case "resolved", "cancelled":
+			if err := applyObservedReconciliation(tx, state, func(time.Time) error { return nil }); err != nil {
+				return err
+			}
 		default:
 			return ErrNothingLanded
 		}
@@ -87,30 +91,36 @@ func (s *Store) AdoptLandedWithdrawal(
 	return adopted, nil
 }
 
-// "Landed" is settlement's own test: the exact intent hash, in any state but reverted.
+// "Landed" is settlement's own test: the exact intent hash, in any state but reverted. Driven by the payout and its
+// allocation, so a case closed by hand before the bytes landed does not strand it.
 func findLandedWithdrawalCase(tx *gorm.DB, networkIDs []uuid.UUID) (uuid.UUID, bool, error) {
 	var row struct {
 		CaseID uuid.UUID `gorm:"column:case_id"`
 	}
 	result := tx.Raw(`
 		SELECT reconciliation.id AS case_id
-		  FROM outbound_reconciliation_cases AS reconciliation
+		  FROM withdrawals AS withdrawal
 		  JOIN signed_transaction_intents AS intent
-		    ON intent.id = reconciliation.signed_transaction_intent_id
-		   AND intent.withdrawal_id = reconciliation.withdrawal_id
-		   AND intent.blockchain_id = reconciliation.blockchain_id
-		  JOIN withdrawals AS withdrawal
-		    ON withdrawal.id = reconciliation.withdrawal_id
-		   AND withdrawal.blockchain_id = reconciliation.blockchain_id
+		    ON intent.withdrawal_id = withdrawal.id
+		   AND intent.blockchain_id = withdrawal.blockchain_id
+		  JOIN evm_nonce_allocations AS allocation
+		    ON allocation.id = intent.evm_nonce_allocation_id
+		   AND allocation.withdrawal_id = withdrawal.id
+		   AND allocation.blockchain_id = withdrawal.blockchain_id
+		  JOIN outbound_reconciliation_cases AS reconciliation
+		    ON reconciliation.signed_transaction_intent_id = intent.id
+		   AND reconciliation.withdrawal_id = withdrawal.id
+		   AND reconciliation.blockchain_id = withdrawal.blockchain_id
 		 WHERE intent.protocol = 'evm'
-		   AND reconciliation.blockchain_id IN ?
+		   AND withdrawal.blockchain_id IN ?
 		   AND withdrawal.status = 'signing'
+		   AND allocation.status = 'reconciliation_required'
+		   AND COALESCE(reconciliation.attention_reason_code, '') NOT IN ?
 		   AND (
 		       (reconciliation.status IN ('pending', 'retry')
 		        AND reconciliation.next_attempt_at <= clock_timestamp()
 		        AND reconciliation.attempt_count < reconciliation.max_attempts)
-		       OR (reconciliation.status = 'operator_attention'
-		           AND reconciliation.attention_reason_code NOT IN ?)
+		       OR reconciliation.status IN ('operator_attention', 'resolved', 'cancelled')
 		   )
 		   AND EXISTS (
 		       SELECT 1

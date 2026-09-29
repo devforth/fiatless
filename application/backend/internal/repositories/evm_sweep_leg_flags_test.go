@@ -121,7 +121,7 @@ func TestAFeeSpikeOnTheLastSweepAttemptStillSpendsNothing(t *testing.T) {
 	for {
 		lease := claimSweepReconciliationLease(t, fixture)
 		if _, err := fixture.store.RetrySweepReconciliation(t.Context(), lease, time.Millisecond,
-			"reconciliation_lookup_failed"); err != nil {
+			"reconciliation_nonce_ahead"); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -138,7 +138,7 @@ func TestAFeeSpikeOnTheLastSweepAttemptStillSpendsNothing(t *testing.T) {
 }
 
 // The refund is the only way an attempt comes back, and it needs its own proof that nothing was sent.
-func TestTheSchemaRefundsASweepClaimOnlyForAFeeThatSentNothing(t *testing.T) {
+func TestTheSchemaRefundsASweepClaimOnlyWhenBackPressureSentNothing(t *testing.T) {
 	const refund = `
 		UPDATE evm_sweep_reconciliation_cases
 		   SET status = 'retry', attempt_count = attempt_count - 1,
@@ -147,19 +147,30 @@ func TestTheSchemaRefundsASweepClaimOnlyForAFeeThatSentNothing(t *testing.T) {
 		       last_safe_error_code = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE evm_sweep_leg_execution_id = ? AND status = 'running'`
 	const refusal = "EVM sweep reconciliation retry requires terminalized send evidence and a classified schedule"
+	const (
+		lookupCode  = "reconciliation_lookup_failed"
+		preSendCode = "reconciliation_pre_send_failed"
+		driftCode   = "reconciliation_nonce_ahead"
+	)
 	for name, tc := range map[string]struct {
-		code    string
-		attempt string
-		refused bool
+		code string
+		// The code the claim's own rebroadcast attempt was rejected on; "" opens none.
+		rejectedOn string
+		refused    bool
 	}{
-		"the fee, nothing sent":            {code: sweepFeeBelowBaseCode},
-		"another code":                     {code: "reconciliation_lookup_failed", refused: true},
-		"the fee, an attempt was rejected": {code: sweepFeeBelowBaseCode, attempt: "rejected", refused: true},
+		"the fee, nothing sent":                     {code: sweepFeeBelowBaseCode},
+		"an unanswered lookup, nothing sent":        {code: lookupCode},
+		"a pre-send read that failed, rejected":     {code: preSendCode, rejectedOn: preSendCode},
+		"another code":                              {code: driftCode, refused: true},
+		"the fee, an attempt was rejected":          {code: sweepFeeBelowBaseCode, rejectedOn: driftCode, refused: true},
+		"a lookup code, an attempt was rejected":    {code: lookupCode, rejectedOn: driftCode, refused: true},
+		"a pre-send code with no rejected attempt":  {code: preSendCode, refused: true},
+		"a pre-send code, rejected on another code": {code: preSendCode, rejectedOn: driftCode, refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture, prepared := driveSweepToReconciliation(t)
 			lease := claimSweepReconciliationLease(t, fixture)
-			if tc.attempt != "" {
+			if tc.rejectedOn != "" {
 				observation, err := evmsweep.NewNotFoundSweepReconciliationObservation(
 					preparationProviderID, prepared.Nonce)
 				if err != nil {
@@ -172,15 +183,15 @@ func TestTheSchemaRefundsASweepClaimOnlyForAFeeThatSentNothing(t *testing.T) {
 				}
 				testutil.MustExec(t, fixture.db, `
 					UPDATE evm_sweep_broadcast_attempts
-					   SET status = 'rejected', safe_error_code = 'reconciliation_nonce_ahead',
+					   SET status = 'rejected', safe_error_code = ?,
 					       safe_context = '{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"rejected"}'::jsonb,
 					       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-					 WHERE id = ?`, authorization.BroadcastAttemptID)
+					 WHERE id = ?`, tc.rejectedOn, authorization.BroadcastAttemptID)
 			}
 			err := fixture.db.Exec(refund, tc.code, prepared.ExecutionID).Error
 			if !tc.refused {
 				if err != nil {
-					t.Fatalf("the refund of a claim the fee sent nothing on was refused: %v", err)
+					t.Fatalf("the refund of a claim that sent nothing was refused: %v", err)
 				}
 				if state := loadRecoveredSweep(t, fixture, prepared); state.CaseAttempts != 0 {
 					t.Fatalf("the refunded case is %+v, want no attempt spent", state)
@@ -265,18 +276,57 @@ func TestAnEscalatedUnderpricedSweepLegIsSentAgainOnceTheFeeFalls(t *testing.T) 
 	}
 }
 
-// Only a case that escalated on the fee: another escalated case is the operator's.
-func TestAnEscalatedSweepLegOnAnotherCodeIsNotSentAgain(t *testing.T) {
+// A case escalated on any code no longer owns the leg: its exact bytes go out while the nonce is ours.
+func TestAnEscalatedSweepLegOnAnyCodeIsSentAgain(t *testing.T) {
 	fixture, prepared := driveSweepToReconciliation(t)
-	escalateSweepByUnansweredLookups(t, fixture, prepared)
+	escalateSweepByRefusedResends(t, fixture, prepared)
+	before := loadRecoveredSweep(t, fixture, prepared)
 	signed := signedSweepLeg(t, prepared)
 	node := &recoveryNode{canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, -1)}
-	if err := runReconciliation(newRecoveryWorker(t, fixture.db, fixture, node)); err != nil {
-		t.Fatal(err)
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if err := runReconciliation(newRecoveryWorker(t, runtime, fixture, node)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], prepared.SignedTransactionBytes()) {
+		t.Fatalf("an escalated leg was sent %d times, want its exact persisted bytes once", len(node.sent))
 	}
-	if len(node.sent) != 0 || node.lookups != 0 {
-		t.Fatalf("an escalated case that is not the fee's was looked up %d times and sent %d times",
-			node.lookups, len(node.sent))
+	after := loadRecoveredSweep(t, fixture, prepared)
+	if before.LastSafeCode == nil || *before.LastSafeCode != "reconciliation_send_ambiguous" ||
+		after.CaseStatus != "operator_attention" || after.Execution != "reconciliation_required" ||
+		after.Hold != "active" || after.Attempts != before.Attempts {
+		t.Fatalf("the resend moved the leg: before %+v, after %+v", before, after)
+	}
+	if flags := loadLegFlags(t, fixture, prepared); len(flags) != 0 {
+		t.Fatalf("an escalated leg was flagged: %+v", flags)
+	}
+}
+
+// Evidence that no longer proves itself stays the operator's, even when its bytes still decode.
+func TestASweepLegEscalatedOnInvalidEvidenceIsNotSentAgain(t *testing.T) {
+	fixture, prepared := driveSweepToReconciliation(t)
+	testutil.MustExec(t, fixture.db,
+		`ALTER TABLE evm_sweep_signed_transaction_intents DISABLE TRIGGER evm_sweep_signed_intents_immutable`)
+	testutil.MustExec(t, fixture.db, `UPDATE evm_sweep_signed_transaction_intents SET signed_transaction_sha256 = ?
+		 WHERE evm_sweep_leg_execution_id = ?`, make([]byte, 32), prepared.ExecutionID)
+	testutil.MustExec(t, fixture.db,
+		`ALTER TABLE evm_sweep_signed_transaction_intents ENABLE TRIGGER evm_sweep_signed_intents_immutable`)
+	signed := signedSweepLeg(t, prepared)
+	node := &recoveryNode{pending: signed.Nonce(), canonicalNonce: signed.Nonce(), baseFee: aboveCap(signed, -1)}
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		worker := newRecoveryWorker(t, runtime, fixture, node)
+		for tick := 0; tick < 2; tick++ {
+			if err := runReconciliation(worker); err != nil {
+				t.Fatalf("reconcile tick %d: %v", tick, err)
+			}
+		}
+	})
+	if state := loadRecoveredSweep(t, fixture, prepared); state.CaseStatus != "operator_attention" ||
+		state.Attention == nil || *state.Attention != "reconciliation_evidence_invalid" {
+		t.Fatalf("the case is %+v, want it parked on invalid evidence", state)
+	}
+	if len(node.sent) != 0 {
+		t.Fatalf("bytes whose evidence is invalid were sent %d times", len(node.sent))
 	}
 }
 

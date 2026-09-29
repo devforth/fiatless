@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
 	"github.com/ethereum/go-ethereum"
@@ -49,6 +51,13 @@ type NativePlanningNetwork struct {
 	policy       evmoutbound.NetworkPolicy
 	feePolicy    models.WithdrawalFeePolicy
 	policyDigest string
+	opStack      bool
+}
+
+// Its legs also hold the L1 data fee the GasPriceOracle prices.
+func (n NativePlanningNetwork) OnOPStack() NativePlanningNetwork {
+	n.opStack = true
+	return n
 }
 
 func NewNativePlanningNetwork(
@@ -119,6 +128,8 @@ type nativeFeeEvidence struct {
 	blockHash      string
 	baseFee        *big.Int
 	quoteStartedAt time.Time
+	// Zero off OP-stack; estimate.MaximumFeeAtomic excludes it.
+	rollupFee *big.Int
 }
 
 // A flat cap in the chain's own atomic unit (SUN, lamports or drops), anchored to the observation's block.
@@ -380,10 +391,48 @@ func priceNativePlan(
 		estimate.MaximumFeeAtomic.Sign() <= 0 || estimate.MaximumFeeAtomic.BitLen() > 256 {
 		return nil, ErrNativePlanNode
 	}
+	rollupFee, err := planningRollupFee(
+		ctx, network.opStack, network.node, network.policy,
+		common.HexToAddress(claim.Item.SourceAddress), canonicalHash, estimate.MaximumFeeAtomic,
+	)
+	if err != nil {
+		return nil, &NativePlanningRPCError{cause: err}
+	}
 	return &nativeFeeEvidence{
 		estimate: estimate, blockHash: blockHash, baseFee: observedBaseFee,
-		quoteStartedAt: quoteStartedAt,
+		quoteStartedAt: quoteStartedAt, rollupFee: rollupFee,
 	}, nil
+}
+
+type canonicalCaller interface {
+	CallAtCanonicalHash(context.Context, ethereum.CallMsg, common.Hash) ([]byte, error)
+}
+
+// The L1 fee ceiling at the planning block, zero off OP-stack; each leg's gas plus it stays within the total ceiling.
+func planningRollupFee(
+	ctx context.Context, opStack bool, node any, policy evmoutbound.NetworkPolicy,
+	from common.Address, block common.Hash, gasMaximums ...*big.Int,
+) (*big.Int, error) {
+	if !opStack {
+		return new(big.Int), nil
+	}
+	caller, ok := node.(canonicalCaller)
+	if !ok {
+		return nil, errors.New("the planning node cannot call the GasPriceOracle")
+	}
+	oracle := chainevm.GasPriceOracleAddress
+	rollupFee, err := evmoutbound.RollupFeeCeiling(ctx, func(ctx context.Context, input []byte) ([]byte, error) {
+		return caller.CallAtCanonicalHash(ctx, ethereum.CallMsg{From: from, To: &oracle, Data: input}, block)
+	}, policy)
+	if err != nil {
+		return nil, err
+	}
+	for _, gasMaximum := range gasMaximums {
+		if new(big.Int).Add(gasMaximum, rollupFee).Cmp(policy.MaximumTotalFeeAtomic) > 0 {
+			return nil, errors.New("EVM total fee with its L1 data fee exceeds configured ceiling")
+		}
+	}
+	return rollupFee, nil
 }
 
 func (s *Store) prepareNativePlan(
@@ -690,10 +739,10 @@ func persistNativePlan(
 			retain_amount_atomic, fee_policy, fee_mode, fee_provider,
 			fee_policy_digest, fee_observed_block_position, fee_observed_block_hash,
 			fee_observed_base_fee_atomic, gas_limit, legacy_gas_price_atomic,
-			max_priority_fee_atomic, max_fee_per_gas_atomic, maximum_fee_atomic, amount_atomic,
-			fee_quote_started_at, planned_at
+			max_priority_fee_atomic, max_fee_per_gas_atomic, maximum_fee_atomic, rollup_fee_atomic,
+			amount_atomic, fee_quote_started_at, planned_at
 		)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, db_time.now
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, db_time.now
 		  FROM db_time
 		ON CONFLICT DO NOTHING
 	`, proposed.ID, proposed.EVMSweepItemID, proposed.BalanceObservationID,
@@ -706,7 +755,7 @@ func persistNativePlan(
 		proposed.FeeObservedBlockHash, proposed.FeeObservedBaseFeeAtomic.String(), proposed.GasLimit,
 		proposed.LegacyGasPriceAtomic.String(), proposed.MaxPriorityFeeAtomic.String(),
 		proposed.MaxFeePerGasAtomic.String(), proposed.MaximumFeeAtomic.String(),
-		proposed.AmountAtomic.String(), proposed.FeeQuoteStartedAt)
+		proposed.RollupFeeAtomic.String(), proposed.AmountAtomic.String(), proposed.FeeQuoteStartedAt)
 	if insert.Error != nil {
 		return models.EVMSweepNativePlan{}, false,
 			fmt.Errorf("persist EVM native plan: %w", insert.Error)
@@ -773,7 +822,7 @@ func buildNativePlan(
 ) (models.EVMSweepNativePlan, error) {
 	var maximumFee *big.Int
 	if fee != nil {
-		maximumFee = fee.estimate.MaximumFeeAtomic
+		maximumFee = new(big.Int).Add(fee.estimate.MaximumFeeAtomic, fee.rollupFee)
 	}
 	outcome, amount := calculateNativePlan(
 		claim.CeilingAtomic, claim.MinimumAtomic, claim.RetainAtomic, maximumFee,
@@ -791,7 +840,8 @@ func buildNativePlan(
 	plan.FeeObservedBlockHash = fee.blockHash
 	plan.FeeObservedBaseFeeAtomic = exactAtomic(fee.baseFee)
 	plan.GasLimit = int64(fee.estimate.GasLimit)
-	plan.MaximumFeeAtomic = exactAtomic(fee.estimate.MaximumFeeAtomic)
+	plan.MaximumFeeAtomic = exactAtomic(maximumFee)
+	plan.RollupFeeAtomic = exactAtomic(fee.rollupFee)
 	if fee.estimate.LegacyGasPrice != nil {
 		plan.FeeMode = models.EVMSweepFeeModeLegacy
 		plan.LegacyGasPriceAtomic = exactAtomic(fee.estimate.LegacyGasPrice)
@@ -882,13 +932,16 @@ func validNativePlan(
 			plan.FeeObservedBlockHash != strings.ToLower(claim.Observation.BlockHash) ||
 			plan.FeeObservedBaseFeeAtomic.Exponent() != 0 ||
 			uint64(plan.GasLimit) > network.policy.MaximumGasLimit ||
-			plan.MaximumFeeAtomic.Cmp(exactAtomic(network.policy.MaximumTotalFeeAtomic)) > 0 {
+			plan.MaximumFeeAtomic.Cmp(exactAtomic(network.policy.MaximumTotalFeeAtomic)) > 0 ||
+			!validRollupFee(plan.RollupFeeAtomic, network.opStack) {
 			return false
 		}
 		fee = &evmoutbound.TransferFeeEstimate{
 			ObservedBlockPosition: plan.FeeObservedBlockPosition,
 			GasLimit:              uint64(plan.GasLimit), MaximumFeeAtomic: plan.MaximumFeeAtomic.Coefficient(),
 		}
+		// The gas maximum the plan signs, beside the L1 fee it holds.
+		gasMaximum := new(big.Int).Sub(fee.MaximumFeeAtomic, plan.RollupFeeAtomic.Coefficient())
 		if plan.FeeMode == models.EVMSweepFeeModeLegacy {
 			fee.LegacyGasPrice = plan.LegacyGasPriceAtomic.Coefficient()
 			if !plan.FeeObservedBaseFeeAtomic.IsZero() ||
@@ -898,7 +951,7 @@ func validNativePlan(
 				return false
 			}
 			calculated := new(big.Int).Mul(new(big.Int).SetUint64(fee.GasLimit), fee.LegacyGasPrice)
-			if calculated.Cmp(fee.MaximumFeeAtomic) != 0 {
+			if calculated.Cmp(gasMaximum) != 0 {
 				return false
 			}
 		} else {
@@ -921,7 +974,7 @@ func validNativePlan(
 				return false
 			}
 			calculated := new(big.Int).Mul(new(big.Int).SetUint64(fee.GasLimit), fee.MaxFeePerGas)
-			if calculated.Cmp(fee.MaximumFeeAtomic) != 0 {
+			if calculated.Cmp(gasMaximum) != 0 {
 				return false
 			}
 		}
@@ -1009,7 +1062,15 @@ func sameNativePlanEvidence(left, right models.EVMSweepNativePlan) bool {
 		left.MaxPriorityFeeAtomic.Cmp(right.MaxPriorityFeeAtomic) == 0 &&
 		left.MaxFeePerGasAtomic.Cmp(right.MaxFeePerGasAtomic) == 0 &&
 		left.MaximumFeeAtomic.Cmp(right.MaximumFeeAtomic) == 0 &&
+		left.RollupFeeAtomic.Cmp(right.RollupFeeAtomic) == 0 &&
 		left.AmountAtomic.Cmp(right.AmountAtomic) == 0
+}
+
+// Only an OP-stack network holds one; a plan from before the fee was held carries zero.
+func validRollupFee(rollupFee ledger.ExactAmount, opStack bool) bool {
+	value := rollupFee.Coefficient()
+	return rollupFee.Exponent() == 0 && value.Sign() >= 0 && value.BitLen() <= 256 &&
+		(value.Sign() == 0 || opStack)
 }
 
 func policyAmountAtomic(raw string, decimals int) (*big.Int, error) {

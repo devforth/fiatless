@@ -31,6 +31,8 @@ type fakeOutboundNode struct {
 	pending   bool
 	lookupErr error
 	sendErr   error
+	// eth_getTransactionCount at pending fails.
+	pendingErr error
 	// The treasury; nil funds every fixture payout.
 	native, tokens      *big.Int
 	nativeErr, tokenErr error
@@ -96,7 +98,7 @@ func (n *fakeOutboundNode) ERC20BalanceAtCanonicalHash(
 }
 
 func (n *fakeOutboundNode) PendingNonceAt(context.Context, common.Address) (uint64, error) {
-	return n.nonce, nil
+	return n.nonce, n.pendingErr
 }
 
 func (n *fakeOutboundNode) SuggestGasPrice(context.Context) (*big.Int, error) {

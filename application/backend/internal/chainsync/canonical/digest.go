@@ -158,9 +158,12 @@ func loadAndCompareEvent(
 		return incumbentHash, storedEvent.Source, false, hashErr
 	}
 
+	// Only observations of the same block must agree: another inclusion charged its own fee and outcome.
 	var observations []observationDigestRow
 	if err := tx.Table("chain_event_observations").
-		Select("source, content_hash").Where("chain_event_id = ? AND blockchain_id = ?", storedEvent.ID, storedEvent.BlockchainID).
+		Select("source, content_hash").
+		Where("chain_event_id = ? AND blockchain_id = ? AND block_hash = ?",
+			storedEvent.ID, storedEvent.BlockchainID, incomingTransaction.Block.Hash).
 		Order("first_observed_at, id").Scan(&observations).Error; err != nil {
 		return [sha256.Size]byte{}, "", false, fmt.Errorf("load observations for event %q: %w", storedEvent.EventKey, err)
 	}

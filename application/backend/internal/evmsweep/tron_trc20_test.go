@@ -18,6 +18,8 @@ import (
 const (
 	trc20TestContract = "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"
 	trc20TestTreasury = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	// The bandwidth price the signing reads, sun per byte.
+	tronTestBandwidthSun = int64(1000)
 )
 
 func exactFromString(t *testing.T, raw string) ledger.ExactAmount {
@@ -109,7 +111,7 @@ func TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury(t *testing.T) {
 	)
 	reference := tronoutbound.ReferenceBlock{Number: 4242, ID: make([]byte, 32)}
 
-	request, err := tronSweepRequest(authority, resolved, reference, time.Now().UTC())
+	request, err := tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("build a TRC-20 token request: %v", err)
 	}
@@ -129,9 +131,9 @@ func TestTRC20TokenLegAddressesTheContractAndPaysTheTreasury(t *testing.T) {
 	if request.AmountSun == nil || request.AmountSun.Int64() != 1_500_000 {
 		t.Fatalf("amount = %v, want the plan's token amount", request.AmountSun)
 	}
-	// A zero fee limit would let the call run out of energy and revert with the fee spent.
-	if request.FeeLimitSun != 15_000_000 {
-		t.Fatalf("fee limit = %d, want the leg's ceiling 15000000", request.FeeLimitSun)
+	// fee_limit caps only energy: the 400-byte bandwidth allowance is burned beside it, within the ceiling.
+	if request.FeeLimitSun != 15_000_000-400*tronTestBandwidthSun {
+		t.Fatalf("fee limit = %d, want the leg's 15000000 ceiling less its bandwidth", request.FeeLimitSun)
 	}
 }
 
@@ -141,7 +143,7 @@ func TestTRC20GasTopUpRunsTreasuryToSourceInNativeTRX(t *testing.T) {
 	)
 	reference := tronoutbound.ReferenceBlock{Number: 7, ID: make([]byte, 32)}
 
-	request, err := tronSweepRequest(authority, resolved, reference, time.Now().UTC())
+	request, err := tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("build a gas top-up request: %v", err)
 	}
@@ -257,7 +259,7 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 			t, models.EVMSweepERC20PlanLegKindTokenTransfer,
 		)
 		test.mutate(&authority)
-		_, err := tronSweepRequest(authority, resolved, reference, now)
+		_, err := tronSweepRequest(authority, resolved, reference, tronTestBandwidthSun, now)
 		if err == nil || !errors.Is(err, test.want) ||
 			(test.wantText != "" && !strings.Contains(err.Error(), test.wantText)) {
 			t.Fatalf("%s: err = %v, want %v %q", test.name, err, test.want, test.wantText)
@@ -271,7 +273,7 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 	authority.Execution.SourceAddress = trc20TestTreasury
 	authority.Evidence.erc20Leg.FromAddress = trc20TestTreasury
 	if _, err := tronSweepRequest(
-		authority, resolved, reference, now,
+		authority, resolved, reference, tronTestBandwidthSun, now,
 	); !errors.Is(err, ErrCustodyIdentity) {
 		t.Fatalf("a foreign signer gave %v, want ErrCustodyIdentity", err)
 	}
@@ -280,7 +282,7 @@ func TestTRC20SigningRefusesEveryDisagreement(t *testing.T) {
 		t, models.EVMSweepERC20PlanLegKindGasTopUp,
 	)
 	topUp.Evidence.erc20Leg.ValueAtomic = exactFromString(t, "0")
-	_, err := tronSweepRequest(topUp, topUpSigner, reference, now)
+	_, err := tronSweepRequest(topUp, topUpSigner, reference, tronTestBandwidthSun, now)
 	if err == nil || !errors.Is(err, ErrExecutionConflict) ||
 		!strings.Contains(err.Error(), "a gas top-up leg carries no value") {
 		t.Fatalf("a zero-value gas top-up gave %v, want the no-value conflict", err)
@@ -411,7 +413,7 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 	) {
 		t.Fatal("the fee policy digest does not cover the activation assumption")
 	}
-	if !strings.Contains(tronFeePolicyDigestInput(320, 400), "v2") {
+	if !strings.Contains(tronFeePolicyDigestInput(320, 400), "v3") {
 		t.Fatal("the fee policy version was not bumped for the new derivation")
 	}
 }

@@ -355,9 +355,9 @@ func TestRPCSourceRejectsProtectedTransactionFromAnotherChain(t *testing.T) {
 func TestCompleteFeeAtomicIncludesBlobFee(t *testing.T) {
 	transaction := types.NewTx(&types.LegacyTx{GasPrice: big.NewInt(7)})
 	receipt := &types.Receipt{
-		GasUsed: 3, EffectiveGasPrice: big.NewInt(11), BlobGasUsed: 5, BlobGasPrice: big.NewInt(13),
+		Type: types.BlobTxType, GasUsed: 3, EffectiveGasPrice: big.NewInt(11), BlobGasUsed: 5, BlobGasPrice: big.NewInt(13),
 	}
-	fee, err := completeFeeAtomic(transaction.GasPrice(), receipt)
+	fee, err := completeFeeAtomic(transaction.GasPrice(), receipt, new(big.Int))
 	if err != nil {
 		t.Fatal(err)
 	}

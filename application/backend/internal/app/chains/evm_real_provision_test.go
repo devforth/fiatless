@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
@@ -59,6 +60,12 @@ func evmCompositionNodeFor(t *testing.T, chainID int64) string {
 // Serves whatever head the test stores last, so a scanner has new blocks to read.
 func evmCompositionNodeAt(t *testing.T, chainID int64, tip *atomic.Int64) string {
 	t.Helper()
+	return evmCompositionNodeWithOracle(t, chainID, tip, "0x")
+}
+
+// oracleCode is the GasPriceOracle predeploy's code; every other account has none.
+func evmCompositionNodeWithOracle(t *testing.T, chainID int64, tip *atomic.Int64, oracleCode string) string {
+	t.Helper()
 	block := func(number int64) map[string]any {
 		encoded, err := json.Marshal(evmCompositionHeaderFor(chainID, number))
 		if err != nil {
@@ -90,6 +97,12 @@ func evmCompositionNodeAt(t *testing.T, chainID int64, tip *atomic.Int64) string
 			result = block(evmRequestedHeight(request.Params, head))
 		case "eth_getBlockByHash":
 			result = block(head)
+		case "eth_getCode":
+			result = "0x"
+			if account, ok := request.Params[0].(string); ok &&
+				strings.EqualFold(account, chainevm.GasPriceOracleAddress.Hex()) {
+				result = oracleCode
+			}
 		default:
 			result = nil
 		}

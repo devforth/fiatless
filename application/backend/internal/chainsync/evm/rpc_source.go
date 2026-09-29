@@ -63,6 +63,8 @@ type RPCSourceConfig struct {
 	// Zero reads the node every time.
 	HeadsMemoWindow time.Duration
 	Logger          *slog.Logger
+	// DetectOPStack's answer: a receipt without l1Fee is refused, never read as free.
+	OPStack bool
 }
 
 type RPCSource struct {
@@ -73,6 +75,7 @@ type RPCSource struct {
 	clock               func() time.Time
 	logger              *slog.Logger
 	headsMemoWindow     time.Duration
+	opStack             bool
 
 	headsMu   sync.Mutex
 	heads     scan.Heads
@@ -110,6 +113,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		clock:               clock,
 		logger:              logger,
 		headsMemoWindow:     config.HeadsMemoWindow,
+		opStack:             config.OPStack,
 	}, nil
 }
 
@@ -274,7 +278,7 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d: %w", position, err)
 	}
-	receipts, err := s.blockReceipts(ctx, position, block)
+	receipts, rollup, err := s.blockReceipts(ctx, position, block)
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d receipts: %w", position, err)
 	}
@@ -295,7 +299,8 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 		if transfers != nil {
 			internal = transfers[index]
 		}
-		observation, observationErr := s.observation(block.hash, position, uint64(index), transaction, receipts[index], internal)
+		observation, observationErr := s.observation(
+			block.hash, position, uint64(index), transaction, receipts[index], rollup[index], internal)
 		if observationErr != nil {
 			return scan.BlockEnvelope[Observation]{}, fmt.Errorf("EVM block %d transaction %d: %w", position, index, observationErr)
 		}
@@ -396,7 +401,7 @@ func (s *RPCSource) TransactionByHash(ctx context.Context, hash string) (Canonic
 		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM transaction %s: node returned transaction %s", hash, transaction.Hash().Hex())
 	}
 
-	receipt, err := s.rpc.TransactionReceipt(ctx, requested)
+	receipt, rollup, err := s.transactionReceipt(ctx, requested)
 	if err != nil {
 		return CanonicalTransactionEvidence{}, fmt.Errorf("read EVM receipt %s: %w", hash, err)
 	}
@@ -433,7 +438,7 @@ func (s *RPCSource) TransactionByHash(ctx context.Context, hash string) (Canonic
 		return CanonicalTransactionEvidence{}, fmt.Errorf("EVM transaction %s: %w", hash, err)
 	}
 	observation, err := s.observation(
-		receipt.BlockHash, receipt.BlockNumber.Uint64(), uint64(receipt.TransactionIndex), converted, receipt, nil,
+		receipt.BlockHash, receipt.BlockNumber.Uint64(), uint64(receipt.TransactionIndex), converted, receipt, rollup, nil,
 	)
 	if err != nil {
 		return CanonicalTransactionEvidence{}, fmt.Errorf("EVM transaction %s: %w", hash, err)
@@ -462,6 +467,7 @@ func (s *RPCSource) observation(
 	index uint64,
 	transaction nodeTransaction,
 	receipt *types.Receipt,
+	rollup rollupReceiptFields,
 	internal []InternalTransfer,
 ) (Observation, error) {
 	if transaction.ChainID != nil && transaction.ChainID.Cmp(s.chainID) != 0 {
@@ -477,7 +483,11 @@ func (s *RPCSource) observation(
 		return Observation{}, err
 	}
 
-	fee, err := completeFeeAtomic(transaction.GasPrice, receipt)
+	rollupFee, err := s.rollupFee(receipt, rollup)
+	if err != nil {
+		return Observation{}, err
+	}
+	fee, err := completeFeeAtomic(transaction.GasPrice, receipt, rollupFee)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -552,7 +562,8 @@ func validateReceipt(blockHash common.Hash, blockNumber uint64, index uint64, tx
 	return nil
 }
 
-func completeFeeAtomic(gasPrice *big.Int, receipt *types.Receipt) (*big.Int, error) {
+// Everything the sender paid: gasUsed x price, the blob fee, and a rollup's L1 data and operator fees.
+func completeFeeAtomic(gasPrice *big.Int, receipt *types.Receipt, rollupFee *big.Int) (*big.Int, error) {
 	price := receipt.EffectiveGasPrice
 	if price == nil {
 		price = gasPrice
@@ -561,14 +572,18 @@ func completeFeeAtomic(gasPrice *big.Int, receipt *types.Receipt) (*big.Int, err
 		return nil, errors.New("receipt has no valid effective gas price")
 	}
 	fee := new(big.Int).Mul(new(big.Int).SetUint64(receipt.GasUsed), price)
-	if receipt.BlobGasUsed > 0 {
+	// Only a blob transaction buys blob gas: after Jovian an OP-stack receipt puts its DA footprint there.
+	if receipt.Type == types.BlobTxType && receipt.BlobGasUsed > 0 {
 		if receipt.BlobGasPrice == nil || receipt.BlobGasPrice.Sign() < 0 {
 			return nil, errors.New("blob receipt has no valid blob gas price")
 		}
 		blobFee := new(big.Int).Mul(new(big.Int).SetUint64(receipt.BlobGasUsed), receipt.BlobGasPrice)
 		fee.Add(fee, blobFee)
 	}
-	return fee, nil
+	if rollupFee == nil || rollupFee.Sign() < 0 {
+		return nil, errors.New("receipt has no valid rollup fee")
+	}
+	return fee.Add(fee, rollupFee), nil
 }
 
 func canonicalHash(value common.Hash) string {

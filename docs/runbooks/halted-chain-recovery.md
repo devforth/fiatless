@@ -43,7 +43,7 @@ wall at best, and past a real inconsistency at worst. Work out which happened:
 |---|---|
 | head validation failure | The node is healthy and serving the right network — check `chain_runtime_identities` against what the node reports. A node that switched networks must be replaced, not cleared past. |
 | reorg deeper than policy | Which blocks were reorged out, and whether any `chain_transactions` on the orphaned branch were already credited. Reconcile those before clearing. |
-| ingestion conflict | Read `chain_ingest_conflicts` for the disagreeing observations. Two sources disagreeing about one position is a data-integrity question, not a restart question. |
+| ingestion conflict | Read `chain_ingest_conflicts` for the disagreeing observations. Two sources disagreeing about one position is a data-integrity question, not a restart question. A reorg that re-includes a transaction in another block is not a conflict: the transaction takes that block's fee and outcome, and the events they decide. A conflict means two observations of the same block disagree, a re-inclusion names another sender or recipient, or a block names a transaction whose inclusion elsewhere still stands. A chain that halted with `transaction_envelope_mismatch` on a re-included transaction before this release is cleared after upgrading: the scanner re-reads the block and takes the new fee. The conflict row it left stays open as the record of that refusal. |
 | lease/ownership error | Confirm no second replica is running with the same owner id. |
 
 If the answer is "I do not know yet", the chain stays halted. That is the

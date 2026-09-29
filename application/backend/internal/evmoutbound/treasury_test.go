@@ -514,7 +514,7 @@ func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
 	}
 }
 
-// The overview's payable holds back what this gate does: each network's fee ceiling, and one wei on the ledger.
+// The overview's payable holds back what preparation can: each network's fee ceiling, on the treasury and the ledger.
 func TestThePayoutCeilingIsEachNetworksFeeCeiling(t *testing.T) {
 	networkID := uuid.New()
 	ceilings := (&Worker{networks: map[uuid.UUID]Network{networkID: {
@@ -522,8 +522,8 @@ func TestThePayoutCeilingIsEachNetworksFeeCeiling(t *testing.T) {
 	}}}).PayoutCeilings()
 	ceiling, ok := ceilings[networkID]
 	if !ok || len(ceilings) != 1 || ceiling.Fee.String() != "100000000000000000" ||
-		ceiling.TokenFee.String() != "100000000000000000" || ceiling.LedgerFee.String() != "1" {
-		t.Fatalf("ceilings = %+v, want the network's fee ceiling and a one-wei ledger hold", ceilings)
+		ceiling.TokenFee.String() != "100000000000000000" || ceiling.LedgerFee.String() != "100000000000000000" {
+		t.Fatalf("ceilings = %+v, want the network's fee ceiling everywhere", ceilings)
 	}
 	if (*Worker)(nil).PayoutCeilings() != nil {
 		t.Fatal("a network without the lane has a ceiling")

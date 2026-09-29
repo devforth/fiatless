@@ -217,6 +217,9 @@ func (s *Store) resolveDead(
 			 WHERE withdrawal.status IN ('signing', 'broadcast', 'queued')`+selector+`
 			   AND (withdrawal.status <> 'queued' OR
 			        withdrawal.attempt_count >= withdrawal.max_attempts)
+			   -- The holds are its fence's: a re-claim that has not signed yet has none, and is RequeueStrandedClaims'.
+			   AND (withdrawal.status = 'queued' OR
+			        intent.withdrawal_fencing_token = withdrawal.lease_fencing_token)
 			   AND tron_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
 			   AND NOT EXISTS (
 			       SELECT 1
@@ -266,7 +269,7 @@ func (s *Store) resolveDead(
 			return ErrStateConflict
 		}
 		return outbound.RequeueSigning(
-			tx, row.WithdrawalID, row.Fence, retryDelay, "expired_without_inclusion")
+			tx, row.WithdrawalID, row.Fence, retryDelay, actor, "expired_without_inclusion")
 	})
 	if err != nil {
 		return DeadTransaction{}, err

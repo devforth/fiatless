@@ -107,7 +107,7 @@ func (node *SolanaSweepNode) SPLBalanceAtHead(
 ) (*big.Int, error) {
 	rent, err := node.outbound.DestinationAccountRent(ctx, owner, mint)
 	if err != nil {
-		return nil, err
+		return nil, solanaAccountReadError(err)
 	}
 	if rent > 0 {
 		return new(big.Int), nil
@@ -141,7 +141,16 @@ func (node *SolanaSweepNode) SPLBalanceAtHead(
 func (node *SolanaSweepNode) TokenAccountRentLamports(
 	ctx context.Context, owner, mint string,
 ) (int64, error) {
-	return node.outbound.DestinationAccountRent(ctx, owner, mint)
+	rent, err := node.outbound.DestinationAccountRent(ctx, owner, mint)
+	return rent, solanaAccountReadError(err)
+}
+
+// An account the node read and refused (frozen, foreign) is the item's fault; any other failure is the node's.
+func solanaAccountReadError(err error) error {
+	if err == nil || errors.Is(err, solanaoutbound.ErrDestinationAccountUnusable) {
+		return err
+	}
+	return &SolanaSweepRPCError{cause: err}
 }
 
 func (node *SolanaSweepNode) BlockhashWindow(

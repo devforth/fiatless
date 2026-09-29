@@ -258,8 +258,11 @@ func (d *Decoder) nativeEvent(
 
 type tokenDelta struct {
 	accountIndex uint16
-	owner        string
-	delta        *big.Int
+	// Orders an owner change's two sides: 0 whole delta, 1 old owner, 2 new owner.
+	side  int
+	key   string
+	owner string
+	delta *big.Int
 }
 
 // Credits the token account's owner: a wallet's pubkey never equals its token account.
@@ -306,7 +309,11 @@ func (d *Decoder) splEvents(
 			return nil, err
 		}
 		delta := new(big.Int).Sub(afterAmount, beforeAmount)
-		if delta.Sign() == 0 {
+		oldOwner, newOwner, err := changedOwners(slot, before, hasBefore, after, hasAfter)
+		if err != nil {
+			return nil, err
+		}
+		if delta.Sign() == 0 && oldOwner == "" {
 			continue
 		}
 
@@ -314,6 +321,22 @@ func (d *Decoder) splEvents(
 			return nil, observationError(fmt.Sprintf(
 				"mint %s token balance names account %d but the transaction has %d accounts",
 				slot.mint, slot.accountIndex, len(accounts)))
+		}
+		if oldOwner != "" {
+			// An owner change (SetAuthority): the old owner gives up what it held, the new one gets what is left.
+			if beforeAmount.Sign() > 0 {
+				byMint[slot.mint] = append(byMint[slot.mint], tokenDelta{
+					accountIndex: slot.accountIndex, side: 1, key: fmt.Sprintf("acct:%d:pre", slot.accountIndex),
+					owner: oldOwner, delta: new(big.Int).Neg(beforeAmount),
+				})
+			}
+			if afterAmount.Sign() > 0 {
+				byMint[slot.mint] = append(byMint[slot.mint], tokenDelta{
+					accountIndex: slot.accountIndex, side: 2, key: fmt.Sprintf("acct:%d:post", slot.accountIndex),
+					owner: newOwner, delta: afterAmount,
+				})
+			}
+			continue
 		}
 		owner := after.Owner
 		if owner == nil {
@@ -331,7 +354,8 @@ func (d *Decoder) splEvents(
 				"mint %s token account %d owner: %v", slot.mint, slot.accountIndex, err))
 		}
 		byMint[slot.mint] = append(byMint[slot.mint], tokenDelta{
-			accountIndex: slot.accountIndex, owner: ownerAddress, delta: delta,
+			accountIndex: slot.accountIndex, key: fmt.Sprintf("acct:%d", slot.accountIndex),
+			owner: ownerAddress, delta: delta,
 		})
 	}
 
@@ -346,7 +370,10 @@ func (d *Decoder) splEvents(
 		asset := d.tokens[mint]
 		deltas := byMint[mint]
 		sort.Slice(deltas, func(i, j int) bool {
-			return deltas[i].accountIndex < deltas[j].accountIndex
+			if deltas[i].accountIndex != deltas[j].accountIndex {
+				return deltas[i].accountIndex < deltas[j].accountIndex
+			}
+			return deltas[i].side < deltas[j].side
 		})
 		effects := make([]scan.Effect, 0, len(deltas))
 		for _, moved := range deltas {
@@ -356,7 +383,7 @@ func (d *Decoder) splEvents(
 					"mint %s account %d delta: %v", mint, moved.accountIndex, err))
 			}
 			effects = append(effects, scan.Effect{
-				EffectKey:    fmt.Sprintf("acct:%d", moved.accountIndex),
+				EffectKey:    moved.key,
 				EffectIndex:  len(effects),
 				ChainAssetID: asset.ChainAssetID,
 				Address:      moved.owner,
@@ -399,6 +426,28 @@ func indexTokenBalances(balances []TokenBalance) (map[balanceKey]TokenBalance, e
 		indexed[key] = balance
 	}
 	return indexed, nil
+}
+
+// Both owners when the account changed hands in the transaction; empty when it did not or a side names none.
+func changedOwners(
+	slot balanceKey, before TokenBalance, hasBefore bool, after TokenBalance, hasAfter bool,
+) (string, string, error) {
+	if !hasBefore || !hasAfter || before.Owner == nil || after.Owner == nil {
+		return "", "", nil
+	}
+	owners := [2]string{}
+	for index, owner := range []string{*before.Owner, *after.Owner} {
+		address, err := NormalizeAddress(owner)
+		if err != nil {
+			return "", "", observationError(fmt.Sprintf(
+				"mint %s token account %d owner: %v", slot.mint, slot.accountIndex, err))
+		}
+		owners[index] = address
+	}
+	if owners[0] == owners[1] {
+		return "", "", nil
+	}
+	return owners[0], owners[1], nil
 }
 
 // An absent entry is a genuine zero: the token account did not exist yet, or no longer does.

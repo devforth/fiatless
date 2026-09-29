@@ -405,7 +405,8 @@ func TestAZeroGapStartsEVMCounting(t *testing.T) {
 		t.Fatalf("balance = %s, want the swept 1 alone", got)
 	}
 	payouts := publicapi.NewTreasuryHandler(f.db, map[uuid.UUID]treasurycustody.PayoutCeiling{f.blockchainID: {
-		Fee: bigInt(1_000_000_000_000_000), TokenFee: bigInt(1_000_000_000_000_000), LedgerFee: bigInt(1),
+		Fee: bigInt(1_000_000_000_000_000), TokenFee: bigInt(1_000_000_000_000_000),
+		LedgerFee: bigInt(1_000_000_000_000_000),
 	}}, PostingPaths())
 	if got := overviewAsset(t, payouts, f.assetID).Payable; got != "0.999" {
 		t.Fatalf("payable = %s, want the 1 read less the 0.001 fee ceiling", got)

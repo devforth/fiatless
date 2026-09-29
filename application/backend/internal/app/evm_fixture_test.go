@@ -68,6 +68,8 @@ func evmTestNode(t *testing.T, chainID int64, head *atomic.Int64) string {
 			result = block(evmTestRequestedHeight(request.Params, tip))
 		case "eth_getBlockByHash":
 			result = block(tip)
+		case "eth_getCode":
+			result = "0x"
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{

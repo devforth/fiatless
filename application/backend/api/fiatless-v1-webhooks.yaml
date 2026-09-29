@@ -612,7 +612,7 @@ webhooks:
   withdrawal.reorg_detected:
     post:
       summary: Payout reorganised out
-      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until it settles again.
+      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed), when the payout shows its own status.
       requestBody:
         required: true
         content:

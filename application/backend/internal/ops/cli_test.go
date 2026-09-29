@@ -10,6 +10,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 	for _, command := range []string{
 		"clear-halt",
 		"resolve-case",
+		"supersede-reorg-case",
 		"admit-asset",
 		"enable-asset",
 		"approve-xrpl-issuer",
@@ -34,6 +35,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 	for _, command := range []string{
 		"clear-halt",
 		"resolve-case",
+		"supersede-reorg-case",
 		"admit-asset",
 		"enable-asset",
 		"approve-xrpl-issuer",

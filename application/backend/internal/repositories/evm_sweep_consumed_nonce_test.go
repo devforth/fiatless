@@ -118,7 +118,7 @@ func TestASweepLegWhoseNonceAnotherTransactionTookReleases(t *testing.T) {
 		},
 		"escalated": func(t *testing.T) (preparedFixture, evmsweep.PreparedSweepAttempt) {
 			fixture, prepared := driveSweepToReconciliation(t)
-			escalateSweepByUnansweredLookups(t, fixture, prepared)
+			escalateSweepByRefusedResends(t, fixture, prepared)
 			return fixture, prepared
 		},
 	} {

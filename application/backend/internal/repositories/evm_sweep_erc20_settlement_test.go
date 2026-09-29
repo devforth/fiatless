@@ -22,7 +22,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Well under the shared hold: a fee at the ceiling would only re-prove ErrSweepFeeExceedsHold.
+// Well under the shared hold, which a charge past it would turn into an overrun incident.
 const (
 	erc20SweepTopUpFeeAtomic = "21000"
 	erc20SweepTokenFeeAtomic = "65000"
@@ -357,6 +357,96 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 	}
 
 	assertSweepPostingsNet(t, fixture, topUp.TxHash, transfer.TxHash, tokenAmount)
+}
+
+// One hold covers both legs: the leg whose charge takes the pair past it names the excess, and only that leg.
+func TestATwoLegSweepNamesTheExcessOnTheLegThatTookItsHoldPast(t *testing.T) {
+	fixture := newTwoLegSigningFixture(t)
+	contract := erc20SweepTokenContract(t, fixture)
+	revision := publishSweepERC20AllowlistRevision(t, fixture, contract)
+	legs := erc20SweepPlanLegs(t, fixture)
+	source := strings.ToLower(*fixture.wallet.Address)
+	createOutboundAccount(t, fixture.db, fixture.asset, fixture.asset.TokenAssetID)
+	var maxima []string
+	if err := fixture.db.Raw(`
+		SELECT maximum_fee_atomic::text FROM evm_sweep_erc20_plan_legs WHERE erc20_plan_id = ? ORDER BY ordinal`,
+		fixture.planID).Scan(&maxima).Error; err != nil || len(maxima) != 2 {
+		t.Fatalf("leg maxima = %v, %v", maxima, err)
+	}
+	// The top-up runs 7 wei past its own share and the token leg charges all of its own: 7 wei past the hold.
+	topUpFee, ok := new(big.Int).SetString(maxima[0], 10)
+	if !ok {
+		t.Fatalf("top-up maximum %q", maxima[0])
+	}
+	topUpFee.Add(topUpFee, big.NewInt(7))
+
+	topUp := broadcastNextSweepLeg(t, fixture, "gas_top_up")
+	topUpTo := source
+	writeSweepCanonicalEVMTransaction(t, fixture, fixture.block, revision, contract, chainevm.Observation{
+		TxHash: topUp.TxHash, BlockHash: *fixture.block.BlockHash,
+		BlockNumber: uint64(fixture.block.Position), TransactionIndex: 0,
+		From: sweepTreasuryAddress, To: &topUpTo,
+		ValueAtomic: legs[0].ValueAtomic.Coefficient().String(),
+		FeeAtomic:   topUpFee.String(), Input: "0x", Succeeded: true,
+	})
+	settleSweepLeg(t, fixture, "gas top-up", fixture.block.Position)
+
+	tokenBlock := advanceERC20FreshnessReference(t, fixture.erc20ObservationFixture, 1)
+	if _, _, err := fixture.erc20ObservationFixture.store.ObserveERC20Balances(
+		t.Context(), fixture.item.ID,
+		erc20ObservationNetwork(
+			t, fixture.erc20ObservationFixture, "erc20-settlement-rpc",
+			&fakeERC20BalanceNode{
+				chainID:       big.NewInt(8453),
+				tokenBalance:  big.NewInt(2_000_000),
+				nativeBalance: new(big.Int).SetUint64(1_000_000_000_000_000_000),
+			},
+		),
+	); err != nil {
+		t.Fatalf("re-observe the source after its top-up settled: %v", err)
+	}
+	transfer := broadcastNextSweepLeg(t, fixture, "token_transfer")
+	transferTo := contract
+	writeSweepCanonicalEVMTransaction(t, fixture, tokenBlock, revision, contract, chainevm.Observation{
+		TxHash: transfer.TxHash, BlockHash: *tokenBlock.BlockHash,
+		BlockNumber: uint64(tokenBlock.Position), TransactionIndex: 1,
+		From: source, To: &transferTo, ValueAtomic: "0",
+		FeeAtomic: maxima[1], Input: "0x", Succeeded: true,
+		Logs: []chainevm.LogObservation{{
+			ContractAddress: contract, LogIndex: 0,
+			Topics: []string{
+				chainevm.ERC20TransferTopic,
+				evmConvergenceAddressTopic(source),
+				evmConvergenceAddressTopic(sweepTreasuryAddress),
+			},
+			Data: erc20SweepUint256(erc20SweepTokenAmount(t, fixture)),
+		}},
+	})
+	settleSweepLeg(t, fixture, "token transfer", tokenBlock.Position)
+
+	var incidents []struct {
+		TxHash   string    `gorm:"column:tx_hash"`
+		WalletID uuid.UUID `gorm:"column:wallet_id"`
+		Excess   bool      `gorm:"column:excess"`
+	}
+	if err := fixture.db.Raw(`
+		SELECT spent.tx_hash, incident.wallet_id, incident.amount = -7 / power(10::numeric, 18) AS excess
+		  FROM treasury_incidents AS incident
+		  JOIN chain_transactions AS spent ON spent.id = incident.chain_transaction_id
+		 WHERE incident.blockchain_id = ? AND incident.kind = 'fee_hold_overrun'`,
+		fixture.asset.BlockchainID).Scan(&incidents).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(incidents) != 1 || incidents[0].TxHash != transfer.TxHash ||
+		incidents[0].WalletID != *fixture.wallet.WalletID || !incidents[0].Excess {
+		t.Fatalf("overrun incidents = %+v, want one of 7 wei on the token leg %s at the deposit wallet",
+			incidents, transfer.TxHash)
+	}
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM evm_sweep_fee_reservations WHERE evm_sweep_item_id = ? AND status = 'consumed'`,
+		fixture.item.ID); got != 1 {
+		t.Fatal("the shared hold was not consumed by both legs' charges")
+	}
 }
 
 func assertSweepPostingsNet(

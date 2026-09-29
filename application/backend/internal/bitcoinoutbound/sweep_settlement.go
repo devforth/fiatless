@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	chainbitcoin "fiatless/internal/chainsync/bitcoin"
 )
 
 // Lets the confirmation worker attribute the treasury output. Idempotent per (transaction, address).
@@ -41,7 +43,8 @@ func (s *Store) LinkSweepTransaction(
 			    ON transaction.blockchain_id = run.blockchain_id
 			   AND transaction.tx_hash = intent.txid
 			 WHERE run.blockchain_id IN ?
-			   AND run.status = 'broadcast'
+			   -- A run mid-resend or awaiting adoption links too: the credit posts only if the link came first.
+			   AND run.status IN ('signing', 'broadcast')
 			   AND transaction.state IN ('detected', 'confirming', 'confirmed')
 			   AND NOT EXISTS (
 			       SELECT 1 FROM bitcoin_sweep_transaction_links AS existing
@@ -201,14 +204,28 @@ func (s *Store) SendSweep(
 	default:
 		outcome = SendAmbiguous
 	}
+	if outcome == SendRejected && prepared.interrupted {
+		outcome = SendAmbiguous
+	}
 	if outcome == SendAccepted && strings.TrimSpace(providerReference) == "" {
 		// "Already in the UTXO set" echoes no txid, and ck_bitcoin_sweep_broadcast_attempts_result requires one.
 		providerReference = prepared.TxID
 	}
+	safeCode := ""
+	switch outcome {
+	case SendRejected:
+		safeCode = "node_rejected"
+		var refusal *chainbitcoin.RPCError
+		if errors.As(sendErr, &refusal) && refusal.Code == rpcInWarmup {
+			safeCode = sweepNodeNotReady
+		}
+	case SendAmbiguous:
+		safeCode = "send_outcome_unknown"
+	}
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return recordSweepOutcome(tx, prepared.AttemptID, prepared.AttemptToken,
-			prepared.RunID, outcome, providerReference)
+			prepared.RunID, outcome, providerReference, safeCode)
 	})
 	if err != nil {
 		return "", err
@@ -216,19 +233,15 @@ func (s *Store) SendSweep(
 	return outcome, nil
 }
 
+// Refused, so no node holds the bytes, but back-pressure: the next claim spends no attempt.
+const sweepNodeNotReady = "node_not_ready"
+
 func recordSweepOutcome(
 	tx *gorm.DB,
 	attemptID, attemptToken, runID uuid.UUID,
 	outcome SendOutcome,
-	providerReference string,
+	providerReference, safeCode string,
 ) error {
-	safeCode := ""
-	switch outcome {
-	case SendRejected:
-		safeCode = "node_rejected"
-	case SendAmbiguous:
-		safeCode = "send_outcome_unknown"
-	}
 	result := tx.Exec(`
 		UPDATE bitcoin_sweep_broadcast_attempts
 		   SET status = ?, provider_reference = NULLIF(?, ''),
@@ -250,9 +263,10 @@ func recordSweepOutcome(
 		UPDATE bitcoin_sweep_runs
 		   SET status = 'broadcast', lease_owner = NULL,
 		       lease_acquired_at = NULL, lease_expires_at = NULL,
+		       next_attempt_at = clock_timestamp() + make_interval(secs => ?),
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'signing'
-	`, runID)
+	`, sweepRebroadcastInterval.Seconds(), runID)
 	if moved.Error != nil {
 		return fmt.Errorf("mark the Bitcoin sweep broadcast: %w", moved.Error)
 	}
@@ -309,13 +323,13 @@ func (s *Store) RecoverStrandedSweepSend(
 	return s.SendSweep(ctx, PreparedSweep{
 		RunID: stranded.RunID, AttemptID: stranded.AttemptID,
 		AttemptToken: stranded.AttemptToken, TxID: stranded.TxID,
-		signedBytes: stranded.Wire,
+		signedBytes: stranded.Wire, interrupted: true,
 	}, send)
 }
 
 var ErrNoSweepLanded = errors.New("no Bitcoin consolidation has a landed transaction to adopt")
 
-// The only route for a run stuck in `signing` once its tx confirms; without the link the credit never posts.
+// The only route from `signing` to `broadcast` once a version lands; settlement waits on it.
 func (s *Store) AdoptLandedSweep(
 	ctx context.Context, networkIDs []uuid.UUID,
 ) (uuid.UUID, error) {
@@ -383,4 +397,113 @@ func (s *Store) AdoptLandedSweep(
 		return uuid.Nil, err
 	}
 	return adopted, nil
+}
+
+const (
+	sweepCoinsSpentElsewhere = "coins_spent_elsewhere"
+	sweepEverySendRefused    = "every_send_refused"
+)
+
+// Ends a run none of whose versions can land and gives its coins back; the release trigger re-checks the proof.
+func (s *Store) RetireUnlandableSweep(
+	ctx context.Context, networkIDs []uuid.UUID, owner string,
+) (uuid.UUID, error) {
+	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 || strings.TrimSpace(owner) == "" {
+		return uuid.Nil, ErrInvalidStore
+	}
+	var retired uuid.UUID
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row struct {
+			RunID         uuid.UUID `gorm:"column:run_id"`
+			ReservationID uuid.UUID `gorm:"column:reservation_id"`
+			Conflicted    bool      `gorm:"column:conflicted"`
+		}
+		result := tx.Raw(`
+			SELECT run.id AS run_id, run.reservation_id, proof.conflicted
+			  FROM bitcoin_sweep_runs AS run
+			 CROSS JOIN LATERAL (
+			     SELECT
+			         -- A coin every version spends went to another transaction.
+			         EXISTS (
+			             SELECT 1 FROM bitcoin_utxos AS coin
+			              WHERE coin.spent_by_reservation_id = run.reservation_id
+			                AND NOT EXISTS (
+			                    SELECT 1 FROM bitcoin_sweep_intents AS version
+			                     WHERE version.run_id = run.id
+			                       AND version.txid = coin.spent_by_txid)
+			         ) AS conflicted,
+			         -- Every version was handed to a node and refused, so no node holds its bytes.
+			         NOT EXISTS (
+			             SELECT 1 FROM bitcoin_sweep_intents AS version
+			              WHERE version.run_id = run.id
+			                AND (NOT EXISTS (
+			                         SELECT 1 FROM bitcoin_sweep_broadcast_attempts AS sent
+			                          WHERE sent.sweep_intent_id = version.id)
+			                     OR EXISTS (
+			                         SELECT 1 FROM bitcoin_sweep_broadcast_attempts AS sent
+			                          WHERE sent.sweep_intent_id = version.id
+			                            AND sent.status <> 'rejected'))
+			         ) AS refused
+			 ) AS proof
+			 WHERE run.blockchain_id IN ?
+			   AND run.reservation_id IS NOT NULL
+			   AND (run.status = 'broadcast' OR
+			        (run.status = 'signing' AND run.lease_expires_at <= clock_timestamp()))
+			   AND (proof.conflicted OR
+			        (proof.refused AND run.status = 'signing' AND run.attempt_count >= run.max_attempts))
+			 ORDER BY run.created_at
+			 LIMIT 1
+			   FOR UPDATE OF run SKIP LOCKED
+		`, networkIDs).Scan(&row)
+		if result.Error != nil {
+			return fmt.Errorf("find a Bitcoin consolidation that cannot land: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrNoSweepWork
+		}
+		code := sweepEverySendRefused
+		if row.Conflicted {
+			code = sweepCoinsSpentElsewhere
+		}
+
+		// The coins go back first: a released reservation may hold none.
+		if err := tx.Exec(`
+			UPDATE bitcoin_utxos
+			   SET status = 'available', reserved_by_reservation_id = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE reserved_by_reservation_id = ? AND status = 'reserved'
+		`, row.ReservationID).Error; err != nil {
+			return fmt.Errorf("return the Bitcoin consolidation's coins: %w", err)
+		}
+		// Already consumed when every coin went elsewhere; then there is nothing to release.
+		if err := tx.Exec(`
+			UPDATE bitcoin_utxo_reservations
+			   SET status = 'released', release_reason_code = ?, released_by = ?,
+			       terminal_at = clock_timestamp(),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'active'
+		`, code, owner, row.ReservationID).Error; err != nil {
+			return fmt.Errorf("release the Bitcoin consolidation's reservation: %w", err)
+		}
+		failed := tx.Exec(`
+			UPDATE bitcoin_sweep_runs
+			   SET status = 'failed', failure_code = ?, next_attempt_at = NULL,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND status IN ('signing', 'broadcast')
+		`, code, row.RunID)
+		if failed.Error != nil {
+			return fmt.Errorf("retire the Bitcoin consolidation: %w", failed.Error)
+		}
+		if failed.RowsAffected != 1 {
+			return ErrSweepConflict
+		}
+		retired = row.RunID
+		return nil
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return retired, nil
 }

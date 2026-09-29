@@ -1015,7 +1015,9 @@ paths:
 
         `custody` is the latest reading of the treasury at one block, plus what
         the install's other addresses hold by their recorded movements at that
-        block; it is `null` until something has read the treasury. `counted` and
+        block; it is `null` until something has read the treasury. An XRPL
+        issued currency is read from the treasury's own trust line, so one the
+        treasury issues itself stays `null`. `counted` and
         `gap` are `null` until the reading's block is settled: covered by the
         scanner, with nothing of the install's at or below it still unconfirmed,
         unsettled, unlinked or unposted. `gap_state` says what the Count can do:
@@ -1024,9 +1026,10 @@ paths:
         `not_settled_reason`, or `not_read`.
 
         `payable` is the most a new payout of the asset can take now: never more
-        than the ledger's balance net of every hold, or what the network's payout
-        gate admits from the treasury net of the configured fee ceiling and the
-        balance the treasury must keep. The gate's treasury is the reading less
+        than the ledger's balance net of every hold and of the most the payout's
+        own fee can hold there, or what the network's payout gate admits from the
+        treasury net of the configured fee ceiling and the balance the treasury
+        must keep. The gate's treasury is the reading less
         what the ledger took from the treasury above it. It is `0` where no
         payout lane runs, and for a Solana token: its gate pays from the
         associated token account alone, which no reading records.

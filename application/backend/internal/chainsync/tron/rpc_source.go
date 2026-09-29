@@ -359,7 +359,7 @@ func unattributable(txID string, info *core.TransactionInfo, cause error) (Obser
 }
 
 // A freeze's amount is in the signed contract; what the system hands back is known only after
-// execution, in the info. A V2 unfreeze only moves staked TRX to unlocking: nothing spendable.
+// execution, in the info. A V2 unfreeze also withdraws every unstake whose wait has ended.
 func stakeAmountsOf(
 	contract *core.Transaction_Contract, info *core.TransactionInfo,
 ) (staked, released int64, err error) {
@@ -379,12 +379,11 @@ func stakeAmountsOf(
 	case core.Transaction_Contract_UnfreezeBalanceContract:
 		released = info.UnfreezeAmount
 	case core.Transaction_Contract_WithdrawExpireUnfreezeContract,
-		core.Transaction_Contract_CancelAllUnfreezeV2Contract:
+		core.Transaction_Contract_CancelAllUnfreezeV2Contract,
+		core.Transaction_Contract_UnfreezeBalanceV2Contract:
 		released = info.WithdrawExpireAmount
 	case core.Transaction_Contract_WithdrawBalanceContract:
 		released = info.WithdrawAmount
-	case core.Transaction_Contract_UnfreezeBalanceV2Contract:
-		// staked -> unlocking: nothing spendable moves.
 	}
 	if staked < 0 || released < 0 {
 		return 0, 0, fmt.Errorf("%s reports a negative stake amount", contract.Type.String())

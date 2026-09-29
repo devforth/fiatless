@@ -57,6 +57,7 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 	var preIdentity SourceSignerIdentity
 	var resolved ResolvedTronSourceSigner
 	var reference tronoutbound.ReferenceBlock
+	var prices TronFeePrices
 	if !signedAlready {
 		preIdentity, err = s.loadCustodyIdentity(ctx, lease)
 		if err != nil {
@@ -65,6 +66,13 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 		resolved, err = s.tronResolver.ResolveTronSourceSigner(ctx, preIdentity)
 		if err != nil {
 			return nil, normalizeExecutionError(err)
+		}
+		// The token leg's fee limit is its ceiling less the bandwidth burned outside it, at today's price.
+		if lease.Kind == string(models.EVMSweepERC20PlanLegKindTokenTransfer) {
+			prices, err = network.node.FeePricesAtHead(ctx)
+			if err != nil {
+				return nil, normalizeExecutionError(err)
+			}
 		}
 		reference, err = network.node.ReferenceBlockAtHead(ctx)
 		if err != nil {
@@ -119,7 +127,7 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 		if err := validateFreshPreparationPlan(tx, session, authority, now); err != nil {
 			return err
 		}
-		request, err := tronSweepRequest(authority, resolved, reference, now)
+		request, err := tronSweepRequest(authority, resolved, reference, prices.BandwidthPerByte, now)
 		if err != nil {
 			return err
 		}
@@ -167,16 +175,17 @@ func (s *ExecutionStore) PrepareTronSignedAttempt(
 	return &attempt, nil
 }
 
-// Every value comes from a locked row, never from the caller.
+// Every value comes from a locked row, never from the caller; the node gives only the reference block and a price.
 func tronSweepRequest(
 	authority preparationAuthority,
 	resolved ResolvedTronSourceSigner,
 	reference tronoutbound.ReferenceBlock,
+	bandwidthSunPerByte int64,
 	now time.Time,
 ) (tronoutbound.Request, error) {
 	// Never the native arm for a TRC-20 plan: it would sign the token amount as TRX.
 	if authority.Evidence.erc20Plan != nil {
-		return tronTRC20SweepRequest(authority, resolved, reference, now)
+		return tronTRC20SweepRequest(authority, resolved, reference, bandwidthSunPerByte, now)
 	}
 	if authority.Evidence.nativePlan == nil {
 		return tronoutbound.Request{}, fmt.Errorf(
@@ -228,6 +237,7 @@ func tronTRC20SweepRequest(
 	authority preparationAuthority,
 	resolved ResolvedTronSourceSigner,
 	reference tronoutbound.ReferenceBlock,
+	bandwidthSunPerByte int64,
 	now time.Time,
 ) (tronoutbound.Request, error) {
 	plan, leg := authority.Evidence.erc20Plan, authority.Evidence.erc20Leg
@@ -314,7 +324,6 @@ func tronTRC20SweepRequest(
 			return tronoutbound.Request{}, ErrExecutionConflict
 		}
 		contract := plan.TokenContractAddress
-		// A too-small fee limit runs out of energy on chain after the top-up TRX is spent.
 		feeCeiling, ok := positiveAtomicAmount(leg.MaximumFeeAtomic)
 		if !ok || !feeCeiling.IsInt64() {
 			return tronoutbound.Request{}, fmt.Errorf(
@@ -322,7 +331,15 @@ func tronTRC20SweepRequest(
 				ErrExecutionConflict,
 			)
 		}
-		request.FeeLimitSun = feeCeiling.Int64()
+		// fee_limit caps only energy; the bandwidth is burned on top, so it takes the ceiling's energy share.
+		bandwidth, err := tronMultiply(tronTRC20TransferBytes, bandwidthSunPerByte)
+		if err != nil || bandwidthSunPerByte <= 0 || bandwidth >= feeCeiling.Int64() {
+			return tronoutbound.Request{}, fmt.Errorf(
+				"%w: the TRC-20 leg's fee ceiling leaves no energy beside its bandwidth",
+				ErrExecutionConflict,
+			)
+		}
+		request.FeeLimitSun = feeCeiling.Int64() - bandwidth
 		request.From = leg.FromAddress
 		request.To = plan.TreasuryAddress
 		request.Contract = &contract

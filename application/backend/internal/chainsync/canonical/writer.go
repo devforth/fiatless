@@ -683,6 +683,10 @@ func (w *Writer) ensureTransaction(
 		First(&incumbent).Error; err != nil {
 		return models.ChainTransaction{}, false, nil, fmt.Errorf("reload chain transaction %q: %w", incoming.TxHash, err)
 	}
+	reincluded, err := reinclusion(tx, batch, &incumbent, incoming)
+	if err != nil {
+		return models.ChainTransaction{}, false, nil, err
+	}
 	if transactionEnvelopeMatches(&incumbent, incoming) {
 		if err := reconcileTransactionOutcome(tx, &incumbent, incoming); err != nil {
 			return models.ChainTransaction{}, false, nil, err
@@ -690,7 +694,16 @@ func (w *Writer) ensureTransaction(
 		if err := reconcileTransactionFee(tx, &incumbent, incoming); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
-		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming); err != nil {
+		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, reincluded, false); err != nil {
+			return models.ChainTransaction{}, false, nil, err
+		}
+		return incumbent, false, nil, nil
+	}
+	// A fee and an outcome belong to an inclusion: a reverted transaction's new block charges its own.
+	if reincluded && incumbent.State == models.ChainTransactionStateReverted &&
+		optionalStringEqual(incumbent.SenderAddress, incoming.SenderAddress) &&
+		optionalStringEqual(incumbent.RecipientAddress, incoming.RecipientAddress) {
+		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, true, true); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
 		return incumbent, false, nil, nil
@@ -771,32 +784,46 @@ func reconcileTransactionOutcome(tx *gorm.DB, incumbent *models.ChainTransaction
 	return nil
 }
 
+func sameInclusion(incumbent *models.ChainTransaction, incoming *Transaction) bool {
+	return incumbent.InclusionPosition != nil && incumbent.InclusionBlockHash != nil &&
+		*incumbent.InclusionPosition == incoming.Block.Position &&
+		*incumbent.InclusionBlockHash == incoming.Block.Hash
+}
+
+// A node batch re-includes the incumbent when the reorg handler reverted it, or orphaned its events elsewhere.
+func reinclusion(tx *gorm.DB, batch preparedBatch, incumbent *models.ChainTransaction, incoming *Transaction) (bool, error) {
+	if batch.Source != models.ChainEventSourceNode {
+		return false, nil
+	}
+	if incumbent.State == models.ChainTransactionStateReverted {
+		return true, nil
+	}
+	if sameInclusion(incumbent, incoming) {
+		return false, nil
+	}
+	var orphanedEvents int64
+	if err := tx.Model(&models.ChainEvent{}).
+		Where("chain_transaction_id = ? AND status = ?", incumbent.ID, models.ChainEventStatusOrphaned).
+		Count(&orphanedEvents).Error; err != nil {
+		return false, fmt.Errorf("check reorg state for transaction %q: %w", incoming.TxHash, err)
+	}
+	return orphanedEvents > 0, nil
+}
+
+// replaceEnvelope takes the incoming fee and outcome: the re-inclusion's block charged them.
 func (w *Writer) reconcileTransactionInclusion(
 	tx *gorm.DB,
 	batch preparedBatch,
 	incumbent *models.ChainTransaction,
 	incoming *Transaction,
+	reincluded, replaceEnvelope bool,
 ) error {
 	if batch.Source != models.ChainEventSourceNode {
 		return nil
 	}
-	sameCoordinates := incumbent.InclusionPosition != nil && incumbent.InclusionBlockHash != nil &&
-		*incumbent.InclusionPosition == incoming.Block.Position &&
-		*incumbent.InclusionBlockHash == incoming.Block.Hash
-	var orphanedEvents int64
-	if !sameCoordinates && incumbent.State != models.ChainTransactionStateReverted {
-		if err := tx.Model(&models.ChainEvent{}).
-			Where("chain_transaction_id = ? AND status = ?", incumbent.ID, models.ChainEventStatusOrphaned).
-			Count(&orphanedEvents).Error; err != nil {
-			return fmt.Errorf("check reorg state for transaction %q: %w", incoming.TxHash, err)
-		}
-	}
-	if !sameCoordinates && incumbent.State != models.ChainTransactionStateReverted && orphanedEvents == 0 {
+	if !reincluded {
 		// Coordinates are provenance: the incumbent keeps its inclusion until the reorg handler orphans it.
-		return nil
-	}
-	if sameCoordinates && incumbent.State != models.ChainTransactionStateReverted {
-		if incumbent.InclusionBlockID == nil && incoming.Block.ID != nil {
+		if sameInclusion(incumbent, incoming) && incumbent.InclusionBlockID == nil && incoming.Block.ID != nil {
 			if err := tx.Model(&models.ChainTransaction{}).Where("id = ?", incumbent.ID).
 				Update("inclusion_block_id", *incoming.Block.ID).Error; err != nil {
 				return fmt.Errorf("anchor chain transaction %q: %w", incoming.TxHash, err)
@@ -819,6 +846,12 @@ func (w *Writer) reconcileTransactionInclusion(
 		"confirmed_at":               nil,
 		"reverted_at":                nil,
 		"updated_at":                 now,
+	}
+	if replaceEnvelope && incoming.Fee != nil {
+		updates["fee"], updates["raw_fee"] = *incoming.Fee, *incoming.RawFee
+	}
+	if replaceEnvelope && incoming.Succeeded != nil {
+		updates["succeeded"] = *incoming.Succeeded
 	}
 	if incumbent.ConfirmationMode == models.ConfirmationPolicyModeCount {
 		if incumbent.RequiredConfirmationCount == nil || *incumbent.RequiredConfirmationCount <= 0 ||
@@ -953,6 +986,13 @@ func (w *Writer) ensureEvent(
 			return eventWriteResult{}, nil, compareErr
 		}
 		if !matches {
+			superseded, err := supersedeOrphanedEvent(tx, batch, &record, chainTransaction, incomingTransaction, now)
+			if err != nil {
+				return eventWriteResult{}, nil, err
+			}
+			if superseded {
+				return w.ensureEvent(ctx, tx, batch, chainTransaction, incomingTransaction, incoming)
+			}
 			return eventWriteResult{}, &ContentConflictError{
 				BlockchainID: batch.BlockchainID, EventKey: incoming.EventKey,
 				IncumbentSource: incumbentSource, ObservedSource: batch.Source,
@@ -1025,6 +1065,39 @@ func (w *Writer) reconcileEventInclusion(
 	incumbent.EventTime = incomingEvent.EventTime
 	incumbent.UpdatedAt = now
 	return nil
+}
+
+// A re-inclusion re-derives what its block decided (a fee, a transfer); the orphaned event keeps its postings, retired.
+func supersedeOrphanedEvent(
+	tx *gorm.DB,
+	batch preparedBatch,
+	stored *models.ChainEvent,
+	transaction *models.ChainTransaction,
+	incoming *Transaction,
+	now time.Time,
+) (bool, error) {
+	if batch.Source != models.ChainEventSourceNode || stored.Status != models.ChainEventStatusOrphaned ||
+		stored.ChainTransactionID == nil || *stored.ChainTransactionID != transaction.ID {
+		return false, nil
+	}
+	// Once observed at this block, the event is this inclusion's own: it must agree, never be replaced.
+	var observedHere bool
+	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM chain_event_observations WHERE chain_event_id = ? AND block_hash = ?)`,
+		stored.ID, incoming.Block.Hash).Scan(&observedHere).Error; err != nil {
+		return false, fmt.Errorf("check observations of event %q: %w", stored.EventKey, err)
+	}
+	if observedHere {
+		return false, nil
+	}
+	retire := tx.Model(&models.ChainEvent{}).Where("id = ? AND status = ?", stored.ID, models.ChainEventStatusOrphaned).
+		Updates(map[string]any{"event_key": stored.EventKey + "#superseded:" + stored.ID.String(), "updated_at": now})
+	if retire.Error != nil {
+		return false, fmt.Errorf("retire superseded event %q: %w", stored.EventKey, retire.Error)
+	}
+	if retire.RowsAffected != 1 {
+		return false, fmt.Errorf("retire superseded event %q: event changed concurrently", stored.EventKey)
+	}
+	return true, nil
 }
 
 type ownershipRow struct {

@@ -100,7 +100,7 @@ func TestSameERC20PlanEvidenceCoversEveryColumn(t *testing.T) {
 
 // A new column must join sameERC20PlanLeg or be excluded here, or a replay ignores it.
 func TestSameERC20PlanLegCoversEveryColumn(t *testing.T) {
-	if fields := reflect.TypeOf(models.EVMSweepERC20PlanLeg{}).NumField(); fields != 21 {
-		t.Fatalf("EVMSweepERC20PlanLeg has %d fields; sameERC20PlanLeg covers 21", fields)
+	if fields := reflect.TypeOf(models.EVMSweepERC20PlanLeg{}).NumField(); fields != 22 {
+		t.Fatalf("EVMSweepERC20PlanLeg has %d fields; sameERC20PlanLeg covers 22", fields)
 	}
 }

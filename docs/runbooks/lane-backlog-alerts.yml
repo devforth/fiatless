@@ -164,6 +164,16 @@ groups:
           summary: "Outbound reconciliation cases are parked for human resolution."
           runbook: docs/runbooks/lane-backlog-alerts.md#outboundreconciliationneedsanoperator
 
+      - alert: OutboundReconciliationNotResolving
+        # Back-pressure spends no attempt, so a node that never answers keeps a case open instead of parking it.
+        expr: sum(fiatless_outbound_reconciliation_cases{status=~"pending|retry|running"}) > 0
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Outbound reconciliation cases have stayed open for an hour; the node may not be answering."
+          runbook: docs/runbooks/lane-backlog-alerts.md#outboundreconciliationnotresolving
+
       - alert: OutboundReorgCasesOpen
         expr: fiatless_outbound_reorg_cases{status="open"} > 0
         for: 15m
@@ -195,6 +205,17 @@ groups:
           summary: "Bitcoin consolidation runs have not been broadcast in 2 hours."
           runbook: docs/runbooks/lane-backlog-alerts.md#bitcoinconsolidationstalled
 
+      - alert: BitcoinConsolidationNotConfirming
+        # The stalled rule above, extended to broadcast runs: those are resent and re-priced, so one still
+        # in flight this long never confirms.
+        expr: sum(fiatless_bitcoin_sweep_runs{status=~"queued|signing|broadcast"}) > 0
+        for: 12h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A Bitcoin consolidation has been in flight for 12 hours without confirming."
+          runbook: docs/runbooks/lane-backlog-alerts.md#bitcoinconsolidationstalled
+
       - alert: SweepReconciliationNeedsAnOperator
         expr: fiatless_evm_sweep_reconciliation_cases{status="operator_attention"} > 0
         for: 5m
@@ -203,6 +224,15 @@ groups:
         annotations:
           summary: "EVM sweep reconciliation cases are parked for human resolution."
           runbook: docs/runbooks/lane-backlog-alerts.md#sweepreconciliationneedsanoperator
+
+      - alert: SweepReconciliationNotResolving
+        expr: sum(fiatless_evm_sweep_reconciliation_cases{status=~"pending|retry|running"}) > 0
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "EVM sweep reconciliation cases have stayed open for an hour; the node may not be answering."
+          runbook: docs/runbooks/lane-backlog-alerts.md#sweepreconciliationnotresolving
 
       - alert: SweepReorgCasesOpen
         expr: fiatless_evm_sweep_reorg_cases{status="open"} > 0

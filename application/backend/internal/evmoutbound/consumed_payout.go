@@ -7,8 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// A signed payout not on chain whose nonce may have gone elsewhere: in reconciliation, or broadcast and already
-// flagged as consumed at the scanner's block. Nothing proves it taken at a confirmed block yet.
+// A signed payout not on chain whose nonce may have gone elsewhere: in reconciliation, broadcast and already
+// flagged as consumed at the scanner's block, or reorged out after it was linked. Nothing proves it taken yet.
 func (s *Store) consumedPayoutCandidates(ctx context.Context, networkIDs []uuid.UUID) ([]ConsumedNonceCheck, error) {
 	allowed, err := normalizeReconciliationNetworkAllowlist(networkIDs)
 	if err != nil {
@@ -40,7 +40,13 @@ func (s *Store) consumedPayoutCandidates(ctx context.Context, networkIDs []uuid.
 		            SELECT 1
 		              FROM outbound_reconciliation_cases AS flag
 		             WHERE flag.signed_transaction_intent_id = intent.id
-		               AND flag.reason_code = ?)))
+		               AND flag.reason_code = ?)) OR
+		        -- Linked, then a reorg took the block: its open case says the bytes are off chain.
+		        (withdrawal.status = 'confirming' AND allocation.status = 'broadcast' AND EXISTS (
+		            SELECT 1
+		              FROM outbound_canonical_reorg_cases AS reorg_case
+		             WHERE reorg_case.withdrawal_id = withdrawal.id
+		               AND reorg_case.status <> 'resolved')))
 		   AND NOT evm_nonce_consumed_elsewhere(
 		       withdrawal.blockchain_id, allocation.address, allocation.nonce, intent.tx_hash)
 		   AND NOT EXISTS (

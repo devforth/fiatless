@@ -148,6 +148,11 @@ func TestSweepWorkerRefusesPlanningViewsForAnotherNetwork(t *testing.T) {
 			views.ERC20Planning = foreign.ERC20Planning
 			return views
 		},
+		// A native leg holding the L1 fee beside a token leg that does not would under-fund the top-up.
+		"one planner on OP-stack": func(views SweepPlanningViews) SweepPlanningViews {
+			views.NativePlanning = views.NativePlanning.OnOPStack()
+			return views
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			views := corrupt(testSweepPlanningViews(t, blockchainID, 1, provider))

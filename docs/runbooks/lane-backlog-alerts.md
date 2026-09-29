@@ -187,6 +187,26 @@ account, but on the ±100-block lag bound TRC-20 tokens use
 did not move within 100 blocks of its reads, which assumes the node answers
 within 100 blocks of its solidified head.
 
+A `-withdrawal-settlement` or `-sweep-settlement` lane whose `last_error`
+starts `settlement refused` has a payout or sweep leg whose settlement was
+refused. The refusal is recorded and that item goes behind every other
+candidate, so the rest of the network's payouts and sweeps keep settling. The
+refused item keeps its holds and is retried whenever nothing else is ready, and
+each retry fails the cycle, which is what keeps this alert up. A sweep leg
+refused at its fee keeps its transaction link, so the treasury's credit still
+posts. A refusal is not back-pressure: the chain's evidence and the held
+amounts disagree (a fee above its hold, a sender that is not ours), which is a
+defect to fix, not to wait out. Once the fix is deployed, the next retry
+settles the item; nothing is released by hand. Find the items:
+
+```sql
+SELECT id, blockchain_id, status, last_error_at FROM withdrawals
+ WHERE last_error = 'settlement_refused' AND status IN ('broadcast', 'confirming');
+SELECT id, blockchain_id, kind, metadata ->> 'settlement_refused_at' AS refused_at
+  FROM evm_sweep_leg_executions
+ WHERE status = 'broadcast' AND metadata ? 'settlement_refused_at';
+```
+
 ### LaneRunWedged
 
 A cycle has been open far past its own timeout. Either the process that claimed
@@ -262,25 +282,31 @@ Withdrawals are accepted but not claimed. Customer-visible.
 3. Are they exhausted rather than queued? A withdrawal that spent every attempt
    is closed by the chain-neutral exhaustion lane; if that lane is down,
    nothing owns those rows.
+4. On EVM, is the treasury's address lane held (`active_evm_address_lanes`)?
+   Payouts are serial per network. A consolidation holds the treasury only
+   while it spends from it: a two-leg ERC-20 plan gives it back once its gas
+   top-up settles.
 
 ### OutboundReconciliationNeedsAnOperator
 
 The lane could not determine what happened on chain and parked the case rather
-than guessing. On EVM, one thing still closes a parked case without you: when
-the scanner records the case's exact signed transaction, the reconciliation
-task adopts it and the payout settles as usual (not a case parked on invalid
-evidence). Otherwise it stays until a human resolves it, and the funds stay
-uncertain until then.
+than guessing. On EVM two things still work a parked payout without you (not
+one parked on invalid evidence). The reconciliation task sends its exact signed
+bytes again whenever a healthy node does not hold them, the treasury nonce is
+still unconsumed at the scanner's latest block and the base fee is within the
+cap. And when the scanner records that exact transaction, the task adopts it and
+the payout settles as usual, whatever its case says. Otherwise the funds stay
+uncertain until the bytes land or the nonce is taken.
 
 On EVM, `attention_reason_code` says why it was parked:
 
 * `reconciliation_attempts_exhausted` — the retries ran out;
   `last_safe_error_code` says on what. A signed max fee below the head's base
-  fee spends no attempt, so a fee spike never escalates a case. A case that ran
-  out on the fee before migration 53 (`reconciliation_max_fee_below_base_fee`
-  there) is sent again byte for byte once the node has lost it, its nonce is
-  still unconsumed at the scanner's latest block and the base fee is back
-  within its cap; its landing then closes it.
+  fee spends no attempt, and neither does a node that did not answer
+  (`reconciliation_lookup_failed`, `reconciliation_nonce_lookup_failed`), so
+  neither a fee spike nor an outage escalates a case: it waits in retry. What
+  still runs the budget out is a node that answers and refuses, such as resends
+  it keeps refusing (`reconciliation_send_failed`).
 * `max_fee_below_base_fee` — a flag beside a broadcast payout that no block
   takes at its fee. If the node lost it, the same bytes go out again once the
   base fee is back within its cap.
@@ -293,22 +319,31 @@ itself if the exact bytes land.
 
 Resolution is an audited operator action. Read the case, establish the on-chain
 truth from a second source, then resolve it through the audited path
-(`fiatless resolve-case`) rather than by updating rows. Resolving moves no
-money: the lane still settles a payout only from canonical evidence.
+(`fiatless resolve-case`) rather than by updating rows. Resolving or cancelling
+closes the case and nothing else: no hold is released, the nonce stays the
+payout's, and the payout stays in `signing`. Unless the case was parked on
+invalid evidence, the lane keeps sending its exact bytes while the nonce is
+unconsumed and settles the payout from canonical evidence once they land. A
+payout that must not be paid ends only when another transaction takes its
+nonce, through the door below.
 
 A payout whose nonce was taken has one more exit, and it is a person's. The
 reconciliation task reads the treasury's nonce at the block the chain's
-confirmation policy calls confirmed, for a payout in reconciliation or one
-flagged `nonce_consumed_elsewhere`, and records the node's answer in
-`evm_nonce_consumption_proofs` once it is past the payout's while the payout's
-own hash is not on chain. That proof moves nothing. With it, fail the payout
-from the console's Reconciliation page, beside its case, once you have checked
-on chain that the transaction which took the nonce is not this payout: the
-door records your attestation of exactly that. The payout fails with
-`nonce_consumed_elsewhere`, both of its holds go back to the project and every
-open case closes, audited under your name. The door refuses without the proof,
+confirmation policy calls confirmed, for a payout in reconciliation, one
+flagged `nonce_consumed_elsewhere`, or one whose block a reorg took after
+settlement linked it (`confirming` with an open reorg case), and records the
+node's answer in `evm_nonce_consumption_proofs` once it is past the payout's
+while the payout's own hash is not on chain. That proof moves nothing. With it,
+fail the payout from the console's Reconciliation page, beside its case, once
+you have checked on chain that the transaction which took the nonce is not this
+payout: the door records your attestation of exactly that. The payout fails
+with `nonce_consumed_elsewhere`, both of its holds go back to the project and
+every open case closes, its reorg case too, which lifts that case's account
+freeze; all of it audited under your name. The door refuses without the proof,
 while a reconciliation of the payout is running, and for a payout no longer
-waiting on its signed nonce. Read the proof with:
+waiting on its signed nonce. A linked payout a reorg took has no reconciliation
+case, and the console does not offer the door beside a reorg case yet. Read the
+proof with:
 
 ```sql
 SELECT allocation.nonce, intent.tx_hash, proof.block_position,
@@ -323,14 +358,81 @@ SELECT allocation.nonce, intent.tx_hash, proof.block_position,
  WHERE allocation.withdrawal_id = '<withdrawal id>';
 ```
 
+### OutboundReconciliationNotResolving
+
+A payout case has stayed open for an hour. Back-pressure spends no attempt, so
+a node that cannot answer keeps a case waiting in `retry` rather than parking
+it, and nothing else pages. `last_safe_error_code` names what keeps failing:
+
+```sql
+SELECT id, blockchain_id, withdrawal_id, last_safe_error_code, last_error_at, attempt_count
+  FROM outbound_reconciliation_cases
+ WHERE status IN ('pending', 'retry', 'running')
+ ORDER BY created_at;
+```
+
+`reconciliation_lookup_failed` and `reconciliation_nonce_lookup_failed`: the
+network's node does not answer the transaction, nonce or head read; fix or
+replace the provider. `reconciliation_max_fee_below_base_fee`: the signed fee
+cap is below the base fee, and the bytes go out once it falls. A case the lane
+stopped claiming, or one on `canonical_send_deferred`: the scanner is not
+healthy, and no case is claimed until it is; see **ScannerStreamStalled**.
+
 ### OutboundReorgCasesOpen
 
-A transaction that was already confirmed was orphaned by a chain
-reorganisation. The account is fenced so the lane cannot re-spend the nonce
-underneath the investigation.
+A payout's transaction the scanner had seen was orphaned by a chain
+reorganisation. The case freezes the payout's accounts, the network's native
+account among them, and while that account is frozen no payout on the network
+is sent. A settled payout's debits are reversed until the case ends.
+
+A case ends without you when its exact transaction confirms again, which also
+restores a settled payout's debits. A re-inclusion with the same outcome counts,
+at another height and at another fee too: the ledger then charges the fee that
+block charged. On Tron, Solana and XRPL it also ends when
+the lane proves the send absent (its window closed and the scanner read every
+block that could hold it): in that transaction the lane requeues the payout, or
+fails it once its attempts are spent, and the case records the proof's code as
+`superseded_reason_code`. On EVM the consumed-nonce door above fails the payout
+and ends its case with it.
+
+On EVM the lane re-sends the payout's exact signed bytes itself, broadcast or
+confirming, while a healthy node does not hold them, the treasury nonce is
+still unconsumed at the scanner's latest block and the base fee is within the
+cap. Those bytes carry the same nonce, so they can land at most once, and
+their confirmation resolves the case and thaws the accounts. If another
+transaction took the nonce the payout is flagged `nonce_consumed_elsewhere`
+and stays; treat that as an incident.
+
+What nothing else closes, a Bitcoin payout's case (no window to prove closed)
+or one left open by a payout requeued before the upgrade that added these
+exits, you end with the audited door:
+
+```
+fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"
+```
+
+It thaws the accounts only that case froze and leaves the payout what it holds,
+so it still settles if its bytes land. The database refuses a settled payout's
+case (its reversed debits would become spendable while its bytes can still
+land; only their reappearance ends it), a transaction back on chain, and an EVM
+case whose nonce is not proven taken.
+
+A re-inclusion with the other outcome (failed where it had succeeded, or the
+reverse) keeps the case open and its accounts fenced, and the confirmation lane
+reports `reappeared outbound transaction outcome conflicts with ...` for it every
+cycle. Its transaction is back on chain, so the door refuses it too: no door
+closes that case yet.
 
 Establish whether the transaction was re-included at a different height before
-anything is re-broadcast. Two broadcasts of one withdrawal is a double payout.
+anything is re-broadcast. Signing one withdrawal twice is a double payout.
+
+```sql
+SELECT id, withdrawal_id, blockchain_id, tx_hash, former_withdrawal_status,
+       detected_at
+  FROM outbound_canonical_reorg_cases
+ WHERE status <> 'resolved'
+ ORDER BY detected_at;
+```
 
 ### ConsolidationSessionsNotDraining
 
@@ -349,9 +451,42 @@ the source-address mutex held by an item from an earlier session.
 ### BitcoinConsolidationStalled
 
 As above, for Bitcoin. Runs stuck in `queued` or `signing` never reach a
-broadcast. This is a withdrawal blocker rather than an optimisation: payouts
-spend the treasury, so no consolidation means no payouts once the current
-balance is spent.
+broadcast; **BitcoinConsolidationNotConfirming** fires for a run still in
+flight, broadcast or not, after 12 hours. This is a withdrawal blocker rather
+than an optimisation: payouts spend the treasury, so no consolidation means no
+payouts once the current balance is spent.
+
+The lane ends a stuck run by itself, so read why it has not yet:
+
+- A node that does not answer, is still starting, or gives no fee estimate
+  costs a run nothing. A run that holds coins sends the same signed bytes
+  again each lease until the node answers.
+- A broadcast run whose transaction is not on chain is sent again, byte for
+  byte, every 30 minutes. Once a version has waited 2 hours, or the node
+  refused it, the same coins are signed again when the node's estimate is
+  above every rate the run was signed at. To push one the estimate never
+  re-prices, raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the run's rate and
+  restart; the policy applies to payouts too.
+- A run whose every send the node refused gives its coins back once its
+  attempts run out (`failure_code = 'every_send_refused'`), and one with a coin
+  another transaction spent gives them back at once (`coins_spent_elsewhere`).
+  The next run takes them again. One unanswered send is enough to keep the
+  coins held: those bytes may be in a mempool.
+- A run out of attempts that holds no coins is retired as `attempts_exhausted`
+  when the next run opens.
+- One run takes at most 200 coins, largest first, and leaves out any coin
+  worth no more than its own input fee at the run's rate, so dust never blocks
+  a sweep; the rest wait for the next run.
+
+```sql
+SELECT run.id, run.status, run.attempt_count, run.max_attempts, run.failure_code,
+       intent.txid, intent.fee_rate_sat_per_vbyte, attempt.status, attempt.started_at
+  FROM bitcoin_sweep_runs AS run
+  JOIN bitcoin_sweep_intents AS intent ON intent.run_id = run.id
+  LEFT JOIN bitcoin_sweep_broadcast_attempts AS attempt ON attempt.sweep_intent_id = intent.id
+ WHERE run.status IN ('queued', 'signing', 'broadcast')
+ ORDER BY intent.created_at, attempt.started_at;
+```
 
 ### SweepReconciliationNeedsAnOperator
 
@@ -362,9 +497,12 @@ sit beside a broadcast leg as their own case, generation 2 for
 `max_fee_below_base_fee` and 3 for `nonce_consumed_elsewhere`. A fee flag
 moves nothing: the leg's fee hold and its address's nonce lane stay held until
 the exact bytes land, and if the node lost them they go out again once the
-base fee is back within its cap. As for payouts, a fee spike spends no attempt
-and never escalates a case, and one that ran out on the fee before migration 53
-is sent again byte for byte the same way.
+base fee is back within its cap. As for payouts, neither a fee spike nor a node
+that does not answer (a failed lookup, or a pending-nonce read that fails just
+before the resend) spends an attempt, and no sweep case is claimed at all while
+the scanner is unhealthy. A leg whose case escalated on any code but invalid
+evidence is sent again byte for byte while a healthy node does not hold it and
+its nonce is unconsumed; its landing then closes the case.
 
 A leg whose nonce was taken is released without you. Once the reconciliation
 task reads the source account's nonce past the leg's at the block the chain's
@@ -390,6 +528,25 @@ SELECT id, blockchain_id, evm_sweep_leg_execution_id, generation,
  WHERE status = 'operator_attention'
  ORDER BY attention_requested_at;
 ```
+
+### SweepReconciliationNotResolving
+
+The sweep lane's equivalent of **OutboundReconciliationNotResolving**. No case
+is claimed while the scanner is unhealthy, so a stalled scanner alone keeps
+them open too.
+
+```sql
+SELECT id, blockchain_id, evm_sweep_leg_execution_id, last_safe_error_code, last_error_at, attempt_count
+  FROM evm_sweep_reconciliation_cases
+ WHERE status IN ('pending', 'retry', 'running')
+ ORDER BY created_at;
+```
+
+`reconciliation_lookup_failed` (a chain-id, transaction, nonce or head read the
+node did not answer) and `reconciliation_pre_send_failed` (the nonce read just
+before the resend): fix or replace the provider.
+`reconciliation_max_fee_below_base_fee`: the bytes go out once the base fee
+falls.
 
 ### SweepReorgCasesOpen
 

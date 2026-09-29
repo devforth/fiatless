@@ -87,6 +87,8 @@ type erc20ObservationClaim struct {
 	ReferenceHash         string
 	ConfirmedTokenAtomic  *big.Int
 	ConfirmedNativeAtomic *big.Int
+	// A two-leg token leg's re-observation: its amounts were fixed at reservation, under any policy digest.
+	Reserved bool
 }
 
 type erc20ObservationItem struct {
@@ -194,14 +196,17 @@ func (s *Store) prepareERC20Observation(
 	}
 	var locator struct {
 		SessionID uuid.UUID `gorm:"column:session_id"`
+		Status    string    `gorm:"column:status"`
 	}
-	result := tx.Raw(`SELECT session_id FROM evm_sweep_items WHERE id = ?`, itemID).Scan(&locator)
+	result := tx.Raw(`SELECT session_id, status FROM evm_sweep_items WHERE id = ?`, itemID).Scan(&locator)
 	if result.Error != nil {
 		return erc20ObservationClaim{}, fmt.Errorf("locate EVM ERC-20 sweep item session: %w", result.Error)
 	}
 	if result.RowsAffected != 1 || locator.SessionID == uuid.Nil {
 		return erc20ObservationClaim{}, ErrNoERC20ObservationItem
 	}
+	// A hint only: lockERC20ObservationItem admits a reserved item solely as a settled top-up's token leg.
+	reserved := locator.Status == string(models.EVMSweepItemStatusReserved)
 
 	session, err := lockNativeObservationSession(tx, locator.SessionID, false)
 	if err != nil {
@@ -210,7 +215,7 @@ func (s *Store) prepareERC20Observation(
 		}
 		return erc20ObservationClaim{}, err
 	}
-	if err := s.lockPlanningPolicy(tx, session); err != nil {
+	if err := s.lockSweepPolicy(tx, session, !reserved); err != nil {
 		return erc20ObservationClaim{}, err
 	}
 	reference, block, err := lockNativeObservationReference(tx, session)
@@ -248,6 +253,7 @@ func (s *Store) prepareERC20Observation(
 		ReferenceBlockID:     block.ID, ReferencePosition: block.Position,
 		ReferenceHash:        block.BlockHash,
 		ConfirmedTokenAtomic: tokenAtomic, ConfirmedNativeAtomic: nativeAtomic,
+		Reserved: reserved,
 	}, nil
 }
 
@@ -268,7 +274,7 @@ func (s *Store) persistERC20Observation(
 	if !sameNativeObservationSession(session, claim.Session) {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationStale
 	}
-	if err := s.lockPlanningPolicy(tx, session); err != nil {
+	if err := s.lockSweepPolicy(tx, session, !claim.Reserved); err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
 	currentReference, currentBlock, err := lockNativeObservationReference(tx, session)

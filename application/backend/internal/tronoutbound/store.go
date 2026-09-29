@@ -207,8 +207,7 @@ func (s *Store) PrepareSignedTransaction(
 				return outbound.Signed{}, err
 			}
 			if request.Treasury != nil {
-				if err := checkTreasury(tx, lease, *request.Treasury,
-					request.MaximumFeeSun, request.FeeLimitSun); err != nil {
+				if err := checkTreasury(tx, lease, *request.Treasury, request.MaximumFeeSun); err != nil {
 					return outbound.Signed{}, err
 				}
 			}
