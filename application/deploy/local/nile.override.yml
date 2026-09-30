@@ -32,8 +32,23 @@ services:
       ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY}
       EVM_CANONICAL_TERMINAL_VERIFIER: node_state
       EVM_OUTBOUND_ENABLED: "true"
-      EVM_OUTBOUND_POLICIES_JSON: '[{"chain_id":11155111,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"}]'
+      EVM_OUTBOUND_POLICIES_JSON: '[{"chain_id":11155111,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"},{"chain_id":97,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"},{"chain_id":84532,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"},{"chain_id":11155420,"gas_headroom_bps":12000,"base_fee_headroom_bps":15000,"slow_fee_multiplier_bps":10000,"normal_fee_multiplier_bps":12000,"fast_fee_multiplier_bps":15000,"maximum_gas_limit":1000000,"maximum_fee_per_gas_atomic":"100000000000","maximum_total_fee_atomic":"1000000000000000"}]'
       EVM_SWEEP_ENABLED: "true"
+      # Testnet re-acceptance (2026-09-30). BSC testnet and two dynamic
+      # networks, all on the Ethereum mnemonic by reference, so index 0 is the
+      # same treasury address on every EVM chain. Each node was picked because
+      # it traces: without a trace method, native value sent from contracts is
+      # never credited. The official BSC data seed answers callTracer; PublicNode
+      # answers trace_block on Base Sepolia and OP Sepolia. Polygon Amoy has no
+      # free tracing node. The dynamic networks are staged from the console's
+      # Add EVM Chain dialog with slip44 60, then admitted at the next restart.
+      BSC_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
+      BSC_NODE_URL: "https://data-seed-prebsc-1-s1.bnbchain.org:8545"
+      EVM_DYNAMIC_SIGNER_PROFILES_JSON: '[{"id":"testnet-evm-signer","environment":"testnet","mnemonic_env":"ETHEREUM_WALLET_MNEMONIC"}]'
+      EVM_DYNAMIC_NODE_PROFILES_JSON: '[{"id":"base-sepolia-node","environment":"testnet","chain_id":84532,"provider":"approved-rpc","rpc_url_env":"BASE_SEPOLIA_RPC_URL","rps":10},{"id":"op-sepolia-node","environment":"testnet","chain_id":11155420,"provider":"approved-rpc","rpc_url_env":"OP_SEPOLIA_RPC_URL","rps":10}]'
+      EVM_DYNAMIC_INDEXER_PROFILES_JSON: '[{"id":"etherscan-v2-testnet","environment":"testnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"ETHERSCAN_API_KEY","rps":2}]'
+      BASE_SEPOLIA_RPC_URL: "https://base-sepolia-rpc.publicnode.com"
+      OP_SEPOLIA_RPC_URL: "https://optimism-sepolia-rpc.publicnode.com"
       # XRPL testnet acceptance (2026-09-15): same mnemonic as Tron by reference
       # (no secret here; set XRPL_WALLET_MNEMONIC in .env for a different one),
       # the public testnet JSON-RPC node (network_id 1), XRP swept from 5 on
