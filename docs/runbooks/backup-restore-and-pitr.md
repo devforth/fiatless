@@ -88,6 +88,14 @@ The session settings are not decoration. A row's `::text` rendering depends on
 `DateStyle`, `TimeZone` and `bytea_output`, so two captures taken with
 different settings differ for reasons that have nothing to do with the restore.
 
+On a live database the capture and the backup must also share **one
+snapshot**. The scanners commit every few seconds, so a capture taken a moment
+before the backup differs from it, and the diff fails a perfect restore. A
+logical dump can share the capture's exported snapshot; see
+[Restore drill (logical dump)](#restore-drill-logical-dump). A physical backup
+cannot: stop the writers for the capture, or read the result as the
+point-in-time case below.
+
 ### Reading the result
 
 | Result | Meaning |
@@ -98,12 +106,90 @@ different settings differ for reasons that have nothing to do with the restore.
 | `relations` changed | The restore is structurally incomplete, or the schema moved between the two captures |
 | `schema_version` is behind | The restored database is older than the images that will run against it. Apply the migration job before starting the applications |
 | The query errors with `relation ... does not exist` | A partial restore. This is deliberate: the query fails loudly rather than quietly returning one line fewer |
+| Many `rows=` counts moved, all on tables the application writes continuously | The capture and the backup came from different moments. A drill mistake, not a restore gap: take both from one snapshot |
+| Many `digest=` lines changed with unchanged counts, after a restore into a different image | The digests order rows by `t::text` in the database collation, and another libc or collation provider orders them differently. Restore into the source's exact image with `pg_restore -C` |
+
+The evidence covers the schema version, the relation inventory and table
+contents. It does not cover owners, grants, functions or triggers: a restore
+run with `--no-owner --no-acl` diffs clean and still leaves the runtime role
+without its grants. Empty `pg_restore` output is the other half of a pass.
 
 For point-in-time recovery to a chosen timestamp the two captures will not
 match, and should not: you asked for an earlier state. Capture evidence at the
 recovery target anyway and keep it — it is the record of exactly what state the
 system was returned to, and it is what a later reconciliation is measured
 against.
+
+## Restore drill (logical dump)
+
+A logical dump restored into a new instance and checked with the evidence
+above. The source is only read. On the compose stack the database publishes no
+port and its credentials exist only in the container's environment, so every
+command runs through `docker exec`. Run each step as one bash script.
+
+- `SRC` is the database container; `IMG` is its exact image
+  (`docker inspect -f '{{.Config.Image}}' "$SRC"`). Restore into that image
+  and no other, for the collation reason above.
+- `SQL` is `application/deploy/restore/restore-contract.sql`.
+- Work under `umask 077`: the dump holds password hashes and TOTP secrets.
+
+**1. Capture and dump from one snapshot.** A psql session fed from a fifo
+holds a read-only `REPEATABLE READ` transaction open, runs the evidence query
+in it, and exports the snapshot `pg_dump` uses:
+
+```sh
+EVIDENCE_OPTS='-c DateStyle=ISO,YMD -c TimeZone=UTC -c bytea_output=hex'
+mkfifo in err
+docker exec -i -e PGOPTIONS="$EVIDENCE_OPTS" "$SRC" sh -c \
+  'exec psql -X -A -t -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < in > before.txt 2> err &
+exec 3> in 4< err
+{ printf '%s\n' 'BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;' \
+    'SELECT pg_export_snapshot() AS snap \gset' '\warn SNAPSHOT :snap'
+  cat "$SQL"; printf '%s\n' '\warn EVIDENCE_DONE'; } >&3
+while IFS= read -r line <&4; do
+  case $line in 'SNAPSHOT '*) snap=${line#SNAPSHOT } ;; EVIDENCE_DONE) break ;; *) echo "$line" ;; esac
+done
+[ "$line" = EVIDENCE_DONE ] || exit 1   # the evidence query failed; its error is printed above
+docker exec -e SNAP="$snap" "$SRC" sh -c \
+  'exec pg_dump -Fc --snapshot="$SNAP" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > backup.dump
+printf 'COMMIT;\n' >&3; exec 3>&- 4<&-; wait
+```
+
+**2. Restore into a new instance.** Roles are cluster-global, so the dump does
+not carry them. Create them first, then let `pg_restore -C` create the database
+with the archive's encoding, locale, owner and grants:
+
+```sh
+NAME=restore-drill-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+docker run -d --name "$NAME" --network none \
+  -e POSTGRES_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" \
+  -v "$PWD/backup.dump:/drill/backup.dump:ro" "$IMG"
+# Ready once `docker logs "$NAME"` shows "init process complete" and
+# `docker exec "$NAME" pg_isready -U postgres` succeeds; the entrypoint restarts the server once before that.
+docker exec "$SRC" sh -c 'exec pg_dumpall --roles-only --no-role-passwords -U "$POSTGRES_USER"' > roles.sql
+docker exec -i "$NAME" psql -X -q -U postgres -d postgres < roles.sql
+time docker exec "$NAME" pg_restore -U postgres -d postgres -C /drill/backup.dump
+```
+
+Keep `roles.sql` with the dump: without the roles, every owner and grant in the
+dump restores as an error. The roles come back without passwords, so set each
+login role's password from the secret store before an application connects.
+
+**3. Capture after the restore, with the same settings, and diff:**
+
+```sh
+docker exec -i -e PGOPTIONS="$EVIDENCE_OPTS" "$NAME" sh -c \
+  'db=$(psql -X -A -t -q -U postgres -c "select datname from pg_database where not datistemplate and datname <> current_database()")
+   exec psql -X -A -t -q -v ON_ERROR_STOP=1 -U postgres -d "$db"' < "$SQL" > after.txt
+diff before.txt after.txt
+```
+
+The drill passes when the diff is empty and `pg_restore` printed nothing.
+Record the dump's size and duration, and the time from `docker run` to the
+empty diff: that is the measured RTO for this size.
+
+**4. Remove the instance and its volume:** `docker rm -f -v "$NAME"`.
 
 ## Local verification
 
