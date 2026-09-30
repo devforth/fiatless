@@ -1,6 +1,7 @@
 package chains
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,13 +41,16 @@ type evmOutboundPolicyConfig struct {
 	MaximumTotalFeeAtomic  string `json:"maximum_total_fee_atomic"`
 }
 
+// Unreadable as a whole: deposits still compose; payouts, and the sweeps they price, stay off.
+var errEVMOutboundPoliciesUnreadable = errors.New("EVM payouts and sweeping are off")
+
 // refused names each runtime chain without a valid policy; a policy for no runtime chain is ignored.
 func (config evmOutboundConfig) resolve(
 	runtimeChainIDs []int64,
 ) (policies map[int64]evmoutbound.NetworkPolicy, enabled bool, refused map[int64]error, err error) {
 	entries, err := parseEVMOutboundPolicies(config.PoliciesJSON)
 	if err != nil {
-		return nil, false, nil, err
+		return nil, false, nil, fmt.Errorf("%w: %w", errEVMOutboundPoliciesUnreadable, err)
 	}
 	if !config.Enabled {
 		if len(entries) != 0 {
@@ -74,10 +78,7 @@ func (config evmOutboundConfig) resolve(
 
 	policies = make(map[int64]evmoutbound.NetworkPolicy, len(entries))
 	refused = make(map[int64]error)
-	for index, entry := range entries {
-		if entry.ChainID <= 0 {
-			return nil, false, nil, fmt.Errorf("EVM outbound policy %d has an invalid chain ID", index)
-		}
+	for _, entry := range entries {
 		if _, ok := required[entry.ChainID]; !ok {
 			applog.L().Warn("EVM outbound policy names no network this process runs; it is ignored",
 				"chain_id", entry.ChainID)
@@ -105,30 +106,52 @@ func (config evmOutboundConfig) resolve(
 	return policies, true, refused, nil
 }
 
+// Each entry decodes on its own: an unreadable one is skipped, so only its network lacks a policy.
 func parseEVMOutboundPolicies(raw string) ([]evmOutboundPolicyConfig, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
-	if err := rejectDuplicateEVMOutboundJSONMembers(raw); err != nil {
-		return nil, err
-	}
 	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var entries []evmOutboundPolicyConfig
-	if err := decoder.Decode(&entries); err != nil {
+	var documents []json.RawMessage
+	if err := decoder.Decode(&documents); err != nil {
 		return nil, fmt.Errorf("decode EVM_OUTBOUND_POLICIES_JSON: %w", err)
 	}
-	if entries == nil {
+	if documents == nil {
 		return nil, errors.New("EVM_OUTBOUND_POLICIES_JSON must be an array")
 	}
 	if err := requireEVMOutboundJSONEOF(decoder); err != nil {
 		return nil, err
 	}
+	entries := make([]evmOutboundPolicyConfig, 0, len(documents))
+	for index, document := range documents {
+		entry, err := parseEVMOutboundPolicy(document)
+		if err != nil {
+			applog.L().Warn("EVM outbound policy skipped: it does not decode", "index", index, "error", err)
+			continue
+		}
+		entries = append(entries, entry)
+	}
 	return entries, nil
 }
 
-func rejectDuplicateEVMOutboundJSONMembers(raw string) error {
-	decoder := json.NewDecoder(strings.NewReader(raw))
+func parseEVMOutboundPolicy(document json.RawMessage) (evmOutboundPolicyConfig, error) {
+	var entry evmOutboundPolicyConfig
+	if err := rejectDuplicateEVMOutboundJSONMembers(document); err != nil {
+		return entry, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&entry); err != nil {
+		return entry, err
+	}
+	if entry.ChainID <= 0 {
+		return entry, errors.New("no valid chain_id")
+	}
+	return entry, nil
+}
+
+func rejectDuplicateEVMOutboundJSONMembers(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if err := scanUniqueEVMOutboundJSONValue(decoder); err != nil {
 		return fmt.Errorf("decode EVM_OUTBOUND_POLICIES_JSON: %w", err)

@@ -164,13 +164,14 @@ func TestARequeuedBitcoinPayoutKeepsItsHoldsWhenTheLedgerFallsShort(t *testing.T
 	}
 	// 1 BTC less 0.999: the 0.005 and its fee still held are more than the ledger has.
 	f.adjust(t, "debit", "0.999")
+	f.due(t)
 
 	node := &stubNode{outcome: SendAccepted}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
 		f.cycles(t, worker, 1)
 	})
-	if got := f.outcome(t); got != "queued/2/-/insufficient_balance/2/1/1" {
-		t.Fatalf("outcome = %s, want queued/2/-/insufficient_balance/2/1/1", got)
+	if got := f.outcome(t); got != "queued/1/-/insufficient_balance/2/1/1" {
+		t.Fatalf("outcome = %s, want queued/1/-/insufficient_balance/2/1/1", got)
 	}
 	if node.calls != 0 {
 		t.Fatalf("sent %d times for a re-sign the ledger cannot cover", node.calls)

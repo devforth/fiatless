@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
@@ -78,9 +79,24 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 			 WHERE blockchain_id = ?`, networks.failing).Error; err != nil {
 			t.Fatalf("halt the failing network: %v", err)
 		}
+		// Kept as a running process keeps it: composed, its scanner refusing the checkpoint until clear-halt.
 		restarted := networks.boot(t, nil)
-		networks.requireOnlyTheHealthyOneComposes(t, restarted)
-		networks.requireLeftOut(t, restarted, "halted")
+		if err := restarted.Provision(context.Background()); err != nil {
+			t.Fatalf("a halted network stopped the restart: %v", err)
+		}
+		if failures := restarted.NetworkFailures(); len(failures) != 0 {
+			t.Fatalf("the restart left out %v", failures)
+		}
+		if got := restarted.RuntimeBlockchainIDs(); len(got) != 2 {
+			t.Fatalf("runtime networks = %v, want both", got)
+		}
+		live, ok := taskNamed(restarted.Tasks(), "canonical-evm-live-"+networks.failing.String())
+		if !ok {
+			t.Fatal("the halted network schedules no live scanner, so clear-halt could not resume it")
+		}
+		if err := live.Do(context.Background()); !errors.Is(err, scan.ErrHalted) {
+			t.Fatalf("the halted network's scan = %v, want the scanner's refusal", err)
+		}
 		var halted int64
 		if err := networks.db.Raw(`
 			SELECT count(*) FROM chain_sync_checkpoints

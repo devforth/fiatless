@@ -31,7 +31,10 @@ and the body names the check that decided.
 
 A failed `chains` check names each chain or network left out and why: its own
 configuration, node, signer binding or provisioning failed, so nothing watches
-it and it hands out no address. The rest of the process keeps running and
+it and it hands out no address. One entry leaves out lanes, not a network:
+`EVM payouts and sweeping are off` means `EVM_OUTBOUND_POLICIES_JSON` is not a
+JSON array, so every EVM network still takes deposits while no EVM payout or
+sweep runs. The rest of the process keeps running and
 nothing restarts it, since a restart policy acts on exit, not on health. Fix
 the cause and restart; until then the replica stays `degraded`, and an
 orchestrator that routes on readiness keeps it out of rotation.
@@ -163,11 +166,12 @@ is in that state.
 3. Check for heartbeat write failures in the log: `task heartbeat not
    recorded`. A heartbeat that cannot be written makes a healthy lane look
    dead; the lane keeps working.
-4. Did the release stop scheduling the task? Its last row stays behind and
-   ages. `canonical-evm-sweep-reorg-escalation` is gone: a reorged sweep leg's
-   case stays open until it ends (**SweepReorgCasesOpen**). Once no replica of
-   the old release runs, delete the row:
-   `DELETE FROM task_health WHERE task_name = 'canonical-evm-sweep-reorg-escalation';`
+4. A task a release stopped scheduling does not page: the scrape reports only
+   the tasks the answering process schedules, as `/readyz` does. Its
+   `task_health` row stays behind unread, and its series disappears once no
+   replica of the old release runs. `canonical-evm-sweep-reorg-escalation` is
+   such a task: a reorged sweep leg's case stays open until it ends
+   (**SweepReorgCasesOpen**).
 
 ### LaneFailingEveryCycle
 
@@ -322,11 +326,14 @@ Withdrawals are accepted but not claimed. Customer-visible.
    and each later claim sends the dearest version it signed again, byte for
    byte. It signs the same coins again only when the node's estimate is above
    every rate the payout was signed at and both its coins and the project's
-   balance can pay that fee. A re-send the node does not answer
-   (`send_outcome_unknown`), refuses while it starts (`node_not_ready`) or
-   refuses on its fee floor (`fee_below_node_floor`: its mempool or relay
-   minimum, or a replacement that pays too little) spends no attempt and waits
-   about ten minutes. To push one the estimate never re-prices, raise
+   balance can pay that fee. A send the node refuses while it starts
+   (`node_not_ready`) or on its fee floor (`fee_below_node_floor`: its mempool
+   or relay minimum, or a replacement that pays too little) spends no attempt,
+   whether its claim signed a dearer version or sent an earlier one, and
+   neither does a re-send the node does not answer (`send_outcome_unknown`);
+   each waits about ten minutes. So an estimate that keeps rising under the
+   node's floor signs a dearer version each time without running the budget
+   out. To push one the estimate never re-prices, raise
    `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the payout's rate and restart; one
    whose coins or balance cannot pay more waits for the node's floor to fall.
    Anything else the node refuses about the bytes spends the attempt, and a
@@ -342,7 +349,9 @@ bytes again whenever a healthy node does not hold them, the treasury nonce is
 still unconsumed at the scanner's latest block and the base fee is within the
 cap. And when the scanner records that exact transaction, the task adopts it and
 the payout settles as usual, whatever its case says. Otherwise the funds stay
-uncertain until the bytes land or the nonce is taken.
+uncertain until the bytes land or the nonce is taken. A node that answers those
+sends with a refusal does not fail the task; see **OutboundReorgCasesOpen** for
+the log line and what to do.
 
 On EVM, `attention_reason_code` says why it was parked:
 
@@ -364,8 +373,9 @@ A flag moves nothing by itself, and the payout keeps its holds; it closes
 itself if the exact bytes land.
 
 On Bitcoin, `attention_reason_code` is `bitcoin_signed_attempts_exhausted`,
-when the payout's attempts ran out (each version it signs spends one, and so
-does each send the node refuses over its bytes), or
+when the payout's attempts ran out (each version it signs spends one unless the
+node refuses it on its fee floor or while it starts, and so does each send the
+node refuses over its bytes), or
 `bitcoin_signed_coins_spent_elsewhere`, when a transaction that is not the
 payout's spent one of its coins; treat the second as an incident. A Bitcoin
 transaction never expires, so neither releases anything: the payout keeps its
@@ -484,6 +494,34 @@ accounts. If another transaction took the nonce an unsettled payout is flagged
 `nonce_consumed_elsewhere` and stays; treat that as an incident. A settled
 payout is never flagged: its open case already names it.
 
+A node can answer those sends with a refusal, for example `insufficient funds`
+when the same reorg also took the sweep that funded the treasury. The
+reconciliation task then logs "the node refused an evicted EVM withdrawal's
+bytes" with the payout, the node's code and its reason, every cycle. It does not
+fail for it and goes on to the next payout; only a node it cannot reach fails
+the task. For a settled payout this alert is the page; nothing else pages for a
+payout still broadcast, so find those with the query below. Remove the reason
+(for insufficient funds, fund the treasury): the task's next send lands the
+exact bytes, and they settle the payout or end its case. A broadcast or
+confirming payout that must not be paid ends only once another transaction
+takes its nonce: it is flagged `nonce_consumed_elsewhere` and the consumed-nonce
+door above fails it. A settled payout whose nonce another transaction took has
+no exit in this release (the door below refuses it): record it in the incident
+and escalate it to the owner.
+
+```sql
+SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, intent.tx_hash, withdrawal.broadcast_at
+  FROM withdrawals AS withdrawal
+  JOIN signed_transaction_intents AS intent
+    ON intent.withdrawal_id = withdrawal.id AND intent.tx_hash = withdrawal.tx_hash
+ WHERE withdrawal.status IN ('broadcast', 'confirming')
+   AND intent.protocol = 'evm'
+   AND NOT EXISTS (SELECT 1 FROM chain_transactions AS landed
+                    WHERE landed.blockchain_id = withdrawal.blockchain_id
+                      AND landed.tx_hash = intent.tx_hash AND landed.state <> 'reverted')
+ ORDER BY withdrawal.broadcast_at;
+```
+
 What nothing else closes, a Bitcoin payout's case (no window to prove closed)
 or one left open by a payout requeued before the upgrade that added these
 exits, you end with the audited door:
@@ -600,7 +638,11 @@ that does not answer (a failed lookup, or a pending-nonce read that fails just
 before the resend) spends an attempt, and no sweep case is claimed at all while
 the scanner is unhealthy. A leg whose case escalated on any code but invalid
 evidence is sent again byte for byte while a healthy node does not hold it and
-its nonce is unconsumed; its landing then closes the case.
+its nonce is unconsumed; its landing then closes the case. A node that refuses
+those bytes does not fail the lane: it logs "the node refused an EVM sweep leg's
+bytes" with the leg, the node's code and its reason, every cycle, as it does for
+a broadcast leg the node lost. Remove the reason (for insufficient funds, send
+the source what the leg spends) and the next send lands them.
 
 A leg whose nonce was taken is released without you. Once the reconciliation
 task reads the source account's nonce past the leg's at the block the chain's
@@ -655,7 +697,13 @@ payout's reorg case and a sweep leg's case can hold that freeze together; it
 lifts only once both end.
 
 A case ends without you when the leg's exact transaction confirms again, at
-any height and fee: the ledger charges the fee that block charged. A
+any height and fee: the ledger charges the fee that block charged, and the case
+records it as `reinclusion_fee_amount` (with `reinclusion_fee_posting_id`, the
+debit that charged it) beside the leg's fee settlement, which keeps the first
+block's fee. An OP-stack L1 fee can take a re-inclusion past the leg's share of
+its hold: it still ends the case, beside a `fee_hold_overrun` treasury incident
+naming the excess. If the first inclusion had already overrun, its incident
+stands and names the transaction's overrun; incidents never change. A
 re-inclusion that failed ends it too: the leg parks as
 `protocol_execution_failed`, as a failed first inclusion does, what it did not
 move stays in the deposit wallet for a later session, and the ledger charges
@@ -665,9 +713,9 @@ still unconsumed at the scanner's latest block and the base fee is within the
 cap. A case stays open however long this takes, and this alert keeps firing.
 
 A native leg whose funding deposit the reorg replaced cannot pay for itself:
-the node refuses its bytes. The sweep lane logs "the node refused a reorged EVM
-sweep leg's bytes" with the node's reason every cycle, and does not fail for
-it, so this alert is the page. Send the source the leg's value plus its gas
+the node refuses its bytes. The sweep lane logs "the node refused an EVM sweep
+leg's bytes" with the leg, the node's code and its reason every cycle, goes on
+to the next leg and does not fail for it, so this alert is the page. Send the source the leg's value plus its gas
 limit times its max fee per gas from the treasury. The lane's next send lands
 the exact bytes, which take the nonce and end the case.
 

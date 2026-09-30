@@ -20,13 +20,15 @@ continue, and this runbook is how that decision is carried out.
   never reopens spending.** Withdrawals resume only once the scanner has
   proven a fresh canonical head again.
 - Other chains are unaffected. A halt is per-checkpoint.
-- A process that starts while a checkpoint is halted leaves that network out
-  (`/readyz` names it as halted). Clear the halt as below, then restart once
-  more; the network composes and its scanner resumes. A restart does not
-  compare an existing checkpoint with the node: a reorg that happened while the
-  process was down, or a checkpoint resting past an empty Solana slot, is
-  resolved by the restarted scanner exactly as by a running one, and only a
-  reorg deeper than the configured depth halts it.
+- A process that starts while a checkpoint is halted composes that network
+  anyway, as a running process keeps it: its lanes are scheduled, its live
+  scanner fails every cycle with `canonical live scanner is halted`, and
+  nothing ingests. Clearing the halt as below resumes it within a scan
+  interval; no restart is needed. A restart does not compare an existing
+  checkpoint with the node: a reorg that happened while the process was down,
+  or a checkpoint resting past an empty Solana slot, is resolved by the
+  restarted scanner exactly as by a running one, and only a reorg deeper than
+  the configured depth halts it.
 
 ## 1. Find the halt
 
@@ -52,7 +54,7 @@ wall at best, and past a real inconsistency at worst. Work out which happened:
 | reorg deeper than policy | Which blocks were reorged out, and whether any `chain_transactions` on the orphaned branch were already credited. Reconcile those before clearing. |
 | ingestion conflict | Read `chain_ingest_conflicts` for the disagreeing observations. Two sources disagreeing about one position is a data-integrity question, not a restart question. A reorg that re-includes a transaction in another block is not a conflict: the transaction takes that block's fee and outcome, and the events they decide. A conflict means two observations of the same block disagree, a re-inclusion names another sender or recipient, or a block names a transaction whose inclusion elsewhere still stands. A chain that halted with `transaction_envelope_mismatch` on a re-included transaction before this release is cleared after upgrading: the scanner re-reads the block and takes the new fee. The conflict row it left stays open as the record of that refusal. |
 | lease/ownership error | Confirm no second replica is running with the same owner id. |
-| `reorg_projection_failed` | The scanner's log names the reverted transaction and why its payout or sweep reorg case could not open. A payout's and a sweep leg's reorg cases share the network's native account freeze, so a chain that halted with "frozen by another safety owner" before this release is cleared after upgrading: the scanner replays the rewind and opens both cases. A deadlock (SQLSTATE 40P01) or a timeout does not repeat: clear it. Any other projection error is a defect to report before clearing, because the same rewind fails the same way. |
+| `reorg_projection_failed` | The scanner's log names the reverted transaction and why its payout or sweep reorg case could not open. A payout's and a sweep leg's reorg cases share the network's native account freeze, so a chain that halted with "frozen by another safety owner" before this release is cleared after upgrading: the scanner replays the rewind and opens both cases. A deadlock (SQLSTATE 40P01) or a serialization failure (40001) with a concurrent case resolution no longer halts: the rewind rolls back whole and the scanner's next step retries it, so one that halted a chain before this release is cleared. A timeout does not repeat either: clear it. Any other projection error is a defect to report before clearing, because the same rewind fails the same way. |
 
 If the answer is "I do not know yet", the chain stays halted. That is the
 state working as intended.
@@ -88,10 +90,9 @@ SELECT halted_at, scanner_stale, scanner_lag, last_successful_scan_at,
 ```
 
 Within a scan interval `last_successful_scan_at` should advance and
-`scanner_stale` should become false. If the network was left out at startup
-because it was halted, restart first. If `halted_at` is set again, the
-underlying cause was not resolved — go back to step 2 and do not clear again
-without a new finding.
+`scanner_stale` should become false, also when the process started while the
+checkpoint was halted. If `halted_at` is set again, the underlying cause was
+not resolved — go back to step 2 and do not clear again without a new finding.
 
 Confirm the audit trail:
 

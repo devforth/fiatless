@@ -34,7 +34,12 @@ var ErrNoTransaction = errors.New("no chain transaction requires confirmation wo
 type Processor struct {
 	db       *gorm.DB
 	workerID string
+	// The deepest reorg the network's scanner follows: a Bitcoin custody reading sits below it.
+	reorgDepth uint64
 }
+
+// Zero leaves a Bitcoin custody reading to the confirmation policy's count alone.
+func (p *Processor) FollowReorgsTo(depth uint64) { p.reorgDepth = depth }
 
 func NewProcessor(db *gorm.DB, workerID string) (*Processor, error) {
 	workerID = strings.TrimSpace(workerID)
@@ -105,7 +110,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		return nil
 	}
 	// Bookkeeping for Home and the Count, which evaluates again: it never fails the money lane, and idle stays idle.
-	if err := treasurycustody.EvaluateDue(ctx, p.db, blockchainID, PostingPaths()); err != nil {
+	if err := treasurycustody.EvaluateDue(ctx, p.db, blockchainID, PostingPaths(), p.reorgDepth); err != nil {
 		applog.L().Error("treasury custody evaluation failed",
 			slog.String("blockchain_id", blockchainID.String()), slog.Any("err", err))
 	}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-co-op/gocron/v2"
 	"gorm.io/gorm"
 
 	"fiatless/internal/routes"
@@ -32,7 +33,8 @@ type metricsSample struct {
 }
 
 type metricsCollector struct {
-	db *gorm.DB
+	db        *gorm.DB
+	scheduler gocron.Scheduler
 
 	mu       sync.Mutex
 	rendered string
@@ -40,8 +42,8 @@ type metricsCollector struct {
 	now      func() time.Time
 }
 
-func newMetricsCollector(db *gorm.DB) *metricsCollector {
-	return &metricsCollector{db: db, now: time.Now}
+func newMetricsCollector(db *gorm.DB, scheduler gocron.Scheduler) *metricsCollector {
+	return &metricsCollector{db: db, scheduler: scheduler, now: time.Now}
 }
 
 func registerMetricsRoute(router *routes.Router, collector *metricsCollector) {
@@ -240,6 +242,7 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 	return append(samples, taskHealth...), nil
 }
 
+// Only the tasks this process schedules: a row a release stopped writing must not page forever.
 func (c *metricsCollector) collectTaskHealth(ctx context.Context) ([]metricsSample, error) {
 	type taskRow struct {
 		Task                string  `gorm:"column:task_name"`
@@ -247,6 +250,15 @@ func (c *metricsCollector) collectTaskHealth(ctx context.Context) ([]metricsSamp
 		SuccessAge          float64 `gorm:"column:success_age"`
 		RunningSeconds      float64 `gorm:"column:running_seconds"`
 		ConsecutiveFailures float64 `gorm:"column:consecutive_failures"`
+	}
+	var scheduled []string
+	if c.scheduler != nil {
+		for _, job := range c.scheduler.Jobs() {
+			scheduled = append(scheduled, job.Name())
+		}
+	}
+	if len(scheduled) == 0 {
+		return nil, nil
 	}
 	var rows []taskRow
 	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(`
@@ -261,9 +273,10 @@ func (c *metricsCollector) collectTaskHealth(ctx context.Context) ([]metricsSamp
 		            ELSE 0 END AS running_seconds,
 		       consecutive_failures
 		  FROM task_health
+		 WHERE task_name IN (?)
 		 ORDER BY task_name
 		 LIMIT %d
-	`, metricsMaxSeries)).Scan(&rows).Error; err != nil {
+	`, metricsMaxSeries), scheduled).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("collect task health: %w", err)
 	}
 	samples := make([]metricsSample, 0, 4*len(rows))

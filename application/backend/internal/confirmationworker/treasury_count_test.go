@@ -663,7 +663,8 @@ func TestTheCustodyAndTheCountRunAsTheRuntimeRole(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("record as the runtime role: %v", err)
 		}
-		if err := treasurycustody.EvaluateDue(t.Context(), runtime, f.blockchainID, PostingPaths()); err != nil {
+		if err := treasurycustody.EvaluateDue(
+			t.Context(), runtime, f.blockchainID, PostingPaths(), f.processor.reorgDepth); err != nil {
 			t.Fatalf("evaluate as the runtime role: %v", err)
 		}
 		if _, err := ops.CountTreasury(t.Context(), runtime, request, PostingPaths()); err != nil {

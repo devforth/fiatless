@@ -141,6 +141,7 @@ func New[O any](db *gorm.DB, spec Spec[O], network Network, config Config) (*Bun
 	if err != nil {
 		return nil, fmt.Errorf("compose %s confirmation processor: %w", spec.Label, err)
 	}
+	processor.FollowReorgsTo(config.MaxReorgDepth)
 	return &Bundle[O]{
 		db: db, spec: spec, network: network, config: config,
 		writer: writer, processor: processor,

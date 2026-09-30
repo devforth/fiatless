@@ -106,7 +106,7 @@ type evmChain struct {
 	sweepAssetKeys map[uuid.UUID][]string
 	assetRevisions map[uuid.UUID]int64
 
-	// Networks left out of this process, with why.
+	// Networks, or payouts and sweeping, left out of this process, with why.
 	networkFailures []error
 }
 
@@ -330,7 +330,11 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	// Before any checkpoint, so a network without a valid payout policy is left out alone.
 	chainIDs := slices.Sorted(maps.Keys(c.registry.GetEVMManagers()))
 	policies, outboundEnabled, refused, err := c.cfg.Outbound.resolve(chainIDs)
-	if err != nil {
+	policiesUnreadable := errors.Is(err, errEVMOutboundPoliciesUnreadable)
+	if policiesUnreadable {
+		c.networkFailures = append(c.networkFailures, err)
+		applog.L().Error("EVM deposits compose without payouts or sweeping", "error", err)
+	} else if err != nil {
 		return fmt.Errorf("resolve canonical EVM outbound policy: %w", err)
 	}
 	for _, chainID := range chainIDs {
@@ -361,9 +365,14 @@ func (c *evmChain) Provision(ctx context.Context) error {
 		return err
 	}
 	c.opStackNetworks = bundle.OPStackNetworks()
-	sweepWorker, sweepNetworkIDs, err := resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
-	if err != nil {
-		return err
+	var sweepWorker *evmsweep.SweepWorker
+	var sweepNetworkIDs map[uuid.UUID]struct{}
+	// Sweeping prices its transfers with these policies, so it stays off with payouts.
+	if !policiesUnreadable {
+		sweepWorker, sweepNetworkIDs, err = resolveEVMSweepWorker(c.buildSweepWorker(ctx, policies))
+		if err != nil {
+			return err
+		}
 	}
 	if err := refuseMainnetEVMOutboundWithoutSweep(
 		outboundEnabled, sweepWorker != nil, c.cfg.Mode); err != nil {

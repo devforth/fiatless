@@ -72,9 +72,9 @@ func (s *Store) Broadcast(
 		`, prepared.WithdrawalID, prepared.WithdrawalFencingToken).Row().Scan(&signedHere); err != nil {
 			return fmt.Errorf("read what this Bitcoin claim signed: %w", err)
 		}
-		// A claim that re-sent earlier bytes spent no attempt unless the node refused the bytes themselves.
+		// Back-pressure spends no attempt: the node's floor or start, whichever version, or no answer to a re-send.
 		refund, delay := 0, retryDelay
-		if !signedHere && code != codeNodeRejected {
+		if code == codeFeeBelowNodeFloor || code == sweepNodeNotReady || (code == codeSendOutcomeUnknown && !signedHere) {
 			refund, delay = 1, resendBackoff
 		}
 		requeued := tx.Exec(`

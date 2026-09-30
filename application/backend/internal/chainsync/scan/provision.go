@@ -373,14 +373,12 @@ func lockProvisionAllowlist(tx *gorm.DB, identity provisionIdentity) error {
 }
 
 // Stored state only: a node disagreeing with it is the scanner's to resolve, as under a running process.
+// A halted checkpoint is kept too: the scanner refuses to claim it until clear-halt.
 func validateExistingProvisionedCheckpoint(
 	tx *gorm.DB,
 	identity provisionIdentity,
 	checkpoint models.ChainSyncCheckpoint,
 ) error {
-	if checkpoint.HaltedAt != nil {
-		return fmt.Errorf("%w: existing checkpoint for blockchain %s is halted", ErrHalted, identity.blockchainID)
-	}
 	if checkpoint.AllowlistRevision != identity.allowlistRevision {
 		return fmt.Errorf("%w: checkpoint allowlist revision is %d, configured %d", ErrInvalidConfiguration, checkpoint.AllowlistRevision, identity.allowlistRevision)
 	}

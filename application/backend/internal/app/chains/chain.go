@@ -93,7 +93,7 @@ type Provisioner interface {
 	Provision(context.Context) error
 }
 
-// Networks a chain left out of this process; the chain may still compose the others.
+// Networks or lanes a chain left out of this process; the chain may still compose the rest.
 type NetworkFailureReporter interface {
 	NetworkFailures() []error
 }

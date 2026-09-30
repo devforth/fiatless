@@ -228,34 +228,28 @@ func freezeSweepCanonicalReorgAccounts(
 	candidate sweepCanonicalReorgCandidate,
 	now time.Time,
 ) error {
-	type fenceTarget struct {
-		assetID uuid.UUID
-		purpose models.EVMSweepCanonicalReorgAccountPurpose
+	purposes := map[uuid.UUID]models.EVMSweepCanonicalReorgAccountPurpose{
+		candidate.ChainAssetID: models.EVMSweepCanonicalReorgAccountPurposePrincipal,
 	}
-	targets := []fenceTarget{{
-		assetID: candidate.ChainAssetID,
-		purpose: models.EVMSweepCanonicalReorgAccountPurposePrincipal,
-	}}
 	if candidate.NativeAssetID != candidate.ChainAssetID {
-		targets = append(targets, fenceTarget{
-			assetID: candidate.NativeAssetID,
-			purpose: models.EVMSweepCanonicalReorgAccountPurposeNetworkFee,
-		})
+		purposes[candidate.NativeAssetID] = models.EVMSweepCanonicalReorgAccountPurposeNetworkFee
+	}
+	assetIDs := make([]uuid.UUID, 0, len(purposes))
+	for assetID := range purposes {
+		assetIDs = append(assetIDs, assetID)
+	}
+	// One statement in id order, as the thaws and the payout freeze lock: any other order can deadlock with them.
+	var accounts []models.ProjectAssetAccount
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("blockchain_id = ? AND chain_asset_id IN ?", candidate.BlockchainID, assetIDs).
+		Order("id").Find(&accounts).Error; err != nil {
+		return fmt.Errorf("lock EVM sweep canonical reorg accounts: %w", err)
+	}
+	if len(accounts) != len(purposes) {
+		return errors.New("EVM sweep canonical reorg cannot fence a missing project asset account")
 	}
 
-	for _, target := range targets {
-		var account models.ProjectAssetAccount
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("blockchain_id = ? AND chain_asset_id = ?",
-				candidate.BlockchainID, target.assetID).
-			First(&account).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New("EVM sweep canonical reorg cannot fence a missing project asset account")
-		}
-		if err != nil {
-			return fmt.Errorf("lock EVM sweep canonical reorg account: %w", err)
-		}
-
+	for _, account := range accounts {
 		switch account.Status {
 		case models.ProjectAssetAccountStatusActive:
 			result := tx.Model(&models.ProjectAssetAccount{}).
@@ -284,7 +278,7 @@ func freezeSweepCanonicalReorgAccounts(
 		fence := models.EVMSweepCanonicalReorgAccountFence{
 			CaseID: reorgCase.ID, ProjectAssetAccountID: account.ID,
 			BlockchainID: candidate.BlockchainID,
-			ChainAssetID: target.assetID, Purpose: target.purpose, CreatedAt: now,
+			ChainAssetID: account.ChainAssetID, Purpose: purposes[account.ChainAssetID], CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&fence).Error; err != nil {
 			return fmt.Errorf("insert EVM sweep canonical reorg account fence: %w", err)
@@ -366,12 +360,21 @@ func (p *Processor) resolveSweepCanonicalReorg(
 			return err
 		}
 	}
+	fee, err := chargeReincludedSweepFee(tx, reorgCase, transaction)
+	if err != nil {
+		return err
+	}
+	resolution := map[string]any{
+		"status":      models.EVMSweepCanonicalReorgStatusResolved,
+		"resolved_at": now, "updated_at": now,
+	}
+	if fee != nil {
+		resolution["reinclusion_fee_amount"] = gorm.Expr("?::numeric", fee.amount)
+		resolution["reinclusion_fee_posting_id"] = fee.postingID
+	}
 	update := tx.Model(&models.EVMSweepCanonicalReorgCase{}).
 		Where("id = ? AND status = 'reappeared'", reorgCase.ID).
-		Updates(map[string]any{
-			"status":      models.EVMSweepCanonicalReorgStatusResolved,
-			"resolved_at": now, "updated_at": now,
-		})
+		Updates(resolution)
 	if update.Error != nil {
 		return fmt.Errorf("resolve EVM sweep canonical reorg case: %w", update.Error)
 	}

@@ -697,7 +697,7 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 		t.Fatalf("compose canonical EVM runtime: %v", err)
 	}
 
-	haltedCheckpointID := uuid.New()
+	existingCheckpointID := uuid.New()
 	anchorPosition := int64(second.node.blockNumber - testMaxReorgDepth)
 	anchorHeader := second.node.headers[strconv.FormatInt(anchorPosition, 10)]
 	anchorID := uuid.New()
@@ -711,24 +711,28 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
 		Metadata: datatypes.JSON([]byte(`{"bootstrap":true}`)), CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
-		t.Fatalf("seed halted second runtime anchor: %v", err)
+		t.Fatalf("seed second runtime anchor: %v", err)
 	}
 	observedPosition := int64(second.node.blockNumber)
 	observedHash := strings.ToLower(second.node.headers[strconv.FormatUint(second.node.blockNumber, 10)].Hash().Hex())
 	lag := observedPosition - anchorPosition
-	haltReason := "operator_halt"
 	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
-		ID: haltedCheckpointID, BlockchainID: secondID, Stream: chainevm.Stream,
+		ID: existingCheckpointID, BlockchainID: secondID, Stream: chainevm.Stream,
 		NextPosition: anchorPosition + 1, LastBlockID: &anchorID, LastBlockHash: &anchorHash,
 		AllowlistRevision: 1, Version: 1, ObservedPosition: &observedPosition,
 		ObservedHash: &observedHash, NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now,
-		ScannerStale: true, ScannerLag: &lag, HaltedAt: &now, HaltReason: &haltReason,
-		CreatedAt: now, UpdatedAt: now,
+		ScannerStale: true, ScannerLag: &lag, CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
-		t.Fatalf("seed halted second runtime checkpoint: %v", err)
+		t.Fatalf("seed second runtime checkpoint: %v", err)
+	}
+	// Refused at persist, after the first network's rows are written in the same transaction.
+	if err := db.Model(&models.ChainBlock{}).Where("id = ?", anchorID).
+		Update("status", models.ChainBlockStatusOrphaned).Error; err != nil {
+		t.Fatalf("orphan the second runtime's anchor: %v", err)
 	}
 	err = bundle.Provision(context.Background())
-	if err == nil || !errors.Is(err, scan.ErrHalted) {
+	if !errors.Is(err, scan.ErrInvalidConfiguration) || !strings.Contains(err.Error(), "noncanonical") ||
+		!strings.Contains(err.Error(), "persist scanner "+secondID.String()) {
 		t.Fatalf("atomic runtime provision error = %v", err)
 	}
 	requirePinnedOn(t, err, secondID)
@@ -748,8 +752,9 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 		t.Fatalf("first runtime leaked checkpoint/block rows after second failure: %d/%d", firstCheckpoints, firstBlocks)
 	}
 	var secondCheckpoint models.ChainSyncCheckpoint
-	if err := db.First(&secondCheckpoint, "id = ?", haltedCheckpointID).Error; err != nil || secondCheckpoint.HaltedAt == nil {
-		t.Fatalf("pre-existing halted checkpoint changed after rollback: %+v, err %v", secondCheckpoint, err)
+	if err := db.First(&secondCheckpoint, "id = ?", existingCheckpointID).Error; err != nil ||
+		secondCheckpoint.Version != 1 || secondCheckpoint.NextPosition != anchorPosition+1 {
+		t.Fatalf("pre-existing checkpoint changed after rollback: %+v, err %v", secondCheckpoint, err)
 	}
 }
 

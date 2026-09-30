@@ -117,7 +117,10 @@ below in your own sign-off record. At minimum:
   both are refused today (see "Safety rules"). Where outbound runs, provide
   strict `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
   configured EVM chain ID. A network without a valid entry is left out alone,
-  and an entry for a chain that is not configured is ignored with a warning;
+  and an entry for a chain that is not configured is ignored with a warning.
+  An entry that does not decode is skipped with a warning, so its network is
+  left out as missing a policy; a value that is not a JSON array keeps every
+  network's deposits with payouts and sweeping off, and `/readyz` says so;
 - record `EVM_OUTBOUND_POLL_INTERVAL` even when it equals its default; a
   default is not mainnet approval. The four outbound tasks' cadences derive
   from it, and the lease, observation, broadcast and retry timings are fixed in
@@ -1018,7 +1021,11 @@ the fee the chain charged, and raises a treasury incident of kind
 `fee_hold_overrun`: the excess, negative, on the transaction that took the
 charges past the hold, at the wallet that sent it. A two-leg sweep shares one
 hold, so its token leg names an excess its top-up began. The schema
-admits a charge past a hold only beside that incident. It shows on Home with the
+admits a charge past a hold only beside that incident. A settled sweep leg a
+reorg took and another block re-included is charged that block's fee: its reorg
+case records the fee beside the leg's settlement and raises the same incident
+for a re-included fee past the hold, unless the first inclusion's incident
+already names that transaction's overrun. It shows on Home with the
 other incidents; acknowledge it once reviewed. Overruns that recur mean the
 headroom is too thin: raise the network's `base_fee_headroom_bps`. A settlement
 refused as `a fee past its hold was paid by no wallet of ours` means the paying

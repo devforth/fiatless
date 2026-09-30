@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
 )
 
@@ -54,5 +56,78 @@ func TestAnEVMSweepLegReincludedAtAnotherFeeResettles(t *testing.T) {
 	want := new(big.Rat).Neg(new(big.Rat).SetFrac(big.NewInt(26_250_000_000_000), big.NewInt(1_000_000_000_000_000_000)))
 	if got := sweepTransactionNet(t, fixture.db, reorg.transactionID); got.Cmp(want) != 0 {
 		t.Fatalf("re-settled net = %s, want the new fee %s", got.RatString(), want.RatString())
+	}
+}
+
+// Empty where the column is NULL.
+type reincludedFeeRecord struct {
+	Recorded  string `gorm:"column:recorded"`
+	Posted    string `gorm:"column:posted"`
+	Settled   string `gorm:"column:settled"`
+	Incidents string `gorm:"column:incidents"`
+}
+
+func readReincludedFeeRecord(t *testing.T, sweep reorgedSweep) reincludedFeeRecord {
+	t.Helper()
+	var record reincludedFeeRecord
+	if err := sweep.reorg.db.Raw(`
+		SELECT COALESCE(reorg.reinclusion_fee_amount::text, '') AS recorded,
+		       COALESCE(posting.amount::text || ':' || posting.direction || ':' || posting.role, '') AS posted,
+		       (SELECT string_agg(settlement.amount::text, ',') FROM evm_sweep_fee_settlements AS settlement
+		         WHERE settlement.evm_sweep_leg_execution_id = reorg.evm_sweep_leg_execution_id) AS settled,
+		       COALESCE((SELECT string_agg(incident.amount::text, ',') FROM treasury_incidents AS incident
+		                  WHERE incident.chain_transaction_id = reorg.chain_transaction_id
+		                    AND incident.kind = 'fee_hold_overrun'), '') AS incidents
+		  FROM evm_sweep_canonical_reorg_cases AS reorg
+		  LEFT JOIN project_asset_postings AS posting ON posting.id = reorg.reinclusion_fee_posting_id
+		 WHERE reorg.evm_sweep_leg_execution_id = ?
+		 ORDER BY reorg.generation DESC LIMIT 1`, sweep.reorg.executionID).Scan(&record).Error; err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+// A leg re-included elsewhere is charged that block's fee (an OP-stack L1 fee moves): its case records the fee beside
+// the original settlement, and a fee past the leg's hold of 0.000021 is named by an incident, never refused.
+func TestASweepLegReincludedAtAnotherFeeRecordsItBesideItsSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		first, again               string
+		settled, charged, overruns string
+		unknown                    bool
+	}{
+		{"under its hold", "21000000000000", "20000000000000", "0.000021", "0.00002", "", false},
+		{"three times its hold", "21000000000000", "63000000000000", "0.000021", "0.000063", "-0.000042", false},
+		// Incidents never change: the first inclusion's still names the transaction's overrun.
+		{"past its hold both times", "21000000000001", "63000000000000", "0.000021000000000001", "0.000063",
+			"-0.000000000000000001", false},
+		// Nothing to compare or record, and nothing to hold the case open either.
+		{"at a fee the chain did not report", "21000000000000", "63000000000000", "0.000021", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sweep := settleAndReorgSweepCharging(t, tc.first)
+			block := advanceNativeFreshnessReference(t, sweep.prepared.nativeObservationFixture, 3)
+			writeSweepCanonicalTransferAtBlock(t, sweep.prepared, block, sweep.attempt.TxHash,
+				sweepReorgPrincipalAtomic, tc.again)
+			if tc.unknown {
+				testutil.MustExec(t, sweep.reorg.db, `UPDATE chain_transactions SET fee = NULL, raw_fee = NULL
+					WHERE id = ?`, sweep.reorg.transactionID)
+			}
+			confirmReinclusion(t, sweep, block)
+
+			if state := readSweepReorgState(t, sweep); state != (sweepReorgState{"resolved", "settled", 0}) {
+				t.Fatalf("after the re-inclusion = %+v, want the case resolved, the leg settled, nothing frozen", state)
+			}
+			want := reincludedFeeRecord{Recorded: tc.charged, Settled: tc.settled, Incidents: tc.overruns}
+			if !tc.unknown {
+				want.Posted = tc.charged + ":debit:network_fee"
+			}
+			if record := readReincludedFeeRecord(t, sweep); record != want {
+				t.Fatalf("the re-included fee's record = %+v, want %+v", record, want)
+			}
+			if claimed, err := claimPayoutBesideSweep(t, sweep); err != nil || !claimed {
+				t.Fatalf("a payout on the thawed network = %v, %v; want it claimed", claimed, err)
+			}
+		})
 	}
 }

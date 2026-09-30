@@ -2,6 +2,8 @@ package chains
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -78,23 +80,43 @@ func TestEVMOutboundConfigRejectsUnsafePolicyAndCoverage(t *testing.T) {
 		name     string
 		config   evmOutboundConfig
 		chainIDs []int64
+		reason   string
 	}{
-		{name: "enabled without runtime", config: validEVMOutboundConfig("[" + valid + "]")},
+		{name: "enabled without runtime", config: validEVMOutboundConfig("[" + valid + "]"),
+			reason: "requires at least one runtime chain"},
 		{name: "disabled with policy", config: func() evmOutboundConfig {
 			config := validEVMOutboundConfig("[" + valid + "]")
 			config.Enabled = false
 			return config
-		}(), chainIDs: []int64{1}},
-		{name: "unknown field", config: validEVMOutboundConfig(strings.Replace(valid, `"chain_id":1`, `"chain_id":1,"unknown":true`, 1)), chainIDs: []int64{1}},
-		{name: "trailing value", config: validEVMOutboundConfig("[" + valid + "] {}"), chainIDs: []int64{1}},
-		{name: "null instead of array", config: validEVMOutboundConfig("null"), chainIDs: []int64{1}},
-		{name: "invalid runtime chain", config: validEVMOutboundConfig("[" + valid + "]"), chainIDs: []int64{0}},
-		{name: "duplicate runtime chain", config: validEVMOutboundConfig("[" + valid + "]"), chainIDs: []int64{1, 1}},
+		}(), chainIDs: []int64{1}, reason: "require EVM_OUTBOUND_ENABLED=true"},
+		{name: "invalid runtime chain", config: validEVMOutboundConfig("[" + valid + "]"), chainIDs: []int64{0},
+			reason: "runtime chain IDs must be positive"},
+		{name: "duplicate runtime chain", config: validEVMOutboundConfig("[" + valid + "]"), chainIDs: []int64{1, 1},
+			reason: "duplicate EVM outbound runtime chain ID 1"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, _, _, err := test.config.resolve(test.chainIDs); err == nil {
-				t.Fatal("unsafe EVM outbound configuration was accepted")
+			_, _, _, err := test.config.resolve(test.chainIDs)
+			if err == nil || !strings.Contains(err.Error(), test.reason) || errors.Is(err, errEVMOutboundPoliciesUnreadable) {
+				t.Fatalf("resolve = %v, want the refusal %q", err, test.reason)
+			}
+		})
+	}
+}
+
+// Unreadable as a whole, the document turns payouts off; which network each entry meant is unknowable.
+func TestAnUnreadableEVMOutboundPolicyDocumentTurnsOffPayoutsOnly(t *testing.T) {
+	valid := validEVMOutboundPolicyJSON(1)
+	for name, raw := range map[string]string{
+		"a trailing comma":      "[" + valid + ",]",
+		"a trailing value":      "[" + valid + "] {}",
+		"null instead of array": "null",
+		"an object":             valid,
+	} {
+		t.Run(name, func(t *testing.T) {
+			policies, enabled, refused, err := validEVMOutboundConfig(raw).resolve([]int64{1})
+			if !errors.Is(err, errEVMOutboundPoliciesUnreadable) || enabled || policies != nil || refused != nil {
+				t.Fatalf("resolve = %v, %t, %v, %v; want payouts off for an unreadable document", policies, enabled, refused, err)
 			}
 		})
 	}
@@ -114,6 +136,21 @@ func TestEVMOutboundConfigRefusesOnlyTheNetworkWhosePolicyIsWrong(t *testing.T) 
 		{"invalid multiplier", "[" + valid1 + "," + strings.Replace(valid56,
 			`"gas_headroom_bps":12000`, `"gas_headroom_bps":9999`, 1) + "]",
 			"validate EVM outbound policy for chain ID 56"},
+		// An entry that does not decode, or names no valid chain, is skipped: its network has no policy.
+		{"its chain_id left out", "[" + valid1 + "," + strings.Replace(valid56, `"chain_id":56,`, "", 1) + "]",
+			"missing EVM outbound policy for chain ID 56"},
+		{"its chain_id misspelled", "[" + valid1 + "," + strings.Replace(valid56, `"chain_id"`, `"chainId"`, 1) + "]",
+			"missing EVM outbound policy for chain ID 56"},
+		{"its chain_id a string", "[" + valid1 + "," + strings.Replace(valid56, `"chain_id":56`, `"chain_id":"56"`, 1) + "]",
+			"missing EVM outbound policy for chain ID 56"},
+		{"its chain_id negative", "[" + valid1 + "," + strings.Replace(valid56, `"chain_id":56`, `"chain_id":-56`, 1) + "]",
+			"missing EVM outbound policy for chain ID 56"},
+		{"a field misspelled", "[" + valid1 + "," + strings.Replace(valid56, `"gas_headroom_bps"`, `"gas_headroom"`, 1) + "]",
+			"missing EVM outbound policy for chain ID 56"},
+		{"a duplicate member", "[" + valid1 + "," + strings.Replace(valid56,
+			`"maximum_gas_limit":1000000`, `"maximum_gas_limit":1000000,"maximum_gas_limit":1`, 1) + "]",
+			"missing EVM outbound policy for chain ID 56"},
+		{"an entry that is not an object", "[" + valid1 + ",null,56]", "missing EVM outbound policy for chain ID 56"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			policies, enabled, refused, err := validEVMOutboundConfig(test.policies).resolve([]int64{1, 56})
@@ -159,9 +196,31 @@ func TestEVMOutboundConfigRejectsDuplicateJSONMembers(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := parseEVMOutboundPolicies("[" + test.json + "]"); err == nil ||
+			if _, err := parseEVMOutboundPolicy(json.RawMessage(test.json)); err == nil ||
 				!strings.Contains(err.Error(), "duplicate object member") {
 				t.Fatalf("duplicate EVM outbound JSON member error = %v", err)
+			}
+			if entries, err := parseEVMOutboundPolicies("[" + test.json + "]"); err != nil || len(entries) != 0 {
+				t.Fatalf("parse = %v, %v; want the entry skipped", entries, err)
+			}
+		})
+	}
+}
+
+// Skipped like any entry that does not decode, never carried as a policy for chain 0.
+func TestAnEVMOutboundPolicyWithoutAValidChainIDIsSkipped(t *testing.T) {
+	valid := validEVMOutboundPolicyJSON(56)
+	for name, entry := range map[string]string{
+		"left out": strings.Replace(valid, `"chain_id":56,`, "", 1),
+		"zero":     strings.Replace(valid, `"chain_id":56`, `"chain_id":0`, 1),
+		"negative": strings.Replace(valid, `"chain_id":56`, `"chain_id":-56`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if entry == valid {
+				t.Fatal("the case did not change the policy")
+			}
+			if entries, err := parseEVMOutboundPolicies("[" + entry + "]"); err != nil || len(entries) != 0 {
+				t.Fatalf("parse = %v, %v; want the entry skipped", entries, err)
 			}
 		})
 	}

@@ -49,7 +49,7 @@ func TestEscapeMetricLabelValueTruncates(t *testing.T) {
 }
 
 func TestMetricsCollectorRefusesWithoutDatabase(t *testing.T) {
-	if _, err := newMetricsCollector(nil).render(context.Background()); err == nil {
+	if _, err := newMetricsCollector(nil, nil).render(context.Background()); err == nil {
 		t.Fatal("render without a database returned no error")
 	}
 }
@@ -65,7 +65,7 @@ func TestMetricsRouteRequiresAnExplicitPolicy(t *testing.T) {
 }
 
 func TestMetricsCollectorCachesRenderedScrapes(t *testing.T) {
-	collector := newMetricsCollector(nil)
+	collector := newMetricsCollector(nil, nil)
 	current := time.Unix(1_700_000_000, 0)
 	collector.now = func() time.Time { return current }
 	collector.rendered = "# cached\n"

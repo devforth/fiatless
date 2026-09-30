@@ -2,6 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -10,8 +15,12 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/app"
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/config"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
+	"fiatless/internal/routes/publicapi"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 )
@@ -24,7 +33,7 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 	}
 	defer cleanup()
 
-	collector := newMetricsCollector(testutil.NewPostgresDB(t))
+	collector := newMetricsCollector(testutil.NewPostgresDB(t), nil)
 
 	rendered, err := collector.render(context.Background())
 	if err != nil {
@@ -75,7 +84,11 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 	}
 }
 
-const metricsLaneTaskName = "MetricsMoneyLane"
+const (
+	metricsLaneTaskName  = "MetricsMoneyLane"
+	optionalLaneTaskName = "MetricsOptionalLane"
+	removedTaskName      = "canonical-evm-sweep-reorg-escalation"
+)
 
 // Scrapes as fiatless_runtime, the deployed role, so a missing GRANT fails here.
 func TestMetricsExportTheLaneSignals(t *testing.T) {
@@ -87,12 +100,45 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 
 	ownerDB := testutil.NewPostgresDB(t)
 	seedHaltedCheckpoint(t, ownerDB)
+	// A task an older release scheduled: its row stays behind, and nothing will write it again.
+	mustSeed(t, ownerDB, `
+		INSERT INTO task_health (task_name, state, cycle_delay_seconds, timeout_seconds, runner_id,
+		                         last_started_at, last_success_at, run_count, success_count, created_at, updated_at)
+		VALUES (?, 'succeeded', 60, 60, 'old-release', now() - interval '2 hours', now() - interval '2 hours',
+		        1, 1, now() - interval '2 hours', now() - interval '2 hours')`, removedTaskName)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
-	seedLaneHeartbeat(t, runtimeDB, metricsLaneTaskName)
+	scheduler := seedLaneHeartbeat(t, runtimeDB, metricsLaneTaskName)
+	// Optional lanes skip /readyz but not the alerts: the treasury custody readers are optional.
+	cycle := time.Minute
+	if err := tasks.Schedule(scheduler, tasks.Task{
+		Name: optionalLaneTaskName, Timeout: 10 * time.Second, CycleDelay: &cycle, Optional: true,
+		Do: func(context.Context) error { return nil },
+	}); err != nil {
+		t.Fatalf("schedule the optional lane: %v", err)
+	}
+	waitForTaskState(t, runtimeDB, optionalLaneTaskName, "succeeded")
 
-	rendered, err := newMetricsCollector(runtimeDB).render(context.Background())
-	if err != nil {
-		t.Fatalf("render metrics as the runtime role: %v", err)
+	// Through the router, so the process's own scheduler is what the scrape reads.
+	digest := sha256.Sum256([]byte("metrics-secret"))
+	router := newRouter(&app.App{
+		Config: &config.Config{Mode: config.ModeMainnet, APIAuth: config.APIAuthConfig{KeysJSON: fmt.Sprintf(
+			`[{"id":"metrics","sha256":%q,"scopes":["admin:metrics"]}]`, hex.EncodeToString(digest[:]))}},
+		Repositories: repositories.NewRepositories(runtimeDB),
+		Scheduler:    scheduler,
+	}, publicapi.NewHandler(nil, config.WebhookConfig{}))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil)
+	request.Header.Set("Authorization", "Bearer metrics-secret")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	rendered := response.Body.String()
+	if response.Code != http.StatusOK {
+		t.Fatalf("scrape as the runtime role = %d: %s", response.Code, rendered)
+	}
+	if strings.Contains(rendered, `task="`+removedTaskName+`"`) {
+		t.Fatalf("a task no process schedules is exported, so it pages LaneHeartbeatMissing:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, `fiatless_task_consecutive_failures{task="`+optionalLaneTaskName+`"} 0`) {
+		t.Fatalf("an optional lane is not exported, so its failures never page:\n%s", rendered)
 	}
 
 	for _, want := range []string{
@@ -126,7 +172,7 @@ func metricLine(t *testing.T, rendered, prefix string) string {
 	return ""
 }
 
-func seedLaneHeartbeat(t *testing.T, runtimeDB *gorm.DB, name string) {
+func seedLaneHeartbeat(t *testing.T, runtimeDB *gorm.DB, name string) gocron.Scheduler {
 	t.Helper()
 
 	tasks.UseHeartbeats(runtimeDB)
@@ -149,6 +195,7 @@ func seedLaneHeartbeat(t *testing.T, runtimeDB *gorm.DB, name string) {
 	}
 	scheduler.Start()
 	waitForTaskState(t, runtimeDB, name, "succeeded")
+	return scheduler
 }
 
 func seedHaltedCheckpoint(t *testing.T, db *gorm.DB) uuid.UUID {

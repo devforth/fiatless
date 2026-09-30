@@ -96,9 +96,21 @@ func (f *treasuryFixture) recordPendingInBlock(t *testing.T, position int64, blo
 // A Count pins its reading's block, and the branch never posts at or below a pin: a Bitcoin reading must sit where
 // no reorg the runtime follows reaches, or a credit the replacing block carries is never counted by anything.
 func TestABitcoinCountPinsOnlyABlockNoReorgCanReplace(t *testing.T) {
+	// The runtime default: six confirmations.
+	requireAPinNoReorgReaches(t, 6)
+}
+
+// The off-mainnet policy door sets any count, and an env depth raised after provisioning passes the policy it wrote.
+func TestABitcoinCountUnderAPolicyAtTheReorgDepthPinsOnlyABlockNoReorgCanReplace(t *testing.T) {
+	requireAPinNoReorgReaches(t, 1)
+}
+
+// Under a count policy of required confirmations, with the runtime following reorgs five blocks deep.
+func requireAPinNoReorgReaches(t *testing.T, required int) {
+	t.Helper()
 	f := seedTreasuryNetwork(t, segwitTreasury)
-	// The runtime default: six confirmations, so it follows reorgs up to five blocks deep.
-	f.requireConfirmations(t, 6)
+	f.requireConfirmations(t, required)
+	f.processor.FollowReorgsTo(5)
 	f.record(t, treasuryTransaction{position: 900, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "1"}, {address: f.network.foreign, amount: "-1"},
 	}})
@@ -109,7 +121,8 @@ func TestABitcoinCountPinsOnlyABlockNoReorgCanReplace(t *testing.T) {
 		f.block(t, position)
 	}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := treasurycustody.EvaluateDue(t.Context(), runtime, f.blockchainID, PostingPaths()); err != nil {
+		if err := treasurycustody.EvaluateDue(
+			t.Context(), runtime, f.blockchainID, PostingPaths(), f.processor.reorgDepth); err != nil {
 			t.Fatalf("record the custody as the runtime: %v", err)
 		}
 	})
@@ -122,7 +135,8 @@ func TestABitcoinCountPinsOnlyABlockNoReorgCanReplace(t *testing.T) {
 
 	position, balance, _ := f.custodyRow(t, f.assetID)
 	if position != confirmed || balance != "1" {
-		t.Errorf("custody = %s at %d, want 1 at %d, the newest block with six confirmations", balance, position, confirmed)
+		t.Errorf("custody = %s at %d, want 1 at %d, the newest block six below the scanner's next", balance, position,
+			confirmed)
 	}
 	if _, err := f.countTreasury(t, f.assetID, position, "1"); err != nil {
 		t.Fatalf("count: %v", err)

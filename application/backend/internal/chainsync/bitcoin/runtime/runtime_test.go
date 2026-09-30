@@ -290,6 +290,73 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	}
 }
 
+// A restart may raise the reorg depth past the count the first provisioning wrote into the policy, which it keeps:
+// the confirmation task still reads the treasury below the deepest reorg the runtime now follows.
+func TestTheTreasuryIsReadBelowTheReorgDepthWhateverThePolicyCounts(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedNetwork(t, db)
+	network := bitcoinruntime.Network{BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference}
+	node := newFakeNode()
+	first, err := bitcoinruntime.New(db, node, network, testConfig("bitcoin-depth-test"))
+	if err != nil {
+		t.Fatalf("compose Bitcoin runtime: %v", err)
+	}
+	if err := first.Provision(context.Background()); err != nil {
+		t.Fatalf("provision Bitcoin runtime: %v", err)
+	}
+	for position := uint64(2); position <= 12; position++ {
+		node.blocks[position] = blockJSON(position)
+	}
+	node.head = 12
+	live := tasksByName(t, first, blockchainID)["canonical-bitcoin-live"]
+	next := int64(0)
+	for run := 0; run < 5 && next != 13; run++ {
+		if err := live(context.Background()); err != nil {
+			t.Fatalf("run Bitcoin live task: %v", err)
+		}
+		if err := db.Raw(`SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`,
+			blockchainID, chainbitcoin.Stream).Row().Scan(&next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if next != 13 {
+		t.Fatalf("premise: the scanner's next position is %d, want 13", next)
+	}
+
+	config := testConfig("bitcoin-depth-test")
+	config.RequiredConfirmations, config.MaxReorgDepth = 5, 4
+	restarted, err := bitcoinruntime.New(db, node, network, config)
+	if err != nil {
+		t.Fatalf("compose the restarted Bitcoin runtime: %v", err)
+	}
+	if err := restarted.Provision(context.Background()); err != nil {
+		t.Fatalf("provision the restarted Bitcoin runtime: %v", err)
+	}
+	var required int64
+	if err := db.Raw(`
+		SELECT policy.required_confirmation_count
+		  FROM confirmation_policy_heads AS head JOIN confirmation_policies AS policy ON policy.id = head.policy_id
+		 WHERE head.blockchain_id = ?`, blockchainID).Row().Scan(&required); err != nil || required != 2 {
+		t.Fatalf("premise: the policy counts %d (%v), want the 2 the first provisioning wrote", required, err)
+	}
+	if err := db.Exec(`UPDATE wallet_meta SET history_sync_status = 'completed', history_sync_completed_at = now()
+		 WHERE blockchain_id = ?`, blockchainID).Error; err != nil {
+		t.Fatal(err)
+	}
+	confirmation := tasksByName(t, restarted, blockchainID)["canonical-bitcoin-confirmation"]
+	if err := confirmation(context.Background()); err != nil {
+		t.Fatalf("run Bitcoin confirmation task: %v", err)
+	}
+	var position int64
+	if err := db.Raw(`SELECT position FROM treasury_custody WHERE blockchain_id = ?`, blockchainID).
+		Row().Scan(&position); err != nil {
+		t.Fatalf("read the treasury's custody: %v", err)
+	}
+	if position != 8 {
+		t.Fatalf("custody is read at %d, want 8: five blocks below the scanner's next, not the policy's two", position)
+	}
+}
+
 // The gate runs before persistence, so no checkpoint may exist afterwards.
 func TestProvisionRefusesANodeThatCannotServePrevouts(t *testing.T) {
 	for _, test := range []struct {

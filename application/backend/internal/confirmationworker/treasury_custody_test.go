@@ -46,7 +46,8 @@ func (f *treasuryFixture) evaluate(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `UPDATE treasury_custody SET evaluated_at = NULL, unsettled_reason = NULL, treasury_counted = NULL
 		WHERE blockchain_id = ?`, f.blockchainID)
-	if err := treasurycustody.EvaluateDue(t.Context(), f.db, f.blockchainID, PostingPaths()); err != nil {
+	if err := treasurycustody.EvaluateDue(
+		t.Context(), f.db, f.blockchainID, PostingPaths(), f.processor.reorgDepth); err != nil {
 		t.Fatalf("evaluate the custody: %v", err)
 	}
 }
@@ -724,7 +725,8 @@ func TestAnEvaluationIsRedoneOnceItIsStale(t *testing.T) {
 	f.readTreasury(t, f.assetID, position, "5")
 	evaluateDue := func() *string {
 		t.Helper()
-		if err := treasurycustody.EvaluateDue(t.Context(), f.db, f.blockchainID, PostingPaths()); err != nil {
+		if err := treasurycustody.EvaluateDue(
+			t.Context(), f.db, f.blockchainID, PostingPaths(), f.processor.reorgDepth); err != nil {
 			t.Fatalf("evaluate the custody: %v", err)
 		}
 		return f.evaluation(t, f.assetID).Reason
@@ -787,7 +789,8 @@ func TestAnEvaluationLandsOnlyOnTheReadingItRead(t *testing.T) {
 				}
 				return owned(scope)
 			}
-			if err := treasurycustody.EvaluateDue(t.Context(), f.db, f.blockchainID, paths); err != nil {
+			if err := treasurycustody.EvaluateDue(
+				t.Context(), f.db, f.blockchainID, paths, f.processor.reorgDepth); err != nil {
 				t.Fatalf("evaluate: %v", err)
 			}
 			if !moved {

@@ -329,44 +329,24 @@ func TestProvisionAllRejectsInvalidScannerSetsBeforeRPC(t *testing.T) {
 	}
 }
 
-func TestProvisionRejectsHaltedOrNoncanonicalExistingAnchor(t *testing.T) {
-	t.Run("halted", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		fixture := newProvisionFixture(t, db,
-			uuid.MustParse("00000000-0000-0000-0000-000000000041"), 5, 931, true)
-		if _, err := fixture.scanner.Provision(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		haltedAt := time.Now().UTC()
-		if err := db.Model(&models.ChainSyncCheckpoint{}).
-			Where("blockchain_id = ? AND stream = ?", fixture.blockchainID, testStream).
-			Updates(map[string]any{"halted_at": haltedAt, "halt_reason": "operator_halt", "scanner_stale": true}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if _, err := fixture.scanner.Provision(context.Background()); !errors.Is(err, ErrHalted) {
-			t.Fatalf("halted checkpoint provision error = %v", err)
-		}
-	})
-
-	t.Run("noncanonical anchor", func(t *testing.T) {
-		db := testutil.NewPostgresDB(t)
-		fixture := newProvisionFixture(t, db,
-			uuid.MustParse("00000000-0000-0000-0000-000000000042"), 6, 932, true)
-		if _, err := fixture.scanner.Provision(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		var checkpoint models.ChainSyncCheckpoint
-		if err := db.First(&checkpoint, "blockchain_id = ? AND stream = ?", fixture.blockchainID, testStream).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Model(&models.ChainBlock{}).Where("id = ?", *checkpoint.LastBlockID).
-			Update("status", models.ChainBlockStatusOrphaned).Error; err != nil {
-			t.Fatal(err)
-		}
-		if _, err := fixture.scanner.Provision(context.Background()); !errors.Is(err, ErrInvalidConfiguration) {
-			t.Fatalf("noncanonical anchor provision error = %v", err)
-		}
-	})
+func TestProvisionRejectsANoncanonicalExistingAnchor(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := newProvisionFixture(t, db,
+		uuid.MustParse("00000000-0000-0000-0000-000000000042"), 6, 932, true)
+	if _, err := fixture.scanner.Provision(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var checkpoint models.ChainSyncCheckpoint
+	if err := db.First(&checkpoint, "blockchain_id = ? AND stream = ?", fixture.blockchainID, testStream).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.ChainBlock{}).Where("id = ?", *checkpoint.LastBlockID).
+		Update("status", models.ChainBlockStatusOrphaned).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.scanner.Provision(context.Background()); !errors.Is(err, ErrInvalidConfiguration) {
+		t.Fatalf("noncanonical anchor provision error = %v", err)
+	}
 }
 
 func assertProvisionResult(t *testing.T, result Result, boundary int64) {

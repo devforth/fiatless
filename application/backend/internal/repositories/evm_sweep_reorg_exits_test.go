@@ -32,8 +32,14 @@ type reorgedSweep struct {
 
 func settleAndReorgSweep(t *testing.T) reorgedSweep {
 	t.Helper()
+	return settleAndReorgSweepCharging(t, sweepReorgFeeAtomic)
+}
+
+// The same, its first block charging feeAtomic.
+func settleAndReorgSweepCharging(t *testing.T, feeAtomic string) reorgedSweep {
+	t.Helper()
 	fixture, prepared := seedBroadcastSweep(t)
-	writeSweepCanonicalTransfer(t, fixture, prepared.TxHash, sweepReorgPrincipalAtomic, sweepReorgFeeAtomic)
+	writeSweepCanonicalTransfer(t, fixture, prepared.TxHash, sweepReorgPrincipalAtomic, feeAtomic)
 	if _, err := settleSweepOnce(t, fixture); err != nil {
 		t.Fatalf("link canonical sweep transfer: %v", err)
 	}

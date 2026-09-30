@@ -66,7 +66,12 @@ refusal; it cannot supply any of it.
    to `EVM_OUTBOUND_POLICIES_JSON` before the restart, in either order with
    Save: an entry for a chain that is not staged is ignored with a warning.
    Without one the restart leaves this network out (`missing EVM outbound
-   policy`) and runs every other network.
+   policy`) and runs every other network. An entry that does not decode (a
+   misspelled field, a missing or quoted `chain_id`) counts as missing, and the
+   log names it: `EVM outbound policy skipped`. A value that is not a JSON
+   array at all, such as one with a trailing comma, keeps every EVM network's
+   deposits and turns EVM payouts and sweeping off (`EVM payouts and sweeping
+   are off` in `/readyz`) until it is fixed and the backend restarted.
 10. Fewer than 32 staged EVM networks. A restart admits none past 32, so Save
     refuses a 33rd with `Dynamic EVM network limit reached`.
 

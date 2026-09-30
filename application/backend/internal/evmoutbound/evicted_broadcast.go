@@ -8,11 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
+	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 )
 
@@ -192,17 +195,16 @@ func (w *Worker) rebroadcastEvictedPayouts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, payout := range append(payouts, unowned...) {
-		network, ok := w.networks[payout.BlockchainID]
-		if !ok {
-			continue
-		}
-		// A node that cannot answer one payout cannot answer the next; the next tick tries again.
-		if err := w.recoverBroadcastPayout(ctx, network, payout); err != nil {
-			return err
-		}
-	}
-	return nil
+	// A node that cannot answer one payout cannot answer the next on its network; the next tick tries again.
+	return outbound.EachNetwork(append(payouts, unowned...),
+		func(payout broadcastPayoutCheck) uuid.UUID { return payout.BlockchainID },
+		func(payout broadcastPayoutCheck) error {
+			network, ok := w.networks[payout.BlockchainID]
+			if !ok {
+				return nil
+			}
+			return w.recoverBroadcastPayout(ctx, network, payout)
+		})
 }
 
 func (w *Worker) recoverBroadcastPayout(ctx context.Context, network Network, payout broadcastPayoutCheck) error {
@@ -253,6 +255,14 @@ func (w *Worker) recoverBroadcastPayout(ctx context.Context, network Network, pa
 	sendContext, cancelSend := context.WithTimeout(ctx, w.broadcastTimeout)
 	defer cancelSend()
 	providerHash, err := network.Node.SendRawTransaction(sendContext, payout.WireBytes)
+	// A JSON-RPC error is the node's answer about these bytes, not an outage: the next payout still goes out.
+	var refusal gethrpc.Error
+	if errors.As(err, &refusal) {
+		applog.L().Warn("the node refused an evicted EVM withdrawal's bytes",
+			"withdrawal_id", payout.WithdrawalID, "tx_hash", payout.TxHash,
+			"code", refusal.ErrorCode(), "reason", refusal.Error())
+		return nil
+	}
 	if err != nil {
 		return &nodeRequestError{"send an evicted EVM withdrawal again", err}
 	}

@@ -104,6 +104,36 @@ func TestARestartLeavesAForkBeyondTheReorgDepthToTheScannersHalt(t *testing.T) {
 	}
 }
 
+// A restart keeps a halted checkpoint as a running process does, so clearing the halt resumes it with no second restart.
+func TestARestartKeepsAHaltedCheckpointForClearHalt(t *testing.T) {
+	fixture := newScannerFixture(t, 8, nil)
+	hash1, hash2 := testHash(1), testHash(96)
+	fixture.source.setBlock(emptyBlock(2, hash2, hash1))
+	fixture.source.setHeads(2, hash2)
+	if err := fixture.db.Exec(`UPDATE chain_sync_checkpoints
+		   SET halted_at = clock_timestamp(), halt_reason = 'operator_halt', scanner_stale = true, scanner_lag = NULL
+		 WHERE blockchain_id = ?`, fixture.blockchainID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := fixture.replacementScanner(t, "restarted", fixture.writer)
+	if boundary := provisionSeeingBoundary(t, restarted); boundary.Position != 1 || boundary.BlockHash != hash1 {
+		t.Fatalf("preflight boundary = %+v, want the stored anchor", boundary)
+	}
+	if _, err := restarted.RunOnce(t.Context()); !errors.Is(err, ErrHalted) {
+		t.Fatalf("step on a halted checkpoint = %v, want the halt", err)
+	}
+	if checkpoint := fixture.checkpoint(t); checkpoint.HaltedAt == nil || checkpoint.NextPosition != 2 {
+		t.Fatalf("checkpoint = %+v, want it halted where it stood", checkpoint)
+	}
+
+	if err := fixture.db.Exec(`UPDATE chain_sync_checkpoints SET halted_at = NULL, halt_reason = NULL, last_error = NULL
+		 WHERE blockchain_id = ?`, fixture.blockchainID).Error; err != nil {
+		t.Fatal(err)
+	}
+	requireStep(t, restarted, OutcomeBlock, 2)
+}
+
 // Solana commits an empty slot as a step of its own, so the checkpoint can rest past its last block.
 func TestARestartKeepsACheckpointRestingPastAnEmptyPosition(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)

@@ -42,7 +42,10 @@ func (s *Store) PrepareSignedTransaction(
 		reservation *bitcoinutxo.Reservation
 		signed      SignedTransaction
 	)
-	prepared, err := s.lane.Prepare(ctx, lease, outbound.PrepareOptions{
+	// The lane keys holds and intent by the lease's attempt count, which a refund repeats; the fence never repeats.
+	generation := lease
+	generation.AttemptCount = lease.FencingToken
+	prepared, err := s.lane.Prepare(ctx, generation, outbound.PrepareOptions{
 		// Ledger holds only; the coin reservation stays.
 		ReleasePriorHoldsReason: "resigned_over_the_same_coins",
 		ProviderID:              request.ProviderID,

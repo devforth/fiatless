@@ -306,9 +306,10 @@ type pendingReading struct {
 }
 
 // The confirmation worker's idle tail: Bitcoin's reading from its recorded effects, then every reading not
-// evaluated in the last half minute. An evaluation lands only on the reading it read.
-func EvaluateDue(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, paths Paths) error {
-	if err := recordBitcoinCustody(ctx, db, blockchainID); err != nil {
+// evaluated in the last half minute. An evaluation lands only on the reading it read. reorgDepth is the deepest
+// reorg the network's scanner follows.
+func EvaluateDue(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, paths Paths, reorgDepth uint64) error {
+	if err := recordBitcoinCustody(ctx, db, blockchainID, reorgDepth); err != nil {
 		return err
 	}
 	var readings []pendingReading
@@ -352,9 +353,9 @@ func EvaluateDue(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, paths
 }
 
 // A Bitcoin treasury's walk is complete and every input and output is decoded, so its confirmed effects are its
-// balance: read at the newest confirmed block, which no reorg within the runtime's depth replaces, and below any
-// treasury movement still unconfirmed.
-func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) error {
+// balance: read at the newest block the policy calls confirmed and no reorg the scanner follows can replace, and
+// below any treasury movement still unconfirmed.
+func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, reorgDepth uint64) error {
 	var rows []struct {
 		AssetID   uuid.UUID `gorm:"column:chain_asset_id"`
 		Position  int64     `gorm:"column:position"`
@@ -364,7 +365,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 	if err := db.WithContext(ctx).Raw(`
 		WITH treasury AS (
 		    SELECT meta.blockchain_id, meta.main_wallet AS address, native.id AS asset_id,
-		           checkpoint.next_position - policy.required_confirmation_count AS covered
+		           checkpoint.next_position - GREATEST(policy.required_confirmation_count, ?) AS covered
 		      FROM wallet_meta AS meta
 		      JOIN chain_runtime_identities AS runtime
 		        ON runtime.blockchain_id = meta.blockchain_id AND runtime.namespace = 'bip122'
@@ -413,7 +414,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		  JOIN chain_blocks AS block
 		    ON block.blockchain_id = settled.blockchain_id AND block.position = settled.position
 		   AND block.status = 'canonical'
-		 WHERE settled.position >= 0`, blockchainID).Scan(&rows).Error; err != nil {
+		 WHERE settled.position >= 0`, int64(reorgDepth)+1, blockchainID).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("read the Bitcoin treasury's recorded custody: %w", err)
 	}
 	for _, row := range rows {

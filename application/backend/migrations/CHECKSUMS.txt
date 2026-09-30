@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 71 are
-# repairs on top of it and are already taken (67, 69 and 70 were reserved for
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 74 are
+# repairs on top of it and are already taken (67, 69, 70 and 73 were reserved for
 # parallel lanes and never used; they stay unused, because `migrate up` on a
-# database at 71 would skip them), so the
-# NEXT repair starts at version 72.
+# database already past a version never runs it), so the
+# NEXT repair starts at version 75.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -205,6 +205,10 @@ f2ff7b7fd720d14b584d122ab3078fe015bfa247c615c1866ea4609f7f95ab2c  6_external_api
 76c0ece4a87dbc65c5a405d8aa39b0d88a03b9c30c5bc20767b71f3a9992b0b6  6_external_api_idempotency_webhooks.up.sql
 ce3fcd2a1c13075d3e393f0dc588f04b52729b9a49a38baf59330521e3bf7f03  71_a_bitcoin_payout_resends_its_signed_bytes.down.sql
 0cea09e9e6132c87c4c33ce980fb7c3e84da12bbc24dc601602dfb15a7473bc6  71_a_bitcoin_payout_resends_its_signed_bytes.up.sql
+496a1fda4c7c5c9b41b5d1a9285869d60153c3a2eb732df79829c8148cc10666  72_a_reincluded_sweep_leg_records_its_fee.down.sql
+d9effd2ca9195ad8abfad6b757f150249ab1a0d9190c6ca6f512d0d4aa315e59  72_a_reincluded_sweep_leg_records_its_fee.up.sql
+e342d0add581e337b2ed73fb0a782681d1723d460f65f38fabd02a098f61ca2c  74_a_new_bitcoin_version_refused_on_the_fee_floor_spends_no_attempt.down.sql
+4e064fe43481000df7c9ba6749ba2d5bc4a2c099a816e2fd9e29ed09af220a35  74_a_new_bitcoin_version_refused_on_the_fee_floor_spends_no_attempt.up.sql
 a282bef870ff5343ff042adf8a3b643f616d254bbcba84df629b513eeb68c979  7_operator_audit_task_health_security.down.sql
 14de5ea8f8362b37eb9508ea0cd98456aaaf09adda7ed74be30a9c1e7240f1b0  7_operator_audit_task_health_security.up.sql
 a9944bf92008125acf96459c62cc8f159d299b8031ba6cedca9b4333c94cb7d6  8_functions_triggers_views_constraints_grants.down.sql

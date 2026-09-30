@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -557,7 +558,8 @@ func (s *Scanner[O]) handleReorg(
 	// A rewind signals a fatal halt by error, not by outcome.
 	if err := s.rewind(ctx, lease, heads, ancestor, depth); err != nil {
 		var fatal *fatalReorgError
-		if errors.As(err, &fatal) {
+		// Losing a lock race with a concurrent case resolution is retried by the next step, never a halt.
+		if errors.As(err, &fatal) && !lostLockRace(err) {
 			return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, fatal.reason, fatal)
 		}
 		return Result{}, s.fail(ctx, lease, "reorg_rewind_failed", err)
@@ -1117,3 +1119,9 @@ func (e *fatalReorgError) Error() string {
 }
 
 func (e *fatalReorgError) Unwrap() error { return e.err }
+
+// A deadlock (40P01) or serialization failure (40001): the database rolled the rewind back whole.
+func lostLockRace(err error) bool {
+	var database *pgconn.PgError
+	return errors.As(err, &database) && (database.Code == "40P01" || database.Code == "40001")
+}

@@ -234,9 +234,9 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 
 	seedHaltedCheckpoint(t, ownerDB)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
-	seedLaneHeartbeat(t, runtimeDB, "AlertFixtureLane")
+	scheduler := seedLaneHeartbeat(t, runtimeDB, "AlertFixtureLane")
 
-	rendered, err := newMetricsCollector(runtimeDB).render(context.Background())
+	rendered, err := newMetricsCollector(runtimeDB, scheduler).render(context.Background())
 	if err != nil {
 		t.Fatalf("render metrics: %v", err)
 	}

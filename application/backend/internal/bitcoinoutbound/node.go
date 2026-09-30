@@ -65,7 +65,7 @@ func (n *NodeRPC) SendRaw(ctx context.Context, wire []byte) (SendOutcome, string
 	return SendAccepted, normalizeNodeTxID(txid), nil
 }
 
-// What a payout's send records; a re-send the node answered with any but codeNodeRejected spends no attempt.
+// What a payout's send records; only codeNodeRejected, or no answer to a version its claim signed, spends the attempt.
 const (
 	codeNodeRejected       = "node_rejected"
 	codeSendOutcomeUnknown = "send_outcome_unknown"

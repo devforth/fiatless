@@ -62,7 +62,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	}
 	publicapi.NewRatesHandler(rateStore, a.Config.Rates.Policy(), a.Config.Rates.Enabled).Register(router)
 	// Here, not with the health probes, so the route-policy walk covers it.
-	registerMetricsRoute(router, newMetricsCollector(appDatabase(a)))
+	registerMetricsRoute(router, newMetricsCollector(appDatabase(a), a.Scheduler))
 	// Counting treasury money is an operator's job on mainnet too.
 	publicapi.NewTreasuryHandler(appDatabase(a), chains.CollectPayoutCeilings(a.Chains),
 		confirmationworker.PostingPaths()).Register(router)

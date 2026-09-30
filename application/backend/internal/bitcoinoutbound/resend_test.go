@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Records every wire it is handed and answers as told.
@@ -123,7 +124,8 @@ func TestAnUnansweredResendSpendsNoAttempt(t *testing.T) {
 	}
 }
 
-// A refusal over the node's fee floor or its start is back-pressure, not an answer about the payout's bytes.
+// A refusal over the node's fee floor or its start is back-pressure, not an answer about the payout's bytes: neither
+// the first send nor any re-send spends an attempt.
 func TestAResendTheNodeRefusesOverItsOwnStateSpendsNoAttempt(t *testing.T) {
 	for _, refusal := range []struct {
 		err  error
@@ -140,7 +142,7 @@ func TestAResendTheNodeRefusesOverItsOwnStateSpendsNoAttempt(t *testing.T) {
 			node := &wireNode{outcome: SendRejected, err: refusal.err}
 			f.resendCycles(t, node, 10, 12)
 			if got, want := f.payoutState(t),
-				"queued 1/10 "+refusal.code+" intents=1 holds=2 coin=reserved cases=0"; got != want {
+				"queued 0/10 "+refusal.code+" intents=1 holds=2 coin=reserved cases=0"; got != want {
 				t.Fatalf("after twelve refusals the payout is %s, want %s", got, want)
 			}
 			// About a block, so a payout stuck on its fee never crowds out the payouts behind it.
@@ -151,12 +153,56 @@ func TestAResendTheNodeRefusesOverItsOwnStateSpendsNoAttempt(t *testing.T) {
 			node.outcome, node.err = SendAccepted, nil
 			f.resendCycles(t, node, 10, 1)
 			if got, want := f.payoutState(t),
-				"broadcast 2/10 "+refusal.code+" intents=1 holds=2 coin=reserved cases=0"; got != want {
+				"broadcast 1/10 "+refusal.code+" intents=1 holds=2 coin=reserved cases=0"; got != want {
 				t.Fatalf("once the node took it the payout is %s, want %s", got, want)
 			}
 			if len(node.wires) != 13 || node.sentAgain(node.wires[0]) != 12 {
 				t.Fatalf("the node got %d wires, %d the first again; want 13 and 12",
 					len(node.wires), node.sentAgain(node.wires[0]))
+			}
+		})
+	}
+}
+
+// The estimate rises every cycle and the node's floor stays above it: each claim signs a dearer version the node
+// refuses, none spends an attempt, and the version the node finally takes goes out.
+func TestARisingEstimateUnderTheNodesFloorSpendsNoAttempt(t *testing.T) {
+	for _, refusal := range []struct {
+		err  error
+		code string
+	}{
+		{errors.New("-26: mempool min fee not met, 1000 < 20000"), codeFeeBelowNodeFloor},
+		{&chainbitcoin.RPCError{Code: -28, Message: "Loading block index…"}, sweepNodeNotReady},
+	} {
+		t.Run(refusal.code, func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			node := &wireNode{outcome: SendRejected, err: refusal.err}
+			for rate := int64(10); rate < 22; rate++ {
+				if failures := f.resendCycles(t, node, rate, 1); len(failures) != 0 {
+					t.Fatalf("the cycle at %d sat/vB failed: %v", rate, failures)
+				}
+			}
+			if got, want := f.payoutState(t),
+				"queued 0/10 "+refusal.code+" intents=12 holds=2 coin=reserved cases=0"; got != want {
+				t.Fatalf("after twelve dearer versions the node refused the payout is %s, want %s", got, want)
+			}
+			if got := f.scalar(t, `SELECT (next_attempt_at > clock_timestamp() + interval '5 minutes')::text
+				  FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "true" {
+				t.Fatal("a refused version is signed again before a block could move the fee floor")
+			}
+			node.outcome, node.err = SendAccepted, nil
+			f.resendCycles(t, node, 22, 1)
+			if got, want := f.payoutState(t),
+				"broadcast 1/10 "+refusal.code+" intents=13 holds=2 coin=reserved cases=0"; got != want {
+				t.Fatalf("once the node took the next version the payout is %s, want %s", got, want)
+			}
+			versions := map[string]bool{}
+			for _, wire := range node.wires {
+				versions[string(wire)] = true
+			}
+			if len(node.wires) != 13 || len(versions) != 13 {
+				t.Fatalf("the node got %d wires of %d versions, want 13 of 13", len(node.wires), len(versions))
 			}
 		})
 	}
@@ -193,7 +239,7 @@ func TestAFeeRiseTheHeldCoinsCannotPayResendsTheSignedBytes(t *testing.T) {
 	if failures := f.resendCycles(t, node, 12, 2); len(failures) != 0 {
 		t.Fatalf("cycles failed: %v", failures)
 	}
-	if got := f.payoutState(t); got != "broadcast 2/10 fee_below_node_floor intents=1 holds=2 coin=reserved cases=0" {
+	if got := f.payoutState(t); got != "broadcast 1/10 fee_below_node_floor intents=1 holds=2 coin=reserved cases=0" {
 		t.Fatalf("payout = %s, want its signed bytes sent again", got)
 	}
 	if len(node.wires) != 2 || node.sentAgain(node.wires[0]) != 1 {
@@ -304,15 +350,53 @@ func TestARecoveredResendSendsTheSameBytes(t *testing.T) {
 	}
 }
 
-// A nil code clears last_error, as ck_withdrawals_error requires of a NULL one.
-func (f *outboundFixture) requeueWithRefund(fence int64, code any) error {
-	return f.db.Exec(`
-		UPDATE withdrawals
-		   SET status = 'queued', next_attempt_at = clock_timestamp(), attempt_count = attempt_count - 1,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_error = ?::text, last_error_at = CASE WHEN ?::text IS NULL THEN NULL ELSE clock_timestamp() END,
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND lease_fencing_token = ?`, code, code, f.withdrawalID, fence).Error
+// The lane's refund, as the role the lane runs as. A nil code clears last_error, as ck_withdrawals_error requires.
+func (f *outboundFixture) requeueWithRefund(t *testing.T, fence int64, code any) (err error) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		err = runtime.Exec(`
+			UPDATE withdrawals
+			   SET status = 'queued', next_attempt_at = clock_timestamp(), attempt_count = attempt_count - 1,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       last_error = ?::text, last_error_at = CASE WHEN ?::text IS NULL THEN NULL ELSE clock_timestamp() END,
+			       updated_at = clock_timestamp()
+			 WHERE id = ? AND lease_fencing_token = ?`, code, code, f.withdrawalID, fence).Error
+	})
+	return err
+}
+
+// Requeues the claim as a spent attempt.
+func (f *outboundFixture) requeueSpent(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(),
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+		 WHERE id = ?`, f.withdrawalID)
+}
+
+// Signs a version dearer than every one before it under the claim, and records the node's answer to its send.
+func (f *outboundFixture) signAnswered(t *testing.T, claim *Execution, rate int64, status, code string) {
+	t.Helper()
+	request := f.request()
+	request.FeeRateSatPerVByte = rate
+	signed, err := f.store.PrepareSignedTransaction(context.Background(), claim.Lease, f.signer, request)
+	if err != nil {
+		t.Fatalf("sign at %d sat/vB: %v", rate, err)
+	}
+	f.recordAttempt(t, signed.BroadcastAttemptID, status, code)
+}
+
+// Opens a re-send of the dearest version under the claim, and records the node's answer to it; "" leaves it open.
+func (f *outboundFixture) resendAnswered(t *testing.T, claim *Execution, status, code string) uuid.UUID {
+	t.Helper()
+	resend, err := f.store.PrepareResend(context.Background(), claim.Lease, "bitcoin-core")
+	if err != nil {
+		t.Fatalf("open the re-send: %v", err)
+	}
+	if status != "" {
+		f.recordAttempt(t, resend.BroadcastAttemptID, status, code)
+	}
+	return resend.BroadcastAttemptID
 }
 
 func (f *outboundFixture) recordAttempt(t *testing.T, attemptID uuid.UUID, status, code string) {
@@ -323,51 +407,81 @@ func (f *outboundFixture) recordAttempt(t *testing.T, attemptID uuid.UUID, statu
 		 WHERE id = ?`, status, code, attemptID)
 }
 
-// The schema refunds a claim only for the answer its own re-send recorded, and never a claim that signed.
-func TestTheSchemaRefundsOnlyAResendsRecordedBackPressure(t *testing.T) {
+// The schema refunds a claim only for the back-pressure its own send recorded: the node's floor or start, whichever
+// Bitcoin version the send carried, or no answer to bytes an earlier claim signed.
+func TestTheSchemaRefundsOnlyTheBackPressureAClaimsOwnSendRecorded(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	const refused = "withdrawal attempt count may change only on a fenced signing claim or a no-send refund"
-	ctx := context.Background()
 
-	signing := f.claim(t)
-	signed, err := f.store.PrepareSignedTransaction(ctx, signing.Lease, f.signer, f.request())
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
+	unanswered := f.claim(t)
+	f.signAnswered(t, unanswered, 10, "ambiguous", codeSendOutcomeUnknown)
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, unanswered.Lease.FencingToken, codeSendOutcomeUnknown),
+		"23514", refused, "refund a claim whose own version went unanswered")
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, unanswered.Lease.FencingToken, codeFeeBelowNodeFloor),
+		"23514", refused, "refund a claim under an answer its send did not record")
+	f.requeueSpent(t)
+
+	bytesRefused := f.claim(t)
+	f.signAnswered(t, bytesRefused, 20, "rejected", codeNodeRejected)
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, bytesRefused.Lease.FencingToken, codeNodeRejected),
+		"23514", refused, "refund a claim whose own version the node refused")
+	f.requeueSpent(t)
+
+	floored := f.claim(t)
+	f.signAnswered(t, floored, 30, "rejected", codeFeeBelowNodeFloor)
+	if err := f.requeueWithRefund(t, floored.Lease.FencingToken, codeFeeBelowNodeFloor); err != nil {
+		t.Fatalf("refund a claim whose own version the node refused on its floor: %v", err)
 	}
-	f.recordAttempt(t, signed.BroadcastAttemptID, "ambiguous", codeSendOutcomeUnknown)
-	testutil.RequireRefusal(t, f.requeueWithRefund(signing.Lease.FencingToken, codeSendOutcomeUnknown),
-		"23514", refused, "refund a claim that signed")
-	mustExec(t, f.db, `
-		UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
-		 WHERE id = ?`, f.withdrawalID)
+	f.retryDue(t)
+	starting := f.claim(t)
+	f.resendAnswered(t, starting, "rejected", sweepNodeNotReady)
+	if err := f.requeueWithRefund(t, starting.Lease.FencingToken, sweepNodeNotReady); err != nil {
+		t.Fatalf("refund a re-send the node refused while it started: %v", err)
+	}
 
+	f.retryDue(t)
 	resending := f.claim(t)
-	resend, err := f.store.PrepareResend(ctx, resending.Lease, "bitcoin-core")
-	if err != nil {
-		t.Fatalf("open the re-send: %v", err)
-	}
-	testutil.RequireRefusal(t, f.requeueWithRefund(resending.Lease.FencingToken, codeSendOutcomeUnknown),
+	resend := f.resendAnswered(t, resending, "", "")
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, resending.Lease.FencingToken, codeSendOutcomeUnknown),
 		"23514", refused, "refund a re-send with no recorded answer")
-	f.recordAttempt(t, resend.BroadcastAttemptID, "ambiguous", codeSendOutcomeUnknown)
-	testutil.RequireRefusal(t, f.requeueWithRefund(resending.Lease.FencingToken, codeFeeBelowNodeFloor),
+	f.recordAttempt(t, resend, "ambiguous", codeSendOutcomeUnknown)
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, resending.Lease.FencingToken, codeFeeBelowNodeFloor),
 		"23514", refused, "refund a re-send under another answer")
-	testutil.RequireRefusal(t, f.requeueWithRefund(resending.Lease.FencingToken, nil),
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, resending.Lease.FencingToken, nil),
 		"23514", refused, "refund a re-send with no code")
-	if err := f.requeueWithRefund(resending.Lease.FencingToken, codeSendOutcomeUnknown); err != nil {
+	if err := f.requeueWithRefund(t, resending.Lease.FencingToken, codeSendOutcomeUnknown); err != nil {
 		t.Fatalf("refund the re-send the node did not answer: %v", err)
 	}
 
 	f.retryDue(t)
 	refusing := f.claim(t)
-	refusal, err := f.store.PrepareResend(ctx, refusing.Lease, "bitcoin-core")
-	if err != nil {
-		t.Fatalf("open the second re-send: %v", err)
-	}
-	f.recordAttempt(t, refusal.BroadcastAttemptID, "rejected", codeNodeRejected)
-	testutil.RequireRefusal(t, f.requeueWithRefund(refusing.Lease.FencingToken, codeNodeRejected),
+	f.resendAnswered(t, refusing, "rejected", codeNodeRejected)
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, refusing.Lease.FencingToken, codeNodeRejected),
 		"23514", refused, "refund a re-send the node refused")
+	f.requeueSpent(t)
+
+	// Only Bitcoin keys a version by its claim's fence, so another family's refused send spends its attempt.
+	foreign := f.claim(t)
+	intentID, attemptID := uuid.New(), uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO signed_transaction_intents (
+			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
+			protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
+			serializer, signer_key_reference, signer_key_version, signed_by, signed_at
+		) VALUES (?, ?, ?, ?, 99, ?, 'tron', '{}'::jsonb, 'tron-fixture-hash', '\x01'::bytea,
+			sha256('\x01'::bytea), 'tron-protobuf-v1', 'fixture', 'fixture', ?, clock_timestamp())`,
+		intentID, f.withdrawalID, f.blockchainID, f.assetID, foreign.Lease.FencingToken, foreign.Lease.Owner)
+	mustExec(t, f.db, `
+		INSERT INTO outbound_broadcast_attempts (
+			id, attempt_token, signed_transaction_intent_id, withdrawal_id, blockchain_id,
+			withdrawal_fencing_token, attempt_number, provider, status, safe_context, worker_id, started_at
+		) VALUES (?, ?, ?, ?, ?, ?, 1, 'fixture', 'started', '{}'::jsonb, ?, clock_timestamp())`,
+		attemptID, uuid.New(), intentID, f.withdrawalID, f.blockchainID,
+		foreign.Lease.FencingToken, foreign.Lease.Owner)
+	f.recordAttempt(t, attemptID, "rejected", codeFeeBelowNodeFloor)
+	testutil.RequireRefusal(t, f.requeueWithRefund(t, foreign.Lease.FencingToken, codeFeeBelowNodeFloor),
+		"23514", refused, "refund another family's send refused on the node's floor")
 }
 
 // Only Bitcoin's versions spend one set of coins; any other intent is sent under the claim that signed it.
