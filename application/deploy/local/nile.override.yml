@@ -44,6 +44,9 @@ services:
       # Add EVM Chain dialog with slip44 60, then admitted at the next restart.
       BSC_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
       BSC_NODE_URL: "https://data-seed-prebsc-1-s1.bnbchain.org:8545"
+      # 25 RPS reads ~8 BSC blocks/s (3.6x the 0.45 s block rate); the data seed
+      # allows ~33 requests/s per IP.
+      BSC_RPS: "25"
       EVM_DYNAMIC_SIGNER_PROFILES_JSON: '[{"id":"testnet-evm-signer","environment":"testnet","mnemonic_env":"ETHEREUM_WALLET_MNEMONIC"}]'
       EVM_DYNAMIC_NODE_PROFILES_JSON: '[{"id":"base-sepolia-node","environment":"testnet","chain_id":84532,"provider":"approved-rpc","rpc_url_env":"BASE_SEPOLIA_RPC_URL","rps":10},{"id":"op-sepolia-node","environment":"testnet","chain_id":11155420,"provider":"approved-rpc","rpc_url_env":"OP_SEPOLIA_RPC_URL","rps":10}]'
       EVM_DYNAMIC_INDEXER_PROFILES_JSON: '[{"id":"etherscan-v2-testnet","environment":"testnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"ETHERSCAN_API_KEY","rps":2}]'
