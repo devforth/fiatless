@@ -24,9 +24,10 @@ type PrefetchSource[O any] struct {
 }
 
 type prefetchResult[O any] struct {
-	block BlockEnvelope[O]
-	err   error
-	done  chan struct{}
+	block  BlockEnvelope[O]
+	err    error
+	done   chan struct{}
+	cancel context.CancelFunc
 }
 
 // depth <= 0 disables the prefetch.
@@ -67,6 +68,13 @@ func (p *PrefetchSource[O]) Block(ctx context.Context, position uint64) (BlockEn
 		case <-pending.done:
 			block, err = pending.block, pending.err
 		case <-ctx.Done():
+			// Abandoned, never awaited again: a hung prefetch must not hold the line past this step.
+			p.mu.Lock()
+			if p.inFlight[position] == pending {
+				delete(p.inFlight, position)
+			}
+			p.mu.Unlock()
+			pending.cancel()
 			return BlockEnvelope[O]{}, ctx.Err()
 		}
 	}
@@ -86,8 +94,9 @@ func (p *PrefetchSource[O]) Block(ctx context.Context, position uint64) (BlockEn
 }
 
 func (p *PrefetchSource[O]) scheduleLocked(ctx context.Context, served uint64) {
-	for position := range p.inFlight {
+	for position, stale := range p.inFlight {
 		if position <= served {
+			stale.cancel()
 			delete(p.inFlight, position)
 		}
 	}
@@ -103,12 +112,14 @@ func (p *PrefetchSource[O]) scheduleLocked(ctx context.Context, served uint64) {
 		if _, already := p.inFlight[position]; already {
 			continue
 		}
-		result := &prefetchResult[O]{done: make(chan struct{})}
+		fetch, cancel := context.WithCancel(p.generation)
+		result := &prefetchResult[O]{done: make(chan struct{}), cancel: cancel}
 		p.inFlight[position] = result
-		go func(generation context.Context, position uint64) {
-			result.block, result.err = p.inner.Block(generation, position)
+		go func(position uint64) {
+			defer cancel()
+			result.block, result.err = p.inner.Block(fetch, position)
 			close(result.done)
-		}(p.generation, position)
+		}(position)
 	}
 }
 

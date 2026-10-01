@@ -65,6 +65,8 @@ type RPCSourceConfig struct {
 	Logger          *slog.Logger
 	// DetectOPStack's answer: a receipt without l1Fee is refused, never read as free.
 	OPStack bool
+	// Mainnet: a block with transactions is never committed without its traces.
+	RequireTraces bool
 }
 
 type RPCSource struct {
@@ -76,6 +78,7 @@ type RPCSource struct {
 	logger              *slog.Logger
 	headsMemoWindow     time.Duration
 	opStack             bool
+	requireTraces       bool
 
 	headsMu   sync.Mutex
 	heads     scan.Heads
@@ -114,6 +117,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		logger:              logger,
 		headsMemoWindow:     config.HeadsMemoWindow,
 		opStack:             config.OPStack,
+		requireTraces:       config.RequireTraces,
 	}, nil
 }
 

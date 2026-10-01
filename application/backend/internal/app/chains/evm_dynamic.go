@@ -42,6 +42,7 @@ type dynamicEVMRuntime struct {
 	allowPrivate   bool
 	nativeDecimals int
 	slip44         uint32
+	prefetchDepth  int
 	signer         resolvedDynamicSigner
 	indexer        evmIndexerMeta
 }
@@ -148,6 +149,7 @@ func (c *evmChain) admitDynamic(ctx context.Context, d Deps, spec dynamicEVMRunt
 		provider:       spec.provider,
 		nativeDecimals: spec.nativeDecimals,
 		slip44:         spec.slip44,
+		prefetchDepth:  spec.prefetchDepth,
 	}
 	c.dynamicSweepResolver[spec.chainID] = sweepResolver
 	return nil
@@ -421,6 +423,7 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 		blockchainID: blockchain.ID, chainID: meta.ChainID, provider: resolved.Node.Provider,
 		rpcURL: resolved.Node.RPCURL, rps: resolved.Node.RPS, nativeDecimals: meta.NativeDecimals,
 		allowPrivate: resolved.Node.AllowPrivate, slip44: meta.Slip44,
+		prefetchDepth: resolved.Node.ScannerPrefetchDepth,
 		signer: resolvedDynamicSigner{
 			id: resolved.Signer.ID, mnemonic: resolved.Signer.Mnemonic, passphrase: resolved.Signer.Passphrase,
 		},

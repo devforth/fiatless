@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/applog"
+	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/chainsync/evm/provisioning"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
@@ -50,12 +51,15 @@ type evmConfig struct {
 	EthereumPassphrase string  `env:"ETHEREUM_WALLET_PASSPHRASE"`
 	EthereumNodeUrl    string  `env:"ETHEREUM_NODE_URL"`
 	EthereumRPS        float64 `env:"ETHEREUM_RPS, default=10"`
-	EtherscanAPIKey    string  `env:"ETHERSCAN_API_KEY"`
+	// Blocks the live scanner reads ahead; unset keeps the schedule's depth.
+	EthereumScannerPrefetchDepth int    `env:"ETHEREUM_SCANNER_PREFETCH_DEPTH"`
+	EtherscanAPIKey              string `env:"ETHERSCAN_API_KEY"`
 
-	BSCMnemonic   string  `env:"BSC_WALLET_MNEMONIC"`
-	BSCPassphrase string  `env:"BSC_WALLET_PASSPHRASE"`
-	BSCNodeUrl    string  `env:"BSC_NODE_URL"`
-	BSCRPS        float64 `env:"BSC_RPS, default=10"`
+	BSCMnemonic             string  `env:"BSC_WALLET_MNEMONIC"`
+	BSCPassphrase           string  `env:"BSC_WALLET_PASSPHRASE"`
+	BSCNodeUrl              string  `env:"BSC_NODE_URL"`
+	BSCRPS                  float64 `env:"BSC_RPS, default=10"`
+	BSCScannerPrefetchDepth int     `env:"BSC_SCANNER_PREFETCH_DEPTH"`
 
 	EtherscanBaseURL string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
 	EtherscanRPS     float64 `env:"ETHERSCAN_RPS, default=2"`
@@ -113,6 +117,33 @@ type evmChain struct {
 func (c *evmChain) Name() string { return "EVM (Ethereum/BSC)" }
 
 func (c *evmChain) NetworkFailures() []error { return c.networkFailures }
+
+// Asked on every /readyz: the trace method is learned at startup or at the first block with transactions.
+func (c *evmChain) CoverageGaps() []string {
+	if c.bundle == nil {
+		return nil
+	}
+	traceless := c.bundle.TracelessNetworks()
+	if len(traceless) == 0 {
+		return nil
+	}
+	chainIDs := make(map[uuid.UUID]int64, len(traceless))
+	for chainID, manager := range c.registry.GetEVMManagers() {
+		chainIDs[manager.GetBlockchainID()] = chainID
+	}
+	consequence := "native value sent from contracts is not credited"
+	if c.cfg.Mode == config.ModeMainnet {
+		consequence = "its scanner credits nothing (" + chainevm.NodeNoTraceMethod + ")"
+	}
+	gaps := make([]string, 0, len(traceless))
+	for _, networkID := range traceless {
+		gaps = append(gaps, fmt.Sprintf(
+			"network eip155:%d answers neither debug_traceBlockByNumber nor trace_block: %s",
+			chainIDs[networkID], consequence))
+	}
+	sort.Strings(gaps)
+	return gaps
+}
 
 func (c *evmChain) Config() any { return &c.cfg }
 
@@ -808,6 +839,8 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			Node:             node,
 			History:          history,
 			TerminalVerifier: verifier,
+			PrefetchDepth:    c.scannerPrefetchDepth(chainID),
+			RequireTraces:    c.cfg.Mode == config.ModeMainnet,
 		})
 	}
 	if len(networks) == 0 {
@@ -848,6 +881,20 @@ func (c *evmChain) canonicalProviderName(chainID int64) string {
 		}
 	}
 	return "evm-" + strconv.FormatInt(chainID, 10)
+}
+
+// Dynamic chain IDs never collide with the built-ins (IsReservedBuiltinEVMChainID).
+func (c *evmChain) scannerPrefetchDepth(chainID int64) int {
+	if dynamic, ok := c.dynamicRuntime[chainID]; ok {
+		return dynamic.prefetchDepth
+	}
+	switch chainID {
+	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
+		return c.cfg.EthereumScannerPrefetchDepth
+	case getBSCChainID(models.BSCMainnet), getBSCChainID(models.BSCTestnet):
+		return c.cfg.BSCScannerPrefetchDepth
+	}
+	return 0
 }
 
 func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, error) {
@@ -1052,6 +1099,7 @@ var (
 	_ LiveRevisionProvider           = (*evmChain)(nil)
 	_ TokenDescriberProvider         = (*evmChain)(nil)
 	_ NetworkFailureReporter         = (*evmChain)(nil)
+	_ CoverageGapReporter            = (*evmChain)(nil)
 )
 
 // One worker drives every EVM network, so "sweep now" on one of them ticks them all.

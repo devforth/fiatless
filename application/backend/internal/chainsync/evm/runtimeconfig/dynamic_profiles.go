@@ -52,6 +52,8 @@ type DynamicNodeProfileConfig struct {
 	Provider    string  `json:"provider"`
 	RPCURLEnv   string  `json:"rpc_url_env"`
 	RPS         float64 `json:"rps"`
+	// Optional; zero keeps the schedule's depth.
+	ScannerPrefetchDepth int `json:"scanner_prefetch_depth"`
 }
 
 type DynamicIndexerProfileConfig struct {
@@ -70,12 +72,13 @@ type ResolvedDynamicSignerProfile struct {
 }
 
 type ResolvedDynamicNodeProfile struct {
-	ID           string
-	ChainID      int64
-	Provider     string
-	RPCURL       string
-	RPS          float64
-	AllowPrivate bool
+	ID                   string
+	ChainID              int64
+	Provider             string
+	RPCURL               string
+	RPS                  float64
+	AllowPrivate         bool
+	ScannerPrefetchDepth int
 }
 
 type ResolvedDynamicIndexerProfile struct {
@@ -134,8 +137,9 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 		if !ValidDynamicProfileName(profile.ID) ||
 			!validDynamicEnvironment(profile.Environment) || profile.ChainID <= 0 ||
 			!ValidDynamicProfileName(profile.Provider) ||
-			!ValidDynamicEnvName(profile.RPCURLEnv) || !ValidDynamicRPS(profile.RPS) {
-			return nil, errors.New("EVM dynamic node profile catalog contains invalid identity, provider, environment reference, or RPS")
+			!ValidDynamicEnvName(profile.RPCURLEnv) || !ValidDynamicRPS(profile.RPS) ||
+			profile.ScannerPrefetchDepth < 0 || profile.ScannerPrefetchDepth > MaximumLivePrefetchDepth {
+			return nil, errors.New("EVM dynamic node profile catalog contains invalid identity, provider, environment reference, RPS, or scanner prefetch depth")
 		}
 		if _, duplicate := catalog.nodes[profile.ID]; duplicate {
 			return nil, fmt.Errorf("EVM dynamic node profile %q is duplicated", profile.ID)
@@ -217,6 +221,7 @@ func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signe
 		Node: ResolvedDynamicNodeProfile{
 			ID: node.ID, ChainID: node.ChainID, Provider: node.Provider,
 			RPCURL: rpcURL, RPS: node.RPS, AllowPrivate: c.allowPrivate,
+			ScannerPrefetchDepth: node.ScannerPrefetchDepth,
 		},
 		Indexer: ResolvedDynamicIndexerProfile{
 			ID: indexer.ID, Provider: indexer.Provider, BaseURL: indexer.BaseURL,

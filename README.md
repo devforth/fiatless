@@ -172,6 +172,10 @@ EVM_DYNAMIC_NODE_PROFILES_JSON='[{"id":"base-node","environment":"mainnet","chai
 EVM_DYNAMIC_INDEXER_PROFILES_JSON='[{"id":"base-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"BASE_EVM_INDEXER_API_KEY","rps":2}]'
 ```
 
+A node profile may also set `scanner_prefetch_depth` (0..64, unset keeps 8),
+the blocks its live scanner reads ahead; the node requirements per network are
+in [the provisioning runbook](docs/runbooks/canonical-evm-runtime-provisioning.md#5a-node-requirements-and-scanner-throughput).
+
 Each node identity preflight is bounded by a fixed 15s admission timeout. Each
 active dynamic row is admitted on its own: one whose node fails its preflight,
 or whose signer binding, wallet namespace or native decimals disagree, leaves

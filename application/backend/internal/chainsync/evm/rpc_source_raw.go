@@ -290,7 +290,8 @@ func unsupportedPhrase(message string) bool {
 // Only "does not offer" may switch a capability off, never a failure to answer. The restricted
 // transport drops the body, so a 400 with a body is classified only through the plain client.
 func isUnsupportedMethod(err error) bool {
-	if err == nil {
+	// "historical state not available" is pruned state, not a missing method.
+	if err == nil || missingState(err) {
 		return false
 	}
 	var rpcErr gethrpc.Error

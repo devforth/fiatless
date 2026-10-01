@@ -3,10 +3,13 @@ package evm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"fiatless/internal/chainsync/scan"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -58,18 +61,60 @@ type parityTrace struct {
 	TransactionPosition *uint64      `json:"transactionPosition"`
 }
 
+// Scanner failure reasons for a node that cannot trace a block; each retries the block, never skips it.
+const (
+	// Past a full node's state window (~128 blocks) every trace fails until the node keeps more state.
+	NodeStateUnavailable = "evm_node_state_unavailable"
+	// Only where RPCSourceConfig.RequireTraces holds (mainnet); elsewhere such a node credits without traces.
+	NodeNoTraceMethod = "evm_node_no_trace_method"
+)
+
+var ErrNoTraceMethod = errors.New("the node answers neither debug_traceBlockByNumber nor trace_block")
+
+// Collected from real nodes on 2026-09-30, plus geth's path-scheme wording, which also says "not available".
+var missingStatePhrases = []string{
+	"missing trie node",        // geth hash scheme, bsc
+	"historical state",         // geth: "historical state not available in path scheme yet", "required historical state unavailable"
+	"is pruned",                // reth: "state at block #N is pruned"
+	"unknown state",            // drpc: "Unknown state. First available state is 1"
+	"archive requests require", // publicnode: "Archive requests require a personal token"
+}
+
+func missingState(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	for _, phrase := range missingStatePhrases {
+		if strings.Contains(message, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func namedTraceError(err error) error {
+	if missingState(err) {
+		return &scan.ReadFailure{Reason: NodeStateUnavailable, Err: err}
+	}
+	return err
+}
+
 // Once a trace method answered, its later failures are errors, or crediting depends on latency.
 func (s *RPCSource) blockInternalTransfers(
 	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
 ) ([][]InternalTransfer, error) {
-	raw, ok := s.rpc.(RawRPC)
 	// No transactions, no internal transfers; some nodes hang tracing such a block.
-	if !ok || len(block.transactions) == 0 {
+	if len(block.transactions) == 0 {
 		return nil, nil
+	}
+	raw, ok := s.rpc.(RawRPC)
+	if !ok {
+		return nil, s.withoutTraces()
 	}
 	switch mode := s.currentTraceMode(); mode {
 	case traceModeNone:
-		return nil, nil
+		return nil, s.withoutTraces()
 	case traceModeUnknown:
 		transfers, callTracerErr := s.traceBlock(ctx, raw, traceModeCallTracer, position, block, receipts)
 		if callTracerErr == nil {
@@ -77,7 +122,7 @@ func (s *RPCSource) blockInternalTransfers(
 			return transfers, nil
 		}
 		if !isUnsupportedMethod(callTracerErr) {
-			return nil, callTracerErr
+			return nil, namedTraceError(callTracerErr)
 		}
 		transfers, parityErr := s.traceBlock(ctx, raw, traceModeParity, position, block, receipts)
 		if parityErr == nil {
@@ -85,13 +130,72 @@ func (s *RPCSource) blockInternalTransfers(
 			return transfers, nil
 		}
 		if !isUnsupportedMethod(parityErr) {
-			return nil, parityErr
+			return nil, namedTraceError(parityErr)
 		}
 		s.disableTraces(callTracerErr, parityErr)
-		return nil, nil
+		return nil, s.withoutTraces()
 	default:
-		return s.traceBlock(ctx, raw, mode, position, block, receipts)
+		transfers, err := s.traceBlock(ctx, raw, mode, position, block, receipts)
+		return transfers, namedTraceError(err)
 	}
+}
+
+func (s *RPCSource) withoutTraces() error {
+	if s.requireTraces {
+		return &scan.ReadFailure{Reason: NodeNoTraceMethod, Err: ErrNoTraceMethod}
+	}
+	return nil
+}
+
+// The startup form of withoutTraces: such a network is left out, not composed to fail every block.
+func (s *RPCSource) RefusesToRunWithoutTraces() bool {
+	return s.requireTraces && s.TracesUnavailable()
+}
+
+// On a block the node surely holds state for; an answer other than "unsupported" leaves the
+// question to the first block with transactions.
+func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
+	raw, ok := s.rpc.(RawRPC)
+	if !ok {
+		s.disableTraces(errors.New("no raw JSON-RPC client"), errors.New("no raw JSON-RPC client"))
+		return
+	}
+	if s.currentTraceMode() != traceModeUnknown {
+		return
+	}
+	probe := func(method string, args ...any) error {
+		var payload json.RawMessage
+		if err := raw.CallContext(ctx, &payload, method, args...); err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		var entries []json.RawMessage
+		if err := decodeResult(payload, &entries); err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		return nil
+	}
+	block := hexutil.EncodeUint64(position)
+	callTracerErr := probe("debug_traceBlockByNumber", block, map[string]any{"tracer": "callTracer"})
+	if callTracerErr == nil {
+		s.setTraceMode(traceModeCallTracer)
+		return
+	}
+	if !isUnsupportedMethod(callTracerErr) {
+		return
+	}
+	parityErr := probe("trace_block", block)
+	if parityErr == nil {
+		s.setTraceMode(traceModeParity)
+		return
+	}
+	if isUnsupportedMethod(parityErr) {
+		s.disableTraces(callTracerErr, parityErr)
+	}
+}
+
+// A node that answers no trace method: native value sent from contracts is not credited.
+func (s *RPCSource) TracesUnavailable() bool {
+	return s.currentTraceMode() == traceModeNone
 }
 
 func (s *RPCSource) currentTraceMode() traceMode {

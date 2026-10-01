@@ -29,6 +29,9 @@ import (
 )
 
 const (
+	// Bounds a node that hangs tracing an empty head block; no answer leaves it to the first traced block.
+	traceProbeTimeout = 10 * time.Second
+
 	defaultMaxReorgDepth      = 128
 	defaultHistoryMaxAttempts = 10
 	defaultEnrollmentLimit    = 100
@@ -50,6 +53,10 @@ type Network struct {
 	Node             Node
 	History          historyevm.Client
 	TerminalVerifier historyevm.TerminalVerifier
+	// Blocks read ahead of the scanner; zero takes the schedule's depth.
+	PrefetchDepth int
+	// Mainnet: a node that answers no trace method leaves the network out rather than credit without traces.
+	RequireTraces bool
 }
 
 type Config struct {
@@ -72,6 +79,7 @@ type networkRuntime struct {
 	terminalVerifier  historyevm.TerminalVerifier
 	scanner           *scan.Scanner[chainevm.Observation]
 	watchdog          *checkpointhealth.Watchdog
+	source            *chainevm.RPCSource
 }
 
 type Bundle struct {
@@ -157,12 +165,21 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			RequireSafeTag:      snapshot.Policy.RequireSafeTag(),
 			RequireFinalizedTag: snapshot.Policy.RequireFinalizedTag(),
 			OPStack:             opStack,
+			RequireTraces:       network.RequireTraces,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s node source: %v", ErrInvalidConfiguration, network.BlockchainID, err)
 		}
-		if _, err := source.Heads(ctx); err != nil {
+		heads, err := source.Heads(ctx)
+		if err != nil {
 			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s finality-tag preflight: %v", ErrInvalidConfiguration, network.BlockchainID, err))
+		}
+		probeCtx, cancelProbe := context.WithTimeout(ctx, traceProbeTimeout)
+		source.ProbeTraces(probeCtx, heads.Observed.Position)
+		cancelProbe()
+		if source.RefusesToRunWithoutTraces() {
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s: %s: %v",
+				ErrInvalidConfiguration, network.BlockchainID, chainevm.NodeNoTraceMethod, chainevm.ErrNoTraceMethod))
 		}
 		prepared = append(prepared, preparedNetwork{configured: network, snapshot: snapshot, source: source})
 	}
@@ -202,8 +219,12 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			return nil, fmt.Errorf("%w: network %s decoder: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
 		var source scan.Source[chainevm.Observation] = network.source
-		if resolved.Schedule.LivePrefetchDepth > 0 {
-			source = scan.NewPrefetchSource[chainevm.Observation](source, resolved.Schedule.LivePrefetchDepth)
+		prefetchDepth := network.configured.PrefetchDepth
+		if prefetchDepth == 0 {
+			prefetchDepth = resolved.Schedule.LivePrefetchDepth
+		}
+		if prefetchDepth > 0 {
+			source = scan.NewPrefetchSource[chainevm.Observation](source, prefetchDepth)
 		}
 		scanner, err := scan.NewScanner[chainevm.Observation](db, source, decoder, writer, scan.Config{
 			Stream:            chainevm.Stream,
@@ -216,6 +237,8 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			MaxReorgDepth:     resolved.MaxReorgDepth,
 			ReorgProjector:    processor,
 			AddressMode:       canonical.AddressCaseInsensitive,
+			// Behind the head, a head read per block cost a quarter of the node budget and a round trip per step.
+			HeadsReuse: chainevm.DefaultHeadsMemoWindow,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s scanner: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
@@ -258,7 +281,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			id: network.configured.BlockchainID, chainID: network.configured.ChainID,
 			allowlistRevision: network.snapshot.Assets.Revision,
 			node:              network.configured.Node, terminalVerifier: network.configured.TerminalVerifier,
-			scanner: scanner, watchdog: watchdog, opStack: network.source.OPStack(),
+			scanner: scanner, watchdog: watchdog, opStack: network.source.OPStack(), source: network.source,
 		})
 		networkIDs = append(networkIDs, network.configured.BlockchainID)
 	}
@@ -397,6 +420,20 @@ func (b *Bundle) NetworkIDs() []uuid.UUID {
 	return append([]uuid.UUID(nil), b.networkIDs...)
 }
 
+// Their nodes answer no trace method, so native value sent from contracts is not credited there.
+func (b *Bundle) TracelessNetworks() []uuid.UUID {
+	if b == nil {
+		return nil
+	}
+	var traceless []uuid.UUID
+	for _, network := range b.networks {
+		if network.source.TracesUnavailable() {
+			traceless = append(traceless, network.id)
+		}
+	}
+	return traceless
+}
+
 // The networks whose GasPriceOracle predeploy has code: their senders also pay an L1 data fee.
 func (b *Bundle) OPStackNetworks() map[uuid.UUID]bool {
 	if b == nil {
@@ -438,13 +475,17 @@ func (b *Bundle) Tasks() []tasks.Task {
 	for _, configured := range b.networks {
 		network := configured
 		liveCycle := b.schedule.ScannerPollInterval
+		// The poll delay is for a scanner at the head; one stopped by its budget drains again at once.
+		var behind atomic.Bool
 		out = append(out, tasks.Task{
 			Name:    "canonical-evm-live-" + network.id.String(),
 			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
-				_, err := scan.Drain(ctx, network.scanner, b.schedule.LiveDrainMaxSteps)
+				result, err := scan.Drain(ctx, network.scanner, b.schedule.LiveDrainMaxSteps)
+				behind.Store(err == nil && result.StoppedShort())
 				return err
 			},
+			Again: behind.Load,
 		})
 		confirmationCycle := b.schedule.ConfirmationPollInterval
 		out = append(out, tasks.Task{
@@ -546,6 +587,10 @@ func validateNetwork(network Network) error {
 	}
 	if network.TerminalVerifier.Name() == "" {
 		return fmt.Errorf("%w: network %s terminal verifier has no name", ErrInvalidConfiguration, network.BlockchainID)
+	}
+	if network.PrefetchDepth < 0 || network.PrefetchDepth > runtimeconfig.MaximumLivePrefetchDepth {
+		return fmt.Errorf("%w: network %s scanner prefetch depth must be 0..%d",
+			ErrInvalidConfiguration, network.BlockchainID, runtimeconfig.MaximumLivePrefetchDepth)
 	}
 	if _, byHash := network.Node.(chainevm.TransactionRPC); !byHash {
 		return fmt.Errorf(

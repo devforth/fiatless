@@ -139,6 +139,11 @@ below in your own sign-off record. At minimum:
   approved value equals a code default; the scanner/watchdog/confirmation
   schedule, the checkpoint age and the history worker timings are fixed in
   code and need no recording;
+- record each network's node rate (`ETHEREUM_RPS`, `BSC_RPS`, a node profile's
+  `rps`) and, where set, its scanner prefetch depth
+  (`ETHEREUM_SCANNER_PREFETCH_DEPTH`, `BSC_SCANNER_PREFETCH_DEPTH`, a node
+  profile's `scanner_prefetch_depth`; unset keeps 8, allowed 0..64, and a value
+  outside that leaves the network out). Size both with section 5A;
 - keep `HISTORY_BACKFILL_WORKER_ENABLED=true`; canonical configuration rejects
   a disabled worker;
 - treat `EVM_CANONICAL_CONFIRMATIONS` only as a non-mainnet seeding input. It
@@ -699,6 +704,110 @@ there, but every deposit wallet's history then fails as
 `history_evm_terminal_coverage_unprovable`, so none is ever certified or swept.
 Setting either value is configuration, not approval, and testnet use does not
 grant mainnet approval.
+
+## 5A. Node requirements and scanner throughput
+
+The live scanner reads every block in full, in order: the block, its receipts,
+and, for a block with transactions, its traces. A trace replays the block
+against the state before it, so the node must still hold that state when the
+scanner gets there. Three things decide whether a network keeps up.
+
+**A trace method.** `debug_traceBlockByNumber` with `callTracer`, or
+`trace_block`. The runtime asks the node which one it answers, on the head
+block, when the network composes; a node that does not answer then is asked
+again at the first block with transactions. A node that answers neither:
+
+- on mainnet leaves its network out at startup (`/readyz` `chains`, reason
+  `evm_node_no_trace_method`). Found only at run time, the scanner fails every
+  block with transactions as `evm_node_no_trace_method` and commits none of
+  them; `/readyz` names it under `money_lanes` and `chains`;
+- on testnet runs, and `/readyz` `chains` says `composed with gaps --
+  network eip155:<id> answers neither debug_traceBlockByNumber nor trace_block:
+  native value sent from contracts is not credited`. Deposits sent by a
+  contract (Safe, ERC-4337 wallets) are missed on that network.
+
+Recovery is the same in both modes: point the network at a node that answers a
+trace method and restart.
+
+**State for the scanner's worst lag.** A full geth-family node keeps the state
+of its last ~128 blocks. The scanner's lag grows during every outage (a
+restart, a deploy, a database or node hiccup) by outage × block rate, and once
+its next block is older than the node's state window, every trace of it fails
+until an operator changes the node. On Ethereum 128 blocks are about 25
+minutes; on BSC, measured on the testnet data-seed node on 2026-09-30, the
+window is ~125 blocks, 56 seconds. **BSC needs an archive node, or a provider
+plan that traces blocks at least as old as the longest outage you accept.**
+
+**Rate.** The node client's limiter (`*_RPS`, a profile's `rps`) is shared by
+every lane of that network. Behind the head the scanner spends about three
+requests per block (block, receipts, trace; plus one head read a second), so it
+catches up at about RPS ÷ 3 blocks a second. Catching up at three times the
+chain's block rate needs RPS ≥ 9 × blocks per second. The prefetch keeps
+`scanner_prefetch_depth` blocks in flight: with ~130 ms per call a block read
+takes ~0.4 s, so the default 8 allows ~20 blocks a second; raise it only for a
+slow or distant node or a chain faster than that.
+
+| Network | Block time | Trace method | State the node must keep | RPS for 3× catch-up (estimate) |
+| --- | --- | --- | --- | --- |
+| Ethereum 1, Sepolia 11155111 | 12 s | either | worst outage; full node ≈ 25 min | ≥ 1 (default 10) |
+| BSC 56, BSC testnet 97 | 0.45 s | either | worst outage; archive | ≥ 20 |
+| OP-stack L2s, Polygon (2 s) | 2 s | either | worst outage; full node ≈ 4 min | ≥ 5 |
+| Arbitrum (0.25 s) | 0.25 s | either | worst outage; archive | ≥ 36, prefetch ≥ 16 |
+
+Measured free testnet endpoints (2026-09-30): BSC testnet
+`data-seed-prebsc-{1,2}-s{1,2}.bnbchain.org:8545` answer receipts and
+`callTracer` for recent blocks only, and allow about 10,000 requests per 5
+minutes per IP, so `BSC_RPS=25` is the most they carry. No free BSC endpoint
+serves old state. Base Sepolia and OP Sepolia on PublicNode answer
+`trace_block`; no free Polygon Amoy or Arbitrum Sepolia endpoint traces.
+
+Measured throughput on BSC testnet (block rate 2.22 blocks/s), data-seed node,
+a test database, prefetch 8, bursts from ~100 blocks behind to the head (the
+node's state window caps any backlog, so a run sums bursts):
+
+| Build | RPS | Blocks | Blocks/s | Requests/block | Idle |
+| --- | --- | --- | --- | --- | --- |
+| a6448f7, before | 10 | 725 | 2.41 | 3.93 | 20% |
+| a6448f7, before | 25 | 310 | 3.29 | 3.79 | 41% |
+| c8ca032, after | 10 | 313 | 3.25 | 3.10 | 0% |
+| a74cbdd, after | 25 | 409 | 8.17 | 2.86 | 0% |
+| 853471f, after | 25 | 412 | 7.94 | 2.90 | 0% |
+
+Before, every step read the head first (a quarter of all requests, and a
+~280 ms round trip in each step), and a drain that stopped on its 32 steps or
+8 s waited for the next 10 s tick. Now a drain stopped by its budget drains
+again at once, and a step below the observed head reuses it for up to a
+second. Per call, unlimited and sequential: `eth_getBlockByNumber`,
+`eth_getBlockReceipts` and `debug_traceBlockByNumber` each take ~125-135 ms at
+the median, decoding ~0.2 ms and the database commit ~5 ms per block. Both
+runs are limiter-bound: 10 ÷ 3.10 = 3.2 blocks/s, 25 ÷ 2.86 = 8.7 blocks/s.
+Rerun it against a candidate node with `FIATLESS_SCANRATE_URL` (see
+`scanrate_live_test.go`); CI never sets it.
+
+### A scanner waiting on its node
+
+`canonical-evm-live-<blockchain UUID>` fails every cycle, its
+`task_health.last_error` starts with `evm_node_state_unavailable` and
+`chain_sync_checkpoints.last_error` is `evm_node_state_unavailable`; `/readyz`
+lists the chain under `money_lanes` as waiting on a node that cannot serve its
+next block, and the `tasks` check goes degraded. The node answered the trace
+of `next_position` with pruned state (`missing trie node`, `historical state
+not available`, `state at block #N is pruned`, `Unknown state`, `Archive
+requests require a personal token`). No block is skipped: the scanner retries
+the same block every cycle and resumes by itself once a node serves it.
+
+1. Confirm with a trace of the checkpoint's `next_position` against the
+   configured node, and against the candidate node.
+2. Point the network at a node that serves that block's state: `ETHEREUM_NODE_URL`
+   or `BSC_NODE_URL` for a built-in network, the variable a dynamic node
+   profile names in `rpc_url_env` for a dynamic one. Restart.
+3. Keep that node. The next outage longer than a pruned node's window wedges
+   the scanner again.
+
+Do not re-provision the network at the head or move `next_position`: that
+skips every block in between, with the deposits in them. The history lane
+reports the same condition for a wallet proof as
+`history_evm_node_state_unavailable`.
 
 ## 6. Dry-run on a disposable database and testnet
 

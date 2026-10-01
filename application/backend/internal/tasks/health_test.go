@@ -209,3 +209,43 @@ func TestOneShotTasksAreNotRecorded(t *testing.T) {
 		t.Fatal("a one-shot per-wallet job opened a durable health row")
 	}
 }
+
+func TestALaneBehindItsWorkRunsAgainAtOnce(t *testing.T) {
+	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
+	UseHeartbeats(runtimeDB)
+	t.Cleanup(func() { UseHeartbeats(nil) })
+
+	const lane = "HealthCatchUpLane"
+	var deadlines []time.Time
+	failOn := 0
+	task := recurring(lane, time.Hour, func(ctx context.Context) error {
+		deadline, _ := ctx.Deadline()
+		deadlines = append(deadlines, deadline)
+		time.Sleep(5 * time.Millisecond)
+		if len(deadlines) == failOn {
+			return errors.New("node refused the request")
+		}
+		return nil
+	})
+	task.Again = func() bool { return len(deadlines) < 4 }
+
+	runTask(context.Background(), task)
+	if len(deadlines) != 4 {
+		t.Fatalf("a lane that asked to run again ran %d times in one cycle, want 4", len(deadlines))
+	}
+	for index := 1; index < len(deadlines); index++ {
+		if !deadlines[index].After(deadlines[index-1]) {
+			t.Fatalf("run %d shared an earlier run's timeout: %v", index, deadlines)
+		}
+	}
+	row, found := readHealth(t, runtimeDB, lane)
+	if !found || row.RunCount != 4 || row.SuccessCount != 4 || row.State != "succeeded" {
+		t.Fatalf("each run must record its own heartbeat: %+v (found=%v)", row, found)
+	}
+
+	deadlines, failOn = nil, 2
+	runTask(context.Background(), task)
+	if len(deadlines) != 2 {
+		t.Fatalf("a failed run was followed at once by another: %d runs, want 2", len(deadlines))
+	}
+}

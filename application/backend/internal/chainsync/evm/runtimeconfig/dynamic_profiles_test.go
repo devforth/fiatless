@@ -165,3 +165,30 @@ func TestReservedBuiltinEVMChainIDs(t *testing.T) {
 		t.Fatal("dynamic chain ID 137 is unexpectedly reserved")
 	}
 }
+
+func TestANodeProfileCarriesItsScannerPrefetchDepth(t *testing.T) {
+	t.Setenv("DEPTH_SIGNER", "test test test test test test test test test test test junk")
+	t.Setenv("DEPTH_RPC", "https://rpc.example.com")
+	t.Setenv("DEPTH_INDEXER_KEY", "secret")
+	parse := func(depth string) (*DynamicProfileCatalog, error) {
+		return ParseDynamicProfileCatalog(
+			`[{"id":"signer","environment":"testnet","mnemonic_env":"DEPTH_SIGNER"}]`,
+			`[{"id":"node","environment":"testnet","chain_id":42161,"provider":"approved-rpc","rpc_url_env":"DEPTH_RPC","rps":25,"scanner_prefetch_depth":`+depth+`}]`,
+			`[{"id":"indexer","environment":"testnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"DEPTH_INDEXER_KEY","rps":2}]`,
+			false,
+		)
+	}
+	catalog, err := parse("24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := catalog.Resolve("testnet", 42161, "signer", "node", "indexer")
+	if err != nil || resolved.Node.ScannerPrefetchDepth != 24 {
+		t.Fatalf("resolved node = %+v, %v; want scanner prefetch depth 24", resolved.Node, err)
+	}
+	for _, depth := range []string{"-1", "65"} {
+		if _, err := parse(depth); err == nil || !strings.Contains(err.Error(), "scanner prefetch depth") {
+			t.Fatalf("scanner prefetch depth %s: err = %v", depth, err)
+		}
+	}
+}

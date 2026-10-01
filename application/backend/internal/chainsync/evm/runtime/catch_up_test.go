@@ -1,0 +1,188 @@
+package runtime_test
+
+import (
+	"context"
+	"errors"
+	"math/big"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	evmruntime "fiatless/internal/chainsync/evm/runtime"
+	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/models"
+	"fiatless/internal/tasks"
+	"fiatless/internal/testutil"
+
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Records which block bodies the runtime asked for.
+type blockLogNode struct {
+	*fakeNode
+	mu        sync.Mutex
+	requested map[uint64]int
+}
+
+func (n *blockLogNode) BlockByNumber(ctx context.Context, number *big.Int) (*types.Block, error) {
+	n.mu.Lock()
+	n.requested[number.Uint64()]++
+	n.mu.Unlock()
+	return n.fakeNode.BlockByNumber(ctx, number)
+}
+
+func (n *blockLogNode) positions() map[uint64]int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	copied := make(map[uint64]int, len(n.requested))
+	for position, count := range n.requested {
+		copied[position] = count
+	}
+	return copied
+}
+
+// Provisions at head-8 with every block up to the fake node's head 41 exposed.
+func provisionCatchUpRuntime(
+	t *testing.T, configure func(*evmruntime.Network, *evmruntime.Config),
+) (*evmruntime.Bundle, *blockLogNode, uuid.UUID, *gorm.DB) {
+	t.Helper()
+	db := testutil.NewPostgresDB(t)
+	blockchainID := uuid.New()
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	node := &blockLogNode{fakeNode: fixture.node, requested: map[uint64]int{}}
+	network := fixture.network
+	network.Node = node
+	config := testRuntimeConfig()
+	configure(&network, &config)
+	bundle, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{network}, config)
+	if err != nil {
+		t.Fatalf("compose: %v", err)
+	}
+	if err := bundle.Provision(context.Background()); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	for position := uint64(34); position <= fixture.node.blockNumber; position++ {
+		fixture.node.exposeEmptyBlock(position)
+	}
+	return bundle, node, blockchainID, db
+}
+
+func liveTaskOf(t *testing.T, bundle *evmruntime.Bundle, blockchainID uuid.UUID) tasks.Task {
+	t.Helper()
+	for _, task := range bundle.Tasks() {
+		if task.Name == "canonical-evm-live-"+blockchainID.String() {
+			return task
+		}
+	}
+	t.Fatal("no live task composed")
+	return tasks.Task{}
+}
+
+func TestAScannerBehindTheHeadDrainsAgainWithoutThePollDelay(t *testing.T) {
+	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(_ *evmruntime.Network, config *evmruntime.Config) {
+		config.Schedule = runtimeconfig.ScheduleConfig{
+			ScannerPollInterval: time.Hour, ScannerStaleAfter: 2 * time.Hour, LiveDrainMaxSteps: 2,
+		}
+	})
+	scheduler, err := gocron.NewScheduler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = scheduler.Shutdown() })
+	if err := tasks.Schedule(scheduler, liveTaskOf(t, bundle, blockchainID)); err != nil {
+		t.Fatal(err)
+	}
+	scheduler.Start()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for loadRuntimeCheckpoint(t, db, blockchainID).NextPosition != 42 {
+		if time.Now().After(deadline) {
+			t.Fatalf("eight blocks at two steps per drain and an hour's poll: stopped at next_position %d",
+				loadRuntimeCheckpoint(t, db, blockchainID).NextPosition)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestTheLiveTaskAsksToRunAgainOnlyWhileBehind(t *testing.T) {
+	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(_ *evmruntime.Network, config *evmruntime.Config) {
+		config.Schedule.LiveDrainMaxSteps = 3
+	})
+	live := liveTaskOf(t, bundle, blockchainID)
+	if live.Again == nil {
+		t.Fatal("the live task cannot ask to run again")
+	}
+	if err := live.Do(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if next := loadRuntimeCheckpoint(t, db, blockchainID).NextPosition; next != 37 {
+		t.Fatalf("one drain of three steps from 34 reached next_position %d, want 37", next)
+	}
+	if !live.Again() {
+		t.Fatal("a drain stopped by its step budget, blocks still ahead, did not ask to run again")
+	}
+	for range 3 {
+		if err := live.Do(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if next := loadRuntimeCheckpoint(t, db, blockchainID).NextPosition; next != 42 {
+		t.Fatalf("the scanner did not reach the head: next_position %d", next)
+	}
+	if live.Again() {
+		t.Fatal("a scanner at the head asked to run again instead of waiting out the poll")
+	}
+}
+
+func TestTheLiveScannerDoesNotReadTheHeadForEveryBlockBehindIt(t *testing.T) {
+	bundle, node, blockchainID, db := provisionCatchUpRuntime(t, func(*evmruntime.Network, *evmruntime.Config) {})
+	before := node.calls().blockNumber
+	if err := liveTaskOf(t, bundle, blockchainID).Do(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if next := loadRuntimeCheckpoint(t, db, blockchainID).NextPosition; next != 42 {
+		t.Fatalf("one drain from 34 reached next_position %d, want 42", next)
+	}
+	// Reuse reads the head at the first step, the head block and the step past it; per block it is nine.
+	if reads := node.calls().blockNumber - before; reads > 5 {
+		t.Fatalf("eight blocks behind the head cost %d head reads", reads)
+	}
+}
+
+func TestAnOutOfRangeScannerKnobLeavesOnlyItsNetworkOut(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := uuid.New()
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	for _, depth := range []int{-1, runtimeconfig.MaximumLivePrefetchDepth + 1} {
+		network := fixture.network
+		network.PrefetchDepth = depth
+		_, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{network}, testRuntimeConfig())
+		if !errors.Is(err, evmruntime.ErrInvalidConfiguration) || !strings.Contains(err.Error(), "prefetch depth") {
+			t.Fatalf("prefetch depth %d: err = %v", depth, err)
+		}
+		requirePinnedOn(t, err, blockchainID)
+	}
+}
+
+func TestANetworksPrefetchDepthBoundsTheBlocksInFlight(t *testing.T) {
+	bundle, node, blockchainID, _ := provisionCatchUpRuntime(t, func(network *evmruntime.Network, config *evmruntime.Config) {
+		config.Schedule.LiveDrainMaxSteps = 1
+		network.PrefetchDepth = 2
+	})
+	if err := liveTaskOf(t, bundle, blockchainID).Do(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(node.positions()) < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	requested := node.positions()
+	if len(requested) != 3 || requested[34] == 0 || requested[35] == 0 || requested[36] == 0 {
+		t.Fatalf("one committed block and a prefetch depth of 2 requested %v, want 34, 35 and 36", requested)
+	}
+}

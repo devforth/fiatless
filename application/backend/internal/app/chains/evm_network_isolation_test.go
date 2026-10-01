@@ -35,6 +35,8 @@ import (
 const (
 	isolatedHealthyChainID int64 = 80002
 	isolatedFailingChainID int64 = 80003
+
+	isolatedHealthyPrefetchDepth = 12
 )
 
 // Two dynamic networks through real Init and Provision: one that cannot compose must not take the other with it.
@@ -388,10 +390,14 @@ func isolatedCatalog(t *testing.T, indexerURL string) *runtimeconfig.DynamicProf
 	}
 	var nodes []runtimeconfig.DynamicNodeProfileConfig
 	for _, chainID := range []int64{isolatedHealthyChainID, isolatedFailingChainID} {
-		nodes = append(nodes, runtimeconfig.DynamicNodeProfileConfig{
+		profile := runtimeconfig.DynamicNodeProfileConfig{
 			ID: isolatedNodeProfile(chainID), Environment: "testnet", ChainID: chainID,
 			Provider: "approved-rpc", RPCURLEnv: isolatedRPCEnv(chainID), RPS: 50,
-		})
+		}
+		if chainID == isolatedHealthyChainID {
+			profile.ScannerPrefetchDepth = isolatedHealthyPrefetchDepth
+		}
+		nodes = append(nodes, profile)
 	}
 	nodeJSON, err := json.Marshal(nodes)
 	if err != nil {

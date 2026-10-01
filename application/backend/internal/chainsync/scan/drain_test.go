@@ -209,6 +209,16 @@ func TestADrainThatRunsOutOfTimeAfterProgressIsNotAFailure(t *testing.T) {
 	}
 }
 
+func TestOnlyADrainStoppedByItsBudgetNeedNotWaitForTheNextPoll(t *testing.T) {
+	for disposition, want := range map[DrainDisposition]bool{
+		DrainCaughtUp: false, DrainContended: false, DrainLimitReached: true, DrainOutOfTime: true,
+	} {
+		if got := (DrainResult{Disposition: disposition, Steps: 1}).StoppedShort(); got != want {
+			t.Errorf("%s: StoppedShort() = %v, want %v", disposition, got, want)
+		}
+	}
+}
+
 func TestADrainCutBeforeItsFirstStepIsAFailure(t *testing.T) {
 	cause := fmt.Errorf("read_heads_failed: %w: %w", ErrStepInterrupted, context.DeadlineExceeded)
 	runner := &scriptedRunner{steps: []scriptedRunnerStep{{err: cause}}}

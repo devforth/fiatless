@@ -32,6 +32,11 @@ type DrainResult struct {
 	Last        Result
 }
 
+// Stopped by its own step or time budget, not by reaching the head: the next drain need not wait.
+func (r DrainResult) StoppedShort() bool {
+	return r.Disposition == DrainLimitReached || r.Disposition == DrainOutOfTime
+}
+
 // Never provisions or retries a halted scanner; lease contention is a successful stop.
 func Drain(ctx context.Context, runner Runner, maxSteps int) (DrainResult, error) {
 	var result DrainResult

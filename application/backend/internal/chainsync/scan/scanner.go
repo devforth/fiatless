@@ -24,6 +24,8 @@ import (
 
 const maximumDefaultCleanupTimeout = 5 * time.Second
 
+const MaximumHeadsReuse = time.Second
+
 // Outbound and sweep workers refuse a broadcast budget that does not fit inside this.
 const ReorgFenceWaitTimeout = 3 * time.Minute
 
@@ -42,6 +44,25 @@ var (
 	ErrLeaseLost = errors.New("canonical live scanner lease was lost")
 	ErrHalted    = errors.New("canonical live scanner is halted")
 )
+
+// A block read the node refuses for a lasting reason an operator must act on; the scanner records
+// Reason where it would record read_block_failed, and retries the same block.
+type ReadFailure struct {
+	Reason string
+	Err    error
+}
+
+func (f *ReadFailure) Error() string { return f.Err.Error() }
+
+func (f *ReadFailure) Unwrap() error { return f.Err }
+
+func readFailureCode(err error) string {
+	var named *ReadFailure
+	if errors.As(err, &named) && named.Reason != "" {
+		return named.Reason
+	}
+	return "read_block_failed"
+}
 
 // Every Block call must return complete receipts or fail without an envelope.
 type Source[O any] interface {
@@ -80,6 +101,8 @@ type Config struct {
 	ReorgProjector    ReorgProjector
 	// Must equal the writer's mode: EVM stores EIP-55 and decodes lowercase; base58/bech32 never fold.
 	AddressMode canonical.AddressMode
+	// A step below the last observed head may reuse those heads this long; zero reads the node every step.
+	HeadsReuse time.Duration
 }
 
 type Outcome string
@@ -114,6 +137,10 @@ type Scanner[O any] struct {
 	decoder  Decoder[O]
 	revision int64
 	reload   Reloader[O]
+
+	headsMu sync.Mutex
+	heads   Heads
+	headsAt time.Time
 }
 
 func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer Writer, config Config) (*Scanner[O], error) {
@@ -131,7 +158,7 @@ func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer
 		config.AllowlistRevision <= 0 || config.Owner == "" || len(config.Owner) > 255 ||
 		config.Provider == "" || len(config.Provider) > 100 || config.LeaseDuration < time.Millisecond ||
 		config.CleanupTimeout < time.Millisecond || config.CleanupTimeout >= config.LeaseDuration ||
-		config.MaxReorgDepth == 0 ||
+		config.MaxReorgDepth == 0 || config.HeadsReuse < 0 || config.HeadsReuse > MaximumHeadsReuse ||
 		(config.AddressMode != canonical.AddressExact && config.AddressMode != canonical.AddressCaseInsensitive) {
 		return nil, ErrInvalidConfiguration
 	}
@@ -205,7 +232,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, s.fail(ctx, lease, "invalid_checkpoint", err)
 	}
 
-	heads, err := s.source.Heads(ctx)
+	heads, err := s.stepHeads(ctx, lease.NextPosition)
 	if err != nil {
 		return Result{}, s.fail(ctx, lease, "read_heads_failed", err)
 	}
@@ -237,7 +264,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return s.commitSkippedPosition(ctx, lease, heads, position)
 	}
 	if err != nil {
-		return Result{}, s.fail(ctx, lease, "read_block_failed", err)
+		return Result{}, s.fail(ctx, lease, readFailureCode(err), err)
 	}
 	if envelope.Position != uint64(position) {
 		return Result{}, s.halt(ctx, lease, heads, "node_block_position_mismatch", errors.New("node block position differs from checkpoint"))
@@ -290,6 +317,25 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, s.fail(ctx, lease, "commit_failed", err)
 	}
 	return result, nil
+}
+
+// Reused only below their observed head, so the step at the tip, and every tip check, asks the node.
+func (s *Scanner[O]) stepHeads(ctx context.Context, next int64) (Heads, error) {
+	if s.config.HeadsReuse > 0 {
+		s.headsMu.Lock()
+		heads, at := s.heads, s.headsAt
+		s.headsMu.Unlock()
+		if !at.IsZero() && time.Since(at) < s.config.HeadsReuse && uint64(next) < heads.Observed.Position {
+			return heads, nil
+		}
+	}
+	heads, err := s.source.Heads(ctx)
+	if err == nil && s.config.HeadsReuse > 0 {
+		s.headsMu.Lock()
+		s.heads, s.headsAt = heads, time.Now()
+		s.headsMu.Unlock()
+	}
+	return heads, err
 }
 
 // Locks NO KEY UPDATE so an in-flight confirmation (KEY SHARE) cannot make the claim skip the row;

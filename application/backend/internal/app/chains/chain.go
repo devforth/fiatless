@@ -98,6 +98,11 @@ type NetworkFailureReporter interface {
 	NetworkFailures() []error
 }
 
+// Composed networks that run but credit less than they should; named on /readyz without failing it.
+type CoverageGapReporter interface {
+	CoverageGaps() []string
+}
+
 type ActivationHookProvider interface {
 	ActivationHook() walletallocation.ActivationHook
 }

@@ -1,0 +1,176 @@
+package chains
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"fiatless/internal/config"
+	"fiatless/internal/constants"
+	"fiatless/internal/models"
+	evm_wallet "fiatless/internal/wallets/evm"
+	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
+	"fiatless/pkg/registry"
+	"fiatless/pkg/wallet"
+
+	"github.com/google/uuid"
+	"github.com/sethvargo/go-envconfig"
+)
+
+func TestEachEVMNetworkCarriesItsOwnScannerPrefetchDepth(t *testing.T) {
+	const dynamicChainID int64 = 42161
+	chain := &evmChain{}
+	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
+		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
+			"ETHEREUM_SCANNER_PREFETCH_DEPTH": "4",
+			"BSC_SCANNER_PREFETCH_DEPTH":      "24",
+			"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
+			"ETHERSCAN_API_KEY":               "composition-test-key",
+		}),
+	}); err != nil {
+		t.Fatalf("process EVM configuration: %v", err)
+	}
+	chain.cfg.Mode = config.ModeTestnet
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(node.Close)
+	chain.registry = registry.NewRegistry()
+	chain.builtinChainIDs = map[int64]bool{evmSepoliaChainID: true, 97: true}
+	chain.dynamicIndexer = map[int64]evmIndexerMeta{dynamicChainID: {}}
+	chain.dynamicRuntime = map[int64]dynamicEVMRuntime{dynamicChainID: {provider: "approved-rpc", prefetchDepth: 16}}
+	chain.canonicalRPC = map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, 97: node, dynamicChainID: node}
+	for chainID, blockchainID := range map[int64]uuid.UUID{
+		evmSepoliaChainID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
+		97:                constants.GetBSCBlockchainID(models.BSCTestnet), dynamicChainID: uuid.New(),
+	} {
+		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
+			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, blockchainID, 60,
+		)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	networks, err := chain.canonicalNetworks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	depths := map[int64]int{}
+	for _, network := range networks {
+		depths[network.ChainID] = network.PrefetchDepth
+		if network.RequireTraces {
+			t.Fatalf("testnet network eip155:%d requires traces", network.ChainID)
+		}
+	}
+	requirePrefetchDepths(t, depths, map[int64]int{evmSepoliaChainID: 4, 97: 24, dynamicChainID: 16})
+}
+
+func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(node.Close)
+	chain := &evmChain{
+		cfg: evmConfig{
+			Mode: config.ModeMainnet, CanonicalTerminalVerifier: "provider_boundary_block",
+			EtherscanAPIKey: "composition-test-key", EtherscanRPS: 1,
+		},
+		registry: registry.NewRegistry(), builtinChainIDs: map[int64]bool{56: true},
+		canonicalRPC: map[int64]*eth_client.EthereumClient{56: node},
+	}
+	if err := chain.registry.RegisterEVMManager(56, evm_wallet.NewWalletManager(
+		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, nil, constants.GetBSCBlockchainID(models.BSCMainnet), 60,
+	)); err != nil {
+		t.Fatal(err)
+	}
+	networks, err := chain.canonicalNetworks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(networks) != 1 || !networks[0].RequireTraces {
+		t.Fatalf("mainnet networks = %+v, want BSC requiring traces", networks)
+	}
+}
+
+// Refuses both trace methods the way geth refuses a method it lacks; everything else goes upstream.
+func traceRefusingEVMNode(t *testing.T, upstream string) string {
+	t.Helper()
+	target, err := url.Parse(upstream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var request struct {
+			Method string          `json:"method"`
+			ID     json.RawMessage `json:"id"`
+		}
+		if json.Unmarshal(body, &request) == nil &&
+			(request.Method == "debug_traceBlockByNumber" || request.Method == "trace_block") {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{
+				"code": -32601, "message": "the method " + request.Method + " does not exist/is not available",
+			}})
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(node.Close)
+	return node.URL
+}
+
+func TestATestnetNodeWithoutTracesComposesAndIsNamedAsAGap(t *testing.T) {
+	networks := newIsolatedEVMNetworks(t)
+	healthyRPC := isolatedRPCEnv(isolatedHealthyChainID)
+	t.Setenv(healthyRPC, traceRefusingEVMNode(t, os.Getenv(healthyRPC)))
+	chain := networks.boot(t, nil)
+	if err := chain.Provision(context.Background()); err != nil {
+		t.Fatalf("a testnet node without traces stopped provisioning: %v", err)
+	}
+	gaps := chain.CoverageGaps()
+	if len(gaps) != 1 || !strings.Contains(gaps[0], fmt.Sprintf("eip155:%d", isolatedHealthyChainID)) ||
+		!strings.Contains(gaps[0], "not credited") {
+		t.Fatalf("coverage gaps = %q, want the traceless network named", gaps)
+	}
+}
+
+// Through real admission: the published runtime keeps no secret, but it must keep the depth.
+func TestADynamicNetworkTakesItsPrefetchDepthFromItsNodeProfile(t *testing.T) {
+	chain := newIsolatedEVMNetworks(t).boot(t, nil)
+	networks, err := chain.canonicalNetworks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	depths := map[int64]int{}
+	for _, network := range networks {
+		depths[network.ChainID] = network.PrefetchDepth
+	}
+	requirePrefetchDepths(t, depths, map[int64]int{
+		isolatedHealthyChainID: isolatedHealthyPrefetchDepth, isolatedFailingChainID: 0,
+	})
+}
+
+func requirePrefetchDepths(t *testing.T, got, want map[int64]int) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("prefetch depths = %v, want %v", got, want)
+	}
+	for chainID, depth := range want {
+		if got[chainID] != depth {
+			t.Fatalf("prefetch depths = %v, want %v", got, want)
+		}
+	}
+}

@@ -42,6 +42,7 @@ type fakeSource struct {
 	headerCalls map[uint64]int
 	blockCalls  map[uint64]int
 	headsHook   func(context.Context) error
+	blockHook   func(context.Context, uint64) error
 	background  map[uint64]bool
 }
 
@@ -82,6 +83,14 @@ func (s *fakeSource) Header(_ context.Context, position uint64) (BlockHeader, er
 }
 
 func (s *fakeSource) Block(ctx context.Context, position uint64) (BlockEnvelope[testObservation], error) {
+	s.mu.RLock()
+	hook := s.blockHook
+	s.mu.RUnlock()
+	if hook != nil {
+		if err := hook(ctx, position); err != nil {
+			return BlockEnvelope[testObservation]{}, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.blockCalls[position]++

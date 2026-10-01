@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"fiatless/pkg/httpclient"
 )
 
 func newPrefetchFixture(t *testing.T, depth int) (*PrefetchSource[testObservation], *fakeSource) {
@@ -111,6 +113,40 @@ func TestAFailedPrefetchIsNeverServed(t *testing.T) {
 	}
 	if got := calls(inner, 7); got != 2 {
 		t.Fatalf("position 7 was requested %d times, want the failed prefetch and one fresh fetch", got)
+	}
+}
+
+// The hung fetch ignores its context, as a stuck connection can: only dropping it frees the next step.
+func TestAHungPrefetchDoesNotHoldTheLine(t *testing.T) {
+	source, inner := newPrefetchFixture(t, 2)
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	hung := make(chan context.Context, 1)
+	inner.blockHook = func(ctx context.Context, position uint64) error {
+		if position != 7 || !httpclient.IsBackground(ctx) {
+			return nil
+		}
+		hung <- ctx
+		<-stuck
+		return errors.New("connection reset")
+	}
+	if _, err := source.Block(context.Background(), 6); err != nil {
+		t.Fatal(err)
+	}
+	fetch := <-hung
+	step, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := source.Block(step, 7); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a step that waited out its budget on a hung prefetch = %v", err)
+	}
+	if fetch.Err() == nil {
+		t.Fatal("the abandoned prefetch was left running")
+	}
+	next, cancelNext := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelNext()
+	block, err := source.Block(next, 7)
+	if err != nil || block.Position != 7 {
+		t.Fatalf("the next step waited on the abandoned prefetch instead of fetching: %+v, %v", block, err)
 	}
 }
 

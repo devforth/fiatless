@@ -24,6 +24,8 @@ type Task struct {
 	Do         TaskFunc
 	// Optional jobs keep scheduling and health rows but do not gate readiness.
 	Optional bool
+	// Asked after a clean run: true starts the next run at once instead of after CycleDelay.
+	Again func() bool
 }
 
 const MaximumPollInterval = 24 * time.Hour
@@ -66,9 +68,15 @@ func Schedule(scheduler gocron.Scheduler, task Task) error {
 	return err
 }
 
+// Each run keeps its own timeout and heartbeat, so a lane that runs again at once never looks hung.
 func runTask(ctx context.Context, task Task) {
+	for runOnce(ctx, task) && task.Again != nil && ctx.Err() == nil && task.Again() {
+	}
+}
+
+func runOnce(parent context.Context, task Task) (succeeded bool) {
 	logger := applog.L().With(slog.String("task", task.Name))
-	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
+	ctx, cancel := context.WithTimeout(parent, task.Timeout)
 	defer cancel()
 	// Record panics too: a row left 'running' reads as a dead process.
 	defer func() {
@@ -78,6 +86,7 @@ func runTask(ctx context.Context, task Task) {
 				slog.String("stack", string(debug.Stack())),
 			)
 			recordTaskFinished(ctx, task, fmt.Errorf("task panic: %v", rec))
+			succeeded = false
 		}
 	}()
 
@@ -88,12 +97,13 @@ func runTask(ctx context.Context, task Task) {
 			logger.Warn("task stopped by context", slog.Any("err", err), slog.Any("context_err", ctxErr))
 			// A cut-short cycle is a failure, or a lane whose every run times out looks healthy.
 			recordTaskFinished(ctx, task, fmt.Errorf("%w (context: %w)", err, ctxErr))
-			return
+			return false
 		}
 		logger.Error("task failed", slog.Any("err", err))
 		recordTaskFinished(ctx, task, err)
-		return
+		return false
 	}
 	logger.Info("task completed")
 	recordTaskFinished(ctx, task, nil)
+	return true
 }

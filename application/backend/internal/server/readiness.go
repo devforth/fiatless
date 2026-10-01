@@ -14,7 +14,9 @@ import (
 
 	schemahead "fiatless"
 	"fiatless/internal/app"
+	"fiatless/internal/app/chains"
 	"fiatless/internal/applog"
+	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/tasks"
 )
 
@@ -83,7 +85,12 @@ type readinessProbe struct {
 	lanes     []string
 	// Failed chains are absent from a.Chains, which looks like never configured; carried here so it is not silent.
 	failures []app.ChainFailure
+	// Asked on every request: a node's missing trace method can be learned at run time.
+	gaps []chains.CoverageGapReporter
 }
+
+// A scanner waiting on one of these retries its block every cycle until an operator changes the node.
+var nodeWaitReasons = []string{chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod}
 
 func newReadinessProbe(a *app.App) readinessCheck {
 	probe := &readinessProbe{}
@@ -92,6 +99,9 @@ func newReadinessProbe(a *app.App) readinessCheck {
 		probe.scheduler = a.Scheduler
 		for _, chain := range a.Chains {
 			probe.lanes = append(probe.lanes, chain.Name())
+			if reporter, ok := chain.(chains.CoverageGapReporter); ok {
+				probe.gaps = append(probe.gaps, reporter)
+			}
 		}
 		sort.Strings(probe.lanes)
 		probe.failures = a.ChainFailures
@@ -349,22 +359,53 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		detail += fmt.Sprintf("; %d checkpoint(s) halted — see docs/runbooks/halted-chain-recovery.md",
 			lanes.Halted)
 	}
+	var waiting []struct {
+		Name   string `gorm:"column:name"`
+		Reason string `gorm:"column:reason"`
+	}
+	if err := p.db.WithContext(ctx).Raw(`
+		SELECT blockchain.name, checkpoint.last_error AS reason
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN blockchains AS blockchain ON blockchain.id = checkpoint.blockchain_id
+		 WHERE checkpoint.last_error IN (?)
+		 ORDER BY blockchain.name
+	`, nodeWaitReasons).Scan(&waiting).Error; err != nil {
+		return logAndFail("money_lanes", "scanner checkpoints are unreadable", err)
+	}
+	if len(waiting) > 0 {
+		named := make([]string, 0, len(waiting))
+		for _, lane := range waiting {
+			named = append(named, fmt.Sprintf("%s (%s)", lane.Name, lane.Reason))
+		}
+		detail += "; waiting on a node that cannot serve their next block: " + strings.Join(named, ", ") +
+			" — see docs/runbooks/canonical-evm-runtime-provisioning.md"
+	}
 	return readinessCheckResult{Name: "money_lanes", Status: checkOK, Detail: detail}
 }
 
 // Failed on purpose: restart policies act on exit, not health, so the composed lanes keep settling meanwhile.
+// A coverage gap alone is not un-ready: the network still credits everything else.
 func (p *readinessProbe) checkChains() readinessCheckResult {
+	var gaps []string
+	for _, reporter := range p.gaps {
+		gaps = append(gaps, reporter.CoverageGaps()...)
+	}
+	sort.Strings(gaps)
+	gapDetail := ""
+	if len(gaps) > 0 {
+		gapDetail = "composed with gaps -- " + strings.Join(gaps, "; ")
+	}
 	if len(p.failures) == 0 {
-		return readinessCheckResult{Name: "chains", Status: checkOK}
+		return readinessCheckResult{Name: "chains", Status: checkOK, Detail: gapDetail}
 	}
 	reasons := make([]string, 0, len(p.failures))
 	for _, failure := range p.failures {
 		reasons = append(reasons, fmt.Sprintf("%s: %v", failure.Chain, failure.Err))
 	}
 	sort.Strings(reasons)
-	return readinessCheckResult{
-		Name: "chains", Status: checkFailed,
-		Detail: "configured but not composed, so nothing is watching them -- " +
-			strings.Join(reasons, "; "),
+	detail := "configured but not composed, so nothing is watching them -- " + strings.Join(reasons, "; ")
+	if gapDetail != "" {
+		detail += "; " + gapDetail
 	}
+	return readinessCheckResult{Name: "chains", Status: checkFailed, Detail: detail}
 }
