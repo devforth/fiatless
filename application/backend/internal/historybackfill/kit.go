@@ -123,8 +123,9 @@ func LoadHistoryAssetRows(ctx context.Context, db *gorm.DB, job Job) ([]HistoryA
 	if len(rows) == 0 {
 		return nil, errors.New("history job has no immutable assets")
 	}
+	// A requested asset keeps its pinned revision, which may trail the job's.
 	for _, row := range rows {
-		if row.ChainAssetID == uuid.Nil || row.AllowlistRevision != job.AllowlistRevision {
+		if row.ChainAssetID == uuid.Nil || row.AllowlistRevision > job.AllowlistRevision {
 			return nil, errors.New("history asset row has an invalid identity or revision")
 		}
 	}

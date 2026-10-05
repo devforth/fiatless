@@ -769,6 +769,9 @@ func (s *Store) AdvancePlanningPage(
 			updates["lease_owner"] = nil
 			updates["lease_acquired_at"] = nil
 			updates["lease_expires_at"] = nil
+		} else {
+			// Progress refunds the budget: only claims in a row that plan nothing spend it (1 is this claim).
+			updates["attempt_count"] = 1
 		}
 		if nextCursor == nil {
 			updates["planning_cursor"] = nil

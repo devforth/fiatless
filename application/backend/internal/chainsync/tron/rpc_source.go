@@ -258,6 +258,33 @@ func observationOf(
 		observation.To = &target
 		observation.ValueSun = strconv.FormatInt(trigger.CallValue, 10)
 
+	case core.Transaction_Contract_CreateSmartContract:
+		// A deployment is a TVM call too: call_value funds the new contract, its constructor pays onward.
+		var create core.CreateSmartContract
+		if err := proto.Unmarshal(contract.Parameter.GetValue(), &create); err != nil {
+			return Observation{}, false, fmt.Errorf(
+				"decode Tron create contract %s: %w", txID, err)
+		}
+		from, err := NormalizeAddress(hex.EncodeToString(create.OwnerAddress))
+		if err != nil {
+			return Observation{}, false, fmt.Errorf("Tron create %s sender: %w", txID, err)
+		}
+		callValue := create.GetNewContract().GetCallValue()
+		if callValue < 0 {
+			return Observation{}, false, fmt.Errorf(
+				"Tron create %s reports a negative call value", txID)
+		}
+		observation.From = from
+		observation.ValueSun = strconv.FormatInt(callValue, 10)
+		// As on EVM, only a funded deploy names its contract: an unfunded one keeps its stored envelope.
+		if observation.Succeeded && callValue > 0 && len(info.ContractAddress) > 0 {
+			created, err := NormalizeAddress(hex.EncodeToString(info.ContractAddress))
+			if err != nil {
+				return Observation{}, false, fmt.Errorf("Tron create %s contract: %w", txID, err)
+			}
+			observation.To = &created
+		}
+
 	case core.Transaction_Contract_FreezeBalanceContract,
 		core.Transaction_Contract_UnfreezeBalanceContract,
 		core.Transaction_Contract_WithdrawBalanceContract,
@@ -280,6 +307,7 @@ func observationOf(
 
 	default:
 		// Every type costs bandwidth or energy; a fee whose payer is unreadable is refused, never unassigned.
+		// TRC-10 sales, exchanges and market orders move TRX only for issuers, traders and makers; ours never are.
 		owner, err := ownerAddressOf(contract)
 		if err != nil {
 			return unattributable(txID, info, err)
@@ -293,8 +321,8 @@ func observationOf(
 	}
 	observation.Logs = logs
 
-	// A revert rolls every internal leg back, so a failed call surfaces none.
-	if observation.Succeeded && contract.Type == core.Transaction_Contract_TriggerSmartContract {
+	// A revert rolls every leg back. Read on every type: the decoder refuses a leg off a TVM call, never drops it.
+	if observation.Succeeded {
 		legs, err := internalTransfersOf(info)
 		if err != nil {
 			return Observation{}, false, fmt.Errorf("Tron transaction %s internal transfers: %w", txID, err)

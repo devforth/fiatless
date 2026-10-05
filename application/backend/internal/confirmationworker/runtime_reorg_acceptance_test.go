@@ -29,7 +29,7 @@ import (
 	"github.com/gagliardetto/solana-go/programs/system"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"gorm.io/gorm"
 )
@@ -194,16 +194,24 @@ func (n *tronForkNode) reappear(t *testing.T, orphaned orphanedTransaction, dept
 	if err != nil {
 		t.Fatalf("decode the Tron sender %q: %v", orphaned.Sender, err)
 	}
-	// An unmodelled contract type: the decoder emits only the fee, like the original; a TransferContract would add a root.
-	body := protowire.AppendBytes(
-		protowire.AppendTag(nil, 1, protowire.BytesType), owner.Bytes())
+	destination, err := tronaddress.NewTronAddressFromBase58(orphaned.Destination)
+	if err != nil {
+		t.Fatalf("decode the Tron destination %q: %v", orphaned.Destination, err)
+	}
+	// The payout itself, so the decoder records its transfer root beside the fee, like the original.
+	body, err := proto.Marshal(&core.TransferContract{
+		OwnerAddress: owner.Bytes(), ToAddress: destination.Bytes(), Amount: orphaned.Amount,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Above the head: the scanner never re-reads a block it already committed.
 	n.reappearAt = uint64(n.head) + 1
 	n.reappearance = &api.TransactionExtention{
 		Txid: decodeHash(t, orphaned.TxHash),
 		Transaction: &core.Transaction{
 			RawData: &core.TransactionRaw{Contract: []*core.Transaction_Contract{{
-				Type:      core.Transaction_Contract_FreezeBalanceV2Contract,
+				Type:      core.Transaction_Contract_TransferContract,
 				Parameter: &anypb.Any{Value: body},
 			}}},
 			Ret: []*core.Transaction_Result{{ContractRet: core.Transaction_Result_SUCCESS}},
@@ -723,6 +731,9 @@ type orphanedTransaction struct {
 	TxHash string `gorm:"column:tx_hash"`
 	Sender string `gorm:"column:sender_address"`
 	RawFee int64  `gorm:"column:raw_fee"`
+	// The payout it carried, in atomic units.
+	Destination string `gorm:"column:destination_address"`
+	Amount      int64  `gorm:"column:amount"`
 }
 
 func readOrphanedTransaction(
@@ -731,8 +742,13 @@ func readOrphanedTransaction(
 	t.Helper()
 	var orphaned orphanedTransaction
 	if err := db.Raw(`
-		SELECT tx_hash, sender_address, raw_fee::bigint AS raw_fee
-		  FROM chain_transactions WHERE id = ?
+		SELECT transaction.tx_hash, transaction.sender_address, transaction.raw_fee::bigint AS raw_fee,
+		       withdrawal.destination_address,
+		       (withdrawal.amount * power(10::numeric, asset.decimals))::bigint AS amount
+		  FROM chain_transactions AS transaction
+		  JOIN withdrawals AS withdrawal ON withdrawal.chain_transaction_id = transaction.id
+		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
+		 WHERE transaction.id = ?
 	`, transactionID).Scan(&orphaned).Error; err != nil {
 		t.Fatalf("read the orphaned transaction's identity: %v", err)
 	}

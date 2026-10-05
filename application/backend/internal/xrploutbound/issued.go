@@ -28,6 +28,8 @@ const (
 	RefusalNoRoom              = "trust_line_limit_leaves_no_room"
 	RefusalIssuerNotApproved   = "issuer_is_not_approved"
 	RefusalNotIssuedCurrency   = "asset_is_not_an_xrpl_issued_currency"
+	RefusalGlobalFreeze        = "issuer_global_freeze"
+	RefusalTransferFee         = "issuer_transfer_fee_unsupported"
 )
 
 // The intent trigger's own SQL checks, run early so the key stays unused and the reason is named.
@@ -103,6 +105,9 @@ type TrustLineObservation struct {
 	PeerFrozen     bool
 	Authorized     bool
 	ObservedLedger uint32
+	// The issuer's AccountRoot, read beside the line.
+	IssuerGlobalFreeze bool
+	IssuerTransferRate uint32
 }
 
 // Moves forward only; a missing line arrives as zero limit and balance, never as no row.
@@ -118,20 +123,23 @@ func (s *Store) RecordTrustLine(ctx context.Context, observation TrustLineObserv
 		INSERT INTO xrpl_trust_lines (
 			blockchain_id, account_address, chain_asset_id,
 			trust_limit, balance, frozen, peer_frozen, authorized,
-			observed_ledger, observed_at
-		) VALUES (?, ?, ?, ?::numeric, ?::numeric, ?, ?, ?, ?, clock_timestamp())
+			issuer_global_freeze, issuer_transfer_rate, observed_ledger, observed_at
+		) VALUES (?, ?, ?, ?::numeric, ?::numeric, ?, ?, ?, ?, ?, ?, clock_timestamp())
 		ON CONFLICT (blockchain_id, account_address, chain_asset_id) DO UPDATE
 		   SET trust_limit = EXCLUDED.trust_limit,
 		       balance = EXCLUDED.balance,
 		       frozen = EXCLUDED.frozen,
 		       peer_frozen = EXCLUDED.peer_frozen,
 		       authorized = EXCLUDED.authorized,
+		       issuer_global_freeze = EXCLUDED.issuer_global_freeze,
+		       issuer_transfer_rate = EXCLUDED.issuer_transfer_rate,
 		       observed_ledger = EXCLUDED.observed_ledger,
 		       observed_at = EXCLUDED.observed_at
 		 WHERE EXCLUDED.observed_ledger >= xrpl_trust_lines.observed_ledger
 	`, observation.BlockchainID, observation.Address, observation.ChainAssetID,
 		observation.Limit, observation.Balance, observation.Frozen,
-		observation.PeerFrozen, observation.Authorized, int64(observation.ObservedLedger))
+		observation.PeerFrozen, observation.Authorized, observation.IssuerGlobalFreeze,
+		int64(observation.IssuerTransferRate), int64(observation.ObservedLedger))
 	if result.Error != nil {
 		return fmt.Errorf("record the XRPL trust line: %w", result.Error)
 	}

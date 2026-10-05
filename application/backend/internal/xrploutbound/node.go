@@ -150,7 +150,12 @@ type TrustLine struct {
 	// Authorized matters only on an issuer that sets RequireAuth.
 	Authorized     bool
 	ObservedLedger uint32
+	// The issuer's AccountRoot at the same ledger; 0 and 1000000000 are no transfer fee.
+	IssuerGlobalFreeze bool
+	IssuerTransferRate uint32
 }
+
+const lsfGlobalFreeze = 0x00400000
 
 // Scoped by peer: by currency alone, another issuer's same-named currency would match.
 // rippled counts every owner-directory entry against a page, peer or not, so the marker is followed to the end.
@@ -198,11 +203,11 @@ func (n *NodeRPC) TrustLine(
 			if line.Account != issuer || line.Currency != currency {
 				continue
 			}
-			return TrustLine{
+			return n.withIssuerSettings(ctx, TrustLine{
 				Present: true, Balance: line.Balance, Limit: line.Limit,
 				Frozen: line.Freeze, PeerFrozen: line.FreezePeer,
 				Authorized: line.PeerAuthorize, ObservedLedger: ledger,
-			}, nil
+			}, issuer)
 		}
 		// A proxy may send marker: null, which decodes to a 4-byte RawMessage, not an empty one.
 		marker := bytes.TrimSpace(reply.Result.Marker)
@@ -215,6 +220,32 @@ func (n *NodeRPC) TrustLine(
 		// Every page from the first answer's ledger: "validated" moves on between calls.
 		params["ledger_index"], params["marker"] = ledger, json.RawMessage(marker)
 	}
+}
+
+// Global Freeze and a transfer fee live on the issuer's AccountRoot, which account_lines does not report.
+func (n *NodeRPC) withIssuerSettings(ctx context.Context, line TrustLine, issuer string) (TrustLine, error) {
+	var reply struct {
+		Result struct {
+			AccountData struct {
+				Sequence     uint32 `json:"Sequence"`
+				Flags        uint32 `json:"Flags"`
+				TransferRate uint32 `json:"TransferRate"`
+			} `json:"account_data"`
+			Validated bool `json:"validated"`
+		} `json:"result"`
+	}
+	if err := n.call(ctx, "account_info", map[string]any{
+		"account": issuer, "ledger_index": line.ObservedLedger,
+	}, &reply); err != nil {
+		return TrustLine{}, fmt.Errorf("read the XRPL issuer %s: %w", issuer, err)
+	}
+	// An answer without the account would read as no freeze and no fee.
+	if !reply.Result.Validated || reply.Result.AccountData.Sequence == 0 {
+		return TrustLine{}, fmt.Errorf("XRPL account_info answered no validated account for the issuer %s", issuer)
+	}
+	line.IssuerGlobalFreeze = reply.Result.AccountData.Flags&lsfGlobalFreeze != 0
+	line.IssuerTransferRate = reply.Result.AccountData.TransferRate
+	return line, nil
 }
 
 // Only a definite never-applied result is rejected: a requeue re-signs, and two live transactions pay twice.

@@ -596,7 +596,9 @@ paths:
         An XRPL issued-currency payout whose treasury trust line refuses to
         send for more than its balance, such as one its issuer froze, does not
         wait: it fails at once with the refusal as `failure_code`, for example
-        `trust_line_is_frozen_by_the_issuer`.
+        `trust_line_is_frozen_by_the_issuer`. So does one of a currency whose
+        issuer set Global Freeze (`issuer_global_freeze`) or charges a
+        transfer fee (`issuer_transfer_fee_unsupported`).
       x-required-scopes: [withdrawals:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'

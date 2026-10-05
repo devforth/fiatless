@@ -186,7 +186,9 @@ var overviewSQL = `
 	                   AND line.chain_asset_id = asset.id)
 	            -- Solana's pays a token from its associated account alone, which no reading records.
 	            WHEN runtime.namespace IN ('tron', 'solana', 'eip155') AND asset.standard <> 'solana_spl' THEN
-	                custody.treasury_balance + ` + takenAbove("custody.position") + `
+	                -- A token refusing the treasury's own transfer, as under its issuer's freeze, sends nothing.
+	                CASE WHEN custody.transfer_refused_at IS NOT NULL THEN 0
+	                     ELSE custody.treasury_balance + ` + takenAbove("custody.position") + ` END
 	        END)::text AS gate_treasury,
 	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited
 	  FROM wallet_meta AS meta

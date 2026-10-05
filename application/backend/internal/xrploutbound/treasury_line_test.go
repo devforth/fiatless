@@ -71,17 +71,7 @@ func (f *issuedFixture) frozenLinePayoutFailsAtOnce(t *testing.T, balance string
 
 	lastErr := f.runLane(t, node, 3)
 
-	if got := f.scalar(t, `
-		SELECT status || '/' || COALESCE(failure_code, '-') || '/' || COALESCE(failure_retryable::text, '-') || '/' ||
-		       attempt_count || '/' ||
-		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id) || '/' ||
-		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||
-		       COALESCE((SELECT string_agg(event_type, ',') FROM outbox_events
-		                  WHERE aggregate_id = w.id::text
-		                    AND event_type IN ('withdrawal.confirmed', 'withdrawal.failed',
-		                                       'withdrawal.attempts_exhausted')), '-')
-		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID); got !=
-		"failed/"+RefusalIssuerFroze+"/false/1/0/0/withdrawal.failed" {
+	if got := f.failedAtOnce(t); got != "failed/"+RefusalIssuerFroze+"/false/1/0/0/withdrawal.failed" {
 		t.Fatalf("status/failure/retryable/attempts/holds/intents/events = %s (last cycle answered %v), want failed "+
 			"by the issuer's freeze on its first attempt, nothing held or signed", got, lastErr)
 	}

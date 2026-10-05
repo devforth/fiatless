@@ -512,6 +512,14 @@ func TestAnotherTransactionNeverRetiresAnOrphanedEvent(t *testing.T) {
 // The payout at a new canonical block, through the real Tron decoder: feeSun is what that block burned.
 func (f tronReorgFixture) payoutAt(t *testing.T, position, feeSun int64, succeeded bool) canonical.Transaction {
 	t.Helper()
+	return f.payoutMovingAt(t, position, feeSun, succeeded, "2500000")
+}
+
+// valueSun "0" is a success that moved nothing, as a TRC-20 returning false leaves: the fee alone.
+func (f tronReorgFixture) payoutMovingAt(
+	t *testing.T, position, feeSun int64, succeeded bool, valueSun string,
+) canonical.Transaction {
+	t.Helper()
 	blockHash := fmt.Sprintf("%064x", position)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
@@ -530,7 +538,7 @@ func (f tronReorgFixture) payoutAt(t *testing.T, position, feeSun int64, succeed
 	decoded, err := decoder.Decode(chaintron.Observation{
 		TxHash: f.txHash, BlockHash: blockHash, BlockNumber: uint64(position),
 		ContractType: chaintron.ContractTypeTransfer, From: f.signer.Address(), To: &destination,
-		ValueSun: "2500000", FeeSun: strconv.FormatInt(feeSun, 10), Succeeded: succeeded,
+		ValueSun: valueSun, FeeSun: strconv.FormatInt(feeSun, 10), Succeeded: succeeded,
 	})
 	if err != nil {
 		t.Fatalf("decode the payout: %v", err)

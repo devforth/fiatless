@@ -2,6 +2,7 @@ package tron
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"fiatless/internal/models"
@@ -156,5 +157,63 @@ func TestDecodeInternalTransfersRefuseTheWrongShape(t *testing.T) {
 				t.Fatalf("error = %v, want ErrInvalidObservation", err)
 			}
 		})
+	}
+}
+
+func TestDecodeADeployPaysLikeACall(t *testing.T) {
+	decoder, nativeID, _ := testDecoder(t)
+	contract := otherToken
+	decoded, err := decoder.Decode(Observation{
+		TxHash: testTxHash(60), BlockHash: testTxHash(61), BlockNumber: 810,
+		ContractType: ContractTypeCreateSmart, From: senderBase58, To: &contract,
+		ValueSun: "3000000", FeeSun: "1234000", Succeeded: true,
+		InternalTransfers: []InternalTransfer{{Index: 0, From: contract, To: payeeBase58, ValueSun: "2500000"}},
+	})
+	if err != nil {
+		t.Fatalf("decode a paid deploy: %v", err)
+	}
+	hash := normalizedTestTxHash(t, 60)
+	if len(decoded.Events) != 3 ||
+		decoded.Events[0].EventKey != "tron:"+hash+":native:root" ||
+		decoded.Events[1].EventKey != "tron:"+hash+":native:internal:0" ||
+		decoded.Events[2].EventKind != EventKindTransactionFee {
+		t.Fatalf("deploy events = %#v, want the funding, the constructor's payment and the fee", decoded.Events)
+	}
+	funding, payment := decoded.Events[0].Effects, decoded.Events[1].Effects
+	if len(funding) != 2 || funding[0].Address != senderBase58 || funding[0].RawAmount != "-3000000" ||
+		funding[1].Address != contract || funding[1].RawAmount != "3000000" {
+		t.Fatalf("funding effects = %#v", funding)
+	}
+	if len(payment) != 2 || payment[1].Address != payeeBase58 || payment[1].RawAmount != "2500000" ||
+		payment[1].ChainAssetID != nativeID {
+		t.Fatalf("constructor payment effects = %#v", payment)
+	}
+}
+
+func TestDecodeRefusesAPaidDeployWithNoContract(t *testing.T) {
+	decoder, _, _ := testDecoder(t)
+	_, err := decoder.Decode(Observation{
+		TxHash: testTxHash(62), BlockHash: testTxHash(63), BlockNumber: 811,
+		ContractType: ContractTypeCreateSmart, From: senderBase58,
+		ValueSun: "3000000", FeeSun: "1", Succeeded: true,
+	})
+	if !errors.Is(err, ErrInvalidObservation) || !strings.Contains(err.Error(), "has no recipient") {
+		t.Fatalf("paid deploy without a contract: %v", err)
+	}
+}
+
+// The source names no contract for a reverted deploy; anyone can send one, so it must not wedge the chain.
+func TestDecodeARevertedPaidDeployChargesOnlyTheFee(t *testing.T) {
+	decoder, _, _ := testDecoder(t)
+	decoded, err := decoder.Decode(Observation{
+		TxHash: testTxHash(64), BlockHash: testTxHash(65), BlockNumber: 812,
+		ContractType: ContractTypeCreateSmart, From: senderBase58,
+		ValueSun: "3000000", FeeSun: "1234000", Succeeded: false,
+	})
+	if err != nil {
+		t.Fatalf("decode a reverted paid deploy: %v", err)
+	}
+	if len(decoded.Events) != 1 || decoded.Events[0].EventKind != EventKindTransactionFee || decoded.RecipientAddress != nil {
+		t.Fatalf("reverted deploy = %#v, want only the fee and no recipient", decoded)
 	}
 }

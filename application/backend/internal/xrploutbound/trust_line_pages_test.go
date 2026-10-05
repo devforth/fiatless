@@ -30,6 +30,8 @@ type pagedRippled struct {
 	lines   map[string][2]string // account -> {balance, limit} of its USD line to issuerAddress
 	calls   int
 	submits int
+	// The issuer's AccountRoot.
+	issuerFlags, transferRate uint32
 }
 
 func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
@@ -49,9 +51,14 @@ func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
 	var result map[string]any
 	switch call.Method {
 	case "account_info":
-		result = map[string]any{
-			"account_data": map[string]any{"Sequence": 7, "Balance": "50000000", "OwnerCount": 1},
-			"ledger_index": 900, "validated": true, "status": "success",
+		data := map[string]any{"Sequence": 7, "Balance": "50000000", "OwnerCount": 1}
+		result = map[string]any{"account_data": data, "ledger_index": 900, "validated": true, "status": "success"}
+		if params["account"] == issuerAddress {
+			data["Flags"], data["TransferRate"] = r.issuerFlags, r.transferRate
+			// Read beside a line, at that line's ledger.
+			if params["ledger_index"] != float64(pagedLedger) {
+				result = refused
+			}
 		}
 	case "server_state":
 		result = map[string]any{"state": map[string]any{"validated_ledger": map[string]any{

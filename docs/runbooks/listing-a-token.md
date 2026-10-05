@@ -178,6 +178,17 @@ Bitcoin has no tokens.
    pinned by TestAdoptingARevisionRebuildsTheHistoryLane in
    `internal/chainsync/runtime`.
 
+   A deposit wallet created before the admission keeps its requested assets
+   pinned at the revision it was created under. Its history is walked at the
+   scanner's revision, which still lists them, so its first enrollment and a
+   `fiatless history-resume` after a failed walk both enqueue it as before
+   (TestAWalletPinnedBeforeATokenAdmissionIsStillWalked in `internal/ops`).
+   Only a requested asset ahead of the scanner waits, retryably, as
+   `history_allowlist_not_scanner_ready`. One the scanner's revision does not
+   list fails the wallet at once as `history_asset_not_in_manifest`; only a
+   hand-edited allowlist can do that, and `fiatless history-resume` requeues
+   the wallet once a revision lists the asset again.
+
 4. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
    with `{"deposit","withdraw","verified_by","reason"}` — at least
    one capability, and `verified_by` says how a person verified the token is

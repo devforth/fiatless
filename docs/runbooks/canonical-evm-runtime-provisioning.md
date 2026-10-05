@@ -921,7 +921,9 @@ In the completed allocation transaction verify:
 
 Run bounded existing-wallet enrollment until it reports `remaining=0`. One bad
 wallet may stop a pass after earlier wallets committed; investigate the exact
-wallet and rerun rather than bulk-updating statuses.
+wallet and rerun rather than bulk-updating statuses. A wallet created before a
+token admission is walked at the scanner's revision, and its job's asset rows
+keep the older revision the wallet pinned.
 
 Useful read-only checks:
 

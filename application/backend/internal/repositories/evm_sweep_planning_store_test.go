@@ -618,27 +618,39 @@ func TestEVMSweepPlanningStoreFinalizesExhaustedSessionAndReleasesLanes(t *testi
 	}
 	session := newQueuedSweepSession(t, db, fixture)
 	if result := db.Model(&models.EVMSweepSession{}).Where("id = ?", session.ID).
-		Update("max_attempts", 1); result.Error != nil || result.RowsAffected != 1 {
+		Update("max_attempts", 2); result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("set planning attempt limit: rows=%d err=%v", result.RowsAffected, result.Error)
 	}
 	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
-	lease, err := store.ClaimPlanningForNetworks(
-		context.Background(), "exhaustion-planner", time.Minute, []uuid.UUID{fixture.BlockchainID},
-	)
-	if err != nil {
+	claim := func(owner string) (*evmsweep.PlanningLease, error) {
+		return store.ClaimPlanningForNetworks(
+			context.Background(), owner, time.Minute, []uuid.UUID{fixture.BlockchainID},
+		)
+	}
+	expire := func() {
+		if result := db.Model(&models.EVMSweepSession{}).Where("id = ?", session.ID).
+			Update("lease_expires_at", gorm.Expr("lease_acquired_at + INTERVAL '1 microsecond'")); result.Error != nil || result.RowsAffected != 1 {
+			t.Fatalf("expire planning attempt: rows=%d err=%v", result.RowsAffected, result.Error)
+		}
+	}
+	if _, err := claim("exhaustion-crashed-planner"); err != nil {
 		t.Fatal(err)
+	}
+	expire()
+	lease, err := claim("exhaustion-planner")
+	if err != nil || lease.AttemptCount != 2 {
+		t.Fatalf("second planning claim: lease=%+v err=%v", lease, err)
 	}
 	page, err := store.AdvancePlanningPage(context.Background(), *lease, 1)
 	if err != nil || page.Completed || page.Enrolled != 1 {
 		t.Fatalf("partial planning before exhaustion: page=%+v err=%v", page, err)
 	}
-	if result := db.Model(&models.EVMSweepSession{}).Where("id = ?", session.ID).
-		Update("lease_expires_at", gorm.Expr("lease_acquired_at + INTERVAL '1 microsecond'")); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("expire final planning attempt: rows=%d err=%v", result.RowsAffected, result.Error)
+	expire()
+	if lease, err := claim("exhaustion-after-progress"); err != nil || lease.AttemptCount != 2 {
+		t.Fatalf("a page that planned did not give the budget back: lease=%+v err=%v", lease, err)
 	}
-	if _, err := store.ClaimPlanningForNetworks(
-		context.Background(), "exhaustion-recovery", time.Minute, []uuid.UUID{fixture.BlockchainID},
-	); !errors.Is(err, evmsweep.ErrNoPlanningSession) {
+	expire()
+	if _, err := claim("exhaustion-recovery"); !errors.Is(err, evmsweep.ErrNoPlanningSession) {
 		t.Fatalf("claim after attempt exhaustion error = %v, want no planning session", err)
 	}
 

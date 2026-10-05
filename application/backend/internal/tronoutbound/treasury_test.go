@@ -37,6 +37,9 @@ type treasuryNode struct {
 	readErr, tokenErr error
 	reads             []treasuryRead
 	sent              int
+	// How the token answers a simulated transfer to recipient; nil passes every one.
+	simulate    func(recipient string) error
+	simulations int
 }
 
 func (n *treasuryNode) NowBlock(context.Context) (*api.BlockExtention, error) {
@@ -59,6 +62,19 @@ func (n *treasuryNode) AccountBalanceAtHead(_ context.Context, address string) (
 func (n *treasuryNode) TRC20BalanceAtHead(_ context.Context, contract, holder string) (*big.Int, error) {
 	n.reads = append(n.reads, treasuryRead{contract: contract, holder: holder})
 	return big.NewInt(n.tokens), n.tokenErr
+}
+
+func (n *treasuryNode) SimulateTRC20Transfer(_ context.Context, _, _ string, data []byte) error {
+	n.simulations++
+	if n.simulate == nil {
+		return nil
+	}
+	// transfer(address,uint256): the recipient is the first word's last 20 bytes.
+	recipient, err := tronaddress.NewTronAddressFromBytes(append([]byte{0x41}, data[16:36]...))
+	if err != nil {
+		return err
+	}
+	return n.simulate(recipient.String())
 }
 
 func (f adoptionFixture) treasuryWorker(t *testing.T, store *Store, node Node) *Worker {

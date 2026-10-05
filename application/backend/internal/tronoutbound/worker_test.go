@@ -35,6 +35,10 @@ func (fundedTreasury) TRC20BalanceAtHead(context.Context, string, string) (*big.
 	return big.NewInt(1_000_000_000_000), nil
 }
 
+func (fundedTreasury) SimulateTRC20Transfer(context.Context, string, string, []byte) error {
+	return nil
+}
+
 type stubNode struct{ fundedTreasury }
 
 func (stubNode) NowBlock(context.Context) (*api.BlockExtention, error) {

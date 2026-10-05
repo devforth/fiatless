@@ -82,6 +82,36 @@ func Record(ctx context.Context, db *gorm.DB, r Reading) error {
 	return nil
 }
 
+// How a token payout whose simulation reverted fails, before signing.
+const (
+	TokenRefusesTreasury = "token_refuses_the_treasury"
+	TokenRefusesTransfer = "token_refuses_the_transfer"
+)
+
+// Names the failure; treasuryRefused when the treasury's transfer to itself reverted too, which payable then reads.
+func TokenRefusal(
+	ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, treasuryRefused bool,
+) (code, message string, err error) {
+	code, message = TokenRefusesTransfer, "the token refuses this transfer, though the treasury may send"
+	if treasuryRefused {
+		code, message = TokenRefusesTreasury,
+			"the token refuses every transfer from the treasury, as under its issuer's freeze or pause"
+	}
+	return code, message, RecordTransferRefusal(ctx, db, blockchainID, assetID, treasuryRefused)
+}
+
+// A token refusing the treasury's own transfer (its issuer's freeze or pause) pays nothing; a passing simulation clears it.
+func RecordTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, refused bool) error {
+	if err := db.WithContext(ctx).Exec(`
+		UPDATE treasury_custody
+		   SET transfer_refused_at = CASE WHEN ? THEN clock_timestamp() END
+		 WHERE blockchain_id = ? AND chain_asset_id = ? AND (transfer_refused_at IS NULL) = ?`,
+		refused, blockchainID, assetID, refused).Error; err != nil {
+		return fmt.Errorf("record whether the token refuses the treasury: %w", err)
+	}
+	return nil
+}
+
 // Every writer of a count or of the treasury branch computes this key; it must never change.
 const countLockKey = `hashtextextended('fiatless:treasury_count:' || ?::text, 0)`
 

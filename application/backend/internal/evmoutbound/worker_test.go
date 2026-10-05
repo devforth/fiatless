@@ -38,6 +38,8 @@ type fakeOutboundNode struct {
 	nativeErr, tokenErr error
 	balanceReads        []balanceRead
 	estimateErr         error
+	// How the node answers one estimate; nil, or a nil answer, estimates as below.
+	refuse func(call ethereum.CallMsg) error
 	// The treasury nonce eth_getTransactionCount reports at the block it names; noncesAt overrides it per block.
 	canonicalNonce uint64
 	noncesAt       map[common.Hash]uint64
@@ -110,6 +112,11 @@ func (n *fakeOutboundNode) EstimateGas(_ context.Context, call ethereum.CallMsg)
 	n.calls = append(n.calls, call)
 	if n.estimateErr != nil {
 		return 0, n.estimateErr
+	}
+	if n.refuse != nil {
+		if err := n.refuse(call); err != nil {
+			return 0, err
+		}
 	}
 	native, tokens := fundedTreasury, fundedTreasury
 	if n.native != nil {

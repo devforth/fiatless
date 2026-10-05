@@ -115,6 +115,23 @@ func newSweepWorkerOverNode(
 	resolver evmsweep.SourceSignerResolver,
 ) *evmsweep.SweepWorker {
 	t.Helper()
+	return newSweepWorkerWithConfig(t, db, asset, node, resolver, evmsweep.SweepWorkerConfig{
+		Owner: "attempt-bound-worker", LeaseDuration: time.Minute,
+		ObservationTimeout: 5 * time.Second, BroadcastTimeout: 5 * time.Second,
+		// Zero avoids a sleep and still exercises the durable backoff predicate.
+		RetryDelay: 0, PlanningPageSize: 100,
+	})
+}
+
+func newSweepWorkerWithConfig(
+	t *testing.T,
+	db *gorm.DB,
+	asset outboundAssetFixture,
+	node sweepFixtureNode,
+	resolver evmsweep.SourceSignerResolver,
+	config evmsweep.SweepWorkerConfig,
+) *evmsweep.SweepWorker {
+	t.Helper()
 	fixture := nativeObservationFixture{db: db, asset: asset}
 	policies := sweepPolicySet(t, fixture.asset)
 	planning, err := evmsweep.NewStore(fixture.db, policies)
@@ -167,14 +184,7 @@ func newSweepWorkerOverNode(
 		t.Fatal(err)
 	}
 	worker, err := evmsweep.NewSweepWorker(
-		executions, planning,
-		evmsweep.SweepWorkerConfig{
-			Owner: "attempt-bound-worker", LeaseDuration: time.Minute,
-			ObservationTimeout: 5 * time.Second, BroadcastTimeout: 5 * time.Second,
-			// Zero avoids a sleep and still exercises the durable backoff predicate.
-			RetryDelay: 0, PlanningPageSize: 100,
-		},
-		[]evmsweep.SweepWorkerNetwork{network},
+		executions, planning, config, []evmsweep.SweepWorkerNetwork{network},
 	)
 	if err != nil {
 		t.Fatal(err)

@@ -65,10 +65,15 @@ type settlementCandidate struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	FeeText       string    `gorm:"column:fee"`
 	Succeeded     bool      `gorm:"column:succeeded"`
+	// The receipt said success: a failed outcome then moved nothing.
+	ReceiptSucceeded bool `gorm:"column:receipt_succeeded"`
 }
+
+const movedNothingMessage = "the transaction succeeded but moved none of the payout's asset"
 
 // Keyed on the signed intent's hash; Bitcoin's retries share coins, so it settles on its own.
 // `succeeded IS NOT NULL` asks only for a verdict; filtering on it would strand every failed inclusion.
+// The outcome is the schema's: a Tron success that moved nothing failed.
 func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
@@ -80,7 +85,8 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			SELECT withdrawal.id AS withdrawal_id,
 			       withdrawal.blockchain_id, transaction.id AS transaction_id,
 			       transaction.tx_hash, transaction.fee::text AS fee,
-			       transaction.succeeded
+			       public.withdrawal_transaction_outcome(withdrawal.id, transaction.id) AS succeeded,
+			       transaction.succeeded AS receipt_succeeded
 			  FROM withdrawals AS withdrawal
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.withdrawal_id = withdrawal.id
@@ -211,6 +217,9 @@ func (s *Store) finishWithdrawal(
 	`
 	arguments := []any{now, now, candidate.WithdrawalID}
 	if !candidate.Succeeded {
+		if candidate.ReceiptSucceeded {
+			failureMessage = movedNothingMessage
+		}
 		statement = `
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = ?, failure_message = ?,

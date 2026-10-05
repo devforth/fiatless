@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 74 are
-# repairs on top of it and are already taken (67, 69, 70 and 73 were reserved for
-# parallel lanes and never used; they stay unused, because `migrate up` on a
-# database already past a version never runs it), so the
-# NEXT repair starts at version 75.
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 81 are
+# repairs on top of it and are already taken (67, 69, 70, 73 and 75 to 78 were
+# reserved for parallel lanes and never used; they stay unused, because `migrate up`
+# on a database already past a version never runs it), so the
+# NEXT repair starts at version 82.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -209,8 +209,14 @@ ce3fcd2a1c13075d3e393f0dc588f04b52729b9a49a38baf59330521e3bf7f03  71_a_bitcoin_p
 d9effd2ca9195ad8abfad6b757f150249ab1a0d9190c6ca6f512d0d4aa315e59  72_a_reincluded_sweep_leg_records_its_fee.up.sql
 e342d0add581e337b2ed73fb0a782681d1723d460f65f38fabd02a098f61ca2c  74_a_new_bitcoin_version_refused_on_the_fee_floor_spends_no_attempt.down.sql
 4e064fe43481000df7c9ba6749ba2d5bc4a2c099a816e2fd9e29ed09af220a35  74_a_new_bitcoin_version_refused_on_the_fee_floor_spends_no_attempt.up.sql
+e12663f3f803ca2fa923fa9db836c9c075a0b6f706087bea35dc50760768dafc  79_a_tron_payout_settles_on_its_transfer_and_a_refused_token_pays_nothing.down.sql
+b7065f288acec14f0e0d681953d3236de667fae1b6ed4373e3d22f2358385e03  79_a_tron_payout_settles_on_its_transfer_and_a_refused_token_pays_nothing.up.sql
 a282bef870ff5343ff042adf8a3b643f616d254bbcba84df629b513eeb68c979  7_operator_audit_task_health_security.down.sql
 14de5ea8f8362b37eb9508ea0cd98456aaaf09adda7ed74be30a9c1e7240f1b0  7_operator_audit_task_health_security.up.sql
+70b90a5f7e68be8c860bce8726dfde20eae3a4ba651f43936458a8ba9f89a52b  80_an_xrpl_issuers_global_freeze_or_transfer_fee_pays_nothing.down.sql
+0545b5adaf09c898a65622d60a00d03030102f039a1e91e0240cce4775413a05  80_an_xrpl_issuers_global_freeze_or_transfer_fee_pays_nothing.up.sql
+a54fa9fdd936611a4abf94f58b0c28994e5a4e91e6e55b558d6f4a848c6f8938  81_the_console_cannot_plant_a_role_placeholder.down.sql
+fddf7e1727816904ee823dd144e4c2544b7c2dd0b2033f82b45d21139c32b1f6  81_the_console_cannot_plant_a_role_placeholder.up.sql
 a9944bf92008125acf96459c62cc8f159d299b8031ba6cedca9b4333c94cb7d6  8_functions_triggers_views_constraints_grants.down.sql
 edbc3d51a63ba18d290fc32551f5d10c96ecaf5bdf1865489c52c099390979e4  8_functions_triggers_views_constraints_grants.up.sql
 5d0763f34b49998bbaf1455249d293650501a405091e44f5e150b24649813771  9_deposit_wallets_record_their_history_floor.down.sql

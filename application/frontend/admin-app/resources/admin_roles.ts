@@ -16,8 +16,10 @@ import {
 } from "../permissions.js";
 import { amplification, refuseIfLastAdministrator, type AccountsView } from "../lockout.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { seedRoleGrants } from "../seedRoles.js";
 
-// Migration 19's placeholder rows carry this label and nothing else does: the boot fill (seedRoles.ts) takes only those.
+// Migration 19's placeholder rows carry this label and the boot fill (seedRoles.ts) takes only those rows.
+// The database refuses it from the console (admin_roles_placeholder_label_guard).
 export const SEED_PLACEHOLDER_LABEL =
   "Seeded at version 19 from an existing account; the console fills the permissions on boot";
 // What a placeholder becomes once an administrator saves it.
@@ -193,6 +195,10 @@ const resource = {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
+        // The next start would fill it with seed grants, and hand them to any account put in it meanwhile.
+        if (record.label === SEED_PLACEHOLDER_LABEL) {
+          return { ok: false, error: "That description is reserved for roles the console fills on start. Write another." };
+        }
         const validated = validateGrants(adminforth, record.permissions, adminUser);
         if (!validated.ok) return validated;
         record.permissions = validated.permissions;
@@ -256,6 +262,19 @@ const resource = {
         adminUser: AdminUser;
         adminforth: IAdminForth;
       }) => {
+        // The ceiling: a deleted seeded role comes back on the next start holding its seed grants.
+        const seed = seedRoleGrants(catalogInputFromConfig(adminforth.config as never))
+          .find((role) => role.name === record.name);
+        const beyond = amplification(permissionsOf(adminUser), seed?.permissions ?? []);
+        if (beyond.length > 0) {
+          return {
+            ok: false,
+            error:
+              `Deleting role "${record.name}" needs permissions your own role does not hold: ` +
+              `${beyond.slice(0, 4).join(", ")}${beyond.length > 4 ? ` (and ${beyond.length - 4} more)` : ""}.`,
+          };
+        }
+
         // The foreign key refuses this too, but with a message the operator cannot act on.
         const holders = await adminforth
           .resource("admin_users")

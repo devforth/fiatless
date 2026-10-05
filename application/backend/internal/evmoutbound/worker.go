@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
 
 	"github.com/ethereum/go-ethereum"
@@ -176,11 +178,20 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading, r
 		// Only node reads happened, nothing durable, so a plain requeue is safe.
 		cleanupContext, cancel := w.persistenceContext(ctx)
 		defer cancel()
+		if isExecutionReverted(err) && execution.AssetStandard == models.AssetStandardEVMERC20 {
+			return w.failRefusedToken(ctx, cleanupContext, network, execution)
+		}
 		if errors.Is(err, ErrTransferRefused) {
 			return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_refused")
 		}
 		// Back-pressure: an unanswered read or a price past the ceiling spends no attempt.
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
+	}
+	if execution.AssetStandard == models.AssetStandardEVMERC20 {
+		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.BlockchainID,
+			execution.ChainAssetID, false); err != nil {
+			applog.L().Warn("the EVM token's cleared refusal was not recorded; payouts continue", "error", err)
+		}
 	}
 	renewed, err := w.store.Renew(ctx, execution.Lease, w.leaseDuration)
 	if err != nil {
@@ -539,6 +550,27 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 		// Transient (DB contention, lock timeout): requeue with backoff.
 		return w.requeue(ctx, lease, "prepare_failed")
 	}
+}
+
+// A token whose transfer reverts fails by name at once; its retries would revert alike and spend every attempt.
+func (w *Worker) failRefusedToken(ctx, cleanupContext context.Context, network Network, execution *Execution) error {
+	treasury := common.HexToAddress(execution.MainAddress)
+	contract, err := canonicalContract(*execution.AssetContract)
+	if err != nil {
+		return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_refused")
+	}
+	// The treasury's transfer to itself tells its own refusal (a blacklist, a pause) from the destination's or the amount's.
+	probeContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
+	_, probe := network.Node.EstimateGas(probeContext, ethereum.CallMsg{
+		From: treasury, To: &contract, Value: new(big.Int), Data: erc20TransferData(treasury, big.NewInt(1)),
+	})
+	cancel()
+	if probe != nil && !isExecutionReverted(probe) {
+		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
+	}
+	code, message, err := treasurycustody.TokenRefusal(cleanupContext, w.store.db, execution.BlockchainID,
+		execution.ChainAssetID, probe != nil)
+	return errors.Join(err, w.store.FailPreBroadcast(cleanupContext, execution.Lease, code, message))
 }
 
 func (w *Worker) requeue(ctx context.Context, lease Lease, code string) error {

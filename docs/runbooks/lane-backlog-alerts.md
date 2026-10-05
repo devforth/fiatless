@@ -251,6 +251,11 @@ SELECT history_sync_status, count(*)
  GROUP BY 1;
 ```
 
+A `failed` deposit wallet names its reason in `history_sync_failure_code`. Fix
+the cause, then `fiatless history-resume -wallet <deposit wallet id>` requeues
+it. A token admitted since the wallet was created is not a cause: the wallet
+is enrolled and resumed as usual (see `listing-a-token.md`).
+
 The same lane walks each network's main wallet (the treasury), whose state is
 on `wallet_meta.history_sync_status` (migration 17). It gates nothing that
 sweeps, but until it is `completed` the console flags the treasury's balance as
@@ -304,13 +309,14 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (`reference_block_unavailable`), Solana's blockhash
    (`blockhash_unavailable`) or destination token account
    (`destination_token_account_unknown`), an XRPL destination's trust line
-   (`trust_line_unavailable`), and the EVM estimate, including a price past the
-   fee ceiling (`rpc_estimate_failed`). Fix the provider; a price past the
-   ceiling waits until the fee falls or the ceiling is raised. What the node
-   answers about the payout itself still spends the attempt: an unusable
-   destination token account, an XRPL destination with no account
-   (`trust_line_account_not_found`), an EVM transfer the node refuses to run or
-   whose gas passes the gas ceiling (`rpc_estimate_refused`). Any JSON-RPC error
+   (`trust_line_unavailable`), and the EVM estimate or a Tron token transfer's
+   simulation, including a price past the fee ceiling (`rpc_estimate_failed`).
+   Fix the provider; a price past the ceiling waits until the fee falls or the
+   ceiling is raised. What the node answers about the payout itself still
+   spends the attempt: an unusable destination token account, an XRPL
+   destination with no account (`trust_line_account_not_found`), an EVM
+   transfer the node refuses to run other than by a token's revert, or whose
+   gas passes the gas ceiling (`rpc_estimate_refused`). Any JSON-RPC error
    body from `eth_estimateGas` counts as such an answer, so a provider that
    rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
@@ -319,9 +325,37 @@ Withdrawals are accepted but not claimed. Customer-visible.
    issuer has not authorized, or an issuer whose approval was withdrawn fails
    on its first attempt with the refusal as `failure_code` (for example
    `trust_line_is_frozen_by_the_issuer`), and "Ready to pay out" shows none of
-   that currency. Lift this deployment's freeze or settle it with the issuer,
-   then send a new payout.
-7. On Bitcoin, is a payout sending the same bytes again? A payout whose send
+   that currency. So does every payout of a currency whose issuer set Global
+   Freeze (`issuer_global_freeze`) or charges a transfer fee
+   (`issuer_transfer_fee_unsupported`: the lane never signs the SendMax a fee
+   needs). Both are read from the issuer's account beside the treasury's line,
+   so the next reading, within about ten minutes, shows the issuer lifting
+   either. Lift this deployment's freeze or settle it with the issuer, then
+   send a new payout. A currency whose issuer keeps a transfer fee cannot be
+   paid out through Fiatless: check the issuer's `account_info` (no
+   `lsfGlobalFreeze` in `Flags`, `TransferRate` absent or `1000000000`) before
+   `approve-xrpl-issuer`.
+7. On Tron or EVM, does a token refuse the transfer? Every TRC-20 payout is
+   simulated from the treasury before it is signed (`TriggerConstantContract`),
+   and every ERC-20 payout is estimated. A transfer that reverts, as USDT's or
+   USDC's blacklist or pause makes it, fails on its first attempt, unsigned and
+   burning no fee. The lane then tries the treasury's transfer to itself: if
+   that reverts too, the issuer froze the treasury or paused the token, the
+   payout fails as `token_refuses_the_treasury`, and "Ready to pay out" reads 0
+   for that token (`treasury_custody.transfer_refused_at`). If it passes, the
+   token refused this destination or amount, the payout fails as
+   `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
+   issuer, then send a new payout: the first one that simulates cleanly clears
+   `transfer_refused_at`. A TRC-20 that returns false instead of reverting is not
+   refused here, since Tron USDT's transfer returns false when it succeeds. Its
+   payout is sent and burns its fee, and settlement fails it: a Tron payout
+   confirms only on its transfer (the treasury's debit and the destination's
+   credit of its amount), and a success that moved none of its asset settles as
+   `protocol_execution_failed` with its principal released, its fee posted and
+   `withdrawal.failed` sent. On EVM an ERC-20 that returns false is sent too;
+   its settlement is refused (`settlement_refused`) and stays refused, with its
+   holds: no door releases it yet.
+8. On Bitcoin, is a payout sending the same bytes again? A payout whose send
    went unanswered or was refused goes back to the queue with its coins held,
    and each later claim sends the dearest version it signed again, byte for
    byte. It signs the same coins again only when the node's estimate is above
@@ -477,13 +511,23 @@ the ledger charges the fee the failed inclusion burned, and the merchant
 receives `withdrawal.failed`; a failed payout re-included as succeeded becomes
 confirmed, its principal and any rent are charged again, even where the
 project's balance no longer covers them, and the merchant receives
-`withdrawal.confirmed`. A re-inclusion reorganised out again before it confirms
-leaves the case as it was. On Tron, Solana and XRPL it also ends when
+`withdrawal.confirmed`. On Tron the outcome is what the transaction moved: a
+success that moved none of the payout's asset is a failure here too. A
+re-inclusion reorganised out again before it confirms leaves the case as it was. On Tron, Solana and XRPL it also ends when
 the lane proves the send absent (its window closed and the scanner read every
 block that could hold it): in that transaction the lane requeues the payout, or
 fails it once its attempts are spent, and the case records the proof's code as
 `superseded_reason_code`. On EVM the consumed-nonce door above fails the payout
 and ends its case with it.
+
+On Bitcoin every version a payout signs spends the same coins, and only the
+version whose hash the payout records opens a case. A reorg that takes another
+version, such as one whose send went unanswered before a dearer one was
+accepted, opens nothing: the payout stays broadcast and settles by whichever
+version lands. When another version lands and settles the payout, the recorded
+one can never land, so the settlement ends the case, records
+`bitcoin_other_version_confirmed` as its `superseded_reason_code` and thaws the
+accounts.
 
 On EVM the lane re-sends the payout's exact signed bytes itself, broadcast,
 confirming, or settled with its case still open, while a healthy node does not
@@ -522,9 +566,11 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, intent.tx_has
  ORDER BY withdrawal.broadcast_at;
 ```
 
-What nothing else closes, a Bitcoin payout's case (no window to prove closed)
-or one left open by a payout requeued before the upgrade that added these
-exits, you end with the audited door:
+What nothing else closes, a Bitcoin payout's case while none of its versions
+lands (no window to prove closed), a Bitcoin case left open by a payout that
+settled by another version before the upgrade that ends it, or one left open by
+a payout requeued before the upgrade that added these exits, you end with the
+audited door:
 
 ```
 fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"
@@ -572,6 +618,13 @@ SELECT status, count(*), min(created_at) FROM evm_sweep_sessions GROUP BY 1;
 Common causes, cheapest first: wallet history not `completed` (see above), no
 signer binding for the treasury address, the lane disabled by configuration, or
 the source-address mutex held by an item from an earlier session.
+
+A session enrols its wallets one page per planning lease, so a session for an
+asset with many wallets stays `planning` for one lease per page. A claim that
+plans a page gives the session its claim budget back, so no number of wallets
+fails a session. `failed` with `planning_attempts_exhausted` means its claims
+kept planning nothing until the budget ran out; the `-sweep-planning` lane's
+`task_health.last_error` says why. The lane opens the next session by itself.
 
 A token sweep from an address holding too little of the native asset for its
 fee runs in two legs: the treasury sends the shortfall (the gas top-up), then

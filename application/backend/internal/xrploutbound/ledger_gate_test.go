@@ -445,7 +445,8 @@ func TestAnotherIssuedPayoutsHoldComesOffTheTreasuryLine(t *testing.T) {
 	}
 }
 
-// The issuer creates its own currency: as the treasury it holds no line, and nothing holds its payouts back.
+// The issuer creates its own currency: as the treasury it holds no line, and nothing holds its payouts back, not even
+// its own Global Freeze or transfer fee, which bind only payments between holders.
 func TestATreasuryThatIssuesTheCurrencyIsNeverShortOfIt(t *testing.T) {
 	f := newIssuedFixtureOf(t, treasuryAddress, false)
 	node := &issuedNode{
@@ -454,6 +455,7 @@ func TestATreasuryThatIssuesTheCurrencyIsNeverShortOfIt(t *testing.T) {
 		line: TrustLine{
 			Present: true, Balance: "0", Limit: "20000000000000000",
 			Authorized: true, ObservedLedger: 900,
+			IssuerGlobalFreeze: true, IssuerTransferRate: 1_002_000_000,
 		},
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {

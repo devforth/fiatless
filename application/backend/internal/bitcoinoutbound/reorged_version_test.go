@@ -1,0 +1,228 @@
+package bitcoinoutbound
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"fiatless/internal/confirmationworker"
+	"fiatless/internal/dbclock"
+	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Scanning, reverting and settling a payout's versions, as the scanner and the lane run them: as fiatless_runtime.
+func TestAReorganisedOutVersionThePayoutDoesNotRecordOpensNoCase(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	first, second := f.twoVersions(t)
+
+	if err := f.rewind(t, f.detectedIn(t, 20, first.TxID)); err != nil {
+		t.Fatalf("reverting a version the payout does not record failed, which halts the chain: %v", err)
+	}
+	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" cases= account=active"; got != want {
+		t.Fatalf("after the rewind the payout is %q, want %q", got, want)
+	}
+	f.observeSpend(t, second.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.settleAsRuntime(t)
+	if got, want := f.reorgState(t), "confirmed tx="+second.TxID+" cases= account=active"; got != want {
+		t.Fatalf("after the recorded version landed the payout is %q, want %q", got, want)
+	}
+}
+
+// Competing blocks can swap back and forth: the other version reorganised out leaves the recorded one's case as it was.
+func TestAnotherVersionReorganisedOutBesideAnOpenCaseLeavesTheCase(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	first, second := f.twoVersions(t)
+
+	if err := f.rewind(t, f.detectedIn(t, 20, second.TxID)); err != nil {
+		t.Fatalf("revert the recorded version: %v", err)
+	}
+	if err := f.rewind(t, f.detectedIn(t, 21, first.TxID)); err != nil {
+		t.Fatalf("reverting the other version beside the open case failed, which halts the chain: %v", err)
+	}
+	if got, want := f.reorgState(t),
+		"broadcast tx="+second.TxID+" cases=open:"+second.TxID+" account=frozen"; got != want {
+		t.Fatalf("after both reorgs the payout is %q, want %q", got, want)
+	}
+}
+
+func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	first, second := f.twoVersions(t)
+
+	if err := f.rewind(t, f.detectedIn(t, 20, second.TxID)); err != nil {
+		t.Fatalf("revert the recorded version: %v", err)
+	}
+	if got, want := f.reorgState(t),
+		"broadcast tx="+second.TxID+" cases=open:"+second.TxID+" account=frozen"; got != want {
+		t.Fatalf("after the recorded version was reverted the payout is %q, want %q", got, want)
+	}
+	// The other version spends the same coin, so the recorded one can never land.
+	f.observeSpend(t, first.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.settleAsRuntime(t)
+	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+
+		" cases=resolved:"+codeOtherVersionConfirmed+":"+second.TxID+" account=active"; got != want {
+		t.Fatalf("after the other version settled the payout is %q, want %q", got, want)
+	}
+	if got := f.scalar(t, `
+		SELECT audit.actor_id || ' ' || audit.action FROM outbound_canonical_reorg_cases AS reorg_case
+		  JOIN audit_events AS audit ON audit.id = reorg_case.superseded_audit_event_id
+		 WHERE reorg_case.withdrawal_id = ?`, f.withdrawalID); got != "settler-1 withdrawal.canonical_reorg_superseded" {
+		t.Fatalf("the case was closed by %q, want the settlement's audited supersession", got)
+	}
+	// The merchant sees the payout end by the version that landed.
+	api, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := api.GetWithdrawal(context.Background(), f.withdrawalID)
+	if err != nil || record.TxHash == nil {
+		t.Fatalf("read the payout as the API does: %+v, %v", record, err)
+	}
+	if got, want := record.EffectiveStatus+" tx="+*record.TxHash, "confirmed tx="+first.TxID; got != want {
+		t.Fatalf("the API shows the payout as %q, want %q", got, want)
+	}
+
+	// Nothing is left frozen: a later payout with its own coin goes out.
+	f.fund(t, "0x"+nonPalindromicTxID, 1, 400_000)
+	later := f.seedWithdrawal(t, "0.001")
+	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+	if err := worker.ProcessNext(context.Background()); err != nil {
+		t.Fatalf("send the later payout: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		later); got != "broadcast/1" {
+		t.Fatalf("a later payout is %s, want broadcast/1", got)
+	}
+}
+
+// Two versions of one payout over one coin: the first answer is lost, the dearer second is accepted.
+func (f *outboundFixture) twoVersions(t *testing.T) (first, second PreparedTransaction) {
+	t.Helper()
+	for index, rate := range []int64{10, 40} {
+		claimed := f.claim(t)
+		request := f.request()
+		request.FeeRateSatPerVByte = rate
+		prepared, err := f.store.PrepareSignedTransaction(context.Background(), claimed.Lease, f.signer, request)
+		if err != nil {
+			t.Fatalf("prepare at %d sat/vB: %v", rate, err)
+		}
+		outcome, answer := SendAmbiguous, errors.New("post to node: context deadline exceeded")
+		if index == 1 {
+			outcome, answer = SendAccepted, nil
+		}
+		if _, err := f.store.Broadcast(context.Background(), prepared, 0,
+			func(context.Context, []byte) (SendOutcome, string, error) { return outcome, prepared.TxID, answer }); err != nil {
+			t.Fatalf("broadcast at %d sat/vB: %v", rate, err)
+		}
+		if index == 0 {
+			first = prepared
+		} else {
+			second = prepared
+		}
+	}
+	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" cases= account=active"; got != want ||
+		first.TxID == second.TxID {
+		t.Fatalf("after two sends the payout is %q (versions %s, %s), want %q", got, first.TxID, second.TxID, want)
+	}
+	return first, second
+}
+
+// What the chain-neutral scanner writes for a detected transaction: a canonical block, the row and a live event.
+func (f *outboundFixture) detectedIn(t *testing.T, position int, txHash string) uuid.UUID {
+	t.Helper()
+	blockID, blockHash := uuid.New(), fmt.Sprintf("0x%s%02x", strings.Repeat("d", 62), position)
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional', now(), now())`,
+		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("78", 32))
+	var policyID uuid.UUID
+	if err := f.db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
+		f.blockchainID).Row().Scan(&policyID); err != nil {
+		t.Fatal(err)
+	}
+	transactionID := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
+			inclusion_block_hash, state, effective_policy_id, effective_policy_version, confirmation_mode,
+			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
+			required_position, confirmation_calculated_at, scanner_stale, metadata, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, 1, 'count', 1, 0, 1, 0, ?, now(), FALSE, '{}'::jsonb, now(), now())`,
+		transactionID, f.blockchainID, txHash, blockID, position, blockHash, policyID, position)
+	mustExec(t, f.db, `
+		INSERT INTO chain_events (id, blockchain_id, chain_transaction_id, block_id, block_position, block_hash,
+			event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time, metadata,
+			created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical', 'provisional', 1, now(),
+			'{}'::jsonb, now(), now())`,
+		uuid.New(), f.blockchainID, transactionID, blockID, position, blockHash, txHash, txHash)
+	return transactionID
+}
+
+// What scan.Scanner.rewind does to an affected transaction, in one transaction; its error halts the chain.
+func (f *outboundFixture) rewind(t *testing.T, transactionID uuid.UUID) error {
+	t.Helper()
+	processor, err := confirmationworker.NewProcessor(f.db, "bitcoin-reorg-scanner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rewound error
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		rewound = runtime.Transaction(func(tx *gorm.DB) error {
+			now, err := dbclock.Wall(tx)
+			if err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				UPDATE chain_transactions
+				   SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL,
+				       inclusion_block_hash = NULL, current_confirmation_count = 0,
+				       remaining_confirmation_count = required_confirmation_count, progress_percent = 0,
+				       required_position = NULL, processed_position = NULL, confirmation_calculated_at = ?,
+				       scanner_stale = true, scanner_lag = NULL, reverted_at = ?, updated_at = ?
+				 WHERE id = ?`, now, now, now, transactionID).Error; err != nil {
+				return err
+			}
+			if err := processor.ReverseReorgTx(context.Background(), tx, transactionID, now); err != nil {
+				return err
+			}
+			return tx.Exec(`UPDATE chain_events SET status = 'orphaned', finality = 'provisional', updated_at = ?
+				 WHERE chain_transaction_id = ?`, now, transactionID).Error
+		})
+	})
+	return rewound
+}
+
+func (f *outboundFixture) settleAsRuntime(t *testing.T) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := NewStore(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SettleNext(context.Background(), "settler-1"); err != nil {
+			t.Fatalf("settle: %v", err)
+		}
+	})
+}
+
+func (f *outboundFixture) reorgState(t *testing.T) string {
+	t.Helper()
+	return f.scalar(t, `
+		SELECT w.status || ' tx=' || COALESCE(w.tx_hash, '-') ||
+		       ' cases=' || COALESCE((SELECT string_agg(status || COALESCE(':' || superseded_reason_code, '') ||
+		                                               ':' || tx_hash, ',' ORDER BY generation)
+		                               FROM outbound_canonical_reorg_cases WHERE withdrawal_id = w.id), '') ||
+		       ' account=' || (SELECT string_agg(status, ',') FROM project_asset_accounts
+		                        WHERE blockchain_id = w.blockchain_id)
+		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID)
+}

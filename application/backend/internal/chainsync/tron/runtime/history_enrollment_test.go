@@ -160,7 +160,7 @@ func seedActiveTronWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uui
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
-	// Read back Provision's asset and revision: enrollment refuses assets on a superseded revision.
+	// Read back Provision's asset and revision: the insert guard refuses any revision but the asset state's.
 	var asset struct {
 		ID       uuid.UUID `gorm:"column:id"`
 		Revision int64     `gorm:"column:registered_revision"`

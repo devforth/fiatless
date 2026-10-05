@@ -33,6 +33,7 @@ const (
 	// call_value plus internal legs do too. Decode those two together, or refunds are lost.
 	ContractTypeTransfer      = "TransferContract"
 	ContractTypeTriggerSmart  = "TriggerSmartContract"
+	ContractTypeCreateSmart   = "CreateSmartContract"
 	ContractTypeTransferAsset = "TransferAssetContract"
 
 	// Staking contracts that move spendable TRX; Stake 1.0 types still appear in history.
@@ -188,8 +189,7 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		return scan.DecodedTransaction{}, observationError(err)
 	}
 	// call_value is a transfer to the contract, like a TransferContract amount; no other type has one.
-	if value.Sign() > 0 && observation.ContractType != ContractTypeTransfer &&
-		observation.ContractType != ContractTypeTriggerSmart {
+	if value.Sign() > 0 && observation.ContractType != ContractTypeTransfer && !isTVMCall(observation.ContractType) {
 		return scan.DecodedTransaction{}, observationError(fmt.Errorf(
 			"contract type %s cannot carry a native TRX value", observation.ContractType))
 	}
@@ -400,7 +400,7 @@ func (d *Decoder) internalTransferEvents(txHash string, observation Observation)
 	if len(observation.InternalTransfers) == 0 {
 		return nil, nil
 	}
-	if observation.ContractType != ContractTypeTriggerSmart {
+	if !isTVMCall(observation.ContractType) {
 		return nil, observationError(fmt.Errorf(
 			"contract type %s cannot carry internal transfers", observation.ContractType))
 	}
@@ -444,6 +444,11 @@ func (d *Decoder) internalTransferEvents(txHash string, observation Observation)
 		})
 	}
 	return events, nil
+}
+
+// The two types java-tron runs in the VM; a constructor pays like any called code.
+func isTVMCall(contractType string) bool {
+	return contractType == ContractTypeTriggerSmart || contractType == ContractTypeCreateSmart
 }
 
 func isStakingContract(contractType string) bool {

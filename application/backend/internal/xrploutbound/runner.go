@@ -178,6 +178,7 @@ func observeLine(
 		Limit: line.Limit, Balance: line.Balance,
 		Frozen: line.Frozen, PeerFrozen: line.PeerFrozen,
 		Authorized: line.Authorized, ObservedLedger: line.ObservedLedger,
+		IssuerGlobalFreeze: line.IssuerGlobalFreeze, IssuerTransferRate: line.IssuerTransferRate,
 	})
 }
 

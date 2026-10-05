@@ -3,7 +3,9 @@ package tronoutbound
 import (
 	"context"
 	"errors"
+	"fiatless/internal/applog"
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 	"fmt"
 	"math/big"
 	"strings"
@@ -21,6 +23,8 @@ type Node interface {
 	// Spendable sun, frozen excluded; a missing account is zero.
 	AccountBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
 	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
+	// A revert is ErrTransferRefused; any other error is no answer.
+	SimulateTRC20Transfer(ctx context.Context, owner, contract string, data []byte) error
 }
 
 type WorkerConfig struct {
@@ -114,6 +118,9 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	if err != nil {
 		return err
 	}
+	if passed, err := w.simulateTokenTransfer(ctx, *execution); !passed {
+		return err
+	}
 
 	// Until the intent exists every failure must release the claim: recovery can only find intents.
 	block, err := w.node.NowBlock(ctx)
@@ -165,6 +172,41 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 			return SendRejected, providerReference, nil
 		})
 	return err
+}
+
+// A reverting token transfer would burn its fee and pay nothing, so it fails unsigned; false means the claim is done.
+func (w *Worker) simulateTokenTransfer(ctx context.Context, execution Execution) (bool, error) {
+	if execution.ContractAddress == nil {
+		return true, nil
+	}
+	amount, ok := new(big.Int).SetString(execution.AmountAtomic, 10)
+	data, err := TRC20TransferData(execution.DestinationAddress, amount)
+	if !ok || err != nil {
+		return false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+	}
+	refused := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
+	if refused == nil {
+		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+			execution.Lease.ChainAssetID, false); err != nil {
+			applog.L().Warn("the Tron token's cleared refusal was not recorded; payouts continue", "error", err)
+		}
+		return true, nil
+	}
+	if !errors.Is(refused, ErrTransferRefused) {
+		return false, errors.Join(refused, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+	}
+	// The treasury's transfer to itself tells its own refusal (a freeze, a pause) from the destination's or the amount's.
+	self, err := TRC20TransferData(execution.SourceAddress, big.NewInt(1))
+	if err != nil {
+		return false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+	}
+	probe := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, self)
+	if probe != nil && !errors.Is(probe, ErrTransferRefused) {
+		return false, errors.Join(probe, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+	}
+	code, message, err := treasurycustody.TokenRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+		execution.Lease.ChainAssetID, probe != nil)
+	return false, errors.Join(err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
 }
 
 // At once: recovery requeues an unsigned claim only once its lease has expired.

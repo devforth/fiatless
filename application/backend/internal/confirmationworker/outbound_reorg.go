@@ -176,7 +176,9 @@ func loadOutboundCanonicalReorgCandidate(
 		   AND withdrawal.status IN ('broadcast', 'confirming', 'confirmed', 'failed')
 		   AND (
 		       withdrawal.chain_transaction_id = transaction.id OR
-		       (withdrawal.status = 'broadcast' AND withdrawal.chain_transaction_id IS NULL)
+		       -- Only the recorded version: a Bitcoin payout's others spend the same coins, and settlement takes whichever lands.
+		       (withdrawal.status = 'broadcast' AND withdrawal.chain_transaction_id IS NULL AND
+		        withdrawal.tx_hash = transaction.tx_hash)
 		   )
 		 FOR UPDATE OF withdrawal
 	`, transactionID).Scan(&candidate)
@@ -564,7 +566,16 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if transaction.TxHash != reorgCase.TxHash || transaction.Succeeded == nil {
 		return errors.New("confirmed outbound canonical reorg evidence conflicts with immutable case")
 	}
-	succeeded := *transaction.Succeeded
+	// The schema's outcome: a Tron success that moved nothing failed, as its settlement did.
+	var outcome *bool
+	if err := tx.Raw(`SELECT public.withdrawal_transaction_outcome(?, ?)`,
+		reorgCase.WithdrawalID, transaction.ID).Row().Scan(&outcome); err != nil {
+		return fmt.Errorf("read the re-included payout's outcome: %w", err)
+	}
+	if outcome == nil {
+		return errors.New("confirmed outbound canonical reorg evidence conflicts with immutable case")
+	}
+	succeeded := *outcome
 	changed := (reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusConfirmed && !succeeded) ||
 		(reorgCase.FormerWithdrawalStatus == models.WithdrawalStatusFailed && succeeded)
 

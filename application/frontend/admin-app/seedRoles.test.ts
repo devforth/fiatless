@@ -5,6 +5,7 @@ import { WILDCARD, grantsOf } from "./permissions.js";
 import { SEED_PLACEHOLDER_LABEL } from "./resources/admin_roles.js";
 import {
   CONSOLE_STARTUP_ACTOR,
+  PLANTED_PLACEHOLDER,
   consoleRoleStore,
   seedConsoleRoles,
   seedRoleGrants,
@@ -19,14 +20,18 @@ async function live() {
 }
 
 // admin_roles, admin_users and audit_events in memory, behind the calls the console makes.
-function fakeConsole(config: unknown, rows: Row[], options: { auditFails?: boolean } = {}) {
+function fakeConsole(
+  config: unknown,
+  rows: Row[],
+  options: { auditFails?: boolean; audits?: Record<string, unknown>[] } = {},
+) {
   const roles = new Map(rows.map((row) => [row.name, { ...row }]));
   const users = [
     { id: "owner", email: "owner@example.com", role: "security_admin" },
     { id: "ops", email: "ops@example.com", role: "operator" },
     { id: "shop", email: "shop@example.com", role: "merchant" },
   ];
-  const audits: Record<string, unknown>[] = [];
+  const audits: Record<string, unknown>[] = [...(options.audits ?? [])];
   const calls: string[] = [];
   const tables: Record<string, unknown> = {
     admin_users: { list: async () => users },
@@ -51,6 +56,8 @@ function fakeConsole(config: unknown, rows: Row[], options: { auditFails?: boole
         audits.push(row);
         return { ok: true };
       },
+      count: async (filters: { field: string; value: unknown }[]) =>
+        audits.filter((row) => filters.every((filter) => row[filter.field] === filter.value)).length,
     },
   };
   const adminforth = {
@@ -188,4 +195,26 @@ test("a seed the roles editor would refuse, or one whose audit fails, is not wri
   assert.match(boot.failed[0].error, /audit store down/);
   assert.deepEqual(fake.calls, ["audit operator"]);
   assert.deepEqual(fake.roles.get("operator")?.permissions, []);
+});
+
+test("a placeholder the Roles editor created is never filled: its holders were let in against an empty ceiling", async () => {
+  const { config, seeds } = await live();
+  const created = (target_id: string) =>
+    ({ action: "admin_console.admin_roles.create", target_type: "admin_role", target_id, actor_id: "access@example.com" });
+  const fake = fakeConsole(config, [
+    { name: "security_admin", label: "Security Admin", permissions: [WILDCARD] },
+    { name: "merchant", label: SEED_PLACEHOLDER_LABEL, permissions: [] },
+    // Migration 19's own: only a create row naming the role itself marks it planted.
+    { name: "operator", label: SEED_PLACEHOLDER_LABEL, permissions: [] },
+  ], { audits: [created("merchant"), created("observer"), { ...created("operator"), action: "admin_console.admin_roles.edit" }] });
+
+  const boot = await seedConsoleRoles(fake.store, seeds);
+  assert.deepEqual(boot, {
+    created: ["observer"],
+    filled: ["operator"],
+    failed: [{ name: "merchant", error: PLANTED_PLACEHOLDER }],
+  });
+  assert.deepEqual(fake.roles.get("merchant"), { name: "merchant", label: SEED_PLACEHOLDER_LABEL, permissions: [] });
+  assert.ok(!fake.calls.some((call) => call.endsWith(" merchant")), `the planted role was written: ${fake.calls}`);
+  assert.ok(grantsOf(fake.roles.get("operator")).includes("custom:withdrawals.create"));
 });

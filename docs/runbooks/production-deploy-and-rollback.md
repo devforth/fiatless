@@ -95,6 +95,17 @@ docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
 `/readyz` is the deployment's acceptance signal, not `/livez`: it answers for
 schema currency and lane availability, not merely for a listening socket.
 
+Read the `admin` start log too. Each start creates a missing seeded role
+(`merchant`, `observer`, `operator`) with its seed grants and fills version 19's
+untouched placeholders; nothing else. `Could not seed the <role> role: it was
+created in the Roles editor` means somebody re-created that role in the console
+carrying the placeholder description, the plant the console and the database now
+refuse. It grants nothing and is reported on every start until you act: find its
+`admin_console.admin_roles.create` row in the audit log and every account that
+holds the role, deal with them, then open the role under Roles and save it. The
+save retires the description and is audited. Deleting a seeded role under Roles
+needs every grant the next start would give it back.
+
 ## Rollback
 
 Rollback has two independent halves, and they are reversed in the opposite
@@ -112,6 +123,10 @@ FIATLESS_API_IMAGE=<previous digest> FIATLESS_ADMIN_IMAGE=<previous digest> \
 
 Keep the previous digests written down before you deploy. A rollback that
 starts with "which image were we running?" has already lost its window.
+
+An `admin` image older than the role placeholder fence fills a planted role on
+its next start. Before rolling the console back past it, resolve every role its
+start log reports as created in the Roles editor (see Deploy).
 
 ### Schema rollback — a decision, never a reflex
 

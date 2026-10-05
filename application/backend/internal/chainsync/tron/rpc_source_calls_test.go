@@ -3,6 +3,7 @@ package tron
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 
@@ -15,9 +16,27 @@ import (
 
 func contractCall(t *testing.T, txID, owner, contract byte, callValue int64, succeeded bool) *api.TransactionExtention {
 	t.Helper()
-	body, err := proto.Marshal(&core.TriggerSmartContract{
+	return tvmTransaction(t, txID, core.Transaction_Contract_TriggerSmartContract, &core.TriggerSmartContract{
 		OwnerAddress: rawAddress(owner), ContractAddress: rawAddress(contract), CallValue: callValue,
-	})
+	}, succeeded)
+}
+
+// A signed deploy never names its own address: the node derives it from the txid and owner.
+func contractDeploy(t *testing.T, txID, owner byte, callValue int64, succeeded bool) *api.TransactionExtention {
+	t.Helper()
+	return tvmTransaction(t, txID, core.Transaction_Contract_CreateSmartContract, &core.CreateSmartContract{
+		OwnerAddress: rawAddress(owner),
+		NewContract: &core.SmartContract{
+			OriginAddress: rawAddress(owner), Bytecode: []byte{0x60, 0x80}, CallValue: callValue,
+		},
+	}, succeeded)
+}
+
+func tvmTransaction(
+	t *testing.T, txID byte, kind core.Transaction_Contract_ContractType, contract proto.Message, succeeded bool,
+) *api.TransactionExtention {
+	t.Helper()
+	body, err := proto.Marshal(contract)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +48,7 @@ func contractCall(t *testing.T, txID, owner, contract byte, callValue int64, suc
 		Txid: rawHash(txID),
 		Transaction: &core.Transaction{
 			RawData: &core.TransactionRaw{Contract: []*core.Transaction_Contract{{
-				Type: core.Transaction_Contract_TriggerSmartContract, Parameter: &anypb.Any{Value: body},
+				Type: kind, Parameter: &anypb.Any{Value: body},
 			}}},
 			Ret: []*core.Transaction_Result{{ContractRet: ret}},
 		},
@@ -130,6 +149,64 @@ func TestSourceRefusesNegativeCallAmounts(t *testing.T) {
 	if _, err := newTestSource(t, negativeLeg).Block(context.Background(), 51); err == nil ||
 		!strings.Contains(err.Error(), "negative") {
 		t.Fatalf("negative internal leg error = %v", err)
+	}
+	negativeDeploy := &fakeTronRPC{
+		blocks: map[int64]*api.BlockExtention{54: testBlock(54, 54, 53, contractDeploy(t, 0x79, 0x12, -1, true))},
+		infos:  map[int64][]*core.TransactionInfo{54: {successInfo(0x79, 0)}},
+	}
+	if _, err := newTestSource(t, negativeDeploy).Block(context.Background(), 54); err == nil ||
+		!strings.Contains(err.Error(), "create") || !strings.Contains(err.Error(), "negative call value") {
+		t.Fatalf("negative deploy call_value error = %v", err)
+	}
+}
+
+func TestSourceReadsADeployLikeACall(t *testing.T) {
+	info := successInfo(0x7a, 1_234_000)
+	info.ContractAddress = rawAddress(0xcd)
+	// The constructor forwards part of what it was funded with.
+	info.InternalTransactions = []*core.InternalTransaction{internalLeg(0xcd, 0x44, false, trx(2_500_000))}
+	got := soleObservation(t, contractDeploy(t, 0x7a, 0x12, 3_000_000, true), info)
+	if got.ContractType != ContractTypeCreateSmart || got.From != base58Of(t, 0x12) ||
+		got.ValueSun != "3000000" || got.FeeSun != "1234000" {
+		t.Fatalf("deploy = %#v", got)
+	}
+	if got.To == nil || *got.To != base58Of(t, 0xcd) {
+		t.Fatalf("deploy recipient = %v, want the contract the node created", got.To)
+	}
+	if len(got.InternalTransfers) != 1 || got.InternalTransfers[0].From != base58Of(t, 0xcd) ||
+		got.InternalTransfers[0].To != base58Of(t, 0x44) || got.InternalTransfers[0].ValueSun != "2500000" {
+		t.Fatalf("constructor legs = %#v, want its payment to 0x44", got.InternalTransfers)
+	}
+}
+
+// An unfunded deploy stored before deploys were read has no recipient; a re-import must agree.
+func TestSourceNamesTheContractOnlyForAFundedDeploy(t *testing.T) {
+	for name, deploy := range map[string]*api.TransactionExtention{
+		"unfunded": contractDeploy(t, 0x7c, 0x12, 0, true),
+		"reverted": contractDeploy(t, 0x7c, 0x12, 3_000_000, false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			info := successInfo(0x7c, 1_234_000)
+			info.ContractAddress = rawAddress(0xcd)
+			if got := soleObservation(t, deploy, info); got.To != nil {
+				t.Fatalf("%s deploy recipient = %s, want none", name, *got.To)
+			}
+		})
+	}
+}
+
+// Only calls and deploys run in the VM; a leg reported on any other type is refused, never dropped.
+func TestSourceSurfacesLegsOnEveryTypeForTheDecoderToJudge(t *testing.T) {
+	info := successInfo(0x7b, 0)
+	info.InternalTransactions = []*core.InternalTransaction{internalLeg(0xcc, 0x44, false, trx(1_000_000))}
+	got := soleObservation(t, transferTransaction(t, 0x7b, 0x11, 0x22, 5), info)
+	if len(got.InternalTransfers) != 1 {
+		t.Fatalf("legs on a transfer = %#v, want them surfaced", got.InternalTransfers)
+	}
+	decoder, _, _ := testDecoder(t)
+	if _, err := decoder.Decode(got); !errors.Is(err, ErrInvalidObservation) ||
+		!strings.Contains(err.Error(), "TransferContract cannot carry internal transfers") {
+		t.Fatalf("decode legs on a transfer: %v", err)
 	}
 }
 

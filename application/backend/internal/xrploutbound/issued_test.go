@@ -145,6 +145,18 @@ func (f *issuedFixture) trustLine(
 	}
 }
 
+// The treasury's line read again, its issuer's AccountRoot beside it.
+func (f *issuedFixture) issuerSettings(t *testing.T, balance string, globalFreeze bool, transferRate uint32) {
+	t.Helper()
+	if err := f.store.RecordTrustLine(context.Background(), TrustLineObservation{
+		BlockchainID: f.blockchainID, Address: treasuryAddress, ChainAssetID: f.issuedAssetID,
+		Limit: exactIssuedAmount, Balance: balance, Authorized: true, ObservedLedger: 1001,
+		IssuerGlobalFreeze: globalFreeze, IssuerTransferRate: transferRate,
+	}); err != nil {
+		t.Fatalf("record the issuer's settings: %v", err)
+	}
+}
+
 func (f *issuedFixture) reserve(t *testing.T, address string, balanceDrops int64) {
 	t.Helper()
 	if err := f.store.RecordReserve(context.Background(), ReserveObservation{
@@ -308,6 +320,28 @@ func TestEveryTrustLineRefusalHasItsOwnName(t *testing.T) {
 				f.trustLine(t, destinationAddress, "1000", "999", false, false, true)
 			},
 			wantCode: RefusalNoRoom,
+		},
+		"the issuer froze the currency globally": {
+			arrange: func(t *testing.T, f *issuedFixture) {
+				f.payable(t)
+				f.issuerSettings(t, exactIssuedAmount, true, 0)
+			},
+			wantCode: RefusalGlobalFreeze,
+		},
+		// Named before the balance: no funding can pay it.
+		"the issuer froze the currency globally and the line is short": {
+			arrange: func(t *testing.T, f *issuedFixture) {
+				f.payable(t)
+				f.issuerSettings(t, "1", true, 0)
+			},
+			wantCode: RefusalGlobalFreeze,
+		},
+		"the issuer charges a transfer fee": {
+			arrange: func(t *testing.T, f *issuedFixture) {
+				f.payable(t)
+				f.issuerSettings(t, exactIssuedAmount, false, 1_002_000_000)
+			},
+			wantCode: RefusalTransferFee,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

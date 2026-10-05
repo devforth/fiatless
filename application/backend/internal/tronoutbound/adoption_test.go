@@ -303,6 +303,17 @@ func (f adoptionFixture) observeOutcome(
 	t *testing.T, txHash string, feeSun int64, succeeded bool,
 ) {
 	t.Helper()
+	f.observe(t, txHash, feeSun, succeeded, succeeded)
+}
+
+// A succeeded receipt that moved nothing, as a TRC-20 returning false leaves: its fee alone.
+func (f adoptionFixture) observeOutcomeMovingNothing(t *testing.T, txHash string, feeSun int64) {
+	t.Helper()
+	f.observe(t, txHash, feeSun, true, false)
+}
+
+func (f adoptionFixture) observe(t *testing.T, txHash string, feeSun int64, succeeded, moved bool) {
+	t.Helper()
 	blockHash := "0x" + strings.Repeat("5b", 32)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
@@ -338,6 +349,9 @@ func (f adoptionFixture) observeOutcome(
 		txID, f.blockchainID, txHash, blockID, blockHash, succeeded,
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)
+	if moved {
+		testutil.RecordTronTransfer(t, f.db, txHash, txID, blockID, blockHash, 42)
+	}
 
 	if feeSun == 0 {
 		// Free (staked bandwidth): no fee event exists, as the decoder writes it.

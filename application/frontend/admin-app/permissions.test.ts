@@ -36,7 +36,7 @@ import {
   refuseIfLastAdministrator,
   roleAdministratorsAfter,
 } from "./lockout.js";
-import { validateGrants } from "./resources/admin_roles.js";
+import { SEED_PLACEHOLDER_LABEL, validateGrants } from "./resources/admin_roles.js";
 import * as frontend from "./custom/can.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -854,6 +854,63 @@ test("an identity door refuses to hand out more than the actor holds", async () 
     assert.equal(outcome.ok, true, outcome.error);
     assert.equal(audited.length, 1);
   }
+});
+
+test("the role doors keep the start's role fill out of a delegated administrator's reach", async () => {
+  const config = await liveConfig();
+  // The delete hook derives what a start gives back from the live config; it must be what the start uses.
+  const { CONSOLE_CATALOG_INPUT } = await import("./index.js");
+  assert.deepEqual(seedRoleGrants(catalogInputFromConfig(config as never)), seedRoleGrants(CONSOLE_CATALOG_INPUT));
+  const merchant = seedRoleGrants(catalogInputFromConfig(config as never)).find((seed) => seed.name === "merchant")!;
+  const access = {
+    dbUser: { id: "access", role: "access_admin" },
+    permissions: ["admin_roles:list", "admin_roles:show", "admin_roles:create", "admin_roles:delete"],
+  };
+  const create = async (label: string) => {
+    const { adminforth, audited } = fakeAdminforth(config, [], []);
+    const outcome = await runHooks(hooksOf(config, "admin_roles", "create", "beforeSave"), {
+      record: { name: "merchant", label, permissions: [] },
+      adminUser: { dbUser: { id: "boss", role: "security_admin" }, permissions: [WILDCARD] },
+      adminforth,
+    });
+    return { outcome, audited };
+  };
+
+  const planted = await create(SEED_PLACEHOLDER_LABEL);
+  assert.equal(planted.outcome.ok, false, "a role was created with the label the start fills");
+  assert.match(planted.outcome.error ?? "", /reserved for roles the console fills on start/);
+  assert.equal(planted.audited.length, 0);
+  const named = await create("Merchant staff");
+  assert.equal(named.outcome.ok, true, named.outcome.error);
+  assert.equal(named.audited.length, 1);
+
+  // An emptied seeded role comes back holding its seed grants, so those are what deleting it hands out.
+  for (const [who, adminUser, allowed] of [
+    ["an administrator without merchant's seed grants", access, false],
+    ["an administrator holding them", { ...access, permissions: [...access.permissions, ...merchant.permissions] }, true],
+    ["full access", { dbUser: { id: "boss", role: "security_admin" }, permissions: [WILDCARD] }, true],
+  ] as const) {
+    const { adminforth, audited } = fakeAdminforth(config, [], []);
+    const outcome = await runHooks(hooksOf(config, "admin_roles", "delete", "beforeSave"), {
+      record: { name: "merchant", label: "Merchant", permissions: [] },
+      adminUser,
+      adminforth,
+    });
+    assert.equal(outcome.ok, allowed, `${who}: ${outcome.error}`);
+    if (!allowed) {
+      assert.match(outcome.error ?? "", /^Deleting role "merchant" needs permissions your own role does not hold: /);
+    }
+    assert.equal(audited.length, allowed ? 1 : 0, who);
+  }
+
+  // A role no start re-creates is not under the seed ceiling.
+  const { adminforth } = fakeAdminforth(config, [], []);
+  const custom = await runHooks(hooksOf(config, "admin_roles", "delete", "beforeSave"), {
+    record: { name: "payer", label: "Payer", permissions: ["custom:withdrawals.create"] },
+    adminUser: access,
+    adminforth,
+  });
+  assert.equal(custom.ok, true, custom.error);
 });
 
 test("every console route registration carries a gate", async () => {

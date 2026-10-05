@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -73,6 +74,7 @@ func (f adoptionFixture) landAt(t *testing.T, txHash string, feeSun, position in
 		txID, f.blockchainID, txHash, blockID, position, blockHash,
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)
+	testutil.RecordTronTransfer(t, f.db, txHash, txID, blockID, blockHash, position)
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,

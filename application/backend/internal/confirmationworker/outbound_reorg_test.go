@@ -249,15 +249,18 @@ func observeTronInclusion(
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
+			inclusion_block_hash, state, succeeded, sender_address, recipient_address, fee, raw_fee,
 			effective_policy_id, effective_policy_version, confirmation_mode,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', true, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', true, ?,
+			(SELECT withdrawal.destination_address FROM signed_transaction_intents AS intent
+			   JOIN withdrawals AS withdrawal ON withdrawal.id = intent.withdrawal_id
+			  WHERE intent.tx_hash = ?), ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, fixture.blockchainID, txHash, blockID, blockHash,
-		fixture.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10),
+		fixture.signer.Address(), txHash, feeDisplay, strconv.FormatInt(feeSun, 10),
 		policyID, version, required, required)
 
 	eventID := uuid.New()
@@ -279,6 +282,7 @@ func observeTronInclusion(
 		"payer:"+fixture.signer.Address(), fixture.assetID,
 		fixture.signer.Address(), feeDisplay,
 		"-"+strconv.FormatInt(feeSun, 10))
+	testutil.RecordTronTransfer(t, fixture.db, txHash, txID, blockID, blockHash, 42)
 	return txID
 }
 

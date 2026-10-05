@@ -2,6 +2,7 @@ package solana
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 
 	solanago "github.com/gagliardetto/solana-go"
+	"github.com/gagliardetto/solana-go/programs/vote"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
@@ -165,7 +167,15 @@ func (s *RPCSource) Block(
 	return envelope, nil
 }
 
-// Exactly one vote instruction, as Solana's is_simple_vote_transaction; more could hide a transfer.
+// Agave's is_simple_vote_transaction ignores the kind, so it would drop a Withdraw paying a deposit.
+var consensusVoteKinds = map[uint32]bool{
+	vote.Instruction_Vote: true, vote.Instruction_VoteSwitch: true,
+	vote.Instruction_UpdateVoteState: true, vote.Instruction_UpdateVoteStateSwitch: true,
+	vote.Instruction_CompactUpdateVoteState: true, vote.Instruction_CompactUpdateVoteStateSwitch: true,
+	vote.Instruction_TowerSync: true, vote.Instruction_TowerSyncSwitch: true,
+}
+
+// Exactly one consensus-vote instruction; more could hide a transfer.
 func isSimpleVoteTransaction(transaction solanarpc.TransactionWithMeta) (bool, error) {
 	decoded, err := transaction.GetTransaction()
 	if err != nil {
@@ -174,12 +184,16 @@ func isSimpleVoteTransaction(transaction solanarpc.TransactionWithMeta) (bool, e
 	if decoded == nil || len(decoded.Message.Instructions) != 1 {
 		return false, nil
 	}
-	program, err := decoded.Message.Program(decoded.Message.Instructions[0].ProgramIDIndex)
+	instruction := decoded.Message.Instructions[0]
+	program, err := decoded.Message.Program(instruction.ProgramIDIndex)
 	if err != nil {
 		// An unresolvable program is not evidence of a vote.
 		return false, nil
 	}
-	return program.Equals(solanago.VoteProgramID), nil
+	if !program.Equals(solanago.VoteProgramID) || len(instruction.Data) < 4 {
+		return false, nil
+	}
+	return consensusVoteKinds[binary.LittleEndian.Uint32(instruction.Data)], nil
 }
 
 func (s *RPCSource) newestSlotWithBlock(ctx context.Context, tip uint64) (uint64, error) {

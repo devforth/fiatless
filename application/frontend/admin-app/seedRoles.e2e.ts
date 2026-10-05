@@ -4,7 +4,7 @@ import { AdminForthFilterOperators } from "adminforth";
 import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
 
 const { admin, CONSOLE_CATALOG_INPUT } = await import("./index.js");
-(admin.config.dataSources[0] as { url: string }).url = process.env.SEED_ROLES_DATABASE_URL!;
+(admin.config.dataSources[0] as { url: string }).url = process.env.CONSOLE_DATABASE_URL!;
 await admin.discoverDatabases();
 
 // startAdminApp's seeding.

@@ -148,6 +148,7 @@ type activationAsset struct {
 	ChainAssetID      uuid.UUID            `gorm:"column:chain_asset_id"`
 	AllowlistRevision int64                `gorm:"column:allowlist_revision"`
 	Standard          models.AssetStandard `gorm:"column:standard"`
+	Listed            bool                 `gorm:"column:listed"`
 }
 
 func (e *ActivationEnqueuer) WalletActivated(
@@ -247,7 +248,15 @@ func (e *ActivationEnqueuer) enqueueHistory(
 		`, target.BlockchainID, checkpoint.AllowlistRevision).Scan(&assets).Error
 	} else {
 		assetsErr = tx.Raw(`
-			SELECT requested.chain_asset_id, requested.allowlist_revision, asset.standard
+			SELECT requested.chain_asset_id, requested.allowlist_revision, asset.standard,
+			       EXISTS (
+			           SELECT 1
+			             FROM asset_allowlist_revisions AS revision
+			            CROSS JOIN LATERAL jsonb_array_elements(revision.manifest) AS item
+			            WHERE revision.blockchain_id = requested.blockchain_id
+			              AND revision.revision = ?
+			              AND item->>'asset_id' = requested.chain_asset_id::text
+			       ) AS listed
 			FROM deposit_wallet_requested_assets AS requested
 			JOIN chain_assets AS asset
 			  ON asset.id = requested.chain_asset_id
@@ -255,7 +264,7 @@ func (e *ActivationEnqueuer) enqueueHistory(
 			WHERE requested.deposit_wallet_id = ? AND requested.blockchain_id = ?
 			ORDER BY requested.chain_asset_id
 			FOR SHARE OF requested, asset
-		`, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
+		`, checkpoint.AllowlistRevision, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
 	}
 	if assetsErr != nil {
 		return fmt.Errorf("lock assets for history enqueue: %w", assetsErr)
@@ -266,12 +275,20 @@ func (e *ActivationEnqueuer) enqueueHistory(
 			Retryable: false,
 		}
 	}
+	// Requested assets stay pinned at the wallet's creation revision; the job walks at the scanner's.
 	for _, asset := range assets {
-		if asset.AllowlistRevision != checkpoint.AllowlistRevision {
+		if asset.AllowlistRevision > checkpoint.AllowlistRevision {
 			return &walletallocation.SafeError{
 				Code:          "history_allowlist_not_scanner_ready",
 				PublicMessage: "Wallet history is waiting for the live scanner to activate the requested asset revision.",
 				Retryable:     true,
+			}
+		}
+		if asset.AllowlistRevision < checkpoint.AllowlistRevision && !asset.Listed {
+			return &walletallocation.SafeError{
+				Code:          "history_asset_not_in_manifest",
+				PublicMessage: "A requested asset is missing from the live scanner's asset allowlist.",
+				Retryable:     false,
 			}
 		}
 	}
