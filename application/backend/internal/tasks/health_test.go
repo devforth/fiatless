@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,6 +155,32 @@ func TestTaskHealthRecordsWhatTheRunnerDid(t *testing.T) {
 	after, found := readHealth(t, restarted, lane)
 	if !found || after.RunCount != row.RunCount || after.State != row.State {
 		t.Fatalf("health did not survive a reconnect: before %+v, after %+v (found=%v)", row, after, found)
+	}
+}
+
+// Postgres text refuses invalid UTF-8 and NUL; a refused write leaves the failing lane reading 'running'.
+func TestTaskHealthRecordsAFailureWhateverBytesItsMessageHolds(t *testing.T) {
+	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
+	UseHeartbeats(runtimeDB)
+	t.Cleanup(func() { UseHeartbeats(nil) })
+
+	for _, test := range []struct{ lane, message, want string }{
+		{"HealthCutInsideARuneLane", "x" + strings.Repeat("é", 1500), "x" + strings.Repeat("é", 999) + "… (truncated)"},
+		{"HealthCutTwoBytesIntoARuneLane", strings.Repeat("€", 1000), strings.Repeat("€", 666) + "… (truncated)"},
+		{"HealthCutOnARuneStartLane", strings.Repeat("a", 2001), strings.Repeat("a", 2000) + "… (truncated)"},
+		{"HealthInvalidByteLane", "malformed v \"\xff\"", "malformed v \"\uFFFD\""},
+		{"HealthNULByteLane", "node said \x00 here", "node said \uFFFD here"},
+	} {
+		runTask(context.Background(), recurring(test.lane, time.Minute, func(context.Context) error {
+			return errors.New(test.message)
+		}))
+		row, found := readHealth(t, runtimeDB, test.lane)
+		if !found || row.State != "failed" || row.FailureCount != 1 || row.LastError == nil {
+			t.Fatalf("%s: the failure was not recorded: %+v (found=%v)", test.lane, row, found)
+		}
+		if *row.LastError != test.want {
+			t.Fatalf("%s: last_error = %q, want %q", test.lane, *row.LastError, test.want)
+		}
 	}
 }
 

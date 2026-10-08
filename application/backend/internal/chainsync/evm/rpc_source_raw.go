@@ -73,7 +73,9 @@ func (t rpcTransaction) signedChainID() (*big.Int, error) {
 	// go-ethereum refuses a malformed v on the types it decodes; any other type is carried whatever its v.
 	if t.Type <= types.SetCodeTxType && t.V != nil {
 		if err := json.Unmarshal(t.V, &v); err != nil {
-			return nil, fmt.Errorf("type %d transaction %s reports a malformed v %s: %w", t.Type, t.Hash.Hex(), t.V, err)
+			// The provider's raw bytes: bounded, and made valid UTF-8.
+			shown := strings.ToValidUTF8(string(t.V[:min(len(t.V), 66)]), "?")
+			return nil, fmt.Errorf("type %d transaction %s reports a malformed v %s: %w", t.Type, t.Hash.Hex(), shown, err)
 		}
 	}
 	switch t.Type {

@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -124,11 +126,15 @@ func recordTaskFinished(ctx context.Context, task Task, taskErr error) {
 	}
 }
 
-// Non-blank: the CHECK refuses an empty message.
+// Non-blank, valid UTF-8 and NUL-free: the CHECK refuses an empty message, Postgres text the rest.
 func truncateTaskError(taskErr error) string {
-	message := taskErr.Error()
+	message := strings.ReplaceAll(strings.ToValidUTF8(taskErr.Error(), "\uFFFD"), "\x00", "\uFFFD")
 	if len(message) > maxTaskHealthError {
-		message = message[:maxTaskHealthError] + "… (truncated)"
+		cut := maxTaskHealthError
+		for cut > 0 && !utf8.RuneStart(message[cut]) {
+			cut--
+		}
+		message = message[:cut] + "… (truncated)"
 	}
 	for _, character := range message {
 		if character != ' ' && character != '\t' && character != '\n' && character != '\r' {

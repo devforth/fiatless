@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"fiatless/internal/chainsync/scan"
 
@@ -306,6 +307,10 @@ func TestAChainIDTheSignatureDoesNotCommitToIsRefusedOnEveryPath(t *testing.T) {
 			refused(151, 0, `reports a malformed v "0x01b"`), leadingZero},
 		{"a type-4 transaction with a malformed v", 0, map[string]any{"type": "0x4", "v": "0x00"},
 			refused(0, 4, `reports a malformed v "0x00"`), leadingZero},
+		{"a legacy transaction with a raw 0xff byte in v", 151, map[string]any{"v": json.RawMessage("\"\xff\"")},
+			refused(151, 0, `reports a malformed v "?"`), "hex string without 0x prefix"},
+		{"a legacy transaction with a 1 MiB v", 151, map[string]any{"v": "0x1" + strings.Repeat("0", 1<<20)},
+			refused(151, 0, `reports a malformed v "0x1`+strings.Repeat("0", 62)+`: json`), "hex number > 256 bits"},
 		{"a type-5 transaction with a malformed v", 0, map[string]any{"type": "0x5", "v": "0x00"}, "", leadingZero},
 		{"a state-sync (0x7f) with a non-canonical v", 0,
 			map[string]any{"type": "0x7f", "chainId": nil, "v": "0x00"}, "", leadingZero},
@@ -317,6 +322,10 @@ func TestAChainIDTheSignatureDoesNotCommitToIsRefusedOnEveryPath(t *testing.T) {
 			_, err := edited.raw(t).Block(context.Background(), sepoliaWedgedBlock)
 			if (err == nil) != (test.raw == "") || (err != nil && !strings.Contains(err.Error(), test.raw)) {
 				t.Fatalf("raw: %v, want %q", err, test.raw)
+			}
+			// The refusal reaches task_health and the log.
+			if err != nil && (!utf8.ValidString(err.Error()) || len(err.Error()) > 512) {
+				t.Fatalf("raw: a %d-byte refusal, valid UTF-8 %v", len(err.Error()), utf8.ValidString(err.Error()))
 			}
 			typed, err := edited.typed(t)
 			if err == nil {
