@@ -78,26 +78,32 @@ func sentNonces(t *testing.T, node *fakeOutboundNode) []uint64 {
 }
 
 // MC-1: a treasury transaction the gateway never signed sits pending at the chain's nonce. Signing above it could
-// leave a nonce nothing fills, so the network's payouts wait unclaimed, named, until the node drops it or a block below
-// the followed reorg depth spends it; then the payout is signed at the nonce the chain is really at.
+// leave a nonce nothing fills, so the network's payouts wait unclaimed, named, until the node drops it, or it is mined
+// and the nonce read at the confirmed block reaches it and that block sinks below the followed reorg depth; then the
+// payout is signed at the nonce the chain is really at.
 func TestAnOutOfBandPendingNonceHoldsPayoutsBackUntilItIsSpentDeep(t *testing.T) {
 	for name, tc := range map[string]struct {
-		// The node's answer once the outside transaction has gone one way or the other.
-		pending, spentDeep uint64
-		wantNonce          uint64
-		wantProof          []string
+		mined bool
+		// The node's pending answer once the outside transaction has gone one way or the other.
+		pending   uint64
+		wantNonce uint64
+		wantProof []string
 	}{
-		"the node drops it":                       {pending: 0, spentDeep: 0, wantNonce: 0},
-		"it lands below the followed reorg depth": {pending: 1, spentDeep: 1, wantNonce: 1, wantProof: []string{"1/1/1"}},
+		"the node drops it": {pending: 0, wantNonce: 0},
+		"it is mined and its proof sinks below the followed reorg depth": {mined: true, pending: 1, wantNonce: 1,
+			wantProof: []string{"2/1/1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := seedPreparationFixture(t)
 			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
 			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-			// Pending 1 over a chain nonce of 0; at the tip the outside transaction has landed, but above the depth.
-			node := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
-				noncesAt: map[common.Hash]uint64{hashes[proofTip]: 1}}
+			// Pending 1 over a chain nonce of 0; mined, it is at the tip, which the count confirms and a followed
+			// reorg can still take.
+			node := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000), noncesAt: map[common.Hash]uint64{}}
+			if tc.mined {
+				node.noncesAt[hashes[proofTip]] = 1
+			}
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 				cycle(t, worker, 3)
 			})
@@ -112,8 +118,14 @@ func TestAnOutOfBandPendingNonceHoldsPayoutsBackUntilItIsSpentDeep(t *testing.T)
 				drifts[0].Pending != "1" || drifts[0].Next != "0" {
 				t.Fatalf("the drift is recorded as %+v, want pending 1 over next 0", drifts)
 			}
+			// Read once at the confirmed block and kept; it counts only once that block sinks.
+			if proofs := loadAddressProofs(t, fixture, 0); strings.Join(proofs, ",") != strings.Join(tc.wantProof, ",") {
+				t.Fatalf("proofs for nonce 0 while the payout waits: %v, want %v", proofs, tc.wantProof)
+			}
 
-			node.nonce, node.noncesAt[hashes[proofPosition]] = tc.pending, tc.spentDeep
+			node.nonce = tc.pending
+			hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+			node.noncesAt[hashes[proofTip+1]] = node.noncesAt[hashes[proofTip]]
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 				cycle(t, worker, 1)
 			})
@@ -285,12 +297,18 @@ func TestAProofThatStopsHoldingUnderTheLockSpendsNoAttempt(t *testing.T) {
 	seedNonceCursor(t, fixture, 0)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	answering := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
+		noncesAt: map[common.Hash]uint64{hashes[proofTip]: 1}}
+	// The gate keeps the answer at the confirmed tip; one more block sinks it, so the next claim adopts it.
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: answering}, func(worker *Worker) {
+		cycle(t, worker, 1)
+	})
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
 	node := &proofOrphaningNode{
-		fakeOutboundNode: &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
-			noncesAt: map[common.Hash]uint64{hashes[proofPosition]: 1}},
+		fakeOutboundNode: answering,
 		orphan: func() {
 			testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned'
-				WHERE blockchain_id = ? AND position = ?`, fixture.blockchainID, proofPosition)
+				WHERE blockchain_id = ? AND position = ?`, fixture.blockchainID, proofTip)
 		},
 	}
 	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {

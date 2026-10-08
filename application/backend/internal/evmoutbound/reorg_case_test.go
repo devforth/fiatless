@@ -107,6 +107,7 @@ func TestTheConsumedNonceDoorEndsTheReorgCaseOfThePayoutItFails(t *testing.T) {
 			}
 			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 			reconcilePayouts(t, fixture, consumedNonceNode(signed), 2)
+			sinkProofs(t, fixture.db, fixture.blockchainID)
 
 			if _, err := failConsumedPayoutAsRuntime(t, fixture.db,
 				consumedPayoutRequest(t, fixture.db, prepared.WithdrawalID)); err != nil {

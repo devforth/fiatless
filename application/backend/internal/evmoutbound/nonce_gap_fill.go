@@ -36,19 +36,23 @@ const (
 	nonceGapFillRefused   = "refused"
 )
 
-// An operator's fill, the scanner's newest canonical block, where the nonce is read, and the block below the followed
-// reorg depth, where a taken nonce stays taken.
+// An operator's fill, the scanner's newest canonical block, where the nonce is read, the confirmed block, where a taken
+// nonce is proven, and the proof recorded at a block still canonical, which ends the fill once it has sunk.
 type nonceGapFill struct {
-	ID           uuid.UUID `gorm:"column:id"`
-	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-	Address      string    `gorm:"column:address"`
-	Nonce        string    `gorm:"column:nonce"`
-	Status       string    `gorm:"column:status"`
-	TxHash       *string   `gorm:"column:tx_hash"`
-	WireBytes    []byte    `gorm:"column:signed_transaction_bytes"`
-	ChainID      string    `gorm:"column:chain_id"`
-	AnchorHash   string    `gorm:"column:anchor_hash"`
-	ProofHash    *string   `gorm:"column:proof_hash"`
+	ID            uuid.UUID  `gorm:"column:id"`
+	BlockchainID  uuid.UUID  `gorm:"column:blockchain_id"`
+	Address       string     `gorm:"column:address"`
+	Nonce         string     `gorm:"column:nonce"`
+	Status        string     `gorm:"column:status"`
+	TxHash        *string    `gorm:"column:tx_hash"`
+	WireBytes     []byte     `gorm:"column:signed_transaction_bytes"`
+	ChainID       string     `gorm:"column:chain_id"`
+	AnchorHash    string     `gorm:"column:anchor_hash"`
+	BlockID       *uuid.UUID `gorm:"column:block_id"`
+	BlockPosition *int64     `gorm:"column:block_position"`
+	BlockHash     *string    `gorm:"column:block_hash"`
+	Proven        bool       `gorm:"column:proven"`
+	ProofSunk     bool       `gorm:"column:proof_sunk"`
 }
 
 func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, reorgDepth uint64) ([]nonceGapFill, error) {
@@ -60,7 +64,10 @@ func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, r
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT fill.id, fill.blockchain_id, fill.address, fill.nonce::text AS nonce, fill.status, fill.tx_hash,
 		       fill.signed_transaction_bytes, runtime.reference AS chain_id, checkpoint.last_block_hash AS anchor_hash,
-		       proof_block.block_hash AS proof_hash
+		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
+		       proof.block_position IS NOT NULL AS proven,
+		       COALESCE(proof.block_position <= evm_nonce_proof_position(fill.blockchain_id, ?::bigint), FALSE)
+		           AS proof_sunk
 		  FROM evm_nonce_gap_fills AS fill
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = fill.blockchain_id AND runtime.namespace = 'eip155'
@@ -68,9 +75,20 @@ func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, r
 		    ON checkpoint.blockchain_id = fill.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND `+sqlfrag.HealthyCheckpoint+`
-		  LEFT JOIN chain_blocks AS proof_block
-		    ON proof_block.blockchain_id = fill.blockchain_id AND proof_block.status = 'canonical'
-		   AND proof_block.position = evm_nonce_proof_position(fill.blockchain_id, ?::bigint)
+		  LEFT JOIN chain_blocks AS confirmed
+		    ON confirmed.blockchain_id = fill.blockchain_id AND confirmed.status = 'canonical'
+		   AND confirmed.position = evm_confirmed_position(fill.blockchain_id)
+		  LEFT JOIN LATERAL (
+		       SELECT proof.block_position
+		         FROM evm_nonce_consumption_proofs AS proof
+		         JOIN chain_blocks AS block
+		           ON block.id = proof.block_id AND block.blockchain_id = proof.blockchain_id
+		          AND block.position = proof.block_position AND block.block_hash = proof.block_hash
+		          AND block.status = 'canonical'
+		        WHERE proof.blockchain_id = fill.blockchain_id AND proof.address = fill.address
+		          AND proof.nonce = fill.nonce AND proof.followed_reorg_depth > 0
+		        ORDER BY proof.block_position
+		        LIMIT 1) AS proof ON TRUE
 		 WHERE fill.blockchain_id IN ? AND fill.status IN (?, ?)
 		 ORDER BY fill.created_at, fill.id
 		 LIMIT ?`, int64(reorgDepth), allowed, nonceGapFillRequested, nonceGapFillSigned,
@@ -109,8 +127,8 @@ func (s *Store) moveNonceGapFill(ctx context.Context, fill nonceGapFill, status,
 }
 
 // An operator asked for these: each fill is signed only while its nonce is the empty one at the scanner's newest
-// canonical block, is sent byte for byte while that block shows the nonce empty, and ends once the nonce is taken
-// below the followed reorg depth, since a reorg can empty it again above that.
+// canonical block, is sent byte for byte while that block shows the nonce empty, and ends once a proof that the nonce
+// is taken, read at the confirmed block, has sunk below the followed reorg depth, since a reorg can empty it above.
 func (w *Worker) fillNonceGaps(ctx context.Context) error {
 	fills, err := w.store.openNonceGapFills(ctx, w.networkIDs, w.reorgDepth)
 	if err != nil {
@@ -132,6 +150,9 @@ func (w *Worker) fillNonceGap(ctx context.Context, network Network, fill nonceGa
 	if err != nil || !canonicalLowerAddress(fill.Address) || !common.IsHexHash(fill.AnchorHash) {
 		return nil
 	}
+	if fill.Status == nonceGapFillSigned && fill.ProofSunk {
+		return w.store.finishNonceGapFill(ctx, fill)
+	}
 	treasury := common.HexToAddress(fill.Address)
 	readContext, cancelRead := context.WithTimeout(ctx, w.observationTimeout)
 	defer cancelRead()
@@ -140,19 +161,24 @@ func (w *Worker) fillNonceGap(ctx context.Context, network Network, fill nonceGa
 		return &nodeRequestError{"read the EVM treasury nonce at the scanner's block", err}
 	}
 	if fill.Status == nonceGapFillSigned {
-		if fill.ProofHash != nil && common.IsHexHash(*fill.ProofHash) {
-			deep, err := NonceAtCanonicalBlock(readContext, network.Node, treasury, common.HexToHash(*fill.ProofHash))
-			if err != nil {
-				return &nodeRequestError{"read the EVM treasury nonce below the reorg depth", err}
-			}
-			if deep > nonce {
-				return w.store.finishNonceGapFill(ctx, fill)
-			}
+		if account <= nonce {
+			return w.sendNonceGapFill(ctx, network, fill)
 		}
-		if account > nonce {
+		if fill.Proven || fill.BlockID == nil || fill.BlockPosition == nil || fill.BlockHash == nil ||
+			!common.IsHexHash(*fill.BlockHash) {
 			return nil
 		}
-		return w.sendNonceGapFill(ctx, network, fill)
+		check := ConsumedNonceCheck{BlockchainID: fill.BlockchainID, Address: fill.Address, Nonce: fill.Nonce,
+			BlockID: *fill.BlockID, BlockPosition: *fill.BlockPosition, BlockHash: *fill.BlockHash,
+			ReorgDepth: w.reorgDepth}
+		confirmed, taken, err := check.Consumed(readContext, network.Node)
+		if err != nil {
+			return &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+		}
+		if !taken {
+			return nil
+		}
+		return RecordNonceConsumption(w.store.db.WithContext(ctx), check, confirmed, network.Provider, w.owner)
 	}
 	switch {
 	case account > nonce:

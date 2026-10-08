@@ -92,7 +92,32 @@ func ProvisionAllWithPreflight(
 	return provisionAll(ctx, preflight, scanners...)
 }
 
+// The checkpoint moved between this process's node reads and its transaction: another replica provisioned it first,
+// or a scanner advanced it.
+type checkpointMoved string
+
+func (moved checkpointMoved) Error() string {
+	return "checkpoint " + string(moved) + " after node preflight"
+}
+
+const provisionAttempts = 3
+
+// A checkpoint that moved is read from the node again, as a restart would; nothing is persisted until one attempt holds.
 func provisionAll(
+	ctx context.Context,
+	preflight ProvisionPreflight,
+	scanners ...ProvisionScanner,
+) ([]Result, error) {
+	for attempt := 1; ; attempt++ {
+		results, err := provisionOnce(ctx, preflight, scanners...)
+		var moved checkpointMoved
+		if !errors.As(err, &moved) || attempt == provisionAttempts {
+			return results, err
+		}
+	}
+}
+
+func provisionOnce(
 	ctx context.Context,
 	preflight ProvisionPreflight,
 	scanners ...ProvisionScanner,
@@ -290,11 +315,11 @@ func (p preparedProvision) persist(tx *gorm.DB) (Result, error) {
 		First(&checkpoint)
 	if load.Error == nil {
 		if p.existingCheckpoint == nil {
-			return Result{}, fmt.Errorf("%w: checkpoint appeared after node preflight", ErrInvalidConfiguration)
+			return Result{}, fmt.Errorf("%w: %w", ErrInvalidConfiguration, checkpointMoved("appeared"))
 		}
 		if checkpoint.ID != p.existingCheckpoint.id || checkpoint.Version != p.existingCheckpoint.version ||
 			checkpoint.NextPosition != p.existingCheckpoint.nextPosition {
-			return Result{}, fmt.Errorf("%w: checkpoint changed after node preflight", ErrInvalidConfiguration)
+			return Result{}, fmt.Errorf("%w: %w", ErrInvalidConfiguration, checkpointMoved("changed"))
 		}
 		if err := validateExistingProvisionedCheckpoint(tx, identity, checkpoint); err != nil {
 			return Result{}, err

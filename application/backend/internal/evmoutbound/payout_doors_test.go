@@ -72,6 +72,7 @@ func TestTheConsumedNonceDoorEndsThePayoutsSetAsideCases(t *testing.T) {
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
+	sinkProofs(t, fixture.db, fixture.blockchainID)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		for range quarantine.Threshold {
 			for _, item := range []quarantine.Item{

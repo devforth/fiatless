@@ -1,9 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,13 +127,19 @@ func TestAReplicaCannotLowerAFamilyAnotherIsRaising(t *testing.T) {
 	}
 }
 
-// The first boot of two replicas on an empty database: both start, and the seed lands once.
+// The first boot of two replicas on an empty database: both start, the seed lands once, and both compose every
+// configured chain, Bitcoin included, though both provision it at once.
 func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
-	admin := composeEnvironment(t, "http://127.0.0.1:1")
-	t.Setenv("BITCOIN_WALLET_MNEMONIC", "")
+	genesis := heldGenesisNode(t, 2)
+	admin := composeEnvironment(t, genesis.url)
+	newDynamicEVMFixture(t, admin, healthyEVMChainID)
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		t.Fatalf("load the configuration: %v", err)
+	}
+	var staged int64
+	if err := admin.Raw(`SELECT count(*) FROM coins`).Scan(&staged).Error; err != nil {
+		t.Fatalf("count the staged coins: %v", err)
 	}
 	// A replica that started first and has not committed its seed yet.
 	seeding := admin.Begin()
@@ -135,14 +148,15 @@ func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 		t.Fatalf("seed in an open transaction: %v", err)
 	}
 
-	booted := make(chan error, 2)
+	type boot struct {
+		application *App
+		err         error
+	}
+	booted := make(chan boot, 2)
 	for range 2 {
 		go func() {
 			application, err := New(context.Background(), cfg)
-			if err == nil {
-				_ = application.Scheduler.Shutdown()
-			}
-			booted <- err
+			booted <- boot{application, err}
 		}()
 	}
 	// Watched as the replicas' own role: another role's wait events are hidden.
@@ -159,17 +173,85 @@ func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 	if err := seeding.Rollback().Error; err != nil {
 		t.Fatalf("roll back the first replica's seed: %v", err)
 	}
+	// Both seed in turn, then ask the Bitcoin node its genesis, where they are held. A replica provisioning Bitcoin
+	// that has not committed yet: both look for its rows before it commits, then provision at once.
+	genesis.await(t)
+	provisioningBitcoin := admin.Begin()
+	t.Cleanup(func() { provisioningBitcoin.Rollback() })
+	if err := provisioning.Seed(context.Background(), provisioningBitcoin, []provisioning.Network{{
+		BlockchainID: constants.GetBitcoinBlockchainID(models.BitcoinSignet), Namespace: "bip122",
+		Reference: signetGenesis, NativeDecimals: 8, RequiredConfirmations: 6,
+		ProvisioningReason: "a replica that provisions first",
+	}}, "first-replica"); err != nil {
+		t.Fatalf("provision Bitcoin in an open transaction: %v", err)
+	}
+	genesis.release()
+	awaitLockWait(t, runtimeDB, 2)
+	if err := provisioningBitcoin.Rollback().Error; err != nil {
+		t.Fatalf("roll back the first replica's provisioning: %v", err)
+	}
 	for range 2 {
-		if err := <-booted; err != nil {
-			t.Fatalf("a replica booting beside another on an empty database: %v", err)
+		result := <-booted
+		if result.err != nil {
+			t.Fatalf("a replica booting beside another on an empty database: %v", result.err)
 		}
+		t.Cleanup(func() { _ = result.application.Scheduler.Shutdown() })
+		if failures := result.application.ChainFailures; len(failures) != 0 {
+			t.Fatalf("a replica booting beside another left out %v until a restart", failures)
+		}
+		requireComposed(t, result.application, "Bitcoin", evmChainName)
 	}
 	var coins int64
 	if err := admin.Raw(`SELECT count(*) FROM coins`).Scan(&coins).Error; err != nil {
 		t.Fatalf("count the seeded coins: %v", err)
 	}
-	if coins != int64(len(constants.Coins)) {
-		t.Fatalf("the seed left %d coins, want %d", coins, len(constants.Coins))
+	if coins-staged != int64(len(constants.Coins)) {
+		t.Fatalf("the seed left %d coins, want %d", coins-staged, len(constants.Coins))
+	}
+}
+
+// A Bitcoin node that holds its first n genesis reads until released, so n replicas reach provisioning together.
+type heldGenesis struct {
+	url     string
+	n       int64
+	held    atomic.Int64
+	open    chan struct{}
+	release func()
+}
+
+func heldGenesisNode(t *testing.T, n int64) *heldGenesis {
+	t.Helper()
+	answer := bitcoinGenesisHandler(t, signetGenesis)
+	node := &heldGenesis{n: n, open: make(chan struct{})}
+	node.release = sync.OnceFunc(func() { close(node.open) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var request struct {
+			Method string `json:"method"`
+			Params []any  `json:"params"`
+		}
+		if json.Unmarshal(body, &request) == nil && request.Method == "getblockhash" && len(request.Params) == 1 &&
+			request.Params[0] == float64(0) && node.held.Add(1) <= n {
+			<-node.open
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		answer.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(node.release)
+	node.url = server.URL
+	return node
+}
+
+func (n *heldGenesis) await(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for n.held.Load() < n.n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d replicas asked the Bitcoin node its genesis, so they never provisioned together",
+				n.held.Load(), n.n)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

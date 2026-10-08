@@ -33,6 +33,7 @@ const (
 	nativeIdentityJSON = `{"kind":"native"}`
 	defaultOwner       = "fiatless-provisioning"
 	activationReason   = "initial activation"
+	seedLock           = "fiatless:canonical-provisioning"
 )
 
 type Network struct {
@@ -81,6 +82,10 @@ func Seed(ctx context.Context, db *gorm.DB, networks []Network, owner string) er
 	}
 	owner = firstNonBlank(owner, defaultOwner)
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Replicas booting at once would each insert the rows the other checked for (createIfAbsent).
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, seedLock).Error; err != nil {
+			return fmt.Errorf("lock canonical provisioning: %w", err)
+		}
 		for _, network := range networks {
 			if err := seedNetwork(tx, network, owner); err != nil {
 				return fmt.Errorf("seed canonical network %s (%s:%s): %w",

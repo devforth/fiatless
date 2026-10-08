@@ -8,8 +8,9 @@ import (
 )
 
 // A signed payout not on chain whose nonce may have gone elsewhere: in reconciliation, broadcast and already
-// flagged as consumed at the scanner's block, or reorged out after it was linked. Nothing proves it taken yet.
-// Read below the deepest reorg the scanner follows: a block it can still revert proves nothing.
+// flagged as consumed at the scanner's block, or reorged out after it was linked. Read at the confirmed block, where
+// a full node keeps state; the proof counts once that block sinks below the deepest reorg the scanner follows, so a
+// payout with one at a block still canonical waits, and one a rewind orphaned is read again.
 func (s *Store) consumedPayoutCandidates(
 	ctx context.Context, networkIDs []uuid.UUID, reorgDepth uint64,
 ) ([]ConsumedNonceCheck, error) {
@@ -22,9 +23,9 @@ func (s *Store) consumedPayoutCandidates(
 		SELECT withdrawal.blockchain_id,
 		       allocation.address AS source_address,
 		       allocation.nonce::text AS nonce,
-		       proof_block.id AS block_id,
-		       proof_block.position AS block_position,
-		       proof_block.block_hash,
+		       confirmed.id AS block_id,
+		       confirmed.position AS block_position,
+		       confirmed.block_hash,
 		       ?::bigint AS reorg_depth
 		  FROM withdrawals AS withdrawal
 		  JOIN evm_nonce_allocations AS allocation
@@ -34,10 +35,10 @@ func (s *Store) consumedPayoutCandidates(
 		    ON intent.evm_nonce_allocation_id = allocation.id
 		   AND intent.withdrawal_id = withdrawal.id
 		   AND intent.protocol = 'evm'
-		  JOIN chain_blocks AS proof_block
-		    ON proof_block.blockchain_id = withdrawal.blockchain_id
-		   AND proof_block.status = 'canonical'
-		   AND proof_block.position = evm_nonce_proof_position(withdrawal.blockchain_id, ?::bigint)
+		  JOIN chain_blocks AS confirmed
+		    ON confirmed.blockchain_id = withdrawal.blockchain_id
+		   AND confirmed.status = 'canonical'
+		   AND confirmed.position = evm_confirmed_position(withdrawal.blockchain_id)
 		 WHERE withdrawal.blockchain_id IN ?
 		   AND ((withdrawal.status = 'signing' AND allocation.status = 'reconciliation_required') OR
 		        (withdrawal.status = 'broadcast' AND allocation.status = 'broadcast' AND EXISTS (
@@ -51,8 +52,16 @@ func (s *Store) consumedPayoutCandidates(
 		              FROM outbound_canonical_reorg_cases AS reorg_case
 		             WHERE reorg_case.withdrawal_id = withdrawal.id
 		               AND reorg_case.status <> 'resolved')))
-		   AND NOT evm_payout_nonce_consumed_elsewhere(
-		       withdrawal.blockchain_id, allocation.address, allocation.nonce, intent.tx_hash)
+		   AND NOT EXISTS (
+		       SELECT 1
+		         FROM evm_nonce_consumption_proofs AS proof
+		         JOIN chain_blocks AS block
+		           ON block.id = proof.block_id AND block.blockchain_id = proof.blockchain_id
+		          AND block.position = proof.block_position AND block.block_hash = proof.block_hash
+		          AND block.status = 'canonical'
+		        WHERE proof.blockchain_id = withdrawal.blockchain_id AND proof.address = lower(allocation.address)
+		          AND proof.nonce = allocation.nonce AND proof.followed_reorg_depth > 0
+		   )
 		   AND NOT EXISTS (
 		       SELECT 1
 		         FROM chain_transactions AS landed
@@ -62,7 +71,7 @@ func (s *Store) consumedPayoutCandidates(
 		   )
 		 ORDER BY random()
 		 LIMIT ?
-	`, int64(reorgDepth), int64(reorgDepth), allowed, consumedPayoutCode, evictedPayoutBatch).
+	`, int64(reorgDepth), allowed, consumedPayoutCode, evictedPayoutBatch).
 		Scan(&payouts).Error; err != nil {
 		return nil, fmt.Errorf("find signed EVM withdrawals a consumed nonce may end: %w", err)
 	}

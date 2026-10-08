@@ -10,7 +10,6 @@ import (
 	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -100,22 +99,25 @@ func TestAGapBelowAWaitingPayoutIsFilledThroughTheDoor(t *testing.T) {
 		t.Fatalf("the lost fill went out %d more times, want once", again)
 	}
 
-	// The newest block shows the fill and the payout taken, the block below the followed reorg depth does not: a reorg
-	// can still empty the nonce, so the fill neither ends nor goes out again.
-	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
-	node.canonicalNonce, node.noncesAt = 8, map[common.Hash]uint64{hashes[proofPosition]: 6}
+	// The newest block shows the fill and the payout taken, and the proof is read at the confirmed tip: a followed reorg
+	// can still take that block and empty the nonce, so the fill neither ends nor goes out again.
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	node.canonicalNonce = 8
 	if again := fillSendsAfterTick(t, fixture, node, *fill.TxHash); again != 0 {
 		t.Fatalf("the fill went out %d more times over a nonce the newest block shows taken", again)
 	}
 	if fill := loadGapFill(t, fixture.db, requested.ID); fill.Status != "signed" {
 		t.Fatalf("the fill is %+v while a followed reorg can empty its nonce, want still signed", fill)
 	}
+	if proofs := loadAddressProofs(t, fixture, 6); strings.Join(proofs, ",") != "2/8/1" {
+		t.Fatalf("proofs for the fill's nonce: %v, want one at the confirmed tip", proofs)
+	}
 
-	// Taken below the depth: the fill ends.
-	node.noncesAt[hashes[proofPosition]] = 7
+	// One more block sinks the proof below the depth: the fill ends.
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
 	reconcilePayouts(t, fixture, node, 1)
 	if fill := loadGapFill(t, fixture.db, requested.ID); fill.Status != "filled" {
-		t.Fatalf("the fill is %+v once the nonce is taken below the reorg depth, want filled", fill)
+		t.Fatalf("the fill is %+v once its proof sank below the reorg depth, want filled", fill)
 	}
 }
 
@@ -176,6 +178,7 @@ func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signedA := reconciliationTestTransaction(t, stuck.prepared.SignedTransactionBytes())
 	reconcilePayouts(t, fixture, consumedNonceNode(signedA), stuck.ticks)
+	sinkProofs(t, fixture.db, fixture.blockchainID)
 	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 		stuck.prepared.WithdrawalID)); err != nil {
 		t.Fatalf("fail payout A: %v", err)

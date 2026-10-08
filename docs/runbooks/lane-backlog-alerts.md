@@ -650,9 +650,12 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, withdrawal.tx
   latest canonical block to be exactly that one. It records the bytes before
   it sends them, sends them again while no node holds them and that block
   shows the nonce empty, and marks the fill `filled` once the nonce is taken,
-  by the fill or by anything else, at a block below the deepest reorg the
-  scanner follows (`EVM_MAX_REORG_DEPTH`): a reorg above it can empty the
-  nonce again, and the same bytes then go out again. The payout's own bytes
+  by the fill or by anything else: the task reads it taken at the block the
+  confirmation policy calls confirmed, keeps that answer in
+  `evm_nonce_consumption_proofs`, and ends the fill once that block has sunk
+  below the deepest reorg the scanner follows (`EVM_MAX_REORG_DEPTH`) while
+  still canonical. A reorg above it can empty the nonce again, and the same
+  bytes then go out again. The payout's own bytes
   land at the next nonce and settle as usual. The fill
   burns its fee from the treasury; on a network whose treasury the ledger
   counts, that fee posts as an outside outflow beside an `outside_outflow`
@@ -765,17 +768,19 @@ payout that must not be paid ends only when another transaction takes its
 nonce, through the door below.
 
 A payout whose nonce was taken has one more exit, and it is a person's. The
-reconciliation task reads the treasury's nonce at the newest block that the
-chain's confirmation policy calls confirmed and that no reorg the scanner
-follows can take back (`EVM_MAX_REORG_DEPTH`, 128 by default: with a count, the
-block `max(count, depth + 1)` below the scanner's next one, about 26 minutes on
-Ethereum), for a payout in reconciliation, one flagged
-`nonce_consumed_elsewhere`, or one whose block a reorg took after settlement
-linked it (`confirming` with an open reorg case), and records the node's answer
-in `evm_nonce_consumption_proofs`, with that depth, once it is past the
-payout's while the payout's own hash is not on chain. The door accepts only
-such a proof, at a block still below the depth it names; a proof recorded
-before this rule names none and is taken again. That proof moves nothing. With it,
+reconciliation task reads the treasury's nonce at the block the chain's
+confirmation policy calls confirmed, where a full node keeps state, for a
+payout in reconciliation, one flagged `nonce_consumed_elsewhere`, or one whose
+block a reorg took after settlement linked it (`confirming` with an open reorg
+case), and records the node's answer in `evm_nonce_consumption_proofs`, with
+the deepest reorg the scanner follows (`EVM_MAX_REORG_DEPTH`, 128 by default),
+once it is past the payout's while the payout's own hash is not on chain. The
+door accepts such a proof only once its block has sunk below that depth (with
+a count, `max(count, depth + 1)` below the scanner's next block: about 26
+minutes on Ethereum after the transaction that took the nonce mines) and is
+still canonical; meanwhile the payout is not read again, and a rewind that
+orphans the block lets the task read a fresh proof. A proof recorded before
+this rule names no depth and is taken again. That proof moves nothing. With it,
 fail the payout from the console's Reconciliation page, beside its case, once
 you have checked on chain that the transaction which took the nonce is not this
 payout: the door records your attestation of exactly that. The payout fails
@@ -967,13 +972,21 @@ unclaimed: no attempt is spent, `last_error` says `treasury_nonce_drift`, and
 other networks go on. The payout lane refreshes the reading on every cycle while
 payouts wait, and the series goes once the reading is 15 minutes old.
 
-It ends without you. Once the outside transaction is spent at a canonical block
-below the deepest reorg the scanner follows (see
-**OutboundReconciliationNeedsAnOperator**), the next payout adopts the nonce,
-records the node's answer there in `evm_nonce_consumption_proofs`, and is signed
-above it; on Ethereum that is about 26 minutes after it mines. If the node drops
-it (pools evict an unmined transaction within hours) or the provider answers
-correctly again, the payout is signed at the gateway's own next nonce.
+It ends without you, on a node that keeps state at the confirmed block (a full
+node does). Once the outside transaction is mined and confirmed, the lane reads
+the treasury's nonce at the block the confirmation policy calls confirmed and
+keeps the node's answer in `evm_nonce_consumption_proofs`; once that block has
+sunk below the deepest reorg the scanner follows (see
+**OutboundReconciliationNeedsAnOperator**) while still canonical, the next
+payout adopts the nonce and is signed above it. That is about
+`EVM_MAX_REORG_DEPTH` + 1 blocks after the transaction mines: about 26 minutes
+on Ethereum, about a minute on BSC. A rewind that orphans that block makes the
+lane read the nonce again at the new confirmed block. If the node drops the
+transaction (pools evict an unmined one within hours) or the provider answers
+correctly again, the payout is signed at the gateway's own next nonce. A node
+that cannot answer at the confirmed block keeps the network held and the series
+up, and every cycle fails with "read the EVM treasury nonce at the confirmed
+block": fix or replace the provider.
 
 ```sql
 SELECT blockchain_id, address, pending_nonce, next_nonce, observed_at

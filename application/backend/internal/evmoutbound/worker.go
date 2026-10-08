@@ -75,7 +75,7 @@ type WorkerConfig struct {
 	ObservationTimeout time.Duration
 	BroadcastTimeout   time.Duration
 	RetryDelay         time.Duration
-	// The deepest reorg the networks' scanner follows: nonce evidence is read only below it.
+	// The deepest reorg the networks' scanner follows: nonce evidence counts only once its block is below it.
 	ReorgDepth uint64
 }
 
@@ -275,7 +275,7 @@ func (w *Worker) processFundable(
 	return nil
 }
 
-// The deepest reorg this lane's nonce evidence is read below.
+// The deepest reorg this lane's nonce evidence must sink below.
 func (w *Worker) ReorgDepth() uint64 { return w.reorgDepth }
 
 // The networks whose payouts also hold the L1 data fee.

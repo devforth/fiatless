@@ -36,8 +36,9 @@ func TestAWorkerWithoutTheScannersReorgDepthIsRefused(t *testing.T) {
 	}
 }
 
-// CR-1: a block the confirmation count buries but a followed reorg can still take proves nothing: no proof, no door.
-func TestAProofIsNotTakenAtABlockAFollowedReorgCanStillTake(t *testing.T) {
+// CR-1: a block the confirmation count buries but a followed reorg can still take proves nothing yet. The proof read
+// there is kept, and counts once one more block sinks it below the depth; it is not read again meanwhile.
+func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	// Block 1 is confirmed by a one-block count, and the nonce is taken there; the scanner follows one block of reorg.
@@ -45,38 +46,45 @@ func TestAProofIsNotTakenAtABlockAFollowedReorgCanStillTake(t *testing.T) {
 	node := evictionNode(signed)
 	node.noncesAt = map[common.Hash]uint64{hashes[0]: signed.Nonce(), hashes[1]: signed.Nonce() + 1}
 	reconcilePayouts(t, fixture.preparationFixture, node, 1)
-	if proofs := loadPayoutProofs(t, fixture.db, fixture.prepared); len(proofs) != 0 {
-		t.Fatalf("proven at a block a followed reorg can take: %+v", proofs)
+	recorded := func() string {
+		var proofs []string
+		if err := fixture.db.Raw(`SELECT block_position || '/' || followed_reorg_depth
+			FROM evm_nonce_consumption_proofs WHERE blockchain_id = ?`, fixture.blockchainID).Scan(&proofs).Error; err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(proofs, ",")
+	}
+	if got := recorded(); got != "1/1" {
+		t.Fatalf("proofs %v, want the confirmed block 1 naming depth 1", got)
 	}
 	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 		fixture.prepared.WithdrawalID))
 	var refusal *ops.ConsumedPayoutRefusal
 	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-		t.Fatalf("the door answered %v, want %s", err, ops.ConsumedNonceNotProven)
+		t.Fatalf("the door answered %v on a proof a followed reorg can take, want %s", err, ops.ConsumedNonceNotProven)
 	}
 
-	// One more block puts it below the reorg depth: the proof is taken there, naming that depth.
+	// One more block puts it below the reorg depth: it is not read again (a read at the new confirmed block would be
+	// kept too), and the door acts on that proof.
 	hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth+1)
 	node.noncesAt[hashes[testReorgDepth+1]] = signed.Nonce() + 1
 	reconcilePayouts(t, fixture.preparationFixture, node, 1)
-	var proofs []string
-	if err := fixture.db.Raw(`SELECT block_position || '/' || followed_reorg_depth FROM evm_nonce_consumption_proofs
-		WHERE blockchain_id = ?`, fixture.blockchainID).Scan(&proofs).Error; err != nil {
-		t.Fatal(err)
+	if got := recorded(); got != "1/1" {
+		t.Fatalf("a proof waiting to sink was read again: proofs %s", got)
 	}
-	if strings.Join(proofs, ",") != "1/1" {
-		t.Fatalf("proofs %v, want one at block 1 naming depth 1", proofs)
-	}
-	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID)); err != nil {
-		t.Fatalf("the door refused a proof below the reorg depth: %v", err)
+	if failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
+		fixture.prepared.WithdrawalID)); err != nil || failed.ProofBlockPosition != 1 {
+		t.Fatalf("the door answered %+v (%v) once the proof sank, want the payout failed on block 1", failed, err)
 	}
 }
 
-// The schema admits a proof only below the depth it names, and fails a payout only on a proof that names one.
+// The schema records a proof at a confirmed block, and takes a payout's nonce only on one that names a depth and has
+// sunk below it.
 func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth+1)
+	tip := int64(testReorgDepth + 1)
+	// A count of two: the tip is not confirmed yet.
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 2, tip)
 	nonce := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes()).Nonce()
 	proof := func(position int64, depth uint64) ConsumedNonceCheck {
 		var block struct {
@@ -97,10 +105,26 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 		})
 		return err
 	}
-	tip := int64(testReorgDepth + 1)
 	testutil.RequireRefusal(t, record(proof(tip, testReorgDepth)), "23514",
-		"a nonce is proven consumed only at a canonical block the chain has confirmed, below its followed reorg depth",
-		"record a proof above the depth it names")
+		"a nonce is proven consumed only at a canonical block the chain has confirmed",
+		"record a proof above the confirmed block")
+	// A count of one confirms the tip: a proof is recorded there, where a full node keeps state, above the depth.
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, tip)
+	if err := record(proof(tip, testReorgDepth)); err != nil {
+		t.Fatalf("record a proof at the confirmed block: %v", err)
+	}
+	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
+		fixture.prepared.WithdrawalID))
+	var refusal *ops.ConsumedPayoutRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
+		t.Fatalf("the door answered %v on a proof above its depth, want %s", err, ops.ConsumedNonceNotProven)
+	}
+	testutil.RequireRefusal(t, fixture.db.Exec(`
+		UPDATE evm_nonce_allocations SET status = 'replaced', terminal_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
+		 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",
+		"an EVM nonce allocation is replaced only on proof that another transaction took its nonce",
+		"replace a payout's allocation on a proof above its depth")
 	negative := proof(1, 0)
 	testutil.RequireRefusal(t, fixture.db.Exec(`
 		INSERT INTO evm_nonce_consumption_proofs (blockchain_id, address, nonce, block_id, block_position, block_hash,
@@ -108,13 +132,12 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 		VALUES (?, ?, ?::numeric, ?, 1, ?, ?::numeric, 'probe', 'probe', -1)`, fixture.blockchainID,
 		fixture.signerAddress, negative.Nonce, negative.BlockID, negative.BlockHash, fmt.Sprint(nonce+1)).Error,
 		"23514", "ck_evm_nonce_consumption_proofs_depth", "record a proof naming a negative depth")
-	// A proof that names no depth claims only the count: admitted, and never enough to fail a payout.
-	if err := record(proof(tip, 0)); err != nil {
+	// A proof that names no depth claims only the count: admitted, and never enough to fail a payout, sunk or not.
+	if err := record(proof(1, 0)); err != nil {
 		t.Fatalf("record a count-only proof: %v", err)
 	}
-	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
+	_, err = failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 		fixture.prepared.WithdrawalID))
-	var refusal *ops.ConsumedPayoutRefusal
 	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
 		t.Fatalf("the door answered %v on a count-only proof, want %s", err, ops.ConsumedNonceNotProven)
 	}
@@ -125,14 +148,15 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 		"an EVM nonce allocation is replaced only on proof that another transaction took its nonce",
 		"replace a payout's allocation on a count-only proof")
 
-	// Control: a proof below its depth fails the payout, and the door reports that one, not the newer count-only one.
-	if err := record(proof(1, testReorgDepth)); err != nil {
+	// Control: a proof sunk below its depth fails the payout, and the door reports that one, not a newer one that
+	// has not sunk or names no depth.
+	if err := record(proof(0, testReorgDepth)); err != nil {
 		t.Fatalf("record a proof below its depth: %v", err)
 	}
 	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 		fixture.prepared.WithdrawalID))
-	if err != nil || failed.ProofBlockPosition != 1 {
-		t.Fatalf("the door answered %+v (%v), want the payout failed on the proof at block 1", failed, err)
+	if err != nil || failed.ProofBlockPosition != 0 {
+		t.Fatalf("the door answered %+v (%v), want the payout failed on the proof at block 0", failed, err)
 	}
 }
 

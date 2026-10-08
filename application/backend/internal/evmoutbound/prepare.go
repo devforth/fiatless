@@ -36,7 +36,7 @@ var (
 
 type SignedAttemptEstimate struct {
 	ObservedPendingNonce uint64
-	// Required to adopt a pending nonce above the cursor: the account nonce below the followed reorg depth.
+	// Required to adopt a pending nonce above the cursor: an account nonce at a block sunk below the followed reorg depth.
 	SpentThrough          *AccountNonceAt
 	ObservedBlockPosition *int64
 	GasLimit              uint64
@@ -555,8 +555,8 @@ func upsertPreparationNonceState(
 }
 
 // A pending nonce above the cursor is a transaction the gateway did not sign, or a bad answer. Adopting it unproven
-// signs above a nonce nothing may ever fill, so it is adopted only once the account nonce at a canonical block below
-// the followed reorg depth reaches it; that answer is recorded as the proof.
+// signs above a nonce nothing may ever fill, so it is adopted only on the gate's answer that reaches it, at a block
+// still canonical and sunk below the followed reorg depth; that answer is kept as the proof.
 func proveOutOfBandNonceSpent(tx *gorm.DB, execution Execution, estimate validatedSignedAttemptEstimate) error {
 	spent := estimate.spentThrough
 	if spent == nil || spent.ReorgDepth == 0 || spent.Nonce < estimate.observedPendingNonce {

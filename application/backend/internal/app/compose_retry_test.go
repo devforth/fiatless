@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"fiatless/internal/app/chains"
 	"fiatless/internal/config"
@@ -337,7 +339,12 @@ func TestANodeThatNeverAnswersAtBootLeavesOutOnlyItsChain(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 	requireComposed(t, application, "Bitcoin")
-	requireOnlyFailure(t, application, "Tron", "deadline exceeded")
+	requireOnlyFailure(t, application, "Tron")
+	// The cause, not its words: which side of gRPC reports the cancellation decides the text.
+	if cause := application.ChainFailures[0].Err; status.Code(cause) != codes.DeadlineExceeded &&
+		!errors.Is(cause, context.DeadlineExceeded) {
+		t.Fatalf("Tron was left out for %v, want its deadline", cause)
+	}
 	if silent.calls.Load() == 0 {
 		t.Fatal("startup never asked the silent node, so nothing waited on it")
 	}

@@ -10,8 +10,9 @@ BEGIN
 END;
 $guard$;
 
--- A payout's nonce is proven taken only at a block no reorg its scanner follows can take back, and a failed payout
--- whose own bytes land anyway is an incident.
+-- A payout's nonce is proven taken only once the block a proof was read at, a confirmed one where a full node keeps
+-- state, has sunk below every reorg its scanner follows; a failed payout whose own bytes land anyway is an incident.
+-- A proof is still recorded at a confirmed block (version 53's guard): it counts only once that block has sunk.
 
 -- The deepest reorg the recording process's scanner follows; 0 claims only the confirmation policy.
 ALTER TABLE public.evm_nonce_consumption_proofs
@@ -20,7 +21,7 @@ ALTER TABLE public.evm_nonce_consumption_proofs
 ALTER TABLE public.evm_nonce_consumption_proofs
     ADD CONSTRAINT ck_evm_nonce_consumption_proofs_depth CHECK (followed_reorg_depth >= 0);
 
--- The newest position a proof may stand at: confirmed, and below every block a rewind of that depth can revert.
+-- The newest position a proof counts at: confirmed, and below every block a rewind of that depth can revert.
 CREATE FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint)
     RETURNS bigint
     LANGUAGE sql STABLE
@@ -41,32 +42,6 @@ REVOKE ALL ON FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uui
     FROM PUBLIC;
 GRANT ALL ON FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint)
     TO fiatless_runtime;
-
-CREATE OR REPLACE FUNCTION public.guard_evm_nonce_consumption_proof() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog', 'public'
-    AS $$
-BEGIN
-    IF TG_OP <> 'INSERT' THEN
-        RAISE EXCEPTION 'a nonce consumption proof is evidence and never changes'
-            USING ERRCODE = '55000';
-    END IF;
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.chain_blocks AS block
-         WHERE block.id = NEW.block_id
-           AND block.blockchain_id = NEW.blockchain_id
-           AND block.position = NEW.block_position
-           AND block.block_hash = NEW.block_hash
-           AND block.status = 'canonical'
-    ) OR (NEW.block_position <= public.evm_nonce_proof_position(
-              NEW.blockchain_id, NEW.followed_reorg_depth)) IS NOT TRUE THEN
-        RAISE EXCEPTION 'a nonce is proven consumed only at a canonical block the chain has confirmed, below its followed reorg depth'
-            USING ERRCODE = '23514';
-    END IF;
-    RETURN NEW;
-END;
-$$;
 
 -- A payout's nonce: only a proof that names the depth its scanner follows, at a block still below it.
 CREATE FUNCTION public.evm_payout_nonce_consumed_elsewhere(

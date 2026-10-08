@@ -28,7 +28,8 @@ func TestTheNonceProofDepthRollbackRestoresEachPriorDefinition(t *testing.T) {
 		}
 		return "", ""
 	}
-	for _, name := range []string{"protect_evm_nonce_allocation", "guard_evm_nonce_consumption_proof"} {
+	// The insert guard stays version 53's: a proof is recorded at a confirmed block and counts once it sinks.
+	for _, name := range []string{"protect_evm_nonce_allocation"} {
 		before, from := prior(func(text string) string { return functionDefinition(t, text, name) })
 		if before == "" {
 			t.Fatalf("no migration before %s defines public.%s", up, name)
@@ -39,6 +40,10 @@ func TestTheNonceProofDepthRollbackRestoresEachPriorDefinition(t *testing.T) {
 		if restored := functionDefinition(t, downText, name); restored != before {
 			t.Errorf("the rollback does not restore public.%s as %s left it:\n%s", name, from, restored)
 		}
+	}
+	if functionDefinition(t, upText, "guard_evm_nonce_consumption_proof") != "" ||
+		functionDefinition(t, downText, "guard_evm_nonce_consumption_proof") != "" {
+		t.Error("the proof's insert guard moved off the confirmed block: a full node keeps no state below the depth")
 	}
 	const kinds = "ck_treasury_incidents_kind"
 	before, from := prior(func(text string) string { return checkDefinition(t, text, kinds) })

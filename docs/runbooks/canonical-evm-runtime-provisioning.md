@@ -779,6 +779,16 @@ minutes; on BSC, measured on the testnet data-seed node on 2026-09-30, the
 window is ~125 blocks, 56 seconds. **BSC needs an archive node, or a provider
 plan that traces blocks at least as old as the longest outage you accept.**
 
+**State at the confirmed block.** The payout lane reads the treasury's account
+nonce at the scanner's newest block, and proves a nonce taken at the block the
+network's confirmation policy calls confirmed (the count, or the safe or
+finalized tag, behind the scanner's tip); a full node keeps both while that
+block is inside its state window. Nothing is read below it: a proof read there
+counts once its block has sunk below `EVM_MAX_REORG_DEPTH` while still
+canonical, about `EVM_MAX_REORG_DEPTH` + 1 blocks after the transaction it
+proves mines (128 by default: about 26 minutes on Ethereum, about a minute on
+BSC).
+
 **Rate.** The node client's limiter (`*_RPS`, a profile's `rps`) is shared by
 every lane of that network. Behind the head the scanner spends about three
 requests per block (block, receipts, trace; plus one head read a second), so it
@@ -1105,23 +1115,27 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
   `nonce_consumed_elsewhere`. For that leg, one in reconciliation, or a payout
   whose block a reorg took after settlement linked it, the task
   then reads the sending account's nonce at the block the chain's confirmation
-  policy calls confirmed, by that block's hash on a healthy checkpoint; for a
-  payout, at the newest such block that no reorg the scanner follows
-  (`EVM_MAX_REORG_DEPTH`) can take back. When the nonce there is past the leg's
-  and the leg's own hash is not on chain, the node's answer is kept in
-  `evm_nonce_consumption_proofs` with the depth it was read under, which admits
-  a row only at a canonical block the chain has confirmed, below that depth, and
-  never changes one. Our key signed something the gateway did not send: treat
-  it as an incident.
+  policy calls confirmed, by that block's hash on a healthy checkpoint, where a
+  full node keeps state. When the nonce there is past the leg's and the leg's
+  own hash is not on chain, the node's answer is kept in
+  `evm_nonce_consumption_proofs`, which admits a row only at a canonical block
+  the chain has confirmed and never changes one. A payout's proof names the
+  deepest reorg the scanner follows (`EVM_MAX_REORG_DEPTH`) and counts only
+  once its block has sunk below that depth while still canonical; until then
+  the payout is not read again, and a rewind that orphans the block lets the
+  task read a fresh proof. Our key signed something the gateway did not send:
+  treat it as an incident.
 - **Treasury nonce.** Before a payout is claimed the lane reads the treasury's
   pending nonce. One above the gateway's next nonce (0 before the network's
   first payout) is a transaction the gateway did not sign, or a wrong answer:
-  it is adopted only once the treasury's nonce at a canonical block below that
-  depth reaches it, which is recorded as a proof; until then the network's
-  payouts wait unclaimed under `treasury_nonce_drift`, spending no attempt
-  (**TreasuryNonceDrift** in `lane-backlog-alerts.md`). A payout already signed
-  above a nonce nothing fills has an audited exit, `fiatless fill-nonce-gap`
-  (see **PayoutNotOnChain** there).
+  the lane reads the treasury's nonce at the confirmed block, keeps an answer
+  that reaches it as a proof, and adopts the nonce only once that block has
+  sunk below that depth while still canonical. Until then, and while the node
+  cannot answer at the confirmed block, the network's payouts wait unclaimed
+  under `treasury_nonce_drift`, spending no attempt (**TreasuryNonceDrift** in
+  `lane-backlog-alerts.md`). A payout already signed above a nonce nothing
+  fills has an audited exit, `fiatless fill-nonce-gap` (see
+  **PayoutNotOnChain** there).
 
 A flag is an attention case beside the leg: an `outbound_reconciliation_cases`
 row for a payout, shown on the console Reconciliation page, or an

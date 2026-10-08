@@ -379,17 +379,25 @@ func (lane consumedNonceLane) reorgInThePayout(t *testing.T) {
 	drainTo(t, lane.db, lane.bundle, lane.blockchainID, 23)
 }
 
-// CR-1: the proof is taken and accepted only below the deepest reorg the scanner follows, so the door cannot fail a
+// CR-1: a proof counts only once its block is below the deepest reorg the scanner follows, so the door cannot fail a
 // payout that reorg can still land: it lands, and settles once.
 func TestADeepReorgCannotLandAPayoutTheConsumedNonceDoorFailed(t *testing.T) {
 	lane := seedConsumedNonceLane(t)
 	lane.nameTheTreasuryWallet(t)
 	const runtimeDepth = 8
 	lane.runLanes(t, runtimeDepth, 2)
-	var proofs int64
-	if err := lane.db.Raw(`SELECT count(*) FROM evm_nonce_consumption_proofs WHERE blockchain_id = ?`,
-		lane.blockchainID).Scan(&proofs).Error; err != nil || proofs != 0 {
-		t.Fatalf("%d proofs (%v) above the reorg depth, want none", proofs, err)
+	// Read at the confirmed block, where a full node keeps state, and kept until it sinks.
+	var proofs []struct {
+		Depth   int64 `gorm:"column:followed_reorg_depth"`
+		Counted bool  `gorm:"column:counted"`
+	}
+	if err := lane.db.Raw(`
+		SELECT followed_reorg_depth,
+		       COALESCE(block_position <= evm_nonce_proof_position(blockchain_id, followed_reorg_depth), FALSE) AS counted
+		  FROM evm_nonce_consumption_proofs WHERE blockchain_id = ?`, lane.blockchainID).Scan(&proofs).Error; err != nil ||
+		len(proofs) != 1 || proofs[0].Depth != runtimeDepth || proofs[0].Counted {
+		t.Fatalf("proofs %+v (%v), want one read at the confirmed block naming depth %d, not counted yet", proofs, err,
+			runtimeDepth)
 	}
 	if _, err := lane.failThroughTheDoor(t); err == nil || !strings.Contains(err.Error(), ops.ConsumedNonceNotProven) {
 		t.Fatalf("the door answered %v, want %s while a followed reorg can take the cancel", err,

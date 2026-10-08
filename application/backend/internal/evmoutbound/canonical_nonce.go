@@ -41,7 +41,8 @@ func NonceAtCanonicalBlock(
 	return uint64(*nonce), nil
 }
 
-// A stuck signed nonce and the block to read the account at: confirmed, and below ReorgDepth when it is set.
+// A nonce and the confirmed block to read the account at; with ReorgDepth set, the answer counts once that block is
+// below it.
 type ConsumedNonceCheck struct {
 	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
 	Address       string    `gorm:"column:source_address"`
