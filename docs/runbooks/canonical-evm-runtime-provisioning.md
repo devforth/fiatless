@@ -841,9 +841,10 @@ retries that block every cycle and skips nothing.
 - `transaction chain ID <X> differs from configured <id>`: the transaction is
   signed for another chain, so the node answers for another network. Point the
   network at a node of the configured chain and restart.
-- `type <N> transaction <hash> reports no chain ID`, or `legacy transaction
-  <hash> reports no v`: the provider drops a field the signature needs. Point
-  the network at another node and restart.
+- `type <N> transaction <hash> reports no chain ID`, `legacy transaction <hash>
+  reports no v`, or `type <N> transaction <hash> reports a malformed v <v>`: the
+  provider drops or garbles a field the signature needs. Point the network at
+  another node and restart.
 
 A legacy transaction's chain ID is the one its `v` signs: an unprotected one
 (`v` 27 or 28, keyless deployments among them) has none, whatever `chainId` the

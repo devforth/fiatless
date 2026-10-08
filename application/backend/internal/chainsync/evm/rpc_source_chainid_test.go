@@ -256,21 +256,30 @@ func TestAnUnprotectedLegacyPaymentToATrackedAddressIsCredited(t *testing.T) {
 }
 
 // Only what the signature commits to counts: v for a legacy transaction, chainId for a typed one.
+// A type go-ethereum cannot decode is taken at the node's word, whatever its v.
 func TestAChainIDTheSignatureDoesNotCommitToIsRefusedOnEveryPath(t *testing.T) {
 	recorded := recordedSepoliaBlock(t, sepoliaWedgedBlock, sepoliaWedgedHash)
-	first := recorded.transactions(t)[0]
-	if first["type"] != "0x2" || first["chainId"] != "0xaa36a7" {
-		t.Fatalf("fixture transaction 0 = %v, want a type-2 Sepolia transaction", first)
+	transactions := recorded.transactions(t)
+	first, blob := transactions[0], transactions[4]
+	if first["type"] != "0x2" || first["chainId"] != "0xaa36a7" || blob["type"] != "0x3" || blob["chainId"] != "0xaa36a7" {
+		t.Fatalf("fixture transactions 0 and 4 = %v, %v, want type-2 and type-3 Sepolia transactions", first, blob)
+	}
+	refused := func(index, kind int, reason string) string {
+		return fmt.Sprintf("transaction %d: type %d transaction %s %s", index, kind, transactions[index]["hash"], reason)
 	}
 	const (
-		foreign = "transaction 151: transaction chain ID 1 differs from configured 11155111"
-		zero    = "transaction 0: transaction chain ID 0 differs from configured 11155111"
+		foreign     = "transaction 151: transaction chain ID 1 differs from configured 11155111"
+		zero        = "transaction 0: transaction chain ID 0 differs from configured 11155111"
+		noV         = "transaction 151: legacy transaction " + sepoliaWedgedTx + " reports no v"
+		noChainID   = "missing required field 'chainId'"
+		unsupported = "transaction type not supported"
+		leadingZero = "hex number with leading zero digits"
 	)
 	for _, test := range []struct {
 		name   string
 		index  int
 		fields map[string]any
-		raw    string
+		raw    string // empty: the block is read
 		typed  string
 	}{
 		{"a legacy transaction protected for chain 1 (v 37)", 151,
@@ -278,16 +287,35 @@ func TestAChainIDTheSignatureDoesNotCommitToIsRefusedOnEveryPath(t *testing.T) {
 		{"the same, whatever chainId the node writes", 151,
 			map[string]any{"v": "0x25", "chainId": "0xaa36a7"}, foreign, foreign},
 		{"a type-2 transaction with chain ID 0", 0, map[string]any{"chainId": "0x0"}, zero, zero},
+		{"a type-1 transaction with no chain ID", 0, map[string]any{"type": "0x1", "chainId": nil},
+			refused(0, 1, "reports no chain ID"), noChainID},
 		{"a type-2 transaction with no chain ID", 0, map[string]any{"chainId": nil},
-			"transaction 0: type 2 transaction " + first["hash"].(string) + " reports no chain ID",
-			"missing required field 'chainId'"},
-		{"a legacy transaction with no v", 151, map[string]any{"v": nil},
-			"transaction 151: legacy transaction " + sepoliaWedgedTx + " reports no v", "missing required field 'v'"},
+			refused(0, 2, "reports no chain ID"), noChainID},
+		{"a type-3 transaction with no chain ID", 4, map[string]any{"chainId": nil},
+			refused(4, 3, "reports no chain ID"), noChainID},
+		{"a type-4 transaction with no chain ID", 0, map[string]any{"type": "0x4", "chainId": nil},
+			refused(0, 4, "reports no chain ID"), noChainID},
+		{"a deposit (0x7e) with chain ID 0", 0, map[string]any{"type": "0x7e", "chainId": "0x0"}, zero, unsupported},
+		{"a state-sync (0x7f) with a foreign chain ID", 0, map[string]any{"type": "0x7f", "chainId": "0x89"},
+			"transaction 0: transaction chain ID 137 differs from configured 11155111", unsupported},
+		{"a deposit (0x7e) with no chain ID", 0, map[string]any{"type": "0x7e", "chainId": nil}, "", unsupported},
+		{"a legacy transaction with no v", 151, map[string]any{"v": nil}, noV, "missing required field 'v'"},
+		{"a legacy transaction with a null v", 151, map[string]any{"v": json.RawMessage("null")},
+			noV, "missing required field 'v'"},
+		{"a legacy transaction with a malformed v", 151, map[string]any{"v": "0x01b"},
+			refused(151, 0, `reports a malformed v "0x01b"`), leadingZero},
+		{"a type-4 transaction with a malformed v", 0, map[string]any{"type": "0x4", "v": "0x00"},
+			refused(0, 4, `reports a malformed v "0x00"`), leadingZero},
+		{"a type-5 transaction with a malformed v", 0, map[string]any{"type": "0x5", "v": "0x00"}, "", leadingZero},
+		{"a state-sync (0x7f) with a non-canonical v", 0,
+			map[string]any{"type": "0x7f", "chainId": nil, "v": "0x00"}, "", leadingZero},
+		{"a deposit (0x7e) with a numeric v", 0,
+			map[string]any{"type": "0x7e", "chainId": nil, "v": 0}, "", "cannot unmarshal non-string"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			edited := recorded.with(t, test.index, test.fields)
 			_, err := edited.raw(t).Block(context.Background(), sepoliaWedgedBlock)
-			if err == nil || !strings.Contains(err.Error(), test.raw) {
+			if (err == nil) != (test.raw == "") || (err != nil && !strings.Contains(err.Error(), test.raw)) {
 				t.Fatalf("raw: %v, want %q", err, test.raw)
 			}
 			typed, err := edited.typed(t)

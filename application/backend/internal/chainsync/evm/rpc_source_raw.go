@@ -31,7 +31,7 @@ type rpcTransaction struct {
 	Type             hexutil.Uint64  `json:"type"`
 	GasPrice         *hexutil.Big    `json:"gasPrice"`
 	ChainID          *hexutil.Big    `json:"chainId"`
-	V                *hexutil.Big    `json:"v"`
+	V                json.RawMessage `json:"v"`
 	BlockHash        *common.Hash    `json:"blockHash"`
 	BlockNumber      *hexutil.Big    `json:"blockNumber"`
 	TransactionIndex *hexutil.Uint64 `json:"transactionIndex"`
@@ -69,13 +69,20 @@ func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) 
 
 // The chain ID the signature commits to, derived as the typed path derives it.
 func (t rpcTransaction) signedChainID() (*big.Int, error) {
+	var v *hexutil.Big
+	// go-ethereum refuses a malformed v on the types it decodes; any other type is carried whatever its v.
+	if t.Type <= types.SetCodeTxType && t.V != nil {
+		if err := json.Unmarshal(t.V, &v); err != nil {
+			return nil, fmt.Errorf("type %d transaction %s reports a malformed v %s: %w", t.Type, t.Hash.Hex(), t.V, err)
+		}
+	}
 	switch t.Type {
 	case types.LegacyTxType:
 		// v decides: a node may write chainId 0x0 on an unprotected (v 27/28) transaction.
-		if t.V == nil {
+		if v == nil {
 			return nil, fmt.Errorf("legacy transaction %s reports no v", t.Hash.Hex())
 		}
-		legacy := types.NewTx(&types.LegacyTx{V: t.V.ToInt()})
+		legacy := types.NewTx(&types.LegacyTx{V: v.ToInt()})
 		if !legacy.Protected() {
 			return nil, nil
 		}
