@@ -63,6 +63,8 @@ type fixture struct {
 	withdrawalID uuid.UUID
 	store        *Store
 	signer       *fakeSigner
+	// What a payout's success credits its destination: the whole amount when empty.
+	credited string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -361,6 +363,7 @@ func (f *fixture) observeOutcomeAt(
 		t.Fatalf("load the confirmation policy head: %v", err)
 	}
 	feeDisplay := decimal.NewFromInt(feeDrops).Shift(-xrpDecimals).String()
+	txID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
@@ -371,6 +374,14 @@ func (f *fixture) observeOutcomeAt(
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		uuid.New(), f.blockchainID, txHash, blockID, position, blockHash, succeeded, treasuryAddress,
+		txID, f.blockchainID, txHash, blockID, position, blockHash, succeeded, treasuryAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
+	// A payout's success moved its amount; another sender's transaction is no payout of ours.
+	if succeeded && f.scalar(t, `SELECT count(*) FROM signed_transaction_intents WHERE tx_hash = ?`, txHash) == "1" {
+		if f.credited != "" {
+			testutil.RecordShortPayoutTransfer(t, f.db, txID, f.credited)
+		} else {
+			testutil.RecordPayoutTransfer(t, f.db, txID)
+		}
+	}
 }

@@ -45,6 +45,10 @@ func (n *fakeNode) Send(context.Context, string) (SendOutcome, string, error) {
 	return SendAmbiguous, "", errors.New("recovery must not send")
 }
 
+func (n *fakeNode) Simulate(context.Context, []byte) (any, error) {
+	return nil, errors.New("recovery must not run a payout")
+}
+
 func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
 	if n.rentErr != nil {
 		return 0, n.rentErr

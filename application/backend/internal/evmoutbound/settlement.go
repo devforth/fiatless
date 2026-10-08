@@ -130,7 +130,10 @@ func settleCanonicalWithdrawal(
 	if err := finishCanonicalWithdrawal(tx, candidate, now); err != nil {
 		return result, err
 	}
-	if candidate.TransactionSucceeded {
+	if candidate.TransactionOutcome {
+		if err := outbound.RaiseTransferShortfall(tx, candidate.WithdrawalID, candidate.TransactionID); err != nil {
+			return result, err
+		}
 		if err := consumeCanonicalReservation(
 			tx, candidate, reservations.principal, models.ProjectAssetPostingRolePrincipal,
 			candidate.WithdrawalAmount, workerID, now,
@@ -157,7 +160,7 @@ func settleCanonicalWithdrawal(
 	}
 
 	result.Status = models.WithdrawalStatusConfirmed
-	if !candidate.TransactionSucceeded {
+	if !candidate.TransactionOutcome {
 		result.Status = models.WithdrawalStatusFailed
 	}
 	result.Settled = true
@@ -181,6 +184,9 @@ type canonicalSettlementCandidate struct {
 	TransactionSender      *string    `gorm:"column:transaction_sender"`
 	TransactionConfirmedAt *time.Time `gorm:"column:transaction_confirmed_at"`
 	SignerAddress          string     `gorm:"column:signer_address"`
+	// The schema's: an ERC-20 call that moved nothing failed, an operator's ruling decides an unclear one.
+	TransactionOutcome bool `gorm:"column:transaction_outcome"`
+	Ruled              bool `gorm:"column:ruled"`
 }
 
 func lockNextCanonicalWithdrawal(
@@ -200,6 +206,11 @@ func lockNextCanonicalWithdrawal(
 		       transaction.state AS transaction_state,
 		       COALESCE(transaction.succeeded, FALSE) AS transaction_succeeded,
 		       transaction.succeeded IS NOT NULL AS transaction_has_outcome,
+		       COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, transaction.id), FALSE)
+		           AS transaction_outcome,
+		       EXISTS (SELECT 1 FROM withdrawal_settlement_rulings AS ruling
+		                WHERE ruling.withdrawal_id = withdrawal.id
+		                  AND ruling.chain_transaction_id = transaction.id) AS ruled,
 		       COALESCE(transaction.fee::text, '') AS transaction_fee,
 		       transaction.raw_fee AS transaction_raw_fee,
 		       transaction.sender_address AS transaction_sender,
@@ -230,6 +241,7 @@ func lockNextCanonicalWithdrawal(
 		   )
 		   AND (chain.code IN ('ethereum', 'bsc') OR chain.code ~ '^evm-[1-9][0-9]*$')
 		   AND withdrawal.blockchain_id IN ?
+		   AND `+outbound.NotQuarantined+`
 		 ORDER BY `+outbound.RefusedLast+`,
 		          CASE transaction.state WHEN 'confirmed' THEN 0 WHEN 'reverted' THEN 1 ELSE 2 END,
 		          withdrawal.created_at, withdrawal.id
@@ -346,10 +358,13 @@ func finishCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandida
 		"completed_at": now, "updated_at": now,
 	}
 	status := models.WithdrawalStatusConfirmed
-	if !candidate.TransactionSucceeded {
+	if !candidate.TransactionOutcome {
 		status = models.WithdrawalStatusFailed
 		updates["failure_code"] = "protocol_execution_failed"
 		updates["failure_message"] = "transaction execution reverted"
+		if candidate.TransactionSucceeded {
+			updates["failure_message"] = outbound.UndeliveredMessage(candidate.Ruled)
+		}
 		updates["failure_retryable"] = false
 	}
 	updates["status"] = status

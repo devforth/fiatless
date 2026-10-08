@@ -88,16 +88,41 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 	if linked.RowsAffected != 1 {
 		return ErrStateConflict
 	}
-	if err := settleHolds(tx, candidate, feeSat, owner, now); err != nil {
+	// The schema's outcome: an output of the amount to the destination, or an operator's ruling where it has none.
+	var delivered *bool
+	var ruled bool
+	if err := tx.Raw(`
+		SELECT public.withdrawal_transaction_outcome(?, ?),
+		       EXISTS (SELECT 1 FROM withdrawal_settlement_rulings WHERE withdrawal_id = ? AND chain_transaction_id = ?)`,
+		candidate.WithdrawalID, candidate.SpendingChainTxID, candidate.WithdrawalID, candidate.SpendingChainTxID,
+	).Row().Scan(&delivered, &ruled); err != nil {
+		return fmt.Errorf("read the Bitcoin payout's outcome: %w", err)
+	}
+	if delivered == nil {
+		return fmt.Errorf("%w: the Bitcoin payout's transaction has no outcome", ErrStateConflict)
+	}
+	if err := settleHolds(tx, candidate, feeSat, owner, now, *delivered); err != nil {
 		return err
 	}
-	result := tx.Exec(`
+	statement := `
 		UPDATE withdrawals
 		   SET status = 'confirmed', completed_at = ?, updated_at = ?
 		 WHERE id = ? AND status = 'confirming'
-	`, now, now, candidate.WithdrawalID)
+	`
+	arguments := []any{now, now, candidate.WithdrawalID}
+	if !*delivered {
+		statement = `
+			UPDATE withdrawals
+			   SET status = 'failed', failure_code = ?, failure_message = ?,
+			       failure_retryable = FALSE, completed_at = ?, updated_at = ?
+			 WHERE id = ? AND status = 'confirming'
+		`
+		arguments = []any{outbound.ProtocolExecutionFailed, outbound.UndeliveredMessage(ruled), now, now,
+			candidate.WithdrawalID}
+	}
+	result := tx.Exec(statement, arguments...)
 	if result.Error != nil {
-		return fmt.Errorf("confirm the Bitcoin withdrawal: %w", result.Error)
+		return fmt.Errorf("finish the Bitcoin withdrawal: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return ErrStateConflict
@@ -148,6 +173,7 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 		        WHERE hold.withdrawal_id = reservation.withdrawal_id
 		          AND hold.status = 'active'
 		   )
+		   AND ` + outbound.NotQuarantined + `
 		 GROUP BY reservation.id, reservation.withdrawal_id,
 		          reservation.blockchain_id, withdrawal.id
 		 ORDER BY ` + outbound.RefusedLast + `, reservation.terminal_at
@@ -181,13 +207,14 @@ func intentFeeFor(tx *gorm.DB, candidate settlementCandidate) (int64, error) {
 	return row.FeeSat, nil
 }
 
-// Principal posts at the held amount, the network fee at what was actually paid.
+// Principal posts at the held amount, the network fee at what was actually paid; undelivered, the principal goes back.
 func settleHolds(
 	tx *gorm.DB,
 	candidate settlementCandidate,
 	feeSat int64,
 	owner string,
 	now time.Time,
+	delivered bool,
 ) error {
 	var holds []struct {
 		ID                    uuid.UUID `gorm:"column:id"`
@@ -215,6 +242,21 @@ func settleHolds(
 	for _, hold := range holds {
 		amountText := hold.Amount
 		role := models.ProjectAssetPostingRolePrincipal
+		if !delivered && hold.Purpose != "network_fee" {
+			released := tx.Exec(`
+				UPDATE withdrawal_reservations
+				   SET status = 'released', release_reason_code = ?, released_by = ?,
+				       terminal_at = ?, updated_at = ?
+				 WHERE id = ? AND status = 'active'
+			`, outbound.ProtocolExecutionFailed, owner, now, now, hold.ID)
+			if released.Error != nil {
+				return fmt.Errorf("release the undelivered Bitcoin %s hold: %w", hold.Purpose, released.Error)
+			}
+			if released.RowsAffected != 1 {
+				return ErrStateConflict
+			}
+			continue
+		}
 		if hold.Purpose == "network_fee" {
 			role = models.ProjectAssetPostingRoleNetworkFee
 			paid, err := ledger.ExactAmountFromAtomic(big.NewInt(feeSat), uint32(hold.Decimals))

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"fiatless/internal/app"
 	"fiatless/internal/config"
@@ -15,6 +16,12 @@ import (
 	"fiatless/internal/ops"
 	"fiatless/internal/server"
 )
+
+// Chains left out at startup are composed again at these intervals.
+var composeRetryFirst, composeRetryCeiling = 15 * time.Second, 5 * time.Minute
+
+// EX_TEMPFAIL: non-zero, so a policy that restarts only failed processes restarts this one too.
+const recomposeExitCode = 75
 
 func main() {
 	// Usage before configuration: listing commands must not require the server's env.
@@ -56,14 +63,22 @@ func main() {
 	if err := application.StartTasks(); err != nil {
 		log.Fatalf("Failed to start background tasks: %v", err)
 	}
-	defer func() {
-		if err := application.Scheduler.Shutdown(); err != nil {
-			log.Printf("Failed to stop task scheduler: %v", err)
-		}
-	}()
 
-	if err := server.New(application).Run(ctx); err != nil {
-		log.Fatalf("HTTP server error: %v", err)
+	// Only startup composes a chain: once one left out composes, the process exits for the restart policy.
+	run, recompose := context.WithCancelCause(ctx)
+	defer recompose(nil)
+	go application.RetryLeftOutChains(run, composeRetryFirst, composeRetryCeiling, recompose)
+
+	serveErr := server.New(application).Run(run)
+	if err := application.Scheduler.Shutdown(); err != nil {
+		log.Printf("Failed to stop task scheduler: %v", err)
+	}
+	if serveErr != nil {
+		log.Fatalf("HTTP server error: %v", serveErr)
+	}
+	if cause := context.Cause(run); errors.Is(cause, app.ErrRecompose) {
+		log.Printf("Exiting for a restart: %v", cause)
+		os.Exit(recomposeExitCode)
 	}
 
 	log.Println("Shutdown complete")

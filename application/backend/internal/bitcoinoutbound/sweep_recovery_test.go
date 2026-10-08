@@ -35,6 +35,8 @@ func (n *probeNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, string
 	return SendAccepted, "node-1", nil
 }
 
+func (n *probeNode) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
+
 // Move both timestamps: the CHECK requires expiry after acquisition.
 func (f *outboundFixture) lapseSweepLease(t *testing.T, runID uuid.UUID) {
 	t.Helper()

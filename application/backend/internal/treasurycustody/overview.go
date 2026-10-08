@@ -116,11 +116,12 @@ type overviewRow struct {
 	LedgerAvailable string  `gorm:"column:ledger_available"`
 	Held            string  `gorm:"column:held"`
 	GateTreasury    *string `gorm:"column:gate_treasury"`
+	Refused         bool    `gorm:"column:refused"`
 	Unlimited       bool    `gorm:"column:unlimited"`
 }
 
 // An asset is listed once it is active, read, or on the ledger. Deposits sum our other addresses' recorded
-// effects at the reading's position; the gate inputs are each payout gate's own sources.
+// effects and credited deposit gaps at the reading's position; the gate inputs are each payout gate's own sources.
 var overviewSQL = `
 	SELECT meta.blockchain_id AS network_id, chain.name, COALESCE(runtime.namespace, '') AS namespace,
 	       asset.id AS asset_id, coin.symbol, asset.decimals,
@@ -142,7 +143,11 @@ var overviewSQL = `
 	            WHERE ours.meta_id = meta.id AND ours."index" <> 0
 	              AND effect.kind IN ('balance_delta', 'fee')
 	              AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-	              AND event.block_position <= custody.position), 0))::text AS deposits,
+	              AND event.block_position <= custody.position), 0)
+	        + COALESCE((
+	           SELECT sum(gap.delta) FROM deposit_gap_incidents AS gap
+	            WHERE gap.blockchain_id = meta.blockchain_id AND gap.chain_asset_id = asset.id
+	              AND gap.status = 'credited' AND gap.position <= custody.position), 0))::text AS deposits,
 	       NOT EXISTS (
 	           SELECT 1 FROM deposit_wallets AS deposit
 	            WHERE deposit.blockchain_id = meta.blockchain_id AND deposit.status = 'active'
@@ -186,10 +191,11 @@ var overviewSQL = `
 	                   AND line.chain_asset_id = asset.id)
 	            -- Solana's pays a token from its associated account alone, which no reading records.
 	            WHEN runtime.namespace IN ('tron', 'solana', 'eip155') AND asset.standard <> 'solana_spl' THEN
-	                -- A token refusing the treasury's own transfer, as under its issuer's freeze, sends nothing.
-	                CASE WHEN custody.transfer_refused_at IS NOT NULL THEN 0
-	                     ELSE custody.treasury_balance + ` + takenAbove("custody.position") + ` END
+	                custody.treasury_balance + ` + takenAbove("custody.position") + `
 	        END)::text AS gate_treasury,
+	       -- The node refused this asset's last payout, or a token the treasury's own transfer: it sends nothing.
+	       EXISTS (SELECT 1 FROM treasury_transfer_refusals AS refusal
+	                WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused,
 	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited
 	  FROM wallet_meta AS meta
 	  JOIN blockchains AS chain ON chain.id = meta.blockchain_id
@@ -364,7 +370,7 @@ func payableFor(row, native overviewRow, ceiling PayoutCeiling, coins []int64) (
 		Namespace: row.Namespace, Payable: row.Payable, Native: row.Native, Ceiling: &ceiling,
 		Unlimited: row.Unlimited, Coins: coins,
 	}
-	if native.NativeDecimals == nil {
+	if native.NativeDecimals == nil || row.Refused {
 		return decimal.Zero, nil
 	}
 	in.NativeDecimals = *native.NativeDecimals

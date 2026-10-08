@@ -350,7 +350,7 @@ func (f adoptionFixture) observe(t *testing.T, txHash string, feeSun int64, succ
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)
 	if moved {
-		testutil.RecordTronTransfer(t, f.db, txHash, txID, blockID, blockHash, 42)
+		testutil.RecordPayoutTransfer(t, f.db, txID)
 	}
 
 	if feeSun == 0 {

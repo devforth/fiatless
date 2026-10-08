@@ -1,6 +1,7 @@
 package xrploutbound
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -32,6 +33,13 @@ type pagedRippled struct {
 	submits int
 	// The issuer's AccountRoot.
 	issuerFlags, transferRate uint32
+	issuerSequence            uint32
+	issuerUnreadable          bool
+	// Accounts whose line carries the issuer's NoRipple.
+	noRipple map[string]bool
+	// simulate's engine result; empty answers unknownCmd, as a node before rippled 2.4 does, and "error:<code>" that error.
+	simulateResult string
+	simulated      []map[string]any
 }
 
 func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
@@ -51,12 +59,12 @@ func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
 	var result map[string]any
 	switch call.Method {
 	case "account_info":
-		data := map[string]any{"Sequence": 7, "Balance": "50000000", "OwnerCount": 1}
+		data := map[string]any{"Account": params["account"], "Sequence": 7, "Balance": "50000000", "OwnerCount": 1}
 		result = map[string]any{"account_data": data, "ledger_index": 900, "validated": true, "status": "success"}
 		if params["account"] == issuerAddress {
-			data["Flags"], data["TransferRate"] = r.issuerFlags, r.transferRate
+			data["Flags"], data["TransferRate"], data["Sequence"] = r.issuerFlags, r.transferRate, r.issuerSequence
 			// Read beside a line, at that line's ledger.
-			if params["ledger_index"] != float64(pagedLedger) {
+			if params["ledger_index"] != float64(pagedLedger) || r.issuerUnreadable {
 				result = refused
 			}
 		}
@@ -72,6 +80,7 @@ func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
 				"account": issuerAddress, "currency": "USD", "balance": line[0], "limit": line[1],
 				"limit_peer": "0", "quality_in": 0, "quality_out": 0,
 				"freeze": false, "freeze_peer": false, "peer_authorized": false,
+				"no_ripple_peer": r.noRipple[account],
 			})
 		}
 		page := map[string]any{"account": account, "ledger_index": pagedLedger, "validated": true, "status": "success"}
@@ -98,6 +107,14 @@ func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
 			"engine_result": "tesSUCCESS", "engine_result_message": "The transaction was applied.",
 			"tx_json": map[string]any{"hash": fmt.Sprintf("%064X", r.submits)}, "status": "success",
 		}
+	case "simulate":
+		if code, failed := strings.CutPrefix(r.simulateResult, "error:"); failed || r.simulateResult == "" {
+			result = map[string]any{"status": "error", "error": cmp.Or(code, "unknownCmd")}
+			break
+		}
+		payment, _ := params["tx_json"].(map[string]any)
+		r.simulated = append(r.simulated, payment)
+		result = map[string]any{"engine_result": r.simulateResult, "applied": false, "status": "success"}
 	default:
 		result = map[string]any{"status": "error", "error": "unknownCmd"}
 	}
@@ -118,6 +135,8 @@ func startPagedRippled(t *testing.T, paged ...string) (*pagedRippled, *NodeRPC) 
 			treasuryAddress:    {exactIssuedAmount, exactIssuedAmount},
 			destinationAddress: {"0", "10000000000000000"},
 		},
+		issuerSequence: 7,
+		noRipple:       map[string]bool{},
 	}
 	for _, account := range paged {
 		fake.paged[account] = true

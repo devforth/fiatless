@@ -107,6 +107,24 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 	}, nil
 }
 
+// The newest validated ledger's index; the result spells it as a number, the ledger object as a string.
+func (n *NodeRPC) ValidatedLedger(ctx context.Context) (uint32, error) {
+	var reply struct {
+		Result struct {
+			LedgerIndex json.RawMessage `json:"ledger_index"`
+			Validated   bool            `json:"validated"`
+		} `json:"result"`
+	}
+	if err := n.call(ctx, "ledger", map[string]any{"ledger_index": "validated"}, &reply); err != nil {
+		return 0, err
+	}
+	index, err := strconv.ParseUint(strings.Trim(string(reply.Result.LedgerIndex), `"`), 10, 32)
+	if !reply.Result.Validated || err != nil || index == 0 {
+		return 0, fmt.Errorf("XRPL ledger named no validated ledger index: %s", reply.Result.LedgerIndex)
+	}
+	return uint32(index), nil
+}
+
 // Amendable, so read from the node rather than hardcoded.
 type NetworkReserve struct {
 	BaseDrops      int64
@@ -153,6 +171,8 @@ type TrustLine struct {
 	// The issuer's AccountRoot at the same ledger; 0 and 1000000000 are no transfer fee.
 	IssuerGlobalFreeze bool
 	IssuerTransferRate uint32
+	// The issuer's NoRipple on this line; set on both lines of a payment, the payment cannot ripple through it.
+	IssuerNoRipple bool
 }
 
 const lsfGlobalFreeze = 0x00400000
@@ -175,6 +195,7 @@ func (n *NodeRPC) TrustLine(
 					Freeze        bool   `json:"freeze"`
 					FreezePeer    bool   `json:"freeze_peer"`
 					PeerAuthorize bool   `json:"peer_authorized"`
+					NoRipplePeer  bool   `json:"no_ripple_peer"`
 				} `json:"lines"`
 				LedgerIndex        uint32          `json:"ledger_index"`
 				LedgerCurrentIndex uint32          `json:"ledger_current_index"`
@@ -207,6 +228,7 @@ func (n *NodeRPC) TrustLine(
 				Present: true, Balance: line.Balance, Limit: line.Limit,
 				Frozen: line.Freeze, PeerFrozen: line.FreezePeer,
 				Authorized: line.PeerAuthorize, ObservedLedger: ledger,
+				IssuerNoRipple: line.NoRipplePeer,
 			}, issuer)
 		}
 		// A proxy may send marker: null, which decodes to a 4-byte RawMessage, not an empty one.
@@ -227,7 +249,7 @@ func (n *NodeRPC) withIssuerSettings(ctx context.Context, line TrustLine, issuer
 	var reply struct {
 		Result struct {
 			AccountData struct {
-				Sequence     uint32 `json:"Sequence"`
+				Account      string `json:"Account"`
 				Flags        uint32 `json:"Flags"`
 				TransferRate uint32 `json:"TransferRate"`
 			} `json:"account_data"`
@@ -239,8 +261,8 @@ func (n *NodeRPC) withIssuerSettings(ctx context.Context, line TrustLine, issuer
 	}, &reply); err != nil {
 		return TrustLine{}, fmt.Errorf("read the XRPL issuer %s: %w", issuer, err)
 	}
-	// An answer without the account would read as no freeze and no fee.
-	if !reply.Result.Validated || reply.Result.AccountData.Sequence == 0 {
+	// An answer without the account would read as no freeze and no fee. Not Sequence: a pseudo-account (an AMM) has 0.
+	if !reply.Result.Validated || reply.Result.AccountData.Account != issuer {
 		return TrustLine{}, fmt.Errorf("XRPL account_info answered no validated account for the issuer %s", issuer)
 	}
 	line.IssuerGlobalFreeze = reply.Result.AccountData.Flags&lsfGlobalFreeze != 0
@@ -264,6 +286,44 @@ func classifyEngineResult(code string) SendOutcome {
 		// ter*, tel*, and everything this deployment has never heard of.
 		return SendAmbiguous
 	}
+}
+
+// rippled's refusal of a request itself, inside a 200.
+type commandError struct{ method, code, message string }
+
+func (e *commandError) Error() string {
+	return fmt.Sprintf("XRPL %s failed: %s (%s)", e.method, e.code, e.message)
+}
+
+// A proxy that withholds a method answers 403.
+var errWithheld = errors.New("the XRPL node withholds the method")
+
+// A node that cannot take the request now; any other refusal of a simulate is a node that will not run it.
+var busyCommands = map[string]bool{
+	"slowDown": true, "tooBusy": true, "noNetwork": true, "noCurrent": true, "noClosed": true, "notSynced": true,
+	"notReady": true, "amendmentBlocked": true, "unlBlocked": true, "wrongNetwork": true, "failedToForward": true,
+	"internal": true,
+}
+
+// The engine result of the node's dry run at its open ledger; "" where it has no simulate or will not run it.
+func (n *NodeRPC) Simulate(ctx context.Context, payment map[string]any) (string, error) {
+	var reply struct {
+		Result struct {
+			EngineResult string `json:"engine_result"`
+		} `json:"result"`
+	}
+	err := n.call(ctx, "simulate", map[string]any{"tx_json": payment}, &reply)
+	var refused *commandError
+	if errors.Is(err, errWithheld) || errors.As(err, &refused) && !busyCommands[refused.code] {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if reply.Result.EngineResult == "" {
+		return "", errors.New("XRPL simulate answered no engine result")
+	}
+	return reply.Result.EngineResult, nil
 }
 
 func (n *NodeRPC) Submit(ctx context.Context, blob string) (SendOutcome, string, error) {
@@ -313,7 +373,11 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 		return fmt.Errorf("read XRPL %s response: %w", method, err)
 	}
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("XRPL %s returned HTTP %s", method, response.Status)
+		failed := fmt.Errorf("XRPL %s returned HTTP %s", method, response.Status)
+		if response.StatusCode == http.StatusForbidden {
+			return fmt.Errorf("%w: %w", errWithheld, failed)
+		}
+		return failed
 	}
 	// rippled reports command failures inside a 200 with status "error".
 	var status struct {
@@ -327,9 +391,8 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 		return fmt.Errorf("XRPL %s returned malformed JSON: %w", method, err)
 	}
 	if status.Result.Status == "error" || status.Result.Error != "" {
-		failed := fmt.Errorf("XRPL %s failed: %s (%s)",
-			method, status.Result.Error, status.Result.ErrorMessage)
-		if status.Result.Error == "actNotFound" {
+		failed := &commandError{method: method, code: status.Result.Error, message: status.Result.ErrorMessage}
+		if failed.code == "actNotFound" {
 			return fmt.Errorf("%w: %w", ErrAccountNotFound, failed)
 		}
 		return failed

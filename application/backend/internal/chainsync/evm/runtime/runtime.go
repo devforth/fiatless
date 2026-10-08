@@ -55,7 +55,7 @@ type Network struct {
 	TerminalVerifier historyevm.TerminalVerifier
 	// Blocks read ahead of the scanner; zero takes the schedule's depth.
 	PrefetchDepth int
-	// Mainnet: a node that answers no trace method leaves the network out rather than credit without traces.
+	// Mainnet: a block with transactions is never committed without its traces.
 	RequireTraces bool
 }
 
@@ -177,10 +177,6 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		probeCtx, cancelProbe := context.WithTimeout(ctx, traceProbeTimeout)
 		source.ProbeTraces(probeCtx, heads.Observed.Position)
 		cancelProbe()
-		if source.RefusesToRunWithoutTraces() {
-			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s: %s: %v",
-				ErrInvalidConfiguration, network.BlockchainID, chainevm.NodeNoTraceMethod, chainevm.ErrNoTraceMethod))
-		}
 		prepared = append(prepared, preparedNetwork{configured: network, snapshot: snapshot, source: source})
 	}
 
@@ -420,7 +416,8 @@ func (b *Bundle) NetworkIDs() []uuid.UUID {
 	return append([]uuid.UUID(nil), b.networkIDs...)
 }
 
-// Their nodes answer no trace method, so native value sent from contracts is not credited there.
+// Their nodes report both trace methods missing: testnet credits without internal transfers, mainnet commits
+// no block with transactions until one answers.
 func (b *Bundle) TracelessNetworks() []uuid.UUID {
 	if b == nil {
 		return nil

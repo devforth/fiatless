@@ -78,7 +78,7 @@ func priceTronTRC20Plan(
 	if err != nil {
 		return erc20PlanEvidence{}, err
 	}
-	// Also proves the transfer succeeds: a revert errors, and a returned false (frozen holder) is refused.
+	// Also proves the transfer moves: a revert errors, and so does a return but true with no Transfer logged.
 	energy, err := network.node.EstimateEnergyAtHead(
 		ctx, claim.Item.SourceAddress, claim.Item.TokenContractAddress, transferData,
 	)

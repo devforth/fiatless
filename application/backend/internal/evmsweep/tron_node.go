@@ -143,8 +143,8 @@ func (node *TronSweepNode) EstimateEnergyAtHead(
 	if err := tronConstantCallOutcome(extension); err != nil {
 		return 0, err
 	}
-	// Check the ABI return too: a frozen or blacklisted holder's transfer returns false without reverting.
-	if err := requireTronTRC20True(extension.ConstantResult); err != nil {
+	// A frozen holder's transfer may return false and move nothing; Tron USDT's returns false and moves.
+	if err := tronoutbound.VerifySimulatedTRC20Transfer(extension, owned, contracted, data); err != nil {
 		return 0, err
 	}
 	if extension.EnergyUsed <= 0 {
@@ -185,25 +185,6 @@ func (node *TronSweepNode) constantCall(
 		)
 	}
 	return extension.ConstantResult[0], nil
-}
-
-// Empty is accepted (Tron USDT's transfer returns nothing); an explicit false is refused.
-func requireTronTRC20True(constantResult [][]byte) error {
-	if len(constantResult) == 0 || len(constantResult[0]) == 0 {
-		return nil
-	}
-	word := constantResult[0]
-	if len(word) != 32 {
-		return fmt.Errorf(
-			"Tron TRC-20 transfer returned a %d-byte word, want 32", len(word),
-		)
-	}
-	for _, b := range word {
-		if b != 0 {
-			return nil
-		}
-	}
-	return errors.New("Tron TRC-20 transfer would return false")
 }
 
 // A reverted constant-call still returns a ConstantResult; skipping this reads revert data as a balance.

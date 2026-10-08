@@ -31,6 +31,11 @@ func (n settlementOnlyNode) Submit(context.Context, string) (SendOutcome, string
 	return SendOutcome(""), "", nil
 }
 
+func (n settlementOnlyNode) Simulate(context.Context, map[string]any) (string, error) {
+	n.t.Error("settlement simulated a payment; it is a database step")
+	return "", nil
+}
+
 func TestSettlementAbsorbsTheIdleOutcomeAndNothingElse(t *testing.T) {
 	f := newFixture(t)
 	worker, err := NewWorker(f.store, settlementOnlyNode{t: t}, f.signer, WorkerConfig{

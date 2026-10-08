@@ -215,6 +215,11 @@ func (c *consolidationCore) text(t *testing.T, query string, args ...any) string
 // creditDeposit writes one confirmed inbound transfer (display units) in the current head block.
 func (c *consolidationCore) creditDeposit(t *testing.T, assetID uuid.UUID, amount string) {
 	t.Helper()
+	c.creditWallet(t, c.depositRowID, c.seed.depositAddress, assetID, amount)
+}
+
+func (c *consolidationCore) creditWallet(t *testing.T, walletID uuid.UUID, address string, assetID uuid.UUID, amount string) {
+	t.Helper()
 	key := uuid.New().String()[:8]
 	var block struct {
 		Position int64  `gorm:"column:position"`
@@ -258,7 +263,7 @@ func (c *consolidationCore) creditDeposit(t *testing.T, assetID uuid.UUID, amoun
 			wallet_id, address, amount, raw_amount, kind, created_at
 		) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?::numeric, ?, 'balance_delta', now())`,
 		uuid.New(), c.blockchainID, eventID, c.seed.keyPrefix+"-credit-effect-"+key, assetID,
-		c.depositRowID, c.seed.depositAddress, amount, amount)
+		walletID, address, amount, amount)
 }
 
 // observeOutcome writes what ingestion would, fee rows included even for a failed transfer.

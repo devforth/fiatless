@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -22,13 +24,20 @@ const (
 
 // Each metric must appear in at least one alert rule.
 var requiredAlertDomains = map[string]string{
-	"scanner":        "fiatless_chain_sync_checkpoint_age_seconds",
-	"history":        "fiatless_wallet_history_sync",
-	"outbound":       "fiatless_withdrawals",
-	"consolidation":  "fiatless_evm_sweep_sessions",
-	"reorg":          "fiatless_outbound_reorg_cases",
-	"reconciliation": "fiatless_outbound_reconciliation_cases",
-	"webhook":        "fiatless_outbox_oldest_unpublished_seconds",
+	"scanner":          "fiatless_chain_sync_checkpoint_age_seconds",
+	"scanner lag":      "fiatless_chain_sync_lag_seconds",
+	"history":          "fiatless_wallet_history_sync",
+	"outbound":         "fiatless_withdrawals",
+	"unlanded payouts": "fiatless_withdrawal_unlanded_seconds",
+	"consolidation":    "fiatless_evm_sweep_sessions",
+	"unswept deposits": "fiatless_deposit_unswept_seconds",
+	"lane progress":    "fiatless_lane_stalled_seconds",
+	"readiness":        "fiatless_ready",
+	"reorg":            "fiatless_outbound_reorg_cases",
+	"reconciliation":   "fiatless_outbound_reconciliation_cases",
+	"webhook":          "fiatless_outbox_oldest_unpublished_seconds",
+	"deposit gaps":     "fiatless_deposit_gap_incidents_open",
+	"set-aside":        "fiatless_lane_items_quarantined",
 }
 
 type alertRuleFile struct {
@@ -175,16 +184,16 @@ func headingAnchor(line string) string {
 
 func assertLabelValuesArePossible(t *testing.T, db *gorm.DB, alert, metric string, matchers [][]string) {
 	t.Helper()
-	table := stateQueryTable(metric)
-	if table == "" {
-		return // not a grouped state count; nothing to compare against.
+	table, grouped := stateQueryTable(metric)
+	matchers = slices.DeleteFunc(slices.Clone(matchers), func(matcher []string) bool {
+		return matcher[1] != grouped || matcher[2] == ""
+	})
+	if table == "" || len(matchers) == 0 {
+		return // not a grouped state count, or no value of its label; nothing to compare against.
 	}
 	definitions := checkConstraintText(t, db, table)
 	for _, matcher := range matchers {
 		label, value := matcher[1], matcher[2]
-		if label != "status" || value == "" {
-			continue
-		}
 		for _, alternative := range strings.Split(value, "|") {
 			if !strings.Contains(definitions, "'"+alternative+"'") {
 				t.Errorf("%s matches %s{%s=%q}, but no CHECK on %s admits that value, "+
@@ -195,17 +204,18 @@ func assertLabelValuesArePossible(t *testing.T, db *gorm.DB, alert, metric strin
 	}
 }
 
-func stateQueryTable(metric string) string {
+// The table a grouped state count reads and the label it groups by.
+func stateQueryTable(metric string) (string, string) {
 	from := regexp.MustCompile(`(?i)FROM\s+([a-z_]+)`)
 	for _, query := range metricsStateQueries {
 		if query.metric != metric {
 			continue
 		}
 		if match := from.FindStringSubmatch(query.sql); match != nil {
-			return match[1]
+			return match[1], query.label
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func checkConstraintText(t *testing.T, db *gorm.DB, table string) string {
@@ -233,10 +243,17 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	}
 
 	seedHaltedCheckpoint(t, ownerDB)
+	// Series that exist only while money is not moving.
+	n := seedMoneyNetwork(t, ownerDB, "11155111")
+	n.sweepPolicy(t)
+	n.deposit(t, n.depositWallet(t), time.Hour)
+	n.payout(t, "broadcast", 2*time.Hour, time.Hour, n.hash())
+	n.checkpoint(t, 5, 20*time.Minute, false)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
 	scheduler := seedLaneHeartbeat(t, runtimeDB, "AlertFixtureLane")
+	ready := func(context.Context) readinessReport { return readinessReport{Status: readinessReady} }
 
-	rendered, err := newMetricsCollector(runtimeDB, scheduler).render(context.Background())
+	rendered, err := newMetricsCollector(runtimeDB, scheduler, ready).render(context.Background())
 	if err != nil {
 		t.Fatalf("render metrics: %v", err)
 	}

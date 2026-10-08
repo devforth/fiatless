@@ -62,11 +62,20 @@ func readSolana(ctx context.Context, db *gorm.DB, networkID uuid.UUID, node Sola
 	return errors.Join(failed...)
 }
 
-// Every token account the treasury owns for the mint: the ledger credits a token account's owner.
 func solanaBalance(
 	ctx context.Context, node SolanaNode, owner solana.PublicKey, asset treasuryAsset,
 ) (int64, *big.Int, error) {
-	if asset.Native {
+	mint := ""
+	if !asset.Native {
+		mint = *asset.Token
+	}
+	return SolanaBalance(ctx, node, owner, mint)
+}
+
+// The owner's lamports without a mint, else every token account it owns for the mint: the ledger credits a token
+// account's owner. At finalized commitment, so the answer's slot is rooted.
+func SolanaBalance(ctx context.Context, node SolanaNode, owner solana.PublicKey, token string) (int64, *big.Int, error) {
+	if token == "" {
 		out, err := node.GetBalance(ctx, owner, rpc.CommitmentFinalized)
 		if err != nil {
 			return 0, nil, err
@@ -77,9 +86,9 @@ func solanaBalance(
 		slot, err := solanaSlot(out.Context.Slot)
 		return slot, new(big.Int).SetUint64(out.Value), err
 	}
-	mint, err := solana.PublicKeyFromBase58(*asset.Token)
+	mint, err := solana.PublicKeyFromBase58(token)
 	if err != nil {
-		return 0, nil, fmt.Errorf("the mint %q is not an address: %w", *asset.Token, err)
+		return 0, nil, fmt.Errorf("the mint %q is not an address: %w", token, err)
 	}
 	out, err := node.GetTokenAccountsByOwner(ctx, owner, &rpc.GetTokenAccountsConfig{Mint: &mint},
 		&rpc.GetTokenAccountsOpts{Commitment: rpc.CommitmentFinalized, Encoding: solana.EncodingBase64})

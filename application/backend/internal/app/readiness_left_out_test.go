@@ -1,11 +1,13 @@
 package app_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/app"
 	"fiatless/internal/server"
@@ -59,4 +61,54 @@ func TestReadinessNamesWhatWasLeftOutAndWhy(t *testing.T) {
 			t.Fatalf("the unauthenticated /readyz body leaked %q: %s", secret, body)
 		}
 	}
+}
+
+// While what was left out waits to compose, /readyz says when it is tried next.
+func TestReadinessNamesTheNextCompositionAttempt(t *testing.T) {
+	application := app.ComposeWithAChainAndANetworkLeftOut(t)
+	ctx, recompose := context.WithCancelCause(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		application.RetryLeftOutChains(ctx, time.Hour, time.Hour, recompose)
+	}()
+	t.Cleanup(func() {
+		recompose(nil)
+		<-done
+	})
+	var next time.Time
+	for deadline := time.Now().Add(10 * time.Second); next.IsZero(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the retry never scheduled an attempt")
+		}
+		next = application.LeftOut().NextAttempt
+	}
+
+	response := httptest.NewRecorder()
+	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	var report struct {
+		Checks []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Detail string `json:"detail"`
+		} `json:"checks"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &report); err != nil {
+		t.Fatalf("decode /readyz: %v", err)
+	}
+	for _, check := range report.Checks {
+		if check.Name != "chains" {
+			continue
+		}
+		for _, want := range []string{
+			"next composition attempt at " + next.UTC().Format(time.RFC3339) + " (0 so far)",
+			"Bitcoin: initialize: invalid bitcoin address type", "API-key reference is unresolved",
+		} {
+			if check.Status != "failed" || !strings.Contains(check.Detail, want) {
+				t.Fatalf("the chains check %s %q does not say %q", check.Status, check.Detail, want)
+			}
+		}
+		return
+	}
+	t.Fatal("/readyz has no chains check")
 }

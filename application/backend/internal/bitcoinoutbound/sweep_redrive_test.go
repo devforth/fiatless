@@ -32,6 +32,8 @@ func (n *scriptedNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, str
 	return n.outcome, "", n.err
 }
 
+func (n *scriptedNode) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
+
 // Two deposit coins, one run opened and its first send answered by the node.
 func (f *outboundFixture) heldConsolidation(t *testing.T, node Node, fees FeeSource) (*Worker, uuid.UUID) {
 	t.Helper()

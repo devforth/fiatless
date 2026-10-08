@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
+	"math/big"
 	"testing"
 
 	chainevm "fiatless/internal/chainsync/evm"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 )
 
@@ -35,21 +37,45 @@ func (n tracingNode) CallContext(_ context.Context, result any, method string, _
 	return missingMethod{method}
 }
 
-func TestAMainnetNetworkWhoseNodeAnswersNoTraceMethodIsLeftOut(t *testing.T) {
+// R7: the running process refuses such a block and asks again each cycle, so startup composes the network too.
+func TestAMainnetNetworkWhoseNodeAnswersNoTraceMethodComposesAndCommitsNothing(t *testing.T) {
+	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
 	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
 	network := fixture.network
 	network.RequireTraces = true
 
-	_, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{network}, testRuntimeConfig())
-	if !errors.Is(err, evmruntime.ErrInvalidConfiguration) || !strings.Contains(err.Error(), chainevm.NodeNoTraceMethod) {
-		t.Fatalf("err = %v, want the network refused as %s", err, chainevm.NodeNoTraceMethod)
+	bundle, err := evmruntime.NewBundle(ctx, db, []evmruntime.Network{network}, testRuntimeConfig())
+	if err != nil {
+		t.Fatalf("a mainnet node without traces was left out: %v", err)
 	}
-	requirePinnedOn(t, err, blockchainID)
+	if traceless := bundle.TracelessNetworks(); len(traceless) != 1 || traceless[0] != blockchainID {
+		t.Fatalf("traceless networks = %v, want %s", traceless, blockchainID)
+	}
+	if err := bundle.Provision(ctx); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	before := loadRuntimeCheckpoint(t, db, blockchainID)
+	transaction, receipt := erc20Transfer(t, 1, common.HexToAddress("0xdac17f958d2ee523a2206206994597c13d831ec7"),
+		common.HexToAddress("0x2000000000000000000000000000000000000002"), big.NewInt(1))
+	fixture.node.exposeTransferBlock(t, uint64(before.NextPosition), transaction, receipt)
+	err = errors.New("no live task")
+	for _, task := range bundle.Tasks() {
+		if task.Name == "canonical-evm-live-"+blockchainID.String() {
+			err = task.Do(ctx)
+		}
+	}
+	var named *scan.ReadFailure
+	after := loadRuntimeCheckpoint(t, db, blockchainID)
+	if !errors.As(err, &named) || named.Reason != chainevm.NodeNoTraceMethod || after.NextPosition != before.NextPosition ||
+		after.LastError == nil || *after.LastError != chainevm.NodeNoTraceMethod {
+		t.Fatalf("live task = %v, checkpoint next %d (was %d), last error %v; want the block refused as %s",
+			err, after.NextPosition, before.NextPosition, after.LastError, chainevm.NodeNoTraceMethod)
+	}
 
 	network.Node = tracingNode{fixture.node}
-	bundle, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{network}, testRuntimeConfig())
+	bundle, err = evmruntime.NewBundle(ctx, db, []evmruntime.Network{network}, testRuntimeConfig())
 	if err != nil {
 		t.Fatalf("a mainnet node that traces was refused: %v", err)
 	}

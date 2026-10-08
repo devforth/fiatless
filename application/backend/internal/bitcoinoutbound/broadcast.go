@@ -17,7 +17,7 @@ import (
 
 var ErrStateConflict = outbound.ErrStateConflict
 
-// A refunded re-send waits about a block: the fee floor moves with blocks, and sooner it would crowd newer payouts.
+// A refunded send or dry run waits about a block: the fee floor moves with blocks.
 const resendBackoff = 10 * time.Minute
 
 // Rejected or unknown requeues: the retry spends the same outpoints, so at most one tx can confirm.

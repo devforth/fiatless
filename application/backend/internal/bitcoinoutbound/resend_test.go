@@ -27,6 +27,8 @@ func (n *wireNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, string,
 	return n.outcome, "", n.err
 }
 
+func (n *wireNode) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
+
 // status attempts/max last_error, then intents, active holds, the coin and open cases.
 func (f *outboundFixture) payoutState(t *testing.T) string {
 	t.Helper()

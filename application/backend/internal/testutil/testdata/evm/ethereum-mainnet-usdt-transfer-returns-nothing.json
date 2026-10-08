@@ -1,0 +1,21 @@
+{
+ "note": "2026-10-05: Ethereum mainnet USDT transfer(to, 7500000) by eth_call from a funded holder at a fixed block: it succeeds and returns no data at all.",
+ "request": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "eth_call",
+  "params": [
+   {
+    "from": "0x28C6c06298d514Db089934071355E5743bf21d60",
+    "to": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+    "data": "0xa9059cbb000000000000000000000000300000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000007270e0"
+   },
+   "0x18eae59"
+  ]
+ },
+ "answer": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": "0x"
+ }
+}

@@ -35,6 +35,7 @@ type metricsSample struct {
 type metricsCollector struct {
 	db        *gorm.DB
 	scheduler gocron.Scheduler
+	ready     readinessCheck
 
 	mu       sync.Mutex
 	rendered string
@@ -42,8 +43,8 @@ type metricsCollector struct {
 	now      func() time.Time
 }
 
-func newMetricsCollector(db *gorm.DB, scheduler gocron.Scheduler) *metricsCollector {
-	return &metricsCollector{db: db, scheduler: scheduler, now: time.Now}
+func newMetricsCollector(db *gorm.DB, scheduler gocron.Scheduler, ready readinessCheck) *metricsCollector {
+	return &metricsCollector{db: db, scheduler: scheduler, ready: ready, now: time.Now}
 }
 
 func registerMetricsRoute(router *routes.Router, collector *metricsCollector) {
@@ -170,6 +171,30 @@ var metricsStateQueries = []stateCountQuery{
 		sql:    `SELECT status, count(*) FROM bitcoin_sweep_runs GROUP BY status`,
 	},
 	{
+		metric: "fiatless_deposit_gap_incidents_open",
+		help: "Open deposit reconciliation incidents by kind: deposit_gap is money on chain at a customer address " +
+			"no decoded deposit accounts for; ledger_above_chain is the ledger counting money the chain does not hold.",
+		label: "kind",
+		sql:   `SELECT kind, count(*) FROM deposit_gap_incidents WHERE status = 'open' GROUP BY kind`,
+	},
+	{
+		metric: "fiatless_deposit_balance_read_failures",
+		help:   "Active deposit wallets whose last on-chain balance read failed, by network; none of them is compared.",
+		label:  "network_id",
+		sql: `SELECT deposit.blockchain_id::text, count(*)
+		        FROM deposit_balance_read_failures AS failure
+		        JOIN deposit_wallets AS deposit ON deposit.id = failure.deposit_wallet_id
+		       WHERE failure.failed_at IS NOT NULL AND deposit.status = 'active'
+		       GROUP BY deposit.blockchain_id`,
+	},
+	{
+		metric: "fiatless_lane_items_quarantined",
+		help:   "Lane items set aside for an operator after failing the same way five times in a row, by lane.",
+		label:  "lane",
+		sql: `SELECT lane, count(*) FROM lane_item_quarantine
+		       WHERE status = 'operator_attention' GROUP BY lane`,
+	},
+	{
 		metric: "fiatless_chain_ingest_conflicts",
 		help: "Open canonical ingestion conflicts by source pair; " +
 			"a node and an indexer disagreeing about the same event.",
@@ -234,6 +259,23 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		return nil, err
 	}
 	samples = append(samples, checkpoints...)
+
+	money, err := c.collectMoneyNotMoving(ctx)
+	if err != nil {
+		return nil, err
+	}
+	samples = append(samples, money...)
+
+	if c.ready != nil {
+		ready := 0.0
+		if c.ready(ctx).Status == readinessReady {
+			ready = 1
+		}
+		samples = append(samples, metricsSample{
+			name: "fiatless_ready", kind: "gauge", value: ready,
+			help: "1 while GET /readyz answers ready; 0 while it answers starting or degraded.",
+		})
+	}
 
 	taskHealth, err := c.collectTaskHealth(ctx)
 	if err != nil {
@@ -336,23 +378,37 @@ func (c *metricsCollector) collectStateCounts(
 
 func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metricsSample, error) {
 	type checkpointRow struct {
-		Network string  `gorm:"column:network"`
-		Stream  string  `gorm:"column:stream"`
-		Age     float64 `gorm:"column:age"`
-		Next    float64 `gorm:"column:next_position"`
+		Network    string   `gorm:"column:network"`
+		Stream     string   `gorm:"column:stream"`
+		Age        float64  `gorm:"column:age"`
+		Next       float64  `gorm:"column:next_position"`
+		LagBlocks  *float64 `gorm:"column:lag_blocks"`
+		LagSeconds *float64 `gorm:"column:lag_seconds"`
 	}
 	var rows []checkpointRow
+	// Lag is read against the head the scanner last observed; a halted stream reports none, ScannerHalted owns it.
 	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(`
-		SELECT blockchain_id::text AS network, stream,
-		       extract(epoch FROM (clock_timestamp() - updated_at)) AS age,
-		       next_position
-		  FROM chain_sync_checkpoints
-		 ORDER BY blockchain_id, stream
+		SELECT checkpoint.blockchain_id::text AS network, checkpoint.stream,
+		       extract(epoch FROM (clock_timestamp() - checkpoint.updated_at)) AS age,
+		       checkpoint.next_position,
+		       CASE WHEN checkpoint.halted_at IS NULL AND checkpoint.observed_position IS NOT NULL
+		            THEN greatest(checkpoint.observed_position - (checkpoint.next_position - 1), 0)
+		       END AS lag_blocks,
+		       -- An unknown head or block time stays NULL: greatest() would turn it into 0.
+		       CASE WHEN checkpoint.halted_at IS NOT NULL OR checkpoint.observed_position IS NULL THEN NULL
+		            WHEN checkpoint.observed_position < checkpoint.next_position THEN 0
+		            WHEN block.block_time IS NULL THEN NULL
+		            ELSE greatest(extract(epoch FROM (clock_timestamp() - block.block_time)), 0)
+		       END AS lag_seconds
+		  FROM chain_sync_checkpoints AS checkpoint
+		  LEFT JOIN chain_blocks AS block
+		    ON block.id = checkpoint.last_block_id AND block.blockchain_id = checkpoint.blockchain_id
+		 ORDER BY checkpoint.blockchain_id, checkpoint.stream
 		 LIMIT %d
 	`, metricsMaxSeries)).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("collect chain sync checkpoints: %w", err)
 	}
-	samples := make([]metricsSample, 0, 2*len(rows))
+	samples := make([]metricsSample, 0, 4*len(rows))
 	for _, row := range rows {
 		labels := map[string]string{"network_id": row.Network, "stream": row.Stream}
 		samples = append(samples,
@@ -367,6 +423,21 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 				labels: labels, value: row.Next,
 			},
 		)
+		if row.LagBlocks != nil {
+			samples = append(samples, metricsSample{
+				name: "fiatless_chain_sync_lag_blocks", kind: "gauge",
+				help:   "Blocks between the node's head, as the scanner last observed it, and the last block it scanned.",
+				labels: labels, value: *row.LagBlocks,
+			})
+		}
+		if row.LagSeconds != nil {
+			samples = append(samples, metricsSample{
+				name: "fiatless_chain_sync_lag_seconds", kind: "gauge",
+				help: "While a stream is behind the node's head, the age of the newest block it has scanned; " +
+					"0 at the head.",
+				labels: labels, value: *row.LagSeconds,
+			})
+		}
 	}
 	return samples, nil
 }

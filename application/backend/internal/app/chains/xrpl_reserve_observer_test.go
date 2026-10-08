@@ -2,6 +2,7 @@ package chains
 
 import (
 	"context"
+	"net/http"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -152,7 +153,11 @@ func TestAMainnetXRPLNetworkComposesTheReserveObserver(t *testing.T) {
 	if err != nil || worker != nil {
 		t.Fatalf("mainnet with outbound off composed worker=%v err=%v, want neither", worker, err)
 	}
-	observer, err := mainnet.buildReserveObserver(uuid.New(), "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh")
+	node, err := xrploutbound.NewNodeRPC(mainnet.cfg.NodeUrl, &http.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer, err := mainnet.buildReserveObserver(uuid.New(), "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", node)
 	if err != nil || observer == nil {
 		t.Fatalf("mainnet refused the reserve observer: %v", err)
 	}

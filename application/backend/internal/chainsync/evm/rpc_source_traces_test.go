@@ -230,8 +230,10 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 		fixture, rpc, source, records := newSource(t)
 		rpc.errs["debug_traceBlockByNumber 0x32"] = errors.New("execution timeout")
 		_, err := source.Block(context.Background(), 50)
-		if err == nil || !strings.Contains(err.Error(), "debug_traceBlockByNumber") || !strings.Contains(err.Error(), "execution timeout") {
-			t.Fatalf("error = %v, want the failing trace call", err)
+		var named *scan.ReadFailure
+		if err == nil || !strings.Contains(err.Error(), "debug_traceBlockByNumber") || !strings.Contains(err.Error(), "execution timeout") ||
+			errors.As(err, &named) {
+			t.Fatalf("error = %v, want the failing trace call as read_block_failed", err)
 		}
 		if rpc.count("trace_block") != 0 || records.count(slog.LevelWarn, "trace") != 0 {
 			t.Fatalf("calls = %v, warnings = %d: a failure is not a missing method", rpc.calls, records.count(slog.LevelWarn, "trace"))
@@ -253,7 +255,8 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 		}
 		rpc.errs["debug_traceBlockByNumber 0x32"] = methodMissing("debug_traceBlockByNumber")
 		_, err := source.Block(context.Background(), 50)
-		if err == nil || !strings.Contains(err.Error(), "does not exist") {
+		requireReadFailure(t, err, NodeTraceRefused)
+		if !strings.Contains(err.Error(), "does not exist") {
 			t.Fatalf("error = %v, want the vanished method", err)
 		}
 		if rpc.count("trace_block") != 0 || records.count(slog.LevelWarn, "trace") != 0 {

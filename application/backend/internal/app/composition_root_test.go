@@ -22,8 +22,15 @@ import (
 // The CAIP-2 reference is the truncated genesis hash, so another genesis is a node on the wrong network.
 func bitcoinGenesisNode(t *testing.T, genesisPrefix string) string {
 	t.Helper()
+	node := httptest.NewServer(bitcoinGenesisHandler(t, genesisPrefix))
+	t.Cleanup(node.Close)
+	return node.URL
+}
+
+func bitcoinGenesisHandler(t *testing.T, genesisPrefix string) http.Handler {
+	t.Helper()
 	genesis := genesisPrefix + strings.Repeat("0", 64-len(genesisPrefix))
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Method string          `json:"method"`
 			Params []any           `json:"params"`
@@ -63,9 +70,7 @@ func bitcoinGenesisNode(t *testing.T, genesisPrefix string) string {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"result": result, "error": nil, "id": request.ID,
 		})
-	}))
-	t.Cleanup(node.Close)
-	return node.URL
+	})
 }
 
 // envconfig reads os.Getenv directly, so this needs t.Setenv and cannot run in parallel.

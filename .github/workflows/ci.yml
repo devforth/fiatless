@@ -142,6 +142,7 @@ jobs:
           ./internal/app/chains
           ./internal/chainsync/bitcoin
           ./internal/chainsync/scan
+          ./internal/depositrecon
           ./internal/historybackfill
           ./internal/ops
           ./internal/rates

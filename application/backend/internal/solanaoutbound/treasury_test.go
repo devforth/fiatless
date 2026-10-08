@@ -39,6 +39,15 @@ type treasuryNode struct {
 	sent   int
 	// Reads after the claim that the node does not answer.
 	windowErr, rentErr error
+	// The dry run's TransactionError, or no answer.
+	dryRun    any
+	dryRunErr error
+	dryRuns   [][]byte
+}
+
+func (n *treasuryNode) Simulate(_ context.Context, transaction []byte) (any, error) {
+	n.dryRuns = append(n.dryRuns, transaction)
+	return n.dryRun, n.dryRunErr
 }
 
 func (n *treasuryNode) Treasury(context.Context, string) (TreasuryBalance, error) {

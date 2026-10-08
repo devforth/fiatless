@@ -10,6 +10,7 @@ import (
 
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
+	"fiatless/internal/quarantine"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -153,7 +154,7 @@ func (s statusRow) status(tx *gorm.DB) (string, error) {
 func jobCandidateCTE(attempts string) string {
 	return `
 		WITH candidate AS (
-			SELECT job.id, job.wallet_id, job.deposit_wallet_id
+			SELECT job.id, job.wallet_id, job.deposit_wallet_id, job.blockchain_id
 			FROM history_backfill_jobs AS job
 			JOIN wallets AS wallet ON wallet.id = job.wallet_id
 			JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
@@ -163,6 +164,7 @@ func jobCandidateCTE(attempts string) string {
 			      IN ('pending', 'running')
 			  AND job.attempt_count ` + attempts + ` job.max_attempts
 			  AND (%s)
+			  AND ` + quarantine.Filter("job.id", "", quarantine.History) + `
 			  AND (
 				(job.status IN ('pending', 'retry') AND job.next_attempt_at <= ?)
 				OR (job.status = 'running' AND job.lease_expires_at <= ?)
@@ -172,6 +174,26 @@ func jobCandidateCTE(attempts string) string {
 			LIMIT 1
 		)`
 }
+
+// The head job, locked before it is written, so a write the database refuses still names its job.
+func lockHeadJob(tx *gorm.DB, attempts, predicate string, predicateArgs []any, now time.Time) (Job, error) {
+	var head struct {
+		ID           uuid.UUID `gorm:"column:id"`
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	}
+	args := append(append([]any{}, predicateArgs...), now, now)
+	if err := tx.Raw(fmt.Sprintf(jobCandidateCTE(attempts), predicate)+` SELECT id, blockchain_id FROM candidate`,
+		args...).Scan(&head).Error; err != nil {
+		return Job{}, fmt.Errorf("select the head history backfill job: %w", err)
+	}
+	if head.ID == uuid.Nil {
+		return Job{}, ErrNoJob
+	}
+	return Job{ID: head.ID, BlockchainID: head.BlockchainID}, nil
+}
+
+const headJobCTE = `
+		WITH candidate AS (SELECT id, wallet_id, deposit_wallet_id FROM history_backfill_jobs WHERE id = ?)`
 
 func (s *SQLStore) Claim(
 	ctx context.Context,
@@ -192,13 +214,17 @@ func (s *SQLStore) Claim(
 	}
 
 	var claimed claimedJobRow
+	var head Job
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now, err := historyDatabaseTime(tx)
 		if err != nil {
 			return err
 		}
+		if head, err = lockHeadJob(tx, "<", predicate, predicateArgs, now); err != nil {
+			return err
+		}
 		expiresAt := historyTime(now.Add(leaseDuration))
-		query := fmt.Sprintf(jobCandidateCTE("<")+`
+		result := tx.Raw(headJobCTE+`
 			UPDATE history_backfill_jobs AS job
 			SET status = 'running', delivery_count = job.delivery_count + 1,
 				next_attempt_at = NULL, last_attempt_at = ?,
@@ -216,9 +242,7 @@ func (s *SQLStore) Claim(
 				job.allowlist_revision, job.attempt_count, job.delivery_count,
 				job.max_attempts, job.lease_owner, job.lease_acquired_at,
 				job.lease_expires_at, job.created_at
-		`, predicate)
-		args := append(predicateArgs, now, now, now, owner, now, expiresAt, now)
-		result := tx.Raw(query, args...).Scan(&claimed)
+		`, head.ID, now, owner, now, expiresAt, now).Scan(&claimed)
 		if result.Error != nil {
 			return fmt.Errorf("claim history backfill job: %w", result.Error)
 		}
@@ -233,11 +257,27 @@ func (s *SQLStore) Claim(
 		return appendHistoryEvent(tx, claimed.job(), "wallet.history_sync.started",
 			fmt.Sprintf("delivery:%d", claimed.DeliveryCount), "running", now, nil)
 	})
+	if head.ID != uuid.Nil {
+		err = s.setAside(ctx, head, "history_claim_refused", err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	job := claimed.job()
 	return &job, nil
+}
+
+// A job whose write rolled back is still first in line, so its failure is counted apart: repeated, it waits for an operator.
+func (s *SQLStore) setAside(ctx context.Context, job Job, code string, err error) error {
+	if err == nil || errors.Is(err, ErrNoJob) || errors.Is(err, ErrLeaseLost) || quarantine.Transient(err) {
+		return err
+	}
+	if failErr := quarantine.Fail(s.db.WithContext(ctx), quarantine.Item{
+		Lane: quarantine.History, ID: job.ID, BlockchainID: job.BlockchainID,
+	}, quarantine.Code(code, err)); failErr != nil {
+		return errors.Join(err, failErr)
+	}
+	return err
 }
 
 func (s *SQLStore) Heartbeat(ctx context.Context, job Job, leaseDuration time.Duration) error {
@@ -333,7 +373,7 @@ func (s *SQLStore) Yield(ctx context.Context, job Job) error {
 	if err := validateHistoryLease(job); err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.setAside(ctx, job, "history_yield_refused", s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now, err := historyDatabaseTime(tx)
 		if err != nil {
 			return err
@@ -352,15 +392,15 @@ func (s *SQLStore) Yield(ctx context.Context, job Job) error {
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
 		}
-		return nil
-	})
+		return quarantine.Clear(tx, quarantine.History, nil, job.ID)
+	}))
 }
 
 func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 	if err := validateHistoryLease(job); err != nil {
 		return err
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.setAside(ctx, job, "history_completion_refused", s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now, err := historyDatabaseTime(tx)
 		if err != nil {
 			return err
@@ -378,6 +418,9 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		}
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
+		}
+		if err := quarantine.Clear(tx, quarantine.History, nil, job.ID); err != nil {
+			return err
 		}
 		if err := appendHistoryEvent(tx, job, "wallet.history_sync.stream_completed",
 			"terminal", "completed", now, nil); err != nil {
@@ -417,7 +460,7 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		}
 		return appendHistoryEvent(tx, job, "wallet.history_sync.completed",
 			"terminal", "completed", now, nil)
-	})
+	}))
 }
 
 // Only the newest generation per stream counts: counting every row never completes a resumed
@@ -543,12 +586,16 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 		return false, nil
 	}
 	var exhausted claimedJobRow
+	var head Job
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now, err := historyDatabaseTime(tx)
 		if err != nil {
 			return err
 		}
-		query := fmt.Sprintf(jobCandidateCTE(">=")+`
+		if head, err = lockHeadJob(tx, ">=", predicate, predicateArgs, now); err != nil {
+			return err
+		}
+		result := tx.Raw(headJobCTE+`
 			UPDATE history_backfill_jobs AS job
 			SET status = 'dead', next_attempt_at = NULL,
 				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
@@ -567,9 +614,7 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 				job.max_attempts, ''::text AS lease_owner,
 				?::timestamptz AS lease_acquired_at, ?::timestamptz AS lease_expires_at,
 				job.created_at
-		`, predicate)
-		args := append(predicateArgs, now, now, now, now, now, now, now)
-		result := tx.Raw(query, args...).Scan(&exhausted)
+		`, head.ID, now, now, now, now, now).Scan(&exhausted)
 		if result.Error != nil {
 			return fmt.Errorf("finalize exhausted history backfill job: %w", result.Error)
 		}
@@ -589,6 +634,9 @@ func (s *SQLStore) FinalizeExhausted(ctx context.Context, keys []AdapterKey) (bo
 	})
 	if errors.Is(err, ErrNoJob) {
 		return false, nil
+	}
+	if head.ID != uuid.Nil {
+		err = s.setAside(ctx, head, "history_finalization_refused", err)
 	}
 	return exhausted.ID != uuid.Nil, err
 }

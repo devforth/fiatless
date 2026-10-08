@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"
 
 	"fiatless/internal/chainsync/provisioning"
@@ -13,6 +14,8 @@ import (
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/depositrecon"
+	depositreaders "fiatless/internal/depositrecon/readers"
 	"fiatless/internal/evmsweep"
 	historysolana "fiatless/internal/historybackfill/solana"
 	"fiatless/internal/models"
@@ -54,6 +57,8 @@ type solanaChain struct {
 	withdrawalWorker *solanaoutbound.Worker
 	sweepWorker      *evmsweep.SolanaSweepWorker
 	custody          *tasks.Task
+	// The custody reader's own client; the deposit reconciliation reads through it too.
+	reads *solana_rpc.Client
 
 	sweepAssetKeys []string
 
@@ -101,8 +106,9 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("provision canonical Solana runtime: %w", err)
 	}
 	c.bundle = bundle
-	// Own client, so the reader and the scanner never starve each other.
-	custody := treasuryreaders.Solana(c.deps.DB, bundle.NetworkID(), solana_client.NewRPC(c.nodeURL(), c.cfg.RPS))
+	// Own client, so the readers and the scanner never starve each other.
+	c.reads = solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
+	custody := treasuryreaders.Solana(c.deps.DB, bundle.NetworkID(), c.reads)
 	c.custody = &custody
 
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
@@ -345,7 +351,8 @@ func (c *solanaChain) Tasks() []tasks.Task {
 	}
 	out := c.bundle.Tasks()
 	if c.custody != nil {
-		out = append(out, *c.custody)
+		out = append(out, *c.custody,
+			depositrecon.Task(c.deps.DB, c.bundle.NetworkID(), depositreaders.Solana(c.reads)))
 	}
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
@@ -367,7 +374,7 @@ func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical Solana runtime is not provisioned")
 	}
 	expected := append(canonicalScannerTasks("solana", c.bundle.NetworkID().String()),
-		treasuryreaders.SolanaTaskName(c.bundle.NetworkID()))
+		treasuryreaders.SolanaTaskName(c.bundle.NetworkID()), depositrecon.TaskName(c.bundle.NetworkID()))
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}

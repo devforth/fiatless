@@ -304,6 +304,15 @@ func reincludeWithTheOtherOutcome(t *testing.T, orphan laneOrphan) {
 			if detected.Error != nil || detected.RowsAffected != 1 {
 				return fmt.Errorf("re-include the transaction: rows=%d err=%v", detected.RowsAffected, detected.Error)
 			}
+			// A success decodes to its transfer; the failure it replaces recorded none.
+			var succeeded bool
+			if err := tx.Raw(`SELECT succeeded FROM chain_transactions WHERE id = ?`,
+				orphan.transactionID).Row().Scan(&succeeded); err != nil {
+				return err
+			}
+			if succeeded {
+				testutil.RecordPayoutTransfer(t, tx, orphan.transactionID)
+			}
 			if err := tx.Exec(`
 				UPDATE chain_transactions
 				   SET state = 'confirmed', confirmed_at = ?,

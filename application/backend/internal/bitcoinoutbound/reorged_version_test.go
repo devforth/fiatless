@@ -165,6 +165,7 @@ func (f *outboundFixture) detectedIn(t *testing.T, position int, txHash string) 
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical', 'provisional', 1, now(),
 			'{}'::jsonb, now(), now())`,
 		uuid.New(), f.blockchainID, transactionID, blockID, position, blockHash, txHash, txHash)
+	testutil.RecordPayoutTransfer(t, f.db, transactionID)
 	return transactionID
 }
 

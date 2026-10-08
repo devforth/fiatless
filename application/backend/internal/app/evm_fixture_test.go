@@ -45,6 +45,13 @@ func evmTestHeader(chainID, number int64) *types.Header {
 // Serves whatever head the test stores last, so a scanner has new blocks to read.
 func evmTestNode(t *testing.T, chainID int64, head *atomic.Int64) string {
 	t.Helper()
+	node := httptest.NewServer(evmTestHandler(t, chainID, head))
+	t.Cleanup(node.Close)
+	return node.URL
+}
+
+func evmTestHandler(t *testing.T, chainID int64, head *atomic.Int64) http.Handler {
+	t.Helper()
 	block := func(number int64) map[string]any {
 		encoded, err := json.Marshal(evmTestHeader(chainID, number))
 		if err != nil {
@@ -58,7 +65,7 @@ func evmTestNode(t *testing.T, chainID int64, head *atomic.Int64) string {
 		body["uncles"] = []any{}
 		return body
 	}
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Method string          `json:"method"`
 			Params []any           `json:"params"`
@@ -83,9 +90,7 @@ func evmTestNode(t *testing.T, chainID int64, head *atomic.Int64) string {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"jsonrpc": "2.0", "id": request.ID, "result": result,
 		})
-	}))
-	t.Cleanup(node.Close)
-	return node.URL
+	})
 }
 
 func evmTestRequestedHeight(params []any, tip int64) int64 {

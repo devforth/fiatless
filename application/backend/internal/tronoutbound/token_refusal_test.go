@@ -199,8 +199,7 @@ func TestAnUnansweredTransferSimulationSpendsNoAttempt(t *testing.T) {
 	}
 }
 
-// A TRC-20 may return false and move nothing instead of reverting; Tron USDT returns false on success, so the
-// simulation cannot refuse it. Its receipt then succeeds with no Transfer: the payout fails, never confirms.
+// A transfer that simulated cleanly can still succeed on chain with no Transfer: the payout fails, never confirms.
 func TestATronSuccessThatMovedNothingSettlesFailed(t *testing.T) {
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)

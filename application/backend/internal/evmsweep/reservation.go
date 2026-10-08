@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/quarantine"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -958,14 +959,23 @@ func revalidateERC20ReservationFreshness(
 	return erc20PlanQuoteFreshness(plan, *claim)
 }
 
+// A reservation ends the wallet's run of failures.
 func markSweepItemReserved(tx *gorm.DB, itemID, sessionID uuid.UUID) error {
-	result := tx.Exec(`
+	var reserved struct {
+		DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
+		ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+	}
+	result := tx.Raw(`
 		UPDATE evm_sweep_items
 		   SET status = 'reserved', updated_at = clock_timestamp()
 		 WHERE id = ? AND session_id = ?
 		   AND status = 'queued' AND skip_reason_code IS NULL
-	`, itemID, sessionID)
-	return requireOneRow(result, "reserve EVM sweep item", ErrReservationConflict)
+		RETURNING deposit_wallet_id, chain_asset_id
+	`, itemID, sessionID).Scan(&reserved)
+	if err := requireOneRow(result, "reserve EVM sweep item", ErrReservationConflict); err != nil {
+		return err
+	}
+	return quarantine.Clear(tx, quarantine.SweepItem, &reserved.ChainAssetID, reserved.DepositWalletID)
 }
 
 func insertNativeFeeReservation(

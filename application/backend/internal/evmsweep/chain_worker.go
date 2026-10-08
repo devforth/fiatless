@@ -153,7 +153,7 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 		return err
 	}
 	// Charged, so an item that can never be reserved leaves its session instead of holding it open.
-	return w.store.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
+	return w.store.chargeSweepItemAttempt(ctx, candidate, err)
 }
 
 // The node did not answer, the scanner is not current, or the tick ran out of time: nothing about the item.

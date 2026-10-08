@@ -138,6 +138,7 @@ const SEEDED_OBSERVER = [
   "confirmation_policy_heads:filter", "confirmation_policy_heads:list", "confirmation_policy_heads:show",
   "custom:balances.read",
   "custom:reference.read",
+  "deposit_gaps:filter", "deposit_gaps:list", "deposit_gaps:show",
   "deposit_wallets:filter", "deposit_wallets:list", "deposit_wallets:show",
   // No field: key: wallets.address would expose every customer deposit address (see seedRoles.ts).
   "outbound_canonical_reorg_cases:filter", "outbound_canonical_reorg_cases:list", "outbound_canonical_reorg_cases:show",
@@ -155,6 +156,7 @@ const SEEDED_OPERATOR = [
   ...SEEDED_OBSERVER,
   "coins:create",
   "custom:blockchains.configure",
+  "custom:lane_items.return",
   "custom:rate_sources.configure",
   "custom:sweeps.run",
   "custom:treasury_incidents.acknowledge",
@@ -193,8 +195,8 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[1].permissions, SEEDED_OBSERVER);
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
   assert.equal(SEEDED_MERCHANT.length, 19, "a merchant grant was added or removed without a decision");
-  assert.equal(SEEDED_OBSERVER.length, 49, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 69, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_OBSERVER.length, 52, "an observer read was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 73, "an operator grant was added or removed without a decision");
 });
 
 test("a merchant sees the Merchant section and nothing else", async () => {
@@ -242,6 +244,7 @@ test("duties stay separated: no seeded role administers identity", async () => {
   assert.equal(can(operator, doorKey("confirmation_policy.configure")), false);
   assert.equal(can(operator, doorKey("withdrawals.create")), true);
   assert.equal(can(operator, doorKey("treasury_incidents.acknowledge")), true);
+  assert.equal(can(operator, doorKey("lane_items.return")), true);
 
   const merchant = byName("merchant");
   assert.ok(merchant.size > 0);
@@ -253,8 +256,10 @@ test("duties stay separated: no seeded role administers identity", async () => {
 
   const observer = byName("observer");
   assert.equal(can(observer, doorKey("treasury_incidents.acknowledge")), false);
-  // Counting credits the ledger, and failing a payout frees its amount: no seeded role holds either; the wildcard does.
-  for (const door of ["treasury.count", "withdrawals.fail_consumed_nonce"]) {
+  // Set-aside items are listed under balances.read; only the operator returns one to its lane.
+  for (const role of [merchant, observer]) assert.equal(can(role, doorKey("lane_items.return")), false);
+  // Counting and crediting a gap credit the ledger, and failing a payout frees its amount: no seeded role holds them.
+  for (const door of ["treasury.count", "deposit_gaps.credit", "withdrawals.fail_consumed_nonce"]) {
     for (const role of seeds) assert.equal(can(new Set(role.permissions), doorKey(door)), false, `${role.name} holds ${door}`);
     assert.equal(can(new Set([WILDCARD]), doorKey(door)), true, door);
   }
@@ -329,7 +334,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 35, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 38, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -462,7 +467,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 91,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 96,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -482,6 +487,7 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
   assert.equal(risk("sweeps.run"), "high");
   assert.equal(risk("treasury_incidents.acknowledge"), "high");
   assert.equal(risk("treasury.count"), "high");
+  assert.equal(risk("lane_items.return"), "high");
   assert.equal(risk("withdrawals.fail_consumed_nonce"), "high");
   assert.equal(risk("reference.read"), "normal");
 });
@@ -935,7 +941,7 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 36, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 39, "a console route was added or removed without a permission decision");
 });
 
 test("every console API module is started, so no gated route is left unregistered", async () => {
@@ -951,7 +957,7 @@ test("every console API module is started, so no gated route is left unregistere
       modules += 1;
     }
   }
-  assert.equal(modules, 11, "an API module was added or removed");
+  assert.equal(modules, 13, "an API module was added or removed");
 });
 
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin

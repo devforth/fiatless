@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 81 are
-# repairs on top of it and are already taken (67, 69, 70, 73 and 75 to 78 were
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 89 are
+# repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 82.
+# NEXT repair starts at version 90.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -217,6 +217,16 @@ a282bef870ff5343ff042adf8a3b643f616d254bbcba84df629b513eeb68c979  7_operator_aud
 0545b5adaf09c898a65622d60a00d03030102f039a1e91e0240cce4775413a05  80_an_xrpl_issuers_global_freeze_or_transfer_fee_pays_nothing.up.sql
 a54fa9fdd936611a4abf94f58b0c28994e5a4e91e6e55b558d6f4a848c6f8938  81_the_console_cannot_plant_a_role_placeholder.down.sql
 fddf7e1727816904ee823dd144e4c2544b7c2dd0b2033f82b45d21139c32b1f6  81_the_console_cannot_plant_a_role_placeholder.up.sql
+d282cf094453756c9792906bae758642e1104b9971572f2383fbdad415f4eec5  82_every_deposit_wallet_is_reconciled_against_the_chain.down.sql
+786926c8444f45a8020363c5b2b4b9b85194b3c360c4cf5716656c8d2828e651  82_every_deposit_wallet_is_reconciled_against_the_chain.up.sql
+10c7e1a804605afe2e6294fce36cfc810bd301f4a9a23af34ff55c74576084ef  84_every_payout_settles_on_its_transfer.down.sql
+de1b469fe84dfe2794275d79769d2f1fda1ea914302929518b0e6a01f2cdcd07  84_every_payout_settles_on_its_transfer.up.sql
+790b64420e60f7045bc84242dd90b318081c59abb02aa5593b60493912b72cc8  86_a_refused_asset_reads_unpayable_without_a_custody_reading.down.sql
+971011a5fdeda0e34dfe0a210cf86f05d5acdb51f7736331ebfac5ff88910989  86_a_refused_asset_reads_unpayable_without_a_custody_reading.up.sql
+c80f49fef884f9e41f3c58681d10de0d4555f83fc5045ecd55aaab2024e47606  87_an_item_that_keeps_failing_the_same_way_waits_for_an_operator.down.sql
+339d92ce0b45019caff2d072e8e0305f2d11f095e2cb133954638b4e7964d17f  87_an_item_that_keeps_failing_the_same_way_waits_for_an_operator.up.sql
+c8e7e1c783d28dfec389f2ed19f26daf42d82ac918cd99ca09b4a01bc637e18c  89_the_money_not_moving_alerts_read_by_index.down.sql
+ad8ab195b4081d13c3bdcc51b113c149ec8d4eca0a559c082cb9979742dc78b0  89_the_money_not_moving_alerts_read_by_index.up.sql
 a9944bf92008125acf96459c62cc8f159d299b8031ba6cedca9b4333c94cb7d6  8_functions_triggers_views_constraints_grants.down.sql
 edbc3d51a63ba18d290fc32551f5d10c96ecaf5bdf1865489c52c099390979e4  8_functions_triggers_views_constraints_grants.up.sql
 5d0763f34b49998bbaf1455249d293650501a405091e44f5e150b24649813771  9_deposit_wallets_record_their_history_floor.down.sql

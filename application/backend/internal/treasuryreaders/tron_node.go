@@ -139,6 +139,22 @@ func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head
 	}, nil
 }
 
+// Spendable TRX in the solidified state, which names no block; an account the chain has not created holds nothing.
+func (n *TronSolidity) SolidifiedBalance(ctx context.Context, address string) (*big.Int, error) {
+	owner, err := tronaddress.NewTronAddressFromBase58(address)
+	if err != nil {
+		return nil, err
+	}
+	account, err := n.client.GetAccount(ctx, &core.Account{Address: owner.Bytes()})
+	if err != nil {
+		return nil, err
+	}
+	if account.GetBalance() < 0 {
+		return nil, fmt.Errorf("the Tron node reported a negative balance for %s", address)
+	}
+	return big.NewInt(account.GetBalance()), nil
+}
+
 func (n *TronSolidity) TRC20Balance(ctx context.Context, contract, holder string) (*big.Int, error) {
 	token, err := tronaddress.NewTronAddressFromBase58(contract)
 	if err != nil {

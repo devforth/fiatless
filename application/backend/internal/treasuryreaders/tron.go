@@ -31,7 +31,7 @@ type TronAccount struct {
 }
 
 // A token balance names no block: the backend that answered may lag or lead the heads by this much.
-const tronBackendLagBlocks = 100
+const TronBackendLagBlocks = 100
 
 var errNoBalance = errors.New("the Tron node returned no balance")
 
@@ -107,7 +107,7 @@ func (r *Tron) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(readErr, err)
 	}
-	if covered < int64(r.second.to.Position)+tronBackendLagBlocks {
+	if covered < int64(r.second.to.Position)+TronBackendLagBlocks {
 		return readErr
 	}
 	first, second := r.first, r.second
@@ -206,7 +206,7 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading) error {
 		if _, confirmed := first.balances[asset.ID]; !read || !confirmed {
 			continue
 		}
-		after, through := int64(first.from.Position)-tronBackendLagBlocks, int64(second.to.Position)+tronBackendLagBlocks
+		after, through := int64(first.from.Position)-TronBackendLagBlocks, int64(second.to.Position)+TronBackendLagBlocks
 		// TRX either read left unbound takes the tokens' window.
 		if asset.Native && first.unbound == nil && second.unbound == nil {
 			// Unchanged since the block the node answered at, through the reading's.

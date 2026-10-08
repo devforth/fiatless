@@ -41,6 +41,11 @@ set are all acceptable; what must survive translation is the contract below.
    repository rather than a sentence in a document.
 5. **Both images run non-root and carry their own health check**, so a
    deployment that forgets to declare a probe still gets one.
+6. **`api` is restarted when it exits.** A chain left out at startup is
+   composed again once its node answers, and only startup composes, so the
+   process then exits with code 75 for the restart policy (below). A
+   translation must keep a policy that restarts an exited process; 75 is
+   non-zero, so restart-on-failure qualifies.
 
 ## What the operator supplies
 
@@ -94,6 +99,23 @@ docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
 
 `/readyz` is the deployment's acceptance signal, not `/livez`: it answers for
 schema currency and lane availability, not merely for a listening socket.
+
+A chain or network whose node could not answer at startup — DNS not ready yet
+after a reboot, a node still starting, bitcoind's error -28 while it loads its
+block index — is left out, and `/readyz` answers `degraded`: its `chains` check
+names it, why, and the next composition attempt. The process composes it again
+on a fresh copy that runs nothing, 15 seconds after it starts and then backing
+off to every 5 minutes, while the chains it did compose keep running; an
+attempt gives up on a node that accepts and never answers after 5 minutes, and
+holds back no other chain. Once one composes, the log says `Exiting for a restart: a chain left out at startup
+composes now; restarting so startup composes it: <chain>`, the process exits
+with code 75, and the restart composes it with the others. A node that answers
+only now and then can cause one such restart per answer, each named in the log.
+A cause that never clears by itself — a wrong URL, a node on another network, a
+missing key — keeps the replica `degraded`, pages through `ReplicaNotReady` and
+never restarts the process: fix it and restart. A fix to the api's own
+environment always needs that restart, since every attempt reads the
+environment the process started with.
 
 Read the `admin` start log too. Each start creates a missing seeded role
 (`merchant`, `observer`, `operator`) with its seed grants and fills version 19's

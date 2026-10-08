@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/core/types"
@@ -134,6 +135,7 @@ func (s *Store) claimReconciliation(
 	}
 	var claimed ReconciliationLease
 	var escalation bool
+	var poisoned *quarantine.Item
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		evidence, found, err := selectReconciliationCandidate(tx, networkIDs)
 		if err != nil {
@@ -141,6 +143,9 @@ func (s *Store) claimReconciliation(
 		}
 		if !found {
 			return nil
+		}
+		poisoned = &quarantine.Item{
+			Lane: quarantine.Reconciliation, ID: evidence.CaseID, BlockchainID: evidence.BlockchainID,
 		}
 
 		if !validReconciliationEvidence(evidence) {
@@ -168,9 +173,9 @@ func (s *Store) claimReconciliation(
 			return err
 		}
 		claimed = reconciliationLease(evidence, claimRow)
-		return nil
+		return quarantine.Clear(tx, quarantine.Reconciliation, nil, evidence.CaseID)
 	})
-	if err != nil {
+	if err := failReconciliationCase(s.db.WithContext(ctx), poisoned, "reconciliation_claim_refused", err); err != nil {
 		return ReconciliationLease{}, err
 	}
 	if escalation {
@@ -180,6 +185,18 @@ func (s *Store) claimReconciliation(
 		return ReconciliationLease{}, ErrNoReconciliationWork
 	}
 	return claimed, nil
+}
+
+// A case whose own transaction rolled back is counted apart, or it heads every claim of its network forever.
+func failReconciliationCase(db *gorm.DB, poisoned *quarantine.Item, code string, err error) error {
+	if err == nil || poisoned == nil || errors.Is(err, ErrNothingLanded) ||
+		errors.Is(err, ErrReconciliationLeaseLost) || quarantine.Transient(err) {
+		return err
+	}
+	if failErr := quarantine.Fail(db, *poisoned, quarantine.Code(code, err)); failErr != nil {
+		return errors.Join(err, failErr)
+	}
+	return err
 }
 
 func normalizeReconciliationNetworkAllowlist(networkIDs []uuid.UUID) ([]uuid.UUID, error) {
@@ -364,6 +381,7 @@ func selectReconciliationCandidate(
 		 CROSS JOIN db_time
 		 WHERE intent.protocol = 'evm'
 		   AND reconciliation.blockchain_id IN ?
+		   AND `+quarantine.Filter("reconciliation.id", "", quarantine.Reconciliation)+`
 		   AND (
 		       (reconciliation.status IN ('pending', 'retry') AND
 		        reconciliation.next_attempt_at <= db_time.now) OR

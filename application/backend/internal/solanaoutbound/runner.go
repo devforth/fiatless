@@ -2,14 +2,19 @@ package solanaoutbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 
+	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 )
 
@@ -21,6 +26,8 @@ type Node interface {
 	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
 	DestinationAccountRent(ctx context.Context, owner, mint string) (int64, error)
+	// The dry run of an unsigned transaction: nil if it would succeed, else Solana's TransactionError.
+	Simulate(ctx context.Context, transaction []byte) (any, error)
 }
 
 type WorkerConfig struct {
@@ -95,6 +102,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return errors.Join(read, w.deferClaim(ctx, execution.Lease, "destination_token_account_unknown"))
 		}
 	}
+	if passed, err := w.dryRun(ctx, *execution, rent); !passed {
+		return err
+	}
 
 	window, err := w.node.Window(ctx)
 	if err != nil {
@@ -129,6 +139,110 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.node.Send)
 	return err
+}
+
+// A transfer the node would include and fail burns its fee for nothing, so it fails unsigned instead.
+func (w *Worker) dryRun(ctx context.Context, execution Execution, rent int64) (bool, error) {
+	// Any blockhash: the node runs it under a fresh one.
+	plan, err := transferPlan(execution, BlockhashWindow{Blockhash: solana.Hash{}.String()},
+		SigningRequest{DestinationAccountRentLamports: rent})
+	var wire []byte
+	if err == nil {
+		wire, err = UnsignedTransfer(plan)
+	}
+	if err != nil {
+		return false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+	}
+	failure, err := w.node.Simulate(ctx, wire)
+	if errors.Is(err, errNoDryRun) {
+		applog.L().Warn("the Solana node will not run the dry run; the payout goes to the send unchecked", "error", err)
+		return true, nil
+	}
+	if err != nil {
+		return false, errors.Join(fmt.Errorf("simulate the Solana transfer: %w", err),
+			w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+	}
+	tokenTransfer := -1
+	if plan.Mint != "" {
+		// After the token account's creation, when the plan creates it.
+		tokenTransfer = 0
+		if plan.CreateDestinationAccount {
+			tokenTransfer = 1
+		}
+	}
+	switch judgeDryRun(failure, tokenTransfer) {
+	case dryRunPasses:
+		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+			execution.Lease.ChainAssetID, false); err != nil {
+			applog.L().Warn("the Solana asset's cleared refusal was not recorded; payouts continue", "error", err)
+		}
+		return true, nil
+	case dryRunNotNow:
+		return false, errors.Join(fmt.Errorf("Solana simulateTransaction answered %v; the payout waits", failure),
+			w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, "rpc_estimate_failed"))
+	case dryRunShortOfSOL:
+		// A spend since the gate's reading: a wait for funds, as the gate names it.
+		return false, w.release(ctx, execution.Lease, treasuryHeldBackCode)
+	case dryRunShortOfTokens:
+		return false, w.release(ctx, execution.Lease, fundsHeldBackCode)
+	}
+	answer, _ := json.Marshal(failure)
+	code, message, err := treasurycustody.NodeRefusal(ctx, w.store.db, execution.Lease.WithdrawalID,
+		execution.Lease.BlockchainID, execution.Lease.ChainAssetID, "Solana simulateTransaction answered "+string(answer))
+	return false, errors.Join(err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
+}
+
+type dryRunAnswer int
+
+const (
+	dryRunPasses dryRunAnswer = iota
+	dryRunNotNow
+	dryRunShortOfSOL
+	dryRunShortOfTokens
+	dryRunRefuses
+)
+
+// TransactionErrors that say "not now": the cluster's limits, a blockhash it lost, an account in use.
+var notNowFailures = map[string]bool{
+	"BlockhashNotFound": true, "AccountInUse": true, "ClusterMaintenance": true, "TooManyAccountLocks": true,
+	"WouldExceedMaxBlockCostLimit": true, "WouldExceedMaxAccountCostLimit": true, "WouldExceedMaxVoteCostLimit": true,
+	"WouldExceedAccountDataBlockLimit": true, "WouldExceedAccountDataTotalLimit": true,
+	"ProgramExecutionTemporarilyRestricted": true, "ResanitizationNeeded": true, "ProgramCacheHitMaxLimit": true,
+}
+
+// tokenTransfer is the SPL transfer's instruction, -1 for SOL. Everything not named here refuses the payout for good.
+func judgeDryRun(failure any, tokenTransfer int) dryRunAnswer {
+	switch failure := failure.(type) {
+	case nil:
+		return dryRunPasses
+	case string:
+		switch {
+		case notNowFailures[failure]:
+			return dryRunNotNow
+		case failure == "InsufficientFundsForFee", failure == "AccountNotFound":
+			return dryRunShortOfSOL
+		}
+	case map[string]any:
+		// Custom error 1: ResultWithNegativeLamports in the system program, InsufficientFunds in the token program.
+		if step, ok := failure["InstructionError"].([]any); ok && len(step) == 2 {
+			if custom, _ := step[1].(map[string]any); fmt.Sprint(custom["Custom"]) == "1" {
+				if fmt.Sprint(step[0]) == strconv.Itoa(tokenTransfer) {
+					return dryRunShortOfTokens
+				}
+				return dryRunShortOfSOL
+			}
+		}
+		// Account 0 is the fee payer, the treasury: below its rent floor.
+		if rent, ok := failure["InsufficientFundsForRent"].(map[string]any); ok && fmt.Sprint(rent["account_index"]) == "0" {
+			return dryRunShortOfSOL
+		}
+		for kind := range failure {
+			if notNowFailures[kind] {
+				return dryRunNotNow
+			}
+		}
+	}
+	return dryRunRefuses
 }
 
 // The treasury's account for every mint a due payout sends; a mint that will not parse stays unread, so held back.

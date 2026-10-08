@@ -16,6 +16,8 @@ import (
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/depositrecon"
+	depositreaders "fiatless/internal/depositrecon/readers"
 	"fiatless/internal/evmsweep"
 	historyxrpl "fiatless/internal/historybackfill/xrpl"
 	"fiatless/internal/models"
@@ -54,7 +56,9 @@ type xrplChain struct {
 	bundle           *xrplruntime.Bundle
 	withdrawalWorker *xrploutbound.Worker
 	reserveObserver  *xrploutbound.ReserveObserver
-	sweepWorker      *evmsweep.XRPLSweepWorker
+	// The read-only node: the reserve observer's when it runs, and always the deposit reconciliation's.
+	reads       *xrploutbound.NodeRPC
+	sweepWorker *evmsweep.XRPLSweepWorker
 
 	sweepAssetKeys []string
 
@@ -116,9 +120,18 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("compose XRPL withdrawal worker: %w", err)
 	}
 	c.withdrawalWorker = worker
+	// Own client: reads here must not queue behind the scanner's.
+	reads, err := xrploutbound.NewNodeRPC(c.cfg.NodeUrl, &http.Client{
+		Timeout:   xrplNodeTimeout,
+		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
+	})
+	if err != nil {
+		return fmt.Errorf("compose the XRPL read-only node: %w", err)
+	}
+	c.reads = reads
 	// The payout lane reads the treasury itself; without it, mainnet included, a read-only observer does.
 	if worker == nil {
-		observer, err := c.buildReserveObserver(bundle.NetworkID(), signer.MainAddress)
+		observer, err := c.buildReserveObserver(bundle.NetworkID(), signer.MainAddress, reads)
 		if err != nil {
 			return fmt.Errorf("compose the XRPL treasury reserve observer: %w", err)
 		}
@@ -215,18 +228,10 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 	return xrploutbound.NewWorker(store, node, signer, c.cfg.Outbound.WorkerConfig(networkID))
 }
 
-// Own client: reads here must not queue behind the scanner's.
 func (c *xrplChain) buildReserveObserver(
-	networkID uuid.UUID, treasury string,
+	networkID uuid.UUID, treasury string, node *xrploutbound.NodeRPC,
 ) (*xrploutbound.ReserveObserver, error) {
 	store, err := xrploutbound.NewStore(c.deps.DB)
-	if err != nil {
-		return nil, err
-	}
-	node, err := xrploutbound.NewNodeRPC(c.cfg.NodeUrl, &http.Client{
-		Timeout:   xrplNodeTimeout,
-		Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
-	})
 	if err != nil {
 		return nil, err
 	}
@@ -345,6 +350,9 @@ func (c *xrplChain) Tasks() []tasks.Task {
 	if c.reserveObserver != nil {
 		out = append(out, c.reserveObserver.Task())
 	}
+	if c.reads != nil {
+		out = append(out, depositrecon.Task(c.deps.DB, c.bundle.NetworkID(), depositreaders.XRPL(c.reads)))
+	}
 	if c.sweepWorker != nil {
 		out = append(out, c.sweepWorker.Tasks(c.cfg.Sweep)...)
 	}
@@ -430,6 +438,9 @@ func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
 	}
 	if c.reserveObserver != nil {
 		expected = append(expected, xrploutbound.ReserveObserverTaskName)
+	}
+	if c.reads != nil {
+		expected = append(expected, depositrecon.TaskName(c.bundle.NetworkID()))
 	}
 	if c.sweepWorker != nil {
 		expected = append(expected, c.sweepWorker.TaskNames(c.cfg.Sweep)...)

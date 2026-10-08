@@ -17,12 +17,12 @@ const lsfDefaultRipple = 0x00800000
 // node client, as the runtime role.
 func TestAnIssuerSettingThatStopsHolderPaymentsFailsThePayoutBeforeSigning(t *testing.T) {
 	for _, tc := range []struct {
-		name, want          string
-		flags, transferRate uint32
+		name, want, simulated string
+		flags, transferRate   uint32
 	}{
-		{"global freeze", RefusalGlobalFreeze, lsfDefaultRipple | lsfGlobalFreeze, 0},
-		{"transfer fee 0.2%", RefusalTransferFee, lsfDefaultRipple, 1_002_000_000},
-		{"a rate of exactly one is no fee", "", lsfDefaultRipple, 1_000_000_000},
+		{"global freeze", RefusalGlobalFreeze, "tecPATH_DRY", lsfDefaultRipple | lsfGlobalFreeze, 0},
+		{"transfer fee 0.2%", RefusalTransferFee, "tecPATH_PARTIAL", lsfDefaultRipple, 1_002_000_000},
+		{"a rate of exactly one is no fee", "", "tesSUCCESS", lsfDefaultRipple, 1_000_000_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newIssuedFixture(t, false)
@@ -30,7 +30,7 @@ func TestAnIssuerSettingThatStopsHolderPaymentsFailsThePayoutBeforeSigning(t *te
 			mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '10 years' WHERE id = ?`,
 				f.fixture.withdrawalID)
 			fake, node := startPagedRippled(t)
-			fake.issuerFlags, fake.transferRate = tc.flags, tc.transferRate
+			fake.issuerFlags, fake.transferRate, fake.simulateResult = tc.flags, tc.transferRate, tc.simulated
 			// The line as a replica that never read the issuer recorded it.
 			f.trustLineAt(t, treasuryAddress, exactIssuedAmount, 900)
 

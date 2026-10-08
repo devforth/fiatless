@@ -74,6 +74,9 @@ func (f *fixture) revert(t *testing.T, txHash string) {
 		       updated_at = now()
 		 WHERE blockchain_id = ? AND tx_hash = ?`,
 		f.blockchainID, txHash)
+	mustExec(t, f.db, `
+		UPDATE chain_events SET status = 'orphaned', finality = 'provisional', updated_at = now()
+		 WHERE blockchain_id = ? AND tx_id = ?`, f.blockchainID, txHash)
 }
 
 // The same row, included again in a new canonical ledger inside the window.
@@ -97,6 +100,11 @@ func (f *fixture) reappear(t *testing.T, txHash string, position int64) {
 		       updated_at = now()
 		 WHERE blockchain_id = ? AND tx_hash = ? AND state = 'reverted'`,
 		blockID, position, blockHash, f.blockchainID, txHash)
+	mustExec(t, f.db, `
+		UPDATE chain_events
+		   SET status = 'canonical', finality = 'finalized', block_id = ?, block_position = ?, block_hash = ?,
+		       updated_at = now()
+		 WHERE blockchain_id = ? AND tx_id = ?`, blockID, position, blockHash, f.blockchainID, txHash)
 }
 
 // The scanner may still rewind this many of the last ledgers it read.

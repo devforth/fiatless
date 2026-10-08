@@ -1,0 +1,168 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Money that should be moving and is not: one query per gauge, each over ranges an index bounds.
+
+// Bounds the scan: a deposit unswept for longer than this drops out of the gauge and stops paging.
+const unsweptCreditWindow = "7 days"
+
+// A credit is handled once a sweep enrolled after it confirmed settled, or found the wallet below its policy.
+const unsweptDepositsQuery = `
+SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
+       extract(epoch FROM clock_timestamp() - min(chain_tx.confirmed_at)) AS seconds
+  FROM chain_effects AS credit
+  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
+  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
+  JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
+  JOIN chain_transactions AS chain_tx
+    ON chain_tx.id = event.chain_transaction_id AND chain_tx.blockchain_id = event.blockchain_id
+  CROSS JOIN LATERAL (
+      SELECT max(item.created_at) AS at
+        FROM evm_sweep_items AS item
+       WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
+         AND (item.status = 'settled' OR item.skip_reason_code IN ('zero_balance', 'below_threshold'))) AS verdict
+ -- now(), not clock_timestamp(): a volatile bound cannot be an index condition.
+ WHERE credit.created_at > now() - interval '` + unsweptCreditWindow + `'
+   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
+   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+   AND chain_tx.state = 'confirmed'
+   AND (verdict.at IS NULL OR verdict.at <= chain_tx.confirmed_at)
+ GROUP BY policy.blockchain_id, policy.chain_asset_id
+ LIMIT %d`
+
+// On chain means in a block; any transaction the payout signed counts, as Bitcoin versions spend the same coins.
+const unlandedPayoutsQuery = `
+SELECT withdrawal.blockchain_id::text AS network_id,
+       extract(epoch FROM clock_timestamp() - min(withdrawal.broadcast_at)) AS seconds
+  FROM withdrawals AS withdrawal
+ WHERE withdrawal.status IN ('broadcast', 'confirming')
+   AND NOT EXISTS (
+       SELECT 1 FROM chain_transactions AS landed
+        WHERE landed.blockchain_id = withdrawal.blockchain_id AND landed.tx_hash = withdrawal.tx_hash
+          AND landed.inclusion_position IS NOT NULL)
+   AND NOT EXISTS (
+       SELECT 1
+         FROM signed_transaction_intents AS intent
+         JOIN chain_transactions AS landed
+           ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+        WHERE intent.withdrawal_id = withdrawal.id AND landed.inclusion_position IS NOT NULL)
+ GROUP BY withdrawal.blockchain_id
+ LIMIT %d`
+
+// Per network: the oldest work a lane owes, and the newest work it finished.
+var stalledLanes = []struct {
+	lane, waiting, progressed string
+}{
+	{
+		lane: "payouts",
+		waiting: `SELECT min(created_at) FROM withdrawals WHERE blockchain_id = network.id
+		             AND status IN ('queued', 'signing', 'broadcast', 'confirming')`,
+		progressed: `SELECT max(completed_at) FROM withdrawals WHERE blockchain_id = network.id
+		                AND completed_at IS NOT NULL`,
+	},
+	{
+		lane: "confirmations",
+		waiting: `SELECT min(created_at) FROM chain_transactions WHERE blockchain_id = network.id
+		             AND state IN ('detected', 'confirming') AND inclusion_position IS NOT NULL`,
+		// confirmed_at, not updated_at: a late fee or receipt rewrites a confirmed row.
+		progressed: `SELECT max(confirmed_at) FROM chain_transactions WHERE blockchain_id = network.id
+		                AND state = 'confirmed'`,
+	},
+	{
+		lane: "sweeps",
+		waiting: `SELECT min(created_at) FROM evm_sweep_items WHERE blockchain_id = network.id
+		             AND status IN ('queued', 'reserved')`,
+		// A settled item is immutable, so its updated_at is when it settled.
+		progressed: `SELECT max(updated_at) FROM evm_sweep_items WHERE blockchain_id = network.id
+		                AND status = 'settled'`,
+	},
+	{
+		lane: "history",
+		waiting: `SELECT min(created_at) FROM history_backfill_jobs WHERE blockchain_id = network.id
+		             AND job_protocol = 1 AND status IN ('pending', 'retry')`,
+		progressed: `SELECT max(completed_at) FROM history_backfill_jobs WHERE blockchain_id = network.id
+		                AND status = 'completed'`,
+	},
+	{
+		lane: "allocations",
+		waiting: `SELECT min(created_at) FROM deposit_wallets WHERE blockchain_id = network.id
+		             AND status IN ('queued', 'allocating')`,
+		progressed: `SELECT max(completed_at) FROM deposit_wallets WHERE blockchain_id = network.id
+		                AND status = 'active'`,
+	},
+}
+
+var stalledLanesQuery = func() string {
+	arms := make([]string, 0, len(stalledLanes))
+	for _, lane := range stalledLanes {
+		arms = append(arms, fmt.Sprintf(`
+SELECT '%s' AS lane, network.id::text AS network_id,
+       extract(epoch FROM clock_timestamp() - greatest(waiting.at, progressed.at)) AS seconds
+  FROM blockchains AS network
+  CROSS JOIN LATERAL (%s) AS waiting(at)
+  CROSS JOIN LATERAL (%s) AS progressed(at)
+ WHERE waiting.at IS NOT NULL`, lane.lane, lane.waiting, lane.progressed))
+	}
+	return strings.Join(arms, "\nUNION ALL") + "\nLIMIT %d"
+}()
+
+func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metricsSample, error) {
+	var unswept []struct {
+		NetworkID string  `gorm:"column:network_id"`
+		AssetID   string  `gorm:"column:asset_id"`
+		Seconds   float64 `gorm:"column:seconds"`
+	}
+	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(unsweptDepositsQuery, metricsMaxSeries)).
+		Scan(&unswept).Error; err != nil {
+		return nil, fmt.Errorf("collect unswept deposits: %w", err)
+	}
+	var unlanded []struct {
+		NetworkID string  `gorm:"column:network_id"`
+		Seconds   float64 `gorm:"column:seconds"`
+	}
+	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(unlandedPayoutsQuery, metricsMaxSeries)).
+		Scan(&unlanded).Error; err != nil {
+		return nil, fmt.Errorf("collect unlanded payouts: %w", err)
+	}
+	var stalled []struct {
+		Lane      string  `gorm:"column:lane"`
+		NetworkID string  `gorm:"column:network_id"`
+		Seconds   float64 `gorm:"column:seconds"`
+	}
+	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(stalledLanesQuery, metricsMaxSeries)).
+		Scan(&stalled).Error; err != nil {
+		return nil, fmt.Errorf("collect stalled lanes: %w", err)
+	}
+
+	samples := make([]metricsSample, 0, len(unswept)+len(unlanded)+len(stalled))
+	for _, row := range unswept {
+		samples = append(samples, metricsSample{
+			name: "fiatless_deposit_unswept_seconds", kind: "gauge",
+			help: "Seconds since the oldest confirmed deposit of a swept asset that no sweep has settled or found " +
+				"below its policy; only deposits from the last " + unsweptCreditWindow + " are read.",
+			labels: map[string]string{"network_id": row.NetworkID, "asset_id": row.AssetID},
+			value:  row.Seconds,
+		})
+	}
+	for _, row := range unlanded {
+		samples = append(samples, metricsSample{
+			name: "fiatless_withdrawal_unlanded_seconds", kind: "gauge",
+			help: "Seconds since the oldest broadcast or confirming payout whose transaction is not on chain " +
+				"was broadcast.",
+			labels: map[string]string{"network_id": row.NetworkID}, value: row.Seconds,
+		})
+	}
+	for _, row := range stalled {
+		samples = append(samples, metricsSample{
+			name: "fiatless_lane_stalled_seconds", kind: "gauge",
+			help:   "Seconds a lane has owed work on a network without finishing any; absent while it owes nothing.",
+			labels: map[string]string{"lane": row.Lane, "network_id": row.NetworkID}, value: row.Seconds,
+		})
+	}
+	return samples, nil
+}

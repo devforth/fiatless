@@ -44,6 +44,11 @@ func (n *broadcastNode) Send(_ context.Context, encoded string) (SendOutcome, st
 	return SendAccepted, "sig", nil
 }
 
+func (n *broadcastNode) Simulate(context.Context, []byte) (any, error) {
+	n.trace = append(n.trace, "simulate")
+	return nil, nil
+}
+
 func (n *broadcastNode) BlockHeight(context.Context) (uint64, error) { return 100_000, nil }
 
 func (n *broadcastNode) BlockHeightAt(context.Context, uint64) (uint64, error) {
@@ -67,11 +72,11 @@ func TestTheSPLWithdrawalPathPricesRentThenTakesABlockhashThenSendsTheRecordedBy
 		t.Fatalf("process an SPL withdrawal: %v", err)
 	}
 
-	// A blockhash lives ~1 minute; taking it before the slow rent lookup wastes that window.
+	// A blockhash lives ~1 minute; taking it before the slow rent lookup or the dry run wastes that window.
 	// The treasury and its token account are read first: the claim's gate needs them.
-	if !slices.Equal(node.trace, []string{"treasury", "tokens", "rent", "window", "send"}) {
-		t.Fatalf("the lane called %v, want the treasury and its tokens read, the rent priced "+
-			"before the blockhash is taken, and the send last", node.trace)
+	if !slices.Equal(node.trace, []string{"treasury", "tokens", "rent", "simulate", "window", "send"}) {
+		t.Fatalf("the lane called %v, want the treasury and its tokens read, the rent priced and the transfer run "+
+			"dry before the blockhash is taken, and the send last", node.trace)
 	}
 
 	if got := f.intentScalar(t, "rent_lamports"); got != "2039280" {

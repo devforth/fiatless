@@ -1,0 +1,146 @@
+package testutil
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type payoutTransfer struct {
+	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	TxHash       string    `gorm:"column:tx_hash"`
+	BlockID      uuid.UUID `gorm:"column:block_id"`
+	BlockHash    string    `gorm:"column:block_hash"`
+	Position     int64     `gorm:"column:position"`
+	Revision     int64     `gorm:"column:revision"`
+	AssetID      uuid.UUID `gorm:"column:asset_id"`
+	Namespace    string    `gorm:"column:namespace"`
+	Native       bool      `gorm:"column:native"`
+	Mint         string    `gorm:"column:mint"`
+	Currency     string    `gorm:"column:currency"`
+	Issuer       string    `gorm:"column:issuer"`
+	Treasury     string    `gorm:"column:treasury"`
+	Destination  string    `gorm:"column:destination"`
+	Amount       string    `gorm:"column:amount"`
+}
+
+// RecordPayoutTransfer writes the family decoder's record of the payout landed as txID: the treasury's debit and the
+// destination's credit of its amount. Bitcoin's debit is the caller's spent coins; an XRPL issuer's side has no line.
+func RecordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID) {
+	t.Helper()
+	recordPayoutTransfer(t, db, txID, "")
+}
+
+// RecordShortPayoutTransfer is a token that skims in transit: the treasury pays the whole amount and the destination is
+// credited only credited, nothing at all when it is "0".
+func RecordShortPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited string) {
+	t.Helper()
+	recordPayoutTransfer(t, db, txID, credited)
+}
+
+func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited string) {
+	t.Helper()
+	var payout payoutTransfer
+	result := db.Raw(`
+		SELECT landed.blockchain_id, landed.tx_hash, landed.inclusion_block_id AS block_id,
+		       landed.inclusion_block_hash AS block_hash, landed.inclusion_position AS position,
+		       (SELECT max(revision) FROM asset_allowlist_revisions WHERE blockchain_id = landed.blockchain_id) AS revision,
+		       asset.id AS asset_id, COALESCE(runtime.namespace, 'eip155') AS namespace,
+		       asset.standard = 'native' AS native,
+		       COALESCE(asset.identity ->> 'mint', '') AS mint,
+		       COALESCE(asset.identity ->> 'currency', '') AS currency,
+		       COALESCE(asset.identity ->> 'issuer', '') AS issuer,
+		       signer.main_address AS treasury, withdrawal.destination_address AS destination,
+		       trim_scale(withdrawal.amount)::text AS amount
+		  FROM chain_transactions AS landed
+		  JOIN withdrawals AS withdrawal ON withdrawal.blockchain_id = landed.blockchain_id
+		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = withdrawal.blockchain_id
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = withdrawal.blockchain_id
+		 WHERE landed.id = ?
+		   AND (EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
+		                 WHERE intent.withdrawal_id = withdrawal.id AND intent.tx_hash = landed.tx_hash)
+		        OR EXISTS (SELECT 1 FROM bitcoin_transaction_intents AS intent
+		                    WHERE intent.withdrawal_id = withdrawal.id AND intent.txid = landed.tx_hash))`,
+		txID).Scan(&payout)
+	if result.Error != nil || result.RowsAffected != 1 {
+		t.Fatalf("find the payout landed as %s: %d rows (%v)", txID, result.RowsAffected, result.Error)
+	}
+	if credited == "" {
+		credited = payout.Amount
+	}
+
+	type side struct{ key, address, amount string }
+	debit := side{address: payout.Treasury, amount: "-" + payout.Amount}
+	credit := side{address: payout.Destination, amount: credited}
+	var key, kind string
+	switch payout.Namespace {
+	case "eip155":
+		// The decoder writes EVM addresses lowercase.
+		debit.address, credit.address = strings.ToLower(payout.Treasury), strings.ToLower(payout.Destination)
+		debit.key, credit.key = "from:"+debit.address, "to:"+credit.address
+		key, kind = "evm:"+payout.TxHash+":log:0", "evm_erc20_transfer"
+		if payout.Native {
+			key, kind = "evm:"+payout.TxHash+":native", "evm_native_transfer"
+		}
+	case "tron":
+		debit.key, credit.key = "from:"+payout.Treasury, "to:"+payout.Destination
+		key, kind = "tron:"+payout.TxHash+":log:0", "tron_trc20_transfer"
+		if payout.Native {
+			key, kind = "tron:"+payout.TxHash+":native:root", "tron_native_transfer"
+		}
+	case "solana":
+		debit.key, credit.key = "acct:0", "acct:1"
+		key, kind = "solana:"+payout.TxHash+":lamports", "solana_native_transfer"
+		if !payout.Native {
+			key, kind = "solana:"+payout.TxHash+":spl:"+payout.Mint, "solana_spl_transfer"
+		}
+	case "xrpl":
+		debit.key, credit.key = "account:"+payout.Treasury, "account:"+payout.Destination
+		if !payout.Native {
+			line := "trustline:xrpl:" + payout.Currency + ":" + payout.Issuer + ":"
+			debit.key, credit.key = line+payout.Treasury, line+payout.Destination
+		}
+		key, kind = "xrpl:"+payout.TxHash, "xrpl_balance_change"
+	case "bip122":
+		debit = side{}
+		credit.key = "out:0"
+		key, kind = payout.TxHash, "bitcoin_transfer"
+	default:
+		t.Fatalf("no payout transfer shape for namespace %q", payout.Namespace)
+	}
+
+	MustExec(t, db, `
+		INSERT INTO chain_events (
+			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
+			event_key, tx_id, event_kind, source, status, finality, allowlist_revision,
+			event_time, created_at, updated_at
+		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, ?, ?, ?, 'node', 'canonical', 'finalized', ?, now(), now(), now())
+		ON CONFLICT (blockchain_id, event_key) DO NOTHING`,
+		payout.BlockchainID, payout.BlockID, payout.Position, payout.BlockHash, txID,
+		key, payout.TxHash, kind, payout.Revision)
+	for _, moved := range []side{debit, credit} {
+		if moved.key == "" || moved.address == payout.Issuer {
+			continue
+		}
+		// The raw amount is the decoder's: atomic units, or XRPL paper's own decimal.
+		MustExec(t, db, `
+			INSERT INTO chain_effects (
+				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
+				address, amount, raw_amount, kind
+			) SELECT gen_random_uuid(), event.blockchain_id, event.id, ?,
+			         (SELECT COALESCE(max(effect_index) + 1, 0) FROM chain_effects WHERE event_id = event.id),
+			         asset.id, ?, ?::numeric,
+			         CASE asset.amount_model WHEN 'atomic_integer'
+			              THEN trim_scale(?::numeric * power(10::numeric, asset.decimals))::text
+			              ELSE trim_scale(?::numeric)::text END,
+			         'balance_delta'
+			    FROM chain_events AS event
+			    JOIN chain_assets AS asset ON asset.id = ?
+			   WHERE event.blockchain_id = ? AND event.event_key = ? AND ?::numeric <> 0`,
+			moved.key, moved.address, moved.amount, moved.amount, moved.amount, payout.AssetID,
+			payout.BlockchainID, key, moved.amount)
+	}
+}

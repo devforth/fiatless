@@ -200,6 +200,23 @@ func TestTronSolidityReadsAMissingAccountAsEmpty(t *testing.T) {
 	}
 }
 
+// A deposit address's spendable TRX in the solidified state, which a stake does not count in; a negative is refused.
+func TestTronSolidityReadsTheSolidifiedSpendableBalance(t *testing.T) {
+	spy := &soliditySpy{account: &core.Account{Balance: 12_000_000, FrozenV2: []*core.Account_FreezeV2{{Amount: 4}}}}
+	node := &TronSolidity{client: spy}
+	balance, err := node.SolidifiedBalance(context.Background(), tronFamily.ours)
+	if err != nil || balance.Int64() != 12_000_000 {
+		t.Fatalf("balance = %v, %v; want 12000000", balance, err)
+	}
+	if asked := spy.asked[0].(*core.Account); !bytes.Equal(asked.GetAddress(), decodeTron(t, tronFamily.ours)) {
+		t.Fatalf("asked for account %x, want the deposit address", asked.GetAddress())
+	}
+	spy.account = &core.Account{Balance: -1}
+	if balance, err := node.SolidifiedBalance(context.Background(), tronFamily.ours); err == nil {
+		t.Fatalf("a negative balance read as %s", balance)
+	}
+}
+
 // A node without balance history answers 0 at every block (TronGrid mainnet, 2026-09-26), and one without the API or
 // the block fails: the balance is the solidified account's, with no block to bind it.
 func TestTronSolidityReadsTheSolidifiedAccountWhereTheNodeGivesNoBalanceAtABlock(t *testing.T) {

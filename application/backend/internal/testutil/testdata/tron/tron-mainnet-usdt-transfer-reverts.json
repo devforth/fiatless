@@ -1,0 +1,21 @@
+{
+ "note": "2026-10-05: Tron mainnet USDT transfer(to, 1) simulated by TriggerConstantContract from a funded holder: a holder without the balance: how java-tron answers a reverted constant call.",
+ "request": {
+  "owner_address": "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+  "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "function_selector": "transfer(address,uint256)",
+  "parameter": "000000000000000000000000a614f803b6fd780986a42c78ec9c7f77e6ded13c0000000000000000000000000000000000000000000000000000000000000001",
+  "visible": true
+ },
+ "answer": {
+  "constant_result": [
+   ""
+  ],
+  "result": {
+   "result": true,
+   "message": "REVERT opcode executed"
+  },
+  "energy_used": 8624,
+  "energy_penalty": 6640
+ }
+}

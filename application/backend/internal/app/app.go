@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 
 	"github.com/go-co-op/gocron/v2"
@@ -44,6 +45,8 @@ type App struct {
 
 	// Absent from Chains looks like never configured, so readiness and the console report these.
 	ChainFailures []ChainFailure
+
+	retry retryState
 }
 
 type ChainFailure struct {
@@ -92,64 +95,15 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		Scheduler:          scheduler,
 	}
 	if catalogErr != nil {
-		a.leaveOut("dynamic EVM profile catalog", catalogErr)
+		a.ChainFailures = append(a.ChainFailures, leaveOut("dynamic EVM profile catalog", catalogErr))
 	}
 
-	deps := chains.Deps{
-		Context: ctx, Mode: cfg.Mode, Repos: repos, Scheduler: a.Scheduler,
-		DB:                         database,
-		DynamicEVMProfiles:         dynamicEVMProfiles,
-		DynamicEVMAdmissionTimeout: config.DynamicEVMAdmissionTimeout,
-		DynamicEVMMaxNetworks:      config.DynamicEVMMaxNetworks,
-		DynamicEVMAllowPrivateRPC:  cfg.DynamicEVM.AllowPrivateRPC,
+	composed, failures, err := composeChains(ctx, a.chainDeps(ctx), chains.All())
+	if err != nil {
+		return nil, err
 	}
-
-	configuredChains := chains.All()
-	// A chain's own configuration or Init failing leaves out that chain; MODE and the database stay fatal.
-	readable := make([]chains.Chain, 0, len(configuredChains))
-	for _, chain := range configuredChains {
-		if err := envconfig.Process(ctx, chain.Config()); err != nil {
-			a.leaveOut(chain.Name(), fmt.Errorf("read configuration: %w", err))
-			continue
-		}
-		// MODE is owned by the validated root config; apply it before anything resolves a network, disabled chains too.
-		if err := chain.ApplyProcessMode(cfg.Mode); err != nil {
-			return nil, fmt.Errorf("apply %s process mode: %w", chain.Name(), err)
-		}
-		readable = append(readable, chain)
-	}
-
-	for _, chain := range readable {
-		enabled, err := chain.Init(deps)
-		if err != nil {
-			a.leaveOut(chain.Name(), fmt.Errorf("initialize: %w", err))
-			continue
-		}
-		if !enabled {
-			applog.L().Info("chain not configured, skipping", "chain", chain.Name())
-			continue
-		}
-		a.Chains = append(a.Chains, chain)
-	}
-
-	// After every chain initializes, before the wallet worker is built; a failing chain is dropped, not fatal.
-	provisioned := make([]chains.Chain, 0, len(a.Chains))
-	for _, chain := range a.Chains {
-		if err := composeChain(ctx, repos, chain); err != nil {
-			a.leaveOut(chain.Name(), err)
-			continue
-		}
-		provisioned = append(provisioned, chain)
-	}
-	a.Chains = provisioned
-	// Also from a chain Init left disabled: every one of its networks may have been left out.
-	for _, chain := range configuredChains {
-		if reporter, ok := chain.(chains.NetworkFailureReporter); ok {
-			for _, err := range reporter.NetworkFailures() {
-				a.ChainFailures = append(a.ChainFailures, ChainFailure{Chain: chain.Name(), Err: err})
-			}
-		}
-	}
+	a.Chains = composed
+	a.ChainFailures = append(a.ChainFailures, failures...)
 
 	if err := markComposedChains(ctx, database, a.Chains); err != nil {
 		return nil, err
@@ -179,10 +133,80 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 }
 
 // Absent from Chains looks like never configured, so the reason is kept for readiness.
-func (a *App) leaveOut(chain string, err error) {
-	a.ChainFailures = append(a.ChainFailures, ChainFailure{Chain: chain, Err: err})
+func leaveOut(chain string, err error) ChainFailure {
 	applog.L().Error("chain did not compose; the process continues without it",
 		"chain", chain, "error", err)
+	return ChainFailure{Chain: chain, Err: err}
+}
+
+func (a *App) chainDeps(ctx context.Context) chains.Deps {
+	return chains.Deps{
+		Context: ctx, Mode: a.Config.Mode, Repos: a.Repositories, Scheduler: a.Scheduler,
+		DB:                         a.Repositories.DB,
+		DynamicEVMProfiles:         a.DynamicEVMProfiles,
+		DynamicEVMAdmissionTimeout: config.DynamicEVMAdmissionTimeout,
+		DynamicEVMMaxNetworks:      config.DynamicEVMMaxNetworks,
+		DynamicEVMAllowPrivateRPC:  a.Config.DynamicEVM.AllowPrivateRPC,
+	}
+}
+
+// Shared with the retry, so what a retry composes a restart composes; a chain's own failure leaves out only it.
+func composeChains(
+	ctx context.Context, deps chains.Deps, configured []chains.Chain,
+) ([]chains.Chain, []ChainFailure, error) {
+	var failures []ChainFailure
+	drop := func(chain chains.Chain, err error) {
+		failures = append(failures, leaveOut(chain.Name(), err))
+		// A retry builds new clients every attempt, so a chain left out keeps none open.
+		if closer, ok := chain.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
+	readable := make([]chains.Chain, 0, len(configured))
+	for _, chain := range configured {
+		if err := envconfig.Process(ctx, chain.Config()); err != nil {
+			drop(chain, fmt.Errorf("read configuration: %w", err))
+			continue
+		}
+		// MODE is owned by the validated root config; apply it before anything resolves a network, disabled chains too.
+		if err := chain.ApplyProcessMode(deps.Mode); err != nil {
+			return nil, nil, fmt.Errorf("apply %s process mode: %w", chain.Name(), err)
+		}
+		readable = append(readable, chain)
+	}
+
+	enabled := make([]chains.Chain, 0, len(readable))
+	for _, chain := range readable {
+		ok, err := chain.Init(deps)
+		if err != nil {
+			drop(chain, fmt.Errorf("initialize: %w", err))
+			continue
+		}
+		if !ok {
+			applog.L().Info("chain not configured, skipping", "chain", chain.Name())
+			continue
+		}
+		enabled = append(enabled, chain)
+	}
+
+	// After every chain initializes, before the wallet worker is built; a failing chain is dropped, not fatal.
+	composed := make([]chains.Chain, 0, len(enabled))
+	for _, chain := range enabled {
+		if err := composeChain(ctx, deps.Repos, chain); err != nil {
+			drop(chain, err)
+			continue
+		}
+		composed = append(composed, chain)
+	}
+	// Also from a chain Init left disabled: every one of its networks may have been left out.
+	for _, chain := range configured {
+		if reporter, ok := chain.(chains.NetworkFailureReporter); ok {
+			for _, err := range reporter.NetworkFailures() {
+				failures = append(failures, ChainFailure{Chain: chain.Name(), Err: err})
+			}
+		}
+	}
+	return composed, failures, nil
 }
 
 // Checked alone: the router panics on a store error and StartTasks refuses a bad task set, either taking every chain down.

@@ -26,6 +26,10 @@ Set a credit, never add to it. Keep the amount you credited per `transaction_id`
 
 A customer's balance is the sum of their amounts. Applied this way, it ends where the chain did, whatever order the events arrive in.
 
+### Credits by an operator
+
+A customer address can receive money no payment event reports, such as a transfer made from inside a contract. The install reads every customer address on chain and shows such a gap to the operator, who may credit it. Each credit sends `wallet.deposit_credited`, with a `credit_id` and the `amounts` credited. Add each `credit_id` to the customer once, beside their payment amounts. When the operator found the transaction, `tx_hash` names it: if a later `transaction.confirmed` reports that same transaction, credit only one of the two. The install raises that double count to the operator as an alarm too.
+
 ## Amounts
 
 `amounts` lists, per asset, the signed change to the install's funds. The network fee is not part of it: `getTransaction` reports it as `fee`.

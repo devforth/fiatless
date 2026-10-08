@@ -36,6 +36,7 @@ const OPERATOR_DOORS = [
   "withdrawals.create",
   "sweeps.run",
   "treasury_incidents.acknowledge",
+  "lane_items.return",
 ] as const;
 
 // Merchant staff (finance, support): the money screens, paying out included, and nothing technical.

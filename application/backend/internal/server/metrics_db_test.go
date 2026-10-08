@@ -33,7 +33,7 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 	}
 	defer cleanup()
 
-	collector := newMetricsCollector(testutil.NewPostgresDB(t), nil)
+	collector := newMetricsCollector(testutil.NewPostgresDB(t), nil, nil)
 
 	rendered, err := collector.render(context.Background())
 	if err != nil {
@@ -153,6 +153,9 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 			t.Fatalf("rendered output missing %q:\n%s", want, rendered)
 		}
 	}
+
+	// ReplicaNotReady alerts on this series; without the process's readiness probe it is never exported.
+	metricLine(t, rendered, "fiatless_ready ")
 
 	// Never-succeeded reports -1, so it cannot share a value with just-succeeded.
 	success := metricLine(t, rendered, `fiatless_task_last_success_age_seconds{task="`+metricsLaneTaskName+`"}`)

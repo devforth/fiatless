@@ -17,6 +17,7 @@ import depositWalletsResource from "./resources/deposit_wallets.js";
 import chainSyncCheckpointsResource from "./resources/chain_sync_checkpoints.js";
 import reconciliationCasesResource from "./resources/outbound_reconciliation_cases.js";
 import reorgCasesResource from "./resources/outbound_canonical_reorg_cases.js";
+import depositGapsResource from "./resources/deposit_gaps.js";
 import auditEventsResource from "./resources/audit_events.js";
 import adminRolesResource, { setPermissionCatalog } from "./resources/admin_roles.js";
 import agentSessionsResource from "./resources/agent_sessions.js";
@@ -36,6 +37,8 @@ import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
 import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
 import { initTreasuryApi } from "./api/treasury.js";
 import { initConsumedPayoutApi } from "./api/consumedPayout.js";
+import { initDepositGapsApi } from "./api/depositGaps.js";
+import { initQuarantineApi } from "./api/quarantine.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
@@ -144,6 +147,7 @@ const consoleResources = withPermissionGates([
   chainSyncCheckpointsResource,
   reconciliationCasesResource,
   reorgCasesResource,
+  depositGapsResource(appMode),
   auditEventsResource,
   agentSessionsResource,
   agentTurnsResource,
@@ -211,6 +215,12 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
         "outbound_canonical_reorg_cases",
         `SELECT count(*)::int AS open FROM public.outbound_canonical_reorg_cases WHERE status <> 'resolved'`,
       ),
+    },
+    {
+      label: "Deposit gaps",
+      icon: "hugeicons:balance-scale",
+      resourceId: "deposit_gaps",
+      badge: openCasesBadge("deposit_gaps", `SELECT count(*)::int AS open FROM public.deposit_gaps WHERE status = 'open'`),
     },
     { type: "heading", label: "SYSTEM" },
     { label: "Audit log", icon: "hugeicons:note-01", resourceId: "audit_events" },
@@ -352,6 +362,8 @@ async function startAdminApp(): Promise<void> {
   initTreasuryIncidentsApi(app, admin);
   initTreasuryApi(app, admin, appMode);
   initConsumedPayoutApi(app, admin);
+  initDepositGapsApi(app, admin, appMode);
+  initQuarantineApi(app, admin);
 
   const port = 3500;
 

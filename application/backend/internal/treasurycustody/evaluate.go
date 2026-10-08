@@ -248,7 +248,8 @@ func unsettled(
 }
 
 // The treasury's postings, each at its root's position (effect block, payout inclusion, count); reversals follow
-// their root. Payouts and counts are the treasury's. The arguments are SQL expressions.
+// their root. Payouts and counts are the treasury's; a credited deposit gap is its deposit wallet's, as its sweep
+// shows. The arguments are SQL expressions.
 func treasuryPostings(network, asset, treasury string) string {
 	return fmt.Sprintf(`
 		WITH RECURSIVE roots AS (
@@ -267,6 +268,7 @@ func treasuryPostings(network, asset, treasury string) string {
 		      LEFT JOIN treasury_counts AS count ON count.posting_id = root.id
 		     WHERE root.blockchain_id = %[1]s AND root.chain_asset_id = %[2]s AND root.reverses_posting_id IS NULL
 		       AND (root.source_type <> 'chain_effect' OR effect.address = %[3]s)
+		       AND NOT EXISTS (SELECT 1 FROM deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
 		), chain AS (
 		    SELECT roots.position, posting.id, posting.direction, posting.amount
 		      FROM roots JOIN project_asset_postings AS posting ON posting.id = roots.id

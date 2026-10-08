@@ -56,6 +56,7 @@ type fakeERC20PlanningNode struct {
 	gasPriceErr   error
 	tipErr        error
 	codeErr       error
+	codeErrFor    map[common.Address]error
 	callErr       error
 
 	chainCalls    int
@@ -80,6 +81,9 @@ func (node *fakeERC20PlanningNode) CodeAtCanonicalHash(
 	node.codeProbes = append(node.codeProbes, erc20PlanningCodeProbe{address: account, hash: hash})
 	if node.codeErr != nil {
 		return nil, node.codeErr
+	}
+	if err := node.codeErrFor[account]; err != nil {
+		return nil, err
 	}
 	code := node.accountCode[account]
 	if code == nil {

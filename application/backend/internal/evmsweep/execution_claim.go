@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/quarantine"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -17,8 +18,11 @@ import (
 const defaultExecutionMaxAttempts = 20
 
 type preparationCandidateLocator struct {
-	ItemID    uuid.UUID `gorm:"column:item_id"`
-	SessionID uuid.UUID `gorm:"column:session_id"`
+	ItemID          uuid.UUID `gorm:"column:item_id"`
+	SessionID       uuid.UUID `gorm:"column:session_id"`
+	BlockchainID    uuid.UUID `gorm:"column:blockchain_id"`
+	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+	DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
 }
 
 type lockedExecutionItem struct {
@@ -173,6 +177,7 @@ func (s *ExecutionStore) ClaimPreparation(
 	}
 
 	var lease PreparationLease
+	var poisoned *preparationCandidateLocator
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		locator, found, err := findPreparationCandidate(
 			tx, allowed, policyKeys,
@@ -183,6 +188,7 @@ func (s *ExecutionStore) ClaimPreparation(
 			}
 			return ErrNoPreparation
 		}
+		poisoned = &locator
 		session, err := lockReservationSessionForItem(tx, locator.ItemID)
 		if err != nil {
 			return err
@@ -230,12 +236,35 @@ func (s *ExecutionStore) ClaimPreparation(
 			return err
 		}
 		lease = claimed
-		return nil
+		return quarantine.Clear(tx, quarantine.SweepItem, &locator.ChainAssetID, locator.DepositWalletID)
 	})
+	// A claim that rolled back spent no attempt and leaves the same item first in line, so it is counted apart.
+	if err != nil && poisoned != nil && preparationItemSpecific(err) {
+		if failErr := quarantine.Fail(s.db.WithContext(ctx), quarantine.Item{
+			Lane: quarantine.SweepItem, ID: poisoned.DepositWalletID,
+			BlockchainID: poisoned.BlockchainID, ChainAssetID: &poisoned.ChainAssetID,
+		}, quarantine.Code("preparation_claim_refused", err)); failErr != nil {
+			return nil, errors.Join(normalizeExecutionError(err), normalizeExecutionError(failErr))
+		}
+	}
 	if err != nil {
 		return nil, normalizeExecutionError(err)
 	}
 	return &lease, nil
+}
+
+// No work and races (ErrNoPreparation), a busy lane, a deferred top-up, policy, checkpoint and the database never count.
+func preparationItemSpecific(err error) bool {
+	for _, shared := range []error{
+		ErrNoPreparation, ErrNoReservablePlan, ErrDependentTopUpDeferred, ErrExecutionLaneBusy,
+		ErrExecutionLeaseLost, ErrExecutionUnavailable, ErrPolicyDrift, ErrPolicyUnavailable, ErrCheckpointUnavailable,
+	} {
+		// Normalised too: a lane's unique index or a serialization failure reaches here as a bare SQLSTATE.
+		if errors.Is(err, shared) || errors.Is(normalizeExecutionError(err), shared) {
+			return false
+		}
+	}
+	return !quarantine.Transient(err)
 }
 
 func findPreparationCandidate(
@@ -246,7 +275,8 @@ func findPreparationCandidate(
 	var locator preparationCandidateLocator
 	result := tx.Raw(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
-		SELECT item.id AS item_id, session.id AS session_id
+		SELECT item.id AS item_id, session.id AS session_id,
+		       item.blockchain_id, item.chain_asset_id, item.deposit_wallet_id
 		  FROM evm_sweep_sessions AS session
 		  JOIN chain_assets AS asset
 		    ON asset.id = session.chain_asset_id AND asset.blockchain_id = session.blockchain_id
@@ -262,6 +292,7 @@ func findPreparationCandidate(
 		   AND item.status = 'reserved'
 		   AND reservation.status = 'active'
 		   AND reservation.plan_generation > 0
+		   AND `+quarantine.Filter("item.deposit_wallet_id", "item.chain_asset_id", quarantine.SweepItem)+`
 		   AND (
 		       NOT EXISTS (
 		           SELECT 1

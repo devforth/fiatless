@@ -250,6 +250,10 @@ func TestEVMSweepUnobservableItemLeavesTheLaneAfterBoundedAttempts(t *testing.T)
 	`, fixture.item.ID); got != 1 {
 		t.Fatal("the exhausted item did not leave the lane with a reason an operator can read")
 	}
+	// The node failed, not the wallet: charged, but never counted toward setting the wallet aside.
+	if got := sweepScalar(t, fixture.db, `SELECT count(*) FROM lane_item_quarantine`); got != 0 {
+		t.Fatalf("an unanswering node left %d set-aside counts", got)
+	}
 
 	callsBefore := node.calls
 	if err := worker.ReserveNext(context.Background()); err != nil {

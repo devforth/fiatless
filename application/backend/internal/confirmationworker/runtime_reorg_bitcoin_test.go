@@ -436,12 +436,12 @@ func observeBitcoinSpend(
 	eventID := uuid.New()
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_events (
-			id, blockchain_id, block_id, block_position, block_hash, event_key,
+			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id, event_key,
 			tx_id, event_kind, source, status, finality, allowlist_revision,
 			event_time, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical',
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical',
 			'finalized', 1, now(), now(), now())`,
-		eventID, blockchainID, blockID, position, blockHash, spendHash, spendHash)
+		eventID, blockchainID, blockID, position, blockHash, txID, spendHash, spendHash)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
@@ -449,6 +449,7 @@ func observeBitcoinSpend(
 		) VALUES (?, ?, ?, ?, 0, ?, ?, (-0.005)::numeric, '-0.005', 'balance_delta')`,
 		uuid.New(), blockchainID, eventID,
 		"in:0x"+bitcoinNonPalindromicTxID+":0", assetID, treasury)
+	testutil.RecordPayoutTransfer(t, db, txID)
 
 	ingester, err := bitcoinutxo.NewIngester(
 		db, blockchainID, &chaincfg.SigNetParams, bitcoinutxo.IngestConfig{})

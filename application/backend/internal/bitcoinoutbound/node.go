@@ -21,6 +21,12 @@ const rpcVerifyAlreadyInUTXOSet = -27
 // Core's RPC_IN_WARMUP: a node still starting refuses every call, whatever the bytes.
 const rpcInWarmup = -28
 
+// Refusals of the request itself (an unknown method, a parameter of the wrong value or type): the node will not run it.
+var requestRefusals = map[int]bool{-32601: true, -8: true, -3: true}
+
+// Refusals of the bytes: undecodable, or against the network's rules. Any other error is the node's own trouble.
+var bytesRefusals = map[int]bool{-22: true, -26: true}
+
 type SendOutcome = outbound.SendOutcome
 
 const (
@@ -63,6 +69,32 @@ func (n *NodeRPC) SendRaw(ctx context.Context, wire []byte) (SendOutcome, string
 			"bitcoin node accepted the transaction but returned an unreadable id: %w", unmarshalErr)
 	}
 	return SendAccepted, normalizeNodeTxID(txid), nil
+}
+
+// Core's mempool check of signed bytes, which it never relays: "" if it would take them, else its reason.
+func (n *NodeRPC) TestMempoolAccept(ctx context.Context, wire []byte) (string, error) {
+	if n == nil || n.client == nil {
+		return "", errors.New("bitcoin outbound node is not initialized")
+	}
+	// maxfeerate 0, as for the send.
+	raw, err := n.client.Call(ctx, "testmempoolaccept", []string{hex.EncodeToString(wire)}, 0)
+	if err != nil {
+		return "", err
+	}
+	var results []struct {
+		Allowed bool   `json:"allowed"`
+		Reason  string `json:"reject-reason"`
+	}
+	if err := json.Unmarshal(raw, &results); err != nil || len(results) != 1 {
+		return "", fmt.Errorf("bitcoin testmempoolaccept answered %d unreadable result(s): %v", len(results), err)
+	}
+	switch {
+	case results[0].Allowed:
+		return "", nil
+	case results[0].Reason == "":
+		return "refused without a reason", nil
+	}
+	return results[0].Reason, nil
 }
 
 // What a payout's send records; only codeNodeRejected, or no answer to a version its claim signed, spends the attempt.

@@ -142,7 +142,7 @@ func reappearThroughTheCanonicalScanner(
 	scanner, err := scan.NewScanner[reappearObservation](
 		orphan.db, source, reappearDecoder{}, writer, scan.Config{
 			Stream: stream, BlockchainID: blockchainID,
-			AllowlistRevision: 1, Owner: "reappearance-scanner",
+			AllowlistRevision: latestAllowlistRevision(t, orphan.db, blockchainID), Owner: "reappearance-scanner",
 			Provider: "reappearance-test", LeaseDuration: time.Minute,
 			MaxReorgDepth: 8, ReorgProjector: processor,
 		})
@@ -186,69 +186,74 @@ func decodedTransactionFromDatabase(
 ) (scan.DecodedTransaction, uuid.UUID, uint64) {
 	t.Helper()
 	var row struct {
-		BlockchainID uuid.UUID  `gorm:"column:blockchain_id"`
-		TxHash       string     `gorm:"column:tx_hash"`
-		Sender       *string    `gorm:"column:sender_address"`
-		Recipient    *string    `gorm:"column:recipient_address"`
-		Fee          *string    `gorm:"column:fee"`
-		RawFee       *string    `gorm:"column:raw_fee"`
-		Succeeded    *bool      `gorm:"column:succeeded"`
-		Position     uint64     `gorm:"column:inclusion_position"`
-		EventKey     string     `gorm:"column:event_key"`
-		TxID         string     `gorm:"column:tx_id"`
-		EventKind    string     `gorm:"column:event_kind"`
-		EventTime    *time.Time `gorm:"column:event_time"`
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+		TxHash       string    `gorm:"column:tx_hash"`
+		Sender       *string   `gorm:"column:sender_address"`
+		Recipient    *string   `gorm:"column:recipient_address"`
+		Fee          *string   `gorm:"column:fee"`
+		RawFee       *string   `gorm:"column:raw_fee"`
+		Succeeded    *bool     `gorm:"column:succeeded"`
+		Position     uint64    `gorm:"column:inclusion_position"`
 	}
 	if err := orphan.db.Raw(`
 		SELECT transaction.blockchain_id, transaction.tx_hash,
 		       transaction.sender_address, transaction.recipient_address,
 		       transaction.fee::text AS fee, transaction.raw_fee,
-		       transaction.succeeded, transaction.inclusion_position,
-		       event.event_key, event.tx_id, event.event_kind, event.event_time
+		       transaction.succeeded, transaction.inclusion_position
 		  FROM chain_transactions transaction
-		  JOIN chain_events event ON event.chain_transaction_id = transaction.id
 		 WHERE transaction.id = ?
-		 ORDER BY event.created_at
-		 LIMIT 1
 	`, orphan.transactionID).Scan(&row).Error; err != nil {
 		t.Fatalf("read the orphaned transaction's identity: %v", err)
 	}
-	if row.TxHash == "" || row.EventKey == "" {
+	var eventRows []struct {
+		ID        uuid.UUID `gorm:"column:id"`
+		EventKey  string    `gorm:"column:event_key"`
+		TxID      string    `gorm:"column:tx_id"`
+		EventKind string    `gorm:"column:event_kind"`
+	}
+	// Every event: a re-decode yields the transfer and the fee alike.
+	if err := orphan.db.Raw(`
+		SELECT id, event_key, tx_id, event_kind FROM chain_events
+		 WHERE chain_transaction_id = ? ORDER BY created_at, event_key
+	`, orphan.transactionID).Scan(&eventRows).Error; err != nil {
+		t.Fatalf("read the orphaned transaction's events: %v", err)
+	}
+	if row.TxHash == "" || len(eventRows) == 0 {
 		t.Fatalf("the orphaned transaction has no event to reappear with: %+v", row)
 	}
 
-	var effectRows []struct {
-		EffectKey    string    `gorm:"column:effect_key"`
-		EffectIndex  int       `gorm:"column:effect_index"`
-		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-		Address      string    `gorm:"column:address"`
-		Amount       string    `gorm:"column:amount"`
-		RawAmount    string    `gorm:"column:raw_amount"`
-		Kind         string    `gorm:"column:kind"`
-	}
-	if err := orphan.db.Raw(`
-		SELECT effect.effect_key, effect.effect_index, effect.chain_asset_id,
-		       effect.address, effect.amount::text AS amount, effect.raw_amount,
-		       effect.kind
-		  FROM chain_effects effect
-		  JOIN chain_events event ON event.id = effect.event_id
-		 WHERE event.chain_transaction_id = ? AND event.event_key = ?
-		 ORDER BY effect.effect_index
-	`, orphan.transactionID, row.EventKey).Scan(&effectRows).Error; err != nil {
-		t.Fatalf("read the orphaned transaction's effects: %v", err)
-	}
-
-	effects := make([]scan.Effect, 0, len(effectRows))
-	for _, effect := range effectRows {
-		amount, err := ledger.ParseExactAmount(effect.Amount)
-		if err != nil {
-			t.Fatalf("parse effect amount %q: %v", effect.Amount, err)
+	events := make([]scan.Event, 0, len(eventRows))
+	for _, event := range eventRows {
+		var effectRows []struct {
+			EffectKey    string    `gorm:"column:effect_key"`
+			EffectIndex  int       `gorm:"column:effect_index"`
+			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+			Address      string    `gorm:"column:address"`
+			Amount       string    `gorm:"column:amount"`
+			RawAmount    string    `gorm:"column:raw_amount"`
+			Kind         string    `gorm:"column:kind"`
 		}
-		effects = append(effects, scan.Effect{
-			EffectKey: effect.EffectKey, EffectIndex: effect.EffectIndex,
-			ChainAssetID: effect.ChainAssetID, Address: effect.Address,
-			Amount: amount, RawAmount: effect.RawAmount,
-			Kind: models.ChainEffectKind(effect.Kind),
+		if err := orphan.db.Raw(`
+			SELECT effect_key, effect_index, chain_asset_id, address, amount::text AS amount, raw_amount, kind
+			  FROM chain_effects WHERE event_id = ? ORDER BY effect_index
+		`, event.ID).Scan(&effectRows).Error; err != nil {
+			t.Fatalf("read the orphaned transaction's effects: %v", err)
+		}
+		effects := make([]scan.Effect, 0, len(effectRows))
+		for _, effect := range effectRows {
+			amount, err := ledger.ParseExactAmount(effect.Amount)
+			if err != nil {
+				t.Fatalf("parse effect amount %q: %v", effect.Amount, err)
+			}
+			effects = append(effects, scan.Effect{
+				EffectKey: effect.EffectKey, EffectIndex: effect.EffectIndex,
+				ChainAssetID: effect.ChainAssetID, Address: effect.Address,
+				Amount: amount, RawAmount: effect.RawAmount,
+				Kind: models.ChainEffectKind(effect.Kind),
+			})
+		}
+		events = append(events, scan.Event{
+			EventKey: event.EventKey, TxID: event.TxID, EventKind: event.EventKind, Effects: effects,
 		})
 	}
 
@@ -265,11 +270,7 @@ func decodedTransactionFromDatabase(
 	return scan.DecodedTransaction{
 		TxHash: row.TxHash, SenderAddress: derefOrEmpty(row.Sender),
 		RecipientAddress: row.Recipient, Succeeded: succeeded,
-		Fee: fee, RawFee: row.RawFee,
-		Events: []scan.Event{{
-			EventKey: row.EventKey, TxID: row.TxID,
-			EventKind: row.EventKind, Effects: effects,
-		}},
+		Fee: fee, RawFee: row.RawFee, Events: events,
 	}, row.BlockchainID, row.Position
 }
 
@@ -293,4 +294,15 @@ func parentHashOf(
 		t.Fatalf("read the ancestor hash at %d: %v", position, err)
 	}
 	return hash
+}
+
+// The revision the runtime decodes with: the latest it adopted.
+func latestAllowlistRevision(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) int64 {
+	t.Helper()
+	var revision int64
+	if err := db.Raw(`SELECT max(revision) FROM asset_allowlist_revisions WHERE blockchain_id = ?`,
+		blockchainID).Row().Scan(&revision); err != nil {
+		t.Fatalf("read the latest allowlist revision: %v", err)
+	}
+	return revision
 }

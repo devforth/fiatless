@@ -62,6 +62,8 @@ func (n *simulatedNode) TrustLine(context.Context, string, string, string) (Trus
 	return TrustLine{}, errors.New("this lane pays XRP; no trust line is involved")
 }
 
+func (n *simulatedNode) Simulate(context.Context, map[string]any) (string, error) { return "", nil }
+
 func (n *simulatedNode) Submit(_ context.Context, blob string) (SendOutcome, string, error) {
 	fields, ok := n.signer.signed[blob]
 	if !ok {

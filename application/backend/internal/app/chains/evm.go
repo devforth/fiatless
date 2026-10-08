@@ -23,6 +23,8 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/depositrecon"
+	depositreaders "fiatless/internal/depositrecon/readers"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
 	historyevm "fiatless/internal/historybackfill/evm"
@@ -51,15 +53,16 @@ type evmConfig struct {
 	EthereumPassphrase string  `env:"ETHEREUM_WALLET_PASSPHRASE"`
 	EthereumNodeUrl    string  `env:"ETHEREUM_NODE_URL"`
 	EthereumRPS        float64 `env:"ETHEREUM_RPS, default=10"`
-	// Blocks the live scanner reads ahead; unset keeps the schedule's depth.
-	EthereumScannerPrefetchDepth int    `env:"ETHEREUM_SCANNER_PREFETCH_DEPTH"`
+	// Blocks the live scanner reads ahead; unset keeps the schedule's depth. Text, so a value
+	// that is not a number leaves out its own network, not every EVM network.
+	EthereumScannerPrefetchDepth string `env:"ETHEREUM_SCANNER_PREFETCH_DEPTH"`
 	EtherscanAPIKey              string `env:"ETHERSCAN_API_KEY"`
 
 	BSCMnemonic             string  `env:"BSC_WALLET_MNEMONIC"`
 	BSCPassphrase           string  `env:"BSC_WALLET_PASSPHRASE"`
 	BSCNodeUrl              string  `env:"BSC_NODE_URL"`
 	BSCRPS                  float64 `env:"BSC_RPS, default=10"`
-	BSCScannerPrefetchDepth int     `env:"BSC_SCANNER_PREFETCH_DEPTH"`
+	BSCScannerPrefetchDepth string  `env:"BSC_SCANNER_PREFETCH_DEPTH"`
 
 	EtherscanBaseURL string  `env:"ETHERSCAN_BASE_URL, default=https://api.etherscan.io/v2/api"`
 	EtherscanRPS     float64 `env:"ETHERSCAN_RPS, default=2"`
@@ -289,7 +292,9 @@ func (c *evmChain) Tasks() []tasks.Task {
 	out := c.bundle.Tasks()
 	if c.bundle.Ready() {
 		for chainID, manager := range c.registry.GetEVMManagers() {
-			out = append(out, treasuryreaders.EVM(c.deps.DB, manager.GetBlockchainID(), c.canonicalRPC[chainID]))
+			networkID, node := manager.GetBlockchainID(), c.canonicalRPC[chainID]
+			out = append(out, treasuryreaders.EVM(c.deps.DB, networkID, node),
+				depositrecon.Task(c.deps.DB, networkID, depositreaders.EVM(c.deps.DB, networkID, node)))
 		}
 	}
 	if c.withdrawalWorker != nil {
@@ -319,12 +324,13 @@ func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
 func validateCanonicalEVMTasks(
 	networkIDs []uuid.UUID, outbound bool, sweepTasks []string, provided []tasks.Task,
 ) error {
-	expected := make(map[string]struct{}, len(networkIDs)*4+12)
+	expected := make(map[string]struct{}, len(networkIDs)*5+12)
 	for _, networkID := range networkIDs {
 		expected["canonical-evm-live-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-confirmation-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-watchdog-"+networkID.String()] = struct{}{}
 		expected[treasuryreaders.EVMTaskName(networkID)] = struct{}{}
+		expected[depositrecon.TaskName(networkID)] = struct{}{}
 	}
 	expected["canonical-evm-history-backfill"] = struct{}{}
 	if outbound {
@@ -815,6 +821,11 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			c.dropNetwork(chainID, errors.New("no raw node client"))
 			continue
 		}
+		prefetchDepth, err := c.scannerPrefetchDepth(chainID)
+		if err != nil {
+			c.dropNetwork(chainID, err)
+			continue
+		}
 		var history historyevm.Client = historyevm.NoIndexer{}
 		var boundary historyevm.BoundaryBlockClient
 		// node_state never asks an indexer, so it needs no Etherscan key.
@@ -839,7 +850,7 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			Node:             node,
 			History:          history,
 			TerminalVerifier: verifier,
-			PrefetchDepth:    c.scannerPrefetchDepth(chainID),
+			PrefetchDepth:    prefetchDepth,
 			RequireTraces:    c.cfg.Mode == config.ModeMainnet,
 		})
 	}
@@ -884,17 +895,25 @@ func (c *evmChain) canonicalProviderName(chainID int64) string {
 }
 
 // Dynamic chain IDs never collide with the built-ins (IsReservedBuiltinEVMChainID).
-func (c *evmChain) scannerPrefetchDepth(chainID int64) int {
+func (c *evmChain) scannerPrefetchDepth(chainID int64) (int, error) {
 	if dynamic, ok := c.dynamicRuntime[chainID]; ok {
-		return dynamic.prefetchDepth
+		return dynamic.prefetchDepth, nil
 	}
+	name, value := "", ""
 	switch chainID {
 	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
-		return c.cfg.EthereumScannerPrefetchDepth
+		name, value = "ETHEREUM_SCANNER_PREFETCH_DEPTH", c.cfg.EthereumScannerPrefetchDepth
 	case getBSCChainID(models.BSCMainnet), getBSCChainID(models.BSCTestnet):
-		return c.cfg.BSCScannerPrefetchDepth
+		name, value = "BSC_SCANNER_PREFETCH_DEPTH", c.cfg.BSCScannerPrefetchDepth
 	}
-	return 0
+	if value == "" {
+		return 0, nil
+	}
+	depth, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q is not a whole number", name, value)
+	}
+	return depth, nil
 }
 
 func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, error) {

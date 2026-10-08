@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
@@ -624,6 +625,7 @@ func (s *Store) AdvancePlanningPage(
 
 	var page PlanningPage
 	var outcomeErr error
+	var poisoned *planningCandidate
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var session planningSessionRow
 		result := tx.Raw(`
@@ -714,7 +716,9 @@ func (s *Store) AdvancePlanningPage(
 				                 AND effect.chain_asset_id = previous.chain_asset_id
 				                 AND effect.created_at > previous.created_at
 				          )
-				   )`
+				   )
+				   AND ` + quarantine.Filter("deposit.id", "requested.chain_asset_id",
+			quarantine.SweepPlanning, quarantine.SweepItem)
 		args := []any{session.ChainAssetID, session.AllowlistRevision,
 			session.BlockchainID, profile.AddressPattern,
 			session.PlanningCutoffAt,
@@ -737,20 +741,27 @@ func (s *Store) AdvancePlanningPage(
 		if hasMore {
 			candidates = candidates[:pageSize]
 		}
+		planned := make([]uuid.UUID, 0, len(candidates))
 		for _, candidate := range candidates {
 			if err := validatePlanningCandidate(profile, session, candidate); err != nil {
+				poisoned = &candidate
 				return err
 			}
 			status, err := persistPlanningItem(tx, session, candidate)
 			if err != nil {
+				poisoned = &candidate
 				return err
 			}
+			planned = append(planned, candidate.DepositWalletID)
 			page.Scanned++
 			if status == models.EVMSweepItemStatusSkipped {
 				page.Skipped++
 			} else {
 				page.Enrolled++
 			}
+		}
+		if err := quarantine.Clear(tx, quarantine.SweepPlanning, &session.ChainAssetID, planned...); err != nil {
+			return err
 		}
 
 		completed := !hasMore
@@ -790,6 +801,16 @@ func (s *Store) AdvancePlanningPage(
 		page.Cursor, page.Completed = nextCursor, completed
 		return nil
 	})
+	if err != nil && poisoned != nil && !quarantine.Transient(err) {
+		// The page rolled back, so the wallet's failure is recorded on its own; once set aside, pages pass it.
+		asset := lease.ChainAssetID
+		if recordErr := quarantine.Fail(s.db.WithContext(ctx), quarantine.Item{
+			Lane: quarantine.SweepPlanning, ID: poisoned.DepositWalletID,
+			BlockchainID: lease.BlockchainID, ChainAssetID: &asset,
+		}, planningFailureCode(err)); recordErr != nil {
+			return PlanningPage{}, errors.Join(err, recordErr)
+		}
+	}
 	if err != nil {
 		return PlanningPage{}, err
 	}
@@ -797,6 +818,13 @@ func (s *Store) AdvancePlanningPage(
 		return PlanningPage{}, outcomeErr
 	}
 	return page, nil
+}
+
+func planningFailureCode(err error) string {
+	if errors.Is(err, ErrCustodyIdentity) {
+		return "custody_identity_inconsistent"
+	}
+	return quarantine.Code("planning_item_refused", err)
 }
 
 func validatePlanningCandidate(

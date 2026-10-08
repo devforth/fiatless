@@ -526,6 +526,15 @@ func lockNativeObservationItem(
 	return item, nil
 }
 
+// A deposit gap an operator credited is the wallet's money as surely as a decoded deposit, so the sweep moves it.
+// Binds the wallet row, the asset and the position.
+const creditedDepositGaps = `COALESCE((
+		    SELECT sum(gap.delta)
+		      FROM deposit_gap_incidents AS gap
+		      JOIN deposit_wallets AS credited ON credited.id = gap.deposit_wallet_id
+		     WHERE credited.wallet_id = ? AND gap.chain_asset_id = ? AND gap.status = 'credited'
+		       AND gap.position <= ?), 0)`
+
 func loadConfirmedNativeAtomic(
 	tx *gorm.DB,
 	session planningSessionRow,
@@ -539,7 +548,7 @@ func loadConfirmedNativeAtomic(
 	}
 	var raw string
 	result := tx.Raw(`
-		SELECT COALESCE(SUM(effect.amount), 0)::text
+		SELECT (COALESCE(SUM(effect.amount), 0) + `+creditedDepositGaps+`)::text
 		  FROM chain_effects AS effect
 		  JOIN chain_events AS event
 		    ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
@@ -554,7 +563,8 @@ func loadConfirmedNativeAtomic(
 		   AND event.finality IN ('confirmed','finalized')
 		   AND event.block_position <= ?
 		   AND chain_tx.state = 'confirmed'
-	`, session.BlockchainID, session.ChainAssetID, item.WalletID,
+	`, item.WalletID, session.ChainAssetID, referencePosition,
+		session.BlockchainID, session.ChainAssetID, item.WalletID,
 		profile.comparableAddress(item.SourceAddress), referencePosition).Scan(&raw)
 	if result.Error != nil {
 		return nil, fmt.Errorf("load confirmed EVM native balance: %w", result.Error)

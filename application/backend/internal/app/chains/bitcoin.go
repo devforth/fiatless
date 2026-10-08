@@ -18,6 +18,8 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/depositrecon"
+	depositreaders "fiatless/internal/depositrecon/readers"
 	historybitcoin "fiatless/internal/historybackfill/bitcoin"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
@@ -65,6 +67,8 @@ type bitcoinChain struct {
 	withdrawalWorker *bitcoinoutbound.Worker
 	sweepWorker      *bitcoinoutbound.Worker
 	sweepNetwork     bitcoinoutbound.SweepNetwork
+	// The history walk's index, which the deposit reconciliation reads balances from too.
+	esplora *historybitcoin.EsploraDiscovery
 
 	assetRevision int64
 }
@@ -309,12 +313,12 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return err
 	}
 	c.assetRevision = pinned
-	c.readNode = node
+	c.readNode, c.esplora = node, discovery
 	return nil
 }
 
 // Core has no address index, so Esplora finds the blocks; their contents come from the node, never the index.
-func (c *bitcoinChain) historyDiscovery() (historybitcoin.Discovery, error) {
+func (c *bitcoinChain) historyDiscovery() (*historybitcoin.EsploraDiscovery, error) {
 	discovery, err := historybitcoin.NewEsploraDiscovery(c.cfg.HistoryIndexURL, c.cfg.HistoryIndexRPS)
 	if err != nil {
 		return nil, fmt.Errorf("compose Bitcoin history discovery: %w", err)
@@ -500,6 +504,9 @@ func (c *bitcoinChain) Tasks() []tasks.Task {
 	if history := c.bundle.HistoryTask(); history != nil {
 		out = append(out, *history)
 	}
+	if c.esplora != nil {
+		out = append(out, depositrecon.Task(c.deps.DB, networkID, depositreaders.Bitcoin(c.esplora)))
+	}
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
 	}
@@ -523,6 +530,9 @@ func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
 	}
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
+	}
+	if c.ingester != nil && c.esplora != nil {
+		expected = append(expected, depositrecon.TaskName(c.bundle.NetworkID()))
 	}
 	// The lanes name their own loops; restating them here is how one goes missing.
 	if c.withdrawalWorker != nil {

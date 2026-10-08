@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/quarantine"
 
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -23,9 +25,11 @@ type sweepSessionCandidate struct {
 }
 
 type sweepReservationCandidate struct {
-	ItemID       uuid.UUID            `gorm:"column:item_id"`
-	BlockchainID uuid.UUID            `gorm:"column:blockchain_id"`
-	Standard     models.AssetStandard `gorm:"column:standard"`
+	ItemID          uuid.UUID            `gorm:"column:item_id"`
+	BlockchainID    uuid.UUID            `gorm:"column:blockchain_id"`
+	Standard        models.AssetStandard `gorm:"column:standard"`
+	DepositWalletID uuid.UUID            `gorm:"column:deposit_wallet_id"`
+	ChainAssetID    uuid.UUID            `gorm:"column:chain_asset_id"`
 }
 
 // Open = pre-terminal status AND completed_at IS NULL: 'planned' has no successor status.
@@ -155,9 +159,11 @@ func nextReservableSweepItem(
 ) (sweepReservationCandidate, bool, error) {
 	var candidate sweepReservationCandidate
 	result := db.WithContext(ctx).Raw(`
-		SELECT candidate.item_id, candidate.blockchain_id, candidate.standard
+		SELECT candidate.item_id, candidate.blockchain_id, candidate.standard,
+		       candidate.deposit_wallet_id, candidate.chain_asset_id
 		  FROM (
-		      SELECT item.id AS item_id, item.blockchain_id, asset.standard
+		      SELECT item.id AS item_id, item.blockchain_id, asset.standard,
+		             item.deposit_wallet_id, item.chain_asset_id
 		        FROM evm_sweep_items AS item
 		        JOIN evm_sweep_sessions AS session
 		          ON session.id = item.session_id
@@ -288,7 +294,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	// EVM charges every failure, node outages included.
 	observationID, err := w.observeForStandard(ctx, network, candidate)
 	if err != nil {
-		return w.planning.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
+		return w.planning.chargeSweepItemAttempt(ctx, candidate, err)
 	}
 
 	planningContext, cancelPlanning := context.WithTimeout(ctx, w.observationTimeout)
@@ -317,7 +323,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return w.planning.chargeSweepItemAttempt(ctx, candidate.ItemID, err)
+		return w.planning.chargeSweepItemAttempt(ctx, candidate, err)
 	}
 	return nil
 }
@@ -326,18 +332,44 @@ const evmSweepReservationSalt = "evm-sweep-reservation:1"
 
 const sweepItemMaxAttemptsReason = "reservation_attempts_exhausted"
 
-// The last attempt skips the item so its session can close: churn, not loss, since the next round re-enrols the wallet.
+// The last attempt skips the item so its session can close; the next round re-enrols the wallet unless the
+// same failure set it aside for an operator.
 func (s *Store) chargeSweepItemAttempt(
 	ctx context.Context,
-	itemID uuid.UUID,
+	candidate sweepReservationCandidate,
 	cause error,
 ) error {
-	if recordErr := s.chargeItemAttempt(
-		ctx, itemID, sweepItemFailureCode(cause),
-	); recordErr != nil {
+	failureCode, setAsideCode := sweepItemFailureCode(cause), ""
+	if sweepItemSpecific(ctx, cause) {
+		setAsideCode = quarantine.Code(failureCode, cause)
+	}
+	if recordErr := s.chargeItemAttempt(ctx, candidate, failureCode, setAsideCode); recordErr != nil {
 		return errors.Join(cause, recordErr)
 	}
 	return cause
+}
+
+// Back-pressure, the node or the policy fail every wallet alike and never count; EVM charges outages, but a revert is an answer.
+func sweepItemSpecific(ctx context.Context, err error) bool {
+	var nativeObservation *NativeObservationRPCError
+	var tokenObservation *ERC20ObservationRPCError
+	var nativePlanning *NativePlanningRPCError
+	var tokenPlanning *ERC20PlanningRPCError
+	var answer gethrpc.Error
+	unanswered := (errors.As(err, &nativeObservation) || errors.As(err, &tokenObservation) ||
+		errors.As(err, &nativePlanning) || errors.As(err, &tokenPlanning)) &&
+		!(errors.As(err, &answer) && strings.Contains(strings.ToLower(answer.Error()), "execution reverted"))
+	for _, shared := range []error{
+		ErrPolicyDrift, ErrPolicyUnavailable,
+		ErrNativeObservationNode, ErrERC20ObservationNode, ErrNativePlanNode, ErrERC20PlanNode,
+		ErrTronObservationNode, ErrTronPlanningNode, ErrTronTRC20PlanNode,
+		ErrSolanaObservationNode, ErrSolanaPlanningNode, ErrSolanaSPLPlanNode, ErrXRPLObservationNode,
+	} {
+		if errors.Is(err, shared) {
+			return false
+		}
+	}
+	return !unanswered && !sweepBackPressure(ctx, err) && !quarantine.Transient(err)
 }
 
 func sweepItemFailureCode(err error) string {
@@ -366,9 +398,11 @@ func sweepItemFailureCode(err error) string {
 // status = 'queued' is the fence: an item reserved meanwhile affects zero rows.
 func (s *Store) chargeItemAttempt(
 	ctx context.Context,
-	itemID uuid.UUID,
+	candidate sweepReservationCandidate,
 	failureCode string,
+	setAsideCode string,
 ) error {
+	itemID := candidate.ItemID
 	if s == nil || s.db == nil || ctx == nil || itemID == uuid.Nil ||
 		strings.TrimSpace(failureCode) == "" {
 		return errors.New("invalid EVM sweep item attempt charge")
@@ -390,6 +424,14 @@ func (s *Store) chargeItemAttempt(
 		`, failureCode, itemID).Scan(&charged)
 		if result.Error != nil {
 			return fmt.Errorf("charge EVM sweep item attempt: %w", result.Error)
+		}
+		if result.RowsAffected == 1 && setAsideCode != "" {
+			if err := quarantine.Fail(tx, quarantine.Item{
+				Lane: quarantine.SweepItem, ID: candidate.DepositWalletID,
+				BlockchainID: candidate.BlockchainID, ChainAssetID: &candidate.ChainAssetID,
+			}, setAsideCode); err != nil {
+				return err
+			}
 		}
 		if result.RowsAffected != 1 || charged.AttemptCount < charged.MaxAttempts {
 			return nil

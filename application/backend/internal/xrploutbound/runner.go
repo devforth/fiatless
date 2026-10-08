@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fiatless/internal/applog"
 	"fiatless/internal/outbound"
+	"fiatless/internal/treasurycustody"
 	"fmt"
 	"strings"
 	"time"
@@ -14,8 +15,13 @@ import (
 
 type Node interface {
 	ReserveReader
+	// The engine result of the node's dry run of an unsigned payment; "" where the node has no simulate.
+	Simulate(ctx context.Context, payment map[string]any) (string, error)
 	Submit(ctx context.Context, blob string) (SendOutcome, string, error)
 }
+
+// Both lines carry the issuer's NoRipple, so the payment cannot ripple through it: signed, it lands tecPATH_DRY.
+const RefusalNoRipple = "issuer_blocks_rippling"
 
 type WorkerConfig struct {
 	Owner         string
@@ -70,16 +76,20 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		// Unclaimed: a claim spends an attempt, and an unanswered read is not a delivery.
 		return fmt.Errorf("read the XRPL treasury: %w", err)
 	}
+	var unread error
 	if !unfunded {
 		read, err := observeIssuedCustody(ctx, w.store, w.node, w.signer.Address(), w.config.NetworkIDs)
 		if err != nil {
 			// Custody alone: it holds back no payout.
 			applog.L().Warn("XRPL treasury custody read failed; payouts continue", "error", err)
 		}
-		if err := w.observeTreasuryLines(ctx, read); err != nil {
-			return err
-		}
+		// One currency's line or issuer that cannot be read holds back no other payout.
+		unread = w.observeTreasuryLines(ctx, read)
 	}
+	return errors.Join(unread, w.processFundable(ctx, account, unfunded))
+}
+
+func (w *Worker) processFundable(ctx context.Context, account AccountState, unfunded bool) error {
 	execution, err := w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
 		w.config.LeaseDuration, w.config.FeeDrops, unfunded)
 	if errors.Is(err, ErrNoWork) {
@@ -89,14 +99,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
-	// Refresh every cycle: a stale line the issuer has since frozen burns the fee. An unfunded account has none.
+	// An unfunded account holds no line and pays nothing the node could run.
 	if !unfunded {
-		if err := w.observeIssued(ctx, *execution); err != nil {
-			// No account holds no line: an answer, so it spends the attempt; a read that failed is back-pressure.
-			if errors.Is(err, ErrAccountNotFound) {
-				return errors.Join(err, w.release(ctx, execution.Lease, "trust_line_account_not_found"))
-			}
-			return errors.Join(err, w.deferClaim(ctx, execution.Lease, "trust_line_unavailable"))
+		if passed, err := w.checkPayment(ctx, *execution); !passed {
+			return err
 		}
 	}
 
@@ -136,29 +142,94 @@ func (w *Worker) observeTreasuryLines(ctx context.Context, read map[uuid.UUID]bo
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, asset := range due {
 		if asset.Issuer == w.signer.Address() || read[asset.ChainAssetID] {
 			continue
 		}
 		if _, err := observeLine(ctx, w.store, w.node, asset.BlockchainID, asset.ChainAssetID,
 			w.signer.Address(), asset.Currency, asset.Issuer); err != nil {
-			return err
+			failed = append(failed, err)
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
-func (w *Worker) observeIssued(ctx context.Context, execution Execution) error {
-	if !execution.IsIssued() {
-		return nil
+// Fresh lines, then the state's own refusals, then the node's dry run: false means the claim is done.
+func (w *Worker) checkPayment(ctx context.Context, execution Execution) (bool, error) {
+	lines, err := w.observeIssued(ctx, execution)
+	if err != nil {
+		// No account holds no line: an answer, so it spends the attempt; a read that failed is back-pressure.
+		if errors.Is(err, ErrAccountNotFound) {
+			return false, errors.Join(err, w.release(ctx, execution.Lease, "trust_line_account_not_found"))
+		}
+		return false, errors.Join(err, w.deferClaim(ctx, execution.Lease, "trust_line_unavailable"))
 	}
-	for _, address := range []string{execution.SourceAddress, execution.DestinationAddress} {
-		if _, err := observeLine(ctx, w.store, w.node, execution.Lease.BlockchainID, execution.Lease.ChainAssetID,
-			address, execution.IssuedCurrency, execution.IssuedIssuer); err != nil {
-			return err
+	// A refusal the state names is signing's, under the sequence lock and by that name.
+	db := w.store.db.WithContext(ctx)
+	if checkIssuedPayment(db, execution, w.config.FeeDrops) != nil ||
+		checkReserve(db, execution, w.config.FeeDrops) != nil {
+		return true, nil
+	}
+	if len(lines) == 2 && lines[0].IssuerNoRipple && lines[1].IssuerNoRipple {
+		return false, errors.Join(w.markRefused(ctx, execution, true), w.store.FailUnsignedClaim(ctx, execution.Lease,
+			RefusalNoRipple, "the issuer set NoRipple on both the treasury's and the destination's trust line, "+
+				"so the payment cannot pass through it"))
+	}
+	passed, err := w.simulate(ctx, execution)
+	if passed {
+		if err := w.markRefused(ctx, execution, false); err != nil {
+			applog.L().Warn("the XRPL asset's cleared refusal was not recorded; payouts continue", "error", err)
 		}
 	}
-	return nil
+	return passed, err
+}
+
+func (w *Worker) markRefused(ctx context.Context, execution Execution, refused bool) error {
+	return treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+		execution.Lease.ChainAssetID, refused)
+}
+
+func (w *Worker) observeIssued(ctx context.Context, execution Execution) ([]TrustLine, error) {
+	if !execution.IsIssued() {
+		return nil, nil
+	}
+	lines := make([]TrustLine, 0, 2)
+	for _, address := range []string{execution.SourceAddress, execution.DestinationAddress} {
+		line, err := observeLine(ctx, w.store, w.node, execution.Lease.BlockchainID, execution.Lease.ChainAssetID,
+			address, execution.IssuedCurrency, execution.IssuedIssuer)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
+	}
+	return lines, nil
+}
+
+// A payment the node would include and fail burns its fee for nothing, so it fails unsigned instead.
+func (w *Worker) simulate(ctx context.Context, execution Execution) (bool, error) {
+	payment := withdrawalPayment(execution, w.config.FeeDrops, 0, 0)
+	// The node fills the sequence, and no ledger bounds a dry run.
+	delete(payment, "Sequence")
+	delete(payment, "LastLedgerSequence")
+	result, err := w.node.Simulate(ctx, payment)
+	switch {
+	case err != nil:
+		return false, errors.Join(fmt.Errorf("simulate the XRPL payment: %w", err),
+			w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+	case result == "", result == "tesSUCCESS":
+		return true, nil
+	// Not now: a retry, a local refusal such as the fee under load, or a sequence the open ledger moved past.
+	case strings.HasPrefix(result, "ter"), strings.HasPrefix(result, "tel"), result == "tefPAST_SEQ":
+		return false, errors.Join(fmt.Errorf("XRPL simulate answered %s; the payout waits", result),
+			w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, "rpc_estimate_failed"))
+	case result == "tecUNFUNDED_PAYMENT":
+		// A spend since the gate's reading took the XRP: a wait for funds, as the fence names it.
+		return false, w.release(ctx, execution.Lease, reserveHeldBackCode)
+	}
+	code, message, err := treasurycustody.NodeRefusal(ctx, w.store.db, execution.Lease.WithdrawalID,
+		execution.Lease.BlockchainID, execution.Lease.ChainAssetID, "XRPL simulate answered "+result)
+	return false, errors.Join(err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
 }
 
 func observeLine(

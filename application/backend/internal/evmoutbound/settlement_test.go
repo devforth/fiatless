@@ -100,7 +100,6 @@ func TestProcessNextCanonicalWithdrawalEvidenceConflictRollsBack(t *testing.T) {
 		includeFee      bool
 		sender          string
 	}{
-		{name: "missing transfer", includeTransfer: false, includeFee: true, sender: testSignerAddress},
 		{name: "missing fee", includeTransfer: true, includeFee: false, sender: testSignerAddress},
 		{name: "wrong signer", includeTransfer: true, includeFee: true, sender: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 	}

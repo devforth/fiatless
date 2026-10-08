@@ -40,6 +40,11 @@ func (p *Processor) settleChangedOutcome(
 	if result.RowsAffected != 1 {
 		return errors.New("the re-included payout changed concurrently")
 	}
+	if succeeded {
+		if err := outbound.RaiseTransferShortfall(tx, reorgCase.WithdrawalID, reorgCase.ChainTransactionID); err != nil {
+			return err
+		}
+	}
 
 	var roots []models.ProjectAssetPosting
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).

@@ -57,6 +57,8 @@ func (n *reserveNode) Submit(context.Context, string) (SendOutcome, string, erro
 	return SendAccepted, "rippled-1", nil
 }
 
+func (n *reserveNode) Simulate(context.Context, map[string]any) (string, error) { return "", nil }
+
 // Runs the lane as the role it has in production; the fixture was seeded as the owner.
 func (f *fixture) asRuntime(t *testing.T, node Node, run func(store *Store, worker *Worker)) {
 	t.Helper()

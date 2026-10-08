@@ -16,6 +16,8 @@ import (
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/depositrecon"
+	depositreaders "fiatless/internal/depositrecon/readers"
 	"fiatless/internal/evmsweep"
 	historytron "fiatless/internal/historybackfill/tron"
 	"fiatless/internal/models"
@@ -73,6 +75,8 @@ type tronChain struct {
 	withdrawalWorker *tronoutbound.Worker
 	sweepWorker      *evmsweep.TronSweepWorker
 	custody          *treasuryreaders.Tron
+	// The custody reader's solidity node, which the deposit reconciliation reads through too.
+	solidity *treasuryreaders.TronSolidity
 
 	sweepAssetKeys []string
 
@@ -80,6 +84,14 @@ type tronChain struct {
 }
 
 func (c *tronChain) Name() string { return "Tron" }
+
+// Composition closes a chain it leaves out, so retrying it holds no connection between attempts.
+func (c *tronChain) Close() error {
+	if c.grpcClient == nil {
+		return nil
+	}
+	return c.grpcClient.Close()
+}
 
 func (c *tronChain) Config() any { return &c.cfg }
 
@@ -174,14 +186,19 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron sweep worker: %w", err)
 	}
-	custody, err := c.buildCustodyReader(bundle.NetworkID())
+	solidity, err := treasuryreaders.DialTronSolidity(
+		c.solidityNodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient())
+	if err != nil {
+		return fmt.Errorf("compose the Tron treasury custody reader: %w", err)
+	}
+	custody, err := treasuryreaders.NewTron(c.deps.DB, bundle.NetworkID(), solidity)
 	if err != nil {
 		return fmt.Errorf("compose the Tron treasury custody reader: %w", err)
 	}
 	c.bundle = bundle
 	c.withdrawalWorker = worker
 	c.sweepWorker = sweeper
-	c.custody = custody
+	c.custody, c.solidity = custody, solidity
 
 	revisionAfter, err := newestActivatedAllowlistRevision(ctx, c.deps.DB, bundle.NetworkID())
 	if err != nil {
@@ -310,15 +327,6 @@ type tronOutboundNode struct {
 	*evmsweep.TronSweepNode
 }
 
-func (c *tronChain) buildCustodyReader(networkID uuid.UUID) (*treasuryreaders.Tron, error) {
-	node, err := treasuryreaders.DialTronSolidity(
-		c.solidityNodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient())
-	if err != nil {
-		return nil, err
-	}
-	return treasuryreaders.NewTron(c.deps.DB, networkID, node)
-}
-
 func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 	if !c.cfg.Canonical.Enabled {
 		return nil
@@ -327,7 +335,7 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical Tron runtime is not provisioned")
 	}
 	expected := append(canonicalScannerTasks("tron", c.bundle.NetworkID().String()),
-		treasuryreaders.TronTaskName(c.bundle.NetworkID()))
+		treasuryreaders.TronTaskName(c.bundle.NetworkID()), depositrecon.TaskName(c.bundle.NetworkID()))
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}
@@ -417,7 +425,8 @@ func (c *tronChain) Tasks() []tasks.Task {
 	}
 	out := c.bundle.Tasks()
 	if c.custody != nil {
-		out = append(out, c.custody.Task())
+		out = append(out, c.custody.Task(),
+			depositrecon.Task(c.deps.DB, c.bundle.NetworkID(), depositreaders.Tron(c.solidity)))
 	}
 	if c.withdrawalWorker != nil {
 		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)

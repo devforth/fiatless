@@ -773,6 +773,9 @@ func observeSolanaInclusion(
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, solanaSourcePubkey,
 		feeDisplay, strconv.FormatInt(feeLamports, 10), policyID, version, required, required)
+	if succeeded {
+		testutil.RecordPayoutTransfer(t, fixture.db, txID)
+	}
 
 	eventID := uuid.New()
 	mustExec(t, fixture.db, `
@@ -986,14 +989,14 @@ func observeXRPLInclusion(
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
+			inclusion_block_hash, state, succeeded, sender_address, recipient_address, fee, raw_fee,
 			effective_policy_id, effective_policy_version, confirmation_mode,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', ?, ?, ?::numeric, ?,
+		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', ?, ?, ?, ?::numeric, ?,
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
-		txID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, xrplTreasuryAddress,
+		txID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, xrplTreasuryAddress, xrplDestinationAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
 
 	mustExec(t, fixture.db, `
@@ -1005,6 +1008,9 @@ func observeXRPLInclusion(
 			'finalized', 1, now(), now(), now())`,
 		uuid.New(), fixture.blockchainID, blockID, blockHash, txID,
 		"xrpl:"+txHash+":payment", txHash)
+	if succeeded {
+		testutil.RecordPayoutTransfer(t, fixture.db, txID)
+	}
 	return txID
 }
 

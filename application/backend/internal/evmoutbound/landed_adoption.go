@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/quarantine"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -35,14 +37,16 @@ func (s *Store) AdoptLandedWithdrawal(
 		return uuid.Nil, ErrInvalidReconciliationWork
 	}
 	var adopted uuid.UUID
+	var poisoned *quarantine.Item
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		caseID, found, err := findLandedWithdrawalCase(tx, allowed)
+		caseID, blockchainID, found, err := findLandedWithdrawalCase(tx, allowed)
 		if err != nil {
 			return err
 		}
 		if !found {
 			return ErrNothingLanded
 		}
+		poisoned = &quarantine.Item{Lane: quarantine.Reconciliation, ID: caseID, BlockchainID: blockchainID}
 		state, err := lockObservedReconciliationState(tx, caseID)
 		if err != nil {
 			return err
@@ -80,8 +84,9 @@ func (s *Store) AdoptLandedWithdrawal(
 			return ErrNothingLanded
 		}
 		adopted = state.evidence.WithdrawalID
-		return nil
+		return quarantine.Clear(tx, quarantine.Reconciliation, nil, caseID)
 	})
+	err = failReconciliationCase(s.db.WithContext(ctx), poisoned, "landed_adoption_refused", err)
 	if errors.Is(err, ErrNothingLanded) {
 		return uuid.Nil, ErrNothingLanded
 	}
@@ -93,12 +98,13 @@ func (s *Store) AdoptLandedWithdrawal(
 
 // "Landed" is settlement's own test: the exact intent hash, in any state but reverted. Driven by the payout and its
 // allocation, so a case closed by hand before the bytes landed does not strand it.
-func findLandedWithdrawalCase(tx *gorm.DB, networkIDs []uuid.UUID) (uuid.UUID, bool, error) {
+func findLandedWithdrawalCase(tx *gorm.DB, networkIDs []uuid.UUID) (uuid.UUID, uuid.UUID, bool, error) {
 	var row struct {
-		CaseID uuid.UUID `gorm:"column:case_id"`
+		CaseID       uuid.UUID `gorm:"column:case_id"`
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 	}
 	result := tx.Raw(`
-		SELECT reconciliation.id AS case_id
+		SELECT reconciliation.id AS case_id, reconciliation.blockchain_id
 		  FROM withdrawals AS withdrawal
 		  JOIN signed_transaction_intents AS intent
 		    ON intent.withdrawal_id = withdrawal.id
@@ -116,6 +122,7 @@ func findLandedWithdrawalCase(tx *gorm.DB, networkIDs []uuid.UUID) (uuid.UUID, b
 		   AND withdrawal.status = 'signing'
 		   AND allocation.status = 'reconciliation_required'
 		   AND COALESCE(reconciliation.attention_reason_code, '') NOT IN ?
+		   AND `+quarantine.Filter("reconciliation.id", "", quarantine.Reconciliation)+`
 		   AND (
 		       (reconciliation.status IN ('pending', 'retry')
 		        AND reconciliation.next_attempt_at <= clock_timestamp()
@@ -134,9 +141,9 @@ func findLandedWithdrawalCase(tx *gorm.DB, networkIDs []uuid.UUID) (uuid.UUID, b
 		 FOR UPDATE OF reconciliation SKIP LOCKED
 	`, networkIDs, unadoptableAttentionCodes).Scan(&row)
 	if result.Error != nil {
-		return uuid.Nil, false, fmt.Errorf("find a landed EVM withdrawal: %w", result.Error)
+		return uuid.Nil, uuid.Nil, false, fmt.Errorf("find a landed EVM withdrawal: %w", result.Error)
 	}
-	return row.CaseID, result.RowsAffected == 1 && row.CaseID != uuid.Nil, nil
+	return row.CaseID, row.BlockchainID, result.RowsAffected == 1 && row.CaseID != uuid.Nil, nil
 }
 
 func resolveEscalatedLandedCase(

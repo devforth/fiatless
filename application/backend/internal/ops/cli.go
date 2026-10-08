@@ -44,6 +44,18 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
+  settle-payout
+               Rule what a payout's transaction did when the chain shows its
+               transfer short or unclear: one whose settlement is refused, or a
+               failed payout's that a reorg brought back. It then settles on its
+               next cycle: delivered posts the principal and the fee, failed
+               releases the principal and posts the fee. The database refuses a
+               payout the chain settles by itself.
+               -withdrawal <uuid>   the refused withdrawal
+               -as <outcome>        delivered | failed
+               -operator <name>     who is accountable
+               -reason <text>       what the chain shows, and why it decides
+
   admit-asset  Publish an allowlist revision containing a token. The token is
                admitted INERT: decodable, but nothing may move it yet.
                -chain <uuid>        blockchain id
@@ -108,6 +120,8 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runResolveCase(ctx, db, output, args[1:])
 	case "supersede-reorg-case":
 		return runSupersedeReorgCase(ctx, db, output, args[1:])
+	case "settle-payout":
+		return runSettlePayout(ctx, db, output, args[1:])
 	case "admit-asset":
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
@@ -258,6 +272,36 @@ has no such proof and stays with an operator. A settled payout whose
 transaction came back with the other outcome keeps the status and charges it
 settled with, so the chain disagrees with it: reconcile it by hand.
 `, result.CaseID, result.BlockchainID, result.WithdrawalID, result.TxHash, result.AuditEventID)
+	return nil
+}
+
+func runSettlePayout(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("settle-payout", flag.ContinueOnError)
+	set.SetOutput(output)
+	withdrawal := set.String("withdrawal", "", "the refused withdrawal's id")
+	outcome := set.String("as", "", "delivered | failed")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what the chain shows, and why it decides")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*withdrawal)
+	if err != nil {
+		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
+	}
+	ruled, err := RuleSettlement(ctx, db, RuleSettlementRequest{
+		WithdrawalID: id, Outcome: *outcome, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `ruled payout %s %s (chain %s)
+  transaction: %s
+  transfer:    %s
+  audit event: %s
+
+The payout's lane, or its reorg case, settles it on its next cycle, as ruled.
+`, ruled.WithdrawalID, ruled.Outcome, ruled.BlockchainID, ruled.TxHash, ruled.Movement, ruled.AuditEventID)
 	return nil
 }
 

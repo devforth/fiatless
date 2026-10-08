@@ -71,7 +71,6 @@ func AssociatedTokenAccount(owner, mint string) (string, error) {
 	return address.String(), nil
 }
 
-// Token accounts are re-derived, not trusted: an SPL instruction names accounts, not owners.
 func (s *KeySigner) Sign(plan TransferPlan) (string, string, error) {
 	if s == nil || len(s.key) == 0 {
 		return "", "", ErrInvalidSigner
@@ -81,26 +80,9 @@ func (s *KeySigner) Sign(plan TransferPlan) (string, string, error) {
 			"%w: the plan pays from %q but this signer holds %q",
 			ErrInvalidSigner, plan.From, s.address)
 	}
-	if plan.Amount == 0 {
-		return "", "", fmt.Errorf("%w: a positive amount is required", ErrInvalidSigner)
-	}
-	to, err := solana.PublicKeyFromBase58(plan.To)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: unusable destination %q: %v",
-			ErrInvalidSigner, plan.To, err)
-	}
-	blockhash, err := solana.HashFromBase58(plan.Blockhash)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: unusable blockhash: %v", ErrInvalidSigner, err)
-	}
-	instructions, err := s.instructions(plan, to)
+	transaction, err := transferTransaction(plan)
 	if err != nil {
 		return "", "", err
-	}
-	transaction, err := solana.NewTransaction(
-		instructions, blockhash, solana.TransactionPayer(s.key.PublicKey()))
-	if err != nil {
-		return "", "", fmt.Errorf("build the Solana transfer: %w", err)
 	}
 	signatures, err := transaction.Sign(func(solana.PublicKey) *solana.PrivateKey {
 		return &s.key
@@ -119,22 +101,60 @@ func (s *KeySigner) Sign(plan TransferPlan) (string, string, error) {
 	return base64.StdEncoding.EncodeToString(raw), signatures[0].String(), nil
 }
 
-func (s *KeySigner) instructions(plan TransferPlan, to solana.PublicKey) (
+// The transfer the node runs dry: unsigned, its signature slot zero, as simulation without sigVerify takes it.
+func UnsignedTransfer(plan TransferPlan) ([]byte, error) {
+	transaction, err := transferTransaction(plan)
+	if err != nil {
+		return nil, err
+	}
+	return transaction.MarshalBinary()
+}
+
+// Token accounts are re-derived, not trusted: an SPL instruction names accounts, not owners.
+func transferTransaction(plan TransferPlan) (*solana.Transaction, error) {
+	if plan.Amount == 0 {
+		return nil, fmt.Errorf("%w: a positive amount is required", ErrInvalidSigner)
+	}
+	from, err := solana.PublicKeyFromBase58(plan.From)
+	if err != nil {
+		return nil, fmt.Errorf("%w: unusable source %q: %v", ErrInvalidSigner, plan.From, err)
+	}
+	to, err := solana.PublicKeyFromBase58(plan.To)
+	if err != nil {
+		return nil, fmt.Errorf("%w: unusable destination %q: %v",
+			ErrInvalidSigner, plan.To, err)
+	}
+	blockhash, err := solana.HashFromBase58(plan.Blockhash)
+	if err != nil {
+		return nil, fmt.Errorf("%w: unusable blockhash: %v", ErrInvalidSigner, err)
+	}
+	instructions, err := transferInstructions(plan, from, to)
+	if err != nil {
+		return nil, err
+	}
+	transaction, err := solana.NewTransaction(instructions, blockhash, solana.TransactionPayer(from))
+	if err != nil {
+		return nil, fmt.Errorf("build the Solana transfer: %w", err)
+	}
+	return transaction, nil
+}
+
+func transferInstructions(plan TransferPlan, from, to solana.PublicKey) (
 	[]solana.Instruction, error,
 ) {
 	if plan.Mint == "" {
 		return []solana.Instruction{system.NewTransferInstruction(
-			plan.Amount, s.key.PublicKey(), to).Build()}, nil
+			plan.Amount, from, to).Build()}, nil
 	}
 	mint, err := solana.PublicKeyFromBase58(plan.Mint)
 	if err != nil {
 		return nil, fmt.Errorf("%w: unusable mint %q: %v", ErrInvalidSigner, plan.Mint, err)
 	}
-	source, err := s.tokenAccount(plan.From, plan.Mint, plan.SourceTokenAccount)
+	source, err := tokenAccount(plan.From, plan.Mint, plan.SourceTokenAccount)
 	if err != nil {
 		return nil, err
 	}
-	destination, err := s.tokenAccount(plan.To, plan.Mint, plan.DestinationTokenAccount)
+	destination, err := tokenAccount(plan.To, plan.Mint, plan.DestinationTokenAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -143,17 +163,15 @@ func (s *KeySigner) instructions(plan TransferPlan, to solana.PublicKey) (
 	if plan.CreateDestinationAccount {
 		// Idempotent: an account created meanwhile is a no-op, not a failed transaction.
 		instructions = append(instructions,
-			associatedtokenaccount.NewCreateIdempotentInstruction(
-				s.key.PublicKey(), to, mint).Build())
+			associatedtokenaccount.NewCreateIdempotentInstruction(from, to, mint).Build())
 	}
 	// TransferChecked: the cluster refuses a transfer whose decimals disagree with the mint.
 	instructions = append(instructions, token.NewTransferCheckedInstruction(
-		plan.Amount, plan.Decimals, source, mint, destination,
-		s.key.PublicKey(), nil).Build())
+		plan.Amount, plan.Decimals, source, mint, destination, from, nil).Build())
 	return instructions, nil
 }
 
-func (s *KeySigner) tokenAccount(owner, mint, claimed string) (solana.PublicKey, error) {
+func tokenAccount(owner, mint, claimed string) (solana.PublicKey, error) {
 	derived, err := AssociatedTokenAccount(owner, mint)
 	if err != nil {
 		return solana.PublicKey{}, fmt.Errorf("%w: %v", ErrInvalidSigner, err)

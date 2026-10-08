@@ -86,7 +86,7 @@ func (f *fixture) tronReader(t *testing.T, node *tronNode) *Tron {
 }
 
 // The scanner holds the default pair's window: its later head and a lagging backend's reach past it.
-const tronScanned = 126 + tronBackendLagBlocks
+const tronScanned = 126 + TronBackendLagBlocks
 
 func (f *fixture) runTron(t *testing.T, reader *Tron) error {
 	t.Helper()
@@ -306,7 +306,7 @@ func TestTronDropsAnUnboundTRXReadingAMovementCouldHideIn(t *testing.T) {
 // Named once per start, not on every tick.
 func TestTronNamesTheTRXFallbackOncePerStart(t *testing.T) {
 	f := seedNetwork(t, tronFamily)
-	f.scanThrough(t, 176+tronBackendLagBlocks, nil)
+	f.scanThrough(t, 176+TronBackendLagBlocks, nil)
 	node := tronBalances()
 	node.unbound = errors.New("no balance history")
 	node.heads = []int64{100, 102, 125, 126, 150, 151, 175, 176, 200, 201}
@@ -482,7 +482,7 @@ func TestTronKeepsNoReadingABackendStaleOnBothTicksGave(t *testing.T) {
 			refusal: "answered the balance at block 100 as changed in it"},
 	} {
 		f := seedNetwork(t, tronFamily)
-		f.scanThrough(t, 122+tronBackendLagBlocks, nil)
+		f.scanThrough(t, 122+TronBackendLagBlocks, nil)
 		if tc.payout {
 			f.movement(t, 97, f.native, tronFamily.treasury, "-1")
 			f.movement(t, 97, f.token, tronFamily.treasury, "-1")
@@ -527,7 +527,7 @@ func TestTronKeepsNoReadingStuckHeadsGave(t *testing.T) {
 			refusal: "tron_trx_custody_fallback"},
 	} {
 		f := seedNetwork(t, tronFamily)
-		f.scanThrough(t, 103+tronBackendLagBlocks, nil)
+		f.scanThrough(t, 103+TronBackendLagBlocks, nil)
 		f.movement(t, 110, f.native, tronFamily.treasury, "1")
 		f.movement(t, 110, f.token, tronFamily.treasury, "1")
 		node := tronBalances()
@@ -559,7 +559,7 @@ func TestTronKeepsNoReadingStuckHeadsGave(t *testing.T) {
 // comes from a history that missed the payout at 97.
 func TestTronKeepsNoReadingALaggingBackendGave(t *testing.T) {
 	f := seedNetwork(t, tronFamily)
-	f.scanThrough(t, 176+tronBackendLagBlocks, nil)
+	f.scanThrough(t, 176+TronBackendLagBlocks, nil)
 	f.movement(t, 97, f.native, tronFamily.treasury, "-1")
 	node := tronBalances()
 	node.heads = []int64{100, 102, 125, 126, 150, 151, 175, 176}

@@ -23,7 +23,7 @@ type Node interface {
 	// Spendable sun, frozen excluded; a missing account is zero.
 	AccountBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
 	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
-	// A revert is ErrTransferRefused; any other error is no answer.
+	// A revert, or a return but true with no Transfer logged, is ErrTransferRefused; any other error is no answer.
 	SimulateTRC20Transfer(ctx context.Context, owner, contract string, data []byte) error
 }
 
@@ -174,7 +174,7 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	return err
 }
 
-// A reverting token transfer would burn its fee and pay nothing, so it fails unsigned; false means the claim is done.
+// A refused token transfer would burn its fee and pay nothing, so it fails unsigned; false means the claim is done.
 func (w *Worker) simulateTokenTransfer(ctx context.Context, execution Execution) (bool, error) {
 	if execution.ContractAddress == nil {
 		return true, nil

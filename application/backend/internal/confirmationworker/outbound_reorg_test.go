@@ -282,7 +282,7 @@ func observeTronInclusion(
 		"payer:"+fixture.signer.Address(), fixture.assetID,
 		fixture.signer.Address(), feeDisplay,
 		"-"+strconv.FormatInt(feeSun, 10))
-	testutil.RecordTronTransfer(t, fixture.db, txHash, txID, blockID, blockHash, 42)
+	testutil.RecordPayoutTransfer(t, fixture.db, txID)
 	return txID
 }
 

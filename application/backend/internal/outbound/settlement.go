@@ -8,6 +8,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/quarantine"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -29,6 +30,9 @@ const SettlementRefusedCode = "settlement_refused"
 const RefusedLast = `CASE WHEN withdrawal.last_error = '` + SettlementRefusedCode +
 	`' THEN withdrawal.last_error_at END NULLS FIRST`
 
+// ANDed into every settlement candidate: a payout refused the same way too often waits for an operator.
+var NotQuarantined = quarantine.Filter("withdrawal.id", "", quarantine.Payout)
+
 // Deferred checks run inside the savepoint, or a refusal they raise would roll back the whole transaction at COMMIT.
 func Savepoint(tx *gorm.DB, body func(tx *gorm.DB) error) error {
 	return tx.Transaction(func(tx *gorm.DB) error {
@@ -45,15 +49,26 @@ func SettleOrRecordRefusal(
 ) (refused, err error) {
 	settleErr := Savepoint(tx, settle)
 	if settleErr == nil {
-		return nil, nil
+		return nil, quarantine.Clear(tx, quarantine.Payout, nil, withdrawalID)
 	}
-	recorded := tx.Exec(`
+	var payout struct {
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	}
+	recorded := tx.Raw(`
 		UPDATE withdrawals
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE id = ? AND status IN ('broadcast', 'confirming')
-	`, SettlementRefusedCode, withdrawalID)
+		RETURNING blockchain_id
+	`, SettlementRefusedCode, withdrawalID).Scan(&payout)
 	if recorded.Error != nil {
 		return nil, errors.Join(settleErr, fmt.Errorf("record the refused settlement: %w", recorded.Error))
+	}
+	if payout.BlockchainID != uuid.Nil && !quarantine.Transient(settleErr) {
+		if failErr := quarantine.Fail(tx, quarantine.Item{
+			Lane: quarantine.Payout, ID: withdrawalID, BlockchainID: payout.BlockchainID,
+		}, quarantine.Code(SettlementRefusedCode, settleErr)); failErr != nil {
+			return nil, errors.Join(settleErr, failErr)
+		}
 	}
 	return fmt.Errorf("%w: withdrawal %s: %w", ErrSettlementRefused, withdrawalID, settleErr), nil
 }
@@ -65,15 +80,22 @@ type settlementCandidate struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	FeeText       string    `gorm:"column:fee"`
 	Succeeded     bool      `gorm:"column:succeeded"`
-	// The receipt said success: a failed outcome then moved nothing.
+	// The receipt said success: a failed outcome then moved nothing, or an operator ruled it undelivered.
 	ReceiptSucceeded bool `gorm:"column:receipt_succeeded"`
+	Ruled            bool `gorm:"column:ruled"`
 }
 
-const movedNothingMessage = "the transaction succeeded but moved none of the payout's asset"
+// Why a payout whose receipt succeeded settles failed.
+func UndeliveredMessage(ruled bool) string {
+	if ruled {
+		return "an operator ruled that the transaction did not deliver the payout"
+	}
+	return "the transaction succeeded but moved none of the payout's asset"
+}
 
 // Keyed on the signed intent's hash; Bitcoin's retries share coins, so it settles on its own.
 // `succeeded IS NOT NULL` asks only for a verdict; filtering on it would strand every failed inclusion.
-// The outcome is the schema's: a Tron success that moved nothing failed.
+// The outcome is the schema's: a token call that moved nothing failed, an operator's ruling decides an unclear one.
 func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) error {
 	if s == nil || s.db == nil || ctx == nil || owner == "" {
 		return ErrInvalidStore
@@ -86,7 +108,10 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			       withdrawal.blockchain_id, transaction.id AS transaction_id,
 			       transaction.tx_hash, transaction.fee::text AS fee,
 			       public.withdrawal_transaction_outcome(withdrawal.id, transaction.id) AS succeeded,
-			       transaction.succeeded AS receipt_succeeded
+			       transaction.succeeded AS receipt_succeeded,
+			       EXISTS (SELECT 1 FROM withdrawal_settlement_rulings AS ruling
+			                WHERE ruling.withdrawal_id = withdrawal.id
+			                  AND ruling.chain_transaction_id = transaction.id) AS ruled
 			  FROM withdrawals AS withdrawal
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.withdrawal_id = withdrawal.id
@@ -99,6 +124,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			 WHERE withdrawal.status IN ('broadcast', 'confirming')
 			   AND transaction.succeeded IS NOT NULL
 			   AND transaction.fee IS NOT NULL
+			   AND `+NotQuarantined+`
 			   AND EXISTS (
 			       SELECT 1 FROM withdrawal_reservations AS hold
 			        WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active'
@@ -191,6 +217,49 @@ func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, ch
 	return nil
 }
 
+var ErrShortfallUnnamed = errors.New("a payout's shortfall has no treasury wallet to name it at")
+
+// A token that skims in transit: the principal posts as the treasury paid it, which the schema admits only beside this
+// incident naming what the destination lacks, or on an operator's ruling where no wallet of ours can name it.
+func RaiseTransferShortfall(tx *gorm.DB, withdrawalID, transactionID uuid.UUID) error {
+	var short, named, ruled bool
+	if err := tx.Raw(`
+		SELECT COALESCE(public.withdrawal_transfer_movement(?, ?) = 'short', FALSE),
+		       EXISTS (SELECT 1 FROM treasury_incidents
+		                WHERE chain_transaction_id = ? AND kind = 'transfer_shortfall'),
+		       EXISTS (SELECT 1 FROM withdrawal_settlement_rulings
+		                WHERE withdrawal_id = ? AND chain_transaction_id = ?)`,
+		withdrawalID, transactionID, transactionID, withdrawalID, transactionID).Row().Scan(&short, &named, &ruled); err != nil {
+		return fmt.Errorf("read the payout's movement: %w", err)
+	}
+	if !short || named {
+		return nil
+	}
+	result := tx.Exec(`
+		INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+		SELECT withdrawal.blockchain_id, ?, treasury.id, withdrawal.chain_asset_id,
+		       public.withdrawal_transfer_shortfall(withdrawal.id, ?), 'transfer_shortfall'
+		  FROM withdrawals AS withdrawal
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = withdrawal.blockchain_id
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = withdrawal.blockchain_id
+		  JOIN wallet_meta AS meta ON meta.blockchain_id = withdrawal.blockchain_id
+		  JOIN wallets AS treasury
+		    ON treasury.meta_id = meta.id
+		   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
+		            THEN lower(treasury.address) = lower(signer.main_address)
+		            ELSE treasury.address = signer.main_address END
+		 WHERE withdrawal.id = ?
+		 ORDER BY treasury.index, treasury.id
+		 LIMIT 1`, transactionID, transactionID, withdrawalID)
+	if result.Error != nil {
+		return fmt.Errorf("raise the transfer shortfall: %w", result.Error)
+	}
+	if result.RowsAffected != 1 && !ruled {
+		return ErrShortfallUnnamed
+	}
+	return nil
+}
+
 // Idempotent: (chain_transaction_id, role) is the primary key.
 func LinkWithdrawalProjectRole(
 	tx *gorm.DB, lane string, transactionID, blockchainID uuid.UUID, now time.Time,
@@ -218,7 +287,7 @@ func (s *Store) finishWithdrawal(
 	arguments := []any{now, now, candidate.WithdrawalID}
 	if !candidate.Succeeded {
 		if candidate.ReceiptSucceeded {
-			failureMessage = movedNothingMessage
+			failureMessage = UndeliveredMessage(candidate.Ruled)
 		}
 		statement = `
 			UPDATE withdrawals
@@ -261,6 +330,11 @@ func (s *Store) settleHolds(
 	}
 	if len(holds) == 0 {
 		return ErrStateConflict
+	}
+	if candidate.Succeeded {
+		if err := RaiseTransferShortfall(tx, candidate.WithdrawalID, candidate.TransactionID); err != nil {
+			return err
+		}
 	}
 	for _, hold := range holds {
 		amountText := hold.Amount

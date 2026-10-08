@@ -417,29 +417,3 @@ func TestGasTopUpPricesAccountActivation(t *testing.T) {
 		t.Fatal("the fee policy version was not bumped for the new derivation")
 	}
 }
-
-// A TRC-20 may return false instead of reverting (e.g. a blacklisted holder); such a transfer moves nothing.
-func TestTRC20TransferReturningFalseIsRefused(t *testing.T) {
-	falseWord := make([]byte, 32)
-	if err := requireTronTRC20True([][]byte{falseWord}); err == nil {
-		t.Fatal("a transfer returning false was accepted as viable")
-	}
-
-	trueWord := make([]byte, 32)
-	trueWord[31] = 1
-	if err := requireTronTRC20True([][]byte{trueWord}); err != nil {
-		t.Fatalf("a transfer returning true was refused: %v", err)
-	}
-	// USDT's transfer returns nothing; refusing an empty result would make it unsweepable.
-	for name, result := range map[string][][]byte{
-		"no result at all": nil,
-		"an empty word":    {{}},
-	} {
-		if err := requireTronTRC20True(result); err != nil {
-			t.Fatalf("%s was refused: %v", name, err)
-		}
-	}
-	if err := requireTronTRC20True([][]byte{{0x01}}); err == nil {
-		t.Fatal("a malformed return word was accepted")
-	}
-}

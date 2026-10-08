@@ -315,15 +315,16 @@ func probeERC20Replay(
 	if err != nil {
 		return err
 	}
+	token := common.HexToAddress(existing.plan.TokenContractAddress)
 	callOutput, err := network.node.CallAtCanonicalHash(ctx, ethereum.CallMsg{
 		From:  common.HexToAddress(existing.plan.SourceAddress),
-		To:    addressPointer(common.HexToAddress(existing.plan.TokenContractAddress)),
+		To:    addressPointer(token),
 		Value: new(big.Int), Data: transferData,
 	}, canonicalHash)
 	if err != nil {
 		return &ERC20PlanningRPCError{cause: err}
 	}
-	return requireCanonicalERC20True(callOutput)
+	return requireERC20TransferReturn(ctx, network.node, canonicalHash, token, callOutput)
 }
 
 func (s *Store) prepareERC20Plan(
@@ -773,7 +774,9 @@ func priceERC20Plan(
 	if err != nil {
 		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
 	}
-	if err := requireCanonicalERC20True(callOutput); err != nil {
+	if err := requireERC20TransferReturn(
+		ctx, network.node, canonicalHash, *tokenCall.To, callOutput,
+	); err != nil {
 		return erc20PlanEvidence{}, err
 	}
 	tokenGas, err := network.node.EstimateGasAtCanonicalHash(

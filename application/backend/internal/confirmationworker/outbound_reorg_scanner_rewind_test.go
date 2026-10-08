@@ -122,7 +122,8 @@ func rewindThroughTheCanonicalScanner(t *testing.T, orphan laneOrphan) {
 	scanner, err := scan.NewScanner[rewindObservation](
 		orphan.db, source, rewindDecoder{}, writer, scan.Config{
 			Stream: stream, BlockchainID: inclusion.BlockchainID,
-			AllowlistRevision: 1, Owner: "scanner-rewind", Provider: "rewind-test",
+			AllowlistRevision: latestAllowlistRevision(t, orphan.db, inclusion.BlockchainID),
+			Owner:             "scanner-rewind", Provider: "rewind-test",
 			LeaseDuration: time.Minute, MaxReorgDepth: 8,
 			ReorgProjector: processor,
 		})
@@ -168,9 +169,9 @@ func seedRewindCheckpoint(
 			allowlist_revision, version, observed_position, observed_hash,
 			node_heads_observed_at, last_successful_scan_at, scanner_stale,
 			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, now(), now(), false, 0, now(), now())
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, now(), now(), false, 0, now(), now())
 	`, uuid.New(), blockchainID, stream, position+1, blockID, blockHash,
-		position, blockHash).Error; err != nil {
+		latestAllowlistRevision(t, db, blockchainID), position, blockHash).Error; err != nil {
 		t.Fatalf("seed the rewind checkpoint: %v", err)
 	}
 }

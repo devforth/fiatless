@@ -34,10 +34,13 @@ configuration, node, signer binding or provisioning failed, so nothing watches
 it and it hands out no address. One entry leaves out lanes, not a network:
 `EVM payouts and sweeping are off` means `EVM_OUTBOUND_POLICIES_JSON` is not a
 JSON array, so every EVM network still takes deposits while no EVM payout or
-sweep runs. The rest of the process keeps running and
-nothing restarts it, since a restart policy acts on exit, not on health. Fix
-the cause and restart; until then the replica stays `degraded`, and an
-orchestrator that routes on readiness keeps it out of rotation.
+sweep runs. The rest of the process keeps running, and the check also names
+the next composition attempt: what was left out is composed again in the
+background, and once it composes the process exits with code 75 so the
+restart policy starts it with every chain (see the production runbook). A
+cause that never clears by itself keeps the replica `degraded`: fix it and
+restart. Until then an orchestrator that routes on readiness keeps it out of
+rotation.
 
 The endpoint is unauthenticated, so every other check carries only facts the
 process composed itself — check names, counts, lane names — and never echoes a
@@ -78,19 +81,26 @@ metric named on this page is one this build actually exports.
 | Lane heartbeat | `max by (task) (fiatless_task_heartbeat_age_seconds)` | Flat lines are healthy lanes; a climbing line is a lane going silent. |
 | Lane failures | `max by (task) (fiatless_task_consecutive_failures)` | Anything above zero is a lane doing no work while heart-beating, except the Tron custody fallback's one failure per start (see **LaneFailingEveryCycle**). |
 | Lane run time | `max by (task) (fiatless_task_running_seconds)` | A sawtooth is normal; a ramp that never resets is a wedged run. |
+| Lane progress | `max by (lane, network_id) (fiatless_lane_stalled_seconds)` | Absent while a lane owes nothing; a sawtooth is a lane finishing its work, a ramp is one finishing none. |
+| Readiness | `min by (instance) (fiatless_ready)` | 1 for every replica `/readyz` calls ready. |
 | Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Per-network ingestion lag. |
 | Scanner progress | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_position)` | Should rise monotonically; flat means stalled. |
+| Scanner lag | `max by (network_id, stream) (fiatless_chain_sync_lag_blocks)` and `max by (network_id, stream) (fiatless_chain_sync_lag_seconds)` | Blocks behind the node's head, and the age of the newest block scanned while behind; 0 at the head. |
 | Halted scanners | `fiatless_chain_sync_checkpoints_halted` | Any non-zero value is human work. |
 | Wallet history | `sum by (status) (fiatless_wallet_history_sync)` | Anything outside `completed` never consolidates. |
 | History jobs | `sum by (status) (fiatless_history_backfill_jobs)` | Per-wallet download backlog. |
 | Withdrawals | `sum by (status) (fiatless_withdrawals)` | Outbound funnel; watch `queued`. |
+| Payouts not on chain | `max by (network_id) (fiatless_withdrawal_unlanded_seconds)` | Absent while every broadcast payout is in a block. |
 | Consolidation (EVM) | `sum by (status) (fiatless_evm_sweep_sessions)` and `sum by (status) (fiatless_evm_sweep_items)` | Treasury funding, planning then per-wallet work. |
 | Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Same, for the chain where it blocks payouts first. |
+| Deposits not swept | `max by (network_id, asset_id) (fiatless_deposit_unswept_seconds)` | Age of the oldest deposit no sweep has handled; it should fall back with every sweep cycle. |
 | Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` and `sum by (status) (fiatless_evm_sweep_reorg_cases)` | Orphaned money transactions. |
 | Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; on EVM only the exact signed transaction landing, or for a sweep leg its nonce proven taken, closes one without a human. |
+| Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` | Receiver-side failures. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
+| Set-aside items | `sum by (lane) (fiatless_lane_items_quarantined)` | Items a lane stopped retrying after the same failure five times; any non-zero value is human work. |
 | Wallets | `sum by (status) (fiatless_deposit_wallets)` | Allocation volume, for context under the rest. |
 
 ---
@@ -110,6 +120,24 @@ serving a partial one. A missing series would otherwise read as a zero backlog.
    table` here means the runtime role is missing a `SELECT` grant, which takes
    down the entire scrape; a pre-v1 migration fixed one such case
    (`evm_sweep_reconciliation_cases`).
+
+### ReplicaNotReady
+
+The replica that answered the scrape has said "not ready" on `GET /readyz` for
+five minutes: `fiatless_ready` is 1 while it answers `ready` and 0 while it
+answers `starting` or `degraded`. `starting` lasts until every scheduled lane
+records its first outcome, and the lanes start at once, so five minutes of it
+is not a rollout.
+
+1. `GET /readyz` on that replica. The body names the check that decided; follow
+   **Before anything else**.
+2. A `chains` failure (a network left out at startup) stays until a restart:
+   fix the cause and restart.
+3. A `tasks` failure clears by itself once the lane is healthy again; its
+   reason is in `task_health.last_error`.
+
+Scrape each replica directly. Behind a load balancer that routes on readiness
+the not-ready replica is never scraped, and this alert cannot fire.
 
 ### ScannerStreamStalled
 
@@ -134,6 +162,44 @@ SELECT blockchain_id, stream, next_position, halted_at, halt_reason,
 Do not "fix" a stalled stream by moving `next_position` by hand. Skipping
 positions loses deposits permanently; the reorg walk follows blocks, not
 positions, for the same reason.
+
+### ScannerBehindHead
+
+A scanner stream is behind the node's head. Freshness is not lag: a stream can
+advance every cycle, so **ScannerStreamStalled** stays quiet, while the chain
+outruns it. `fiatless_chain_sync_lag_blocks` counts the blocks between the head
+the stream last read from its node and the last block it scanned;
+`fiatless_chain_sync_lag_seconds` is the age of that last block while the stream
+is behind, and 0 at the head. A halted stream reports neither (**ScannerHalted**
+pages), and neither does one that has not read its node's heads yet.
+
+While a stream is behind, deposits on its network are credited late, and no
+payout or sweep on the network is claimed: both wait for a scanner at the head.
+
+```sql
+SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blocks,
+       clock_timestamp() - node_heads_observed_at AS since_heads, last_error
+  FROM chain_sync_checkpoints
+ WHERE halted_at IS NULL
+ ORDER BY lag_blocks DESC NULLS LAST;
+```
+
+1. `last_error = 'evm_node_state_unavailable'`: the node no longer holds the
+   state the next block's trace needs. The scanner waits on that block and
+   never skips it; see "A scanner waiting on its node" in
+   [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md).
+2. Throughput: the chain makes blocks faster than the stream reads them within
+   its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
+   Raise it within the provider's limit and restart; section 5A of the same
+   runbook gives the rate each network needs.
+3. A long restart or outage leaves a backlog the stream drains by itself;
+   `lag_blocks` falls while it does.
+
+Never move `next_position` by hand: the blocks it skips carry deposits.
+
+Neither gauge sees a node that serves a frozen head: the stream sits at that
+head with both at 0. When payouts stop landing (**PayoutNotOnChain**), compare
+`observed_position` with a public explorer.
 
 ### ChainIngestConflictsOpen
 
@@ -209,7 +275,39 @@ wallet of ours paid), which is a defect to fix, not to wait out. A fee past its
 hold is not refused on its own, on any chain: the payout or leg settles at the
 fee the chain charged, beside a `fee_hold_overrun` treasury incident at the
 wallet that paid. Once the fix is deployed, the next retry settles the item;
-nothing is released by hand. Find the items:
+nothing is released by hand. A payout refused five times in a row is no longer
+retried: it is set aside (**LaneItemSetAside**), this alert clears, and after
+the fix, or after a ruling below, you press **Retry** for it.
+
+A payout settles on its transfer, on every chain: the canonical chain must show
+the treasury debited and the destination credited its amount, in its asset. On
+Bitcoin that is an output of the amount to the destination. On XRPL the
+currency's issuer holds no line, so when the treasury or the destination issues
+it, the other side's line is the whole transfer. A success that moved none of
+the payout's asset (a TRC-20 or ERC-20 returning false) settles as
+`protocol_execution_failed`: the principal is released, the fee posted and
+`withdrawal.failed` sent. A token that skims in transit (the treasury debited
+the amount, the destination credited less) settles as delivered at what the
+treasury paid, beside a `transfer_shortfall` treasury incident at the treasury
+naming what the destination lacks. Anything else, such as the treasury paying
+and nobody or someone else being credited, is refused (`<Family> principal
+settlement requires exact canonical paired transfer effects`) until you rule on
+it. Read the transaction on an explorer first, then:
+
+```
+fiatless settle-payout -withdrawal <id> -as delivered|failed -operator <name> -reason "<what the chain shows>"
+```
+
+The payout's lane settles it as ruled on its next cycle. Delivered posts the
+principal and the fee. Failed releases the principal, posts the fee and sends
+`withdrawal.failed`. The database takes a ruling only for a refused payout's own
+confirmed transaction whose transfer is short or unclear, or for a failed
+payout's own transaction its open reorg case brought back (see
+**OutboundReorgCasesOpen**), records it beside its audit event, and keeps it.
+A shortfall the treasury has no `wallets` row to name
+(`a payout's shortfall has no treasury wallet to name it at`) also settles on a
+delivered ruling. A ruling on a payout that was set aside takes effect only once
+you press **Retry** for it. Find the items:
 
 ```sql
 SELECT id, blockchain_id, status, last_error_at FROM withdrawals
@@ -237,6 +335,28 @@ value, which is why it is not zero.
 
 After a deploy this is a broken release, not a backlog: the lane is running and
 has never once finished. Roll back or fix forward; do not wait it out.
+
+### LaneMakingNoProgress
+
+A lane has owed work on a network for two hours and finished none of it, while
+its heartbeat may look perfect. `fiatless_lane_stalled_seconds{lane,
+network_id}` counts from the later of two moments: when the lane's oldest owed
+item there was created, and when it last finished one. A lane that owes nothing
+has no series, and any finish restarts the clock: one item stuck behind a lane
+that keeps finishing others pages elsewhere (**PayoutNotOnChain**,
+**DepositsNotSwept**, the reconciliation alerts).
+
+| Lane | Owes | Finishes | Look at |
+| --- | --- | --- | --- |
+| `payouts` | payouts queued, signing, broadcast or confirming | one confirmed, failed or cancelled | **WithdrawalsNotLeavingTheQueue**, **PayoutNotOnChain** |
+| `confirmations` | transactions in a block, detected or confirming | one confirmed | **ScannerBehindHead**, **ScannerHalted**, the network's confirmation lane in `task_health` |
+| `sweeps` | sweep items queued or reserved | one settled | **ConsolidationSessionsNotDraining**, the sweep reconciliation and reorg alerts |
+| `history` | history jobs pending or retry | one completed | **HistoryBackfillJobsDead**, the provider fault in `task_health.last_error` |
+| `allocations` | deposit wallets queued or allocating | one handed its address | the `deposit-wallet-allocation` lane in `task_health` |
+
+The lane resumes by itself once its cause is fixed, and the alert clears at its
+next finish. Bitcoin consolidation runs are not counted here; they page as
+**BitcoinConsolidationStalled**.
 
 ### WalletHistoryNeverCompletes
 
@@ -309,14 +429,24 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (`reference_block_unavailable`), Solana's blockhash
    (`blockhash_unavailable`) or destination token account
    (`destination_token_account_unknown`), an XRPL destination's trust line
-   (`trust_line_unavailable`), and the EVM estimate or a Tron token transfer's
-   simulation, including a price past the fee ceiling (`rpc_estimate_failed`).
-   Fix the provider; a price past the ceiling waits until the fee falls or the
-   ceiling is raised. What the node answers about the payout itself still
-   spends the attempt: an unusable destination token account, an XRPL
-   destination with no account (`trust_line_account_not_found`), an EVM
-   transfer the node refuses to run other than by a token's revert, or whose
-   gas passes the gas ceiling (`rpc_estimate_refused`). Any JSON-RPC error
+   (`trust_line_unavailable`), and the EVM estimate, a Tron token transfer's
+   simulation or the Solana, XRPL and Bitcoin dry run (item 9), including a
+   price past the fee ceiling (`rpc_estimate_failed`). A dry run the node
+   answers with "not now" waits the same way: Solana's cluster limits or an
+   account in use, an XRPL `ter` or `tel` result (the fee under load, or
+   `telCAN_NOT_QUEUE` when the node cannot apply it at once), and Bitcoin's fee
+   floor, a full mempool, a replacement that pays too little, an unconfirmed
+   chain or conflict that must clear, a coin the node has not seen yet, a node
+   still starting, or any error of the node's own (internal, database) rather
+   than about the bytes or the request. A Bitcoin payout waits about ten
+   minutes, the others about one. Fix the provider; a price past the ceiling
+   waits until the fee falls or the ceiling is raised (on XRPL,
+   `XRPL_OUTBOUND_FEE_DROPS` while the network's fee stays above it). What the
+   node answers about the payout itself still spends the attempt: an unusable
+   destination token account, an XRPL destination with no account
+   (`trust_line_account_not_found`), an EVM transfer the node refuses to run
+   other than by a token's revert, or whose gas passes the gas ceiling
+   (`rpc_estimate_refused`). Any JSON-RPC error
    body from `eth_estimateGas` counts as such an answer, so a provider that
    rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
@@ -333,28 +463,38 @@ Withdrawals are accepted but not claimed. Customer-visible.
    either. Lift this deployment's freeze or settle it with the issuer, then
    send a new payout. A currency whose issuer keeps a transfer fee cannot be
    paid out through Fiatless: check the issuer's `account_info` (no
-   `lsfGlobalFreeze` in `Flags`, `TransferRate` absent or `1000000000`) before
-   `approve-xrpl-issuer`.
+   `lsfGlobalFreeze` but `lsfDefaultRipple` in `Flags`, `TransferRate` absent
+   or `1000000000`) before `approve-xrpl-issuer`. An issuer whose NoRipple sits
+   on its side of both the treasury's and the destination's line (one without
+   DefaultRipple when the lines were made) lets no payment ripple through it:
+   the payout fails on its first attempt as `issuer_blocks_rippling`, and "Ready
+   to pay out" reads 0 for the currency until a payout of it passes. NoRipple on
+   one of the two lines does not block. The issuer clears it with a `TrustSet`
+   carrying `tfClearNoRipple` on the line, and sets DefaultRipple for new ones.
+   The issuer is read by its own account, so a pseudo-account issuer such as an
+   AMM (`Sequence` 0) reads normally, and an issuer the node cannot read holds
+   back that currency's payouts and no other.
 7. On Tron or EVM, does a token refuse the transfer? Every TRC-20 payout is
    simulated from the treasury before it is signed (`TriggerConstantContract`),
    and every ERC-20 payout is estimated. A transfer that reverts, as USDT's or
    USDC's blacklist or pause makes it, fails on its first attempt, unsigned and
    burning no fee. The lane then tries the treasury's transfer to itself: if
-   that reverts too, the issuer froze the treasury or paused the token, the
+   that is refused too, the issuer froze the treasury or paused the token, the
    payout fails as `token_refuses_the_treasury`, and "Ready to pay out" reads 0
-   for that token (`treasury_custody.transfer_refused_at`). If it passes, the
+   for that token (a row in `treasury_transfer_refusals`). If it passes, the
    token refused this destination or amount, the payout fails as
    `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
    issuer, then send a new payout: the first one that simulates cleanly clears
-   `transfer_refused_at`. A TRC-20 that returns false instead of reverting is not
-   refused here, since Tron USDT's transfer returns false when it succeeds. Its
-   payout is sent and burns its fee, and settlement fails it: a Tron payout
-   confirms only on its transfer (the treasury's debit and the destination's
-   credit of its amount), and a success that moved none of its asset settles as
-   `protocol_execution_failed` with its principal released, its fee posted and
-   `withdrawal.failed` sent. On EVM an ERC-20 that returns false is sent too;
-   its settlement is refused (`settlement_refused`) and stays refused, with its
-   holds: no door releases it yet.
+   the row. A TRC-20 simulation passes only when the transfer returns true or
+   logs the token's Transfer of its amount from the treasury to the destination:
+   Tron USDT's transfer returns false when it succeeds, and logs that Transfer.
+   One that returns false or nothing and logs no such Transfer moved nothing,
+   and is refused like a revert. A payout still confirms only on its transfer
+   (the treasury's debit and the destination's credit of its amount; see
+   **LaneFailingEveryCycle**): one that moved none of its asset after all
+   settles as `protocol_execution_failed` with its principal released, its fee
+   posted and `withdrawal.failed` sent. On EVM an ERC-20 that returns false is
+   sent, since an estimate does not read the return, and settles the same way.
 8. On Bitcoin, is a payout sending the same bytes again? A payout whose send
    went unanswered or was refused goes back to the queue with its coins held,
    and each later claim sends the dearest version it signed again, byte for
@@ -365,14 +505,92 @@ Withdrawals are accepted but not claimed. Customer-visible.
    or relay minimum, or a replacement that pays too little) spends no attempt,
    whether its claim signed a dearer version or sent an earlier one, and
    neither does a re-send the node does not answer (`send_outcome_unknown`);
-   each waits about ten minutes. So an estimate that keeps rising under the
-   node's floor signs a dearer version each time without running the budget
-   out. To push one the estimate never re-prices, raise
-   `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the payout's rate and restart; one
+   each waits about ten minutes. Every new version first runs past the node's
+   mempool (item 9): a first version under its floor waits unsigned, and a
+   dearer one it will not take is never recorded, the dearest version it was
+   given going out again instead. So an estimate that keeps rising under the
+   node's floor runs nothing out. To push one the estimate never re-prices,
+   raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the payout's rate and restart; one
    whose coins or balance cannot pay more waits for the node's floor to fall.
-   Anything else the node refuses about the bytes spends the attempt, and a
-   payout out of attempts is parked (see
+   Anything else the node refuses about the bytes of a recorded version spends
+   the attempt, and a payout out of attempts is parked (see
    **OutboundReconciliationNeedsAnOperator**).
+9. On Solana, XRPL or Bitcoin, did the node refuse the payout? Each payout is
+   run by the node before it is signed: Solana's `simulateTransaction` under its
+   latest blockhash, XRPL's `simulate` (rippled 2.4 and later), and Bitcoin's
+   `testmempoolaccept` of the version about to be recorded, which the node
+   never relays. One the node would include and fail, or refuses outright (on
+   Bitcoin a reject reason, or bytes it cannot decode or that break the
+   network's rules), fails on its first attempt as `node_refuses_the_transfer`,
+   unsigned and burning no fee. The node's answer (a Solana TransactionError, an
+   XRPL engine result, Bitcoin's reject reason) is in the lane's warning "the
+   node refuses a payout; it fails unsigned" with the payout's `withdrawal_id`,
+   never in its `failure_message`, which the merchant reads. "Ready to pay out"
+   then reads 0 for that asset (a row in `treasury_transfer_refusals`, which
+   needs no custody reading) until a payout of it passes the dry run. When the
+   answer is about this payout (a new account it would leave below rent, a
+   destination tag the destination requires, a dust output), send the next
+   payout; otherwise settle the cause first. A dry run that finds the treasury
+   short (Solana's lamports or token account, XRPL's XRP) waits for funds as a
+   raced gate does, spending the attempt. A node without the method or one that
+   withholds it (rippled before 2.4, an HTTP 403 from a proxy or from Bitcoin
+   Core's `rpcwhitelist`), or one that will not take the request (on Bitcoin a
+   parameter of the wrong value or type), leaves the payout to the checks above
+   and the send, unchecked: Solana and Bitcoin log a warning, and such a payout
+   clears no refusal. Allow the method on the node (add `testmempoolaccept` to
+   the RPC user's `rpcwhitelist`) to restore the check. A Bitcoin dry run
+   unanswered within 20 seconds is no answer (item 5).
+
+### PayoutNotOnChain
+
+A payout was broadcast more than an hour ago, it is still `broadcast` or
+`confirming`, and no transaction it signed is in a block (a reverted one does
+not count). `fiatless_withdrawal_unlanded_seconds{network_id}` is the oldest
+such payout's age since its broadcast. Nothing else pages for an EVM payout
+whose bytes the node keeps refusing: its lane does not fail, and no case opens
+until its nonce is taken.
+
+```sql
+SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, withdrawal.tx_hash,
+       withdrawal.broadcast_at, withdrawal.last_error
+  FROM withdrawals AS withdrawal
+ WHERE withdrawal.status IN ('broadcast', 'confirming')
+   AND NOT EXISTS (
+       SELECT 1 FROM chain_transactions AS landed
+        WHERE landed.blockchain_id = withdrawal.blockchain_id AND landed.tx_hash = withdrawal.tx_hash
+          AND landed.inclusion_position IS NOT NULL)
+   AND NOT EXISTS (
+       SELECT 1
+         FROM signed_transaction_intents AS intent
+         JOIN chain_transactions AS landed
+           ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+        WHERE intent.withdrawal_id = withdrawal.id AND landed.inclusion_position IS NOT NULL)
+ ORDER BY withdrawal.broadcast_at;
+```
+
+* **EVM.** The reconciliation task sends the payout's exact bytes again while a
+  healthy node does not hold them, its nonce is unconsumed and the base fee is
+  within its cap. A node that refuses them logs "the node refused an evicted
+  EVM withdrawal's bytes" with its code and reason every cycle: remove the
+  reason (for `insufficient funds`, fund the treasury) and the next send lands.
+  A max fee below the base fee waits for the fee to fall. A payout whose nonce
+  another transaction took is flagged `nonce_consumed_elsewhere`, and the
+  consumed-nonce door fails it (**OutboundReconciliationNeedsAnOperator**).
+* **Tron, Solana and XRPL.** A signed send expires. Once its window has closed
+  and the scanner has read every block that could hold it, the lane proves it
+  absent and claims the payout again, or fails it once its attempts are spent,
+  and this alert clears. A payout still here is waiting on that proof: is the
+  scanner behind or halted (**ScannerBehindHead**, **ScannerHalted**), or is
+  the payout lane not running?
+* **Bitcoin.** A signed transaction never expires, and nothing sends a version
+  the node accepted again. Ask the node for it (`bitcoin-cli getmempoolentry
+  <txid>`). If the node dropped it, send the dearest version yourself
+  (`bitcoin-cli sendrawtransaction <raw> 0`; the query is under
+  **OutboundReconciliationNeedsAnOperator**): every version spends the same
+  coins, so at most one confirms, and the lane settles whichever lands. One
+  out of attempts is parked there as an operator case.
+
+Nothing is released or re-signed by the alert; it clears once a version lands.
 
 ### OutboundReconciliationNeedsAnOperator
 
@@ -511,9 +729,15 @@ the ledger charges the fee the failed inclusion burned, and the merchant
 receives `withdrawal.failed`; a failed payout re-included as succeeded becomes
 confirmed, its principal and any rent are charged again, even where the
 project's balance no longer covers them, and the merchant receives
-`withdrawal.confirmed`. On Tron the outcome is what the transaction moved: a
-success that moved none of the payout's asset is a failure here too. A
-re-inclusion reorganised out again before it confirms leaves the case as it was. On Tron, Solana and XRPL it also ends when
+`withdrawal.confirmed`. On every chain the outcome is what the transaction
+moved: a success that moved none of the payout's asset is a failure here too,
+and one its token skimmed confirms beside its `transfer_shortfall` incident. A
+failed payout back as a success whose transfer is anything else is refused
+every cycle (`<Family> principal settlement requires exact canonical paired
+transfer effects` for that transaction), its case open and the network frozen,
+until you rule on it with `fiatless settle-payout` (see
+**LaneFailingEveryCycle**); the next cycle settles it as ruled and ends the
+case. A re-inclusion reorganised out again before it confirms leaves the case as it was. On Tron, Solana and XRPL it also ends when
 the lane proves the send absent (its window closed and the scanner read every
 block that could hold it): in that transaction the lane requeues the payout, or
 fails it once its attempts are spent, and the case records the proof's code as
@@ -605,6 +829,122 @@ SELECT id, withdrawal_id, blockchain_id, tx_hash, former_withdrawal_status,
  ORDER BY detected_at;
 ```
 
+### LaneItemSetAside
+
+One lane item failed the same way five times in a row, so its lane set it aside
+and went on with the items behind it. The lanes that do this, and what fails:
+
+* `payout`: a claim the database refuses or that cannot load the payout, or a
+  settlement the ledger keeps refusing;
+* `sweep_planning` and `sweep_item`: a deposit wallet that breaks every planning
+  page, whose sweep hold keeps being refused, or whose reserved leg cannot be
+  claimed for signing (per asset);
+* `reconciliation`: an EVM payout case whose claim or landed adoption keeps
+  rolling back;
+* `sweep_reconciliation`: an EVM sweep case whose claim conflicts with its own
+  evidence;
+* `history`: a history job whose claim, completion, yield or finalization keeps
+  rolling back.
+
+Back-pressure never counts: a node that does not answer, a rate limit, a lost
+lease, a busy address lane, the scanner behind the head, a policy change, a
+deadlock or a timeout. Scanner blocks are never set aside; a block that cannot
+be ingested halts its network instead (**ScannerHalted**). A payout's recovery
+(adopting a landed send, proving a send absent, requeueing a stranded signing)
+is not set aside either: it fails the lane's every cycle
+(**LaneFailingEveryCycle**).
+
+Nothing moved. No payout was failed or released, no wallet was swept and nothing
+was credited: the item waits where it stopped (a payout keeps its status and its
+holds), and a restart does not bring it back. A sweep wallet is left out of
+planning until it is returned. One set aside with a reserved leg keeps its fee
+hold, so its session stays open and that asset's next session waits for it.
+
+```sql
+SELECT id, lane, item_id, chain_asset_id, blockchain_id, failure_code,
+       consecutive_failures, first_failed_at, quarantined_at
+  FROM lane_item_quarantine
+ WHERE status = 'operator_attention'
+ ORDER BY quarantined_at;
+```
+
+`item_id` is the withdrawal (`payout`), the reconciliation case
+(`reconciliation`: `outbound_reconciliation_cases`; `sweep_reconciliation`:
+`evm_sweep_reconciliation_cases`), the deposit wallet with its asset
+(`sweep_planning`, `sweep_item`) or the history job (`history`).
+`failure_code` names the step, and for a database refusal its SQLSTATE and
+constraint, never error text; the lane's `task_health.last_error` and its log
+carry the rest. A `counting` row is a run still in progress, and a success
+ends it.
+
+Fix the cause first: for example `custody_identity_inconsistent` (the wallet row
+no longer matches its deposit address) or `withdrawal_not_admitted_for_signing`
+(the payout's asset is not enabled for withdrawals). Then press **Retry** beside
+the item under Needs attention on the console's Home page. The door needs
+`lane_items.return`, records you in the audit trail first, and deletes the
+case; the lane takes the item on its next claim, and five more failures the
+same way set it aside again. Retry only returns an item to its lane: it never
+pays, fails or releases anything by itself. An item another door has already
+ended (a case resolved by hand, a payout settled by a ruling) keeps its case
+until you press Retry, which then only closes it: its lane finds nothing left
+to do.
+
+### DepositsNotSwept
+
+A confirmed deposit of an asset with a sweep policy has waited six hours, and
+no sweep enrolled since it confirmed has settled the wallet or found it below
+its policy. `fiatless_deposit_unswept_seconds{network_id, asset_id}` is the age
+of the oldest such deposit since its transaction confirmed. The money is in
+custody, but payouts spend the treasury only, so deposits that never reach it
+starve them later.
+
+The gauge reads deposits from the last 7 days only: an older one drops out, so
+an alert that clears after a week with no new deposit is not resolved. Bitcoin
+has no sweep policies and is not counted; its consolidation pages as
+**BitcoinConsolidationStalled**.
+
+```sql
+SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_status,
+       credit.chain_asset_id, chain_tx.tx_hash, chain_tx.confirmed_at,
+       (SELECT item.status || coalesce(' ' || item.skip_reason_code, '')
+          FROM evm_sweep_items AS item
+         WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
+         ORDER BY item.created_at DESC LIMIT 1) AS newest_sweep_item
+  FROM chain_effects AS credit
+  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
+  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
+  JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
+  JOIN chain_transactions AS chain_tx
+    ON chain_tx.id = event.chain_transaction_id AND chain_tx.blockchain_id = event.blockchain_id
+ WHERE credit.created_at > now() - interval '7 days'
+   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
+   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+   AND chain_tx.state = 'confirmed'
+   AND NOT EXISTS (
+       SELECT 1 FROM evm_sweep_items AS item
+        WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
+          AND item.created_at > chain_tx.confirmed_at
+          AND (item.status = 'settled' OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
+ ORDER BY chain_tx.confirmed_at;
+```
+
+Causes, cheapest first:
+
+1. `history_sync_status` is not `completed`: no sweep enrols the wallet
+   (**WalletHistoryNeverCompletes**).
+2. The policy was set after the last restart: a policy applies at the next
+   restart.
+3. No sweep lane runs for the network: its `-sweep-` tasks are missing from
+   `task_health`, or `/readyz` says `EVM payouts and sweeping are off`.
+4. The newest sweep item is `queued` or `reserved` and does not settle: see
+   **LaneMakingNoProgress** for `sweeps` and the sweep reconciliation and reorg
+   alerts. A fee above the sweep's ceiling waits out the spike.
+5. The newest item is skipped as `address_lane_busy`: an item from an earlier
+   session still holds the address.
+
+Nothing is swept or credited by the alert. It clears once a sweep settles the
+wallet or finds it below its policy.
+
 ### ConsolidationSessionsNotDraining
 
 Consolidation moves deposits into the treasury, and withdrawals spend the
@@ -619,12 +959,26 @@ Common causes, cheapest first: wallet history not `completed` (see above), no
 signer binding for the treasury address, the lane disabled by configuration, or
 the source-address mutex held by an item from an earlier session.
 
+A token sweep is planned only when the address's transfer to the treasury
+simulates cleanly. On Tron the transfer must return true or log the token's
+Transfer of the amount to the treasury (Tron USDT returns false when it
+succeeds, and logs it). On EVM it must return true, or nothing at all from a
+contract (Ethereum USDT returns nothing); a call cannot show a log there, so a
+false is refused. A transfer that reverts or is refused, as a frozen or
+blacklisted address's is, spends one of the item's attempts per try
+(`failure_code` `reservation_failed`). An item out of attempts is skipped
+(`reservation_attempts_exhausted`) and the next session enrols the wallet
+again.
+
 A session enrols its wallets one page per planning lease, so a session for an
 asset with many wallets stays `planning` for one lease per page. A claim that
 plans a page gives the session its claim budget back, so no number of wallets
 fails a session. `failed` with `planning_attempts_exhausted` means its claims
 kept planning nothing until the budget ran out; the `-sweep-planning` lane's
 `task_health.last_error` says why. The lane opens the next session by itself.
+A wallet that fails every page the same way, such as
+`custody_identity_inconsistent`, is set aside after five such claims and the
+session plans the rest; see **LaneItemSetAside**.
 
 A token sweep from an address holding too little of the native asset for its
 fee runs in two legs: the treasury sends the shortfall (the gas top-up), then
@@ -806,6 +1160,130 @@ SELECT reorg_case.id, reorg_case.evm_sweep_leg_execution_id, reorg_case.blockcha
  WHERE reorg_case.status <> 'resolved'
  ORDER BY reorg_case.detected_at;
 ```
+
+### DepositGapsOpen
+
+The deposit reconciliation (`deposit-reconciliation-<network id>`, every
+minute) reads each active deposit wallet whose history is `completed` on chain,
+the native asset and every token the wallet requested, through the client the
+family already reads with: EVM at the scanner's finalized block (it waits while
+the scanner is more than 32 blocks behind), Tron's solidified state, Bitcoin's
+Esplora confirmed balance, Solana at finalized commitment, XRPL at the validated
+ledger, where an account never funded reads 0. Every wallet is read at least
+daily, again 15 minutes after anything is recorded at it, and each cycle reads
+at most twice its daily share. Measured with 10,000 quiet wallets holding the
+native asset and a token: the first day reads each wallet twice (40,000 node
+calls), every later day once (20,000 calls, about 14 a minute), and no cycle
+reads more than 24 wallets (48 calls). A cycle that reads anything adds two head
+reads on Tron and Bitcoin and one or two ledger reads on XRPL.
+A reading is compared only once a second one agrees with it, nothing was
+recorded at the address between them, the scanner holds the block as deep as
+the network's confirmation policy, nothing at or below it waits on a
+confirmation, and the wallet's history walk is complete. Then the chain is
+compared with the ledger's confirmed balance at that block
+(`wallet_asset_balances`' sum, credited gaps included). Tron and Bitcoin answer
+for a window of blocks rather than one, so a wallet there that moves every few
+minutes is compared only once it rests.
+
+More on chain than in the ledger is a `deposit_gap` incident: money a customer
+sent that no decoder recorded, such as a transfer made from inside a contract
+on a node without traces, a SELFDESTRUCT, or a shape nobody has seen yet. It is
+safe where it is. One incident per wallet and asset follows the latest
+comparison and resolves itself when the two agree again. Nothing is credited
+automatically. The console lists them under Blockchain, Deposit gaps:
+
+```sql
+SELECT gap.id, gap.kind, deposit.external_id, gap.chain_asset_id, gap.position, gap.block_hash,
+       gap.chain_balance, gap.ledger_balance, gap.delta, gap.detected_at, gap.last_seen_at
+  FROM deposit_gap_incidents AS gap
+  JOIN deposit_wallets AS deposit ON deposit.id = gap.deposit_wallet_id
+ WHERE gap.status = 'open'
+ ORDER BY gap.detected_at;
+```
+
+Find the transaction on an explorer, then credit the gap from its page
+(Credit, with a reason and, if you found it, the transaction hash). The door
+needs `custom:deposit_gaps.credit`, which no seeded role holds
+(`security_admin` has it through `*`); on mainnet you type the amount back. It
+credits exactly the delta you saw as an `operator_adjustment` posting, records
+your name, the block, the delta and the hash, closes the incident as
+`credited`, and sends the merchant `wallet.deposit_credited`. A second call
+returns the first credit. It refuses with `gap_changed` (the gap, or the ledger
+at its block, moved since the comparison, as when a history walk recorded the
+deposit, or is about to: the wallet's history is being walked, or a movement at
+or below the block is still confirming; review the gap after the next
+comparison), `gap_not_open`, `ledger_above_chain`, `reading_orphaned` (wait for
+a new reading) and `account_frozen` (a reorg froze the asset's account: resolve
+that case first).
+
+The next consolidation that plans the wallet moves the whole balance, credited
+part included, on EVM, Tron, Solana and XRPL; a wallet whose last sweep was
+skipped for a zero or small balance is planned again within the hour. Bitcoin's
+consolidation spends only coins its UTXO set recorded, and a coin no decoder
+recorded is not in it: a credited Bitcoin gap stays at the deposit address, where
+the chain and the ledger agree. To move it, spend it to the treasury with the
+address's key (the mnemonic at the wallet's `derivation_path`); the scanner
+records the spend at the deposit address, and the treasury's Count credits what
+arrived there.
+
+If a decoder later records the money you credited, the ledger counts it twice
+and the next comparison raises **LedgerAboveChain** for the credited amount.
+
+### LedgerAboveChain
+
+The ledger counts more at a customer address than the chain holds at the same
+block, after two agreeing readings. Payouts could spend money the project does
+not hold, so this pages, and there is no button: nothing is debited or
+credited by itself. Causes, most likely first: a credited gap a decoder later
+recorded too (the delta equals that credit; its `credit_tx_hash` names the
+transaction), money that left the address in a transaction no decoder
+recorded, a reorg the ledger kept, or a node answering state from the past.
+
+Compare the address's recorded transactions with an explorer:
+
+```sql
+SELECT gap.deposit_wallet_id, gap.chain_asset_id, gap.position, gap.chain_balance, gap.ledger_balance, gap.delta,
+       credit.credit_tx_hash, credit.closed_at AS credited_at
+  FROM deposit_gap_incidents AS gap
+  LEFT JOIN deposit_gap_incidents AS credit
+    ON credit.deposit_wallet_id = gap.deposit_wallet_id AND credit.chain_asset_id = gap.chain_asset_id
+   AND credit.status = 'credited'
+ WHERE gap.kind = 'ledger_above_chain' AND gap.status = 'open';
+
+SELECT tx_hash, state, wallet_amount, block_position
+  FROM wallet_transactions
+ WHERE wallet_id = (SELECT wallet_id FROM deposit_wallets WHERE id = '<deposit wallet id>')
+   AND chain_asset_id = '<asset id>'
+ ORDER BY block_position;
+```
+
+Do not credit or count anything to make it go away. A double count stands until
+an engineer posts the reversing adjustment; until then the treasury's own
+reading still bounds every payout, and the merchant was told to credit a
+transaction once (`docs-site/payments.md`). Money that left without a recorded
+transaction means a key outside Fiatless signed for the address: treat it as an
+incident. The alarm resolves itself once the chain and the ledger agree.
+
+### DepositReconciliationReadsFailing
+
+Some deposit wallets' last on-chain read failed. A refused wallet is retried
+after 15 minutes behind every other wallet due, so the lane keeps succeeding
+and the alert is the only sign that those wallets are never compared. The
+task's last error names the wallet and the node's answer:
+
+```sql
+SELECT left(last_error, 400) FROM task_health WHERE task_name LIKE 'deposit-reconciliation-%';
+
+SELECT failure.deposit_wallet_id, deposit.address, failure.failed_at
+  FROM deposit_balance_read_failures AS failure
+  JOIN deposit_wallets AS deposit ON deposit.id = failure.deposit_wallet_id
+ WHERE failure.failed_at IS NOT NULL;
+```
+
+A token whose `balanceOf` reverts for an address, a node that cannot serve
+state at the scanner's finalized block, or an address the node rejects are
+the usual causes. Fix the node or the asset; the wallet is compared again on
+its next successful read.
 
 ### OutboxNotDraining
 

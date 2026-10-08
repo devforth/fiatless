@@ -1,13 +1,20 @@
 package evmsweep
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	"fiatless/internal/testutil"
+	"fiatless/internal/tronoutbound"
+	tronaddress "fiatless/pkg/blockchains/tron/address"
 	trongrpc "fiatless/pkg/blockchains/tron/client/grpc"
 	api_tronpb "fiatless/pkg/proto/tron/api"
 	core_tronpb "fiatless/pkg/proto/tron/core"
@@ -116,6 +123,58 @@ func TestATransferThatRevertsIsRefusedAsTheItemsFault(t *testing.T) {
 	}
 	if sweepBackPressure(ctx, err) {
 		t.Fatalf("a revert reads as the node's failure, so the item would never leave its session: %v", err)
+	}
+}
+
+// Mainnet java-tron through TronGrid: the recorded answer to the recorded call, and no answer to any other.
+type recordedTronNode struct {
+	api_tronpb.UnimplementedWalletServer
+	testutil.TronSimulation
+}
+
+func (n recordedTronNode) TriggerConstantContract(
+	_ context.Context, call *core_tronpb.TriggerSmartContract,
+) (*api_tronpb.TransactionExtention, error) {
+	owner, _ := tronaddress.NewTronAddressFromBase58(n.Owner)
+	token, _ := tronaddress.NewTronAddressFromBase58(n.Contract)
+	if !bytes.Equal(call.OwnerAddress, owner.Bytes()) || !bytes.Equal(call.ContractAddress, token.Bytes()) ||
+		!bytes.Equal(call.Data, n.Data) {
+		return nil, status.Error(codes.InvalidArgument, "not the recorded call")
+	}
+	return n.Answer, nil
+}
+
+// Tron mainnet USDT's transfer returns false when it moves, JST's true; a false that moved nothing logs no Transfer.
+func TestATRC20TransferIsPricedOnlyOnTrueOrItsLoggedTransfer(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{
+		"tron-mainnet-usdt-transfer-to-another-holder.json", "trongrid-usdt-transfer-simulation.json",
+		"tron-mainnet-jst-transfer-returns-true.json",
+	} {
+		token := testutil.RecordedTronSimulation(t, name)
+		energy, err := serveTronNode(t, recordedTronNode{TronSimulation: token}).EstimateEnergyAtHead(
+			ctx, token.Owner, token.Contract, token.Data)
+		if err != nil || energy != token.Answer.EnergyUsed {
+			t.Fatalf("%s: priced at %d energy (%v), want the %d its simulation used",
+				name, energy, err, token.Answer.EnergyUsed)
+		}
+	}
+
+	frozen := testutil.RecordedTronSimulation(t, "tron-mainnet-usdt-transfer-to-another-holder.json")
+	frozen.Answer.Logs = nil
+	reverted := testutil.RecordedTronSimulation(t, "tron-mainnet-usdt-transfer-reverts.json")
+	for name, simulation := range map[string]testutil.TronSimulation{
+		"its false without its log": frozen, "a holder without the balance": reverted,
+	} {
+		energy, err := serveTronNode(t, recordedTronNode{TronSimulation: simulation}).EstimateEnergyAtHead(
+			ctx, simulation.Owner, simulation.Contract, simulation.Data)
+		if err == nil || sweepBackPressure(ctx, err) {
+			t.Fatalf("%s: priced at %d energy (%v), want the transfer refused as the item's fault", name, energy, err)
+		}
+	}
+	if _, err := serveTronNode(t, recordedTronNode{TronSimulation: frozen}).EstimateEnergyAtHead(
+		ctx, frozen.Owner, frozen.Contract, frozen.Data); !errors.Is(err, tronoutbound.ErrTransferRefused) {
+		t.Fatalf("a false that moved nothing returned %v, want the token's refusal", err)
 	}
 }
 

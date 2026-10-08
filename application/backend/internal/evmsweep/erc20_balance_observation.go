@@ -504,7 +504,8 @@ func loadConfirmedSweepAtomic(
 	var raw string
 	result := tx.Raw(`
 		-- The linked part floors as it runs: a fee past what the project sent there spent money it never counted.
-		SELECT (COALESCE(SUM(owned.amount), 0) - LEAST(COALESCE(MIN(owned.linked), 0), 0))::text
+		SELECT (COALESCE(SUM(owned.amount), 0) - LEAST(COALESCE(MIN(owned.linked), 0), 0)
+		        + `+creditedDepositGaps+`)::text
 		  FROM (
 		      SELECT effect.amount,
 		             SUM(effect.amount) FILTER (WHERE effect.wallet_id IS NULL) OVER (
@@ -540,7 +541,8 @@ func loadConfirmedSweepAtomic(
 		         AND event.block_position <= ?
 		         AND chain_tx.state = 'confirmed'
 		  ) AS owned
-	`, walletID, chainAssetID, profile.comparableAddress(address),
+	`, walletID, chainAssetID, referencePosition,
+		walletID, chainAssetID, profile.comparableAddress(address),
 		chainAssetID, profile.comparableAddress(address),
 		blockchainID, includeFee, referencePosition).Scan(&raw)
 	if result.Error != nil {

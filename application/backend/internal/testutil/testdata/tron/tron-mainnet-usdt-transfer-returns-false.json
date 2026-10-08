@@ -1,0 +1,31 @@
+{
+ "note": "2026-10-05: Tron mainnet USDT transfer(to, 1) simulated by TriggerConstantContract from a funded holder: constant_result is false (32 zero bytes) while the call succeeds and logs Transfer.",
+ "request": {
+  "owner_address": "TKHuVq1oKVruCGLvqVexFs6dawKv6fQgFs",
+  "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "function_selector": "transfer(address,uint256)",
+  "parameter": "000000000000000000000000a614f803b6fd780986a42c78ec9c7f77e6ded13c0000000000000000000000000000000000000000000000000000000000000001",
+  "visible": true
+ },
+ "answer": {
+  "constant_result": [
+   "0000000000000000000000000000000000000000000000000000000000000000"
+  ],
+  "result": {
+   "result": true
+  },
+  "energy_used": 64285,
+  "logs": [
+   {
+    "address": "G9AHnMvAgqKJ2eWErupYfdzu6hgWVUZqu",
+    "topics": [
+     "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+     "00000000000000000000000066426c7ac3d98b29191063833345b6bc540d7278",
+     "000000000000000000000000a614f803b6fd780986a42c78ec9c7f77e6ded13c"
+    ],
+    "data": "0000000000000000000000000000000000000000000000000000000000000001"
+   }
+  ],
+  "energy_penalty": 49635
+ }
+}

@@ -82,46 +82,70 @@ func (d *EsploraDiscovery) TipHeight(ctx context.Context) (int64, error) {
 // chain_stats counts confirmed history only, which is all the walk can be held to.
 type addressStats struct {
 	ChainStats struct {
-		TxCount *int64 `json:"tx_count"`
+		TxCount      *int64 `json:"tx_count"`
+		FundedTxoSum *int64 `json:"funded_txo_sum"`
+		SpentTxoSum  *int64 `json:"spent_txo_sum"`
 	} `json:"chain_stats"`
 }
 
-func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (int64, error) {
+func (d *EsploraDiscovery) addressStats(ctx context.Context, address string) (addressStats, error) {
 	if d == nil || d.http == nil {
-		return 0, errors.New("Bitcoin history discovery is not composed")
+		return addressStats{}, errors.New("Bitcoin history discovery is not composed")
 	}
 	address = strings.TrimSpace(address)
 	if address == "" {
-		return 0, errors.New("Bitcoin history discovery requires an address")
+		return addressStats{}, errors.New("Bitcoin history discovery requires an address")
 	}
 	endpoint := d.baseURL + "/address/" + url.PathEscape(address)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return 0, fmt.Errorf("esplora address stats: build request: %w", err)
+		return addressStats{}, fmt.Errorf("esplora address stats: build request: %w", err)
 	}
 	response, err := d.http.Do(request)
 	if err != nil {
-		return 0, fmt.Errorf("esplora address stats: %w", err)
+		return addressStats{}, fmt.Errorf("esplora address stats: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	switch {
 	case response.StatusCode == http.StatusTooManyRequests:
-		return 0, esplora.ErrRateLimited
+		return addressStats{}, esplora.ErrRateLimited
 	case response.StatusCode == http.StatusNotFound:
-		return 0, esplora.ErrNotFound
+		return addressStats{}, esplora.ErrNotFound
 	case response.StatusCode < 200 || response.StatusCode >= 300:
-		return 0, &historybackfill.StatusError{
+		return addressStats{}, &historybackfill.StatusError{
 			Code: response.StatusCode,
 			Err:  fmt.Errorf("esplora address stats: http %d", response.StatusCode),
 		}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return 0, fmt.Errorf("esplora address stats: read response: %w", err)
+		return addressStats{}, fmt.Errorf("esplora address stats: read response: %w", err)
 	}
 	var stats addressStats
 	if err := json.Unmarshal(body, &stats); err != nil {
-		return 0, fmt.Errorf("esplora address stats: malformed response: %w", err)
+		return addressStats{}, fmt.Errorf("esplora address stats: malformed response: %w", err)
+	}
+	return stats, nil
+}
+
+// Satoshis in the address's confirmed outputs at the index's tip, which the answer does not name.
+func (d *EsploraDiscovery) ConfirmedBalance(ctx context.Context, address string) (int64, error) {
+	stats, err := d.addressStats(ctx, address)
+	if err != nil {
+		return 0, err
+	}
+	funded, spent := stats.ChainStats.FundedTxoSum, stats.ChainStats.SpentTxoSum
+	// Pointers: a missing sum decoding as 0 would invent a balance.
+	if funded == nil || spent == nil || *spent < 0 || *funded < *spent {
+		return 0, errors.New("esplora address stats: response carries no confirmed balance")
+	}
+	return *funded - *spent, nil
+}
+
+func (d *EsploraDiscovery) ConfirmedCount(ctx context.Context, address string) (int64, error) {
+	stats, err := d.addressStats(ctx, address)
+	if err != nil {
+		return 0, err
 	}
 	if stats.ChainStats.TxCount == nil {
 		// A pointer: a missing count decoding as 0 would hold the walk to nothing.

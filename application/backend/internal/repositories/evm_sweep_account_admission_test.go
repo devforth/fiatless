@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"fiatless/internal/evmsweep"
+	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -102,7 +103,6 @@ func TestEVMSweepERC20PlanningRejectsUnsafeAccountAndTransferReturn(t *testing.T
 		name   string
 		result []byte
 	}{
-		{name: "no return", result: []byte{}},
 		{name: "ABI false", result: make([]byte, 32)},
 		{name: "noncanonical true", result: append(make([]byte, 31), 2)},
 		{name: "short true", result: []byte{1}},
@@ -131,6 +131,59 @@ func TestEVMSweepERC20PlanningRejectsUnsafeAccountAndTransferReturn(t *testing.T
 				t.Fatalf("ERC-20 call selector = %s, want %s", node.callProbes[0].hash, wantHash)
 			}
 			assertERC20PlanningCounts(t, fixture, 0, 0)
+		})
+	}
+}
+
+// Ethereum mainnet USDT's transfer returns nothing; so does any call to an account without code.
+func TestEVMSweepERC20PlanningAcceptsNothingReturnedOnlyByAContract(t *testing.T) {
+	nothing := testutil.RecordedEthCallOutput(t, "ethereum-mainnet-usdt-transfer-returns-nothing.json")
+	if nothing == nil || len(nothing) != 0 {
+		t.Fatalf("the recorded USDT transfer returned %x, not nothing", nothing)
+	}
+	token := common.HexToAddress(erc20ObservationContract)
+	for _, test := range []struct {
+		name string
+		code []byte
+		want error
+	}{
+		{name: "from the token's contract", code: []byte{0x60, 0x80}},
+		{name: "from an account without code", want: evmsweep.ErrUnsupportedERC20TransferReturn},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newERC20ObservationFixture(t, "2", "1")
+			observation := observeERC20PlanningBalances(
+				t, fixture, big.NewInt(2_000_000), big.NewInt(1_000_000_000_000_000_000),
+			)
+			node := &fakeERC20PlanningNode{
+				chainID: big.NewInt(8453), headerPosition: observation.BlockPosition,
+				gasEstimates: []uint64{65_000}, gasPrice: big.NewInt(2),
+				callResult: nothing, accountCode: map[common.Address][]byte{token: test.code},
+			}
+			_, _, replayed, err := fixture.store.PlanERC20Legs(
+				t.Context(), fixture.item.ID, observation.ID,
+				erc20PlanningNetwork(t, fixture, "nothing-returned-rpc", node, erc20PlanningPolicy()),
+			)
+			if !errors.Is(err, test.want) || replayed || len(node.codeProbes) != 3 ||
+				node.codeProbes[2] != (erc20PlanningCodeProbe{address: token, hash: common.HexToHash(observation.BlockHash)}) {
+				t.Fatalf("nothing returned = replayed:%t err:%v code probes:%+v", replayed, err, node.codeProbes)
+			}
+			if test.want != nil {
+				assertERC20PlanningCounts(t, fixture, 0, 0)
+				return
+			}
+			assertERC20PlanningCounts(t, fixture, 1, 1)
+			// The replay re-proves the transfer the same way.
+			replayNode := &fakeERC20PlanningNode{
+				chainID: big.NewInt(8453), callResult: nothing, accountCode: map[common.Address][]byte{token: test.code},
+			}
+			_, _, replayed, err = fixture.store.PlanERC20Legs(
+				t.Context(), fixture.item.ID, observation.ID,
+				erc20PlanningNetwork(t, fixture, "nothing-returned-replay-rpc", replayNode, erc20PlanningPolicy()),
+			)
+			if err != nil || !replayed || len(replayNode.codeProbes) != 3 {
+				t.Fatalf("nothing returned on replay = replayed:%t err:%v node:%+v", replayed, err, replayNode)
+			}
 		})
 	}
 }
@@ -227,7 +280,7 @@ func TestEVMSweepAccountAdmissionRedactsRPCFailures(t *testing.T) {
 		}
 	})
 
-	for _, stage := range []string{"code", "call"} {
+	for _, stage := range []string{"code", "call", "token code"} {
 		t.Run("ERC-20 "+stage, func(t *testing.T) {
 			fixture := newERC20ObservationFixture(t, "2", "1")
 			observation := observeERC20PlanningBalances(
@@ -238,10 +291,15 @@ func TestEVMSweepAccountAdmissionRedactsRPCFailures(t *testing.T) {
 				chainID: big.NewInt(8453), headerPosition: observation.BlockPosition,
 				gasEstimates: []uint64{65_000}, gasPrice: big.NewInt(2),
 			}
-			if stage == "code" {
+			switch stage {
+			case "code":
 				node.codeErr = cause
-			} else {
+			case "call":
 				node.callErr = cause
+			default:
+				// Only a transfer that returns nothing reads the token's code.
+				node.callResult = testutil.RecordedEthCallOutput(t, "ethereum-mainnet-usdt-transfer-returns-nothing.json")
+				node.codeErrFor = map[common.Address]error{common.HexToAddress(erc20ObservationContract): cause}
 			}
 			_, _, _, err := fixture.store.PlanERC20Legs(
 				t.Context(), fixture.item.ID, observation.ID,

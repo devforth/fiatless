@@ -247,6 +247,27 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 		}
 	})
 
+	t.Run("a refusal that names no method falls back for that block only", func(t *testing.T) {
+		fixture := newRPCSourceFixture(t)
+		rpc := rawFixtureRPC(t, fixture)
+		key := "eth_getBlockReceipts " + fixture.block.Hash().Hex()
+		rpc.errs[key] = &restrictedStatus{code: http.StatusForbidden}
+		logger, records := recordingLogger()
+		source := sourceWith(t, rpc, fixture.chainID, logger)
+		if _, err := source.Block(context.Background(), 50); err != nil {
+			t.Fatalf("refused block: %v", err)
+		}
+		delete(rpc.errs, key)
+		if _, err := source.Block(context.Background(), 50); err != nil {
+			t.Fatal(err)
+		}
+		if rpc.count("eth_getBlockReceipts") != 2 || fixture.rpc.receiptCalls.Load() != 1 ||
+			records.count(slog.LevelInfo, "eth_getBlockReceipts") != 0 {
+			t.Fatalf("eth_getBlockReceipts calls = %d, per-transaction receipts = %d, notices = %d; want 2, 1, 0: a refusal must not switch the method off",
+				rpc.count("eth_getBlockReceipts"), fixture.rpc.receiptCalls.Load(), records.count(slog.LevelInfo, "eth_getBlockReceipts"))
+		}
+	})
+
 	t.Run("a failing method is an error and is tried again", func(t *testing.T) {
 		fixture := newRPCSourceFixture(t)
 		rpc := rawFixtureRPC(t, fixture)
@@ -412,35 +433,48 @@ func (e *restrictedStatus) Error() string {
 }
 func (e *restrictedStatus) HTTPStatusCode() int { return e.code }
 
-func TestIsUnsupportedMethodTellsAMissingMethodFromAFailingNode(t *testing.T) {
+// Only answerMissing may switch a capability off for good.
+func TestAnswerOfTellsAMissingMethodFromARefusalAndAFailure(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
-		want bool
+		want methodAnswer
 	}{
-		{"geth: method does not exist", methodMissing("trace_block"), true},
-		{"1rpc: method not allowed", &fakeRPCError{code: -32600, message: "Method trace_block not allowed"}, true},
-		{"wrapped", fmt.Errorf("trace_block: %w", methodMissing("trace_block")), true},
-		{"node error", &fakeRPCError{code: -32000, message: "execution timeout"}, false},
-		{"http 403", gethrpc.HTTPError{StatusCode: http.StatusForbidden}, true},
-		{"http 404", gethrpc.HTTPError{StatusCode: http.StatusNotFound}, true},
-		{"http 405", gethrpc.HTTPError{StatusCode: http.StatusMethodNotAllowed}, true},
-		{"http 429", gethrpc.HTTPError{StatusCode: http.StatusTooManyRequests}, false},
-		{"http 500", gethrpc.HTTPError{StatusCode: http.StatusInternalServerError}, false},
+		{"geth: method does not exist", methodMissing("trace_block"), answerMissing},
+		{"-32601 that names no method", &fakeRPCError{code: -32601, message: "Method not found"}, answerMissing},
+		{"1rpc: method not allowed", &fakeRPCError{code: -32600, message: "Method trace_block not allowed"}, answerMissing},
+		{"wrapped", fmt.Errorf("trace_block: %w", methodMissing("trace_block")), answerMissing},
+		{"another method not allowed", &fakeRPCError{code: -32600, message: "Method debug_traceBlockByNumber not allowed"}, answerRefused},
+		{"upstream not available", &fakeRPCError{code: -32000, message: "upstream service not available, try again"}, answerRefused},
+		{"node error", &fakeRPCError{code: -32000, message: "execution timeout"}, answerFailed},
+		{"pruned state", fmt.Errorf("trace_block: %w", prunedStateAnswers[1]), answerFailed},
+		{"http 403", gethrpc.HTTPError{StatusCode: http.StatusForbidden}, answerRefused},
+		{"http 404", gethrpc.HTTPError{StatusCode: http.StatusNotFound}, answerRefused},
+		{"http 405", gethrpc.HTTPError{StatusCode: http.StatusMethodNotAllowed}, answerRefused},
+		{"http 501", gethrpc.HTTPError{StatusCode: http.StatusNotImplemented}, answerRefused},
+		{"http 403 whose body names the method", gethrpc.HTTPError{
+			StatusCode: http.StatusForbidden, Body: []byte(`{"message":"Method trace_block not allowed"}`),
+		}, answerRefused},
+		{"http 429", gethrpc.HTTPError{StatusCode: http.StatusTooManyRequests}, answerFailed},
+		{"http 500", gethrpc.HTTPError{StatusCode: http.StatusInternalServerError}, answerFailed},
 		{"drpc: http 400 not available on free plan", gethrpc.HTTPError{
 			StatusCode: http.StatusBadRequest, Body: []byte(`{"message":"method is not available on free plan, please upgrade to paid plan","code":35}`),
-		}, true},
-		{"http 400 otherwise", gethrpc.HTTPError{StatusCode: http.StatusBadRequest, Body: []byte("bad json")}, false},
-		{"restricted transport 403", &restrictedStatus{code: http.StatusForbidden}, true},
-		{"restricted transport 401", &restrictedStatus{code: http.StatusUnauthorized}, false},
-		{"zan.top: string result", &resultMessageError{message: `cu limit exceeded; Method "trace_block" is not available for unregistered accounts.`}, true},
-		{"timeout", context.DeadlineExceeded, false},
-		{"nil", nil, false},
+		}, answerRefused},
+		{"http 400 naming the method", gethrpc.HTTPError{
+			StatusCode: http.StatusBadRequest, Body: []byte(`{"message":"Unsupported method: trace_block"}`),
+		}, answerMissing},
+		{"http 400 otherwise", gethrpc.HTTPError{StatusCode: http.StatusBadRequest, Body: []byte("bad json")}, answerFailed},
+		{"restricted transport 403", &restrictedStatus{code: http.StatusForbidden}, answerRefused},
+		{"restricted transport 401", &restrictedStatus{code: http.StatusUnauthorized}, answerFailed},
+		{"zan.top: string result", &resultMessageError{message: `cu limit exceeded; Method "trace_block" is not available for unregistered accounts.`}, answerMissing},
+		{"string result that names no method", &resultMessageError{message: "Method not supported"}, answerRefused},
+		{"timeout", context.DeadlineExceeded, answerFailed},
+		{"nil", nil, answerFailed},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := isUnsupportedMethod(test.err); got != test.want {
-				t.Fatalf("isUnsupportedMethod(%v) = %v, want %v", test.err, got, test.want)
+			if got := answerOf(test.err, "trace_block"); got != test.want {
+				t.Fatalf("answerOf(%v) = %d, want %d", test.err, got, test.want)
 			}
 		})
 	}

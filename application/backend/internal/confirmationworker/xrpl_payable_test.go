@@ -37,6 +37,8 @@ func (n *settledXRPLNode) Submit(context.Context, string) (xrploutbound.SendOutc
 	return xrploutbound.SendRejected, "", errors.New("nothing is due")
 }
 
+func (n *settledXRPLNode) Simulate(context.Context, map[string]any) (string, error) { return "", nil }
+
 type unusedXRPLSigner struct{}
 
 func (unusedXRPLSigner) Address() string { return xrplTreasuryAddress }

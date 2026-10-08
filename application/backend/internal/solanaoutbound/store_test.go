@@ -70,6 +70,8 @@ type fixture struct {
 	withdrawalID  uuid.UUID
 	store         *Store
 	signer        *fakeSigner
+	// The allowlist revision the scanner decoded with: the latest when zero.
+	scannedRevision int64
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -564,17 +566,17 @@ func TestSolanaSettlesAnAcceptedSend(t *testing.T) {
 
 func (f *fixture) observeInclusion(t *testing.T, txHash string, feeLamports int64) {
 	t.Helper()
-	f.observeVerdict(t, txHash, feeLamports, true)
+	f.observeVerdict(t, txHash, feeLamports, true, true)
 }
 
 // The fee effect is still written: a failed transaction still burned its fee.
 func (f *fixture) observeFailedInclusion(t *testing.T, txHash string, feeLamports int64) {
 	t.Helper()
-	f.observeVerdict(t, txHash, feeLamports, false)
+	f.observeVerdict(t, txHash, feeLamports, false, false)
 }
 
 func (f *fixture) observeVerdict(
-	t *testing.T, txHash string, feeLamports int64, succeeded bool,
+	t *testing.T, txHash string, feeLamports int64, succeeded, moved bool,
 ) {
 	t.Helper()
 	blockHash := "0x" + strings.Repeat("8c", 32)
@@ -609,8 +611,11 @@ func (f *fixture) observeVerdict(
 			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, f.blockchainID, txHash, blockID, blockHash, succeeded, sourcePubkey,
 		feeDisplay, strconv.FormatInt(feeLamports, 10), policyID, version, required, required)
+	if moved {
+		testutil.RecordPayoutTransfer(t, f.db, txID)
+	}
 
-	// Solana attributes the fee to the payer, so settlement needs this fee effect.
+	// Solana attributes the fee to the payer, so settlement needs this fee effect. The scanner stamps its revision.
 	eventID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (
@@ -618,9 +623,11 @@ func (f *fixture) observeVerdict(
 			event_key, tx_id, event_kind, source, status, finality, allowlist_revision,
 			event_time, created_at, updated_at
 		) VALUES (?, ?, ?, 11, ?, ?, ?, ?, 'solana_transaction_fee', 'node', 'canonical',
-			'finalized', 1, now(), now(), now())`,
+			'finalized', COALESCE(NULLIF(?, 0),
+			    (SELECT max(revision) FROM asset_allowlist_revisions WHERE blockchain_id = ?)),
+			now(), now(), now())`,
 		eventID, f.blockchainID, blockID, blockHash, txID,
-		"solana:"+txHash+":fee", txHash)
+		"solana:"+txHash+":fee", txHash, f.scannedRevision, f.blockchainID)
 	mustExec(t, f.db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,

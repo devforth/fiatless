@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 	"fiatless/pkg/chainhash"
 )
@@ -286,6 +287,7 @@ func (s *ExecutionStore) ClaimSweepReconciliation(
 
 	var claimed SweepReconciliationLease
 	escalated := false
+	var poisoned *quarantine.Item
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		locator, found, err := findSweepReconciliationCandidate(tx, allowed)
 		if err != nil || !found {
@@ -293,6 +295,9 @@ func (s *ExecutionStore) ClaimSweepReconciliation(
 				return err
 			}
 			return ErrNoSweepReconciliation
+		}
+		poisoned = &quarantine.Item{
+			Lane: quarantine.SweepReconciliation, ID: locator.ReconciliationID, BlockchainID: locator.BlockchainID,
 		}
 		located, err := locateSweepBroadcast(tx, locator)
 		if err != nil {
@@ -370,8 +375,15 @@ func (s *ExecutionStore) ClaimSweepReconciliation(
 			return err
 		}
 		claimed = lease
-		return nil
+		return quarantine.Clear(tx, quarantine.SweepReconciliation, nil, locator.ReconciliationID)
 	})
+	// A case whose claim rolled back stays first in line, so a conflict with its own evidence is counted apart.
+	if err != nil && poisoned != nil && sweepReconciliationCaseSpecific(err) {
+		if failErr := quarantine.Fail(s.db.WithContext(ctx), *poisoned,
+			quarantine.Code("sweep_reconciliation_claim_refused", err)); failErr != nil {
+			return nil, errors.Join(normalizeSweepReconciliationError(err), normalizeSweepReconciliationError(failErr))
+		}
+	}
 	if err != nil {
 		return nil, normalizeSweepReconciliationError(err)
 	}
@@ -426,6 +438,7 @@ func findSweepReconciliationCandidate(
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 CROSS JOIN db_time
 		 WHERE reconciliation.blockchain_id IN ?
+		   AND `+quarantine.Filter("reconciliation.id", "", quarantine.SweepReconciliation)+`
 		   AND (
 		       (
 		           reconciliation.status IN ('pending','retry') AND
@@ -983,6 +996,11 @@ func sweepReconciliationFinishedReplay(
 		return outcome, true
 	}
 	return SweepReconciliationOutcome{}, false
+}
+
+// Only a conflict with the case's own evidence counts toward setting it aside; no work and back-pressure never do.
+func sweepReconciliationCaseSpecific(err error) bool {
+	return !quarantine.Transient(err) && errors.Is(normalizeSweepReconciliationError(err), ErrSweepReconciliationConflict)
 }
 
 func normalizeSweepReconciliationError(err error) error {

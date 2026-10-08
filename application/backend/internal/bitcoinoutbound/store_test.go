@@ -35,6 +35,8 @@ type outboundFixture struct {
 	blockID      uuid.UUID
 	chainTxID    uuid.UUID
 	spends       int
+	// What a payout's spend pays its destination: the whole amount when empty.
+	credited string
 }
 
 func newOutboundFixture(t *testing.T) *outboundFixture {
@@ -548,6 +550,8 @@ func (n *captureNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, stri
 	return SendAccepted, "txn-already-known", nil
 }
 
+func (n *captureNode) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
+
 // Waits on the database clock; the Go clock is only the timeout.
 func (f *outboundFixture) awaitLapsedLease(t *testing.T) {
 	t.Helper()
@@ -596,6 +600,8 @@ func (s *stubNode) SendRaw(context.Context, []byte) (SendOutcome, string, error)
 	s.calls++
 	return s.outcome, "", s.err
 }
+
+func (s *stubNode) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
 
 type stubFees struct {
 	rate int64
@@ -693,12 +699,12 @@ func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints
 	eventID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (
-			id, blockchain_id, block_id, block_position, block_hash, event_key,
+			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id, event_key,
 			tx_id, event_kind, source, status, finality, allowlist_revision,
 			event_time, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical',
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical',
 			'finalized', 1, now(), now(), now())`,
-		eventID, f.blockchainID, blockID, position, blockHash, spendHash, spendHash)
+		eventID, f.blockchainID, blockID, position, blockHash, txID, spendHash, spendHash)
 
 	for index, outpoint := range outpoints {
 		mustExec(t, f.db, `
@@ -707,6 +713,14 @@ func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints
 				address, amount, raw_amount, kind
 			) VALUES (?, ?, ?, ?, ?, ?, ?, (-0.005)::numeric, '-0.005', 'balance_delta')`,
 			uuid.New(), f.blockchainID, eventID, "in:"+outpoint, index, f.assetID, f.treasury)
+	}
+	// A payout's spend pays its destination; a spend nobody here signed pays someone else.
+	if f.scalar(t, `SELECT count(*) FROM bitcoin_transaction_intents WHERE txid = ?`, spendHash) != "0" {
+		if f.credited != "" {
+			testutil.RecordShortPayoutTransfer(t, f.db, txID, f.credited)
+		} else {
+			testutil.RecordPayoutTransfer(t, f.db, txID)
+		}
 	}
 
 	ingester, err := bitcoinutxo.NewIngester(
@@ -937,6 +951,10 @@ type acknowledgingNode struct{ wire []byte }
 func (n *acknowledgingNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, string, error) {
 	n.wire = wire
 	return SendAccepted, "", nil
+}
+
+func (n *acknowledgingNode) TestMempoolAccept(context.Context, []byte) (string, error) {
+	return "", nil
 }
 
 func TestRecoveryCompletesWhenTheNodeAlreadyHasTheTransaction(t *testing.T) {

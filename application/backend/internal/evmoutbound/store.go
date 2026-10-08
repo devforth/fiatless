@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/outbound"
+	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -147,6 +148,7 @@ func (s *Store) claim(
 		return nil, errors.New("invalid EVM withdrawal lease claim")
 	}
 	var execution Execution
+	var poisoned *quarantine.Item
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var candidate claimCandidate
 		result := tx.Raw(`
@@ -253,7 +255,8 @@ func (s *Store) claim(
 				   AND NOT EXISTS (
 					SELECT 1 FROM withdrawals AS candidate
 					 WHERE candidate.id = withdrawal.id AND `+outbound.AccountFrozen+`
-				   )`+filter+`
+				   )
+				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+filter+`
 				 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED
 				 FOR SHARE OF checkpoint
@@ -267,6 +270,9 @@ func (s *Store) claim(
 		if result.RowsAffected != 1 || candidate.WithdrawalID == uuid.Nil ||
 			candidate.BlockchainID == uuid.Nil || !canonicalLowerAddress(candidate.SignerAddress) {
 			return ErrNoWithdrawal
+		}
+		poisoned = &quarantine.Item{
+			Lane: quarantine.Payout, ID: candidate.WithdrawalID, BlockchainID: candidate.BlockchainID,
 		}
 
 		laneKey := "evm-outbound-lane:" + candidate.BlockchainID.String() + ":" + candidate.SignerAddress
@@ -338,8 +344,16 @@ func (s *Store) claim(
 			return err
 		}
 		execution = loaded
-		return nil
+		return quarantine.Clear(tx, quarantine.Payout, nil, claimed.WithdrawalID)
 	})
+	// A claim that rolled back spent nothing and leaves the same payout first in line, so it is counted apart.
+	if err != nil && poisoned != nil && !errors.Is(err, ErrNoWithdrawal) && !errors.Is(err, ErrLeaseLost) &&
+		!quarantine.Transient(err) {
+		if failErr := quarantine.Fail(s.db.WithContext(ctx), *poisoned,
+			quarantine.Code("payout_claim_refused", err)); failErr != nil {
+			return nil, errors.Join(err, failErr)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

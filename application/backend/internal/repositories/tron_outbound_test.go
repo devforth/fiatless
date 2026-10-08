@@ -704,7 +704,7 @@ func (f tronOutboundFixture) observeTronInclusion(
 		uuid.New(), f.blockchainID, eventID, "payer:"+f.signer.Address(),
 		f.assetID, f.signer.Address(), feeDisplay,
 		"-"+strconv.FormatInt(feeSun, 10))
-	testutil.RecordTronTransfer(t, f.db, txHash, txID, blockID, blockHash, 42)
+	testutil.RecordPayoutTransfer(t, f.db, txID)
 	return txID
 }
 

@@ -566,7 +566,7 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	if transaction.TxHash != reorgCase.TxHash || transaction.Succeeded == nil {
 		return errors.New("confirmed outbound canonical reorg evidence conflicts with immutable case")
 	}
-	// The schema's outcome: a Tron success that moved nothing failed, as its settlement did.
+	// The schema's outcome: a success that moved nothing failed, as its settlement did.
 	var outcome *bool
 	if err := tx.Raw(`SELECT public.withdrawal_transaction_outcome(?, ?)`,
 		reorgCase.WithdrawalID, transaction.ID).Row().Scan(&outcome); err != nil {

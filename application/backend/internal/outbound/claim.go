@@ -2,10 +2,12 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
@@ -71,12 +73,73 @@ func (s *Store) Claim(
 	var (
 		lease      Lease
 		unloadable error
+		head       struct {
+			ID           uuid.UUID `gorm:"column:id"`
+			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+		}
 	)
 	err := s.transaction(ctx, func(tx *gorm.DB) error {
 		if options.Before != nil {
 			if err := options.Before(tx); err != nil {
 				return err
 			}
+		}
+		// Locked before it is written, so a claim the database refuses still names its payout.
+		if err := tx.Raw(`
+			SELECT candidate.id, candidate.blockchain_id
+			  FROM withdrawals AS candidate
+			  JOIN chain_runtime_identities AS runtime
+			    ON runtime.blockchain_id = candidate.blockchain_id
+			   AND runtime.namespace = ?
+			   AND runtime.activated_at <= clock_timestamp()
+			 WHERE candidate.blockchain_id IN ?
+			   AND candidate.status = 'queued'
+			   AND (candidate.next_attempt_at IS NULL OR
+			        candidate.next_attempt_at <= clock_timestamp())
+			   AND candidate.attempt_count < candidate.max_attempts
+			   -- DO NOT SPEND AN ATTEMPT ON A PRECONDITION. A claim
+			   -- increments attempt_count, and
+			   -- enforce_healthy_canonical_checkpoint_for_reservation
+			   -- then refuses the reservation outright when the scanner
+			   -- is behind the head -- correct back-pressure, we do not
+			   -- spend while blind. But the attempt was already spent, so
+			   -- a routine restart burned all ten in minutes and
+			   -- withdrawalreaper marked a payout
+			   -- failed/attempts_exhausted with failure_retryable=false.
+			   -- Observed exactly that: a 5 TRX payout died permanently
+			   -- because a redeploy left the scanner ~12k blocks behind.
+			   --
+			   -- So the same condition is asked BEFORE claiming, where it
+			   -- makes the withdrawal wait instead of fail. This mirrors
+			   -- that trigger clause for clause; the trigger stays the
+			   -- authoritative fence, this is only the gate that stops a
+			   -- wait from being recorded as a failed delivery.
+			   --
+			   -- Safe to apply unconditionally: the trigger only fences a
+			   -- CANONICAL network, and one of its own disjuncts is an
+			   -- activated chain_runtime_identities row -- which the JOIN
+			   -- above already requires. Every candidate this query can
+			   -- reach is therefore canonical, so this excludes nothing
+			   -- the trigger would have admitted.
+			   AND EXISTS (
+			       SELECT 1
+			         FROM chain_sync_checkpoints AS checkpoint
+			        WHERE checkpoint.blockchain_id = candidate.blockchain_id
+			          AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+			          AND checkpoint.allowlist_revision >= candidate.allowlist_revision
+			          AND `+sqlfrag.HealthyCheckpoint+`
+			   )
+			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
+			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
+			   AND NOT `+AccountFrozen+options.CandidateFilter+`
+			 ORDER BY candidate.created_at, candidate.id
+			 FOR UPDATE SKIP LOCKED
+			 LIMIT 1
+		`, s.lane.Namespace, networkIDs).Scan(&head).Error; err != nil {
+			return fmt.Errorf("select %s withdrawal claim candidate: %w", s.lane.Name, err)
+		}
+		if head.ID == uuid.Nil {
+			return ErrNoWork
 		}
 		var claimed struct {
 			WithdrawalID uuid.UUID `gorm:"column:id"`
@@ -95,60 +158,11 @@ func (s *Store) Claim(
 			       lease_fencing_token = target.lease_fencing_token + 1,
 			       attempt_count = target.attempt_count + 1,
 			       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE target.id = (
-			       SELECT candidate.id
-			         FROM withdrawals AS candidate
-			         JOIN chain_runtime_identities AS runtime
-			           ON runtime.blockchain_id = candidate.blockchain_id
-			          AND runtime.namespace = ?
-			          AND runtime.activated_at <= clock_timestamp()
-			        WHERE candidate.blockchain_id IN ?
-			          AND candidate.status = 'queued'
-			          AND (candidate.next_attempt_at IS NULL OR
-			               candidate.next_attempt_at <= clock_timestamp())
-			          AND candidate.attempt_count < candidate.max_attempts
-			          -- DO NOT SPEND AN ATTEMPT ON A PRECONDITION. A claim
-			          -- increments attempt_count, and
-			          -- enforce_healthy_canonical_checkpoint_for_reservation
-			          -- then refuses the reservation outright when the scanner
-			          -- is behind the head -- correct back-pressure, we do not
-			          -- spend while blind. But the attempt was already spent, so
-			          -- a routine restart burned all ten in minutes and
-			          -- withdrawalreaper marked a payout
-			          -- failed/attempts_exhausted with failure_retryable=false.
-			          -- Observed exactly that: a 5 TRX payout died permanently
-			          -- because a redeploy left the scanner ~12k blocks behind.
-			          --
-			          -- So the same condition is asked BEFORE claiming, where it
-			          -- makes the withdrawal wait instead of fail. This mirrors
-			          -- that trigger clause for clause; the trigger stays the
-			          -- authoritative fence, this is only the gate that stops a
-			          -- wait from being recorded as a failed delivery.
-			          --
-			          -- Safe to apply unconditionally: the trigger only fences a
-			          -- CANONICAL network, and one of its own disjuncts is an
-			          -- activated chain_runtime_identities row -- which the JOIN
-			          -- above already requires. Every candidate this query can
-			          -- reach is therefore canonical, so this excludes nothing
-			          -- the trigger would have admitted.
-			          AND EXISTS (
-			              SELECT 1
-			                FROM chain_sync_checkpoints AS checkpoint
-			               WHERE checkpoint.blockchain_id = candidate.blockchain_id
-			                 AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-			                 AND checkpoint.allowlist_revision >= candidate.allowlist_revision
-			                 AND `+sqlfrag.HealthyCheckpoint+`
-			          )
-			          -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
-			          AND NOT `+AccountFrozen+options.CandidateFilter+`
-			        ORDER BY candidate.created_at, candidate.id
-			        FOR UPDATE SKIP LOCKED
-			        LIMIT 1
-			 )
+			 WHERE target.id = ?
 			RETURNING target.id, target.blockchain_id,
 			          target.chain_asset_id, target.lease_fencing_token,
 			          target.attempt_count, target.lease_expires_at
-		`, owner, leaseDuration.Microseconds(), s.lane.Namespace, networkIDs).Scan(&claimed)
+		`, owner, leaseDuration.Microseconds(), head.ID).Scan(&claimed)
 		if result.Error != nil {
 			return fmt.Errorf("claim %s withdrawal: %w", s.lane.Name, result.Error)
 		}
@@ -169,9 +183,18 @@ func (s *Store) Claim(
 			}
 			// Committed; see ClaimOptions.ParkUnloadable.
 			unloadable = err
+			return nil
 		}
-		return nil
+		return quarantine.Clear(tx, quarantine.Payout, nil, lease.WithdrawalID)
 	})
+	// A claim that rolled back spent nothing and leaves the same payout first in line, so it is counted apart.
+	if err != nil && head.ID != uuid.Nil && !quarantine.Transient(err) && !errors.Is(err, ErrStateConflict) {
+		if failErr := quarantine.Fail(s.db.WithContext(ctx), quarantine.Item{
+			Lane: quarantine.Payout, ID: head.ID, BlockchainID: head.BlockchainID,
+		}, payoutClaimCode(err)); failErr != nil {
+			return Lease{}, errors.Join(err, failErr)
+		}
+	}
 	if err != nil {
 		return Lease{}, err
 	}
@@ -179,6 +202,13 @@ func (s *Store) Claim(
 		return Lease{}, unloadable
 	}
 	return lease, nil
+}
+
+func payoutClaimCode(err error) string {
+	if errors.Is(err, ErrNotAdmitted) {
+		return unloadableClaimCode
+	}
+	return quarantine.Code("payout_claim_refused", err)
 }
 
 func (s *Store) parkUnloadableClaim(tx *gorm.DB, lease Lease, leaseDuration time.Duration) error {
@@ -262,6 +292,9 @@ var absenceProofs = map[string]string{
 
 // Waits out a send an earlier fence signed; retrying sooner only spends attempts.
 const unprovenSendRetryDelay = time.Minute
+
+// A payout the node's dry run answered "not now" waits this long, so the payouts behind it are claimed meanwhile.
+const NotNowRetryDelay = time.Minute
 
 // Refuses while this fence has signed; an earlier fence's holds go only once its send is proven absent.
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {

@@ -142,8 +142,11 @@ below in your own sign-off record. At minimum:
 - record each network's node rate (`ETHEREUM_RPS`, `BSC_RPS`, a node profile's
   `rps`) and, where set, its scanner prefetch depth
   (`ETHEREUM_SCANNER_PREFETCH_DEPTH`, `BSC_SCANNER_PREFETCH_DEPTH`, a node
-  profile's `scanner_prefetch_depth`; unset keeps 8, allowed 0..64, and a value
-  outside that leaves the network out). Size both with section 5A;
+  profile's `scanner_prefetch_depth`; unset keeps 8, allowed 0..64). A
+  variable outside that range or not a whole number leaves out only its
+  network; a bad profile value fails the profile catalog, which leaves out
+  every dynamic network; a malformed `ETHEREUM_RPS` or `BSC_RPS` still leaves
+  out every EVM network. Size both with section 5A;
 - keep `HISTORY_BACKFILL_WORKER_ENABLED=true`; canonical configuration rejects
   a disabled worker;
 - treat `EVM_CANONICAL_CONFIRMATIONS` only as a non-mainnet seeding input. It
@@ -715,19 +718,32 @@ scanner gets there. Three things decide whether a network keeps up.
 **A trace method.** `debug_traceBlockByNumber` with `callTracer`, or
 `trace_block`. The runtime asks the node which one it answers, on the head
 block, when the network composes; a node that does not answer then is asked
-again at the first block with transactions. A node that answers neither:
+again at the first block with transactions. Only an answer that the method is
+missing counts: JSON-RPC `-32601`, or a message that names the method (`the
+resource trace_block is not available`, `Method trace_block not allowed`). A
+refusal that names no method decides nothing: a bare HTTP 403, 404, 405 or 501
+(the node client drops every HTTP error body, so PublicNode mainnet's
+`trace_block` 403 `Archive requests require a personal token`, given even for
+a new block, is one), or `upstream service not available`. The scanner then
+fails that block as `evm_node_trace_refused`, on mainnet and testnet alike,
+commits nothing, and asks again next cycle; so does a method that answered
+before and now answers missing or refused. `/readyz` names it under
+`money_lanes`, and `task_health.last_error` names the refused method. A node
+that answers neither:
 
-- on mainnet leaves its network out at startup (`/readyz` `chains`, reason
-  `evm_node_no_trace_method`). Found only at run time, the scanner fails every
-  block with transactions as `evm_node_no_trace_method` and commits none of
-  them; `/readyz` names it under `money_lanes` and `chains`;
+- on mainnet composes, but the scanner fails every block with transactions as
+  `evm_node_no_trace_method` and commits none of them; `/readyz` names it under
+  `money_lanes` and `chains`. Both methods are asked again at every such
+  block, so a node that starts answering one is read from the next cycle with
+  no restart;
 - on testnet runs, and `/readyz` `chains` says `composed with gaps --
   network eip155:<id> answers neither debug_traceBlockByNumber nor trace_block:
   native value sent from contracts is not credited`. Deposits sent by a
-  contract (Safe, ERC-4337 wallets) are missed on that network.
+  contract (Safe, ERC-4337 wallets) are missed on that network until a restart
+  finds a trace method.
 
-Recovery is the same in both modes: point the network at a node that answers a
-trace method and restart.
+Recovery is the same in both modes, and for a refusal that persists: point the
+network at a node that answers a trace method and restart.
 
 **State for the scanner's worst lag.** A full geth-family node keeps the state
 of its last ~128 blocks. The scanner's lag grows during every outage (a
@@ -782,7 +798,8 @@ second. Per call, unlimited and sequential: `eth_getBlockByNumber`,
 the median, decoding ~0.2 ms and the database commit ~5 ms per block. Both
 runs are limiter-bound: 10 ÷ 3.10 = 3.2 blocks/s, 25 ÷ 2.86 = 8.7 blocks/s.
 Rerun it against a candidate node with `FIATLESS_SCANRATE_URL` (see
-`scanrate_live_test.go`); CI never sets it.
+`scanrate_live_test.go`; `FIATLESS_SCANRATE_PREFETCH` sets the depth, unset
+keeps 8); CI never sets it.
 
 ### A scanner waiting on its node
 
@@ -808,6 +825,12 @@ Do not re-provision the network at the head or move `next_position`: that
 skips every block in between, with the deposits in them. The history lane
 reports the same condition for a wallet proof as
 `history_evm_node_state_unavailable`.
+
+`evm_node_trace_refused` is the same wait for a trace the node refused without
+saying the method is missing (see "A trace method" in 5A). The scanner asks
+again every cycle and resumes by itself once the node answers. If it lasts,
+confirm with both trace methods against `next_position`, then take steps 2
+and 3 with a node that answers one.
 
 ## 6. Dry-run on a disposable database and testnet
 

@@ -32,6 +32,17 @@ groups:
           summary: "The Fiatless scrape has stopped answering; every other alert here is now blind."
           runbook: docs/runbooks/lane-backlog-alerts.md#fiatlessscrapefailing
 
+      - alert: ReplicaNotReady
+        # /readyz answers starting or degraded; starting lasts one first cycle, so five minutes is not a rollout.
+        # Tune it to the slowest lane's first cycle.
+        expr: fiatless_ready == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "A replica has answered /readyz not ready for 5 minutes."
+          runbook: docs/runbooks/lane-backlog-alerts.md#replicanotready
+
   - name: fiatless-scanner
     rules:
       - alert: ScannerStreamStalled
@@ -45,6 +56,17 @@ groups:
         annotations:
           summary: "Scanner stream {{ $labels.stream }} has not advanced its checkpoint in 15 minutes."
           runbook: docs/runbooks/lane-backlog-alerts.md#scannerstreamstalled
+
+      - alert: ScannerBehindHead
+        # Freshness is not lag: a stream can advance every cycle and still fall behind the node. Payouts on the
+        # network wait while it is behind. Seconds, not blocks, so one threshold fits every chain; tune it.
+        expr: fiatless_chain_sync_lag_seconds > 900
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "Scanner stream {{ $labels.stream }} is more than 15 minutes behind the node's head."
+          runbook: docs/runbooks/lane-backlog-alerts.md#scannerbehindhead
 
       - alert: ScannerHalted
         # A halt is deliberate and needs a human; it is NOT the same condition
@@ -116,6 +138,17 @@ groups:
           summary: "Lane {{ $labels.task }} has never completed a successful cycle."
           runbook: docs/runbooks/lane-backlog-alerts.md#laneneversucceeded
 
+      - alert: LaneMakingNoProgress
+        # A lane can heart-beat and succeed every cycle while it finishes nothing it owes. Two hours fits a
+        # Bitcoin confirmation and a sweep waiting out a fee spike; tune it per lane.
+        expr: fiatless_lane_stalled_seconds > 7200
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The {{ $labels.lane }} lane on network {{ $labels.network_id }} has owed work for 2 hours and finished none."
+          runbook: docs/runbooks/lane-backlog-alerts.md#lanemakingnoprogress
+
   - name: fiatless-history
     rules:
       - alert: WalletHistoryNeverCompletes
@@ -153,6 +186,17 @@ groups:
           summary: "Withdrawals have sat queued for 30 minutes; the outbound lane is not claiming work."
           runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
 
+      - alert: PayoutNotOnChain
+        # A payout the node keeps refusing stays broadcast with no case and no failing lane; this is its page.
+        # An hour is a default; tune it to the slowest network's inclusion time.
+        expr: fiatless_withdrawal_unlanded_seconds > 3600
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "A payout broadcast more than an hour ago is in no block on network {{ $labels.network_id }}."
+          runbook: docs/runbooks/lane-backlog-alerts.md#payoutnotonchain
+
       - alert: OutboundReconciliationNeedsAnOperator
         # The lane could not decide what happened on chain and parked the case.
         # On EVM only its exact signed transaction landing closes it without a human.
@@ -183,8 +227,30 @@ groups:
           summary: "A confirmed outbound transaction was orphaned by a chain reorganisation."
           runbook: docs/runbooks/lane-backlog-alerts.md#outboundreorgcasesopen
 
+      - alert: LaneItemSetAside
+        # One payout, sweep wallet, reconciliation case or history job failed the same way five times in a row.
+        # Its lane moved on without it; nothing retries it until an operator returns it.
+        expr: fiatless_lane_items_quarantined > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "A {{ $labels.lane }} item failed the same way five times in a row and waits for an operator."
+          runbook: docs/runbooks/lane-backlog-alerts.md#laneitemsetaside
+
   - name: fiatless-consolidation
     rules:
+      - alert: DepositsNotSwept
+        # A confirmed deposit of an asset with a sweep policy that no sweep has settled or found below the
+        # policy. Six hours is a default; tune it to the deployment's policies and fee ceilings.
+        expr: fiatless_deposit_unswept_seconds > 21600
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A deposit on network {{ $labels.network_id }} has waited 6 hours for a sweep."
+          runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
+
       - alert: ConsolidationSessionsNotDraining
         # Consolidation funds the treasury, and withdrawals spend the treasury
         # only. A stalled consolidation lane is a payout outage on a delay.
@@ -243,6 +309,41 @@ groups:
         annotations:
           summary: "A settled sweep transaction was orphaned by a chain reorganisation; the network's payouts wait."
           runbook: docs/runbooks/lane-backlog-alerts.md#sweepreorgcasesopen
+
+  - name: fiatless-deposit-reconciliation
+    rules:
+      - alert: LedgerAboveChain
+        # The ledger counts money a customer address does not hold. Nothing
+        # moves by itself and there is no button: payouts could spend it.
+        expr: fiatless_deposit_gap_incidents_open{kind="ledger_above_chain"} > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "The ledger counts more at a customer address than the chain holds."
+          runbook: docs/runbooks/lane-backlog-alerts.md#ledgerabovechain
+
+      - alert: DepositGapsOpen
+        # Money on chain no decoded deposit accounts for. It is safe where it
+        # is; an operator credits it to the customer, nothing does it alone.
+        expr: fiatless_deposit_gap_incidents_open{kind="deposit_gap"} > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A customer address holds money no decoded deposit accounts for."
+          runbook: docs/runbooks/lane-backlog-alerts.md#depositgapsopen
+
+      - alert: DepositReconciliationReadsFailing
+        # A wallet the node keeps refusing is retried behind the others, so
+        # the lane keeps succeeding while that wallet is never compared.
+        expr: sum(fiatless_deposit_balance_read_failures) > 0
+        for: 2h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Customer addresses have not been read on chain for two hours; a gap there goes unseen."
+          runbook: docs/runbooks/lane-backlog-alerts.md#depositreconciliationreadsfailing
 
   - name: fiatless-webhooks
     rules:

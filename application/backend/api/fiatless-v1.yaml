@@ -37,7 +37,7 @@ tags:
   - name: Operations
     description: Monitoring for the operator.
   - name: Treasury
-    description: Custody against the ledger, and the Count, for the operator console.
+    description: Custody against the ledger, the Count, and deposit gaps, for the operator console.
 
 paths:
   /networks:
@@ -598,7 +598,12 @@ paths:
         wait: it fails at once with the refusal as `failure_code`, for example
         `trust_line_is_frozen_by_the_issuer`. So does one of a currency whose
         issuer set Global Freeze (`issuer_global_freeze`) or charges a
-        transfer fee (`issuer_transfer_fee_unsupported`).
+        transfer fee (`issuer_transfer_fee_unsupported`), or whose issuer's
+        NoRipple on both trust lines stops the payment (`issuer_blocks_rippling`).
+
+        On Solana, XRPL and Bitcoin the network's node runs each payout before
+        it is signed. One the node would refuse fails at once with
+        `node_refuses_the_transfer`, unsigned and paying no fee.
       x-required-scopes: [withdrawals:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -972,11 +977,14 @@ paths:
         Text exposition (`text/plain; version=0.0.4`) of the install's
         backlogs and parked state machines: wallet and withdrawal counts by
         status, webhook delivery counts, unresolved reconciliation and reorg
-        cases, unpublished outbox depth and age, and per-network scanner
-        checkpoint freshness.
+        cases, unpublished outbox depth and age, per-network scanner
+        checkpoint freshness and lag behind the node's head, and how long
+        money has waited: deposits no sweep has handled, payouts in no block,
+        and lanes that owe work and finish none.
 
-        The series describe the whole install. The route needs a key because
-        those counts reveal business volume; scrape it with a key holding only
+        The series describe the whole install, except `fiatless_ready`, the
+        answering replica's readiness. The route needs a key because those
+        counts reveal business volume; scrape it with a key holding only
         `admin:metrics`.
 
         Responses are cached briefly, so a fast scrape interval does not turn
@@ -1199,6 +1207,92 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConsumedNoncePayoutConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/deposit-gaps/{id}/credit:
+    post:
+      operationId: creditDepositGap
+      tags: [Treasury]
+      summary: Credit a deposit gap
+      description: |
+        For the operator console. Credits one open deposit gap, money a
+        customer address holds on chain that no decoded deposit accounts for,
+        to that address's customer: one operator adjustment with an audit
+        event, and a `wallet.deposit_credited` event to every webhook
+        endpoint. Nothing is credited automatically. On every network but
+        Bitcoin a sweep then moves the credited money with the rest of the
+        address's balance.
+
+        Send back the `delta` the gap showed as `expected_delta`, a `reason`,
+        optionally the `tx_hash` of the transaction the deposit came in, and
+        the id of the audit event the console recorded for the person, a few
+        minutes ago at most, for this gap, delta, reason and hash. A second
+        call for a gap already credited returns the first credit with `200`
+        and writes nothing. The call is refused with `409` when the chain and
+        the ledger agree again (`gap_not_open`), the delta or the ledger at
+        its block changed or is still changing, as while the wallet's history
+        is walked or a movement at or below the block confirms (`gap_changed`),
+        the ledger counts more than the chain holds
+        (`ledger_above_chain`), the block the gap was read at left the chain
+        (`reading_orphaned`), or a reorg froze the asset's ledger account
+        (`account_frozen`).
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditDepositGapRequest'
+      responses:
+        '200':
+          description: The gap was already credited; this is that credit.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepositGapCredit'
+        '201':
+          description: The credit and the adjustment that made it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepositGapCredit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The credit was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepositGapConflict'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
@@ -3299,6 +3393,119 @@ components:
             code:
               type: string
               enum: [nonce_not_proven_consumed, payout_not_awaiting_its_nonce, reconciliation_in_flight]
+            message:
+              type: string
+              minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    CreditDepositGapRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_delta, reason, console_audit_event_id]
+      properties:
+        expected_delta:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The gap's delta as the console showed it; a different delta refuses the credit.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tx_hash:
+          type: string
+          pattern: '^(0x)?[0-9A-Za-z]{32,128}$'
+          description: The transaction the deposit came in, when the operator found it. Evidence only.
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    DepositGapCredit:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - deposit_wallet_id
+        - chain_asset_id
+        - position
+        - block_hash
+        - chain_balance
+        - ledger_balance
+        - delta
+        - posting_id
+        - audit_event_id
+        - console_audit_event_id
+        - credited_by
+        - reason
+        - tx_hash
+        - credited_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The gap, and the `credit_id` of its `wallet.deposit_credited` event.
+        network_id:
+          type: string
+          format: uuid
+        deposit_wallet_id:
+          type: string
+          format: uuid
+          description: The customer address credited, as getWallet reads it.
+        chain_asset_id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 0
+          description: The block position the address was read at.
+        block_hash:
+          type: [string, 'null']
+        chain_balance:
+          $ref: '#/components/schemas/ExactAmountString'
+        ledger_balance:
+          $ref: '#/components/schemas/SignedExactAmountString'
+        delta:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What the adjustment credited, the chain's balance less the ledger's.
+        posting_id:
+          type: string
+          format: uuid
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        credited_by:
+          type: string
+          description: The person the console's audit event names.
+        reason:
+          type: string
+        tx_hash:
+          type: [string, 'null']
+        credited_at:
+          type: string
+          format: date-time
+
+    DepositGapConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [gap_not_open, gap_changed, ledger_above_chain, reading_orphaned, account_frozen]
             message:
               type: string
               minLength: 1

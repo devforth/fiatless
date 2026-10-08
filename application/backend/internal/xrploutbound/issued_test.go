@@ -487,6 +487,9 @@ func (n *issuedNode) Submit(context.Context, string) (SendOutcome, string, error
 	return SendAccepted, "rippled-1", nil
 }
 
+// A node without simulate: the issuer and line state decide alone.
+func (n *issuedNode) Simulate(context.Context, map[string]any) (string, error) { return "", nil }
+
 func TestTheWorkerRefreshesTheEvidenceItRefusesAgainst(t *testing.T) {
 	f := newIssuedFixture(t, false)
 	// No seeded evidence: the refusal must come from this cycle's node reads.

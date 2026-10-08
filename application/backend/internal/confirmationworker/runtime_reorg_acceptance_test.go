@@ -632,31 +632,41 @@ func (n *xrplForkNode) ledgerAt(position uint64) (hash, parent string, found boo
 	}
 }
 
+// The payout itself, so the decoder records its transfer beside the fee, like the original.
 func (n *xrplForkNode) reappear(t *testing.T, orphaned orphanedTransaction) {
 	t.Helper()
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
 	n.reappearAt = n.head + 1
-	// AccountSet, not Payment: the lane recorded no recipient, and a Destination would mismatch the envelope.
+	const treasuryStart, destinationStart = 100_000_000, 50_000_000
 	n.reappearance = fmt.Sprintf(`{
 		"Account": %[1]q,
-		"Fee": %[2]q,
-		"TransactionType": "AccountSet",
-		"hash": %[3]q,
+		"Destination": %[2]q,
+		"Amount": %[3]q,
+		"Fee": %[4]q,
+		"TransactionType": "Payment",
+		"hash": %[5]q,
 		"metaData": {
 			"TransactionIndex": 0,
 			"TransactionResult": "tesSUCCESS",
+			"delivered_amount": %[3]q,
 			"AffectedNodes": [
 				{"ModifiedNode": {
 					"LedgerEntryType": "AccountRoot",
-					"FinalFields": {"Account": %[1]q, "Balance": %[4]q},
-					"PreviousFields": {"Balance": "100000000"}
+					"FinalFields": {"Account": %[1]q, "Balance": %[6]q},
+					"PreviousFields": {"Balance": %[7]q}
+				}},
+				{"ModifiedNode": {
+					"LedgerEntryType": "AccountRoot",
+					"FinalFields": {"Account": %[2]q, "Balance": %[8]q},
+					"PreviousFields": {"Balance": %[9]q}
 				}}
 			]
 		}
-	}`, orphaned.Sender, strconv.FormatInt(orphaned.RawFee, 10),
-		rippledHash(orphaned.TxHash),
-		strconv.FormatInt(100_000_000-orphaned.RawFee, 10))
+	}`, orphaned.Sender, orphaned.Destination, strconv.FormatInt(orphaned.Amount, 10),
+		strconv.FormatInt(orphaned.RawFee, 10), rippledHash(orphaned.TxHash),
+		strconv.FormatInt(treasuryStart-orphaned.RawFee-orphaned.Amount, 10), strconv.Itoa(treasuryStart),
+		strconv.FormatInt(destinationStart+orphaned.Amount, 10), strconv.Itoa(destinationStart))
 	n.head = n.reappearAt
 }
 
@@ -734,6 +744,10 @@ type orphanedTransaction struct {
 	// The payout it carried, in atomic units.
 	Destination string `gorm:"column:destination_address"`
 	Amount      int64  `gorm:"column:amount"`
+	// An SPL payout's mint and the rent its intent funded, empty and zero otherwise.
+	Mint     string `gorm:"column:mint"`
+	Decimals uint8  `gorm:"column:decimals"`
+	Rent     int64  `gorm:"column:rent"`
 }
 
 func readOrphanedTransaction(
@@ -744,7 +758,11 @@ func readOrphanedTransaction(
 	if err := db.Raw(`
 		SELECT transaction.tx_hash, transaction.sender_address, transaction.raw_fee::bigint AS raw_fee,
 		       withdrawal.destination_address,
-		       (withdrawal.amount * power(10::numeric, asset.decimals))::bigint AS amount
+		       (withdrawal.amount * power(10::numeric, asset.decimals))::bigint AS amount,
+		       COALESCE(asset.identity ->> 'mint', '') AS mint, COALESCE(asset.decimals, 0) AS decimals,
+		       COALESCE((SELECT funded.rent_lamports FROM solana_transaction_intents AS funded
+		                   JOIN signed_transaction_intents AS signed ON signed.id = funded.signed_transaction_intent_id
+		                  WHERE signed.tx_hash = transaction.tx_hash), 0) AS rent
 		  FROM chain_transactions AS transaction
 		  JOIN withdrawals AS withdrawal ON withdrawal.chain_transaction_id = transaction.id
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
@@ -828,18 +846,32 @@ func drainLiveAndConfirm(t *testing.T, scheduled []tasks.Task, family string, ro
 	}
 }
 
-// A zero-lamport self-transfer, so the decoder emits only the fee event under the lane's keys.
+// The payout itself, so the decoder records its transfer beside the fee, like the original.
 func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, depth uint64) {
 	t.Helper()
 	payer, err := solanago.PublicKeyFromBase58(orphaned.Sender)
 	if err != nil {
 		t.Fatalf("decode the Solana fee payer %q: %v", orphaned.Sender, err)
 	}
-	transaction, err := solanago.NewTransaction(
-		[]solanago.Instruction{system.NewTransferInstruction(0, payer, payer).Build()},
-		solanaHash(t, "0x"+strings.Repeat("11", 32)),
-		solanago.TransactionPayer(payer),
-	)
+	destination, err := solanago.PublicKeyFromBase58(orphaned.Destination)
+	if err != nil {
+		t.Fatalf("decode the Solana destination %q: %v", orphaned.Destination, err)
+	}
+	amount := uint64(orphaned.Amount)
+	instruction := solanago.Instruction(system.NewTransferInstruction(amount, payer, destination).Build())
+	var mint, source, target solanago.PublicKey
+	if orphaned.Mint != "" {
+		mint = solanago.MustPublicKeyFromBase58(orphaned.Mint)
+		source, _, _ = solanago.FindAssociatedTokenAddress(payer, mint)
+		target, _, _ = solanago.FindAssociatedTokenAddress(destination, mint)
+		// TransferChecked: the decoder reads balances, so only the accounts it names matter.
+		instruction = solanago.NewInstruction(solanago.TokenProgramID, solanago.AccountMetaSlice{
+			solanago.Meta(source).WRITE(), solanago.Meta(mint), solanago.Meta(target).WRITE(),
+			solanago.Meta(payer).SIGNER(),
+		}, []byte{12})
+	}
+	transaction, err := solanago.NewTransaction([]solanago.Instruction{instruction},
+		solanaHash(t, "0x"+strings.Repeat("11", 32)), solanago.TransactionPayer(payer))
 	if err != nil {
 		t.Fatalf("build the re-mined Solana transaction: %v", err)
 	}
@@ -848,22 +880,52 @@ func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, de
 	if err != nil {
 		t.Fatalf("encode the re-mined Solana transaction: %v", err)
 	}
+	keys := transaction.Message.AccountKeys
+	index := func(key solanago.PublicKey) uint16 {
+		for position, candidate := range keys {
+			if candidate.Equals(key) {
+				return uint16(position)
+			}
+		}
+		t.Fatalf("account %s is not in the re-mined transaction", key)
+		return 0
+	}
 
-	const payerStart = 10_000_000_000
+	const payerStart, holderStart, accountRent = 10_000_000_000, 1_000_000_000, 2_039_280
 	fee := uint64(orphaned.RawFee)
-	balances := make([]uint64, len(transaction.Message.AccountKeys))
+	balances := make([]uint64, len(keys))
 	post := make([]uint64, len(balances))
-	for index := range balances {
-		balances[index], post[index] = 1, 1
+	for position := range balances {
+		balances[position], post[position] = 1, 1
 	}
 	balances[0], post[0] = payerStart, payerStart-fee
+	meta := &solanarpc.TransactionMeta{Fee: fee}
+	if orphaned.Mint == "" {
+		post[0] -= amount
+		balances[index(destination)], post[index(destination)] = holderStart, holderStart+amount
+	} else {
+		rent := uint64(orphaned.Rent)
+		post[0] -= rent
+		balances[index(target)], post[index(target)] = accountRent-rent, accountRent
+		tokens := func(account solanago.PublicKey, owner solanago.PublicKey, held uint64) solanarpc.TokenBalance {
+			return solanarpc.TokenBalance{AccountIndex: index(account), Owner: &owner, Mint: mint,
+				UiTokenAmount: &solanarpc.UiTokenAmount{
+					Amount: strconv.FormatUint(held, 10), Decimals: orphaned.Decimals,
+				}}
+		}
+		meta.PreTokenBalances = []solanarpc.TokenBalance{tokens(source, payer, holderStart)}
+		if rent == 0 {
+			meta.PreTokenBalances = append(meta.PreTokenBalances, tokens(target, destination, 0))
+		}
+		meta.PostTokenBalances = []solanarpc.TokenBalance{
+			tokens(source, payer, holderStart-amount), tokens(target, destination, amount),
+		}
+	}
+	meta.PreBalances, meta.PostBalances = balances, post
 
 	n.reappearAt = n.head + 1
 	n.reappearance = &solanarpc.TransactionWithMeta{
-		Transaction: solanarpc.DataBytesOrJSONFromBytes(raw),
-		Meta: &solanarpc.TransactionMeta{
-			Fee: fee, PreBalances: balances, PostBalances: post,
-		},
+		Transaction: solanarpc.DataBytesOrJSONFromBytes(raw), Meta: meta,
 	}
 	n.head = n.reappearAt + depth
 }

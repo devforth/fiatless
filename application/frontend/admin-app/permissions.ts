@@ -80,9 +80,22 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "lane_items.return",
+    label: "Return a set-aside item to its lane",
+    description:
+      "Lets a lane retry a payout, sweep wallet, reconciliation case or history job it set aside after the same failure five times in a row.",
+    risk: "high",
+  },
+  {
     door: "treasury.count",
     label: "Count treasury money",
     description: "Credits money the treasury holds on chain that the ledger does not count yet, making it payable.",
+    risk: "high",
+  },
+  {
+    door: "deposit_gaps.credit",
+    label: "Credit a deposit gap",
+    description: "Credits a customer with money their address holds on chain that no decoded deposit accounts for, and tells the merchant.",
     risk: "high",
   },
   { door: "sessions.manage", label: "Revoke other users' sessions", description: "See where other accounts are signed in, and sign them out.", risk: "high" },

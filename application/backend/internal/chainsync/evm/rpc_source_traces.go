@@ -29,7 +29,7 @@ const (
 	traceModeUnknown    traceMode = iota
 	traceModeCallTracer           // debug_traceBlockByNumber {tracer: callTracer}: geth, bor, erigon, reth, nethermind
 	traceModeParity               // trace_block: erigon and the OpenEthereum lineage
-	traceModeNone                 // neither: internal transfers are not credited
+	traceModeNone                 // both reported missing: kept on testnet, asked again each block under RequireTraces
 )
 
 type callFrame struct {
@@ -67,6 +67,8 @@ const (
 	NodeStateUnavailable = "evm_node_state_unavailable"
 	// Only where RPCSourceConfig.RequireTraces holds (mainnet); elsewhere such a node credits without traces.
 	NodeNoTraceMethod = "evm_node_no_trace_method"
+	// A trace refused without the method named as missing (a bare HTTP 403, a gateway's 404); decides nothing.
+	NodeTraceRefused = "evm_node_trace_refused"
 )
 
 var ErrNoTraceMethod = errors.New("the node answers neither debug_traceBlockByNumber nor trace_block")
@@ -97,6 +99,10 @@ func namedTraceError(err error) error {
 	if missingState(err) {
 		return &scan.ReadFailure{Reason: NodeStateUnavailable, Err: err}
 	}
+	// A known method now answering missing or refused waits under the name a restart gives it; "" matches any method.
+	if answerOf(err, "") != answerFailed {
+		return &scan.ReadFailure{Reason: NodeTraceRefused, Err: err}
+	}
 	return err
 }
 
@@ -113,31 +119,42 @@ func (s *RPCSource) blockInternalTransfers(
 		return nil, s.withoutTraces()
 	}
 	switch mode := s.currentTraceMode(); mode {
-	case traceModeNone:
-		return nil, s.withoutTraces()
-	case traceModeUnknown:
-		transfers, callTracerErr := s.traceBlock(ctx, raw, traceModeCallTracer, position, block, receipts)
-		if callTracerErr == nil {
-			s.setTraceMode(traceModeCallTracer)
-			return transfers, nil
-		}
-		if !isUnsupportedMethod(callTracerErr) {
-			return nil, namedTraceError(callTracerErr)
-		}
-		transfers, parityErr := s.traceBlock(ctx, raw, traceModeParity, position, block, receipts)
-		if parityErr == nil {
-			s.setTraceMode(traceModeParity)
-			return transfers, nil
-		}
-		if !isUnsupportedMethod(parityErr) {
-			return nil, namedTraceError(parityErr)
-		}
-		s.disableTraces(callTracerErr, parityErr)
-		return nil, s.withoutTraces()
-	default:
+	case traceModeCallTracer, traceModeParity:
 		transfers, err := s.traceBlock(ctx, raw, mode, position, block, receipts)
 		return transfers, namedTraceError(err)
+	case traceModeNone:
+		// RequireTraces never stops asking: a node that gains a method is read from the next cycle.
+		if !s.requireTraces {
+			return nil, nil
+		}
 	}
+	transfers, callTracerErr := s.traceBlock(ctx, raw, traceModeCallTracer, position, block, receipts)
+	if callTracerErr == nil {
+		s.setTraceMode(traceModeCallTracer)
+		return transfers, nil
+	}
+	if answerOf(callTracerErr, "debug_traceBlockByNumber") == answerFailed {
+		return nil, namedTraceError(callTracerErr)
+	}
+	transfers, parityErr := s.traceBlock(ctx, raw, traceModeParity, position, block, receipts)
+	if parityErr == nil {
+		s.setTraceMode(traceModeParity)
+		return transfers, nil
+	}
+	if answerOf(parityErr, "trace_block") == answerFailed {
+		return nil, namedTraceError(parityErr)
+	}
+	if !lacksBothTraceMethods(callTracerErr, parityErr) {
+		return nil, &scan.ReadFailure{Reason: NodeTraceRefused, Err: fmt.Errorf("%w; %w", callTracerErr, parityErr)}
+	}
+	s.disableTraces(callTracerErr, parityErr)
+	return nil, s.withoutTraces()
+}
+
+// A refusal that names no method decides nothing: the block is retried, never read without traces.
+func lacksBothTraceMethods(callTracerErr, parityErr error) bool {
+	return answerOf(callTracerErr, "debug_traceBlockByNumber") == answerMissing &&
+		answerOf(parityErr, "trace_block") == answerMissing
 }
 
 func (s *RPCSource) withoutTraces() error {
@@ -147,12 +164,7 @@ func (s *RPCSource) withoutTraces() error {
 	return nil
 }
 
-// The startup form of withoutTraces: such a network is left out, not composed to fail every block.
-func (s *RPCSource) RefusesToRunWithoutTraces() bool {
-	return s.requireTraces && s.TracesUnavailable()
-}
-
-// On a block the node surely holds state for; an answer other than "unsupported" leaves the
+// On a block the node surely holds state for; an answer other than "missing" leaves the
 // question to the first block with transactions.
 func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 	raw, ok := s.rpc.(RawRPC)
@@ -180,7 +192,7 @@ func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 		s.setTraceMode(traceModeCallTracer)
 		return
 	}
-	if !isUnsupportedMethod(callTracerErr) {
+	if answerOf(callTracerErr, "debug_traceBlockByNumber") == answerFailed {
 		return
 	}
 	parityErr := probe("trace_block", block)
@@ -188,7 +200,7 @@ func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 		s.setTraceMode(traceModeParity)
 		return
 	}
-	if isUnsupportedMethod(parityErr) {
+	if lacksBothTraceMethods(callTracerErr, parityErr) {
 		s.disableTraces(callTracerErr, parityErr)
 	}
 }
@@ -207,7 +219,7 @@ func (s *RPCSource) currentTraceMode() traceMode {
 func (s *RPCSource) setTraceMode(mode traceMode) {
 	s.capabilityMu.Lock()
 	defer s.capabilityMu.Unlock()
-	if s.traceMode == traceModeUnknown {
+	if s.traceMode == traceModeUnknown || s.traceMode == traceModeNone {
 		s.traceMode = mode
 	}
 }
@@ -219,7 +231,11 @@ func (s *RPCSource) disableTraces(callTracerErr, parityErr error) {
 		return
 	}
 	s.traceMode = traceModeNone
-	s.logger.Warn("EVM node exposes no trace method; native value sent to deposit wallets from contracts will not be credited on this chain",
+	consequence := "native value sent to deposit wallets from contracts will not be credited on this chain"
+	if s.requireTraces {
+		consequence = "no block with transactions is committed until it answers one"
+	}
+	s.logger.Warn("EVM node exposes no trace method; "+consequence,
 		"chain_id", s.chainID.String(),
 		"debug_traceBlockByNumber", callTracerErr.Error(),
 		"trace_block", parityErr.Error())

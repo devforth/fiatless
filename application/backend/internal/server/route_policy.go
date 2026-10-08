@@ -62,6 +62,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/admin/treasury", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/treasury/counts", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail-consumed-nonce", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/credit", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
@@ -97,6 +98,7 @@ var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodGet, "/api/v1/admin/treasury"}:                              {},
 	{http.MethodPost, "/api/v1/treasury/counts"}:                            {},
 	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail-consumed-nonce"}: {},
+	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/credit"}:             {},
 }
 
 func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicyKey][]apiauth.Scope {

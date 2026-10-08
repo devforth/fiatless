@@ -32,8 +32,8 @@ func EVM(db *gorm.DB, networkID uuid.UUID, node EVMNode) tasks.Task {
 	})
 }
 
-// At the scanner's newest finalized canonical block, so the reading is state no reorg can move.
-func readEVM(ctx context.Context, db *gorm.DB, networkID uuid.UUID, node EVMNode) error {
+// The scanner's newest finalized canonical block: state read there no reorg can move.
+func FinalizedBlock(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (int64, string, error) {
 	var blocks []struct {
 		Position int64  `gorm:"column:position"`
 		Hash     string `gorm:"column:block_hash"`
@@ -46,10 +46,18 @@ func readEVM(ctx context.Context, db *gorm.DB, networkID uuid.UUID, node EVMNode
 		   AND block.position = LEAST(checkpoint.next_position - 1, checkpoint.finalized_position)
 		 WHERE checkpoint.blockchain_id = ? AND checkpoint.finalized_position IS NOT NULL AND `+liveStream,
 		networkID).Scan(&blocks).Error; err != nil {
-		return fmt.Errorf("find the EVM block to read the treasury at: %w", err)
+		return 0, "", fmt.Errorf("find the finalized EVM block: %w", err)
 	}
 	if len(blocks) != 1 {
-		return ErrNothingFinalized
+		return 0, "", ErrNothingFinalized
+	}
+	return blocks[0].Position, blocks[0].Hash, nil
+}
+
+func readEVM(ctx context.Context, db *gorm.DB, networkID uuid.UUID, node EVMNode) error {
+	position, hash, err := FinalizedBlock(ctx, db, networkID)
+	if err != nil {
+		return err
 	}
 	treasury, assets, err := loadTreasury(ctx, db, networkID, "evm_erc20", "contract_address")
 	if err != nil || len(assets) == 0 {
@@ -58,18 +66,18 @@ func readEVM(ctx context.Context, db *gorm.DB, networkID uuid.UUID, node EVMNode
 	if !common.IsHexAddress(treasury) {
 		return fmt.Errorf("the EVM treasury %q is not an address", treasury)
 	}
-	holder, block := common.HexToAddress(treasury), blocks[0]
+	holder := common.HexToAddress(treasury)
 	var failed []error
 	for _, asset := range assets {
 		var balance *big.Int
 		if asset.Native {
-			balance, err = node.BalanceAtCanonicalHash(ctx, holder, common.HexToHash(block.Hash))
+			balance, err = node.BalanceAtCanonicalHash(ctx, holder, common.HexToHash(hash))
 		} else {
 			balance, err = node.ERC20BalanceAtCanonicalHash(
-				ctx, holder, common.HexToAddress(*asset.Token), common.HexToHash(block.Hash))
+				ctx, holder, common.HexToAddress(*asset.Token), common.HexToHash(hash))
 		}
 		if err == nil {
-			err = record(ctx, db, networkID, asset, block.Position, block.Hash, balance, nil)
+			err = record(ctx, db, networkID, asset, position, hash, balance, nil)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("read the EVM treasury's asset %s: %w", asset.ID, err))

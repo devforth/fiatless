@@ -150,6 +150,8 @@ func (s *versionsSend) SendRaw(context.Context, []byte) (bitcoinoutbound.SendOut
 	return s.outcome, "", s.err
 }
 
+func (s *versionsSend) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
+
 type versionsFees struct{ rate int64 }
 
 func (f *versionsFees) FeeRate(context.Context) (int64, error) { return f.rate, nil }

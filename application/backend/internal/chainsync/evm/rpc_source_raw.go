@@ -112,21 +112,23 @@ func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint6
 	return read, nil
 }
 
-// Falls back to per-transaction receipts only when the method is missing, not failing.
+// Falls back to per-transaction receipts only when the method is missing or refused, not failing.
 func (s *RPCSource) blockReceipts(
 	ctx context.Context, position uint64, block blockRead,
 ) ([]*types.Receipt, []rollupReceiptFields, error) {
 	raw, ok := s.rpc.(RawRPC)
 	if ok && !s.blockReceiptsDisabled() {
 		receipts, rollup, err := s.readBlockReceipts(ctx, raw, position, block)
-		switch {
-		case err == nil:
+		if err == nil {
 			return receipts, rollup, nil
-		case isUnsupportedMethod(err):
+		}
+		switch answerOf(err, "eth_getBlockReceipts") {
+		case answerMissing:
 			s.disableBlockReceipts(err)
-		default:
+		case answerFailed:
 			return nil, nil, err
 		}
+		// answerRefused: one at a time for this block only.
 	}
 	return s.receiptsOneByOne(ctx, block.transactions)
 }
@@ -272,49 +274,69 @@ func decodeResult(payload json.RawMessage, target any) error {
 	return json.Unmarshal(payload, target)
 }
 
+// What a failed call says about the node's support for its method.
+type methodAnswer uint8
+
+const (
+	answerFailed  methodAnswer = iota // a failure to answer: a timeout, a 5xx, a rate limit, pruned state
+	answerRefused                     // names no method (a WAF's 403, a gateway's 404): decides nothing
+	answerMissing                     // -32601, or the node names the method as missing
+)
+
 var unsupportedPhrases = []string{
 	"method not found", "does not exist", "not available", "not allowed",
 	"not supported", "unsupported", "not whitelisted", "not enabled",
 }
 
-func unsupportedPhrase(message string) bool {
+func messageAnswer(message, method string) methodAnswer {
 	message = strings.ToLower(message)
 	for _, phrase := range unsupportedPhrases {
 		if strings.Contains(message, phrase) {
-			return true
+			if strings.Contains(message, strings.ToLower(method)) {
+				return answerMissing
+			}
+			return answerRefused
 		}
 	}
-	return false
+	return answerFailed
 }
 
-// Only "does not offer" may switch a capability off, never a failure to answer. The restricted
-// transport drops the body, so a 400 with a body is classified only through the plain client.
-func isUnsupportedMethod(err error) bool {
+// Only answerMissing may switch a capability off. The restricted transport drops the body,
+// so a status never names a method there; a 400 with a body is read only through the plain client.
+func answerOf(err error, method string) methodAnswer {
 	// "historical state not available" is pruned state, not a missing method.
 	if err == nil || missingState(err) {
-		return false
+		return answerFailed
 	}
 	var rpcErr gethrpc.Error
 	if errors.As(err, &rpcErr) {
-		return rpcErr.ErrorCode() == -32601 || unsupportedPhrase(rpcErr.Error())
+		if rpcErr.ErrorCode() == -32601 {
+			return answerMissing
+		}
+		return messageAnswer(rpcErr.Error(), method)
 	}
 	var httpErr gethrpc.HTTPError
 	if errors.As(err, &httpErr) {
-		return isUnsupportedStatus(httpErr.StatusCode) ||
-			(httpErr.StatusCode == http.StatusBadRequest && unsupportedPhrase(string(httpErr.Body)))
+		if httpErr.StatusCode == http.StatusBadRequest {
+			return messageAnswer(string(httpErr.Body), method)
+		}
+		return statusAnswer(httpErr.StatusCode)
 	}
 	var status interface{ HTTPStatusCode() int }
 	if errors.As(err, &status) {
-		return isUnsupportedStatus(status.HTTPStatusCode())
+		return statusAnswer(status.HTTPStatusCode())
 	}
 	var message *resultMessageError
 	if errors.As(err, &message) {
-		return unsupportedPhrase(message.message)
+		return messageAnswer(message.message, method)
 	}
-	return false
+	return answerFailed
 }
 
-func isUnsupportedStatus(code int) bool {
-	return code == http.StatusForbidden || code == http.StatusNotFound ||
-		code == http.StatusMethodNotAllowed || code == http.StatusNotImplemented
+func statusAnswer(code int) methodAnswer {
+	if code == http.StatusForbidden || code == http.StatusNotFound ||
+		code == http.StatusMethodNotAllowed || code == http.StatusNotImplemented {
+		return answerRefused
+	}
+	return answerFailed
 }

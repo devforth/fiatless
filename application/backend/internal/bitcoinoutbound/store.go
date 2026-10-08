@@ -87,6 +87,8 @@ type SigningRequest struct {
 	// The UTXO hold, not an expiry: nothing expires on Bitcoin.
 	CoinLeaseDuration time.Duration
 	ProviderID        string
+	// The node's check of the signed bytes before anything is held or recorded; nil skips it (direct callers only).
+	DryRun func(ctx context.Context, wire []byte) error
 }
 
 // An open operator case owns the withdrawal.

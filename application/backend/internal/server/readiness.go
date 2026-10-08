@@ -84,13 +84,13 @@ type readinessProbe struct {
 	scheduler gocron.Scheduler
 	lanes     []string
 	// Failed chains are absent from a.Chains, which looks like never configured; carried here so it is not silent.
-	failures []app.ChainFailure
+	leftOut func() app.Waiting
 	// Asked on every request: a node's missing trace method can be learned at run time.
 	gaps []chains.CoverageGapReporter
 }
 
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
-var nodeWaitReasons = []string{chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod}
+var nodeWaitReasons = []string{chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod, chainevm.NodeTraceRefused}
 
 func newReadinessProbe(a *app.App) readinessCheck {
 	probe := &readinessProbe{}
@@ -104,7 +104,7 @@ func newReadinessProbe(a *app.App) readinessCheck {
 			}
 		}
 		sort.Strings(probe.lanes)
-		probe.failures = a.ChainFailures
+		probe.leftOut = a.LeftOut
 	}
 	return probe.report
 }
@@ -395,15 +395,24 @@ func (p *readinessProbe) checkChains() readinessCheckResult {
 	if len(gaps) > 0 {
 		gapDetail = "composed with gaps -- " + strings.Join(gaps, "; ")
 	}
-	if len(p.failures) == 0 {
+	var waiting app.Waiting
+	if p.leftOut != nil {
+		waiting = p.leftOut()
+	}
+	if len(waiting.Failures) == 0 {
 		return readinessCheckResult{Name: "chains", Status: checkOK, Detail: gapDetail}
 	}
-	reasons := make([]string, 0, len(p.failures))
-	for _, failure := range p.failures {
+	reasons := make([]string, 0, len(waiting.Failures))
+	for _, failure := range waiting.Failures {
 		reasons = append(reasons, fmt.Sprintf("%s: %v", failure.Chain, failure.Err))
 	}
 	sort.Strings(reasons)
-	detail := "configured but not composed, so nothing is watching them -- " + strings.Join(reasons, "; ")
+	detail := "configured but not composed, so nothing is watching them"
+	if !waiting.NextAttempt.IsZero() {
+		detail += fmt.Sprintf("; next composition attempt at %s (%d so far), and the process restarts once one composes",
+			waiting.NextAttempt.UTC().Format(time.RFC3339), waiting.Attempts)
+	}
+	detail += " -- " + strings.Join(reasons, "; ")
 	if gapDetail != "" {
 		detail += "; " + gapDetail
 	}

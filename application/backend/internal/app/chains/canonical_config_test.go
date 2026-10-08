@@ -135,6 +135,7 @@ func TestValidateCanonicalEVMTasksIncludesOutboundWorkers(t *testing.T) {
 		"canonical-evm-confirmation-" + networkID.String(),
 		"canonical-evm-watchdog-" + networkID.String(),
 		"canonical-evm-treasury-custody-" + networkID.String(),
+		"deposit-reconciliation-" + networkID.String(),
 		"canonical-evm-history-backfill",
 		"canonical-evm-withdrawal-broadcast",
 		"canonical-evm-withdrawal-settlement",

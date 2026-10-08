@@ -105,6 +105,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"treasury_counts": "a count is evidence; the Count inserts it and nothing edits it",
 		"evm_nonce_consumption_proofs": "a nonce consumption proof is evidence; the lanes insert it " +
 			"and nothing edits it",
+		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -125,6 +126,7 @@ func deleteWithheld() map[string]string {
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",
 		"bitcoin_sweep_transaction_links", "bitcoin_transaction_intents",
 		"bitcoin_utxo_ingestion_cursors", "bitcoin_utxo_reservations", "bitcoin_utxos",
+		"deposit_balance_read_failures", "deposit_balance_readings", "deposit_gap_incidents",
 		"evm_nonce_consumption_proofs",
 		"evm_sweep_balance_observations", "evm_sweep_broadcast_attempts",
 		"evm_sweep_canonical_reorg_account_fences", "evm_sweep_canonical_reorg_cases",
@@ -141,6 +143,7 @@ func deleteWithheld() map[string]string {
 		"webhook_deliveries", "webhook_endpoints", "xrpl_account_reserves",
 		"xrpl_supported_issuers", "xrpl_sweep_account_reserves",
 		"xrpl_sweep_transaction_intents", "xrpl_transaction_intents", "xrpl_trust_lines",
+		"withdrawal_settlement_rulings",
 	} {
 		withheld[table] = evidence
 	}

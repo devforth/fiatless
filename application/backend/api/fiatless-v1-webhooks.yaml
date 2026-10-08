@@ -321,6 +321,34 @@ webhooks:
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
+  wallet.deposit_credited:
+    post:
+      summary: Deposit credited by an operator
+      description: An operator credited money the address holds on chain that no payment event reported; add it to the customer once per credit_id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a15
+              type: wallet.deposit_credited
+              aggregate_type: deposit_wallet
+              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+              schema_version: 1
+              occurred_at: '2026-10-06T08:14:52.031447Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                external_id: customer-42
+                credit_id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
+                amounts:
+                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    amount: '0.25'
+                tx_hash: '0x9c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff001122334455'
+      responses:
+        '2XX': { $ref: '#/components/responses/Delivered' }
+
   transaction.confirmed:
     post:
       summary: Payment confirmed
@@ -858,7 +886,32 @@ components:
           description: The network's id, as listNetworks reports it.
         external_id:
           type: string
-          description: Only in wallet.allocation.requested.
+          description: Only in wallet.allocation.requested and wallet.deposit_credited.
+        credit_id:
+          type: string
+          format: uuid
+          description: The operator's credit. Only in wallet.deposit_credited; apply each credit_id once.
+        amounts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [asset_id, amount]
+            properties:
+              asset_id:
+                type: string
+                format: uuid
+              amount:
+                type: string
+                pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
+                description: A decimal string in the asset's own units, above zero.
+          description: What the operator credited to the customer per asset. Only in wallet.deposit_credited.
+        tx_hash:
+          type: string
+          minLength: 1
+          description: >-
+            The transaction the money came in, when the operator found it. Only in
+            wallet.deposit_credited, and not always there.
         asset_ids:
           type: array
           items:

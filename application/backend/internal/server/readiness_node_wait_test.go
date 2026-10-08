@@ -10,7 +10,6 @@ import (
 
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
-	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/config"
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
@@ -33,25 +32,28 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 	}
 	defer cleanup()
 
-	t.Run("a scanner waiting on pruned node state is named without withholding traffic", func(t *testing.T) {
-		ownerDB := testutil.NewPostgresDB(t)
-		blockchainID := seedHaltedCheckpoint(t, ownerDB)
-		mustSeed(t, ownerDB, `
-			UPDATE chain_sync_checkpoints
-			   SET halted_at = NULL, halt_reason = NULL, last_error = ?
-			 WHERE blockchain_id = ?`, chainevm.NodeStateUnavailable, blockchainID)
-		router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB))
+	// Spelled out: the runbook and an operator's alert rules match these names.
+	for _, reason := range []string{"evm_node_state_unavailable", "evm_node_no_trace_method", "evm_node_trace_refused"} {
+		t.Run("a scanner waiting as "+reason+" is named without withholding traffic", func(t *testing.T) {
+			ownerDB := testutil.NewPostgresDB(t)
+			blockchainID := seedHaltedCheckpoint(t, ownerDB)
+			mustSeed(t, ownerDB, `
+				UPDATE chain_sync_checkpoints
+				   SET halted_at = NULL, halt_reason = NULL, last_error = ?
+				 WHERE blockchain_id = ?`, reason, blockchainID)
+			router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB))
 
-		report, code := getReadiness(t, router)
-		if code != http.StatusOK || report.Status != readinessReady {
-			t.Fatalf("one chain waiting on its node took the API out of rotation: %d %+v", code, report)
-		}
-		detail := checkDetail(report, "money_lanes")
-		if !strings.Contains(detail, "metrics scrape test ("+chainevm.NodeStateUnavailable+")") ||
-			!strings.Contains(detail, "canonical-evm-runtime-provisioning.md") {
-			t.Fatalf("money_lanes did not name the waiting chain, its reason and runbook: %q", detail)
-		}
-	})
+			report, code := getReadiness(t, router)
+			if code != http.StatusOK || report.Status != readinessReady {
+				t.Fatalf("one chain waiting on its node took the API out of rotation: %d %+v", code, report)
+			}
+			detail := checkDetail(report, "money_lanes")
+			if !strings.Contains(detail, "metrics scrape test ("+reason+")") ||
+				!strings.Contains(detail, "canonical-evm-runtime-provisioning.md") {
+				t.Fatalf("money_lanes did not name the waiting chain, its reason and runbook: %q", detail)
+			}
+		})
+	}
 
 	t.Run("a network that credits less is named on the chains check", func(t *testing.T) {
 		runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))

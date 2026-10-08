@@ -236,6 +236,8 @@ func runScanBurst(t *testing.T, ctx context.Context, cfg scanRateConfig, free *e
 	node := newTimedNode(client)
 	network := fixture.network
 	network.Node = node
+	// Zero keeps the schedule's depth.
+	network.PrefetchDepth = cfg.Prefetch
 	statements := &statementTimer{}
 	config := testRuntimeConfig()
 	config.MaxReorgDepth = 64

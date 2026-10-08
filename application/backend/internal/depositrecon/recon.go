@@ -1,0 +1,474 @@
+// Package depositrecon reads every active deposit wallet on chain and compares it with the ledger, so a deposit no
+// decoder understood ends as a visible incident with an operator door, never as lost money. It credits nothing.
+package depositrecon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"fiatless/internal/ledger"
+	"fiatless/internal/tasks"
+	"fiatless/pkg/httpclient"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+const (
+	interval = time.Minute
+	// A first reading's partner is read the next cycle.
+	partnerDelay = interval
+	// A wallet that moved since its reading is read again this soon; every wallet at least daily.
+	activityDelay = 15 * time.Minute
+	dailyDelay    = 24 * time.Hour
+	// Reads a cycle beyond twice the daily share, for partners and moved wallets.
+	minimumBudget = 10
+)
+
+const (
+	KindDepositGap       = "deposit_gap"
+	KindLedgerAboveChain = "ledger_above_chain"
+)
+
+type Asset struct {
+	ID     uuid.UUID
+	Native bool
+	// Nil for an asset without a fixed scale.
+	Decimals *uint32
+	// contract_address, mint, or currency and issuer.
+	Identity map[string]string
+}
+
+type Wallet struct {
+	DepositWalletID uuid.UUID
+	Address         string
+	Assets          []Asset
+}
+
+// The balance answers for one position in [From, To]; From == To when the read named it. BlockHash, in the family's
+// stored spelling, only when the read named a block.
+type Reading struct {
+	DepositWalletID, ChainAssetID uuid.UUID
+	From, To                      int64
+	BlockHash                     string
+	Balance                       ledger.ExactAmount
+}
+
+// Reads every asset of every wallet; one it could not read is left out and named in the error.
+type Reader func(ctx context.Context, wallets []Wallet) ([]Reading, error)
+
+// A reader that read no wallet this cycle returns it: alone it is a wait, wrapped it names why. No wallet is charged
+// with a failed read.
+var ErrNotRead = errors.New("no deposit wallet was read")
+
+func TaskName(networkID uuid.UUID) string { return "deposit-reconciliation-" + networkID.String() }
+
+// Optional: a missed cycle moves no money.
+func Task(db *gorm.DB, networkID uuid.UUID, read Reader) tasks.Task {
+	delay := interval
+	return tasks.Task{
+		Name: TaskName(networkID), Timeout: interval, CycleDelay: &delay, Optional: true,
+		Do: func(ctx context.Context) error { return Run(ctx, db, networkID, read) },
+	}
+}
+
+// Reads the wallets due, records each reading against the one before it, and compares every pair the scanner covers.
+func Run(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reader) error {
+	if db == nil || networkID == uuid.Nil || read == nil {
+		return errors.New("deposit reconciliation needs a database, a network and a reader")
+	}
+	wallets, err := due(ctx, db, networkID)
+	if err != nil {
+		return err
+	}
+	var readErr error
+	if len(wallets) > 0 {
+		var readings []Reading
+		// The scanner's requests wait behind at most one of these.
+		readings, readErr = read(httpclient.WithBackgroundPriority(ctx), wallets)
+		// Not a balance: its wallet counts as unread.
+		readings = slices.DeleteFunc(readings, func(reading Reading) bool {
+			if reading.From >= 0 && reading.To >= reading.From && reading.Balance.Coefficient().Sign() >= 0 {
+				return false
+			}
+			readErr = errors.Join(readErr, fmt.Errorf("an invalid reading of wallet %s: [%d, %d] %s",
+				reading.DepositWalletID, reading.From, reading.To, reading.Balance))
+			return true
+		})
+		if err := record(ctx, db, networkID, readings); err != nil {
+			return errors.Join(readErr, err)
+		}
+		if errors.Is(readErr, ErrNotRead) {
+			if readErr == ErrNotRead {
+				readErr = nil
+			}
+		} else if err := noteFailures(ctx, db, wallets, readings); err != nil {
+			return errors.Join(readErr, err)
+		}
+	}
+	return errors.Join(readErr, compare(ctx, db, networkID))
+}
+
+// Earliest due first, within twice the daily share: every asset is due when never read, a first reading's partner a
+// cycle after it, a reading the chain moved at since (a later block, or an effect recorded since, as a history walk
+// adds) after 15 minutes, any other after a day. A wallet whose last read failed is retried after 15 minutes and
+// only behind every other wallet due, so no wallet holds the others back.
+const dueSQL = `
+	WITH assets AS (
+	    SELECT deposit.id AS deposit_wallet_id, deposit.address, asset.id AS chain_asset_id,
+	           asset.standard = 'native' AS native, asset.decimals, asset.identity::text AS identity,
+	           CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
+	      FROM deposit_wallets AS deposit
+	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
+	      JOIN chain_assets AS asset ON asset.blockchain_id = deposit.blockchain_id
+	      JOIN chain_asset_states AS state
+	        ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id AND state.state = 'active'
+	     WHERE deposit.blockchain_id = ? AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
+	       AND (asset.standard = 'native' OR EXISTS (
+	           SELECT 1 FROM deposit_wallet_requested_assets AS requested
+	            WHERE requested.deposit_wallet_id = deposit.id AND requested.chain_asset_id = asset.id))
+	), wallets AS (
+	    SELECT assets.deposit_wallet_id, min(CASE
+	           WHEN reading.deposit_wallet_id IS NULL THEN '-infinity'::timestamptz
+	           WHEN reading.compared_at IS NULL AND reading.earlier_balance IS NULL
+	               THEN reading.read_at + ?::interval
+	           WHEN reading.compared_at IS NOT NULL AND EXISTS (
+	               SELECT 1
+	                 FROM chain_effects AS effect
+	                 JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+	                WHERE effect.chain_asset_id = assets.chain_asset_id AND effect.address = assets.stored
+	                  AND (event.block_position > reading.to_position OR effect.created_at > reading.read_at))
+	               THEN reading.read_at + ?::interval
+	           ELSE reading.read_at + ?::interval
+	           END) AS due_at
+	      FROM assets
+	      LEFT JOIN deposit_balance_readings AS reading
+	        ON reading.deposit_wallet_id = assets.deposit_wallet_id AND reading.chain_asset_id = assets.chain_asset_id
+	     GROUP BY assets.deposit_wallet_id
+	), scheduled AS (
+	    SELECT wallets.deposit_wallet_id, failure.failed_at IS NOT NULL AS failing,
+	           greatest(wallets.due_at, failure.failed_at + ?::interval) AS due_at, count(*) OVER () AS total
+	      FROM wallets
+	      LEFT JOIN deposit_balance_read_failures AS failure ON failure.deposit_wallet_id = wallets.deposit_wallet_id
+	), ranked AS (
+	    -- Cut to the budget before the join: joined first, every wallet due at once cost minutes.
+	    SELECT deposit_wallet_id FROM (
+	        SELECT deposit_wallet_id, total, row_number() OVER (ORDER BY failing, due_at, deposit_wallet_id) AS rank
+	          FROM scheduled
+	         WHERE due_at <= clock_timestamp()) AS due
+	     WHERE rank <= ceil(total * ?::numeric / ?) * 2 + ?
+	)
+	SELECT assets.deposit_wallet_id, assets.address, assets.chain_asset_id, assets.native, assets.decimals,
+	       assets.identity
+	  FROM assets
+	  JOIN ranked ON ranked.deposit_wallet_id = assets.deposit_wallet_id
+	 ORDER BY assets.deposit_wallet_id, assets.native DESC, assets.chain_asset_id`
+
+func due(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Wallet, error) {
+	var rows []struct {
+		DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
+		Address         string    `gorm:"column:address"`
+		ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+		Native          bool      `gorm:"column:native"`
+		Decimals        *uint32   `gorm:"column:decimals"`
+		Identity        string    `gorm:"column:identity"`
+	}
+	if err := db.WithContext(ctx).Raw(dueSQL, networkID, partnerDelay.String(), activityDelay.String(),
+		dailyDelay.String(), activityDelay.String(), interval.Seconds(), dailyDelay.Seconds(),
+		minimumBudget).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list the deposit wallets due a reading: %w", err)
+	}
+	var wallets []Wallet
+	for _, row := range rows {
+		identity := map[string]string{}
+		if err := json.Unmarshal([]byte(row.Identity), &identity); err != nil {
+			return nil, fmt.Errorf("read asset %s's identity: %w", row.ChainAssetID, err)
+		}
+		if len(wallets) == 0 || wallets[len(wallets)-1].DepositWalletID != row.DepositWalletID {
+			wallets = append(wallets, Wallet{DepositWalletID: row.DepositWalletID, Address: row.Address})
+		}
+		last := &wallets[len(wallets)-1]
+		last.Assets = append(last.Assets, Asset{
+			ID: row.ChainAssetID, Native: row.Native, Decimals: row.Decimals, Identity: identity,
+		})
+	}
+	return wallets, nil
+}
+
+// The reading before becomes the pair's earlier half; one at an older position than the last is dropped.
+func record(ctx context.Context, db *gorm.DB, networkID uuid.UUID, readings []Reading) error {
+	for _, reading := range readings {
+		if err := db.WithContext(ctx).Exec(`
+			INSERT INTO deposit_balance_readings (
+				deposit_wallet_id, chain_asset_id, blockchain_id, from_position, to_position, block_hash, balance
+			) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?::numeric)
+			ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
+			   SET earlier_from_position = deposit_balance_readings.from_position,
+			       earlier_to_position = deposit_balance_readings.to_position,
+			       earlier_block_hash = deposit_balance_readings.block_hash,
+			       earlier_balance = deposit_balance_readings.balance,
+			       from_position = EXCLUDED.from_position, to_position = EXCLUDED.to_position,
+			       block_hash = EXCLUDED.block_hash, balance = EXCLUDED.balance,
+			       read_at = clock_timestamp(), compared_at = NULL
+			 WHERE EXCLUDED.to_position >= deposit_balance_readings.to_position`,
+			reading.DepositWalletID, reading.ChainAssetID, networkID, reading.From, reading.To, reading.BlockHash,
+			reading.Balance.String()).Error; err != nil {
+			return fmt.Errorf("record the reading of wallet %s: %w", reading.DepositWalletID, err)
+		}
+	}
+	return nil
+}
+
+// A wallet with any asset left unread waits before its next read; one read in full is due again by its readings.
+func noteFailures(ctx context.Context, db *gorm.DB, wallets []Wallet, readings []Reading) error {
+	read := map[[2]uuid.UUID]bool{}
+	for _, reading := range readings {
+		read[[2]uuid.UUID{reading.DepositWalletID, reading.ChainAssetID}] = true
+	}
+	for _, wallet := range wallets {
+		failed := false
+		for _, asset := range wallet.Assets {
+			failed = failed || !read[[2]uuid.UUID{wallet.DepositWalletID, asset.ID}]
+		}
+		statement := `UPDATE deposit_balance_read_failures SET failed_at = NULL
+		               WHERE deposit_wallet_id = ? AND failed_at IS NOT NULL`
+		if failed {
+			statement = `INSERT INTO deposit_balance_read_failures (deposit_wallet_id, failed_at)
+			             VALUES (?, clock_timestamp())
+			             ON CONFLICT (deposit_wallet_id) DO UPDATE SET failed_at = EXCLUDED.failed_at`
+		}
+		if err := db.WithContext(ctx).Exec(statement, wallet.DepositWalletID).Error; err != nil {
+			return fmt.Errorf("note the read of wallet %s: %w", wallet.DepositWalletID, err)
+		}
+	}
+	return nil
+}
+
+// LockWallet serialises a comparison with the credit door, so neither reads a ledger the other is changing.
+func LockWallet(tx *gorm.DB, depositWalletID uuid.UUID) error {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:deposit_gap:' || ?::text, 0))`,
+		depositWalletID).Error; err != nil {
+		return fmt.Errorf("take the deposit wallet's reconciliation lock: %w", err)
+	}
+	return nil
+}
+
+type pair struct {
+	DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
+	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+}
+
+// One pair failing compares every other. A pair the scanner has not reached costs nothing while it waits.
+func compare(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
+	var pairs []pair
+	if err := db.WithContext(ctx).Raw(`
+		SELECT deposit_wallet_id, chain_asset_id FROM deposit_balance_readings
+		 WHERE blockchain_id = ? AND compared_at IS NULL AND earlier_balance IS NOT NULL
+		   AND to_position < (
+		       SELECT max(checkpoint.next_position) FROM chain_sync_checkpoints AS checkpoint
+		        WHERE checkpoint.blockchain_id = ? AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+		          AND checkpoint.halted_at IS NULL)
+		 ORDER BY deposit_wallet_id, chain_asset_id`, networkID, networkID).Scan(&pairs).Error; err != nil {
+		return fmt.Errorf("list the deposit readings to compare: %w", err)
+	}
+	var failed []error
+	for _, p := range pairs {
+		if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return comparePair(tx, p)
+		}); err != nil {
+			failed = append(failed, fmt.Errorf("compare wallet %s asset %s: %w", p.DepositWalletID, p.ChainAssetID, err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// wallet_asset_balances' confirmed sum at a position: the confirmed effects at the wallet's address and every gap
+// credited to it. Reads the wallet, asset and position from a row named reading.
+const ledgerAt = `(COALESCE((
+	           SELECT sum(effect.amount)
+	             FROM deposit_wallets AS holder
+	             JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = holder.blockchain_id
+	             JOIN chain_effects AS effect
+	               ON effect.blockchain_id = holder.blockchain_id AND effect.chain_asset_id = reading.chain_asset_id
+	              AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(holder.address)
+	                                        ELSE holder.address END
+	             JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+	             JOIN chain_transactions AS transaction
+	               ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
+	            WHERE holder.id = reading.deposit_wallet_id AND effect.kind IN ('balance_delta', 'fee')
+	              AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	              AND transaction.state = 'confirmed' AND event.block_position <= reading.to_position), 0)
+	        + COALESCE((
+	           SELECT sum(credited.delta) FROM deposit_gap_incidents AS credited
+	            WHERE credited.deposit_wallet_id = reading.deposit_wallet_id
+	              AND credited.chain_asset_id = reading.chain_asset_id AND credited.status = 'credited'), 0))`
+
+// The address the wallet's effects carry, while its history is complete: no row while a walk may still add movements
+// below a position.
+const ownerOf = `
+	SELECT CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
+	  FROM deposit_wallets AS deposit
+	  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
+	 WHERE deposit.id = reading.deposit_wallet_id AND deposit.history_sync_status = 'completed'`
+
+// Nothing at or below the position that the ledger will still count, live or walked. Reads reading and owner.
+const settledAt = `NOT EXISTS (
+	   SELECT 1
+	     FROM chain_effects AS effect
+	     JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+	     JOIN chain_transactions AS transaction
+	       ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
+	    WHERE effect.blockchain_id = reading.blockchain_id AND effect.chain_asset_id = reading.chain_asset_id
+	      AND effect.address = owner.stored
+	      AND event.status <> 'orphaned' AND event.block_position <= reading.to_position
+	      AND (transaction.state IN ('detected', 'confirming')
+	           OR (transaction.state = 'confirmed' AND event.status = 'observed'
+	               AND event.block_position = transaction.inclusion_position
+	               AND event.block_hash = transaction.inclusion_block_hash)))`
+
+// The ledger at a gap's position as a comparison would read it now, and whether one could compare there now. The
+// credit door refuses a gap the ledger moved under or is about to.
+const LedgerAtGapSQL = `
+	SELECT ` + ledgerAt + `::text AS ledger, owner.stored IS NOT NULL AND ` + settledAt + ` AS settled
+	  FROM (SELECT gap.deposit_wallet_id, gap.chain_asset_id, gap.blockchain_id, gap.position AS to_position
+	          FROM deposit_gap_incidents AS gap WHERE gap.id = ?) AS reading
+	  LEFT JOIN LATERAL (` + ownerOf + `) AS owner ON true`
+
+// A pair is comparable once the wallet's history is complete, the scanner holds its block as deep as the network's
+// policy confirms a deposit, both reads agree, nothing moved at the address in their window, and nothing at or below
+// the position still waits on a confirmation, live or walked.
+const pairSQL = `
+	SELECT EXISTS (
+	           SELECT 1 FROM chain_sync_checkpoints AS checkpoint
+	            WHERE checkpoint.blockchain_id = reading.blockchain_id
+	              AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$' AND checkpoint.halted_at IS NULL
+	              AND checkpoint.next_position - 1 >= reading.to_position + depth.blocks) AS covered,
+	       (reading.block_hash IS NULL OR EXISTS (
+	           SELECT 1 FROM chain_blocks AS block
+	            WHERE block.blockchain_id = reading.blockchain_id AND block.position = reading.to_position
+	              AND block.status = 'canonical' AND block.block_hash = reading.block_hash))
+	       AND (reading.earlier_block_hash IS NULL OR EXISTS (
+	           SELECT 1 FROM chain_blocks AS block
+	            WHERE block.blockchain_id = reading.blockchain_id AND block.position = reading.earlier_to_position
+	              AND block.status = 'canonical' AND block.block_hash = reading.earlier_block_hash)) AS canonical,
+	       reading.balance = reading.earlier_balance AS agree,
+	       NOT EXISTS (
+	           SELECT 1
+	             FROM chain_effects AS effect
+	             JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+	            WHERE effect.blockchain_id = reading.blockchain_id AND effect.chain_asset_id = reading.chain_asset_id
+	              AND effect.address = owner.stored
+	              AND event.block_position > reading.earlier_from_position
+	              AND event.block_position <= reading.to_position) AS quiet,
+	       ` + settledAt + ` AS settled,
+	       reading.to_position AS position, reading.block_hash, reading.balance::text AS chain,
+	       ` + ledgerAt + `::text AS ledger
+	  FROM deposit_balance_readings AS reading
+	  -- The pair waits while the wallet's history is walked.
+	  CROSS JOIN LATERAL (` + ownerOf + `) AS owner
+	  -- Blocks past the reading's own before a count policy confirms it; a finality phase is read final.
+	  CROSS JOIN LATERAL (
+	      SELECT COALESCE(max(policy.required_confirmation_count - 1) FILTER (WHERE policy.mode = 'count'), 0) AS blocks
+	        FROM confirmation_policy_heads AS head
+	        JOIN confirmation_policies AS policy
+	          ON policy.id = head.policy_id AND policy.version = head.policy_version
+	         AND policy.blockchain_id = head.blockchain_id
+	       WHERE head.blockchain_id = reading.blockchain_id) AS depth
+	 WHERE reading.deposit_wallet_id = ? AND reading.chain_asset_id = ?
+	   AND reading.compared_at IS NULL AND reading.earlier_balance IS NOT NULL
+	   FOR UPDATE OF reading`
+
+type pairState struct {
+	Covered   bool    `gorm:"column:covered"`
+	Canonical bool    `gorm:"column:canonical"`
+	Agree     bool    `gorm:"column:agree"`
+	Quiet     bool    `gorm:"column:quiet"`
+	Settled   bool    `gorm:"column:settled"`
+	Position  int64   `gorm:"column:position"`
+	BlockHash *string `gorm:"column:block_hash"`
+	Chain     string  `gorm:"column:chain"`
+	Ledger    string  `gorm:"column:ledger"`
+}
+
+func comparePair(tx *gorm.DB, p pair) error {
+	if err := LockWallet(tx, p.DepositWalletID); err != nil {
+		return err
+	}
+	var states []pairState
+	if err := tx.Raw(pairSQL, p.DepositWalletID, p.ChainAssetID).Scan(&states).Error; err != nil {
+		return fmt.Errorf("read the pair: %w", err)
+	}
+	if len(states) != 1 {
+		return nil
+	}
+	state := states[0]
+	switch {
+	case !state.Covered:
+		return nil
+	case !state.Canonical || !state.Agree || !state.Quiet:
+		// The later reading waits for a new partner.
+		return tx.Exec(`
+			UPDATE deposit_balance_readings
+			   SET earlier_from_position = NULL, earlier_to_position = NULL, earlier_block_hash = NULL,
+			       earlier_balance = NULL
+			 WHERE deposit_wallet_id = ? AND chain_asset_id = ?`, p.DepositWalletID, p.ChainAssetID).Error
+	case !state.Settled:
+		return nil
+	}
+	chain, err := ledger.ParseExactAmount(state.Chain)
+	if err != nil {
+		return fmt.Errorf("read the chain balance: %w", err)
+	}
+	counted, err := ledger.ParseExactAmount(state.Ledger)
+	if err != nil {
+		return fmt.Errorf("read the ledger balance: %w", err)
+	}
+	if err := raise(tx, p, state.Position, state.BlockHash, chain, counted); err != nil {
+		return err
+	}
+	return tx.Exec(`
+		UPDATE deposit_balance_readings SET compared_at = clock_timestamp()
+		 WHERE deposit_wallet_id = ? AND chain_asset_id = ?`, p.DepositWalletID, p.ChainAssetID).Error
+}
+
+// Agreement resolves the open incident; a difference opens one of its kind or follows it, and a change of side
+// resolves the other kind first.
+func raise(tx *gorm.DB, p pair, position int64, blockHash *string, chain, counted ledger.ExactAmount) error {
+	delta, err := chain.Sub(counted)
+	if err != nil {
+		return err
+	}
+	kind := KindDepositGap
+	if delta.Coefficient().Sign() < 0 {
+		kind = KindLedgerAboveChain
+	}
+	if err := tx.Exec(`
+		UPDATE deposit_gap_incidents SET status = 'resolved', closed_at = clock_timestamp()
+		 WHERE deposit_wallet_id = ? AND chain_asset_id = ? AND status = 'open' AND (? OR kind <> ?)`,
+		p.DepositWalletID, p.ChainAssetID, delta.IsZero(), kind).Error; err != nil {
+		return fmt.Errorf("resolve the wallet's incident: %w", err)
+	}
+	if delta.IsZero() {
+		return nil
+	}
+	if err := tx.Exec(`
+		INSERT INTO deposit_gap_incidents (
+			blockchain_id, deposit_wallet_id, chain_asset_id, kind, position, block_hash, chain_balance,
+			ledger_balance, delta
+		)
+		SELECT blockchain_id, deposit_wallet_id, chain_asset_id, ?, ?, ?, ?::numeric, ?::numeric, ?::numeric
+		  FROM deposit_balance_readings WHERE deposit_wallet_id = ? AND chain_asset_id = ?
+		ON CONFLICT (deposit_wallet_id, chain_asset_id) WHERE status = 'open' DO UPDATE
+		   SET position = EXCLUDED.position, block_hash = EXCLUDED.block_hash,
+		       chain_balance = EXCLUDED.chain_balance, ledger_balance = EXCLUDED.ledger_balance,
+		       delta = EXCLUDED.delta, last_seen_at = clock_timestamp()`,
+		kind, position, blockHash, chain.String(), counted.String(), delta.String(),
+		p.DepositWalletID, p.ChainAssetID).Error; err != nil {
+		return fmt.Errorf("record the wallet's %s: %w", kind, err)
+	}
+	return nil
+}

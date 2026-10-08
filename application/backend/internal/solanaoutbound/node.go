@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"fiatless/internal/outbound"
@@ -13,6 +14,7 @@ import (
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
+	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
 	"github.com/google/uuid"
 )
 
@@ -42,9 +44,18 @@ type RPC interface {
 	GetBalance(
 		ctx context.Context, account solana.PublicKey, commitment solanarpc.CommitmentType,
 	) (*solanarpc.GetBalanceResult, error)
+	SimulateRawTransactionWithOpts(
+		ctx context.Context, transaction []byte, opts *solanarpc.SimulateTransactionOpts,
+	) (*solanarpc.SimulateTransactionResponse, error)
 }
 
 const tokenAccountSize = 165
+
+// JSON-RPC's own refusals of a request: an unknown method, or parameters the node will not take.
+const (
+	methodNotFound = -32601
+	invalidParams  = -32602
+)
 
 const maxRentLamports = 100_000_000
 
@@ -268,6 +279,30 @@ func checkTokenAccount(account *solanarpc.Account, owner, mint string) (token.Ac
 		return token.Account{}, fmt.Errorf("%w: it is not initialized (state %d)",
 			ErrDestinationAccountUnusable, decoded.State)
 	}
+}
+
+// A node that will not run the dry run at all: the payout goes to the send unchecked, and no refusal clears.
+var errNoDryRun = errors.New("the Solana node will not run the dry run")
+
+// The node's dry run under a fresh blockhash: nil if it would succeed, else Solana's TransactionError.
+func (n *NodeRPC) Simulate(ctx context.Context, transaction []byte) (any, error) {
+	result, err := n.rpc.SimulateRawTransactionWithOpts(ctx, transaction, &solanarpc.SimulateTransactionOpts{
+		Commitment: n.commitment, ReplaceRecentBlockhash: true,
+	})
+	var refused *jsonrpc.RPCError
+	var status *jsonrpc.HTTPError
+	// A proxy that withholds the method answers 403.
+	if errors.As(err, &refused) && (refused.Code == methodNotFound || refused.Code == invalidParams) ||
+		errors.As(err, &status) && status.Code == http.StatusForbidden {
+		return nil, fmt.Errorf("%w: %w", errNoDryRun, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if result == nil || result.Value == nil {
+		return nil, errors.New("Solana simulateTransaction answered no result")
+	}
+	return result.Value.Err, nil
 }
 
 // Defaults to ambiguous; "already processed" must count as accepted or recovery would sign a second payment.

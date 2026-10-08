@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/ledger"
 
 	"github.com/google/uuid"
@@ -100,14 +101,30 @@ func TokenRefusal(
 	return code, message, RecordTransferRefusal(ctx, db, blockchainID, assetID, treasuryRefused)
 }
 
+// How a payout the node's own dry run refuses fails, before signing (Solana, XRPL, Bitcoin).
+const (
+	NodeRefusesTransfer        = "node_refuses_the_transfer"
+	NodeRefusesTransferMessage = "the network's node would refuse this payout, so it was not signed and paid no fee"
+)
+
+// Marks the asset unpayable until a dry run passes; the node's answer goes to the log, never to the merchant.
+func NodeRefusal(
+	ctx context.Context, db *gorm.DB, withdrawalID, blockchainID, assetID uuid.UUID, answer string,
+) (code, message string, err error) {
+	applog.L().Warn("the node refuses a payout; it fails unsigned",
+		"withdrawal_id", withdrawalID, "network_id", blockchainID, "asset_id", assetID, "answer", answer)
+	return NodeRefusesTransfer, NodeRefusesTransferMessage, RecordTransferRefusal(ctx, db, blockchainID, assetID, true)
+}
+
 // A token refusing the treasury's own transfer (its issuer's freeze or pause) pays nothing; a passing simulation clears it.
 func RecordTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, refused bool) error {
-	if err := db.WithContext(ctx).Exec(`
-		UPDATE treasury_custody
-		   SET transfer_refused_at = CASE WHEN ? THEN clock_timestamp() END
-		 WHERE blockchain_id = ? AND chain_asset_id = ? AND (transfer_refused_at IS NULL) = ?`,
-		refused, blockchainID, assetID, refused).Error; err != nil {
-		return fmt.Errorf("record whether the token refuses the treasury: %w", err)
+	statement := `DELETE FROM treasury_transfer_refusals WHERE blockchain_id = ? AND chain_asset_id = ?`
+	if refused {
+		statement = `INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id) VALUES (?, ?)
+			ON CONFLICT (blockchain_id, chain_asset_id) DO NOTHING`
+	}
+	if err := db.WithContext(ctx).Exec(statement, blockchainID, assetID).Error; err != nil {
+		return fmt.Errorf("record whether the asset's transfers are refused: %w", err)
 	}
 	return nil
 }

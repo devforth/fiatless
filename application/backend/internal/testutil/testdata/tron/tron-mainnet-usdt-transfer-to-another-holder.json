@@ -1,0 +1,58 @@
+{
+ "note": "2026-10-05: Tron mainnet USDT transfer(TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf, 7500000) simulated by TriggerConstantContract from a funded holder: the recipient is not the token and the amount is not 1.",
+ "request": {
+  "owner_address": "TKHuVq1oKVruCGLvqVexFs6dawKv6fQgFs",
+  "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "function_selector": "transfer(address,uint256)",
+  "parameter": "000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05f00000000000000000000000000000000000000000000000000000000007270e0",
+  "visible": true
+ },
+ "answer": {
+  "transaction": {
+   "raw_data": {
+    "ref_block_bytes": "3ca0",
+    "ref_block_hash": "086e190fd4e30d31",
+    "expiration": 1791224976000,
+    "contract": [
+     {
+      "parameter": {
+       "value": {
+        "owner_address": "TKHuVq1oKVruCGLvqVexFs6dawKv6fQgFs",
+        "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+        "data": "a9059cbb000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05f00000000000000000000000000000000000000000000000000000000007270e0"
+       },
+       "type_url": "type.googleapis.com/protocol.TriggerSmartContract"
+      },
+      "type": "TriggerSmartContract"
+     }
+    ],
+    "timestamp": 1791224919037
+   },
+   "ret": [
+    {}
+   ],
+   "raw_data_hex": "0a023ca02208086e190fd4e30d314080a5d0ea90345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a154166426c7ac3d98b29191063833345b6bc540d7278121541a614f803b6fd780986a42c78ec9c7f77e6ded13c2244a9059cbb000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05f00000000000000000000000000000000000000000000000000000000007270e070fde7ccea9034",
+   "txID": "ae96633d3f034958bee026a7943d13a8177d49a111a7137585532dc0955ed956",
+   "visible": true
+  },
+  "constant_result": [
+   "0000000000000000000000000000000000000000000000000000000000000000"
+  ],
+  "result": {
+   "result": true
+  },
+  "energy_used": 64285,
+  "logs": [
+   {
+    "address": "G9AHnMvAgqKJ2eWErupYfdzu6hgWVUZqu",
+    "topics": [
+     "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+     "00000000000000000000000066426c7ac3d98b29191063833345b6bc540d7278",
+     "000000000000000000000000eca9bc828a3005b9a3b909f2cc5c2a54794de05f"
+    ],
+    "data": "00000000000000000000000000000000000000000000000000000000007270e0"
+   }
+  ],
+  "energy_penalty": 49635
+ }
+}
