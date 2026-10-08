@@ -68,6 +68,13 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "withdrawals.fail",
+    label: "Fail a payout that can never be paid",
+    description:
+      "Ends a queued payout its lane set aside or that has waited over an hour, unless something it signed can still land; its amount and fee become available again.",
+    risk: "high",
+  },
+  {
     door: "sweeps.run",
     label: "Run a sweep",
     description: "Opens a consolidation session, or gates an asset for sweeping.",

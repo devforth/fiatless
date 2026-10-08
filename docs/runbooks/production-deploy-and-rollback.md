@@ -104,10 +104,14 @@ A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check
 names it, why, and the next composition attempt. The process composes it again
-on a fresh copy that runs nothing, 15 seconds after it starts and then backing
-off to every 5 minutes, while the chains it did compose keep running; an
-attempt gives up on a node that accepts and never answers after 5 minutes, and
-holds back no other chain. Once one composes, the log says `Exiting for a restart: a chain left out at startup
+on a fresh copy that runs nothing and is closed after the attempt, 15 seconds
+after it starts and then backing off to every 5 minutes, while the chains it did
+compose keep running. Startup and every attempt give up on a node that accepts
+and never answers after 5 minutes, and hold back no other chain: at boot such a
+node delays startup by up to 5 minutes, then its chain is left out with
+`context deadline exceeded` and retried. One EVM node that answers its chain ID
+and then hangs leaves out every EVM network until it answers, since the EVM
+networks compose as one chain. Once one composes, the log says `Exiting for a restart: a chain left out at startup
 composes now; restarting so startup composes it: <chain>`, the process exits
 with code 75, and the restart composes it with the others. A node that answers
 only now and then can cause one such restart per answer, each named in the log.

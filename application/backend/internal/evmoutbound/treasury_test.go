@@ -524,7 +524,7 @@ func TestAnEVMPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *test
 	}
 }
 
-// A freeze after the claim is requeued, not failed: the claim's attempt is gone, the next one waits for the thaw.
+// A freeze after the claim is back-pressure: requeued with its attempt refunded, the next claim waits for the thaw.
 func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -541,8 +541,8 @@ func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
 		cycle(t, worker, 1)
 		stop()
 		for _, when := range []string{"requeued", "while frozen"} {
-			if got := payoutState(t, fixture, withdrawalID); got != "queued/1/project_account_frozen/0/0" {
-				t.Fatalf("%s = %s, want queued/1/project_account_frozen/0/0", when, got)
+			if got := payoutState(t, fixture, withdrawalID); got != "queued/0/project_account_frozen/0/0" {
+				t.Fatalf("%s = %s, want queued/0/project_account_frozen/0/0", when, got)
 			}
 			due()
 			cycle(t, worker, 1)
@@ -551,8 +551,8 @@ func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
 		due()
 		cycle(t, worker, 1)
 	})
-	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/2/") {
-		t.Fatalf("once thawed = %s, want broadcast/2", got)
+	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("once thawed = %s, want broadcast/1", got)
 	}
 	if len(node.sent) != 1 {
 		t.Fatalf("sent %d times, want once, after the thaw", len(node.sent))

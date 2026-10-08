@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/pkg/httpclient"
 )
@@ -105,5 +107,42 @@ func TestRestrictedEthereumClientAllowsPrivateJSONRPCOnlyWithOverride(t *testing
 	}
 	if block != 42 {
 		t.Fatalf("block number = %d, want 42", block)
+	}
+}
+
+// go-ethereum's own Close does nothing over HTTP, so a closed client kept its keep-alive connection.
+func TestClosingARestrictedEthereumClientClosesItsConnection(t *testing.T) {
+	closed := make(chan struct{}, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": "0x2a"})
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			select {
+			case closed <- struct{}{}:
+			default:
+			}
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	client, err := NewRestrictedEthereumClient(server.URL, 1000, true)
+	if err != nil {
+		t.Fatalf("construct the client: %v", err)
+	}
+	if _, err := client.BlockNumber(context.Background()); err != nil {
+		t.Fatalf("read block number: %v", err)
+	}
+	client.Close()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the closed client still holds its connection to the node")
 	}
 }

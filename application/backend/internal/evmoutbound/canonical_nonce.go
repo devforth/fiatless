@@ -41,7 +41,7 @@ func NonceAtCanonicalBlock(
 	return uint64(*nonce), nil
 }
 
-// A stuck signed nonce and the block the chain's confirmation policy calls confirmed, to read the account at.
+// A stuck signed nonce and the block to read the account at: confirmed, and below ReorgDepth when it is set.
 type ConsumedNonceCheck struct {
 	BlockchainID  uuid.UUID `gorm:"column:blockchain_id"`
 	Address       string    `gorm:"column:source_address"`
@@ -49,6 +49,8 @@ type ConsumedNonceCheck struct {
 	BlockID       uuid.UUID `gorm:"column:block_id"`
 	BlockPosition int64     `gorm:"column:block_position"`
 	BlockHash     string    `gorm:"column:block_hash"`
+	// The deepest reorg the recording scanner follows; the schema admits the proof only below it.
+	ReorgDepth uint64 `gorm:"column:reorg_depth"`
 }
 
 // Reads the account nonce at the confirmed block; true when it proves the nonce taken there.
@@ -69,11 +71,12 @@ func RecordNonceConsumption(tx *gorm.DB, check ConsumedNonceCheck, accountNonce 
 	if err := tx.Exec(`
 		INSERT INTO evm_nonce_consumption_proofs (
 			blockchain_id, address, nonce, block_id, block_position, block_hash,
-			account_nonce, provider, observed_by)
-		VALUES (?, ?, ?::numeric, ?, ?, ?, ?::numeric, ?, ?)
+			account_nonce, provider, observed_by, followed_reorg_depth)
+		VALUES (?, ?, ?::numeric, ?, ?, ?, ?::numeric, ?, ?, ?)
 		ON CONFLICT (blockchain_id, address, nonce, block_id) DO NOTHING
 	`, check.BlockchainID, strings.ToLower(check.Address), check.Nonce, check.BlockID, check.BlockPosition,
-		check.BlockHash, strconv.FormatUint(accountNonce, 10), provider, observer).Error; err != nil {
+		check.BlockHash, strconv.FormatUint(accountNonce, 10), provider, observer,
+		int64(check.ReorgDepth)).Error; err != nil {
 		return fmt.Errorf("record the EVM nonce consumption proof: %w", err)
 	}
 	return nil

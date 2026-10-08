@@ -70,6 +70,9 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"failConsumedNoncePayout": {request: failConsumedPayoutRequest{}, responses: map[string]any{
 		"200": ops.FailedConsumedPayout{}, "409": consumedPayoutConflict{},
 	}},
+	"failPayout": {request: failPayoutRequest{}, responses: map[string]any{
+		"200": ops.FailedPayout{}, "409": failPayoutConflict{},
+	}},
 	"creditDepositGap": {request: creditDepositGapRequest{}, responses: map[string]any{
 		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": depositGapConflict{},
 	}},
@@ -149,6 +152,7 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 		"disableWebhookEndpoint": handler.DisableWebhookEndpoint, "rotateWebhookEndpointSecret": handler.RotateWebhookEndpointSecret,
 		"replayWebhookDelivery":   handler.ReplayWebhookDelivery,
 		"failConsumedNoncePayout": NewConsumedPayoutHandler(nil).Fail,
+		"failPayout":              NewFailPayoutHandler(nil).Fail,
 		"creditDepositGap":        NewDepositGapHandler(nil).Credit,
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/", nil)

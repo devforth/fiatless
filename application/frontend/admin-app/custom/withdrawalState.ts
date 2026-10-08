@@ -76,6 +76,13 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     broadcast: true,
     chainProof: "Its nonce went to another transaction",
   },
+  failed_by_operator: {
+    reason: "Failed by an operator · funds released",
+    why: "It could never be paid, so an operator failed it from the queue. Nothing it signed can land; its amount and fee are available again.",
+    broadcast: false,
+    // An earlier send may have gone out before the chain proved it absent.
+    chainProof: "No chain payment recorded",
+  },
 };
 
 export const PAYOUT_FAILURE_CODES = Object.keys(FAILURES);

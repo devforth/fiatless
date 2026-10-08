@@ -83,6 +83,23 @@ func blockJSON(position uint64, transactions ...string) string {
 		blockHash(position), position, genesisTime+int64(position)*600, parentHash(position), body)
 }
 
+// Another branch's block: its hash is not blockHash's, so the scanner sees a reorg at its position.
+func branchJSON(position uint64, parent string) string {
+	return fmt.Sprintf(`{"hash":"%064x","height":%d,"time":%d,"previousblockhash":%q,"tx":[%s]}`,
+		0x2000+position, position, genesisTime+int64(position)*600, parent, coinbaseJSON(position))
+}
+
+// The hash a block names, so the node serves whichever branch the test installed.
+func hashOf(body string) string {
+	var block struct {
+		Hash string `json:"hash"`
+	}
+	if json.Unmarshal([]byte(body), &block) != nil {
+		return ""
+	}
+	return block.Hash
+}
+
 func spendJSON() string {
 	return fmt.Sprintf(`{"txid":%q,
 		"vin":[
@@ -118,18 +135,19 @@ func (n *fakeNode) BlockHash(_ context.Context, position uint64) (string, error)
 	if position == 0 && n.genesis != "" {
 		return n.genesis, nil
 	}
-	if _, known := n.blocks[position]; !known {
+	body, known := n.blocks[position]
+	if !known {
 		return "", fmt.Errorf("block height %d out of range", position)
 	}
-	return blockHash(position), nil
+	return hashOf(body), nil
 }
 
 func (n *fakeNode) Block(_ context.Context, hash string, _ int) (json.RawMessage, error) {
 	if n.genesis != "" && hash == n.genesis {
 		return json.RawMessage(n.blocks[0]), nil
 	}
-	for position, body := range n.blocks {
-		if blockHash(position) == hash {
+	for _, body := range n.blocks {
+		if hashOf(body) == hash {
 			return json.RawMessage(body), nil
 		}
 	}
@@ -290,9 +308,62 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	}
 }
 
-// A restart may raise the reorg depth past the count the first provisioning wrote into the policy, which it keeps:
-// the confirmation task still reads the treasury below the deepest reorg the runtime now follows.
-func TestTheTreasuryIsReadBelowTheReorgDepthWhateverThePolicyCounts(t *testing.T) {
+// Moves the head to a new policy version, as the console door writes one.
+func setCount(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, version, count int64) {
+	t.Helper()
+	policyID := provisioning.ConfirmationPolicyID(blockchainID, version)
+	testutil.MustExec(t, db, `
+		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, required_confirmation_count,
+			created_by, change_reason, activated_at)
+		VALUES (?, ?, ?, 'count', ?, 'operator-console', 'a new count', now())`, policyID, blockchainID, version, count)
+	testutil.MustExec(t, db, `UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = ?
+		 WHERE blockchain_id = ?`, policyID, version, blockchainID)
+}
+
+// A restart at depth as the runtime role, whose env count is above it: the stored rows decide.
+func restartAt(t *testing.T, db *gorm.DB, node *fakeNode, network bitcoinruntime.Network, depth uint64) error {
+	t.Helper()
+	var err error
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		config := testConfig("bitcoin-depth-test")
+		config.RequiredConfirmations, config.MaxReorgDepth = int64(depth)+1, depth
+		_, err = bitcoinruntime.New(runtime, node, network, config)
+	})
+	return err
+}
+
+// The spend's state and the count it was detected under; empty before the scanner stores it.
+func spendState(t *testing.T, db *gorm.DB) string {
+	t.Helper()
+	var state string
+	if err := db.Raw(`SELECT state || '/' || required_confirmation_count FROM chain_transactions WHERE tx_hash = ?`,
+		"0x"+txHash(0xdd)).Scan(&state).Error; err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func capturedRefusal(depth uint64, count int64) string {
+	return fmt.Sprintf("BITCOIN_CANONICAL_MAX_REORG_DEPTH %d reaches transactions detected under an earlier count of %d",
+		depth, count)
+}
+
+// Runs the live task until the spend reads want.
+func scanUntil(t *testing.T, db *gorm.DB, live func(context.Context) error, want string) {
+	t.Helper()
+	for run := 0; run < 5 && spendState(t, db) != want; run++ {
+		if err := live(context.Background()); err != nil {
+			t.Fatalf("run Bitcoin live task: %v", err)
+		}
+	}
+	if got := spendState(t, db); got != want {
+		t.Fatalf("premise: the spend is %q, want %q", got, want)
+	}
+}
+
+// A restart that raises both env values keeps the count the first provisioning stored: the env count alone would let
+// the depth reach it, so the stored count decides, and the runtime refuses until the depth is lowered or the count raised.
+func TestARestartFollowingReorgsAsDeepAsTheStoredCountIsRefused(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 	network := bitcoinruntime.Network{BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference}
@@ -304,56 +375,180 @@ func TestTheTreasuryIsReadBelowTheReorgDepthWhateverThePolicyCounts(t *testing.T
 	if err := first.Provision(context.Background()); err != nil {
 		t.Fatalf("provision Bitcoin runtime: %v", err)
 	}
-	for position := uint64(2); position <= 12; position++ {
-		node.blocks[position] = blockJSON(position)
-	}
-	node.head = 12
-	live := tasksByName(t, first, blockchainID)["canonical-bitcoin-live"]
-	next := int64(0)
-	for run := 0; run < 5 && next != 13; run++ {
-		if err := live(context.Background()); err != nil {
-			t.Fatalf("run Bitcoin live task: %v", err)
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		compose := func(confirmations int64, depth uint64) error {
+			config := testConfig("bitcoin-depth-test")
+			config.RequiredConfirmations, config.MaxReorgDepth = confirmations, depth
+			_, err := bitcoinruntime.New(runtime, node, network, config)
+			return err
 		}
-		if err := db.Raw(`SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`,
-			blockchainID, chainbitcoin.Stream).Row().Scan(&next); err != nil {
-			t.Fatal(err)
+		for _, depth := range []uint64{4, 2} {
+			want := fmt.Sprintf("BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below the 2 confirmations "+
+				"the network's confirmation policy requires", depth)
+			if err := compose(int64(depth)+1, depth); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("a restart at depth %d over a stored count of 2 = %v, want %q", depth, err, want)
+			}
 		}
-	}
-	if next != 13 {
-		t.Fatalf("premise: the scanner's next position is %d, want 13", next)
-	}
+		if err := compose(5, 1); err != nil {
+			t.Fatalf("the runbook's exit, a depth below the stored count, is refused: %v", err)
+		}
+		// The other exit: the count raised above the depth, as the console's door writes it.
+		setCount(t, db, blockchainID, 2, 5)
+		if err := compose(2, 4); err != nil {
+			t.Fatalf("a depth below the raised count of 5 is refused: %v", err)
+		}
+		if err := compose(9, 5); err == nil || !strings.Contains(err.Error(), "5 must be below the 5 confirmations") {
+			t.Fatalf("a depth equal to the raised count = %v, want the refusal", err)
+		}
+	})
+}
 
-	config := testConfig("bitcoin-depth-test")
-	config.RequiredConfirmations, config.MaxReorgDepth = 5, 4
-	restarted, err := bitcoinruntime.New(db, node, network, config)
+// A transaction keeps the count it was detected under, so a raised depth waits until those are deeper than it, even
+// once the head's count is above it.
+func TestARestartWaitsForTransactionsDetectedUnderALowerCountToPassTheDepth(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedNetwork(t, db)
+	network := bitcoinruntime.Network{BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference}
+	node := newFakeNode()
+	first, err := bitcoinruntime.New(db, node, network, testConfig("bitcoin-depth-test"))
 	if err != nil {
-		t.Fatalf("compose the restarted Bitcoin runtime: %v", err)
+		t.Fatalf("compose Bitcoin runtime: %v", err)
 	}
-	if err := restarted.Provision(context.Background()); err != nil {
-		t.Fatalf("provision the restarted Bitcoin runtime: %v", err)
+	if err := first.Provision(context.Background()); err != nil {
+		t.Fatalf("provision Bitcoin runtime: %v", err)
 	}
-	var required int64
-	if err := db.Raw(`
-		SELECT policy.required_confirmation_count
-		  FROM confirmation_policy_heads AS head JOIN confirmation_policies AS policy ON policy.id = head.policy_id
-		 WHERE head.blockchain_id = ?`, blockchainID).Row().Scan(&required); err != nil || required != 2 {
-		t.Fatalf("premise: the policy counts %d (%v), want the 2 the first provisioning wrote", required, err)
+	tasks := tasksByName(t, first, blockchainID)
+	advance := func(next int64) {
+		t.Helper()
+		for position := uint64(2); position < uint64(next); position++ {
+			if _, ok := node.blocks[position]; !ok {
+				node.blocks[position] = blockJSON(position)
+			}
+		}
+		node.head = uint64(next) - 1
+		at := int64(0)
+		for run := 0; run < 5 && at != next; run++ {
+			if err := tasks["canonical-bitcoin-live"](context.Background()); err != nil {
+				t.Fatalf("run Bitcoin live task: %v", err)
+			}
+			if err := db.Raw(`SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?`,
+				blockchainID, chainbitcoin.Stream).Row().Scan(&at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tasks["canonical-bitcoin-confirmation"](context.Background()); err != nil {
+			t.Fatalf("run Bitcoin confirmation task: %v", err)
+		}
+		if at != next {
+			t.Fatalf("premise: the scanner's next position is %d, want %d", at, next)
+		}
 	}
-	if err := db.Exec(`UPDATE wallet_meta SET history_sync_status = 'completed', history_sync_completed_at = now()
-		 WHERE blockchain_id = ?`, blockchainID).Error; err != nil {
-		t.Fatal(err)
+	spend := func() string { return spendState(t, db) }
+	node.blocks[2] = blockJSON(2, spendJSON())
+	advance(3)
+	if got := spend(); got != "confirming/2" {
+		t.Fatalf("premise: the spend is %s, want one confirmation of the 2 it was detected under", got)
 	}
-	confirmation := tasksByName(t, restarted, blockchainID)["canonical-bitcoin-confirmation"]
-	if err := confirmation(context.Background()); err != nil {
+	setCount(t, db, blockchainID, 2, 5)
+
+	restart := func(depth uint64) error { return restartAt(t, db, node, network, depth) }
+	refused := func(depth uint64) string { return capturedRefusal(depth, 2) }
+	for _, depth := range []uint64{4, 2} {
+		if err := restart(depth); err == nil || !strings.Contains(err.Error(), refused(depth)) {
+			t.Fatalf("depth %d over a spend detected under 2 = %v, want %q", depth, err, refused(depth))
+		}
+	}
+	if err := restart(1); err != nil {
+		t.Fatalf("depth 1 below the spend's count of 2 is refused: %v", err)
+	}
+	// Confirmed at 2 when the scanner reaches 3; a four-deep reorg reaches it until the scanner passes 5.
+	advance(6)
+	if got := spend(); got != "confirmed/2" {
+		t.Fatalf("premise: the spend is %s, want confirmed under the count of 2", got)
+	}
+	if err := restart(4); err == nil || !strings.Contains(err.Error(), refused(4)) {
+		t.Fatalf("depth 4 with the spend four blocks deep = %v, want %q", err, refused(4))
+	}
+	advance(7)
+	if err := restart(4); err != nil {
+		t.Fatalf("depth 4 with the spend five blocks deep is refused: %v", err)
+	}
+	// A rewind lowers the scanner's tip to the spend's block while the node's head stays: a restart then must not
+	// leave Bitcoin out, or the scanner never re-imports.
+	testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET next_position = 3 WHERE blockchain_id = ? AND stream = ?`,
+		blockchainID, chainbitcoin.Stream)
+	if err := restart(4); err != nil {
+		t.Fatalf("depth 4 after a rewind to the spend's block, the node still five blocks above it, is refused: %v", err)
+	}
+}
+
+// A reverted transaction lands again under the count it was detected under, so it holds a raised depth below that
+// count as an unconfirmed one does: else a reorg as deep as that count takes it back once it confirms again.
+func TestARestartWaitsForARevertedTransactionDetectedUnderALowerCount(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedNetwork(t, db)
+	network := bitcoinruntime.Network{BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference}
+	node := newFakeNode()
+	first, err := bitcoinruntime.New(db, node, network, testConfig("bitcoin-depth-test"))
+	if err != nil {
+		t.Fatalf("compose Bitcoin runtime: %v", err)
+	}
+	if err := first.Provision(context.Background()); err != nil {
+		t.Fatalf("provision Bitcoin runtime: %v", err)
+	}
+	live := tasksByName(t, first, blockchainID)["canonical-bitcoin-live"]
+	node.blocks[2] = blockJSON(2, spendJSON())
+	node.head = 2
+	scanUntil(t, db, live, "detected/2")
+	// A one-block reorg, which a depth of 1 follows: the longer branch leaves the spend out.
+	node.blocks[2] = branchJSON(2, blockHash(1))
+	node.blocks[3] = branchJSON(3, hashOf(node.blocks[2]))
+	node.head = 3
+	scanUntil(t, db, live, "reverted/2")
+	setCount(t, db, blockchainID, 2, 5)
+	for _, depth := range []uint64{4, 2} {
+		if err := restartAt(t, db, node, network, depth); err == nil ||
+			!strings.Contains(err.Error(), capturedRefusal(depth, 2)) {
+			t.Fatalf("depth %d over a reverted spend detected under 2 = %v, want %q", depth, err, capturedRefusal(depth, 2))
+		}
+	}
+	if err := restartAt(t, db, node, network, 1); err != nil {
+		t.Fatalf("depth 1 below the reverted spend's count of 2 is refused: %v", err)
+	}
+}
+
+// No depth is below a count of 1, which the console door set before it compared counts with the depth: once the door
+// raises the count, the transactions detected under 1 must not leave Bitcoin out for good.
+func TestTransactionsDetectedUnderACountOfOneNeverLeaveBitcoinOut(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedNetwork(t, db)
+	network := bitcoinruntime.Network{BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference}
+	node := newFakeNode()
+	first, err := bitcoinruntime.New(db, node, network, testConfig("bitcoin-depth-test"))
+	if err != nil {
+		t.Fatalf("compose Bitcoin runtime: %v", err)
+	}
+	if err := first.Provision(context.Background()); err != nil {
+		t.Fatalf("provision Bitcoin runtime: %v", err)
+	}
+	setCount(t, db, blockchainID, 2, 1)
+	tasks := tasksByName(t, first, blockchainID)
+	node.blocks[2] = blockJSON(2, spendJSON())
+	node.head = 2
+	scanUntil(t, db, tasks["canonical-bitcoin-live"], "detected/1")
+	if err := tasks["canonical-bitcoin-confirmation"](context.Background()); err != nil {
 		t.Fatalf("run Bitcoin confirmation task: %v", err)
 	}
-	var position int64
-	if err := db.Raw(`SELECT position FROM treasury_custody WHERE blockchain_id = ?`, blockchainID).
-		Row().Scan(&position); err != nil {
-		t.Fatalf("read the treasury's custody: %v", err)
+	if got := spendState(t, db); got != "confirmed/1" {
+		t.Fatalf("premise: the spend is %q, want confirmed under a count of 1", got)
 	}
-	if position != 8 {
-		t.Fatalf("custody is read at %d, want 8: five blocks below the scanner's next, not the policy's two", position)
+	want := "BITCOIN_CANONICAL_MAX_REORG_DEPTH 5 must be below the 1 confirmations"
+	if err := restartAt(t, db, node, network, 5); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("depth 5 over a stored count of 1 = %v, want %q", err, want)
+	}
+	setCount(t, db, blockchainID, 3, 6)
+	if err := restartAt(t, db, node, network, 5); err != nil {
+		t.Fatalf("the door's exit leaves Bitcoin out over a spend detected under 1, one block deep: %v", err)
 	}
 }
 

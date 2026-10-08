@@ -38,6 +38,8 @@ var requiredAlertDomains = map[string]string{
 	"webhook":          "fiatless_outbox_oldest_unpublished_seconds",
 	"deposit gaps":     "fiatless_deposit_gap_incidents_open",
 	"set-aside":        "fiatless_lane_items_quarantined",
+	"nonce drift":      "fiatless_evm_treasury_nonce_drift",
+	"failed landings":  "fiatless_treasury_incidents_unacknowledged",
 }
 
 type alertRuleFile struct {
@@ -249,6 +251,8 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	n.deposit(t, n.depositWallet(t), time.Hour)
 	n.payout(t, "broadcast", 2*time.Hour, time.Hour, n.hash())
 	n.checkpoint(t, 5, 20*time.Minute, false)
+	testutil.MustExec(t, ownerDB, `INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
+		VALUES (?, ?, 5, 4)`, n.blockchainID, moneyTreasury)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
 	scheduler := seedLaneHeartbeat(t, runtimeDB, "AlertFixtureLane")
 	ready := func(context.Context) readinessReport { return readinessReport{Status: readinessReady} }

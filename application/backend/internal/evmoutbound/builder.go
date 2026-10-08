@@ -72,6 +72,22 @@ func (s SignedTransaction) SHA256() [sha256.Size]byte          { return s.digest
 func (s SignedTransaction) ProtocolIdentity() ProtocolIdentity { return s.identity }
 
 func BuildSignedTransaction(signer withdrawal.TransactionSigner, request Request) (SignedTransaction, error) {
+	if err := positiveUint256("atomic amount", request.AmountAtomic); err != nil {
+		return SignedTransaction{}, err
+	}
+	return buildSignedTransaction(signer, request)
+}
+
+// A zero-value transfer from the signer to itself: it spends only its fee, and takes its nonce.
+func BuildSelfTransfer(signer withdrawal.TransactionSigner, request Request) (SignedTransaction, error) {
+	if signer == nil || signer.GetAddress() == nil {
+		return SignedTransaction{}, errors.New("transaction signer is required")
+	}
+	request.Destination, request.AmountAtomic, request.AssetContract = signer.GetAddress().Hex(), new(big.Int), nil
+	return buildSignedTransaction(signer, request)
+}
+
+func buildSignedTransaction(signer withdrawal.TransactionSigner, request Request) (SignedTransaction, error) {
 	if signer == nil {
 		return SignedTransaction{}, errors.New("transaction signer is required")
 	}
@@ -124,8 +140,8 @@ func validateRequest(request Request) (validatedRequest, error) {
 	if err != nil {
 		return validatedRequest{}, err
 	}
-	if err := positiveUint256("atomic amount", request.AmountAtomic); err != nil {
-		return validatedRequest{}, err
+	if request.AmountAtomic == nil || request.AmountAtomic.Sign() < 0 || request.AmountAtomic.BitLen() > 256 {
+		return validatedRequest{}, errors.New("atomic amount must be a uint256")
 	}
 	if request.GasLimit == 0 {
 		return validatedRequest{}, errors.New("gas limit must be positive")

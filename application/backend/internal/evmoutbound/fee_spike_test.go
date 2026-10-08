@@ -3,6 +3,7 @@ package evmoutbound
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -20,6 +21,17 @@ type spikeCase struct {
 	AttemptCount int     `gorm:"column:attempt_count"`
 	Fence        int64   `gorm:"column:lease_fencing_token"`
 	Resolution   *string `gorm:"column:resolution_code"`
+}
+
+func (state spikeCase) String() string {
+	text := func(value *string) string {
+		if value == nil {
+			return "-"
+		}
+		return *value
+	}
+	return fmt.Sprintf("%s attention=%s last=%s attempts=%d fence=%d resolution=%s", state.Status,
+		text(state.Attention), text(state.LastSafeCode), state.AttemptCount, state.Fence, text(state.Resolution))
 }
 
 func loadSpikeCase(t *testing.T, fixture reconciliationFixture) spikeCase {

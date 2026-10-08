@@ -98,12 +98,14 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		a.ChainFailures = append(a.ChainFailures, leaveOut("dynamic EVM profile catalog", catalogErr))
 	}
 
-	composed, failures, err := composeChains(ctx, a.chainDeps(ctx), chains.All())
-	if err != nil {
-		return nil, err
+	for _, chain := range chains.All() {
+		composed, failures, err := a.composeBounded(ctx, chain)
+		if err != nil {
+			return nil, err
+		}
+		a.Chains = append(a.Chains, composed...)
+		a.ChainFailures = append(a.ChainFailures, failures...)
 	}
-	a.Chains = composed
-	a.ChainFailures = append(a.ChainFailures, failures...)
 
 	if err := markComposedChains(ctx, database, a.Chains); err != nil {
 		return nil, err
@@ -157,10 +159,7 @@ func composeChains(
 	var failures []ChainFailure
 	drop := func(chain chains.Chain, err error) {
 		failures = append(failures, leaveOut(chain.Name(), err))
-		// A retry builds new clients every attempt, so a chain left out keeps none open.
-		if closer, ok := chain.(io.Closer); ok {
-			_ = closer.Close()
-		}
+		closeChain(chain)
 	}
 	readable := make([]chains.Chain, 0, len(configured))
 	for _, chain := range configured {
@@ -207,6 +206,13 @@ func composeChains(
 		}
 	}
 	return composed, failures, nil
+}
+
+// A retry builds new clients every attempt, so a chain nothing runs keeps none open.
+func closeChain(chain chains.Chain) {
+	if closer, ok := chain.(io.Closer); ok {
+		_ = closer.Close()
+	}
 }
 
 // Checked alone: the router panics on a store error and StartTasks refuses a bad task set, either taking every chain down.

@@ -37,6 +37,7 @@ import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
 import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
 import { initTreasuryApi } from "./api/treasury.js";
 import { initConsumedPayoutApi } from "./api/consumedPayout.js";
+import { initFailPayoutApi } from "./api/failPayout.js";
 import { initDepositGapsApi } from "./api/depositGaps.js";
 import { initQuarantineApi } from "./api/quarantine.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
@@ -362,6 +363,7 @@ async function startAdminApp(): Promise<void> {
   initTreasuryIncidentsApi(app, admin);
   initTreasuryApi(app, admin, appMode);
   initConsumedPayoutApi(app, admin);
+  initFailPayoutApi(app, admin);
   initDepositGapsApi(app, admin, appMode);
   initQuarantineApi(app, admin);
 

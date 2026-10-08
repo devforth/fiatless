@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"fiatless/internal/quarantine"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -102,7 +104,8 @@ func RuleSettlement(ctx context.Context, db *gorm.DB, request RuleSettlementRequ
 			request.Outcome, auditID).Error; err != nil {
 			return fmt.Errorf("record the ruling: %w", err)
 		}
-		return nil
+		// The ruling is what the set-aside settlement waited for.
+		return quarantine.End(tx, quarantine.Payout, request.WithdrawalID)
 	})
 	if err != nil {
 		return RuledSettlement{}, err

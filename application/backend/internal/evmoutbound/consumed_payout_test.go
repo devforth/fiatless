@@ -149,7 +149,7 @@ func TestAStuckPayoutsTakenNonceIsProvenAndNothingMoves(t *testing.T) {
 	for name, drive := range stuckPayouts() {
 		t.Run(name, func(t *testing.T) {
 			stuck := drive(t)
-			hashes := confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, 0)
+			hashes := confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, testReorgDepth)
 			before := loadPayoutLane(t, stuck.fixture.db, stuck.prepared.WithdrawalID)
 			node := consumedNonceNode(reconciliationTestTransaction(t, stuck.prepared.SignedTransactionBytes()))
 			reconcilePayouts(t, stuck.fixture, node, stuck.ticks)
@@ -206,7 +206,7 @@ func TestAPayoutsNonceTakenAboveTheConfirmedBlockIsNotProven(t *testing.T) {
 // A broadcast payout is read at a confirmed block only once the eviction check saw its nonce taken.
 func TestABroadcastPayoutIsNotReadForAProofUntilFlagged(t *testing.T) {
 	fixture, prepared, signed := evictedPayoutFixture(t)
-	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	node := consumedNonceNode(signed)
 	node.found, node.pending = signed, true
 	reconcilePayouts(t, fixture, node, 2)
@@ -218,7 +218,7 @@ func TestABroadcastPayoutIsNotReadForAProofUntilFlagged(t *testing.T) {
 // A node that cannot read the nonce at the confirmed block fails the tick, so task health shows it.
 func TestAnUnreadableConfirmedNonceFailsThePayoutTick(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	node := consumedNonceNode(reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes()))
 	node.nonceErr = errors.New("header not found")
 	var request *nodeRequestError
@@ -267,7 +267,7 @@ func TestAPayoutsNonceIsNotProvenWithoutItsEvidence(t *testing.T) {
 			if tc.prepare != nil {
 				tc.prepare(t, fixture)
 			}
-			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 			signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 			node := evictionNode(signed)
 			node.canonicalNonce = tc.nonce(signed)
@@ -386,11 +386,11 @@ func requirePayoutUntouched(t *testing.T, db *gorm.DB, stuck stuckPayout, before
 // The door reports the proof it acted on: the newest one still at a confirmed block.
 func TestTheDoorReportsTheProofItActedOn(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
 	// A second proof one block up, then a deeper policy that leaves only the first confirmed.
-	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 1)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth+1)
 	var block struct {
 		ID uuid.UUID `gorm:"column:id"`
 	}
@@ -400,11 +400,11 @@ func TestTheDoorReportsTheProofItActedOn(t *testing.T) {
 	}
 	if err := RecordNonceConsumption(fixture.db, ConsumedNonceCheck{
 		BlockchainID: fixture.blockchainID, Address: fixture.signerAddress, Nonce: fmt.Sprint(signed.Nonce()),
-		BlockID: block.ID, BlockPosition: 1, BlockHash: strings.ToLower(hashes[1].Hex()),
+		BlockID: block.ID, BlockPosition: 1, BlockHash: strings.ToLower(hashes[1].Hex()), ReorgDepth: testReorgDepth,
 	}, signed.Nonce()+1, preparationProviderID, "probe"); err != nil {
 		t.Fatal(err)
 	}
-	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 2, 1)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 3, testReorgDepth+1)
 	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 		fixture.prepared.WithdrawalID))
 	if err != nil || failed.ProofBlockPosition != 0 || failed.ProofBlockHash != strings.ToLower(hashes[0].Hex()) {
@@ -417,7 +417,7 @@ func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
 	for name, drive := range stuckPayouts() {
 		t.Run(name, func(t *testing.T) {
 			stuck := drive(t)
-			confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, 0)
+			confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, testReorgDepth)
 			signed := reconciliationTestTransaction(t, stuck.prepared.SignedTransactionBytes())
 			node := consumedNonceNode(signed)
 			reconcilePayouts(t, stuck.fixture, node, stuck.ticks)
@@ -468,7 +468,7 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 	}
 	t.Run("nothing is proven", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		before := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID)
 		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 			fixture.prepared.WithdrawalID))
@@ -477,7 +477,7 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 	})
 	t.Run("the proof's block was orphaned", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 1)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth+1)
 		signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 		reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
 		if proofs := loadPayoutProofs(t, fixture.db, fixture.prepared); len(proofs) != 1 || proofs[0].Position != 1 {
@@ -492,7 +492,7 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 	t.Run("its own bytes landed", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
 		landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "detected")
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		// The proof alone, as a node that raced the scanner would leave it.
 		var block struct {
 			ID   uuid.UUID `gorm:"column:id"`
@@ -504,7 +504,8 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 		}
 		nonce := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes()).Nonce()
 		check := ConsumedNonceCheck{BlockchainID: fixture.blockchainID, Address: fixture.signerAddress,
-			Nonce: fmt.Sprint(nonce), BlockID: block.ID, BlockPosition: 0, BlockHash: block.Hash}
+			Nonce: fmt.Sprint(nonce), BlockID: block.ID, BlockPosition: 0, BlockHash: block.Hash,
+			ReorgDepth: testReorgDepth}
 		if err := RecordNonceConsumption(fixture.db, check, nonce+1, preparationProviderID, "probe"); err != nil {
 			t.Fatal(err)
 		}
@@ -514,10 +515,10 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 	})
 	t.Run("the confirmation depth grew past its proof", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 		reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 3, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 3, testReorgDepth)
 		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 			fixture.prepared.WithdrawalID))
 		requireRefusal(t, err, ops.ConsumedNonceNotProven)
@@ -538,7 +539,7 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 	})
 	t.Run("a reconciliation is running", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 		reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
 		if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "running-worker", time.Minute); err != nil {
@@ -550,7 +551,7 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 	})
 	t.Run("the payout is not waiting on a signed transaction", func(t *testing.T) {
 		fixture, prepared := seedPreparedReconciliationBase(t)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 			prepared.WithdrawalID))
 		requireRefusal(t, err, ops.ConsumedPayoutNotStuck)
@@ -567,7 +568,7 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 // The person, the decision and the attestation must all be the console's, from the last few minutes.
 func TestTheDoorNeedsThePersonsOwnAttestation(t *testing.T) {
 	fixture := seedReconciliationFixture(t)
-	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
 	withdrawalID := fixture.prepared.WithdrawalID
@@ -673,17 +674,17 @@ func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
 	})
 	t.Run("proven, then the confirmation depth grew past the proof", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 		reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 3, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 3, testReorgDepth)
 		testutil.RequireRefusal(t, fixture.db.Exec(replace, fixture.prepared.WithdrawalID).Error, "55000",
 			"an EVM nonce allocation is replaced only on proof that another transaction took its nonce",
 			"replace a payout's allocation on a proof no longer confirmed")
 	})
 	t.Run("proven, and both steps in order", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 		reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
 		err := fixture.db.Transaction(func(tx *gorm.DB) error {
@@ -701,7 +702,7 @@ func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
 // The route maps the door's answers and runs it as the role the API server has.
 func TestTheConsumedNonceRouteRunsTheDoor(t *testing.T) {
 	stuck := stuckPayouts()["in reconciliation"](t)
-	confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, 0)
+	confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, testReorgDepth)
 	principal := consumedPayoutPrincipal(t)
 	send := func(runtime *gorm.DB, withdrawalID uuid.UUID, body map[string]any) (int, map[string]any) {
 		router := routes.NewRouter(func(next http.Handler) http.Handler {

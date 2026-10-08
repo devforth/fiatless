@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/treasurycustody"
 
@@ -205,6 +206,56 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 		treasuryEffectsQuery("transaction.id = ?", treasuryGateOpen))
 	if err := tx.Exec(query, transactionID, transactionID).Error; err != nil {
 		return fmt.Errorf("raise treasury incidents: %w", err)
+	}
+	return nil
+}
+
+// A failed EVM payout's own bytes confirmed after all: the treasury paid what the ledger gave back to the project.
+// The branch above skips our signed hashes, so without this nothing would name it.
+func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
+	var landed []struct {
+		WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+		Named        bool      `gorm:"column:named"`
+	}
+	if err := tx.Raw(`
+		WITH failed AS (
+		    SELECT landed.blockchain_id, landed.id AS transaction_id, withdrawal.id AS withdrawal_id,
+		           withdrawal.chain_asset_id, withdrawal.amount
+		      FROM chain_transactions AS landed
+		      JOIN signed_transaction_intents AS intent
+		        ON intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash
+		       AND intent.protocol = 'evm'
+		      JOIN withdrawals AS withdrawal
+		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.status = 'failed'
+		       AND withdrawal.chain_transaction_id IS DISTINCT FROM landed.id
+		     WHERE landed.id = ? AND landed.state = 'confirmed'
+		), named AS (
+		    INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+		    SELECT failed.blockchain_id, failed.transaction_id, treasury.id, failed.chain_asset_id, -failed.amount,
+		           'failed_payout_landed'
+		      FROM failed
+		      JOIN chain_signer_bindings AS signer ON signer.blockchain_id = failed.blockchain_id
+		      JOIN wallet_meta AS meta ON meta.blockchain_id = failed.blockchain_id
+		      JOIN wallets AS treasury
+		        ON treasury.meta_id = meta.id AND lower(treasury.address) = lower(signer.main_address)
+		     ORDER BY treasury.index, treasury.id
+		     LIMIT 1
+		    ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING
+		    RETURNING 1
+		)
+		SELECT failed.withdrawal_id,
+		       EXISTS (SELECT 1 FROM named) OR EXISTS (
+		           SELECT 1 FROM treasury_incidents AS raised
+		            WHERE raised.chain_transaction_id = failed.transaction_id
+		              AND raised.kind = 'failed_payout_landed') AS named
+		  FROM failed`, transactionID).Scan(&landed).Error; err != nil {
+		return fmt.Errorf("raise the failed payout's landing: %w", err)
+	}
+	for _, payout := range landed {
+		if !payout.Named {
+			applog.L().Error("a failed EVM payout's own transaction confirmed and no treasury wallet row names its "+
+				"incident", "withdrawal_id", payout.WithdrawalID, "chain_transaction_id", transactionID)
+		}
 	}
 	return nil
 }

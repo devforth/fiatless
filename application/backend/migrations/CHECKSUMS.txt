@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 89 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 94 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 90.
+# NEXT repair starts at version 95.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -229,5 +229,15 @@ c8e7e1c783d28dfec389f2ed19f26daf42d82ac918cd99ca09b4a01bc637e18c  89_the_money_n
 ad8ab195b4081d13c3bdcc51b113c149ec8d4eca0a559c082cb9979742dc78b0  89_the_money_not_moving_alerts_read_by_index.up.sql
 a9944bf92008125acf96459c62cc8f159d299b8031ba6cedca9b4333c94cb7d6  8_functions_triggers_views_constraints_grants.down.sql
 edbc3d51a63ba18d290fc32551f5d10c96ecaf5bdf1865489c52c099390979e4  8_functions_triggers_views_constraints_grants.up.sql
+fa53dfbbfffe61e54a2827a99b129ae646a2e8311151ad3a803a1056005fa1c6  90_a_refused_payout_send_names_why_and_spends_no_attempt.down.sql
+28df6b13c0c9f52c855ed5e6d969449acba5198273cf8b15984d5ad1783140f7  90_a_refused_payout_send_names_why_and_spends_no_attempt.up.sql
+9a1c57c49427488fbe3bb5ac2f42f25d68734ceb1ab925ef3c3cc55876eb51dd  91_a_nonce_is_proven_taken_below_the_followed_reorg_depth.down.sql
+8e72bd0e290d7711eaf58e1ea40ee8da81dc6fb9cc8712c2d526d3f58310e372  91_a_nonce_is_proven_taken_below_the_followed_reorg_depth.up.sql
+26beffee1fb0faadf17c229f999cd13a499cc25f539e08d2d17a3b6d713d0db4  92_a_treasury_nonce_the_gateway_did_not_allocate_waits.down.sql
+25fc3326f52f28f68fe366e18394d7d5a97c5dbc94978dbca5c9e6919ead1a64  92_a_treasury_nonce_the_gateway_did_not_allocate_waits.up.sql
+a7e38bc7cba859533e0826ca9b3265c8457eb18afefd3f4154efd1a3f6f76367  93_a_reorged_top_up_whose_nonce_was_taken_ends_its_plan.down.sql
+6f1c675ff0e88b292c3f0584b530b06766fb371ffb5fd47705eb1afbc633a62d  93_a_reorged_top_up_whose_nonce_was_taken_ends_its_plan.up.sql
+3c30667db940b7d7c3ac1220a665921d69f1e4f76c145ef90a5983a0e92d642f  94_a_parked_top_up_whose_nonce_was_taken_frees_the_treasury.down.sql
+1f578eb89733edefb5e26abee9b15ea5deb9d488dfd5a69e781541cf6a171fc1  94_a_parked_top_up_whose_nonce_was_taken_frees_the_treasury.up.sql
 5d0763f34b49998bbaf1455249d293650501a405091e44f5e150b24649813771  9_deposit_wallets_record_their_history_floor.down.sql
 ab54135a178a008b7b87236a75ad086c24c63739cebe32610fb39f12196a6d2a  9_deposit_wallets_record_their_history_floor.up.sql

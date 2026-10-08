@@ -14,22 +14,27 @@ import (
 	"gorm.io/gorm"
 )
 
+const seedLock = "fiatless:seed"
+
 // Insert-only: an existing row is never updated from this seed.
 func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) error {
-	if err := initCoins(ctx, repos); err != nil {
-		return err
-	}
-	if err := initChains(ctx, repos); err != nil {
-		return err
-	}
-	if err := initBlockchains(ctx, repos); err != nil {
-		return err
-	}
-	if err := initTokens(ctx, repos); err != nil {
-		return err
-	}
-
-	return nil
+	return repos.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Replicas booting at once on an empty database would each insert the rows the other checked for.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, seedLock).Error; err != nil {
+			return err
+		}
+		repos := repositories.NewRepositories(tx)
+		if err := initCoins(ctx, repos); err != nil {
+			return err
+		}
+		if err := initChains(ctx, repos); err != nil {
+			return err
+		}
+		if err := initBlockchains(ctx, repos); err != nil {
+			return err
+		}
+		return initTokens(ctx, repos)
+	})
 }
 
 func initCoins(ctx context.Context, repos *repositories.Repositories) error {

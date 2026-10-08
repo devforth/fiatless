@@ -130,6 +130,7 @@ func TestAnEvictedPayoutGoesOutWhileAnotherNetworksNodeIsDown(t *testing.T) {
 	if err != nil || execution == nil || execution.Lease.WithdrawalID != withdrawalID {
 		t.Fatalf("claim the other network's payout: %+v %v", execution, err)
 	}
+	seedNonceCursor(t, up, 7)
 	prepared, err := up.store.PrepareSignedAttempt(t.Context(), execution.Lease,
 		testWallet(t, strings.Repeat("1", 64)), SignedAttemptEstimate{
 			ObservedPendingNonce: 7, GasLimit: 65_000,

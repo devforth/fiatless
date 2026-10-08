@@ -135,6 +135,39 @@ func TestEVMBlocksCreditWhatTheChainMoved(t *testing.T) {
 	}
 }
 
+// BSC builders include sponsored transfers that pay no gas (USDT 0x22ba500c, USDC 0xb18048ad): a known zero.
+func TestAGaslessEVMTransferRecordsAKnownZeroFee(t *testing.T) {
+	transfers := Subject(t, "bsc.transfers", func() ([]evmTransfer, error) { return pickEVMTransfers("bsc") })
+	source := evmSource(t, "bsc", withoutMethods{EVM(t, "bsc"), traceMethods}, chainevm.RPCSourceConfig{})
+	decoder := evmDecoder(t, "bsc")
+	free := 0
+	for _, transfer := range transfers {
+		if transfer.Fee != "0" {
+			continue
+		}
+		envelope, err := source.Block(context.Background(), transfer.Block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, observation := range envelope.Observations {
+			if observation.TxHash != transfer.Tx {
+				continue
+			}
+			free++
+			decoded, err := decoder.Decode(observation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decoded.RawFee == nil || *decoded.RawFee != "0" || decoded.Fee == nil || !decoded.Fee.IsZero() {
+				t.Errorf("BSC %s %s paid no gas; its fee decodes as %s, want a known zero", transfer.Kind, transfer.Tx, orNone(decoded.RawFee))
+			}
+		}
+	}
+	if free == 0 {
+		t.Fatal("this recording holds no BSC transfer that paid no gas, so the known zero goes untested here")
+	}
+}
+
 // PublicNode answers debug_traceBlockByNumber with -32601 and trace_block with HTTP 403 even for a new block.
 // Mainnet never commits a block with transactions untraced, so its scanner fails there, naming both methods.
 func TestEVMPublicNodeCannotScanMainnet(t *testing.T) {
@@ -303,8 +336,9 @@ func checkEVMCredit(t *testing.T, chain string, transfer evmTransfer, decoded sc
 		paid.Sub(paid, amount)
 	}
 	switch {
-	// No fee event; the fee itself may read unknown (today's EVM decoder) or a known zero (as Tron records it).
-	case paid.Sign() == 0 && len(fees) == 0 && (decoded.RawFee == nil || *decoded.RawFee == "0"):
+	// No fee event, and the fee is a known zero, as Tron records it.
+	case paid.Sign() == 0 && len(fees) == 0 && decoded.RawFee != nil && *decoded.RawFee == "0" &&
+		decoded.Fee != nil && decoded.Fee.IsZero():
 	case len(fees) != 1 || len(fees[0].Effects) != 1:
 		t.Fatalf("fee events %+v, want one paying %s", fees, paid)
 	default:

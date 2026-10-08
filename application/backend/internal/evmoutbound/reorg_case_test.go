@@ -105,7 +105,7 @@ func TestTheConsumedNonceDoorEndsTheReorgCaseOfThePayoutItFails(t *testing.T) {
 			if got := payoutReorgCase(t, fixture.db, prepared.WithdrawalID); got != "open frozen=2" {
 				t.Fatalf("after the reorg the case is %q, want open with both accounts frozen", got)
 			}
-			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 0)
+			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 			reconcilePayouts(t, fixture, consumedNonceNode(signed), 2)
 
 			if _, err := failConsumedPayoutAsRuntime(t, fixture.db,

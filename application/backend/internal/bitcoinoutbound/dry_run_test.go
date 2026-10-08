@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -87,7 +88,7 @@ func TestTheNodesDryRunDecidesEveryBitcoinPayoutBeforeItIsSigned(t *testing.T) {
 		{name: "a chain too long", reason: "too-long-mempool-chain, too many unconfirmed ancestors [limit: 25]",
 			want: waits},
 		{name: "a conflict in the mempool", reason: "txn-mempool-conflict", want: waits},
-		{name: "a coin the node has not seen", reason: "bad-txns-inputs-missingorspent", want: waits},
+		{name: "a coin the node has not seen", reason: "missing-inputs", want: waits},
 		{name: "a node still starting", err: &chainbitcoin.RPCError{Code: -28, Message: "Loading block index…"},
 			want: waits},
 		{name: "no answer", err: errors.New("call testmempoolaccept: context deadline exceeded"), want: waits},
@@ -118,6 +119,30 @@ func TestTheNodesDryRunDecidesEveryBitcoinPayoutBeforeItIsSigned(t *testing.T) {
 			if tc.want == waits && f.scalar(t, `SELECT (next_attempt_at > clock_timestamp() + interval '5 minutes')::text
 				 FROM withdrawals WHERE id = ?`, f.withdrawalID) != "true" {
 				t.Fatal("a payout the node takes only later is due again before a block")
+			}
+		})
+	}
+}
+
+// A coin the node has not seen waits until it has been confirmed six blocks; then it is gone and the payout fails.
+func TestABitcoinCoinTheNodeHasNotSeenWaitsSixBlocksAfterItConfirmed(t *testing.T) {
+	const refused = "failed/1/" + treasurycustody.NodeRefusesTransfer + "/" + treasurycustody.NodeRefusesTransfer + "/0/0/0"
+	const waits = "queued/0/-/rpc_estimate_failed/0/0/0"
+	// The fixture's coin is mined at 5 and confirms there, at a count of 1.
+	for blocks, want := range map[int]string{5: waits, 6: refused} {
+		t.Run(fmt.Sprintf("%d blocks after", blocks), func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = ?, observed_position = ?
+				 WHERE blockchain_id = ?`, 6+blocks, 5+blocks, f.blockchainID)
+			node := &dryRunNode{reason: "missing-inputs"}
+			var cycleErr error
+			f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
+				cycleErr = worker.ProcessNext(context.Background())
+			})
+			if got := f.outcome(t); got != want || len(node.dryRuns) != 1 || len(node.sends) != 0 {
+				t.Fatalf("payout %s after %d dry run(s) and %d send(s) (the cycle answered %v), want %s",
+					got, len(node.dryRuns), len(node.sends), cycleErr, want)
 			}
 		})
 	}

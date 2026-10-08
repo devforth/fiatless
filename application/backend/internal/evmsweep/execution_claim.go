@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -178,7 +179,15 @@ func (s *ExecutionStore) ClaimPreparation(
 
 	var lease PreparationLease
 	var poisoned *preparationCandidateLocator
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	refusedAlone := false
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		// Under the head's locks a race's loser no longer finds it first; a head that refuses on its own still does.
+		defer func() {
+			if errors.Is(err, ErrNoPreparation) && poisoned != nil {
+				head, found, findErr := findPreparationCandidate(tx, allowed, policyKeys)
+				refusedAlone = findErr == nil && found && head.ItemID == poisoned.ItemID
+			}
+		}()
 		locator, found, err := findPreparationCandidate(
 			tx, allowed, policyKeys,
 		)
@@ -239,7 +248,7 @@ func (s *ExecutionStore) ClaimPreparation(
 		return quarantine.Clear(tx, quarantine.SweepItem, &locator.ChainAssetID, locator.DepositWalletID)
 	})
 	// A claim that rolled back spent no attempt and leaves the same item first in line, so it is counted apart.
-	if err != nil && poisoned != nil && preparationItemSpecific(err) {
+	if err != nil && poisoned != nil && (refusedAlone || preparationItemSpecific(err)) {
 		if failErr := quarantine.Fail(s.db.WithContext(ctx), quarantine.Item{
 			Lane: quarantine.SweepItem, ID: poisoned.DepositWalletID,
 			BlockchainID: poisoned.BlockchainID, ChainAssetID: &poisoned.ChainAssetID,
@@ -293,6 +302,18 @@ func findPreparationCandidate(
 		   AND reservation.status = 'active'
 		   AND reservation.plan_generation > 0
 		   AND `+quarantine.Filter("item.deposit_wallet_id", "item.chain_asset_id", quarantine.SweepItem)+`
+		   -- lockPlanningCheckpoint's gate: a network the claim would refuse never heads every network's queue.
+		   AND EXISTS (
+		       SELECT 1
+		         FROM chain_sync_checkpoints AS checkpoint
+		         JOIN chain_runtime_identities AS stream_runtime
+		           ON stream_runtime.blockchain_id = session.blockchain_id
+		         `+familyStreamJoinSQL("stream_family", "stream_runtime")+`
+		        WHERE checkpoint.blockchain_id = session.blockchain_id
+		          AND checkpoint.stream = stream_family.checkpoint_stream
+		          AND checkpoint.allowlist_revision >= session.allowlist_revision
+		          AND `+sqlfrag.HealthyCheckpoint+`
+		   )
 		   AND (
 		       NOT EXISTS (
 		           SELECT 1
@@ -306,6 +327,18 @@ func findPreparationCandidate(
 		            WHERE execution.evm_sweep_item_id = item.id
 		              AND execution.plan_generation = reservation.plan_generation
 		              AND execution.attempt_count < execution.max_attempts
+		              -- The leg the claim selects: a token leg only behind its settled top-up.
+		              AND (
+		                  execution.leg_ordinal = 0
+		                  OR EXISTS (
+		                      SELECT 1
+		                        FROM evm_sweep_leg_executions AS top_up
+		                       WHERE top_up.fee_reservation_id = reservation.id
+		                         AND top_up.plan_generation = reservation.plan_generation
+		                         AND top_up.kind = 'gas_top_up'
+		                         AND top_up.status = 'settled'
+		                  )
+		              )
 		              AND (
 		                  execution.status = 'queued'
 		                  OR (

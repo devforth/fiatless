@@ -68,6 +68,8 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		confirmationworker.PostingPaths()).Register(router)
 	// So is ending a payout whose nonce another transaction took.
 	publicapi.NewConsumedPayoutHandler(appDatabase(a)).Register(router)
+	// And one that can never be paid.
+	publicapi.NewFailPayoutHandler(appDatabase(a)).Register(router)
 	// And crediting a deposit no decoder understood.
 	publicapi.NewDepositGapHandler(appDatabase(a)).Register(router)
 

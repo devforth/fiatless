@@ -38,6 +38,7 @@ func seedPendingCase(t *testing.T, db *gorm.DB, reference string) (networkID, ca
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 3*time.Minute)
+	seedNonceCursor(t, fixture, 7)
 	prepared, err := fixture.store.PrepareSignedAttempt(t.Context(), execution.Lease,
 		testWallet(t, strings.Repeat("1", 64)), SignedAttemptEstimate{
 			ObservedPendingNonce: 7, GasLimit: 65_000,
@@ -177,6 +178,63 @@ func TestALandedPayoutWhoseAdoptionKeepsFailingIsSetAside(t *testing.T) {
 	}
 	if got := testutil.SetAsideState(t, fixture.db, quarantine.Reconciliation, fixture.caseID); got != "none" {
 		t.Fatalf("the adopted case still carries %s", got)
+	}
+}
+
+// One landed case among ten whose adoption keeps rolling back is set aside; the nine others are adopted.
+func TestALandedPayoutWhoseAdoptionKeepsFailingIsSetAsideAndTheOthersAreAdopted(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	var networks, cases []uuid.UUID
+	for index := range 10 {
+		network, caseID := seedPendingCase(t, db, fmt.Sprint(8453+index))
+		var landed string
+		if err := db.Raw(`
+			SELECT intent.tx_hash FROM outbound_reconciliation_cases AS reconciliation
+			  JOIN signed_transaction_intents AS intent ON intent.id = reconciliation.signed_transaction_intent_id
+			 WHERE reconciliation.id = ?`, caseID).Scan(&landed).Error; err != nil {
+			t.Fatal(err)
+		}
+		landWithdrawalTransaction(t, db, network, landed, "detected")
+		networks, cases = append(networks, network), append(cases, caseID)
+	}
+	poison := cases[6]
+	refuseLaneItem(t, db, "outbound_reconciliation_cases", poison, "NEW.status = 'resolved'")
+	adopted := map[uuid.UUID]bool{}
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		refused := 0
+		for round := 0; round < 20; round++ {
+			withdrawalID, err := runtimeStore(t, runtime).AdoptLandedWithdrawal(t.Context(), "adopter", time.Minute,
+				networks)
+			if errors.Is(err, ErrNothingLanded) {
+				break
+			}
+			if err != nil {
+				refused++
+				continue
+			}
+			adopted[withdrawalID] = true
+		}
+		if refused != quarantine.Threshold || len(adopted) != 9 {
+			t.Fatalf("%d adoptions refused and %d payouts adopted, want %d and nine", refused, len(adopted),
+				quarantine.Threshold)
+		}
+		// A new process: only the database remembers the case.
+		if _, err := runtimeStore(t, runtime).AdoptLandedWithdrawal(t.Context(), "adopter-2", time.Minute,
+			networks); !errors.Is(err, ErrNothingLanded) {
+			t.Fatalf("after a restart adoption = %v, want the set-aside case passed by", err)
+		}
+	})
+	want := fmt.Sprintf("operator_attention/%d/landed_adoption_refused SQLSTATE 23514", quarantine.Threshold)
+	if got := testutil.SetAsideState(t, db, quarantine.Reconciliation, poison); got != want {
+		t.Fatalf("the poison case is %s, want %s", got, want)
+	}
+	var broadcast int64
+	if err := db.Raw(`
+		SELECT count(*) FROM withdrawals AS withdrawal
+		  JOIN outbound_reconciliation_cases AS reconciliation ON reconciliation.withdrawal_id = withdrawal.id
+		 WHERE reconciliation.id IN ? AND reconciliation.id <> ? AND withdrawal.status = 'broadcast'`,
+		cases, poison).Scan(&broadcast).Error; err != nil || broadcast != 9 {
+		t.Fatalf("%d of the other nine payouts follow their landed bytes (%v), want nine", broadcast, err)
 	}
 }
 
@@ -322,6 +380,119 @@ func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
 	})
 	if got := testutil.SetAsideState(t, db, quarantine.Payout, refused); !strings.HasPrefix(got, "counting/1/") {
 		t.Fatalf("after the door the payout is %s, want a new run", got)
+	}
+}
+
+// A broadcast ERC-20 payout on its own network, its transaction confirmed with its fee; credited "" is the whole amount.
+func seedLandedPayout(t *testing.T, db *gorm.DB, reference, credited string) (networkID, withdrawalID uuid.UUID) {
+	t.Helper()
+	fixture := seedPreparationNetwork(t, db, reference)
+	withdrawalID = createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 3*time.Minute)
+	seedNonceCursor(t, fixture, 7)
+	prepared, err := fixture.store.PrepareSignedAttempt(t.Context(), execution.Lease,
+		testWallet(t, strings.Repeat("1", 64)), SignedAttemptEstimate{
+			ObservedPendingNonce: 7, GasLimit: 65_000,
+			MaxPriorityFeePerGas: big.NewInt(1_000_000_000), MaxFeePerGas: big.NewInt(2_000_000_000),
+			ProviderID: preparationProviderID,
+		})
+	if err != nil {
+		t.Fatalf("prepare the payout on %s: %v", reference, err)
+	}
+	if err := fixture.store.AcceptBroadcast(t.Context(), prepared, prepared.TxHash); err != nil {
+		t.Fatalf("broadcast the payout on %s: %v", reference, err)
+	}
+	transactionID, blockID, policyID := uuid.New(), uuid.New(), uuid.New()
+	blockHash := "0x" + strings.Repeat("c", 64)
+	testutil.MustExec(t, db, `
+		INSERT INTO confirmation_policies (
+			id, blockchain_id, version, mode, required_confirmation_count, created_by, change_reason,
+			activated_at, created_at
+		) VALUES (?, ?, 1, 'count', 1, 'set-aside-test', 'settlement fixture', now(), now())`,
+		policyID, fixture.blockchainID)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality, created_at, updated_at)
+		VALUES (?, ?, 100, ?, 'canonical', 'confirmed', now(), now())`, blockID, fixture.blockchainID, blockHash)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
+			succeeded, effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
+			processed_position, confirmation_calculated_at, scanner_stale, fee, raw_fee, sender_address,
+			recipient_address, confirmed_at, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 100, ?, 'confirmed', true, ?, 1, 'count', 1, 1, 0, 100, 100, 100, now(), false,
+		          ?::numeric, ?, ?, ?, now(), now(), now())`,
+		transactionID, fixture.blockchainID, prepared.TxHash, blockID, blockHash, policyID,
+		settlementFeeAmount, settlementFeeAtomic, fixture.signerAddress, strings.ToLower(storeDestination))
+	if credited == "" {
+		testutil.RecordPayoutTransfer(t, db, transactionID)
+	} else {
+		testutil.RecordShortPayoutTransfer(t, db, transactionID, credited)
+	}
+	testutil.MustExec(t, db, `
+		WITH fee AS (
+			INSERT INTO chain_events (
+				id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id, event_key, tx_id,
+				event_kind, source, status, finality, allowlist_revision, event_time, created_at, updated_at
+			) VALUES (gen_random_uuid(), ?, ?, 100, ?, ?, ?, ?, 'evm_transaction_fee', 'node', 'canonical',
+			          'confirmed', 1, now(), now(), now())
+			RETURNING id
+		)
+		INSERT INTO chain_effects (
+			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
+		) SELECT gen_random_uuid(), ?, fee.id, ?, 0, ?, ?, -(?::numeric), ?, 'fee' FROM fee`,
+		fixture.blockchainID, blockID, blockHash, transactionID, "evm:"+prepared.TxHash+":fee", prepared.TxHash,
+		fixture.blockchainID, "payer:"+fixture.signerAddress, fixture.nativeAssetID, fixture.signerAddress,
+		settlementFeeAmount, "-"+settlementFeeAtomic)
+	return fixture.blockchainID, withdrawalID
+}
+
+// One payout among ten whose transfer paid nobody is refused until set aside; the nine others settle around it.
+func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	var networks, payouts []uuid.UUID
+	for index := range 10 {
+		credited := ""
+		if index == 3 {
+			credited = "0"
+		}
+		network, payout := seedLandedPayout(t, db, fmt.Sprint(8453+index), credited)
+		networks, payouts = append(networks, network), append(payouts, payout)
+	}
+	poison := payouts[3]
+	settle := func(runtime *gorm.DB) error {
+		_, err := runtimeStore(t, runtime).ProcessNextCanonicalWithdrawalForNetworks(
+			t.Context(), "settlement-worker", networks)
+		return err
+	}
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		refused := 0
+		for pass := 0; pass < len(payouts)-1+quarantine.Threshold; pass++ {
+			err := settle(runtime)
+			if errors.Is(err, outbound.ErrSettlementRefused) && strings.Contains(err.Error(), poison.String()) {
+				refused++
+			} else if err != nil {
+				t.Fatalf("pass %d: %v", pass, err)
+			}
+		}
+		if refused != quarantine.Threshold {
+			t.Fatalf("the poison was refused %d times, want %d", refused, quarantine.Threshold)
+		}
+		// A new process: only the database remembers the case.
+		if err := settle(runtime); !errors.Is(err, ErrNoCanonicalWithdrawal) {
+			t.Fatalf("after a restart the lane = %v, want the poison passed by", err)
+		}
+	})
+	var settled string
+	if err := db.Raw(`SELECT string_agg(DISTINCT status, ',') FROM withdrawals WHERE id IN ? AND id <> ?`,
+		payouts, poison).Scan(&settled).Error; err != nil || settled != "confirmed" {
+		t.Fatalf("the other nine are %s (%v), want all confirmed", settled, err)
+	}
+	want := fmt.Sprintf("operator_attention/%d/%s SQLSTATE 23514", quarantine.Threshold, outbound.SettlementRefusedCode)
+	if got := testutil.SetAsideState(t, db, quarantine.Payout, poison); got != want {
+		t.Fatalf("the poison is %s, want %s", got, want)
 	}
 }
 

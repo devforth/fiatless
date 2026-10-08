@@ -32,7 +32,7 @@ func TestNewWorkerWithConfigRejectsBroadcastPersistenceLeaseOverlap(t *testing.T
 		_, err := NewWorkerWithConfig(fixture.store, WorkerConfig{
 			Owner: "lease-budget-worker", LeaseDuration: 6 * time.Second,
 			ObservationTimeout: 500 * time.Millisecond,
-			BroadcastTimeout:   broadcastTimeout, RetryDelay: time.Second,
+			BroadcastTimeout:   broadcastTimeout, RetryDelay: time.Second, ReorgDepth: testReorgDepth,
 		}, networks)
 		if err == nil ||
 			!strings.Contains(err.Error(), "invalid EVM withdrawal worker configuration") {
@@ -57,7 +57,7 @@ func TestWorkerDoesNotSendAfterPostPrepareLeaseLossAndRoutesEvidence(t *testing.
 	worker, err := NewWorkerWithConfig(fixture.store, WorkerConfig{
 		Owner: "post-prepare-lease-worker", LeaseDuration: leaseDuration,
 		ObservationTimeout: 250 * time.Millisecond,
-		BroadcastTimeout:   250 * time.Millisecond, RetryDelay: time.Second,
+		BroadcastTimeout:   250 * time.Millisecond, RetryDelay: time.Second, ReorgDepth: testReorgDepth,
 	}, map[uuid.UUID]Network{
 		fixture.blockchainID: {
 			Provider: preparationProviderID, Node: node,
@@ -216,6 +216,8 @@ type queuedCheckpointFencerSigner struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
 	done         chan error
+	// Another write that queues behind the preparation instead of the checkpoint fence.
+	write func(*gorm.DB) error
 }
 
 func (signer *queuedCheckpointFencerSigner) SignTransaction(
@@ -234,6 +236,9 @@ func (signer *queuedCheckpointFencerSigner) SignTransaction(
 				return err
 			}
 			backendPID <- pid
+			if signer.write != nil {
+				return signer.write(fencer)
+			}
 			result := fencer.Model(&models.ChainSyncCheckpoint{}).
 				Where("blockchain_id = ? AND stream = ?", signer.blockchainID, "live:evm:canonical:v1").
 				Updates(map[string]any{

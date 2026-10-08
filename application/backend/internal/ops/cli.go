@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -55,6 +56,27 @@ Operator actions (each records an audit_events row):
                -as <outcome>        delivered | failed
                -operator <name>     who is accountable
                -reason <text>       what the chain shows, and why it decides
+
+  fail-payout  Fail a queued payout that can never be paid: one its lane set
+               aside, or one queued for more than an hour. Its holds go back to
+               the project and the merchant gets withdrawal.failed with
+               failed_by_operator. Refused while anything it signed can still
+               land.
+               -withdrawal <uuid>   the queued withdrawal
+               -operator <name>     who is accountable
+               -reason <text>       why it can never be paid
+
+  fill-nonce-gap
+               Fill an empty treasury nonce below an EVM payout that waits on
+               its own with a zero-value transfer to the treasury. The payout
+               lane signs it once it reads the nonce still empty at the
+               scanner's latest block, and sends it until the nonce is taken.
+               Refused for a nonce the gateway ever signed, or one not below
+               the payout's.
+               -withdrawal <uuid>   the payout waiting above the nonce
+               -nonce <n>           the empty treasury nonce
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and what it showed
 
   admit-asset  Publish an allowlist revision containing a token. The token is
                admitted INERT: decodable, but nothing may move it yet.
@@ -122,6 +144,10 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runSupersedeReorgCase(ctx, db, output, args[1:])
 	case "settle-payout":
 		return runSettlePayout(ctx, db, output, args[1:])
+	case "fail-payout":
+		return runFailPayout(ctx, db, output, args[1:])
+	case "fill-nonce-gap":
+		return runFillNonceGap(ctx, db, output, args[1:])
 	case "admit-asset":
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
@@ -302,6 +328,72 @@ func runSettlePayout(ctx context.Context, db *gorm.DB, output io.Writer, args []
 
 The payout's lane, or its reorg case, settles it on its next cycle, as ruled.
 `, ruled.WithdrawalID, ruled.Outcome, ruled.BlockchainID, ruled.TxHash, ruled.Movement, ruled.AuditEventID)
+	return nil
+}
+
+func runFailPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("fail-payout", flag.ContinueOnError)
+	set.SetOutput(output)
+	withdrawal := set.String("withdrawal", "", "the queued withdrawal's id")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "why it can never be paid")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*withdrawal)
+	if err != nil {
+		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
+	}
+	failed, err := FailPayout(ctx, db, FailPayoutRequest{WithdrawalID: id, Operator: *operator, Reason: *reason})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `failed payout %s (chain %s) as %s
+  queued since:   %s
+  set aside:      %t
+  released holds: %d
+  audit event:    %s
+
+Nothing was sent. The merchant gets withdrawal.failed; the amount and fee are
+available again.
+`, failed.WithdrawalID, failed.NetworkID, failed.FailureCode,
+		failed.QueuedSince.Format("2006-01-02T15:04:05Z"), failed.SetAside, failed.ReleasedHolds, failed.AuditEventID)
+	return nil
+}
+
+func runFillNonceGap(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("fill-nonce-gap", flag.ContinueOnError)
+	set.SetOutput(output)
+	withdrawal := set.String("withdrawal", "", "the payout waiting above the nonce")
+	nonce := set.String("nonce", "", "the empty treasury nonce")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what was checked, and what it showed")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*withdrawal)
+	if err != nil {
+		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
+	}
+	gap, err := strconv.ParseUint(*nonce, 10, 64)
+	if err != nil {
+		return fmt.Errorf("-nonce must be a treasury nonce: %w", err)
+	}
+	requested, err := RequestNonceGapFill(ctx, db, NonceGapFillRequest{
+		WithdrawalID: id, Nonce: gap, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `requested fill %s of nonce %s below payout %s (nonce %s, chain %s)
+  treasury:    %s
+  audit event: %s
+
+The payout lane signs a zero-value transfer to the treasury at this nonce once it
+reads the nonce still empty at the scanner's latest block, and sends it until the
+nonce is taken. evm_nonce_gap_fills says what it did: filled, or refused and why.
+`, requested.ID, requested.Nonce, requested.WithdrawalID, requested.PayoutNonce, requested.BlockchainID,
+		requested.Treasury, requested.AuditEventID)
 	return nil
 }
 

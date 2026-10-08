@@ -557,7 +557,7 @@ webhooks:
   withdrawal.failed:
     post:
       summary: Payout failed
-      description: The amount did not leave, and failure_code says why. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, withdrawal.confirmed follows.
+      description: The amount did not leave, and failure_code says why, failed_by_operator when an operator failed a payout that could never be paid. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, withdrawal.confirmed follows.
       requestBody:
         required: true
         content:

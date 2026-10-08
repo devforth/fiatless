@@ -303,6 +303,7 @@ func TestWorkerProcessNextBroadcastsERC20WithEstimatedDynamicFee(t *testing.T) {
 		gasLimit: 60_000,
 		header:   &types.Header{Number: big.NewInt(100), BaseFee: big.NewInt(2_000_000_000)},
 	}
+	seedNonceCursor(t, fixture, node.nonce)
 
 	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
 		t.Fatalf("process ERC-20 withdrawal: %v", err)
@@ -376,6 +377,9 @@ func TestWorkerProcessNextFailedSendPersistsEvidenceForReconciliation(t *testing
 	}
 }
 
+// The scanner the fixtures stand for follows one block of reorg: a proof sits two blocks below the tip.
+const testReorgDepth = 1
+
 func newWorker(store *Store, owner string, leaseDuration, retryDelay time.Duration, networks map[uuid.UUID]Network) (*Worker, error) {
 	observationTimeout := defaultOutboundObservationTimeout
 	if halfLease := leaseDuration / 2; halfLease < observationTimeout {
@@ -383,6 +387,6 @@ func newWorker(store *Store, owner string, leaseDuration, retryDelay time.Durati
 	}
 	return NewWorkerWithConfig(store, WorkerConfig{
 		Owner: owner, LeaseDuration: leaseDuration, ObservationTimeout: observationTimeout,
-		BroadcastTimeout: defaultOutboundBroadcastTimeout, RetryDelay: retryDelay,
+		BroadcastTimeout: defaultOutboundBroadcastTimeout, RetryDelay: retryDelay, ReorgDepth: testReorgDepth,
 	}, networks)
 }

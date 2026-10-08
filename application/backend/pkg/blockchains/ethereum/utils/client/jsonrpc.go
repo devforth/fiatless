@@ -22,6 +22,8 @@ type EthereumClient struct {
 	rpcClient     *rpc.Client
 	ethClient     *ethclient.Client
 	rateTransport *httpclient.RateLimitedTransport
+	// go-ethereum's Close does nothing over HTTP, so Close drops the keep-alive connections here.
+	transport *http.Transport
 }
 
 // Error() never shows the endpoint: provider URLs often carry credentials.
@@ -124,6 +126,7 @@ func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) 
 		rpcClient:     rpcClient,
 		ethClient:     ethclient.NewClient(rpcClient),
 		rateTransport: rateTransport,
+		transport:     restrictedTransport,
 	}, nil
 }
 
@@ -222,6 +225,9 @@ func (c *EthereumClient) GetDecimals(ctx context.Context, tokenAddress address.E
 func (c *EthereumClient) Close() {
 	if c.rpcClient != nil {
 		c.rpcClient.Close()
+	}
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
 	}
 }
 

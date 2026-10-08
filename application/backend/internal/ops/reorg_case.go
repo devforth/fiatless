@@ -22,6 +22,9 @@ var (
 	ErrInvalidReorgCaseRequest = errors.New("invalid reorg case request")
 	ErrReorgCaseNotFound       = errors.New("no such reorg case")
 	ErrReorgCaseResolved       = errors.New("the reorg case is already resolved")
+	// Closing it would strand its plan: the lane sends the bytes while the nonce is free and ends the plan once taken.
+	ErrReorgedTopUpEndsInTheLane = errors.New(
+		"a reorged EVM gas top-up whose plan is open ends in the sweep lane, not at the door")
 )
 
 type SupersedeReorgCaseRequest struct {
@@ -123,6 +126,23 @@ func supersedeSweepReorgCase(tx *gorm.DB, caseID uuid.UUID, operator, reason str
 	}
 	if reorgCase.Status == string(models.EVMSweepCanonicalReorgStatusResolved) {
 		return SupersededReorgCase{}, ErrReorgCaseResolved
+	}
+	var openTopUp bool
+	if err := tx.Raw(`
+		SELECT EXISTS (
+		    SELECT 1
+		      FROM evm_sweep_canonical_reorg_cases AS reorg_case
+		      JOIN evm_sweep_leg_executions AS execution ON execution.id = reorg_case.evm_sweep_leg_execution_id
+		      JOIN evm_sweep_signed_transaction_intents AS intent
+		        ON intent.id = reorg_case.signed_transaction_intent_id
+		      JOIN evm_sweep_fee_reservations AS reservation ON reservation.id = execution.fee_reservation_id
+		     WHERE reorg_case.id = ? AND execution.kind = 'gas_top_up' AND execution.status = 'reorg_pending'
+		       AND intent.protocol = 'evm' AND reservation.status = 'active')`, caseID).
+		Row().Scan(&openTopUp); err != nil {
+		return SupersededReorgCase{}, fmt.Errorf("read the sweep reorg case's leg: %w", err)
+	}
+	if openTopUp {
+		return SupersededReorgCase{}, ErrReorgedTopUpEndsInTheLane
 	}
 	now, err := outbound.DatabaseTime(tx)
 	if err != nil {

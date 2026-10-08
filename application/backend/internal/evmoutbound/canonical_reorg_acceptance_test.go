@@ -1018,6 +1018,7 @@ func seedNativeCanonicalReorgFixture(t *testing.T, succeeded bool) canonicalSett
 	withdrawalID := createPreparationWithdrawal(t, preparation, preparation.nativeAssetID, "1.5")
 	fundPreparationAccount(t, preparation, preparation.nativeAssetID, "3")
 	execution := claimPreparationWithdrawal(t, preparation, withdrawalID, 2*time.Minute)
+	seedNonceCursor(t, preparation, 7)
 	prepared, err := preparation.store.PrepareSignedAttempt(
 		t.Context(), execution.Lease, testWallet(t, strings.Repeat("1", 64)),
 		SignedAttemptEstimate{

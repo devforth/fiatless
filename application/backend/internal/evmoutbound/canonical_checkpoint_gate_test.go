@@ -115,7 +115,7 @@ func TestCanonicalSendAuthorizationRequiresCaughtUpCheckpoint(t *testing.T) {
 func TestInitialCanonicalSendDeferralIsExactIdempotent(t *testing.T) {
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	for attempt := 1; attempt <= 2; attempt++ {
-		if err := fixture.store.DeferInitialBroadcast(t.Context(), prepared, time.Second); err != nil {
+		if err := fixture.store.DeferInitialBroadcast(t.Context(), prepared, time.Second, canonicalSendDeferredCode); err != nil {
 			t.Fatalf("defer initial canonical send replay %d: %v", attempt, err)
 		}
 	}
@@ -166,40 +166,55 @@ func TestCanonicalSendAuthorizationReadsReorgReversalAfterAccountLockWait(t *tes
 	if err := <-reversalDone; err != nil {
 		t.Fatalf("commit prepared-funds reversal: %v", err)
 	}
-	if err := <-authorizationDone; !errors.Is(err, ErrCanonicalSendAdmissionDenied) || invoked {
+	if err := <-authorizationDone; !errors.Is(err, ErrProjectInsolvent) || invoked {
 		t.Fatalf("post-reversal authorization = invoked:%t err:%v", invoked, err)
 	}
 }
 
-func TestReconciliationSendAuthorizationDeniesRevertedPreparedFunds(t *testing.T) {
-	fixture, prepared := prepareCanonicalSendAuthorization(t)
-	if err := fixture.store.MarkBroadcastAmbiguous(
-		t.Context(), prepared, "seed_reconciliation_after_reorg",
-	); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		return insertCanonicalSendPrincipalReversal(tx, prepared)
-	}); err != nil {
-		t.Fatalf("reverse prepared reconciliation funds: %v", err)
-	}
-	lease, err := fixture.store.claimReconciliationAllNetworks(
-		t.Context(), "reverted-funds-reconciliation", time.Minute,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rebroadcast, err := fixture.store.PrepareReconciliationRebroadcast(t.Context(), lease)
-	if err != nil {
-		t.Fatal(err)
-	}
-	invoked := false
-	err = fixture.store.WithCanonicalSendAuthorization(
-		t.Context(), rebroadcast.canonicalSendRequest(),
-		func(context.Context) error { invoked = true; return nil },
-	)
-	if !errors.Is(err, ErrCanonicalSendAdmissionDenied) || invoked {
-		t.Fatalf("reverted-funds reconciliation authorization = invoked:%t err:%v", invoked, err)
+// Bytes a node may already hold go out again over reverted funds; bytes no node was given stay refused.
+func TestReconciliationSendAuthorizationRefusesRevertedFundsOnlyForBytesNeverSent(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		seed func(preparationFixture, PreparedSignedAttempt) error
+		want error
+	}{
+		{"the first send went unanswered", func(fixture preparationFixture, prepared PreparedSignedAttempt) error {
+			return fixture.store.MarkBroadcastAmbiguous(t.Context(), prepared, "seed_reconciliation_after_reorg")
+		}, nil},
+		{"the first send was refused unsent", func(fixture preparationFixture, prepared PreparedSignedAttempt) error {
+			return fixture.store.DeferInitialBroadcast(t.Context(), prepared, 0, canonicalSendDeferredCode)
+		}, ErrProjectInsolvent},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture, prepared := prepareCanonicalSendAuthorization(t)
+			if err := test.seed(fixture, prepared); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.db.Transaction(func(tx *gorm.DB) error {
+				return insertCanonicalSendPrincipalReversal(tx, prepared)
+			}); err != nil {
+				t.Fatalf("reverse prepared reconciliation funds: %v", err)
+			}
+			lease, err := fixture.store.claimReconciliationAllNetworks(
+				t.Context(), "reverted-funds-reconciliation", time.Minute,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rebroadcast, err := fixture.store.PrepareReconciliationRebroadcast(t.Context(), lease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			invoked := false
+			err = fixture.store.WithCanonicalSendAuthorization(
+				t.Context(), rebroadcast.canonicalSendRequest(),
+				func(context.Context) error { invoked = true; return nil },
+			)
+			if !errors.Is(err, test.want) || invoked != (test.want == nil) {
+				t.Fatalf("reverted-funds reconciliation authorization = invoked:%t err:%v, want %v",
+					invoked, err, test.want)
+			}
+		})
 	}
 }
 

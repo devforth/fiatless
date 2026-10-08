@@ -39,7 +39,9 @@ type recoveryNode struct {
 	// The nonce at the block eth_getTransactionCount names, and what it was asked.
 	canonicalNonce uint64
 	// Per block, overriding canonicalNonce.
-	noncesAt   map[common.Hash]uint64
+	noncesAt map[common.Hash]uint64
+	// Per account, overriding both.
+	noncesFor  map[common.Address]uint64
 	nonceErr   error
 	nonceReads []gethrpc.BlockNumberOrHash
 	baseFee    *big.Int
@@ -64,6 +66,11 @@ func (node *recoveryNode) CallContext(_ context.Context, result any, method stri
 	nonce := hexutil.Uint64(node.canonicalNonce)
 	if selector.BlockHash != nil {
 		if answer, ok := node.noncesAt[*selector.BlockHash]; ok {
+			nonce = hexutil.Uint64(answer)
+		}
+	}
+	if account, ok := args[0].(common.Address); ok {
+		if answer, ok := node.noncesFor[account]; ok {
 			nonce = hexutil.Uint64(answer)
 		}
 	}

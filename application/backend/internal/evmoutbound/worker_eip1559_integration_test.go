@@ -19,6 +19,7 @@ func TestWorkerEIP1559BuildsRoundedDynamicFees(t *testing.T) {
 	createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
 	node := eip1559RoundingNode()
+	seedNonceCursor(t, fixture, node.nonce)
 	policy := eip1559RoundingPolicy()
 
 	if err := workerWithEIP1559Policy(t, fixture, node, policy).ProcessNext(t.Context()); err != nil {
@@ -65,6 +66,7 @@ func TestWorkerEIP1559RejectsCapsBeforeSend(t *testing.T) {
 			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1")
 			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
 			node := eip1559RoundingNode()
+			seedNonceCursor(t, fixture, node.nonce)
 			policy := eip1559RoundingPolicy()
 			policy.MaximumFeePerGasAtomic = big.NewInt(test.maxPerGas)
 			policy.MaximumTotalFeeAtomic = big.NewInt(test.maxTotal)

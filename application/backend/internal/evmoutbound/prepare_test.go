@@ -199,6 +199,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute)
 	signer := testWallet(t, strings.Repeat("1", 64))
 	position := int64(12345)
+	seedNonceCursor(t, fixture, 7)
 
 	before := databaseTime(t, fixture.db)
 	prepared, err := fixture.store.PrepareSignedAttempt(t.Context(), execution.Lease, signer, SignedAttemptEstimate{
@@ -211,7 +212,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	}
 	after := databaseTime(t, fixture.db)
 	if prepared.WithdrawalID != withdrawalID || prepared.Nonce != 7 ||
-		prepared.AllocationFencingToken != 1 || prepared.AttemptNumber != 1 ||
+		prepared.AllocationFencingToken != 2 || prepared.AttemptNumber != 1 ||
 		prepared.ProviderID != preparationProviderID || prepared.PrincipalAmount != "1.25" ||
 		prepared.PrincipalAmountAtomic != "1250000" || prepared.MaximumFeeAtomic != "195000000000000" ||
 		prepared.MaximumFeeAmount != "0.000195" {
@@ -273,7 +274,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 		t.Fatalf("load nonce state: %v", err)
 	}
 	if state.Address != fixture.signerAddress || state.NextNonce.String() != "8" ||
-		state.ObservedPendingNonce.String() != "7" || state.Version != 1 ||
+		state.ObservedPendingNonce.String() != "7" || state.Version != 2 ||
 		state.ObservedBlockPosition == nil || *state.ObservedBlockPosition != position {
 		t.Fatalf("nonce state = %+v", state)
 	}
@@ -282,7 +283,7 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 		t.Fatalf("load nonce allocation: %v", err)
 	}
 	if allocation.NonceStateID != state.ID || allocation.Nonce.String() != "7" ||
-		allocation.AllocationFencingToken != 1 || allocation.Status != EVMNonceAllocationStatusSigned ||
+		allocation.AllocationFencingToken != 2 || allocation.Status != EVMNonceAllocationStatusSigned ||
 		allocation.SignedAt == nil || !allocation.SignedAt.Equal(prepared.SignedAt) {
 		t.Fatalf("nonce allocation = %+v", allocation)
 	}
@@ -428,7 +429,7 @@ func TestStorePrepareSignedAttemptSignerFailureRollsBackEverything(t *testing.T)
 	}
 
 	_, err := fixture.store.PrepareSignedAttempt(t.Context(), execution.Lease, failingSigner, SignedAttemptEstimate{
-		ObservedPendingNonce: 1, GasLimit: 65_000,
+		ObservedPendingNonce: 0, GasLimit: 65_000,
 		MaxPriorityFeePerGas: big.NewInt(1), MaxFeePerGas: big.NewInt(2),
 		ProviderID: preparationProviderID,
 	})
@@ -597,7 +598,7 @@ func TestStorePrepareSignedAttemptSerializesAssetDisableBehindAdmissionLocks(t *
 		attempt, err := fixture.store.PrepareSignedAttempt(
 			t.Context(), execution.Lease, blockingSigner,
 			SignedAttemptEstimate{
-				ObservedPendingNonce: 3, GasLimit: 65_000,
+				ObservedPendingNonce: 0, GasLimit: 65_000,
 				MaxPriorityFeePerGas: big.NewInt(1), MaxFeePerGas: big.NewInt(2),
 				ProviderID: preparationProviderID,
 			},

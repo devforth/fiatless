@@ -106,6 +106,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"evm_nonce_consumption_proofs": "a nonce consumption proof is evidence; the lanes insert it " +
 			"and nothing edits it",
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
+		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
+			"and signed bytes, by column grant",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -127,7 +129,7 @@ func deleteWithheld() map[string]string {
 		"bitcoin_sweep_transaction_links", "bitcoin_transaction_intents",
 		"bitcoin_utxo_ingestion_cursors", "bitcoin_utxo_reservations", "bitcoin_utxos",
 		"deposit_balance_read_failures", "deposit_balance_readings", "deposit_gap_incidents",
-		"evm_nonce_consumption_proofs",
+		"evm_nonce_consumption_proofs", "evm_nonce_gap_fills",
 		"evm_sweep_balance_observations", "evm_sweep_broadcast_attempts",
 		"evm_sweep_canonical_reorg_account_fences", "evm_sweep_canonical_reorg_cases",
 		"evm_sweep_erc20_balance_observations", "evm_sweep_erc20_plan_legs",

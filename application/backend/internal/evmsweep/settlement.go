@@ -63,6 +63,12 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 		}
 		var settleErr error
 		refusal := outbound.Savepoint(tx, func(tx *gorm.DB) error {
+			if candidate.TransactionState == "confirmed" {
+				current, err := lockSweepSettlementTransaction(tx, candidate)
+				if err != nil || !current {
+					return err
+				}
+			}
 			// Resolve the full locator before taking the shared money-path locks.
 			locator, err := locateSweepBroadcast(tx, sweepSettlementLocator(candidate))
 			if err != nil {
@@ -259,6 +265,43 @@ type sweepSettlementCandidate struct {
 	TransactionFee         string     `gorm:"column:transaction_fee"`
 	TransactionSender      string     `gorm:"column:transaction_sender"`
 	TransactionConfirmedAt *time.Time `gorm:"column:transaction_confirmed_at"`
+	TransactionInclusion   *uuid.UUID `gorm:"column:transaction_inclusion_block_id"`
+}
+
+// The scanner fences, then locks, this checkpoint for a rewind: under the share lock none is pending or can start.
+func lockSweepSettlementTransaction(tx *gorm.DB, candidate sweepSettlementCandidate) (bool, error) {
+	profile, _, err := readNetworkProfile(tx, candidate.BlockchainID)
+	if err != nil {
+		return false, err
+	}
+	var checkpoints []struct {
+		Stale bool `gorm:"column:scanner_stale"`
+	}
+	if err := tx.Raw(`
+		SELECT scanner_stale
+		  FROM chain_sync_checkpoints
+		 WHERE blockchain_id = ? AND stream = ?
+		 FOR SHARE
+	`, candidate.BlockchainID, profile.CheckpointStream).Scan(&checkpoints).Error; err != nil {
+		return false, fmt.Errorf("lock the EVM sweep settlement's checkpoint: %w", err)
+	}
+	if len(checkpoints) != 1 || checkpoints[0].Stale {
+		return false, nil
+	}
+	var current struct {
+		State     string     `gorm:"column:state"`
+		Inclusion *uuid.UUID `gorm:"column:inclusion_block_id"`
+	}
+	if err := tx.Raw(`
+		SELECT state, inclusion_block_id
+		  FROM chain_transactions
+		 WHERE id = ? AND blockchain_id = ?
+		 FOR SHARE
+	`, candidate.TransactionID, candidate.BlockchainID).Scan(&current).Error; err != nil {
+		return false, fmt.Errorf("lock the EVM sweep settlement's transaction: %w", err)
+	}
+	return current.State == "confirmed" && current.Inclusion != nil &&
+		candidate.TransactionInclusion != nil && *current.Inclusion == *candidate.TransactionInclusion, nil
 }
 
 func findSweepSettlementCandidate(
@@ -283,7 +326,8 @@ func findSweepSettlementCandidate(
 		       COALESCE(transaction.succeeded, FALSE) AS transaction_succeeded,
 		       COALESCE(transaction.fee::text, '') AS transaction_fee,
 		       COALESCE(transaction.sender_address, '') AS transaction_sender,
-		       transaction.confirmed_at AS transaction_confirmed_at
+		       transaction.confirmed_at AS transaction_confirmed_at,
+		       transaction.inclusion_block_id AS transaction_inclusion_block_id
 		  FROM evm_sweep_leg_executions AS execution
 		  JOIN evm_sweep_signed_transaction_intents AS intent
 		    ON intent.evm_sweep_leg_execution_id = execution.id
@@ -302,6 +346,17 @@ func findSweepSettlementCandidate(
 		   AND execution.status = 'broadcast'
 		   AND allocation.status = 'broadcast'
 		   AND transaction.state IN ('detected','confirming','confirmed')
+		   -- The fence the locked phase checks: a network whose scanner is stale never heads every network's queue.
+		   AND EXISTS (
+		       SELECT 1
+		         FROM chain_sync_checkpoints AS checkpoint
+		         JOIN chain_runtime_identities AS stream_runtime
+		           ON stream_runtime.blockchain_id = execution.blockchain_id
+		         `+familyStreamJoinSQL("stream_family", "stream_runtime")+`
+		        WHERE checkpoint.blockchain_id = execution.blockchain_id
+		          AND checkpoint.stream = stream_family.checkpoint_stream
+		          AND checkpoint.scanner_stale IS FALSE
+		   )
 		 ORDER BY (execution.metadata ->> 'settlement_refused_at')::timestamptz NULLS FIRST,
 		       CASE WHEN transaction.state = 'confirmed' THEN 0 ELSE 1 END,
 		       execution.created_at, execution.id

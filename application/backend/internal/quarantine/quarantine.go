@@ -98,6 +98,17 @@ func Clear(db *gorm.DB, lane string, chainAssetID *uuid.UUID, ids ...uuid.UUID) 
 	return nil
 }
 
+// End removes the items' cases, waiting ones too: another door ended them, so neither the lane nor Retry has work left.
+func End(db *gorm.DB, lane string, ids ...uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := db.Exec(`DELETE FROM lane_item_quarantine WHERE lane = ? AND item_id IN ?`, lane, ids).Error; err != nil {
+		return fmt.Errorf("end the %s item cases: %w", lane, err)
+	}
+	return nil
+}
+
 // Filter is ANDed into a claim: false while the item waits for an operator. Arguments are SQL; lanes are constants.
 func Filter(item, asset string, lanes ...string) string {
 	clause := `NOT EXISTS (

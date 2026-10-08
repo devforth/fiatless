@@ -35,7 +35,9 @@ var (
 )
 
 type SignedAttemptEstimate struct {
-	ObservedPendingNonce  uint64
+	ObservedPendingNonce uint64
+	// Required to adopt a pending nonce above the cursor: the account nonce below the followed reorg depth.
+	SpentThrough          *AccountNonceAt
 	ObservedBlockPosition *int64
 	GasLimit              uint64
 	LegacyGasPrice        *big.Int
@@ -83,6 +85,7 @@ func (attempt PreparedSignedAttempt) SignedTransactionBytes() []byte {
 
 type validatedSignedAttemptEstimate struct {
 	observedPendingNonce  uint64
+	spentThrough          *AccountNonceAt
 	observedBlockPosition *int64
 	gasLimit              uint64
 	legacyGasPrice        *big.Int
@@ -264,6 +267,10 @@ func validateSignedAttemptEstimate(estimate SignedAttemptEstimate) (validatedSig
 		gasLimit:             estimate.GasLimit,
 		providerID:           estimate.ProviderID,
 	}
+	if estimate.SpentThrough != nil {
+		spent := *estimate.SpentThrough
+		validated.spentThrough = &spent
+	}
 	if estimate.ObservedBlockPosition != nil {
 		position := *estimate.ObservedBlockPosition
 		validated.observedBlockPosition = &position
@@ -328,18 +335,19 @@ func lockLivePreparationLease(tx *gorm.DB, lease Lease) (Lease, error) {
 	return row.lease(), nil
 }
 
+// Locks whatever the status, so a freeze since the claim reads as one and not as a missing account.
 func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+		Status       string    `gorm:"column:status"`
 	}
 	var rows []accountRow
 	result := tx.Raw(`
-		SELECT id, chain_asset_id
+		SELECT id, chain_asset_id, status
 		  FROM project_asset_accounts
 		 WHERE blockchain_id = ?
 		   AND chain_asset_id IN (?, ?)
-		   AND status = 'active'
 		 ORDER BY chain_asset_id, id
 		 FOR UPDATE
 	`, execution.BlockchainID,
@@ -349,7 +357,12 @@ func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uu
 	}
 	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
 	for _, row := range rows {
-		accounts[row.ChainAssetID] = row.ID
+		switch row.Status {
+		case "active":
+			accounts[row.ChainAssetID] = row.ID
+		case "frozen":
+			return nil, outbound.ErrAccountFrozen
+		}
 	}
 	return accounts, nil
 }
@@ -467,6 +480,30 @@ func upsertPreparationNonceState(
 	execution Execution,
 	estimate validatedSignedAttemptEstimate,
 ) (uuid.UUID, error) {
+	var cursor struct {
+		NextNonce string `gorm:"column:next_nonce"`
+	}
+	locked := tx.Raw(`
+		SELECT next_nonce::text AS next_nonce FROM evm_account_nonce_states
+		 WHERE blockchain_id = ? AND address = ?
+		 FOR UPDATE`, execution.BlockchainID, execution.MainAddress).Scan(&cursor)
+	if locked.Error != nil {
+		return uuid.Nil, fmt.Errorf("lock the EVM nonce cursor: %w", locked.Error)
+	}
+	// Before its first allocation the gateway has signed nothing at this address.
+	next := uint64(0)
+	if locked.RowsAffected == 1 {
+		parsed, err := strconv.ParseUint(cursor.NextNonce, 10, 64)
+		if err != nil {
+			return uuid.Nil, errors.New("invalid EVM nonce cursor")
+		}
+		next = parsed
+	}
+	if estimate.observedPendingNonce > next {
+		if err := proveOutOfBandNonceSpent(tx, execution, estimate); err != nil {
+			return uuid.Nil, err
+		}
+	}
 	var row struct {
 		StateID uuid.UUID `gorm:"column:state_id"`
 	}
@@ -515,6 +552,35 @@ func upsertPreparationNonceState(
 		return uuid.Nil, errors.New("persist conservative EVM pending nonce observation: no row returned")
 	}
 	return row.StateID, nil
+}
+
+// A pending nonce above the cursor is a transaction the gateway did not sign, or a bad answer. Adopting it unproven
+// signs above a nonce nothing may ever fill, so it is adopted only once the account nonce at a canonical block below
+// the followed reorg depth reaches it; that answer is recorded as the proof.
+func proveOutOfBandNonceSpent(tx *gorm.DB, execution Execution, estimate validatedSignedAttemptEstimate) error {
+	spent := estimate.spentThrough
+	if spent == nil || spent.ReorgDepth == 0 || spent.Nonce < estimate.observedPendingNonce {
+		return ErrNonceDrift
+	}
+	var eligible bool
+	if err := tx.Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM chain_blocks
+			 WHERE id = ? AND blockchain_id = ? AND position = ? AND block_hash = ? AND status = 'canonical'
+			   AND position <= evm_nonce_proof_position(blockchain_id, ?::bigint))`,
+		spent.BlockID, execution.BlockchainID, spent.BlockPosition, spent.BlockHash,
+		int64(spent.ReorgDepth)).Scan(&eligible).Error; err != nil {
+		return fmt.Errorf("check the EVM nonce proof block: %w", err)
+	}
+	if !eligible {
+		return ErrNonceDrift
+	}
+	return RecordNonceConsumption(tx, ConsumedNonceCheck{
+		BlockchainID: execution.BlockchainID, Address: execution.MainAddress,
+		Nonce:   strconv.FormatUint(estimate.observedPendingNonce-1, 10),
+		BlockID: spent.BlockID, BlockPosition: spent.BlockPosition, BlockHash: spent.BlockHash,
+		ReorgDepth: spent.ReorgDepth,
+	}, spent.Nonce, estimate.providerID, execution.Lease.Owner)
 }
 
 func insertPreparationNonceAllocation(

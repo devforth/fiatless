@@ -227,9 +227,30 @@ groups:
           summary: "A confirmed outbound transaction was orphaned by a chain reorganisation."
           runbook: docs/runbooks/lane-backlog-alerts.md#outboundreorgcasesopen
 
+      - alert: TreasuryNonceDrift
+        # The node reports a treasury nonce pending that the gateway never allocated: a transaction its key signed
+        # outside the gateway, or a provider's wrong answer. The network's payouts wait until it is spent deep.
+        expr: fiatless_evm_treasury_nonce_drift >= 0
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "Treasury pending nonce {{ $value }} on network {{ $labels.network_id }} is not the gateway's; its payouts wait."
+          runbook: docs/runbooks/lane-backlog-alerts.md#treasurynoncedrift
+
+      - alert: FailedPayoutLanded
+        # A payout failed because its nonce was proven taken, and its own transaction confirmed after all.
+        expr: fiatless_treasury_incidents_unacknowledged{kind="failed_payout_landed"} > 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "The treasury paid a payout the gateway had failed; the project's ledger still holds that money."
+          runbook: docs/runbooks/lane-backlog-alerts.md#failedpayoutlanded
+
       - alert: LaneItemSetAside
         # One payout, sweep wallet, reconciliation case or history job failed the same way five times in a row.
-        # Its lane moved on without it; nothing retries it until an operator returns it.
+        # Its lane moved on without it; nothing retries it until an operator returns it, or fails a payout for good.
         expr: fiatless_lane_items_quarantined > 0
         for: 5m
         labels:

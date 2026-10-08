@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
+	"fiatless/internal/outbound"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -346,14 +347,18 @@ func (s *Store) MarkReconciliationRebroadcastAmbiguous(
 	return normalizeReconciliationRebroadcastError(err)
 }
 
-// Authorization blocked the send, so the retry consumes no attempt.
+// Authorization blocked the send, so the retry consumes no attempt. A send refused for the project's sake since at
+// least parkAfter parks the case under the refusal's code instead: past that the lane re-sends the bytes unowned.
 func (s *Store) DeferReconciliationRebroadcast(
 	ctx context.Context,
 	prepared PreparedReconciliationRebroadcast,
 	delay time.Duration,
+	code string,
+	parkAfter time.Duration,
 ) error {
 	if !validPreparedReconciliationRebroadcast(prepared) || delay < 0 ||
-		(delay > 0 && delay.Microseconds() == 0) || delay > maxReconciliationRetryDelay {
+		(delay > 0 && delay.Microseconds() == 0) || delay > maxReconciliationRetryDelay ||
+		!validSendRefusalCode(code) || parkAfter < 0 {
 		return ErrInvalidReconciliationRebroadcast
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -363,16 +368,7 @@ func (s *Store) DeferReconciliationRebroadcast(
 		}
 		switch state.attempt.Status {
 		case "rejected":
-			if state.attempt.DeferredContext && state.attempt.SafeErrorCode != nil &&
-				*state.attempt.SafeErrorCode == canonicalSendDeferredCode &&
-				state.attempt.CompletedAt != nil && state.caseRow.Status == "retry" &&
-				state.caseRow.Owner == nil && state.caseRow.NextAttemptAt != nil &&
-				state.caseRow.AttemptCount == prepared.ClaimedAttemptCount-1 &&
-				state.caseRow.LastSafeErrorCode != nil &&
-				*state.caseRow.LastSafeErrorCode == canonicalSendDeferredCode &&
-				state.caseRow.LastErrorAt != nil &&
-				state.caseRow.LastErrorAt.Equal(*state.attempt.CompletedAt) &&
-				state.caseRow.NextAttemptAt.Equal(state.attempt.CompletedAt.Add(delay)) {
+			if deferredReconciliationReplayed(state, prepared, delay, code) {
 				return nil
 			}
 			return ErrReconciliationRebroadcastConflict
@@ -403,7 +399,7 @@ func (s *Store) DeferReconciliationRebroadcast(
 			   AND reconciliation_case_id = ?
 			   AND reconciliation_fencing_token = ?
 			   AND status = 'started'
-		`, canonicalSendDeferredCode, broadcastAttemptDeferredSafeContext, now, now,
+		`, code, broadcastAttemptDeferredSafeContext, now, now,
 			prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
 			prepared.SignedTransactionIntentID, prepared.CaseID,
 			prepared.ReconciliationFencingToken)
@@ -411,6 +407,36 @@ func (s *Store) DeferReconciliationRebroadcast(
 			result, "defer unauthorized EVM reconciliation send", true,
 		); err != nil {
 			return err
+		}
+		park := false
+		if parksRefusedSend(code) {
+			// Bytes refused for the project's sake were never sent: the bound runs from their first such refusal.
+			if err := tx.Raw(`
+				SELECT COALESCE(min(refusal.completed_at) <= CAST(? AS timestamptz) - (? * INTERVAL '1 microsecond'), false)
+				  FROM outbound_broadcast_attempts AS refusal
+				 WHERE refusal.signed_transaction_intent_id = ?
+				   AND refusal.status = 'rejected'
+				   AND refusal.safe_error_code IN (?, ?)
+			`, now, parkAfter.Microseconds(), prepared.SignedTransactionIntentID,
+				projectInsolventCode, outbound.AccountFrozenCode).Row().Scan(&park); err != nil {
+				return fmt.Errorf("read how long the EVM payout's send has been refused: %w", err)
+			}
+		}
+		if park {
+			result = tx.Exec(`
+				UPDATE outbound_reconciliation_cases
+				   SET status = 'operator_attention', next_attempt_at = NULL,
+				       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+				       last_safe_error_code = ?, last_error_at = ?,
+				       attention_reason_code = ?, attention_requested_at = ?, updated_at = ?
+				 WHERE id = ?
+				   AND status = 'running'
+				   AND lease_owner = ?
+				   AND lease_fencing_token = ?
+				   AND lease_expires_at > clock_timestamp()
+			`, code, now, code, now, now,
+				prepared.CaseID, prepared.Owner, prepared.ReconciliationFencingToken)
+			return requireReconciliationRebroadcastRow(result, "park refused EVM reconciliation case", true)
 		}
 		result = tx.Exec(`
 			UPDATE outbound_reconciliation_cases
@@ -424,13 +450,40 @@ func (s *Store) DeferReconciliationRebroadcast(
 			   AND lease_owner = ?
 			   AND lease_fencing_token = ?
 			   AND lease_expires_at > clock_timestamp()
-		`, now, delay.Microseconds(), canonicalSendDeferredCode, now, now,
+		`, now, delay.Microseconds(), code, now, now,
 			prepared.CaseID, prepared.Owner, prepared.ReconciliationFencingToken)
 		return requireReconciliationRebroadcastRow(
 			result, "defer canonical EVM reconciliation case", true,
 		)
 	})
 	return normalizeReconciliationRebroadcastError(err)
+}
+
+// The deferral already committed: refunded into retry, or parked under the same refusal.
+func deferredReconciliationReplayed(
+	state reconciliationRebroadcastTransition,
+	prepared PreparedReconciliationRebroadcast,
+	delay time.Duration,
+	code string,
+) bool {
+	caseRow, attempt := state.caseRow, state.attempt
+	if !attempt.DeferredContext || attempt.SafeErrorCode == nil || *attempt.SafeErrorCode != code ||
+		attempt.CompletedAt == nil || caseRow.Owner != nil || caseRow.LastSafeErrorCode == nil ||
+		*caseRow.LastSafeErrorCode != code || caseRow.LastErrorAt == nil ||
+		!caseRow.LastErrorAt.Equal(*attempt.CompletedAt) {
+		return false
+	}
+	switch caseRow.Status {
+	case "retry":
+		return caseRow.NextAttemptAt != nil && caseRow.NextAttemptAt.Equal(attempt.CompletedAt.Add(delay)) &&
+			caseRow.AttemptCount == prepared.ClaimedAttemptCount-1
+	case "operator_attention":
+		return parksRefusedSend(code) && caseRow.AttemptCount == prepared.ClaimedAttemptCount &&
+			caseRow.AttentionReasonCode != nil && *caseRow.AttentionReasonCode == code &&
+			caseRow.AttentionRequestedAt != nil && caseRow.AttentionRequestedAt.Equal(*attempt.CompletedAt)
+	default:
+		return false
+	}
 }
 
 type reconciliationRebroadcastTransition struct {

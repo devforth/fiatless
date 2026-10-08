@@ -54,6 +54,14 @@ SELECT withdrawal.blockchain_id::text AS network_id,
  GROUP BY withdrawal.blockchain_id
  LIMIT %d`
 
+// The payout lane refreshes a drift on every tick it holds payouts back; an older one says nothing waits on it.
+const treasuryNonceDriftQuery = `
+SELECT blockchain_id::text AS network_id, pending_nonce::float8 AS pending_nonce
+  FROM evm_treasury_nonce_drifts
+ WHERE observed_at > clock_timestamp() - interval '15 minutes'
+ ORDER BY blockchain_id
+ LIMIT %d`
+
 // Per network: the oldest work a lane owes, and the newest work it finished.
 var stalledLanes = []struct {
 	lane, waiting, progressed string
@@ -138,8 +146,24 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 		Scan(&stalled).Error; err != nil {
 		return nil, fmt.Errorf("collect stalled lanes: %w", err)
 	}
+	var drifts []struct {
+		NetworkID    string  `gorm:"column:network_id"`
+		PendingNonce float64 `gorm:"column:pending_nonce"`
+	}
+	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(treasuryNonceDriftQuery, metricsMaxSeries)).
+		Scan(&drifts).Error; err != nil {
+		return nil, fmt.Errorf("collect treasury nonce drifts: %w", err)
+	}
 
-	samples := make([]metricsSample, 0, len(unswept)+len(unlanded)+len(stalled))
+	samples := make([]metricsSample, 0, len(unswept)+len(unlanded)+len(stalled)+len(drifts))
+	for _, row := range drifts {
+		samples = append(samples, metricsSample{
+			name: "fiatless_evm_treasury_nonce_drift", kind: "gauge",
+			help: "The treasury pending nonce the gateway did not allocate, by network; while present, the " +
+				"network's payouts wait unclaimed.",
+			labels: map[string]string{"network_id": row.NetworkID}, value: row.PendingNonce,
+		})
+	}
 	for _, row := range unswept {
 		samples = append(samples, metricsSample{
 			name: "fiatless_deposit_unswept_seconds", kind: "gauge",

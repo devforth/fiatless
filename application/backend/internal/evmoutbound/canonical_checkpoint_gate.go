@@ -7,6 +7,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
+	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 var (
 	ErrCanonicalCheckpointUnavailable = errors.New("canonical EVM checkpoint is unavailable")
 	ErrCanonicalSendAdmissionDenied   = errors.New("canonical EVM send admission is unavailable")
+	ErrProjectInsolvent               = errors.New("the project's posted balance no longer covers its holds")
 )
 
 // Reconciliation must not substitute newly derived reservation evidence for these immutable values.
@@ -95,6 +97,10 @@ func (s *Store) WithCanonicalSendAuthorization(
 		if err != nil {
 			return err
 		}
+		// Bytes a node may already hold are public: refusing them stops no one, as the evicted re-send knows.
+		if admission.Public {
+			return send(authorizationContext)
+		}
 		if err := lockCanonicalSendAccounts(tx, admission); err != nil {
 			return err
 		}
@@ -141,6 +147,8 @@ type canonicalSendAdmission struct {
 	FeeAccountID       uuid.UUID `gorm:"column:fee_account_id"`
 	FeeAssetID         uuid.UUID `gorm:"column:fee_asset_id"`
 	AttemptWorker      string    `gorm:"column:attempt_worker"`
+	// An earlier attempt of these bytes is not a proven no-send: a node may hold them.
+	Public bool `gorm:"column:public"`
 }
 
 func lockCanonicalSendAdmission(
@@ -156,7 +164,14 @@ func lockCanonicalSendAdmission(
 		       principal.chain_asset_id AS principal_asset_id,
 		       fee.project_asset_account_id AS fee_account_id,
 		       fee.chain_asset_id AS fee_asset_id,
-		       attempt.worker_id AS attempt_worker
+		       attempt.worker_id AS attempt_worker,
+		       EXISTS (
+		           SELECT 1
+		             FROM outbound_broadcast_attempts AS earlier
+		            WHERE earlier.signed_transaction_intent_id = attempt.signed_transaction_intent_id
+		              AND earlier.id <> attempt.id
+		              AND NOT (earlier.status = 'rejected' AND earlier.safe_context = ?::jsonb)
+		       ) AS public
 		  FROM outbound_broadcast_attempts AS attempt
 		  JOIN signed_transaction_intents AS intent
 		    ON intent.id = attempt.signed_transaction_intent_id
@@ -300,7 +315,7 @@ func lockCanonicalSendAdmission(
 		 FOR SHARE OF configured_chain, runtime, signer, asset, asset_state,
 		              native_asset, native_state, withdrawal, intent, allocation, nonce_state,
 		              attempt, principal, fee
-	`, request.PrincipalReservationID, request.PrincipalReservationToken,
+	`, broadcastAttemptDeferredSafeContext, request.PrincipalReservationID, request.PrincipalReservationToken,
 		request.PrincipalAmount, request.FeeReservationID, request.FeeReservationToken,
 		request.MaximumFeeAmount, request.BroadcastAttemptID, request.BroadcastAttemptToken,
 		request.SignedTransactionIntentID, request.WithdrawalID, request.BlockchainID,
@@ -375,6 +390,9 @@ func lockCanonicalSendAccounts(tx *gorm.DB, admission canonicalSendAdmission) er
 	}
 	byID := make(map[uuid.UUID]canonicalSendAccount, len(accounts))
 	for _, account := range accounts {
+		if account.Status == "frozen" {
+			return outbound.ErrAccountFrozen
+		}
 		if account.ID == uuid.Nil || account.ChainAssetID == uuid.Nil || account.Status != "active" ||
 			account.StatusReasonCode != nil {
 			return ErrCanonicalSendAdmissionDenied
@@ -395,7 +413,8 @@ func requireCanonicalSendSolvency(tx *gorm.DB, admission canonicalSendAdmission)
 	}
 	type solvencyRow struct {
 		ID      uuid.UUID `gorm:"column:id"`
-		Solvent bool      `gorm:"column:solvent"`
+		Covered bool      `gorm:"column:covered"`
+		Fenced  bool      `gorm:"column:fenced"`
 	}
 	var rows []solvencyRow
 	result := tx.Raw(`
@@ -409,14 +428,15 @@ func requireCanonicalSendSolvency(tx *gorm.DB, admission canonicalSendAdmission)
 		           SELECT SUM(hold.amount)
 		             FROM active_project_asset_holds AS hold
 		            WHERE hold.project_asset_account_id = account.id
-		       ), 0) AND NOT EXISTS (
+		       ), 0) AS covered,
+		       EXISTS (
 		           SELECT 1
 		             FROM outbound_canonical_reorg_account_fences AS fence
 		             JOIN outbound_canonical_reorg_cases AS reorg_case
 		               ON reorg_case.id = fence.case_id
 		            WHERE fence.project_asset_account_id = account.id
 		              AND reorg_case.status <> 'resolved'
-		       ) AS solvent
+		       ) AS fenced
 		  FROM project_asset_accounts AS account
 		 WHERE account.id IN ?
 		 ORDER BY account.id
@@ -427,12 +447,44 @@ func requireCanonicalSendSolvency(tx *gorm.DB, admission canonicalSendAdmission)
 	if len(rows) != len(accountIDs) {
 		return ErrCanonicalSendAdmissionDenied
 	}
+	// A fence first: a reversal under way is why a balance reads short.
 	for _, row := range rows {
-		if row.ID == uuid.Nil || !row.Solvent {
+		if row.ID == uuid.Nil {
 			return ErrCanonicalSendAdmissionDenied
+		}
+		if row.Fenced {
+			return outbound.ErrAccountFrozen
+		}
+	}
+	for _, row := range rows {
+		if !row.Covered {
+			return ErrProjectInsolvent
 		}
 	}
 	return nil
+}
+
+// What a refused send records: the project's refusal, the payout's own admission, or else the scanner's back-pressure.
+func sendRefusalCode(err error) string {
+	switch {
+	case errors.Is(err, ErrProjectInsolvent):
+		return projectInsolventCode
+	case errors.Is(err, outbound.ErrAccountFrozen):
+		return outbound.AccountFrozenCode
+	case errors.Is(err, ErrCanonicalSendAdmissionDenied):
+		return canonicalSendNotAdmittedCode
+	default:
+		return canonicalSendDeferredCode
+	}
+}
+
+// Refused for the project's sake: past the bound such a case parks with this code.
+func parksRefusedSend(code string) bool {
+	return code == projectInsolventCode || code == outbound.AccountFrozenCode
+}
+
+func validSendRefusalCode(code string) bool {
+	return code == canonicalSendDeferredCode || code == canonicalSendNotAdmittedCode || parksRefusedSend(code)
 }
 
 func validCanonicalSendRequest(request CanonicalSendRequest) bool {

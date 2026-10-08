@@ -1,0 +1,304 @@
+package evmoutbound
+
+import (
+	"context"
+	"errors"
+	"math/big"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/testutil"
+
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// A chain through proofTip leaves its proof block at proofPosition, the newest no followed reorg can take.
+const (
+	proofTip      = testReorgDepth + 1
+	proofPosition = proofTip - testReorgDepth
+)
+
+// The gateway's own cursor at next: every nonce below it is one the gateway signed.
+func seedNonceCursor(t *testing.T, fixture preparationFixture, next uint64) {
+	t.Helper()
+	testutil.MustExec(t, fixture.db, `
+		INSERT INTO evm_account_nonce_states (
+			id, blockchain_id, address, next_nonce, observed_pending_nonce, observed_at, version, metadata)
+		VALUES (?, ?, ?, ?::numeric, ?::numeric, clock_timestamp(), 0, '{}'::jsonb)`,
+		uuid.New(), fixture.blockchainID, fixture.signerAddress,
+		strconv.FormatUint(next, 10), strconv.FormatUint(next, 10))
+}
+
+type nonceDrift struct {
+	Pending string `gorm:"column:pending_nonce"`
+	Next    string `gorm:"column:next_nonce"`
+}
+
+func loadNonceDrifts(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) []nonceDrift {
+	t.Helper()
+	var drifts []nonceDrift
+	if err := db.Raw(`SELECT pending_nonce::text AS pending_nonce, next_nonce::text AS next_nonce
+		FROM evm_treasury_nonce_drifts WHERE blockchain_id = ?`, blockchainID).Scan(&drifts).Error; err != nil {
+		t.Fatal(err)
+	}
+	return drifts
+}
+
+// The proofs recorded at the treasury for nonce, with the depth each names.
+func loadAddressProofs(t *testing.T, fixture preparationFixture, nonce uint64) []string {
+	t.Helper()
+	var proofs []string
+	if err := fixture.db.Raw(`
+		SELECT block_position || '/' || account_nonce || '/' || followed_reorg_depth
+		  FROM evm_nonce_consumption_proofs
+		 WHERE blockchain_id = ? AND address = ? AND nonce = ?::numeric ORDER BY block_position`,
+		fixture.blockchainID, fixture.signerAddress, strconv.FormatUint(nonce, 10)).Scan(&proofs).Error; err != nil {
+		t.Fatal(err)
+	}
+	return proofs
+}
+
+func sentNonces(t *testing.T, node *fakeOutboundNode) []uint64 {
+	t.Helper()
+	nonces := make([]uint64, 0, len(node.sent))
+	for _, wire := range node.sent {
+		var signed types.Transaction
+		if err := signed.UnmarshalBinary(wire); err != nil {
+			t.Fatal(err)
+		}
+		nonces = append(nonces, signed.Nonce())
+	}
+	return nonces
+}
+
+// MC-1: a treasury transaction the gateway never signed sits pending at the chain's nonce. Signing above it could
+// leave a nonce nothing fills, so the network's payouts wait unclaimed, named, until the node drops it or a block below
+// the followed reorg depth spends it; then the payout is signed at the nonce the chain is really at.
+func TestAnOutOfBandPendingNonceHoldsPayoutsBackUntilItIsSpentDeep(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// The node's answer once the outside transaction has gone one way or the other.
+		pending, spentDeep uint64
+		wantNonce          uint64
+		wantProof          []string
+	}{
+		"the node drops it":                       {pending: 0, spentDeep: 0, wantNonce: 0},
+		"it lands below the followed reorg depth": {pending: 1, spentDeep: 1, wantNonce: 1, wantProof: []string{"1/1/1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			// Pending 1 over a chain nonce of 0; at the tip the outside transaction has landed, but above the depth.
+			node := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
+				noncesAt: map[common.Hash]uint64{hashes[proofTip]: 1}}
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+				cycle(t, worker, 3)
+			})
+			if state := payoutState(t, fixture, withdrawalID); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" {
+				t.Fatalf("the payout over an unproven outside nonce is %s, want queued and unclaimed under %s",
+					state, treasuryNonceDriftCode)
+			}
+			if len(node.sent) != 0 {
+				t.Fatalf("signed and sent %v over an unproven outside nonce", sentNonces(t, node))
+			}
+			if drifts := loadNonceDrifts(t, fixture.db, fixture.blockchainID); len(drifts) != 1 ||
+				drifts[0].Pending != "1" || drifts[0].Next != "0" {
+				t.Fatalf("the drift is recorded as %+v, want pending 1 over next 0", drifts)
+			}
+
+			node.nonce, node.noncesAt[hashes[proofPosition]] = tc.pending, tc.spentDeep
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+				cycle(t, worker, 1)
+			})
+			if nonces := sentNonces(t, node); len(nonces) != 1 || nonces[0] != tc.wantNonce {
+				t.Fatalf("sent at nonces %v, want one payout at %d", nonces, tc.wantNonce)
+			}
+			if state := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(state, "broadcast/1/") {
+				t.Fatalf("the payout is %s, want broadcast on its first attempt", state)
+			}
+			if drifts := loadNonceDrifts(t, fixture.db, fixture.blockchainID); len(drifts) != 0 {
+				t.Fatalf("the drift outlived its nonce: %+v", drifts)
+			}
+			if proofs := loadAddressProofs(t, fixture, 0); strings.Join(proofs, ",") != strings.Join(tc.wantProof, ",") {
+				t.Fatalf("proofs for nonce 0: %v, want %v", proofs, tc.wantProof)
+			}
+		})
+	}
+}
+
+// R4: a treasury nonce the gateway did not allocate holds back its own network's payouts and no other network's.
+func TestAnEVMTreasuryNonceDriftDoesNotStallAnotherNetwork(t *testing.T) {
+	drifted := seedPreparationFixture(t)
+	up := seedPreparationNetwork(t, drifted.db, "8454")
+	held := createPreparationWithdrawal(t, drifted, drifted.nativeAssetID, "1.0")
+	fundPreparationAccount(t, drifted, drifted.nativeAssetID, "5")
+	paid := createPreparationWithdrawal(t, up, up.nativeAssetID, "1.0")
+	fundPreparationAccount(t, up, up.nativeAssetID, "5")
+	driftedNode := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000)}
+	upNode := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, drifted, map[uuid.UUID]NodeRPC{drifted.blockchainID: driftedNode, up.blockchainID: upNode},
+		func(worker *Worker) { cycle(t, worker, 2) })
+	if state := payoutState(t, drifted, held); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" ||
+		len(driftedNode.sent) != 0 {
+		t.Fatalf("the drifted network's payout is %s after %d sends, want it held back", state, len(driftedNode.sent))
+	}
+	if state := payoutState(t, up, paid); !strings.HasPrefix(state, "broadcast/1/") || len(upNode.sent) != 1 {
+		t.Fatalf("the other network's payout is %s after %d sends, want it broadcast", state, len(upNode.sent))
+	}
+}
+
+// An existing cursor is protected the same way: a pending nonce above it with no deep proof claims nothing.
+func TestAPendingNonceAboveTheCursorClaimsNothingWithoutADeepProof(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	seedNonceCursor(t, fixture, 3)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 4, canonicalNonce: 3, gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 2)
+	})
+	if state := payoutState(t, fixture, withdrawalID); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" ||
+		len(node.sent) != 0 {
+		t.Fatalf("the payout is %s after %d sends, want it held back", state, len(node.sent))
+	}
+	// Control: the node agrees with the cursor, and the payout goes out at it.
+	node.nonce = 3
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 1)
+	})
+	if nonces := sentNonces(t, node); len(nonces) != 1 || nonces[0] != 3 {
+		t.Fatalf("sent at %v, want the payout at the cursor 3", nonces)
+	}
+}
+
+// Under the lock the schema's cursor decides: a pending nonce above it is adopted only on a canonical block below the
+// followed reorg depth whose account nonce reaches it, and that answer is kept as the proof.
+func TestPreparationAdoptsAPendingNonceAboveTheCursorOnlyOnADeepProof(t *testing.T) {
+	type block struct {
+		ID       uuid.UUID `gorm:"column:id"`
+		Position int64     `gorm:"column:position"`
+		Hash     string    `gorm:"column:block_hash"`
+	}
+	for name, tc := range map[string]struct {
+		spent    func(deep, shallow block) *AccountNonceAt
+		wantErr  bool
+		wantNext string
+	}{
+		"no proof": {spent: func(block, block) *AccountNonceAt { return nil }, wantErr: true},
+		"a proof short of the pending nonce": {spent: func(deep, _ block) *AccountNonceAt {
+			return &AccountNonceAt{BlockID: deep.ID, BlockPosition: deep.Position, BlockHash: deep.Hash,
+				ReorgDepth: testReorgDepth, Nonce: 4}
+		}, wantErr: true},
+		"a proof above the followed depth": {spent: func(_, shallow block) *AccountNonceAt {
+			return &AccountNonceAt{BlockID: shallow.ID, BlockPosition: shallow.Position, BlockHash: shallow.Hash,
+				ReorgDepth: testReorgDepth, Nonce: 5}
+		}, wantErr: true},
+		"a proof that names no depth": {spent: func(deep, _ block) *AccountNonceAt {
+			return &AccountNonceAt{BlockID: deep.ID, BlockPosition: deep.Position, BlockHash: deep.Hash, Nonce: 5}
+		}, wantErr: true},
+		"a proof below the followed depth": {spent: func(deep, _ block) *AccountNonceAt {
+			return &AccountNonceAt{BlockID: deep.ID, BlockPosition: deep.Position, BlockHash: deep.Hash,
+				ReorgDepth: testReorgDepth, Nonce: 5}
+		}, wantNext: "6"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			seedNonceCursor(t, fixture, 3)
+			var deep, shallow block
+			for position, target := range map[int64]*block{proofPosition: &deep, proofTip: &shallow} {
+				if err := fixture.db.Raw(`SELECT id, position, block_hash FROM chain_blocks
+					WHERE blockchain_id = ? AND position = ?`, fixture.blockchainID, position).Scan(target).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			lease := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute).Lease
+			estimate := SignedAttemptEstimate{
+				ObservedPendingNonce: 5, SpentThrough: tc.spent(deep, shallow), GasLimit: 21_000,
+				LegacyGasPrice: big.NewInt(1_000_000_000), ProviderID: preparationProviderID,
+			}
+			var (
+				prepared PreparedSignedAttempt
+				err      error
+			)
+			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				store, storeErr := NewStore(runtime)
+				if storeErr != nil {
+					t.Fatal(storeErr)
+				}
+				prepared, err = store.PrepareSignedAttempt(t.Context(), lease, testWallet(t, strings.Repeat("1", 64)),
+					estimate)
+			})
+			var next string
+			if scanErr := fixture.db.Raw(`SELECT next_nonce::text FROM evm_account_nonce_states
+				WHERE blockchain_id = ? AND address = ?`, fixture.blockchainID, fixture.signerAddress).
+				Scan(&next).Error; scanErr != nil {
+				t.Fatal(scanErr)
+			}
+			if tc.wantErr {
+				if !errors.Is(err, ErrNonceDrift) {
+					t.Fatalf("prepared over an unproven pending nonce: %+v, %v; want %v", prepared, err, ErrNonceDrift)
+				}
+				if next != "3" || len(loadAddressProofs(t, fixture, 4)) != 0 {
+					t.Fatalf("the refused preparation moved the cursor to %s or recorded a proof", next)
+				}
+				return
+			}
+			if err != nil || prepared.Nonce != 5 || next != tc.wantNext {
+				t.Fatalf("prepared %+v (%v), cursor %s; want nonce 5 and cursor %s", prepared, err, next, tc.wantNext)
+			}
+			if proofs := loadAddressProofs(t, fixture, 4); len(proofs) != 1 || proofs[0] != "1/5/1" {
+				t.Fatalf("the adoption recorded proofs %v, want nonce 4 spent at block 0 with depth 1", proofs)
+			}
+		})
+	}
+}
+
+// A node whose estimate step lets the proof block fall out of the canonical chain after the gate read it.
+type proofOrphaningNode struct {
+	*fakeOutboundNode
+	orphan func()
+}
+
+func (n *proofOrphaningNode) EstimateGas(ctx context.Context, call ethereum.CallMsg) (uint64, error) {
+	if n.orphan != nil {
+		n.orphan()
+		n.orphan = nil
+	}
+	return n.fakeOutboundNode.EstimateGas(ctx, call)
+}
+
+// The gate's proof can stop holding before the lock reads it; that refusal is back-pressure and spends no attempt.
+func TestAProofThatStopsHoldingUnderTheLockSpendsNoAttempt(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	seedNonceCursor(t, fixture, 0)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &proofOrphaningNode{
+		fakeOutboundNode: &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
+			noncesAt: map[common.Hash]uint64{hashes[proofPosition]: 1}},
+		orphan: func() {
+			testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned'
+				WHERE blockchain_id = ? AND position = ?`, fixture.blockchainID, proofPosition)
+		},
+	}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		worker.retryDelay = time.Microsecond
+		cycle(t, worker, 1)
+	})
+	if state := payoutState(t, fixture, withdrawalID); state != "queued/0/rpc_estimate_failed/0/0" ||
+		len(node.sent) != 0 {
+		t.Fatalf("the payout is %s after %d sends, want it requeued with its attempt refunded", state, len(node.sent))
+	}
+}

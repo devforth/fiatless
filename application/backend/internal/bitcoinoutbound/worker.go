@@ -144,6 +144,14 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		}
 	}
 	if err != nil {
+		var unseen unseenCoins
+		if errors.As(err, &unseen) {
+			if gone, readErr := w.store.coinsGone(ctx, unseen.coins); readErr != nil {
+				err = errors.Join(err, readErr)
+			} else if gone {
+				err = nodeRefused(unseen.reason)
+			}
+		}
 		var refused nodeRefused
 		switch {
 		case outbound.IsInsufficientBalance(err):
@@ -194,16 +202,49 @@ func (reason nodeRefused) Error() string {
 	return "the Bitcoin node refuses the payout: " + string(reason)
 }
 
-// The node takes these later: its fee floor, a full mempool, a chain or conflict to clear, a coin it has not seen.
+// The node takes these later: its fee floor, a full mempool, a chain or conflict to clear.
 var notNowReasons = []string{"fee not met", "insufficient fee", "mempool full", "too-long-mempool-chain",
-	"txn-mempool-conflict", "bad-txns-inputs-missingorspent"}
+	"txn-mempool-conflict"}
+
+// testmempoolaccept's answer for a coin it has not seen (sendrawtransaction says bad-txns-inputs-missingorspent).
+const missingInputs = "missing-inputs"
+
+// A coin the node still calls missing this many blocks after it confirmed is gone, not unseen.
+const unseenCoinBlocks = 6
+
+// Waits like errNotNow; the claim then reads, outside the signing transaction, whether the coins are gone.
+type unseenCoins struct {
+	coins  []uuid.UUID
+	reason string
+}
+
+func (u unseenCoins) Error() string {
+	return "the Bitcoin node has not seen a coin of the payout: testmempoolaccept answered " + u.reason
+}
+
+func (u unseenCoins) Unwrap() error { return errNotNow }
+
+func (s *Store) coinsGone(ctx context.Context, coins []uuid.UUID) (bool, error) {
+	var gone bool
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(bool_and(
+		           checkpoint.next_position - coin.observed_position - creator.required_confirmation_count >= ?), FALSE)
+		  FROM bitcoin_utxos AS coin
+		  JOIN chain_transactions AS creator ON creator.id = coin.chain_transaction_id
+		  JOIN chain_sync_checkpoints AS checkpoint
+		    ON checkpoint.blockchain_id = coin.blockchain_id AND checkpoint.stream = ?
+		 WHERE coin.id IN ?`, unseenCoinBlocks, chainbitcoin.Stream, coins).Row().Scan(&gone); err != nil {
+		return false, fmt.Errorf("read how long the Bitcoin payout's coins have been confirmed: %w", err)
+	}
+	return gone, nil
+}
 
 // Inside the signing transaction, which holds the treasury's ledger rows meanwhile.
 const dryRunTimeout = 20 * time.Second
 
 // Runs a new version past the node's mempool before anything is held or recorded; passed says the node would take it.
-func (w *Worker) dryRun(passed *bool) func(context.Context, []byte) error {
-	return func(ctx context.Context, wire []byte) error {
+func (w *Worker) dryRun(passed *bool) func(context.Context, []byte, []uuid.UUID) error {
+	return func(ctx context.Context, wire []byte, coins []uuid.UUID) error {
 		ctx, cancel := context.WithTimeout(ctx, dryRunTimeout)
 		defer cancel()
 		reason, err := w.node.TestMempoolAccept(ctx, wire)
@@ -222,6 +263,9 @@ func (w *Worker) dryRun(passed *bool) func(context.Context, []byte) error {
 		case reason == "":
 			*passed = true
 			return nil
+		}
+		if strings.Contains(reason, missingInputs) {
+			return unseenCoins{coins: coins, reason: reason}
 		}
 		for _, wait := range notNowReasons {
 			if strings.Contains(reason, wait) {

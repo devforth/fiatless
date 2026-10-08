@@ -42,6 +42,27 @@ cause that never clears by itself keeps the replica `degraded`: fix it and
 restart. Until then an orchestrator that routes on readiness keeps it out of
 rotation.
 
+Bitcoin is left out while `BITCOIN_CANONICAL_MAX_REORG_DEPTH` reaches the
+count the network's confirmation policy stores: a reorg that deep takes back
+a confirmed coin, which may be reserved or spent by then. The refusal names
+both numbers. `BITCOIN_CANONICAL_CONFIRMATIONS` only seeds a new network's
+policy, so raising it with the depth changes nothing. Either lower the depth
+below the stored count and restart, or, off mainnet, raise the count above the
+depth on the console's Confirmation Policies page (which refuses a Bitcoin
+count at or below the depth): the next composition attempt then composes
+Bitcoin. On mainnet the stored count has no door; keep the depth below it. A
+depth lowered below the reorgs the network makes halts the scanner at the next
+deeper one (`halted-chain-recovery.md`): off mainnet, prefer raising the count. A
+transaction keeps the count it was detected under, so Bitcoin is left out too
+while one detected under a count at or below the depth is unconfirmed,
+reverted (it can land again under that count), or confirmed within that many
+blocks of the node's head; that refusal names the count, and a depth below it
+composes. To raise both, raise the count first, and the depth only once those
+transactions are confirmed deeper than the new depth; a reverted one that never
+lands again keeps the depth below its count for good. A count of 1, which the
+door accepted before it compared counts with the depth, never refuses: no depth
+is below it.
+
 The endpoint is unauthenticated, so every other check carries only facts the
 process composed itself — check names, counts, lane names — and never echoes a
 database or provider error string, because those contain the node endpoint and
@@ -277,7 +298,7 @@ fee the chain charged, beside a `fee_hold_overrun` treasury incident at the
 wallet that paid. Once the fix is deployed, the next retry settles the item;
 nothing is released by hand. A payout refused five times in a row is no longer
 retried: it is set aside (**LaneItemSetAside**), this alert clears, and after
-the fix, or after a ruling below, you press **Retry** for it.
+the fix you press **Retry** for it; a ruling below returns it by itself.
 
 A payout settles on its transfer, on every chain: the canonical chain must show
 the treasury debited and the destination credited its amount, in its asset. On
@@ -306,8 +327,9 @@ payout's own transaction its open reorg case brought back (see
 **OutboundReorgCasesOpen**), records it beside its audit event, and keeps it.
 A shortfall the treasury has no `wallets` row to name
 (`a payout's shortfall has no treasury wallet to name it at`) also settles on a
-delivered ruling. A ruling on a payout that was set aside takes effect only once
-you press **Retry** for it. Find the items:
+delivered ruling. A ruling on a payout that was set aside also ends its
+set-aside case, so its lane settles it on the next cycle with no **Retry**.
+Find the items:
 
 ```sql
 SELECT id, blockchain_id, status, last_error_at FROM withdrawals
@@ -436,10 +458,13 @@ Withdrawals are accepted but not claimed. Customer-visible.
    account in use, an XRPL `ter` or `tel` result (the fee under load, or
    `telCAN_NOT_QUEUE` when the node cannot apply it at once), and Bitcoin's fee
    floor, a full mempool, a replacement that pays too little, an unconfirmed
-   chain or conflict that must clear, a coin the node has not seen yet, a node
-   still starting, or any error of the node's own (internal, database) rather
-   than about the bytes or the request. A Bitcoin payout waits about ten
-   minutes, the others about one. Fix the provider; a price past the ceiling
+   chain or conflict that must clear, a coin the node has not seen yet
+   (`missing-inputs`), a node still starting, or any error of the node's own
+   (internal, database) rather than about the bytes or the request. A Bitcoin
+   payout waits about ten minutes, the others about one. A coin the node still
+   calls missing six blocks after it confirmed on the chain the lane reads is
+   gone, not unseen: that payout fails as `node_refuses_the_transfer` (item 9),
+   and the coin stays in `bitcoin_utxos`, so report it as a defect. Fix the provider; a price past the ceiling
    waits until the fee falls or the ceiling is raised (on XRPL,
    `XRPL_OUTBOUND_FEE_DROPS` while the network's fee stays above it). What the
    node answers about the payout itself still spends the attempt: an unusable
@@ -449,6 +474,13 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (`rpc_estimate_refused`). Any JSON-RPC error
    body from `eth_estimateGas` counts as such an answer, so a provider that
    rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
+   On EVM, back-pressure that arrives after the claim, while the payout is
+   estimated and signed, spends no attempt either: the scanner falling a block
+   behind or opening its reorg fence (`canonical_checkpoint_unavailable`, see
+   **ScannerBehindHead**), or a reorg case freezing an account the payout draws
+   on (`project_account_frozen`, see **OutboundReorgCasesOpen**). On a fast
+   chain such as BSC the first is ordinary; the payout goes out at the next
+   claim the scanner keeps up with.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
    its balance? A payout waits for funds only while the line is short or
    missing. One from a line its issuer or this deployment froze, one the
@@ -477,8 +509,10 @@ Withdrawals are accepted but not claimed. Customer-visible.
 7. On Tron or EVM, does a token refuse the transfer? Every TRC-20 payout is
    simulated from the treasury before it is signed (`TriggerConstantContract`),
    and every ERC-20 payout is estimated. A transfer that reverts, as USDT's or
-   USDC's blacklist or pause makes it, fails on its first attempt, unsigned and
-   burning no fee. The lane then tries the treasury's transfer to itself: if
+   USDC's blacklist or pause makes it, or asserts, as Ethereum USDT's SafeMath
+   does on a balance it cannot pay (`invalid opcode: INVALID`), fails on its
+   first attempt, unsigned and burning no fee. The lane then tries the
+   treasury's transfer to itself: if
    that is refused too, the issuer froze the treasury or paused the token, the
    payout fails as `token_refuses_the_treasury`, and "Ready to pay out" reads 0
    for that token (a row in `treasury_transfer_refusals`). If it passes, the
@@ -540,6 +574,30 @@ Withdrawals are accepted but not claimed. Customer-visible.
    clears no refusal. Allow the method on the node (add `testmempoolaccept` to
    the RPC user's `rpcwhitelist`) to restore the check. A Bitcoin dry run
    unanswered within 20 seconds is no answer (item 5).
+10. Can the payout never be paid? One its lane set aside (**LaneItemSetAside**),
+   such as a payout of a token no longer enabled for withdrawals, or one queued
+   for more than an hour, such as an XRPL payout whose issuer's account cannot
+   be read, is failed by a person once its cause cannot be fixed. Press **Fail
+   payout…** beside a set-aside payout under Needs attention on Home, or on the
+   payout's own page once it has waited an hour (the door needs
+   `withdrawals.fail`, which no seeded role holds), or run:
+
+   ```
+   fiatless fail-payout -withdrawal <id> -operator <name> -reason "<why it can never be paid>"
+   ```
+
+   It fails as `failed_by_operator`: any holds go back to the project, its
+   set-aside case ends and the merchant gets `withdrawal.failed`, all audited
+   under your name. Nothing is sent. The door refuses a payout that is not
+   queued (`payout_not_queued`), one its lane has not set aside that was queued
+   less than an hour ago (`payout_still_in_its_lane`), and one that signed a
+   transaction that can still land (`signed_send_may_land`): a Tron, Solana or
+   XRPL one until the chain is past its expiry, and a Bitcoin or EVM one always,
+   since those stay with the payout's own case.
+11. On EVM, does `last_error` say `treasury_nonce_drift`? The node reports a
+    treasury nonce pending that the gateway never allocated, and the network's
+    payouts wait for it, unclaimed and spending nothing: see
+    **TreasuryNonceDrift**.
 
 ### PayoutNotOnChain
 
@@ -575,7 +633,43 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, withdrawal.tx
   reason (for `insufficient funds`, fund the treasury) and the next send lands.
   A max fee below the base fee waits for the fee to fall. A payout whose nonce
   another transaction took is flagged `nonce_consumed_elsewhere`, and the
-  consumed-nonce door fails it (**OutboundReconciliationNeedsAnOperator**).
+  consumed-nonce door fails it (**OutboundReconciliationNeedsAnOperator**). A
+  payout signed above a nonce nothing fills never lands: the treasury's nonce
+  at the latest block (`eth_getTransactionCount` at `latest`) stays below the
+  payout's, and the lane sends its bytes again every cycle, or the node keeps
+  them as a future transaction. Fill the gap below it, lowest nonce first:
+
+  ```
+  fiatless fill-nonce-gap -withdrawal <id> -nonce <n> -operator <name> -reason "<what you checked>"
+  ```
+
+  The door records your request, audited as
+  `withdrawal.nonce_gap_fill_requested`, and the reconciliation task signs a
+  zero-value transfer from the treasury to itself at that nonce, with the
+  network's own signer, once it reads the treasury's nonce at the scanner's
+  latest canonical block to be exactly that one. It records the bytes before
+  it sends them, sends them again while no node holds them and that block
+  shows the nonce empty, and marks the fill `filled` once the nonce is taken,
+  by the fill or by anything else, at a block below the deepest reorg the
+  scanner follows (`EVM_MAX_REORG_DEPTH`): a reorg above it can empty the
+  nonce again, and the same bytes then go out again. The payout's own bytes
+  land at the next nonce and settle as usual. The fill
+  burns its fee from the treasury; on a network whose treasury the ledger
+  counts, that fee posts as an outside outflow beside an `outside_outflow`
+  treasury incident on the fill's hash, which you acknowledge as the fill's
+  fee. The door refuses a nonce any payout or sweep
+  of ours was ever signed at (its bytes may still land: that payout has its own
+  exit), one not below the payout's own, and a second fill of the same nonce;
+  the task refuses one that is no longer the empty nonce when it reads the
+  chain (`nonce_already_taken`, `lower_nonce_empty`: request the lower one
+  first). Read what happened with:
+
+  ```sql
+  SELECT id, nonce, status, refusal_code, tx_hash, requested_by, updated_at
+    FROM evm_nonce_gap_fills
+   WHERE withdrawal_id = '<withdrawal id>'
+   ORDER BY nonce;
+  ```
 * **Tron, Solana and XRPL.** A signed send expires. Once its window has closed
   and the scanner has read every block that could hold it, the lane proves it
   absent and claims the payout again, or fails it once its attempts are spent,
@@ -620,6 +714,16 @@ On EVM, `attention_reason_code` says why it was parked:
 * `nonce_consumed_elsewhere` — a flag: another transaction from the treasury
   took the payout's nonce. Our key signed something the gateway did not send;
   treat it as an incident.
+* `project_insolvent` or `project_account_frozen` — no node was ever given the
+  payout's bytes, and for 30 minutes the send authorization refused them
+  because the project's posted balance no longer covered its holds, or an
+  account it draws on stayed frozen (see
+  **OutboundReconciliationNotResolving**). The payout held its network's nonce
+  lane all that time, so the case parks and the task sends the exact bytes, as
+  for any parked case: the payout is paid over the shortfall, and settles
+  as usual. Find what took the balance (a credit a reorg reversed, a failed
+  payout re-included as succeeded, a fee charged past its hold), credit the
+  project if it is owed, and resolve the case.
 
 A flag moves nothing by itself, and the payout keeps its holds; it closes
 itself if the exact bytes land.
@@ -652,7 +756,8 @@ SELECT version.txid, version.fee_rate_sat_per_vbyte,
 Resolution is an audited operator action. Read the case, establish the on-chain
 truth from a second source, then resolve it through the audited path
 (`fiatless resolve-case`) rather than by updating rows. Resolving or cancelling
-closes the case and nothing else: no hold is released, the nonce stays the
+closes the case, and its set-aside mark if it had one, and nothing else: no hold
+is released, the nonce stays the
 payout's, and the payout stays in `signing`. Unless the case was parked on
 invalid evidence, the lane keeps sending its exact bytes while the nonce is
 unconsumed and settles the payout from canonical evidence once they land. A
@@ -660,18 +765,23 @@ payout that must not be paid ends only when another transaction takes its
 nonce, through the door below.
 
 A payout whose nonce was taken has one more exit, and it is a person's. The
-reconciliation task reads the treasury's nonce at the block the chain's
-confirmation policy calls confirmed, for a payout in reconciliation, one
-flagged `nonce_consumed_elsewhere`, or one whose block a reorg took after
-settlement linked it (`confirming` with an open reorg case), and records the
-node's answer in `evm_nonce_consumption_proofs` once it is past the payout's
-while the payout's own hash is not on chain. That proof moves nothing. With it,
+reconciliation task reads the treasury's nonce at the newest block that the
+chain's confirmation policy calls confirmed and that no reorg the scanner
+follows can take back (`EVM_MAX_REORG_DEPTH`, 128 by default: with a count, the
+block `max(count, depth + 1)` below the scanner's next one, about 26 minutes on
+Ethereum), for a payout in reconciliation, one flagged
+`nonce_consumed_elsewhere`, or one whose block a reorg took after settlement
+linked it (`confirming` with an open reorg case), and records the node's answer
+in `evm_nonce_consumption_proofs`, with that depth, once it is past the
+payout's while the payout's own hash is not on chain. The door accepts only
+such a proof, at a block still below the depth it names; a proof recorded
+before this rule names none and is taken again. That proof moves nothing. With it,
 fail the payout from the console's Reconciliation page, beside its case, once
 you have checked on chain that the transaction which took the nonce is not this
 payout: the door records your attestation of exactly that. The payout fails
 with `nonce_consumed_elsewhere`, both of its holds go back to the project and
 every open case closes, its reorg case too, which lifts that case's account
-freeze; all of it audited under your name. The door refuses without the proof,
+freeze, and its set-aside cases end; all of it audited under your name. The door refuses without the proof,
 while a reconciliation of the payout is running, and for a payout no longer
 waiting on its signed nonce. A linked payout a reorg took has no reconciliation
 case, and the console does not offer the door beside a reorg case yet. Read the
@@ -709,6 +819,21 @@ replace the provider. `reconciliation_max_fee_below_base_fee`: the signed fee
 cap is below the base fee, and the bytes go out once it falls. A case the lane
 stopped claiming, or one on `canonical_send_deferred`: the scanner is not
 healthy, and no case is claimed until it is; see **ScannerStreamStalled**.
+
+The send authorization's other refusals are named too, and none spends an
+attempt. `canonical_send_not_admitted`: the payout's network, asset or signer
+no longer admits a send (withdrawals disabled, an asset or chain switched off,
+an allowlist revision not yet adopted); it waits until that is undone and
+never parks, holding its network's other payouts behind its nonce meanwhile:
+switch the asset back on. `project_insolvent`: the project's posted balance no longer covers
+its holds. `project_account_frozen`: a reorg case froze an account the payout
+draws on (**OutboundReorgCasesOpen**). The last two refuse only bytes no node
+was ever given: a payout whose bytes a node had, even once, is sent again
+whatever the ledger says, since refusing public bytes stops no one else from
+sending them. Each waits for a credit or the thaw, then sends; after 30 minutes
+of such refusals the case parks under the same code
+(**OutboundReconciliationNeedsAnOperator**), so the payout holds its network's
+nonce lane no longer than that.
 
 ### OutboundReorgCasesOpen
 
@@ -829,6 +954,71 @@ SELECT id, withdrawal_id, blockchain_id, tx_hash, former_withdrawal_status,
  ORDER BY detected_at;
 ```
 
+### TreasuryNonceDrift
+
+The node reports a treasury nonce pending above the next one the gateway
+allocates (`evm_account_nonce_states.next_nonce`, 0 before the network's first
+payout): the treasury key signed a transaction outside the gateway that waits in
+the node's pool, or the provider answered a wrong pending count.
+`fiatless_evm_treasury_nonce_drift{network_id}` is that pending nonce. A payout
+signed above it could sit over a nonce nothing ever fills, and its live nonce
+would stop every payout on the network, so the network's payouts wait,
+unclaimed: no attempt is spent, `last_error` says `treasury_nonce_drift`, and
+other networks go on. The payout lane refreshes the reading on every cycle while
+payouts wait, and the series goes once the reading is 15 minutes old.
+
+It ends without you. Once the outside transaction is spent at a canonical block
+below the deepest reorg the scanner follows (see
+**OutboundReconciliationNeedsAnOperator**), the next payout adopts the nonce,
+records the node's answer there in `evm_nonce_consumption_proofs`, and is signed
+above it; on Ethereum that is about 26 minutes after it mines. If the node drops
+it (pools evict an unmined transaction within hours) or the provider answers
+correctly again, the payout is signed at the gateway's own next nonce.
+
+```sql
+SELECT blockchain_id, address, pending_nonce, next_nonce, observed_at
+  FROM evm_treasury_nonce_drifts
+ ORDER BY observed_at;
+```
+
+A transaction you did not send is an incident: the treasury key signed it.
+Find it on the node (`eth_getTransactionCount` at `latest` and at `pending`,
+`txpool_content`, or a block explorer). If it is a manual transfer of yours,
+let it mine. If it must not mine, replace it from the treasury key at the same
+nonce with a higher fee, a zero-value transfer to the treasury itself, and let
+that mine instead. A wrong provider: fix or replace it.
+
+### FailedPayoutLanded
+
+A payout failed because another transaction took its nonce
+(`nonce_consumed_elsewhere`) had its own transaction confirmed after all. The
+treasury paid it while the ledger had given both of its holds back to the
+project, so the project's balance still counts that money, and paying the same
+payout again pays it twice. A proof is taken and accepted only below the
+deepest reorg the scanner follows, so this needs a deeper one: a halted chain
+recovered onto a branch that drops the transaction that took the nonce, or
+`EVM_MAX_REORG_DEPTH` raised past proofs taken before. The confirmation lane
+raises a `failed_payout_landed` treasury incident instead of skipping the
+payout's own hash (`amount` is the principal, negative); nothing else moves.
+Where no treasury wallet row can name the incident, it logs "a failed EVM
+payout's own transaction confirmed and no treasury wallet row names its
+incident" with the payout instead.
+
+```sql
+SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id,
+       incident.amount, incident.detected_at
+  FROM treasury_incidents AS incident
+  JOIN chain_transactions AS landed ON landed.id = incident.chain_transaction_id
+  JOIN signed_transaction_intents AS intent
+    ON intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash
+ WHERE incident.kind = 'failed_payout_landed' AND incident.acknowledged_at IS NULL;
+```
+
+The merchant received `withdrawal.failed` and may have sent the payout again.
+There is no in-app debit for this: escalate it to the owner, settle the amount
+with the merchant, then acknowledge the incident from the console with what was
+done.
+
 ### LaneItemSetAside
 
 One lane item failed the same way five times in a row, so its lane set it aside
@@ -838,7 +1028,9 @@ and went on with the items behind it. The lanes that do this, and what fails:
   settlement the ledger keeps refusing;
 * `sweep_planning` and `sweep_item`: a deposit wallet that breaks every planning
   page, whose sweep hold keeps being refused, or whose reserved leg cannot be
-  claimed for signing (per asset);
+  claimed for signing (per asset), including one that heads the preparation
+  queue and finds no leg it can claim (`preparation_claim_refused` with no
+  SQLSTATE), which would otherwise hold every wallet behind it;
 * `reconciliation`: an EVM payout case whose claim or landed adoption keeps
   rolling back;
 * `sweep_reconciliation`: an EVM sweep case whose claim conflicts with its own
@@ -847,12 +1039,12 @@ and went on with the items behind it. The lanes that do this, and what fails:
   rolling back.
 
 Back-pressure never counts: a node that does not answer, a rate limit, a lost
-lease, a busy address lane, the scanner behind the head, a policy change, a
-deadlock or a timeout. Scanner blocks are never set aside; a block that cannot
-be ingested halts its network instead (**ScannerHalted**). A payout's recovery
-(adopting a landed send, proving a send absent, requeueing a stranded signing)
-is not set aside either: it fails the lane's every cycle
-(**LaneFailingEveryCycle**).
+lease, a claim another worker took first, a busy address lane, the scanner
+behind the head, a policy change, a deadlock or a timeout. Scanner blocks are
+never set aside; a block that cannot be ingested halts its network instead
+(**ScannerHalted**). A payout's recovery (adopting a landed send, proving a
+send absent, requeueing a stranded signing) is not set aside either: it fails
+the lane's every cycle (**LaneFailingEveryCycle**).
 
 Nothing moved. No payout was failed or released, no wallet was swept and nothing
 was credited: the item waits where it stopped (a payout keeps its status and its
@@ -884,10 +1076,14 @@ the item under Needs attention on the console's Home page. The door needs
 `lane_items.return`, records you in the audit trail first, and deletes the
 case; the lane takes the item on its next claim, and five more failures the
 same way set it aside again. Retry only returns an item to its lane: it never
-pays, fails or releases anything by itself. An item another door has already
-ended (a case resolved by hand, a payout settled by a ruling) keeps its case
-until you press Retry, which then only closes it: its lane finds nothing left
-to do.
+pays, fails or releases anything by itself.
+
+A payout that can never be paid, such as one of a token that will not be enabled
+for withdrawals again, is failed instead: press **Fail payout…** beside it, or
+run `fiatless fail-payout` (see **WithdrawalsNotLeavingTheQueue**, item 10). The
+other doors end their item's case themselves, so it leaves the list and the
+alert clears: a ruling (`settle-payout`), whose payout then settles on its next
+cycle, `resolve-case`, the consumed-nonce door, and `fail-payout`.
 
 ### DepositsNotSwept
 
@@ -938,7 +1134,10 @@ Causes, cheapest first:
    `task_health`, or `/readyz` says `EVM payouts and sweeping are off`.
 4. The newest sweep item is `queued` or `reserved` and does not settle: see
    **LaneMakingNoProgress** for `sweeps` and the sweep reconciliation and reorg
-   alerts. A fee above the sweep's ceiling waits out the spike.
+   alerts. A fee above the sweep's ceiling waits out the spike. A sweep is
+   prepared only while its network's scanner is current and settled only while
+   it is not stale, so a stale or halted scanner (**ScannerBehindHead**,
+   **ScannerHalted**) holds that network's sweeps and no other network's.
 5. The newest item is skipped as `address_lane_busy`: an item from an earlier
    session still holds the address.
 
@@ -1103,6 +1302,12 @@ while the native account is frozen no payout on the network is sent. A
 payout's reorg case and a sweep leg's case can hold that freeze together; it
 lifts only once both end.
 
+A leg settles only while its network's scanner is not fenced for a rewind and
+its transaction is still confirmed in the block the settlement read it at. A
+leg the scanner takes back before it settles opens no case: it stays
+`broadcast` on its hold, and the lane sends its bytes again on EVM or lets
+them expire elsewhere, as for any leg not yet on chain.
+
 A case ends without you when the leg's exact transaction confirms again, at
 any height and fee: the ledger charges the fee that block charged, and the case
 records it as `reinclusion_fee_amount` (with `reinclusion_fee_posting_id`, the
@@ -1124,7 +1329,35 @@ the node refuses its bytes. The sweep lane logs "the node refused an EVM sweep
 leg's bytes" with the leg, the node's code and its reason every cycle, goes on
 to the next leg and does not fail for it, so this alert is the page. Send the source the leg's value plus its gas
 limit times its max fee per gas from the treasury. The lane's next send lands
-the exact bytes, which take the nonce and end the case.
+the exact bytes, which take the nonce and end the case. That send is a
+treasury-key transaction outside the lanes: it takes the treasury's next
+nonce, which may be the one a reorged gas top-up on that network is waiting
+to land at. That top-up then can never land, and the lane ends its case as
+below.
+
+A gas top-up a reorg took back is sent again like any EVM leg while its nonce
+is free. Once another treasury transaction has taken that nonce (the account's
+count at the block the confirmation policy calls confirmed is past it, and its
+hash is not on chain), the sweep lane, in one transaction, records the proof
+in `evm_nonce_consumption_proofs`, parks the top-up as
+`nonce_consumed_elsewhere`, resolves its case under that code with an audit
+row from the worker and thaws the accounts only that case froze. The treasury
+is free for payouts and the next plan from then on. If the plan's token leg
+never signed, the same transaction parks it beside the top-up, skips the item
+and gives the fee hold back, and a later session plans the wallet again. A
+token leg that did sign keeps the plan, since its bytes still land once the
+wallet has gas, and **DepositsNotSwept** pages while it waits. Send the
+wallet that leg's gas limit times its max fee per gas from the treasury: the
+lane lands its bytes and the plan settles. If that leg's own nonce is taken
+instead, the lane ends the plan as it ends any leg whose nonce was taken. A
+top-up the door closed before this release goes the same way once its nonce
+is taken: the lane records the proof, which frees the treasury, and its plan
+ends as above. While that nonce is free, take it with any treasury
+transaction at that nonce, not with the top-up's own bytes, which would land
+beside a plan nothing ends. The same holds for a parked top-up whose proof a
+later reorg took back (the transaction that took its nonce left the chain):
+its plan holds the treasury again and nothing sends its bytes, until that
+transaction lands again or you take the nonce.
 
 Off EVM (Tron, Solana, XRPL) nothing sends a reorged leg again. Once its
 transaction has expired with its hash not on chain, its bytes can never land.
@@ -1134,7 +1367,9 @@ What nothing else ends, a leg whose nonce another transaction took
 hash is not on chain), an expired leg off EVM, or a case parked on evidence
 that disagrees (`reappeared_outcome_unknown`, `reappeared_sender_mismatch`, or
 `reappearance_timed_out` from before this release), you end with the audited
-door:
+door. The door refuses a reorged EVM gas top-up whose plan is still open
+("ends in the sweep lane, not at the door"): the lane sends its bytes while the
+nonce is free and ends its case once the nonce is taken.
 
 ```
 fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"

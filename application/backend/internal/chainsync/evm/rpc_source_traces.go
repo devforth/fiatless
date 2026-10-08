@@ -32,6 +32,36 @@ const (
 	traceModeNone                 // both reported missing: kept on testnet, asked again each block under RequireTraces
 )
 
+// Names a block's trace method in its metadata; trace_block omits precompile calls, so paths differ.
+const TraceMethodKey = "trace_method"
+
+func (m traceMode) method() string {
+	switch m {
+	case traceModeCallTracer:
+		return "debug_traceBlockByNumber"
+	case traceModeParity:
+		return "trace_block"
+	}
+	return ""
+}
+
+// A method this release does not know (a later one's, after a rollback) is detected afresh.
+func traceModeOf(method string) traceMode {
+	for _, mode := range []traceMode{traceModeCallTracer, traceModeParity} {
+		if mode.method() == method {
+			return mode
+		}
+	}
+	return traceModeUnknown
+}
+
+func (m traceMode) metadata() map[string]any {
+	if method := m.method(); method != "" {
+		return map[string]any{TraceMethodKey: method}
+	}
+	return nil
+}
+
 type callFrame struct {
 	Type  string       `json:"type"`
 	From  string       `json:"from"`
@@ -107,48 +137,83 @@ func namedTraceError(err error) error {
 }
 
 // Once a trace method answered, its later failures are errors, or crediting depends on latency.
+// Also returns the mode the block was read with.
 func (s *RPCSource) blockInternalTransfers(
 	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
-) ([][]InternalTransfer, error) {
+) ([][]InternalTransfer, traceMode, error) {
+	mode := s.currentTraceMode()
 	// No transactions, no internal transfers; some nodes hang tracing such a block.
 	if len(block.transactions) == 0 {
-		return nil, nil
+		return nil, mode, nil
 	}
 	raw, ok := s.rpc.(RawRPC)
 	if !ok {
-		return nil, s.withoutTraces()
+		return nil, traceModeNone, s.withoutTraces()
 	}
-	switch mode := s.currentTraceMode(); mode {
+	switch mode {
 	case traceModeCallTracer, traceModeParity:
 		transfers, err := s.traceBlock(ctx, raw, mode, position, block, receipts)
-		return transfers, namedTraceError(err)
+		if err == nil || answerOf(err, "") == answerFailed {
+			return transfers, mode, namedTraceError(err)
+		}
+		// A switch renames stored transfers, so only once the node confirms the block before this one.
+		if !s.confirmedOnNode(ctx, position) {
+			return nil, mode, namedTraceError(fmt.Errorf("%w; kept until the node confirms block %d", err, position-1))
+		}
 	case traceModeNone:
 		// RequireTraces never stops asking: a node that gains a method is read from the next cycle.
 		if !s.requireTraces {
-			return nil, nil
+			return nil, mode, nil
 		}
 	}
-	transfers, callTracerErr := s.traceBlock(ctx, raw, traceModeCallTracer, position, block, receipts)
-	if callTracerErr == nil {
-		s.setTraceMode(traceModeCallTracer)
-		return transfers, nil
+	return s.detectTraces(ctx, raw, mode, position, block, receipts)
+}
+
+// The current method is asked first, so a passing refusal does not move a network to the other one.
+func (s *RPCSource) detectTraces(
+	ctx context.Context, raw RawRPC, from traceMode, position uint64, block blockRead, receipts []*types.Receipt,
+) ([][]InternalTransfer, traceMode, error) {
+	order := []traceMode{traceModeCallTracer, traceModeParity}
+	if from == traceModeParity {
+		order = []traceMode{traceModeParity, traceModeCallTracer}
 	}
-	if answerOf(callTracerErr, "debug_traceBlockByNumber") == answerFailed {
-		return nil, namedTraceError(callTracerErr)
+	errs := make(map[traceMode]error, len(order))
+	for _, mode := range order {
+		transfers, err := s.traceBlock(ctx, raw, mode, position, block, receipts)
+		if err == nil {
+			s.setTraceMode(from, mode)
+			return transfers, mode, nil
+		}
+		if answerOf(err, mode.method()) == answerFailed {
+			return nil, from, namedTraceError(err)
+		}
+		errs[mode] = err
 	}
-	transfers, parityErr := s.traceBlock(ctx, raw, traceModeParity, position, block, receipts)
-	if parityErr == nil {
-		s.setTraceMode(traceModeParity)
-		return transfers, nil
-	}
-	if answerOf(parityErr, "trace_block") == answerFailed {
-		return nil, namedTraceError(parityErr)
-	}
+	callTracerErr, parityErr := errs[traceModeCallTracer], errs[traceModeParity]
 	if !lacksBothTraceMethods(callTracerErr, parityErr) {
-		return nil, &scan.ReadFailure{Reason: NodeTraceRefused, Err: fmt.Errorf("%w; %w", callTracerErr, parityErr)}
+		return nil, from, &scan.ReadFailure{Reason: NodeTraceRefused, Err: fmt.Errorf("%w; %w", callTracerErr, parityErr)}
 	}
-	s.disableTraces(callTracerErr, parityErr)
-	return nil, s.withoutTraces()
+	s.disableTraces(from, callTracerErr, parityErr)
+	return nil, traceModeNone, s.withoutTraces()
+}
+
+// Whether the node counts the block before position as confirmed under the network's policy.
+func (s *RPCSource) confirmedOnNode(ctx context.Context, position uint64) bool {
+	if position == 0 || (!s.requireSafeTag && !s.requireFinalizedTag && s.confirmations == 0) {
+		return false
+	}
+	heads, err := s.Heads(ctx)
+	if err != nil {
+		return false
+	}
+	parent := position - 1
+	switch {
+	case s.requireFinalizedTag:
+		return heads.Finalized != nil && heads.Finalized.Position >= parent
+	case s.requireSafeTag:
+		return heads.Safe != nil && heads.Safe.Position >= parent
+	}
+	return heads.Observed.Position >= parent+s.confirmations-1
 }
 
 // A refusal that names no method decides nothing: the block is retried, never read without traces.
@@ -169,7 +234,7 @@ func (s *RPCSource) withoutTraces() error {
 func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 	raw, ok := s.rpc.(RawRPC)
 	if !ok {
-		s.disableTraces(errors.New("no raw JSON-RPC client"), errors.New("no raw JSON-RPC client"))
+		s.disableTraces(traceModeUnknown, errors.New("no raw JSON-RPC client"), errors.New("no raw JSON-RPC client"))
 		return
 	}
 	if s.currentTraceMode() != traceModeUnknown {
@@ -189,7 +254,7 @@ func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 	block := hexutil.EncodeUint64(position)
 	callTracerErr := probe("debug_traceBlockByNumber", block, map[string]any{"tracer": "callTracer"})
 	if callTracerErr == nil {
-		s.setTraceMode(traceModeCallTracer)
+		s.setTraceMode(traceModeUnknown, traceModeCallTracer)
 		return
 	}
 	if answerOf(callTracerErr, "debug_traceBlockByNumber") == answerFailed {
@@ -197,11 +262,11 @@ func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 	}
 	parityErr := probe("trace_block", block)
 	if parityErr == nil {
-		s.setTraceMode(traceModeParity)
+		s.setTraceMode(traceModeUnknown, traceModeParity)
 		return
 	}
 	if lacksBothTraceMethods(callTracerErr, parityErr) {
-		s.disableTraces(callTracerErr, parityErr)
+		s.disableTraces(traceModeUnknown, callTracerErr, parityErr)
 	}
 }
 
@@ -216,18 +281,19 @@ func (s *RPCSource) currentTraceMode() traceMode {
 	return s.traceMode
 }
 
-func (s *RPCSource) setTraceMode(mode traceMode) {
+// From the mode the caller saw, or none: a method another read settled is never overwritten.
+func (s *RPCSource) setTraceMode(from, to traceMode) {
 	s.capabilityMu.Lock()
 	defer s.capabilityMu.Unlock()
-	if s.traceMode == traceModeUnknown || s.traceMode == traceModeNone {
-		s.traceMode = mode
+	if s.traceMode == from || s.traceMode == traceModeNone {
+		s.traceMode = to
 	}
 }
 
-func (s *RPCSource) disableTraces(callTracerErr, parityErr error) {
+func (s *RPCSource) disableTraces(from traceMode, callTracerErr, parityErr error) {
 	s.capabilityMu.Lock()
 	defer s.capabilityMu.Unlock()
-	if s.traceMode != traceModeUnknown {
+	if s.traceMode != from || from == traceModeNone {
 		return
 	}
 	s.traceMode = traceModeNone

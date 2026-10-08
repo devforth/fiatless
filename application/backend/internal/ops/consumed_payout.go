@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	"fiatless/internal/outbound"
+	"fiatless/internal/quarantine"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -82,7 +83,8 @@ type consumedPayoutAllocation struct {
 }
 
 // Fails an EVM payout whose nonce another transaction took, once a person attests the consumer is not this payout
-// and a proof at a confirmed block holds. Both holds go back to the project; every open case closes, a reorg case too.
+// and a proof holds at a confirmed block no followed reorg can revert. Both holds go back to the project; every open
+// case closes, a reorg case too.
 func FailConsumedPayout(
 	ctx context.Context, db *gorm.DB, request FailConsumedPayoutRequest,
 ) (FailedConsumedPayout, error) {
@@ -175,8 +177,9 @@ func FailConsumedPayout(
 			   AND block.position = proof.block_position AND block.block_hash = proof.block_hash
 			   AND block.status = 'canonical'
 			 WHERE proof.blockchain_id = ? AND proof.address = lower(?) AND proof.nonce = ?::numeric
-			   AND proof.block_position <= evm_confirmed_position(proof.blockchain_id)
-			   AND evm_nonce_consumed_elsewhere(proof.blockchain_id, proof.address, proof.nonce, ?)
+			   AND proof.followed_reorg_depth > 0
+			   AND proof.block_position <= evm_nonce_proof_position(proof.blockchain_id, proof.followed_reorg_depth)
+			   AND evm_payout_nonce_consumed_elsewhere(proof.blockchain_id, proof.address, proof.nonce, ?)
 			 ORDER BY proof.block_position DESC
 			 LIMIT 1`, withdrawal.BlockchainID, allocation.Address, allocation.Nonce, allocation.TxHash).
 			Scan(&proof)
@@ -185,8 +188,8 @@ func FailConsumedPayout(
 		}
 		if proven.RowsAffected != 1 {
 			return &ConsumedPayoutRefusal{Code: ConsumedNonceNotProven, Message: "nothing proves, at a block the " +
-				"chain has confirmed, that another transaction took this payout's nonce while its own " +
-				"transaction is not on chain"}
+				"chain has confirmed below the deepest reorg its scanner follows, that another transaction took " +
+				"this payout's nonce while its own transaction is not on chain"}
 		}
 
 		auditID, err := recordAuditTx(tx, auditEntry{
@@ -214,6 +217,16 @@ func FailConsumedPayout(
 		released, err := failConsumedPayoutRows(tx, request.WithdrawalID, withdrawal.Status, allocation,
 			person, auditID, now)
 		if err != nil {
+			return err
+		}
+		caseIDs := make([]uuid.UUID, 0, len(cases))
+		for _, open := range cases {
+			caseIDs = append(caseIDs, open.ID)
+		}
+		if err := quarantine.End(tx, quarantine.Reconciliation, caseIDs...); err != nil {
+			return err
+		}
+		if err := quarantine.End(tx, quarantine.Payout, request.WithdrawalID); err != nil {
 			return err
 		}
 		failed = FailedConsumedPayout{

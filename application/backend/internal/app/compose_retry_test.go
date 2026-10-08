@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc"
 
 	"fiatless/internal/app/chains"
+	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/pkg/proto/tron/api"
@@ -253,6 +254,106 @@ func TestANodeThatNeverAnswersHoldsBackNothingElse(t *testing.T) {
 	}
 }
 
+// An attempt that composes a chain in part asks for no restart and runs nothing, so it keeps nothing open.
+func TestAnAttemptThatComposesInPartKeepsNoConnectionOpen(t *testing.T) {
+	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+	healthyURL, healthy := countedServer(t, evmTestHandler(t, healthyEVMChainID, fixture.heads[healthyEVMChainID]))
+	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", healthyEVMChainID), healthyURL+"/rpc-path-secret?key=query-secret")
+	// Answers for another network, so every attempt composes the healthy network alone.
+	wrongURL, wrong := countedServer(t, evmTestHandler(t, healthyEVMChainID, fixture.heads[lateEVMChainID]))
+	t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", lateEVMChainID), wrongURL+"/rpc-path-secret?key=query-secret")
+
+	application := composeApp(t)
+	requireComposed(t, application, "Bitcoin", evmChainName)
+	requireOnlyFailure(t, application, evmChainName, fmt.Sprintf("network eip155:%d", lateEVMChainID), "identity")
+	// What the composed network itself holds open stays; the attempts may add nothing to it.
+	node, indexer := healthy.open.Load(), fixture.indexerConns.open.Load()
+	dialled, asked := healthy.accepted.Load(), fixture.indexerConns.accepted.Load()
+
+	retry, stop := retryLeftOut(t, application, 5*time.Millisecond, 20*time.Millisecond)
+	awaitAttempts(t, application, retry, 10)
+	stop()
+	if healthy.accepted.Load() < dialled+10 || fixture.indexerConns.accepted.Load() < asked+10 ||
+		wrong.accepted.Load() < 11 {
+		t.Fatalf("10 attempts dialled the healthy node %d times, its indexer %d and the wrong node %d: "+
+			"an attempt did not compose the healthy network", healthy.accepted.Load()-dialled,
+			fixture.indexerConns.accepted.Load()-asked, wrong.accepted.Load())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for healthy.open.Load() > node || fixture.indexerConns.open.Load() > indexer || wrong.open.Load() > 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("after 10 attempts %d connections stay open to the healthy node (composed %d), %d to its "+
+				"indexer (composed %d) and %d to the wrong node", healthy.open.Load(), node,
+				fixture.indexerConns.open.Load(), indexer, wrong.open.Load())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Startup bounds each chain as an attempt does: a node that accepts and never answers leaves out only its chain.
+func TestANodeThatNeverAnswersAtBootLeavesOutOnlyItsChain(t *testing.T) {
+	bound := composeAttemptTimeout
+	t.Cleanup(func() { composeAttemptTimeout = bound })
+	// Room for Bitcoin to compose under a loaded host; Tron waits it out at boot and in the attempt.
+	composeAttemptTimeout = 3 * time.Second
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for the Tron node: %v", err)
+	}
+	silent := &silentTronNode{}
+	server := grpc.NewServer()
+	api.RegisterWalletServer(server, silent)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	t.Setenv("TRON_WALLET_MNEMONIC", compositionMnemonic)
+	t.Setenv("TRON_NODE_ADDRESS", listener.Addr().String())
+	t.Setenv("TRON_CANONICAL_ENABLED", "true")
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("load the configuration: %v", err)
+	}
+
+	type boot struct {
+		application *App
+		err         error
+	}
+	booted := make(chan boot, 1)
+	go func() {
+		application, err := New(context.Background(), cfg)
+		booted <- boot{application, err}
+	}()
+	var application *App
+	select {
+	case result := <-booted:
+		if result.err != nil {
+			t.Fatalf("app.New: %v", result.err)
+		}
+		application = result.application
+	case <-time.After(30 * time.Second):
+		t.Fatalf("app.New has not returned after 30s on a Tron node that never answers (%d calls)",
+			silent.calls.Load())
+	}
+	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
+	requireComposed(t, application, "Bitcoin")
+	requireOnlyFailure(t, application, "Tron", "deadline exceeded")
+	if silent.calls.Load() == 0 {
+		t.Fatal("startup never asked the silent node, so nothing waited on it")
+	}
+
+	asked := silent.calls.Load()
+	retry, stop := retryLeftOut(t, application, 10*time.Millisecond, 20*time.Millisecond)
+	awaitAttempts(t, application, retry, 1)
+	stop()
+	if silent.calls.Load() <= asked {
+		t.Fatal("the retry never tried Tron again")
+	}
+	bitcoin := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	requireScheduled(t, application, []string{"canonical-bitcoin-live-" + bitcoin.String()},
+		constants.GetTronBlockchainID(models.TronTestnetNile).String())
+}
+
 type silentTronNode struct {
 	api.UnimplementedWalletServer
 	calls atomic.Int64
@@ -363,6 +464,21 @@ func loadingNode(handler http.Handler, ready *atomic.Bool) http.Handler {
 			"error": map[string]any{"code": -28, "message": "Loading block index..."},
 		})
 	})
+}
+
+func countedServer(t *testing.T, handler http.Handler) (string, *countingListener) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	counted := &countingListener{Listener: listener}
+	server := httptest.NewUnstartedServer(handler)
+	_ = server.Listener.Close()
+	server.Listener = counted
+	server.Start()
+	t.Cleanup(server.Close)
+	return server.URL, counted
 }
 
 type countingListener struct {

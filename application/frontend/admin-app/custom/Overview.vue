@@ -48,7 +48,7 @@
         <p v-if="attentionError" role="alert" class="text-sm text-consoleNegative">{{ attentionError }}</p>
         <ul class="divide-y divide-consoleLine rounded-md border border-consoleLineStrong bg-consoleSurface">
           <TreasuryIncidents :incidents="incidents" @acknowledged="refresh" />
-          <SetAsideItems :items="setAside" @returned="refresh" />
+          <SetAsideItems :items="setAside" @returned="refresh" @changed="refresh" />
           <li v-for="item in attention" :key="item.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
             <component :is="payoutHref(item.id) ? 'a' : 'span'" :href="payoutHref(item.id)" class="console-figure font-medium hover:text-consoleLink hover:underline">{{ formatAssetAmount(item.amount).text }} {{ symbolOf(item.chain_asset_id) }}</component>
             <span class="text-consoleTextDim">{{ item.chain_name }} {{ item.network }}</span>

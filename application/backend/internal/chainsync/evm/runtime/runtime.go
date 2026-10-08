@@ -92,6 +92,7 @@ type Bundle struct {
 	schedule        runtimeconfig.ScheduleConfig
 	historyTimeout  time.Duration
 	enrollmentLimit int
+	reorgDepth      uint64
 	provisioned     atomic.Bool
 }
 
@@ -160,12 +161,22 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s runtime snapshot: %v", ErrInvalidConfiguration, network.BlockchainID, err))
 		}
+		traceMethod, err := lastTraceMethod(ctx, db, network.BlockchainID)
+		if err != nil {
+			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s trace method: %v", ErrInvalidConfiguration, network.BlockchainID, err))
+		}
+		var confirmations uint64
+		if count := snapshot.Policy.RequiredConfirmationCount; count != nil {
+			confirmations = uint64(*count)
+		}
 		source, err := chainevm.NewRPCSource(network.Node, chainevm.RPCSourceConfig{
 			ChainID:             bigChainID(network.ChainID),
 			RequireSafeTag:      snapshot.Policy.RequireSafeTag(),
 			RequireFinalizedTag: snapshot.Policy.RequireFinalizedTag(),
 			OPStack:             opStack,
 			RequireTraces:       network.RequireTraces,
+			TraceMethod:         traceMethod,
+			Confirmations:       confirmations,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s node source: %v", ErrInvalidConfiguration, network.BlockchainID, err)
@@ -307,9 +318,12 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		db: db, networks: runtimes, networkIDs: networkIDs, processor: processor,
 		historyWorker: historyWorker, activation: activation,
 		schedule: resolved.Schedule, historyTimeout: resolved.HistoryTaskTimeout,
-		enrollmentLimit: resolved.ExistingWalletEnrollmentLimit,
+		enrollmentLimit: resolved.ExistingWalletEnrollmentLimit, reorgDepth: resolved.MaxReorgDepth,
 	}, nil
 }
+
+// The deepest reorg every network's scanner follows.
+func (b *Bundle) MaxReorgDepth() uint64 { return b.reorgDepth }
 
 func (b *Bundle) Provision(ctx context.Context) error {
 	if b == nil || interfaceNil(ctx) {
@@ -372,6 +386,18 @@ func (b *Bundle) preflightHistoryCoverage(
 		}
 	}
 	return nil
+}
+
+// The method the scanner's last block was read with, so a restart keeps it; "" before any.
+func lastTraceMethod(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (string, error) {
+	var method string
+	err := db.WithContext(ctx).Raw(`
+		SELECT COALESCE(block.metadata->>?, '')
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN chain_blocks AS block ON block.id = checkpoint.last_block_id
+		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ?`,
+		chainevm.TraceMethodKey, blockchainID, chainevm.Stream).Scan(&method).Error
+	return method, err
 }
 
 // Any revision but the checkpoint's means a publish raced: retry next tick, never decode with it.

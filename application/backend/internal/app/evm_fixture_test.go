@@ -108,10 +108,17 @@ func evmTestRequestedHeight(params []any, tip int64) int64 {
 	return height
 }
 
-// Honours chainid, as Etherscan V2 does: ignoring it would confirm any boundary for any network.
 func evmTestIndexer(t *testing.T) string {
 	t.Helper()
-	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	indexer := httptest.NewServer(evmTestIndexerHandler(t))
+	t.Cleanup(indexer.Close)
+	return indexer.URL
+}
+
+// Honours chainid, as Etherscan V2 does: ignoring it would confirm any boundary for any network.
+func evmTestIndexerHandler(t *testing.T) http.Handler {
+	t.Helper()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		w.Header().Set("Content-Type", "application/json")
 		if query.Get("module") != "proxy" {
@@ -135,23 +142,21 @@ func evmTestIndexer(t *testing.T) string {
 				"number": tag, "hash": evmTestHeader(chainID, height).Hash().Hex(),
 			},
 		})
-	}))
-	t.Cleanup(indexer.Close)
-	return indexer.URL
+	})
 }
 
 // Staged dynamic networks, each with its own node and indexer profile, sharing one signer.
 type dynamicEVMFixture struct {
-	admin   *gorm.DB
-	heads   map[int64]*atomic.Int64
-	indexer string
+	admin        *gorm.DB
+	heads        map[int64]*atomic.Int64
+	indexer      string
+	indexerConns *countingListener
 }
 
 func newDynamicEVMFixture(t *testing.T, admin *gorm.DB, chainIDs ...int64) *dynamicEVMFixture {
 	t.Helper()
-	fixture := &dynamicEVMFixture{
-		admin: admin, heads: map[int64]*atomic.Int64{}, indexer: evmTestIndexer(t),
-	}
+	fixture := &dynamicEVMFixture{admin: admin, heads: map[int64]*atomic.Int64{}}
+	fixture.indexer, fixture.indexerConns = countedServer(t, evmTestIndexerHandler(t))
 	var nodes, indexers []string
 	for _, chainID := range chainIDs {
 		stageDynamicEVMNetworkWith(t, admin, runtimeconfig.DynamicEVMMetaV1{

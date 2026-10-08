@@ -242,6 +242,7 @@ func TestNewWorkerWithConfigRejectsOwnerThatCannotReconcile(t *testing.T) {
 		WorkerConfig{
 			Owner: "https://user:password@rpc.invalid", LeaseDuration: 2 * defaultOutboundBroadcastTimeout,
 			ObservationTimeout: time.Second, BroadcastTimeout: time.Second, RetryDelay: time.Second,
+			ReorgDepth: testReorgDepth,
 		},
 		map[uuid.UUID]Network{
 			fixture.blockchainID: {

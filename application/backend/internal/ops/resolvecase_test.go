@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fiatless/internal/testutil"
+	"fmt"
 	"strings"
 	"testing"
+
+	"fiatless/internal/quarantine"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -44,6 +47,52 @@ func seedAttentionCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 
 func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	t.Helper()
+	blockchainID, assetID := seedTronNetwork(t, db)
+	suffix := blockchainID.String()[:8]
+
+	owner := "outbound-worker-" + suffix
+	withdrawalID := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, allowlist_revision,
+			source, amount, raw_amount, destination_type, destination_address,
+			fee_policy, status, requested_by
+		) VALUES (?, ?, ?, 1, 'treasury', 1.5, '1.5', 'address',
+		          'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'queued', ?)`,
+		withdrawalID, blockchainID, assetID, owner)
+	fence := claimForSigning(t, db, withdrawalID, owner)
+
+	signedBytes := []byte{0x0a, 0x02, 0x4f, 0x21}
+	digest := sha256.Sum256(append(signedBytes, withdrawalID[:]...))
+	intentID := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO signed_transaction_intents (
+			id, withdrawal_id, blockchain_id, chain_asset_id,
+			signing_generation, withdrawal_fencing_token, protocol, protocol_identity,
+			tx_hash, signed_transaction_bytes, signed_transaction_sha256,
+			serializer, signer_key_reference, signer_key_version, signed_by, signed_at
+		) VALUES (?, ?, ?, ?, 1, ?, 'tron', '{"ref_block_bytes":"4f21"}'::jsonb,
+		          ?, ?, ?, 'tron-protobuf-v1', 'kms://test/treasury', '1', ?, clock_timestamp())`,
+		intentID, withdrawalID, blockchainID, assetID, fence,
+		"0x"+strings.Repeat("ab", 32), signedBytes, digest[:], owner)
+
+	caseID := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO outbound_reconciliation_cases (
+			id, blockchain_id, withdrawal_id,
+			signed_transaction_intent_id, generation, reason_code, created_by
+		) VALUES (?, ?, ?, ?, 1, 'ambiguous_broadcast', ?)`,
+		caseID, blockchainID, withdrawalID, intentID, owner)
+
+	return attentionCaseFixture{
+		CaseID: caseID, BlockchainID: blockchainID,
+		WithdrawalID: withdrawalID, IntentID: intentID,
+	}
+}
+
+// A provisioned Tron network; returns it and its native asset.
+func seedTronNetwork(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
+	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	testutil.MustExec(t, db, `
@@ -76,17 +125,12 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	if err != nil {
 		t.Fatalf("provisioning left no native asset: %q", nativeAsset)
 	}
+	return blockchainID, assetID
+}
 
-	owner := "outbound-worker-" + suffix
-	withdrawalID := uuid.New()
-	testutil.MustExec(t, db, `
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
-			source, amount, raw_amount, destination_type, destination_address,
-			fee_policy, status, requested_by
-		) VALUES (?, ?, ?, 1, 'treasury', 1.5, '1.5', 'address',
-		          'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'queued', ?)`,
-		withdrawalID, blockchainID, assetID, owner)
+// As the lane claims: one fenced attempt.
+func claimForSigning(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, owner string) int64 {
+	t.Helper()
 	claim := db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'signing', next_attempt_at = NULL,
@@ -105,33 +149,7 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 		withdrawalID).Scan(&fence).Error; err != nil {
 		t.Fatalf("read withdrawal fence: %v", err)
 	}
-
-	signedBytes := []byte{0x0a, 0x02, 0x4f, 0x21}
-	digest := sha256.Sum256(append(signedBytes, withdrawalID[:]...))
-	intentID := uuid.New()
-	testutil.MustExec(t, db, `
-		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, blockchain_id, chain_asset_id,
-			signing_generation, withdrawal_fencing_token, protocol, protocol_identity,
-			tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			serializer, signer_key_reference, signer_key_version, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'tron', '{"ref_block_bytes":"4f21"}'::jsonb,
-		          ?, ?, ?, 'tron-protobuf-v1', 'kms://test/treasury', '1', ?, clock_timestamp())`,
-		intentID, withdrawalID, blockchainID, assetID, fence,
-		"0x"+strings.Repeat("ab", 32), signedBytes, digest[:], owner)
-
-	caseID := uuid.New()
-	testutil.MustExec(t, db, `
-		INSERT INTO outbound_reconciliation_cases (
-			id, blockchain_id, withdrawal_id,
-			signed_transaction_intent_id, generation, reason_code, created_by
-		) VALUES (?, ?, ?, ?, 1, 'ambiguous_broadcast', ?)`,
-		caseID, blockchainID, withdrawalID, intentID, owner)
-
-	return attentionCaseFixture{
-		CaseID: caseID, BlockchainID: blockchainID,
-		WithdrawalID: withdrawalID, IntentID: intentID,
-	}
+	return fence
 }
 
 func caseStatus(t *testing.T, db *gorm.DB, caseID uuid.UUID) struct {
@@ -370,5 +388,37 @@ func TestResolveCaseValidatesItsRequest(t *testing.T) {
 	}
 	if got := caseStatus(t, db, fixture.CaseID).Status; got != "operator_attention" {
 		t.Fatalf("case status after refusals = %q", got)
+	}
+}
+
+// A set-aside case resolved by hand has nothing left to retry, so its mark goes with the resolution.
+func TestResolveCaseEndsTheCasesSetAsideMark(t *testing.T) {
+	db := testutilDB(t)
+	fixture := seedAttentionCase(t, db)
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		for range quarantine.Threshold {
+			for _, item := range []quarantine.Item{
+				{Lane: quarantine.Reconciliation, ID: fixture.CaseID, BlockchainID: fixture.BlockchainID},
+				{Lane: quarantine.Payout, ID: fixture.WithdrawalID, BlockchainID: fixture.BlockchainID},
+			} {
+				if err := quarantine.Fail(runtime, item, "landed_adoption_refused"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if _, err := ResolveCase(context.Background(), runtime, ResolveCaseRequest{
+			CaseID: fixture.CaseID, Outcome: CaseCancelled, Code: "never_broadcast",
+			Operator: "alice@example.com", Reason: "no transaction with this hash exists on chain",
+		}); err != nil {
+			t.Fatalf("resolve the set-aside case: %v", err)
+		}
+	})
+	if got := testutil.SetAsideState(t, db, quarantine.Reconciliation, fixture.CaseID); got != "none" {
+		t.Fatalf("the resolved case is still set aside: %s", got)
+	}
+	// The payout is its lane's, not this door's.
+	if got := testutil.SetAsideState(t, db, quarantine.Payout, fixture.WithdrawalID); got !=
+		fmt.Sprintf("operator_attention/%d/landed_adoption_refused", quarantine.Threshold) {
+		t.Fatalf("the payout's own case is %s, want it untouched", got)
 	}
 }

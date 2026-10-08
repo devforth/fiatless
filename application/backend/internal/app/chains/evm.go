@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"sort"
@@ -115,9 +117,23 @@ type evmChain struct {
 
 	// Networks, or payouts and sweeping, left out of this process, with why.
 	networkFailures []error
+
+	// Each dynamic network's indexer dials through its own transport.
+	indexerTransports []*http.Transport
 }
 
 func (c *evmChain) Name() string { return "EVM (Ethereum/BSC)" }
+
+// Composition closes a chain it leaves out and every attempt's copy, so neither holds a connection.
+func (c *evmChain) Close() error {
+	for _, node := range c.canonicalRPC {
+		node.Close()
+	}
+	for _, transport := range c.indexerTransports {
+		transport.CloseIdleConnections()
+	}
+	return nil
+}
 
 func (c *evmChain) NetworkFailures() []error { return c.networkFailures }
 
@@ -417,7 +433,7 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	}
 	var withdrawalWorker *evmoutbound.Worker
 	if outboundEnabled {
-		worker, workerErr := c.buildWithdrawalWorker(policies)
+		worker, workerErr := c.buildWithdrawalWorker(policies, bundle.MaxReorgDepth())
 		if workerErr != nil {
 			return fmt.Errorf("compose canonical EVM withdrawal worker: %w", workerErr)
 		}
@@ -727,7 +743,9 @@ func resolveEVMSweepWorker(
 	return worker, networkIDs, nil
 }
 
-func (c *evmChain) buildWithdrawalWorker(policies map[int64]evmoutbound.NetworkPolicy) (*evmoutbound.Worker, error) {
+func (c *evmChain) buildWithdrawalWorker(
+	policies map[int64]evmoutbound.NetworkPolicy, reorgDepth uint64,
+) (*evmoutbound.Worker, error) {
 	store, err := evmoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, err
@@ -759,6 +777,7 @@ func (c *evmChain) buildWithdrawalWorker(policies map[int64]evmoutbound.NetworkP
 		ObservationTimeout: evmOutboundObservationTimeout,
 		BroadcastTimeout:   evmOutboundBroadcastTimeout,
 		RetryDelay:         evmOutboundRetryDelay,
+		ReorgDepth:         reorgDepth,
 	}, networks)
 }
 
@@ -940,9 +959,9 @@ func (c *evmChain) canonicalEtherscanClient(chainID int64) (*etherscan.Client, e
 		return nil, fmt.Errorf("canonical EVM chain %d requires an Etherscan API key", chainID)
 	}
 	if dynamic {
-		return etherscan.NewClient(
-			baseURL, apiKey, rps, httpclient.NewRestrictedTransport(allowPrivate),
-		), nil
+		transport := httpclient.NewRestrictedTransport(allowPrivate)
+		c.indexerTransports = append(c.indexerTransports, transport)
+		return etherscan.NewClient(baseURL, apiKey, rps, transport), nil
 	}
 	return etherscan.NewClient(baseURL, apiKey, rps, nil), nil
 }
@@ -1119,6 +1138,7 @@ var (
 	_ TokenDescriberProvider         = (*evmChain)(nil)
 	_ NetworkFailureReporter         = (*evmChain)(nil)
 	_ CoverageGapReporter            = (*evmChain)(nil)
+	_ io.Closer                      = (*evmChain)(nil)
 )
 
 // One worker drives every EVM network, so "sweep now" on one of them ticks them all.

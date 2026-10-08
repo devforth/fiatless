@@ -26,6 +26,8 @@ const (
 	broadcastAttemptAmbiguousSafeContext = `{"exact_persisted_bytes":true,"phase":"send_outcome_ambiguous"}`
 	broadcastAttemptDeferredSafeContext  = `{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}`
 	canonicalSendDeferredCode            = "canonical_send_deferred"
+	canonicalSendNotAdmittedCode         = "canonical_send_not_admitted"
+	projectInsolventCode                 = "project_insolvent"
 )
 
 // Accepts only an ack naming the hash of the signed bytes; replaying the same result is safe.
@@ -121,8 +123,10 @@ func (s *Store) DeferInitialBroadcast(
 	ctx context.Context,
 	prepared PreparedSignedAttempt,
 	delay time.Duration,
+	code string,
 ) error {
-	if !validPreparedBroadcast(prepared) || delay < 0 || delay > maxReconciliationRetryDelay {
+	if !validPreparedBroadcast(prepared) || delay < 0 || delay > maxReconciliationRetryDelay ||
+		!validSendRefusalCode(code) {
 		return ErrInvalidBroadcastResult
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -131,7 +135,7 @@ func (s *Store) DeferInitialBroadcast(
 			return err
 		}
 		if state.AttemptStatus == "rejected" {
-			return verifyDeferredInitialBroadcastReplay(tx, prepared, state, delay)
+			return verifyDeferredInitialBroadcastReplay(tx, prepared, state, delay, code)
 		}
 		if state.AttemptStatus != "started" || !state.readyForInitialTransition() {
 			return ErrBroadcastConflict
@@ -140,13 +144,13 @@ func (s *Store) DeferInitialBroadcast(
 		if err != nil {
 			return err
 		}
-		if err := markInitialBroadcastDeferred(tx, prepared, now); err != nil {
+		if err := markInitialBroadcastDeferred(tx, prepared, code, now); err != nil {
 			return err
 		}
 		if err := markBroadcastAllocationAmbiguous(tx, prepared, state, now); err != nil {
 			return err
 		}
-		return appendDeferredBroadcastReconciliationCase(tx, prepared, state, delay, now)
+		return appendDeferredBroadcastReconciliationCase(tx, prepared, state, delay, code, now)
 	})
 }
 
@@ -155,9 +159,10 @@ func verifyDeferredInitialBroadcastReplay(
 	prepared PreparedSignedAttempt,
 	state broadcastTransitionState,
 	delay time.Duration,
+	code string,
 ) error {
 	if !state.AttemptDeferredContext || state.AttemptProviderRef != nil ||
-		state.AttemptSafeErrorCode == nil || *state.AttemptSafeErrorCode != canonicalSendDeferredCode ||
+		state.AttemptSafeErrorCode == nil || *state.AttemptSafeErrorCode != code ||
 		state.AttemptCompletedAt == nil || state.AttemptReconciliationID != nil ||
 		state.AllocationStatus != "reconciliation_required" || state.AllocationBroadcastAt != nil ||
 		state.WithdrawalStatus != "signing" || state.WithdrawalTxHash != nil ||
@@ -190,7 +195,7 @@ func verifyDeferredInitialBroadcastReplay(
 	`, deterministicBroadcastUUID("reconciliation", prepared.BroadcastAttemptID),
 		state.IntentBlockchainID, prepared.WithdrawalID,
 		prepared.SignedTransactionIntentID, prepared.BroadcastAttemptID,
-		*state.AttemptCompletedAt, delay.Microseconds(), canonicalSendDeferredCode,
+		*state.AttemptCompletedAt, delay.Microseconds(), code,
 		*state.AttemptCompletedAt, broadcastAttemptDeferredSafeContext,
 		state.AttemptWorker, *state.AttemptCompletedAt, *state.AttemptCompletedAt).Scan(&exact)
 	if result.Error != nil {
@@ -531,6 +536,7 @@ func markBroadcastAllocationAmbiguous(
 func markInitialBroadcastDeferred(
 	tx *gorm.DB,
 	prepared PreparedSignedAttempt,
+	code string,
 	now time.Time,
 ) error {
 	result := tx.Exec(`
@@ -542,7 +548,7 @@ func markInitialBroadcastDeferred(
 		   AND withdrawal_id = ?
 		   AND attempt_token = ?
 		   AND status = 'started'
-	`, canonicalSendDeferredCode, broadcastAttemptDeferredSafeContext, now, now,
+	`, code, broadcastAttemptDeferredSafeContext, now, now,
 		prepared.BroadcastAttemptID, prepared.SignedTransactionIntentID,
 		prepared.WithdrawalID, prepared.BroadcastAttemptToken)
 	return requireBroadcastTransitionRow(result, "defer unauthorized EVM broadcast attempt")
@@ -553,6 +559,7 @@ func appendDeferredBroadcastReconciliationCase(
 	prepared PreparedSignedAttempt,
 	state broadcastTransitionState,
 	delay time.Duration,
+	code string,
 	now time.Time,
 ) error {
 	caseID := deterministicBroadcastUUID("reconciliation", prepared.BroadcastAttemptID)
@@ -569,7 +576,7 @@ func appendDeferredBroadcastReconciliationCase(
 		          ?, ?, ?::jsonb, ?, ?, ?)
 	`, caseID, state.IntentBlockchainID,
 		prepared.WithdrawalID, prepared.SignedTransactionIntentID,
-		prepared.BroadcastAttemptID, now, delay.Microseconds(), canonicalSendDeferredCode,
+		prepared.BroadcastAttemptID, now, delay.Microseconds(), code,
 		now, broadcastAttemptDeferredSafeContext, state.AttemptWorker, now, now)
 	if result.Error != nil {
 		return fmt.Errorf("append deferred EVM broadcast reconciliation case: %w", result.Error)

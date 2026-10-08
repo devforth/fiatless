@@ -636,6 +636,9 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 			return err
 		}
 	}
+	if err := raiseFailedPayoutLanded(tx, transaction.ID); err != nil {
+		return err
+	}
 	// Announces the confirmation, or repeats it when a late link or late event changed what it announced.
 	return p.appendStatusOutbox(
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)

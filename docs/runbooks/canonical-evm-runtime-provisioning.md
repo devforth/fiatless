@@ -136,7 +136,10 @@ below in your own sign-off record. At minimum:
   the same environment as root `MODE` (admission is bounded by a fixed 15s
   timeout and 32 networks; above that, no dynamic network is admitted);
 - record `EVM_MAX_REORG_DEPTH` and `EVM_HISTORY_MAXIMUM_ATTEMPTS` even when the
-  approved value equals a code default; the scanner/watchdog/confirmation
+  approved value equals a code default (the depth also bounds a payout's nonce
+  evidence, and a proof taken before the depth was raised still stands under the
+  depth it names: see **FailedPayoutLanded** in `lane-backlog-alerts.md`); the
+  scanner/watchdog/confirmation
   schedule, the checkpoint age and the history worker timings are fixed in
   code and need no recording;
 - record each network's node rate (`ETHEREUM_RPS`, `BSC_RPS`, a node profile's
@@ -716,11 +719,13 @@ against the state before it, so the node must still hold that state when the
 scanner gets there. Three things decide whether a network keeps up.
 
 **A trace method.** `debug_traceBlockByNumber` with `callTracer`, or
-`trace_block`. The runtime asks the node which one it answers, on the head
-block, when the network composes; a node that does not answer then is asked
-again at the first block with transactions. Only an answer that the method is
-missing counts: JSON-RPC `-32601`, or a message that names the method (`the
-resource trace_block is not available`, `Method trace_block not allowed`). A
+`trace_block`. A network keeps the method its blocks were read with (see "One
+method per network" below); for a network that has none yet, the runtime asks
+the node which one it answers, on the head block, when the network composes,
+and a node that does not answer then is asked again at the first block with
+transactions. Only an answer that the method is missing counts: JSON-RPC
+`-32601`, or a message that names the method (`the resource trace_block is
+not available`, `Method trace_block not allowed`). A
 refusal that names no method decides nothing: a bare HTTP 403, 404, 405 or 501
 (the node client drops every HTTP error body, so PublicNode mainnet's
 `trace_block` 403 `Archive requests require a personal token`, given even for
@@ -744,6 +749,26 @@ that answers neither:
 
 Recovery is the same in both modes, and for a refusal that persists: point the
 network at a node that answers a trace method and restart.
+
+**One method per network.** The two methods number an internal transfer
+differently: `trace_block` leaves out calls to precompiles, which `callTracer`
+counts, so Ethereum tx `0xfbc28470` is `:trace:0_0_1` under one and
+`:trace:0_0_0` under the other. The number is part of the event key, so the
+same payment read with the other method would be a second event. Each block
+records the method it was read with in `chain_blocks.metadata.trace_method`,
+and a restart reads with the method of the checkpoint's last block without
+asking the node. When that method stops answering (missing or refused; never
+a timeout, a 5xx or pruned state), the block waits as `evm_node_trace_refused`,
+with `kept until the node confirms block <N>` in `task_health.last_error`,
+until the node confirms block N under the network's confirmation policy (that
+many blocks on its head, or the safe or finalized tag at N). Then the scanner
+asks the node again, the recorded method first, and goes on with the one it
+answers. Do not move a network between a `callTracer` node and a
+`trace_block`-only node while it has unconfirmed blocks, and keep one node
+implementation per network: two implementations of one method can number
+precompile calls differently, which the record cannot see. Move during a quiet
+period, when `SELECT count(*) FROM chain_transactions WHERE blockchain_id =
+'<id>' AND state IN ('detected', 'confirming')` returns 0.
 
 **State for the scanner's worst lag.** A full geth-family node keeps the state
 of its last ~128 blocks. The scanner's lag grows during every outage (a
@@ -828,9 +853,13 @@ reports the same condition for a wallet proof as
 
 `evm_node_trace_refused` is the same wait for a trace the node refused without
 saying the method is missing (see "A trace method" in 5A). The scanner asks
-again every cycle and resumes by itself once the node answers. If it lasts,
-confirm with both trace methods against `next_position`, then take steps 2
-and 3 with a node that answers one.
+again every cycle and resumes by itself once the node answers. When
+`task_health.last_error` says `kept until the node confirms block <N>`, the
+network's own method stopped answering, and the scanner moves to the other
+method by itself once the node confirms block N (see "One method per network"
+in 5A). If it
+lasts, confirm with both trace methods against `next_position`, then take
+steps 2 and 3 with a node that answers one.
 
 ### A scanner stopped on a transaction's chain ID
 
@@ -1076,11 +1105,23 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
   `nonce_consumed_elsewhere`. For that leg, one in reconciliation, or a payout
   whose block a reorg took after settlement linked it, the task
   then reads the sending account's nonce at the block the chain's confirmation
-  policy calls confirmed, by that block's hash on a healthy checkpoint. When
-  the nonce there is past the leg's and the leg's own hash is not on chain, the
-  node's answer is kept in `evm_nonce_consumption_proofs`, which admits a row
-  only at a canonical block the chain has confirmed and never changes one. Our
-  key signed something the gateway did not send: treat it as an incident.
+  policy calls confirmed, by that block's hash on a healthy checkpoint; for a
+  payout, at the newest such block that no reorg the scanner follows
+  (`EVM_MAX_REORG_DEPTH`) can take back. When the nonce there is past the leg's
+  and the leg's own hash is not on chain, the node's answer is kept in
+  `evm_nonce_consumption_proofs` with the depth it was read under, which admits
+  a row only at a canonical block the chain has confirmed, below that depth, and
+  never changes one. Our key signed something the gateway did not send: treat
+  it as an incident.
+- **Treasury nonce.** Before a payout is claimed the lane reads the treasury's
+  pending nonce. One above the gateway's next nonce (0 before the network's
+  first payout) is a transaction the gateway did not sign, or a wrong answer:
+  it is adopted only once the treasury's nonce at a canonical block below that
+  depth reaches it, which is recorded as a proof; until then the network's
+  payouts wait unclaimed under `treasury_nonce_drift`, spending no attempt
+  (**TreasuryNonceDrift** in `lane-backlog-alerts.md`). A payout already signed
+  above a nonce nothing fills has an audited exit, `fiatless fill-nonce-gap`
+  (see **PayoutNotOnChain** there).
 
 A flag is an attention case beside the leg: an `outbound_reconciliation_cases`
 row for a payout, shown on the console Reconciliation page, or an
@@ -1113,7 +1154,8 @@ leg's own bytes can never land, and that proof is what releases it:
   releases both of its holds, cancels every open case and ends the payout's
   reorg case, lifting that case's account freeze, audited as
   `withdrawal.failed_on_consumed_nonce`. It answers `409` without a proof that
-  still stands (canonical, confirmed, the payout's own hash not on chain), while
+  still stands (canonical, below the reorg depth it names, the payout's own
+  hash not on chain), while
   a reconciliation of the payout is running, and for a payout no longer waiting
   on its signed nonce. A payout whose block a reorg took after settlement linked
   it (`confirming` with an open reorg case) still waits on its nonce.
@@ -1182,7 +1224,12 @@ case records the fee beside the leg's settlement and raises the same incident
 for a re-included fee past the hold, unless the first inclusion's incident
 already names that transaction's overrun. It shows on Home with the
 other incidents; acknowledge it once reviewed. Overruns that recur mean the
-headroom is too thin: raise the network's `base_fee_headroom_bps`. A settlement
+headroom is too thin: raise the network's `base_fee_headroom_bps`. The excess
+comes off the project's native balance, so a payout in reconciliation whose
+bytes no node was ever given can find it short of its holds: it waits on
+`project_insolvent` and parks after 30 minutes (see
+[`lane-backlog-alerts.md`](lane-backlog-alerts.md),
+**OutboundReconciliationNotResolving**). A settlement
 refused as `a fee past its hold was paid by no wallet of ours` means the paying
 address has no `wallets` row; the treasury's is its index-0 row.
 

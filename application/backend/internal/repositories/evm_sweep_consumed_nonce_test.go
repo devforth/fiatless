@@ -272,7 +272,8 @@ func TestASweepLegWhoseOwnBytesLandedIsLeftToAdoption(t *testing.T) {
 	requireHeld(t, fixture, prepared)
 }
 
-// The plan ends only with its last live leg: while the settled top-up is disputed by a reorg, the token leg waits.
+// The plan ends only with its last live leg: while a reorged top-up's nonce is free its bytes can land, so the token
+// leg whose nonce was taken waits.
 func TestATokenLegWaitsWhileItsTopUpIsReorged(t *testing.T) {
 	fixture := newTwoLegSigningFixture(t)
 	prepared := broadcastTwoLegTokenLeg(t, fixture)
@@ -295,7 +296,9 @@ func TestATokenLegWaitsWhileItsTopUpIsReorged(t *testing.T) {
 	reorgSweepTransaction(t, sweepReorgFixture{db: fixture.db, transactionID: topUp.TransactionID})
 	assertSweepExecutionStatus(t, fixture.db, topUp.ExecutionID, "reorg_pending")
 
-	node := &recoveryNode{canonicalNonce: prepared.Nonce + 1, pending: prepared.Nonce + 1}
+	signed, _ := signedTopUp(t, fixture, topUp.ExecutionID)
+	node := &recoveryNode{canonicalNonce: prepared.Nonce + 1, pending: prepared.Nonce + 1,
+		noncesFor: map[common.Address]uint64{common.HexToAddress(sweepTreasuryAddress): signed.Nonce()}}
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		for tick := 0; tick < 2; tick++ {
 			if err := runReconciliation(newRecoveryWorkerOver(t, runtime, fixture.asset, fixture.resolver, node,

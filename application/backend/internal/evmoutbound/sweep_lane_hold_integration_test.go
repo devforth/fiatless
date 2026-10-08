@@ -581,7 +581,7 @@ func TestCanonicalSendAuthorizationDeniesCombinedSweepAndWithdrawalHolds(t *test
 			return nil
 		},
 	)
-	if !errors.Is(err, ErrCanonicalSendAdmissionDenied) || invoked {
+	if !errors.Is(err, ErrProjectInsolvent) || invoked {
 		t.Fatalf("combined sweep/withdrawal holds = callback:%t err:%v", invoked, err)
 	}
 }

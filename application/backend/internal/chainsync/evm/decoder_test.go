@@ -124,8 +124,9 @@ func TestDecodeAllowlistedERC20TransferExactAmountsAndKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	if decoded.Fee != nil || decoded.RawFee != nil {
-		t.Fatalf("zero fee should remain nil: (%v, %v)", decoded.Fee, decoded.RawFee)
+	// A gasless transfer (BSC USDT 0x22ba500c) paid a known zero: unknown would leave it unsettleable.
+	if decoded.Fee == nil || !decoded.Fee.IsZero() || decoded.RawFee == nil || *decoded.RawFee != "0" {
+		t.Fatalf("a zero fee must be a known zero: (%v, %v)", decoded.Fee, decoded.RawFee)
 	}
 	if len(decoded.Events) != 1 {
 		t.Fatalf("event count = %d, want 1", len(decoded.Events))
@@ -493,7 +494,7 @@ func TestDecodeAcceptsAZeroSenderSystemTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode a state-sync transaction: %v", err)
 	}
-	if decoded.SenderAddress != zero || decoded.Fee != nil || decoded.RawFee != nil {
+	if decoded.SenderAddress != zero || decoded.Fee == nil || !decoded.Fee.IsZero() || decoded.RawFee == nil || *decoded.RawFee != "0" {
 		t.Fatalf("transaction = %#v", decoded)
 	}
 	if len(decoded.Events) != 1 {

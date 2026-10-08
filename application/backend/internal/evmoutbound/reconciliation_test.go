@@ -27,6 +27,7 @@ func seedPreparedReconciliationBase(t *testing.T) (preparationFixture, PreparedS
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 3*time.Minute)
+	seedNonceCursor(t, fixture, 7)
 	prepared, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), execution.Lease, testWallet(t, strings.Repeat("1", 64)),
 		SignedAttemptEstimate{

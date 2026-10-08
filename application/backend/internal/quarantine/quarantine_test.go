@@ -204,6 +204,42 @@ func TestAnotherFailureOrASuccessStartsANewRun(t *testing.T) {
 	}
 }
 
+// A door that ends an item ends its case, waiting or counting, and no other lane's or item's.
+func TestADoorThatEndsAnItemEndsItsCase(t *testing.T) {
+	n := seedNetwork(t)
+	waiting, counting, other := uuid.New(), uuid.New(), uuid.New()
+	testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
+		fail := func(lane string, item uuid.UUID, times int) {
+			for range times {
+				if err := Fail(db, Item{Lane: lane, ID: item, BlockchainID: n.blockchainID}, "settlement_refused"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		fail(Payout, waiting, Threshold)
+		fail(Payout, counting, 1)
+		fail(Payout, other, Threshold)
+		fail(Reconciliation, waiting, Threshold)
+		if err := End(db, Payout, waiting, counting); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, item := range []struct {
+		lane string
+		id   uuid.UUID
+		want string
+	}{
+		{Payout, waiting, "none"},
+		{Payout, counting, "none"},
+		{Payout, other, fmt.Sprintf("operator_attention/%d/settlement_refused", Threshold)},
+		{Reconciliation, waiting, fmt.Sprintf("operator_attention/%d/settlement_refused", Threshold)},
+	} {
+		if got := n.state(t, item.lane, item.id); got != item.want {
+			t.Errorf("%s %s is %s, want %s", item.lane, item.id, got, item.want)
+		}
+	}
+}
+
 func TestADepositWalletIsSetAsidePerAsset(t *testing.T) {
 	n := seedNetwork(t)
 	wallet, otherAsset := uuid.New(), uuid.New()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 )
 
@@ -37,6 +39,9 @@ const (
 	reconciliationAcceptanceUnknownCode     = "reconciliation_acceptance_unknown"
 	reconciliationInterruptedAfterStartCode = "reconciliation_interrupted_after_start"
 	reconciliationFeeBelowBaseCode          = "reconciliation_max_fee_below_base_fee"
+
+	// The scanner fell behind or opened its reorg fence between a payout's claim and its signing.
+	checkpointUnavailableCode = "canonical_checkpoint_unavailable"
 )
 
 type NodeRPC interface {
@@ -70,6 +75,8 @@ type WorkerConfig struct {
 	ObservationTimeout time.Duration
 	BroadcastTimeout   time.Duration
 	RetryDelay         time.Duration
+	// The deepest reorg the networks' scanner follows: nonce evidence is read only below it.
+	ReorgDepth uint64
 }
 
 // Confirmation is not polled here: the canonical scanner ingests the tx and settlement follows.
@@ -82,7 +89,12 @@ type Worker struct {
 	observationTimeout time.Duration
 	broadcastTimeout   time.Duration
 	retryDelay         time.Duration
+	// How long a project's refusal of a never-sent payout holds the network before the case parks.
+	parkRefusedSendAfter time.Duration
+	reorgDepth           uint64
 }
+
+const defaultParkRefusedSendAfter = 30 * time.Minute
 
 func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UUID]Network) (*Worker, error) {
 	config.Owner = strings.TrimSpace(config.Owner)
@@ -92,7 +104,7 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 		config.LeaseDuration <= outboundPersistenceTimeout ||
 		config.BroadcastTimeout >= config.LeaseDuration-outboundPersistenceTimeout ||
 		config.BroadcastTimeout >= scan.ReorgFenceWaitTimeout-outboundPersistenceTimeout ||
-		config.RetryDelay < 0 || len(networks) == 0 {
+		config.RetryDelay < 0 || config.ReorgDepth == 0 || config.ReorgDepth > math.MaxInt64 || len(networks) == 0 {
 		return nil, errors.New("invalid EVM withdrawal worker configuration")
 	}
 	bound := make(map[uuid.UUID]Network, len(networks))
@@ -111,6 +123,8 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 		owner: config.Owner, leaseDuration: config.LeaseDuration,
 		observationTimeout: config.ObservationTimeout,
 		broadcastTimeout:   config.BroadcastTimeout, retryDelay: config.RetryDelay,
+		parkRefusedSendAfter: defaultParkRefusedSendAfter,
+		reorgDepth:           config.ReorgDepth,
 	}, nil
 }
 
@@ -118,11 +132,12 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	// Before the claim: a claim spends an attempt, and an unanswered read is not a delivery.
 	reading, err := w.readTreasuries(ctx)
 	rollup, rollupErr := w.priceRollupFees(ctx, reading)
-	err = errors.Join(err, rollupErr)
+	nonces, nonceErr := w.readTreasuryNonces(ctx, reading)
+	err = errors.Join(err, rollupErr, nonceErr)
 	if len(reading) == 0 {
 		return err
 	}
-	return errors.Join(err, w.processFundable(ctx, reading, rollup))
+	return errors.Join(err, w.processFundable(ctx, reading, rollup, nonces))
 }
 
 // Before the claim too: an OP-stack network whose L1 fee cannot be held claims nothing.
@@ -151,7 +166,9 @@ func (w *Worker) priceRollupFees(ctx context.Context, reading treasuryReading) (
 	return fees, errors.Join(failed...)
 }
 
-func (w *Worker) processFundable(ctx context.Context, reading treasuryReading, rollup map[uuid.UUID]*big.Int) error {
+func (w *Worker) processFundable(
+	ctx context.Context, reading treasuryReading, rollup map[uuid.UUID]*big.Int, nonces map[uuid.UUID]treasuryNonce,
+) error {
 	// Only networks whose treasury was read: an unread one claims nothing, uncovered payouts included.
 	read, _ := reading.ids()
 	execution, err := w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading)
@@ -171,14 +188,20 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading, r
 		defer cancel()
 		return w.handlePrepareError(cleanupContext, execution.Lease, err)
 	}
+	nonce, ok := nonces[execution.BlockchainID]
+	if !ok {
+		cleanupContext, cancel := w.persistenceContext(ctx)
+		defer cancel()
+		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
+	}
 	observationContext, cancelObservation := context.WithTimeout(ctx, w.observationTimeout)
-	estimate, err := w.estimate(observationContext, network, execution, rollup[execution.BlockchainID])
+	estimate, err := w.estimate(observationContext, network, execution, rollup[execution.BlockchainID], nonce)
 	cancelObservation()
 	if err != nil {
 		// Only node reads happened, nothing durable, so a plain requeue is safe.
 		cleanupContext, cancel := w.persistenceContext(ctx)
 		defer cancel()
-		if isExecutionReverted(err) && execution.AssetStandard == models.AssetStandardEVMERC20 {
+		if isTokenRefusal(err) && execution.AssetStandard == models.AssetStandardEVMERC20 {
 			return w.failRefusedToken(ctx, cleanupContext, network, execution)
 		}
 		if errors.Is(err, ErrTransferRefused) {
@@ -236,7 +259,7 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading, r
 		if !sendInvoked {
 			// Database admission proved the node was never called: a durable no-send deferral, not ambiguous.
 			transitioned = true
-			return w.store.DeferInitialBroadcast(cleanupContext, prepared, w.retryDelay)
+			return w.store.DeferInitialBroadcast(cleanupContext, prepared, w.retryDelay, sendRefusalCode(sendErr))
 		}
 		// Never assume the send did not land: signed evidence and holds stay live for reconciliation.
 		err = w.store.MarkBroadcastAmbiguous(cleanupContext, prepared, "rpc_send_failed")
@@ -251,6 +274,9 @@ func (w *Worker) processFundable(ctx context.Context, reading treasuryReading, r
 	transitioned = true
 	return nil
 }
+
+// The deepest reorg this lane's nonce evidence is read below.
+func (w *Worker) ReorgDepth() uint64 { return w.reorgDepth }
 
 // The networks whose payouts also hold the L1 data fee.
 func (w *Worker) OPStackNetworks() map[uuid.UUID]bool {
@@ -289,7 +315,8 @@ func (w *Worker) ReconcileNext(ctx context.Context) error {
 	}
 	// A case adoption refuses must not starve the rest of the network's reconciliation.
 	return errors.Join(adoptErr, w.store.closeLandedPayoutFlags(ctx, w.owner, w.networkIDs),
-		w.proveConsumedPayoutNonces(ctx), w.reconcileClaimed(ctx), w.rebroadcastEvictedPayouts(ctx))
+		w.proveConsumedPayoutNonces(ctx), w.reconcileClaimed(ctx), w.rebroadcastEvictedPayouts(ctx),
+		w.fillNonceGaps(ctx))
 }
 
 // Never rebuilds the transaction. A missing hash may only be rebroadcast byte-exact,
@@ -403,7 +430,7 @@ func (w *Worker) reconcileClaimed(ctx context.Context) error {
 			// The rebroadcast never reached the node, so the retry consumes no reconciliation attempt.
 			transitioned = true
 			return w.store.DeferReconciliationRebroadcast(
-				cleanupContext, prepared, w.retryDelay,
+				cleanupContext, prepared, w.retryDelay, sendRefusalCode(sendErr), w.parkRefusedSendAfter,
 			)
 		}
 		err = w.store.MarkReconciliationRebroadcastAmbiguous(
@@ -462,7 +489,7 @@ func (w *Worker) retryReconciliation(
 }
 
 func (w *Worker) estimate(
-	ctx context.Context, network Network, execution *Execution, rollupFee *big.Int,
+	ctx context.Context, network Network, execution *Execution, rollupFee *big.Int, nonce treasuryNonce,
 ) (SignedAttemptEstimate, error) {
 	if network.OPStack != (rollupFee != nil) {
 		return SignedAttemptEstimate{}, errors.New("EVM rollup fee does not match the network")
@@ -471,10 +498,6 @@ func (w *Worker) estimate(
 	header, err := network.Node.HeaderByNumber(ctx, nil)
 	if err != nil || header == nil || header.Number == nil || header.Number.Sign() < 0 || !header.Number.IsInt64() {
 		return SignedAttemptEstimate{}, errors.New("invalid EVM head observation")
-	}
-	nonce, err := network.Node.PendingNonceAt(ctx, account)
-	if err != nil {
-		return SignedAttemptEstimate{}, err
 	}
 	call, err := outboundCall(execution, account)
 	if err != nil {
@@ -493,7 +516,8 @@ func (w *Worker) estimate(
 	}
 	position := feeEstimate.ObservedBlockPosition
 	estimate := SignedAttemptEstimate{
-		ObservedPendingNonce:  nonce,
+		ObservedPendingNonce:  nonce.pending,
+		SpentThrough:          nonce.spent,
 		ObservedBlockPosition: &position,
 		GasLimit:              feeEstimate.GasLimit,
 		ProviderID:            network.Provider,
@@ -540,10 +564,16 @@ func (w *Worker) persistenceContext(ctx context.Context) (context.Context, conte
 
 func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error) error {
 	switch {
+	case errors.Is(err, ErrNonceDrift):
+		// The gate's nonce reading no longer holds under the lock: nothing was sent, so the next tick reads again.
+		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, "rpc_estimate_failed")
 	case errors.Is(err, ErrInsufficientBalance):
 		return w.store.FailPreBroadcast(ctx, lease, "insufficient_balance", "insufficient confirmed balance for withdrawal")
+	// Back-pressure since the claim, which saw neither: the attempt is refunded.
+	case errors.Is(err, ErrCanonicalCheckpointUnavailable):
+		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, checkpointUnavailableCode)
 	case errors.Is(err, outbound.ErrAccountFrozen):
-		return w.requeue(ctx, lease, outbound.AccountFrozenCode)
+		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, outbound.AccountFrozenCode)
 	case errors.Is(err, ErrSigningFailed):
 		return w.store.FailPreBroadcast(ctx, lease, "signing_failed", "local transaction signing failed")
 	default:
@@ -565,12 +595,19 @@ func (w *Worker) failRefusedToken(ctx, cleanupContext context.Context, network N
 		From: treasury, To: &contract, Value: new(big.Int), Data: erc20TransferData(treasury, big.NewInt(1)),
 	})
 	cancel()
-	if probe != nil && !isExecutionReverted(probe) {
+	if probe != nil && !isTokenRefusal(probe) {
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
 	}
 	code, message, err := treasurycustody.TokenRefusal(cleanupContext, w.store.db, execution.BlockchainID,
 		execution.ChainAssetID, probe != nil)
 	return errors.Join(err, w.store.FailPreBroadcast(cleanupContext, execution.Lease, code, message))
+}
+
+// A revert, or an assert: Ethereum USDT's SafeMath fails on INVALID, which geth answers "invalid opcode: INVALID".
+func isTokenRefusal(err error) bool {
+	var rpcErr gethrpc.Error
+	return isExecutionReverted(err) ||
+		errors.As(err, &rpcErr) && strings.Contains(strings.ToLower(rpcErr.Error()), "invalid opcode")
 }
 
 func (w *Worker) requeue(ctx context.Context, lease Lease, code string) error {

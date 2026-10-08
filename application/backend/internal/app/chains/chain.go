@@ -22,6 +22,7 @@ import (
 )
 
 type Deps struct {
+	// Bounded to the chain's composition and cancelled once it returns: never keep it.
 	Context context.Context
 	// Mode is the validated process mode; chains must not decode MODE again.
 	Mode                       config.Mode

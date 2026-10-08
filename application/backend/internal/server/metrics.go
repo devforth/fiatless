@@ -188,6 +188,13 @@ var metricsStateQueries = []stateCountQuery{
 		       GROUP BY deposit.blockchain_id`,
 	},
 	{
+		metric: "fiatless_treasury_incidents_unacknowledged",
+		help: "Treasury incidents no operator has acknowledged, by kind; failed_payout_landed is a failed payout " +
+			"the treasury paid after all.",
+		label: "kind",
+		sql:   `SELECT kind, count(*) FROM treasury_incidents WHERE acknowledged_at IS NULL GROUP BY kind`,
+	},
+	{
 		metric: "fiatless_lane_items_quarantined",
 		help:   "Lane items set aside for an operator after failing the same way five times in a row, by lane.",
 		label:  "lane",

@@ -221,6 +221,7 @@ func seedRecoveryPreparedFixture(t *testing.T, leaseDuration time.Duration) reco
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, leaseDuration)
+	seedNonceCursor(t, fixture, 7)
 	position := int64(12345)
 	prepared, err := fixture.store.PrepareSignedAttempt(
 		t.Context(), execution.Lease, testWallet(t, strings.Repeat("1", 64)),

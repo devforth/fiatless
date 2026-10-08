@@ -50,6 +50,8 @@ const VERBS: Record<string, string> = {
   "admin_console.withdrawals.create": "requested a payout",
   "admin_console.withdrawals.fail_consumed_nonce": "asked to fail a payout whose nonce was taken",
   "withdrawal.failed_on_consumed_nonce": "failed a payout whose nonce was taken",
+  "admin_console.withdrawals.fail": "asked to fail a payout that could never be paid",
+  "withdrawal.failed_by_operator": "failed a payout that could never be paid",
   "admin_console.assets.admit": "requested asset admission",
   "admin_console.assets.enable": "requested asset activation",
   "admin_console.coins.create": "requested coin creation",

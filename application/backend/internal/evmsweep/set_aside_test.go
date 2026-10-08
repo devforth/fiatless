@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -423,6 +424,146 @@ func TestAWalletWhosePreparationKeepsFailingIsSetAsideAndTheOthersArePrepared(t 
 	})
 	if got := testutil.SetAsideState(t, fixture.db, quarantine.SweepItem, poison.DepositID); got != "none" {
 		t.Fatalf("the prepared wallet still carries %s", got)
+	}
+}
+
+// The claim of the wallet's leg matches no row, as when the candidate query admits a leg the claim does not select.
+func refuseClaim(t *testing.T, db *gorm.DB, depositID uuid.UUID) {
+	t.Helper()
+	testutil.MustExec(t, db, `
+		CREATE FUNCTION test_refuse_wallet_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.status = 'signing' AND EXISTS (SELECT 1 FROM evm_sweep_items
+			            WHERE id = NEW.evm_sweep_item_id AND deposit_wallet_id = '`+depositID.String()+`'::uuid) THEN
+				RETURN NULL;
+			END IF;
+			RETURN NEW;
+		END $$`)
+	testutil.MustExec(t, db, `CREATE TRIGGER test_refuse_wallet_claim BEFORE UPDATE ON evm_sweep_leg_executions
+		FOR EACH ROW EXECUTE FUNCTION test_refuse_wallet_claim()`)
+}
+
+// A login as the runtime role, so goroutines get connections of their own.
+func runtimeLogin(t *testing.T, db *gorm.DB) *gorm.DB {
+	t.Helper()
+	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, db, testutil.PostgresRuntimeRole)),
+		&gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := runtime.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return runtime
+}
+
+// Waits until n sessions of this test's database wait on a lock, or done closes first.
+func waitForLockWaiters(t *testing.T, db *gorm.DB, n int64, done <-chan struct{}) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
+		var waiting int64
+		if err := db.Raw(`SELECT count(DISTINCT lock.pid) FROM pg_locks AS lock
+			JOIN pg_stat_activity AS activity ON activity.pid = lock.pid
+			WHERE NOT lock.granted AND activity.datname = current_database()`).Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= n {
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	t.Fatalf("%d sessions never waited on a lock", n)
+}
+
+// A head whose own claim matches nothing answered ErrNoPreparation on every claim, silently, and starved the
+// wallets behind it: it is counted, set aside, and the others are prepared.
+func TestAHeadThatRefusesItsOwnClaimIsSetAsideAndTheOthersArePrepared(t *testing.T) {
+	fixture := newTronSweepFixture(t)
+	poison := tenTronWallets(t, fixture, true)[4]
+	ctx := context.Background()
+	networks := []uuid.UUID{fixture.blockchainID}
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		worker := runtimeTronWorker(t, fixture, runtime, "tron-sweeper")
+		if err := worker.QueueSessions(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.PlanNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		reserveAll(t, fixture, worker, uuid.Nil)
+	})
+	poisonItem := uuid.MustParse(fixture.text(t, `SELECT id::text FROM evm_sweep_items WHERE deposit_wallet_id = ?`,
+		poison.DepositID))
+	refuseClaim(t, fixture.db, poison.DepositID)
+	prepared := map[uuid.UUID]bool{}
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := NewTronExecutionStore(runtime, tronSweepPolicies(t), tronSweepFixtureResolver{key: fixture.deposit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Nine to prepare and the refusals to set the head aside, wherever it stands in the queue, and one to spare.
+		for claim := 0; claim < 9+quarantine.Threshold+1; claim++ {
+			lease, err := store.ClaimPreparation(ctx, "tron-preparer", time.Minute, networks)
+			if errors.Is(err, ErrNoPreparation) {
+				continue
+			}
+			if err != nil {
+				t.Fatalf("claim %d: %v", claim, err)
+			}
+			prepared[lease.ItemID] = true
+		}
+	})
+	want := fmt.Sprintf("operator_attention/%d/preparation_claim_refused", quarantine.Threshold)
+	if got := testutil.SetAsideState(t, fixture.db, quarantine.SweepItem, poison.DepositID); got != want ||
+		len(prepared) != 9 || prepared[poisonItem] {
+		t.Fatalf("%d other wallets prepared and the refusing one is %s: want nine and %s", len(prepared), got, want)
+	}
+}
+
+// Two claims race for one head; the loser's ErrNoPreparation is the race's, never the wallet's.
+func TestTheLoserOfAPreparationRaceIsNotCounted(t *testing.T) {
+	fixture := newTronSweepFixture(t)
+	fixture.sweepToReservation(t)
+	store, err := NewTronExecutionStore(runtimeLogin(t, fixture.db), tronSweepPolicies(t),
+		tronSweepFixtureResolver{key: fixture.deposit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := fixture.db.Begin()
+	defer holder.Rollback()
+	testutil.MustExec(t, holder, `SELECT id FROM evm_sweep_sessions WHERE id = ? FOR UPDATE`, fixture.sessionID)
+	type claim struct {
+		lease *PreparationLease
+		err   error
+	}
+	claims := make(chan claim, 2)
+	for _, owner := range []string{"tron-preparer-1", "tron-preparer-2"} {
+		go func() {
+			lease, err := store.ClaimPreparation(context.Background(), owner, time.Minute,
+				[]uuid.UUID{fixture.blockchainID})
+			claims <- claim{lease, err}
+		}()
+	}
+	waitForLockWaiters(t, fixture.db, 2, nil)
+	if err := holder.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	first, second := <-claims, <-claims
+	if first.err != nil {
+		first, second = second, first
+	}
+	if first.err != nil || first.lease == nil || !errors.Is(second.err, ErrNoPreparation) {
+		t.Fatalf("claims = %+v %v and %+v %v, want one lease and one race lost", first.lease, first.err,
+			second.lease, second.err)
+	}
+	if got := testutil.SetAsideState(t, fixture.db, quarantine.SweepItem, fixture.depositID); got != "none" {
+		t.Fatalf("the race's loser counted against the wallet: %s", got)
 	}
 }
 

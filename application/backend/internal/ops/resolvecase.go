@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/quarantine"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -170,6 +172,9 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		}
 		if resolved.RowsAffected != 1 {
 			return fmt.Errorf("%w: %s", ErrCaseNotAwaitingOperator, current.ID)
+		}
+		if err := quarantine.End(tx, quarantine.Reconciliation, current.ID); err != nil {
+			return err
 		}
 
 		result = ResolveCaseResult{

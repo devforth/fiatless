@@ -16,7 +16,7 @@ import (
 // The cause RetryLeftOutChains cancels with: only startup composes a chain, so the process must restart.
 var ErrRecompose = errors.New("a chain left out at startup composes now; restarting so startup composes it")
 
-// Bounds one attempt: a node that accepts and never answers must not stop the retries.
+// Bounds each chain's composition at startup and in every attempt; a shorter startup bound would restart a slow chain forever.
 var composeAttemptTimeout = 5 * time.Minute
 
 // What readiness reports for the chains and networks left out.
@@ -112,16 +112,24 @@ func (a *App) composeAgain(ctx context.Context, names []string) ([]string, []Cha
 	return recovered, left
 }
 
-// Each copy has its own bound, so a node that never answers holds back no other chain.
+// A copy runs nothing, so one that composed is closed too; the restart composes its own.
 func (a *App) composeCopy(ctx context.Context, chain chains.Chain) (bool, []ChainFailure) {
-	ctx, cancel := context.WithTimeout(ctx, composeAttemptTimeout)
-	defer cancel()
-	composed, failures, err := composeChains(ctx, a.chainDeps(ctx), []chains.Chain{chain})
+	composed, failures, err := a.composeBounded(ctx, chain)
 	if err != nil {
 		// Unreachable: startup applied the same mode to every chain.
 		return false, []ChainFailure{{Chain: chain.Name(), Err: err}}
 	}
+	if len(composed) == 1 {
+		closeChain(chain)
+	}
 	return len(composed) == 1, failures
+}
+
+// Each chain has its own bound, so a node that never answers holds back no other chain.
+func (a *App) composeBounded(ctx context.Context, chain chains.Chain) ([]chains.Chain, []ChainFailure, error) {
+	ctx, cancel := context.WithTimeout(ctx, composeAttemptTimeout)
+	defer cancel()
+	return composeChains(ctx, a.chainDeps(ctx), []chains.Chain{chain})
 }
 
 func (a *App) publish(waiting Waiting) {

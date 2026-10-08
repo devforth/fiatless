@@ -1,6 +1,7 @@
 package blockchains
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"fiatless/internal/apperr"
+	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
 	"fiatless/pkg/utils"
@@ -96,11 +98,14 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			return apperr.E(apperr.Conflict, fmt.Sprintf(
 				"this network already requires %d confirmations", previous), nil)
 		}
+		required := request.RequiredConfirmationCount
+		if err := requireBitcoinCountAboveDepth(r.Context(), tx, blockchainID, required); err != nil {
+			return err
+		}
 
 		now := time.Now().UTC()
 		version := current.Version + 1
 		policyID := provisioning.ConfirmationPolicyID(blockchainID, version)
-		required := request.RequiredConfirmationCount
 		policy := models.ConfirmationPolicy{
 			ID: policyID, BlockchainID: blockchainID, Version: version,
 			Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
@@ -136,4 +141,26 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	return utils.RespondWithJSON(w, http.StatusOK, response)
+}
+
+// The Bitcoin runtime refuses to start on such a count: a reorg it follows would take back confirmed coins.
+func requireBitcoinCountAboveDepth(ctx context.Context, tx *gorm.DB, blockchainID uuid.UUID, required int64) error {
+	var namespace string
+	if err := tx.Raw(`SELECT namespace FROM chain_runtime_identities WHERE blockchain_id = ?`, blockchainID).
+		Scan(&namespace).Error; err != nil {
+		return apperr.E(apperr.Internal, "could not read the network's runtime identity", err)
+	}
+	if namespace != bitcoinruntime.Namespace {
+		return nil
+	}
+	depth, err := bitcoinruntime.ConfiguredMaxReorgDepth(ctx)
+	if err != nil {
+		return apperr.E(apperr.Internal, "could not read the Bitcoin reorg depth", err)
+	}
+	if uint64(required) <= depth {
+		return apperr.E(apperr.Invalid, fmt.Sprintf(
+			"a Bitcoin network must require more than BITCOIN_CANONICAL_MAX_REORG_DEPTH (%d) confirmations: "+
+				"a reorg that deep takes back coins already counted as confirmed", depth), nil)
+	}
+	return nil
 }

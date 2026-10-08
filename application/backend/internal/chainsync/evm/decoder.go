@@ -207,14 +207,15 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		}
 	}
 
+	// A gasless transaction's fee is a known zero, not unknown; only a positive fee is an effect.
+	feeAmount, amountErr := ledger.ExactAmountFromAtomic(fee, uint32(d.native.Decimals))
+	if amountErr != nil {
+		return scan.DecodedTransaction{}, observationError(fmt.Errorf("transaction fee: %w", amountErr))
+	}
+	rawFee := fee.String()
+	decoded.Fee = &feeAmount
+	decoded.RawFee = &rawFee
 	if fee.Sign() > 0 {
-		feeAmount, amountErr := ledger.ExactAmountFromAtomic(fee, uint32(d.native.Decimals))
-		if amountErr != nil {
-			return scan.DecodedTransaction{}, observationError(fmt.Errorf("transaction fee: %w", amountErr))
-		}
-		rawFee := fee.String()
-		decoded.Fee = &feeAmount
-		decoded.RawFee = &rawFee
 		decoded.Events = append(decoded.Events, scan.Event{
 			EventKey:  "evm:" + txHash + ":fee",
 			TxID:      txHash,

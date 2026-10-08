@@ -67,6 +67,10 @@ type RPCSourceConfig struct {
 	OPStack bool
 	// Mainnet: a block with transactions is never committed without its traces.
 	RequireTraces bool
+	// The method the network's last block was read with, from its TraceMethodKey; "" detects one.
+	TraceMethod string
+	// A count policy's confirmations: the method changes only once the node confirms the last block read.
+	Confirmations uint64
 }
 
 type RPCSource struct {
@@ -79,6 +83,7 @@ type RPCSource struct {
 	headsMemoWindow     time.Duration
 	opStack             bool
 	requireTraces       bool
+	confirmations       uint64
 
 	headsMu   sync.Mutex
 	heads     scan.Heads
@@ -118,6 +123,8 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		headsMemoWindow:     config.HeadsMemoWindow,
 		opStack:             config.OPStack,
 		requireTraces:       config.RequireTraces,
+		confirmations:       config.Confirmations,
+		traceMode:           traceModeOf(config.TraceMethod),
 	}, nil
 }
 
@@ -286,7 +293,7 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d receipts: %w", position, err)
 	}
-	transfers, err := s.blockInternalTransfers(ctx, position, block, receipts)
+	transfers, traced, err := s.blockInternalTransfers(ctx, position, block, receipts)
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d traces: %w", position, err)
 	}
@@ -296,6 +303,7 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 		Hash:         canonicalHash(block.hash),
 		ParentHash:   canonicalHash(block.parentHash),
 		BlockTime:    time.Unix(int64(block.time), 0).UTC(),
+		Metadata:     traced.metadata(),
 		Observations: make([]Observation, 0, len(block.transactions)),
 	}
 	for index, transaction := range block.transactions {

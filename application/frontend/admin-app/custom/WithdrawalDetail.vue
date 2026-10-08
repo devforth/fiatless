@@ -12,6 +12,7 @@
         <p class="payout-amount font-mono" :title="amount.exact">{{ amount.exact }} <span class="text-base text-consoleTextDim">{{ record._asset_symbol }}</span></p>
         <WithdrawalState :record="record" />
         <InfoTip v-if="view.why" :text="view.why" />
+        <FailPayout v-if="mayFail && offersFailPayout(record)" :withdrawal-id="String(record.id)" :amount="`${amount.exact} ${record._asset_symbol || ''}`.trim()" @failed="load" @changed="load" />
       </div>
       <dl class="payout-facts">
         <div><dt>Destination</dt><dd class="break-all font-mono">{{ allowedField('destination_address') ? record.destination_address || '—' : 'Withheld' }}</dd></div>
@@ -62,6 +63,7 @@ import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import Evidence from "./Evidence.vue";
+import FailPayout from "./FailPayout.vue";
 import InfoTip from "./InfoTip.vue";
 import LedgerChain from "./LedgerChain.vue";
 import LiveUpdates from "./LiveUpdates.vue";
@@ -76,6 +78,7 @@ import { formatConsoleDateTime } from "./consoleDate";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatAssetAmount } from "./exactDecimal";
 import { displayedHash } from "./explorerLink";
+import { FAIL_PAYOUT_DOOR, offersFailPayout } from "./failPayout";
 import { usesDestinationTag } from "./withdrawalForm";
 import { payoutSteps, withdrawalView, type PayoutStep } from "./withdrawalState";
 
@@ -88,6 +91,8 @@ const id = computed(() => String(route.params.id ?? route.params.primaryKey ?? "
 const listHref = `${CONSOLE_BASE_URL}/resource/withdrawals`;
 const mayRead = computed(() => can(core.adminUser, "withdrawals:show"));
 const mayOpenChainRecord = computed(() => can(core.adminUser, "chain_transactions:show"));
+// The route enforces the key, and the backend decides whether the payout qualifies.
+const mayFail = computed(() => can(core.adminUser, FAIL_PAYOUT_DOOR));
 const allowedField = (field: string) => can(core.adminUser, `field:withdrawals.${field}`);
 const record = ref<Row | null>(null);
 const loading = ref(false);

@@ -405,7 +405,7 @@ func TestReconciliationCanonicalSendDeferralIsExactIdempotentAndBudgetNeutral(t 
 	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "deferred-rebroadcast-worker")
 	for attempt := 1; attempt <= 2; attempt++ {
 		if err := fixture.store.DeferReconciliationRebroadcast(
-			t.Context(), prepared, time.Second,
+			t.Context(), prepared, time.Second, canonicalSendDeferredCode, defaultParkRefusedSendAfter,
 		); err != nil {
 			t.Fatalf("defer reconciliation send replay %d: %v", attempt, err)
 		}

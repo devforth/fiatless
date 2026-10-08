@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
+	"fiatless/internal/db"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
@@ -101,7 +102,7 @@ func TestAReplicaCannotLowerAFamilyAnotherIsRaising(t *testing.T) {
 	// Replica B composed nothing.
 	marked := make(chan error, 1)
 	go func() { marked <- markComposedChains(context.Background(), db, nil) }()
-	awaitLockWait(t, db)
+	awaitLockWait(t, db, 1)
 	if err := raising.Commit().Error; err != nil {
 		t.Fatalf("commit replica A: %v", err)
 	}
@@ -119,8 +120,61 @@ func TestAReplicaCannotLowerAFamilyAnotherIsRaising(t *testing.T) {
 	}
 }
 
+// The first boot of two replicas on an empty database: both start, and the seed lands once.
+func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
+	admin := composeEnvironment(t, "http://127.0.0.1:1")
+	t.Setenv("BITCOIN_WALLET_MNEMONIC", "")
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("load the configuration: %v", err)
+	}
+	// A replica that started first and has not committed its seed yet.
+	seeding := admin.Begin()
+	t.Cleanup(func() { seeding.Rollback() })
+	if err := constants.InitDatabaseData(context.Background(), repositories.NewRepositories(seeding)); err != nil {
+		t.Fatalf("seed in an open transaction: %v", err)
+	}
+
+	booted := make(chan error, 2)
+	for range 2 {
+		go func() {
+			application, err := New(context.Background(), cfg)
+			if err == nil {
+				_ = application.Scheduler.Shutdown()
+			}
+			booted <- err
+		}()
+	}
+	// Watched as the replicas' own role: another role's wait events are hidden.
+	runtimeDB, err := db.Connect(context.Background(), cfg.Database.ConnectionString())
+	if err != nil {
+		t.Fatalf("connect as the runtime role: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := runtimeDB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	awaitLockWait(t, runtimeDB, 2)
+	if err := seeding.Rollback().Error; err != nil {
+		t.Fatalf("roll back the first replica's seed: %v", err)
+	}
+	for range 2 {
+		if err := <-booted; err != nil {
+			t.Fatalf("a replica booting beside another on an empty database: %v", err)
+		}
+	}
+	var coins int64
+	if err := admin.Raw(`SELECT count(*) FROM coins`).Scan(&coins).Error; err != nil {
+		t.Fatalf("count the seeded coins: %v", err)
+	}
+	if coins != int64(len(constants.Coins)) {
+		t.Fatalf("the seed left %d coins, want %d", coins, len(constants.Coins))
+	}
+}
+
 // pg_stat_activity is cluster-wide, so the match is scoped to this test's database.
-func awaitLockWait(t *testing.T, db *gorm.DB) {
+func awaitLockWait(t *testing.T, db *gorm.DB, sessions int64) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -131,12 +185,12 @@ func awaitLockWait(t *testing.T, db *gorm.DB) {
 		`).Scan(&waiting).Error; err != nil {
 			t.Fatalf("look for the waiting replica: %v", err)
 		}
-		if waiting > 0 {
+		if waiting >= sessions {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatal("replica B never waited on replica A, so the interleaving under test never happened")
+	t.Fatalf("%d replica(s) never waited on another, so the interleaving under test never happened", sessions)
 }
 
 func composeApp(t *testing.T) *App {

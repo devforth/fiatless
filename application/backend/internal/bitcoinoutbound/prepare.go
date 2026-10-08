@@ -141,7 +141,11 @@ func (s *Store) PrepareSignedTransaction(
 		}
 		// A refusal rolls back the coins this claim reserved: nothing signed is left to wait for.
 		if request.DryRun != nil {
-			if err := request.DryRun(ctx, signed.Wire); err != nil {
+			coins := make([]uuid.UUID, 0, len(reservation.Coins))
+			for _, coin := range reservation.Coins {
+				coins = append(coins, coin.ID)
+			}
+			if err := request.DryRun(ctx, signed.Wire, coins); err != nil {
 				return outbound.Signed{}, err
 			}
 		}

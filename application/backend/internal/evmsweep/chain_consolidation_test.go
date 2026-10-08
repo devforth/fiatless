@@ -4,6 +4,7 @@ package evmsweep
 
 import (
 	"context"
+	"errors"
 	"fiatless/pkg/chainhash"
 	"fmt"
 	"strings"
@@ -556,6 +557,76 @@ func TestASuccessfulConsolidationSettles(t *testing.T) {
 				SELECT count(*) FROM evm_sweep_fee_reservations
 				 WHERE blockchain_id = ? AND status = 'active'`, c.blockchainID); got != 0 {
 				t.Fatalf("%d fee holds are still active after settlement", got)
+			}
+		})
+	}
+}
+
+// The scanner's rewind takes a confirmed consolidation back between the settlement's read and its locks: no family
+// settles it, and the leg stays broadcast on its hold.
+func TestAConsolidationTheRewindTookBackIsNotSettled(t *testing.T) {
+	for _, lane := range consolidationLanes() {
+		t.Run(lane.name, func(t *testing.T) {
+			fixture := lane.open(t)
+			c := fixture.core()
+			hash := fixture.sweepToBroadcast(t)
+			fixture.observeOutcome(t, hash, lane.fee, true)
+			// Linked at detection, as the settlement pass does before the transaction confirms.
+			testutil.MustExec(t, c.db, `
+				UPDATE chain_transactions
+				   SET state = 'detected', confirmed_at = NULL, current_confirmation_count = 0,
+				       remaining_confirmation_count = required_confirmation_count, progress_percent = 0
+				 WHERE blockchain_id = ? AND tx_hash = ?`, c.blockchainID, hash)
+			if linked, err := c.executions.SettleNextCanonicalSweep(context.Background(), c.seed.owner,
+				[]uuid.UUID{c.blockchainID}); err != nil || !linked.Linked || linked.Settled {
+				t.Fatalf("link the %s consolidation at detection = %+v %v", lane.name, linked, err)
+			}
+			testutil.MustExec(t, c.db, `
+				UPDATE chain_transactions
+				   SET state = 'confirmed', confirmed_at = clock_timestamp(),
+				       current_confirmation_count = required_confirmation_count, remaining_confirmation_count = 0,
+				       progress_percent = 100
+				 WHERE blockchain_id = ? AND tx_hash = ?`, c.blockchainID, hash)
+			rewind := c.db.Begin()
+			defer rewind.Rollback()
+			testutil.MustExec(t, rewind, `SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ? FOR UPDATE`,
+				c.blockchainID)
+			testutil.MustExec(t, rewind, `
+				UPDATE chain_transactions
+				   SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL,
+				       inclusion_block_hash = NULL, current_confirmation_count = 0,
+				       remaining_confirmation_count = required_confirmation_count, progress_percent = 0,
+				       required_position = NULL, processed_position = NULL,
+				       confirmation_calculated_at = clock_timestamp(), reverted_at = clock_timestamp(),
+				       updated_at = clock_timestamp()
+				 WHERE blockchain_id = ? AND tx_hash = ?`, c.blockchainID, hash)
+			testutil.MustExec(t, rewind, `
+				UPDATE chain_events SET status = 'orphaned', finality = 'provisional', updated_at = clock_timestamp()
+				 WHERE chain_transaction_id = (SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?)`,
+				c.blockchainID, hash)
+			store := *c.executions
+			store.db = runtimeLogin(t, c.db)
+			settled, done := make(chan error, 1), make(chan struct{})
+			go func() {
+				defer close(done)
+				_, err := store.SettleNextCanonicalSweep(context.Background(), c.seed.owner,
+					[]uuid.UUID{c.blockchainID})
+				settled <- err
+			}()
+			waitForLockWaiters(t, c.db, 1, done)
+			if err := rewind.Commit().Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := <-settled; err != nil && !errors.Is(err, ErrNoSweepSettlement) {
+				t.Fatalf("settle after the rewind: %v", err)
+			}
+			if got := c.text(t, `
+				SELECT execution.status || '/' || hold.status || '/' ||
+				       (SELECT count(*) FROM evm_sweep_fee_settlements WHERE evm_sweep_leg_execution_id = execution.id)
+				  FROM evm_sweep_leg_executions AS execution
+				  JOIN evm_sweep_fee_reservations AS hold ON hold.id = execution.fee_reservation_id
+				 WHERE execution.blockchain_id = ?`, c.blockchainID); got != "broadcast/active/0" {
+				t.Fatalf("the %s leg is %s after the rewind, want broadcast/active/0", lane.name, got)
 			}
 		})
 	}
