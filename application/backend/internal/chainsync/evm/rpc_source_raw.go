@@ -31,6 +31,7 @@ type rpcTransaction struct {
 	Type             hexutil.Uint64  `json:"type"`
 	GasPrice         *hexutil.Big    `json:"gasPrice"`
 	ChainID          *hexutil.Big    `json:"chainId"`
+	V                *hexutil.Big    `json:"v"`
 	BlockHash        *common.Hash    `json:"blockHash"`
 	BlockNumber      *hexutil.Big    `json:"blockNumber"`
 	TransactionIndex *hexutil.Uint64 `json:"transactionIndex"`
@@ -52,16 +53,43 @@ func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) 
 	if t.Value == nil {
 		return nodeTransaction{}, fmt.Errorf("transaction %s has no value", t.Hash.Hex())
 	}
+	chainID, err := t.signedChainID()
+	if err != nil {
+		return nodeTransaction{}, err
+	}
 	converted := nodeTransaction{
 		Hash: t.Hash, From: t.From, To: t.To, Value: new(big.Int).Set(t.Value.ToInt()), Input: []byte(t.Input),
+		ChainID: chainID,
 	}
 	if t.GasPrice != nil {
 		converted.GasPrice = new(big.Int).Set(t.GasPrice.ToInt())
 	}
-	if t.ChainID != nil {
-		converted.ChainID = new(big.Int).Set(t.ChainID.ToInt())
-	}
 	return converted, nil
+}
+
+// The chain ID the signature commits to, derived as the typed path derives it.
+func (t rpcTransaction) signedChainID() (*big.Int, error) {
+	switch t.Type {
+	case types.LegacyTxType:
+		// v decides: a node may write chainId 0x0 on an unprotected (v 27/28) transaction.
+		if t.V == nil {
+			return nil, fmt.Errorf("legacy transaction %s reports no v", t.Hash.Hex())
+		}
+		legacy := types.NewTx(&types.LegacyTx{V: t.V.ToInt()})
+		if !legacy.Protected() {
+			return nil, nil
+		}
+		return legacy.ChainId(), nil
+	case types.AccessListTxType, types.DynamicFeeTxType, types.BlobTxType, types.SetCodeTxType:
+		if t.ChainID == nil {
+			return nil, fmt.Errorf("type %d transaction %s reports no chain ID", t.Type, t.Hash.Hex())
+		}
+	}
+	// A type go-ethereum cannot decode is taken at the node's word.
+	if t.ChainID == nil {
+		return nil, nil
+	}
+	return new(big.Int).Set(t.ChainID.ToInt()), nil
 }
 
 func (s *RPCSource) readRawBlock(ctx context.Context, raw RawRPC, position uint64) (blockRead, error) {

@@ -462,7 +462,7 @@ type nodeTransaction struct {
 	Value    *big.Int
 	Input    []byte
 	GasPrice *big.Int // fee fallback when a receipt omits effectiveGasPrice
-	ChainID  *big.Int // nil when the node reports none (unprotected legacy, system transactions)
+	ChainID  *big.Int // what the signature commits to; nil for unprotected legacy and system transactions
 }
 
 func (s *RPCSource) observation(

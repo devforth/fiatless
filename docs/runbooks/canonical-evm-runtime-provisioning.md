@@ -832,6 +832,26 @@ again every cycle and resumes by itself once the node answers. If it lasts,
 confirm with both trace methods against `next_position`, then take steps 2
 and 3 with a node that answers one.
 
+### A scanner stopped on a transaction's chain ID
+
+The checkpoint reads `scanner_stale` with `last_error = read_block_failed`, and
+`task_health.last_error` names a transaction of `next_position`. The scanner
+retries that block every cycle and skips nothing.
+
+- `transaction chain ID <X> differs from configured <id>`: the transaction is
+  signed for another chain, so the node answers for another network. Point the
+  network at a node of the configured chain and restart.
+- `type <N> transaction <hash> reports no chain ID`, or `legacy transaction
+  <hash> reports no v`: the provider drops a field the signature needs. Point
+  the network at another node and restart.
+
+A legacy transaction's chain ID is the one its `v` signs: an unprotected one
+(`v` 27 or 28, keyless deployments among them) has none, whatever `chainId` the
+provider writes on it. rpc.sepolia.ethpandaops.io writes `"chainId":"0x0"`
+there, and before this release that stopped Sepolia at block 11867098 with
+`transaction chain ID 0 differs from configured 11155111`. After upgrading the
+scanner reads such a block at its next cycle; nothing needs doing.
+
 ## 6. Dry-run on a disposable database and testnet
 
 From `application/backend`, run at least:
