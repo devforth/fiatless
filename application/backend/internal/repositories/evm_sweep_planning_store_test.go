@@ -903,3 +903,76 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 		t.Fatalf("fourth session enrolled %d wallets after every skip aged out, want 5", len(got))
 	}
 }
+
+// The runbook's quiet-period cases write no effect and confirm nothing: an accept names the wallet on a payment that
+// confirmed before the skip, the late-event claim promotes an event, a credited gap only posts. The skipped wallet
+// waits out the quiet period in every session, the one Sweep now queues included, and is planned after it.
+func TestABalanceMovedWithNoNewEffectOrConfirmationWaitsOutTheQuietPeriod(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedOutboundAssetFixture(t, db)
+	accepted := newSweepDepositWallet(t, db, fixture)
+	promoted := newSweepDepositWallet(t, db, fixture)
+	var checkpoint models.ChainSyncCheckpoint
+	if err := db.Where("blockchain_id = ? AND stream = ?", fixture.BlockchainID, "live:evm:canonical:v1").
+		Take(&checkpoint).Error; err != nil || checkpoint.LastBlockID == nil {
+		t.Fatalf("load the planning checkpoint: %v", err)
+	}
+	var block models.ChainBlock
+	if err := db.Where("id = ?", checkpoint.LastBlockID).Take(&block).Error; err != nil {
+		t.Fatal(err)
+	}
+	policyID := seedNativeObservationPolicy(t, db, fixture.BlockchainID)
+	// Confirmed before the skip: a stranger's payment naming no wallet yet, and a history read's late event.
+	seedNativeObservationEffect(t, db, fixture, accepted, block, policyID, "2")
+	testutil.MustExec(t, db, `UPDATE chain_effects SET wallet_id = NULL WHERE wallet_id = ?`, accepted.WalletID)
+	seedNativeObservationEffect(t, db, fixture, promoted, block, policyID, "3")
+	lateEvents := `SELECT event_id FROM chain_effects WHERE wallet_id = ?`
+	testutil.MustExec(t, db, `UPDATE chain_events SET status = 'observed', finality = 'provisional'
+		WHERE id IN (`+lateEvents+`)`, promoted.WalletID)
+
+	plan := func(store *evmsweep.Store, label string) map[uuid.UUID]bool {
+		t.Helper()
+		session := newQueuedSweepSessionForAsset(t, db, fixture, fixture.NativeAssetID)
+		lease, err := store.ClaimPlanningForNetworks(context.Background(), label, time.Minute,
+			[]uuid.UUID{fixture.BlockchainID})
+		if err != nil {
+			t.Fatalf("%s: claim: %v", label, err)
+		}
+		if page, err := store.AdvancePlanningPage(context.Background(), *lease, 10); err != nil || !page.Completed {
+			t.Fatalf("%s: page = %+v, %v", label, page, err)
+		}
+		var ids []uuid.UUID
+		if err := db.Model(&models.EVMSweepItem{}).Where("session_id = ?", session.ID).
+			Pluck("deposit_wallet_id", &ids).Error; err != nil {
+			t.Fatal(err)
+		}
+		testutil.MustExec(t, db, `UPDATE evm_sweep_items SET status = 'skipped', skip_reason_code = 'zero_balance',
+			updated_at = clock_timestamp() WHERE session_id = ?`, session.ID)
+		if err := completeSweepSessionRow(db, session.ID); err != nil {
+			t.Fatal(err)
+		}
+		set := map[uuid.UUID]bool{}
+		for _, id := range ids {
+			set[id] = true
+		}
+		return set
+	}
+	store, _ := evmsweep.NewStore(db, sweepPolicySet(t, fixture))
+	if got := plan(store, "first"); !got[accepted.ID] || !got[promoted.ID] {
+		t.Fatalf("premise: the first session enrolled %v, want both wallets", got)
+	}
+	// What resolve-arrival's accept and the late-event claim write.
+	testutil.MustExec(t, db, `UPDATE chain_effects SET wallet_id = ? WHERE wallet_id IS NULL AND address = ?`,
+		accepted.WalletID, *accepted.Address)
+	testutil.MustExec(t, db, `UPDATE chain_events SET status = 'canonical', finality = 'confirmed',
+		updated_at = clock_timestamp() WHERE id IN (`+lateEvents+`)`, promoted.WalletID)
+	if got := plan(store, "second"); got[accepted.ID] || got[promoted.ID] {
+		t.Fatalf("within the quiet period a session enrolled accepted=%v promoted=%v, want neither",
+			got[accepted.ID], got[promoted.ID])
+	}
+	store, _ = evmsweep.NewStore(db, sweepPolicySet(t, fixture), evmsweep.WithBalanceSkipQuietPeriod(time.Millisecond))
+	time.Sleep(5 * time.Millisecond)
+	if got := plan(store, "third"); !got[accepted.ID] || !got[promoted.ID] {
+		t.Fatalf("after the quiet period a session enrolled %v, want both wallets", got)
+	}
+}

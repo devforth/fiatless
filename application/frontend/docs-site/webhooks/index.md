@@ -40,7 +40,7 @@ Delivery is at least once, and order is not guaranteed. Deduplicate on `id`, and
 
 ## Order events
 
-Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](/payments#handle-an-event) has the whole rule.
+Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](/payments#handle-an-event) has the whole rule. A payout's go by `occurred_at` alone: see [Payouts](/payouts#handle-an-event).
 
 - Parse `occurred_at` and compare times, not text. It is UTC to the microsecond with trailing zeros dropped, so `10:00:01.8093Z` is earlier than `10:00:01.809308Z` though its text sorts after.
 - Milliseconds are enough. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to. So changes made together, such as `withdrawal.confirming` and `withdrawal.confirmed`, read in the order they were made.

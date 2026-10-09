@@ -3,12 +3,14 @@ package blockchains
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/apperr"
 	"fiatless/internal/chainsync/provisioning"
@@ -100,5 +102,70 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 	// Other families take reorg cases instead: the Bitcoin depth does not bind them.
 	if err := set(tron, 1); err != nil || head(tron) != "2/1" {
 		t.Fatalf("a Tron count of 1 = %v, policy %s; want version 2 at 1", err, head(tron))
+	}
+}
+
+// Readers select activated_at <= their clock: a host ahead of the database would hide the new policy.
+func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	tron := seedPolicyNetwork(t, db, "tron", "0x2b6653dc", string(models.TronTestnetNile), 19)
+	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, db, testutil.PostgresRuntimeRole)), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := runtime.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	outer := runtime.Begin()
+	defer outer.Rollback()
+	var started time.Time
+	if err := outer.Raw("SELECT CURRENT_TIMESTAMP").Scan(&started).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The process clock moves on; the transaction's database time does not.
+	testutil.MustExec(t, outer, "SELECT pg_sleep(0.05)")
+
+	handler := NewHandler(repositories.NewRepositories(outer), nil, 0)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/blockchains/"+tron.String()+"/confirmation-policy",
+		strings.NewReader(`{"required_confirmation_count":20,"change_reason":"clock test"}`))
+	request.SetPathValue("id", tron.String())
+	recorder := httptest.NewRecorder()
+	if err := handler.SetConfirmationPolicy(recorder, request); err != nil {
+		t.Fatalf("set the policy: %v", err)
+	}
+	if err := outer.Commit().Error; err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	var stamps struct {
+		PolicyActivatedAt time.Time `gorm:"column:policy_activated_at"`
+		PolicyCreatedAt   time.Time `gorm:"column:policy_created_at"`
+		HeadActivatedAt   time.Time `gorm:"column:head_activated_at"`
+		HeadUpdatedAt     time.Time `gorm:"column:head_updated_at"`
+	}
+	if err := db.Raw(`
+		SELECT policy.activated_at AS policy_activated_at, policy.created_at AS policy_created_at,
+		       head.activated_at AS head_activated_at, head.updated_at AS head_updated_at
+		  FROM confirmation_policy_heads AS head
+		  JOIN confirmation_policies AS policy ON policy.id = head.policy_id
+		 WHERE head.blockchain_id = ? AND policy.version = 2`, tron).Scan(&stamps).Error; err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		ActivatedAt time.Time `json:"activated_at"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode the response: %v", err)
+	}
+	for name, at := range map[string]time.Time{
+		"policy activated_at": stamps.PolicyActivatedAt, "policy created_at": stamps.PolicyCreatedAt,
+		"head activated_at": stamps.HeadActivatedAt, "head updated_at": stamps.HeadUpdatedAt,
+		"response activated_at": response.ActivatedAt,
+	} {
+		if !at.Equal(started) {
+			t.Errorf("%s = %s, want the database time %s", name, at.UTC(), started.UTC())
+		}
 	}
 }

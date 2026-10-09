@@ -3,6 +3,7 @@ package testutil
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,55 +13,44 @@ import (
 	"fiatless/internal/webhooks"
 )
 
-// The "type/status" a merchant ends at under payments.md's rule, over each order: oldest first, newest first, each
-// redelivered in full and each followed by the oldest event again. It keeps occurred_at to the millisecond, as a
-// JavaScript Date does.
-func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID string) []string {
-	t.Helper()
-	var rows []struct {
-		ID            uuid.UUID `gorm:"column:id"`
-		EventType     string    `gorm:"column:event_type"`
-		SchemaVersion int       `gorm:"column:schema_version"`
-		OccurredAt    time.Time `gorm:"column:occurred_at"`
-		Payload       string    `gorm:"column:payload"`
+type storedEvent struct {
+	ID               uuid.UUID `gorm:"column:id"`
+	DeduplicationKey string    `gorm:"column:deduplication_key"`
+	EventType        string    `gorm:"column:event_type"`
+	AggregateType    string    `gorm:"column:aggregate_type"`
+	AggregateID      string    `gorm:"column:aggregate_id"`
+	SchemaVersion    int       `gorm:"column:schema_version"`
+	OccurredAt       time.Time `gorm:"column:occurred_at"`
+	Payload          string    `gorm:"column:payload"`
+}
+
+// An event as a merchant reads the delivered body, keeping occurred_at to the millisecond as a JavaScript Date does.
+type delivered struct {
+	Type       string    `json:"type"`
+	OccurredAt time.Time `json:"occurred_at"`
+	Data       struct {
+		Status     string `json:"status"`
+		Generation int64  `json:"canonicality_generation"`
+	} `json:"data"`
+}
+
+func deliveredAs(row storedEvent) (delivered, error) {
+	body, err := webhooks.EnvelopeBody(webhooks.Claim{
+		EventID: row.ID, EventType: row.EventType, AggregateType: row.AggregateType, AggregateID: row.AggregateID,
+		SchemaVersion: row.SchemaVersion, OccurredAt: row.OccurredAt, Payload: []byte(row.Payload),
+	})
+	var event delivered
+	if err == nil {
+		err = json.Unmarshal(body, &event)
 	}
-	if err := db.Raw(`
-		SELECT id, event_type, schema_version, occurred_at, payload::text AS payload
-		  FROM outbox_events WHERE aggregate_type = ? AND aggregate_id = ?
-		 ORDER BY occurred_at, id`, aggregateType, aggregateID).Scan(&rows).Error; err != nil {
-		t.Fatalf("load the %s %s events: %v", aggregateType, aggregateID, err)
-	}
-	if len(rows) == 0 {
-		t.Fatalf("the %s %s has no events", aggregateType, aggregateID)
-	}
-	type delivered struct {
-		Type       string    `json:"type"`
-		OccurredAt time.Time `json:"occurred_at"`
-		Data       struct {
-			Status     string `json:"status"`
-			Generation int64  `json:"canonicality_generation"`
-		} `json:"data"`
-	}
-	oldestFirst := make([]delivered, 0, len(rows))
-	for _, row := range rows {
-		body, err := webhooks.EnvelopeBody(webhooks.Claim{
-			EventID: row.ID, EventType: row.EventType, AggregateType: aggregateType, AggregateID: aggregateID,
-			SchemaVersion: row.SchemaVersion, OccurredAt: row.OccurredAt, Payload: []byte(row.Payload),
-		})
-		var event delivered
-		if err == nil {
-			err = json.Unmarshal(body, &event)
-		}
-		if err != nil {
-			t.Fatalf("read the %s event as delivered: %v", row.EventType, err)
-		}
-		event.OccurredAt = event.OccurredAt.Truncate(time.Millisecond)
-		oldestFirst = append(oldestFirst, event)
-	}
-	newestFirst := make([]delivered, len(oldestFirst))
-	for index, event := range oldestFirst {
-		newestFirst[len(oldestFirst)-1-index] = event
-	}
+	event.OccurredAt = event.OccurredAt.Truncate(time.Millisecond)
+	return event, err
+}
+
+// The "type/status" ends of payments.md's rule (canonicality_generation, then occurred_at; payouts carry no generation,
+// so payouts.md's) over every delivery order, redeliveries included: an order ends at the first it delivers of the
+// events nothing is newer than, so exactly at those.
+func merchantEnds(events []delivered) []string {
 	newer := func(event, last delivered) bool {
 		if event.Data.Generation != last.Data.Generation {
 			return event.Data.Generation > last.Data.Generation
@@ -68,17 +58,16 @@ func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID str
 		return event.OccurredAt.After(last.OccurredAt)
 	}
 	seen := map[string]bool{}
-	for _, order := range [][]delivered{oldestFirst, newestFirst} {
-		redelivered := append(append([]delivered{}, order...), order...)
-		olderAgain := append(append([]delivered{}, order...), oldestFirst[0])
-		for _, deliveries := range [][]delivered{order, redelivered, olderAgain} {
-			last := deliveries[0]
-			for _, event := range deliveries[1:] {
-				if newer(event, last) {
-					last = event
-				}
+	for _, event := range events {
+		newest := true
+		for _, other := range events {
+			if newer(other, event) {
+				newest = false
+				break
 			}
-			seen[last.Type+"/"+last.Data.Status] = true
+		}
+		if newest {
+			seen[event.Type+"/"+event.Data.Status] = true
 		}
 	}
 	states := make([]string, 0, len(seen))
@@ -87,4 +76,118 @@ func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID str
 	}
 	sort.Strings(states)
 	return states
+}
+
+// The "type/status" a millisecond merchant applying payments.md's rule can end at, over every delivery order.
+func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID string) []string {
+	t.Helper()
+	var rows []storedEvent
+	if err := db.Raw(`
+		SELECT id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, occurred_at,
+		       payload::text AS payload
+		  FROM outbox_events WHERE aggregate_type = ? AND aggregate_id = ?`, aggregateType, aggregateID).
+		Scan(&rows).Error; err != nil {
+		t.Fatalf("load the %s %s events: %v", aggregateType, aggregateID, err)
+	}
+	if len(rows) == 0 {
+		t.Fatalf("the %s %s has no events", aggregateType, aggregateID)
+	}
+	events := make([]delivered, 0, len(rows))
+	for _, row := range rows {
+		event, err := deliveredAs(row)
+		if err != nil {
+			t.Fatalf("read the %s event as delivered: %v", row.EventType, err)
+		}
+		events = append(events, event)
+	}
+	return merchantEnds(events)
+}
+
+// Runs after every DB test, over each payout a writer left: payouts.md's rule ends at one event in every delivery
+// order, and at the final status getWithdrawal shows, unless at a reorg_detected whose case ended with no event.
+func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
+	tb.Helper()
+	// A test that leaves an older schema behind has nothing this check reads.
+	var present bool
+	if err := db.Raw(`SELECT to_regclass('public.outbox_events') IS NOT NULL AND
+		to_regclass('public.withdrawals') IS NOT NULL AND EXISTS (
+		    SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.outbound_canonical_reorg_cases')
+		       AND attname = 'superseded_reason_code' AND NOT attisdropped)`).Scan(&present).Error; err != nil {
+		tb.Errorf("payout event check: %v", err)
+		return
+	}
+	if !present {
+		return
+	}
+	var rows []struct {
+		ID               uuid.UUID `gorm:"column:id"`
+		DeduplicationKey string    `gorm:"column:deduplication_key"`
+		EventType        string    `gorm:"column:event_type"`
+		AggregateID      string    `gorm:"column:aggregate_id"`
+		SchemaVersion    int       `gorm:"column:schema_version"`
+		OccurredAt       time.Time `gorm:"column:occurred_at"`
+		Payload          string    `gorm:"column:payload"`
+		Status           string    `gorm:"column:status"`
+		Open             bool      `gorm:"column:open"`
+		Superseded       bool      `gorm:"column:superseded"`
+	}
+	if err := db.Raw(`
+		SELECT event.id, event.deduplication_key, event.event_type, event.aggregate_id, event.schema_version,
+		       event.occurred_at, event.payload::text AS payload, withdrawal.status,
+		       EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg_case
+		                WHERE reorg_case.withdrawal_id = withdrawal.id AND reorg_case.status <> 'resolved') AS open,
+		       EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg_case
+		                WHERE reorg_case.withdrawal_id = withdrawal.id
+		                  AND reorg_case.superseded_reason_code IS NOT NULL) AS superseded
+		  FROM outbox_events AS event
+		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
+		 WHERE event.aggregate_type = 'withdrawal'`).Scan(&rows).Error; err != nil {
+		tb.Errorf("payout event check: %v", err)
+		return
+	}
+	type payout struct {
+		events     []delivered
+		status     string
+		superseded bool
+	}
+	payouts := map[string]*payout{}
+	for _, row := range rows {
+		// The same exemptions as CheckWebhookEvents: a test's own rows and fixture payloads.
+		var data map[string]any
+		if strings.HasPrefix(row.DeduplicationKey, "test:") ||
+			json.Unmarshal([]byte(row.Payload), &data) == nil && data["fixture"] == true {
+			continue
+		}
+		event, err := deliveredAs(storedEvent{
+			ID: row.ID, EventType: row.EventType, AggregateType: "withdrawal", AggregateID: row.AggregateID,
+			SchemaVersion: row.SchemaVersion, OccurredAt: row.OccurredAt, Payload: row.Payload,
+		})
+		if err != nil {
+			tb.Errorf("payout %s: read the %s event as delivered: %v", row.AggregateID, row.EventType, err)
+			continue
+		}
+		found := payouts[row.AggregateID]
+		if found == nil {
+			found = &payout{status: row.Status, superseded: row.Superseded}
+			if row.Open {
+				found.status = "reconciliation_required"
+			}
+			payouts[row.AggregateID] = found
+		}
+		found.events = append(found.events, event)
+	}
+	for id, found := range payouts {
+		ends := merchantEnds(found.events)
+		if len(ends) != 1 {
+			tb.Errorf("payout %s: a millisecond merchant applying payouts.md's rule ends at %v by delivery order",
+				id, ends)
+			continue
+		}
+		end, final := ends[0], found.status == "confirmed" || found.status == "failed"
+		if final && !strings.HasSuffix(end, "/"+found.status) &&
+			!(found.superseded && end == "withdrawal.reorg_detected/reconciliation_required") {
+			tb.Errorf("payout %s: getWithdrawal shows %s, but a merchant applying payouts.md's rule ends at %s",
+				id, found.status, end)
+		}
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
@@ -1177,7 +1178,11 @@ func (s *SQLExternalAPIStore) createQueuedDepositWallet(ctx context.Context, cla
 			return err
 		}
 
-		now := time.Now().UTC().Truncate(time.Microsecond)
+		// Database time: a host clock ahead would drag the address's later events to it.
+		now, err := dbclock.Transaction(tx)
+		if err != nil {
+			return err
+		}
 		resourceID := uuid.New()
 		wallet := models.DepositWallet{
 			ID:                   resourceID,
@@ -1306,7 +1311,11 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 
-		now := time.Now().UTC().Truncate(time.Microsecond)
+		// Database time: withdrawal.queued takes updated_at, and the payout's later events read after it.
+		now, err := dbclock.Transaction(tx)
+		if err != nil {
+			return err
+		}
 		resourceID := uuid.New()
 		canonicalAmount := params.Amount.String()
 		withdrawal := models.Withdrawal{

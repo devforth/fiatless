@@ -45,7 +45,7 @@ func NewRestrictedTransportWithOptions(options RestrictedTransportOptions) *http
 		dialContext = dialer.DialContext
 	}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := NewTransport()
 	transport.Proxy = nil
 	transport.Dial = nil
 	transport.DialContext = restrictedDialContext(resolver, dialContext, options.AllowPrivate)

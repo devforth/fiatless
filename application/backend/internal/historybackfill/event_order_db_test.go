@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	"fiatless/internal/walletallocation"
 
@@ -81,6 +82,34 @@ func TestAStreamCompletingBesideAnUnrepairedOneEndsAtTheWalletsFailureInEveryDel
 	want := []string{"wallet.history_sync.failed/failed"}
 	if got := testutil.MerchantEndStates(t, fixture.db, "deposit_wallet", walletID.String()); !slices.Equal(got, want) {
 		t.Fatalf("a merchant applying the docs' rule ends at %v, want only %v", got, want)
+	}
+}
+
+// customer-addresses.md: a history event reports one read. A stream completing after its sibling failed the address's
+// history announces only itself, so the newest event says completed while getWallet says failed.
+func TestAStreamCompletingAfterItsSiblingFailedLeavesTheHistoryStatusToGetWallet(t *testing.T) {
+	fixture := newEnrollmentFixture(t)
+	walletID, store, nativeJob, tokenJob := claimBothStreams(t, fixture)
+	ctx := context.Background()
+	if err := store.Fail(ctx, *nativeJob, historybackfill.SafeError{
+		Code: "history_backfill_provider_unavailable", PublicMessage: "Wallet history synchronization failed.",
+	}); err != nil {
+		t.Fatalf("fail the native stream: %v", err)
+	}
+	if err := store.Complete(ctx, *tokenJob); err != nil {
+		t.Fatalf("complete the token stream: %v", err)
+	}
+	want := []string{"wallet.history_sync.stream_completed/completed"}
+	if got := testutil.MerchantEndStates(t, fixture.db, "deposit_wallet", walletID.String()); !slices.Equal(got, want) {
+		t.Fatalf("the newest wallet event is %v, want only the token read's %v", got, want)
+	}
+	api, err := repositories.NewSQLExternalAPIStore(fixture.db, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wallet, err := api.GetDepositWallet(ctx, walletID)
+	if err != nil || wallet.HistorySyncStatus != models.DepositHistorySyncStatusFailed {
+		t.Fatalf("getWallet's history status = %+v, %v; want failed", wallet, err)
 	}
 }
 

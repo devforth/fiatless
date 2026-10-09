@@ -29,7 +29,7 @@ type Client struct {
 	http    *http.Client
 }
 
-// baseURL "" means the public mainnet endpoint; rps <= 0 disables limiting; a nil base uses http.DefaultTransport.
+// baseURL "" means the public mainnet endpoint; rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
 func NewClient(baseURL string, rps float64, base http.RoundTripper) *Client {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultBaseURL

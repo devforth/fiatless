@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"fiatless/pkg/httpclient"
 )
 
 const maxCatalogResponseBytes = 32 << 20
@@ -64,7 +66,7 @@ func (p *ChainIDNetworkProvider) GetAvailableChains(ctx context.Context) ([]EVMC
 		return nil, err
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Transport: httpclient.DefaultTransport}).Do(req)
 	if err != nil {
 		return nil, err
 	}

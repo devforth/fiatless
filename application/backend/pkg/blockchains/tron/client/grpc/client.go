@@ -45,7 +45,8 @@ func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*Tr
 	}
 	interceptors = append(interceptors, rateLimiter.UnaryClientInterceptor())
 
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(creds), grpc.WithChainUnaryInterceptor(interceptors...))
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(creds), grpcclient.Keepalive,
+		grpc.WithChainUnaryInterceptor(interceptors...))
 	if err != nil {
 		return nil, err
 	}

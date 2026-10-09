@@ -61,6 +61,17 @@ Each status sends its event at most once per payout, except after a reorg as des
 |---|---|
 | `withdrawal.confirmed` | The payout arrived. |
 | `withdrawal.failed` | Final: the amount did not leave. Read `failure_code`, then create a new payout to try again. |
-| `withdrawal.attempts_exhausted` | Sent instead of `withdrawal.failed` when retries ran out before anything was sent. |
+| `withdrawal.attempts_exhausted` | Sent instead of `withdrawal.failed` when retries ran out and nothing the payout sent reached the chain. |
 
-After a reorg, `getWithdrawal` shows `reconciliation_required` until the payout settles again. Where its transaction lands again with the other outcome, the payout takes it: a confirmed payout sends `withdrawal.failed`, and a failed one sends `withdrawal.confirmed`, even if it sent that event before. [Payout events](/webhooks/events/withdrawal) lists every `withdrawal.*` event.
+After a reorg, `getWithdrawal` shows `reconciliation_required` until the payout's reorg case ends: its transaction confirms again, the send is proven absent, or an operator closes the case. Where its transaction lands again with the other outcome, the payout takes it: a confirmed payout sends `withdrawal.failed`, and a failed one sends `withdrawal.confirmed`, even if it sent that event before. [Payout events](/webhooks/events/withdrawal) lists every `withdrawal.*` event.
+
+## Handle an event
+
+Store each event once by its `id`. Events can arrive twice, late and out of order, so apply a payout's events by `occurred_at` alone, never by arrival: skip an event unless its `occurred_at` is later than that of the last event you applied for the payout. Payout events carry no `canonicality_generation`, and `generation` in the reorg events counts reorganisations, so never order by it. Compare `occurred_at` as a time, as [Order events](/webhooks/#order-events) explains: applied this way, every delivery order, repeats included, ends at the payout's newest event, apart from the ties that section names.
+
+The `status` of the last event you applied is the payout's status as that event left it. Some moves send no event, so `getWithdrawal` can show another:
+
+- A retry returns the payout to `queued` with no event, except the EVM signing retry above, and a status the payout reaches again sends none.
+- A reorg case that ends because the send is proven absent, or because an operator closed it, sends none. The payout shows its own status again, and a settled one keeps the status it settled with.
+
+So once `getWithdrawal` shows `confirmed` or `failed`, the payout's newest event says the same, unless that event is `withdrawal.reorg_detected`. While the last event you applied is `withdrawal.reorg_detected`, read `getWithdrawal`.

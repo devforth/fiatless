@@ -134,6 +134,92 @@ func TestEnableRefusesAnAssetNobodyAdmitted(t *testing.T) {
 	}
 }
 
+// No way back for an asset quarantined by hand: admitting it again changes nothing and enable-asset still refuses it.
+func TestAdmittingAQuarantinedAssetAgainLeavesItQuarantined(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, coinCode := tronNetwork(t, db)
+	ctx := context.Background()
+	request := AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
+		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Operator: "listing@example.com", Reason: "merchant requested USDT",
+	}
+	admitted, err := AdmitAsset(ctx, db, request)
+	if err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	testutil.MustExec(t, db, `UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'operator_hold'
+		WHERE chain_asset_id = ?`, admitted.ChainAssetID)
+	again, err := AdmitAsset(ctx, db, request)
+	if err != nil || !again.AlreadyAdmitted || again.Revision != admitted.Revision {
+		t.Fatalf("admitting the quarantined asset again = %+v, %v; want already admitted at revision %d",
+			again, err, admitted.Revision)
+	}
+	var state string
+	if err := db.Raw(`SELECT state FROM chain_asset_states WHERE chain_asset_id = ?`, admitted.ChainAssetID).
+		Row().Scan(&state); err != nil || state != "quarantined" {
+		t.Fatalf("after admitting it again the asset is %q (%v), want quarantined", state, err)
+	}
+	_, err = EnableAsset(ctx, db, EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Deposit: true,
+		Operator: "listing@example.com", Reason: "back in service", VerificationSource: "tronscan",
+	})
+	if !errors.Is(err, ErrAssetNotPending) || !strings.Contains(err.Error(), "is quarantined") ||
+		strings.Contains(err.Error(), "re-admit") {
+		t.Fatalf("enable-asset on the quarantined asset: %v, want ErrAssetNotPending naming its state and no "+
+			"re-admission", err)
+	}
+}
+
+// The deposit door turns on deposits only, and only of an active asset: enable-asset activates a pending one.
+func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, coinCode := tronNetwork(t, db)
+	ctx := context.Background()
+	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
+		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Operator: "listing@example.com", Reason: "merchant requested USDT",
+	})
+	if err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	door := func(id uuid.UUID) (result EnableAssetDepositResult, err error) {
+		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			result, err = EnableAssetDeposit(ctx, runtime, EnableAssetDepositRequest{
+				ChainAssetID: id, Operator: "ops@example.com", Reason: "the merchant takes USDT",
+			})
+		})
+		return result, err
+	}
+	if _, err := door(admitted.ChainAssetID); !errors.Is(err, ErrAssetNotActive) ||
+		!strings.Contains(err.Error(), "is pending_validation") {
+		t.Fatalf("the door on a pending asset: %v, want ErrAssetNotActive naming its state", err)
+	}
+	if _, err := door(uuid.New()); !errors.Is(err, ErrAssetNotAdmitted) {
+		t.Fatalf("the door on an unknown asset: %v, want ErrAssetNotAdmitted", err)
+	}
+
+	// Payouts alone, as enable-asset -withdraw leaves a token.
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Withdraw: true,
+		Operator: "listing@example.com", Reason: "payouts first", VerificationSource: "tronscan",
+	}); err != nil {
+		t.Fatalf("enable for payouts: %v", err)
+	}
+	result, err := door(admitted.ChainAssetID)
+	if err != nil || !result.Enabled || result.BlockchainID != blockchainID || result.AuditEventID == uuid.Nil {
+		t.Fatalf("the door on an active asset with deposits off = %+v, %v", result, err)
+	}
+	var state string
+	if err := db.Raw(`SELECT state || ' deposit=' || deposit_enabled || ' withdraw=' || withdraw_enabled ||
+	                         ' sweep=' || sweep_enabled
+	                    FROM chain_asset_states WHERE chain_asset_id = ?`, admitted.ChainAssetID).
+		Row().Scan(&state); err != nil || state != "active deposit=true withdraw=true sweep=false" {
+		t.Fatalf("after the door the asset is %q (%v), want deposits on and nothing else changed", state, err)
+	}
+}
+
 func TestEnableRefusesWithoutAVerifiableChain(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := tronNetwork(t, db)

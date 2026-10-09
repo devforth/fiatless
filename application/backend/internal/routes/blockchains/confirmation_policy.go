@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/apperr"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	"fiatless/pkg/utils"
 
@@ -103,7 +104,11 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			return err
 		}
 
-		now := time.Now().UTC()
+		// Database time: readers select activated_at <= their clock.
+		now, err := dbclock.Transaction(tx)
+		if err != nil {
+			return apperr.E(apperr.Internal, "could not read the database clock", err)
+		}
 		version := current.Version + 1
 		policyID := provisioning.ConfirmationPolicyID(blockchainID, version)
 		policy := models.ConfirmationPolicy{

@@ -304,6 +304,27 @@ lease records a heartbeat, not a clean cycle (see **Before anything else**),
 so a node that fails whichever replica holds the lease still adds one failure
 per held cycle.
 
+**Every node call times out while the node answers from elsewhere.** Several
+lanes fail together on timeouts (EVM `ethereum restricted RPC request failed`,
+Tron `DeadlineExceeded` or `keepalive ping failed`, rates `rate provider:
+unavailable`), while the same URL answers at once from the host. The
+connections the api already holds went silent under it: a VPN or route change
+on the host, or a NAT or a provider's load balancer that dropped its state.
+This heals by itself. A connection over HTTPS (HTTP/2) or to a Tron gRPC node
+is pinged once a call or an idle HTTPS connection has heard nothing for 15 s,
+and closed when the ping goes 10 s unanswered, so at most 25 s after the last
+answer the next call opens a fresh connection. A plain HTTP/1.1 connection is
+closed by the call that timed out, so it costs that call's own timeout. The
+lanes pass again on their next cycle. If calls still time out a minute after
+the change, fresh connections fail too: compare a request to an HTTP node from
+inside the api container (`docker compose exec api wget -q -O- <node URL>`; any
+HTTP status, even an error, shows the path works) with one from the host. Only
+the container failing: recreate it (`up -d --force-recreate api`, as
+[production-deploy-and-rollback.md](production-deploy-and-rollback.md) starts
+it). Both failing: fix the host's network; no restart helps. A BSC stream the
+stall left past its node's state window (about 56 s on the testnet data seed)
+waits on `evm_node_state_unavailable`: see **ScannerBehindHead**.
+
 One failure per start is expected and is not a lane doing no work. On a Tron
 node without balance history (java-tron without
 `storage.balance.history.lookup = true`; see README.md's `TRON_NODE_ADDRESS`),
@@ -977,7 +998,9 @@ of ending the case itself. The lane sets that transaction aside for the cycle,
 even when the database refuses it only at commit, and confirms the network's
 other transactions meanwhile. The door first re-debits what the reorg reversed,
 so the payout keeps the status and the charges it settled with, then thaws the
-network. The chain now disagrees with that payout, so reconcile it by hand
+network. No event tells the merchant: the payout's newest event stays
+`withdrawal.reorg_detected`, and `getWithdrawal` shows the status it kept. The
+chain now disagrees with that payout, so reconcile it by hand
 before you close the incident: a payout that stays confirmed never reached the
 customer, and one that stays failed did, although the ledger still counts its
 amount as the project's.
@@ -1275,10 +1298,17 @@ address, the confirmation of one, or a reorg that takes back a confirmed one or
 confirms it again. A deposit seen while it was still confirming leaves its
 wallet skipped on the confirmed balance; the first session after the deposit
 confirms plans the wallet. With none of these, the wallet is planned again an
-hour after the skip, which is also how a node's wrong zero heals. **Sweep now**
-(`POST /api/v1/sweeps/sessions`) runs the same tick under the same rule: it
-plans a wallet whose deposit has confirmed, and leaves one nothing has moved
-since its skip, such as a wallet with a credited deposit gap, to its hour.
+hour after the skip, which is also how a node's wrong zero heals. Three moves
+of the balance show none of these, so their wallet waits up to an hour after
+its last skip and is planned then: a credited deposit gap
+(**DepositGapsOpen**), an accepted arrival of an asset the address had already
+requested whose payments confirmed before that skip
+(**UnrequestedArrivalsOpen**), and a token payment that a history read added to
+a transaction already confirmed (on Tron, a TRC-20 transfer in a transaction
+the TRX read stored first), which the confirmation worker confirms later.
+**Sweep now** (`POST /api/v1/sweeps/sessions`) runs the same tick under the
+same rule: it plans a wallet whose deposit has confirmed, and leaves these
+three to their hour.
 
 A token sweep from an address holding too little of the native asset for its
 fee runs in two legs: the treasury sends the shortfall (the gas top-up), then
@@ -1704,9 +1734,11 @@ fee, a leftover swept back, a payout to it) are left as they were: the accept
 neither credits them nor adds them to the customer's `/transactions?wallet_id=`
 or `?source=deposit`, and the decision's amount is the payments alone.
 From the next session the address's sweeps take it like any requested asset,
-once its history is `completed`. Accepting credits every confirmed payment of
-that asset there, including what was dismissed before, so its amount can be
-more than the one you passed. A payment still confirming, or one the scanner
+once its history is `completed`; on an asset the address had already
+requested, up to an hour after its last skip (see
+**ConsolidationSessionsNotDraining**). Accepting credits every confirmed
+payment of that asset there, including what was dismissed before, so its
+amount can be more than the one you passed. A payment still confirming, or one the scanner
 wrote while you accepted, names no wallet and opens a new incident when it
 confirms: accept that one too. On an address this install did not allocate,
 check the chain first: an earlier owner may have spent some of it.
@@ -1718,7 +1750,9 @@ payments it saw, one by one (`unrequested_arrival_dismissals`): if a reorg
 takes one, it stops counting, so it never hides money that arrives later; if
 the chain includes that same payment again, it is still dismissed (one the
 scanner re-reads as different events opens a new incident instead). To return
-money to its sender, accept it and pay it out.
+money to its sender, accept it instead and pay it out: a dismissed incident
+cannot be accepted, and its money is credited only when you accept a later
+arrival of that asset there.
 
 Both record your name and reason on the incident and in `audit_events`
 (`unrequested_arrival.accepted` or `.dismissed`, with the amount you passed as
@@ -1726,8 +1760,18 @@ Both record your name and reason on the incident and in `audit_events`
 with `arrival_not_open` once the incident is decided or resolved; when nothing
 undecided is left at the address (a reorg took it), it closes the incident as
 `resolved` and the alert clears. It refuses `asset_not_depositable` for an
-asset not enabled for deposits: enable it (`enable-asset -deposit`) or dismiss
-the arrival.
+asset whose deposits are off, as a token enabled with `-withdraw` alone is.
+`enable-asset` refuses an asset that is already active, so turn its deposits on
+with the door below, then accept again; or dismiss the arrival. Deposits on
+also let merchants request the asset for new addresses.
+
+```
+fiatless enable-asset-deposit -asset <chain asset id> -operator <name> -reason <text>
+```
+
+It records your name and reason in `audit_events` (`chain_asset.enable_deposit`)
+and changes nothing else; a repeat says deposits are already on and writes
+nothing. It refuses an asset that is not active.
 
 ### OutboxNotDraining
 

@@ -179,8 +179,9 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 				UPDATE unrequested_arrival_incidents SET status = 'resolved', closed_at = clock_timestamp()
 				 WHERE id = ? AND status = 'open'`, request.IncidentID).Error
 		case request.Outcome == ArrivalAccept && !current.Requested && !current.Depositable:
-			return &UnrequestedArrivalRefusal{Code: ArrivalNotDepositable, Message: "the asset is not active for " +
-				"deposits on this network; enable it for deposits first, or dismiss the arrival"}
+			return &UnrequestedArrivalRefusal{Code: ArrivalNotDepositable, Message: "the asset takes no deposits on " +
+				"this network; turn an active asset's deposits on with enable-asset-deposit first, or dismiss " +
+				"the arrival"}
 		}
 		// An acceptance credits everything that arrived; a dismissal covers what is undecided.
 		var decision arrivalDecision

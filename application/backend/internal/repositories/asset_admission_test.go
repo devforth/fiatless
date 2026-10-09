@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -416,6 +417,121 @@ func TestAdmissionRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 	}
 	if got := fixture.checkpointRevision(t, checkpoint); got != 1 {
 		t.Fatalf("checkpoint revision = %d, want 1 unchanged", got)
+	}
+}
+
+// A pool logged in as the runtime role, the only role the binary connects as.
+func runtimeRoleDB(t *testing.T, db *gorm.DB) *gorm.DB {
+	t.Helper()
+	runtime, err := gorm.Open(postgres.Open(
+		testutil.PostgresRoleDSN(t, db, testutil.PostgresRuntimeRole)), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := runtime.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	return runtime
+}
+
+// As the console and the CLI do: on the runtime role, which alone can see its own waits in pg_stat_activity.
+func (f admissionFixture) admitConcurrently(t *testing.T, contract string) (<-chan error, *gorm.DB) {
+	t.Helper()
+	runtime := runtimeRoleDB(t, f.db)
+	asset, err := assets.NewEVMERC20(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitted := make(chan error, 1)
+	go func() {
+		_, err := provisioning.AdmitCanonicalAsset(context.Background(), runtime, provisioning.AdmitAsset{
+			BlockchainID: f.blockchainID, Asset: asset,
+			AmountModel: ledger.AmountModelAtomicInteger, Decimals: 6,
+			CoinID: f.coinID, Owner: "admission-test",
+		}, admissionERC20Binding())
+		admitted <- err
+	}()
+	return admitted, runtime
+}
+
+// A scanner tick commits a block holding its checkpoint row, and the block's foreign key key-shares the network row.
+func TestAnAdmissionNeverMakesTheScannerWait(t *testing.T) {
+	fixture := newAdmissionFixture(t)
+	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
+	testutil.MustExec(t, fixture.db, `
+		UPDATE chain_sync_checkpoints
+		   SET lease_owner = 'scanner', lease_acquired_at = now(),
+		       lease_expires_at = now() + interval '5 minutes'
+		 WHERE id = ?`, checkpoint)
+
+	tick := fixture.db.Begin()
+	defer tick.Rollback()
+	testutil.MustExec(t, tick, `SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR UPDATE`, checkpoint)
+
+	admitted, runtime := fixture.admitConcurrently(t, "0xbbbb000000000000000000000000000000000000")
+	waitForSweepReservationLockWait(t, runtime, "lease_expires_at, halted_at")
+
+	// Under deadlock_timeout: a block that waits here is the deadlock forming.
+	testutil.MustExec(t, tick, `SET LOCAL lock_timeout = '200ms'`)
+	if err := tick.Exec(`
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, finality, created_at, updated_at
+		) VALUES (?, ?, 101, ?, ?, now(), 'canonical', 'provisional', now(), now())
+	`, uuid.New(), fixture.blockchainID, "0x"+strings.Repeat("c", 64), "0x"+strings.Repeat("a", 64)).
+		Error; err != nil {
+		t.Fatalf("the scanner's block waited on the admission's network lock: %v", err)
+	}
+	testutil.MustExec(t, tick, `
+		UPDATE chain_sync_checkpoints
+		   SET lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
+		 WHERE id = ?`, checkpoint)
+	if err := tick.Commit().Error; err != nil {
+		t.Fatalf("commit the scanner tick: %v", err)
+	}
+
+	if err := <-admitted; err != nil {
+		t.Fatalf("admission beside a scanner tick: %v", err)
+	}
+	if got := fixture.checkpointRevision(t, checkpoint); got != 2 {
+		t.Fatalf("checkpoint revision = %d, want 2", got)
+	}
+}
+
+// A wallet activation share-locks its assets' states and then locks the checkpoint: the reverse of adoption.
+func TestAnAdmissionThatLosesADeadlockRunsAgain(t *testing.T) {
+	fixture := newAdmissionFixture(t)
+	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
+
+	activation := fixture.db.Begin()
+	defer activation.Rollback()
+	testutil.MustExec(t, activation, `
+		SELECT 1 FROM chain_asset_states WHERE blockchain_id = ? FOR SHARE`, fixture.blockchainID)
+
+	admitted, runtime := fixture.admitConcurrently(t, "0xcccc000000000000000000000000000000000000")
+	waitForSweepReservationLockWait(t, runtime, "UPDATE chain_asset_states")
+	// Granted once the deadlock detector has rolled the admission back.
+	testutil.MustExec(t, activation, `SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR UPDATE`, checkpoint)
+	if err := activation.Commit().Error; err != nil {
+		t.Fatalf("commit the wallet activation: %v", err)
+	}
+
+	if err := <-admitted; err != nil {
+		t.Fatalf("an admission that lost a deadlock: %v", err)
+	}
+	if got := fixture.checkpointRevision(t, checkpoint); got != 2 {
+		t.Fatalf("checkpoint revision = %d, want 2", got)
+	}
+	var revisions int64
+	if err := fixture.db.Raw(`
+		SELECT count(*) FROM asset_allowlist_revisions WHERE blockchain_id = ?
+	`, fixture.blockchainID).Scan(&revisions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if revisions != 2 {
+		t.Fatalf("revisions = %d, want the seeded one and one admission", revisions)
 	}
 }
 

@@ -18,12 +18,15 @@ import (
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
-const maximumAllowlistAssets = 512
+const (
+	maximumAllowlistAssets   = 512
+	maximumAdmissionAttempts = 3
+)
 
 var (
 	ErrAssetAlreadyAdmitted = errors.New("asset is already in the live allowlist")
@@ -73,7 +76,7 @@ func AdmitCanonicalAsset(
 	}
 
 	var result AdmissionResult
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	admit := func(tx *gorm.DB) error {
 		// Transaction start, not wall clock: readers select activated_at <= CURRENT_TIMESTAMP.
 		now, err := dbclock.Transaction(tx)
 		if err != nil {
@@ -188,11 +191,23 @@ func AdmitCanonicalAsset(
 			ActivatedAt: activateAt.UTC(), Adoption: adoption,
 		}
 		return nil
-	})
+	}
+	// Lanes lock asset states and checkpoints in either order; a lost deadlock rolled back everything.
+	for attempt := 1; ; attempt++ {
+		err = db.WithContext(ctx).Transaction(admit)
+		if err == nil || attempt == maximumAdmissionAttempts || !lostLockRace(err) {
+			break
+		}
+	}
 	if err != nil {
 		return AdmissionResult{}, err
 	}
 	return result, nil
+}
+
+func lostLockRace(err error) bool {
+	var database *pgconn.PgError
+	return errors.As(err, &database) && (database.Code == "40P01" || database.Code == "40001")
 }
 
 // Must mirror the runtime loader exactly: it uses DisallowUnknownFields.
@@ -335,12 +350,12 @@ func admittedDecimals(asset AdmitAsset) *int {
 	return &decimals
 }
 
+// NO KEY UPDATE: serializes admissions without blocking a foreign key check on the network row.
 func lockAdmissionNetwork(tx *gorm.DB, blockchainID uuid.UUID) error {
 	var locked struct {
 		ID uuid.UUID `gorm:"column:id"`
 	}
-	result := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Raw(`SELECT id FROM blockchains WHERE id = ? FOR UPDATE`, blockchainID).
+	result := tx.Raw(`SELECT id FROM blockchains WHERE id = ? FOR NO KEY UPDATE`, blockchainID).
 		Scan(&locked)
 	if result.Error != nil {
 		return fmt.Errorf("lock network for admission: %w", result.Error)

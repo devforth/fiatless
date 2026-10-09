@@ -303,7 +303,7 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		if current.State != string(models.ChainAssetStatePendingValidation) &&
 			current.State != "pending_backfill" {
 			return fmt.Errorf(
-				"asset %s is %s; %w (a quarantined or rejected asset must be re-admitted)",
+				"asset %s is %s; %w (no command returns a quarantined or rejected asset to pending)",
 				request.ChainAssetID, current.State, ErrAssetNotPending)
 		}
 
@@ -370,6 +370,76 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 }
 
 var ErrAssetNotActive = errors.New("asset is not active")
+
+type EnableAssetDepositRequest struct {
+	ChainAssetID uuid.UUID
+	Operator     string
+	Reason       string
+}
+
+type EnableAssetDepositResult struct {
+	ChainAssetID uuid.UUID
+	BlockchainID uuid.UUID
+	// False when deposits were already on: nothing was written.
+	Enabled      bool
+	AuditEventID uuid.UUID
+}
+
+// Turns deposits on for an active asset whose deposits are off; enable-asset grants them only on activation.
+func EnableAssetDeposit(
+	ctx context.Context, db *gorm.DB, request EnableAssetDepositRequest,
+) (EnableAssetDepositResult, error) {
+	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	if db == nil || ctx == nil || request.ChainAssetID == uuid.Nil || operator == "" || reason == "" {
+		return EnableAssetDepositResult{}, errors.New(
+			"enable asset deposit requires a chain asset id, an operator and a reason")
+	}
+	result := EnableAssetDepositResult{ChainAssetID: request.ChainAssetID}
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current struct {
+			BlockchainID   uuid.UUID `gorm:"column:blockchain_id"`
+			State          string    `gorm:"column:state"`
+			DepositEnabled bool      `gorm:"column:deposit_enabled"`
+		}
+		found := tx.Raw(`
+			SELECT blockchain_id, state, deposit_enabled FROM chain_asset_states
+			 WHERE chain_asset_id = ? FOR UPDATE`, request.ChainAssetID).Scan(&current)
+		if found.Error != nil {
+			return fmt.Errorf("load asset state: %w", found.Error)
+		}
+		if found.RowsAffected != 1 {
+			return fmt.Errorf("%w: %s", ErrAssetNotAdmitted, request.ChainAssetID)
+		}
+		result.BlockchainID = current.BlockchainID
+		if current.State != string(models.ChainAssetStateActive) {
+			return fmt.Errorf("%w: %s is %s", ErrAssetNotActive, request.ChainAssetID, current.State)
+		}
+		if current.DepositEnabled {
+			return nil
+		}
+		if err := tx.Exec(`
+			UPDATE chain_asset_states SET deposit_enabled = TRUE, updated_at = clock_timestamp()
+			 WHERE chain_asset_id = ?`, request.ChainAssetID).Error; err != nil {
+			return fmt.Errorf("turn deposits on: %w", err)
+		}
+		auditID, err := recordAuditTx(tx, auditEntry{
+			Operator: operator, Action: "chain_asset.enable_deposit",
+			TargetType: "chain_asset", TargetID: request.ChainAssetID.String(),
+			Before:   map[string]any{"deposit_enabled": false},
+			After:    map[string]any{"deposit_enabled": true},
+			Metadata: map[string]any{"reason": reason, "blockchain_id": current.BlockchainID.String()},
+		})
+		if err != nil {
+			return err
+		}
+		result.Enabled, result.AuditEventID = true, auditID
+		return nil
+	})
+	if err != nil {
+		return EnableAssetDepositResult{}, err
+	}
+	return result, nil
+}
 
 // Nothing is verified against a chain nobody has read.
 func verificationPoint(tx *gorm.DB, blockchainID uuid.UUID) (int64, string, error) {

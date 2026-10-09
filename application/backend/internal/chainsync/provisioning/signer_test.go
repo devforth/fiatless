@@ -5,8 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/provisioning"
@@ -212,6 +214,57 @@ func TestAnInvalidBindingIsRefusedBeforeItReachesTheSchema(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "signer binding") {
 			t.Fatalf("%s refused with %q, which does not name the binding", name, err)
+		}
+	}
+}
+
+// Readers select activated_at <= their clock: a host ahead of the database would leave a new network inactive.
+func TestProvisioningActivatesOnTheDatabaseClock(t *testing.T) {
+	db, blockchainID := networkFixture(t)
+	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, db, testutil.PostgresRuntimeRole)), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := runtime.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	outer := runtime.Begin()
+	defer outer.Rollback()
+	var started time.Time
+	if err := outer.Raw("SELECT CURRENT_TIMESTAMP").Scan(&started).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The process clock moves on; the transaction's database time does not.
+	testutil.MustExec(t, outer, "SELECT pg_sleep(0.05)")
+	if err := provisioning.Seed(context.Background(), outer,
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)}, "test-owner"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := outer.Commit().Error; err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	var stamps []struct {
+		Name string    `gorm:"column:name"`
+		At   time.Time `gorm:"column:at"`
+	}
+	if err := db.Raw(`
+		SELECT 'runtime identity' AS name, activated_at AS at FROM chain_runtime_identities WHERE blockchain_id = @id
+		UNION ALL SELECT 'allowlist revision', activated_at FROM asset_allowlist_revisions WHERE blockchain_id = @id
+		UNION ALL SELECT 'confirmation policy', activated_at FROM confirmation_policies WHERE blockchain_id = @id
+		UNION ALL SELECT 'policy head', activated_at FROM confirmation_policy_heads WHERE blockchain_id = @id
+		UNION ALL SELECT 'signer binding', activated_at FROM chain_signer_bindings WHERE blockchain_id = @id
+	`, map[string]any{"id": blockchainID}).Scan(&stamps).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(stamps) != 5 {
+		t.Fatalf("read %d activations, want 5: %+v", len(stamps), stamps)
+	}
+	for _, stamp := range stamps {
+		if !stamp.At.Equal(started) {
+			t.Errorf("%s activated_at = %s, want the database time %s", stamp.Name, stamp.At.UTC(), started.UTC())
 		}
 	}
 }

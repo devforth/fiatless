@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"fiatless/pkg/httpclient"
 )
 
 // Not pkg/blockchains/bitcoin/client: this one honours ctx, so a cancelled scan stops before its
@@ -48,11 +50,7 @@ func NewNodeClient(config NodeConfig) (*NodeClient, error) {
 	if timeout <= 0 {
 		timeout = defaultNodeTimeout
 	}
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("http.DefaultTransport is not an *http.Transport")
-	}
-	transport = transport.Clone()
+	transport := httpclient.NewTransport()
 	transport.IdleConnTimeout = idleConnTimeout
 	return &NodeClient{
 		endpoint: endpoint, username: config.Username, password: config.Password,

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/pkg/httpclient"
+
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
 	"golang.org/x/time/rate"
@@ -25,7 +27,7 @@ const requestTimeout = 5 * time.Minute
 func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 	httpClient := &http.Client{
 		Timeout:   requestTimeout,
-		Transport: &boundedTransport{next: http.DefaultTransport},
+		Transport: &boundedTransport{next: httpclient.DefaultTransport},
 	}
 	client := jsonrpc.NewClientWithOpts(endpoint, &jsonrpc.RPCClientOpts{HTTPClient: httpClient})
 	guarded := &guardedRPC{client: client}

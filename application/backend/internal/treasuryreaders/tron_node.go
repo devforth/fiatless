@@ -47,7 +47,7 @@ func DialTronSolidity(
 				opts...)
 		})
 	}
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(creds),
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(creds), grpcclient.Keepalive,
 		grpc.WithChainUnaryInterceptor(interceptors...))
 	if err != nil {
 		return nil, fmt.Errorf("dial the Tron solidity node: %w", err)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
@@ -119,7 +120,11 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	// Database time: readers select activated_at <= their clock.
+	now, err := dbclock.Transaction(tx)
+	if err != nil {
+		return fmt.Errorf("read database time for provisioning: %w", err)
+	}
 
 	if err := createIfAbsent(tx, &models.ChainRuntimeIdentity{}, "blockchain_id = ?", network.BlockchainID,
 		&models.ChainRuntimeIdentity{

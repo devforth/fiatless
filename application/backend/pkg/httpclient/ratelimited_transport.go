@@ -18,10 +18,10 @@ type RateLimitedTransport struct {
 	background sync.Mutex
 }
 
-// rps <= 0 disables limiting; a nil base uses http.DefaultTransport.
+// rps <= 0 disables limiting; a nil base uses DefaultTransport.
 func NewRateLimitedTransport(rps float64, base http.RoundTripper) *RateLimitedTransport {
 	if base == nil {
-		base = http.DefaultTransport
+		base = DefaultTransport
 	}
 
 	rt := &RateLimitedTransport{

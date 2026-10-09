@@ -1,6 +1,7 @@
 package confirmationworker_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,11 +106,12 @@ func TestAnEVMPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 		succeeded bool
 		charged   string
 		after     string
+		end       string
 	}{
 		{"succeeded, then reverted", true, "0.000021",
-			"failed/protocol_execution_failed cases=1/1 frozen=0 confirmed=1 failed=1"},
+			"failed/protocol_execution_failed cases=1/1 frozen=0 confirmed=1 failed=1", "withdrawal.failed/failed"},
 		{"reverted, then succeeded", false, "2.500021",
-			"confirmed/- cases=1/1 frozen=0 confirmed=1 failed=1"},
+			"confirmed/- cases=1/1 frozen=0 confirmed=1 failed=1", "withdrawal.confirmed/confirmed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			payout := settleAnEIP1559PayoutAs(t, test.succeeded)
@@ -125,6 +127,11 @@ func TestAnEVMPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 			if charged := confirmationworker.PayoutCharged(t, db, payout.lane.withdrawalID,
 				payout.lane.transactionID); charged != test.charged {
 				t.Fatalf("the re-included payout charges %s, want %s", charged, test.charged)
+			}
+			// payouts.md: by occurred_at alone, past the reorg_detected that carries a generation.
+			if got := testutil.MerchantEndStates(t, db, "withdrawal", payout.lane.withdrawalID.String()); !slices.Equal(
+				got, []string{test.end}) {
+				t.Fatalf("a merchant applying payouts.md's rule ends at %v, want only %s", got, test.end)
 			}
 
 			later := seedEVMWithdrawal(t, db, payout.lane.blockchainID, payout.lane.assetID)
@@ -179,6 +186,11 @@ func TestTheReorgCaseDoorEndsAChangedOutcomesCaseWithItsSettlementRestored(t *te
 	if charged := confirmationworker.PayoutCharged(t, db, payout.lane.withdrawalID,
 		payout.lane.transactionID); charged != "2.500021" {
 		t.Fatalf("after the door the payout charges %s, want its settled 2.500021", charged)
+	}
+	// payouts.md's exception: the door sends no event, so the merchant reads getWithdrawal after reorg_detected.
+	if got := testutil.MerchantEndStates(t, db, "withdrawal", payout.lane.withdrawalID.String()); !slices.Equal(
+		got, []string{"withdrawal.reorg_detected/reconciliation_required"}) {
+		t.Fatalf("after the door a merchant applying payouts.md's rule ends at %v, want only reorg_detected", got)
 	}
 
 	if failures := payout.drain(t, 2, "canonical-evm-live", "canonical-evm-confirmation"); len(failures) != 0 {

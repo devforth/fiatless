@@ -16,6 +16,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		"resolve-arrival",
 		"admit-asset",
 		"enable-asset",
+		"enable-asset-deposit",
 		"approve-xrpl-issuer",
 		"history",
 		"history-resume",
@@ -44,6 +45,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		"resolve-arrival",
 		"admit-asset",
 		"enable-asset",
+		"enable-asset-deposit",
 		"approve-xrpl-issuer",
 		"history-resume",
 	} {

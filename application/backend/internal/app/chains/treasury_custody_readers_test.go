@@ -573,6 +573,27 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 	}
 }
 
+func TestATronSolidityConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	api.RegisterWalletSolidityServer(server, &tronSolidityKeySpy{})
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	proxy := testutil.NewBlackhole(t, listener.Addr().String())
+	node, err := treasuryreaders.DialTronSolidity(proxy.Addr, 0, false, "", api.NewWalletClient(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy.RequireRecovery(t, 2*time.Second, func(ctx context.Context) error {
+		_, err := node.SolidifiedHead(ctx)
+		return err
+	})
+}
+
 // The node's own host on java-tron's solidity port, unless configured; TronGrid's mainnet host on 50052, whatever port.
 func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
 	for _, tc := range []struct {

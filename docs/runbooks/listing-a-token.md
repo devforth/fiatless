@@ -52,7 +52,10 @@ This publishes a new allowlist revision containing every asset already live
 plus this one — a manifest is a complete snapshot, not a delta — and creates
 the asset in `pending_validation` with deposit, withdraw and sweep all off.
 Running it twice is safe: the second run reports the asset was already
-admitted and publishes nothing.
+admitted and publishes nothing. It never makes the network's scanner wait, and
+when it deadlocks with another lane on the same network (a customer address
+being activated, say) the database rolls it back whole and it runs again, up
+to three times, so a busy network is no reason to retry it by hand.
 
 The command prints the **chain asset id**. You need it for step 2.
 
@@ -70,14 +73,17 @@ fiatless enable-asset \
   -reason "<why it is safe to activate>"
 ```
 
-Grant only the capabilities you mean: `-deposit`, `-withdraw`. Sweeping is
-not granted here; see [Sweeping](#sweeping). The command reads the chain's own
-ingested position and records it as the verification point, so the asset
-always carries the real chain position it was approved at.
+Grant only the capabilities you mean: `-deposit`, `-withdraw`. Deposits left
+off can be turned on later with `enable-asset-deposit`, since `enable-asset`
+refuses an active asset. Sweeping is not granted here; see
+[Sweeping](#sweeping). The command reads the chain's own ingested position and
+records it as the verification point, so the asset always carries the real
+chain position it was approved at.
 
 It refuses when the asset was never admitted, when it is already active, when
-it is quarantined or rejected (re-admit instead), and when the chain is halted
-or has ingested nothing.
+it is quarantined or rejected (no command returns such an asset to pending:
+admitting it again changes nothing), and when the chain is halted or has
+ingested nothing.
 
 Admission already decodes the token, so a payment of it to a customer address
 that did not request it, made while you were verifying, is recorded and
@@ -219,8 +225,9 @@ Bitcoin has no tokens.
    halted; wait for a block or clear the halt.
    An asset that was never admitted is a 404; one already active is 409
    `already_active`; a quarantined or rejected one is 409 `asset_not_pending`
-   (re-admit instead). As from the CLI, what customers were paid of it while it
-   was pending is raised as `UnrequestedArrivalsOpen` within a minute.
+   (admitting it again changes nothing). As from the CLI, what customers were
+   paid of it while it was pending is raised as `UnrequestedArrivalsOpen`
+   within a minute.
 
 Every refusal carries a stable `reason` and a sentence saying what to do.
 

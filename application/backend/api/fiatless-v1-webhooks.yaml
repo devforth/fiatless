@@ -214,7 +214,7 @@ webhooks:
   wallet.history_sync.stream_completed:
     post:
       summary: History stream completed
-      description: One stream of earlier transactions was read to its end; others may still run.
+      description: One stream of earlier transactions was read to its end; others may still run, or may already have failed the address's history.
       requestBody:
         required: true
         content:
@@ -640,7 +640,7 @@ webhooks:
   withdrawal.reorg_detected:
     post:
       summary: Payout reorganised out
-      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed), when the payout shows its own status. A settled payout whose transaction confirms again with the other outcome takes it, and withdrawal.failed or withdrawal.confirmed says so.
+      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed, or an operator closed the case), when the payout shows its own status and no event says so. A settled payout whose transaction confirms again with the other outcome takes it, and withdrawal.failed or withdrawal.confirmed says so.
       requestBody:
         required: true
         content:
@@ -929,8 +929,10 @@ components:
           type: string
           enum: [queued, allocating, active, failed, pending, running, completed]
           description: >-
-            The address's status after a wallet.allocation or wallet.activated event, or the history
-            read's status after a wallet.history_sync event.
+            The address's status after a wallet.allocation or wallet.activated event. A wallet.history_sync
+            event reports one history read, which history_job_id names, and its status need not be the
+            address's history status: that is history_sync.status in getWallet, and one read can complete
+            after another has failed it.
         attempt:
           type: integer
           minimum: 1
@@ -1076,7 +1078,7 @@ components:
         generation:
           type: integer
           minimum: 1
-          description: Counts the payout's reorganisations. Only in reorganisation events.
+          description: Counts the payout's reorganisations. Only in reorganisation events; it orders nothing, so apply a payout's events by occurred_at alone.
         former_inclusion_block_hash:
           type: string
           minLength: 1

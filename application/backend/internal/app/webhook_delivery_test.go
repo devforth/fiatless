@@ -1,0 +1,119 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"fiatless/internal/config"
+	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// The request reached the merchant and its answer was lost: the worker is freed, the delivery retried, the link redialled.
+func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	var (
+		proxy   *testutil.Blackhole
+		silence atomic.Bool
+		mu      sync.Mutex
+		seen    = map[string]int{}
+	)
+	merchant := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		seen[request.Header.Get("X-Fiatless-Event-Id")]++
+		mu.Unlock()
+		if silence.CompareAndSwap(true, false) {
+			proxy.Freeze()
+		}
+		writer.WriteHeader(http.StatusOK)
+	}))
+	merchant.EnableHTTP2 = true
+	merchant.StartTLS()
+	t.Cleanup(merchant.Close)
+	proxy = testutil.NewBlackhole(t, merchant.Listener.Addr().String())
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+		"https://"+proxy.Addr+"/hook")
+	emit := func() uuid.UUID {
+		id := uuid.New()
+		testutil.MustExec(t, db, `
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
+			                           payload, occurred_at, available_at, created_at)
+			VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			id, "test:"+id.String(), id.String())
+		return id
+	}
+	count := func(query string, args ...any) int64 {
+		var n int64
+		if err := db.Raw(query, args...).Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
+	var answered, lost uuid.UUID
+
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		task, err := buildWebhookDeliveryTask(runtime,
+			config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true}, "dead-connection-test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		process := func() {
+			ctx, cancel := context.WithTimeout(context.Background(), task.Timeout)
+			defer cancel()
+			if err := task.Do(ctx); err != nil {
+				t.Fatalf("a delivery pass: %v", err)
+			}
+		}
+		answered = emit()
+		process()
+
+		silence.Store(true)
+		lost = emit()
+		frozen := time.Now()
+		process()
+		if held := time.Since(frozen); held > config.WebhookRequestTimeout+2*time.Second {
+			t.Fatalf("a merchant that stopped answering held the worker %s, past its %s timeout",
+				held.Round(time.Millisecond), config.WebhookRequestTimeout)
+		}
+		if count(`SELECT count(*) FROM webhook_deliveries WHERE outbox_event_id = ? AND status = 'pending'
+		             AND attempt_count = 1 AND last_error_code = 'endpoint_unreachable'`, lost) != 1 {
+			t.Fatal("the delivery whose answer was lost is not pending a retry")
+		}
+
+		for count(`SELECT count(*) FROM webhook_deliveries WHERE status = 'delivered'`) < 2 {
+			if time.Since(frozen) > testutil.DeadConnectionBound {
+				t.Fatalf("no delivery reached the merchant for %s after its connection went silent, over %d "+
+					"connections", time.Since(frozen).Round(time.Second), proxy.Dials())
+			}
+			emit()
+			process()
+		}
+		if proxy.Dials() != 2 {
+			t.Fatalf("deliveries recovered over %d connections, want a second one", proxy.Dials())
+		}
+
+		testutil.MustExec(t, db, `UPDATE webhook_deliveries SET next_attempt_at = clock_timestamp() WHERE status = 'pending'`)
+		for pass := 0; count(`SELECT count(*) FROM webhook_deliveries WHERE status <> 'delivered'`) > 0; pass++ {
+			if pass == 20 {
+				t.Fatal("deliveries are still undelivered after 20 passes over a healthy connection")
+			}
+			process()
+		}
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if seen[answered.String()] != 1 || seen[lost.String()] != 2 {
+		t.Fatalf("the merchant got the answered event %d times and the lost one %d, want 1 and 2",
+			seen[answered.String()], seen[lost.String()])
+	}
+}

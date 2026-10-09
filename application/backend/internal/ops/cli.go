@@ -82,10 +82,12 @@ Operator actions (each records an audit_events row):
                Decide money of an active asset that a customer address did not
                request (UnrequestedArrivalsOpen). accept credits it to the
                customer as a payment: the asset joins the address's asset_ids,
-               every transaction of it there is posted and announced once, and
-               sweeps take it. dismiss credits nothing and leaves it there.
-               Refused, changing nothing, once what is undecided there is not
-               the amount you reviewed.
+               each payment of it that unrequested_arrivals lists there, a
+               dismissed one included, is posted and announced once, and sweeps
+               take it; an asset whose deposits are off needs
+               enable-asset-deposit first. dismiss credits nothing and leaves
+               it there. Refused, changing nothing, once what is undecided
+               there is not the amount you reviewed.
                -incident <uuid>     the unrequested_arrival_incidents row
                -amount <amount>     the incident's amount you reviewed
                -as <decision>       accept | dismiss
@@ -133,11 +135,20 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why it is safe to activate
 
+  enable-asset-deposit
+               Turn deposits on for an active asset whose deposits are off,
+               such as a token enabled with -withdraw alone, so resolve-arrival
+               can accept an arrival of it. enable-asset refuses an active
+               asset.
+               -asset <uuid>        chain asset id
+               -operator <name>     who is accountable
+               -reason <text>       why the asset may take deposits
+
 With no command, fiatless runs the server.
 
-Credentials come from API_AUTH_KEYS_JSON and nowhere else. They are rate
-limited at 600 requests/minute per key and 1200 per project; changing or
-withdrawing one means editing that variable and restarting.
+Credentials come from API_AUTH_KEYS_JSON and nowhere else; changing or
+withdrawing one means editing that variable and restarting. The API limits no
+request rate of its own: put any limit in front of it.
 `
 
 // Returns flag.ErrHelp for a usage request, so main can exit 0.
@@ -168,6 +179,8 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
 		return runEnableAsset(ctx, db, output, args[1:])
+	case "enable-asset-deposit":
+		return runEnableAssetDeposit(ctx, db, output, args[1:])
 	case "approve-xrpl-issuer":
 		return runApproveXRPLIssuer(ctx, db, output, args[1:])
 	case "history":
@@ -439,8 +452,8 @@ func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args 
 			resolved.IncidentID, resolved.Status, resolved.DecidedBy, resolved.AuditEventID)
 		return nil
 	}
-	next := `Nothing was credited. The money stays at the address; to return it to its
-sender, accept it and pay it out.`
+	next := `Nothing was credited. The money stays at the address, and this arrival cannot
+be accepted later: only accepting a later arrival of this asset here credits it.`
 	if resolved.Status == "accepted" {
 		next = fmt.Sprintf(`The asset is now requested for the address and %d transaction(s) name its wallet.
 The confirmation worker posts what arrived to the customer and sends the
@@ -573,5 +586,37 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
   verified block hash:  %s
   audit event:          %s
 `, result.ChainAssetID, result.VerifiedPosition, result.VerifiedHash, result.AuditEventID)
+	return nil
+}
+
+func runEnableAssetDeposit(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("enable-asset-deposit", flag.ContinueOnError)
+	set.SetOutput(output)
+	asset := set.String("asset", "", "chain asset id")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "why the asset may take deposits")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	assetID, err := uuid.Parse(*asset)
+	if err != nil {
+		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
+	}
+	result, err := EnableAssetDeposit(ctx, db, EnableAssetDepositRequest{
+		ChainAssetID: assetID, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	if !result.Enabled {
+		fmt.Fprintf(output, "deposits of asset %s were already on; nothing changed\n", result.ChainAssetID)
+		return nil
+	}
+	fmt.Fprintf(output, `turned deposits on for asset %s (chain %s)
+  audit event: %s
+
+Merchants can request it for new addresses, and resolve-arrival can accept an
+arrival of it.
+`, result.ChainAssetID, result.BlockchainID, result.AuditEventID)
 	return nil
 }

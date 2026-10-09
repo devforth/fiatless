@@ -15,12 +15,16 @@ Call `createWallet` with a `network_id`, the customer's `external_id` and the `a
 | Each asset is `active` and allows `deposit` on that network | Otherwise `422` with `asset_unavailable` |
 
 ::: warning
-Only assets in `asset_ids` are credited automatically. Another active asset of the network sent to the address stays there, and the operator is alerted: they either credit it to the customer or set it aside. A token the network starts accepting after it was sent is alerted once the operator enables it. Once credited, the asset joins the address's `asset_ids`, and each payment of it arrives as a usual `transaction.confirmed`; transfers the install itself makes to the address, such as network-fee top-ups, are never credited to the customer. Anything else sent to the address is not credited.
+Only assets in `asset_ids` are credited automatically. Another active asset of the network sent to the address stays there, and the operator is alerted: they either credit it to the customer or set it aside. A payment of a token the network has listed but not yet enabled is alerted once the operator enables it; one sent before the token was listed is not alerted. Once credited, the asset joins the address's `asset_ids`, and each payment of it arrives as a usual `transaction.confirmed`; transfers the install itself makes to the address, such as network-fee top-ups, are never credited to the customer. Anything else sent to the address is not credited.
 :::
 
 ## When allocation fails
 
 `status` becomes `failed`, `failure` gives the reason, and `wallet.allocation.failed` is sent. The `external_id` stays taken on that network, so use a new one to try again.
+
+## Earlier transactions
+
+Once the address is active, the install reads its earlier transactions, in one or more reads. Each `wallet.history_sync.*` event reports one read, named by its `history_job_id`, so the newest one need not be the address's history status: a read can complete after another one has failed. The address's history status is `history_sync.status` in `getWallet`.
 
 ## Find an address
 
