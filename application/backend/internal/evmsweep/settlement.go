@@ -268,7 +268,8 @@ type sweepSettlementCandidate struct {
 	TransactionInclusion   *uuid.UUID `gorm:"column:transaction_inclusion_block_id"`
 }
 
-// The scanner fences, then locks, this checkpoint for a rewind: under the share lock none is pending or can start.
+// The scanner fences, then locks, this checkpoint for a rewind, both FOR UPDATE: under this lock none is pending or
+// can start.
 func lockSweepSettlementTransaction(tx *gorm.DB, candidate sweepSettlementCandidate) (bool, error) {
 	profile, _, err := readNetworkProfile(tx, candidate.BlockchainID)
 	if err != nil {
@@ -281,7 +282,7 @@ func lockSweepSettlementTransaction(tx *gorm.DB, candidate sweepSettlementCandid
 		SELECT scanner_stale
 		  FROM chain_sync_checkpoints
 		 WHERE blockchain_id = ? AND stream = ?
-		 FOR SHARE
+		 FOR KEY SHARE
 	`, candidate.BlockchainID, profile.CheckpointStream).Scan(&checkpoints).Error; err != nil {
 		return false, fmt.Errorf("lock the EVM sweep settlement's checkpoint: %w", err)
 	}

@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 100 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 101 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 101.
+# NEXT repair starts at version 102.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -83,6 +83,8 @@
 # Format is plain `sha256sum` output, so `sha256sum -c CHECKSUMS.txt` also works.
 d47cf7cb2a04d6007acfa399676db9968b1f8431f3552b46db4a5b42b4d36de1  100_events_of_one_aggregate_read_a_millisecond_apart.down.sql
 a68412a123eaa227a4f39c250f25b16bfa58177deccd5b4860be595633117e66  100_events_of_one_aggregate_read_a_millisecond_apart.up.sql
+1fcab8e148e50eeda722a780ab40ab1993c113b9cc11b7fb5aa94f2e86cde6d6  101_a_lag_inside_the_confirmation_depth_is_healthy.down.sql
+398cc9d2482ec42517a95dad16ea200bb59a21b4ff398d2cabea58a92b8894ac  101_a_lag_inside_the_confirmation_depth_is_healthy.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql

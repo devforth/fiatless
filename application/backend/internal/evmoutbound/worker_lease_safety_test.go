@@ -239,6 +239,11 @@ func (signer *queuedCheckpointFencerSigner) SignTransaction(
 			if signer.write != nil {
 				return signer.write(fencer)
 			}
+			// As the scanner fences: the row locked FOR UPDATE, then marked.
+			if err := fencer.Exec(`SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ? FOR UPDATE`,
+				signer.blockchainID, "live:evm:canonical:v1").Error; err != nil {
+				return err
+			}
 			result := fencer.Model(&models.ChainSyncCheckpoint{}).
 				Where("blockchain_id = ? AND stream = ?", signer.blockchainID, "live:evm:canonical:v1").
 				Updates(map[string]any{

@@ -157,6 +157,24 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 	return w.store.chargeSweepItemAttempt(ctx, candidate, err)
 }
 
+const backPressureRetryInterval = 250 * time.Millisecond
+
+// A claimed leg waits out the scanner's back-pressure under its own lease, until deadline, rather than let the lease
+// lapse and spend another claim.
+func waitOutBackPressure(ctx context.Context, err error, deadline time.Time) bool {
+	if !errors.Is(err, ErrCheckpointUnavailable) || time.Until(deadline) < backPressureRetryInterval {
+		return false
+	}
+	timer := time.NewTimer(backPressureRetryInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 // Nothing about the item: a silent node, a stale scanner, the tick's deadline, or a project short of the fee.
 func sweepBackPressure(ctx context.Context, err error) bool {
 	var tron *TronSweepRPCError
@@ -192,7 +210,11 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 		)
 	}
 
+	deadline := time.Now().Add(w.leaseDuration / 2)
 	prepared, err := w.lane.prepare(ctx, *lease)
+	for waitOutBackPressure(ctx, err, deadline) {
+		prepared, err = w.lane.prepare(ctx, *lease)
+	}
 	if err != nil {
 		return missedClaim(ctx, w.executions.ReleaseUnsignedPlan, *lease, err)
 	}

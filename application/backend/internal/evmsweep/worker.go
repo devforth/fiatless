@@ -503,7 +503,11 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if !ok {
 		return ErrSweepWorkerUnwired
 	}
+	deadline := time.Now().Add(w.leaseDuration / 2)
 	prepared, err := w.prepare(ctx, network, *lease)
+	for waitOutBackPressure(ctx, err, deadline) {
+		prepared, err = w.prepare(ctx, network, *lease)
+	}
 	if err != nil {
 		return missedClaim(ctx, w.store.ReleaseUnsignedPlan, *lease, err)
 	}

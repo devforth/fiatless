@@ -1,0 +1,338 @@
+package repositories_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"sync"
+
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
+)
+
+const (
+	drainChainID       = 8453
+	drainTokenContract = "0x1111111111111111111111111111111111111111"
+	drainGasPrice      = 2
+	drainNativeGas     = 21_000
+	drainTokenGas      = 65_000
+)
+
+// The node a draining scanner reads: real headers, a balance history, and the sends it accepted.
+type drainWorld struct {
+	mu        sync.Mutex
+	headers   map[int64]*types.Header
+	positions map[common.Hash]int64
+	anchor    common.Hash
+	head      int64
+	deltas    []drainDelta
+	inbox     map[int64][]*types.Transaction
+	landed    map[common.Hash]int64
+	nonces    map[common.Address]uint64
+	sent      []*types.Transaction
+	refused   []error
+	// Each runs once, at the next call of its kind: the moment a lane is between its gate and its own locked check.
+	hooks map[string]func()
+}
+
+const (
+	drainBalanceRead = "balance read"
+	drainGasEstimate = "gas estimate"
+)
+
+func (w *drainWorld) fire(kind string) {
+	w.mu.Lock()
+	hook := w.hooks[kind]
+	delete(w.hooks, kind)
+	w.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+}
+
+func (w *drainWorld) OnNext(kind string, hook func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.hooks == nil {
+		w.hooks = map[string]func(){}
+	}
+	w.hooks[kind] = hook
+}
+
+type drainDelta struct {
+	position int64
+	holder   common.Address
+	token    bool
+	amount   *big.Int
+}
+
+func newDrainWorld(anchor common.Hash) *drainWorld {
+	return &drainWorld{
+		headers: map[int64]*types.Header{}, positions: map[common.Hash]int64{}, anchor: anchor,
+		inbox: map[int64][]*types.Transaction{}, landed: map[common.Hash]int64{},
+		nonces: map[common.Address]uint64{},
+	}
+}
+
+// Position 0 is the fixture's anchor block; the world's own chain starts above it.
+func (w *drainWorld) header(position int64) *types.Header {
+	if header, ok := w.headers[position]; ok {
+		return header
+	}
+	parent := w.anchor
+	if position > 1 {
+		parent = w.header(position - 1).Hash()
+	}
+	header := &types.Header{
+		ParentHash: parent, Number: big.NewInt(position), GasLimit: 30_000_000,
+		Time: uint64(1_760_000_000 + position), Extra: []byte("fiatless-drain"),
+	}
+	w.headers[position] = header
+	w.positions[header.Hash()] = position
+	return header
+}
+
+func (w *drainWorld) Header(position int64) *types.Header {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.header(position)
+}
+
+func (w *drainWorld) advanceHead(to int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for w.head < to {
+		w.head++
+		w.header(w.head)
+	}
+}
+
+func (w *drainWorld) Head() int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.head
+}
+
+func (w *drainWorld) credit(position int64, holder string, token bool, amount *big.Int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.deltas = append(w.deltas, drainDelta{
+		position: position, holder: common.HexToAddress(holder), token: token, amount: new(big.Int).Set(amount),
+	})
+}
+
+// The sends the node put in this block, in the order it accepted them.
+func (w *drainWorld) takeBlock(position int64) []*types.Transaction {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	included := w.inbox[position]
+	delete(w.inbox, position)
+	for _, transaction := range included {
+		w.landed[transaction.Hash()] = position
+	}
+	return included
+}
+
+func (w *drainWorld) Sent() []*types.Transaction {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]*types.Transaction(nil), w.sent...)
+}
+
+func (w *drainWorld) Refused() []error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]error(nil), w.refused...)
+}
+
+func (w *drainWorld) balanceAt(holder common.Address, token bool, position int64) *big.Int {
+	balance := new(big.Int)
+	for _, delta := range w.deltas {
+		if delta.position <= position && delta.holder == holder && delta.token == token {
+			balance.Add(balance, delta.amount)
+		}
+	}
+	return balance
+}
+
+func (w *drainWorld) positionOf(hash common.Hash) (int64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	position, ok := w.positions[hash]
+	if !ok || position > w.head {
+		return 0, fmt.Errorf("the drain world has no canonical block %s", hash)
+	}
+	return position, nil
+}
+
+func (w *drainWorld) ChainID(context.Context) (*big.Int, error) {
+	return big.NewInt(drainChainID), nil
+}
+
+func (w *drainWorld) BalanceAtCanonicalHash(_ context.Context, account common.Address, hash common.Hash) (*big.Int, error) {
+	w.fire(drainBalanceRead)
+	position, err := w.positionOf(hash)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.balanceAt(account, false, position), nil
+}
+
+func (w *drainWorld) ERC20BalanceAtCanonicalHash(
+	_ context.Context, account, contract common.Address, hash common.Hash,
+) (*big.Int, error) {
+	if contract != common.HexToAddress(drainTokenContract) {
+		return nil, fmt.Errorf("the drain world knows no token %s", contract)
+	}
+	w.fire(drainBalanceRead)
+	position, err := w.positionOf(hash)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.balanceAt(account, true, position), nil
+}
+
+func (w *drainWorld) CanonicalHeaderAtHash(_ context.Context, hash common.Hash, expected int64) (int64, *big.Int, error) {
+	position, err := w.positionOf(hash)
+	if err != nil {
+		return 0, nil, err
+	}
+	if position != expected {
+		return 0, nil, fmt.Errorf("block %s is at %d, not %d", hash, position, expected)
+	}
+	return position, nil, nil
+}
+
+func (w *drainWorld) CodeAtCanonicalHash(context.Context, common.Address, common.Hash) ([]byte, error) {
+	return []byte{}, nil
+}
+
+// A token transfer that succeeds answers true.
+func (w *drainWorld) CallAtCanonicalHash(context.Context, ethereum.CallMsg, common.Hash) ([]byte, error) {
+	result := make([]byte, 32)
+	result[31] = 1
+	return result, nil
+}
+
+func (w *drainWorld) EstimateGasAtCanonicalHash(_ context.Context, call ethereum.CallMsg, _ common.Hash) (uint64, error) {
+	w.fire(drainGasEstimate)
+	return w.EstimateGas(context.Background(), call)
+}
+
+func (w *drainWorld) EstimateGas(_ context.Context, call ethereum.CallMsg) (uint64, error) {
+	if len(call.Data) > 0 {
+		return drainTokenGas, nil
+	}
+	return drainNativeGas, nil
+}
+
+func (w *drainWorld) SuggestGasPrice(context.Context) (*big.Int, error) {
+	return big.NewInt(drainGasPrice), nil
+}
+
+func (w *drainWorld) SuggestGasTipCap(context.Context) (*big.Int, error) {
+	return big.NewInt(drainGasPrice), nil
+}
+
+func (w *drainWorld) HeaderByNumber(_ context.Context, number *big.Int) (*types.Header, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if number == nil {
+		return types.CopyHeader(w.header(w.head)), nil
+	}
+	if !number.IsInt64() || number.Int64() < 1 || number.Int64() > w.head {
+		return nil, ethereum.NotFound
+	}
+	return types.CopyHeader(w.header(number.Int64())), nil
+}
+
+func (w *drainWorld) PendingNonceAt(_ context.Context, account common.Address) (uint64, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.nonces[account], nil
+}
+
+func (w *drainWorld) TransactionByHash(_ context.Context, hash common.Hash) (*types.Transaction, bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, transaction := range w.sent {
+		if transaction.Hash() == hash {
+			_, mined := w.landed[hash]
+			return transaction, !mined, nil
+		}
+	}
+	return nil, false, ethereum.NotFound
+}
+
+// The next block takes each send; a nonce out of order is refused as a node would.
+func (w *drainWorld) SendRawTransaction(_ context.Context, wire []byte) (common.Hash, error) {
+	var transaction types.Transaction
+	if err := transaction.UnmarshalBinary(wire); err != nil {
+		return common.Hash{}, err
+	}
+	sender, err := types.Sender(types.LatestSignerForChainID(big.NewInt(drainChainID)), &transaction)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, known := range w.sent {
+		if known.Hash() == transaction.Hash() {
+			return transaction.Hash(), nil
+		}
+	}
+	if transaction.Nonce() != w.nonces[sender] {
+		err := fmt.Errorf("nonce %d from %s, want %d", transaction.Nonce(), sender, w.nonces[sender])
+		w.refused = append(w.refused, err)
+		return common.Hash{}, &drainRPCError{message: err.Error()}
+	}
+	w.nonces[sender]++
+	w.sent = append(w.sent, &transaction)
+	block := w.head + 1
+	w.inbox[block] = append(w.inbox[block], &transaction)
+	return transaction.Hash(), nil
+}
+
+// Only eth_getTransactionCount at a block hash: the nonce a sender had used by then.
+func (w *drainWorld) CallContext(_ context.Context, result any, method string, args ...any) error {
+	if method != "eth_getTransactionCount" || len(args) != 2 {
+		return fmt.Errorf("the drain world does not answer %s", method)
+	}
+	account, ok := args[0].(common.Address)
+	selector, okSelector := args[1].(gethrpc.BlockNumberOrHash)
+	if !ok || !okSelector || selector.BlockHash == nil {
+		return errors.New("the nonce was not read at a block hash")
+	}
+	position, err := w.positionOf(*selector.BlockHash)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	nonce := hexutil.Uint64(0)
+	for _, transaction := range w.sent {
+		at, mined := w.landed[transaction.Hash()]
+		sender, err := types.Sender(types.LatestSignerForChainID(big.NewInt(drainChainID)), transaction)
+		if mined && at <= position && err == nil && sender == account {
+			nonce++
+		}
+	}
+	*(result.(**hexutil.Uint64)) = &nonce
+	return nil
+}
+
+type drainRPCError struct{ message string }
+
+func (e *drainRPCError) Error() string  { return e.message }
+func (e *drainRPCError) ErrorCode() int { return -32000 }
+
+func drainAddress(value string) string { return strings.ToLower(common.HexToAddress(value).Hex()) }

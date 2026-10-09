@@ -3,6 +3,7 @@ package sqlfrag
 
 // Must stay in step with the enforce_healthy_canonical_checkpoint_for_reservation trigger.
 // The weaker gates in evmsweep and solanaoutbound differ on purpose.
+// A scanner fewer blocks behind its node than the confirmation count has seen every block the policy confirms.
 const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.next_position > 0
 	AND checkpoint.last_block_id IS NOT NULL
@@ -11,7 +12,7 @@ const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.node_heads_observed_at IS NOT NULL
 	AND checkpoint.last_successful_scan_at IS NOT NULL
 	AND checkpoint.scanner_stale IS FALSE
-	AND checkpoint.scanner_lag = 0
+	AND public.scanner_lag_within_confirmations(checkpoint.blockchain_id, checkpoint.scanner_lag)
 	AND checkpoint.halted_at IS NULL
 	AND checkpoint.halt_reason IS NULL
 	AND checkpoint.last_error IS NULL`

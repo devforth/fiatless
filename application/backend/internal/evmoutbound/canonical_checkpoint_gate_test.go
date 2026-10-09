@@ -33,26 +33,31 @@ func TestCanonicalSendAuthorizationSerializesAheadOfScannerFence(t *testing.T) {
 	select {
 	case <-sendEntered:
 	case <-time.After(5 * time.Second):
-		t.Fatal("send authorization did not acquire the checkpoint share lock")
+		t.Fatal("send authorization did not acquire the checkpoint lock")
 	}
 
 	fenceDone := make(chan error, 1)
 	go func() {
-		result := fixture.db.Model(&models.ChainSyncCheckpoint{}).
-			Where("blockchain_id = ? AND stream = ?", fixture.blockchainID, "live:evm:canonical:v1").
-			Updates(map[string]any{
-				"scanner_stale": true, "scanner_lag": nil,
-				"last_error": "reorg_projection_pending", "updated_at": databaseTime(t, fixture.db),
-			})
-		if result.Error != nil {
-			fenceDone <- result.Error
-			return
-		}
-		if result.RowsAffected != 1 {
-			fenceDone <- errors.New("scanner fence updated no checkpoint")
-			return
-		}
-		fenceDone <- nil
+		// As the scanner fences: the row locked FOR UPDATE, then marked.
+		fenceDone <- fixture.db.Transaction(func(fence *gorm.DB) error {
+			if err := fence.Exec(`SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ? FOR UPDATE`,
+				fixture.blockchainID, "live:evm:canonical:v1").Error; err != nil {
+				return err
+			}
+			result := fence.Model(&models.ChainSyncCheckpoint{}).
+				Where("blockchain_id = ? AND stream = ?", fixture.blockchainID, "live:evm:canonical:v1").
+				Updates(map[string]any{
+					"scanner_stale": true, "scanner_lag": nil,
+					"last_error": "reorg_projection_pending", "updated_at": databaseTime(t, fixture.db),
+				})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errors.New("scanner fence updated no checkpoint")
+			}
+			return nil
+		})
 	}()
 	select {
 	case err := <-fenceDone:

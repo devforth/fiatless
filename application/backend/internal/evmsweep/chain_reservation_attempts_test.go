@@ -173,11 +173,12 @@ func TestBackPressureSpendsNoTronReservationAttempt(t *testing.T) {
 	}
 	f.worker.observation.node = healthy
 
+	// Past the count of confirmations the item is not even tried.
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET scanner_lag = 5 WHERE blockchain_id = ?`, f.blockchainID)
 	for tick := 0; tick < 3; tick++ {
-		if err := f.worker.ReserveNext(ctx); !errors.Is(err, ErrCheckpointUnavailable) {
-			t.Fatalf("tick %d behind the scanner returned %v, want %v", tick, err, ErrCheckpointUnavailable)
+		if err := f.worker.ReserveNext(ctx); err != nil {
+			t.Fatalf("tick %d behind the scanner returned %v, want no work", tick, err)
 		}
 	}
 	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 {

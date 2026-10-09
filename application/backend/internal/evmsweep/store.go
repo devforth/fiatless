@@ -131,7 +131,8 @@ func (s *Store) QueueSession(
 				   AND native_asset.amount_model = 'atomic_integer' AND native_asset.decimals IS NOT NULL
 				   AND runtime.activated_at <= db_time.now AND signer.activated_at <= db_time.now
 			 FOR SHARE OF blockchain, chain, asset, asset_state, native_asset,
-			              native_state, runtime, signer, checkpoint
+			              native_state, runtime, signer
+			 FOR KEY SHARE OF checkpoint
 			`, request.BlockchainID, request.ChainAssetID).Scan(&policy)
 		if result.Error != nil {
 			return fmt.Errorf("validate queued sweep policy: %w", result.Error)
@@ -657,7 +658,23 @@ func (s *Store) AdvancePlanningPage(
 			return err
 		}
 		if err := lockPlanningCheckpoint(tx, session); err != nil {
-			return err
+			if !errors.Is(err, ErrCheckpointUnavailable) {
+				return err
+			}
+			// Back-pressure planned nothing: the lease ends and its claim is refunded; the cursor stays.
+			result := tx.Exec(`
+				UPDATE evm_sweep_sessions
+				   SET status = 'queued', lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+				       attempt_count = attempt_count - 1, updated_at = clock_timestamp()
+				 WHERE id = ? AND status = 'planning' AND lease_owner = ? AND lease_fencing_token = ?
+				   AND attempt_count > 0`,
+				lease.SessionID, lease.Owner, lease.FencingToken)
+			if releaseErr := requireOneRow(result, "release a planning lease held back by the scanner",
+				ErrLeaseLost); releaseErr != nil {
+				return releaseErr
+			}
+			outcomeErr = err
+			return nil
 		}
 
 		profile, _, err := readNetworkProfile(tx, session.BlockchainID)
@@ -975,7 +992,7 @@ func lockPlanningCheckpoint(tx *gorm.DB, session planningSessionRow) error {
 		   AND checkpoint.stream = ?
 		   AND checkpoint.allowlist_revision >= ?
 		   AND `+sqlfrag.HealthyCheckpoint+`
-		 FOR SHARE
+		 FOR KEY SHARE
 	`, session.BlockchainID, profile.CheckpointStream,
 		session.AllowlistRevision).Scan(&row)
 	if result.Error != nil {

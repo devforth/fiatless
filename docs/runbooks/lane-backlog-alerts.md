@@ -222,8 +222,12 @@ the stream last read from its node and the last block it scanned;
 is behind, and 0 at the head. A halted stream reports neither (**ScannerHalted**
 pages), and neither does one that has not read its node's heads yet.
 
-While a stream is behind, deposits on its network are credited late, and no
-payout or sweep on the network is claimed: both wait for a scanner at the head.
+While a stream is behind, deposits on its network are credited late. Payouts
+and sweeps go on while it is fewer blocks behind than the network's count of
+confirmations: every block the policy already counts as confirmed is then one
+the stream has scanned. At the count, or a block behind on a network whose
+policy confirms by tag, both wait, and they resume by themselves once the
+stream is back inside it. On BSC a stream a few blocks behind is ordinary.
 
 ```sql
 SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blocks,
@@ -337,6 +341,19 @@ account, but on the ±100-block lag bound TRC-20 tokens use
 (`internal/treasuryreaders/tron.go`): a reading is kept only if the treasury
 did not move within 100 blocks of its reads, which assumes the node answers
 within 100 blocks of its solidified head.
+
+A `-sweep-planning`, `-sweep-reserve` or `-sweep-broadcast` lane, on any
+family, whose `last_error` is `EVM sweep canonical checkpoint is temporarily
+unavailable` found its network's scanner as many blocks behind its node as the
+confirmation count, or fenced for a reorg, stale, halted or failing
+(**ScannerBehindHead**). It heals by itself at the first cycle after the
+stream is back inside the count and spends no attempt meanwhile: a page held
+back returns its session to the queue with its claim refunded, a wallet is not
+tried, and a claimed leg waits under its own lease, for up to half of it. Only
+a halt needs a human (**ScannerHalted**). An item already skipped as
+`reservation_attempts_exhausted` with `failure_code =
+planning_authority_unavailable` needs nothing either: the next session enrols
+its wallet again.
 
 A `-withdrawal-settlement` or `-sweep-settlement` lane whose `last_error`
 starts `settlement refused` has a payout or sweep leg whose settlement was
@@ -530,12 +547,12 @@ Withdrawals are accepted but not claimed. Customer-visible.
    body from `eth_estimateGas` counts as such an answer, so a provider that
    rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
    On EVM, back-pressure that arrives after the claim, while the payout is
-   estimated and signed, spends no attempt either: the scanner falling a block
-   behind or opening its reorg fence (`canonical_checkpoint_unavailable`, see
-   **ScannerBehindHead**), or a reorg case freezing an account the payout draws
-   on (`project_account_frozen`, see **OutboundReorgCasesOpen**). On a fast
-   chain such as BSC the first is ordinary; the payout goes out at the next
-   claim the scanner keeps up with.
+   estimated and signed, spends no attempt either: the scanner falling as many
+   blocks behind as the confirmation count or opening its reorg fence
+   (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), or a reorg
+   case freezing an account the payout draws on (`project_account_frozen`, see
+   **OutboundReorgCasesOpen**). The payout goes out at the next claim once the
+   scanner is back inside the count.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
    its balance? A payout waits for funds only while the line is short or
    missing. One from a line its issuer or this deployment froze, one the
@@ -1206,10 +1223,11 @@ Causes, cheapest first:
 4. The newest sweep item is `queued` or `reserved` and does not settle: see
    **LaneMakingNoProgress** for `sweeps` and the sweep reconciliation and reorg
    alerts. A token leg behind its gas top-up waits out a fee above its ceiling.
-   A sweep is prepared only while its network's scanner is current and settled
-   only while it is not stale, so a stale or halted scanner
-   (**ScannerBehindHead**, **ScannerHalted**) holds that network's sweeps and no
-   other network's.
+   A sweep is planned, reserved and prepared only while its network's scanner
+   is fewer blocks behind its node than the confirmation count and not fenced,
+   stale, halted or failing, and settled only while it is not stale, so a
+   scanner past that (**ScannerBehindHead**, **ScannerHalted**) holds that
+   network's sweeps and no other network's, and spends none of their attempts.
 5. The newest item is skipped as `address_lane_busy`: an item from an earlier
    session still holds the address. Skipped as `plan_expired_unsigned`: its
    plan could not be signed on fresh evidence, a fee past its ceiling included,

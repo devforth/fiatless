@@ -129,7 +129,7 @@ func lockCaughtUpCanonicalCheckpoint(
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("checkpoint.blockchain_id", "clock_timestamp()")+`
 		   AND `+sqlfrag.HealthyCheckpoint+`
-		 FOR SHARE
+		 FOR KEY SHARE
 	`, blockchainID).Scan(&checkpoint)
 	if result.Error != nil {
 		return canonicalCheckpointAuthorization{}, fmt.Errorf("authorize canonical EVM network send: %w", result.Error)

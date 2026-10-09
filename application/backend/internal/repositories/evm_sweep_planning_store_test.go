@@ -574,10 +574,6 @@ func TestEVMSweepPlanningStoreCheckpointUnavailabilityRemainsRetryable(t *testin
 		t.Fatalf("stale-checkpoint planning page error = %v", err)
 	}
 	assertSweepPlanningItemCount(t, db, session.ID, 0)
-	if result := db.Model(&models.EVMSweepSession{}).Where("id = ?", session.ID).
-		Update("lease_expires_at", gorm.Expr("lease_acquired_at + INTERVAL '1 microsecond'")); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("expire checkpoint-blocked lease: rows=%d err=%v", result.RowsAffected, result.Error)
-	}
 	if _, err := store.ClaimPlanningForNetworks(
 		context.Background(), "checkpoint-planner-b", time.Minute, []uuid.UUID{fixture.BlockchainID},
 	); !errors.Is(err, evmsweep.ErrNoPlanningSession) {
@@ -587,8 +583,9 @@ func TestEVMSweepPlanningStoreCheckpointUnavailabilityRemainsRetryable(t *testin
 	if err := db.First(&persisted, "id = ?", session.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if persisted.Status != models.EVMSweepSessionStatusPlanning || persisted.FailureCode != nil ||
-		persisted.AttemptCount != 1 {
+	// The held-back page ended its lease and refunded its claim: the session waits queued, uncharged.
+	if persisted.Status != models.EVMSweepSessionStatusQueued || persisted.FailureCode != nil ||
+		persisted.AttemptCount != 0 || persisted.LeaseOwner != nil {
 		t.Fatalf("checkpoint unavailability mutated planning state: %+v", persisted)
 	}
 	if result := db.Model(&models.ChainSyncCheckpoint{}).
@@ -602,7 +599,7 @@ func TestEVMSweepPlanningStoreCheckpointUnavailabilityRemainsRetryable(t *testin
 	if err != nil {
 		t.Fatalf("reclaim after checkpoint recovery: %v", err)
 	}
-	if reclaimed.AttemptCount != 2 || reclaimed.FencingToken != lease.FencingToken+1 {
+	if reclaimed.AttemptCount != 1 || reclaimed.FencingToken != lease.FencingToken+1 {
 		t.Fatalf("checkpoint recovery lease = %+v, prior=%+v", reclaimed, lease)
 	}
 	if page, err := store.AdvancePlanningPage(context.Background(), *reclaimed, 10); err != nil || !page.Completed {

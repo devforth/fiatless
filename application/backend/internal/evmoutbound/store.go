@@ -259,7 +259,7 @@ func (s *Store) claim(
 				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+filter+`
 				 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED
-				 FOR SHARE OF checkpoint
+				 FOR KEY SHARE OF checkpoint
 				 LIMIT 1
 			)
 			SELECT withdrawal_id, blockchain_id, signer_address FROM candidate

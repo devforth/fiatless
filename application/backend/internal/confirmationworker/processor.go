@@ -251,8 +251,8 @@ type checkpointSnapshot struct {
 	HaltedAt            *time.Time `gorm:"column:halted_at"`
 }
 
-// KEY SHARE blocks the scanner's FOR UPDATE rewind and commit but not its NO KEY UPDATE lease claim,
-// which under SKIP LOCKED would read a stronger lock as another replica's lease and drain nothing.
+// KEY SHARE blocks the scanner's FOR UPDATE reorg fence and rewind but not its NO KEY UPDATE claim and block commits;
+// a stronger lock would read, under the claim's SKIP LOCKED, as another replica's lease and drain nothing.
 func loadCheckpoint(tx *gorm.DB, blockchainID uuid.UUID, stream string) (checkpointSnapshot, error) {
 	var checkpoint checkpointSnapshot
 	result := tx.Raw(`

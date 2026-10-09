@@ -33,7 +33,16 @@ func runtimeLogin(t *testing.T, db *gorm.DB) *gorm.DB {
 
 // The scanner's spend fence (markReorgPending), committed before every rewind.
 func fenceSweepNetwork(db *gorm.DB, checkpointID uuid.UUID) error {
-	return db.Exec(`
+	return db.Transaction(func(fence *gorm.DB) error { return fenceSweepNetworkIn(fence, checkpointID) })
+}
+
+// The fence's transaction: the row locked FOR UPDATE, so it lands only after every reader, then marked.
+func fenceSweepNetworkIn(tx *gorm.DB, checkpointID uuid.UUID) error {
+	if err := tx.Exec(`SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR UPDATE`, checkpointID).
+		Error; err != nil {
+		return err
+	}
+	return tx.Exec(`
 		UPDATE chain_sync_checkpoints
 		   SET scanner_stale = TRUE, scanner_lag = NULL, last_error = 'reorg_projection_pending',
 		       updated_at = CURRENT_TIMESTAMP
@@ -345,7 +354,7 @@ func TestASettlementOnAFencedNetworkChargesNothing(t *testing.T) {
 	}
 	holderXID := heldXID(t, holder)
 	fence := fixture.db.Begin()
-	if err := fenceSweepNetwork(fence, fixture.checkpoint.ID); err != nil {
+	if err := fenceSweepNetworkIn(fence, fixture.checkpoint.ID); err != nil {
 		fence.Rollback()
 		t.Fatal(err)
 	}

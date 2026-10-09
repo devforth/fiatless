@@ -17,7 +17,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// The claim must pass, and the scanner must then wait on lockLease until the decision commits.
+// The claim must pass, and a step that adds nothing to rewind must not wait for the decision either; only a rewind
+// waits for it (scan's TestARewindWaitsForAReaderAndItsFenceRefusesTheNext).
 func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 
@@ -65,66 +66,22 @@ func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type outcome struct {
-		result scan.Result
-		err    error
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	result, err := scanner.RunOnce(ctx)
+	if err != nil || result.Outcome != scan.OutcomeNoWork {
+		t.Fatalf("the scanner's cycle while the decision was in flight = %+v, %v; want no_work, "+
+			"a skipped claim reads as a lease another replica holds", result, err)
 	}
-	scanDone := make(chan outcome, 1)
-	go func() {
-		result, err := scanner.RunOnce(context.Background())
-		scanDone <- outcome{result: result, err: err}
-	}()
-
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		select {
-		case out := <-scanDone:
-			t.Fatalf("the scanner finished while the decision was still in flight; "+
-				"the claim skipped the checkpoint instead of taking it: result=%+v err=%v",
-				out.result, out.err)
-		default:
-		}
-		var waiting struct {
-			Pid      int
-			Blockers int
-		}
-		row := fixture.db.Raw(`
-			SELECT pid, cardinality(pg_blocking_pids(pid)) AS blockers
-			  FROM pg_stat_activity
-			 WHERE datname = current_database()
-			   AND wait_event_type = 'Lock'
-			   AND query ILIKE '%chain_sync_checkpoints%FOR UPDATE%'
-			 LIMIT 1`).Scan(&waiting)
-		if row.Error != nil {
-			t.Fatal(row.Error)
-		}
-		if row.RowsAffected == 1 && waiting.Blockers > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the scanner never reached its checkpoint lock wait")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	var leaseOwner *string
-	if err := fixture.db.Raw(`
-		SELECT lease_owner FROM chain_sync_checkpoints
-		 WHERE blockchain_id = ? AND stream = ?`,
-		fixture.blockchainID, lateLinkStream).Scan(&leaseOwner).Error; err != nil {
-		t.Fatal(err)
-	}
-	if leaseOwner == nil || *leaseOwner != owner {
-		t.Fatalf("lease_owner while the scanner waits = %v, want %q", leaseOwner, owner)
+	select {
+	case err := <-workerDone:
+		t.Fatalf("the decision ended before the scanner's cycle could prove it did not wait: %v", err)
+	default:
 	}
 
 	releaseOnce()
 	if err := <-workerDone; err != nil {
 		t.Fatalf("decision transaction: %v", err)
-	}
-	out := <-scanDone
-	if out.err != nil || out.result.Outcome != scan.OutcomeNoWork {
-		t.Fatalf("scanner cycle after the decision committed = %+v, %v; want no_work", out.result, out.err)
 	}
 }
 

@@ -339,7 +339,7 @@ func (s *Scanner[O]) stepHeads(ctx context.Context, next int64) (Heads, error) {
 }
 
 // Locks NO KEY UPDATE so an in-flight confirmation (KEY SHARE) cannot make the claim skip the row;
-// rewind and commit still exclude it because lockLease takes FOR UPDATE.
+// the reorg fence and the rewind still exclude it because they lock FOR UPDATE.
 func (s *Scanner[O]) claim(ctx context.Context) (models.ChainSyncCheckpoint, error) {
 	const maximumAdoptions = 3
 	for adoptions := 0; ; adoptions++ {
@@ -443,7 +443,7 @@ func (s *Scanner[O]) commitSkippedPosition(
 		lag = 0
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockLease(tx, lease); err != nil {
+		if err := lockLease(tx, lease, advanceLock); err != nil {
 			return err
 		}
 		// A skipped position cannot be the parent of anything.
@@ -474,11 +474,11 @@ func (s *Scanner[O]) commitBlock(
 	var writeResult canonical.Result
 	var conflict *canonical.ContentConflictError
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockLease(tx, lease); err != nil {
+		if err := lockLease(tx, lease, advanceLock); err != nil {
 			return err
 		}
-		// Read under the lease lock: wallet activation freezes its history boundary under the same
-		// FOR UPDATE, so a wallet this misses gets a boundary at or above this block.
+		// Read under the lease lock: wallet activation freezes its history boundary under FOR UPDATE, which this
+		// lock excludes, so a wallet this misses gets a boundary at or above this block.
 		tracked, err := s.trackedAddresses(tx)
 		if err != nil {
 			return err
@@ -616,23 +616,30 @@ func (s *Scanner[O]) handleReorg(
 func (s *Scanner[O]) markReorgPending(ctx context.Context, lease models.ChainSyncCheckpoint) error {
 	fenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReorgFenceWaitTimeout)
 	defer cancel()
-	result := s.db.WithContext(fenceCtx).Exec(`
-		UPDATE chain_sync_checkpoints
-		   SET scanner_stale = true, scanner_lag = NULL,
-		       last_error = 'reorg_projection_pending', updated_at = CURRENT_TIMESTAMP
-		 WHERE id = ? AND version = ? AND next_position = ?
-		   AND last_block_id IS NOT DISTINCT FROM ?
-		   AND last_block_hash IS NOT DISTINCT FROM ?
-		   AND allowlist_revision = ? AND halted_at IS NULL
-	`, lease.ID, lease.Version, lease.NextPosition, lease.LastBlockID,
-		lease.LastBlockHash, lease.AllowlistRevision)
-	if result.Error != nil {
-		return fmt.Errorf("persist EVM reorg spend fence: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrLeaseLost
-	}
-	return nil
+	return s.db.WithContext(fenceCtx).Transaction(func(tx *gorm.DB) error {
+		// The UPDATE's own lock would pass a reader's KEY SHARE: the fence lands only after every reader acting on
+		// the checkpoint, so the rewind behind it stamps after their writes.
+		if err := lockLease(tx, lease, rewindLock); err != nil {
+			return err
+		}
+		result := tx.Exec(`
+			UPDATE chain_sync_checkpoints
+			   SET scanner_stale = true, scanner_lag = NULL,
+			       last_error = 'reorg_projection_pending', updated_at = CURRENT_TIMESTAMP
+			 WHERE id = ? AND version = ? AND next_position = ?
+			   AND last_block_id IS NOT DISTINCT FROM ?
+			   AND last_block_hash IS NOT DISTINCT FROM ?
+			   AND allowlist_revision = ? AND halted_at IS NULL
+		`, lease.ID, lease.Version, lease.NextPosition, lease.LastBlockID,
+			lease.LastBlockHash, lease.AllowlistRevision)
+		if result.Error != nil {
+			return fmt.Errorf("persist EVM reorg spend fence: %w", result.Error)
+		}
+		if result.RowsAffected != 1 {
+			return ErrLeaseLost
+		}
+		return nil
+	})
 }
 
 type blockAnchor struct {
@@ -713,7 +720,7 @@ func (s *Scanner[O]) rewind(
 ) error {
 	confirmedReverted := int64(0)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockLease(tx, lease); err != nil {
+		if err := lockLease(tx, lease, rewindLock); err != nil {
 			return err
 		}
 		var lockedAncestor models.ChainBlock
@@ -861,7 +868,7 @@ func (s *Scanner[O]) rewind(
 
 func (s *Scanner[O]) finishNoWork(ctx context.Context, lease models.ChainSyncCheckpoint, heads Heads) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockLease(tx, lease); err != nil {
+		if err := lockLease(tx, lease, advanceLock); err != nil {
 			return err
 		}
 		return updateCheckpointSuccess(tx, lease, heads, lease.NextPosition, *lease.LastBlockID, *lease.LastBlockHash, 0)
@@ -945,15 +952,21 @@ func (s *Scanner[O]) cleanupContext(ctx context.Context) (context.Context, conte
 	return context.WithTimeout(context.WithoutCancel(ctx), s.config.CleanupTimeout)
 }
 
-func lockLease(tx *gorm.DB, lease models.ChainSyncCheckpoint) error {
+// Readers act under FOR KEY SHARE: a step that adds a block must not wait for them, nor they for it,
+// but the reorg fence and the rewind behind it orphan blocks they may act on, so both wait for every one of them.
+const (
+	advanceLock = "FOR NO KEY UPDATE"
+	rewindLock  = "FOR UPDATE"
+)
+
+func lockLease(tx *gorm.DB, lease models.ChainSyncCheckpoint, strength string) error {
 	var locked struct{ ID uuid.UUID }
 	result := tx.Raw(`
 		SELECT id
 		  FROM chain_sync_checkpoints
 		 WHERE id = ? AND lease_owner = ? AND lease_acquired_at = ?
 		   AND lease_expires_at > CURRENT_TIMESTAMP AND halted_at IS NULL
-		 FOR UPDATE
-	`, lease.ID, lease.LeaseOwner, lease.LeaseAcquiredAt).Scan(&locked)
+		 `+strength, lease.ID, lease.LeaseOwner, lease.LeaseAcquiredAt).Scan(&locked)
 	if result.Error != nil {
 		return result.Error
 	}

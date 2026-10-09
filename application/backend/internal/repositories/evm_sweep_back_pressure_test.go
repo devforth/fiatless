@@ -1,0 +1,276 @@
+package repositories_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"fiatless/internal/evmsweep"
+
+	"github.com/google/uuid"
+)
+
+const drainFenceSQL = `
+	UPDATE chain_sync_checkpoints
+	   SET scanner_stale = true, scanner_lag = NULL, last_error = 'reorg_projection_pending'
+	 WHERE id = ?`
+
+// The scanner's back-pressure, as a lane reads it: fenced for a reorg, or as many blocks behind as the count.
+func (f *drainFixture) fence(t *testing.T) {
+	t.Helper()
+	if err := f.db.Exec(drainFenceSQL, f.checkpointID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *drainFixture) fallBehind(t *testing.T) {
+	t.Helper()
+	if err := f.db.Exec(`
+		UPDATE chain_sync_checkpoints SET scanner_lag = ?, observed_position = next_position - 1 + ? WHERE id = ?`,
+		drainRequired, drainRequired, f.checkpointID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *drainFixture) heal(t *testing.T) {
+	t.Helper()
+	if err := f.db.Exec(`
+		UPDATE chain_sync_checkpoints
+		   SET scanner_stale = false, scanner_lag = 0, observed_position = next_position - 1, last_error = NULL
+		 WHERE id = ?`, f.checkpointID).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Queues and plans both assets' sessions while the scanner is healthy.
+func (f *drainFixture) planAll(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	for range 4 {
+		if err := f.sweeps.QueueSessions(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.sweeps.PlanNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.itemStatus(t, f.nativeWallet.ID, f.asset.NativeAssetID) != "queued" ||
+		f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID) != "queued" {
+		t.Fatal("planning did not enrol both funded wallets")
+	}
+}
+
+// The newest item of a wallet and asset.
+func (f *drainFixture) itemStatus(t *testing.T, walletID, assetID uuid.UUID) string {
+	t.Helper()
+	var status string
+	if err := f.db.Raw(`
+		SELECT status FROM evm_sweep_items WHERE deposit_wallet_id = ? AND chain_asset_id = ?
+		 ORDER BY created_at DESC, id LIMIT 1`, walletID, assetID).Scan(&status).Error; err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+// A scanner past the count holds every wallet back before it is tried; one that fences while a wallet is observed or
+// planned refuses that step. None spends the wallet's attempt, and the wallet reserves once the scanner is back.
+func TestTheScannersBackPressureSpendsNoSweepItemAttempt(t *testing.T) {
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	f.planAll(t)
+
+	f.fallBehind(t)
+	if err := f.sweeps.ReserveNext(ctx); err != nil {
+		t.Fatalf("a wallet was tried while the scanner was as far behind as the count: %v", err)
+	}
+	for _, step := range []string{drainBalanceRead, drainGasEstimate} {
+		f.heal(t)
+		fired := false
+		f.world.OnNext(step, func() { fired = true; f.fence(t) })
+		// A wallet with nothing to sweep is skipped before any estimate; tick until one gets that far.
+		var err error
+		for tick := 0; tick < 6 && !fired; tick++ {
+			if err = f.sweeps.ReserveNext(ctx); !fired && err != nil {
+				t.Fatalf("tick %d before the %s: %v", tick, step, err)
+			}
+		}
+		if !fired || !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
+			t.Fatalf("a %s the scanner fenced (reached: %t) returned %v, want %v",
+				step, fired, err, evmsweep.ErrCheckpointUnavailable)
+		}
+		if charged := f.scalar(t, `
+			SELECT count(*) FROM evm_sweep_items
+			 WHERE blockchain_id = ? AND (attempt_count > 0 OR last_attempt_at IS NOT NULL OR failure_code IS NOT NULL)`,
+			f.asset.BlockchainID); charged != 0 {
+			t.Fatalf("%d sweep items were charged for the scanner's fence at a %s", charged, step)
+		}
+	}
+
+	f.heal(t)
+	for range 4 {
+		if err := f.sweeps.ReserveNext(ctx); err != nil {
+			t.Fatalf("reserve once the scanner is back: %v", err)
+		}
+	}
+	if status := f.itemStatus(t, f.nativeWallet.ID, f.asset.NativeAssetID); status != "reserved" {
+		t.Fatalf("the native wallet's item is %s once the scanner is back, want reserved", status)
+	}
+}
+
+// Back-pressure planned nothing: the page ends its lease and refunds the claim, so the next claim does the work.
+func TestAPlanningPageTheScannerHoldsBackRefundsItsClaim(t *testing.T) {
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	if err := f.sweeps.QueueSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store, err := evmsweep.NewStore(f.db, sweepPolicySet(t, f.asset))
+	if err != nil {
+		t.Fatal(err)
+	}
+	networks := []uuid.UUID{f.asset.BlockchainID}
+	lease, err := store.ClaimPlanningForNetworks(ctx, "planning-test", time.Minute, networks)
+	if err != nil || lease == nil || lease.AttemptCount != 1 {
+		t.Fatalf("claim a planning lease = %+v, %v", lease, err)
+	}
+	f.fallBehind(t)
+	if _, err := store.AdvancePlanningPage(ctx, *lease, 100); !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
+		t.Fatalf("a page under a scanner past the count returned %v, want %v", err, evmsweep.ErrCheckpointUnavailable)
+	}
+	var session struct {
+		Status   string  `gorm:"column:status"`
+		Attempts int     `gorm:"column:attempt_count"`
+		Owner    *string `gorm:"column:lease_owner"`
+	}
+	if err := f.db.Raw(`SELECT status, attempt_count, lease_owner FROM evm_sweep_sessions WHERE id = ?`,
+		lease.SessionID).Scan(&session).Error; err != nil {
+		t.Fatal(err)
+	}
+	if session.Status != "queued" || session.Attempts != 0 || session.Owner != nil {
+		t.Fatalf("the held-back session = %+v, want queued with its claim refunded and no lease", session)
+	}
+
+	f.heal(t)
+	again, err := store.ClaimPlanningForNetworks(ctx, "planning-test", time.Minute, networks)
+	if err != nil || again == nil || again.SessionID != lease.SessionID || again.AttemptCount != 1 {
+		t.Fatalf("claim the session again = %+v, %v", again, err)
+	}
+	if page, err := store.AdvancePlanningPage(ctx, *again, 100); err != nil || !page.Completed {
+		t.Fatalf("plan once the scanner is back = %+v, %v", page, err)
+	}
+}
+
+// A leg claimed while the scanner was healthy, which then fences, waits under its own lease instead of letting it
+// lapse and spending a second claim; it signs and sends once the scanner is back.
+func TestAClaimedLegWaitsOutTheScannerUnderItsOwnLease(t *testing.T) {
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	f.planAll(t)
+	for range 4 {
+		if err := f.sweeps.ReserveNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	fenced := make(chan error, 1)
+	f.world.OnNext(drainBalanceRead, func() { fenced <- f.db.Exec(drainFenceSQL, f.checkpointID).Error })
+	done := make(chan error, 1)
+	go func() { done <- f.sweeps.ProcessNext(ctx) }()
+	select {
+	case err := <-fenced:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case err := <-done:
+		t.Fatalf("the leg was processed without reading its wallet: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("no leg was claimed")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the claimed leg gave up at once (%v) instead of waiting under its lease", err)
+	case <-time.After(time.Second):
+	}
+	if claimed := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_leg_executions WHERE blockchain_id = ? AND status = 'signing' AND attempt_count = 1`,
+		f.asset.BlockchainID); claimed != 1 {
+		t.Fatalf("%d legs hold their first claim while they wait, want 1", claimed)
+	}
+
+	f.heal(t)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the leg after the scanner came back: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the waiting leg never resumed")
+	}
+	if sent := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_leg_executions WHERE blockchain_id = ? AND status = 'broadcast' AND attempt_count = 1`,
+		f.asset.BlockchainID); sent != 1 || len(f.world.Sent()) != 1 {
+		t.Fatalf("%d legs sent on their one claim and %d sends, want 1 and 1", sent, len(f.world.Sent()))
+	}
+}
+
+// What the live stack held when the defect was found: a token item skipped after five charged attempts, and a native
+// leg left in signing after five claims. The next round enrols the token wallet again, as the skip is the item's and
+// the back-pressure never set the wallet aside; the leg, never signed, is claimed again. Both settle, no operator.
+func TestSweepsTheBackPressureExhaustedComeBackWithoutAnOperator(t *testing.T) {
+	f := newDrainFixture(t, 450*time.Millisecond, "FOR UPDATE")
+	ctx := context.Background()
+	f.planAll(t)
+	for range 5 {
+		if err := f.db.Exec(`
+			UPDATE evm_sweep_items
+			   SET attempt_count = attempt_count + 1, last_attempt_at = clock_timestamp(),
+			       failure_code = 'planning_authority_unavailable', updated_at = clock_timestamp()
+			 WHERE deposit_wallet_id = ? AND chain_asset_id = ? AND status = 'queued'`,
+			f.tokenWallet.ID, f.asset.TokenAssetID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.db.Exec(`
+		UPDATE evm_sweep_items SET status = 'skipped', skip_reason_code = 'reservation_attempts_exhausted',
+		       updated_at = clock_timestamp()
+		 WHERE deposit_wallet_id = ? AND chain_asset_id = ? AND status = 'queued'`,
+		f.tokenWallet.ID, f.asset.TokenAssetID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if err := f.sweeps.ReserveNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executions, err := evmsweep.NewExecutionStore(f.db, sweepPolicySet(t, f.asset), &drainResolver{t: t, db: f.db})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		if _, err := executions.ClaimPreparation(ctx, "worker-before-the-fix", 50*time.Millisecond,
+			[]uuid.UUID{f.asset.BlockchainID}); err != nil {
+			t.Fatalf("leave the native leg's claim to lapse: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	f.scanner.start()
+	tally := f.run(2*time.Minute, nil, func() bool { return f.sweepsSettled(t) })
+	f.scanner.halt()
+	report := f.sweepReport(t) + "\ntask errors:\n" + tally.String()
+	if !f.sweepsSettled(t) {
+		t.Fatalf("the exhausted token wallet and the native leg did not come back:\n%s", report)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_leg_executions
+		 WHERE blockchain_id = ? AND kind = 'native_transfer' AND status = 'settled' AND attempt_count = 6`,
+		f.asset.BlockchainID); got != 1 {
+		t.Fatalf("the native leg did not settle on the one claim after its five lapsed ones:\n%s", report)
+	}
+	if held := f.scalar(t, `
+		SELECT (SELECT count(*) FROM lane_item_quarantine)
+		     + (SELECT count(*) FROM evm_sweep_leg_executions WHERE status = 'operator_attention')`); held != 0 {
+		t.Fatalf("%d set-asides or operator cases were left behind:\n%s", held, report)
+	}
+}

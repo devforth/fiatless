@@ -307,7 +307,7 @@ func expiredUnsentCandidateSQL() string {
 		                WHERE checkpoint.blockchain_id = execution.blockchain_id
 		                  AND checkpoint.stream = '` + XRPLProfile.CheckpointStream + `'
 		                  AND checkpoint.scanner_stale IS FALSE
-		                  AND checkpoint.scanner_lag = 0
+		                  AND public.scanner_lag_within_confirmations(checkpoint.blockchain_id, checkpoint.scanner_lag)
 		                  AND checkpoint.halted_at IS NULL
 		                  AND checkpoint.halt_reason IS NULL
 		                  AND checkpoint.last_error IS NULL
@@ -327,7 +327,7 @@ func expiredUnsentCandidateSQL() string {
 		                WHERE checkpoint.blockchain_id = execution.blockchain_id
 		                  AND checkpoint.stream = '` + SolanaProfile.CheckpointStream + `'
 		                  AND checkpoint.scanner_stale IS FALSE
-		                  AND checkpoint.scanner_lag = 0
+		                  AND public.scanner_lag_within_confirmations(checkpoint.blockchain_id, checkpoint.scanner_lag)
 		                  AND checkpoint.halted_at IS NULL
 		                  AND checkpoint.halt_reason IS NULL
 		                  AND checkpoint.last_error IS NULL

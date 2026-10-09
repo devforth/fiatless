@@ -482,14 +482,17 @@ func TestPrepareSignedAttemptOwnLaneKeepsCheckpointLockAheadOfAccounts(t *testin
 	}()
 	waitForDatabaseLockWait(t, fixture.db, "project_asset_accounts")
 
+	// The lock the scanner's reorg fence and rewind take before it reverses postings on these accounts.
 	checkpointUpdateDone := make(chan error, 1)
 	go func() {
-		checkpointUpdateDone <- fixture.db.Exec(`
-			/* sweep-lane-checkpoint-lock-order */
-			UPDATE chain_sync_checkpoints
-			   SET updated_at = clock_timestamp()
-			 WHERE blockchain_id = ? AND stream = 'live:evm:canonical:v1'
-		`, fixture.blockchainID).Error
+		checkpointUpdateDone <- fixture.db.Transaction(func(rewind *gorm.DB) error {
+			return rewind.Exec(`
+				/* sweep-lane-checkpoint-lock-order */
+				SELECT id FROM chain_sync_checkpoints
+				 WHERE blockchain_id = ? AND stream = 'live:evm:canonical:v1'
+				 FOR UPDATE
+			`, fixture.blockchainID).Error
+		})
 	}()
 	waitForDatabaseLockWait(t, fixture.db, "sweep-lane-checkpoint-lock-order")
 	if err := accountHolder.Rollback().Error; err != nil {

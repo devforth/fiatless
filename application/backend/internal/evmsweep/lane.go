@@ -195,6 +195,16 @@ func nextReservableSweepItem(
 		               FROM evm_sweep_fee_reservations AS reservation
 		              WHERE reservation.evm_sweep_item_id = item.id
 		         )
+		         -- The observation's own gate, asked first: a wallet waits out the scanner's back-pressure uncharged.
+		         AND EXISTS (
+		             SELECT 1
+		               FROM chain_sync_checkpoints AS checkpoint
+		               `+familyStreamJoinSQL("stream_family", "runtime")+`
+		              WHERE checkpoint.blockchain_id = item.blockchain_id
+		                AND checkpoint.stream = stream_family.checkpoint_stream
+		                AND checkpoint.allowlist_revision >= session.allowlist_revision
+		                AND `+sqlfrag.HealthyCheckpoint+`
+		         )
 		         AND NOT COALESCE(`+sqlfrag.SweepPlannedHold("item")+` > holdable.atomic, FALSE)
 		       ORDER BY item.id
 		       LIMIT ?
@@ -297,8 +307,11 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 		return ErrSweepWorkerUnwired
 	}
 
-	// EVM charges every failure, node outages included.
+	// EVM charges every failure, node outages included, but not the scanner's back-pressure.
 	observationID, err := w.observeForStandard(ctx, network, candidate)
+	if errors.Is(err, ErrCheckpointUnavailable) {
+		return err
+	}
 	if err != nil {
 		return w.planning.chargeSweepItemAttempt(ctx, candidate, err)
 	}
@@ -328,8 +341,8 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 		// Not charged as an attempt: two assets at one address take turns through this refusal.
 		return nil
 	}
-	if errors.Is(err, evmoutbound.ErrInsufficientBalance) {
-		// The project cannot hold the fee: every wallet waits alike, uncharged.
+	if errors.Is(err, evmoutbound.ErrInsufficientBalance) || errors.Is(err, ErrCheckpointUnavailable) {
+		// The project cannot hold the fee, or the scanner is behind: every wallet waits alike, uncharged.
 		return err
 	}
 	if err != nil {

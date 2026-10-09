@@ -397,7 +397,7 @@ func lockNativeObservationReference(
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		   AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now
 		   AND policy.mode IN ('count','safe_tag','finalized_tag')
-		 FOR SHARE OF checkpoint, head, policy
+		 FOR KEY SHARE OF checkpoint FOR SHARE OF head, policy
 	`, session.BlockchainID, profile.CheckpointStream,
 		session.AllowlistRevision).Scan(&reference)
 	if result.Error != nil {
