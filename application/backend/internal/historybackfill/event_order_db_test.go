@@ -2,12 +2,15 @@ package historybackfill_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"fiatless/internal/historybackfill"
+	"fiatless/internal/models"
 	"fiatless/internal/testutil"
+	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
 )
@@ -50,14 +53,7 @@ func TestAWalletsLastStreamToCompleteEndsAtTheWalletsCompletionInEveryDeliveryOr
 		t.Fatalf("premise: the wallet's history is %q, want completed", status)
 	}
 	// Enrollment queued both streams at one time too.
-	var shared int64
-	if err := fixture.db.Raw(`SELECT count(*) - count(DISTINCT occurred_at) FROM outbox_events
-		WHERE aggregate_type = 'deposit_wallet' AND aggregate_id = ?`, walletID.String()).Scan(&shared).Error; err != nil {
-		t.Fatal(err)
-	}
-	if shared != 0 {
-		t.Fatalf("%d of the wallet's events share a time with another", shared)
-	}
+	assertNoTwoWalletEventsShareAMillisecond(t, fixture, walletID)
 	want := []string{"wallet.history_sync.completed/completed"}
 	if got := testutil.MerchantEndStates(t, fixture.db, "deposit_wallet", walletID.String()); !slices.Equal(got, want) {
 		t.Fatalf("a merchant applying the docs' rule ends at %v, want only %v", got, want)
@@ -83,6 +79,69 @@ func TestAStreamCompletingBesideAnUnrepairedOneEndsAtTheWalletsFailureInEveryDel
 		t.Fatalf("premise: the wallet's history is %q, want failed", status)
 	}
 	want := []string{"wallet.history_sync.failed/failed"}
+	if got := testutil.MerchantEndStates(t, fixture.db, "deposit_wallet", walletID.String()); !slices.Equal(got, want) {
+		t.Fatalf("a merchant applying the docs' rule ends at %v, want only %v", got, want)
+	}
+}
+
+func assertNoTwoWalletEventsShareAMillisecond(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) {
+	t.Helper()
+	var shared int64
+	if err := fixture.db.Raw(`SELECT count(*) - count(DISTINCT date_trunc('milliseconds', occurred_at)) FROM outbox_events
+		WHERE aggregate_type = 'deposit_wallet' AND aggregate_id = ?`, walletID.String()).Scan(&shared).Error; err != nil {
+		t.Fatal(err)
+	}
+	if shared != 0 {
+		t.Fatalf("%d of the wallet's events share a millisecond with another", shared)
+	}
+}
+
+// Activation queues both streams and then writes wallet.activated, all in one transaction, so it reads last.
+func TestAnAddressActivatedWithItsHistoryQueuedEndsActiveInEveryDeliveryOrder(t *testing.T) {
+	fixture := newEnrollmentFixture(t)
+	fixture.index++
+	walletID, address := uuid.New(), fmt.Sprintf("0x%040x", fixture.index)
+	mustCreate(t, fixture.db, &models.Wallet{
+		ID: walletID, Address: address, MetaID: fixture.metaID, Index: fixture.index,
+		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", fixture.index),
+	})
+	now := time.Now().UTC()
+	mustCreate(t, fixture.db, &models.DepositWallet{
+		ID: walletID, BlockchainID: fixture.blockchainID, ExternalID: "activation-order-" + walletID.String(),
+		RequestedAddressType: "evm_hex", Status: models.DepositWalletStatusQueued,
+		HistorySyncStatus: models.DepositHistorySyncStatusPending, MaxAttempts: 5, NextAttemptAt: &now,
+		RequestedBy: "activation-order-test", CreatedAt: now, UpdatedAt: now,
+	})
+	mustCreate(t, fixture.db, &models.DepositWalletRequestedAsset{
+		DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
+		ChainAssetID: fixture.assetID, AllowlistRevision: 1, CreatedAt: now,
+	})
+	requestERC20(t, fixture, walletID)
+
+	allocations, err := walletallocation.NewSQLStore(fixture.db, fixture.enqueuer(t))
+	if err != nil {
+		t.Fatalf("compose the allocation store: %v", err)
+	}
+	ctx := context.Background()
+	job, err := allocations.Claim(ctx, "activation-order", []uuid.UUID{fixture.blockchainID}, time.Minute)
+	if err != nil || job == nil {
+		t.Fatalf("claim the queued wallet: job=%v err=%v", job, err)
+	}
+	if err := allocations.Complete(ctx, *job, walletallocation.Allocation{
+		WalletID: walletID, Address: address, ActualAddressType: "evm_hex",
+	}); err != nil {
+		t.Fatalf("activate the wallet: %v", err)
+	}
+	var written string
+	if err := fixture.db.Raw(`SELECT string_agg(event_type, ',' ORDER BY occurred_at) FROM outbox_events
+		WHERE aggregate_type = 'deposit_wallet' AND aggregate_id = ?`, walletID.String()).Scan(&written).Error; err != nil {
+		t.Fatal(err)
+	}
+	if written != "wallet.allocation.started,wallet.history_sync.queued,wallet.history_sync.queued,wallet.activated" {
+		t.Fatalf("the wallet's events read %s, want them in write order: both streams queued, then the activation", written)
+	}
+	assertNoTwoWalletEventsShareAMillisecond(t, fixture, walletID)
+	want := []string{"wallet.activated/active"}
 	if got := testutil.MerchantEndStates(t, fixture.db, "deposit_wallet", walletID.String()); !slices.Equal(got, want) {
 		t.Fatalf("a merchant applying the docs' rule ends at %v, want only %v", got, want)
 	}

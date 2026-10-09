@@ -174,7 +174,18 @@ func seedCanonicalSettlementFixtureCharging(
 	sender, feeAmount, feeAtomic string,
 ) canonicalSettlementFixture {
 	t.Helper()
-	broadcast := seedBroadcastFixture(t)
+	return seedCanonicalSettlementFixtureFrom(
+		t, seedBroadcastFixture(t), state, succeeded, includeTransfer, includeFee, sender, feeAmount, feeAtomic)
+}
+
+func seedCanonicalSettlementFixtureFrom(
+	t *testing.T,
+	broadcast broadcastFixture,
+	state models.ChainTransactionState,
+	succeeded, includeTransfer, includeFee bool,
+	sender, feeAmount, feeAtomic string,
+) canonicalSettlementFixture {
+	t.Helper()
 	if err := broadcast.store.AcceptBroadcast(t.Context(), broadcast.prepared, broadcast.prepared.TxHash); err != nil {
 		t.Fatalf("accept settlement fixture broadcast: %v", err)
 	}

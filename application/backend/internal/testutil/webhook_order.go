@@ -12,7 +12,9 @@ import (
 	"fiatless/internal/webhooks"
 )
 
-// The "type/status" a merchant ends at under payments.md's rule, over each order: oldest first, newest first, redelivered.
+// The "type/status" a merchant ends at under payments.md's rule, over each order: oldest first, newest first, each
+// redelivered in full and each followed by the oldest event again. It keeps occurred_at to the millisecond, as a
+// JavaScript Date does.
 func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID string) []string {
 	t.Helper()
 	var rows []struct {
@@ -52,6 +54,7 @@ func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID str
 		if err != nil {
 			t.Fatalf("read the %s event as delivered: %v", row.EventType, err)
 		}
+		event.OccurredAt = event.OccurredAt.Truncate(time.Millisecond)
 		oldestFirst = append(oldestFirst, event)
 	}
 	newestFirst := make([]delivered, len(oldestFirst))
@@ -66,7 +69,9 @@ func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID str
 	}
 	seen := map[string]bool{}
 	for _, order := range [][]delivered{oldestFirst, newestFirst} {
-		for _, deliveries := range [][]delivered{order, append(append([]delivered{}, order...), order...)} {
+		redelivered := append(append([]delivered{}, order...), order...)
+		olderAgain := append(append([]delivered{}, order...), oldestFirst[0])
+		for _, deliveries := range [][]delivered{order, redelivered, olderAgain} {
 			last := deliveries[0]
 			for _, event := range deliveries[1:] {
 				if newer(event, last) {

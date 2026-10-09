@@ -216,8 +216,14 @@ func TestBroadcastResultsNeverExposeSignedBytesOrCredentials(t *testing.T) {
 
 func seedBroadcastFixture(t *testing.T) broadcastFixture {
 	t.Helper()
+	return seedBroadcastFixtureOn(t, "", "")
+}
+
+func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcastFixture {
+	t.Helper()
 	base := seedStoreFixture(t, fixtureOptions{
 		withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute,
+		chainCode: chainCode, reference: reference,
 	})
 	execution, err := base.store.claimAllNetworks(t.Context(), "broadcast-worker", 5*time.Minute)
 	if err != nil {

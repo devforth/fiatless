@@ -13,7 +13,7 @@ Each active endpoint gets every event published after it was registered. The URL
 | `aggregate_type` | `deposit_wallet`, `chain_transaction` or `withdrawal` |
 | `aggregate_id` | The ID of that customer address, payment or payout |
 | `schema_version` | The version of `data` |
-| `occurred_at` | When the change happened, not when it was sent. Two events for one customer address, payment or payout never share it: changes made together read in the order they were made. |
+| `occurred_at` | When the change happened, not when it was sent. [Order events](#order-events) by it. |
 | `data` | The event's own fields: see [wallet](/webhooks/events/wallet), [payment](/webhooks/events/transaction) and [payout](/webhooks/events/withdrawal) events |
 
 | Header | Value |
@@ -37,6 +37,14 @@ Store the event, then answer `2xx` within {{ facts.webhook_timeout_s }} s. Do sl
 | Anything else, a redirect included, or no answer in time | Retried |
 
 Delivery is at least once, and order is not guaranteed. Deduplicate on `id`, and read the customer address, payment or payout for its current state.
+
+## Order events
+
+Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](/payments#handle-an-event) has the whole rule.
+
+- Parse `occurred_at` and compare times, not text. It is UTC to the microsecond with trailing zeros dropped, so `10:00:01.8093Z` is earlier than `10:00:01.809308Z` though its text sorts after.
+- Milliseconds are enough. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to. So changes made together, such as `withdrawal.confirming` and `withdrawal.confirmed`, read in the order they were made.
+- Two kinds of events can be closer than a millisecond, or share a time: changes saved at the same moment by separate processes, such as two history reads of one customer address finishing together, and events an install wrote before it was upgraded to this rule. When two events tie at your precision, read the customer address, payment or payout for its current state.
 
 ## Retries
 

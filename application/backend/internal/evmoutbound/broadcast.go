@@ -631,7 +631,8 @@ func withdrawalBroadcastEventReplayed(tx *gorm.DB, eventID, withdrawalID uuid.UU
 			   AND event.aggregate_id = withdrawal.id::text
 			   AND event.schema_version = 1
 			   AND event.payload = public.withdrawal_event_payload(withdrawal)
-			   AND event.occurred_at = ?
+			   -- The outbox trigger may move it later, past the payout's previous event.
+			   AND event.occurred_at >= ?
 			   AND event.available_at = ?
 			   AND event.created_at = ?
 		)

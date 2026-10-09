@@ -8,7 +8,7 @@ No event is sent before `confirmed`. A payment that is `detected` or `confirming
 
 ## Handle an event
 
-Store each event once by its `id`. Events can arrive twice, late and out of order, so apply them by `canonicality_generation` and then `occurred_at`, never by arrival.
+Store each event once by its `id`. Events can arrive twice, late and out of order, so apply them by `canonicality_generation` and then `occurred_at`, never by arrival. Compare `occurred_at` as a time, as [Order events](/webhooks/#order-events) explains.
 
 A payment that confirms again after a revert sends a new `transaction.confirmed` with a new `id`. A credit that posts late, such as a token listed after the payment, repeats `transaction.confirmed` for the same `canonicality_generation`. A `transaction.reverted` can arrive for a payment you never saw confirmed.
 

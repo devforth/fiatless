@@ -52,6 +52,8 @@ type fixtureOptions struct {
 	withdrawals     int
 	runtimeActivate time.Duration
 	signerActivate  time.Duration
+	// The chain's code and eip155 reference; evm-8453 when empty.
+	chainCode, reference string
 }
 
 func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
@@ -65,9 +67,13 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 		ID: nativeCoinID, Code: "store-native-" + uuid.NewString(), Name: "Store Ether",
 		Symbol: "SETH", IsActive: true,
 	})
+	chainCode, reference := options.chainCode, options.reference
+	if reference == "" {
+		chainCode, reference = "evm-8453", "8453"
+	}
 	chainID := uuid.New()
 	createModel(t, db, &models.Chain{
-		ID: chainID, Code: "evm-8453", Name: "Store EVM", Symbol: "SETH",
+		ID: chainID, Code: chainCode, Name: "Store EVM", Symbol: "SETH",
 		NativeCoinID: &nativeCoinID, IsActive: true,
 	})
 	blockchainID := uuid.New()
@@ -118,7 +124,7 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 	runtimeActive := now.Add(options.runtimeActivate)
 	signerActive := now.Add(options.signerActivate)
 	createModel(t, db, &models.ChainRuntimeIdentity{
-		BlockchainID: blockchainID, Namespace: "eip155", Reference: "8453",
+		BlockchainID: blockchainID, Namespace: "eip155", Reference: reference,
 		ActivatedAt: runtimeActive, CreatedBy: "evm-store-test",
 		ChangeReason: "test runtime identity", CreatedAt: createdAt,
 	})
