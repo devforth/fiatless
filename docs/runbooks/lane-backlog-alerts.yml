@@ -48,13 +48,14 @@ groups:
       - alert: ScannerStreamStalled
         # Counts cannot see this. A scanner that stops advancing leaves every
         # count-based gauge frozen, which is indistinguishable from a chain
-        # with no activity.
+        # with no activity. The age runs from the last successful step: a step
+        # at the head with no new block counts, a claim or a failure does not.
         expr: fiatless_chain_sync_checkpoint_age_seconds > 900
         for: 10m
         labels:
           severity: page
         annotations:
-          summary: "Scanner stream {{ $labels.stream }} has not advanced its checkpoint in 15 minutes."
+          summary: "Scanner stream {{ $labels.stream }} has not completed a step against its node in 15 minutes."
           runbook: docs/runbooks/lane-backlog-alerts.md#scannerstreamstalled
 
       - alert: ScannerBehindHead
@@ -106,7 +107,9 @@ groups:
 
       - alert: LaneFailingEveryCycle
         # A lane that fails every cycle heart-beats perfectly and does no work
-        # at all. Freshness alone calls that healthy.
+        # at all. Freshness alone calls that healthy. A replica that finds the
+        # lane's lease held records a heartbeat only, so replicas cannot clear
+        # the count between the holder's failures.
         expr: fiatless_task_consecutive_failures >= 3
         for: 5m
         labels:
@@ -273,6 +276,17 @@ groups:
           summary: "A deposit on network {{ $labels.network_id }} has waited 6 hours for a sweep."
           runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
 
+      - alert: SweepsWaitingForNativeFunds
+        # The project's native balance on the network cannot cover a queued sweep's fee hold. Sweeps wait, spending no
+        # attempt; the network's payouts hold their fees from the same balance.
+        expr: fiatless_sweeps_waiting_for_native_funds > 0
+        for: 15m
+        labels:
+          severity: page
+        annotations:
+          summary: "The project is short of native on network {{ $labels.network_id }}: {{ $value }} sweeps wait for their fee holds."
+          runbook: docs/runbooks/lane-backlog-alerts.md#sweepswaitingfornativefunds
+
       - alert: ConsolidationSessionsNotDraining
         # Consolidation funds the treasury, and withdrawals spend the treasury
         # only. A stalled consolidation lane is a payout outage on a delay.
@@ -366,6 +380,17 @@ groups:
         annotations:
           summary: "Customer addresses have not been read on chain for two hours; a gap there goes unseen."
           runbook: docs/runbooks/lane-backlog-alerts.md#depositreconciliationreadsfailing
+
+      - alert: UnrequestedArrivalsOpen
+        # Money of an active asset at a customer address that did not request it. It is in our custody and nothing
+        # credits it by itself: an operator accepts it for the customer or dismisses it.
+        expr: sum by (network_id) (fiatless_unrequested_arrivals_open) > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A customer address on network {{ $labels.network_id }} holds an asset it did not request."
+          runbook: docs/runbooks/lane-backlog-alerts.md#unrequestedarrivalsopen
 
   - name: fiatless-webhooks
     rules:

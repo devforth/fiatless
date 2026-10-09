@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -156,13 +157,14 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 	return w.store.chargeSweepItemAttempt(ctx, candidate, err)
 }
 
-// The node did not answer, the scanner is not current, or the tick ran out of time: nothing about the item.
+// Nothing about the item: a silent node, a stale scanner, the tick's deadline, or a project short of the fee.
 func sweepBackPressure(ctx context.Context, err error) bool {
 	var tron *TronSweepRPCError
 	var solana *SolanaSweepRPCError
 	var xrpl *XRPLSweepRPCError
 	return ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, ErrCheckpointUnavailable) || errors.Is(err, ErrPlanningEvidenceExpired) ||
+		errors.Is(err, evmoutbound.ErrInsufficientBalance) ||
 		errors.As(err, &tron) || errors.As(err, &solana) || errors.As(err, &xrpl)
 }
 
@@ -192,7 +194,7 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 
 	prepared, err := w.lane.prepare(ctx, *lease)
 	if err != nil {
-		return err
+		return missedClaim(ctx, w.executions.ReleaseUnsignedPlan, *lease, err)
 	}
 	if prepared == nil {
 		return ErrExecutionConflict

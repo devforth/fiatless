@@ -48,9 +48,9 @@ type SQLExternalAPIStore struct {
 type RuntimeAssetCapability struct {
 	NetworkID uuid.UUID
 	Standard  models.AssetStandard
-	// The decoders' pinned revision; an asset admitted later carries a newer one and stays closed here.
+	// The revision pinned at startup; stands only while LiveRevision is unset or reports none.
 	AllowlistRevision int64
-	// Overrides AllowlistRevision when set; without it an admission closes the network until restart.
+	// The revision the network's scanner decodes with now; listing and every command read it.
 	LiveRevision      func() int64
 	DepositEnabled    bool
 	WithdrawalEnabled bool
@@ -1505,11 +1505,11 @@ func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid
 		if !capability.DepositEnabled {
 			return nil, fmt.Errorf("%w: deposit asset runtime", ErrAssetUnavailable)
 		}
-		// Asset-exact: decoders cannot see an asset admitted since startup; its payments would be ignored.
-		if row.AllowlistRevision != capability.AllowlistRevision {
+		// Asset-exact: until the scanner adopts the asset's revision, payments to it would be ignored.
+		if live := capability.currentRevision(); row.AllowlistRevision != live {
 			return nil, fmt.Errorf(
-				"%w: deposit asset runtime is pinned to allowlist revision %d, asset is at %d",
-				ErrAssetUnavailable, capability.AllowlistRevision, row.AllowlistRevision)
+				"%w: deposit asset runtime decodes allowlist revision %d, asset is at %d",
+				ErrAssetUnavailable, live, row.AllowlistRevision)
 		}
 		revisions[row.ID] = row.AllowlistRevision
 	}
@@ -1553,11 +1553,11 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 	if !capability.WithdrawalEnabled {
 		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset runtime", ErrAssetUnavailable)
 	}
-	// Outbound selectors need this revision; otherwise the withdrawal sits queued holding a reservation.
-	if asset.AllowlistRevision != capability.AllowlistRevision {
+	// As listed: refused until the network's scanner decodes the asset's revision.
+	if live := capability.currentRevision(); asset.AllowlistRevision != live {
 		return withdrawalAsset{}, fmt.Errorf(
-			"%w: withdrawal asset runtime is pinned to allowlist revision %d, asset is at %d",
-			ErrAssetUnavailable, capability.AllowlistRevision, asset.AllowlistRevision)
+			"%w: withdrawal asset runtime decodes allowlist revision %d, asset is at %d",
+			ErrAssetUnavailable, live, asset.AllowlistRevision)
 	}
 	return asset, nil
 }

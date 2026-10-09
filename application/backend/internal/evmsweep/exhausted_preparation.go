@@ -95,6 +95,79 @@ func TerminaliseExhaustedPreparation(
 	return executionID, nil
 }
 
+// All three stay equal, as the item trigger pins them; version 96 admits them only while nothing was ever signed.
+const unsignedPlanCode = "plan_expired_unsigned"
+
+// Stale evidence ends an unsigned plan at once, and so does a top-up's second miss, which would hold the treasury.
+func endsUnsignedPlan(lease PreparationLease, cause error) bool {
+	return errors.Is(cause, ErrStalePlanEvidence) || (lease.Kind == "gas_top_up" && lease.AttemptCount > 1)
+}
+
+func missedClaim(
+	ctx context.Context, release func(context.Context, PreparationLease) error, lease PreparationLease, cause error,
+) error {
+	if !endsUnsignedPlan(lease, cause) {
+		return cause
+	}
+	releaseContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepWorkerPersistenceMargin)
+	defer cancel()
+	return errors.Join(cause, release(releaseContext, lease))
+}
+
+// Fenced by the claim, so a signed or reclaimed leg is left alone; the next session plans the wallet again.
+func (s *ExecutionStore) ReleaseUnsignedPlan(ctx context.Context, lease PreparationLease) error {
+	if s == nil || s.db == nil || ctx == nil || !validPreparationLease(lease) {
+		return errors.New("invalid unsigned sweep plan release")
+	}
+	return normalizeExecutionError(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// ClaimPreparation's lock order: session, item, then the execution.
+		if _, err := lockReservationSessionForItem(tx, lease.ItemID); err != nil {
+			return err
+		}
+		var parked struct {
+			FeeReservationID uuid.UUID `gorm:"column:fee_reservation_id"`
+		}
+		result := tx.Raw(`
+			UPDATE evm_sweep_leg_executions AS execution
+			   SET status = 'operator_attention', attention_reason_code = ?,
+			       attention_requested_at = clock_timestamp(),
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       updated_at = clock_timestamp()
+			 WHERE execution.id = ? AND execution.blockchain_id = ? AND execution.evm_sweep_item_id = ?
+			   AND execution.lease_owner = ? AND execution.lease_fencing_token = ?
+			   AND NOT EXISTS (
+			       SELECT 1 FROM evm_sweep_nonce_allocations AS allocation
+			        WHERE allocation.evm_sweep_leg_execution_id = execution.id)
+			   AND NOT EXISTS (
+			       SELECT 1 FROM evm_sweep_signed_transaction_intents AS intent
+			        WHERE intent.evm_sweep_leg_execution_id = execution.id)
+			RETURNING execution.fee_reservation_id
+		`, unsignedPlanCode, lease.ExecutionID, lease.BlockchainID, lease.ItemID,
+			lease.Owner, lease.FencingToken).Scan(&parked)
+		if result.Error != nil {
+			return fmt.Errorf("park the unsigned sweep leg: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		result = tx.Exec(`
+			UPDATE evm_sweep_items
+			   SET status = 'skipped', skip_reason_code = ?, updated_at = clock_timestamp()
+			 WHERE id = ? AND blockchain_id = ? AND status = 'reserved'
+		`, unsignedPlanCode, lease.ItemID, lease.BlockchainID)
+		if err := requireOneRow(result, "skip the unsigned sweep plan's item", ErrExecutionConflict); err != nil {
+			return err
+		}
+		result = tx.Exec(`
+			UPDATE evm_sweep_fee_reservations
+			   SET status = 'released', release_reason_code = ?, released_by = ?,
+			       terminal_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ? AND evm_sweep_item_id = ? AND status = 'active'
+		`, unsignedPlanCode, lease.Owner, parked.FeeReservationID, lease.ItemID)
+		return requireOneRow(result, "release the unsigned sweep plan's fee hold", ErrExecutionConflict)
+	}))
+}
+
 type exhaustedPreparationCandidate struct {
 	ExecutionID      uuid.UUID `gorm:"column:execution_id"`
 	ItemID           uuid.UUID `gorm:"column:item_id"`

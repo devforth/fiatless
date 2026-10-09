@@ -314,6 +314,7 @@ type sweepWorkerStore interface {
 		PreparationLease,
 		PendingNonceObservation,
 	) (*PreparedSweepAttempt, error)
+	ReleaseUnsignedPlan(context.Context, PreparationLease) error
 	BroadcastInitial(
 		context.Context,
 		PreparedSweepAttempt,
@@ -398,6 +399,8 @@ type SweepWorker struct {
 	broadcastTimeout   time.Duration
 	retryDelay         time.Duration
 	planningPageSize   int
+	// reobserveLeg, a field only so the worker's unit tests run without a database.
+	reobserve func(context.Context, SweepWorkerNetwork, PreparationLease) error
 }
 
 func NewSweepWorker(
@@ -442,7 +445,7 @@ func NewSweepWorker(
 	sort.Slice(networkIDs, func(left, right int) bool {
 		return networkIDs[left].String() < networkIDs[right].String()
 	})
-	return &SweepWorker{
+	worker := &SweepWorker{
 		store:              store,
 		planning:           planning,
 		networks:           bound,
@@ -453,7 +456,9 @@ func NewSweepWorker(
 		broadcastTimeout:   config.BroadcastTimeout,
 		retryDelay:         config.RetryDelay,
 		planningPageSize:   config.PlanningPageSize,
-	}, nil
+	}
+	worker.reobserve = worker.reobserveLeg
+	return worker, nil
 }
 
 func (w SweepWorker) String() string {
@@ -498,31 +503,9 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if !ok {
 		return ErrSweepWorkerUnwired
 	}
-	if err := w.reobserveDependentTokenLeg(ctx, network, *lease); err != nil {
-		return err
-	}
-
-	authority, err := w.store.ObservationAuthorityForLease(ctx, *lease)
+	prepared, err := w.prepare(ctx, network, *lease)
 	if err != nil {
-		return err
-	}
-	observationContext, cancelObservation := context.WithTimeout(
-		ctx,
-		w.observationTimeout,
-	)
-	observation, err := observeSweepPendingNonce(
-		observationContext,
-		network,
-		*lease,
-		authority,
-	)
-	cancelObservation()
-	if err != nil {
-		return err
-	}
-	prepared, err := w.store.PrepareSignedAttempt(ctx, *lease, observation)
-	if err != nil {
-		return err
+		return missedClaim(ctx, w.store.ReleaseUnsignedPlan, *lease, err)
 	}
 	if prepared == nil {
 		return ErrExecutionConflict
@@ -558,27 +541,25 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	)
 }
 
-// On the only path to signing, so it cannot be composed out: signing refuses the plan's older observation.
-func (w *SweepWorker) reobserveDependentTokenLeg(
+func (w *SweepWorker) prepare(
 	ctx context.Context,
 	network SweepWorkerNetwork,
 	lease PreparationLease,
-) error {
-	if lease.Kind != "token_transfer" || lease.LegOrdinal == 0 {
-		return nil
+) (*PreparedSweepAttempt, error) {
+	if err := w.reobserve(ctx, network, lease); err != nil {
+		return nil, err
 	}
-	observationContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
-	defer cancel()
-	observation, _, err := w.planning.ObserveERC20Balances(
-		observationContext, lease.ItemID, network.views.ERC20Observation,
-	)
+	authority, err := w.store.ObservationAuthorityForLease(ctx, lease)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if observation.ID == uuid.Nil {
-		return ErrERC20ObservationNode
+	observationContext, cancelObservation := context.WithTimeout(ctx, w.observationTimeout)
+	observation, err := observeSweepPendingNonce(observationContext, network, lease, authority)
+	cancelObservation()
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	return w.store.PrepareSignedAttempt(ctx, lease, observation)
 }
 
 func (w *SweepWorker) RecoverExpired(ctx context.Context) error {

@@ -16,6 +16,7 @@ var ErrPlanningEvidenceExpired = errors.New("EVM sweep planning evidence expired
 type planningFreshness struct {
 	databaseNow       time.Time
 	referencePosition int64
+	referenceBlockID  uuid.UUID
 	policy            AssetPolicy
 }
 
@@ -85,10 +86,13 @@ func nextPlanGenerationForObservation(
 
 func loadPlanningDatabaseTime(tx *gorm.DB) (time.Time, error) { return dbclock.Wall(tx) }
 
+// Young by the clock and by chain time behind the reference block; an untimed block falls back to the block gap.
 func validatePlanningObservationFreshness(
+	tx *gorm.DB,
 	freshness planningFreshness,
 	observedAt time.Time,
 	observedPosition int64,
+	observedBlockID uuid.UUID,
 ) error {
 	if freshness.databaseNow.IsZero() || observedAt.IsZero() ||
 		observedAt.After(freshness.databaseNow) || observedPosition < 0 ||
@@ -97,8 +101,26 @@ func validatePlanningObservationFreshness(
 		freshness.policy.ReferenceMaxBlockGap < 0 {
 		return errors.New("invalid EVM sweep planning freshness evidence")
 	}
-	if freshness.databaseNow.Sub(observedAt) > freshness.policy.ObservationMaxAge ||
-		freshness.referencePosition-observedPosition > freshness.policy.ReferenceMaxBlockGap {
+	if freshness.databaseNow.Sub(observedAt) > freshness.policy.ObservationMaxAge {
+		return ErrPlanningEvidenceExpired
+	}
+	var chain struct {
+		Microseconds *int64 `gorm:"column:microseconds"`
+	}
+	if err := tx.Raw(`
+		SELECT (EXTRACT(EPOCH FROM reference.block_time - observed.block_time) * 1000000)::bigint AS microseconds
+		  FROM chain_blocks AS reference, chain_blocks AS observed
+		 WHERE reference.id = ? AND observed.id = ?
+	`, freshness.referenceBlockID, observedBlockID).Scan(&chain).Error; err != nil {
+		return fmt.Errorf("read the sweep observation's chain age: %w", err)
+	}
+	if chain.Microseconds != nil {
+		if time.Duration(*chain.Microseconds)*time.Microsecond > freshness.policy.ObservationMaxAge {
+			return ErrPlanningEvidenceExpired
+		}
+		return nil
+	}
+	if freshness.referencePosition-observedPosition > freshness.policy.ReferenceMaxBlockGap {
 		return ErrPlanningEvidenceExpired
 	}
 	return nil

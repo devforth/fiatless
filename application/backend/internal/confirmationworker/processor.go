@@ -639,6 +639,9 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 	if err := raiseFailedPayoutLanded(tx, transaction.ID); err != nil {
 		return err
 	}
+	if err := followUnrequestedArrivals(tx, transaction.ID); err != nil {
+		return err
+	}
 	// Announces the confirmation, or repeats it when a late link or late event changed what it announced.
 	return p.appendStatusOutbox(
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
@@ -769,6 +772,9 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
 			return fmt.Errorf("insert reorg reversal posting: %w", err)
 		}
+	}
+	if err := followUnrequestedArrivals(tx, transactionID); err != nil {
+		return err
 	}
 	var transaction models.ChainTransaction
 	if err := tx.First(&transaction, "id = ?", transactionID).Error; err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -154,10 +155,22 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 		); err != nil {
 			return err
 		}
-		// A dependent token leg's fee ceiling cannot be refreshed: check it still admits before any nonce or byte.
-		if leg := evidence.erc20Leg; leg != nil && leg.DependsOnLegID != nil &&
-			!feeCeilingAdmits(*leg, observation.HeadBaseFeeAtomic) {
+		// A first leg the head's fee passed re-plans; a token leg behind its top-up waits the spike out.
+		if !evidence.feeCeilingAdmits(observation.HeadBaseFeeAtomic) {
+			if leg := evidence.erc20Leg; leg != nil && leg.DependsOnLegID != nil {
+				return ErrExecutionConflict
+			}
+			return ErrStalePlanEvidence
+		}
+		anchor, err := lockNativeObservationBlock(
+			tx, execution.BlockchainID, observation.ReferenceBlockPosition, "",
+		)
+		if errors.Is(err, ErrCheckpointUnavailable) {
+			// No canonical block where the nonce says it was read: not this chain's evidence.
 			return ErrExecutionConflict
+		}
+		if err != nil {
+			return err
 		}
 		if err := validatePendingNonceObservationAuthority(
 			observation,
@@ -165,6 +178,7 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 			custody,
 			reference,
 			referenceBlock,
+			anchor,
 			databaseNow,
 			policy,
 		); err != nil {
@@ -296,7 +310,12 @@ func validatePreparationPlanFreshness(
 	freshness := planningFreshness{
 		databaseNow:       databaseNow,
 		referencePosition: referenceBlock.Position,
+		referenceBlockID:  referenceBlock.ID,
 		policy:            policy,
+	}
+	profile, _, err := readNetworkProfile(tx, session.BlockchainID)
+	if err != nil {
+		return err
 	}
 	if evidence.nativePlan != nil {
 		plan := *evidence.nativePlan
@@ -314,41 +333,61 @@ func validatePreparationPlanFreshness(
 				result.Error,
 			)
 		}
-		if result.RowsAffected != 1 ||
-			observation.ID != plan.BalanceObservationID ||
-			observation.CheckpointID != reference.CheckpointID ||
-			observation.CheckpointVersion <= 0 ||
-			observation.CheckpointVersion > reference.CheckpointVersion ||
-			observation.ConfirmationPolicyID != reference.ConfirmationPolicyID ||
-			observation.ConfirmationPolicyVersion != reference.ConfirmationVersion ||
-			observation.BlockPosition > referenceBlock.Position ||
-			observation.SourceAddress != item.SourceAddress ||
-			observation.SourceAddress != custody.SourceAddress ||
-			!sameReplayFence(observation.EIP155ChainID, custody.ChainID) ||
-			!validObservationProvider(observation.Provider) {
+		if result.RowsAffected != 1 || observation.ID != plan.BalanceObservationID ||
+			!sameNativePreparationEvidence(observation, item, custody, reference, referenceBlock) {
 			return ErrExecutionConflict
 		}
 		if err := validateCanonicalPreparationObservation(
-			tx,
-			session.BlockchainID,
-			observation.BlockID,
-			observation.BlockPosition,
-			observation.BlockHash,
+			tx, session.BlockchainID, observation.BlockID,
+			observation.BlockPosition, observation.BlockHash,
 		); err != nil {
-			return err
+			return ErrStalePlanEvidence
+		}
+		// The lane observes the wallet again when it claims the leg: sign on the newest look.
+		var signedOn models.EVMSweepBalanceObservation
+		result = tx.Raw(`
+			SELECT *
+			  FROM evm_sweep_balance_observations
+			 WHERE evm_sweep_item_id = ? AND blockchain_id = ?
+			 ORDER BY block_position DESC, observed_at DESC, id DESC
+			 LIMIT 1
+			 FOR SHARE
+		`, item.ItemID, session.BlockchainID).Scan(&signedOn)
+		if result.Error != nil {
+			return fmt.Errorf(
+				"lock the newest native EVM sweep observation: %w",
+				result.Error,
+			)
+		}
+		if result.RowsAffected != 1 ||
+			!sameNativePreparationEvidence(signedOn, item, custody, reference, referenceBlock) ||
+			signedOn.BlockPosition < observation.BlockPosition {
+			return ErrExecutionConflict
+		}
+		if signedOn.ID != observation.ID {
+			if err := validateCanonicalPreparationObservation(
+				tx, session.BlockchainID, signedOn.BlockID,
+				signedOn.BlockPosition, signedOn.BlockHash,
+			); err != nil {
+				return ErrStalePlanEvidence
+			}
+			// A newer look must still show the balance the plan was built on.
+			if lowerAtomic(
+				signedOn.ConfirmedEffectsBalanceAtomic.Coefficient(),
+				signedOn.NodeBalanceAtomic.Coefficient(),
+			).Cmp(plan.BalanceCeilingAtomic.Coefficient()) < 0 {
+				return ErrStalePlanEvidence
+			}
 		}
 		if err := validatePlanningObservationFreshness(
-			freshness,
-			observation.ObservedAt,
-			observation.BlockPosition,
+			tx, freshness, signedOn.ObservedAt, signedOn.BlockPosition, signedOn.BlockID,
 		); err != nil {
-			return ErrExecutionConflict
+			return staleEvidence(err)
 		}
-		if err := nativePlanQuoteFreshness(
-			plan,
-			nativePlanClaim{Freshness: freshness},
-		); err != nil {
-			return ErrExecutionConflict
+		if quoteAgeBindsSigning(profile) {
+			if err := nativePlanQuoteFreshness(plan, nativePlanClaim{Freshness: freshness}); err != nil {
+				return staleEvidence(err)
+			}
 		}
 		return nil
 	}
@@ -388,38 +427,140 @@ func validatePreparationPlanFreshness(
 		!validObservationProvider(observation.Provider) {
 		return ErrExecutionConflict
 	}
-	if err := validateCanonicalPreparationObservation(
-		tx,
-		session.BlockchainID,
-		observation.BlockID,
-		observation.BlockPosition,
-		observation.BlockHash,
-	); err != nil {
-		return err
-	}
 	if evidence.erc20Leg.DependsOnLegID != nil {
+		if err := validateCanonicalPreparationObservation(
+			tx, session.BlockchainID, observation.BlockID,
+			observation.BlockPosition, observation.BlockHash,
+		); err != nil {
+			return err
+		}
 		return validateDependentTokenLegEvidence(
 			tx, session, item, plan, *evidence.erc20Leg, reference, referenceBlock,
 			observation, freshness,
 		)
 	}
-	if err := validatePlanningObservationFreshness(
-		freshness,
-		observation.ObservedAt,
-		observation.BlockPosition,
+	if err := validateCanonicalPreparationObservation(
+		tx, session.BlockchainID, observation.BlockID,
+		observation.BlockPosition, observation.BlockHash,
 	); err != nil {
-		return ErrExecutionConflict
+		return ErrStalePlanEvidence
 	}
-	if err := erc20PlanQuoteFreshness(
-		erc20PlanEvidence{
-			plan: plan,
-			legs: []models.EVMSweepERC20PlanLeg{*evidence.erc20Leg},
-		},
-		erc20PlanClaim{Freshness: freshness},
+	signedOn, err := lockNewestERC20Observation(tx, session, item, plan, reference, referenceBlock)
+	if err != nil {
+		return err
+	}
+	if signedOn.ID != observation.ID {
+		if signedOn.BlockPosition < observation.BlockPosition {
+			return ErrExecutionConflict
+		}
+		if err := validateCanonicalPreparationObservation(
+			tx, session.BlockchainID, signedOn.BlockID,
+			signedOn.BlockPosition, signedOn.BlockHash,
+		); err != nil {
+			return ErrStalePlanEvidence
+		}
+		// A newer look must still show both balances the plan was built on.
+		if lowerAtomic(
+			signedOn.ConfirmedEffectsTokenBalanceAtomic.Coefficient(),
+			signedOn.NodeTokenBalanceAtomic.Coefficient(),
+		).Cmp(plan.TokenBalanceCeilingAtomic.Coefficient()) < 0 ||
+			lowerAtomic(
+				signedOn.ConfirmedEffectsNativeBalanceAtomic.Coefficient(),
+				signedOn.NodeNativeBalanceAtomic.Coefficient(),
+			).Cmp(plan.NativeBalanceCeilingAtomic.Coefficient()) < 0 {
+			return ErrStalePlanEvidence
+		}
+	}
+	if err := validatePlanningObservationFreshness(
+		tx, freshness, signedOn.ObservedAt, signedOn.BlockPosition, signedOn.BlockID,
 	); err != nil {
-		return ErrExecutionConflict
+		return staleEvidence(err)
+	}
+	if quoteAgeBindsSigning(profile) {
+		if err := erc20PlanQuoteFreshness(
+			erc20PlanEvidence{
+				plan: plan,
+				legs: []models.EVMSweepERC20PlanLeg{*evidence.erc20Leg},
+			},
+			erc20PlanClaim{Freshness: freshness},
+		); err != nil {
+			return staleEvidence(err)
+		}
 	}
 	return nil
+}
+
+func sameNativePreparationEvidence(
+	observation models.EVMSweepBalanceObservation,
+	item lockedExecutionItem,
+	custody executionCustodyRow,
+	reference nativeObservationReference,
+	referenceBlock nativeObservationBlock,
+) bool {
+	return observation.ID != uuid.Nil &&
+		observation.CheckpointID == reference.CheckpointID &&
+		observation.CheckpointVersion > 0 &&
+		observation.CheckpointVersion <= reference.CheckpointVersion &&
+		observation.ConfirmationPolicyID == reference.ConfirmationPolicyID &&
+		observation.ConfirmationPolicyVersion == reference.ConfirmationVersion &&
+		observation.BlockPosition <= referenceBlock.Position &&
+		observation.SourceAddress == item.SourceAddress &&
+		observation.SourceAddress == custody.SourceAddress &&
+		sameReplayFence(observation.EIP155ChainID, custody.ChainID) &&
+		validObservationProvider(observation.Provider)
+}
+
+// An expired window is stale evidence; anything else about it is a conflict.
+func staleEvidence(err error) error {
+	if errors.Is(err, ErrPlanningEvidenceExpired) {
+		return ErrStalePlanEvidence
+	}
+	return ErrExecutionConflict
+}
+
+// The quote's age binds only Solana and XRPL: EVM checks its ceiling against the head, Tron prices barely move.
+func quoteAgeBindsSigning(profile ProtocolProfile) bool {
+	return profile.Namespace != EIP155Profile.Namespace && profile.Namespace != TronProfile.Namespace
+}
+
+// The wallet's newest ERC-20 observation, checked against the plan it stands in for.
+func lockNewestERC20Observation(
+	tx *gorm.DB,
+	session reservationSessionRow,
+	item lockedExecutionItem,
+	plan models.EVMSweepERC20Plan,
+	reference nativeObservationReference,
+	referenceBlock nativeObservationBlock,
+) (models.EVMSweepERC20BalanceObservation, error) {
+	var observation models.EVMSweepERC20BalanceObservation
+	result := tx.Raw(`
+		SELECT *
+		  FROM evm_sweep_erc20_balance_observations
+		 WHERE evm_sweep_item_id = ? AND blockchain_id = ?
+		 ORDER BY block_position DESC, observed_at DESC, id DESC
+		 LIMIT 1
+		 FOR SHARE
+	`, item.ItemID, session.BlockchainID).Scan(&observation)
+	if result.Error != nil {
+		return models.EVMSweepERC20BalanceObservation{}, fmt.Errorf(
+			"lock the newest ERC-20 EVM sweep observation: %w", result.Error,
+		)
+	}
+	if result.RowsAffected != 1 || observation.ID == uuid.Nil ||
+		observation.TokenChainAssetID != plan.TokenChainAssetID ||
+		observation.NativeChainAssetID != plan.NativeChainAssetID ||
+		observation.TokenContractAddress != plan.TokenContractAddress ||
+		observation.SourceAddress != item.SourceAddress ||
+		observation.CheckpointID != reference.CheckpointID ||
+		observation.CheckpointVersion <= 0 ||
+		observation.CheckpointVersion > reference.CheckpointVersion ||
+		observation.ConfirmationPolicyID != reference.ConfirmationPolicyID ||
+		observation.ConfirmationPolicyVersion != reference.ConfirmationVersion ||
+		observation.BlockPosition > referenceBlock.Position ||
+		!validObservationProvider(observation.Provider) {
+		return models.EVMSweepERC20BalanceObservation{}, ErrExecutionConflict
+	}
+	return observation, nil
 }
 
 // The plan's own evidence expired while the top-up confirmed; re-prove the money on a newer observation.
@@ -435,50 +576,22 @@ func validateDependentTokenLegEvidence(
 	planned models.EVMSweepERC20BalanceObservation,
 	freshness planningFreshness,
 ) error {
-	var observation models.EVMSweepERC20BalanceObservation
-	result := tx.Raw(`
-		SELECT *
-		  FROM evm_sweep_erc20_balance_observations
-		 WHERE evm_sweep_item_id = ? AND blockchain_id = ?
-		 ORDER BY block_position DESC, observed_at DESC, id DESC
-		 LIMIT 1
-		 FOR SHARE
-	`, item.ItemID, session.BlockchainID).Scan(&observation)
-	if result.Error != nil {
-		return fmt.Errorf(
-			"lock dependent ERC-20 EVM sweep leg observation: %w", result.Error,
-		)
+	observation, err := lockNewestERC20Observation(tx, session, item, plan, reference, referenceBlock)
+	if err != nil {
+		return err
 	}
-	if result.RowsAffected != 1 || observation.ID == uuid.Nil ||
-		// A re-observation, not the one the plan was built from.
-		observation.ID == planned.ID ||
-		observation.BlockPosition < planned.BlockPosition ||
-		observation.TokenChainAssetID != plan.TokenChainAssetID ||
-		observation.NativeChainAssetID != plan.NativeChainAssetID ||
-		observation.TokenContractAddress != plan.TokenContractAddress ||
-		observation.SourceAddress != item.SourceAddress ||
-		observation.CheckpointID != reference.CheckpointID ||
-		observation.CheckpointVersion <= 0 ||
-		observation.CheckpointVersion > reference.CheckpointVersion ||
-		observation.ConfirmationPolicyID != reference.ConfirmationPolicyID ||
-		observation.ConfirmationPolicyVersion != reference.ConfirmationVersion ||
-		observation.BlockPosition > referenceBlock.Position ||
-		!validObservationProvider(observation.Provider) {
+	// A re-observation, not the one the plan was built from.
+	if observation.ID == planned.ID || observation.BlockPosition < planned.BlockPosition {
 		return ErrExecutionConflict
 	}
 	if err := validateCanonicalPreparationObservation(
-		tx,
-		session.BlockchainID,
-		observation.BlockID,
-		observation.BlockPosition,
-		observation.BlockHash,
+		tx, session.BlockchainID, observation.BlockID,
+		observation.BlockPosition, observation.BlockHash,
 	); err != nil {
 		return err
 	}
 	if err := validatePlanningObservationFreshness(
-		freshness,
-		observation.ObservedAt,
-		observation.BlockPosition,
+		tx, freshness, observation.ObservedAt, observation.BlockPosition, observation.BlockID,
 	); err != nil {
 		return ErrExecutionConflict
 	}
@@ -498,18 +611,31 @@ func validateDependentTokenLegEvidence(
 }
 
 // Nodes refuse a fee cap below the head base fee; a nil head fee is no evidence, not zero.
-func feeCeilingAdmits(leg models.EVMSweepERC20PlanLeg, headBaseFee *big.Int) bool {
+func feeCeilingAdmits(
+	mode models.EVMSweepFeeMode, maxFeePerGas, legacyGasPrice ledger.ExactAmount, headBaseFee *big.Int,
+) bool {
 	var ceiling *big.Int
-	switch leg.FeeMode {
+	switch mode {
 	case models.EVMSweepFeeModeEIP1559:
-		ceiling = leg.MaxFeePerGasAtomic.Coefficient()
+		ceiling = maxFeePerGas.Coefficient()
 	case models.EVMSweepFeeModeLegacy:
-		ceiling = leg.LegacyGasPriceAtomic.Coefficient()
+		ceiling = legacyGasPrice.Coefficient()
 	default:
 		return false
 	}
 	return headBaseFee != nil && headBaseFee.Sign() >= 0 &&
 		ceiling.Cmp(headBaseFee) >= 0
+}
+
+func (e executionPlanEvidence) feeCeilingAdmits(headBaseFee *big.Int) bool {
+	if e.nativePlan != nil {
+		return feeCeilingAdmits(
+			e.nativePlan.FeeMode, e.nativePlan.MaxFeePerGasAtomic, e.nativePlan.LegacyGasPriceAtomic, headBaseFee,
+		)
+	}
+	return e.erc20Leg != nil && feeCeilingAdmits(
+		e.erc20Leg.FeeMode, e.erc20Leg.MaxFeePerGasAtomic, e.erc20Leg.LegacyGasPriceAtomic, headBaseFee,
+	)
 }
 
 func validateCanonicalPreparationObservation(
@@ -529,12 +655,14 @@ func validateCanonicalPreparationObservation(
 	return nil
 }
 
+// The nonce's block must still be canonical at or behind the reference; a scanner poll since changes nothing.
 func validatePendingNonceObservationAuthority(
 	observation PendingNonceObservation,
 	execution preparationExecutionRow,
 	custody executionCustodyRow,
 	reference nativeObservationReference,
 	referenceBlock nativeObservationBlock,
+	anchor nativeObservationBlock,
 	databaseNow time.Time,
 	policy AssetPolicy,
 ) error {
@@ -549,10 +677,11 @@ func validatePendingNonceObservationAuthority(
 		observation.SourceAddress != execution.SourceAddress ||
 		observation.SourceAddress != custodySigningAddress ||
 		observation.CheckpointID != reference.CheckpointID ||
-		observation.CheckpointVersion != reference.CheckpointVersion ||
-		observation.ReferenceBlockID != referenceBlock.ID ||
-		observation.ReferenceBlockPosition != referenceBlock.Position ||
-		observation.ReferenceBlockHash != strings.ToLower(referenceBlock.BlockHash) ||
+		observation.CheckpointVersion > reference.CheckpointVersion ||
+		observation.ReferenceBlockID != anchor.ID ||
+		observation.ReferenceBlockPosition != anchor.Position ||
+		observation.ReferenceBlockHash != strings.ToLower(anchor.BlockHash) ||
+		anchor.Position > referenceBlock.Position ||
 		databaseNow.IsZero() ||
 		observation.ObservedAt.After(databaseNow) ||
 		observation.ObservedAt.Before(execution.LeaseAcquiredAt.UTC()) ||

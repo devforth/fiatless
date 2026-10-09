@@ -260,8 +260,8 @@ func (s *Store) PlanERC20Legs(
 			return err
 		}
 		if err := validatePlanningObservationFreshness(
-			current.Freshness, current.Observation.ObservedAt,
-			current.Observation.BlockPosition,
+			tx, current.Freshness, current.Observation.ObservedAt,
+			current.Observation.BlockPosition, current.Observation.BlockID,
 		); err != nil {
 			if errors.Is(err, ErrPlanningEvidenceExpired) {
 				return err
@@ -434,10 +434,11 @@ func (s *Store) prepareERC20Plan(
 		return erc20PlanClaim{}, nil, err
 	}
 	freshness := planningFreshness{
-		databaseNow: databaseNow, referencePosition: referenceBlock.Position, policy: policy,
+		databaseNow: databaseNow, referencePosition: referenceBlock.Position,
+		referenceBlockID: referenceBlock.ID, policy: policy,
 	}
 	if err := validatePlanningObservationFreshness(
-		freshness, observation.ObservedAt, observation.BlockPosition,
+		tx, freshness, observation.ObservedAt, observation.BlockPosition, observation.BlockID,
 	); err != nil {
 		if errors.Is(err, ErrPlanningEvidenceExpired) {
 			return erc20PlanClaim{}, nil, err

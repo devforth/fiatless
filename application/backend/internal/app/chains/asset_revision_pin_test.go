@@ -254,7 +254,7 @@ func TestPublicCapabilityIsAssetAndRevisionExactAcrossARestart(t *testing.T) {
 		t.Fatalf("enable the admitted asset: %v", err)
 	}
 
-	// Adoption moved every asset on the network to revision 2, so even native is refused now.
+	// Every asset moved to revision 2 and this scanner has not ticked to adopt it, so even native is refused.
 	before := moneyRowCounts(t, db)
 	requireRuntimeRefusal(t, createWithdrawal(
 		store, admitted.ChainAssetID, "revision-pin-enabled-"+uuid.NewString()),

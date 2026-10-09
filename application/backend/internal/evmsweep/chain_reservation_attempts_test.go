@@ -271,7 +271,7 @@ func TestSweepBackPressureIsTheNodeOrTheScannerNeverTheItem(t *testing.T) {
 		{"tick ended", ended, errors.New("the observation transaction was rolled back"), true},
 		{"quote outlived by a slow node", live, fmt.Errorf("%w: %w", ErrReservationStale, ErrPlanningEvidenceExpired), true},
 		{"plan re-read differs", live, fmt.Errorf("%w: %w", ErrReservationStale, ErrNativePlanStale), false},
-		{"no fee hold funds", live, fmt.Errorf("reserve: %w", evmoutbound.ErrInsufficientBalance), false},
+		{"the project cannot hold the fee", live, fmt.Errorf("reserve: %w", evmoutbound.ErrInsufficientBalance), true},
 		{"transfer reverts", live, errors.New("Tron constant call reverted: REVERT opcode executed"), false},
 		{"ledger ahead of the node", live, ErrTronBalanceBehindLedger, false},
 		{"policy changed", live, ErrPolicyUnavailable, false},

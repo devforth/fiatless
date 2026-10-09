@@ -3,6 +3,9 @@ package scan
 import (
 	"context"
 	"errors"
+	"fmt"
+
+	"fiatless/internal/tasks"
 )
 
 var ErrInvalidDrainConfiguration = errors.New("invalid canonical live drain configuration")
@@ -37,7 +40,7 @@ func (r DrainResult) StoppedShort() bool {
 	return r.Disposition == DrainLimitReached || r.Disposition == DrainOutOfTime
 }
 
-// Never provisions or retries a halted scanner; lease contention is a successful stop.
+// Never provisions or retries a halted scanner; lease contention is tasks.ErrContended before a step, a stop after.
 func Drain(ctx context.Context, runner Runner, maxSteps int) (DrainResult, error) {
 	var result DrainResult
 	if runner == nil || maxSteps <= 0 {
@@ -53,6 +56,9 @@ func Drain(ctx context.Context, runner Runner, maxSteps int) (DrainResult, error
 		if err != nil {
 			if errors.Is(err, ErrLeaseUnavailable) {
 				result.Disposition = DrainContended
+				if result.Steps == 0 {
+					return result, fmt.Errorf("%w: %w", tasks.ErrContended, err)
+				}
 				return result, nil
 			}
 			if errors.Is(err, ErrStepInterrupted) {

@@ -81,6 +81,8 @@ type nativeObservationClaim struct {
 	// As stored, in the family's spelling (bare on Tron): never re-render it through common.Hash.Hex().
 	ReferenceHash   string
 	ConfirmedAtomic *big.Int
+	// A reserved item observed again before its leg signs: its amounts were fixed at reservation.
+	Reserved bool
 }
 
 type nativeObservationReference struct {
@@ -110,6 +112,11 @@ type nativeObservationItem struct {
 	Reference       string    `gorm:"column:reference"`
 	ChainID         int64
 }
+
+// A reserved item whose hold is still active: its leg observes the wallet again before it signs.
+const heldItem = `EXISTS (
+	SELECT 1 FROM evm_sweep_fee_reservations AS reservation
+	 WHERE reservation.evm_sweep_item_id = item.id AND reservation.status = 'active')`
 
 type nativeObservationBlock struct {
 	ID        uuid.UUID `gorm:"column:id"`
@@ -188,20 +195,23 @@ func (s *Store) prepareNativeObservation(
 	}
 	var locator struct {
 		SessionID uuid.UUID `gorm:"column:session_id"`
+		Status    string    `gorm:"column:status"`
 	}
-	result := tx.Raw(`SELECT session_id FROM evm_sweep_items WHERE id = ?`, itemID).Scan(&locator)
+	result := tx.Raw(`SELECT session_id, status FROM evm_sweep_items WHERE id = ?`, itemID).Scan(&locator)
 	if result.Error != nil {
 		return nativeObservationClaim{}, fmt.Errorf("locate EVM sweep item session: %w", result.Error)
 	}
 	if result.RowsAffected != 1 || locator.SessionID == uuid.Nil {
 		return nativeObservationClaim{}, ErrNoNativeObservationItem
 	}
+	// A hint only: lockNativeObservationItem admits a reserved item solely while its hold is active.
+	reserved := locator.Status == string(models.EVMSweepItemStatusReserved)
 
 	session, err := lockNativeObservationSession(tx, locator.SessionID, false)
 	if err != nil {
 		return nativeObservationClaim{}, err
 	}
-	if err := s.lockPlanningPolicy(tx, session); err != nil {
+	if err := s.lockSweepPolicy(tx, session, !reserved); err != nil {
 		return nativeObservationClaim{}, err
 	}
 	reference, block, err := lockNativeObservationReference(tx, session)
@@ -226,6 +236,7 @@ func (s *Store) prepareNativeObservation(
 		ConfirmationVersion:  reference.ConfirmationVersion,
 		ReferenceBlockID:     block.ID, ReferencePosition: block.Position,
 		ReferenceHash: block.BlockHash, ConfirmedAtomic: confirmedAtomic,
+		Reserved: reserved,
 	}, nil
 }
 
@@ -242,7 +253,7 @@ func (s *Store) persistNativeObservation(
 	if !sameNativeObservationSession(session, claim.Session) {
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationStale
 	}
-	if err := s.lockPlanningPolicy(tx, session); err != nil {
+	if err := s.lockSweepPolicy(tx, session, !claim.Reserved); err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
 	}
 	currentReference, currentReferenceBlock, err := lockNativeObservationReference(tx, session)
@@ -495,7 +506,7 @@ func lockNativeObservationItem(
 		    ON runtime.blockchain_id = item.blockchain_id
 		 WHERE item.id = ? AND item.session_id = ?
 		   AND item.blockchain_id = ? AND item.chain_asset_id = ?
-		   AND item.status = 'queued'
+		   AND (item.status = 'queued' OR (item.status = 'reserved' AND `+heldItem+`))
 		   AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
 		   AND deposit.history_sync_completed_at IS NOT NULL
 		   AND asset.standard = 'native' AND asset.amount_model = 'atomic_integer'

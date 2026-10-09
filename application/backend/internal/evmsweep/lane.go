@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
+	"fiatless/internal/sqlfrag"
 
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
@@ -149,6 +151,7 @@ func openSweepSessions(
 
 // No lock: the reservation path takes them, and the derived token makes racing workers converge.
 // Random in a window: a failed observation writes no row, so LIMIT 1 would retry one poison item forever.
+// An item whose last plan needs a fee hold the project cannot cover waits here, uncharged, until it can.
 func nextReservableSweepItem(
 	ctx context.Context,
 	db *gorm.DB,
@@ -159,6 +162,7 @@ func nextReservableSweepItem(
 ) (sweepReservationCandidate, bool, error) {
 	var candidate sweepReservationCandidate
 	result := db.WithContext(ctx).Raw(`
+		WITH holdable AS MATERIALIZED (`+sqlfrag.NativeHoldable("account.blockchain_id IN ?")+`)
 		SELECT candidate.item_id, candidate.blockchain_id, candidate.standard,
 		       candidate.deposit_wallet_id, candidate.chain_asset_id
 		  FROM (
@@ -176,6 +180,7 @@ func nextReservableSweepItem(
 		          ON runtime.blockchain_id = item.blockchain_id
 		         AND runtime.namespace = ?
 		         AND runtime.activated_at <= clock_timestamp()
+		        LEFT JOIN holdable ON holdable.blockchain_id = item.blockchain_id
 		       WHERE item.blockchain_id IN ?
 		         AND item.status = 'queued'
 		         AND item.skip_reason_code IS NULL
@@ -190,12 +195,13 @@ func nextReservableSweepItem(
 		               FROM evm_sweep_fee_reservations AS reservation
 		              WHERE reservation.evm_sweep_item_id = item.id
 		         )
+		         AND NOT COALESCE(`+sqlfrag.SweepPlannedHold("item")+` > holdable.atomic, FALSE)
 		       ORDER BY item.id
 		       LIMIT ?
 		  ) AS candidate
 		 ORDER BY random()
 		 LIMIT 1
-	`, standards, namespace, blockchainIDs, retryDelay,
+	`, blockchainIDs, standards, namespace, blockchainIDs, retryDelay,
 		sweepReservationCandidateWindow,
 	).Scan(&candidate)
 	if result.Error != nil {
@@ -321,6 +327,10 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if errors.Is(err, ErrAddressLaneBusy) {
 		// Not charged as an attempt: two assets at one address take turns through this refusal.
 		return nil
+	}
+	if errors.Is(err, evmoutbound.ErrInsufficientBalance) {
+		// The project cannot hold the fee: every wallet waits alike, uncharged.
+		return err
 	}
 	if err != nil {
 		return w.planning.chargeSweepItemAttempt(ctx, candidate, err)
@@ -501,4 +511,19 @@ func (w *SweepWorker) observeForStandard(
 			return observedItemID(observation.ID, err, ErrERC20ObservationNode)
 		},
 	)
+}
+
+// On the only path to signing, so it cannot be composed out: every leg signs on a fresh look at its wallet.
+func (w *SweepWorker) reobserveLeg(ctx context.Context, network SweepWorkerNetwork, lease PreparationLease) error {
+	_, err := w.observeForStandard(ctx, network, sweepReservationCandidate{
+		ItemID: lease.ItemID, Standard: legStandard(lease.Kind, models.AssetStandardEVMERC20),
+	})
+	return err
+}
+
+func legStandard(kind string, token models.AssetStandard) models.AssetStandard {
+	if kind == "native_transfer" {
+		return models.AssetStandardNative
+	}
+	return token
 }

@@ -343,7 +343,7 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 	}
 	if err := p.db.WithContext(ctx).Raw(`
 		SELECT count(*) FILTER (WHERE halted_at IS NOT NULL) AS halted,
-		       max(extract(epoch FROM (clock_timestamp() - updated_at))) AS oldest_age
+		       max(extract(epoch FROM (clock_timestamp() - coalesce(last_successful_scan_at, created_at)))) AS oldest_age
 		  FROM chain_sync_checkpoints
 	`).Scan(&lanes).Error; err != nil {
 		return logAndFail("money_lanes", "scanner checkpoints are unreadable", err)
@@ -353,7 +353,7 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		detail = "enabled: " + strings.Join(p.lanes, ", ")
 	}
 	if lanes.OldestAge != nil {
-		detail += fmt.Sprintf("; oldest scanner checkpoint %.0fs old", *lanes.OldestAge)
+		detail += fmt.Sprintf("; oldest scanner checkpoint %.0fs since its last successful step", *lanes.OldestAge)
 	}
 	if lanes.Halted > 0 {
 		detail += fmt.Sprintf("; %d checkpoint(s) halted — see docs/runbooks/halted-chain-recovery.md",

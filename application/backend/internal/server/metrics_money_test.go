@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/sqlfrag"
 	"fiatless/internal/testutil"
 )
 
@@ -443,6 +446,36 @@ func TestTheScannerLagAndReadinessGauges(t *testing.T) {
 		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_lag_seconds", n, ahead), 0, 0)
 	})
 
+	// ScannerStreamStalled's input: replicas claiming and failing in turn touch the row every few seconds.
+	t.Run("a stream ages from its last successful step, not from its last claim or failure", func(t *testing.T) {
+		db, n := evmMoneyNetwork(t)
+		stalled := n.checkpoint(t, 0, 20*time.Minute, false)
+		mustSeed(t, db, `
+			UPDATE chain_sync_checkpoints
+			   SET last_successful_scan_at = now() - interval '20 minutes', updated_at = now(),
+			       scanner_stale = true, last_error = 'read_heads_failed'
+			 WHERE blockchain_id = ? AND stream = ?`, n.blockchainID, stalled.stream)
+		unobserved := n.unobservedCheckpoint(t)
+		mustSeed(t, db, `UPDATE chain_sync_checkpoints SET created_at = now() - interval '30 minutes'
+			WHERE blockchain_id = ? AND stream = ?`, n.blockchainID, unobserved.stream)
+		rendered := renderAsRuntime(t, db, nil)
+		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_checkpoint_age_seconds", n, stalled),
+			(20 * time.Minute).Seconds(), ageSlack)
+		// Never stepped: as old as the stream.
+		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_checkpoint_age_seconds", n, unobserved),
+			(30 * time.Minute).Seconds(), ageSlack)
+
+		detail := (&readinessProbe{db: openRuntimeDatabase(t, db)}).checkMoneyLanes(context.Background()).Detail
+		match := regexp.MustCompile(`oldest scanner checkpoint (\d+)s since its last successful step`).
+			FindStringSubmatch(detail)
+		if match == nil {
+			t.Fatalf("money_lanes does not report the oldest successful step: %q", detail)
+		}
+		if oldest, _ := strconv.ParseFloat(match[1], 64); oldest < (30*time.Minute).Seconds()-ageSlack {
+			t.Fatalf("money_lanes reports the oldest step %vs ago, want about 1800s: %q", oldest, detail)
+		}
+	})
+
 	t.Run("the readiness gauge reads 1 only while /readyz answers ready", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
 		for status, want := range map[string]float64{
@@ -485,7 +518,7 @@ func TestEveryMoneyGaugeReadsTheMoneyTablesByIndex(t *testing.T) {
 
 	for name, query := range map[string]string{
 		"unswept deposits": unsweptDepositsQuery, "unlanded payouts": unlandedPayoutsQuery,
-		"stalled lanes": stalledLanesQuery,
+		"stalled lanes": stalledLanesQuery, "sweeps waiting for native funds": sqlfrag.SweepsWaitingForNativeFunds + "\n LIMIT %d",
 	} {
 		var plan string
 		if err := db.Transaction(func(tx *gorm.DB) error {

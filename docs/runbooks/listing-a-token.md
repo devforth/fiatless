@@ -79,6 +79,17 @@ It refuses when the asset was never admitted, when it is already active, when
 it is quarantined or rejected (re-admit instead), and when the chain is halted
 or has ingested nothing.
 
+No restart. The running backend's scanner adopts the new revision on its next
+tick, usually within seconds. Until then it cannot decode the token, so the API
+holds every asset on that network closed: `GET /api/v1/assets` shows deposit
+and withdraw off, and `POST /api/v1/withdrawals` and `POST /api/v1/wallets`
+answer 422 `asset_unavailable`. A refused request writes nothing, so a retry
+with the same `Idempotency-Key` succeeds once the tick has run. Payouts already
+queued keep their revision and are paid. If the network stays closed, the
+scanner could not load the revision: its live task fails every tick (the log
+says "could not adopt", and LaneFailingEveryCycle pages), and a restart pins
+the new revision.
+
 ## Verifying
 
 ```sql
@@ -89,6 +100,9 @@ SELECT state, deposit_enabled, withdraw_enabled, sweep_enabled,
 SELECT actor_id, action, occurred_at, metadata->>'reason'
   FROM audit_events WHERE target_id = '<id>' ORDER BY occurred_at;
 ```
+
+On the running backend, `GET /api/v1/assets?network_id=<blockchain-uuid>` lists
+the token with `deposit` and `withdraw` on once the scanner has adopted it.
 
 In the operator console the asset appears in the **Assets** panel of its
 network's page (Blockchains → the network), where a pending asset is enabled,
@@ -154,9 +168,10 @@ Bitcoin has no tokens.
    checkpoint is on a newer revision loads the network's assets again for
    exactly that revision, swaps decoder and revision together, and retries
    the claim (EVM's own runtime reloads the network's snapshot; the
-   chain-neutral bundle re-runs its `LoadAssets`). The public API's asset
-   capabilities read the scanner's live revision, so an admission no longer
-   turns every asset on the network off until a restart.
+   chain-neutral bundle re-runs its `LoadAssets`). The public API lists assets
+   and admits payouts and deposit wallets against the scanner's live revision,
+   so an admission closes the network only until that tick, never until a
+   restart.
 
    Payouts already queued or in flight keep the revision they were created
    under and are paid as before: a revision only adds assets, so every lane

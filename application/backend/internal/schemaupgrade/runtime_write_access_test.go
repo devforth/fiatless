@@ -141,7 +141,7 @@ func deleteWithheld() map[string]string {
 		"solana_sweep_transaction_intents", "solana_transaction_intents", "task_health",
 		"treasury_counts", "treasury_custody",
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",
-		"tron_sweep_transaction_intents", "tron_transaction_intents",
+		"tron_sweep_transaction_intents", "tron_transaction_intents", "unrequested_arrival_incidents",
 		"webhook_deliveries", "webhook_endpoints", "xrpl_account_reserves",
 		"xrpl_supported_issuers", "xrpl_sweep_account_reserves",
 		"xrpl_sweep_transaction_intents", "xrpl_transaction_intents", "xrpl_trust_lines",

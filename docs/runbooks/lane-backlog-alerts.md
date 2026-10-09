@@ -90,6 +90,12 @@ are tracked in `history_backfill_jobs`.
 shared by every replica, because the question that matters is "is anything
 advancing this lane".
 
+A run that finds another replica holding the lane's lease (a scanner stream's
+checkpoint) is not an outcome. It counts in `run_count` and moves `updated_at`,
+`state` keeps the last outcome, and `consecutive_failures`, `success_count` and
+`failure_count` are left alone: the streak counts the cycles of the replicas
+that held the lease and failed, whatever the number of replicas.
+
 ## Dashboard
 
 Panel definitions, not a dashboard file. Every panel is one query against the
@@ -104,7 +110,7 @@ metric named on this page is one this build actually exports.
 | Lane run time | `max by (task) (fiatless_task_running_seconds)` | A sawtooth is normal; a ramp that never resets is a wedged run. |
 | Lane progress | `max by (lane, network_id) (fiatless_lane_stalled_seconds)` | Absent while a lane owes nothing; a sawtooth is a lane finishing its work, a ramp is one finishing none. |
 | Readiness | `min by (instance) (fiatless_ready)` | 1 for every replica `/readyz` calls ready. |
-| Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Per-network ingestion lag. |
+| Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Seconds since each stream last completed a step against its node; a sawtooth under the poll interval is healthy, on a chain with no new blocks too. |
 | Scanner progress | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_position)` | Should rise monotonically; flat means stalled. |
 | Scanner lag | `max by (network_id, stream) (fiatless_chain_sync_lag_blocks)` and `max by (network_id, stream) (fiatless_chain_sync_lag_seconds)` | Blocks behind the node's head, and the age of the newest block scanned while behind; 0 at the head. |
 | Halted scanners | `fiatless_chain_sync_checkpoints_halted` | Any non-zero value is human work. |
@@ -115,9 +121,11 @@ metric named on this page is one this build actually exports.
 | Consolidation (EVM) | `sum by (status) (fiatless_evm_sweep_sessions)` and `sum by (status) (fiatless_evm_sweep_items)` | Treasury funding, planning then per-wallet work. |
 | Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Same, for the chain where it blocks payouts first. |
 | Deposits not swept | `max by (network_id, asset_id) (fiatless_deposit_unswept_seconds)` | Age of the oldest deposit no sweep has handled; it should fall back with every sweep cycle. |
+| Sweeps waiting for funds | `max by (network_id) (fiatless_sweeps_waiting_for_native_funds)` | Queued sweeps whose fee hold the project's native balance cannot cover; 0 while it can. |
 | Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` and `sum by (status) (fiatless_evm_sweep_reorg_cases)` | Orphaned money transactions. |
 | Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` and `sum by (status) (fiatless_evm_sweep_reconciliation_cases)` | Parked cases; on EVM only the exact signed transaction landing, or for a sweep leg its nonce proven taken, closes one without a human. |
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
+| Unrequested arrivals | `sum by (network_id) (fiatless_unrequested_arrivals_open)` | Customer addresses holding an asset they did not request; each waits for an operator. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` | Receiver-side failures. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
@@ -162,23 +170,43 @@ the not-ready replica is never scraped, and this alert cannot fire.
 
 ### ScannerStreamStalled
 
-A scanner stream has not advanced its checkpoint. No deposits are being
-detected on that network, and no count-based metric can see it — they all
-simply stop moving.
+A scanner stream has not completed a step against its node in 15 minutes. No
+deposits are being detected on that network, and no count-based metric can see
+it — they all simply stop moving.
+
+`fiatless_chain_sync_checkpoint_age_seconds` runs from the stream's
+`last_successful_scan_at`. Every successful step sets it, a step at the node's
+head with no new block included, so a chain with no new blocks (Bitcoin
+between blocks, an idle testnet) stays under one poll interval. A claim or a
+failed step does not set it, so replicas taking the lease in turn cannot keep
+a stalled stream looking fresh; `updated_at` moves with every claim and failure
+and says nothing here.
 
 ```sql
 SELECT blockchain_id, stream, next_position, halted_at, halt_reason,
-       clock_timestamp() - updated_at AS age, last_error
-  FROM chain_sync_checkpoints ORDER BY updated_at;
+       clock_timestamp() - last_successful_scan_at AS since_success, last_error
+  FROM chain_sync_checkpoints ORDER BY last_successful_scan_at;
+SELECT task_name, state, consecutive_failures,
+       clock_timestamp() - updated_at AS since_heartbeat, left(last_error, 200) AS last_error
+  FROM task_health WHERE task_name LIKE 'canonical-%-live-%';
 ```
 
 1. If `halted_at` is set, this is **ScannerHalted** — follow
    [halted-chain-recovery.md](halted-chain-recovery.md) instead.
-2. If the lane's `task_health` row is failing, `last_error` names the provider
-   or node fault. Treat it as **LaneFailingEveryCycle**.
-3. If the lane is heart-beating and succeeding but the position is frozen, the
-   node is serving a stale head. Compare `next_position` with the node's own
-   head before restarting anything.
+2. If the network's live lane, `canonical-<family>-live-<blockchain_id>`, is
+   failing, its `task_health.last_error` says how each step ends: a node or
+   provider fault, or a step cut by its own deadline, which is a node that
+   takes calls and never answers. The checkpoint's own `last_error` is not
+   written for a cut step. A checkpoint `last_error` of
+   `evm_node_state_unavailable` is a node that cannot serve the next block
+   (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
+   block it stopped on. **LaneFailingEveryCycle** pages for the same lane.
+3. If the lane's heartbeat is old or its row is missing, no replica runs it:
+   check `/readyz` (its `chains` check names a network left out at startup) and
+   **LaneHeartbeatMissing**.
+
+A node that serves a frozen head is the one stall this alert cannot see: each
+step at that head succeeds. See the end of **ScannerBehindHead**.
 
 Do not "fix" a stalled stream by moving `next_position` by hand. Skipping
 positions loses deposits permanently; the reorg walk follows blocks, not
@@ -269,6 +297,12 @@ signal.
 `task_health.last_error` carries the reason. Almost always a provider, node or
 credential fault rather than a backlog. Fix the dependency; the count resets to
 zero after two clean cycles in a row and the alert clears itself.
+
+The count is the same with any number of replicas. A scanner's live lane runs
+on every replica, and the run that finds another replica holding the stream's
+lease records a heartbeat, not a clean cycle (see **Before anything else**),
+so a node that fails whichever replica holds the lease still adds one failure
+per held cycle.
 
 One failure per start is expected and is not a lane doing no work. On a Tron
 node without balance history (java-tron without
@@ -1053,8 +1087,9 @@ and went on with the items behind it. The lanes that do this, and what fails:
 
 Back-pressure never counts: a node that does not answer, a rate limit, a lost
 lease, a claim another worker took first, a busy address lane, the scanner
-behind the head, a policy change, a deadlock or a timeout. Scanner blocks are
-never set aside; a block that cannot be ingested halts its network instead
+behind the head, a policy change, a deadlock, a timeout, or a project short of
+native for a sweep's fee hold (**SweepsWaitingForNativeFunds**). Scanner blocks
+are never set aside; a block that cannot be ingested halts its network instead
 (**ScannerHalted**). A payout's recovery (adopting a landed send, proving a
 send absent, requeueing a stranded signing) is not set aside either: it fails
 the lane's every cycle (**LaneFailingEveryCycle**).
@@ -1147,15 +1182,57 @@ Causes, cheapest first:
    `task_health`, or `/readyz` says `EVM payouts and sweeping are off`.
 4. The newest sweep item is `queued` or `reserved` and does not settle: see
    **LaneMakingNoProgress** for `sweeps` and the sweep reconciliation and reorg
-   alerts. A fee above the sweep's ceiling waits out the spike. A sweep is
-   prepared only while its network's scanner is current and settled only while
-   it is not stale, so a stale or halted scanner (**ScannerBehindHead**,
-   **ScannerHalted**) holds that network's sweeps and no other network's.
+   alerts. A token leg behind its gas top-up waits out a fee above its ceiling.
+   A sweep is prepared only while its network's scanner is current and settled
+   only while it is not stale, so a stale or halted scanner
+   (**ScannerBehindHead**, **ScannerHalted**) holds that network's sweeps and no
+   other network's.
 5. The newest item is skipped as `address_lane_busy`: an item from an earlier
-   session still holds the address.
+   session still holds the address. Skipped as `plan_expired_unsigned`: its
+   plan could not be signed on fresh evidence, a fee past its ceiling included,
+   and the next session plans the wallet again (see
+   **ConsolidationSessionsNotDraining**).
+6. The newest item is `queued` and its network pages
+   **SweepsWaitingForNativeFunds**: the project cannot hold the sweep's fee.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet or finds it below its policy.
+
+### SweepsWaitingForNativeFunds
+
+Every sweep holds its fees, gas top-up included, from the project's native
+balance on its network (TRX, ETH, BNB): what that account's ledger posted, less
+every active hold. Fees spend it and only native deposits and the treasury's
+Count refill it, so a project paid in tokens runs short in ordinary operation.
+When a sweep's planned hold no longer fits, its item waits in `queued`:
+`fiatless_sweeps_waiting_for_native_funds{network_id}` counts those items. A
+waiting sweep spends no attempt and is never set aside; the lane plans it once,
+then leaves it until the balance covers that plan's hold, and plans it again.
+The network's payouts hold their fees from the same balance.
+
+```sql
+SELECT account.blockchain_id, asset.asset_key,
+       (SELECT coalesce(sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END), 0)
+          FROM project_asset_postings AS posting WHERE posting.project_asset_account_id = account.id) AS posted,
+       (SELECT coalesce(sum(hold.amount), 0)
+          FROM active_project_asset_holds AS hold WHERE hold.project_asset_account_id = account.id) AS held
+  FROM project_asset_accounts AS account
+  JOIN chain_assets AS asset ON asset.id = account.chain_asset_id
+ WHERE asset.standard = 'native' AND account.status = 'active';
+```
+
+The exit: send the network's native coin to its treasury address, then press
+**Count** for it under Treasury on the console's Home page (door
+`treasury.count`), which credits what arrived to the project's ledger. Fund at
+least the largest waiting hold; the next reserve tick takes the waiting sweeps,
+one two-leg plan at a time since each holds the treasury, and the gauge reads 0.
+Nothing needs Retry.
+
+Before this alert existed, a shortage set its wallets aside under `sweep_item`
+as `reservation_failed`. Migration 97 returned every row under that code to its
+lane once, each with an `audit_events` row by `migration-97`
+(`lane_items.return`); one that fails five more times the same way is set aside
+again, for its own reason.
 
 ### ConsolidationSessionsNotDraining
 
@@ -1202,6 +1279,23 @@ top-ups pays the next fee first, so the treasury sends only what is missing.
 A fee that took more than the top-up brought counts the address at zero, and
 the next sweep tops up in full. The leftover is not swept back: native sweeps
 enrol only addresses that requested the native asset.
+
+On EVM and Tron every leg signs on a fresh look at its wallet: the lane reads
+the wallet again when it claims the leg, so a leg that waited its turn behind
+the treasury, or whose claim missed on a node that did not answer, signs on its
+next claim. A look counts while it is under two minutes old by the clock and by
+chain time behind the scanner's reference block (where the scanner stored no
+block time, by the policy's block gap: 12 blocks on EVM, 20 on Tron). On any
+network, a leg that signed nothing and cannot sign on fresh evidence ends its
+plan at once: the wallet holds less than the plan moves, a reorg took the
+look's block, the head's base fee passed the leg's fee ceiling, or, on Solana
+and XRPL, which do not look again, the look or the fee quote aged out. So does
+a gas top-up whose claim misses twice, so a two-leg plan never holds the
+treasury's lane for more than one lease after a miss. The leg is parked and its
+item skipped as `plan_expired_unsigned` and its fee hold released, nothing is
+charged to the wallet, and the next session plans it again. A token leg behind
+its top-up never ends this way, and no plan does once any of its legs signed
+bytes: the schema refuses it.
 
 ### BitcoinConsolidationStalled
 
@@ -1417,9 +1511,12 @@ the native asset and every token the wallet requested, through the client the
 family already reads with: EVM at the scanner's finalized block (it waits while
 the scanner is more than 32 blocks behind), Tron's solidified state, Bitcoin's
 Esplora confirmed balance, Solana at finalized commitment, XRPL at the validated
-ledger, where an account never funded reads 0. Every wallet is read at least
-daily, again 15 minutes after anything is recorded at it, and each cycle reads
-at most twice its daily share. Measured with 10,000 quiet wallets holding the
+ledger, where an account never funded reads 0. Money of an asset the wallet
+did not request is no gap here (such a token is not read, and such native
+agrees with the ledger's sum): it raises **UnrequestedArrivalsOpen**. Every
+wallet is read at least daily, again 15 minutes after anything is recorded at
+it, and each cycle reads at most twice its daily share. Measured with 10,000
+quiet wallets holding the
 native asset and a token: the first day reads each wallet twice (40,000 node
 calls), every later day once (20,000 calls, about 14 a minute), and no cycle
 reads more than 24 wallets (48 calls). A cycle that reads anything adds two head
@@ -1532,6 +1629,64 @@ A token whose `balanceOf` reverts for an address, a node that cannot serve
 state at the scanner's finalized block, or an address the node rejects are
 the usual causes. Fix the node or the asset; the wallet is compared again on
 its next successful read.
+
+### UnrequestedArrivalsOpen
+
+A customer address holds money of an active asset its wallet did not request:
+USDC at a USDT invoice, ether or TRX at a token-only address, a token at a
+native-only one. Only assets in `asset_ids` are credited automatically, so the
+ledger counts none of it and the merchant hears nothing. The money is in our
+custody at the address. The confirmation worker raises one incident per
+address and asset when such a payment confirms, follows it as more arrives,
+and closes it as `resolved` when a reorg takes what arrived. Transfers from the
+install's own wallets never count, so a gas top-up and what it leaves behind
+raise nothing; a zero-value transfer records nothing to count.
+`fiatless_unrequested_arrivals_open{network_id}` counts the open incidents.
+
+```sql
+SELECT incident.id, deposit.external_id, incident.chain_asset_id, incident.amount, incident.detected_at
+  FROM unrequested_arrival_incidents AS incident
+  JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
+ WHERE incident.status = 'open'
+ ORDER BY incident.detected_at;
+
+SELECT tx_hash, block_position, amount
+  FROM unrequested_arrivals
+ WHERE deposit_wallet_id = '<deposit wallet id>' AND chain_asset_id = '<asset id>'
+ ORDER BY block_position;
+```
+
+Ask the merchant, then decide with the door:
+
+```
+fiatless resolve-arrival -incident <id> -as accept -operator <name> -reason <text>
+fiatless resolve-arrival -incident <id> -as dismiss -operator <name> -reason <text>
+```
+
+`accept` credits it to the customer as a payment. The asset joins the
+address's `asset_ids` (`getWallet` shows it), the wallet is named on every
+effect of it at the address, and the confirmation worker posts each
+transaction once and sends the merchant `transaction.confirmed` naming the
+customer, as for any requested asset. From the next session the address's
+sweeps take it like any requested asset, once its history is `completed`.
+Accepting credits everything of that asset there, including what was
+dismissed before. A payment the scanner wrote while you accepted names no
+wallet and opens a new incident when it confirms: accept that one too. On an
+address this install did not allocate, check the chain first: an earlier
+owner may have spent some of it.
+
+`dismiss` closes the incident with your reason, for dust such as an
+address-poisoning transfer, and credits nothing. The money stays at the
+address; only what arrives later opens a new incident. To return money to its
+sender, accept it and pay it out.
+
+Both record your name and reason on the incident and in `audit_events`
+(`unrequested_arrival.accepted` or `.dismissed`), and a repeat returns the first
+decision. The door refuses with `arrival_not_open` once the incident is
+decided or resolved; when nothing undecided is left at the address (a reorg
+took it), it closes the incident as `resolved` and the alert clears. It
+refuses `asset_not_depositable` for an asset not enabled for deposits: enable
+it (`enable-asset -deposit`) or dismiss the arrival.
 
 ### OutboxNotDraining
 

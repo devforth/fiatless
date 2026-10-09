@@ -186,7 +186,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
 ```
 
 ::: warning
-Only assets in `asset_ids` are credited. Anything else sent to the address is not.
+Only assets in `asset_ids` are credited automatically. Another active asset sent to the address waits for the operator: see [Customer addresses](/customer-addresses).
 :::
 
 **Done when** `getWallet` shows `status: "active"` and an `address`.

@@ -52,6 +52,45 @@ func ownWallet(transaction, address string) string {
 			   AND lower(own.address) = lower(` + address + `))))`
 }
 
+// Per network, what the native project account can still hold (posted less active holds); filter is on account.
+func NativeHoldable(filter string) string {
+	return `SELECT account.blockchain_id,
+	       (COALESCE((SELECT sum(CASE WHEN posting.direction = 'credit' THEN posting.amount ELSE -posting.amount END)
+	                    FROM project_asset_postings AS posting
+	                   WHERE posting.project_asset_account_id = account.id), 0)
+	      - COALESCE((SELECT sum(hold.amount) FROM active_project_asset_holds AS hold
+	                   WHERE hold.project_asset_account_id = account.id), 0))
+	       * power(10::numeric, asset.decimals) AS atomic
+	  FROM project_asset_accounts AS account
+	  JOIN chain_assets AS asset ON asset.id = account.chain_asset_id AND asset.blockchain_id = account.blockchain_id
+	 WHERE account.status = 'active' AND asset.standard = 'native' AND ` + filter
+}
+
+// The fee hold the sweep item's newest plan needs, in atomic units; NULL before its first plan.
+func SweepPlannedHold(item string) string {
+	return `(SELECT planned.fee
+	   FROM (SELECT plan.plan_generation, plan.maximum_fee_atomic AS fee
+	           FROM evm_sweep_native_plans AS plan
+	          WHERE plan.evm_sweep_item_id = ` + item + `.id AND plan.outcome = 'native_transfer'
+	         UNION ALL
+	         SELECT plan.plan_generation, plan.aggregate_maximum_fee_atomic
+	           FROM evm_sweep_erc20_plans AS plan
+	          WHERE plan.evm_sweep_item_id = ` + item + `.id AND plan.outcome = 'token_transfer') AS planned
+	  ORDER BY planned.plan_generation DESC
+	  LIMIT 1)`
+}
+
+// Per network with queued sweeps, how many wait on a fee hold the project cannot cover (the native-funds gauge).
+var SweepsWaitingForNativeFunds = `
+WITH holdable AS MATERIALIZED (` + NativeHoldable("TRUE") + `)
+SELECT item.blockchain_id::text AS network_id,
+       count(*) FILTER (WHERE ` + SweepPlannedHold("item") + ` > holdable.atomic)::float8 AS items
+  FROM evm_sweep_items AS item
+  LEFT JOIN holdable ON holdable.blockchain_id = item.blockchain_id
+ WHERE item.status = 'queued'
+ GROUP BY item.blockchain_id
+ ORDER BY item.blockchain_id`
+
 // nowExpr stays a parameter: CURRENT_TIMESTAMP and clock_timestamp() differ inside a transaction.
 func LatestActivatedAllowlistRevision(blockchainExpr, nowExpr string) string {
 	return `(

@@ -188,6 +188,14 @@ var metricsStateQueries = []stateCountQuery{
 		       GROUP BY deposit.blockchain_id`,
 	},
 	{
+		metric: "fiatless_unrequested_arrivals_open",
+		help: "Open incidents for money of an active asset at a customer address that did not request it, by " +
+			"network; nothing credits it until an operator accepts or dismisses it.",
+		label: "network_id",
+		sql: `SELECT blockchain_id::text, count(*) FROM unrequested_arrival_incidents
+		       WHERE status = 'open' GROUP BY blockchain_id`,
+	},
+	{
 		metric: "fiatless_treasury_incidents_unacknowledged",
 		help: "Treasury incidents no operator has acknowledged, by kind; failed_payout_landed is a failed payout " +
 			"the treasury paid after all.",
@@ -394,9 +402,11 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 	}
 	var rows []checkpointRow
 	// Lag is read against the head the scanner last observed; a halted stream reports none, ScannerHalted owns it.
+	// Age is from the last successful step: every claim and failure also moves updated_at.
 	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(`
 		SELECT checkpoint.blockchain_id::text AS network, checkpoint.stream,
-		       extract(epoch FROM (clock_timestamp() - checkpoint.updated_at)) AS age,
+		       extract(epoch FROM (clock_timestamp() -
+		           coalesce(checkpoint.last_successful_scan_at, checkpoint.created_at))) AS age,
 		       checkpoint.next_position,
 		       CASE WHEN checkpoint.halted_at IS NULL AND checkpoint.observed_position IS NOT NULL
 		            THEN greatest(checkpoint.observed_position - (checkpoint.next_position - 1), 0)
@@ -421,7 +431,8 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 		samples = append(samples,
 			metricsSample{
 				name: "fiatless_chain_sync_checkpoint_age_seconds", kind: "gauge",
-				help:   "Seconds since a scanner stream last advanced its checkpoint.",
+				help: "Seconds since a scanner stream last completed a step against its node; " +
+					"a step at the head with no new block counts.",
 				labels: labels, value: row.Age,
 			},
 			metricsSample{

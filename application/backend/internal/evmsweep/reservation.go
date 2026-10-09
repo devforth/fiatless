@@ -934,7 +934,8 @@ func revalidateNativeReservationFreshness(
 	}
 	claim.Freshness.databaseNow = now
 	if err := validatePlanningObservationFreshness(
-		claim.Freshness, claim.Observation.ObservedAt, claim.Observation.BlockPosition,
+		tx, claim.Freshness, claim.Observation.ObservedAt, claim.Observation.BlockPosition,
+		claim.Observation.BlockID,
 	); err != nil {
 		return err
 	}
@@ -952,7 +953,8 @@ func revalidateERC20ReservationFreshness(
 	}
 	claim.Freshness.databaseNow = now
 	if err := validatePlanningObservationFreshness(
-		claim.Freshness, claim.Observation.ObservedAt, claim.Observation.BlockPosition,
+		tx, claim.Freshness, claim.Observation.ObservedAt, claim.Observation.BlockPosition,
+		claim.Observation.BlockID,
 	); err != nil {
 		return err
 	}

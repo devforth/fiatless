@@ -257,6 +257,31 @@ func LockWallet(tx *gorm.DB, depositWalletID uuid.UUID) error {
 	return nil
 }
 
+// LockArrivals serialises a wallet's unrequested-arrival incidents between the confirmation worker and the door.
+func LockArrivals(tx *gorm.DB, depositWalletID uuid.UUID) error {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:unrequested_arrival:' || ?::text, 0))`,
+		depositWalletID).Error; err != nil {
+		return fmt.Errorf("take the deposit wallet's unrequested arrival lock: %w", err)
+	}
+	return nil
+}
+
+// What arrived unrequested at a wallet's address in an asset, and what of it a dismissal since the last acceptance
+// covers (an acceptance credits everything there, dismissed or not). Reads a row named incident.
+const ArrivalCounts = `
+	COALESCE((SELECT sum(arrival.amount) FROM unrequested_arrivals AS arrival
+	           WHERE arrival.deposit_wallet_id = incident.deposit_wallet_id
+	             AND arrival.chain_asset_id = incident.chain_asset_id), 0) AS arrived,
+	COALESCE((SELECT sum(dismissed.amount) FROM unrequested_arrival_incidents AS dismissed
+	           WHERE dismissed.deposit_wallet_id = incident.deposit_wallet_id
+	             AND dismissed.chain_asset_id = incident.chain_asset_id AND dismissed.status = 'dismissed'
+	             AND NOT EXISTS (
+	                 SELECT 1 FROM unrequested_arrival_incidents AS accepted
+	                  WHERE accepted.deposit_wallet_id = incident.deposit_wallet_id
+	                    AND accepted.chain_asset_id = incident.chain_asset_id
+	                    AND accepted.status = 'accepted' AND accepted.closed_at > dismissed.closed_at)), 0)
+	    AS dismissed`
+
 type pair struct {
 	DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
 	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`

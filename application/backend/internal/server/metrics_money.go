@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"fiatless/internal/sqlfrag"
 )
 
 // Money that should be moving and is not: one query per gauge, each over ranges an index bounds.
@@ -154,8 +156,24 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 		Scan(&drifts).Error; err != nil {
 		return nil, fmt.Errorf("collect treasury nonce drifts: %w", err)
 	}
+	var unfunded []struct {
+		NetworkID string  `gorm:"column:network_id"`
+		Items     float64 `gorm:"column:items"`
+	}
+	if err := c.db.WithContext(ctx).Raw(sqlfrag.SweepsWaitingForNativeFunds+"\n LIMIT ?", metricsMaxSeries).
+		Scan(&unfunded).Error; err != nil {
+		return nil, fmt.Errorf("collect sweeps waiting for native funds: %w", err)
+	}
 
-	samples := make([]metricsSample, 0, len(unswept)+len(unlanded)+len(stalled)+len(drifts))
+	samples := make([]metricsSample, 0, len(unswept)+len(unlanded)+len(stalled)+len(drifts)+len(unfunded))
+	for _, row := range unfunded {
+		samples = append(samples, metricsSample{
+			name: "fiatless_sweeps_waiting_for_native_funds", kind: "gauge",
+			help: "Queued sweeps whose fee hold the project's native balance on the network cannot cover; they " +
+				"wait, spending no attempt, until the treasury is funded and counted.",
+			labels: map[string]string{"network_id": row.NetworkID}, value: row.Items,
+		})
+	}
 	for _, row := range drifts {
 		samples = append(samples, metricsSample{
 			name: "fiatless_evm_treasury_nonce_drift", kind: "gauge",

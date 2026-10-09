@@ -41,6 +41,8 @@ var (
 	ErrDependentTopUpDeferred = errors.New(
 		"EVM sweep dependent gas top-up execution is deferred",
 	)
+	// A conflict too: before any byte is signed the lane ends the plan and plans the wallet again.
+	ErrStalePlanEvidence = fmt.Errorf("%w: its plan's evidence went stale", ErrExecutionConflict)
 )
 
 type ExecutionStore struct {
@@ -419,6 +421,8 @@ func normalizeExecutionError(err error) error {
 		context.DeadlineExceeded,
 		ErrNoPreparation,
 		ErrExecutionLeaseLost,
+		// Before ErrExecutionConflict, which it wraps.
+		ErrStalePlanEvidence,
 		ErrExecutionConflict,
 		ErrExecutionLaneBusy,
 		ErrExecutionNonceLimit,

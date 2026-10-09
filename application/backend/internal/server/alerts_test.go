@@ -26,6 +26,7 @@ const (
 var requiredAlertDomains = map[string]string{
 	"scanner":          "fiatless_chain_sync_checkpoint_age_seconds",
 	"scanner lag":      "fiatless_chain_sync_lag_seconds",
+	"lane failures":    "fiatless_task_consecutive_failures",
 	"history":          "fiatless_wallet_history_sync",
 	"outbound":         "fiatless_withdrawals",
 	"unlanded payouts": "fiatless_withdrawal_unlanded_seconds",
@@ -40,6 +41,8 @@ var requiredAlertDomains = map[string]string{
 	"set-aside":        "fiatless_lane_items_quarantined",
 	"nonce drift":      "fiatless_evm_treasury_nonce_drift",
 	"failed landings":  "fiatless_treasury_incidents_unacknowledged",
+	"unrequested":      "fiatless_unrequested_arrivals_open",
+	"sweep fee funds":  "fiatless_sweeps_waiting_for_native_funds",
 }
 
 type alertRuleFile struct {
@@ -251,6 +254,7 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	n.deposit(t, n.depositWallet(t), time.Hour)
 	n.payout(t, "broadcast", 2*time.Hour, time.Hour, n.hash())
 	n.checkpoint(t, 5, 20*time.Minute, false)
+	n.sweepItem(t, n.depositWallet(t), "queued", "", time.Hour, time.Hour)
 	testutil.MustExec(t, ownerDB, `INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
 		VALUES (?, ?, 5, 4)`, n.blockchainID, moneyTreasury)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)

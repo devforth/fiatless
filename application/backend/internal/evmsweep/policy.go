@@ -18,7 +18,7 @@ const (
 	// Hashed into every policy digest: widening the canonical form must bump it.
 	sweepPolicySchemaVersion = 3
 
-	// Block gaps are per family, in the scanner's unit (blocks, Solana slots, XRPL ledgers): ~1 min each.
+	// Block gaps are per family, in the scanner's unit (blocks, Solana slots, XRPL ledgers): used for untimed blocks.
 	DefaultObservationMaxAge    = 2 * time.Minute
 	MinimumObservationMaxAge    = 15 * time.Second
 	MaximumObservationMaxAge    = 10 * time.Minute

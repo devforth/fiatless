@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"fiatless/internal/tasks"
 )
 
 type scriptedRunnerStep struct {
@@ -126,6 +128,21 @@ func TestDrainTreatsLeaseContentionAsBenign(t *testing.T) {
 	}
 	if runner.calls != 2 {
 		t.Fatalf("expected one successful call and one contended call, got %d", runner.calls)
+	}
+}
+
+// Recorded as a heartbeat: as a success it would clear the streak of the replica failing with the lease.
+func TestADrainThatOnlyFoundTheLeaseHeldIsContended(t *testing.T) {
+	runner := &scriptedRunner{steps: []scriptedRunnerStep{
+		{err: fmt.Errorf("replica owns lease: %w", ErrLeaseUnavailable)},
+	}}
+
+	result, err := Drain(context.Background(), runner, 4)
+	if !errors.Is(err, tasks.ErrContended) || !errors.Is(err, ErrLeaseUnavailable) {
+		t.Fatalf("a drain that only found the lease held returned %v, want tasks.ErrContended", err)
+	}
+	if result.Disposition != DrainContended || result.Steps != 0 || runner.calls != 1 {
+		t.Fatalf("unexpected contention result: %+v calls=%d", result, runner.calls)
 	}
 }
 

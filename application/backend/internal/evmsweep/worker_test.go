@@ -28,6 +28,7 @@ type fakeSweepWorkerStore struct {
 	prepareErr               error
 	preparedObservation      PendingNonceObservation
 	prepareCalls             int
+	releases                 int
 
 	broadcastPreCallbackErr error
 	broadcastCallbackErr    error
@@ -147,6 +148,11 @@ func (store *fakeSweepWorkerStore) PrepareSignedAttempt(
 	prepared := *store.prepared
 	prepared.signedTransactionBytes = bytes.Clone(store.prepared.signedTransactionBytes)
 	return &prepared, nil
+}
+
+func (store *fakeSweepWorkerStore) ReleaseUnsignedPlan(context.Context, PreparationLease) error {
+	store.releases++
+	return nil
 }
 
 func (store *fakeSweepWorkerStore) BroadcastInitial(
@@ -591,6 +597,7 @@ func newSweepWorkerFixture(t *testing.T) sweepWorkerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	worker.reobserve = func(context.Context, SweepWorkerNetwork, PreparationLease) error { return nil }
 	return sweepWorkerFixture{
 		store: store, node: node, worker: worker, network: network,
 		lease: lease, authority: authority, prepared: prepared,

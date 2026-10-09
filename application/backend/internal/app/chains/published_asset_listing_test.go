@@ -81,7 +81,7 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 	}
 	requireStoredAssetCapabilities(t, db, admitted.ChainAssetID, true, true)
 
-	// Admission moves every asset to a new revision, which this process (pinned to 1) cannot decode.
+	// Admission moves every asset to a new revision this process's scanner has not adopted yet.
 	pinned := capabilityFor(t, running, models.AssetStandardNative).AllowlistRevision
 	for standard, record := range listPublishedAssetCapabilities(t, storeFor(t, db, running)) {
 		if record.DepositEnabled || record.WithdrawEnabled || record.SweepEnabled {

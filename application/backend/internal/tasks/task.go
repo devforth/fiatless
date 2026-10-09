@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -16,6 +17,9 @@ import (
 const RecurringLaneTag = "recurring-lane"
 
 type TaskFunc func(ctx context.Context) error
+
+// A run that found another replica holding the lane's lease: a heartbeat, neither a clean cycle nor a failure.
+var ErrContended = errors.New("another replica holds this lane")
 
 type Task struct {
 	Name       string
@@ -93,6 +97,11 @@ func runOnce(parent context.Context, task Task) (succeeded bool) {
 	logger.Info("task starting")
 	recordTaskStarted(ctx, task)
 	if err := task.Do(ctx); err != nil {
+		if errors.Is(err, ErrContended) {
+			logger.Info("task contended", slog.Any("err", err))
+			recordTaskFinished(ctx, task, err)
+			return false
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			logger.Warn("task stopped by context", slog.Any("err", err), slog.Any("context_err", ctxErr))
 			// A cut-short cycle is a failure, or a lane whose every run times out looks healthy.

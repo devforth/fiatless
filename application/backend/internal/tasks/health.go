@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -107,7 +108,17 @@ func recordTaskFinished(ctx context.Context, task Task, taskErr error) {
 		       updated_at = statement_timestamp()
 		 WHERE task_name = ?`
 	arguments := []any{task.Name}
-	if taskErr != nil {
+	if errors.Is(taskErr, ErrContended) {
+		// The holder records the lane's outcome; this run only shows the process is alive.
+		statement = `
+		UPDATE task_health
+		   SET state = CASE WHEN last_success_at IS NOT NULL
+		                     AND (last_failure_at IS NULL OR last_success_at > last_failure_at) THEN 'succeeded'
+		                    WHEN last_failure_at IS NOT NULL THEN 'failed'
+		                    ELSE state END,
+		       updated_at = statement_timestamp()
+		 WHERE task_name = ?`
+	} else if taskErr != nil {
 		statement = `
 		UPDATE task_health
 		   SET state = 'failed',

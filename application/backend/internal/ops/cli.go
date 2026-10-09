@@ -78,6 +78,17 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
+  resolve-arrival
+               Decide money of an active asset that a customer address did not
+               request (UnrequestedArrivalsOpen). accept credits it to the
+               customer as a payment: the asset joins the address's asset_ids,
+               every transaction of it there is posted and announced once, and
+               sweeps take it. dismiss credits nothing and leaves it there.
+               -incident <uuid>     the unrequested_arrival_incidents row
+               -as <decision>       accept | dismiss
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and why
+
   admit-asset  Publish an allowlist revision containing a token. The token is
                admitted INERT: decodable, but nothing may move it yet.
                -chain <uuid>        blockchain id
@@ -148,6 +159,8 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 		return runFailPayout(ctx, db, output, args[1:])
 	case "fill-nonce-gap":
 		return runFillNonceGap(ctx, db, output, args[1:])
+	case "resolve-arrival":
+		return runResolveArrival(ctx, db, output, args[1:])
 	case "admit-asset":
 		return runAdmitAsset(ctx, db, output, args[1:])
 	case "enable-asset":
@@ -394,6 +407,50 @@ reads the nonce still empty at the scanner's latest block, and sends it until th
 nonce is taken. evm_nonce_gap_fills says what it did: filled, or refused and why.
 `, requested.ID, requested.Nonce, requested.WithdrawalID, requested.PayoutNonce, requested.BlockchainID,
 		requested.Treasury, requested.AuditEventID)
+	return nil
+}
+
+func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("resolve-arrival", flag.ContinueOnError)
+	set.SetOutput(output)
+	incident := set.String("incident", "", "the unrequested_arrival_incidents row")
+	decision := set.String("as", "", "accept | dismiss")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what was checked, and why")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*incident)
+	if err != nil {
+		return fmt.Errorf("-incident must be an unrequested arrival incident uuid: %w", err)
+	}
+	resolved, decided, err := ResolveArrival(ctx, db, ResolveArrivalRequest{
+		IncidentID: id, Outcome: *decision, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	if !decided {
+		fmt.Fprintf(output, "arrival %s was already %s by %s; nothing changed (audit event %s)\n",
+			resolved.IncidentID, resolved.Status, resolved.DecidedBy, resolved.AuditEventID)
+		return nil
+	}
+	next := `Nothing was credited. The money stays at the address; to return it to its
+sender, accept it and pay it out.`
+	if resolved.Status == "accepted" {
+		next = fmt.Sprintf(`The asset is now requested for the address and %d transaction(s) name its wallet.
+The confirmation worker posts what arrived to the customer and sends the
+merchant transaction.confirmed for each payment; the next sweep session takes it.`, resolved.Transactions)
+	}
+	fmt.Fprintf(output, `%s arrival %s (chain %s)
+  customer:    %s (wallet %s)
+  asset:       %s
+  amount:      %s
+  audit event: %s
+
+%s
+`, resolved.Status, resolved.IncidentID, resolved.NetworkID, resolved.ExternalID, resolved.DepositWalletID,
+		resolved.ChainAssetID, resolved.Amount, resolved.AuditEventID, next)
 	return nil
 }
 

@@ -98,31 +98,13 @@ func (w *TronSweepWorker) reserve(
 func (w *TronSweepWorker) prepare(
 	ctx context.Context, lease PreparationLease,
 ) (*PreparedSweepAttempt, error) {
-	if err := w.reobserveDependentTokenLeg(ctx, lease); err != nil {
+	// Every leg signs on a fresh look at its wallet: a token leg after its top-up, a first leg whose plan has aged.
+	if _, err := w.observeForStandard(ctx, sweepReservationCandidate{
+		ItemID: lease.ItemID, Standard: legStandard(lease.Kind, models.AssetStandardTronTRC20),
+	}); err != nil {
 		return nil, err
 	}
 	return w.executions.PrepareTronSignedAttempt(ctx, lease, w.planning)
-}
-
-// Re-observed because the confirmed top-up changed the wallet's TRX; stale evidence is refused at signing.
-func (w *TronSweepWorker) reobserveDependentTokenLeg(
-	ctx context.Context, lease PreparationLease,
-) error {
-	if lease.Kind != "token_transfer" || lease.LegOrdinal == 0 {
-		return nil
-	}
-	observationContext, cancel := context.WithTimeout(ctx, w.nodeTimeout)
-	defer cancel()
-	observation, _, err := w.store.ObserveTronTRC20Balances(
-		observationContext, lease.ItemID, w.observation,
-	)
-	if err != nil {
-		return err
-	}
-	if observation.ID == uuid.Nil {
-		return ErrTronTRC20ObservationNode
-	}
-	return nil
 }
 
 func (w *TronSweepWorker) broadcast(
