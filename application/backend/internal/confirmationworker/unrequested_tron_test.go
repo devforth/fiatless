@@ -185,12 +185,16 @@ func (f tronUnrequested) incidents(t *testing.T) []string {
 	return rows
 }
 
-// The customer's open incident, decided at the door as the runtime role.
+// The customer's open incident, decided at its amount at the door as the runtime role.
 func (f tronUnrequested) resolve(t *testing.T, customer, outcome string) (ops.ResolvedArrival, bool, error) {
 	t.Helper()
-	var incident uuid.UUID
-	if err := f.db.Raw(`SELECT id FROM unrequested_arrival_incidents WHERE deposit_wallet_id = ? AND status = 'open'`,
-		f.customers[customer]).Row().Scan(&incident); err != nil {
+	var (
+		incident uuid.UUID
+		amount   string
+	)
+	if err := f.db.Raw(`SELECT id, trim_scale(amount)::text FROM unrequested_arrival_incidents
+	                     WHERE deposit_wallet_id = ? AND status = 'open'`,
+		f.customers[customer]).Row().Scan(&incident, &amount); err != nil {
 		t.Fatalf("find %s's open incident: %v", customer, err)
 	}
 	var (
@@ -200,7 +204,8 @@ func (f tronUnrequested) resolve(t *testing.T, customer, outcome string) (ops.Re
 	)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		resolved, decided, err = ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: outcome, Operator: "operator:alice", Reason: "TRX for USDT",
+			IncidentID: incident, Outcome: outcome, ExpectedAmount: amount, Operator: "operator:alice",
+			Reason: "TRX for USDT",
 		})
 	})
 	return resolved, decided, err

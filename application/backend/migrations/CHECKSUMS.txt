@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 98 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 99 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 99.
+# NEXT repair starts at version 100.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -247,5 +247,7 @@ e74cfe05705fb9f1fae86dc7aff38acad89624974437f12332c9f283b602b515  97_a_wallet_a_
 4fd1d300d828ecdaa8d0a271061c73e7d16d048374db63ca2ec9db68bca300b3  97_a_wallet_a_native_shortage_set_aside_returns.up.sql
 8e67a5dcab2b40c928723d868377f34c366b145c553a494d187d0abda19187c1  98_a_dismissal_covers_only_the_money_it_saw.down.sql
 94d4ad4031946918bcd5d9d72944753cb599d81aff56159f02a47046a8ea67cc  98_a_dismissal_covers_only_the_money_it_saw.up.sql
+b565de2e017973d4d823499ea1883b42bd7cf6066d32581b0fe16775a7a7563a  99_no_two_events_of_one_aggregate_share_a_time.down.sql
+36d7b2130e7c542e217d637260a2906fb64328a079cb997261cf9fc26afb0b49  99_no_two_events_of_one_aggregate_share_a_time.up.sql
 5d0763f34b49998bbaf1455249d293650501a405091e44f5e150b24649813771  9_deposit_wallets_record_their_history_floor.down.sql
 ab54135a178a008b7b87236a75ad086c24c63739cebe32610fb39f12196a6d2a  9_deposit_wallets_record_their_history_floor.up.sql

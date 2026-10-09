@@ -50,8 +50,8 @@ func TestAnAcceptedArrivalIsSweptFromTheNextSession(t *testing.T) {
 			depositID).Row().Scan(&incident); err != nil {
 			t.Fatalf("premise: an open incident for the USDT: %v", err)
 		}
-		accepted, decided, err := ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: ops.ArrivalAccept, Operator: "operator:alice", Reason: "USDT for a TRX invoice"})
+		accepted, decided, err := ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{IncidentID: incident,
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "50", Operator: "operator:alice", Reason: "USDT for a TRX invoice"})
 		if err != nil || !decided || accepted.Amount != "50" {
 			t.Fatalf("accept = %+v, decided %t, %v; want 50", accepted, decided, err)
 		}

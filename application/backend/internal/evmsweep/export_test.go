@@ -19,6 +19,22 @@ type ConsoleSweepFixture struct {
 	Store       *Store
 }
 
+// NewPendingDepositConsoleFixture is the Tron lane over a wallet that has received nothing yet: deposit sends it a
+// pending transfer the node already shows, confirm runs the confirmation worker.
+func NewPendingDepositConsoleFixture(t *testing.T) (*ConsoleSweepFixture, func(trx string), func()) {
+	t.Helper()
+	lane := newTronNewsLane(t, "0.000001")
+	fixture := &ConsoleSweepFixture{
+		DB: lane.db, NetworkID: lane.blockchainID, NativeAsset: lane.nativeAsset, DepositID: lane.depositID,
+		Treasury: lane.seed.treasuryAddress, Owner: lane.seed.owner, Worker: lane.worker, Store: lane.planner,
+	}
+	deposit := func(trx string) {
+		lane.pendingDeposit(t, lane.nativeAsset, trx)
+		lane.holds(trx)
+	}
+	return fixture, deposit, func() { lane.confirmAll(t) }
+}
+
 func NewConsoleSweepFixture(t *testing.T) *ConsoleSweepFixture {
 	t.Helper()
 	f := newTronSweepFixture(t)

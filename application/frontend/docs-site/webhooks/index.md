@@ -13,7 +13,7 @@ Each active endpoint gets every event published after it was registered. The URL
 | `aggregate_type` | `deposit_wallet`, `chain_transaction` or `withdrawal` |
 | `aggregate_id` | The ID of that customer address, payment or payout |
 | `schema_version` | The version of `data` |
-| `occurred_at` | When the change happened, not when it was sent |
+| `occurred_at` | When the change happened, not when it was sent. Two events for one customer address, payment or payout never share it: changes made together read in the order they were made. |
 | `data` | The event's own fields: see [wallet](/webhooks/events/wallet), [payment](/webhooks/events/transaction) and [payout](/webhooks/events/withdrawal) events |
 
 | Header | Value |

@@ -680,6 +680,21 @@ func (s *Store) AdvancePlanningPage(
 			   AND requested.blockchain_id = deposit.blockchain_id
 			   AND requested.chain_asset_id = ?
 			   AND requested.allowlist_revision <= ?
+			  -- When a confirmation, or a reorg of a confirmed transaction, last moved the wallet's confirmed
+			  -- balance: neither writes an effect. Read for the quiet period only, the window a skip holds;
+			  -- CURRENT_TIMESTAMP, not clock_timestamp(), so the two partial indexes bound it.
+			  LEFT JOIN (
+			      SELECT effect.wallet_id,
+			             max(CASE WHEN chain_tx.state = 'confirmed' THEN chain_tx.confirmed_at
+			                      WHEN chain_tx.confirmed_at IS NOT NULL THEN chain_tx.reverted_at END) AS moved_at
+			        FROM chain_transactions AS chain_tx
+			        JOIN chain_events AS event ON event.chain_transaction_id = chain_tx.id
+			        JOIN chain_effects AS effect ON effect.event_id = event.id
+			       WHERE chain_tx.blockchain_id = ? AND effect.chain_asset_id = ?
+			         AND (chain_tx.state = 'confirmed' AND chain_tx.confirmed_at > CURRENT_TIMESTAMP - ?::interval
+			              OR chain_tx.state = 'reverted' AND chain_tx.updated_at > CURRENT_TIMESTAMP - ?::interval)
+			       GROUP BY effect.wallet_id
+			  ) AS moved ON moved.wallet_id = deposit.wallet_id
 			 WHERE deposit.blockchain_id = ?
 			   AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
 			   AND deposit.wallet_id IS NOT NULL AND deposit.address IS NOT NULL
@@ -687,21 +702,9 @@ func (s *Store) AdvancePlanningPage(
 				   AND deposit.created_at <= ? AND deposit.completed_at <= ?
 				   AND deposit.history_sync_completed_at <= ?
 				   AND requested.created_at <= ?
-				   -- Nothing new to decide: the wallet's newest item for this asset
-				   -- was a balance skip and the ledger has carried no effect for it
-				   -- since. Sessions reopen every minute, and enrolling every wallet
-				   -- every time wrote one skipped row per wallet per asset per
-				   -- minute regardless of balances.
-				   -- ponytail: two correlated NOT EXISTS per wallet; a per-wallet
-				   -- "last planned at" column would make this one index probe if the
-				   -- items table outgrows idx_evm_sweep_items_wallet_asset.
-				   -- A skip reason exists only on a skipped row (ck_evm_sweep_items_skip),
-				   -- and a balance skip is followed by a newer item only after a newer
-				   -- effect, so neither needs its own clause. The skip suppresses only
-				   -- for a quiet period: the observation's zero can come from the node
-				   -- as well as from the ledger, and a node behind a fork-soup pool has
-				   -- answered wrong before; a wrong zero heals within the period instead
-				   -- of waiting for the next deposit.
+				   -- A balance skip holds the wallet back until its confirmed balance can have moved: a new effect,
+				   -- a confirmation or a reorg. Else every minute's session re-skips every wallet. The quiet period
+				   -- bounds how long a node's wrong zero can hide a funded wallet.
 				   AND NOT EXISTS (
 				       SELECT 1
 				         FROM evm_sweep_items AS previous
@@ -716,14 +719,17 @@ func (s *Store) AdvancePlanningPage(
 				                 AND effect.chain_asset_id = previous.chain_asset_id
 				                 AND effect.created_at > previous.created_at
 				          )
+				          AND (moved.moved_at IS NULL OR moved.moved_at <= previous.created_at)
 				   )
 				   AND ` + quarantine.Filter("deposit.id", "requested.chain_asset_id",
 			quarantine.SweepPlanning, quarantine.SweepItem)
+		quiet := s.balanceSkipQuietPeriod.String()
 		args := []any{session.ChainAssetID, session.AllowlistRevision,
+			session.BlockchainID, session.ChainAssetID, quiet, quiet,
 			session.BlockchainID, profile.AddressPattern,
 			session.PlanningCutoffAt,
 			session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt,
-			session.ChainAssetID, s.balanceSkipQuietPeriod.String()}
+			session.ChainAssetID, quiet}
 		if cursor != nil {
 			query += " AND deposit.id > ?"
 			args = append(args, *cursor)

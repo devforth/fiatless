@@ -66,13 +66,24 @@ func (f unrequestedFixture) incident(t *testing.T, deposit, asset uuid.UUID, sta
 	return id
 }
 
+// The door, for an operator who reads the incident's amount just before.
 func (f unrequestedFixture) resolve(
 	t *testing.T, incident uuid.UUID, outcome string,
 ) (resolved ops.ResolvedArrival, decided bool, err error) {
 	t.Helper()
+	return f.resolveSeen(t, incident, outcome,
+		f.scalar(t, `SELECT trim_scale(amount)::text FROM unrequested_arrival_incidents WHERE id = ?`, incident))
+}
+
+// The door as the runtime role, for an operator who saw amount.
+func (f unrequestedFixture) resolveSeen(
+	t *testing.T, incident uuid.UUID, outcome, amount string,
+) (resolved ops.ResolvedArrival, decided bool, err error) {
+	t.Helper()
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		resolved, decided, err = ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: outcome, Operator: "operator:alice", Reason: "checked on an explorer",
+			IncidentID: incident, Outcome: outcome, ExpectedAmount: amount, Operator: "operator:alice",
+			Reason: "checked on an explorer",
 		})
 	})
 	return resolved, decided, err
@@ -109,7 +120,8 @@ func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 	var out strings.Builder
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := ops.Run(t.Context(), runtime, &out, []string{"resolve-arrival", "-incident", incident.String(),
-			"-as", "accept", "-operator", "operator:alice", "-reason", "paid the token for an ether invoice"}); err != nil {
+			"-amount", "250", "-as", "accept", "-operator", "operator:alice", "-reason",
+			"paid the token for an ether invoice"}); err != nil {
 			t.Fatalf("resolve-arrival: %v", err)
 		}
 	})
@@ -207,10 +219,14 @@ func TestDismissingCreditsNothingAndOnlyNewMoneyOpensAgain(t *testing.T) {
 	if got, want := f.arrivals(t), []string{"customer-d4 native 0.25 open", "customer-d4 native 1 dismissed"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("incidents = %q, want %q", got, want)
 	}
-	// An acceptance credits everything there, the dismissed part too.
-	if accepted, _, err := f.resolve(t, f.incident(t, f.depositD, f.native, "open"), ops.ArrivalAccept); err != nil ||
-		accepted.Amount != "1.25" {
+	// An acceptance credits everything there, the dismissed part too; its audit names the 0.25 the operator saw.
+	accepted, _, err := f.resolve(t, f.incident(t, f.depositD, f.native, "open"), ops.ArrivalAccept)
+	if err != nil || accepted.Amount != "1.25" {
 		t.Fatalf("accept = %+v, %v; want 1.25", accepted, err)
+	}
+	if audited := f.scalar(t, `SELECT (metadata ->> 'amount') || ' ' || (metadata ->> 'expected_amount')
+	                            FROM audit_events WHERE id = ?`, accepted.AuditEventID); audited != "1.25 0.25" {
+		t.Fatalf("the accept's audit records amount and expected amount %q, want \"1.25 0.25\"", audited)
 	}
 	f.drain(t, f.block(t, 101))
 	if credited := f.scalar(t, `SELECT trim_scale(sum(amount))::text FROM project_asset_postings
@@ -247,11 +263,17 @@ func TestTheArrivalDoorRefusesWhatItCannotDecide(t *testing.T) {
 		t.Fatalf("incidents = %q, want %q", got, want)
 	}
 
-	if _, _, err := f.resolve(t, uuid.New(), ops.ArrivalAccept); !errors.Is(err, ops.ErrUnrequestedArrivalNotFound) {
+	if _, _, err := f.resolveSeen(t, uuid.New(), ops.ArrivalAccept, "1"); !errors.Is(err, ops.ErrUnrequestedArrivalNotFound) {
 		t.Fatalf("an unknown incident: %v, want ErrUnrequestedArrivalNotFound", err)
 	}
 	if _, _, err := f.resolve(t, open, "credit"); !errors.Is(err, ops.ErrInvalidUnrequestedArrival) {
 		t.Fatalf("an unknown decision: %v, want ErrInvalidUnrequestedArrival", err)
+	}
+	for _, amount := range []string{"", "0", "nine"} {
+		if _, _, err := f.resolveSeen(t, open, ops.ArrivalDismiss, amount); !errors.Is(err, ops.ErrInvalidUnrequestedArrival) ||
+			!strings.Contains(err.Error(), "the amount must be a positive exact amount") {
+			t.Fatalf("amount %q: %v, want ErrInvalidUnrequestedArrival", amount, err)
+		}
 	}
 }
 
@@ -262,7 +284,7 @@ func TestRacingAcceptsCreditOnce(t *testing.T) {
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
 	incident := f.incident(t, f.depositC, f.token, "open")
-	request := ops.ResolveArrivalRequest{IncidentID: incident, Outcome: ops.ArrivalAccept,
+	request := ops.ResolveArrivalRequest{IncidentID: incident, Outcome: ops.ArrivalAccept, ExpectedAmount: "40",
 		Operator: "operator:alice", Reason: "first"}
 
 	held := runtimeConnection(t, f.db).Begin()
@@ -337,8 +359,9 @@ func TestTwoWorkersPostAnAcceptedArrivalOnce(t *testing.T) {
 	}
 }
 
-// The worker confirms a second payment while the door accepts: the door waits for it and credits both, once.
-func TestAnAcceptRacingTheConfirmationCreditsOnce(t *testing.T) {
+// The worker confirms a second payment while the door accepts the 40 the operator saw: the door waits for it and
+// refuses, naming 42, and writes nothing; accepting the 42 then credits both, once.
+func TestAnAcceptWaitingOnAConfirmationIsRefusedUntilTheOperatorSeesIt(t *testing.T) {
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
@@ -360,8 +383,8 @@ func TestAnAcceptRacingTheConfirmationCreditsOnce(t *testing.T) {
 	}
 	door, accepted := runtimeConnection(t, f.db), make(chan error, 1)
 	go func() {
-		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: ops.ArrivalAccept, Operator: "operator:alice", Reason: "both payments"})
+		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Operator: "operator:alice", Reason: "the first payment"})
 		accepted <- err
 	}()
 	waitForBlockedSession(t, f.db)
@@ -370,11 +393,28 @@ func TestAnAcceptRacingTheConfirmationCreditsOnce(t *testing.T) {
 	}
 	select {
 	case err := <-accepted:
-		if err != nil {
-			t.Fatalf("accept: %v", err)
+		requireArrivalRefusal(t, err, ops.ArrivalChanged)
+		if !strings.Contains(err.Error(), "42 is undecided at the address now, not 40") {
+			t.Fatalf("the refusal %q does not name the 42", err)
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the accept never returned")
+	}
+	f.drain(t, f.block(t, 101))
+	if got := f.tokenPostings(t); len(got) != 0 {
+		t.Fatalf("a refused accept posted %q", got)
+	}
+	if written := f.scalar(t, `
+		SELECT (SELECT count(*) FROM deposit_wallet_requested_assets WHERE deposit_wallet_id = ? AND chain_asset_id = ?)
+		     + (SELECT count(*) FROM audit_events WHERE target_id = ?)`, f.depositC, f.token, incident.String()); written != "0" {
+		t.Fatalf("a refused accept wrote %s requested assets and audit rows", written)
+	}
+	if got, want, series := f.arrivals(t), []string{"customer-c3 token 42 open"}, f.series(t); !reflect.DeepEqual(got, want) || series != "1" {
+		t.Fatalf("after the refusal, incidents = %q (series %q), want %q (series 1)", got, series, want)
+	}
+
+	if _, decided, err := f.resolveSeen(t, incident, ops.ArrivalAccept, "42"); err != nil || !decided {
+		t.Fatalf("accept the 42: decided %t, %v", decided, err)
 	}
 	f.drain(t, f.block(t, 101))
 	if got, want := f.tokenPostings(t), []string{"2 credit", "40 credit"}; !reflect.DeepEqual(got, want) {
@@ -382,6 +422,94 @@ func TestAnAcceptRacingTheConfirmationCreditsOnce(t *testing.T) {
 	}
 	if got, want := f.arrivals(t), []string{"customer-c3 token 42 accepted"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("incidents = %q, want %q", got, want)
+	}
+}
+
+// The operator saw dust; a stranger's 500 confirmed before the command ran. The dismissal is refused, naming
+// 500.000001, and writes nothing; the money stays open until a dismissal of what is there now covers it.
+func TestADismissalOfMoneyThatArrivedAfterTheOperatorLookedIsRefused(t *testing.T) {
+	f := seedUnrequested(t)
+	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 1)}, nil))
+	incident := f.incident(t, f.depositC, f.token, "open")
+	f.confirmPayment(t, f.payAt(t, 101, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 500_000_000)}, nil))
+
+	_, decided, err := f.resolveSeen(t, incident, ops.ArrivalDismiss, "0.000001")
+	requireArrivalRefusal(t, err, ops.ArrivalChanged)
+	if decided || !strings.Contains(err.Error(), "500.000001 is undecided at the address now, not 0.000001") {
+		t.Fatalf("the refusal %q (decided %t) does not name the 500.000001", err, decided)
+	}
+	f.raise(t)
+	if got, want, series := f.arrivals(t), []string{"customer-c3 token 500.000001 open"}, f.series(t); !reflect.DeepEqual(got, want) || series != "1" {
+		t.Fatalf("after the refusal, incidents = %q (series %q), want %q (series 1)", got, series, want)
+	}
+	if written := f.scalar(t, `SELECT (SELECT count(*) FROM unrequested_arrival_dismissals)
+	                                 + (SELECT count(*) FROM audit_events WHERE target_id = ?)`, incident.String()); written != "0" {
+		t.Fatalf("a refused dismissal wrote %s dismissals and audit rows", written)
+	}
+
+	dismissed, decided, err := f.resolveSeen(t, incident, ops.ArrivalDismiss, "500.000001")
+	if err != nil || !decided || dismissed.Amount != "500.000001" {
+		t.Fatalf("dismissing the 500.000001 = %+v, decided %t, %v", dismissed, decided, err)
+	}
+	if audited := f.scalar(t, `SELECT metadata ->> 'expected_amount' FROM audit_events WHERE id = ?`,
+		dismissed.AuditEventID); audited != "500.000001" {
+		t.Fatalf("the dismissal's audit records expected amount %q, want 500.000001", audited)
+	}
+	if got, want, series := f.arrivals(t), []string{"customer-c3 token 500.000001 dismissed"}, f.series(t); !reflect.DeepEqual(got, want) || series != "" {
+		t.Fatalf("after the dismissal, incidents = %q (series %q), want %q and none open", got, series, want)
+	}
+}
+
+// The command starts while the incident reads the dust and a confirmation of a 500 holds the wallet's lock: the door
+// waits for it, then refuses, naming 500.000001, and covers nothing.
+func TestADismissalWaitingOnAConfirmationIsRefused(t *testing.T) {
+	f := seedUnrequested(t)
+	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 1)}, nil))
+	incident := f.incident(t, f.depositC, f.token, "open")
+	real := f.payAt(t, 101, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 500_000_000)}, nil)
+	writeAsScanner(t, f.db, f.blockchainID, real, f.addressMode())
+	testutil.MoveCheckpoint(t, f.db, f.blockchainID, chainevm.Stream, 101)
+	held := runtimeConnection(t, f.db).Begin()
+	t.Cleanup(func() { held.Rollback() })
+	processor, err := NewProcessor(held, "confirmation-before-the-dismissal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := processor.ProcessNext(t.Context(), f.blockchainID, chainevm.Stream); err != nil {
+		t.Fatalf("confirm the 500: %v", err)
+	}
+	if got, want := f.arrivals(t), []string{"customer-c3 token 0.000001 open"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("premise: the operator reads %q, want %q", got, want)
+	}
+	door, dismissed := runtimeConnection(t, f.db), make(chan error, 1)
+	go func() {
+		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
+			Outcome: ops.ArrivalDismiss, ExpectedAmount: "0.000001", Operator: "operator:alice",
+			Reason: "address poisoning dust"})
+		dismissed <- err
+	}()
+	waitForBlockedSession(t, f.db)
+	if err := held.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-dismissed:
+		requireArrivalRefusal(t, err, ops.ArrivalChanged)
+		if !strings.Contains(err.Error(), "500.000001 is undecided at the address now, not 0.000001") {
+			t.Fatalf("the refusal %q does not name the 500.000001", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the dismissal never returned")
+	}
+	if covered := f.scalar(t, `SELECT count(*)::text FROM unrequested_arrival_dismissals`); covered != "0" {
+		t.Fatalf("a refused dismissal covered %s effects", covered)
+	}
+	if got, want, series := f.arrivals(t), []string{"customer-c3 token 500.000001 open"}, f.series(t); !reflect.DeepEqual(got, want) || series != "1" {
+		t.Fatalf("after the refusal, incidents = %q (series %q), want %q (series 1)", got, series, want)
 	}
 }
 
@@ -449,7 +577,7 @@ func TestAConfirmationWaitingOnTheDoorCountsWhatTheDoorLeft(t *testing.T) {
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
 	if _, decided, err := ops.ResolveArrival(t.Context(), held, ops.ResolveArrivalRequest{IncidentID: incident,
-		Outcome: ops.ArrivalAccept, Operator: "operator:alice", Reason: "first payment"}); err != nil || !decided {
+		Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Operator: "operator:alice", Reason: "first payment"}); err != nil || !decided {
 		t.Fatalf("accept: decided %t, %v", decided, err)
 	}
 	next := f.payAt(t, 101, f.stranger, []chainevm.LogObservation{
@@ -516,8 +644,8 @@ func TestAWorkerPassesByAPaymentTheDoorHolds(t *testing.T) {
 	}
 	door, accepted := runtimeConnection(t, f.db), make(chan error, 1)
 	go func() {
-		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: ops.ArrivalAccept, Operator: "operator:alice", Reason: "both payments"})
+		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Operator: "operator:alice", Reason: "the first payment"})
 		accepted <- err
 	}()
 	waitForBlockedSession(t, f.db)

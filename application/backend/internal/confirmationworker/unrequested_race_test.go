@@ -3,6 +3,7 @@ package confirmationworker
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,8 +137,9 @@ func TestThePassWaitsForTheDoorAndRaisesNothingItDecided(t *testing.T) {
 	f := seedStaleIncident(t)
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
+	// The operator saw the 7 that unrequested_arrivals lists; the stale row still reads 10.
 	if accepted, decided, err := ops.ResolveArrival(t.Context(), held, ops.ResolveArrivalRequest{
-		IncidentID: f.incident(t, f.depositC, f.token, "open"), Outcome: ops.ArrivalAccept,
+		IncidentID: f.incident(t, f.depositC, f.token, "open"), Outcome: ops.ArrivalAccept, ExpectedAmount: "7",
 		Operator: "operator:alice", Reason: "the stranger's token"}); err != nil || !decided || accepted.Amount != "7" {
 		t.Fatalf("accept = %+v, decided %t, %v; want 7", accepted, decided, err)
 	}
@@ -158,10 +160,16 @@ func TestThePassWaitsForTheDoorAndRaisesNothingItDecided(t *testing.T) {
 	}
 }
 
-// The door waits behind the pass held open and decides its count; the 7 is posted once.
+// The door refuses the 10 the stale row reads, naming the 7; run with the 7, it waits behind the pass held open and
+// decides its count. The 7 is posted once.
 func TestTheDoorWaitsForThePassAndDecidesItsCount(t *testing.T) {
 	f := seedStaleIncident(t)
 	incident := f.incident(t, f.depositC, f.token, "open")
+	_, _, err := f.resolveSeen(t, incident, ops.ArrivalAccept, "10")
+	requireArrivalRefusal(t, err, ops.ArrivalChanged)
+	if !strings.Contains(err.Error(), "7 is undecided at the address now, not 10") {
+		t.Fatalf("the refusal %q does not name the 7", err)
+	}
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
 	if err := depositrecon.RaiseArrivals(t.Context(), held, f.blockchainID); err != nil {
@@ -171,8 +179,8 @@ func TestTheDoorWaitsForThePassAndDecidesItsCount(t *testing.T) {
 	var decision ops.ResolvedArrival
 	go func() {
 		var err error
-		decision, _, err = ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: ops.ArrivalAccept, Operator: "operator:alice", Reason: "the stranger's token"})
+		decision, _, err = ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "7", Operator: "operator:alice", Reason: "the stranger's token"})
 		accepted <- err
 	}()
 	waitForBlockedSession(t, f.db)

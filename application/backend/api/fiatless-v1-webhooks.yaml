@@ -817,7 +817,9 @@ components:
         occurred_at:
           type: string
           format: date-time
-          description: When the change happened, not when it was sent.
+          description: >-
+            When the change happened, not when it was sent. Two events for one aggregate never share it: changes
+            made together read in the order they were made.
         data:
           type: object
 

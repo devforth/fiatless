@@ -81,12 +81,16 @@ func seedConsolidationChain(t *testing.T, seed consolidationSeed) *consolidation
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	nativeAsset := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
+	chainCode := seed.chainCode + "-" + suffix
+	if seed.namespace == EIP155Profile.Namespace {
+		chainCode = seed.chainCode // the profile accepts only evm-<chain id>
+	}
 	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol, is_active)
 		VALUES (?, ?, ?, ?, true)`, coinID, seed.coinCode+"-"+suffix, seed.coinName, seed.symbol)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, ?, ?, ?, ?, true)`, chainID, seed.chainCode+"-"+suffix, seed.chainName, seed.symbol, coinID)
+		VALUES (?, ?, ?, ?, ?, true)`, chainID, chainCode, seed.chainName, seed.symbol, coinID)
 	testutil.MustExec(t, db, `
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, ?, ?, ?)`,

@@ -84,7 +84,10 @@ Operator actions (each records an audit_events row):
                customer as a payment: the asset joins the address's asset_ids,
                every transaction of it there is posted and announced once, and
                sweeps take it. dismiss credits nothing and leaves it there.
+               Refused, changing nothing, once what is undecided there is not
+               the amount you reviewed.
                -incident <uuid>     the unrequested_arrival_incidents row
+               -amount <amount>     the incident's amount you reviewed
                -as <decision>       accept | dismiss
                -operator <name>     who is accountable
                -reason <text>       what was checked, and why
@@ -414,6 +417,7 @@ func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	set := flag.NewFlagSet("resolve-arrival", flag.ContinueOnError)
 	set.SetOutput(output)
 	incident := set.String("incident", "", "the unrequested_arrival_incidents row")
+	amount := set.String("amount", "", "the incident's amount you reviewed")
 	decision := set.String("as", "", "accept | dismiss")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and why")
@@ -425,7 +429,7 @@ func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args 
 		return fmt.Errorf("-incident must be an unrequested arrival incident uuid: %w", err)
 	}
 	resolved, decided, err := ResolveArrival(ctx, db, ResolveArrivalRequest{
-		IncidentID: id, Outcome: *decision, Operator: *operator, Reason: *reason,
+		IncidentID: id, Outcome: *decision, ExpectedAmount: *amount, Operator: *operator, Reason: *reason,
 	})
 	if err != nil {
 		return err

@@ -184,14 +184,18 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 		t.Fatalf("want two open incidents and no unswept token deposit before the accept:\n%s", rendered)
 	}
 
-	var incident uuid.UUID
-	if err := db.Raw(`SELECT id FROM unrequested_arrival_incidents WHERE deposit_wallet_id = ? AND status = 'open'`,
-		depositC).Row().Scan(&incident); err != nil {
+	var (
+		incident uuid.UUID
+		amount   string
+	)
+	if err := db.Raw(`SELECT id, trim_scale(amount)::text FROM unrequested_arrival_incidents
+	                   WHERE deposit_wallet_id = ? AND status = 'open'`, depositC).Row().Scan(&incident, &amount); err != nil {
 		t.Fatal(err)
 	}
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if _, _, err := ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: ops.ArrivalAccept, Operator: "operator:alice", Reason: "token for ether",
+			IncidentID: incident, Outcome: ops.ArrivalAccept, ExpectedAmount: amount, Operator: "operator:alice",
+			Reason: "token for ether",
 		}); err != nil {
 			t.Fatalf("accept: %v", err)
 		}

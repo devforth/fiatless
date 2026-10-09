@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"fiatless/internal/depositrecon"
+	"fiatless/internal/ledger"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -23,6 +24,7 @@ const (
 const (
 	ArrivalNotOpen        = "arrival_not_open"
 	ArrivalNotDepositable = "asset_not_depositable"
+	ArrivalChanged        = "arrival_changed"
 )
 
 type UnrequestedArrivalRefusal struct {
@@ -40,9 +42,11 @@ var (
 type ResolveArrivalRequest struct {
 	IncidentID uuid.UUID
 	// accept | dismiss
-	Outcome  string
-	Operator string
-	Reason   string
+	Outcome string
+	// The undecided amount the operator saw: one that changed since is refused, never decided at its new size.
+	ExpectedAmount string
+	Operator       string
+	Reason         string
 }
 
 type ResolvedArrival struct {
@@ -62,7 +66,8 @@ type ResolvedArrival struct {
 }
 
 // Accepts an unrequested arrival for the customer, as a payment of a requested asset, or dismisses it, crediting
-// nothing. A repeat returns the first decision and writes nothing (decided false).
+// nothing, when exactly the amount the operator saw is undecided. A repeat returns the first decision and writes
+// nothing (decided false).
 func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequest) (ResolvedArrival, bool, error) {
 	reason, operator := strings.TrimSpace(request.Reason), strings.TrimSpace(request.Operator)
 	status := map[string]string{ArrivalAccept: "accepted", ArrivalDismiss: "dismissed"}[request.Outcome]
@@ -74,9 +79,14 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		return ResolvedArrival{}, false, fmt.Errorf("%w: reason must be 1 to 200 printable characters",
 			ErrInvalidUnrequestedArrival)
 	}
+	expected, err := ledger.ParseExactAmount(strings.TrimSpace(request.ExpectedAmount))
+	if err != nil || expected.Coefficient().Sign() <= 0 {
+		return ResolvedArrival{}, false, fmt.Errorf("%w: the amount must be a positive exact amount",
+			ErrInvalidUnrequestedArrival)
+	}
 	var resolved ResolvedArrival
 	decided, settled := false, false
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var incident struct {
 			NetworkID       uuid.UUID `gorm:"column:blockchain_id"`
 			DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
@@ -184,11 +194,20 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		if err != nil {
 			return err
 		}
+		// Compared on what the deciding statement counted: nothing the operator did not see is decided.
+		undecided, err := ledger.ParseExactAmount(decision.Undecided)
+		if err != nil {
+			return fmt.Errorf("read what the decision covers: %w", err)
+		}
+		if undecided.Cmp(expected) != 0 {
+			return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: fmt.Sprintf(
+				"%s is undecided at the address now, not %s; review it again", undecided, expected)}
+		}
 		amount := decision.Amount
 		metadata := map[string]any{
 			"reason": reason, "blockchain_id": incident.NetworkID.String(),
 			"deposit_wallet_id": incident.DepositWalletID.String(), "chain_asset_id": incident.ChainAssetID.String(),
-			"amount": amount,
+			"amount": amount, "expected_amount": expected.String(),
 		}
 		if request.Outcome == ArrivalAccept {
 			metadata["transactions"] = decision.Transactions
@@ -227,7 +246,9 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 }
 
 type arrivalDecision struct {
-	Amount       string `gorm:"column:amount"`
+	Amount string `gorm:"column:amount"`
+	// What of it no earlier dismissal covered.
+	Undecided    string `gorm:"column:undecided"`
 	Transactions int    `gorm:"column:transactions"`
 }
 
@@ -252,13 +273,17 @@ func acceptArrival(
 		      FROM unrequested_arrivals AS arrival
 		     WHERE arrival.chain_effect_id = effect.id AND effect.wallet_id IS NULL
 		       AND arrival.deposit_wallet_id = ? AND arrival.chain_asset_id = ?
-		    RETURNING arrival.chain_transaction_id, arrival.blockchain_id, effect.amount
+		    RETURNING arrival.chain_transaction_id, arrival.blockchain_id, effect.amount, NOT EXISTS (
+		              SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+		               WHERE dismissal.chain_effect_id = effect.id) AS undecided
 		), visible AS (
 		    INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 		    SELECT DISTINCT chain_transaction_id, blockchain_id, 'deposit' FROM named
 		    ON CONFLICT (chain_transaction_id, role) DO NOTHING
 		)
-		SELECT trim_scale(COALESCE(sum(amount), 0))::text AS amount, count(DISTINCT chain_transaction_id) AS transactions
+		SELECT trim_scale(COALESCE(sum(amount), 0))::text AS amount,
+		       trim_scale(COALESCE(sum(amount) FILTER (WHERE undecided), 0))::text AS undecided,
+		       count(DISTINCT chain_transaction_id) AS transactions
 		  FROM named`, walletID, depositWalletID, assetID).Scan(&decision).Error; err != nil {
 		return decision, fmt.Errorf("name the wallet on what arrived: %w", err)
 	}
@@ -283,5 +308,6 @@ func dismissArrival(tx *gorm.DB, incidentID, depositWalletID, assetID uuid.UUID)
 		incidentID, depositWalletID, assetID).Scan(&decision).Error; err != nil {
 		return decision, fmt.Errorf("cover what is undecided: %w", err)
 	}
+	decision.Undecided = decision.Amount
 	return decision, nil
 }

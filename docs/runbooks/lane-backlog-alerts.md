@@ -1269,6 +1269,17 @@ A wallet that fails every page the same way, such as
 `custody_identity_inconsistent`, is set aside after five such claims and the
 session plans the rest; see **LaneItemSetAside**.
 
+A wallet skipped as `zero_balance` or `below_threshold` is enrolled again only
+once its confirmed balance of that asset can have moved: a new transfer at the
+address, the confirmation of one, or a reorg that takes back a confirmed one or
+confirms it again. A deposit seen while it was still confirming leaves its
+wallet skipped on the confirmed balance; the first session after the deposit
+confirms plans the wallet. With none of these, the wallet is planned again an
+hour after the skip, which is also how a node's wrong zero heals. **Sweep now**
+(`POST /api/v1/sweeps/sessions`) runs the same tick under the same rule: it
+plans a wallet whose deposit has confirmed, and leaves one nothing has moved
+since its skip, such as a wallet with a credited deposit gap, to its hour.
+
 A token sweep from an address holding too little of the native asset for its
 fee runs in two legs: the treasury sends the shortfall (the gas top-up), then
 the address sends the token. That includes an address opened for the token
@@ -1655,7 +1666,8 @@ raises nothing until it is. A failing cycle names the error in `task_health`
 'deposit-reconciliation-%'`).
 
 ```sql
-SELECT incident.id, deposit.external_id, incident.chain_asset_id, incident.amount, incident.detected_at
+SELECT incident.id, deposit.external_id, incident.deposit_wallet_id, incident.chain_asset_id,
+       trim_scale(incident.amount) AS amount, incident.detected_at
   FROM unrequested_arrival_incidents AS incident
   JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
  WHERE incident.status = 'open'
@@ -1667,12 +1679,20 @@ SELECT tx_hash, block_position, amount
  ORDER BY block_position;
 ```
 
-Ask the merchant, then decide with the door:
+Ask the merchant, then decide with the door, passing the incident's `amount`
+from the first query as the amount you reviewed:
 
 ```
-fiatless resolve-arrival -incident <id> -as accept -operator <name> -reason <text>
-fiatless resolve-arrival -incident <id> -as dismiss -operator <name> -reason <text>
+fiatless resolve-arrival -incident <id> -amount <amount> -as accept -operator <name> -reason <text>
+fiatless resolve-arrival -incident <id> -amount <amount> -as dismiss -operator <name> -reason <text>
 ```
+
+The door decides exactly that amount or nothing. If what is undecided at the
+address is anything else when it runs (a payment confirmed after you looked,
+even while the command waited for it, or a reorg took one), it refuses with
+`arrival_changed`, names the amount undecided now, and changes nothing: the
+incident stays open. Look again, ask again if the difference matters, and run
+it with the new amount.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each
@@ -1685,11 +1705,11 @@ neither credits them nor adds them to the customer's `/transactions?wallet_id=`
 or `?source=deposit`, and the decision's amount is the payments alone.
 From the next session the address's sweeps take it like any requested asset,
 once its history is `completed`. Accepting credits every confirmed payment of
-that asset there, including what was dismissed before. A payment still
-confirming, or one the scanner wrote while you accepted, names no wallet and
-opens a new incident when it confirms: accept that one too. On an address this
-install did not allocate, check the chain first: an earlier owner may have
-spent some of it.
+that asset there, including what was dismissed before, so its amount can be
+more than the one you passed. A payment still confirming, or one the scanner
+wrote while you accepted, names no wallet and opens a new incident when it
+confirms: accept that one too. On an address this install did not allocate,
+check the chain first: an earlier owner may have spent some of it.
 
 `dismiss` closes the incident with your reason, for dust such as an
 address-poisoning transfer, and credits nothing. The money stays at the
@@ -1701,12 +1721,13 @@ scanner re-reads as different events opens a new incident instead). To return
 money to its sender, accept it and pay it out.
 
 Both record your name and reason on the incident and in `audit_events`
-(`unrequested_arrival.accepted` or `.dismissed`), and a repeat returns the first
-decision. The door refuses with `arrival_not_open` once the incident is
-decided or resolved; when nothing undecided is left at the address (a reorg
-took it), it closes the incident as `resolved` and the alert clears. It
-refuses `asset_not_depositable` for an asset not enabled for deposits: enable
-it (`enable-asset -deposit`) or dismiss the arrival.
+(`unrequested_arrival.accepted` or `.dismissed`, with the amount you passed as
+`expected_amount`), and a repeat returns the first decision. The door refuses
+with `arrival_not_open` once the incident is decided or resolved; when nothing
+undecided is left at the address (a reorg took it), it closes the incident as
+`resolved` and the alert clears. It refuses `asset_not_depositable` for an
+asset not enabled for deposits: enable it (`enable-asset -deposit`) or dismiss
+the arrival.
 
 ### OutboxNotDraining
 
