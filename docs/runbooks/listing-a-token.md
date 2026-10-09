@@ -79,6 +79,12 @@ It refuses when the asset was never admitted, when it is already active, when
 it is quarantined or rejected (re-admit instead), and when the chain is halted
 or has ingested nothing.
 
+Admission already decodes the token, so a payment of it to a customer address
+that did not request it, made while you were verifying, is recorded and
+credited to nobody. Within a minute of enabling, the next deposit
+reconciliation cycle raises each such address as an `UnrequestedArrivalsOpen`
+incident; decide it with `resolve-arrival` as that alert's section says.
+
 No restart. The running backend's scanner adopts the new revision on its next
 tick, usually within seconds. Until then it cannot decode the token, so the API
 holds every asset on that network closed: `GET /api/v1/assets` shows deposit
@@ -213,7 +219,8 @@ Bitcoin has no tokens.
    halted; wait for a block or clear the halt.
    An asset that was never admitted is a 404; one already active is 409
    `already_active`; a quarantined or rejected one is 409 `asset_not_pending`
-   (re-admit instead).
+   (re-admit instead). As from the CLI, what customers were paid of it while it
+   was pending is raised as `UnrequestedArrivalsOpen` within a minute.
 
 Every refusal carries a stable `reason` and a sentence saying what to do.
 

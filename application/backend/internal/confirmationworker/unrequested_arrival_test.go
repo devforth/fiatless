@@ -2,7 +2,11 @@ package confirmationworker
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +14,8 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/depositrecon"
+	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -49,7 +55,12 @@ type unrequestedFixture struct {
 
 func seedUnrequested(t *testing.T) unrequestedFixture {
 	t.Helper()
-	f := unrequestedFixture{evmCustomers: seedEVMCustomers(t), secondContract: "0x" + strings.Repeat("3c", 20)}
+	return seedUnrequestedOn(t, "11155111")
+}
+
+func seedUnrequestedOn(t *testing.T, reference string) unrequestedFixture {
+	t.Helper()
+	f := unrequestedFixture{evmCustomers: seedEVMCustomersOn(t, reference), secondContract: "0x" + strings.Repeat("3c", 20)}
 	f.customerC, f.depositC = seedEtherOnlyCustomer(t, f.evmCustomers)
 	f.customerD, f.depositD = seedTokenOnlyCustomer(t, f.evmCustomers)
 	f.second = uuid.New()
@@ -178,6 +189,74 @@ func (f unrequestedFixture) arrivals(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return rows
+}
+
+// The pass the deposit reconciliation task runs first every cycle, as the runtime role.
+func (f unrequestedFixture) raise(t *testing.T) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if err := depositrecon.RaiseArrivals(t.Context(), runtime, f.blockchainID); err != nil {
+			t.Fatalf("raise the unrequested arrivals: %v", err)
+		}
+	})
+}
+
+// fiatless_unrequested_arrivals_open for the network as /metrics renders it, "" when the series is absent.
+func (f unrequestedFixture) series(t *testing.T) string {
+	t.Helper()
+	return unrequestedSeries(t, f.db, f.blockchainID)
+}
+
+// The collector's own query, read from server/metrics.go and run as the runtime role.
+func unrequestedSeries(t *testing.T, db *gorm.DB, network uuid.UUID) string {
+	t.Helper()
+	source, err := os.ReadFile(filepath.Join("..", "server", "metrics.go"))
+	if err != nil {
+		t.Fatalf("read the metrics collector: %v", err)
+	}
+	match := regexp.MustCompile("(?s)metric: +\"fiatless_unrequested_arrivals_open\",.*?sql: +`(.*?)`").FindSubmatch(source)
+	if match == nil {
+		t.Fatal("server/metrics.go no longer declares fiatless_unrequested_arrivals_open with one SQL literal")
+	}
+	var rows []struct {
+		Label string  `gorm:"column:label"`
+		Value float64 `gorm:"column:value"`
+	}
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if err := runtime.Raw(`SELECT series.* FROM (` + string(match[1]) + `) AS series(label, value)`).
+			Scan(&rows).Error; err != nil {
+			t.Fatalf("read fiatless_unrequested_arrivals_open: %v", err)
+		}
+	})
+	for _, row := range rows {
+		if row.Label == network.String() {
+			return strconv.FormatFloat(row.Value, 'f', -1, 64)
+		}
+	}
+	return ""
+}
+
+// As admit-asset leaves a token: decoded, with every capability off until enable-asset.
+func (f unrequestedFixture) admit(t *testing.T, asset uuid.UUID) {
+	t.Helper()
+	mustExec(t, f.db, `
+		UPDATE chain_asset_states
+		   SET state = 'pending_validation', reason_code = 'admitted_pending_validation', deposit_enabled = false,
+		       withdraw_enabled = false, sweep_enabled = false, verified_position = NULL, verified_block_hash = NULL
+		 WHERE chain_asset_id = ?`, asset)
+}
+
+// enable-asset as the CLI runs it.
+func (f unrequestedFixture) enable(t *testing.T, asset uuid.UUID) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if _, err := ops.EnableAsset(t.Context(), runtime, ops.EnableAssetRequest{
+			ChainAssetID: asset, BlockchainID: f.blockchainID, Deposit: true, Withdraw: true,
+			Operator: "operator:alice", Reason: "listing", VerificationSource: "explorer",
+		}); err != nil {
+			t.Fatalf("enable-asset: %v", err)
+		}
+	})
 }
 
 func (f unrequestedFixture) scalar(t *testing.T, query string, args ...any) string {

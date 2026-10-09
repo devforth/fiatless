@@ -497,7 +497,7 @@ func TestADecidedIncidentIsNeverRewritten(t *testing.T) {
 }
 
 // The door holds the payments before the wallet's lock, so a worker confirming one of them while the door waits
-// passes it by instead of waiting on a door that will wait on it.
+// passes it by. One still confirming was not decided: once it confirms it is raised again, not credited.
 func TestAWorkerPassesByAPaymentTheDoorHolds(t *testing.T) {
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
@@ -549,7 +549,65 @@ func TestAWorkerPassesByAPaymentTheDoorHolds(t *testing.T) {
 		t.Fatal("the accept never returned")
 	}
 	f.drain(t, pending.Block)
-	if got, want := f.tokenPostings(t), []string{"2 credit", "40 credit"}; !reflect.DeepEqual(got, want) {
+	if got, want := f.tokenPostings(t), []string{"40 credit"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("token postings = %q, want %q", got, want)
+	}
+	if got, want := f.arrivals(t), []string{"customer-c3 token 2 open", "customer-c3 token 40 accepted"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("incidents = %q, want %q", got, want)
+	}
+}
+
+// On Ethereum and BSC: accepting a stranger's ether at token-only D credits it alone, not our top-up or the leftover
+// D swept back, nor its fee.
+func TestAcceptingUnrequestedEtherLeavesOurOwnTransfersOut(t *testing.T) {
+	for _, network := range evmNetworks {
+		t.Run(network.name, func(t *testing.T) {
+			f := seedUnrequestedOn(t, network.reference)
+			topUp := f.confirmPayment(t, f.transferAt(t, 100, f.treasury, f.customerD, "300000000000000"))
+			leftover := f.confirmPayment(t, f.transferAt(t, 101, f.customerD, f.treasury, "100000000000000"))
+			paid := f.confirmPayment(t, f.transferAt(t, 102, f.stranger, f.customerD, "20000000000000000"))
+			store, err := repositories.NewSQLExternalAPIStore(f.db, nil, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := func() []uuid.UUID {
+				t.Helper()
+				var ids []uuid.UUID
+				for _, query := range []repositories.TransactionListQuery{{WalletID: &f.depositD, Limit: 50},
+					{Source: "deposit", Limit: 50}} {
+					records, err := store.ListTransactions(t.Context(), query)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, record := range records {
+						ids = append(ids, record.ID)
+					}
+				}
+				return ids
+			}
+			if before := listed(); len(before) != 0 {
+				t.Fatalf("premise: nothing listed for D before the accept, got %v", before)
+			}
+
+			accepted, decided, err := f.resolve(t, f.incident(t, f.depositD, f.native, "open"), ops.ArrivalAccept)
+			if err != nil || !decided || accepted.Amount != "0.02" || accepted.Transactions != 1 {
+				t.Fatalf("accept = %+v, decided %t, %v; want 0.02 in one transaction", accepted, decided, err)
+			}
+			f.drain(t, f.block(t, 102))
+			if credited := f.scalar(t, `SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM project_asset_postings
+			                             WHERE chain_asset_id = ? AND direction = 'credit'`, f.native); credited != "0.02" {
+				t.Fatalf("ether credited %s for a 0.02 arrival", credited)
+			}
+			if got := listed(); !reflect.DeepEqual(got, []uuid.UUID{paid, paid}) {
+				t.Fatalf("D's transactions and the deposits = %v, want only the stranger's %s (top-up %s, leftover %s)",
+					got, paid, topUp, leftover)
+			}
+			if balance := f.scalar(t, `
+				SELECT COALESCE(trim_scale(sum(effect.amount)), 0)::text
+				  FROM chain_effects AS effect JOIN deposit_wallets AS deposit ON deposit.wallet_id = effect.wallet_id
+				 WHERE deposit.id = ? AND effect.chain_asset_id = ?`, f.depositD, f.native); balance != "0.02" {
+				t.Fatalf("D's ether as the ledger attributes it = %s, want 0.02", balance)
+			}
+		})
 	}
 }

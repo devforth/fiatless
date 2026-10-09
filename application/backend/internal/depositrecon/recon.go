@@ -76,11 +76,21 @@ func Task(db *gorm.DB, networkID uuid.UUID, read Reader) tasks.Task {
 	}
 }
 
-// Reads the wallets due, records each reading against the one before it, and compares every pair the scanner covers.
+// Raises every unrequested arrival left without an incident, then reads the wallets due, records each reading against
+// the one before it, and compares every pair the scanner covers.
 func Run(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reader) error {
 	if db == nil || networkID == uuid.Nil || read == nil {
 		return errors.New("deposit reconciliation needs a database, a network and a reader")
 	}
+	// First, so a failing read never holds it back.
+	raised := RaiseArrivals(ctx, db, networkID)
+	if err := reconcile(ctx, db, networkID, read); err != nil || raised != nil {
+		return errors.Join(raised, err)
+	}
+	return nil
+}
+
+func reconcile(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reader) error {
 	wallets, err := due(ctx, db, networkID)
 	if err != nil {
 		return err
@@ -257,7 +267,7 @@ func LockWallet(tx *gorm.DB, depositWalletID uuid.UUID) error {
 	return nil
 }
 
-// LockArrivals serialises a wallet's unrequested-arrival incidents between the confirmation worker and the door.
+// LockArrivals serialises a wallet's unrequested-arrival incidents between the worker, the pass and the door.
 func LockArrivals(tx *gorm.DB, depositWalletID uuid.UUID) error {
 	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:unrequested_arrival:' || ?::text, 0))`,
 		depositWalletID).Error; err != nil {
@@ -266,21 +276,90 @@ func LockArrivals(tx *gorm.DB, depositWalletID uuid.UUID) error {
 	return nil
 }
 
-// What arrived unrequested at a wallet's address in an asset, and what of it a dismissal since the last acceptance
-// covers (an acceptance credits everything there, dismissed or not). Reads a row named incident.
+// What arrived unrequested at a wallet's address in an asset, and what of it a dismissal covers. Reads a row named
+// incident.
 const ArrivalCounts = `
-	COALESCE((SELECT sum(arrival.amount) FROM unrequested_arrivals AS arrival
-	           WHERE arrival.deposit_wallet_id = incident.deposit_wallet_id
-	             AND arrival.chain_asset_id = incident.chain_asset_id), 0) AS arrived,
-	COALESCE((SELECT sum(dismissed.amount) FROM unrequested_arrival_incidents AS dismissed
-	           WHERE dismissed.deposit_wallet_id = incident.deposit_wallet_id
-	             AND dismissed.chain_asset_id = incident.chain_asset_id AND dismissed.status = 'dismissed'
-	             AND NOT EXISTS (
-	                 SELECT 1 FROM unrequested_arrival_incidents AS accepted
-	                  WHERE accepted.deposit_wallet_id = incident.deposit_wallet_id
-	                    AND accepted.chain_asset_id = incident.chain_asset_id
-	                    AND accepted.status = 'accepted' AND accepted.closed_at > dismissed.closed_at)), 0)
-	    AS dismissed`
+	SELECT COALESCE(sum(arrival.amount), 0) AS arrived,
+	       COALESCE(sum(arrival.amount) FILTER (WHERE EXISTS (
+	           SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+	            WHERE dismissal.chain_effect_id = arrival.chain_effect_id)), 0) AS dismissed
+	  FROM unrequested_arrivals AS arrival
+	 WHERE arrival.deposit_wallet_id = incident.deposit_wallet_id AND arrival.chain_asset_id = incident.chain_asset_id`
+
+// The pair's open incident holds what is undecided there and resolves once nothing is, as when a reorg took it.
+const followArrivalsSQL = `
+	WITH incident AS (SELECT deposit.id AS deposit_wallet_id, ?::uuid AS chain_asset_id, deposit.blockchain_id
+	                    FROM deposit_wallets AS deposit WHERE deposit.id = ?),
+	counted AS (
+	    SELECT incident.*, counts.arrived - counts.dismissed AS undecided
+	      FROM incident CROSS JOIN LATERAL (` + ArrivalCounts + `) AS counts
+	), resolved AS (
+	    UPDATE unrequested_arrival_incidents AS incumbent
+	       SET status = 'resolved', closed_at = clock_timestamp()
+	      FROM counted
+	     WHERE incumbent.deposit_wallet_id = counted.deposit_wallet_id
+	       AND incumbent.chain_asset_id = counted.chain_asset_id AND incumbent.status = 'open' AND counted.undecided <= 0
+	)
+	INSERT INTO unrequested_arrival_incidents (blockchain_id, deposit_wallet_id, chain_asset_id, amount)
+	SELECT blockchain_id, deposit_wallet_id, chain_asset_id, undecided FROM counted WHERE undecided > 0
+	ON CONFLICT (deposit_wallet_id, chain_asset_id) WHERE status = 'open' DO UPDATE
+	   SET amount = EXCLUDED.amount, last_seen_at = clock_timestamp()`
+
+// FollowArrivals raises, follows or resolves one wallet's incident for an asset, counted under the wallet's lock.
+func FollowArrivals(tx *gorm.DB, depositWalletID, chainAssetID uuid.UUID) error {
+	if err := LockArrivals(tx, depositWalletID); err != nil {
+		return err
+	}
+	if err := tx.Exec(followArrivalsSQL, chainAssetID, depositWalletID).Error; err != nil {
+		return fmt.Errorf("follow the unrequested arrival of wallet %s: %w", depositWalletID, err)
+	}
+	return nil
+}
+
+// Wallets and assets whose open incident is missing (active assets only) or counts something else.
+const staleArrivalsSQL = `
+	WITH undecided AS (
+	    SELECT arrival.deposit_wallet_id, arrival.chain_asset_id, sum(arrival.amount) AS amount
+	      FROM unrequested_arrivals AS arrival
+	     WHERE arrival.blockchain_id = ?
+	       AND NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+	                        WHERE dismissal.chain_effect_id = arrival.chain_effect_id)
+	     GROUP BY arrival.deposit_wallet_id, arrival.chain_asset_id
+	), incumbent AS (
+	    SELECT deposit_wallet_id, chain_asset_id, amount FROM unrequested_arrival_incidents
+	     WHERE blockchain_id = ? AND status = 'open'
+	)
+	SELECT deposit_wallet_id, chain_asset_id
+	  FROM undecided FULL JOIN incumbent USING (deposit_wallet_id, chain_asset_id)
+	 WHERE CASE WHEN incumbent.amount IS NULL
+	            THEN EXISTS (SELECT 1 FROM chain_asset_states AS state
+	                          WHERE state.chain_asset_id = undecided.chain_asset_id AND state.state = 'active')
+	            ELSE undecided.amount IS DISTINCT FROM incumbent.amount END
+	 ORDER BY deposit_wallet_id, chain_asset_id`
+
+// RaiseArrivals opens every missing incident on the network and follows every stale one, whatever changed them.
+// Limit: each cycle scans every unattributed credit at the network's deposit addresses, which gas top-ups grow.
+func RaiseArrivals(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
+	var pairs []pair
+	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// JIT would compile this plan for longer than it runs.
+		if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
+			return err
+		}
+		return tx.Raw(staleArrivalsSQL, networkID, networkID).Scan(&pairs).Error
+	}); err != nil {
+		return fmt.Errorf("list the unrequested arrivals to raise: %w", err)
+	}
+	var failed []error
+	for _, p := range pairs {
+		if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return FollowArrivals(tx, p.DepositWalletID, p.ChainAssetID)
+		}); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
 
 type pair struct {
 	DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`

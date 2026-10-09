@@ -104,8 +104,8 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			ExternalID: incident.ExternalID, ChainAssetID: incident.ChainAssetID,
 		}
 		// Held before the wallet's lock, as the confirmation worker holds its transaction: neither waits on the other.
-		var transactions []uuid.UUID
 		if request.Outcome == ArrivalAccept {
+			var held []uuid.UUID
 			if err := tx.Raw(`
 				SELECT payment.id FROM chain_transactions AS payment
 				 WHERE payment.id IN (
@@ -117,7 +117,7 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 				          AND effect.wallet_id IS NULL)
 				 ORDER BY payment.id
 				   FOR KEY SHARE OF payment`, incident.NetworkID, incident.ChainAssetID, incident.Stored).
-				Scan(&transactions).Error; err != nil {
+				Scan(&held).Error; err != nil {
 				return fmt.Errorf("hold the transactions that paid the address: %w", err)
 			}
 		}
@@ -131,8 +131,6 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			DecidedBy    *string    `gorm:"column:decided_by"`
 			Reason       *string    `gorm:"column:decision_reason"`
 			AuditEventID *uuid.UUID `gorm:"column:audit_event_id"`
-			Arrived      string     `gorm:"column:arrived"`
-			Undecided    string     `gorm:"column:undecided"`
 			Left         bool       `gorm:"column:undecided_left"`
 			Requested    bool       `gorm:"column:requested"`
 			Depositable  bool       `gorm:"column:depositable"`
@@ -140,8 +138,6 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		if err := tx.Raw(`
 			SELECT incident.status, trim_scale(incident.amount)::text AS amount, incident.decided_by,
 			       incident.decision_reason, incident.audit_event_id,
-			       trim_scale(counts.arrived)::text AS arrived,
-			       trim_scale(counts.arrived - counts.dismissed)::text AS undecided,
 			       counts.arrived - counts.dismissed > 0 AS undecided_left,
 			       EXISTS (SELECT 1 FROM deposit_wallet_requested_assets AS requested
 			                WHERE requested.deposit_wallet_id = incident.deposit_wallet_id
@@ -151,7 +147,7 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			                  AND state.blockchain_id = incident.blockchain_id
 			                  AND state.state = 'active' AND state.deposit_enabled) AS depositable
 			  FROM unrequested_arrival_incidents AS incident
-			 CROSS JOIN LATERAL (SELECT `+depositrecon.ArrivalCounts+`) AS counts
+			 CROSS JOIN LATERAL (`+depositrecon.ArrivalCounts+`) AS counts
 			 WHERE incident.id = ?
 			   FOR UPDATE OF incident`, request.IncidentID).Scan(&current).Error; err != nil {
 			return fmt.Errorf("lock the unrequested arrival: %w", err)
@@ -177,17 +173,26 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 				"deposits on this network; enable it for deposits first, or dismiss the arrival"}
 		}
 		// An acceptance credits everything that arrived; a dismissal covers what is undecided.
-		amount := current.Undecided
+		var decision arrivalDecision
+		var err error
 		if request.Outcome == ArrivalAccept {
-			amount = current.Arrived
+			decision, err = acceptArrival(tx, incident.NetworkID, incident.DepositWalletID, incident.WalletID,
+				incident.ChainAssetID, current.Requested)
+		} else {
+			decision, err = dismissArrival(tx, request.IncidentID, incident.DepositWalletID, incident.ChainAssetID)
 		}
+		if err != nil {
+			return err
+		}
+		amount := decision.Amount
 		metadata := map[string]any{
 			"reason": reason, "blockchain_id": incident.NetworkID.String(),
 			"deposit_wallet_id": incident.DepositWalletID.String(), "chain_asset_id": incident.ChainAssetID.String(),
 			"amount": amount,
 		}
 		if request.Outcome == ArrivalAccept {
-			metadata["transactions"] = len(transactions)
+			metadata["transactions"] = decision.Transactions
+			resolved.Transactions = decision.Transactions
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator: operator, Action: "unrequested_arrival." + status,
@@ -197,13 +202,6 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		})
 		if err != nil {
 			return err
-		}
-		if request.Outcome == ArrivalAccept {
-			if err := acceptArrival(tx, incident.NetworkID, incident.DepositWalletID, incident.WalletID,
-				incident.ChainAssetID, incident.Stored, current.Requested, transactions); err != nil {
-				return err
-			}
-			resolved.Transactions = len(transactions)
 		}
 		if err := tx.Exec(`
 			UPDATE unrequested_arrival_incidents
@@ -228,11 +226,16 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 	return resolved, decided, nil
 }
 
-// What the writer does for a requested asset; the confirmation worker then posts and announces each payment.
+type arrivalDecision struct {
+	Amount       string `gorm:"column:amount"`
+	Transactions int    `gorm:"column:transactions"`
+}
+
+// What the writer does for a requested asset, on the view's arrivals only: never our own transfers at the address.
 func acceptArrival(
-	tx *gorm.DB, networkID, depositWalletID, walletID, assetID uuid.UUID, stored string, requested bool,
-	transactions []uuid.UUID,
-) error {
+	tx *gorm.DB, networkID, depositWalletID, walletID, assetID uuid.UUID, requested bool,
+) (arrivalDecision, error) {
+	var decision arrivalDecision
 	if !requested {
 		if err := tx.Exec(`
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
@@ -240,29 +243,45 @@ func acceptArrival(
 			  FROM chain_asset_states AS state
 			 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`, depositWalletID, assetID, networkID).
 			Error; err != nil {
-			return fmt.Errorf("request the asset for the address: %w", err)
+			return decision, fmt.Errorf("request the asset for the address: %w", err)
 		}
 	}
-	held := make([]string, 0, len(transactions))
-	for _, id := range transactions {
-		held = append(held, id.String())
+	if err := tx.Raw(`
+		WITH named AS (
+		    UPDATE chain_effects AS effect SET wallet_id = ?
+		      FROM unrequested_arrivals AS arrival
+		     WHERE arrival.chain_effect_id = effect.id AND effect.wallet_id IS NULL
+		       AND arrival.deposit_wallet_id = ? AND arrival.chain_asset_id = ?
+		    RETURNING arrival.chain_transaction_id, arrival.blockchain_id, effect.amount
+		), visible AS (
+		    INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		    SELECT DISTINCT chain_transaction_id, blockchain_id, 'deposit' FROM named
+		    ON CONFLICT (chain_transaction_id, role) DO NOTHING
+		)
+		SELECT trim_scale(COALESCE(sum(amount), 0))::text AS amount, count(DISTINCT chain_transaction_id) AS transactions
+		  FROM named`, walletID, depositWalletID, assetID).Scan(&decision).Error; err != nil {
+		return decision, fmt.Errorf("name the wallet on what arrived: %w", err)
 	}
-	// Only the held transactions: one written since is raised again when it confirms.
-	array := "{" + strings.Join(held, ",") + "}"
-	if err := tx.Exec(`
-		UPDATE chain_effects AS effect SET wallet_id = ?
-		  FROM chain_events AS event
-		 WHERE event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		   AND event.chain_transaction_id = ANY(?::uuid[])
-		   AND effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
-		   AND effect.wallet_id IS NULL`, walletID, array, networkID, assetID, stored).Error; err != nil {
-		return fmt.Errorf("name the wallet on what arrived: %w", err)
+	return decision, nil
+}
+
+// Covers each undecided arrival by effect, so what a reorg later takes stops counting.
+func dismissArrival(tx *gorm.DB, incidentID, depositWalletID, assetID uuid.UUID) (arrivalDecision, error) {
+	var decision arrivalDecision
+	if err := tx.Raw(`
+		WITH covered AS (
+		    INSERT INTO unrequested_arrival_dismissals (chain_effect_id, incident_id)
+		    SELECT arrival.chain_effect_id, ?
+		      FROM unrequested_arrivals AS arrival
+		     WHERE arrival.deposit_wallet_id = ? AND arrival.chain_asset_id = ?
+		       AND NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS earlier
+		                        WHERE earlier.chain_effect_id = arrival.chain_effect_id)
+		    RETURNING chain_effect_id
+		)
+		SELECT trim_scale(COALESCE(sum(effect.amount), 0))::text AS amount
+		  FROM covered JOIN chain_effects AS effect ON effect.id = covered.chain_effect_id`,
+		incidentID, depositWalletID, assetID).Scan(&decision).Error; err != nil {
+		return decision, fmt.Errorf("cover what is undecided: %w", err)
 	}
-	if err := tx.Exec(`
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
-		SELECT held.id, ?, 'deposit' FROM unnest(?::uuid[]) AS held(id)
-		ON CONFLICT (chain_transaction_id, role) DO NOTHING`, networkID, array).Error; err != nil {
-		return fmt.Errorf("make the payments the install's own: %w", err)
-	}
-	return nil
+	return decision, nil
 }

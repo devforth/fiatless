@@ -32,6 +32,12 @@ type evmCustomers struct {
 
 func seedEVMCustomers(t *testing.T) evmCustomers {
 	t.Helper()
+	return seedEVMCustomersOn(t, "11155111")
+}
+
+// As seedEVMCustomers, on the eip155 chain reference given: "97" is BSC testnet, through the same EVM path.
+func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
+	t.Helper()
 	address := func(fill string) string { return common.HexToAddress("0x" + strings.Repeat(fill, 20)).Hex() }
 	f := evmCustomers{
 		db: testutil.NewPostgresDB(t), blockchainID: uuid.New(), walletB: uuid.New(),
@@ -61,7 +67,7 @@ func seedEVMCustomers(t *testing.T) evmCustomers {
 		          jsonb_build_object('asset_id', ?::text)), 2, ?, 'own-spend-test', now())`,
 		f.blockchainID, f.native, f.token, "sha256:own-spend-"+suffix)
 	if err := provisioning.Seed(t.Context(), db, []provisioning.Network{{
-		BlockchainID: f.blockchainID, Namespace: "eip155", Reference: "11155111", NativeDecimals: 18,
+		BlockchainID: f.blockchainID, Namespace: "eip155", Reference: reference, NativeDecimals: 18,
 		RequiredConfirmations: 1, ProvisioningReason: "own spend test", VerificationSource: "test",
 	}}, "own-spend-test"); err != nil {
 		t.Fatalf("provision the network: %v", err)

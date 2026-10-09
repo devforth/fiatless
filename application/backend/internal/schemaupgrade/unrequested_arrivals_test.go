@@ -78,7 +78,8 @@ func TestUpgradingRaisesWhatAlreadyArrivedUnrequested(t *testing.T) {
 	token := f.transfer(t, address, "9", "TUnrequestedUpgradeOutsider000001")
 	mustExec(t, f.db, `UPDATE chain_effects SET chain_asset_id = ? WHERE event_id = ?`, inactive, token.eventID)
 
-	mustExec(t, f.db, `DROP TABLE public.unrequested_arrival_incidents;
+	mustExec(t, f.db, `DROP TABLE public.unrequested_arrival_dismissals;
+		DROP TABLE public.unrequested_arrival_incidents;
 		DROP FUNCTION public.guard_unrequested_arrival_incident();
 		DROP VIEW public.unrequested_arrivals`)
 	mustExec(t, f.db, migrationText(t, unrequestedArrivalsVersion+".up.sql"))

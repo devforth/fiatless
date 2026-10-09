@@ -108,6 +108,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
+		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; resolve-arrival inserts it and " +
+			"nothing edits it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -141,7 +143,8 @@ func deleteWithheld() map[string]string {
 		"solana_sweep_transaction_intents", "solana_transaction_intents", "task_health",
 		"treasury_counts", "treasury_custody",
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",
-		"tron_sweep_transaction_intents", "tron_transaction_intents", "unrequested_arrival_incidents",
+		"tron_sweep_transaction_intents", "tron_transaction_intents", "unrequested_arrival_dismissals",
+		"unrequested_arrival_incidents",
 		"webhook_deliveries", "webhook_endpoints", "xrpl_account_reserves",
 		"xrpl_supported_issuers", "xrpl_sweep_account_reserves",
 		"xrpl_sweep_transaction_intents", "xrpl_transaction_intents", "xrpl_trust_lines",

@@ -1643,6 +1643,17 @@ install's own wallets never count, so a gas top-up and what it leaves behind
 raise nothing; a zero-value transfer records nothing to count.
 `fiatless_unrequested_arrivals_open{network_id}` counts the open incidents.
 
+Every deposit reconciliation cycle (`deposit-reconciliation-<network>`, once a
+minute, before its balance reads) also opens any incident that is missing and
+follows any that is stale, whatever changed: a token paid while it was admitted
+but not yet enabled (raised once `enable-asset` makes it active), an asset made
+active again by hand, an address paid before its deposit wallet was active, a
+reorg while the asset was quarantined, or anything that changed while the
+backend was down (the first cycle after a start). An asset that is not active
+raises nothing until it is. A failing cycle names the error in `task_health`
+(`SELECT left(last_error, 400) FROM task_health WHERE task_name LIKE
+'deposit-reconciliation-%'`).
+
 ```sql
 SELECT incident.id, deposit.external_id, incident.chain_asset_id, incident.amount, incident.detected_at
   FROM unrequested_arrival_incidents AS incident
@@ -1664,21 +1675,30 @@ fiatless resolve-arrival -incident <id> -as dismiss -operator <name> -reason <te
 ```
 
 `accept` credits it to the customer as a payment. The asset joins the
-address's `asset_ids` (`getWallet` shows it), the wallet is named on every
-effect of it at the address, and the confirmation worker posts each
-transaction once and sends the merchant `transaction.confirmed` naming the
-customer, as for any requested asset. From the next session the address's
-sweeps take it like any requested asset, once its history is `completed`.
-Accepting credits everything of that asset there, including what was
-dismissed before. A payment the scanner wrote while you accepted names no
-wallet and opens a new incident when it confirms: accept that one too. On an
-address this install did not allocate, check the chain first: an earlier
-owner may have spent some of it.
+address's `asset_ids` (`getWallet` shows it), the wallet is named on each
+payment the second query above lists and on nothing else, and the confirmation
+worker posts each transaction once and sends the merchant
+`transaction.confirmed` naming the customer, as for any requested asset. The
+install's own transfers already at the address (gas top-ups, a token leg's
+fee, a leftover swept back, a payout to it) are left as they were: the accept
+neither credits them nor adds them to the customer's `/transactions?wallet_id=`
+or `?source=deposit`, and the decision's amount is the payments alone.
+From the next session the address's sweeps take it like any requested asset,
+once its history is `completed`. Accepting credits every confirmed payment of
+that asset there, including what was dismissed before. A payment still
+confirming, or one the scanner wrote while you accepted, names no wallet and
+opens a new incident when it confirms: accept that one too. On an address this
+install did not allocate, check the chain first: an earlier owner may have
+spent some of it.
 
 `dismiss` closes the incident with your reason, for dust such as an
 address-poisoning transfer, and credits nothing. The money stays at the
-address; only what arrives later opens a new incident. To return money to its
-sender, accept it and pay it out.
+address; only what arrives later opens a new incident. A dismissal covers the
+payments it saw, one by one (`unrequested_arrival_dismissals`): if a reorg
+takes one, it stops counting, so it never hides money that arrives later; if
+the chain includes that same payment again, it is still dismissed (one the
+scanner re-reads as different events opens a new incident instead). To return
+money to its sender, accept it and pay it out.
 
 Both record your name and reason on the incident and in `audit_events`
 (`unrequested_arrival.accepted` or `.dismissed`), and a repeat returns the first

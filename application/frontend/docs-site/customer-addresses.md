@@ -15,7 +15,7 @@ Call `createWallet` with a `network_id`, the customer's `external_id` and the `a
 | Each asset is `active` and allows `deposit` on that network | Otherwise `422` with `asset_unavailable` |
 
 ::: warning
-Only assets in `asset_ids` are credited automatically. Another active asset of the network sent to the address stays there, and the operator is alerted: they either credit it to the customer or set it aside. Once credited, the asset joins the address's `asset_ids`, and each payment of it arrives as a usual `transaction.confirmed`. Anything else sent to the address is not credited.
+Only assets in `asset_ids` are credited automatically. Another active asset of the network sent to the address stays there, and the operator is alerted: they either credit it to the customer or set it aside. A token the network starts accepting after it was sent is alerted once the operator enables it. Once credited, the asset joins the address's `asset_ids`, and each payment of it arrives as a usual `transaction.confirmed`; transfers the install itself makes to the address, such as network-fee top-ups, are never credited to the customer. Anything else sent to the address is not credited.
 :::
 
 ## When allocation fails
