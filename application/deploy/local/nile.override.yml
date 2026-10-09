@@ -38,14 +38,15 @@ services:
       # networks, all on the Ethereum mnemonic by reference, so index 0 is the
       # same treasury address on every EVM chain. Each node was picked because
       # it traces: without a trace method, native value sent from contracts is
-      # never credited. The official BSC data seed answers callTracer; PublicNode
-      # answers trace_block on Base Sepolia and OP Sepolia. Polygon Amoy has no
-      # free tracing node. The dynamic networks are staged from the console's
-      # Add EVM Chain dialog with slip44 60, then admitted at the next restart.
+      # never credited. PublicNode answers trace_block on BSC testnet, Base
+      # Sepolia and OP Sepolia. Polygon Amoy has no free tracing node. The
+      # dynamic networks are staged from the console's Add EVM Chain dialog with
+      # slip44 60, then admitted at the next restart.
       BSC_WALLET_MNEMONIC: ${ETHEREUM_WALLET_MNEMONIC}
-      BSC_NODE_URL: "https://data-seed-prebsc-1-s1.bnbchain.org:8545"
-      # 25 RPS reads ~8 BSC blocks/s (3.6x the 0.45 s block rate); the data seed
-      # allows ~33 requests/s per IP.
+      # PublicNode keeps BSC state for 1-3 h (measured 2026-10-09); the data
+      # seed keeps ~56 s, so any outage longer than that wedged the scanner.
+      BSC_NODE_URL: "https://bsc-testnet-rpc.publicnode.com"
+      # 25 RPS reads ~8 BSC blocks/s (3.6x the 0.45 s block rate).
       BSC_RPS: "25"
       EVM_DYNAMIC_SIGNER_PROFILES_JSON: '[{"id":"testnet-evm-signer","environment":"testnet","mnemonic_env":"ETHEREUM_WALLET_MNEMONIC"}]'
       EVM_DYNAMIC_NODE_PROFILES_JSON: '[{"id":"base-sepolia-node","environment":"testnet","chain_id":84532,"provider":"approved-rpc","rpc_url_env":"BASE_SEPOLIA_RPC_URL","rps":10},{"id":"op-sepolia-node","environment":"testnet","chain_id":11155420,"provider":"approved-rpc","rpc_url_env":"OP_SEPOLIA_RPC_URL","rps":10}]'
