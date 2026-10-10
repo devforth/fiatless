@@ -263,6 +263,33 @@ func TestABitcoinPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 	}
 }
 
+// A scanner fallen behind between the claim's gate and the reservation guard is back-pressure: refunded, paid later.
+func TestABitcoinPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	stop := testutil.FallBehindAtReservation(t, f.db)
+	node := &stubNode{outcome: SendAccepted}
+	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
+		for cycle := 0; cycle < 3; cycle++ {
+			// The deferral reports the refusal; the row is what must say it waits.
+			_ = worker.ProcessNext(context.Background())
+			if got := f.outcome(t); got != "queued/0/-/canonical_checkpoint_unavailable/0/0/0" {
+				t.Fatalf("cycle %d = %s, want queued/0/-/canonical_checkpoint_unavailable/0/0/0", cycle, got)
+			}
+			f.due(t)
+		}
+		stop()
+		f.cycles(t, worker, 1)
+	})
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast/1" {
+		t.Fatalf("once the guard admits it = %s, want broadcast/1", got)
+	}
+	if node.calls != 1 {
+		t.Fatalf("sent %d times, want once", node.calls)
+	}
+}
+
 // The overview's payable prices coins as this gate does, at the configured ceiling rate.
 func TestThePayoutCeilingPricesCoinsAsTheGateDoes(t *testing.T) {
 	networkID := uuid.New()

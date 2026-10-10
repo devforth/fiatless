@@ -121,6 +121,9 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 		if errors.As(err, &refused) {
 			return w.store.FailUnsignedClaim(ctx, execution.Lease, string(refused), refused.Error())
 		}
+		if outbound.IsCheckpointUnavailable(err) {
+			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
+		}
 		code := "signing_failed"
 		switch {
 		case errors.Is(err, ErrReserveUnmet):

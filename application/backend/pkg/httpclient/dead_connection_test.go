@@ -1,16 +1,19 @@
 package httpclient
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -95,37 +98,260 @@ func TestAConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testing.T) {
 
 // A client built any other way keeps a dead connection until the kernel gives up on it, about 16 minutes.
 func TestEveryOutboundClientDialsThroughTheCheckedTransports(t *testing.T) {
-	bypass := regexp.MustCompile(`\bhttp\.(DefaultTransport|DefaultClient|Get\(|Head\(|Post\(|PostForm\()|\bhttp\.Transport\{`)
-	dial := regexp.MustCompile(`\bgrpc\.(NewClient|Dial|DialContext)\(`)
 	scanned := 0
 	err := filepath.WalkDir("../..", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
 		}
-		slashed := filepath.ToSlash(path)
-		if !strings.HasSuffix(slashed, ".go") || strings.HasSuffix(slashed, "_test.go") ||
-			strings.HasSuffix(slashed, "/pkg/httpclient/transport.go") {
-			return nil
+		relative, err := filepath.Rel("../..", path)
+		if err != nil {
+			return err
 		}
 		source, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		// Test support, never in the app.
-		if bytes.Contains(source, []byte(`"testing"`)) {
-			return nil
+		bypasses, testSupport, err := outboundBypasses(filepath.ToSlash(relative), source)
+		if err != nil || testSupport {
+			return err
 		}
 		scanned++
-		if bypass.Match(source) {
-			t.Errorf("%s builds an HTTP client on a transport outside pkg/httpclient", slashed)
-		}
-		if dials := len(dial.FindAll(source, -1)); dials != bytes.Count(source, []byte("grpcclient.Keepalive")) {
-			t.Errorf("%s dials gRPC %d times without grpcclient.Keepalive on each", slashed, dials)
+		for _, bypass := range bypasses {
+			t.Error(bypass)
 		}
 		return nil
 	})
 	if err != nil || scanned < 100 {
 		t.Fatalf("scanned %d source files: %v", scanned, err)
+	}
+}
+
+const (
+	netHTTP       = "net/http"
+	gethRPC       = "github.com/ethereum/go-ethereum/rpc"
+	solanaJSONRPC = "github.com/gagliardetto/solana-go/rpc/jsonrpc"
+	xrplRPC       = "github.com/Peersyst/xrpl-go/xrpl/rpc"
+)
+
+// Each dials on a client of its own.
+var ownClient = map[string][]string{
+	netHTTP: {"Get", "Head", "Post", "PostForm"},
+	"github.com/ethereum/go-ethereum/ethclient": {"Dial", "DialContext"},
+	gethRPC: {"Dial", "DialContext", "DialHTTP", "DialWebsocket", "DialWebsocketWithDialer", "DialIPC"},
+	"github.com/gagliardetto/solana-go/rpc": {"New", "NewWithHeaders", "NewWithCommitment", "NewWithTimeout",
+		"NewWithTimeoutAndCommitment"},
+	solanaJSONRPC: {"NewClient"},
+	"github.com/gagliardetto/solana-go/rpc/ws":   {"Connect", "ConnectWithOptions"},
+	"github.com/Peersyst/xrpl-go/xrpl/websocket": {"NewClient"},
+	"google.golang.org/grpc":                     {"NewClient", "Dial", "DialContext"},
+}
+
+// Each dials on a client of its own unless handed one through this option.
+var clientOption = map[string]map[string]string{
+	gethRPC: {"DialOptions": "WithHTTPClient"},
+	xrplRPC: {"NewClientConfig": "WithHTTPClient"},
+}
+
+// A literal of each that leaves this field nil gets its package's default client.
+var clientField = map[string]map[string]string{
+	netHTTP:       {"Client": "Transport"},
+	solanaJSONRPC: {"RPCClientOpts": "HTTPClient"},
+}
+
+// Reports, by line, each client the file builds outside pkg/httpclient and pkg/grpcclient; test support is skipped.
+func outboundBypasses(path string, source []byte) ([]string, bool, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, source, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	imports := map[string]string{}
+	for _, spec := range file.Imports {
+		importPath, _ := strconv.Unquote(spec.Path.Value)
+		if importPath == "testing" {
+			return nil, true, nil
+		}
+		name := importPath[strings.LastIndex(importPath, "/")+1:]
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		imports[name] = importPath
+	}
+	// A local variable named like a package resolves to an object, so it is not taken for the package.
+	qualified := func(expr ast.Expr) (string, string) {
+		if selector, ok := expr.(*ast.SelectorExpr); ok {
+			if ident, ok := selector.X.(*ast.Ident); ok && ident.Obj == nil {
+				return imports[ident.Name], selector.Sel.Name
+			}
+		}
+		return "", ""
+	}
+	isNil := func(expr ast.Expr) bool {
+		ident, ok := expr.(*ast.Ident)
+		return ok && ident.Name == "nil"
+	}
+	var bypasses []string
+	refuse := func(node ast.Node, format string, args ...any) {
+		bypasses = append(bypasses, fmt.Sprintf("%s:%d: %s", path, fset.Position(node.Pos()).Line, fmt.Sprintf(format, args...)))
+	}
+	var parents []ast.Node
+	ast.Inspect(file, func(node ast.Node) bool {
+		if node == nil {
+			parents = parents[:len(parents)-1]
+			return true
+		}
+		var parent ast.Node
+		if len(parents) > 0 {
+			parent = parents[len(parents)-1]
+		}
+		parents = append(parents, node)
+		switch node := node.(type) {
+		case *ast.CompositeLit:
+			pkg, name := qualified(node.Type)
+			field, checked := clientField[pkg][name]
+			if checked && !slices.ContainsFunc(node.Elts, func(element ast.Expr) bool {
+				pair, ok := element.(*ast.KeyValueExpr)
+				if !ok {
+					return false
+				}
+				key, ok := pair.Key.(*ast.Ident)
+				return ok && key.Name == field && !isNil(pair.Value)
+			}) {
+				refuse(node, "a %s literal without %s gets its package's default client", name, field)
+			}
+		case *ast.CallExpr:
+			pkg, name := qualified(node.Fun)
+			switch {
+			case slices.Contains(ownClient[pkg], name) && !(pkg == "google.golang.org/grpc" &&
+				strings.HasPrefix(path, "pkg/grpcclient/")):
+				refuse(node, "%s.%s dials on a client of its own; dial through pkg/httpclient or pkg/grpcclient", pkg, name)
+			case clientOption[pkg][name] != "" && !slices.ContainsFunc(node.Args, func(argument ast.Expr) bool {
+				call, ok := argument.(*ast.CallExpr)
+				if !ok {
+					return false
+				}
+				optionPkg, option := qualified(call.Fun)
+				return optionPkg == pkg && option == clientOption[pkg][name]
+			}):
+				refuse(node, "%s.%s without %s dials on a client of its own", pkg, name, clientOption[pkg][name])
+			case pkg == solanaJSONRPC && name == "NewClientWithOpts" && len(node.Args) == 2 && isNil(node.Args[1]):
+				refuse(node, "%s.%s with nil options dials on a client of its own", pkg, name)
+			}
+		case *ast.SelectorExpr:
+			pkg, name := qualified(node)
+			switch {
+			case pkg == netHTTP && name == "DefaultClient":
+				refuse(node, "http.DefaultClient dials on http.DefaultTransport")
+			case pkg == netHTTP && name == "DefaultTransport" && path != "pkg/httpclient/transport.go":
+				refuse(node, "http.DefaultTransport has no health check")
+			case pkg == netHTTP && (name == "Client" || name == "Transport") ||
+				pkg == "golang.org/x/net/http2" && name == "Transport":
+				if _, pointer := parent.(*ast.StarExpr); pointer {
+					break
+				}
+				if literal, ok := parent.(*ast.CompositeLit); ok && literal.Type == node && pkg == netHTTP &&
+					name == "Client" {
+					break
+				}
+				refuse(node, "a %s.%s value outside pkg/httpclient dials without the health check", pkg, name)
+			}
+		}
+		return true
+	})
+	return bypasses, false, nil
+}
+
+func TestTheOutboundGuardRefusesEveryClientBuiltAroundTheCheckedTransports(t *testing.T) {
+	const header = `package probe
+
+import (
+	"context"
+	"net/http"
+	nethttp "net/http"
+	"time"
+
+	"fiatless/pkg/grpcclient"
+	"fiatless/pkg/httpclient"
+	xrplrpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
+	xrplws "github.com/Peersyst/xrpl-go/xrpl/websocket"
+	"github.com/ethereum/go-ethereum/ethclient"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
+	solanarpc "github.com/gagliardetto/solana-go/rpc"
+	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
+	"github.com/gagliardetto/solana-go/rpc/ws"
+	"golang.org/x/net/http2"
+	"google.golang.org/grpc"
+)
+
+`
+	for _, tc := range []struct {
+		code, path string
+		refused    bool
+	}{
+		{code: `func probe() any { return &http.Client{Timeout: time.Second} }`, refused: true},
+		{code: `func probe() any { return http.Client{CheckRedirect: nil} }`, refused: true},
+		{code: `func probe() any { return &http.Client{Transport: nil} }`, refused: true},
+		{code: `func probe() any { return &nethttp.Client{} }`, refused: true},
+		{code: `func probe() any { return new(http.Client) }`, refused: true},
+		{code: `func probe() any { var c http.Client; return &c }`, refused: true},
+		{code: `type holder struct{ client http.Client }`, refused: true},
+		{code: `func probe() any { return []http.Client{{}} }`, refused: true},
+		{code: `func probe() any { return new(http.Transport) }`, refused: true},
+		{code: `func probe() any { return &http.Transport{} }`, refused: true},
+		{code: `func probe() any { return http.DefaultClient }`, refused: true},
+		{code: `func probe() any { return http.DefaultTransport }`, refused: true},
+		{code: `func probe() any { r, _ := http.Get("http://node"); return r }`, refused: true},
+		{code: `func probe() any { c, _ := ethclient.Dial("http://node"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := ethclient.DialContext(context.Background(), "http://node"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := gethrpc.Dial("http://node"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := gethrpc.DialHTTP("http://node"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := gethrpc.DialContext(context.Background(), "http://node"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := gethrpc.DialWebsocket(context.Background(), "ws://node", ""); return c }`, refused: true},
+		{code: `func probe() any { c, _ := gethrpc.DialOptions(context.Background(), "http://node"); return c }`, refused: true},
+		{code: `func probe() any {
+			c, _ := gethrpc.DialOptions(context.Background(), "http://node", gethrpc.WithHeader("k", "v"))
+			return c
+		}`, refused: true},
+		{code: `func probe() any { return solanarpc.New("http://node") }`, refused: true},
+		{code: `func probe() any { return solanarpc.NewWithTimeout("http://node", time.Second) }`, refused: true},
+		{code: `func probe() any { return jsonrpc.NewClient("http://node") }`, refused: true},
+		{code: `func probe() any { return jsonrpc.NewClientWithOpts("http://node", nil) }`, refused: true},
+		{code: `func probe() any { return jsonrpc.NewClientWithOpts("http://node", &jsonrpc.RPCClientOpts{}) }`, refused: true},
+		{code: `func probe() any { c, _ := xrplrpc.NewClientConfig("http://node"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := grpc.NewClient("node:50051"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := grpc.Dial("node:50051"); return c }`, refused: true},
+		{code: `func probe() any { return &http2.Transport{} }`, refused: true},
+		{code: `func probe() any { return &http.Client{Transport: new(http2.Transport)} }`, refused: true},
+		{code: `func probe() any { c, _ := ws.Connect(context.Background(), "ws://node"); return c }`, refused: true},
+		{code: `func probe() any { return xrplws.NewClient(*xrplws.NewClientConfig()) }`, refused: true},
+
+		{code: `func probe() any { return &http.Client{Transport: httpclient.DefaultTransport} }`},
+		{code: `func probe(r *http.Request) any { w, _ := (&http.Client{Transport: httpclient.NewTransport()}).Do(r); return w }`},
+		{code: `func probe(c *http.Client) *http.Client { var t *http.Transport; _ = t; return c }`},
+		{code: `func probe() any { return http.DefaultTransport.(*http.Transport).Clone() }`, path: "pkg/httpclient/transport.go"},
+		{code: `func probe(c *http.Client) any {
+			r, _ := gethrpc.DialOptions(context.Background(), "http://node", gethrpc.WithHTTPClient(c))
+			return ethclient.NewClient(r)
+		}`},
+		{code: `func probe(c *http.Client) any {
+			return solanarpc.NewWithCustomRPCClient(jsonrpc.NewClientWithOpts("http://node", &jsonrpc.RPCClientOpts{HTTPClient: c}))
+		}`},
+		{code: `func probe(c *http.Client) any { cfg, _ := xrplrpc.NewClientConfig("http://node", xrplrpc.WithHTTPClient(c)); return cfg }`},
+		{code: `func probe() any { c, _ := grpcclient.NewClient("node:50051"); return c }`},
+		{code: `func probe() any { c, _ := grpc.NewClient("node:50051"); return c }`, path: "pkg/grpcclient/keepalive.go"},
+		{code: `func probe() any { http := struct{ DefaultClient int }{}; return http.DefaultClient }`},
+	} {
+		path := tc.path
+		if path == "" {
+			path = "internal/probe/probe.go"
+		}
+		bypasses, _, err := outboundBypasses(path, []byte(header+tc.code))
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.code, err)
+		}
+		if refused := len(bypasses) > 0; refused != tc.refused {
+			t.Errorf("%s in %s: refused %v, want %v %v", tc.code, path, refused, tc.refused, bypasses)
+		}
 	}
 }
 

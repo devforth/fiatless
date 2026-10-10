@@ -315,6 +315,34 @@ func TestAPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 	}
 }
 
+// A scanner fallen behind between the claim's gate and the reservation guard is back-pressure: refunded, paid later.
+func TestAPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
+	f := newFixture(t)
+	stop := testutil.FallBehindAtReservation(t, f.db)
+	node := &reserveNode{balance: 50_000_000}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := 0; cycle < 3; cycle++ {
+			// The deferral reports the refusal; the row is what must say it waits.
+			_ = worker.ProcessNext(context.Background())
+			if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0/0" {
+				t.Fatalf("cycle %d = %s, want queued/0/-/canonical_checkpoint_unavailable/0/0", cycle, got)
+			}
+			f.due(t, f.withdrawalID)
+		}
+		stop()
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("once the guard admits it: %v", err)
+		}
+	})
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "broadcast/1" {
+		t.Fatalf("once the guard admits it = %s, want broadcast/1", got)
+	}
+	if node.submitted != 1 {
+		t.Fatalf("submitted %d times, want 1", node.submitted)
+	}
+}
+
 // Its own holds are released before it reserves again, so they never count against a re-sign.
 func TestARejectedPayoutReSignsAgainstTheLedgerItAlreadyHolds(t *testing.T) {
 	f := newFixture(t)

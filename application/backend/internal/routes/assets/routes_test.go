@@ -591,10 +591,6 @@ func TestAdmitWaitsOutAScannerTick(t *testing.T) {
 }
 
 func TestAdmitGivesUpOnAScannerThatNeverYields(t *testing.T) {
-	previous := scannerBusyBudget
-	scannerBusyBudget = 600 * time.Millisecond
-	t.Cleanup(func() { scannerBusyBudget = previous })
-
 	h := newHarness(t, true)
 	h.holdLease(t, 30*time.Second)
 

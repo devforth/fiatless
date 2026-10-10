@@ -17,8 +17,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// The claim must pass, and a step that adds nothing to rewind must not wait for the decision either; only a rewind
-// waits for it (scan's TestARewindWaitsForAReaderAndItsFenceRefusesTheNext).
+// The claim must pass, and a step that adds nothing to rewind must not wait for the decision either; only a reorg
+// fence and its rewind wait for it (scan's TestAReorgFenceWaitsForAReaderAlreadyActing).
 func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 

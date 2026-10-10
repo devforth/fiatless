@@ -149,6 +149,9 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
+		if outbound.IsCheckpointUnavailable(err) {
+			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
+		}
 		code := "signing_failed"
 		switch {
 		case errors.Is(err, ErrTreasuryUnderfunded):

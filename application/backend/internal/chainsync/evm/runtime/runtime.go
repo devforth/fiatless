@@ -140,6 +140,9 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 
 	prepared := make([]preparedNetwork, 0, len(configured))
 	for _, network := range configured {
+		// Each network's reads have their own bound, so a stuck node leaves out its network and no other.
+		ctx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
+		defer cancel()
 		boundChainID, err := runtimeconfig.LoadEVMRuntimeIdentity(ctx, db, network.BlockchainID)
 		if err != nil {
 			return nil, networkFailure(network.BlockchainID, fmt.Errorf("%w: network %s runtime identity: %v", ErrInvalidConfiguration, network.BlockchainID, err))
@@ -334,7 +337,10 @@ func (b *Bundle) Provision(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := runtimeconfig.VerifyRPCChainID(ctx, network.node, network.chainID); err != nil {
+		readCtx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
+		err := runtimeconfig.VerifyRPCChainID(readCtx, network.node, network.chainID)
+		cancel()
+		if err != nil {
 			return networkFailure(network.id, fmt.Errorf("provision canonical EVM network %s node identity: %w", network.id, err))
 		}
 	}
@@ -363,12 +369,14 @@ func (b *Bundle) preflightHistoryCoverage(
 			return fmt.Errorf("%w: provisioning boundary identity differs from runtime snapshot", ErrInvalidConfiguration)
 		}
 		for _, stream := range streams {
-			_, err := historyevm.VerifyTerminalCoverage(ctx, network.terminalVerifier, historyevm.TerminalVerificationRequest{
+			readCtx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
+			_, err := historyevm.VerifyTerminalCoverage(readCtx, network.terminalVerifier, historyevm.TerminalVerificationRequest{
 				BlockchainID: network.id, ChainID: network.chainID,
 				Provider: historyevm.ProviderEtherscanV2, Stream: stream,
 				FrozenPosition: boundary.Position, FrozenBlockHash: boundary.BlockHash,
 				AllowlistRevision: network.allowlistRevision,
 			})
+			cancel()
 			if err == nil {
 				continue
 			}

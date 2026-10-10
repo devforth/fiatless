@@ -357,11 +357,20 @@ func validateRequestedAssetsForActivation(tx *gorm.DB, walletID, blockchainID uu
 		DepositEnabled    bool      `gorm:"column:deposit_enabled"`
 		AllowlistRevision int64     `gorm:"column:allowlist_revision"`
 		Standard          string    `gorm:"column:standard"`
+		Listed            bool      `gorm:"column:listed"`
 	}
 	var current []currentAssetState
 	if err := tx.Raw(`
 		SELECT state.chain_asset_id, state.state, state.deposit_enabled,
-			state.allowlist_revision, asset.standard
+			state.allowlist_revision, asset.standard,
+			EXISTS (
+				SELECT 1
+				  FROM asset_allowlist_revisions AS revision
+				 CROSS JOIN LATERAL jsonb_array_elements(revision.manifest) AS item
+				 WHERE revision.blockchain_id = state.blockchain_id
+				   AND revision.revision = state.allowlist_revision
+				   AND item->>'asset_id' = state.chain_asset_id::text
+			) AS listed
 		FROM chain_asset_states AS state
 		JOIN chain_assets AS asset
 		  ON asset.id = state.chain_asset_id
@@ -384,7 +393,9 @@ func validateRequestedAssetsForActivation(tx *gorm.DB, walletID, blockchainID uu
 		if !ok || state.State != "active" || !state.DepositEnabled {
 			return requestedAssetUnavailable()
 		}
-		if state.AllowlistRevision != pinned.AllowlistRevision {
+		// A listing moves every state to the next revision; an address queued before it holds while the asset stays listed.
+		if pinned.AllowlistRevision > state.AllowlistRevision ||
+			(pinned.AllowlistRevision < state.AllowlistRevision && !state.Listed) {
 			return &SafeError{
 				Code:          "requested_asset_revision_changed",
 				PublicMessage: "A requested asset's allowlist revision changed before wallet activation.",

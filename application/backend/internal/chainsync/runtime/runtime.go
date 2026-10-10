@@ -152,7 +152,10 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if b == nil {
 		return ErrDisabled
 	}
-	if err := b.spec.VerifyIdentity(ctx); err != nil {
+	readCtx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
+	err := b.spec.VerifyIdentity(readCtx)
+	cancel()
+	if err != nil {
 		return err
 	}
 	if err := provisioning.Seed(ctx, b.db, []provisioning.Network{{

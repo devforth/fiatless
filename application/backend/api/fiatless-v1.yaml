@@ -584,9 +584,9 @@ paths:
         payout it does not cover fails with `insufficient_balance`, and nothing
         is sent. One it covers but the treasury cannot fund yet stays `queued`,
         spending no attempt, with `waiting_reason` set, until the treasury can
-        fund it. While `spendable` is `false` (a reorg is being resolved, or the
-        network's scanner is behind), the payout waits in `queued` with no
-        `waiting_reason`.
+        fund it. While `spendable` is `false` (a reorg is being resolved, or an
+        EVM network's scanner is at least its confirmation count behind), the
+        payout waits in `queued` with no `waiting_reason`.
 
         On native XRP and SOL, a payout that reaches into the treasury's
         reserve is not refused: it waits like one the treasury cannot fund. On
@@ -2210,8 +2210,9 @@ components:
           description: >-
             `false` while payouts cannot draw on this balance: before its first
             confirmed movement, while a reorganisation undoes a payout, while an
-            EVM network's scanner is behind, or while `confirmed` minus `held`
-            is below the treasury's floor. On XRPL it is also `false` until the
+            EVM network's scanner has stopped or is at least its confirmation
+            count behind, or while `confirmed` minus `held` is below the
+            treasury's floor. On XRPL it is also `false` until the
             treasury's reserve has been observed.
 
     ProjectBalances:

@@ -313,6 +313,19 @@ func findPreparationCandidate(
 		          AND checkpoint.stream = stream_family.checkpoint_stream
 		          AND checkpoint.allowlist_revision >= session.allowlist_revision
 		          AND `+sqlfrag.HealthyCheckpoint+`
+		          -- Nor while a rewind leaves the item's evidence above the reference prepare reads (lockNativeObservationReference).
+		          AND NOT `+observedAbove("item.id", `(
+		              SELECT CASE policy.mode
+		                         WHEN 'count' THEN checkpoint.next_position - policy.required_confirmation_count
+		                         WHEN 'safe_tag' THEN checkpoint.safe_position
+		                         WHEN 'finalized_tag' THEN checkpoint.finalized_position
+		                     END
+		                FROM confirmation_policy_heads AS head
+		                JOIN confirmation_policies AS policy
+		                  ON policy.id = head.policy_id AND policy.version = head.policy_version
+		                 AND policy.blockchain_id = head.blockchain_id
+		               WHERE head.blockchain_id = checkpoint.blockchain_id
+		                 AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now)`)+`
 		   )
 		   AND (
 		       NOT EXISTS (

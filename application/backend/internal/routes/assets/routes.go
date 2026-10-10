@@ -63,12 +63,6 @@ const (
 	reasonCheckpointUnusable  = "checkpoint_unusable"
 )
 
-// Adoption refuses while a scanner tick holds the checkpoint lease; ticks are short. Vars so tests can shorten them.
-var (
-	scannerBusyBudget = 5 * time.Second
-	scannerBusyStep   = 250 * time.Millisecond
-)
-
 // Long enough for the next scanner tick to adopt the revision in the common case. Vars so tests can shorten them.
 var (
 	adoptionBudget = 12 * time.Second
@@ -204,7 +198,8 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	result, err := h.admit(r.Context(), ops.AdmitAssetRequest{
+	// It waits out a scanner tick and runs again after a lock race or a concurrent publication.
+	result, err := ops.AdmitAsset(r.Context(), h.db, ops.AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: description.Standard,
 		Contract: description.Contract, TokenProgram: description.TokenProgram,
 		Decimals: description.Decimals, Coin: coin,
@@ -221,7 +216,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 			"the network's canonical checkpoint is halted; clear the halt before listing a token on it")
 	case errors.Is(err, provisioning.ErrAllowlistRaced):
 		return refuse(w, r, reasonAllowlistRaced,
-			"another admission published a revision on this network at the same moment, twice; try again")
+			"other admissions on this network published first on every attempt; try again")
 	case errors.Is(err, provisioning.ErrInvalidAdmission):
 		return apperr.E(apperr.Invalid, err.Error(), nil)
 	case err != nil:
@@ -362,31 +357,6 @@ func (h *Handler) describe(
 			"the network's node did not answer; try again in a moment", err)
 	}
 	return description, false, nil
-}
-
-// A refused attempt writes nothing, so a retry after a scanner tick or a concurrent publish starts clean.
-func (h *Handler) admit(ctx context.Context, request ops.AdmitAssetRequest) (provisioning.AdmissionResult, error) {
-	if h == nil || h.db == nil {
-		return provisioning.AdmissionResult{}, errors.New("asset control plane is unavailable")
-	}
-	deadline := time.Now().Add(scannerBusyBudget)
-	raced := false
-	for {
-		result, err := ops.AdmitAsset(ctx, h.db, request)
-		switch {
-		case errors.Is(err, provisioning.ErrScannerBusy) && time.Now().Before(deadline):
-			select {
-			case <-ctx.Done():
-				return result, ctx.Err()
-			case <-time.After(scannerBusyStep):
-			}
-			continue
-		case errors.Is(err, provisioning.ErrAllowlistRaced) && !raced:
-			raced = true
-			continue
-		}
-		return result, err
-	}
 }
 
 // Same constructor as AdmitAsset, so "already admitted" matches what admission would key.

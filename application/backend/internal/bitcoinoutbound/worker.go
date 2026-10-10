@@ -165,6 +165,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		case errors.Is(err, errNotNow):
 			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
 				ctx, execution.Lease, resendBackoff, "rpc_estimate_failed"))
+		case outbound.IsCheckpointUnavailable(err):
+			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
+				ctx, execution.Lease, w.config.RetryDelay, outbound.CheckpointUnavailableCode))
 		}
 		code := CodeSigningFailed
 		switch {

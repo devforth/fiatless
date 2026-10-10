@@ -67,3 +67,33 @@ func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
 		})
 	}
 }
+
+// The send gate saw the scanner inside the count, and a step past it lands before the reservation guard reads the
+// checkpoint again, in the same transaction. That refusal is the same back-pressure: nothing spent, paid on a later claim.
+func TestTheReservationGuardRefusingAfterTheSendGateSpendsNoAttempt(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	stop := testutil.FallBehindAtReservation(t, fixture.db)
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	want := "queued/0/" + checkpointUnavailableCode + "/0/0"
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		worker.retryDelay = time.Microsecond
+		for tick := 0; tick < 12; tick++ {
+			if err := worker.ProcessNext(t.Context()); err != nil {
+				t.Fatalf("tick %d: %v", tick, err)
+			}
+			if got := payoutState(t, fixture, withdrawalID); got != want {
+				t.Fatalf("after %d claims the reservation guard refused the payout is %s, want %s", tick+1, got, want)
+			}
+		}
+		stop()
+		if err := worker.ProcessNext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") || len(node.sent) != 1 {
+		t.Fatalf("once the guard admitted it the payout is %s after %d sends, want broadcast/1 once", got,
+			len(node.sent))
+	}
+}

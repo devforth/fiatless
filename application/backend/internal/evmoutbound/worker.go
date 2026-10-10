@@ -41,7 +41,7 @@ const (
 	reconciliationFeeBelowBaseCode          = "reconciliation_max_fee_below_base_fee"
 
 	// The scanner fell behind or opened its reorg fence between a payout's claim and its signing.
-	checkpointUnavailableCode = "canonical_checkpoint_unavailable"
+	checkpointUnavailableCode = outbound.CheckpointUnavailableCode
 )
 
 type NodeRPC interface {

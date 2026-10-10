@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"fiatless/internal/chainsync/scan"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -20,6 +23,8 @@ import (
 
 	"github.com/sethvargo/go-envconfig"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 )
 
@@ -56,7 +61,7 @@ func (n *tronCompositionNode) GetTransactionInfoByBlockNum(
 	return &api.TransactionInfoList{}, nil
 }
 
-func startTronCompositionNode(t *testing.T, reference string) string {
+func startTronCompositionNode(t *testing.T, reference string, options ...grpc.ServerOption) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -81,11 +86,50 @@ func startTronCompositionNode(t *testing.T, reference string) string {
 		0: {Blockid: genesisID, BlockHeader: header(0, make([]byte, 32))},
 		1: {Blockid: nextID, BlockHeader: header(1, genesisID)},
 	}}
-	server := grpc.NewServer()
+	server := grpc.NewServer(options...)
 	api.RegisterWalletServer(server, node)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	return listener.Addr().String()
+}
+
+// Wherever the node stops answering, Provision ends at one read's bound, so startup leaves Tron out instead of waiting.
+func TestTronProvisionOnANodeThatStopsAnsweringEndsAtTheReadBound(t *testing.T) {
+	bound := scan.ProvisionReadTimeout
+	t.Cleanup(func() { scan.ProvisionReadTimeout = bound })
+	scan.ProvisionReadTimeout = time.Second
+	// The genesis read that proves the network, then the bootstrap head.
+	for _, answers := range []int64{0, 1} {
+		t.Run(fmt.Sprintf("after %d answers", answers), func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			var asked atomic.Int64
+			stops := grpc.UnaryInterceptor(func(
+				ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler,
+			) (any, error) {
+				if asked.Add(1) > answers {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return handler(ctx, request)
+			})
+			chain := loadTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference, stops), nil,
+				config.ModeTestnet)
+			provisioned := make(chan error, 1)
+			go func() { provisioned <- chain.Provision(context.Background()) }()
+			select {
+			case err := <-provisioned:
+				if status.Code(err) != codes.DeadlineExceeded && !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("Provision ended with %v, want its read's deadline", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Provision still waits on a node that stopped answering")
+			}
+			if asked.Load() != answers+1 {
+				t.Fatalf("the node was asked %d times, want %d: the stop did not land where meant", asked.Load(), answers+1)
+			}
+		})
+	}
 }
 
 func provisionTronChain(

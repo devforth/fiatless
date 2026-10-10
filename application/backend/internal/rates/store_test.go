@@ -328,6 +328,10 @@ func TestStorePreservesReceiptAgeAndRejectsInvalidTimestamps(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Status != "stale" || rows[0].Price != nil {
 		t.Fatalf("saving an old receipt made it fresh: %#v, %v", rows, err)
 	}
+	var original time.Time
+	if err := owner.Raw(`SELECT received_at FROM market_rate_observations WHERE provider = 'kraken'`).Scan(&original).Error; err != nil {
+		t.Fatal(err)
+	}
 	zeroReceipt, futureReceipt, futureSource := rateObservation("kraken", "1"), rateObservation("kraken", "1"), rateObservation("kraken", "1")
 	zeroReceipt.ReceivedAt = time.Time{}
 	futureReceipt.ReceivedAt = time.Now().Add(time.Hour)
@@ -344,8 +348,50 @@ func TestStorePreservesReceiptAgeAndRejectsInvalidTimestamps(t *testing.T) {
 		}
 	}
 	var received time.Time
-	if err := owner.Raw(`SELECT received_at FROM market_rate_observations WHERE provider = 'kraken'`).Scan(&received).Error; err != nil || !received.Equal(stale.ReceivedAt) {
+	if err := owner.Raw(`SELECT received_at FROM market_rate_observations WHERE provider = 'kraken'`).Scan(&received).Error; err != nil || !received.Equal(original) {
 		t.Fatalf("original receipt changed: %v, %v", received, err)
+	}
+}
+
+// The exchange agrees with the database and the host is an hour off: a fresh trade is a fresh rate either way.
+func TestAReceiptStampedByASkewedHostKeepsItsAgeOnTheDatabaseClock(t *testing.T) {
+	for name, skew := range map[string]time.Duration{"host ahead": -time.Hour, "host behind": time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			_, owner, _ := rateStoreFixture(t)
+			db := testutil.SkewedClockDB(t, owner, testutil.PostgresRuntimeRole, skew)
+			store, err := NewStore(db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			var databaseNow time.Time
+			if err := db.Raw(`SELECT clock_timestamp()`).Scan(&databaseNow).Error; err != nil {
+				t.Fatal(err)
+			}
+			provider := storeTestProvider{name: "kraken", fetch: func(context.Context, []Asset) ([]Observation, error) {
+				traded := databaseNow.Add(-time.Second)
+				observation := rateObservation("kraken", "65000")
+				observation.SourceUpdatedAt = &traded
+				observation.ReceivedAt = observation.ReceivedAt.Add(-3 * time.Second)
+				return []Observation{observation}, nil
+			}}
+			if err := store.Collect(ctx, []Provider{provider}, DefaultPolicy()); err != nil {
+				t.Fatalf("a fresh trade received on a host an hour off the database was refused: %v", err)
+			}
+			rows, err := store.List(ctx, []string{"btc"}, DefaultPolicy())
+			if err != nil || len(rows) != 1 || rows[0].Price == nil || rows[0].Price.String() != "65000" {
+				t.Fatalf("the fresh trade is not a rate: %#v, %v", rows, err)
+			}
+			var age time.Duration
+			var seconds float64
+			if err := db.Raw(`SELECT extract(epoch FROM clock_timestamp() - received_at)
+				FROM market_rate_observations WHERE provider = 'kraken'`).Scan(&seconds).Error; err != nil {
+				t.Fatal(err)
+			}
+			if age = time.Duration(seconds * float64(time.Second)); age < 3*time.Second || age > 30*time.Second {
+				t.Fatalf("a receipt 3s old is stored %s before the database's clock", age)
+			}
+		})
 	}
 }
 

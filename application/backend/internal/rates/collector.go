@@ -195,6 +195,7 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 		if locked.RowsAffected != 1 {
 			return errPollLeaseLost
 		}
+		hostNow := time.Now()
 		var coins []struct {
 			ID         uuid.UUID
 			Code       string
@@ -230,6 +231,10 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 		valid := make(map[string]Observation, len(observations))
 		seen := make(map[string]bool, len(observations))
 		for _, observation := range observations {
+			// The provider stamped the receipt with this host's clock; keep its age, on the database's clock.
+			if !observation.ReceivedAt.IsZero() {
+				observation.ReceivedAt = clock.Now.Add(observation.ReceivedAt.Sub(hostNow))
+			}
 			if observation.Provider != claim.Provider || coinIDs[observation.CoinCode] == uuid.Nil ||
 				observation.Instrument != instruments[observation.CoinCode] ||
 				ValidateObservation(observation, clock.Now) != nil || seen[observation.CoinCode] {

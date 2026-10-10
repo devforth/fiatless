@@ -373,6 +373,9 @@ func (s *Store) prepareERC20Plan(
 	if err != nil {
 		return erc20PlanClaim{}, nil, err
 	}
+	if err := requireNoEvidenceAboveReference(tx, itemID, referenceBlock); err != nil {
+		return erc20PlanClaim{}, nil, err
+	}
 	item, err := lockERC20PlanItem(tx, session, itemID, update)
 	if err != nil {
 		return erc20PlanClaim{}, nil, err

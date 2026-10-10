@@ -52,10 +52,14 @@ This publishes a new allowlist revision containing every asset already live
 plus this one — a manifest is a complete snapshot, not a delta — and creates
 the asset in `pending_validation` with deposit, withdraw and sweep all off.
 Running it twice is safe: the second run reports the asset was already
-admitted and publishes nothing. It never makes the network's scanner wait, and
-when it deadlocks with another lane on the same network (a customer address
-being activated, say) the database rolls it back whole and it runs again, up
-to three times, so a busy network is no reason to retry it by hand.
+admitted and publishes nothing. It never makes the network's scanner wait; it
+waits up to five seconds for a scanner tick to release the checkpoint lease.
+When it deadlocks with another lane on the same network (a customer address
+being activated, say), or another admission publishes after it began, the
+database rolls it back whole and it runs again after a short random pause, up
+to three attempts. A busy network is no reason to retry it by hand. Only an
+admission that says it gave up after three attempts, or that a scanner holds a
+live checkpoint lease, needs running again.
 
 The command prints the **chain asset id**. You need it for step 2.
 
@@ -204,6 +208,12 @@ Bitcoin has no tokens.
    afterwards and nothing re-runs a completed wallet. The guarantee is
    pinned by TestAdoptingARevisionRebuildsTheHistoryLane in
    `internal/chainsync/runtime`.
+
+   A customer address still queued when the listing lands activates as
+   before: activation accepts a requested asset pinned at an earlier revision
+   while the network's current revision still lists it, and refuses one the
+   current revision dropped (`requested_asset_revision_changed`). A pin above
+   the current revision is refused the same way.
 
    A deposit wallet created before the admission keeps its requested assets
    pinned at the revision it was created under. Its history is walked at the

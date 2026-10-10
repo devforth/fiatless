@@ -263,8 +263,7 @@ func (s *Store) persistNativeObservation(
 	if currentReference.CheckpointID != claim.CheckpointID ||
 		currentReference.CheckpointVersion < claim.CheckpointVersion ||
 		currentReference.ConfirmationPolicyID != claim.ConfirmationPolicyID ||
-		currentReference.ConfirmationVersion != claim.ConfirmationVersion ||
-		currentReferenceBlock.Position < claim.ReferencePosition {
+		currentReference.ConfirmationVersion != claim.ConfirmationVersion {
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationStale
 	}
 	block, err := lockNativeObservationBlock(
@@ -275,6 +274,10 @@ func (s *Store) persistNativeObservation(
 			return models.EVMSweepBalanceObservation{}, false, err
 		}
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationStale
+	}
+	// Still canonical, but a rewind inside the count moved the reference below it: back-pressure, not stale.
+	if currentReferenceBlock.Position < claim.ReferencePosition {
+		return models.EVMSweepBalanceObservation{}, false, ErrCheckpointUnavailable
 	}
 	item, err := lockNativeObservationItem(tx, session, claim.ItemID)
 	if err != nil {
@@ -476,6 +479,27 @@ func lockNativeObservationBlock(
 		return nativeObservationBlock{}, ErrCheckpointUnavailable
 	}
 	return block, nil
+}
+
+// Whether any of the item's balance observations sits above position; item and position are SQL expressions.
+func observedAbove(item, position string) string {
+	return `(EXISTS (SELECT 1 FROM evm_sweep_balance_observations AS above
+	                  WHERE above.evm_sweep_item_id = ` + item + ` AND above.block_position > ` + position + `)
+	      OR EXISTS (SELECT 1 FROM evm_sweep_erc20_balance_observations AS above
+	                  WHERE above.evm_sweep_item_id = ` + item + ` AND above.block_position > ` + position + `))`
+}
+
+// A rewind inside the count left the item's evidence above the reference: back-pressure until the scanner passes it.
+func requireNoEvidenceAboveReference(tx *gorm.DB, itemID uuid.UUID, reference nativeObservationBlock) error {
+	var above bool
+	if err := tx.Raw(`SELECT `+observedAbove("?", "?"),
+		itemID, reference.Position, itemID, reference.Position).Scan(&above).Error; err != nil {
+		return fmt.Errorf("read the sweep item's evidence above the reference: %w", err)
+	}
+	if above {
+		return ErrCheckpointUnavailable
+	}
+	return nil
 }
 
 func lockNativeObservationItem(

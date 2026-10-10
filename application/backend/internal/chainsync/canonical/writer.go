@@ -55,17 +55,6 @@ func WithAddressMode(blockchainID uuid.UUID, mode AddressMode) Option {
 	}
 }
 
-// Only created_at/updated_at; observation and detection times come from the database clock.
-func WithClock(now func() time.Time) Option {
-	return func(writer *Writer) error {
-		if now == nil {
-			return errors.New("canonical writer clock cannot be nil")
-		}
-		writer.now = func() time.Time { return now().UTC() }
-		return nil
-	}
-}
-
 // Every batch, even an empty one, verifies the head still selects this policy version.
 func WithExpectedConfirmationPolicy(blockchainID, policyID uuid.UUID, version int64) Option {
 	return func(writer *Writer) error {
@@ -108,7 +97,6 @@ type Writer struct {
 	addressModes     map[uuid.UUID]AddressMode
 	expectedPolicies map[uuid.UUID]confirmationPolicyRef
 	conflictTimeout  time.Duration
-	now              func() time.Time
 }
 
 // Exact address matching is the default; EVM networks must opt into AddressCaseInsensitive.
@@ -121,7 +109,6 @@ func NewWriter(db *gorm.DB, options ...Option) (*Writer, error) {
 		addressModes:     make(map[uuid.UUID]AddressMode),
 		expectedPolicies: make(map[uuid.UUID]confirmationPolicyRef),
 		conflictTimeout:  defaultConflictWriteTimeout,
-		now:              func() time.Time { return time.Now().UTC() },
 	}
 	for _, option := range options {
 		if option == nil {
@@ -446,19 +433,19 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 	if len(batch.Transactions) == 0 {
 		return Result{}, nil
 	}
+	// One database instant per batch: CHECKs compare the worker's and the rewind's database stamps with created_at.
+	now, err := dbclock.Wall(tx)
+	if err != nil {
+		return Result{}, err
+	}
 	if batch.ObservedAt.IsZero() {
-		// Read the database clock once so the batch carries one instant; never stamp it in Go.
-		now, err := dbclock.Wall(tx)
-		if err != nil {
-			return Result{}, err
-		}
-		batch.ObservedAt = now.UTC().Truncate(time.Microsecond)
+		batch.ObservedAt = now
 	}
 
 	var result Result
 	for transactionIndex := range batch.Transactions {
 		incoming := &batch.Transactions[transactionIndex]
-		chainTransaction, created, conflict, ensureErr := w.ensureTransaction(tx, batch, policy, incoming)
+		chainTransaction, created, conflict, ensureErr := w.ensureTransaction(tx, batch, policy, incoming, now)
 		if ensureErr != nil {
 			return Result{}, ensureErr
 		}
@@ -469,7 +456,7 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 			result.TransactionsCreated++
 		}
 		for eventIndex := range incoming.Events {
-			eventResult, eventConflict, eventErr := w.ensureEvent(ctx, tx, batch, &chainTransaction, incoming, &incoming.Events[eventIndex])
+			eventResult, eventConflict, eventErr := w.ensureEvent(ctx, tx, batch, &chainTransaction, incoming, &incoming.Events[eventIndex], now)
 			if eventErr != nil {
 				return Result{}, eventErr
 			}
@@ -616,8 +603,8 @@ func (w *Writer) ensureTransaction(
 	batch preparedBatch,
 	policy policySnapshot,
 	incoming *Transaction,
+	now time.Time,
 ) (models.ChainTransaction, bool, *ContentConflictError, error) {
-	now := w.now()
 	position := incoming.Block.Position
 	blockHash := incoming.Block.Hash
 	metadata := datatypes.JSON(append([]byte(nil), incoming.Metadata...))
@@ -688,13 +675,13 @@ func (w *Writer) ensureTransaction(
 		return models.ChainTransaction{}, false, nil, err
 	}
 	if transactionEnvelopeMatches(&incumbent, incoming) {
-		if err := reconcileTransactionOutcome(tx, &incumbent, incoming); err != nil {
+		if err := reconcileTransactionOutcome(tx, &incumbent, incoming, now); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
-		if err := reconcileTransactionFee(tx, &incumbent, incoming); err != nil {
+		if err := reconcileTransactionFee(tx, &incumbent, incoming, now); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
-		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, reincluded, false); err != nil {
+		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, reincluded, false, now); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
 		return incumbent, false, nil, nil
@@ -703,7 +690,7 @@ func (w *Writer) ensureTransaction(
 	if reincluded && incumbent.State == models.ChainTransactionStateReverted &&
 		optionalStringEqual(incumbent.SenderAddress, incoming.SenderAddress) &&
 		optionalStringEqual(incumbent.RecipientAddress, incoming.RecipientAddress) {
-		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, true, true); err != nil {
+		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, true, true, now); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
 		return incumbent, false, nil, nil
@@ -750,12 +737,13 @@ func transactionEnvelopeMatches(incumbent *models.ChainTransaction, incoming *Tr
 	return true
 }
 
-func reconcileTransactionFee(tx *gorm.DB, incumbent *models.ChainTransaction, incoming *Transaction) error {
+// Every update here names updated_at: gorm would otherwise stamp it with the host's clock.
+func reconcileTransactionFee(tx *gorm.DB, incumbent *models.ChainTransaction, incoming *Transaction, now time.Time) error {
 	if incumbent.Fee != nil || incoming.Fee == nil || incoming.RawFee == nil {
 		return nil
 	}
 	update := tx.Model(&models.ChainTransaction{}).Where("id = ? AND fee IS NULL", incumbent.ID).
-		Updates(map[string]any{"fee": *incoming.Fee, "raw_fee": *incoming.RawFee})
+		Updates(map[string]any{"fee": *incoming.Fee, "raw_fee": *incoming.RawFee, "updated_at": now})
 	if update.Error != nil {
 		return fmt.Errorf("persist chain transaction %q fee: %w", incoming.TxHash, update.Error)
 	}
@@ -767,12 +755,12 @@ func reconcileTransactionFee(tx *gorm.DB, incumbent *models.ChainTransaction, in
 	return nil
 }
 
-func reconcileTransactionOutcome(tx *gorm.DB, incumbent *models.ChainTransaction, incoming *Transaction) error {
+func reconcileTransactionOutcome(tx *gorm.DB, incumbent *models.ChainTransaction, incoming *Transaction, now time.Time) error {
 	if incumbent.Succeeded != nil || incoming.Succeeded == nil {
 		return nil
 	}
 	update := tx.Model(&models.ChainTransaction{}).Where("id = ? AND succeeded IS NULL", incumbent.ID).
-		Update("succeeded", *incoming.Succeeded)
+		Updates(map[string]any{"succeeded": *incoming.Succeeded, "updated_at": now})
 	if update.Error != nil {
 		return fmt.Errorf("persist chain transaction %q receipt outcome: %w", incoming.TxHash, update.Error)
 	}
@@ -817,6 +805,7 @@ func (w *Writer) reconcileTransactionInclusion(
 	incumbent *models.ChainTransaction,
 	incoming *Transaction,
 	reincluded, replaceEnvelope bool,
+	now time.Time,
 ) error {
 	if batch.Source != models.ChainEventSourceNode {
 		return nil
@@ -825,7 +814,7 @@ func (w *Writer) reconcileTransactionInclusion(
 		// Coordinates are provenance: the incumbent keeps its inclusion until the reorg handler orphans it.
 		if sameInclusion(incumbent, incoming) && incumbent.InclusionBlockID == nil && incoming.Block.ID != nil {
 			if err := tx.Model(&models.ChainTransaction{}).Where("id = ?", incumbent.ID).
-				Update("inclusion_block_id", *incoming.Block.ID).Error; err != nil {
+				Updates(map[string]any{"inclusion_block_id": *incoming.Block.ID, "updated_at": now}).Error; err != nil {
 				return fmt.Errorf("anchor chain transaction %q: %w", incoming.TxHash, err)
 			}
 			incumbent.InclusionBlockID = incoming.Block.ID
@@ -833,7 +822,6 @@ func (w *Writer) reconcileTransactionInclusion(
 		return nil
 	}
 
-	now := w.now()
 	updates := map[string]any{
 		"inclusion_block_id":         incoming.Block.ID,
 		"inclusion_position":         incoming.Block.Position,
@@ -905,6 +893,7 @@ func (w *Writer) ensureEvent(
 	chainTransaction *models.ChainTransaction,
 	incomingTransaction *Transaction,
 	incoming *Event,
+	now time.Time,
 ) (eventWriteResult, *ContentConflictError, error) {
 	contentHash, err := eventContentHash(batch, incomingTransaction, incoming)
 	if err != nil {
@@ -912,7 +901,6 @@ func (w *Writer) ensureEvent(
 	}
 	position := incomingTransaction.Block.Position
 	blockHash := incomingTransaction.Block.Hash
-	now := w.now()
 	record := models.ChainEvent{
 		ID:                 uuid.New(),
 		BlockchainID:       batch.BlockchainID,
@@ -991,7 +979,7 @@ func (w *Writer) ensureEvent(
 				return eventWriteResult{}, nil, err
 			}
 			if superseded {
-				return w.ensureEvent(ctx, tx, batch, chainTransaction, incomingTransaction, incoming)
+				return w.ensureEvent(ctx, tx, batch, chainTransaction, incomingTransaction, incoming, now)
 			}
 			return eventWriteResult{}, &ContentConflictError{
 				BlockchainID: batch.BlockchainID, EventKey: incoming.EventKey,

@@ -224,10 +224,12 @@ pages), and neither does one that has not read its node's heads yet.
 
 While a stream is behind, deposits on its network are credited late. Payouts
 and sweeps go on while it is fewer blocks behind than the network's count of
-confirmations: every block the policy already counts as confirmed is then one
-the stream has scanned. At the count, or a block behind on a network whose
-policy confirms by tag, both wait, and they resume by themselves once the
-stream is back inside it. On BSC a stream a few blocks behind is ordinary.
+confirmations, counted from the head it last read from its node, and they act
+only on blocks it has scanned. At the count, or a block behind on a network
+whose policy confirms by tag, both wait, spending no payout attempt and no
+sweep session or item attempt, and they resume by themselves once the stream is
+back inside it; a sweep leg claimed before then can spend that claim
+(**LaneFailingEveryCycle**). On BSC a stream a few blocks behind is ordinary.
 
 ```sql
 SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blocks,
@@ -314,15 +316,31 @@ Tron `DeadlineExceeded` or `keepalive ping failed`, rates `rate provider:
 unavailable`), while the same URL answers at once from the host. The
 connections the api already holds went silent under it: a VPN or route change
 on the host, or a NAT or a provider's load balancer that dropped its state.
-This heals by itself. A connection over HTTPS (HTTP/2) or to a Tron gRPC node
-is pinged once a call or an idle HTTPS connection has heard nothing for 15 s,
-and closed when the ping goes 10 s unanswered, so at most 25 s after the last
-answer the next call opens a fresh connection. A plain HTTP/1.1 connection is
-closed by the call that timed out, so it costs that call's own timeout. The
-lanes pass again on their next cycle. If calls still time out a minute after
-the change, fresh connections fail too: compare a request to an HTTP node from
-inside the api container (`docker compose exec api wget -q -O- <node URL>`; any
-HTTP status, even an error, shows the path works) with one from the host. Only
+This heals by itself. An HTTP/2 connection (most HTTPS providers speak it) is
+pinged once it has heard nothing for 15 s, in a call or idle, and a Tron gRPC
+connection once a call has heard nothing for 15 s; either is closed when the
+ping goes 10 s unanswered, so at most 25 s after the last answer the next call
+opens a fresh connection. A Tron node that holds a call open and silent for
+half a minute or more answers those pings with a GOAWAY (`too_many_pings`:
+java-tron takes one ping in 5 minutes); that call fails, and the next one opens
+a fresh connection that pings every 15 s again, so the 25 s bound still holds.
+An HTTP/1.1 connection, plain or over TLS, is closed by the call that timed out,
+so it costs that call's own timeout. The lanes pass again on their next cycle.
+At startup each read a network makes of its node while it composes waits at
+most 30 s: a node that stops answering delays startup by about that much for
+each read it holds, then its network is left out and composed again in the
+background (see
+[production-deploy-and-rollback.md](production-deploy-and-rollback.md)). If
+calls still time out a minute after the change, fresh connections fail too:
+compare a request to an HTTP node from inside the api container with one from
+the host:
+
+```
+docker compose exec api wget -q -T 10 -O /dev/null <node URL>
+```
+
+No output, or an HTTP error such as `server returned error: HTTP/1.1 405`,
+shows the path works; `download timed out` after 10 s shows it does not. Only
 the container failing: recreate it (`up -d --force-recreate api`, as
 [production-deploy-and-rollback.md](production-deploy-and-rollback.md) starts
 it). Both failing: fix the host's network; no restart helps. A BSC stream the
@@ -346,11 +364,20 @@ A `-sweep-planning`, `-sweep-reserve` or `-sweep-broadcast` lane, on any
 family, whose `last_error` is `EVM sweep canonical checkpoint is temporarily
 unavailable` found its network's scanner as many blocks behind its node as the
 confirmation count, or fenced for a reorg, stale, halted or failing
-(**ScannerBehindHead**). It heals by itself at the first cycle after the
-stream is back inside the count and spends no attempt meanwhile: a page held
-back returns its session to the queue with its claim refunded, a wallet is not
-tried, and a claimed leg waits under its own lease, for up to half of it. Only
-a halt needs a human (**ScannerHalted**). An item already skipped as
+(**ScannerBehindHead**), or rewound inside the count below a block a wallet
+was read at. It heals by itself at the first cycle after the stream is back
+inside the count, or past that block again, and spends no session or item
+attempt meanwhile: a page held back returns its session to the queue with its
+claim refunded, and a wallet is not tried. A leg already claimed waits under
+its own two-minute lease for up to half of it. Past that the claim is spent,
+one of the leg's 20, and the leg is claimed again once that lease expires, up
+to a minute after the stream is back; a rewind that lands while a claimed EVM
+leg is being signed can cost that claim too. While an EVM leg waits, its
+replica sends no other EVM network's leg. A gas top-up whose claim misses
+twice ends its plan as `plan_expired_unsigned`, and a leg out of claims ends it
+as `preparation_attempts_exhausted`; either way the next session plans the
+wallet again (**ConsolidationSessionsNotDraining**). Only a halt needs a human
+(**ScannerHalted**). An item already skipped as
 `reservation_attempts_exhausted` with `failure_code =
 planning_authority_unavailable` needs nothing either: the next session enrols
 its wallet again.
@@ -546,13 +573,13 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (`rpc_estimate_refused`). Any JSON-RPC error
    body from `eth_estimateGas` counts as such an answer, so a provider that
    rate-limits with one (HTTP 200) spends attempts: use one that answers 429.
-   On EVM, back-pressure that arrives after the claim, while the payout is
-   estimated and signed, spends no attempt either: the scanner falling as many
+   Back-pressure that arrives after the claim, before the payout is signed,
+   spends no attempt either: on every network the scanner falling as many
    blocks behind as the confirmation count or opening its reorg fence
-   (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), or a reorg
-   case freezing an account the payout draws on (`project_account_frozen`, see
-   **OutboundReorgCasesOpen**). The payout goes out at the next claim once the
-   scanner is back inside the count.
+   (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), and on EVM
+   a reorg case freezing an account the payout draws on
+   (`project_account_frozen`, see **OutboundReorgCasesOpen**). The payout goes
+   out at the next claim once the scanner is back inside the count.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
    its balance? A payout waits for funds only while the line is short or
    missing. One from a line its issuer or this deployment froze, one the
@@ -1227,7 +1254,8 @@ Causes, cheapest first:
    is fewer blocks behind its node than the confirmation count and not fenced,
    stale, halted or failing, and settled only while it is not stale, so a
    scanner past that (**ScannerBehindHead**, **ScannerHalted**) holds that
-   network's sweeps and no other network's, and spends none of their attempts.
+   network's sweeps and no other network's, spending no session or item
+   attempt; what a leg already claimed spends is under **LaneFailingEveryCycle**.
 5. The newest item is skipped as `address_lane_busy`: an item from an earlier
    session still holds the address. Skipped as `plan_expired_unsigned`: its
    plan could not be signed on fresh evidence, a fee past its ceiling included,

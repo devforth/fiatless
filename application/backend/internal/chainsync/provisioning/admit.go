@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,11 @@ import (
 const (
 	maximumAllowlistAssets   = 512
 	maximumAdmissionAttempts = 3
+	// The first retry waits 100-200ms, the second 200-400ms.
+	admissionBackoff = 100 * time.Millisecond
+	// A scanner tick releases its checkpoint lease when it ends.
+	scannerBusyBudget = 5 * time.Second
+	scannerBusyStep   = 250 * time.Millisecond
 )
 
 var (
@@ -192,17 +198,33 @@ func AdmitCanonicalAsset(
 		}
 		return nil
 	}
-	// Lanes lock asset states and checkpoints in either order; a lost deadlock rolled back everything.
-	for attempt := 1; ; attempt++ {
+	// Each refusal rolled everything back; a fresh transaction sees past a scanner tick, a deadlock or a later publication.
+	busyUntil := time.Now().Add(scannerBusyBudget)
+	for attempt := 1; ; {
 		err = db.WithContext(ctx).Transaction(admit)
-		if err == nil || attempt == maximumAdmissionAttempts || !lostLockRace(err) {
-			break
+		var wait time.Duration
+		switch {
+		case err == nil:
+			return result, nil
+		case errors.Is(err, ErrScannerBusy) && time.Now().Before(busyUntil):
+			wait = scannerBusyStep
+		case lostLockRace(err) || errors.Is(err, ErrAllowlistRaced):
+			if attempt == maximumAdmissionAttempts {
+				return AdmissionResult{}, fmt.Errorf("admission gave up after %d attempts: %w", attempt, err)
+			}
+			// Jittered: a retry in step with the lockers that beat it loses again.
+			backoff := admissionBackoff << (attempt - 1)
+			wait = backoff + rand.N(backoff)
+			attempt++
+		default:
+			return AdmissionResult{}, err
+		}
+		select {
+		case <-ctx.Done():
+			return AdmissionResult{}, err
+		case <-time.After(wait):
 		}
 	}
-	if err != nil {
-		return AdmissionResult{}, err
-	}
-	return result, nil
 }
 
 func lostLockRace(err error) bool {
@@ -249,17 +271,26 @@ func liveAllowlistHead(
 			"%w: network has no activated allowlist revision", ErrInvalidAdmission)
 	}
 
-	var maximum int64
+	var newest struct {
+		Revision int64 `gorm:"column:revision"`
+		Live     bool  `gorm:"column:live"`
+	}
 	if err := tx.Raw(`
-		SELECT COALESCE(max(revision), 0) FROM asset_allowlist_revisions
-		 WHERE blockchain_id = ?
-	`, blockchainID).Scan(&maximum).Error; err != nil {
+		SELECT revision, activated_at <= clock_timestamp() AS live FROM asset_allowlist_revisions
+		 WHERE blockchain_id = ? ORDER BY revision DESC LIMIT 1
+	`, blockchainID).Scan(&newest).Error; err != nil {
 		return allowlistHead{}, fmt.Errorf("read allowlist ceiling: %w", err)
 	}
-	if maximum != head.Revision {
+	if newest.Revision != head.Revision && newest.Live {
+		// Activated after this transaction's clock was read: a fresh transaction sees it.
+		return allowlistHead{}, fmt.Errorf(
+			"%w: revision %d was published after this admission began",
+			ErrAllowlistRaced, newest.Revision)
+	}
+	if newest.Revision != head.Revision {
 		return allowlistHead{}, fmt.Errorf(
 			"%w: revision %d is staged ahead of the live head %d",
-			ErrAllowlistRaced, maximum, head.Revision)
+			ErrAllowlistRaced, newest.Revision, head.Revision)
 	}
 	return head, nil
 }

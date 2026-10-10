@@ -126,6 +126,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
 		}
+		if outbound.IsCheckpointUnavailable(err) {
+			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
+		}
 		code := "signing_failed"
 		switch {
 		case errors.Is(err, ErrTreasuryRentFloor):

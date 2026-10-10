@@ -141,6 +141,7 @@ func TestEVMSweepNativeBalanceObservationFinalizedTagRequiresFinalizedReference(
 	})
 }
 
+// The reference moves back below its still-canonical block during the RPC: back-pressure, and nothing is written.
 func TestEVMSweepNativeBalanceObservationRejectsReferenceRegressionDuringRPC(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -202,7 +203,7 @@ func TestEVMSweepNativeBalanceObservationRejectsReferenceRegressionDuringRPC(t *
 				context.Background(), fixture.item.ID,
 				nativeObservationNetwork(t, fixture, "regressed-reference-rpc", node),
 			)
-			if !errors.Is(err, evmsweep.ErrNativeObservationStale) {
+			if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
 				t.Fatalf("regressed %s reference error = %v", testCase.name, err)
 			}
 			var count int64

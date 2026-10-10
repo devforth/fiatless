@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -98,4 +100,24 @@ func TestATronPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 	if node.sent != 1 {
 		t.Fatalf("sent %d times, want once, after the thaw", node.sent)
 	}
+}
+
+// The reservation guard reads the checkpoint again after the claim's gate: a scanner fallen behind since is
+// back-pressure, so the claim goes back with its attempt refunded and the payout pays once the guard admits it.
+func TestATronPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	stop := testutil.FallBehindAtReservation(t, f.db)
+	node := &treasuryNode{trx: plentySun}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := 0; cycle < 3; cycle++ {
+			// The deferral reports the refusal; the row is what must say it waits.
+			_ = worker.ProcessNext(context.Background())
+			if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0" {
+				t.Fatalf("cycle %d = %s, want queued/0/-/canonical_checkpoint_unavailable/0", cycle, got)
+			}
+		}
+		stop()
+		f.cycle(t, worker, 1)
+	})
+	f.assertPaid(t, f.withdrawalID, node)
 }

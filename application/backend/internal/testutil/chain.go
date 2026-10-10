@@ -76,6 +76,24 @@ var UnhealthyCheckpoints = []struct{ Name, Set string }{
 	{"failing", `last_error = 'read_head_failed'`},
 }
 
+// FallBehindAtReservation puts the scanner past any count inside each payout reservation, after the lane's own gate
+// and before the reservation guard re-reads the checkpoint. It sorts before that guard: triggers fire in name order.
+func FallBehindAtReservation(t *testing.T, db *gorm.DB) (stop func()) {
+	t.Helper()
+	MustExec(t, db, `
+		CREATE FUNCTION test_fall_behind_at_reservation() RETURNS trigger
+		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+		BEGIN
+			UPDATE chain_sync_checkpoints SET scanner_lag = 1000000, updated_at = clock_timestamp()
+			 WHERE blockchain_id = NEW.blockchain_id;
+			RETURN NEW;
+		END $$`)
+	MustExec(t, db, `
+		CREATE TRIGGER a_test_fall_behind_at_reservation BEFORE INSERT ON withdrawal_reservations
+		FOR EACH ROW EXECUTE FUNCTION test_fall_behind_at_reservation()`)
+	return func() { MustExec(t, db, `DROP TRIGGER a_test_fall_behind_at_reservation ON withdrawal_reservations`) }
+}
+
 func SetCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream, set string) {
 	t.Helper()
 	MustExec(t, db, `

@@ -449,6 +449,32 @@ func TestEVMSweepERC20BalanceObservationRejectsCheckpointAndEffectDrift(t *testi
 	})
 }
 
+// The reference moves back below its still-canonical block during the RPC: back-pressure, and nothing is written.
+// Observed again, the wallet is read at the new reference.
+func TestEVMSweepERC20BalanceObservationWaitsOutAReferenceRegressionDuringRPC(t *testing.T) {
+	fixture := newERC20ObservationFixture(t, "1", "1")
+	advanceERC20FreshnessReference(t, fixture, 1)
+	node := func(regress func()) *fakeERC20BalanceNode {
+		return &fakeERC20BalanceNode{
+			chainID: big.NewInt(8453), tokenBalance: big.NewInt(1_000_000),
+			nativeBalance: big.NewInt(1_000_000_000_000_000_000), beforeBalance: regress,
+		}
+	}
+	_, _, err := fixture.store.ObserveERC20Balances(t.Context(), fixture.item.ID,
+		erc20ObservationNetwork(t, fixture, "primary-rpc", node(func() {
+			testutil.MoveCheckpoint(t, fixture.db, fixture.asset.BlockchainID, "live:evm:canonical:v1",
+				fixture.block.Position)
+		})))
+	if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) || erc20ObservationCount(t, fixture) != 0 {
+		t.Fatalf("regressed-reference ERC-20 observation = err:%v count:%d", err, erc20ObservationCount(t, fixture))
+	}
+	observed, _, err := fixture.store.ObserveERC20Balances(t.Context(), fixture.item.ID,
+		erc20ObservationNetwork(t, fixture, "primary-rpc", node(nil)))
+	if err != nil || observed.BlockID != fixture.block.ID {
+		t.Fatalf("observed again = block %s, %v; want the new reference %s", observed.BlockID, err, fixture.block.ID)
+	}
+}
+
 func TestEVMSweepERC20ProjectionExcludesTokenFeesAndIncludesNativeFees(t *testing.T) {
 	fixture := newERC20ObservationFixture(t, "10", "1")
 	seedERC20ObservationEffect(

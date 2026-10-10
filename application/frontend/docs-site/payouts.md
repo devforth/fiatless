@@ -39,7 +39,7 @@ A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before yo
 |---|---|
 | `available`, while `spendable` is `true` | The payout fails with `insufficient_balance`, and nothing is sent. |
 | Treasury funds, while `available` covers it | The payout waits in `queued`, spending no attempt, until the treasury can fund it. Its `waiting_reason` is `treasury_underfunded`. |
-| A reorg, or a scanner that is behind (`spendable` is `false`) | The payout waits in `queued` with no `waiting_reason`. The rows above apply once it ends. |
+| A reorg, or a scanner at least the network's confirmation count behind its node (`spendable` is `false`; for the scanner, on EVM only) | The payout waits in `queued` with no `waiting_reason`. The rows above apply once it ends. |
 
 Where networks differ:
 
@@ -63,7 +63,7 @@ Each status sends its event at most once per payout, except after a reorg as des
 | `withdrawal.failed` | Final: the amount did not leave. Read `failure_code`, then create a new payout to try again. |
 | `withdrawal.attempts_exhausted` | Sent instead of `withdrawal.failed` when retries ran out and nothing the payout sent reached the chain. |
 
-After a reorg, `getWithdrawal` shows `reconciliation_required` until the payout's reorg case ends: its transaction confirms again, the send is proven absent, or an operator closes the case. Where its transaction lands again with the other outcome, the payout takes it: a confirmed payout sends `withdrawal.failed`, and a failed one sends `withdrawal.confirmed`, even if it sent that event before. [Payout events](/webhooks/events/withdrawal) lists every `withdrawal.*` event.
+After a reorg, `getWithdrawal` shows `reconciliation_required` until the payout's reorg case ends: its transaction confirms again (on Bitcoin, or another version of it settles the payout), the send is proven absent, or an operator closes the case. Where its transaction lands again with the other outcome, the payout takes it: a confirmed payout sends `withdrawal.failed`, and a failed one sends `withdrawal.confirmed`, even if it sent that event before. [Payout events](/webhooks/events/withdrawal) lists every `withdrawal.*` event.
 
 ## Handle an event
 
@@ -72,6 +72,6 @@ Store each event once by its `id`. Events can arrive twice, late and out of orde
 The `status` of the last event you applied is the payout's status as that event left it. Some moves send no event, so `getWithdrawal` can show another:
 
 - A retry returns the payout to `queued` with no event, except the EVM signing retry above, and a status the payout reaches again sends none.
-- A reorg case that ends because the send is proven absent, or because an operator closed it, sends none. The payout shows its own status again, and a settled one keeps the status it settled with.
+- A reorg case that ends because the send is proven absent, or because an operator closed it, sends no event of its own. The payout shows its own status again, and a settled one keeps the status it settled with. When the same step fails the payout, its failure event is sent as usual: `withdrawal.attempts_exhausted` when the send is proven absent with every attempt spent, and `withdrawal.failed` when an operator fails a payout whose nonce another transaction took.
 
 So once `getWithdrawal` shows `confirmed` or `failed`, the payout's newest event says the same, unless that event is `withdrawal.reorg_detected`. While the last event you applied is `withdrawal.reorg_detected`, read `getWithdrawal`.

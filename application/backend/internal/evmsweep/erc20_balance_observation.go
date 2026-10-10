@@ -284,8 +284,7 @@ func (s *Store) persistERC20Observation(
 	if currentReference.CheckpointID != claim.CheckpointID ||
 		currentReference.CheckpointVersion < claim.CheckpointVersion ||
 		currentReference.ConfirmationPolicyID != claim.ConfirmationPolicyID ||
-		currentReference.ConfirmationVersion != claim.ConfirmationVersion ||
-		currentBlock.Position < claim.ReferencePosition {
+		currentReference.ConfirmationVersion != claim.ConfirmationVersion {
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationStale
 	}
 	block, err := lockNativeObservationBlock(
@@ -296,6 +295,10 @@ func (s *Store) persistERC20Observation(
 			return models.EVMSweepERC20BalanceObservation{}, false, err
 		}
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationStale
+	}
+	// Still canonical, but a rewind inside the count moved the reference below it: back-pressure, not stale.
+	if currentBlock.Position < claim.ReferencePosition {
+		return models.EVMSweepERC20BalanceObservation{}, false, ErrCheckpointUnavailable
 	}
 	item, err := lockERC20ObservationItem(tx, session, claim.ItemID)
 	if err != nil {

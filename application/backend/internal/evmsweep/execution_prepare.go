@@ -307,6 +307,9 @@ func validatePreparationPlanFreshness(
 	databaseNow time.Time,
 	policy AssetPolicy,
 ) error {
+	if err := requireNoEvidenceAboveReference(tx, item.ItemID, referenceBlock); err != nil {
+		return err
+	}
 	freshness := planningFreshness{
 		databaseNow:       databaseNow,
 		referencePosition: referenceBlock.Position,

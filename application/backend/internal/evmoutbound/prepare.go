@@ -755,5 +755,9 @@ func normalizePreparationError(err error) error {
 	if outbound.IsInsufficientBalance(err) {
 		return ErrInsufficientBalance
 	}
+	// The scanner fell past the count between the send gate and the reservation guard: refunded back-pressure.
+	if outbound.IsCheckpointUnavailable(err) {
+		return ErrCanonicalCheckpointUnavailable
+	}
 	return err
 }

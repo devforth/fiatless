@@ -478,6 +478,9 @@ func (s *Store) prepareNativePlan(
 	if err != nil {
 		return nativePlanClaim{}, nil, err
 	}
+	if err := requireNoEvidenceAboveReference(tx, itemID, referenceBlock); err != nil {
+		return nativePlanClaim{}, nil, err
+	}
 	item, err := lockNativePlanItem(tx, session, itemID, update)
 	if err != nil {
 		return nativePlanClaim{}, nil, err

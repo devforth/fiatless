@@ -8,6 +8,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"fiatless/internal/models"
 
@@ -15,6 +16,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// Each network's node reads while it is provisioned: a node that stops answering leaves out that network alone.
+var ProvisionReadTimeout = 30 * time.Second
 
 type preparedProvision struct {
 	index              int
@@ -135,7 +139,9 @@ func provisionOnce(
 	}
 	prepared := make([]preparedProvision, len(scanners))
 	for index, scanner := range scanners {
-		prepared[index], err = scanner.prepareProvision(ctx, index)
+		readCtx, cancel := context.WithTimeout(ctx, ProvisionReadTimeout)
+		prepared[index], err = scanner.prepareProvision(readCtx, index)
+		cancel()
 		if err != nil {
 			id := scanner.provisionIdentity().blockchainID
 			return nil, &NetworkError{BlockchainID: id, Err: fmt.Errorf("prepare scanner %s: %w", id, err)}

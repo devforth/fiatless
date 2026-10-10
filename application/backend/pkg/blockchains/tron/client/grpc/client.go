@@ -26,7 +26,7 @@ func (c *TronClient) GetRawClient() api_tronpb.WalletClient {
 
 type TronClient struct {
 	client api_tronpb.WalletClient
-	conn   *grpc.ClientConn
+	conn   *grpcclient.Conn
 }
 
 // Plaintext unless useTLS (public TronGrid :50051 is plaintext); the API key is never logged.
@@ -45,7 +45,7 @@ func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*Tr
 	}
 	interceptors = append(interceptors, rateLimiter.UnaryClientInterceptor())
 
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(creds), grpcclient.Keepalive,
+	conn, err := grpcclient.NewClient(address, grpc.WithTransportCredentials(creds),
 		grpc.WithChainUnaryInterceptor(interceptors...))
 	if err != nil {
 		return nil, err

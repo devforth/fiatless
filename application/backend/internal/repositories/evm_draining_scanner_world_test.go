@@ -225,6 +225,8 @@ func (w *drainWorld) CallAtCanonicalHash(context.Context, ethereum.CallMsg, comm
 
 func (w *drainWorld) EstimateGasAtCanonicalHash(_ context.Context, call ethereum.CallMsg, _ common.Hash) (uint64, error) {
 	w.fire(drainGasEstimate)
+	// Keyed by the sender too, so a test can stop one wallet's plan.
+	w.fire(drainGasEstimate + " from " + strings.ToLower(call.From.Hex()))
 	return w.EstimateGas(context.Background(), call)
 }
 

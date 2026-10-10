@@ -59,8 +59,9 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#scannerstreamstalled
 
       - alert: ScannerBehindHead
-        # Freshness is not lag: a stream can advance every cycle and still fall behind the node. Payouts on the
-        # network wait while it is behind. Seconds, not blocks, so one threshold fits every chain; tune it.
+        # Freshness is not lag: a stream can advance every cycle and still fall behind the node. Payouts and sweeps
+        # on the network wait while it is at least its confirmation count behind (any block, under a tag policy).
+        # Seconds, not blocks, so one threshold fits every chain; tune it.
         expr: fiatless_chain_sync_lag_seconds > 900
         for: 10m
         labels:

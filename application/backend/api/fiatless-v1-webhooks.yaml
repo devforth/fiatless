@@ -640,7 +640,7 @@ webhooks:
   withdrawal.reorg_detected:
     post:
       summary: Payout reorganised out
-      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed, or an operator closed the case), when the payout shows its own status and no event says so. A settled payout whose transaction confirms again with the other outcome takes it, and withdrawal.failed or withdrawal.confirmed says so.
+      description: A reorganisation removed the payout's transaction; the payout shows reconciliation_required until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed, another version of a Bitcoin payout settling it, or an operator closing the case), when the payout shows its own status. No event says the case ended, but a step that also settles or fails the payout sends withdrawal.confirmed, withdrawal.failed or withdrawal.attempts_exhausted as usual. A settled payout whose transaction confirms again with the other outcome takes it, and withdrawal.failed or withdrawal.confirmed says so.
       requestBody:
         required: true
         content:

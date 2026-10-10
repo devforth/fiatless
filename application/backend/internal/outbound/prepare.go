@@ -345,6 +345,16 @@ func CheckLedger(tx *gorm.DB, withdrawalID uuid.UUID, feeAtomic *big.Int) error 
 	return nil
 }
 
+// What a claim released over the reservation guard's refusal records; the schema refunds its attempt.
+const CheckpointUnavailableCode = "canonical_checkpoint_unavailable"
+
+// The reservation guard re-reads the checkpoint the lane's gate saw healthy: a scanner fallen behind since is back-pressure.
+func IsCheckpointUnavailable(err error) bool {
+	var databaseError *pgconn.PgError
+	return errors.As(err, &databaseError) && databaseError.Code == "55000" &&
+		databaseError.Message == "canonical checkpoint is unavailable for withdrawal reservation"
+}
+
 // A precondition, not a failed delivery: retrying it only burns the attempt budget into attempts_exhausted.
 func IsInsufficientBalance(err error) bool {
 	if errors.Is(err, ErrInsufficientBalance) {

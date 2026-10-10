@@ -1,13 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +24,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"fiatless/internal/app/chains"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
@@ -359,6 +363,83 @@ func TestANodeThatNeverAnswersAtBootLeavesOutOnlyItsChain(t *testing.T) {
 	bitcoin := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
 	requireScheduled(t, application, []string{"canonical-bitcoin-live-" + bitcoin.String()},
 		constants.GetTronBlockchainID(models.TronTestnetNile).String())
+}
+
+// Wherever its node stops answering, a network costs one read's bound and is left out alone, at boot and in each
+// attempt; the others compose and run.
+func TestANodeThatStopsAnsweringMidCompositionLeavesOutOnlyItsNetwork(t *testing.T) {
+	chainBound, readBound := composeAttemptTimeout, scan.ProvisionReadTimeout
+	t.Cleanup(func() { composeAttemptTimeout, scan.ProvisionReadTimeout = chainBound, readBound })
+	composeAttemptTimeout, scan.ProvisionReadTimeout = 20*time.Second, 2*time.Second
+	// A healthy composition asks the network's node 14 times; the first is Init's preflight, bounded on its own.
+	for answers := int64(1); answers < 14; answers++ {
+		t.Run(fmt.Sprintf("its node after %d answers", answers), func(t *testing.T) {
+			admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+			fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+			url, asked, answer := stopsAnsweringAfter(t,
+				evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID]), answers)
+			t.Setenv(fmt.Sprintf("APP_RPC_URL_%d", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
+			requireOnlyTheStuckNetworkLeftOut(t, asked, answers, answer)
+		})
+	}
+	t.Run("its indexer", func(t *testing.T) {
+		admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+		fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+		url, asked, answer := stopsAnsweringAfter(t, evmTestIndexerHandler(t), 0)
+		profiles := os.Getenv("EVM_DYNAMIC_INDEXER_PROFILES_JSON")
+		profile := fmt.Sprintf(`"id":"app-indexer-%d","environment":"testnet","provider":"etherscan_v2","base_url":`,
+			lateEVMChainID)
+		if !strings.Contains(profiles, profile+fmt.Sprintf("%q", fixture.indexer)) {
+			t.Fatalf("no indexer profile for eip155:%d in %s", lateEVMChainID, profiles)
+		}
+		t.Setenv("EVM_DYNAMIC_INDEXER_PROFILES_JSON", strings.Replace(profiles,
+			profile+fmt.Sprintf("%q", fixture.indexer), profile+fmt.Sprintf("%q", url), 1))
+		requireOnlyTheStuckNetworkLeftOut(t, asked, 0, answer)
+	})
+}
+
+func requireOnlyTheStuckNetworkLeftOut(t *testing.T, asked *atomic.Int64, answers int64, answer func()) {
+	t.Helper()
+	started := time.Now()
+	application := composeApp(t)
+	if took := time.Since(started); took > composeAttemptTimeout/2 {
+		t.Fatalf("startup took %s on one stuck network", took.Round(time.Millisecond))
+	}
+	if asked.Load() <= answers {
+		t.Fatalf("composition asked %d times, so it never met the stop after %d answers", asked.Load(), answers)
+	}
+	requireComposed(t, application, "Bitcoin", evmChainName)
+	requireOnlyFailure(t, application, evmChainName, fmt.Sprintf("network eip155:%d", lateEVMChainID))
+	answer()
+	retry, _ := retryLeftOut(t, application, 10*time.Millisecond, 20*time.Millisecond)
+	awaitRecompose(t, retry, evmChainName)
+	requireScheduled(t, application, []string{"canonical-evm-live-" + evmNetworkID(healthyEVMChainID).String()},
+		evmNetworkID(lateEVMChainID).String())
+}
+
+// A plain HTTP/1.1 node that serves the first answers requests, then holds each later one until its caller gives up
+// or answer is called.
+func stopsAnsweringAfter(t *testing.T, handler http.Handler, answers int64) (string, *atomic.Int64, func()) {
+	t.Helper()
+	asked := &atomic.Int64{}
+	answering := make(chan struct{})
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read whole, so the server sees the caller hang up.
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if asked.Add(1) > answers {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-answering:
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(node.Close)
+	answer := sync.OnceFunc(func() { close(answering) })
+	t.Cleanup(answer)
+	return node.URL, asked, answer
 }
 
 type silentTronNode struct {

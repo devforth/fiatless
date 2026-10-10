@@ -100,6 +100,20 @@ docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
 `/readyz` is the deployment's acceptance signal, not `/livez`: it answers for
 schema currency and lane availability, not merely for a listening socket.
 
+Upgrading from a release before migration 101
+(`101_a_lag_inside_the_confirmation_depth_is_healthy`), stop every old `api`
+replica before the first new one starts: the two releases must not run
+together. The reference composition runs one `api`, which step 5 stops before it
+starts the new one; a rolling update of several replicas overlaps them. In an
+overlap an old replica's scanner fences a reorg without waiting for a new
+replica's money lanes, and its rewind then stamps a time before their writes:
+a reorg in that window can halt the network's scanner with
+`reorg_projection_failed`, its error saying a time `cannot move backwards`, and
+the network then credits and sends nothing until the halt is cleared. Once only
+new replicas run, clear it as
+[halted-chain-recovery.md](halted-chain-recovery.md) describes; the next step
+rewinds again.
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check
@@ -107,11 +121,12 @@ names it, why, and the next composition attempt. The process composes it again
 on a fresh copy that runs nothing and is closed after the attempt, 15 seconds
 after it starts and then backing off to every 5 minutes, while the chains it did
 compose keep running. Startup and every attempt give up on a node that accepts
-and never answers after 5 minutes, and hold back no other chain: at boot such a
-node delays startup by up to 5 minutes, then its chain is left out with
-`context deadline exceeded` and retried. One EVM node that answers its chain ID
-and then hangs leaves out every EVM network until it answers, since the EVM
-networks compose as one chain. Once one composes, the log says `Exiting for a restart: a chain left out at startup
+and stops answering, and hold back no other chain or network: each node read a
+network makes while it composes waits at most 30 seconds, so at boot such a
+node delays startup by about 30 seconds for each read it holds, then its
+network is left out, naming the read that timed out, and retried, while the
+other networks of its chain compose without it. A whole chain's composition is
+bounded at 5 minutes. Once one composes, the log says `Exiting for a restart: a chain left out at startup
 composes now; restarting so startup composes it: <chain>`, the process exits
 with code 75, and the restart composes it with the others. A node that answers
 only now and then can cause one such restart per answer, each named in the log.

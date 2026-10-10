@@ -3,6 +3,10 @@ package grpc
 import (
 	"context"
 	"net"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,27 +15,34 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
 )
 
 type headNode struct {
 	api_tronpb.UnimplementedWalletServer
+	// While set, a call waits for its caller to give up: a node that answers pings and no call.
+	stalled *atomic.Bool
 }
 
-func (headNode) GetNowBlock2(context.Context, *api_tronpb.EmptyMessage) (*api_tronpb.BlockExtention, error) {
+func (n headNode) GetNowBlock2(ctx context.Context, _ *api_tronpb.EmptyMessage) (*api_tronpb.BlockExtention, error) {
+	if n.stalled != nil && n.stalled.Load() {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return &api_tronpb.BlockExtention{BlockHeader: &core_tronpb.BlockHeader{
 		RawData: &core_tronpb.BlockHeaderRaw{Number: 71_248_822},
 	}}, nil
 }
 
-// grpc-go's default policy, as java-tron's grpc-java: a ping sooner than 5 minutes after the last is a strike.
-func tronNode(t *testing.T) string {
+// java-tron's grpc-java policy: a ping sooner than 5 minutes after the last, with nothing sent between, is a strike.
+func tronNode(t *testing.T, stalled *atomic.Bool) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := grpc.NewServer()
-	api_tronpb.RegisterWalletServer(server, headNode{})
+	server := grpc.NewServer(grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Minute}))
+	api_tronpb.RegisterWalletServer(server, headNode{stalled: stalled})
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	return listener.Addr().String()
@@ -53,14 +64,14 @@ func headReader(t *testing.T, address string) func(context.Context) error {
 // The scanner, payouts and sweeps all call the node through this client.
 func TestATronNodeConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testing.T) {
 	t.Parallel()
-	proxy := testutil.NewBlackhole(t, tronNode(t))
+	proxy := testutil.NewBlackhole(t, tronNode(t, nil))
 	proxy.RequireRecovery(t, 2*time.Second, headReader(t, proxy.Addr))
 }
 
 // Each call after a quiet spell pings; a server that answers in between counts no strike, so the channel stays.
 func TestATronChannelQuietBetweenCallsKeepsItsConnection(t *testing.T) {
 	t.Parallel()
-	proxy := testutil.NewBlackhole(t, tronNode(t))
+	proxy := testutil.NewBlackhole(t, tronNode(t, nil))
 	call := headReader(t, proxy.Addr)
 	for i := range 3 {
 		if i > 0 {
@@ -73,4 +84,207 @@ func TestATronChannelQuietBetweenCallsKeepsItsConnection(t *testing.T) {
 	if proxy.Dials() != 1 {
 		t.Fatalf("3 calls with quiet spells between them dialled %d connections, want 1", proxy.Dials())
 	}
+}
+
+type slowNode struct {
+	api_tronpb.UnimplementedWalletServer
+}
+
+func (slowNode) GetNowBlock2(context.Context, *api_tronpb.EmptyMessage) (*api_tronpb.BlockExtention, error) {
+	time.Sleep(100 * time.Millisecond)
+	return &api_tronpb.BlockExtention{}, nil
+}
+
+type acceptCounter struct {
+	net.Listener
+	accepted atomic.Int64
+}
+
+func (l *acceptCounter) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.accepted.Add(1)
+	}
+	return conn, err
+}
+
+// Not parallel: it counts goroutines. Each connection end replaces the ClientConn under calls still in flight.
+func TestATronChannelRotatedByItsNodeFailsNoCallAndLeavesNoClientConnOpen(t *testing.T) {
+	baseline := runtime.NumGoroutine()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &acceptCounter{Listener: listener}
+	server := grpc.NewServer(grpc.KeepaliveParams(keepalive.ServerParameters{
+		MaxConnectionAge: 300 * time.Millisecond, MaxConnectionAgeGrace: 5 * time.Second,
+	}))
+	api_tronpb.RegisterWalletServer(server, slowNode{})
+	go func() { _ = server.Serve(counted) }()
+	t.Cleanup(server.Stop)
+	client, err := NewTronClient(listener.Addr().String(), 0, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	var calls, failed atomic.Int64
+	var callers sync.WaitGroup
+	end := time.Now().Add(3 * time.Second)
+	for range 4 {
+		callers.Go(func() {
+			for time.Now().Before(end) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				if _, err := client.CanonicalNowBlock(ctx); err != nil {
+					failed.Add(1)
+					t.Errorf("a call across the node's rotation failed: %v", err)
+				}
+				cancel()
+				calls.Add(1)
+			}
+		})
+	}
+	callers.Wait()
+	// Each connection ends while no call is open, so the ClientConn it leaves is idle when replaced.
+	for range 5 {
+		time.Sleep(400 * time.Millisecond)
+		if _, err := client.CanonicalNowBlock(t.Context()); err != nil {
+			t.Fatalf("a call after the node rotated an idle connection: %v", err)
+		}
+		calls.Add(1)
+	}
+	if counted.accepted.Load() < 4 {
+		t.Fatalf("%d calls over %d connections: the node never rotated", calls.Load(), counted.accepted.Load())
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	accepted := counted.accepted.Load()
+	for range 5 {
+		if _, err := client.CanonicalNowBlock(t.Context()); err == nil {
+			t.Fatal("a call after Close was answered")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if counted.accepted.Load() != accepted {
+		t.Fatal("a call after Close dialled the node again")
+	}
+	server.Stop()
+	deadline := time.Now().Add(10 * time.Second)
+	for runtime.NumGoroutine() > baseline+2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines after %d connections were closed, %d before: a ClientConn stayed open",
+				runtime.NumGoroutine(), counted.accepted.Load(), baseline)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Logf("%d calls over %d connections, %d failed", calls.Load(), counted.accepted.Load(), failed.Load())
+}
+
+// Call i waits for gates[i] when there is one.
+type gatedNode struct {
+	api_tronpb.UnimplementedWalletServer
+	calls   atomic.Int64
+	gates   []chan struct{}
+	arrived chan struct{}
+}
+
+func (n *gatedNode) GetNowBlock2(ctx context.Context, _ *api_tronpb.EmptyMessage) (*api_tronpb.BlockExtention, error) {
+	call := n.calls.Add(1) - 1
+	n.arrived <- struct{}{}
+	if call < int64(len(n.gates)) {
+		select {
+		case <-n.gates[call]:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &api_tronpb.BlockExtention{}, nil
+}
+
+// Not parallel: it counts goroutines. The ClientConn a call is still open on is closed when that call returns.
+func TestAReplacedTronClientConnServesTheCallStillOpenOnIt(t *testing.T) {
+	baseline := runtime.NumGoroutine()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &acceptCounter{Listener: listener}
+	node := &gatedNode{gates: []chan struct{}{make(chan struct{}), make(chan struct{})}, arrived: make(chan struct{}, 4)}
+	server := grpc.NewServer(grpc.KeepaliveParams(keepalive.ServerParameters{
+		MaxConnectionAge: 500 * time.Millisecond, MaxConnectionAgeGrace: time.Minute,
+	}))
+	api_tronpb.RegisterWalletServer(server, node)
+	go func() { _ = server.Serve(counted) }()
+	t.Cleanup(server.Stop)
+	client, err := NewTronClient(listener.Addr().String(), 0, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	open := make(chan error, 2)
+	call := func() { _, err := client.CanonicalNowBlock(ctx); open <- err }
+	reached := func() {
+		t.Helper()
+		select {
+		case <-node.arrived:
+		case err := <-open:
+			t.Fatalf("a call ended before it reached the node: %v", err)
+		}
+	}
+	go call()
+	reached()
+	// The node's GOAWAY drains the first connection under that call; the next one opens a second connection.
+	time.Sleep(time.Second)
+	go call()
+	reached()
+	close(node.gates[0])
+	if err := <-open; err != nil {
+		t.Fatalf("the call on the draining connection: %v", err)
+	}
+	// The first connection has ended: this call goes to a fresh ClientConn while the second call is still open.
+	time.Sleep(200 * time.Millisecond)
+	if _, err := client.CanonicalNowBlock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if counted.accepted.Load() != 3 {
+		t.Fatalf("3 calls over %d connections, want 3: the ClientConn was not replaced", counted.accepted.Load())
+	}
+	close(node.gates[1])
+	if err := <-open; err != nil {
+		t.Fatalf("the call still open on the replaced ClientConn failed: %v", err)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	server.Stop()
+	deadline := time.Now().Add(10 * time.Second)
+	for runtime.NumGoroutine() > baseline+2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines after every connection was closed, %d before: the replaced ClientConn stayed open",
+				runtime.NumGoroutine(), baseline)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A stalled call draws GOAWAY too_many_pings, after which grpc-go doubles the keepalive time of the ClientConn.
+func TestATronConnectionAfterTooManyPingsIsStillReplacedWithinTheBound(t *testing.T) {
+	t.Parallel()
+	stalled := &atomic.Bool{}
+	proxy := testutil.NewBlackhole(t, tronNode(t, stalled))
+	call := headReader(t, proxy.Addr)
+	if err := call(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stalled.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	err := call(ctx)
+	cancel()
+	stalled.Store(false)
+	if err == nil || !strings.Contains(err.Error(), "too_many_pings") {
+		t.Fatalf("a call to a stalled node ended with %v, want the node's GOAWAY too_many_pings", err)
+	}
+	proxy.RequireRecovery(t, 2*time.Second, call)
 }
