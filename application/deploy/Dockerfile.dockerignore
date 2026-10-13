@@ -2,6 +2,7 @@
 .gitnexus
 .env
 .env.*
+application/deploy/local
 application/frontend/admin-app/node_modules
 application/frontend/admin-app/.env
 application/frontend/admin-app/.env.local

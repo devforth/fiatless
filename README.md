@@ -132,7 +132,7 @@ on the project from your API key in SQL regardless of what the cursor says.
 | `ETHEREUM_WALLET_MNEMONIC`          | Ethereum   | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
 | `TRON_WALLET_MNEMONIC`              | Tron       | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
 | `XRPL_WALLET_MNEMONIC`              | XRPL       | (Any BIP-0039 seed phrase)               | `word1 word2 ... word12`             | _(None, must be set)_   |
-| `TRON_NODE_ADDRESS`                 | Tron       | (Any Tron gRPC endpoint. Treasury custody reads TRX bound to a block only from a node with `storage.balance.history.lookup = true`, such as your own java-tron; TronGrid mainnet, checked 2026-09-26, keeps no balance history, so its TRX custody runs on the fallback TRC-20 tokens use, and the custody task names `tron_trx_custody_fallback` once per start) | `grpc.trongrid.io:50051`             | _MODE-aware: `grpc.trongrid.io:50051` (mainnet) / `grpc.nile.trongrid.io:50051` (testnet)_ |
+| `TRON_NODE_ADDRESS`                 | Tron       | (Any Tron gRPC endpoint. Treasury custody reads TRX bound to a block only from a node with `storage.balance.history.lookup = true`, such as your own java-tron; TronGrid mainnet, checked 2026-09-26, keeps no balance history, so its TRX custody runs on the fallback TRC-20 tokens use, and the custody task names `tron_trx_custody_fallback` once per start. Your own java-tron needs `vm.supportConstant = true`, without which a mainnet start leaves Tron out, and `vm.saveInternalTx = true`, which no API shows; without it TRX sent by a contract is never credited) | `grpc.trongrid.io:50051`             | _MODE-aware: `grpc.trongrid.io:50051` (mainnet) / `grpc.nile.trongrid.io:50051` (testnet)_ |
 | `TRON_SOLIDITY_NODE_ADDRESS`        | Tron       | (The node's WalletSolidity gRPC endpoint, read for treasury custody) | `grpc.trongrid.io:50052` | _`TRON_NODE_ADDRESS`'s host on `50052` for `grpc.trongrid.io`, on `50061` (java-tron's default) for any other host_ |
 | `TRON_API_KEY`                      | Tron       | (Any valid TronGrid API key)             | `your-trongrid-api-key`              | _(None; required by TronGrid)_ |
 
@@ -145,8 +145,8 @@ that is down or serves another chain, a signer binding that differs — is left
 out of the process rather than stopping it. Every other chain keeps running,
 and `/readyz` answers `degraded` (`503`) with a `chains` check that names each
 one left out and why. Nothing restarts the process for it: fix the cause and
-restart. Only process-wide settings such as `MODE`, the database and
-`API_AUTH_KEYS_JSON` still stop startup.
+restart. Only process-wide settings such as `MODE`, the database,
+`API_AUTH_KEYS_JSON` and, on mainnet, `WEBHOOK_SIGNING_KEY` still stop startup.
 
 ## Dynamic EVM schema v1
 

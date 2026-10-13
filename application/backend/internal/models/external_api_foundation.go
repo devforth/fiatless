@@ -74,22 +74,18 @@ const (
 	WithdrawalHeldBackFunds      = "treasury_funds_insufficient"
 )
 
+// Why a queued payout waits; api/fiatless-v1.yaml documents each.
 type WithdrawalWaitingReason string
 
-const WithdrawalWaitingTreasuryUnderfunded WithdrawalWaitingReason = "treasury_underfunded"
-
-// Only a queued payout waits, and only on a held-back code.
-func WithdrawalWaitingReasonFor(status string, lastError *string) *WithdrawalWaitingReason {
-	if status != string(WithdrawalStatusQueued) || lastError == nil {
-		return nil
-	}
-	switch *lastError {
-	case WithdrawalHeldBackReserve, WithdrawalHeldBackRentExempt, WithdrawalHeldBackFunds:
-		reason := WithdrawalWaitingTreasuryUnderfunded
-		return &reason
-	}
-	return nil
-}
+const (
+	WithdrawalWaitingTreasuryUnderfunded WithdrawalWaitingReason = "treasury_underfunded"
+	WithdrawalWaitingTreasuryBusy        WithdrawalWaitingReason = "treasury_busy"
+	WithdrawalWaitingTreasuryNonceDrift  WithdrawalWaitingReason = "treasury_nonce_drift"
+	WithdrawalWaitingNetworkUnavailable  WithdrawalWaitingReason = "network_unavailable"
+	WithdrawalWaitingReorgInProgress     WithdrawalWaitingReason = "reorg_in_progress"
+	WithdrawalWaitingSetAside            WithdrawalWaitingReason = "set_aside"
+	WithdrawalWaitingRetryScheduled      WithdrawalWaitingReason = "retry_scheduled"
+)
 
 type WithdrawalDestinationType string
 

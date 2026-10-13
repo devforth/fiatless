@@ -99,6 +99,15 @@ type NetworkFailureReporter interface {
 	NetworkFailures() []error
 }
 
+// A failure that leaves one network out, so readiness does not also name it as one nothing configured.
+type NetworkLeftOut struct {
+	Network uuid.UUID
+	Err     error
+}
+
+func (e *NetworkLeftOut) Error() string { return e.Err.Error() }
+func (e *NetworkLeftOut) Unwrap() error { return e.Err }
+
 // Composed networks that run but credit less than they should; named on /readyz without failing it.
 type CoverageGapReporter interface {
 	CoverageGaps() []string

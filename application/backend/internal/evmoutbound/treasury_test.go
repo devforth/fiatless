@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -70,6 +71,73 @@ func payoutState(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUI
 		t.Fatal(err)
 	}
 	return state
+}
+
+// The payout's waiting_reason as the public API reads it, as the runtime role; "" for null.
+func apiWaitingReason(t *testing.T, db *gorm.DB, blockchainID, withdrawalID uuid.UUID) string {
+	t.Helper()
+	var reason string
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{blockchainID},
+			map[uuid.UUID]string{blockchainID: "evm_hex"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := store.GetWithdrawal(t.Context(), withdrawalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record.WaitingReason != nil {
+			reason = string(*record.WaitingReason)
+		}
+	})
+	return reason
+}
+
+// An EVM treasury sends one transaction at a time: the payout behind one in flight waits, and the API says why.
+func TestAPayoutBehindAnotherInFlightWaitsOnTheBusyTreasury(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 2)
+	})
+	if got := payoutState(t, fixture, first); !strings.HasPrefix(got, "broadcast/1/") || len(node.sent) != 1 {
+		t.Fatalf("the first payout is %s after %d sends, want broadcast once", got, len(node.sent))
+	}
+	if got := payoutState(t, fixture, second); got != "queued/0/-/0/0" {
+		t.Fatalf("the second payout is %s, want queued and unclaimed", got)
+	}
+	if reason := apiWaitingReason(t, fixture.db, fixture.blockchainID, second); reason != "treasury_busy" {
+		t.Fatalf("the payout behind one in flight waits for %q, want treasury_busy", reason)
+	}
+	if reason := apiWaitingReason(t, fixture.db, fixture.blockchainID, first); reason != "" {
+		t.Fatalf("the payout in flight waits for %q, want none", reason)
+	}
+}
+
+// Behind a payout in flight, one the treasury cannot fund waits for funds: the first confirming frees none.
+func TestAnUnfundablePayoutBehindAnotherInFlightWaitsOnTheTreasury(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "2.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// The first payout and its fee ceiling, not the second.
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), native: big.NewInt(1_500_000_000_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 2)
+	})
+	if got := payoutState(t, fixture, first); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the first payout is %s, want broadcast", got)
+	}
+	if got := payoutState(t, fixture, second); got != "queued/0/"+treasuryHeldBackCode+"/0/0" {
+		t.Fatalf("the second payout is %s, want held back unclaimed", got)
+	}
+	if reason := apiWaitingReason(t, fixture.db, fixture.blockchainID, second); reason != "treasury_underfunded" {
+		t.Fatalf("the unfundable payout behind one in flight waits for %q, want treasury_underfunded", reason)
+	}
 }
 
 func assertWaiting(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) {

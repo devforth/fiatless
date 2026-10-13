@@ -122,6 +122,10 @@ provisioned. The backend starts with every other
 network and chain, `/readyz` answers `degraded` naming the network and why,
 and the next restart tries it again.
 
+Restart every replica. Once one replica has provisioned the network, a replica
+still running from before names it on `/readyz` as `scanned before but not run
+here` until it restarts too.
+
 ## Verify it is live
 
 - `GET /readyz` on the backend answers `ready`. A `degraded` answer whose

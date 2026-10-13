@@ -275,9 +275,20 @@ func (c *evmChain) dropNetwork(chainID int64, err error) {
 }
 
 func (c *evmChain) reportLeftOut(chainID int64, err error) {
-	err = fmt.Errorf("network eip155:%d: %w", chainID, err)
+	err = &NetworkLeftOut{Network: c.networkID(chainID), Err: fmt.Errorf("network eip155:%d: %w", chainID, err)}
 	c.networkFailures = append(c.networkFailures, err)
 	applog.L().Error("EVM network left out; the others continue", "error", err)
+}
+
+// A built-in's id is fixed per mode; a dynamic network's derives from its chain ID, as staging derives it.
+func (c *evmChain) networkID(chainID int64) uuid.UUID {
+	switch chainID {
+	case getEVMChainID(c.ethNetwork()):
+		return constants.GetEthereumBlockchainID(c.ethNetwork())
+	case getBSCChainID(c.bscNetwork()):
+		return constants.GetBSCBlockchainID(c.bscNetwork())
+	}
+	return constants.DeriveBlockchainID(fmt.Sprintf("evm-%d", chainID))
 }
 
 func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
@@ -1139,6 +1150,7 @@ var (
 	_ NetworkFailureReporter         = (*evmChain)(nil)
 	_ CoverageGapReporter            = (*evmChain)(nil)
 	_ io.Closer                      = (*evmChain)(nil)
+	_ tokenReaderOpener              = (*evmChain)(nil)
 )
 
 // One worker drives every EVM network, so "sweep now" on one of them ticks them all.
@@ -1173,4 +1185,21 @@ func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 		describers[manager.GetBlockchainID()] = evmtokenmeta.NewERC20Describer(node)
 	}
 	return describers
+}
+
+// Built-in networks only: a dynamic network's node lives in its database row and profile catalog.
+func (c *evmChain) openTokenReader(ctx context.Context, blockchainID uuid.UUID) (tokenmeta.Describer, func(), error) {
+	name, url, rps, chainID := "ETHEREUM_NODE_URL", c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, getEVMChainID(c.ethNetwork())
+	if blockchainID == constants.GetBSCBlockchainID(c.bscNetwork()) {
+		name, url, rps, chainID = "BSC_NODE_URL", c.cfg.BSCNodeUrl, c.cfg.BSCRPS, getBSCChainID(c.bscNetwork())
+	}
+	node, err := eth_client.NewRestrictedEthereumClient(url, rps, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if err := runtimeconfig.VerifyRPCChainID(ctx, node, chainID); err != nil {
+		node.Close()
+		return nil, nil, fmt.Errorf("verify the node at %s: %w", name, err)
+	}
+	return evmtokenmeta.NewERC20Describer(node), node.Close, nil
 }

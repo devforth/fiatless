@@ -185,7 +185,7 @@ func listBesideADrainingScanner(
 	}
 
 	var output strings.Builder
-	if err := ops.Run(context.Background(), runtime, &output, []string{"admit-asset",
+	if err := ops.Run(context.Background(), runtime, testutil.TokenContract{Decimals: 6}.Readers, &output, []string{"admit-asset",
 		"-chain", networkID.String(), "-standard", cliStandard, "-contract", cliContract,
 		"-decimals", "6", "-coin", coin, "-operator", "operator:cli", "-reason", "listing beside a catch-up",
 	}); err != nil {

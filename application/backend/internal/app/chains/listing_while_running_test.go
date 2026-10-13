@@ -33,7 +33,7 @@ func listWhileRunning(t *testing.T, db *gorm.DB, token listedToken) uuid.UUID {
 	ctx := context.Background()
 	admitted, err := ops.AdmitAsset(ctx, db, ops.AdmitAssetRequest{
 		BlockchainID: token.networkID, Standard: token.standard, Contract: token.contract,
-		Decimals: token.decimals, Coin: token.coin,
+		Decimals: token.decimals, Describer: testutil.TokenContract{Decimals: token.decimals}, Coin: token.coin,
 		Operator: "listing@example.com", Reason: "pilot listing while running",
 	})
 	if err != nil {

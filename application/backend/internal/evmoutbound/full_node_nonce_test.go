@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
@@ -97,13 +98,17 @@ func rewindPayoutChain(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, fork, 
 	return hashes
 }
 
-// Held unclaimed by the drift row TreasuryNonceDrift's series reads while it is fresh, with no attempt spent.
+// Held unclaimed by the drift row TreasuryNonceDrift's series reads while it is fresh, with no attempt spent, and
+// named so in the public API.
 func requireHeldByDrift(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID, node *fakeOutboundNode) {
 	t.Helper()
 	if state := payoutState(t, fixture, withdrawalID); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" ||
 		len(node.sent) != 0 {
 		t.Fatalf("the payout is %s after %d sends, want it waiting unclaimed under %s", state, len(node.sent),
 			treasuryNonceDriftCode)
+	}
+	if reason := apiWaitingReason(t, fixture.db, fixture.blockchainID, withdrawalID); reason != treasuryNonceDriftCode {
+		t.Fatalf("the API says the payout waits for %q, want %s", reason, treasuryNonceDriftCode)
 	}
 	var fresh int64
 	if err := fixture.db.Raw(`SELECT count(*) FROM evm_treasury_nonce_drifts
@@ -133,7 +138,7 @@ func requireSentAtOne(t *testing.T, fixture preparationFixture, withdrawalID uui
 // (a) MC-1 on a full node: an outside treasury transaction is mined at nonce 0 before the network's first payout. The
 // payouts wait unclaimed and named, spending no attempt, while the answer read at the confirmed block sinks below the
 // followed reorg depth, and go out at nonce 1 once it has; a node that cannot answer at the confirmed block holds the
-// network named too. The node is never asked below the state it keeps.
+// network named too. The node is asked below the state it keeps only on ticks that keep no answer.
 func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *testing.T) {
 	for name, unreadable := range map[string]bool{
 		"the node answers at the confirmed block":           false,
@@ -184,8 +189,9 @@ func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *tes
 				cycle(t, worker, 1)
 			})
 			requireSentAtOne(t, fixture, withdrawalID, outside)
-			if node.missing != 0 {
-				t.Fatalf("the node was asked %d times below the state it keeps", node.missing)
+			if want := map[bool]int{false: 1, true: 6}[unreadable]; node.missing != want {
+				t.Fatalf("the node was asked %d times below the state it keeps, want %d: once per tick that kept no answer",
+					node.missing, want)
 			}
 		})
 	}
@@ -220,8 +226,9 @@ func TestAMinedOutsideNonceOnAFullNodeIsAdopted(t *testing.T) {
 	node.pruned[hashes[proofTip]] = true
 	tick(1)
 	requireSentAtOne(t, fixture, withdrawalID, node.fakeOutboundNode)
-	if len(failures) != 0 || node.asked != 0 {
-		t.Fatalf("%d ticks failed (%v) and %d reads met a block without state, want none", len(failures),
+	// One: the first tick asks below the depth, then keeps the answer at the confirmed block and waits on it.
+	if len(failures) != 0 || node.asked != 1 {
+		t.Fatalf("%d ticks failed (%v) and %d reads met a block without state, want none and one", len(failures),
 			errors.Join(failures...), node.asked)
 	}
 }
@@ -242,6 +249,71 @@ func (n *prunedStateNode) CallContext(ctx context.Context, result any, method st
 		}
 	}
 	return n.fakeOutboundNode.CallContext(ctx, result, method, args...)
+}
+
+// A node that holds a read of old state until the caller gives up, as one slow to refuse it can.
+type hangingStateNode struct {
+	*fakeOutboundNode
+	hang common.Hash
+}
+
+func (n *hangingStateNode) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	// As a real client: a call made after its deadline fails.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(args) == 2 {
+		if selector, ok := args[1].(gethrpc.BlockNumberOrHash); ok && selector.BlockHash != nil &&
+			*selector.BlockHash == n.hang {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	}
+	return n.fakeOutboundNode.CallContext(ctx, result, method, args...)
+}
+
+// A node that never answers below the followed reorg depth still answers at the confirmed block on the same tick, so
+// the network waits named on an answer that sinks instead of failing every tick.
+func TestANodeThatHangsBelowTheReorgDepthStillAnswersAtTheConfirmedBlock(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &hangingStateNode{
+		fakeOutboundNode: &fakeOutboundNode{nonce: 1, canonicalNonce: 1, gasPrice: big.NewInt(1_000_000_000)},
+		hang:             hashes[proofPosition],
+	}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		worker.observationTimeout = 2 * time.Second
+		cycle(t, worker, 1)
+	})
+	requireHeldByDrift(t, fixture, withdrawalID, node.fakeOutboundNode)
+	want := fmt.Sprintf("%d/1/%d", proofTip, testReorgDepth)
+	if proofs := loadAddressProofs(t, fixture, 0); strings.Join(proofs, ",") != want {
+		t.Fatalf("proofs for nonce 0 %v, want %s: the answer at the confirmed block", proofs, want)
+	}
+}
+
+// One state per network, naming its canonical blocks: the ones a rewind orphaned at the same positions are left out.
+func TestTheTreasuryNonceStateNamesOnlyCanonicalBlocks(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+	hashes := rewindPayoutChain(t, fixture.db, fixture.blockchainID, proofTip, proofTip+1)
+	var states []treasuryNonceState
+	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		store, err := NewStore(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if states, err = store.treasuryNonceStates(t.Context(), []uuid.UUID{fixture.blockchainID}, testReorgDepth); err != nil {
+			t.Fatal(err)
+		}
+	})
+	sunk, confirmed := strings.ToLower(hashes[proofTip].Hex()), strings.ToLower(hashes[proofTip+1].Hex())
+	if len(states) != 1 || states[0].SunkHash == nil || *states[0].SunkHash != sunk ||
+		states[0].BlockHash == nil || *states[0].BlockHash != confirmed {
+		t.Fatalf("states %+v, want one naming the canonical %s below the depth and %s confirmed", states, sunk, confirmed)
+	}
 }
 
 // (b) The consumed-nonce door on a full node: the proof is read at the confirmed block and fails the payout only once
@@ -410,8 +482,8 @@ func TestARewindThatOrphansAProofsBlockLetsOnlyAFreshProofCount(t *testing.T) {
 			cycle(t, worker, 1)
 		})
 		requireSentAtOne(t, fixture, withdrawalID, outside)
-		if node.missing != 0 {
-			t.Fatalf("the node was asked %d times below the state it keeps", node.missing)
+		if node.missing != 2 {
+			t.Fatalf("the node was asked %d times below the state it keeps, want 2: once per answer kept", node.missing)
 		}
 	})
 

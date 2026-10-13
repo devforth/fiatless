@@ -59,7 +59,7 @@ var admissionFamilies = []admissionFamily{
 			return err
 		},
 		token: AdmitAssetRequest{Standard: models.AssetStandardEVMERC20,
-			Contract: "0x" + strings.Repeat("0d", 20), Decimals: 6},
+			Contract: "0x" + strings.Repeat("0d", 20), Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}},
 	},
 	{
 		// Mainnet: the deposit-only launch order lists USDT before Tronscan is configured.
@@ -84,7 +84,7 @@ var admissionFamilies = []admissionFamily{
 			return err
 		},
 		token: AdmitAssetRequest{Standard: models.AssetStandardTronTRC20,
-			Contract: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Decimals: 6},
+			Contract: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}},
 	},
 }
 

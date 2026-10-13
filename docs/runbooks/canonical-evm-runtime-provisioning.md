@@ -783,11 +783,13 @@ plan that traces blocks at least as old as the longest outage you accept.**
 nonce at the scanner's newest block, and proves a nonce taken at the block the
 network's confirmation policy calls confirmed (the count, or the safe or
 finalized tag, behind the scanner's tip); a full node keeps both while that
-block is inside its state window. Nothing is read below it: a proof read there
-counts once its block has sunk below `EVM_MAX_REORG_DEPTH` while still
-canonical, about `EVM_MAX_REORG_DEPTH` + 1 blocks after the transaction it
-proves mines (128 by default: about 26 minutes on Ethereum, about a minute on
-BSC).
+block is inside its state window. A proof read there counts once its block has
+sunk below `EVM_MAX_REORG_DEPTH` while still canonical, about
+`EVM_MAX_REORG_DEPTH` + 1 blocks after the transaction it proves mines (128 by
+default: about 26 minutes on Ethereum, about a minute on BSC). The treasury
+nonce gate first asks at the newest block already below that depth, where an
+archive node answers and the answer counts at once; a full node refuses that
+read and is asked at the confirmed block instead.
 
 **Rate.** The node client's limiter (`*_RPS`, a profile's `rps`) is shared by
 every lane of that network. Behind the head the scanner spends about three
@@ -1128,11 +1130,13 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
 - **Treasury nonce.** Before a payout is claimed the lane reads the treasury's
   pending nonce. One above the gateway's next nonce (0 before the network's
   first payout) is a transaction the gateway did not sign, or a wrong answer:
-  the lane reads the treasury's nonce at the confirmed block, keeps an answer
-  that reaches it as a proof, and adopts the nonce only once that block has
-  sunk below that depth while still canonical. Until then, and while the node
-  cannot answer at the confirmed block, the network's payouts wait unclaimed
-  under `treasury_nonce_drift`, spending no attempt (**TreasuryNonceDrift** in
+  the lane reads the treasury's nonce at the newest block below that depth and
+  adopts an answer that reaches it at once; on a node without that state it
+  reads at the confirmed block, keeps an answer that reaches it as a proof, and
+  adopts the nonce only once that block has sunk below that depth while still
+  canonical. Until then, and while the node cannot answer at the confirmed
+  block, the network's payouts wait unclaimed under `treasury_nonce_drift`, their
+  `waiting_reason` too, spending no attempt (**TreasuryNonceDrift** in
   `lane-backlog-alerts.md`). A payout already signed above a nonce nothing
   fills has an audited exit, `fiatless fill-nonce-gap` (see
   **PayoutNotOnChain** there).

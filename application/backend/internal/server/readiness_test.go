@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
 	schemahead "fiatless"
 	"fiatless/internal/app"
+	"fiatless/internal/app/chains"
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
 	"fiatless/internal/tasks"
@@ -240,9 +242,9 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 
 	t.Run("a halted scanner is reported without withholding traffic", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
-		seedHaltedCheckpoint(t, ownerDB)
+		halted := seedHaltedCheckpoint(t, ownerDB)
 		runtimeDB := openRuntimeDatabase(t, ownerDB)
-		router, _ := readinessFixture(t, runtimeDB)
+		router, _ := readinessFixture(t, runtimeDB, halted)
 
 		report, code := getReadiness(t, router)
 		if code != http.StatusOK || report.Status != readinessReady {
@@ -377,7 +379,8 @@ func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, 
 	}
 }
 
-func readinessFixture(t *testing.T, runtimeDB *gorm.DB) (*routes.Router, gocron.Scheduler) {
+// composed are the networks the process runs.
+func readinessFixture(t *testing.T, runtimeDB *gorm.DB, composed ...uuid.UUID) (*routes.Router, gocron.Scheduler) {
 	t.Helper()
 
 	tasks.UseHeartbeats(runtimeDB)
@@ -405,6 +408,9 @@ func readinessFixture(t *testing.T, runtimeDB *gorm.DB) (*routes.Router, gocron.
 	a := &app.App{
 		Repositories: repositories.NewRepositories(runtimeDB),
 		Scheduler:    scheduler,
+	}
+	if len(composed) > 0 {
+		a.Chains = []chains.Chain{stubChain{networks: composed}}
 	}
 	router := routes.NewRouter()
 	registerHealthRoutes(router, newReadinessProbe(a))

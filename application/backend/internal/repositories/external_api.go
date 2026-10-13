@@ -13,6 +13,8 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/outbound"
+	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 	"fiatless/internal/withdrawaldestination"
 
@@ -332,12 +334,11 @@ type WithdrawalRecord struct {
 	LastSettledStatus  models.WithdrawalStatus
 	ChainTransactionID *uuid.UUID
 	TxHash             *string
-	FailureCode        *string                         `json:"-"`
-	FailureMessage     *string                         `json:"-"`
-	FailureRetryable   *bool                           `json:"-"`
-	Failure            *ExternalFailure                `gorm:"-"`
-	LastError          *string                         `json:"-"`
-	WaitingReason      *models.WithdrawalWaitingReason `gorm:"-"`
+	FailureCode        *string          `json:"-"`
+	FailureMessage     *string          `json:"-"`
+	FailureRetryable   *bool            `json:"-"`
+	Failure            *ExternalFailure `gorm:"-"`
+	WaitingReason      *models.WithdrawalWaitingReason
 	CompletedAt        *time.Time
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
@@ -1024,6 +1025,51 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 	return &record, nil
 }
 
+// withdrawals.last_error of a claim handed back, its attempt refunded, because the network's node or scanner could not
+// serve it; protect_withdrawal_lease_fence's refund list names each.
+var networkBackPressureCodes = []string{
+	"rpc_estimate_failed", "reference_block_unavailable", "blockhash_unavailable", "destination_token_account_unknown",
+	"trust_line_unavailable", outbound.CheckpointUnavailableCode, "send_outcome_unknown", "node_not_ready",
+	"fee_below_node_floor",
+}
+
+func sqlStrings(values ...string) string { return "'" + strings.Join(values, "', '") + "'" }
+
+// Why a queued payout waits, first match: the claims' own gates read live, then what its lane last recorded on it.
+var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
+	WHEN NOT ` + quarantine.Filter("withdrawal.id", "", quarantine.Payout) + ` OR EXISTS (
+	    SELECT 1 FROM outbound_reconciliation_cases AS parked
+	     WHERE parked.withdrawal_id = withdrawal.id AND parked.status NOT IN ('resolved', 'cancelled'))
+	THEN 'set_aside'
+	WHEN EXISTS (SELECT 1 FROM withdrawals AS candidate WHERE candidate.id = withdrawal.id AND ` + outbound.AccountFrozen + `)
+	THEN 'reorg_in_progress'
+	WHEN NOT EXISTS (
+	    SELECT 1 FROM chain_sync_checkpoints AS checkpoint
+	     WHERE checkpoint.blockchain_id = withdrawal.blockchain_id
+	       AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+	       AND ` + sqlfrag.HealthyCheckpoint + `
+	       -- No step this long: nothing scans the network, such as one left out at startup.
+	       AND checkpoint.last_successful_scan_at > clock_timestamp() - interval '10 minutes')
+	THEN 'network_unavailable'
+	WHEN EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift WHERE drift.blockchain_id = withdrawal.blockchain_id)
+	THEN 'treasury_nonce_drift'
+	WHEN withdrawal.last_error IN (` + sqlStrings(models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt,
+	models.WithdrawalHeldBackFunds) + `)
+	THEN 'treasury_underfunded'
+	-- An EVM treasury sends one transaction at a time: another payout's, or a sweep's top-up.
+	WHEN EXISTS (
+	    SELECT 1 FROM active_evm_address_lanes AS lane
+	      JOIN chain_signer_bindings AS treasury
+	        ON treasury.blockchain_id = lane.blockchain_id AND lane.address = lower(treasury.main_address)
+	      JOIN chain_runtime_identities AS runtime
+	        ON runtime.blockchain_id = lane.blockchain_id AND runtime.namespace = 'eip155'
+	     WHERE lane.blockchain_id = withdrawal.blockchain_id)
+	THEN 'treasury_busy'
+	WHEN withdrawal.last_error IN (` + sqlStrings(networkBackPressureCodes...) + `) THEN 'network_unavailable'
+	WHEN withdrawal.last_error = '` + outbound.AccountFrozenCode + `' THEN 'reorg_in_progress'
+	WHEN withdrawal.last_error IS NOT NULL AND withdrawal.next_attempt_at > clock_timestamp() THEN 'retry_scheduled'
+END END`
+
 func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (*WithdrawalRecord, error) {
 	var record WithdrawalRecord
 	result := s.db.WithContext(ctx).Table("withdrawals AS withdrawal").
@@ -1050,7 +1096,6 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
 				   AND reorg_case.status <> 'resolved'
 			) THEN 'reconciliation_required' ELSE withdrawal.status END AS effective_status,
-			withdrawal.last_error,
 			-- A superseded case's transaction is dead: the payout's own columns name what pays it.
 			COALESCE((
 				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.chain_transaction_id END
@@ -1077,6 +1122,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.failure_code,
 			withdrawal.failure_message,
 			withdrawal.failure_retryable,
+			`+withdrawalWaitingReason+` AS waiting_reason,
 			withdrawal.completed_at,
 			withdrawal.created_at,
 			withdrawal.updated_at
@@ -1095,7 +1141,6 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 		record.EffectiveStatus = string(record.Status)
 	}
 	hydrateWithdrawalFailure(&record)
-	record.WaitingReason = models.WithdrawalWaitingReasonFor(record.EffectiveStatus, record.LastError)
 	if record.ChainTransactionID != nil {
 		transaction, err := s.GetTransaction(ctx, *record.ChainTransactionID)
 		if err != nil {

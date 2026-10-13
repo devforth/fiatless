@@ -59,7 +59,7 @@ const (
 	WebhookLeaseDuration  = 2 * time.Minute
 )
 
-// An empty SigningKey disables delivery; AllowPrivateEndpoints is for local development only.
+// An empty SigningKey disables delivery, which only testnet allows; AllowPrivateEndpoints is for local development only.
 type WebhookConfig struct {
 	SigningKey            string `env:"SIGNING_KEY"`
 	AllowPrivateEndpoints bool   `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
@@ -78,6 +78,10 @@ func (c WebhookConfig) DecodedSigningKey() ([]byte, error) {
 func (c WebhookConfig) Validate(mode Mode) error {
 	if mode == ModeMainnet && c.AllowPrivateEndpoints {
 		return fmt.Errorf("WEBHOOK_ALLOW_PRIVATE_ENDPOINTS must be false on mainnet")
+	}
+	if !c.Enabled() && mode == ModeMainnet {
+		return fmt.Errorf("WEBHOOK_SIGNING_KEY is required on mainnet: without it no webhook is delivered, " +
+			"so merchants hear of no payment or payout; set it to an unpadded base64url secret of at least 32 bytes")
 	}
 	if !c.Enabled() {
 		return nil

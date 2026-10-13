@@ -2,15 +2,18 @@ package publicapi
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 	"testing"
 
+	"fiatless/internal/chainsync/bitcoin"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/quarantine"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
@@ -101,53 +104,124 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		}
 		return document["waiting_reason"]
 	}
-	holdBack := func(code string) {
+	requireWaiting := func(stage string, want any) {
+		t.Helper()
+		if reason := waitingReason(); reason != want {
+			t.Fatalf("%s: the payout waits for %v, want %v", stage, reason, want)
+		}
+	}
+	// A payout lane hands the claim back under code, to be tried again after delay.
+	handBack := func(code, delay string) {
 		t.Helper()
 		result := runtime.Exec(`
 			UPDATE withdrawals
-			   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'queued'`, code, payoutID)
+			   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp(),
+			       next_attempt_at = clock_timestamp() + ?::interval
+			 WHERE id = ? AND status = 'queued'`, code, delay, payoutID)
 		if result.Error != nil || result.RowsAffected != 1 {
 			t.Fatalf("record %s: rows=%d err=%v", code, result.RowsAffected, result.Error)
 		}
 	}
 
-	if reason := waitingReason(); reason != nil {
-		t.Fatalf("an untouched payout waits for %v", reason)
-	}
-	for _, code := range []string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt, models.WithdrawalHeldBackFunds} {
-		holdBack(code)
-		if reason := waitingReason(); reason != string(models.WithdrawalWaitingTreasuryUnderfunded) {
-			t.Fatalf("a payout held back as %s waits for %v, want treasury_underfunded", code, reason)
-		}
-	}
-	holdBack("signing_failed")
-	if reason := waitingReason(); reason != nil {
-		t.Fatalf("a payout retried after signing_failed waits for %v, want null", reason)
-	}
-}
+	requireWaiting("nothing scans the network yet", "network_unavailable")
+	block := uuid.New()
+	hash := strings.Repeat("a", 64)
+	testutil.MustExec(t, owner, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
+		VALUES (?, ?, 0, ?, 'canonical', 'confirmed')`, block, network, hash)
+	testutil.MustExec(t, owner, `
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision, version,
+			observed_position, observed_hash, node_heads_observed_at, last_successful_scan_at, scanner_stale, scanner_lag,
+			created_at, updated_at
+		) VALUES (gen_random_uuid(), ?, ?, 1, ?, ?, 1, 1, 0, ?, now(), now(), false, 0, now(), now())`,
+		network, bitcoin.Stream, block, hash, hash)
+	requireWaiting("an untouched payout", nil)
 
-// Only a queued payout waits; one the reorg overlay covers reads reconciliation_required instead.
-func TestOnlyAQueuedPayoutWaitsOnTheTreasury(t *testing.T) {
-	held := models.WithdrawalHeldBackFunds
-	other := "node_unavailable"
-	for _, tc := range []struct {
-		status    string
-		lastError *string
-		want      *models.WithdrawalWaitingReason
-	}{
-		{"queued", &held, publicAPIPtr(models.WithdrawalWaitingTreasuryUnderfunded)},
-		{"queued", &other, nil},
-		{"queued", nil, nil},
-		{"signing", &held, nil},
-		{"reconciliation_required", &held, nil},
-	} {
-		got := models.WithdrawalWaitingReasonFor(tc.status, tc.lastError)
-		gotJSON, _ := json.Marshal(got)
-		wantJSON, _ := json.Marshal(tc.want)
-		lastErrorJSON, _ := json.Marshal(tc.lastError)
-		if string(gotJSON) != string(wantJSON) {
-			t.Errorf("status %s, last_error %s: waiting_reason %s, want %s", tc.status, lastErrorJSON, gotJSON, wantJSON)
+	// Another payout signing on a network that is not EVM holds no treasury lane: those lanes do not take turns.
+	testutil.MustExec(t, owner, `
+		INSERT INTO chain_signer_bindings (
+			blockchain_id, signer_profile, derivation_scheme, coin_type,
+			main_address, main_derivation_path, activated_at, created_by, change_reason
+		) VALUES (?, 'local', 'bip86', 1, 'tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7',
+		          'm/86h/1h/0h/0/0', now(), 'test', 'fixture')`, network)
+	other := create("createWithdrawal", handler.CreateWithdrawal, "/api/v1/withdrawals", "payout-8843",
+		fmt.Sprintf(`{"source":"treasury","asset_id":%q,"amount":"0.2","destination":{"address":%q},"fee_policy":"normal"}`,
+			assetID, testBitcoinSignetP2WPKH))
+	testutil.MustExec(t, owner, `
+		UPDATE withdrawals
+		   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'another-lane',
+		       lease_acquired_at = clock_timestamp(), lease_expires_at = clock_timestamp() + interval '1 minute',
+		       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+		       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ?`, other["id"])
+	requireWaiting("beside another payout signing", nil)
+
+	for _, code := range []string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt, models.WithdrawalHeldBackFunds} {
+		handBack(code, "0 seconds")
+		requireWaiting(code, "treasury_underfunded")
+	}
+	// Every code the live schema refunds the attempt for: a hand-back no delivery caused, so a new one is named too.
+	var fence string
+	if err := owner.Raw(`
+		SELECT pg_get_functiondef(trg.tgfoid) FROM pg_catalog.pg_trigger AS trg
+		 WHERE trg.tgrelid = 'public.withdrawals'::regclass AND trg.tgname = 'withdrawals_lease_fence_guard'`).
+		Scan(&fence).Error; err != nil || fence == "" {
+		t.Fatalf("read the lease fence guard: %q, %v", fence, err)
+	}
+	refunded := map[string]bool{}
+	for _, list := range regexp.MustCompile(`NEW\.last_error\s*(?:IN\s*\(([^)]*)\)|=\s*('\w+'))`).FindAllStringSubmatch(fence, -1) {
+		for _, code := range regexp.MustCompile(`'(\w+)'`).FindAllStringSubmatch(list[1]+list[2], -1) {
+			refunded[code[1]] = true
 		}
 	}
+	if len(refunded) < 10 {
+		t.Fatalf("read %d refunded codes from the lease fence guard, want its whole list", len(refunded))
+	}
+	for code := range refunded {
+		want := "network_unavailable"
+		if code == "project_account_frozen" {
+			want = "reorg_in_progress"
+		}
+		handBack(code, "1 minute")
+		requireWaiting(code, want)
+	}
+	handBack("signing_failed", "1 minute")
+	requireWaiting("an attempt that failed", "retry_scheduled")
+	handBack("signing_failed", "0 seconds")
+	requireWaiting("an attempt that failed, due again", nil)
+
+	// What stops the claim now outranks what the lane last recorded.
+	handBack(models.WithdrawalHeldBackFunds, "0 seconds")
+	for _, unhealthy := range testutil.UnhealthyCheckpoints {
+		testutil.SetCheckpoint(t, owner, network, bitcoin.Stream, unhealthy.Set)
+		requireWaiting(unhealthy.Name, "network_unavailable")
+		testutil.SetCheckpoint(t, owner, network, bitcoin.Stream, testutil.HealthyCheckpoint)
+	}
+	testutil.SetCheckpoint(t, owner, network, bitcoin.Stream,
+		`last_successful_scan_at = clock_timestamp() - interval '11 minutes'`)
+	requireWaiting("a scanner no process steps", "network_unavailable")
+	testutil.SetCheckpoint(t, owner, network, bitcoin.Stream,
+		`last_successful_scan_at = clock_timestamp() - interval '9 minutes'`)
+	requireWaiting("a scanner that stepped 9 minutes ago", "treasury_underfunded")
+
+	testutil.MustExec(t, owner, `
+		INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
+		VALUES (?, ?, 1, 0)`, network, "0x"+strings.Repeat("b", 40))
+	requireWaiting("an outside treasury nonce", "treasury_nonce_drift")
+	testutil.MustExec(t, owner, `
+		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
+		VALUES (gen_random_uuid(), ?, ?, 'frozen', 'canonical_chain_reorg')
+		ON CONFLICT (chain_asset_id) DO UPDATE
+		   SET status = 'frozen', status_reason_code = 'canonical_chain_reorg', updated_at = clock_timestamp()`,
+		network, assetID)
+	requireWaiting("a reorg's frozen account", "reorg_in_progress")
+	for range quarantine.Threshold {
+		if err := quarantine.Fail(runtime, quarantine.Item{
+			Lane: quarantine.Payout, ID: payoutID, BlockchainID: network,
+		}, "payout_claim_refused"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireWaiting("a payout its lane set aside", "set_aside")
 }

@@ -189,23 +189,23 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	if done {
 		return err
 	}
-	if *payload.Decimals != description.Decimals {
-		return refuse(w, r, reasonDecimalsMismatch, fmt.Sprintf(
-			"the contract reports %d decimals, the request says %d; the chain's answer is the truth, correct the request",
-			description.Decimals, *payload.Decimals))
-	}
 	if _, done, err := h.identity(w, r, blockchainID, description); done {
 		return err
 	}
 
+	// Admission reads the contract again and refuses the request's decimals unless the chain reports them.
 	// It waits out a scanner tick and runs again after a lock race or a concurrent publication.
 	result, err := ops.AdmitAsset(r.Context(), h.db, ops.AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: description.Standard,
 		Contract: description.Contract, TokenProgram: description.TokenProgram,
-		Decimals: description.Decimals, Coin: coin,
+		Decimals: *payload.Decimals, Describer: h.describers[blockchainID], Coin: coin,
 		Operator: "operator:" + principal.KeyID(), Reason: reason,
 	})
 	switch {
+	case errors.Is(err, ops.ErrDecimalsMismatch):
+		return refuse(w, r, reasonDecimalsMismatch, err.Error())
+	case errors.Is(err, ops.ErrContractUnreadable):
+		return apperr.E(apperr.Unavailable, "the network's node did not answer; try again in a moment", err)
 	case errors.Is(err, ops.ErrUnknownCoin):
 		return apperr.E(apperr.Invalid, err.Error(), nil)
 	case errors.Is(err, provisioning.ErrScannerBusy):

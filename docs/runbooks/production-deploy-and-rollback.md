@@ -10,7 +10,10 @@ so nothing here names one. Every one of those, plus image signature and
 provenance verification, the mainnet canary, the rollback rehearsal and
 two-person approval, is a **human-owned mainnet release gate** in
 `docs/V1-DEFINITION-OF-DONE.md`. Following this runbook produces a running
-mainnet-mode deployment; it does not produce an approved one.
+mainnet-mode deployment; it does not produce an approved one. What the pilot
+needs beyond it (nodes and their flags, the token listings, keys, backups and
+the owner's open decisions) is in
+[mainnet-launch-checklist.md](mainnet-launch-checklist.md).
 
 ## Files
 
@@ -86,9 +89,10 @@ docker compose --env-file /path/to/operator.env -f compose.yml config >/dev/null
 #    migrations directory you mounted is not the one the images were built from.
 ( cd "$FIATLESS_MIGRATIONS_DIR" && sha256sum -c CHECKSUMS.txt )
 
-# 3. Capture restore evidence BEFORE the schema changes (see the backup
-#    runbook). This is the only pre-change state you will be able to compare
-#    against if step 4 goes wrong.
+# 3. Take a backup set BEFORE the schema changes, naming the commit that runs
+#    now (scripts/backup/backup-set.sh; see the backup runbook). Its before.txt
+#    is the only pre-change state you will be able to compare against if step 4
+#    goes wrong.
 
 # 4. Apply the schema change as a job and read its output.
 docker compose --env-file /path/to/operator.env -f compose.yml up migrate
@@ -98,7 +102,12 @@ docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
 ```
 
 `/readyz` is the deployment's acceptance signal, not `/livez`: it answers for
-schema currency and lane availability, not merely for a listening socket.
+schema currency and lane availability, not merely for a listening socket. The
+`api` image's health check calls it, so `docker compose up --wait`, and
+anything else that waits for a healthy container, fails while `/readyz`
+answers `degraded`. One cause is a new environment that dropped a network the
+database scanned before ([A network nothing runs](#a-network-nothing-runs)).
+Read the `/readyz` body: it names the check that failed and the next step.
 
 Upgrading from a release before migration 101
 (`101_a_lag_inside_the_confirmation_depth_is_healthy`), stop every old `api`
@@ -129,9 +138,11 @@ node's capabilities up to 2 minutes), so at boot such a node delays startup by
 about that long for each read it holds, then its network is left out, naming
 the read that timed out, and retried, while the other networks of its chain
 compose without it. A network provisioned before, so that its scanner has a
-checkpoint, is the exception: on every chain but Bitcoin its last read of the
-node is of the block that scanner stopped at, so a node that stops answering
-only there is composed after the 30 seconds, not left out. Its lanes then fail
+checkpoint, is the exception: on every chain but Bitcoin its last block read is
+of the block that scanner stopped at, so a node that stops answering only there
+is composed after the 30 seconds, not left out. Tron then asks the node for its
+`vm.supportConstant` too, so a silent Tron node delays it 30 seconds more and
+its `chains` check names the flag unconfirmed. Its lanes then fail
 every cycle until the node answers, as they would had it stopped while the
 process ran: `LaneFailingEveryCycle` pages, and `ScannerStreamStalled` if it
 stays silent. A whole chain's composition is bounded at 5 minutes. Once an
@@ -156,6 +167,61 @@ refuse. It grants nothing and is reported on every start until you act: find its
 holds the role, deal with them, then open the role under Roles and save it. The
 save retires the description and is audited. Deleting a seeded role under Roles
 needs every grant the next start would give it back.
+
+### A network nothing runs
+
+`/readyz` answers `degraded` when the database holds a scanner checkpoint
+(`chain_sync_checkpoints`) for a network of an active chain family, and this
+process neither runs that network nor reports it as left out. The `chains`
+check names each such network with its `blockchains.id`:
+
+```
+scanned before but not run here, so their deposits are not being watched -- Bitcoin SIGNET (3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3); configure each and restart, or retire it -- see docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs
+```
+
+A network that ran here once leaves a checkpoint. If its settings are later
+lost, the process starts without that network and reports no error. Examples
+are a restore without its secrets, or an environment file without the
+network's mnemonic or node URL. Its deposit addresses are then not watched,
+but customers can still send to them. Once the network runs again, the
+scanner resumes from the checkpoint. Nothing is lost while the node still
+serves those blocks.
+
+Do one of the following for each named network.
+
+1. **Configure it.** Restore the network's settings and restart. The check
+   clears once the process runs the network. If the network still cannot
+   compose, the check instead names it as left out, with the reason.
+2. **Retire it** if the deployment no longer runs this network on purpose.
+   First confirm that nothing still scans it: its checkpoint's
+   `last_successful_scan_at` must have stopped advancing. Then an operator with
+   database access takes the network's chain family out of service. This is
+   the same switch the dynamic-EVM [Undo](adding-an-evm-chain-from-the-console.md#undo)
+   uses:
+
+   ```psql
+   \set ON_ERROR_STOP on
+   \set blockchain_id '<the id /readyz names>'
+   BEGIN;
+   UPDATE chains SET is_active = false, updated_at = CURRENT_TIMESTAMP
+    WHERE is_active AND id = (SELECT chain_id FROM blockchains WHERE id = :'blockchain_id');
+   ```
+
+   Type `COMMIT;` only if psql printed `UPDATE 1`; otherwise type `ROLLBACK;`.
+   `/readyz` stops naming the network on its next answer; no restart is
+   needed. Record the change in your change ticket, because this step writes
+   no `audit_events` row.
+
+   Know what retiring does:
+   - It switches off the whole family. A built-in family holds both its
+     mainnet and its testnet network, although one deployment runs only one
+     of them.
+   - Payouts, sweeping, `/networks` and new deposit addresses skip an
+     inactive family.
+   - The checkpoint stays, and `ScannerStreamStalled` still reads every
+     checkpoint, so silence that alert for the network's `network_id`.
+   - A start that runs the family again sets it active again. A dynamic EVM
+     network stays retired until you set `is_active` back to `true`.
 
 ## Rollback
 
@@ -212,8 +278,8 @@ Before running it:
   intend to reverse and pass that number.
 
 After any schema rollback, capture restore evidence again and diff it against
-the pre-deploy capture. That comparison is the only mechanical statement you
-will get about what the rollback did to money state.
+the pre-deploy set's `before.txt`. That comparison is the only mechanical
+statement you will get about what the rollback did to money state.
 
 ### If a migration failed halfway
 

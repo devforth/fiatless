@@ -56,7 +56,7 @@ func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
 	_ = completed
 
 	var output bytes.Buffer
-	if err := Run(context.Background(), db, &output, []string{"history"}); err != nil {
+	if err := Run(context.Background(), db, nil, &output, []string{"history"}); err != nil {
 		t.Fatalf("history command: %v", err)
 	}
 	if !strings.Contains(output.String(), failed.String()) {

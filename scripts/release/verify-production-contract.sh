@@ -8,7 +8,7 @@
 #   PC1  the migration set is checksum-frozen and the manifest matches disk
 #   PC2  the production images run non-root and declare their own health check
 #   PC3  no test or default credential can reach a production-mode artifact
-#   PC4  every externally supplied secret is an interface, never a value
+#   PC4  every externally supplied secret is an interface, never a value, and none mainnet needs is missing
 #   PC5  mainnet transport admission is declared for ingress and every provider
 #   PC6  migration is a job, rollback is a job, and images arrive as digest inputs
 #   PC7  the restore contract exists and is wired to something that runs it
@@ -42,6 +42,7 @@ ROOT=${FIATLESS_CONTRACT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pw
 
 DEPLOY_DIR=$ROOT/application/deploy
 DOCKERFILE=$DEPLOY_DIR/Dockerfile
+DOCKERIGNORE=$DEPLOY_DIR/Dockerfile.dockerignore
 PROD_DIR=$DEPLOY_DIR/production
 PROD_COMPOSE=$PROD_DIR/compose.yml
 PROD_ENV=$PROD_DIR/production.env.reference
@@ -240,6 +241,24 @@ $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
         fi
     fi
 
+    # An override is layered over the demo stack, so its MODE wins.
+    local stack_file
+    for stack_file in "$DEPLOY_DIR"/local/*.yml; do
+        [[ -f $stack_file ]] || continue
+        if awk '/^[[:space:]]*MODE:/ && !/^[[:space:]]*MODE:[[:space:]]*testnet[[:space:]]*$/ { found = 1 }
+                END { exit !found }' "$stack_file"; then
+            fail PC3 "${stack_file#"$ROOT"/} sets MODE to something other than testnet; layered over the
+     demo stack it would make the test API key that stack ships (withdrawals:write through
+     nile.override.yml) a mainnet credential"
+        fi
+    done
+
+    if ! grep -qxE 'application/deploy/local/?' "$DOCKERIGNORE" 2>/dev/null; then
+        fail PC3 "the image build context does not exclude application/deploy/local, so a COPY could carry
+     the demo stack's compose files, its test API key and its gitignored .env into a production
+     image; list application/deploy/local in ${DOCKERIGNORE#"$ROOT"/}"
+    fi
+
 
     note PC3 "demo credentials are confined to the testnet-fenced stack" "$entered"
 }
@@ -270,6 +289,15 @@ $(printf '%s\n' "$defaulted" | sed 's/^/     /')"
         fail PC4 "the production composition assigns a secret-shaped key a literal value:
 $(printf '%s\n' "$literal_secret" | sed 's/^/     /')"
     fi
+
+    # Mainnet startup refuses to run without these, so the interface must ask for them.
+    local required
+    for required in API_AUTH_KEYS_JSON WEBHOOK_SIGNING_KEY; do
+        if ! grep -qE "^$required=" "$PROD_ENV"; then
+            fail PC4 "the operator interface (${PROD_ENV#"$ROOT"/}) does not declare $required, which a
+     mainnet process refuses to start without"
+        fi
+    done
 
     local line key value
     while IFS= read -r line; do
@@ -584,9 +612,13 @@ self_test() {
         "PC3|a demo secret is pasted into the production composition|sed -i 's|name: fiatless|name: local-development-secret-change-me|' application/deploy/production/compose.yml"
         "PC3|the demo stack is switched to mainnet|sed -i 's/MODE: testnet/MODE: mainnet/' application/deploy/local/compose.yml"
         "PC3|the demo stack ships a first-boot admin password again|sed -i 's|ADMINFORTH_BOOTSTRAP_PASSWORD: \${ADMINFORTH_BOOTSTRAP_PASSWORD:-}|ADMINFORTH_BOOTSTRAP_PASSWORD: hunter2|' application/deploy/local/compose.yml"
+        "PC3|the local test API key reaches the production reference|grep -q '^API_AUTH_KEYS_JSON=\$' application/deploy/production/production.env.reference && sed -i 's|^API_AUTH_KEYS_JSON=\$|API_AUTH_KEYS_JSON=207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d|' application/deploy/production/production.env.reference"
+        "PC3|an override promotes the demo stack to mainnet|grep -q '^    environment:\$' application/deploy/local/nile.override.yml && sed -i '0,/^    environment:\$/s//    environment:\n      MODE: mainnet/' application/deploy/local/nile.override.yml"
+        "PC3|the image build context stops excluding the demo stack|grep -qx 'application/deploy/local' application/deploy/Dockerfile.dockerignore && sed -i '/^application\/deploy\/local\$/d' application/deploy/Dockerfile.dockerignore"
         "PC4|a secret gains a value in the operator interface|sed -i 's/^ADMINFORTH_SECRET=$/ADMINFORTH_SECRET=hunter2/' application/deploy/production/production.env.reference"
         "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-8080}|' application/deploy/production/compose.yml"
         "PC4|a credential is hardcoded into the production composition|sed -i 's|^    restart: unless-stopped\$|    environment:\n      ADMINFORTH_SECRET: hunter2\n      DATABASE_URL: postgres://u:p@prod-db/fiatless\n    restart: unless-stopped|' application/deploy/production/compose.yml"
+        "PC4|the operator interface stops asking for the webhook signing key|grep -q '^WEBHOOK_SIGNING_KEY=\$' application/deploy/production/production.env.reference && sed -i '/^WEBHOOK_SIGNING_KEY=\$/d' application/deploy/production/production.env.reference"
         "PC4|a fixture image reference is replaced by a real-looking one|sed -i 's|^FIATLESS_API_IMAGE=.*|FIATLESS_API_IMAGE=ghcr.io/acme/api@sha256:0000000000000000000000000000000000000000000000000000000000000000|' application/deploy/production/fixture.env"
         "PC5|a node endpoint drops to plaintext|sed -i 's|^ETHEREUM_NODE_URL=https://|ETHEREUM_NODE_URL=http://|' application/deploy/production/production.env.reference"
         "PC5|the database TLS mode is weakened|sed -i 's/^DATABASE_SSLMODE=verify-full/DATABASE_SSLMODE=require/' application/deploy/production/production.env.reference"

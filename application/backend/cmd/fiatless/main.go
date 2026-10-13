@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fiatless/internal/app"
+	"fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/db"
 	"fiatless/internal/ops"
@@ -46,7 +47,7 @@ func main() {
 		if dbErr != nil {
 			log.Fatalf("Failed to connect to the database: %v", dbErr)
 		}
-		if err := ops.Run(ctx, database, os.Stdout, os.Args[1:]); err != nil {
+		if err := ops.Run(ctx, database, chains.TokenReaders(cfg.Mode), os.Stdout, os.Args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return
 			}

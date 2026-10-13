@@ -21,7 +21,7 @@ func listedUSDT(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 	blockchainID, coinCode := tronNetwork(t, db)
 	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
 	})
 	if err != nil {
@@ -142,7 +142,7 @@ func TestSetSweepPolicyRefusesAnAssetNobodyHasActivated(t *testing.T) {
 	blockchainID, coinCode := tronNetwork(t, db)
 	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "admitted, not yet verified",
 	})
 	if err != nil {

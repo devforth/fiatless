@@ -233,7 +233,7 @@ curl -sS "$FIATLESS_URL/api/v1/withdrawals/$WITHDRAWAL_ID" \
   "fee_policy": "normal",
   "status": "queued",
   "last_settled_status": "queued",
-  "waiting_reason": null,
+  "waiting_reason": "network_unavailable",
   "chain_transaction_id": null,
   "tx_hash": null,
   "transaction": null,

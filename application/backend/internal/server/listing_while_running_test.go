@@ -535,7 +535,8 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	// The listing, as the CLI runs it on a live deployment.
 	admitted, err := ops.AdmitAsset(ctx, db, ops.AdmitAssetRequest{
 		BlockchainID: network, Standard: models.AssetStandardEVMERC20, Contract: listingUSDC, Decimals: 18,
-		Coin: "usdc", Operator: "listing@example.com", Reason: "the pilot lists BSC USDC",
+		Describer: testutil.TokenContract{Decimals: 18}, Coin: "usdc",
+		Operator: "listing@example.com", Reason: "the pilot lists BSC USDC",
 	})
 	if err != nil {
 		t.Fatalf("admit BSC USDC: %v", err)

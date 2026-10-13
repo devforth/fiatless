@@ -59,7 +59,7 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 
 	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
 	})
 	if err != nil {
@@ -141,7 +141,7 @@ func TestAdmittingAQuarantinedAssetAgainLeavesItQuarantined(t *testing.T) {
 	ctx := context.Background()
 	request := AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
 	}
 	admitted, err := AdmitAsset(ctx, db, request)
@@ -178,7 +178,7 @@ func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
 	ctx := context.Background()
 	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
 	})
 	if err != nil {
@@ -227,7 +227,7 @@ func TestEnableRefusesWithoutAVerifiableChain(t *testing.T) {
 
 	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
 	})
 	if err != nil {
@@ -257,7 +257,7 @@ func TestAdmitRefusesAnUnsupportedStandard(t *testing.T) {
 
 	_, err := AdmitAsset(context.Background(), db, AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC10,
-		Contract: usdtNile, Decimals: 6, Coin: coinCode,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
 		Operator: "listing@example.com", Reason: "TRC-10",
 	})
 	if err == nil || !strings.Contains(err.Error(), "unsupported asset standard") {
@@ -353,7 +353,7 @@ func TestAdmitWritesTheLegacyTokenRow(t *testing.T) {
 	ctx := context.Background()
 	request := AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coin.Code,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coin.Code,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
 	}
 	if _, err := AdmitAsset(ctx, db, request); err != nil {
@@ -426,7 +426,7 @@ func TestAdmitSurvivesALegacyTokenRowFailure(t *testing.T) {
 
 	result, err := AdmitAsset(context.Background(), db, AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
-		Contract: usdtNile, Decimals: 6, Coin: coin.Code,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coin.Code,
 		Operator: "listing@example.com", Reason: "merchant requested USDT",
 	})
 	if err == nil || !strings.Contains(err.Error(), "asset admitted as revision 2 but the legacy token row failed") {

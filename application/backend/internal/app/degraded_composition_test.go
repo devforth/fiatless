@@ -173,6 +173,23 @@ func TestAChainThatCannotInitializeLeavesOnlyItselfOut(t *testing.T) {
 	}
 }
 
+// Dropped before its mode applies, a chain whose configuration does not read still claims this mode's network.
+func TestAnUnreadableChainClaimsTheNetworkOfTheProcessMode(t *testing.T) {
+	t.Setenv("BITCOIN_RPS", "fast")
+	var bitcoin chains.Chain
+	for _, chain := range chains.All() {
+		if chain.Name() == "Bitcoin" {
+			bitcoin = chain
+		}
+	}
+	_, failures, err := composeChains(context.Background(), chains.Deps{Mode: config.ModeMainnet}, []chains.Chain{bitcoin})
+	want := []uuid.UUID{constants.GetBitcoinBlockchainID(models.BitcoinMainnet)}
+	if err != nil || len(failures) != 1 || !strings.Contains(failures[0].Err.Error(), "read configuration") ||
+		!slices.Equal(failures[0].Networks, want) {
+		t.Fatalf("failures %v (error %v), want Bitcoin's read failure claiming %s", failures, err, want)
+	}
+}
+
 // The catalog only names dynamic networks' secrets: unreadable, it takes them out and nothing else.
 func TestAnUnreadableProfileCatalogLeavesOutOnlyTheDynamicNetworks(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))

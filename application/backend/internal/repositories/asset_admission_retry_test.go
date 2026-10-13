@@ -33,7 +33,7 @@ func (f admissionFixture) coinCode(t *testing.T) string {
 }
 
 func (f admissionFixture) cliAdmit(db *gorm.DB, output *strings.Builder, contract, coin string) error {
-	return ops.Run(context.Background(), db, output, []string{"admit-asset",
+	return ops.Run(context.Background(), db, testutil.TokenContract{Decimals: 6}.Readers, output, []string{"admit-asset",
 		"-chain", f.blockchainID.String(), "-standard", "evm_erc20", "-contract", contract, "-decimals", "6",
 		"-coin", coin, "-operator", "operator:test", "-reason", "listing test"})
 }

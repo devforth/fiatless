@@ -99,7 +99,7 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 		NativeDecimals: NativeDecimals, Stream: tron.Stream, Provider: provider,
 		Source: source,
 		VerifyIdentity: func(ctx context.Context) error {
-			return verifyGenesis(ctx, rpc, network.Reference)
+			return VerifyGenesis(ctx, rpc, network.Reference)
 		},
 		LoadAssets: func(ctx context.Context) (chainruntime.Assets[tron.Observation], error) {
 			return loadAssets(ctx, db, source, network, config)
@@ -160,7 +160,7 @@ func composeHistory(
 	})
 }
 
-func verifyGenesis(ctx context.Context, rpc tron.RPC, reference string) error {
+func VerifyGenesis(ctx context.Context, rpc tron.RPC, reference string) error {
 	block, err := rpc.GetBlockByNum(ctx, 0)
 	if err != nil {
 		return fmt.Errorf("read Tron genesis block: %w", err)

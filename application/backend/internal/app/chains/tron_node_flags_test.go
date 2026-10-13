@@ -1,0 +1,84 @@
+package chains
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	tronruntime "fiatless/internal/chainsync/tron/runtime"
+	"fiatless/internal/config"
+	"fiatless/internal/constants"
+	"fiatless/internal/models"
+	"fiatless/internal/testutil"
+)
+
+// java-tron answers no constant call without vm.supportConstant: every fee estimate and token read fails.
+func TestATronNodeWithoutConstantCallsIsRefusedOnMainnetAndNamedOnTestnet(t *testing.T) {
+	unanswered := grpc.UnaryInterceptor(func(
+		ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler,
+	) (any, error) {
+		if strings.HasSuffix(info.FullMethod, "/GetNodeInfo") {
+			return nil, status.Error(codes.Unimplemented, "not served by this proxy")
+		}
+		return handler(ctx, request)
+	})
+	const off, unconfirmed = "runs with vm.supportConstant = false", "vm.supportConstant is unconfirmed"
+	for name, node := range map[string]struct {
+		start   func(t *testing.T, reference string) string
+		refused string
+		gap     string
+	}{
+		"supportConstant on": {start: func(t *testing.T, reference string) string {
+			return startTronNode(t, reference, false)
+		}},
+		"supportConstant off": {start: func(t *testing.T, reference string) string {
+			return startTronNode(t, reference, true)
+		}, refused: off, gap: off},
+		// What cannot be read is named, never refused: a node silent at startup must still compose.
+		"GetNodeInfo unanswered": {start: func(t *testing.T, reference string) string {
+			return startTronNode(t, reference, false, unanswered)
+		}, gap: unconfirmed},
+	} {
+		t.Run(name+" on mainnet", func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			chain := loadTronChain(t, db, node.start(t, tronruntime.MainnetReference),
+				map[string]string{"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25"}, config.ModeMainnet)
+			t.Cleanup(func() { _ = chain.Close() })
+			seedSignerBinding(t, db, constants.GetTronBlockchainID(models.TronMainnet), chain)
+			err := chain.Provision(context.Background())
+			if node.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), node.refused) {
+					t.Fatalf("mainnet Provision = %v, want a refusal naming %q", err, node.refused)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("mainnet Provision = %v, want Tron composed", err)
+			}
+			requireGaps(t, chain, node.gap)
+		})
+		t.Run(name+" on testnet", func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			chain, err := provisionTronChain(t, db, node.start(t, tronruntime.NileReference), nil)
+			if err != nil {
+				t.Fatalf("testnet must compose over any node and name the gap: %v", err)
+			}
+			t.Cleanup(func() { _ = chain.Close() })
+			requireGaps(t, chain, node.gap)
+		})
+	}
+}
+
+func requireGaps(t *testing.T, chain *tronChain, want string) {
+	t.Helper()
+	gaps := strings.Join(CoverageGapReporter(chain).CoverageGaps(), "; ")
+	if (want == "") != (gaps == "") || !strings.Contains(gaps, want) {
+		t.Fatalf("coverage gaps = %q, want %q", gaps, want)
+	}
+}

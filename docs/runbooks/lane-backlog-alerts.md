@@ -160,8 +160,11 @@ is not a rollout.
 
 1. `GET /readyz` on that replica. The body names the check that decided; follow
    **Before anything else**.
-2. A `chains` failure (a network left out at startup) stays until a restart:
-   fix the cause and restart.
+2. A `chains` failure names a network left out at startup, or a network the
+   database scanned before that this replica does not run (`scanned before but
+   not run here`). It stays until you act: fix the cause and restart, or
+   retire a network the deployment no longer runs
+   ([production-deploy-and-rollback.md](production-deploy-and-rollback.md#a-network-nothing-runs)).
 3. A `tasks` failure clears by itself once the lane is healthy again; its
    reason is in `task_health.last_error`.
 
@@ -202,8 +205,9 @@ SELECT task_name, state, consecutive_failures,
    (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
    block it stopped on. **LaneFailingEveryCycle** pages for the same lane.
 3. If the lane's heartbeat is old or its row is missing, no replica runs it:
-   check `/readyz` (its `chains` check names a network left out at startup) and
-   **LaneHeartbeatMissing**.
+   check `/readyz` (its `chains` check names a network left out at startup, or
+   one nothing runs) and **LaneHeartbeatMissing**. A retired network's
+   checkpoint keeps aging, so silence this alert for its `network_id`.
 
 A node that serves a frozen head is the one stall this alert cannot see: each
 step at that head succeeds. See the end of **ScannerBehindHead**.
@@ -1083,20 +1087,25 @@ the node's pool, or the provider answered a wrong pending count.
 `fiatless_evm_treasury_nonce_drift{network_id}` is that pending nonce. A payout
 signed above it could sit over a nonce nothing ever fills, and its live nonce
 would stop every payout on the network, so the network's payouts wait,
-unclaimed: no attempt is spent, `last_error` says `treasury_nonce_drift`, and
-other networks go on. The payout lane refreshes the reading on every cycle while
+unclaimed: no attempt is spent, `last_error` and the API's `waiting_reason` say
+`treasury_nonce_drift`, and other networks go on. The payout lane refreshes the reading on every cycle while
 payouts wait, and the series goes once the reading is 15 minutes old.
 
 It ends without you, on a node that keeps state at the confirmed block (a full
-node does). Once the outside transaction is mined and confirmed, the lane reads
-the treasury's nonce at the block the confirmation policy calls confirmed and
-keeps the node's answer in `evm_nonce_consumption_proofs`; once that block has
-sunk below the deepest reorg the scanner follows (see
-**OutboundReconciliationNeedsAnOperator**) while still canonical, the next
-payout adopts the nonce and is signed above it. That is about
-`EVM_MAX_REORG_DEPTH` + 1 blocks after the transaction mines: about 26 minutes
-on Ethereum, about a minute on BSC. A rewind that orphans that block makes the
-lane read the nonce again at the new confirmed block. If the node drops the
+node does). Once the outside transaction is mined, the lane reads the
+treasury's nonce at the newest block below the deepest reorg the scanner
+follows (see **OutboundReconciliationNeedsAnOperator**). A node that keeps
+state that deep (an archive node) answers there and the payout adopts the nonce
+at once: it waits until the transaction is `EVM_MAX_REORG_DEPTH` + 1 blocks
+deep (about 26 minutes on Ethereum, about a minute on BSC), and not at all for
+an older one. A node without that state is asked at the block the confirmation
+policy calls confirmed instead; its answer is kept in
+`evm_nonce_consumption_proofs` and adopted once that block has sunk below that
+depth while still canonical. The lane reads only while payouts wait, so on such
+a node the first payout after an older outside transaction waits about
+`EVM_MAX_REORG_DEPTH` blocks less the confirmation count (about 23 minutes on
+Ethereum), and this alert fires for it. A rewind that orphans that block makes
+the lane read the nonce again. If the node drops the
 transaction (pools evict an unmined one within hours) or the provider answers
 correctly again, the payout is signed at the gateway's own next nonce. A node
 that cannot answer at the confirmed block keeps the network held and the series
@@ -1890,7 +1899,9 @@ SELECT count(*), min(occurred_at)
 
 If the webhook delivery lane is not scheduled at all — it is off when no
 signing key is configured, rather than sending unsigned callbacks — this alert
-will never clear on its own.
+will never clear on its own. Only testnet runs that way, and its start log says
+`webhook delivery is off`; mainnet refuses to start without
+`WEBHOOK_SIGNING_KEY`.
 
 ### WebhookDeliveriesFailing
 

@@ -321,6 +321,9 @@ func TestStoreClaimsRefuseActiveSweepSignerLane(t *testing.T) {
 				t.Fatalf("claim over active sweep lane = execution:%#v err:%v", execution, err)
 			}
 			assertQueuedUnclaimed(t, fixture.db, fixture.withdrawalIDs[0])
+			if reason := apiWaitingReason(t, fixture.db, fixture.blockchainID, fixture.withdrawalIDs[0]); reason != "treasury_busy" {
+				t.Fatalf("the payout behind a sweep's top-up waits for %q, want treasury_busy", reason)
+			}
 		})
 	}
 }

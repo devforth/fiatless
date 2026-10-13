@@ -254,7 +254,7 @@ func operatorEnableUnpolicedEVMToken(
 	}
 	admitted, err := ops.AdmitAsset(context.Background(), db, ops.AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandardEVMERC20,
-		Contract: contract, Decimals: 6, Coin: native.CoinID.String(),
+		Contract: contract, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: native.CoinID.String(),
 		Operator: "listing@example.com", Reason: "merchant requested this token",
 	})
 	if err != nil {

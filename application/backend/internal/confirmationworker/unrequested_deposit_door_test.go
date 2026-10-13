@@ -28,7 +28,7 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 				var out strings.Builder
 				var err error
 				testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-					err = ops.Run(t.Context(), runtime, &out, args)
+					err = ops.Run(t.Context(), runtime, nil, &out, args)
 				})
 				return out.String(), err
 			}
@@ -90,7 +90,7 @@ func TestATronTokenArrivalWithDepositsOffIsAcceptedOnceTheDepositDoorTurnsThemOn
 
 	var out strings.Builder
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = ops.Run(t.Context(), runtime, &out, []string{"enable-asset-deposit", "-asset", f.token.String(),
+		err = ops.Run(t.Context(), runtime, nil, &out, []string{"enable-asset-deposit", "-asset", f.token.String(),
 			"-operator", "operator:alice", "-reason", "the merchant takes USDT"})
 	})
 	if err != nil || !strings.HasPrefix(out.String(), "turned deposits on for asset "+f.token.String()) {

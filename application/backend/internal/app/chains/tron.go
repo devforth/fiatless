@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/chainsync/scan"
 	tronsync "fiatless/internal/chainsync/tron"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/config"
@@ -31,6 +32,7 @@ import (
 	"fiatless/internal/wallets/tron"
 	tron_client "fiatless/pkg/blockchains/tron/client"
 	tron_grpc "fiatless/pkg/blockchains/tron/client/grpc"
+	tronapi "fiatless/pkg/proto/tron/api"
 	"fiatless/pkg/services/tronscan"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
@@ -81,6 +83,9 @@ type tronChain struct {
 	sweepAssetKeys []string
 
 	assetRevision int64
+
+	// Named on /readyz: a node flag left unconfirmed, or on testnet one the node lacks.
+	nodeGaps []string
 }
 
 func (c *tronChain) Name() string { return "Tron" }
@@ -180,6 +185,9 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}
 	if err := bundle.Provision(ctx); err != nil {
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
+	}
+	if err := c.checkNodeFlags(ctx); err != nil {
+		return err
 	}
 
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
@@ -535,11 +543,55 @@ func (c *tronChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 	}
 }
 
+// Only vm.supportConstant is readable (GetNodeInfo); vm.saveInternalTx is not, so the runbook states it.
+func (c *tronChain) checkNodeFlags(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
+	defer cancel()
+	c.nodeGaps = nil
+	info, err := c.grpcClient.GetNodeInfo(ctx, &tronapi.EmptyMessage{})
+	if err != nil {
+		// Unconfirmed is named, not refused: a restart still composes on a node silent at its last read.
+		applog.L().Warn("the Tron node did not answer GetNodeInfo", "error", err)
+		c.nodeGaps = []string{"the Tron node at TRON_NODE_ADDRESS did not answer GetNodeInfo at startup, so its " +
+			"vm.supportConstant is unconfirmed; point TRON_NODE_ADDRESS at a java-tron node that answers it"}
+		return nil
+	}
+	if info.GetConfigNodeInfo().GetSupportConstant() {
+		return nil
+	}
+	missing := "the Tron node at TRON_NODE_ADDRESS runs with vm.supportConstant = false, so it answers no " +
+		"constant call and payout and sweep fee estimates and token reads fail; set it to true and restart the node"
+	if c.cfg.Mode == config.ModeMainnet {
+		return errors.New(missing)
+	}
+	c.nodeGaps = []string{missing}
+	return nil
+}
+
+func (c *tronChain) CoverageGaps() []string { return c.nodeGaps }
+
+func (c *tronChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta.Describer, func(), error) {
+	if err := tronTransportGate(c.cfg.Mode, c.nodeAddress(), c.cfg.NodeTLS, c.cfg.NodeAPIKey); err != nil {
+		return nil, nil, err
+	}
+	client, err := tron_grpc.NewTronClient(c.nodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create tron grpc client: %w", err)
+	}
+	if err := tronruntime.VerifyGenesis(ctx, tronsync.NewNodeRPC(client), c.canonicalReference()); err != nil {
+		_ = client.Close()
+		return nil, nil, fmt.Errorf("verify the Tron node at TRON_NODE_ADDRESS: %w", err)
+	}
+	return trontokenmeta.NewTRC20Describer(client.GetRawClient()), func() { _ = client.Close() }, nil
+}
+
 var (
 	_ ActivationHookProvider        = (*tronChain)(nil)
 	_ PublicAssetCapabilityProvider = (*tronChain)(nil)
 	_ SweepSessionOpenerProvider    = (*tronChain)(nil)
 	_ TokenDescriberProvider        = (*tronChain)(nil)
+	_ tokenReaderOpener             = (*tronChain)(nil)
+	_ CoverageGapReporter           = (*tronChain)(nil)
 )
 
 // Tron's solidification depth: shallower blocks can still be forked away. A floor, not a default.

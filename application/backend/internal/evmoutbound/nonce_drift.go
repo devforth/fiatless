@@ -42,15 +42,22 @@ type treasuryNonceState struct {
 	BlockID       *uuid.UUID `gorm:"column:block_id"`
 	BlockPosition *int64     `gorm:"column:block_position"`
 	BlockHash     *string    `gorm:"column:block_hash"`
+	// The newest block below the followed reorg depth, where only a node with deeper state answers.
+	SunkID       *uuid.UUID `gorm:"column:sunk_id"`
+	SunkPosition *int64     `gorm:"column:sunk_position"`
+	SunkHash     *string    `gorm:"column:sunk_hash"`
 }
 
-// Each network's treasury, the gateway's next nonce for it (0 before its first), and its confirmed block.
-func (s *Store) treasuryNonceStates(ctx context.Context, networkIDs []uuid.UUID) ([]treasuryNonceState, error) {
+// Each network's treasury, the gateway's next nonce for it (0 before its first), and its confirmed and sunk blocks.
+func (s *Store) treasuryNonceStates(
+	ctx context.Context, networkIDs []uuid.UUID, reorgDepth uint64,
+) ([]treasuryNonceState, error) {
 	var states []treasuryNonceState
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT network.id AS blockchain_id, lower(signer.main_address) AS treasury,
 		       COALESCE(state.next_nonce, 0)::text AS cursor,
-		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash
+		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
+		       sunk.id AS sunk_id, sunk.position AS sunk_position, sunk.block_hash AS sunk_hash
 		  FROM blockchains AS network
 		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = network.id
 		  LEFT JOIN evm_account_nonce_states AS state
@@ -58,8 +65,11 @@ func (s *Store) treasuryNonceStates(ctx context.Context, networkIDs []uuid.UUID)
 		  LEFT JOIN chain_blocks AS confirmed
 		    ON confirmed.blockchain_id = network.id AND confirmed.status = 'canonical'
 		   AND confirmed.position = evm_confirmed_position(network.id)
+		  LEFT JOIN chain_blocks AS sunk
+		    ON sunk.blockchain_id = network.id AND sunk.status = 'canonical'
+		   AND sunk.position = evm_nonce_proof_position(network.id, ?::bigint)
 		 WHERE network.id IN ?
-		 ORDER BY network.id`, networkIDs).Scan(&states).Error; err != nil {
+		 ORDER BY network.id`, int64(reorgDepth), networkIDs).Scan(&states).Error; err != nil {
 		return nil, fmt.Errorf("read the EVM treasury nonce cursors: %w", err)
 	}
 	return states, nil
@@ -138,15 +148,16 @@ func (s *Store) clearNonceDrift(ctx context.Context, state treasuryNonceState) e
 }
 
 // Before the claim: a pending nonce above the cursor holds the network back, since signing above it could leave a gap
-// no lane fills, until an answer read at the confirmed block reaches it and that block sinks below the followed reorg
-// depth. Held, unread or unproven, the network claims nothing this tick and its drift row names why.
+// no lane fills, until an answer read below the followed reorg depth reaches it: at once where the node keeps that
+// state, else once an answer read at the confirmed block has sunk there. Held, unread or unproven, the network claims
+// nothing this tick and its drift row names why.
 func (w *Worker) readTreasuryNonces(ctx context.Context, reading treasuryReading) (map[uuid.UUID]treasuryNonce, error) {
 	networkIDs, _ := reading.ids()
 	nonces := make(map[uuid.UUID]treasuryNonce, len(networkIDs))
 	if len(networkIDs) == 0 {
 		return nonces, nil
 	}
-	states, err := w.store.treasuryNonceStates(ctx, networkIDs)
+	states, err := w.store.treasuryNonceStates(ctx, networkIDs, w.reorgDepth)
 	if err != nil {
 		for _, networkID := range networkIDs {
 			reading.drop(networkID)
@@ -204,6 +215,20 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	case recorded != nil:
 		// Read already: it waits to sink.
 		return nonce, true, nil
+	}
+	if state.SunkID != nil && state.SunkPosition != nil && state.SunkHash != nil && common.IsHexHash(*state.SunkHash) {
+		// Half the read's time at most, so a node slow to refuse state it lacks leaves the confirmed block its turn.
+		sunkContext, cancelSunk := context.WithTimeout(readContext, w.observationTimeout/2)
+		account, err := NonceAtCanonicalBlock(sunkContext, network.Node, treasury, common.HexToHash(*state.SunkHash))
+		cancelSunk()
+		// Counts at once; preparation keeps it as the proof. A node without that state answers at the confirmed block.
+		if err == nil && account >= pending {
+			nonce.spent = &AccountNonceAt{
+				BlockID: *state.SunkID, BlockPosition: *state.SunkPosition, BlockHash: *state.SunkHash,
+				ReorgDepth: w.reorgDepth, Nonce: account,
+			}
+			return nonce, false, nil
+		}
 	}
 	if state.BlockID == nil || state.BlockPosition == nil || state.BlockHash == nil ||
 		!common.IsHexHash(*state.BlockHash) {

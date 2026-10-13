@@ -101,6 +101,7 @@ func newHungTronNode(t *testing.T) *hungTronNode {
 type tronReplicas struct {
 	db         *gorm.DB
 	node       *hungTronNode
+	network    uuid.UUID
 	live       string
 	ageSeries  string
 	schedulers []gocron.Scheduler
@@ -123,7 +124,7 @@ func startTronReplicas(t *testing.T, replicas int, hang bool) *tronReplicas {
 		}
 	}
 	r := &tronReplicas{
-		db: openRuntimeDatabase(t, ownerDB), node: newHungTronNode(t),
+		db: openRuntimeDatabase(t, ownerDB), node: newHungTronNode(t), network: blockchainID,
 		live: "canonical-tron-live-" + blockchainID.String(),
 		ageSeries: fmt.Sprintf(`fiatless_chain_sync_checkpoint_age_seconds{network_id="%s",stream="%s"}`,
 			blockchainID, tron.Stream),
@@ -204,7 +205,7 @@ type scannerAlertInputs struct {
 
 func (r *tronReplicas) sample(t *testing.T) scannerAlertInputs {
 	t.Helper()
-	probe := &readinessProbe{db: r.db, scheduler: r.schedulers[0]}
+	probe := &readinessProbe{db: r.db, scheduler: r.schedulers[0], networks: []uuid.UUID{r.network}}
 	rendered, err := newMetricsCollector(r.db, r.schedulers[0], probe.report).render(context.Background())
 	if err != nil {
 		t.Fatalf("scrape: %v", err)

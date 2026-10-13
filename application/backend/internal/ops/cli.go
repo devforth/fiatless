@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/models"
+	"fiatless/internal/tokenmeta"
 )
 
 const Usage = `fiatless <command> [flags]
@@ -95,12 +96,16 @@ Operator actions (each records an audit_events row):
                -reason <text>       what was checked, and why
 
   admit-asset  Publish an allowlist revision containing a token. The token is
-               admitted INERT: decodable, but nothing may move it yet.
+               admitted INERT: decodable, but nothing may move it yet. It
+               reads the contract through the network's configured node and
+               refuses, listing nothing, when it cannot or when the contract
+               reports other decimals.
                -chain <uuid>        blockchain id
                -standard <name>     evm_erc20 | tron_trc20 | solana_spl
                -contract <address>  contract address, or Solana mint
                -token-program <id>  Solana token program id
-               -decimals <n>        the token's own decimals
+               -decimals <n>        the token's own decimals, as its contract
+                                    reports them
                -coin <code|uuid>    the ledger coin it settles as
                -operator <name>     who is accountable
                -reason <text>       why this token is being listed
@@ -151,8 +156,11 @@ withdrawing one means editing that variable and restarting. The API limits no
 request rate of its own: put any limit in front of it.
 `
 
+// Opens a reader of a network's token contracts over its configured node; release closes the connection.
+type TokenReaders func(ctx context.Context, blockchainID uuid.UUID) (reader tokenmeta.Describer, release func(), err error)
+
 // Returns flag.ErrHelp for a usage request, so main can exit 0.
-func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
 	if len(args) == 0 {
 		fmt.Fprint(output, Usage)
 		return flag.ErrHelp
@@ -176,7 +184,7 @@ func Run(ctx context.Context, db *gorm.DB, output io.Writer, args []string) erro
 	case "resolve-arrival":
 		return runResolveArrival(ctx, db, output, args[1:])
 	case "admit-asset":
-		return runAdmitAsset(ctx, db, output, args[1:])
+		return runAdmitAsset(ctx, db, readers, output, args[1:])
 	case "enable-asset":
 		return runEnableAsset(ctx, db, output, args[1:])
 	case "enable-asset-deposit":
@@ -471,14 +479,14 @@ merchant transaction.confirmed for each payment; the next sweep session takes it
 	return nil
 }
 
-func runAdmitAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+func runAdmitAsset(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("admit-asset", flag.ContinueOnError)
 	set.SetOutput(output)
 	chain := set.String("chain", "", "blockchain id")
 	standard := set.String("standard", "", "evm_erc20 | tron_trc20 | solana_spl")
 	contract := set.String("contract", "", "contract address, or Solana mint")
 	tokenProgram := set.String("token-program", "", "Solana token program id")
-	decimals := set.Int("decimals", -1, "the token's own decimals")
+	decimals := set.Int("decimals", -1, "the token's own decimals, as its contract reports them")
 	coin := set.String("coin", "", "ledger coin code or uuid")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why this token is being listed")
@@ -492,12 +500,25 @@ func runAdmitAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []st
 	if *decimals < 0 {
 		return errors.New("-decimals is required and must not be negative")
 	}
+	// Before any node is dialled, so a malformed request is refused as it always was.
+	if _, err := AssetIdentity(models.AssetStandard(*standard), *contract, *tokenProgram); err != nil {
+		return err
+	}
 
-	result, err := AdmitAsset(ctx, db, AdmitAssetRequest{
+	request := AdmitAssetRequest{
 		BlockchainID: blockchainID, Standard: models.AssetStandard(*standard),
 		Contract: *contract, TokenProgram: *tokenProgram, Decimals: *decimals,
 		Coin: *coin, Operator: *operator, Reason: *reason,
-	})
+	}
+	if readers != nil {
+		reader, release, err := readers(ctx, blockchainID)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrContractUnreadable, err)
+		}
+		defer release()
+		request.Describer = reader
+	}
+	result, err := AdmitAsset(ctx, db, request)
 	if err != nil {
 		return err
 	}

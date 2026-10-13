@@ -461,12 +461,21 @@ func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 	}
 }
 
+func (c *solanaChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta.Describer, func(), error) {
+	node := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
+	if err := solanaruntime.VerifyGenesis(ctx, node, c.canonicalReference()); err != nil {
+		return nil, nil, fmt.Errorf("verify the Solana node at SOLANA_NODE_URL: %w", err)
+	}
+	return solanatokenmeta.NewSPLDescriber(node), func() {}, nil
+}
+
 var (
 	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
 	_ ActivationHookProvider        = (*solanaChain)(nil)
 	_ SweepSessionOpenerProvider    = (*solanaChain)(nil)
 	_ LiveRevisionProvider          = (*solanaChain)(nil)
 	_ TokenDescriberProvider        = (*solanaChain)(nil)
+	_ tokenReaderOpener             = (*solanaChain)(nil)
 )
 
 // Keys are ed25519 but the path is BIP-44 shaped, and "bip44" is what the binding records.

@@ -16,14 +16,18 @@ import (
 	"fiatless/internal/testutil"
 )
 
-type gapChain struct{ gaps []string }
+// A composed chain: the networks it runs and what it cannot credit.
+type stubChain struct {
+	networks []uuid.UUID
+	gaps     []string
+}
 
-func (gapChain) Name() string                       { return "Gap chain" }
-func (gapChain) Config() any                        { return nil }
-func (gapChain) ApplyProcessMode(config.Mode) error { return nil }
-func (gapChain) BlockchainIDs() []uuid.UUID         { return nil }
-func (gapChain) Init(chains.Deps) (bool, error)     { return true, nil }
-func (c gapChain) CoverageGaps() []string           { return c.gaps }
+func (stubChain) Name() string                       { return "Stub chain" }
+func (stubChain) Config() any                        { return nil }
+func (stubChain) ApplyProcessMode(config.Mode) error { return nil }
+func (c stubChain) BlockchainIDs() []uuid.UUID       { return c.networks }
+func (stubChain) Init(chains.Deps) (bool, error)     { return true, nil }
+func (c stubChain) CoverageGaps() []string           { return c.gaps }
 
 func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 	cleanup, err := testutil.StartSharedPostgres()
@@ -41,7 +45,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 				UPDATE chain_sync_checkpoints
 				   SET halted_at = NULL, halt_reason = NULL, last_error = ?
 				 WHERE blockchain_id = ?`, reason, blockchainID)
-			router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB))
+			router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB), blockchainID)
 
 			report, code := getReadiness(t, router)
 			if code != http.StatusOK || report.Status != readinessReady {
@@ -61,7 +65,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 		const gap = "network eip155:97 answers neither debug_traceBlockByNumber nor trace_block"
 		a := &app.App{
 			Repositories: repositories.NewRepositories(runtimeDB), Scheduler: scheduler,
-			Chains: []chains.Chain{gapChain{gaps: []string{gap}}},
+			Chains: []chains.Chain{stubChain{gaps: []string{gap}}},
 		}
 		router := routes.NewRouter()
 		registerHealthRoutes(router, newReadinessProbe(a))

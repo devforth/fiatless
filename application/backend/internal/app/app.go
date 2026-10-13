@@ -52,6 +52,8 @@ type App struct {
 type ChainFailure struct {
 	Chain string
 	Err   error
+	// The networks it leaves unwatched; readiness names any other scanned network nothing here runs.
+	Networks []uuid.UUID
 }
 
 func New(ctx context.Context, cfg *config.Config) (*App, error) {
@@ -69,6 +71,12 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		cfg.DynamicEVM.AllowPrivateRPC,
 	)
 	applog.Init(cfg.Mode != config.ModeMainnet, slog.LevelInfo)
+	// Mainnet refuses to start without the key (config.WebhookConfig.Validate).
+	if !cfg.Webhooks.Enabled() {
+		applog.L().Warn("webhook delivery is off: WEBHOOK_SIGNING_KEY is empty, so no webhook is sent and " +
+			"registering an endpoint answers 503 webhooks_unavailable; events wait in outbox_events until " +
+			"the key is set and the process restarts")
+	}
 
 	database, err := db.Connect(ctx, cfg.Database.ConnectionString())
 	if err != nil {
@@ -158,7 +166,9 @@ func composeChains(
 ) ([]chains.Chain, []ChainFailure, error) {
 	var failures []ChainFailure
 	drop := func(chain chains.Chain, err error) {
-		failures = append(failures, leaveOut(chain.Name(), err))
+		failure := leaveOut(chain.Name(), err)
+		failure.Networks = chainNetworks(chain, deps.Mode)
+		failures = append(failures, failure)
 		closeChain(chain)
 	}
 	readable := make([]chains.Chain, 0, len(configured))
@@ -201,11 +211,28 @@ func composeChains(
 	for _, chain := range configured {
 		if reporter, ok := chain.(chains.NetworkFailureReporter); ok {
 			for _, err := range reporter.NetworkFailures() {
-				failures = append(failures, ChainFailure{Chain: chain.Name(), Err: err})
+				failure := ChainFailure{Chain: chain.Name(), Err: err}
+				var leftOut *chains.NetworkLeftOut
+				if errors.As(err, &leftOut) {
+					failure.Networks = []uuid.UUID{leftOut.Network}
+				}
+				failures = append(failures, failure)
 			}
 		}
 	}
 	return composed, failures, nil
+}
+
+// Every network a dropped chain would run in this mode; a configuration it could not read left the mode unapplied.
+func chainNetworks(chain chains.Chain, mode config.Mode) []uuid.UUID {
+	if chain.ApplyProcessMode(mode) != nil {
+		return nil
+	}
+	networks := chain.BlockchainIDs()
+	if provider, ok := chain.(chains.RuntimeNetworkProvider); ok {
+		networks = append(networks, provider.RuntimeBlockchainIDs()...)
+	}
+	return networks
 }
 
 // A retry builds new clients every attempt, so a chain nothing runs keeps none open.

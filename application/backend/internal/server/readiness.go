@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	schemahead "fiatless"
@@ -83,6 +84,8 @@ type readinessProbe struct {
 	db        *gorm.DB
 	scheduler gocron.Scheduler
 	lanes     []string
+	// The networks this process runs.
+	networks []uuid.UUID
 	// Failed chains are absent from a.Chains, which looks like never configured; carried here so it is not silent.
 	leftOut func() app.Waiting
 	// Asked on every request: a node's missing trace method can be learned at run time.
@@ -104,6 +107,7 @@ func newReadinessProbe(a *app.App) readinessCheck {
 			}
 		}
 		sort.Strings(probe.lanes)
+		probe.networks = chains.EnabledBlockchainIDs(a.Chains)
 		probe.leftOut = a.LeftOut
 	}
 	return probe.report
@@ -126,7 +130,7 @@ func (p *readinessProbe) report(ctx context.Context) readinessReport {
 	}
 	report.Checks = append(report.Checks,
 		p.checkSchema(ctx),
-		p.checkChains(),
+		p.checkChains(ctx),
 		p.checkTasks(ctx),
 		p.checkMoneyLanes(ctx),
 	)
@@ -385,36 +389,76 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 
 // Failed on purpose: restart policies act on exit, not health, so the composed lanes keep settling meanwhile.
 // A coverage gap alone is not un-ready: the network still credits everything else.
-func (p *readinessProbe) checkChains() readinessCheckResult {
+func (p *readinessProbe) checkChains(ctx context.Context) readinessCheckResult {
 	var gaps []string
 	for _, reporter := range p.gaps {
 		gaps = append(gaps, reporter.CoverageGaps()...)
 	}
 	sort.Strings(gaps)
-	gapDetail := ""
-	if len(gaps) > 0 {
-		gapDetail = "composed with gaps -- " + strings.Join(gaps, "; ")
-	}
 	var waiting app.Waiting
 	if p.leftOut != nil {
 		waiting = p.leftOut()
 	}
-	if len(waiting.Failures) == 0 {
-		return readinessCheckResult{Name: "chains", Status: checkOK, Detail: gapDetail}
+	unwatched, err := p.unwatchedNetworks(ctx, waiting.Failures)
+	if err != nil {
+		return logAndFail("chains", "scanner checkpoints are unreadable", err)
 	}
-	reasons := make([]string, 0, len(waiting.Failures))
-	for _, failure := range waiting.Failures {
-		reasons = append(reasons, fmt.Sprintf("%s: %v", failure.Chain, failure.Err))
+	var parts []string
+	if len(waiting.Failures) > 0 {
+		reasons := make([]string, 0, len(waiting.Failures))
+		for _, failure := range waiting.Failures {
+			reasons = append(reasons, fmt.Sprintf("%s: %v", failure.Chain, failure.Err))
+		}
+		sort.Strings(reasons)
+		detail := "configured but not composed, so nothing is watching them"
+		if !waiting.NextAttempt.IsZero() {
+			detail += fmt.Sprintf("; next composition attempt at %s (%d so far), and the process restarts once one composes",
+				waiting.NextAttempt.UTC().Format(time.RFC3339), waiting.Attempts)
+		}
+		parts = append(parts, detail+" -- "+strings.Join(reasons, "; "))
 	}
-	sort.Strings(reasons)
-	detail := "configured but not composed, so nothing is watching them"
-	if !waiting.NextAttempt.IsZero() {
-		detail += fmt.Sprintf("; next composition attempt at %s (%d so far), and the process restarts once one composes",
-			waiting.NextAttempt.UTC().Format(time.RFC3339), waiting.Attempts)
+	if len(unwatched) > 0 {
+		parts = append(parts, "scanned before but not run here, so their deposits are not being watched -- "+
+			strings.Join(unwatched, ", ")+"; configure each and restart, or retire it -- see "+
+			"docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs")
 	}
-	detail += " -- " + strings.Join(reasons, "; ")
-	if gapDetail != "" {
-		detail += "; " + gapDetail
+	if len(gaps) > 0 {
+		parts = append(parts, "composed with gaps -- "+strings.Join(gaps, "; "))
 	}
-	return readinessCheckResult{Name: "chains", Status: checkFailed, Detail: detail}
+	status := checkOK
+	if len(waiting.Failures) > 0 || len(unwatched) > 0 {
+		status = checkFailed
+	}
+	return readinessCheckResult{Name: "chains", Status: status, Detail: strings.Join(parts, "; ")}
+}
+
+// A restore without its secrets composes nothing and fails nothing: the checkpoints remember what ran here.
+// An inactive family is one an operator retired.
+func (p *readinessProbe) unwatchedNetworks(ctx context.Context, failures []app.ChainFailure) ([]string, error) {
+	var scanned []struct {
+		ID      uuid.UUID `gorm:"column:id"`
+		Name    string    `gorm:"column:name"`
+		Network string    `gorm:"column:network"`
+	}
+	if err := p.db.WithContext(ctx).Raw(`
+		SELECT DISTINCT network.id, network.name, network.network
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN blockchains AS network ON network.id = checkpoint.blockchain_id
+		  JOIN chains AS family ON family.id = network.chain_id
+		 WHERE family.is_active
+		 ORDER BY network.name, network.network, network.id
+	`).Scan(&scanned).Error; err != nil {
+		return nil, err
+	}
+	known := slices.Clone(p.networks)
+	for _, failure := range failures {
+		known = append(known, failure.Networks...)
+	}
+	var unwatched []string
+	for _, network := range scanned {
+		if !slices.Contains(known, network.ID) {
+			unwatched = append(unwatched, fmt.Sprintf("%s %s (%s)", network.Name, network.Network, network.ID))
+		}
+	}
+	return unwatched, nil
 }

@@ -103,7 +103,8 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 	})
 	createModel(t, db, &models.ChainSignerBinding{
 		BlockchainID: blockchainID, SignerProfile: "evm-prepare-test",
-		DerivationScheme: "bip44", CoinType: 60, MainAddress: signerAddress,
+		// EIP-55, as the runtime binds it: the lanes compare it lowercased.
+		DerivationScheme: "bip44", CoinType: 60, MainAddress: signer.GetAddress().Hex(),
 		MainDerivationPath: "m/44'/60'/0'/0/0", ActivatedAt: now.Add(-time.Minute),
 		CreatedBy: "evm-prepare-test", ChangeReason: "test signer binding", CreatedAt: createdAt,
 	})

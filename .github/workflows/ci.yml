@@ -360,6 +360,10 @@ jobs:
       - name: Prove every production contract check can fail
         run: ./scripts/release/verify-production-contract.sh --self-test
 
+      # Needs no docker and no backup: each check of the backup verifier refuses a broken input.
+      - name: Prove every backup verify check can fail
+        run: ./scripts/backup/verify-backup-set.sh --self-test
+
       - name: Render the demo composition
         run: docker compose -f application/deploy/local/compose.yml config >/dev/null
 

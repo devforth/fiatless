@@ -583,11 +583,12 @@ paths:
         asset's `available` the network fee. While `spendable` is `true`, a
         payout it does not cover fails with `insufficient_balance`, and nothing
         is sent. One it covers but the treasury cannot fund yet stays `queued`,
-        spending no attempt, with `waiting_reason` set, until the treasury can
-        fund it. While `spendable` is `false` because a reorg is being
-        resolved, or because an EVM network's scanner has stopped (stale,
-        halted or failing) or is at least its confirmation count behind, the
-        payout waits in `queued` with no `waiting_reason`.
+        spending no attempt, with `waiting_reason` `treasury_underfunded`,
+        until the treasury can fund it. While `spendable` is `false` because a
+        reorg is being resolved, the payout waits with `reorg_in_progress`;
+        while the network's scanner has stopped (stale, halted or failing) or
+        is at least its confirmation count behind, with `network_unavailable`.
+        `getWithdrawal` names every other wait.
 
         On native XRP and SOL, a payout that reaches into the treasury's
         reserve is not refused: it waits like one the treasury cannot fund. On
@@ -2536,18 +2537,44 @@ components:
 
     WithdrawalWaitingReason:
       type: string
-      enum: [treasury_underfunded]
+      enum:
+        - treasury_underfunded
+        - treasury_busy
+        - treasury_nonce_drift
+        - network_unavailable
+        - reorg_in_progress
+        - set_aside
+        - retry_scheduled
       description: >-
-        `treasury_underfunded`: your balance covers the payout, but the treasury
-        cannot fund it yet. It stays `queued` until the treasury can.
+        Why a `queued` payout waits; each ends without you, and only
+        `retry_scheduled` follows an attempt that counted.
+        `treasury_underfunded`: your balance covers the payout, but the
+        treasury cannot fund it yet. It stays `queued` until the treasury can.
+        `treasury_busy`: on EVM the treasury sends one transaction at a time,
+        and this payout waits for an earlier payout to confirm or for a sweep's
+        gas top-up.
+        `treasury_nonce_drift`: on EVM the treasury sent a transaction this
+        gateway did not sign, and payouts wait until it is final, up to about
+        26 minutes on Ethereum.
+        `network_unavailable`: the gateway cannot use the network now. Its
+        scanner is behind its node or stopped, its node did not answer or will
+        not take the payout yet, or on EVM the network fee is above the
+        gateway's ceiling.
+        `reorg_in_progress`: a reorg is being resolved on the network, and
+        `spendable` is `false` meanwhile.
+        `set_aside`: the payout failed the same way several times and waits for
+        an operator, who returns it to the line or fails it with
+        `failed_by_operator`.
+        `retry_scheduled`: an attempt ended without paying, and the payout is
+        tried again shortly. Each such attempt counts, and when none is left it
+        ends with `withdrawal.attempts_exhausted`.
 
     Withdrawal:
       type: object
       additionalProperties: false
       description: >-
-        A payout from your treasury. One `available` in `listBalances` covers
-        but the treasury cannot fund yet stays `queued`, with `waiting_reason`
-        set, until the treasury can fund it.
+        A payout from your treasury. While it waits in `queued`,
+        `waiting_reason` says why.
       required:
         - id
         - network_id
@@ -2593,7 +2620,9 @@ components:
           oneOf:
             - $ref: '#/components/schemas/WithdrawalWaitingReason'
             - type: 'null'
-          description: Why a `queued` payout waits for the treasury; null otherwise.
+          description: >-
+            Why a `queued` payout waits; null while nothing holds it, in any
+            other status, and in the `202` of `createWithdrawal`.
         chain_transaction_id:
           type: [string, 'null']
           format: uuid

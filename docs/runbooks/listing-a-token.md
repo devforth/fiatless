@@ -20,7 +20,8 @@ You need:
 - the **blockchain id** of the network (`SELECT id, name, network FROM blockchains`);
 - the token's **contract address** — the base58check address on Tron, the
   0x address on EVM, the mint on Solana (plus its token program id);
-- its **decimals**, from the token itself, not from a listing site;
+- its **decimals**, from the token itself, not from a listing site (the
+  command reads them from the contract and refuses any other number);
 - the **ledger coin** it settles as, by code (`SELECT code, name FROM coins`);
 - a canonical scanner that is running for that chain. Activation records the
   position it was verified at, and a halted or unscanned chain has no honest
@@ -47,6 +48,25 @@ fiatless admit-asset \
 Supported standards are `evm_erc20`, `tron_trc20` and `solana_spl` (a Solana
 asset also needs `-token-program`). Token-2022 mints are refused by name
 rather than admitted under a binding that cannot key them.
+
+Before it publishes anything the command reads the contract's `decimals()`
+(a Solana mint's decimals) through the network's own node, from the same
+environment the server reads: `ETHEREUM_NODE_URL`, `BSC_NODE_URL`,
+`TRON_NODE_ADDRESS` (with `TRON_NODE_TLS` and `TRON_API_KEY`) or
+`SOLANA_NODE_URL`. Run it where those are set, such as inside the `api`
+container. It first proves the node serves that network, as the server does
+at startup. It lists nothing and names the cause when:
+
+- `-decimals` differs from what the contract reports ("decimals do not match
+  the token contract"). BSC's USDT and USDC have 18 decimals, Tron's and
+  Ethereum's 6: correct the number, never the contract;
+- the contract cannot be read ("the token contract could not be read"): no
+  node is configured for the network, the node serves another network, no
+  token answers at the address, or the node did not answer. Fix the cause and
+  run it again.
+
+A dynamic EVM network has no reader at the CLI, so its tokens are listed from
+the console off mainnet.
 
 This publishes a new allowlist revision containing every asset already live
 plus this one — a manifest is a complete snapshot, not a delta — and creates
@@ -136,10 +156,10 @@ and as a token on its coin's page; its admission and activation appear in
 
 Off mainnet the backend mounts three operator routes (scope `admin:chains`,
 `server/router.go`) that run the same two actions as the CLI, under the same
-`audit_events` rows, with one difference: **decimals come from the contract**.
-The route asks the token itself and refuses a request that disagrees, so
-nobody types a number a listing site got wrong. Mainnet does not mount them;
-use the CLI above.
+`audit_events` rows. As at the CLI, **decimals come from the contract**: the
+route asks the token itself and refuses a request that disagrees, so nobody
+types a number a listing site got wrong. Mainnet does not mount them; use the
+CLI above.
 
 The flow is describe → choose the coin → admit → enable. No restart: the
 scanner adopts the new revision on its next tick and the route waits for it.

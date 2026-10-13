@@ -6,7 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 func (f *outboundFixture) signAndLoseTheAnswer(t *testing.T) PreparedTransaction {
@@ -75,6 +79,20 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 		f.withdrawalID); got != "queued" {
 		t.Fatalf("withdrawal is %q; fencing must not decide its outcome", got)
 	}
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		api, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{f.blockchainID},
+			map[uuid.UUID]string{f.blockchainID: "p2wpkh"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown, err := api.GetWithdrawal(context.Background(), f.withdrawalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown.WaitingReason == nil || *shown.WaitingReason != "set_aside" {
+			t.Fatalf("the API shows the fenced payout waiting for %+v, want set_aside", shown)
+		}
+	})
 
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
 		ProcessNext(context.Background()); err != nil {

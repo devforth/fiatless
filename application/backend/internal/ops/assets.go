@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/tokenmeta"
 )
 
 var ErrAssetNotAdmitted = errors.New("asset has not been admitted on this network")
@@ -33,6 +34,10 @@ var ErrUnknownCoin = errors.New("no ledger coin matches")
 
 var ErrCheckpointUnusable = errors.New("network has no usable canonical checkpoint to verify against")
 
+var ErrContractUnreadable = errors.New("the token contract could not be read, so nothing was listed")
+
+var ErrDecimalsMismatch = errors.New("decimals do not match the token contract, so nothing was listed")
+
 type AdmitAssetRequest struct {
 	BlockchainID uuid.UUID
 	Standard     models.AssetStandard
@@ -43,9 +48,11 @@ type AdmitAssetRequest struct {
 	Issuer string
 	// Must be omitted for an XRPL issued currency, which has no fixed scale.
 	Decimals int
-	Coin     string
-	Operator string
-	Reason   string
+	// Reads the contract: a contract token is admitted only with the decimals the chain reports.
+	Describer tokenmeta.Describer
+	Coin      string
+	Operator  string
+	Reason    string
 }
 
 type ApproveXRPLIssuerRequest struct {
@@ -138,6 +145,9 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 	}
 	asset, binding, err := canonicalAssetFor(request)
 	if err != nil {
+		return empty, err
+	}
+	if err := confirmDecimals(ctx, request); err != nil {
 		return empty, err
 	}
 	coin, err := resolveCoin(ctx, db, request.Coin)
@@ -513,6 +523,27 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 			"unsupported asset standard %q: admit supports evm_erc20, tron_trc20, solana_spl and xrpl_issued",
 			request.Standard)
 	}
+}
+
+// Chain assets are immutable, so a typed decimals the contract disagrees with would be permanent.
+func confirmDecimals(ctx context.Context, request AdmitAssetRequest) error {
+	if request.Standard == models.AssetStandardXRPLIssued {
+		return nil
+	}
+	if request.Describer == nil {
+		return fmt.Errorf("%w: nothing in this process reads %s contracts on network %s; "+
+			"configure that network's node and run it again", ErrContractUnreadable, request.Standard, request.BlockchainID)
+	}
+	described, err := request.Describer.Describe(ctx, request.Contract)
+	if err != nil {
+		return fmt.Errorf("%w: %w; check the contract address and the network's node, then run it again",
+			ErrContractUnreadable, err)
+	}
+	if described.Decimals != request.Decimals {
+		return fmt.Errorf("%w: the contract reports %d decimals, the request says %d; "+
+			"the chain's answer is the truth, correct the request", ErrDecimalsMismatch, described.Decimals, request.Decimals)
+	}
+	return nil
 }
 
 func resolveCoin(ctx context.Context, db *gorm.DB, coin string) (models.Coin, error) {

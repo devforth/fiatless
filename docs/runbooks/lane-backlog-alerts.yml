@@ -233,8 +233,9 @@ groups:
 
       - alert: TreasuryNonceDrift
         # The node reports a treasury nonce pending that the gateway never allocated: a transaction its key signed
-        # outside the gateway, or a provider's wrong answer. The network's payouts wait until a proof of it, read at the
-        # confirmed block, has sunk below the reorg depth, and while the node cannot answer there.
+        # outside the gateway, or a provider's wrong answer. The network's payouts wait until a proof of it is below the
+        # reorg depth (at once where the node keeps that state, else once an answer read at the confirmed block has
+        # sunk there), and while the node cannot answer.
         expr: fiatless_evm_treasury_nonce_drift >= 0
         for: 10m
         labels:

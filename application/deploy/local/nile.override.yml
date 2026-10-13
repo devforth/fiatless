@@ -1,6 +1,8 @@
 # Tron Nile testnet run on top of compose.yml. The mnemonic comes from
 # application/deploy/local/.env (gitignored), never from this file:
 #   docker compose -p nile2 -f compose.yml -f nile.override.yml up -d --wait
+# --wait waits for /readyz, so it fails while any check is degraded, e.g. a
+# network the database scanned that this environment no longer configures.
 services:
   fiatless:
     environment:

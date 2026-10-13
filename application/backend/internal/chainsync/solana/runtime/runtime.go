@@ -120,7 +120,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 		NativeDecimals: NativeDecimals, Stream: solana.Stream, Provider: provider,
 		Source: source,
 		VerifyIdentity: func(ctx context.Context) error {
-			return verifyGenesis(ctx, rpc, network.Reference)
+			return VerifyGenesis(ctx, rpc, network.Reference)
 		},
 		LoadAssets: func(ctx context.Context) (chainruntime.Assets[solana.Observation], error) {
 			return LoadAssets(ctx, db, network, config)
@@ -181,7 +181,7 @@ func composeHistory(
 	})
 }
 
-func verifyGenesis(ctx context.Context, rpc NodeRPC, reference string) error {
+func VerifyGenesis(ctx context.Context, rpc NodeRPC, reference string) error {
 	hash, err := rpc.GetGenesisHash(ctx)
 	if err != nil {
 		return fmt.Errorf("read Solana genesis hash: %w", err)

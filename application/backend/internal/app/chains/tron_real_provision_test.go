@@ -36,6 +36,12 @@ type tronCompositionNode struct {
 	api.UnimplementedWalletServer
 	blocks map[int64]*api.BlockExtention
 	head   int64
+	// java-tron's vm.supportConstant is false.
+	noConstantCalls bool
+}
+
+func (n *tronCompositionNode) GetNodeInfo(context.Context, *api.EmptyMessage) (*core.NodeInfo, error) {
+	return &core.NodeInfo{ConfigNodeInfo: &core.NodeInfo_ConfigNodeInfo{SupportConstant: !n.noConstantCalls}}, nil
 }
 
 func (n *tronCompositionNode) GetNowBlock2(
@@ -63,6 +69,11 @@ func (n *tronCompositionNode) GetTransactionInfoByBlockNum(
 
 func startTronCompositionNode(t *testing.T, reference string, options ...grpc.ServerOption) string {
 	t.Helper()
+	return startTronNode(t, reference, false, options...)
+}
+
+func startTronNode(t *testing.T, reference string, noConstantCalls bool, options ...grpc.ServerOption) string {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen for the Tron node: %v", err)
@@ -82,7 +93,7 @@ func startTronCompositionNode(t *testing.T, reference string, options ...grpc.Se
 	}
 	nextID := make([]byte, 32)
 	nextID[31] = 1
-	node := &tronCompositionNode{head: 1, blocks: map[int64]*api.BlockExtention{
+	node := &tronCompositionNode{head: 1, noConstantCalls: noConstantCalls, blocks: map[int64]*api.BlockExtention{
 		0: {Blockid: genesisID, BlockHeader: header(0, make([]byte, 32))},
 		1: {Blockid: nextID, BlockHeader: header(1, genesisID)},
 	}}

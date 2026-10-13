@@ -3,6 +3,7 @@ package evmoutbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"strconv"
 	"strings"
@@ -142,6 +143,25 @@ func TestAnOutOfBandPendingNonceHoldsPayoutsBackUntilItIsSpentDeep(t *testing.T)
 				t.Fatalf("proofs for nonce 0: %v, want %v", proofs, tc.wantProof)
 			}
 		})
+	}
+}
+
+// An outside treasury transaction mined long before the network's first payout: a node that keeps the account's state
+// below the followed reorg depth proves it there, so the payout goes out on the first tick, above it.
+func TestAnOutsideNonceAlreadyBelowTheReorgDepthIsAdoptedOnTheFirstTick(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// Every block the scanner holds already counts the outside transaction.
+	node := &fakeOutboundNode{nonce: 1, canonicalNonce: 1, gasPrice: big.NewInt(1_000_000_000)}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 1)
+	})
+	requireSentAtOne(t, fixture, withdrawalID, node)
+	want := fmt.Sprintf("%d/1/%d", proofPosition, testReorgDepth)
+	if proofs := loadAddressProofs(t, fixture, 0); strings.Join(proofs, ",") != want {
+		t.Fatalf("proofs for nonce 0 %v, want %s: the answer at the block below the followed reorg depth", proofs, want)
 	}
 }
 

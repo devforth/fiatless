@@ -180,7 +180,23 @@ func TestDynamicEVMConfigEnvironmentAndDefaults(t *testing.T) {
 	}
 }
 
-func validWebhookConfig() WebhookConfig { return WebhookConfig{} }
+func validWebhookConfig() WebhookConfig {
+	return WebhookConfig{SigningKey: strings.Repeat("A", 43)}
+}
+
+// No key means no delivery task: mainnet merchants would hear of nothing, as nile2 ran for 17 days.
+func TestOnlyTestnetMayRunWithoutAWebhookSigningKey(t *testing.T) {
+	if err := (WebhookConfig{}).Validate(ModeTestnet); err != nil {
+		t.Fatalf("testnet without a key: %v, want it allowed", err)
+	}
+	err := (WebhookConfig{}).Validate(ModeMainnet)
+	if err == nil || !strings.Contains(err.Error(), "WEBHOOK_SIGNING_KEY is required on mainnet") {
+		t.Fatalf("mainnet without a key: %v, want the named refusal", err)
+	}
+	if err := validWebhookConfig().Validate(ModeMainnet); err != nil {
+		t.Fatalf("mainnet with a key: %v", err)
+	}
+}
 
 func validDynamicEVMConfig() DynamicEVMConfig { return DynamicEVMConfig{} }
 

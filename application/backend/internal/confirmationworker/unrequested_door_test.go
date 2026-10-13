@@ -119,7 +119,7 @@ func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 
 	var out strings.Builder
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := ops.Run(t.Context(), runtime, &out, []string{"resolve-arrival", "-incident", incident.String(),
+		if err := ops.Run(t.Context(), runtime, nil, &out, []string{"resolve-arrival", "-incident", incident.String(),
 			"-amount", "250", "-as", "accept", "-operator", "operator:alice", "-reason",
 			"paid the token for an ether invoice"}); err != nil {
 			t.Fatalf("resolve-arrival: %v", err)
