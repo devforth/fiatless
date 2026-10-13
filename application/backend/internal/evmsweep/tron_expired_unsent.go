@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -36,6 +37,7 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	}
 
 	var executionID, itemID, blockchainID uuid.UUID
+	var parked bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		candidate, err := claimExpiredUnsentCandidate(tx, blockchainIDs)
 		if err != nil {
@@ -43,14 +45,17 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 		}
 		executionID = candidate.ExecutionID
 		itemID, blockchainID = candidate.ItemID, candidate.BlockchainID
+		parked = candidate.Status == "operator_attention"
 
-		// Lease columns must be NULL off 'signing'; the fence and attempt counters must not move.
+		// Lease and attention columns must be NULL here; the fence and attempt counters must not move.
 		result := tx.Exec(`
 			UPDATE evm_sweep_leg_executions
 			   SET status = 'expired_unsent',
 			       lease_owner = NULL,
 			       lease_acquired_at = NULL,
 			       lease_expires_at = NULL,
+			       attention_reason_code = NULL,
+			       attention_requested_at = NULL,
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND blockchain_id = ? AND status = ?
 		`, candidate.ExecutionID, candidate.BlockchainID, candidate.Status)
@@ -104,6 +109,19 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	if err != nil {
 		normalized := normalizeExecutionError(err)
 		if errors.Is(normalized, ErrExecutionConflict) && executionID != uuid.Nil {
+			// The scanner can step between the choice and the guard: park only a leg a fresh read still chooses.
+			if expiryProofRefused(err) {
+				chosen, recheck := s.expiryStillChosen(ctx, blockchainID, executionID)
+				if recheck != nil {
+					return uuid.Nil, normalizeExecutionError(recheck)
+				}
+				if !chosen {
+					return uuid.Nil, ErrCheckpointUnavailable
+				}
+			}
+			if parked {
+				return executionID, normalized
+			}
 			return executionID, s.parkUnterminalisableExpiry(
 				ctx, executionID, itemID, blockchainID, normalized,
 			)
@@ -113,7 +131,26 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	return executionID, nil
 }
 
-// Parks a trigger-refused row so it cannot block every other hold; no money moves.
+// The leg guard's horizon refusal on every family: Tron's expiration, XRPL's last ledger, Solana's blockhash height.
+func expiryProofRefused(err error) bool {
+	var refusal *pgconn.PgError
+	return errors.As(err, &refusal) && refusal.Code == "55000" &&
+		strings.HasSuffix(refusal.Message, "the scanner has not passed cannot be terminalized unsent")
+}
+
+func (s *ExecutionStore) expiryStillChosen(
+	ctx context.Context,
+	blockchainID, executionID uuid.UUID,
+) (bool, error) {
+	var chosen bool
+	err := s.db.WithContext(ctx).Raw(
+		`SELECT EXISTS (`+expiredUnsentCandidates()+` AND execution.id = ?)`,
+		[]uuid.UUID{blockchainID}, executionID,
+	).Scan(&chosen).Error
+	return chosen, err
+}
+
+// Parks a leg the guard refuses on a proof a fresh read still admits; the exit retries it, no money moves.
 func (s *ExecutionStore) parkUnterminalisableExpiry(
 	ctx context.Context,
 	executionID, itemID, blockchainID uuid.UUID,
@@ -212,6 +249,14 @@ const rejectedBeforeSendProof = `(
 		   )`
 
 func expiredUnsentCandidateSQL() string {
+	return expiredUnsentCandidates() + `
+		 ORDER BY COALESCE(sidecar.expiration, execution.updated_at), execution.id
+		 FOR UPDATE OF execution SKIP LOCKED
+		 LIMIT ?
+	`
+}
+
+func expiredUnsentCandidates() string {
 	return `
 		SELECT execution.id AS execution_id,
 		       execution.evm_sweep_item_id AS item_id,
@@ -243,7 +288,9 @@ func expiredUnsentCandidateSQL() string {
 		    ON reservation.id = execution.fee_reservation_id
 		   AND reservation.status = 'active'
 		 WHERE execution.blockchain_id IN ?
-		   AND execution.status IN ('signing','broadcast','reconciliation_required')
+		   AND (execution.status IN ('signing','broadcast','reconciliation_required') OR (
+		       execution.status = 'operator_attention' AND
+		       execution.attention_reason_code = '` + tronExpiredUnsentParkReason + `'))
 		   -- THE LAST LEG ON THIS HOLD, whichever family it belongs to.
 		   --
 		   -- The four writes below mark the ITEM skipped and release the WHOLE
@@ -342,9 +389,5 @@ func expiredUnsentCandidateSQL() string {
 		                LIMIT 1
 		           ) > solana_sidecar.last_valid_block_height
 		       )
-		   )
-		 ORDER BY COALESCE(sidecar.expiration, execution.updated_at), execution.id
-		 FOR UPDATE OF execution SKIP LOCKED
-		 LIMIT ?
-	`
+		   )`
 }

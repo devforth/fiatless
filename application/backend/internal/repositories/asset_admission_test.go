@@ -500,26 +500,32 @@ func TestAnAdmissionNeverMakesTheScannerWait(t *testing.T) {
 	}
 }
 
-// A wallet activation share-locks its assets' states and then locks the checkpoint: the reverse of adoption.
-func TestAnAdmissionThatLosesADeadlockRunsAgain(t *testing.T) {
+// A wallet activation share-locks its assets' states and then locks the checkpoint. An admission waits for the states
+// before it takes the checkpoint, so the activation never waits on it.
+func TestAnAdmissionQueuesBehindAWalletActivation(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
 
 	activation := fixture.db.Begin()
 	defer activation.Rollback()
 	testutil.MustExec(t, activation, `
-		SELECT 1 FROM chain_asset_states WHERE blockchain_id = ? FOR SHARE`, fixture.blockchainID)
+		SELECT 1 FROM chain_asset_states WHERE blockchain_id = ? ORDER BY chain_asset_id FOR SHARE`,
+		fixture.blockchainID)
 
 	admitted, runtime := fixture.admitConcurrently(t, "0xcccc000000000000000000000000000000000000")
-	waitForSweepReservationLockWait(t, runtime, "UPDATE chain_asset_states")
-	// Granted once the deadlock detector has rolled the admission back.
-	testutil.MustExec(t, activation, `SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR UPDATE`, checkpoint)
+	waitForSweepReservationLockWait(t, runtime, "chain_asset_states")
+	// Under deadlock_timeout: a wait here is the deadlock forming.
+	testutil.MustExec(t, activation, `SET LOCAL lock_timeout = '200ms'`)
+	if err := activation.Exec(`SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR UPDATE`, checkpoint).
+		Error; err != nil {
+		t.Fatalf("the activation waited on the admission's checkpoint lock: %v", err)
+	}
 	if err := activation.Commit().Error; err != nil {
 		t.Fatalf("commit the wallet activation: %v", err)
 	}
 
 	if err := <-admitted; err != nil {
-		t.Fatalf("an admission that lost a deadlock: %v", err)
+		t.Fatalf("an admission queued behind a wallet activation: %v", err)
 	}
 	if got := fixture.checkpointRevision(t, checkpoint); got != 2 {
 		t.Fatalf("checkpoint revision = %d, want 2", got)

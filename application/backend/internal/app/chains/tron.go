@@ -90,7 +90,11 @@ func (c *tronChain) Close() error {
 	if c.grpcClient == nil {
 		return nil
 	}
-	return c.grpcClient.Close()
+	err := c.grpcClient.Close()
+	if c.solidity != nil {
+		err = errors.Join(err, c.solidity.Close())
+	}
+	return err
 }
 
 func (c *tronChain) Config() any { return &c.cfg }

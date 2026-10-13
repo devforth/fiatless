@@ -103,14 +103,16 @@ schema currency and lane availability, not merely for a listening socket.
 Upgrading from a release before migration 101
 (`101_a_lag_inside_the_confirmation_depth_is_healthy`), stop every old `api`
 replica before the first new one starts: the two releases must not run
-together. The reference composition runs one `api`, which step 5 stops before it
+together. The same holds in reverse: rolling back to an image from before
+migration 101, stop every replica of the newer release before an older one
+starts. The reference composition runs one `api`, which step 5 stops before it
 starts the new one; a rolling update of several replicas overlaps them. In an
 overlap an old replica's scanner fences a reorg without waiting for a new
 replica's money lanes, and its rewind then stamps a time before their writes:
 a reorg in that window can halt the network's scanner with
 `reorg_projection_failed`, its error saying a time `cannot move backwards`, and
 the network then credits and sends nothing until the halt is cleared. Once only
-new replicas run, clear it as
+one of the two releases runs, clear it as
 [halted-chain-recovery.md](halted-chain-recovery.md) describes; the next step
 rewinds again.
 
@@ -122,11 +124,19 @@ on a fresh copy that runs nothing and is closed after the attempt, 15 seconds
 after it starts and then backing off to every 5 minutes, while the chains it did
 compose keep running. Startup and every attempt give up on a node that accepts
 and stops answering, and hold back no other chain or network: each node read a
-network makes while it composes waits at most 30 seconds, so at boot such a
-node delays startup by about 30 seconds for each read it holds, then its
-network is left out, naming the read that timed out, and retried, while the
-other networks of its chain compose without it. A whole chain's composition is
-bounded at 5 minutes. Once one composes, the log says `Exiting for a restart: a chain left out at startup
+network makes while it composes waits at most 30 seconds (Bitcoin's read of its
+node's capabilities up to 2 minutes), so at boot such a node delays startup by
+about that long for each read it holds, then its network is left out, naming
+the read that timed out, and retried, while the other networks of its chain
+compose without it. A network provisioned before, so that its scanner has a
+checkpoint, is the exception: on every chain but Bitcoin its last read of the
+node is of the block that scanner stopped at, so a node that stops answering
+only there is composed after the 30 seconds, not left out. Its lanes then fail
+every cycle until the node answers, as they would had it stopped while the
+process ran: `LaneFailingEveryCycle` pages, and `ScannerStreamStalled` if it
+stays silent. A whole chain's composition is bounded at 5 minutes. Once an
+attempt composes what was left out, the log says
+`Exiting for a restart: a chain left out at startup
 composes now; restarting so startup composes it: <chain>`, the process exits
 with code 75, and the restart composes it with the others. A node that answers
 only now and then can cause one such restart per answer, each named in the log.
@@ -164,6 +174,10 @@ FIATLESS_API_IMAGE=<previous digest> FIATLESS_ADMIN_IMAGE=<previous digest> \
 
 Keep the previous digests written down before you deploy. A rollback that
 starts with "which image were we running?" has already lost its window.
+
+Rolling back to an image from before migration 101, stop every replica of the
+newer release before an older one starts (see the migration-101 note under
+Deploy); the command above does so for the reference composition's one `api`.
 
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its

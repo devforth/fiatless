@@ -196,6 +196,35 @@ func TestBackPressureSpendsNoTronReservationAttempt(t *testing.T) {
 	}
 }
 
+// A deposit confirmed while the wallet's token balance is read moves the observation's evidence: back-pressure, so the
+// item spends no attempt, and the next tick observes the new balance and reserves.
+func TestADepositConfirmedMidObservationSpendsNoTronReservationAttempt(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	item := planTronTokenItem(t, f)
+	ctx := context.Background()
+
+	healthy := f.worker.observation.node
+	f.worker.observation.node = &fencingTronNode{tronLedgerNode: f.node, fence: func() {
+		f.creditDeposit(t, f.tokenAsset, "5")
+		f.node.token[f.deposit.Address()] = big.NewInt(105_000_000)
+	}}
+	err := f.worker.ReserveNext(ctx)
+	f.worker.observation.node = healthy
+	if !errors.Is(err, ErrCheckpointUnavailable) {
+		t.Fatalf("an observation a confirmation moved returned %v, want %v", err, ErrCheckpointUnavailable)
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 {
+		t.Fatalf("the confirmation left the item %s with %d attempts spent, want queued with none",
+			got.Status, got.AttemptCount)
+	}
+	if err := f.worker.ReserveNext(ctx); err != nil {
+		t.Fatalf("reserve on the next look: %v", err)
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "reserved" || got.AttemptCount != 0 {
+		t.Fatalf("the item is %s with %d attempts spent, want reserved with none", got.Status, got.AttemptCount)
+	}
+}
+
 // Answers, but slower than a fee quote may live.
 type slowEstimateTronNode struct {
 	*tronLedgerNode

@@ -74,7 +74,7 @@ func (s *ExecutionStore) SettleNextCanonicalSweep(
 			if err != nil {
 				return err
 			}
-			state, err := lockSweepBroadcastState(tx, s, locator, false)
+			state, err := lockSweepBroadcastState(tx, s, locator, persistedEvidence)
 			if err != nil {
 				return err
 			}

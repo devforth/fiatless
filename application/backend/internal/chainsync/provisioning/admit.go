@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -198,7 +199,18 @@ func AdmitCanonicalAsset(
 		}
 		return nil
 	}
-	// Each refusal rolled everything back; a fresh transaction sees past a scanner tick, a deadlock or a later publication.
+	// While held, the network's scanner starts no step, so its lease frees within one.
+	yield := db.WithContext(ctx).Begin()
+	if yield.Error != nil {
+		return AdmissionResult{}, fmt.Errorf("begin the scanner yield: %w", yield.Error)
+	}
+	defer yield.Rollback()
+	if err := yield.Exec(`SELECT pg_advisory_xact_lock_shared(`+sqlfrag.AdmissionLockKey+`)`,
+		normalized.BlockchainID).Error; err != nil {
+		return AdmissionResult{}, fmt.Errorf("ask the scanner to yield: %w", err)
+	}
+	// Each refusal rolled everything back; a fresh transaction sees past a scanner tick, a lost lock race or a later
+	// publication.
 	busyUntil := time.Now().Add(scannerBusyBudget)
 	for attempt := 1; ; {
 		err = db.WithContext(ctx).Transaction(admit)
@@ -227,9 +239,11 @@ func AdmitCanonicalAsset(
 	}
 }
 
+// A deadlock, a serialization failure, or adoption's bounded lock wait running out.
 func lostLockRace(err error) bool {
 	var database *pgconn.PgError
-	return errors.As(err, &database) && (database.Code == "40P01" || database.Code == "40001")
+	return errors.As(err, &database) &&
+		(database.Code == "40P01" || database.Code == "40001" || database.Code == "55P03")
 }
 
 // Must mirror the runtime loader exactly: it uses DisallowUnknownFields.

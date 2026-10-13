@@ -26,6 +26,7 @@ import (
 type TronSolidity struct {
 	client api.WalletSolidityClient
 	wallet api.WalletClient
+	conn   *grpcclient.Conn
 }
 
 // As the wallet client: plaintext unless useTLS, the API key on every call, TRON_RPS as the ceiling.
@@ -52,8 +53,11 @@ func DialTronSolidity(
 	if err != nil {
 		return nil, fmt.Errorf("dial the Tron solidity node: %w", err)
 	}
-	return &TronSolidity{client: api.NewWalletSolidityClient(conn), wallet: wallet}, nil
+	return &TronSolidity{client: api.NewWalletSolidityClient(conn), wallet: wallet, conn: conn}, nil
 }
+
+// Closes the solidity channel only; the wallet belongs to the full node's client.
+func (n *TronSolidity) Close() error { return n.conn.Close() }
 
 func (n *TronSolidity) SolidifiedHead(ctx context.Context) (scan.Head, error) {
 	block, err := n.client.GetNowBlock2(ctx, &api.EmptyMessage{})

@@ -41,6 +41,17 @@ func adoptWithinTransaction(
 			"%w: network has no activated allowlist revision", ErrInvalidAdmission)
 	}
 
+	// Under deadlock_timeout for the rest of the attempt: a payout's send gate locks the checkpoint before the states,
+	// so in a cycle this side times out and runs again first.
+	if err := tx.Exec(`SET LOCAL lock_timeout = '500ms'`).Error; err != nil {
+		return AdoptionResult{}, fmt.Errorf("bound the adoption's lock waits: %w", err)
+	}
+	// States before the checkpoint, in id order, as wallet activation takes them.
+	if err := tx.Exec(`
+		SELECT 1 FROM chain_asset_states WHERE blockchain_id = ? ORDER BY chain_asset_id FOR NO KEY UPDATE
+	`, blockchainID).Error; err != nil {
+		return AdoptionResult{}, fmt.Errorf("lock asset states for adoption: %w", err)
+	}
 	// All or nothing: moving some checkpoints and not others is the split this prevents.
 	type checkpointRow struct {
 		ID                uuid.UUID  `gorm:"column:id"`

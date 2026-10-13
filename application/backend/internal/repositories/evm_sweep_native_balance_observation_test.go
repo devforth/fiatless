@@ -344,7 +344,8 @@ func TestEVMSweepNativeBalanceObservationRejectsEffectMutationDuringRPC(t *testi
 		context.Background(), fixture.item.ID,
 		nativeObservationNetwork(t, fixture, "primary-rpc", node),
 	)
-	if !errors.Is(err, evmsweep.ErrNativeObservationStale) {
+	// The block is still canonical: back-pressure, so the lane observes again uncharged.
+	if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
 		t.Fatalf("effect-mutated observation error = %v", err)
 	}
 	var count int64

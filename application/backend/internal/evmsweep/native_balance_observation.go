@@ -290,8 +290,9 @@ func (s *Store) persistNativeObservation(
 	if err != nil {
 		return models.EVMSweepBalanceObservation{}, false, err
 	}
+	// Still canonical, so a confirmation landed mid-observation: back-pressure, the next tick reads again.
 	if confirmedAtomic.Cmp(claim.ConfirmedAtomic) != 0 {
-		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationStale
+		return models.EVMSweepBalanceObservation{}, false, ErrCheckpointUnavailable
 	}
 
 	observationID := nativeObservationID(
@@ -337,6 +338,14 @@ func (s *Store) persistNativeObservation(
 	if result.RowsAffected != 1 || !sameNativeBalanceObservation(
 		persisted, observationID, claim, currentReference.CheckpointVersion, nodeBalance,
 	) {
+		// Written at this block before a confirmation landed in it: back-pressure until the reference moves on.
+		written := claim
+		written.ConfirmedAtomic = persisted.ConfirmedEffectsBalanceAtomic.Coefficient()
+		if result.RowsAffected == 1 && sameNativeBalanceObservation(
+			persisted, observationID, written, currentReference.CheckpointVersion, nodeBalance,
+		) {
+			return models.EVMSweepBalanceObservation{}, false, ErrCheckpointUnavailable
+		}
 		return models.EVMSweepBalanceObservation{}, false, ErrNativeObservationConflict
 	}
 	return persisted, insert.RowsAffected == 0, nil

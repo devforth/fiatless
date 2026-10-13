@@ -324,9 +324,10 @@ func (s *Store) persistERC20Observation(
 	if err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, false, err
 	}
+	// Still canonical, so a confirmation landed mid-observation: back-pressure, the next tick reads again.
 	if tokenAtomic.Cmp(claim.ConfirmedTokenAtomic) != 0 ||
 		nativeAtomic.Cmp(claim.ConfirmedNativeAtomic) != 0 {
-		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationStale
+		return models.EVMSweepERC20BalanceObservation{}, false, ErrCheckpointUnavailable
 	}
 
 	observationID := erc20ObservationID(
@@ -376,6 +377,15 @@ func (s *Store) persistERC20Observation(
 		persisted, observationID, claim, currentReference.CheckpointVersion,
 		tokenBalance, nativeBalance,
 	) {
+		// Written at this block before a confirmation landed in it: back-pressure until the reference moves on.
+		written := claim
+		written.ConfirmedTokenAtomic = persisted.ConfirmedEffectsTokenBalanceAtomic.Coefficient()
+		written.ConfirmedNativeAtomic = persisted.ConfirmedEffectsNativeBalanceAtomic.Coefficient()
+		if result.RowsAffected == 1 && sameERC20BalanceObservation(
+			persisted, observationID, written, currentReference.CheckpointVersion, tokenBalance, nativeBalance,
+		) {
+			return models.EVMSweepERC20BalanceObservation{}, false, ErrCheckpointUnavailable
+		}
 		return models.EVMSweepERC20BalanceObservation{}, false, ErrERC20ObservationConflict
 	}
 	return persisted, insert.RowsAffected == 0, nil

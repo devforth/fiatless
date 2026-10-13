@@ -170,38 +170,45 @@ func TestTheCLIAdmissionWaitsOutAScannerTick(t *testing.T) {
 	}
 }
 
-// Wallet activations share-lock the asset states and then take the checkpoint, the reverse of adoption, three
-// times in a row. The admission backs off before each new attempt and, out of attempts, says it gave up.
+// A payout broadcasting holds the checkpoint key-shared for longer than an admission waits for it (half a second),
+// on every attempt. The admission backs off before each new attempt and, out of attempts, says it gave up.
 func TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo(t *testing.T) {
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
-	activations := make([]*gorm.DB, 3)
-	for i := range activations {
-		activations[i] = f.db.Begin()
-		defer activations[i].Rollback()
-		testutil.MustExec(t, activations[i], `SELECT 1 FROM chain_asset_states WHERE blockchain_id = ? FOR SHARE`,
-			f.blockchainID)
-	}
+	payout := f.db.Begin()
+	defer payout.Rollback()
+	testutil.MustExec(t, payout, `SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR KEY SHARE`, checkpoint)
+
 	admitted, runtime := f.admitConcurrently(t, "0x00000000000000000000000000000000000a77c1")
-	var lost time.Time
-	for i, activation := range activations {
-		waitForSweepReservationLockWait(t, runtime, "UPDATE chain_asset_states")
-		if i > 0 {
-			if gap := time.Since(lost); gap < 100*time.Millisecond {
-				t.Errorf("attempt %d began %s after attempt %d lost: no backoff", i+1, gap, i)
-			}
+	// Each attempt's wait on the checkpoint, by the statement start the database recorded.
+	var waits []time.Time
+	deadline := time.Now().Add(10 * time.Second)
+	for len(waits) < 3 && time.Now().Before(deadline) {
+		var started []time.Time
+		if err := runtime.Raw(`
+			SELECT query_start FROM pg_stat_activity
+			 WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'
+			   AND wait_event_type = 'Lock' AND query LIKE '%lease_expires_at, halted_at%'`).
+			Scan(&started).Error; err != nil {
+			t.Fatal(err)
 		}
-		// Granted once the deadlock detector has rolled the admission's attempt back.
-		testutil.MustExec(t, activation, `SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR UPDATE`, checkpoint)
-		lost = time.Now()
-		if err := activation.Commit().Error; err != nil {
-			t.Fatalf("commit activation %d: %v", i+1, err)
+		if len(started) == 1 && (len(waits) == 0 || started[0].After(waits[len(waits)-1])) {
+			waits = append(waits, started[0])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(waits) != 3 {
+		t.Fatalf("saw %d timed-out waits on the checkpoint, want 3", len(waits))
+	}
+	for i := 1; i < len(waits); i++ {
+		if gap, least := waits[i].Sub(waits[i-1]), 500*time.Millisecond+100*time.Millisecond<<(i-1); gap < least {
+			t.Errorf("attempt %d began %s after attempt %d, want at least %s: no backoff", i+1, gap, i, least)
 		}
 	}
 	err := <-admitted
 	var database *pgconn.PgError
-	if !errors.As(err, &database) || database.Code != "40P01" {
-		t.Fatalf("error = %v, want the third deadlock", err)
+	if !errors.As(err, &database) || database.Code != "55P03" {
+		t.Fatalf("error = %v, want the third lock timeout", err)
 	}
 	if !strings.Contains(err.Error(), "admission gave up after 3 attempts") {
 		t.Fatalf("the exhausted retry does not say so: %q", err)

@@ -85,10 +85,11 @@ func (s *ExecutionStore) BroadcastInitial(
 		if err != nil {
 			return err
 		}
-		requireCurrentAuthority := locator.AttemptStatus == "started"
-		state, err := lockSweepBroadcastState(
-			tx, s, locator, requireCurrentAuthority,
-		)
+		authority := persistedEvidence
+		if locator.AttemptStatus == "started" {
+			authority = currentAuthority
+		}
+		state, err := lockSweepBroadcastState(tx, s, locator, authority)
 		if err != nil {
 			return err
 		}
@@ -261,7 +262,7 @@ func (s *ExecutionStore) RecoverExpiredInitialBroadcastForNetworks(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, located, false)
+		state, err := lockSweepBroadcastState(tx, s, located, persistedEvidence)
 		if err != nil {
 			return err
 		}
@@ -310,7 +311,7 @@ func (s *ExecutionStore) cleanupInitialBroadcast(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		state, err := lockSweepBroadcastState(tx, s, locator, persistedEvidence)
 		if err != nil {
 			return err
 		}
@@ -607,13 +608,24 @@ type sweepBroadcastState struct {
 	Account        sweepBroadcastAccountRow
 }
 
+// What a broadcast lock proves beyond the persisted evidence.
+type sweepBroadcastAuthority uint8
+
+const (
+	persistedEvidence sweepBroadcastAuthority = iota
+	// The scanner's reference only: bytes that never left go out on no evidence above it.
+	currentReference
+	// The reference and the asset's policy: an initial send.
+	currentAuthority
+)
+
 // Money-path lock order: session, item, executions, authority/checkpoint, hold/plan, custody,
 // address lane, reconciliation, nonce state/allocation, intent, attempts, project account.
 func lockSweepBroadcastState(
 	tx *gorm.DB,
 	store *ExecutionStore,
 	locator sweepBroadcastLocator,
-	requireCurrentAuthority bool,
+	authority sweepBroadcastAuthority,
 ) (sweepBroadcastState, error) {
 	if tx == nil || store == nil || !locator.valid() {
 		return sweepBroadcastState{}, ErrInitialBroadcastConflict
@@ -650,12 +662,14 @@ func lockSweepBroadcastState(
 		return sweepBroadcastState{}, ErrInitialBroadcastConflict
 	}
 
-	if requireCurrentAuthority {
+	if authority == currentAuthority {
 		policy, err := lockExecutionAuthority(tx, store.policies, session)
 		if err != nil {
 			return sweepBroadcastState{}, err
 		}
 		state.Policy = policy
+	}
+	if authority != persistedEvidence {
 		reference, block, err := lockNativeObservationReference(
 			tx, session.planningSession(),
 		)

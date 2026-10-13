@@ -577,7 +577,8 @@ func TestEVMSweepERC20LegPlanningRejectsStateDriftDuringRPC(t *testing.T) {
 					models.ChainEffectKindBalanceDelta,
 				)
 			},
-			wantErr: evmsweep.ErrERC20PlanStale,
+			// The block is still canonical: back-pressure, so the lane observes again uncharged.
+			wantErr: evmsweep.ErrCheckpointUnavailable,
 		},
 		{
 			name: "checkpoint stale",

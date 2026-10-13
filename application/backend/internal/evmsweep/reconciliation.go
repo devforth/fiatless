@@ -303,7 +303,7 @@ func (s *ExecutionStore) ClaimSweepReconciliation(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, located, false)
+		state, err := lockSweepBroadcastState(tx, s, located, persistedEvidence)
 		if err != nil {
 			return err
 		}
@@ -864,7 +864,7 @@ func (s *ExecutionStore) RetrySweepReconciliation(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		state, err := lockSweepBroadcastState(tx, s, locator, persistedEvidence)
 		if err != nil {
 			return err
 		}

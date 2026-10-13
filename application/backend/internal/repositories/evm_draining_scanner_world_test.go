@@ -35,7 +35,10 @@ type drainWorld struct {
 	landed    map[common.Hash]int64
 	nonces    map[common.Address]uint64
 	sent      []*types.Transaction
+	sendCalls int
 	refused   []error
+	// Headers above it belong to a sibling chain: the same transactions under other hashes.
+	forkedAbove int64
 	// Each runs once, at the next call of its kind: the moment a lane is between its gate and its own locked check.
 	hooks map[string]func()
 }
@@ -43,6 +46,7 @@ type drainWorld struct {
 const (
 	drainBalanceRead = "balance read"
 	drainGasEstimate = "gas estimate"
+	drainNonceRead   = "nonce read"
 )
 
 func (w *drainWorld) fire(kind string) {
@@ -88,13 +92,35 @@ func (w *drainWorld) header(position int64) *types.Header {
 	if position > 1 {
 		parent = w.header(position - 1).Hash()
 	}
+	extra := []byte("fiatless-drain")
+	if w.forkedAbove > 0 && position > w.forkedAbove {
+		extra = []byte("fiatless-drain-fork")
+	}
 	header := &types.Header{
 		ParentHash: parent, Number: big.NewInt(position), GasLimit: 30_000_000,
-		Time: uint64(1_760_000_000 + position), Extra: []byte("fiatless-drain"),
+		Time: uint64(1_760_000_000 + position), Extra: extra,
 	}
 	w.headers[position] = header
 	w.positions[header.Hash()] = position
 	return header
+}
+
+// Replaces every block above position with a sibling: the scanner sees a reorg, the node keeps its transactions.
+func (w *drainWorld) fork(above int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.forkedAbove = above
+	for position := range w.headers {
+		if position > above {
+			delete(w.headers, position)
+		}
+	}
+}
+
+func (w *drainWorld) SendCalls() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.sendCalls
 }
 
 func (w *drainWorld) Header(position int64) *types.Header {
@@ -192,6 +218,7 @@ func (w *drainWorld) ERC20BalanceAtCanonicalHash(
 		return nil, fmt.Errorf("the drain world knows no token %s", contract)
 	}
 	w.fire(drainBalanceRead)
+	w.fire("token " + drainBalanceRead + " of " + strings.ToLower(account.Hex()))
 	position, err := w.positionOf(hash)
 	if err != nil {
 		return nil, err
@@ -258,6 +285,7 @@ func (w *drainWorld) HeaderByNumber(_ context.Context, number *big.Int) (*types.
 }
 
 func (w *drainWorld) PendingNonceAt(_ context.Context, account common.Address) (uint64, error) {
+	w.fire(drainNonceRead)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.nonces[account], nil
@@ -287,6 +315,7 @@ func (w *drainWorld) SendRawTransaction(_ context.Context, wire []byte) (common.
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.sendCalls++
 	for _, known := range w.sent {
 		if known.Hash() == transaction.Hash() {
 			return transaction.Hash(), nil

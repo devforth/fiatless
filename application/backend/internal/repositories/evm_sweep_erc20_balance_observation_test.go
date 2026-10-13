@@ -209,7 +209,8 @@ func TestEVMSweepERC20BalanceObservationConflictingReplayKeepsFirstEvidence(t *t
 			nativeBalance: big.NewInt(1_000_000_000_000_000_000),
 		}),
 	)
-	if err == nil || replayed {
+	// The node answered differently for the same block: a conflict, never back-pressure.
+	if !errors.Is(err, evmsweep.ErrERC20ObservationConflict) || replayed {
 		t.Fatalf("conflicting ERC-20 replay = replayed:%t err:%v", replayed, err)
 	}
 	var rows []models.EVMSweepERC20BalanceObservation

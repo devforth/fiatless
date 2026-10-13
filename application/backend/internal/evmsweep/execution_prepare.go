@@ -684,13 +684,16 @@ func validatePendingNonceObservationAuthority(
 		observation.ReferenceBlockID != anchor.ID ||
 		observation.ReferenceBlockPosition != anchor.Position ||
 		observation.ReferenceBlockHash != strings.ToLower(anchor.BlockHash) ||
-		anchor.Position > referenceBlock.Position ||
 		databaseNow.IsZero() ||
 		observation.ObservedAt.After(databaseNow) ||
 		observation.ObservedAt.Before(execution.LeaseAcquiredAt.UTC()) ||
 		policy.ObservationMaxAge <= 0 ||
 		databaseNow.Sub(observation.ObservedAt) > policy.ObservationMaxAge {
 		return ErrExecutionConflict
+	}
+	// Still canonical, but a rewind inside the count moved the reference below it: back-pressure, read it again.
+	if anchor.Position > referenceBlock.Position {
+		return ErrCheckpointUnavailable
 	}
 	return nil
 }

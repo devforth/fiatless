@@ -39,7 +39,7 @@ func (s *ExecutionStore) ApplySweepReconciliationObservation(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		state, err := lockSweepBroadcastState(tx, s, locator, persistedEvidence)
 		if err != nil {
 			return err
 		}
@@ -173,7 +173,12 @@ func (s *ExecutionStore) RebroadcastSweepReconciliation(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		// Bytes that never left the process go out, as an initial send would, only below the scanner's reference.
+		authority := persistedEvidence
+		if locator.AttemptStatus == "rejected" {
+			authority = currentReference
+		}
+		state, err := lockSweepBroadcastState(tx, s, locator, authority)
 		if err != nil {
 			return err
 		}
@@ -220,6 +225,11 @@ func (s *ExecutionStore) RebroadcastSweepReconciliation(
 		case "started":
 		default:
 			return ErrSweepReconciliationConflict
+		}
+		if authority == currentReference {
+			if err := requireNoEvidenceAboveReference(tx, state.Item.ItemID, state.ReferenceBlock); err != nil {
+				return err
+			}
 		}
 
 		// Renew the case lease before the first external call: acceptance must prove a live fenced callback.
@@ -318,14 +328,19 @@ func (s *ExecutionStore) RebroadcastSweepReconciliation(
 	}
 
 	// The bytes may be on the network: record the ambiguity on a fresh context a failed commit cannot erase.
-	if sendEntered {
+	status, code := "ambiguous", sweepReconciliationSendAmbiguousCode
+	if !sendEntered {
+		// Back-pressure before the send: nothing left, so the case retries without spending its attempt.
+		status, code = "rejected", sweepReconciliationPreSendFailedCode
+	}
+	if sendEntered || errors.Is(err, ErrCheckpointUnavailable) {
 		cleanupContext, cancel := context.WithTimeout(
 			context.WithoutCancel(ctx),
 			sweepBroadcastPersistenceTimeout,
 		)
 		defer cancel()
 		cleanupOutcome, cleanupErr := s.cleanupSweepRebroadcast(
-			cleanupContext, authorization, retryDelay,
+			cleanupContext, authorization, retryDelay, status, code,
 		)
 		if cleanupErr == nil {
 			return cleanupOutcome, nil
@@ -338,7 +353,12 @@ func (s *ExecutionStore) cleanupSweepRebroadcast(
 	ctx context.Context,
 	authorization SweepRebroadcastAuthorization,
 	retryDelay time.Duration,
+	status, code string,
 ) (SweepReconciliationOutcome, error) {
+	kind := SweepReconciliationRebroadcastAmbiguous
+	if status == "rejected" {
+		kind = SweepReconciliationRetryNoSend
+	}
 	var outcome SweepReconciliationOutcome
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		expected, err := sweepRebroadcastLocator(tx, authorization)
@@ -349,7 +369,7 @@ func (s *ExecutionStore) cleanupSweepRebroadcast(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		state, err := lockSweepBroadcastState(tx, s, locator, persistedEvidence)
 		if err != nil {
 			return err
 		}
@@ -364,10 +384,7 @@ func (s *ExecutionStore) cleanupSweepRebroadcast(
 			return ErrSweepReconciliationConflict
 		}
 		if attempt.Status != "started" {
-			outcome = sweepRebroadcastOutcome(
-				SweepReconciliationRebroadcastAmbiguous, state, *attempt,
-				safeSweepAttemptCode(*attempt),
-			)
+			outcome = sweepRebroadcastOutcome(kind, state, *attempt, safeSweepAttemptCode(*attempt))
 			return nil
 		}
 		if reconciliation.Status != "running" ||
@@ -376,20 +393,13 @@ func (s *ExecutionStore) cleanupSweepRebroadcast(
 			reconciliation.LeaseFence != authorization.ReconciliationFence {
 			return ErrSweepReconciliationLeaseLost
 		}
-		if err := terminalizeSweepRebroadcastAttempt(
-			tx, *attempt, "ambiguous", sweepReconciliationSendAmbiguousCode,
-		); err != nil {
+		if err := terminalizeSweepRebroadcastAttempt(tx, *attempt, status, code); err != nil {
 			return err
 		}
-		if _, _, err := finishRunningSweepReconciliation(
-			tx, reconciliation, retryDelay, sweepReconciliationSendAmbiguousCode,
-		); err != nil {
+		if _, _, err := finishRunningSweepReconciliation(tx, reconciliation, retryDelay, code); err != nil {
 			return err
 		}
-		outcome = sweepRebroadcastOutcome(
-			SweepReconciliationRebroadcastAmbiguous, state, *attempt,
-			sweepReconciliationSendAmbiguousCode,
-		)
+		outcome = sweepRebroadcastOutcome(kind, state, *attempt, code)
 		return nil
 	})
 	if err != nil {
@@ -514,7 +524,7 @@ func (s *ExecutionStore) AdoptLandedSweep(
 		if err != nil {
 			return err
 		}
-		state, err := lockSweepBroadcastState(tx, s, locator, false)
+		state, err := lockSweepBroadcastState(tx, s, locator, persistedEvidence)
 		if err != nil {
 			return err
 		}

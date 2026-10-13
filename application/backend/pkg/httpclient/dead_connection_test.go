@@ -128,12 +128,15 @@ func TestEveryOutboundClientDialsThroughTheCheckedTransports(t *testing.T) {
 
 const (
 	netHTTP       = "net/http"
+	netHTTPUtil   = "net/http/httputil"
 	gethRPC       = "github.com/ethereum/go-ethereum/rpc"
 	solanaJSONRPC = "github.com/gagliardetto/solana-go/rpc/jsonrpc"
 	xrplRPC       = "github.com/Peersyst/xrpl-go/xrpl/rpc"
+	grpcGo        = "google.golang.org/grpc"
+	checkedHTTP   = "fiatless/pkg/httpclient"
 )
 
-// Each dials on a client of its own.
+// Each goes around the checked clients; any reference is refused, so a function value is too.
 var ownClient = map[string][]string{
 	netHTTP: {"Get", "Head", "Post", "PostForm"},
 	"github.com/ethereum/go-ethereum/ethclient": {"Dial", "DialContext"},
@@ -143,8 +146,16 @@ var ownClient = map[string][]string{
 	solanaJSONRPC: {"NewClient"},
 	"github.com/gagliardetto/solana-go/rpc/ws":   {"Connect", "ConnectWithOptions"},
 	"github.com/Peersyst/xrpl-go/xrpl/websocket": {"NewClient"},
-	"google.golang.org/grpc":                     {"NewClient", "Dial", "DialContext"},
+	netHTTPUtil:  {"NewSingleHostReverseProxy"},
+	"net":        {"Dial", "DialTimeout", "DialTCP", "DialUDP", "DialIP", "DialUnix"},
+	"crypto/tls": {"Dial", "DialWithDialer"},
+	// Only pkg/grpcclient/keepalive.go dials, and nothing may override its keepalive.
+	grpcGo: {"NewClient", "Dial", "DialContext", "WithKeepaliveParams"},
 }
+
+// Each dials on a client of its own, and nothing in the product imports it.
+var ownClientPackages = []string{"github.com/gorilla/websocket", "net/rpc", "net/rpc/jsonrpc",
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"}
 
 // Each dials on a client of its own unless handed one through this option.
 var clientOption = map[string]map[string]string{
@@ -152,28 +163,58 @@ var clientOption = map[string]map[string]string{
 	xrplRPC: {"NewClientConfig": "WithHTTPClient"},
 }
 
-// A literal of each that leaves this field nil gets its package's default client.
+// A literal of each whose field is nil gets its package's default client.
 var clientField = map[string]map[string]string{
 	netHTTP:       {"Client": "Transport"},
+	netHTTPUtil:   {"ReverseProxy": "Transport"},
 	solanaJSONRPC: {"RPCClientOpts": "HTTPClient"},
 }
 
-// Reports, by line, each client the file builds outside pkg/httpclient and pkg/grpcclient; test support is skipped.
+// Outside pkg/httpclient a value of each dials without the health check; a pointer type or a checked literal is none.
+var clientType = map[string][]string{
+	netHTTP:                  {"Client", "Transport"},
+	netHTTPUtil:              {"ReverseProxy"},
+	solanaJSONRPC:            {"RPCClientOpts"},
+	"golang.org/x/net/http2": {"Transport"},
+	"net":                    {"Dialer"},
+	"crypto/tls":             {"Dialer"},
+}
+
+// Setting one outside pkg/httpclient can take the health check off a checked client or transport.
+var clientSettings = []string{"Transport", "HTTP2", "Protocols", "TLSNextProto", "ForceAttemptHTTP2", "HTTPClient"}
+
+// Test support, which the binary never links.
+var testSupport = []string{"internal/testutil/", "internal/pilotcorpus/"}
+
+// Reports, by line, each client the file builds around pkg/httpclient and pkg/grpcclient; test support is skipped.
 func outboundBypasses(path string, source []byte) ([]string, bool, error) {
+	if slices.ContainsFunc(testSupport, func(dir string) bool { return strings.HasPrefix(path, dir) }) {
+		return nil, true, nil
+	}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, source, 0)
 	if err != nil {
 		return nil, false, err
 	}
+	var bypasses []string
+	refuse := func(node ast.Node, format string, args ...any) {
+		bypasses = append(bypasses, fmt.Sprintf("%s:%d: %s", path, fset.Position(node.Pos()).Line, fmt.Sprintf(format, args...)))
+	}
+	checkedPackage := strings.HasPrefix(path, "pkg/httpclient/")
 	imports := map[string]string{}
 	for _, spec := range file.Imports {
 		importPath, _ := strconv.Unquote(spec.Path.Value)
-		if importPath == "testing" {
-			return nil, true, nil
-		}
 		name := importPath[strings.LastIndex(importPath, "/")+1:]
 		if spec.Name != nil {
 			name = spec.Name.Name
+		}
+		_, dials := ownClient[importPath]
+		_, builds := clientType[importPath]
+		switch {
+		case slices.Contains(ownClientPackages, importPath):
+			refuse(spec, "%s dials on a client of its own", importPath)
+		case name == "." && (dials || builds || clientOption[importPath] != nil):
+			refuse(spec, "a dot import of %s hides its clients from this guard", importPath)
 		}
 		imports[name] = importPath
 	}
@@ -186,74 +227,137 @@ func outboundBypasses(path string, source []byte) ([]string, bool, error) {
 		}
 		return "", ""
 	}
-	isNil := func(expr ast.Expr) bool {
-		ident, ok := expr.(*ast.Ident)
-		return ok && ident.Name == "nil"
+	// What a local name was declared with; a parameter or a bare var has nothing.
+	declaredWith := func(ident *ast.Ident) ast.Expr {
+		if ident.Obj == nil {
+			return nil
+		}
+		switch decl := ident.Obj.Decl.(type) {
+		case *ast.AssignStmt:
+			for i, target := range decl.Lhs {
+				if name, ok := target.(*ast.Ident); ok && name.Obj == ident.Obj && len(decl.Rhs) == len(decl.Lhs) {
+					return decl.Rhs[i]
+				}
+			}
+		case *ast.ValueSpec:
+			for i, name := range decl.Names {
+				if name.Obj == ident.Obj && len(decl.Values) == len(decl.Names) {
+					return decl.Values[i]
+				}
+			}
+		}
+		return nil
 	}
-	var bypasses []string
-	refuse := func(node ast.Node, format string, args ...any) {
-		bypasses = append(bypasses, fmt.Sprintf("%s:%d: %s", path, fset.Position(node.Pos()).Line, fmt.Sprintf(format, args...)))
+	// A transport or client handed over must be built here from pkg/httpclient: any other may be nil, which falls
+	// back to its package's default. A literal of a clientField type is checked on its own.
+	var checked func(ast.Expr) bool
+	checked = func(expr ast.Expr) bool {
+		switch expr := ast.Unparen(expr).(type) {
+		case *ast.CallExpr:
+			pkg, _ := qualified(expr.Fun)
+			return pkg == checkedHTTP
+		case *ast.SelectorExpr:
+			pkg, _ := qualified(expr)
+			return pkg == checkedHTTP
+		case *ast.UnaryExpr:
+			return expr.Op == token.AND && checked(expr.X)
+		case *ast.CompositeLit:
+			pkg, name := qualified(expr.Type)
+			// Or a wrapper type of the file's own around a checked transport.
+			_, wrapper := expr.Type.(*ast.Ident)
+			return clientField[pkg][name] != "" || wrapper && slices.ContainsFunc(expr.Elts, func(element ast.Expr) bool {
+				pair, ok := element.(*ast.KeyValueExpr)
+				return ok && checked(pair.Value)
+			})
+		case *ast.Ident:
+			value := declaredWith(expr)
+			return value != nil && checked(value)
+		}
+		return false
 	}
-	var parents []ast.Node
+	var ancestors []ast.Node
 	ast.Inspect(file, func(node ast.Node) bool {
 		if node == nil {
-			parents = parents[:len(parents)-1]
+			ancestors = ancestors[:len(ancestors)-1]
 			return true
 		}
-		var parent ast.Node
-		if len(parents) > 0 {
-			parent = parents[len(parents)-1]
+		ancestors = append(ancestors, node)
+		ancestor := func(n int) ast.Node {
+			if n >= len(ancestors) {
+				return nil
+			}
+			return ancestors[len(ancestors)-1-n]
 		}
-		parents = append(parents, node)
 		switch node := node.(type) {
 		case *ast.CompositeLit:
 			pkg, name := qualified(node.Type)
-			field, checked := clientField[pkg][name]
-			if checked && !slices.ContainsFunc(node.Elts, func(element ast.Expr) bool {
+			field, watched := clientField[pkg][name]
+			if watched && !slices.ContainsFunc(node.Elts, func(element ast.Expr) bool {
 				pair, ok := element.(*ast.KeyValueExpr)
 				if !ok {
 					return false
 				}
 				key, ok := pair.Key.(*ast.Ident)
-				return ok && key.Name == field && !isNil(pair.Value)
+				return ok && key.Name == field && checked(pair.Value)
 			}) {
-				refuse(node, "a %s literal without %s gets its package's default client", name, field)
+				refuse(node, "a %s literal needs its %s built here from pkg/httpclient; a nil one gets its package's default client",
+					name, field)
 			}
 		case *ast.CallExpr:
 			pkg, name := qualified(node.Fun)
 			switch {
-			case slices.Contains(ownClient[pkg], name) && !(pkg == "google.golang.org/grpc" &&
-				strings.HasPrefix(path, "pkg/grpcclient/")):
-				refuse(node, "%s.%s dials on a client of its own; dial through pkg/httpclient or pkg/grpcclient", pkg, name)
 			case clientOption[pkg][name] != "" && !slices.ContainsFunc(node.Args, func(argument ast.Expr) bool {
 				call, ok := argument.(*ast.CallExpr)
-				if !ok {
+				if !ok || len(call.Args) != 1 {
 					return false
 				}
 				optionPkg, option := qualified(call.Fun)
-				return optionPkg == pkg && option == clientOption[pkg][name]
+				return optionPkg == pkg && option == clientOption[pkg][name] && checked(call.Args[0])
 			}):
-				refuse(node, "%s.%s without %s dials on a client of its own", pkg, name, clientOption[pkg][name])
-			case pkg == solanaJSONRPC && name == "NewClientWithOpts" && len(node.Args) == 2 && isNil(node.Args[1]):
-				refuse(node, "%s.%s with nil options dials on a client of its own", pkg, name)
+				refuse(node, "%s.%s needs %s with a client built here from pkg/httpclient, or it dials on its own", pkg, name,
+					clientOption[pkg][name])
+			case pkg == solanaJSONRPC && name == "NewClientWithOpts" && (len(node.Args) != 2 || !checked(node.Args[1])):
+				refuse(node, "%s.%s needs options built here, or it dials on a client of its own", pkg, name)
 			}
 		case *ast.SelectorExpr:
 			pkg, name := qualified(node)
+			call, called := ancestor(1).(*ast.CallExpr)
 			switch {
+			case slices.Contains(ownClient[pkg], name) && !(pkg == grpcGo && path == "pkg/grpcclient/keepalive.go"):
+				refuse(node, "%s.%s goes around the checked clients of pkg/httpclient and pkg/grpcclient", pkg, name)
+			case (clientOption[pkg][name] != "" || pkg == solanaJSONRPC && name == "NewClientWithOpts") &&
+				!(called && call.Fun == node):
+				refuse(node, "%s.%s as a value escapes the check of the client it is handed", pkg, name)
 			case pkg == netHTTP && name == "DefaultClient":
 				refuse(node, "http.DefaultClient dials on http.DefaultTransport")
 			case pkg == netHTTP && name == "DefaultTransport" && path != "pkg/httpclient/transport.go":
 				refuse(node, "http.DefaultTransport has no health check")
-			case pkg == netHTTP && (name == "Client" || name == "Transport") ||
-				pkg == "golang.org/x/net/http2" && name == "Transport":
-				if _, pointer := parent.(*ast.StarExpr); pointer {
-					break
+			case slices.Contains(clientType[pkg], name) && !checkedPackage:
+				// A pointer type is no value unless something is converted to it.
+				if _, pointer := ancestor(1).(*ast.StarExpr); pointer {
+					paren, parenthesized := ancestor(2).(*ast.ParenExpr)
+					conversion, converted := ancestor(3).(*ast.CallExpr)
+					if !parenthesized || !converted || conversion.Fun != paren {
+						break
+					}
 				}
-				if literal, ok := parent.(*ast.CompositeLit); ok && literal.Type == node && pkg == netHTTP &&
-					name == "Client" {
+				if literal, ok := ancestor(1).(*ast.CompositeLit); ok && literal.Type == node && clientField[pkg][name] != "" {
 					break
 				}
 				refuse(node, "a %s.%s value outside pkg/httpclient dials without the health check", pkg, name)
+			}
+		case *ast.AssignStmt:
+			if checkedPackage {
+				break
+			}
+			for _, target := range node.Lhs {
+				ast.Inspect(target, func(part ast.Node) bool {
+					if selector, ok := part.(*ast.SelectorExpr); ok && slices.Contains(clientSettings, selector.Sel.Name) {
+						refuse(selector, "setting %s outside pkg/httpclient can take the health check off a checked client",
+							selector.Sel.Name)
+					}
+					return true
+				})
 			}
 		}
 		return true
@@ -266,8 +370,13 @@ func TestTheOutboundGuardRefusesEveryClientBuiltAroundTheCheckedTransports(t *te
 
 import (
 	"context"
+	"crypto/tls"
+	"net"
 	"net/http"
 	nethttp "net/http"
+	"net/http/httputil"
+	"net/url"
+	"reflect"
 	"time"
 
 	"fiatless/pkg/grpcclient"
@@ -281,12 +390,14 @@ import (
 	"github.com/gagliardetto/solana-go/rpc/ws"
 	"golang.org/x/net/http2"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
 )
 
 `
+	// A source replaces the header and the code.
 	for _, tc := range []struct {
-		code, path string
-		refused    bool
+		code, source, path string
+		refused            bool
 	}{
 		{code: `func probe() any { return &http.Client{Timeout: time.Second} }`, refused: true},
 		{code: `func probe() any { return http.Client{CheckRedirect: nil} }`, refused: true},
@@ -324,33 +435,117 @@ import (
 		{code: `func probe() any { return &http.Client{Transport: new(http2.Transport)} }`, refused: true},
 		{code: `func probe() any { c, _ := ws.Connect(context.Background(), "ws://node"); return c }`, refused: true},
 		{code: `func probe() any { return xrplws.NewClient(*xrplws.NewClientConfig()) }`, refused: true},
+		// Function values.
+		{code: `func probe() any { get := http.Get; r, _ := get("http://node"); return r }`, refused: true},
+		{code: `func probe() any { dial := ethclient.Dial; c, _ := dial("http://node"); return c }`, refused: true},
+		{code: `func probe() any { newClient := grpc.NewClient; c, _ := newClient("node:50051"); return c }`, refused: true},
+		{code: `func probe() any {
+			dial := gethrpc.DialOptions
+			r, _ := dial(context.Background(), "http://node", gethrpc.WithHTTPClient(&http.Client{Transport: httpclient.DefaultTransport}))
+			return r
+		}`, refused: true},
+		{code: `func probe() any {
+			newClient := jsonrpc.NewClientWithOpts
+			return newClient("http://node", &jsonrpc.RPCClientOpts{HTTPClient: &http.Client{Transport: httpclient.DefaultTransport}})
+		}`, refused: true},
+		// A transport or client that is or may be nil.
+		{code: `func probe() any { return &http.Client{Transport: http.RoundTripper(nil)} }`, refused: true},
+		{code: `func probe() any { var rt http.RoundTripper; return &http.Client{Transport: rt} }`, refused: true},
+		{code: `func probe(base http.RoundTripper) any { return &http.Client{Transport: base} }`, refused: true},
+		{code: `func probe(o struct{ rt http.RoundTripper }) any { return &http.Client{Transport: o.rt} }`, refused: true},
+		{code: `type wrapper struct{ next http.RoundTripper }
+		func probe() any { return &http.Client{Transport: &wrapper{next: nil}} }`, refused: true},
+		{code: `func probe() any { c, _ := gethrpc.DialOptions(context.Background(), "http://node", gethrpc.WithHTTPClient(nil)); return c }`,
+			refused: true},
+		{code: `func probe(c *http.Client) any {
+			r, _ := gethrpc.DialOptions(context.Background(), "http://node", gethrpc.WithHTTPClient(c))
+			return r
+		}`, refused: true},
+		{code: `func probe() any { c, _ := xrplrpc.NewClientConfig("http://node", xrplrpc.WithHTTPClient(nil)); return c }`, refused: true},
+		{code: `func probe() any {
+			var hc *http.Client
+			return jsonrpc.NewClientWithOpts("http://node", &jsonrpc.RPCClientOpts{HTTPClient: hc})
+		}`, refused: true},
+		{code: `func probe() any { return jsonrpc.NewClientWithOpts("http://node", new(jsonrpc.RPCClientOpts)) }`, refused: true},
+		{code: `func probe() any { var o jsonrpc.RPCClientOpts; return &o }`, refused: true},
+		{code: `func probe() any { return reflect.New(reflect.TypeOf((*http.Client)(nil)).Elem()).Interface() }`, refused: true},
+		// Settings that take the health check off a checked client.
+		{code: `func probe() any { c := &http.Client{Transport: httpclient.NewTransport()}; c.Transport = nil; return c }`, refused: true},
+		{code: `func probe() any { t := httpclient.NewTransport(); t.HTTP2 = nil; return &http.Client{Transport: t} }`, refused: true},
+		{code: `func probe(t *http.Transport) { t.HTTP2.SendPingTimeout = 0 }`, refused: true},
+		{code: `func probe(t *http.Transport) { t.Protocols = new(http.Protocols) }`, refused: true},
+		{code: `func probe(t *http.Transport) { t.TLSNextProto = nil }`, refused: true},
+		{code: `func probe(t *http.Transport) { t.ForceAttemptHTTP2 = false }`, refused: true},
+		{code: `func probe(o *jsonrpc.RPCClientOpts) { o.HTTPClient = nil }`, refused: true},
+		{code: `func probe() any {
+			c, _ := grpcclient.NewClient("node:50051", grpc.WithKeepaliveParams(keepalive.ClientParameters{}))
+			return c
+		}`, refused: true},
+		{code: `func probe() any { c, _ := grpc.NewClient("node:50051"); return c }`, path: "pkg/grpcclient/raw.go", refused: true},
+		// Other clients and raw sockets.
+		{code: `func probe() any { c, _ := net.Dial("tcp", "node:8545"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := (&net.Dialer{}).Dial("tcp", "node:8545"); return c }`, refused: true},
+		{code: `func probe() any { c, _ := tls.Dial("tcp", "node:443", nil); return c }`, refused: true},
+		{code: `func probe() any { u, _ := url.Parse("http://node"); return httputil.NewSingleHostReverseProxy(u) }`, refused: true},
+		{code: `func probe() any { return &httputil.ReverseProxy{} }`, refused: true},
+		{source: "package probe\n\nimport . \"net/http\"\n\nfunc probe() any { return &Client{} }", refused: true},
+		{source: "package probe\n\nimport \"github.com/gorilla/websocket\"\n\nvar dialer = websocket.DefaultDialer", refused: true},
+		{source: "package probe\n\nimport \"net/rpc/jsonrpc\"\n\nvar dial = jsonrpc.Dial", refused: true},
+		{source: "package probe\n\nimport \"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp\"\n\n" +
+			"var transport = otelhttp.NewTransport(nil)", refused: true},
+		{source: "package probe\n\nimport (\n\t\"net/http\"\n\t_ \"testing\"\n)\n\nvar client = &http.Client{}", refused: true},
 
 		{code: `func probe() any { return &http.Client{Transport: httpclient.DefaultTransport} }`},
 		{code: `func probe(r *http.Request) any { w, _ := (&http.Client{Transport: httpclient.NewTransport()}).Do(r); return w }`},
 		{code: `func probe(c *http.Client) *http.Client { var t *http.Transport; _ = t; return c }`},
 		{code: `func probe() any { return http.DefaultTransport.(*http.Transport).Clone() }`, path: "pkg/httpclient/transport.go"},
-		{code: `func probe(c *http.Client) any {
+		{code: `func probe() any {
+			c := &http.Client{Transport: httpclient.DefaultTransport}
 			r, _ := gethrpc.DialOptions(context.Background(), "http://node", gethrpc.WithHTTPClient(c))
 			return ethclient.NewClient(r)
 		}`},
-		{code: `func probe(c *http.Client) any {
+		{code: `func probe() any {
+			c := &http.Client{Transport: httpclient.NewTransport()}
 			return solanarpc.NewWithCustomRPCClient(jsonrpc.NewClientWithOpts("http://node", &jsonrpc.RPCClientOpts{HTTPClient: c}))
 		}`},
-		{code: `func probe(c *http.Client) any { cfg, _ := xrplrpc.NewClientConfig("http://node", xrplrpc.WithHTTPClient(c)); return cfg }`},
+		{code: `func probe() any {
+			c := &http.Client{Transport: httpclient.NewRateLimitedTransport(1, nil)}
+			cfg, _ := xrplrpc.NewClientConfig("http://node", xrplrpc.WithHTTPClient(c))
+			return cfg
+		}`},
+		{code: `func probe() any { t := httpclient.NewTransport(); t.IdleConnTimeout = time.Second; return &http.Client{Transport: t} }`},
+		{code: `func probe() any { return &httputil.ReverseProxy{Transport: httpclient.DefaultTransport} }`},
+		{code: `type wrapper struct{ next http.RoundTripper }
+		var _ http.RoundTripper = (*wrapper)(nil)
+		func probe() any {
+			rt := httpclient.NewRateLimitedTransport(1, httpclient.NewRestrictedTransport(false))
+			return &http.Client{Transport: &wrapper{next: rt}}
+		}`},
 		{code: `func probe() any { c, _ := grpcclient.NewClient("node:50051"); return c }`},
-		{code: `func probe() any { c, _ := grpc.NewClient("node:50051"); return c }`, path: "pkg/grpcclient/keepalive.go"},
+		{code: `func probe() any {
+			c, _ := grpc.NewClient("node:50051", grpc.WithKeepaliveParams(keepalive.ClientParameters{}))
+			return c
+		}`, path: "pkg/grpcclient/keepalive.go"},
 		{code: `func probe() any { http := struct{ DefaultClient int }{}; return http.DefaultClient }`},
+		{code: `func probe() any { t := http.DefaultTransport.(*http.Transport).Clone(); t.HTTP2 = nil; return &net.Dialer{} }`,
+			path: "pkg/httpclient/transport.go"},
+		{source: "package testutil\n\nimport (\n\t\"net/http\"\n\t_ \"testing\"\n)\n\nvar client = &http.Client{}",
+			path: "internal/testutil/probe.go"},
 	} {
 		path := tc.path
 		if path == "" {
 			path = "internal/probe/probe.go"
 		}
-		bypasses, _, err := outboundBypasses(path, []byte(header+tc.code))
+		source := tc.source
+		if source == "" {
+			source = header + tc.code
+		}
+		bypasses, _, err := outboundBypasses(path, []byte(source))
 		if err != nil {
-			t.Fatalf("parse %q: %v", tc.code, err)
+			t.Fatalf("parse %q: %v", source, err)
 		}
 		if refused := len(bypasses) > 0; refused != tc.refused {
-			t.Errorf("%s in %s: refused %v, want %v %v", tc.code, path, refused, tc.refused, bypasses)
+			t.Errorf("%s%s in %s: refused %v, want %v %v", tc.code, tc.source, path, refused, tc.refused, bypasses)
 		}
 	}
 }

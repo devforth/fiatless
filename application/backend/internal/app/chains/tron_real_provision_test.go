@@ -192,6 +192,30 @@ func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
 	}
 }
 
+// Composition closes each retry's copy and every chain it leaves out: no Tron channel may stay open after Close.
+func TestAClosedTronChainLeavesNoChannelOpen(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	node := startTronCompositionNode(t, tronruntime.NileReference)
+	chain, err := provisionTronChain(t, db, node, map[string]string{"TRON_SOLIDITY_NODE_ADDRESS": node})
+	if err != nil {
+		t.Fatalf("provision testnet Tron: %v", err)
+	}
+	// The node serves no WalletSolidity: an open channel reaches it and is refused there.
+	if _, err := chain.solidity.SolidifiedHead(t.Context()); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("a solidity read before Close ended with %v, want the node's Unimplemented", err)
+	}
+	if err := chain.Close(); err != nil {
+		t.Fatalf("close the Tron chain: %v", err)
+	}
+	if _, err := chain.solidity.SolidifiedHead(t.Context()); status.Code(err) != codes.Canceled {
+		t.Fatalf("a solidity read after Close ended with %v, want its closed channel's refusal", err)
+	}
+	if _, err := chain.grpcClient.CanonicalNowBlock(t.Context()); status.Code(err) != codes.Canceled {
+		t.Fatalf("a wallet read after Close ended with %v, want its closed channel's refusal", err)
+	}
+}
+
 func TestTronRefusesANodeOnAnotherNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)

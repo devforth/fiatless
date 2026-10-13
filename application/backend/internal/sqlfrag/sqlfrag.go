@@ -92,6 +92,10 @@ SELECT item.blockchain_id::text AS network_id,
  GROUP BY item.blockchain_id
  ORDER BY item.blockchain_id`
 
+// One ? for the network id: admissions hold it shared, and a scanner starts a step only if it can take it alone.
+// Both sides must compute it identically, so it never changes.
+const AdmissionLockKey = `hashtextextended('fiatless:asset_admission:' || ?::text, 0)`
+
 // nowExpr stays a parameter: CURRENT_TIMESTAMP and clock_timestamp() differ inside a transaction.
 func LatestActivatedAllowlistRevision(blockchainExpr, nowExpr string) string {
 	return `(

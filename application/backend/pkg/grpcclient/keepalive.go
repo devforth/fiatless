@@ -17,7 +17,7 @@ import (
 var keepaliveParams = grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 15 * time.Second, Timeout: 10 * time.Second})
 
 // Every gRPC dial goes through this. After a GOAWAY too_many_pings grpc-go doubles a ClientConn's keepalive time for
-// its whole life, so a ClientConn serves only until one of its connections ends and the next call opens a fresh one.
+// its whole life, so a ClientConn serves until a connection that carried a call ends; the next call opens a fresh one.
 type Conn struct {
 	target  string
 	options []grpc.DialOption
@@ -30,7 +30,11 @@ type channel struct {
 	conn  *grpc.ClientConn
 	calls int
 	ended atomic.Bool
+	// Each open connection, keyed by its own local address value: whether a call went out on it.
+	served sync.Map
 }
+
+type connAddress struct{}
 
 func NewClient(target string, options ...grpc.DialOption) (*Conn, error) {
 	c := &Conn{target: target, options: append([]grpc.DialOption{keepaliveParams}, options...)}
@@ -95,12 +99,26 @@ func (c *Conn) Close() error {
 	return c.current.conn.Close()
 }
 
-func (*channel) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context   { return ctx }
-func (*channel) HandleRPC(context.Context, stats.RPCStats)                         {}
-func (*channel) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context { return ctx }
+func (*channel) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context { return ctx }
 
-func (ch *channel) HandleConn(_ context.Context, event stats.ConnStats) {
+func (ch *channel) TagConn(ctx context.Context, info *stats.ConnTagInfo) context.Context {
+	ch.served.Store(info.LocalAddr, new(atomic.Bool))
+	return context.WithValue(ctx, connAddress{}, info.LocalAddr)
+}
+
+func (ch *channel) HandleRPC(_ context.Context, event stats.RPCStats) {
+	if header, ok := event.(*stats.OutHeader); ok {
+		if served, ok := ch.served.Load(header.LocalAddr); ok {
+			served.(*atomic.Bool).Store(true)
+		}
+	}
+}
+
+// too_many_pings needs a call open; a connection that ends before it carries one is grpc's to retry under its backoff.
+func (ch *channel) HandleConn(ctx context.Context, event stats.ConnStats) {
 	if _, ended := event.(*stats.ConnEnd); ended {
-		ch.ended.Store(true)
+		if served, ok := ch.served.LoadAndDelete(ctx.Value(connAddress{})); ok && served.(*atomic.Bool).Load() {
+			ch.ended.Store(true)
+		}
 	}
 }

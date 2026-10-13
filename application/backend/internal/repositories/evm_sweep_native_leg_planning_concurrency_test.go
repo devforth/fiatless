@@ -227,7 +227,8 @@ func TestEVMSweepNativeLegPlanningRejectsEffectMutationDuringFeeRPC(t *testing.T
 		t.Context(), fixture.item.ID, observation.ID,
 		nativePlanningNetwork(t, fixture, "effect-drift-fee-rpc", node),
 	)
-	if !errors.Is(err, evmsweep.ErrNativePlanStale) || replayed {
+	// The block is still canonical: back-pressure, so the lane observes again uncharged.
+	if !errors.Is(err, evmsweep.ErrCheckpointUnavailable) || replayed {
 		t.Fatalf("effect-mutated native plan = replayed:%t err:%T %v", replayed, err, err)
 	}
 	if count := nativePlanningPlanCount(t, fixture); count != 0 {

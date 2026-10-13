@@ -665,8 +665,9 @@ func lockNativePlanObservation(
 	if err != nil {
 		return models.EVMSweepBalanceObservation{}, err
 	}
+	// Still canonical, so a confirmation landed since the observation: back-pressure, the lane observes again.
 	if confirmed.Cmp(observation.ConfirmedEffectsBalanceAtomic.Coefficient()) != 0 {
-		return models.EVMSweepBalanceObservation{}, ErrNativePlanStale
+		return models.EVMSweepBalanceObservation{}, ErrCheckpointUnavailable
 	}
 	return observation, nil
 }

@@ -324,16 +324,24 @@ opens a fresh connection. A Tron node that holds a call open and silent for
 half a minute or more answers those pings with a GOAWAY (`too_many_pings`:
 java-tron takes one ping in 5 minutes); that call fails, and the next one opens
 a fresh connection that pings every 15 s again, so the 25 s bound still holds.
+If that fresh connection cannot be made either, gRPC retries it on its own
+backoff, which grows to 2 minutes, and Tron calls fail at once with
+`Unavailable` meanwhile: Tron can take up to two and a half minutes to pass
+again after the path or its node is back.
 An HTTP/1.1 connection, plain or over TLS, is closed by the call that timed out,
 so it costs that call's own timeout. The lanes pass again on their next cycle.
 At startup each read a network makes of its node while it composes waits at
-most 30 s: a node that stops answering delays startup by about that much for
-each read it holds, then its network is left out and composed again in the
-background (see
-[production-deploy-and-rollback.md](production-deploy-and-rollback.md)). If
-calls still time out a minute after the change, fresh connections fail too:
-compare a request to an HTTP node from inside the api container with one from
-the host:
+most 30 s (Bitcoin's read of its node's capabilities up to 2 minutes): a node
+that stops answering delays startup by about that much for each read it holds,
+then its network is left out and composed again in the background (see
+[production-deploy-and-rollback.md](production-deploy-and-rollback.md)). A
+network provisioned before reads last, on every chain but Bitcoin, the block
+its scanner stopped at: a node that stops answering only there is composed
+after its 30 s, not left out, and its lanes then fail every cycle until it
+answers (**LaneFailingEveryCycle**, and **ScannerStreamStalled** if it stays
+silent). If calls still time out a minute after the change, fresh
+connections fail too: compare a request to an HTTP node from inside the api
+container with one from the host:
 
 ```
 docker compose exec api wget -q -T 10 -O /dev/null <node URL>
@@ -364,21 +372,27 @@ A `-sweep-planning`, `-sweep-reserve` or `-sweep-broadcast` lane, on any
 family, whose `last_error` is `EVM sweep canonical checkpoint is temporarily
 unavailable` found its network's scanner as many blocks behind its node as the
 confirmation count, or fenced for a reorg, stale, halted or failing
-(**ScannerBehindHead**), or rewound inside the count below a block a wallet
-was read at. It heals by itself at the first cycle after the stream is back
-inside the count, or past that block again, and spends no session or item
-attempt meanwhile: a page held back returns its session to the queue with its
-claim refunded, and a wallet is not tried. A leg already claimed waits under
-its own two-minute lease for up to half of it. Past that the claim is spent,
-one of the leg's 20, and the leg is claimed again once that lease expires, up
-to a minute after the stream is back; a rewind that lands while a claimed EVM
-leg is being signed can cost that claim too. While an EVM leg waits, its
-replica sends no other EVM network's leg. A gas top-up whose claim misses
-twice ends its plan as `plan_expired_unsigned`, and a leg out of claims ends it
-as `preparation_attempts_exhausted`; either way the next session plans the
-wallet again (**ConsolidationSessionsNotDraining**). Only a halt needs a human
-(**ScannerHalted**). An item already skipped as
-`reservation_attempts_exhausted` with `failure_code =
+(**ScannerBehindHead**), or rewound inside the count below a block a wallet was
+read at, or confirmed a transfer of a wallet while it was being read or
+planned. It heals by itself at the first cycle after the stream is back inside
+the count, or past that block again, or on the scanner's next block, and spends
+no session or item attempt meanwhile: a page held back returns its session to
+the queue with its claim refunded, and a wallet is not tried. A leg already
+claimed waits under its own two-minute lease for up to half of it. Past that
+the claim is spent, one of the leg's 20, and the leg is claimed again once that
+lease expires, up to a minute after the stream is back. An EVM leg that such a
+rewind catches after it is signed and before it is sent is refused unsent; the
+reconciliation lane sends those bytes once the scanner is past the leg's
+evidence again, and spends none of the case's attempts meanwhile. While an EVM
+leg waits, its replica sends no other EVM network's leg. A gas top-up whose
+claim misses twice ends its plan as `plan_expired_unsigned`, and a leg out of
+claims ends it as `preparation_attempts_exhausted`; either way the next session
+plans the wallet again (**ConsolidationSessionsNotDraining**). On Tron, Solana
+and XRPL a `-sweep-expiry` cycle fails the same way when the scanner stops
+being healthy between the lane finding that a sent leg's window has closed and
+its ending that leg: the leg stays as it is, and a later cycle ends it once the
+scanner is back. Only a halt needs a human (**ScannerHalted**). An item
+already skipped as `reservation_attempts_exhausted` with `failure_code =
 planning_authority_unavailable` needs nothing either: the next session enrols
 its wallet again.
 
@@ -1263,6 +1277,26 @@ Causes, cheapest first:
    **ConsolidationSessionsNotDraining**).
 6. The newest item is `queued` and its network pages
    **SweepsWaitingForNativeFunds**: the project cannot hold the sweep's fee.
+7. The newest item is `reserved` and its leg is parked (`operator_attention`)
+   as `expiry_proof_refused`, on Tron, Solana or XRPL. The `-sweep-expiry` lane
+   parks a leg there only when the database refuses the proof that its sent
+   bytes can no longer land and a fresh read still finds that proof holding; a
+   scanner that stopped being healthy in between parks nothing (see
+   **LaneFailingEveryCycle**). Nothing is needed: once the leg's window has
+   closed and the healthy scanner has read every block that could hold it, the
+   lane ends a parked leg as it ends any other, one parked before this release
+   included. The leg becomes `expired_unsent`, its item is skipped and its fee
+   hold released, and the next session plans the wallet again. A leg that stays
+   parked while its network's scanner is healthy keeps failing that lane with
+   `EVM sweep execution conflicts with persisted evidence`: the database refuses
+   what the lane reads as a proof, which is a defect to report. Find them with:
+
+   ```sql
+   SELECT id, blockchain_id, evm_sweep_item_id, attention_requested_at
+     FROM evm_sweep_leg_executions
+    WHERE status = 'operator_attention' AND attention_reason_code = 'expiry_proof_refused'
+    ORDER BY attention_requested_at;
+   ```
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet or finds it below its policy.
@@ -1484,7 +1518,10 @@ SELECT id, blockchain_id, evm_sweep_leg_execution_id, last_safe_error_code, last
 
 `reconciliation_lookup_failed` (a chain-id, transaction, nonce or head read the
 node did not answer) and `reconciliation_pre_send_failed` (the nonce read just
-before the resend): fix or replace the provider.
+before the resend): fix or replace the provider. For a leg that was never sent,
+`reconciliation_pre_send_failed` can also mean a rewind inside the count left
+its evidence above the scanner's reference; that clears by itself once the
+scanner passes the block again.
 `reconciliation_max_fee_below_base_fee`: the bytes go out once the base fee
 falls.
 

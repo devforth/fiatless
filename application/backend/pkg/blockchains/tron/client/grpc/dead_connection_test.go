@@ -15,7 +15,9 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/status"
 )
 
 type headNode struct {
@@ -178,6 +180,90 @@ func TestATronChannelRotatedByItsNodeFailsNoCallAndLeavesNoClientConnOpen(t *tes
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Logf("%d calls over %d connections, %d failed", calls.Load(), counted.accepted.Load(), failed.Load())
+}
+
+// A connection that ends before it carries a call is grpc's to retry: its reconnect backoff paces the dials.
+func TestATronNodeThatClosesEveryConnectionIsRedialledAtTheBackoff(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &acceptCounter{Listener: listener}
+	go func() {
+		for {
+			conn, err := counted.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() { _ = listener.Close() })
+	call := headReader(t, listener.Addr().String())
+	for range 20 {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		err := call(ctx)
+		cancel()
+		if err == nil {
+			t.Fatal("a call to a node that closes every connection was answered")
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	// The backoff starts at 1 s and grows 1.6 times, ±20 %: at most 4 dials in these 5 s.
+	if dials := counted.accepted.Load(); dials > 5 {
+		t.Fatalf("20 calls over 5 s dialled %d connections: each one closed rebuilt the channel", dials)
+	}
+}
+
+// A hung node accepts and never answers: the first call waits out grpc's 20 s connect timeout, the next fail at once.
+func TestATronNodeThatNeverAnswersFailsEveryCallAfterTheFirstAtOnce(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &acceptCounter{Listener: listener}
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			conn, err := counted.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, conn)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range held {
+			_ = conn.Close()
+		}
+	})
+	call := headReader(t, listener.Addr().String())
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	err = call(ctx)
+	cancel()
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("the first call ended with %v, want Unavailable when its connection timed out", err)
+	}
+	for i := range 3 {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		started := time.Now()
+		err := call(ctx)
+		cancel()
+		if took := time.Since(started); status.Code(err) != codes.Unavailable || took > time.Second {
+			t.Fatalf("call %d ended with %v after %s, want Unavailable at once", i+2, err, took.Round(time.Millisecond))
+		}
+	}
+	if dials := counted.accepted.Load(); dials > 2 {
+		t.Fatalf("4 calls dialled %d connections: the timed-out connection rebuilt the channel", dials)
+	}
 }
 
 // Call i waits for gates[i] when there is one.

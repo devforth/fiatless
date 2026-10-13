@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
 
 	"fiatless/internal/evmsweep"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -418,6 +420,226 @@ func TestAShallowRewindBetweenAnObservationAndItsPlanChargesNothing(t *testing.T
 					f.sweepReport(t))
 			}
 		})
+	}
+}
+
+// A deposit confirmed while the wallet is read moves its confirmed balance under the observation: the tick refuses as
+// back-pressure, nothing is charged, and the next tick observes the new balance and reserves.
+func TestADepositConfirmedMidObservationChargesNothing(t *testing.T) {
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	f.planAll(t)
+	// The node holds the deposit already; only its confirmation lands while the wallet is read.
+	f.world.credit(drainDepositAt, drainAddress(*f.tokenWallet.Address), true, big.NewInt(1_000_000))
+	fired := false
+	f.world.OnNext("token "+drainBalanceRead+" of "+drainAddress(*f.tokenWallet.Address), func() {
+		fired = true
+		f.confirmDeposit(t, f.tokenWallet, f.asset.TokenAssetID, 6, "1")
+	})
+	var err error
+	for tick := 0; tick < 8 && !fired; tick++ {
+		if err = f.sweeps.ReserveNext(ctx); !fired && err != nil {
+			t.Fatalf("tick %d before the wallet was read: %v", tick, err)
+		}
+	}
+	if !fired || !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
+		t.Fatalf("an observation a confirmation moved (reached: %t) returned %v, want %v", fired, err,
+			evmsweep.ErrCheckpointUnavailable)
+	}
+	if charged := f.scalar(t, drainChargedItems, f.asset.BlockchainID); charged != 0 {
+		t.Fatalf("%d items were charged for the confirmation:\n%s", charged, f.sweepReport(t))
+	}
+	for tick := 0; tick < 8 && f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID) != "reserved"; tick++ {
+		if err := f.sweeps.ReserveNext(ctx); err != nil {
+			t.Fatalf("reserve on the next look: %v", err)
+		}
+	}
+	if status := f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID); status != "reserved" ||
+		f.scalar(t, drainChargedItems, f.asset.BlockchainID) != 0 {
+		t.Fatalf("the wallet's item is %s, want reserved and uncharged:\n%s", status, f.sweepReport(t))
+	}
+}
+
+// A deposit confirmed between a wallet's observation and its plan moves the balance under both; so does every look
+// at the same block until the scanner moves. Each refusal is back-pressure, and the wallet reserves on a newer block.
+func TestADepositConfirmedBetweenAnObservationAndItsPlanChargesNothing(t *testing.T) {
+	for _, standard := range []string{"native", "token"} {
+		t.Run(standard, func(t *testing.T) {
+			f := newDrainFixture(t, time.Second, "FOR UPDATE")
+			ctx := context.Background()
+			f.planAll(t)
+			wallet, asset, decimals := f.nativeWallet, f.asset.NativeAssetID, uint32(18)
+			if standard == "token" {
+				wallet, asset, decimals = f.tokenWallet, f.asset.TokenAssetID, 6
+			}
+			// The node holds the deposit already; only its confirmation lands while the plan is quoted.
+			f.world.credit(drainDepositAt, drainAddress(*wallet.Address), standard == "token",
+				new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil))
+			fired := false
+			f.world.OnNext(drainGasEstimate+" from "+drainAddress(*wallet.Address), func() {
+				fired = true
+				f.confirmDeposit(t, wallet, asset, decimals, "1")
+			})
+			var err error
+			for tick := 0; tick < 8 && !fired; tick++ {
+				if err = f.sweeps.ReserveNext(ctx); !fired && err != nil {
+					t.Fatalf("tick %d before the plan: %v", tick, err)
+				}
+			}
+			if !fired || !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
+				t.Fatalf("a plan a confirmation moved (reached: %t) returned %v, want %v", fired, err,
+					evmsweep.ErrCheckpointUnavailable)
+			}
+			for tick := 0; tick < 4; tick++ {
+				if err := f.sweeps.ReserveNext(ctx); err != nil && !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
+					t.Fatalf("a look at the same block after the confirmation returned %v, want back-pressure", err)
+				}
+			}
+			if charged := f.scalar(t, drainChargedItems, f.asset.BlockchainID); charged != 0 {
+				t.Fatalf("%d items were charged for the confirmation:\n%s", charged, f.sweepReport(t))
+			}
+			f.scanner.step(0, 0)
+			for tick := 0; tick < 8 && f.itemStatus(t, wallet.ID, asset) != "reserved"; tick++ {
+				if err := f.sweeps.ReserveNext(ctx); err != nil {
+					t.Fatalf("reserve on a newer block: %v", err)
+				}
+			}
+			if status := f.itemStatus(t, wallet.ID, asset); status != "reserved" ||
+				f.scalar(t, drainChargedItems, f.asset.BlockchainID) != 0 {
+				t.Fatalf("the wallet's item is %s, want reserved and uncharged:\n%s", status, f.sweepReport(t))
+			}
+		})
+	}
+}
+
+// A scanner that advances after a leg's wallet is read, then rewinds inside the count after its nonce is read, leaves
+// the nonce's block above the reference with no observation above it: the leg reads again under its own lease and
+// sends on that one claim.
+func TestANonceReadAboveARewoundReferenceWaitsUnderTheLegsOwnLease(t *testing.T) {
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	f.planAll(t)
+	for range 4 {
+		if err := f.sweeps.ReserveNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tip := f.tip(t)
+	f.world.OnNext(drainBalanceRead, func() {
+		for range 3 {
+			f.scanner.step(0, 0)
+		}
+	})
+	var rewound error
+	// Three blocks forward moved the reference past the wallet's look; one back leaves that look below it.
+	f.world.OnNext(drainNonceRead, func() { rewound = f.tipAt(tip+1, 2) })
+	err := f.sweeps.ProcessNext(ctx)
+	if _, _, failures := f.scanner.counts(); len(failures) != 0 || rewound != nil {
+		t.Fatalf("the scanner's moves failed: %v, %v", failures, rewound)
+	}
+	if f.tip(t) != tip+1 {
+		t.Fatalf("premise: the scanner's tip is %d, want the rewind's %d", f.tip(t), tip+1)
+	}
+	if err != nil {
+		t.Fatalf("the leg whose nonce was read above the rewound reference: %v\n%s", err, f.sweepReport(t))
+	}
+	if sent := f.scalar(t, `
+		SELECT count(*) FROM evm_sweep_leg_executions WHERE blockchain_id = ? AND status = 'broadcast' AND attempt_count = 1`,
+		f.asset.BlockchainID); sent != 1 || len(f.world.Sent()) != 1 {
+		t.Fatalf("%d legs sent on their one claim and %d sends, want 1 and 1:\n%s", sent, len(f.world.Sent()),
+			f.sweepReport(t))
+	}
+}
+
+// A rewind inside the count lands after a leg is signed and before its first send: the send is refused unsent, and the
+// reconciliation lane must not send those bytes either while the leg's evidence sits above the reference. Each refusal
+// is back-pressure and spends nothing; once the scanner passes its old tip, every leg goes out once and settles.
+func TestALegSignedBeforeARewindIsNotSentWhileItsEvidenceSitsAboveTheReference(t *testing.T) {
+	f := newDrainFixture(t, 100*time.Millisecond, "FOR NO KEY UPDATE")
+	config := evmsweep.SweepTaskConfig{
+		Owner: "rewound-signing", LeaseDuration: 8 * time.Second, PlanningPageSize: 100, PollInterval: 20 * time.Millisecond,
+	}.WorkerConfig()
+	f.sweeps = newSweepWorkerWithConfig(t, f.db, f.asset, f.world, &drainResolver{t: t, db: f.db}, config)
+	ctx := context.Background()
+	f.planAll(t)
+	for range 4 {
+		if err := f.sweeps.ReserveNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tip := f.tip(t)
+	// Inside the signing transaction, so the rewind commits with the signed bytes.
+	testutil.MustExec(t, f.db, fmt.Sprintf(`
+		CREATE FUNCTION public.rewind_after_signing() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+		SET search_path = public AS $$
+		BEGIN
+			UPDATE chain_blocks SET status = 'orphaned', updated_at = clock_timestamp()
+			 WHERE blockchain_id = '%[1]s' AND position > %[2]d AND status = 'canonical';
+			UPDATE chain_sync_checkpoints AS checkpoint
+			   SET next_position = block.position + 1, last_block_id = block.id, last_block_hash = block.block_hash,
+			       version = checkpoint.version + 1, scanner_lag = 3, updated_at = clock_timestamp()
+			  FROM chain_blocks AS block
+			 WHERE checkpoint.id = '%[3]s' AND block.blockchain_id = checkpoint.blockchain_id
+			   AND block.position = %[2]d AND block.status = 'canonical';
+			RETURN NEW;
+		END $$`, f.asset.BlockchainID, tip-3, f.checkpointID))
+	testutil.MustExec(t, f.db, `CREATE TRIGGER rewind_after_signing AFTER INSERT ON evm_sweep_broadcast_attempts
+		FOR EACH ROW WHEN (NEW.reconciliation_case_id IS NULL) EXECUTE FUNCTION public.rewind_after_signing()`)
+	err := f.sweeps.ProcessNext(ctx)
+	testutil.MustExec(t, f.db, `DROP TRIGGER rewind_after_signing ON evm_sweep_broadcast_attempts`)
+	if !errors.Is(err, evmsweep.ErrInitialBroadcastRejected) || len(f.world.Sent()) != 0 || f.tip(t) != tip-3 {
+		t.Fatalf("premise: the first send was not refused unsent by the rewind (%v, %d sent, tip %d):\n%s",
+			err, len(f.world.Sent()), f.tip(t), f.sweepReport(t))
+	}
+
+	for range 8 {
+		for _, task := range []func(context.Context) error{f.sweeps.ReconcileNext, f.sweeps.RecoverExpired,
+			f.sweeps.SettleNext, f.sweeps.ProcessNext} {
+			if err := task(ctx); err != nil {
+				t.Fatalf("a lane under the rewind: %v", err)
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if sent := len(f.world.Sent()); sent != 0 {
+		t.Fatalf("%d legs were sent while their evidence sat above the reference:\n%s", sent, f.sweepReport(t))
+	}
+	var refused struct {
+		Rounds int64 `gorm:"column:rounds"`
+		Spent  int64 `gorm:"column:spent"`
+	}
+	if err := f.db.Raw(`
+		SELECT count(attempt.id) AS rounds, max(reconciliation.attempt_count) AS spent
+		  FROM evm_sweep_reconciliation_cases AS reconciliation
+		  LEFT JOIN evm_sweep_broadcast_attempts AS attempt
+		    ON attempt.reconciliation_case_id = reconciliation.id
+		   AND attempt.status = 'rejected' AND attempt.safe_error_code = 'reconciliation_pre_send_failed'
+		 WHERE reconciliation.blockchain_id = ? AND reconciliation.status IN ('pending','retry')`,
+		f.asset.BlockchainID).Scan(&refused).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refused.Rounds == 0 || refused.Spent != 0 {
+		t.Fatalf("the reconciliation refused %d sends unsent and spent %d attempts, want at least one and none:\n%s",
+			refused.Rounds, refused.Spent, f.sweepReport(t))
+	}
+
+	if err := f.tipAt(tip, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.scanner.start()
+	tally := f.run(2*time.Minute, nil, func() bool { return f.sweepsSettled(t) })
+	f.scanner.halt()
+	report := f.sweepReport(t) + "\ntask errors:\n" + tally.String()
+	if !f.sweepsSettled(t) {
+		t.Fatalf("the sweeps did not settle once the scanner passed its old tip:\n%s", report)
+	}
+	if sent, calls, refusedSends := len(f.world.Sent()), f.world.SendCalls(), len(f.world.Refused()); sent != 3 ||
+		calls != 3 || refusedSends != 0 {
+		t.Fatalf("%d sends over %d calls and %d refused, want the three legs once each:\n%s", sent, calls,
+			refusedSends, report)
+	}
+	if charged := f.scalar(t, drainChargedItems, f.asset.BlockchainID); charged != 0 {
+		t.Fatalf("the rewind charged %d item attempts:\n%s", charged, report)
 	}
 }
 

@@ -182,6 +182,15 @@ func (f *drainFixture) seedDeposit(
 	t *testing.T, wallet models.DepositWallet, assetID uuid.UUID, decimals uint32, amount string,
 ) {
 	t.Helper()
+	f.world.credit(drainDepositAt, strings.ToLower(*wallet.Address), assetID == f.asset.TokenAssetID,
+		f.confirmDeposit(t, wallet, assetID, decimals, amount))
+}
+
+// The deposit's confirmed rows alone, for one the node already holds; returns its atomic amount.
+func (f *drainFixture) confirmDeposit(
+	t *testing.T, wallet models.DepositWallet, assetID uuid.UUID, decimals uint32, amount string,
+) *big.Int {
+	t.Helper()
 	var block models.ChainBlock
 	if err := f.db.Where("blockchain_id = ? AND position = ?", f.asset.BlockchainID, drainDepositAt).
 		Take(&block).Error; err != nil {
@@ -236,7 +245,7 @@ func (f *drainFixture) seedDeposit(
 	}).Error; err != nil {
 		t.Fatalf("seed the deposit effect: %v", err)
 	}
-	f.world.credit(position, address, assetID == f.asset.TokenAssetID, atomic)
+	return atomic
 }
 
 // Two keys, chosen by role: the treasury signs top-ups, a deposit wallet its own legs.

@@ -14,6 +14,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -382,11 +383,14 @@ func (s *Scanner[O]) claimOnce(ctx context.Context) (models.ChainSyncCheckpoint,
 		              candidate.lease_owner IS NULL OR
 		              candidate.lease_expires_at <= CURRENT_TIMESTAMP
 		          )
+		          -- A pending admission holds it shared: start no step, so it adopts once this lease ends.
+		          AND pg_try_advisory_xact_lock(`+sqlfrag.AdmissionLockKey+`)
 		        FOR NO KEY UPDATE SKIP LOCKED
 		        LIMIT 1
 		 )
 		RETURNING checkpoint.*
-	`, s.config.Owner, leaseMicros, s.config.BlockchainID, s.config.Stream, pinned).Scan(&checkpoint)
+	`, s.config.Owner, leaseMicros, s.config.BlockchainID, s.config.Stream, pinned,
+		s.config.BlockchainID).Scan(&checkpoint)
 	if result.Error != nil {
 		return models.ChainSyncCheckpoint{}, 0, fmt.Errorf("claim EVM scanner checkpoint: %w", result.Error)
 	}

@@ -39,7 +39,7 @@ A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before yo
 |---|---|
 | `available`, while `spendable` is `true` | The payout fails with `insufficient_balance`, and nothing is sent. |
 | Treasury funds, while `available` covers it | The payout waits in `queued`, spending no attempt, until the treasury can fund it. Its `waiting_reason` is `treasury_underfunded`. |
-| A reorg, or a scanner at least the network's confirmation count behind its node (`spendable` is `false`; for the scanner, on EVM only) | The payout waits in `queued` with no `waiting_reason`. The rows above apply once it ends. |
+| A reorg, or a scanner that has stopped (stale, halted or failing) or is at least the network's confirmation count behind its node (`spendable` is `false`; for the scanner, on EVM only) | The payout waits in `queued` with no `waiting_reason`. The rows above apply once it ends. |
 
 Where networks differ:
 

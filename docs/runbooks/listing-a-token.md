@@ -52,14 +52,21 @@ This publishes a new allowlist revision containing every asset already live
 plus this one — a manifest is a complete snapshot, not a delta — and creates
 the asset in `pending_validation` with deposit, withdraw and sweep all off.
 Running it twice is safe: the second run reports the asset was already
-admitted and publishes nothing. It never makes the network's scanner wait; it
-waits up to five seconds for a scanner tick to release the checkpoint lease.
-When it deadlocks with another lane on the same network (a customer address
-being activated, say), or another admission publishes after it began, the
-database rolls it back whole and it runs again after a short random pause, up
-to three attempts. A busy network is no reason to retry it by hand. Only an
+admitted and publishes nothing. It never holds up a block the scanner is
+committing; instead, while it runs, the scanner starts no new block: the block
+in flight finishes, the admission waits up to five seconds for it, and the
+scanner carries on at its first tick after the admission ends, at most ten
+seconds later on EVM and three on Tron. It takes the network's asset states
+before its checkpoint, as activating a customer address does, so the two
+queue instead of deadlocking. It waits at most half a second for either: a
+payout or sweep that holds the checkpoint and then needs the asset states
+makes the admission give way, never the other way round. A lost race (a lock
+wait that ran out, a deadlock, or another admission that published after it
+began) rolls it back whole and it runs again after a short random pause, up to
+three attempts. A busy network is no reason to retry it by hand. Only an
 admission that says it gave up after three attempts, or that a scanner holds a
-live checkpoint lease, needs running again.
+live checkpoint lease (one block read outlasted the five seconds), needs
+running again.
 
 The command prints the **chain asset id**. You need it for step 2.
 
@@ -176,8 +183,9 @@ Bitcoin has no tokens.
    or a reload that failed, which the backend log names as "could not adopt".
    Only then is a restart needed. The `revision` number is in the JSON for
    the audit trail; the sentence the operator reads names the token and the
-   network. Adoption refuses while a scanner tick holds its checkpoint lease,
-   so the route waits a few seconds for the tick to end before answering 409
+   network. Adoption refuses while a scanner tick holds its checkpoint lease;
+   the scanner starts no new block while the admission runs, and the route
+   waits up to five seconds for the block in flight before answering 409
    `scanner_busy`; a halted checkpoint is 409 `checkpoint_halted`.
 
    How the scanner follows, on every chain: a claim that misses because the

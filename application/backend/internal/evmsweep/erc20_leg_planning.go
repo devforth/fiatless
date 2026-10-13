@@ -617,9 +617,10 @@ func lockERC20PlanObservation(
 	if err != nil {
 		return models.EVMSweepERC20BalanceObservation{}, err
 	}
+	// Still canonical, so a confirmation landed since the observation: back-pressure, the lane observes again.
 	if confirmedToken.Cmp(observation.ConfirmedEffectsTokenBalanceAtomic.Coefficient()) != 0 ||
 		confirmedNative.Cmp(observation.ConfirmedEffectsNativeBalanceAtomic.Coefficient()) != 0 {
-		return models.EVMSweepERC20BalanceObservation{}, ErrERC20PlanStale
+		return models.EVMSweepERC20BalanceObservation{}, ErrCheckpointUnavailable
 	}
 	return observation, nil
 }
