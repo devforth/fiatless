@@ -1382,6 +1382,12 @@ a separately approved corrective migration/ADR after reconciling every issued
 address and financial reference. Do not use a schema rollback as an operational
 route to changing a binding.
 
+A start whose identity differs from the row is refused, naming each field that
+differs, stored against derived. When the row is the one you reviewed, the
+process was started with another seed, passphrase or signer profile: restore
+the reviewed ones, as the refusal says; that restores the secret rather than
+forcing a match. The steps above are for a row that is itself wrong.
+
 ### Confirmation policy
 
 Policy rows are immutable. A policy-head rollback is an audited compare-and-
