@@ -93,6 +93,8 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed string) (*App, *gorm.DB, func
 	t.Setenv("API_AUTH_KEYS_JSON", fmt.Sprintf(`[{"id":"leak-check","sha256":%q,"scopes":[`+
 		`"ledger:read","wallets:write","withdrawals:write","webhooks:manage",`+
 		`"admin:metrics","admin:chains","admin:sweep"]}]`, hex.EncodeToString(digest[:])))
+	// Mainnet refuses to start without one.
+	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
 	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL"} {
 		t.Setenv(family+"_WALLET_MNEMONIC", seed)
 		t.Setenv(family+"_WALLET_PASSPHRASE", LeakCheckPassphrase)
@@ -266,6 +268,11 @@ func (n *mainnetTronWallet) GetTransactionInfoByBlockNum(
 	context.Context, *api.NumberMessage,
 ) (*api.TransactionInfoList, error) {
 	return &api.TransactionInfoList{}, nil
+}
+
+// As mainnet TronGrid answers: vm.supportConstant on.
+func (n *mainnetTronWallet) GetNodeInfo(context.Context, *api.EmptyMessage) (*core.NodeInfo, error) {
+	return &core.NodeInfo{ConfigNodeInfo: &core.NodeInfo_ConfigNodeInfo{SupportConstant: true}}, nil
 }
 
 func mainnetTronNode(t *testing.T) string {

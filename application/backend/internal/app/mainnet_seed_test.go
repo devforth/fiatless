@@ -107,6 +107,10 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 				label, want, outputs[label])
 		}
 	}
+	// The Tron node answers GetNodeInfo as a mainnet node does, so readiness names no flag.
+	if strings.Contains(outputs["GET /readyz"], "vm.supportConstant") {
+		t.Fatalf("readiness names the Tron node's flags:\n%s", outputs["GET /readyz"])
+	}
 
 	requireNoSecret(t, outputs, app.LeakCheckSeed)
 
