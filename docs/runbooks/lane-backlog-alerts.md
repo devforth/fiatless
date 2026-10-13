@@ -1099,9 +1099,10 @@ payouts wait, and the series goes once the reading is 15 minutes old.
 It ends without you, on a node that keeps state at the confirmed block (a full
 node does). Once the outside transaction is mined, the lane reads the
 treasury's nonce at the newest block below the deepest reorg the scanner
-follows (see **OutboundReconciliationNeedsAnOperator**). A node that keeps
-state that deep (an archive node) answers there and the payout adopts the nonce
-at once: it waits until the transaction is `EVM_MAX_REORG_DEPTH` + 1 blocks
+follows (see **OutboundReconciliationNeedsAnOperator**), on every cycle while
+the payouts wait. A node that keeps state that deep (an archive node) answers
+there and the payout adopts the nonce as soon as that answer equals the pending
+count: it waits until the transaction is `EVM_MAX_REORG_DEPTH` + 1 blocks
 deep (about 26 minutes on Ethereum, about a minute on BSC), and not at all for
 an older one. A node without that state is asked at the block the confirmation
 policy calls confirmed instead; its answer is kept in
@@ -1116,6 +1117,14 @@ correctly again, the payout is signed at the gateway's own next nonce. A node
 that cannot answer at the confirmed block keeps the network held and the series
 up, and every cycle fails with "read the EVM treasury nonce at the confirmed
 block": fix or replace the provider.
+
+A pending count below the nonce the node reports at an older block is a stale
+answer, from a load-balanced backend lagging behind the others, say. Signing at
+it would reuse a nonce the chain has taken, so the payouts wait and the lane
+reads again every cycle; from the second cycle it logs "a stale EVM treasury
+pending nonce, one the chain has already taken, holds its payouts back" with
+both nonces. They go out at the fresh count. If the series stays up, fix or
+replace the provider.
 
 ```sql
 SELECT blockchain_id, address, pending_nonce, next_nonce, observed_at

@@ -165,6 +165,35 @@ func TestAnOutsideNonceAlreadyBelowTheReorgDepthIsAdoptedOnTheFirstTick(t *testi
 	}
 }
 
+// A stale pending answer below the account nonce the node reports (a lagging backend): signing at it reuses a taken
+// nonce, so the payouts wait named, also once that answer has sunk, and go out at the fresh one.
+func TestAStalePendingAnswerBelowTheAccountNonceWaitsForAFreshOne(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 1, canonicalNonce: 2, gasPrice: big.NewInt(1_000_000_000)}
+	tick := func() {
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			cycle(t, worker, 1)
+		})
+	}
+	tick()
+	requireHeldByDrift(t, fixture, withdrawalID, node)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+	tick()
+	requireHeldByDrift(t, fixture, withdrawalID, node)
+
+	node.nonce = 2
+	tick()
+	if nonces := sentNonces(t, node); len(nonces) != 1 || nonces[0] != 2 {
+		t.Fatalf("sent at %v, want one payout at the fresh nonce 2", nonces)
+	}
+	if state := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(state, "broadcast/1/") {
+		t.Fatalf("the payout is %s, want broadcast on its first attempt", state)
+	}
+}
+
 // R4: a treasury nonce the gateway did not allocate holds back its own network's payouts and no other network's.
 func TestAnEVMTreasuryNonceDriftDoesNotStallAnotherNetwork(t *testing.T) {
 	drifted := seedPreparationFixture(t)
@@ -228,6 +257,11 @@ func TestPreparationAdoptsAPendingNonceAboveTheCursorOnlyOnADeepProof(t *testing
 		"a proof short of the pending nonce": {spent: func(deep, _ block) *AccountNonceAt {
 			return &AccountNonceAt{BlockID: deep.ID, BlockPosition: deep.Position, BlockHash: deep.Hash,
 				ReorgDepth: testReorgDepth, Nonce: 4}
+		}, wantErr: true},
+		// The chain took the pending nonce already: the pending answer is stale.
+		"a proof past the pending nonce": {spent: func(deep, _ block) *AccountNonceAt {
+			return &AccountNonceAt{BlockID: deep.ID, BlockPosition: deep.Position, BlockHash: deep.Hash,
+				ReorgDepth: testReorgDepth, Nonce: 6}
 		}, wantErr: true},
 		"a proof above the followed depth": {spent: func(_, shallow block) *AccountNonceAt {
 			return &AccountNonceAt{BlockID: shallow.ID, BlockPosition: shallow.Position, BlockHash: shallow.Hash,

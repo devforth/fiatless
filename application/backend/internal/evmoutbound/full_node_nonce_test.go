@@ -138,7 +138,7 @@ func requireSentAtOne(t *testing.T, fixture preparationFixture, withdrawalID uui
 // (a) MC-1 on a full node: an outside treasury transaction is mined at nonce 0 before the network's first payout. The
 // payouts wait unclaimed and named, spending no attempt, while the answer read at the confirmed block sinks below the
 // followed reorg depth, and go out at nonce 1 once it has; a node that cannot answer at the confirmed block holds the
-// network named too. The node is asked below the state it keeps only on ticks that keep no answer.
+// network named too. The node is asked below the state it keeps on every tick the payouts wait.
 func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *testing.T) {
 	for name, unreadable := range map[string]bool{
 		"the node answers at the confirmed block":           false,
@@ -189,9 +189,14 @@ func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *tes
 				cycle(t, worker, 1)
 			})
 			requireSentAtOne(t, fixture, withdrawalID, outside)
-			if want := map[bool]int{false: 1, true: 6}[unreadable]; node.missing != want {
-				t.Fatalf("the node was asked %d times below the state it keeps, want %d: once per tick that kept no answer",
+			if want := map[bool]int{false: 5, true: 7}[unreadable]; node.missing != want {
+				t.Fatalf("the node was asked %d times below the state it keeps, want %d: once per tick that waited",
 					node.missing, want)
+			}
+			// Only reads at its head reach the node it wraps: the confirmed block, read until an answer is kept.
+			if want := map[bool]int{false: 1, true: 6}[unreadable]; len(outside.nonceReads) != want {
+				t.Fatalf("the confirmed block was read %d times, want %d: a kept answer is not read again",
+					len(outside.nonceReads), want)
 			}
 		})
 	}
@@ -226,9 +231,9 @@ func TestAMinedOutsideNonceOnAFullNodeIsAdopted(t *testing.T) {
 	node.pruned[hashes[proofTip]] = true
 	tick(1)
 	requireSentAtOne(t, fixture, withdrawalID, node.fakeOutboundNode)
-	// One: the first tick asks below the depth, then keeps the answer at the confirmed block and waits on it.
-	if len(failures) != 0 || node.asked != 1 {
-		t.Fatalf("%d ticks failed (%v) and %d reads met a block without state, want none and one", len(failures),
+	// Every waiting tick asks below the depth first; the first also keeps the answer at the confirmed block.
+	if len(failures) != 0 || node.asked != 20 {
+		t.Fatalf("%d ticks failed (%v) and %d reads met a block without state, want none and 20", len(failures),
 			errors.Join(failures...), node.asked)
 	}
 }
@@ -291,6 +296,70 @@ func TestANodeThatHangsBelowTheReorgDepthStillAnswersAtTheConfirmedBlock(t *test
 	want := fmt.Sprintf("%d/1/%d", proofTip, testReorgDepth)
 	if proofs := loadAddressProofs(t, fixture, 0); strings.Join(proofs, ",") != want {
 		t.Fatalf("proofs for nonce 0 %v, want %s: the answer at the confirmed block", proofs, want)
+	}
+}
+
+// One slow answer below the reorg depth costs a tick, not the wait for the answer kept at the confirmed block to sink.
+func TestAnAnswerBelowTheReorgDepthAfterASlowOneIsAdoptedOnTheNextTick(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &hangingStateNode{
+		fakeOutboundNode: &fakeOutboundNode{nonce: 1, canonicalNonce: 1, gasPrice: big.NewInt(1_000_000_000)},
+		hang:             hashes[proofPosition],
+	}
+	tick := func() {
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			worker.observationTimeout = 2 * time.Second
+			cycle(t, worker, 1)
+		})
+	}
+	tick()
+	requireHeldByDrift(t, fixture, withdrawalID, node.fakeOutboundNode)
+	node.hang = common.Hash{}
+	tick()
+	requireSentAtOne(t, fixture, withdrawalID, node.fakeOutboundNode)
+	want := fmt.Sprintf("%d/1/%d,%d/1/%d", proofPosition, testReorgDepth, proofTip, testReorgDepth)
+	if proofs := loadAddressProofs(t, fixture, 0); strings.Join(proofs, ",") != want {
+		t.Fatalf("proofs for nonce 0 %v, want %s: adopted below the depth, beside the answer kept unsunk", proofs, want)
+	}
+}
+
+// A stale pending answer at an older kept answer's nonce still waits: a newer kept answer shows that nonce taken.
+func TestAStalePendingAnswerAtAnOlderProofsNonceStillWaits(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 2)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// Outside transactions at nonce 0 in block 2 and at nonce 1 in block 3.
+	outside := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
+		noncesAt: map[common.Hash]uint64{hashes[2]: 1}}
+	node := onFullNode(outside, hashes)
+	tick := func() {
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			cycle(t, worker, 1)
+		})
+	}
+	tick()
+	hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 3)
+	outside.noncesAt[hashes[3]], outside.nonce = 2, 2
+	node.grow(hashes)
+	tick()
+	if kept := strings.Join(append(loadAddressProofs(t, fixture, 0), loadAddressProofs(t, fixture, 1)...), ","); kept !=
+		"2/1/1,3/2/1" {
+		t.Fatalf("kept %s, want nonce 0 taken at block 2 and nonce 1 at block 3", kept)
+	}
+	// Both answers sink, and the pending answer goes stale at the older one's nonce.
+	hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 4)
+	outside.noncesAt[hashes[4]], outside.nonce = 2, 1
+	node.grow(hashes)
+	tick()
+	requireHeldByDrift(t, fixture, withdrawalID, outside)
+	outside.nonce = 2
+	tick()
+	if nonces := sentNonces(t, outside); len(nonces) != 1 || nonces[0] != 2 {
+		t.Fatalf("sent at %v, want one payout at the fresh nonce 2", nonces)
 	}
 }
 
@@ -482,8 +551,8 @@ func TestARewindThatOrphansAProofsBlockLetsOnlyAFreshProofCount(t *testing.T) {
 			cycle(t, worker, 1)
 		})
 		requireSentAtOne(t, fixture, withdrawalID, outside)
-		if node.missing != 2 {
-			t.Fatalf("the node was asked %d times below the state it keeps, want 2: once per answer kept", node.missing)
+		if node.missing != 4 {
+			t.Fatalf("the node was asked %d times below the state it keeps, want 4: once per tick that waited", node.missing)
 		}
 	})
 

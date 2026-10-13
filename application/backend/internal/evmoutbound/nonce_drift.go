@@ -75,8 +75,8 @@ func (s *Store) treasuryNonceStates(
 	return states, nil
 }
 
-// The deepest recorded answer at a block still canonical that reaches pending, and whether that block has sunk below
-// the followed reorg depth. Nonces only grow, so an answer stays true while its block sinks.
+// The highest recorded answer at a block still canonical that reaches pending, the deepest of equal ones, and whether
+// that block has sunk below the followed reorg depth. Nonces only grow, so an answer stays true while its block sinks.
 func (s *Store) recordedTreasuryNonce(
 	ctx context.Context, state treasuryNonceState, pending, reorgDepth uint64,
 ) (*AccountNonceAt, bool, error) {
@@ -97,7 +97,7 @@ func (s *Store) recordedTreasuryNonce(
 		   AND block.status = 'canonical'
 		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce >= ?::numeric
 		   AND proof.followed_reorg_depth > 0
-		 ORDER BY proof.block_position
+		 ORDER BY proof.account_nonce DESC, proof.block_position
 		 LIMIT 1`, int64(reorgDepth), state.BlockchainID, state.Treasury, strconv.FormatUint(pending, 10)).
 		Scan(&recorded).Error; err != nil {
 		return nil, false, fmt.Errorf("read the recorded EVM treasury nonce: %w", err)
@@ -148,9 +148,9 @@ func (s *Store) clearNonceDrift(ctx context.Context, state treasuryNonceState) e
 }
 
 // Before the claim: a pending nonce above the cursor holds the network back, since signing above it could leave a gap
-// no lane fills, until an answer read below the followed reorg depth reaches it: at once where the node keeps that
-// state, else once an answer read at the confirmed block has sunk there. Held, unread or unproven, the network claims
-// nothing this tick and its drift row names why.
+// no lane fills, until an answer read below the followed reorg depth equals it: at once where the node keeps that
+// state, else once an answer read at the confirmed block has sunk there. An answer above it shows the pending answer
+// stale. Held, unread or unproven, the network claims nothing this tick and its drift row names why.
 func (w *Worker) readTreasuryNonces(ctx context.Context, reading treasuryReading) (map[uuid.UUID]treasuryNonce, error) {
 	networkIDs, _ := reading.ids()
 	nonces := make(map[uuid.UUID]treasuryNonce, len(networkIDs))
@@ -209,12 +209,14 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	switch {
 	case err != nil:
 		return nonce, true, err
+	case recorded != nil && recorded.Nonce > pending:
+		applog.L().Warn("a stale EVM treasury pending nonce, one the chain has already taken, holds its payouts back",
+			"blockchain_id", state.BlockchainID, "pending_nonce", pending, "account_nonce", recorded.Nonce,
+			"block_position", recorded.BlockPosition)
+		return nonce, true, nil
 	case recorded != nil && sunk:
 		nonce.spent = recorded
 		return nonce, false, nil
-	case recorded != nil:
-		// Read already: it waits to sink.
-		return nonce, true, nil
 	}
 	if state.SunkID != nil && state.SunkPosition != nil && state.SunkHash != nil && common.IsHexHash(*state.SunkHash) {
 		// Half the read's time at most, so a node slow to refuse state it lacks leaves the confirmed block its turn.
@@ -222,13 +224,17 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		account, err := NonceAtCanonicalBlock(sunkContext, network.Node, treasury, common.HexToHash(*state.SunkHash))
 		cancelSunk()
 		// Counts at once; preparation keeps it as the proof. A node without that state answers at the confirmed block.
-		if err == nil && account >= pending {
+		if err == nil && account == pending {
 			nonce.spent = &AccountNonceAt{
 				BlockID: *state.SunkID, BlockPosition: *state.SunkPosition, BlockHash: *state.SunkHash,
 				ReorgDepth: w.reorgDepth, Nonce: account,
 			}
 			return nonce, false, nil
 		}
+	}
+	if recorded != nil {
+		// Read already: it waits to sink.
+		return nonce, true, nil
 	}
 	if state.BlockID == nil || state.BlockPosition == nil || state.BlockHash == nil ||
 		!common.IsHexHash(*state.BlockHash) {

@@ -555,11 +555,12 @@ func upsertPreparationNonceState(
 }
 
 // A pending nonce above the cursor is a transaction the gateway did not sign, or a bad answer. Adopting it unproven
-// signs above a nonce nothing may ever fill, so it is adopted only on the gate's answer that reaches it, at a block
-// still canonical and sunk below the followed reorg depth; that answer is kept as the proof.
+// signs above a nonce nothing may ever fill, so it is adopted only on the gate's answer that equals it (one above it
+// means the chain took it), at a block still canonical and sunk below the followed reorg depth; that answer is kept as
+// the proof.
 func proveOutOfBandNonceSpent(tx *gorm.DB, execution Execution, estimate validatedSignedAttemptEstimate) error {
 	spent := estimate.spentThrough
-	if spent == nil || spent.ReorgDepth == 0 || spent.Nonce < estimate.observedPendingNonce {
+	if spent == nil || spent.ReorgDepth == 0 || spent.Nonce != estimate.observedPendingNonce {
 		return ErrNonceDrift
 	}
 	var eligible bool
