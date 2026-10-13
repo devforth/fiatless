@@ -233,8 +233,8 @@ func adversarialAdmissionMatrix() []admissionChain {
 				); err != nil {
 					t.Fatalf("perform the audited mainnet canonical EVM provisioning step: %v", err)
 				}
-				chain := loadEVMChain(t, db,
-					evmCompositionNodeFor(t, evmEthereumMainnetChainID), nil, config.ModeMainnet)
+				chain := loadEVMChain(t, db, evmCompositionNodeFor(t, evmEthereumMainnetChainID),
+					map[string]string{"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64"}, config.ModeMainnet)
 				if err := chain.Provision(context.Background()); err != nil {
 					t.Fatalf("provision mainnet deposit-only EVM: %v", err)
 				}

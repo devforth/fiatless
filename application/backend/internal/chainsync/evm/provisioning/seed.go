@@ -13,7 +13,7 @@ import (
 const (
 	defaultNativeDecimals = 18
 	provisioningReason    = "canonical EVM provisioning"
-	verificationSource    = "provisioning:evm-testnet"
+	verificationSource    = "provisioning:evm"
 )
 
 type Network struct {

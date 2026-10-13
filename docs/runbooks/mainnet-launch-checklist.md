@@ -2,9 +2,14 @@
 
 What a mainnet deployment needs beyond
 [production-deploy-and-rollback.md](production-deploy-and-rollback.md), for the
-capped pilot: Tron (TRX, USDT), Ethereum (ETH, USDT, USDC) and BSC (BNB, USDT,
-USDC). Each item says what to set, what checks it, and what happens if it is
-missed. The last section lists what only the owner can decide.
+pilot: Tron (TRX, USDT), Ethereum (ETH, USDT, USDC) and BSC (BNB, USDT, USDC),
+each with deposits, payouts and sweeping. Bitcoin, XRPL and Solana stay
+deposit-only on mainnet until each passes its own testnet re-acceptance; leave
+their settings unset for the pilot.
+
+On a fresh database, sections 1 to 7 in order bring the three networks up.
+Each item says what to set, what checks it, and what happens if it is missed.
+The last section lists what only the owner can decide.
 
 Nothing here replaces the human-owned release gates in
 `docs/V1-DEFINITION-OF-DONE.md`.
@@ -42,9 +47,8 @@ token.
   task names `tron_trx_custody_fallback` once per start.
 - **TLS.** A public mainnet endpoint without `TRON_NODE_TLS=true` is refused
   at startup; `TRON_API_KEY` is sent on every call.
-- **`TRON_CANONICAL_CONFIRMATIONS_APPROVED`** restates
-  `TRON_CANONICAL_CONFIRMATIONS` (mainnet refuses without it), and
-  `TRON_CANONICAL_MAX_REORG_DEPTH` stays at most 64.
+- **`TRON_CANONICAL_MAX_REORG_DEPTH`** stays at most 64. Tron's confirmation
+  depth is approved in section 3.
 
 ### BSC (`BSC_NODE_URL`, `BSC_RPS`)
 
@@ -63,9 +67,13 @@ token.
 ### Ethereum (`ETHEREUM_NODE_URL`, `ETHEREUM_RPS`)
 
 - **A trace method,** as for BSC, and receipts.
-- **State at the confirmed block** for nonce proofs and
-  `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`: a full node keeps about 25
-  minutes, which bounds the outage it survives.
+- **State at the confirmed block.** Sweeps read balances at the block the
+  confirmation policy calls confirmed, and so does a payout proving a treasury
+  nonce; `EVM_CANONICAL_TERMINAL_VERIFIER=node_state` reads at the scanner's
+  newest block. A full node keeps about 128 blocks, 25 minutes, of state. At the
+  64-block depth of section 3 the confirmed block is already 13 minutes old, so
+  a full node survives a scanner outage of about 12 minutes; an archive node
+  has no such bound.
 
 Details, measurements and the recovery steps for each case are in
 [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md#5a-node-requirements-and-scanner-throughput).
@@ -78,41 +86,34 @@ control. On 2026-10-13 a national DNS blocklist answered
 out, and only `/readyz` said so. Alert on `ReplicaNotReady` so a network left
 out pages someone.
 
-## 2. Listing the pilot tokens
+## 2. Seeds and keys
 
-TRX is provisioned with Tron's network; ETH and BNB are not. On mainnet the
-process writes no EVM runtime identity, native asset or allowlist revision
-itself, so Ethereum and BSC are left out, named in `/readyz`, and no token of
-theirs can be admitted until an audited operator step writes them.
-[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
-covers the identity, the signer binding and the confirmation policy (sections
-2, 2A and 4), not yet the native asset and its allowlist revision. Each token is
-listed with `admit-asset`, then `enable-asset`, as
-[listing-a-token.md](listing-a-token.md) describes. Mainnet has no console
-route for it: run the CLI in the `api` container, which has the node
-variables it reads the contract through:
+### Seeds
 
-```sh
-docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless admit-asset -chain <blockchain-uuid> -standard <standard> \
-  -contract <contract> -decimals <decimals> -coin <coin> \
-  -operator <you> -reason "<why>"
-```
+- **One seed per network.** `TRON_WALLET_MNEMONIC`,
+  `ETHEREUM_WALLET_MNEMONIC` and `BSC_WALLET_MNEMONIC`, each with its optional
+  `*_WALLET_PASSPHRASE`, reach the `api` from your secret manager, rendered
+  into its environment file (`FIATLESS_API_ENV_FILE`), never into a tracked
+  file. The process holds them: anyone with access to its host or its
+  environment can take every deposit and treasury balance on those networks.
+- **Generate each seed fresh and offline,** for this deployment alone. Never
+  reuse a test, development or nile2 seed, or one that was ever typed into a
+  networked machine. Store it as its words separated by single spaces and
+  nothing else: mainnet refuses any other spelling, and any published test
+  phrase.
+- **One warning per seed.** At every start the `api` logs one `WARN` per
+  network whose seed it holds ("this process holds the network's wallet seed
+  phrase"), naming the network and the setting, and the console shows a
+  **Seeds on server** pill beside its mode badge. That is the custody the
+  pilot runs on, not a fault.
+- **Each treasury is its seed's first address,** index 0:
+  `m/44'/195'/0'/0/0` on Tron, `m/44'/60'/0'/0/0` on Ethereum and BSC.
+  Section 4 binds it, and payouts draw on it.
+- **An external signer comes after the pilot.** MPC, an HSM or a signing
+  service replaces the seeds then. Until then keep the host and its secrets to
+  the people who may move these funds.
 
-| Network | Token | Standard | Contract | Decimals | Coin |
-| --- | --- | --- | --- | --- | --- |
-| Tron | USDT | `tron_trc20` | `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` | 6 | `usdt` |
-| Ethereum | USDT | `evm_erc20` | `0xdAC17F958D2ee523a2206206994597C13D831ec7` | 6 | `usdt` |
-| Ethereum | USDC | `evm_erc20` | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | 6 | `usdc` |
-| BSC | USDT | `evm_erc20` | `0x55d398326f99059fF775485246999027B3197955` | 18 | `usdt` |
-| BSC | USDC | `evm_erc20` | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | 18 | `usdc` |
-
-The command reads the contract's decimals and lists nothing when `-decimals`
-differs or the contract cannot be read, so a wrong number cannot become
-permanent. The contract address is still yours to verify against the issuer
-before you run it: it is the asset's identity forever.
-
-## 3. Keys and secrets
+### Keys
 
 - **No local key.** Never reuse the demo stack's API key
   (`application/deploy/local/compose.yml`, granted `withdrawals:write` by
@@ -126,15 +127,210 @@ before you run it: it is the asset's identity forever.
   (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`) and keep it: every
   endpoint's secret derives from it, so changing it breaks every integrator's
   signature check at once.
-- **Mnemonics stay empty.** Custody is the external signer (section 6).
 - Everything else secret comes from your secret manager, as
   `production.env.reference` lists it.
 
-## 4. Deploy and upgrade
+## 3. Confirmation depths and money lanes
 
-Deploy as [production-deploy-and-rollback.md](production-deploy-and-rollback.md)
-describes, and require `/readyz` to answer `ready` with no network named in its
-`chains` check before you take traffic.
+Add these to the `api`'s environment, with the seeds:
+
+```sh
+TRON_CANONICAL_CONFIRMATIONS_APPROVED=25
+ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED=64
+BSC_CANONICAL_CONFIRMATIONS_APPROVED=12
+TRON_OUTBOUND_ENABLED=true
+TRON_SWEEP_ENABLED=true
+EVM_OUTBOUND_ENABLED=true
+EVM_SWEEP_ENABLED=true
+```
+
+Each approval is its network's confirmation depth, written by value. At the
+network's first start (section 4) the process seeds its runtime identity, its
+native coin (TRX, ETH, BNB), allowlist revision 1 and its confirmation policy
+at that count. A network whose approval is missing or below its floor is left
+out, and `/readyz` names the setting.
+
+| Network | Floor | Why | Approved here |
+| --- | --- | --- | --- |
+| Tron | 19 | Tron solidifies a block after about 19 confirmations; the approval must also equal `TRON_CANONICAL_CONFIRMATIONS` (25 unless set) | 25 |
+| Ethereum | 64 | Ethereum finalizes a block about two epochs (64 slots) after it | 64, about 13 minutes |
+| BSC | 3 | fast finality: a block is final once its child is justified, which the grandchild's votes prove | 12, about 5 seconds, the count testnet re-acceptance ran |
+
+The policy is written once and cannot be changed in place: a later approval
+changes nothing, because the stored policy governs. A different depth is a
+reviewed rotation of the policy head
+([canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
+section 4 for EVM).
+
+The four switches run payouts and sweeping on mainnet as on testnet. EVM
+payouts also need `EVM_OUTBOUND_POLICIES_JSON`: one object for `chain_id` 1
+and one for 56, with the fee ceilings you approve (fields in
+canonical-evm-runtime-provisioning.md, Runtime admission configuration); a
+network without its object is left out. Tron sweeping needs Tron's wallet
+history, so keep `TRONSCAN_BASE_URL` and `TRONSCAN_API_KEY` as
+`production.env.reference` sets them. Payouts draw on each treasury alone:
+until sweeps have moved deposits there (section 6), fund it yourself,
+including the native coin that pays the fees.
+
+## 4. Deploy, bind each treasury, restart
+
+1. **Deploy** as [production-deploy-and-rollback.md](production-deploy-and-rollback.md)
+   describes. On a fresh database this first start writes the network catalog
+   and leaves Tron, Ethereum and BSC out: `/readyz` answers `degraded`, its
+   `chains` check naming each because it `requires an explicitly provisioned
+   ... signer binding`. That is expected: each treasury is bound by hand,
+   once.
+2. **Bind each treasury.** On an offline machine, derive each seed's index-0
+   address (section 2) with two independent tools and compare them character
+   by character. Ethereum and BSC addresses go in their EIP-55 mixed-case
+   form, as a wallet displays them: an all-lowercase copy matches nothing and
+   could never be corrected. Then, as `fiatless_schema_owner` with two people
+   present, run this once per network, replacing `<blockchain_id>` from the
+   table below, `<treasury_address>` and `<operator>`:
+
+   ```sql
+   BEGIN;
+
+   INSERT INTO chain_signer_bindings (
+       blockchain_id, signer_profile, derivation_scheme, coin_type,
+       main_address, main_derivation_path,
+       activated_at, created_by, change_reason, created_at
+   )
+   SELECT pilot.id, pilot.profile, 'bip44', pilot.coin_type,
+          '<treasury_address>', pilot.path,
+          CURRENT_TIMESTAMP, '<operator>', 'mainnet pilot treasury', CURRENT_TIMESTAMP
+     FROM (VALUES
+           ('2f3e352d-6f53-481d-80d4-409d2dcbf4f9'::uuid, 'local', 195,
+            'm/44''/195''/0''/0/0', '^T[1-9A-HJ-NP-Za-km-z]{33}$'),
+           ('e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6'::uuid, 'ethereum-env', 60,
+            'm/44''/60''/0''/0/0', '^0x[0-9a-fA-F]{40}$'),
+           ('b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7'::uuid, 'bsc-env', 60,
+            'm/44''/60''/0''/0/0', '^0x[0-9a-fA-F]{40}$')
+          ) AS pilot (id, profile, coin_type, path, address_shape)
+    WHERE pilot.id = '<blockchain_id>'
+      AND '<treasury_address>' ~ pilot.address_shape
+      AND (pilot.coin_type <> 60 OR '<treasury_address>' <> lower('<treasury_address>'));
+
+   -- A division by zero, and nothing written, unless that row went in.
+   SELECT 1 / count(*) AS bound
+     FROM chain_signer_bindings
+    WHERE blockchain_id = '<blockchain_id>' AND main_address = '<treasury_address>';
+
+   -- Read it back before you commit: there is no UPDATE after this.
+   SELECT blockchain_id, signer_profile, coin_type, main_address, main_derivation_path
+     FROM chain_signer_bindings
+    WHERE blockchain_id = '<blockchain_id>';
+
+   COMMIT;
+   ```
+
+   | Network | `<blockchain_id>` | Signer profile | Coin type | Path |
+   | --- | --- | --- | --- | --- |
+   | Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | `local` | 195 | `m/44'/195'/0'/0/0` |
+   | Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | `ethereum-env` | 60 | `m/44'/60'/0'/0/0` |
+   | BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | `bsc-env` | 60 | `m/44'/60'/0'/0/0` |
+
+   The statement supplies the profile, coin type and path itself and refuses
+   an address of the wrong shape, or an EVM address without a capital letter.
+   About one EVM address in 4,000 has none even in EIP-55 form: if both tools
+   print yours that way, drop the statement's last line, `AND (pilot.coin_type
+   ...)`, and run it again. The row is immutable: a wrong address binds
+   the network to funds this deployment cannot sign for, and a binding that
+   differs from what the seed derives leaves the network out at every start,
+   naming it. Never edit the row
+   ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
+3. **Restart** the `api`:
+
+   ```sh
+   docker compose --env-file /path/to/operator.env -f compose.yml restart api
+   ```
+
+   Left alone, the process composes the bound networks again within five
+   minutes and restarts itself. Each network now seeds what section 3 lists
+   and composes deposits, payouts and sweeping, and `/readyz`'s `chains`
+   check names no network. One it still names says why: an approval missing
+   or below its floor, a binding that differs from the seed, a node on another
+   network. What to keep as evidence of each network's activation is listed in
+   [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
+   section 8 and Evidence to retain.
+
+## 5. Listing the pilot tokens
+
+TRX, ETH and BNB came with their networks in section 4. List each token with
+`admit-asset`, then `enable-asset`, as [listing-a-token.md](listing-a-token.md)
+describes. Mainnet has no console route for either: run the CLI in the `api`
+container, which has the node variables it reads the contract through:
+
+```sh
+docker compose --env-file /path/to/operator.env -f compose.yml exec api \
+  /app/fiatless admit-asset -chain <blockchain_id> -standard <standard> \
+  -contract <contract> -decimals <decimals> -coin <coin> \
+  -operator <you> -reason "<why>"
+```
+
+| Network | `<blockchain_id>` | Token | Standard | Contract | Decimals | Coin |
+| --- | --- | --- | --- | --- | --- | --- |
+| Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | USDT | `tron_trc20` | `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` | 6 | `usdt` |
+| Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | USDT | `evm_erc20` | `0xdAC17F958D2ee523a2206206994597C13D831ec7` | 6 | `usdt` |
+| Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | USDC | `evm_erc20` | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | 6 | `usdc` |
+| BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | USDT | `evm_erc20` | `0x55d398326f99059fF775485246999027B3197955` | 18 | `usdt` |
+| BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | USDC | `evm_erc20` | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | 18 | `usdc` |
+
+The command reads the contract's decimals and lists nothing when `-decimals`
+differs or the contract cannot be read, so a wrong number cannot become
+permanent. The contract address is still yours to verify against the issuer
+before you run it: it is the asset's identity forever. It prints the token's
+chain asset id. Once you have verified the token, enable it:
+
+```sh
+docker compose --env-file /path/to/operator.env -f compose.yml exec api \
+  /app/fiatless enable-asset -chain <blockchain_id> -asset <chain_asset_id> \
+  -deposit -withdraw -verified-by "<how you verified it>" \
+  -operator <you> -reason "<why>"
+```
+
+No restart: the running scanner adopts each admission on its next tick.
+
+## 6. Sweep policies
+
+An asset is swept into its treasury only once it has a sweep policy. Set each
+native coin's first, since it pays the token transfers' fees, then each
+token's, with the minimum a deposit address must hold before it is swept, and
+restart, because the sweep lanes read policies when they start:
+
+```sh
+docker compose --env-file /path/to/operator.env -f compose.yml exec api \
+  /app/fiatless set-sweep-policy -asset <chain_asset_id> -minimum <minimum> -retain 0 \
+  -operator <you> -reason "<why this asset is swept>"
+docker compose --env-file /path/to/operator.env -f compose.yml restart api
+```
+
+| Network | Native coin | `<chain_asset_id>` |
+| --- | --- | --- |
+| Tron | TRX | `d68c7126-a0e8-5b32-9904-1fb93ea78966` |
+| Ethereum | ETH | `0c6a4284-eddd-5649-bf08-cd0965838763` |
+| BSC | BNB | `642a2166-d46c-5c78-80da-4d3f77463821` |
+
+A token's chain asset id is the one `admit-asset` printed. A deposit address
+is swept once its history is certified: on Ethereum and BSC by `node_state`
+from the network's own node, on Tron by its history lane. The rules are in
+[listing-a-token.md](listing-a-token.md#sweeping).
+
+## 7. Acceptance
+
+Before you take traffic, all of these must hold:
+
+- `/readyz` answers `ready`, and its `chains` check names no network.
+- Its `money_lanes` check begins `enabled: EVM (Ethereum/BSC), Tron`. A first
+  start that composed nothing also answers `ready`, saying `no chain is
+  enabled` there: that is not acceptance.
+- `GET /api/v1/networks` lists Tron, Ethereum and Binance Smart Chain, each
+  `MAINNET` and each with the `required_confirmation_count` section 3
+  approved.
+- `GET /api/v1/assets` lists the five tokens with deposits and withdrawals
+  on.
+
+## 8. Upgrades
 
 Upgrading from a release before migration 101 (or rolling back past it), stop
 every old `api` replica before a new one starts. In an overlap a reorg can halt
@@ -142,7 +338,7 @@ a network's scanner with `reorg_projection_failed`; once one release runs,
 clear it as [halted-chain-recovery.md](halted-chain-recovery.md) describes. The
 deploy runbook has the details.
 
-## 5. Backups with point-in-time recovery
+## 9. Backups with point-in-time recovery
 
 Dumps alone lose everything since the last dump: the restore drill of
 2026-10-13 restored identical data in about a minute, but its recovery point
@@ -150,10 +346,10 @@ was the age of its dump. Before the pilot, run the database with WAL archiving
 or as a managed database with point-in-time recovery, and keep the dump-based
 set as a second line. See [backup-restore-and-pitr.md](backup-restore-and-pitr.md).
 
-## 6. Owner decisions still open
+## 10. Owner decisions still open
 
-- **Pilot limits per payout and per day.** No limit exists in the code; decide
-  the numbers and whether the code must enforce them before the pilot.
+- **Pilot limits per payout and per day.** No limit exists in the code, and on
+  2026-10-13 the owner asked for none; this stays open only if that changes.
 - **An API rate limit.** None exists: the API limits no request rate of its
   own. Decide the limits per key and per address and enforce them in front of
   the API, at the TLS terminator or a proxy.
@@ -162,13 +358,11 @@ set as a second line. See [backup-restore-and-pitr.md](backup-restore-and-pitr.m
   `UnrequestedArrivalsOpen` incident until an operator decides it, so Tron
   address-poisoning dust opens one per poisoned address. Decide a per-asset
   minimum below which no incident opens.
-- **The signer.** Mainnet keeps every mnemonic empty, and a chain without one
-  does not compose, so no network runs until the external signer exists
-  (lean-plan step 6) or the owner accepts another custody model for the capped
-  pilot.
-- **The mainnet payout and sweep refusals.** `TRON_OUTBOUND_ENABLED`,
-  `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED` are refused on mainnet, so
-  mainnet runs deposit-only. Each refusal names a defect that has since been
-  fixed; lifting them is the owner's call.
+- **When the external signer replaces the seeds.** By the owner's decision of
+  2026-10-13 the pilot runs on seeds held in the process (section 2); the
+  signer (lean-plan step 6) comes after it.
+- **Bitcoin, XRPL and Solana payouts and sweeping.** Refused on mainnet, so
+  those networks run deposit-only there until each passes its own testnet
+  re-acceptance; lifting each is the owner's call after that.
 - **An external security review,** targeted at the money paths, before the
   pilot.

@@ -112,6 +112,9 @@ from it. Stop and investigate before restarting with different key material.
 ## Related
 
 - `internal/chainsync/provisioning/signer.go` — the verification logic.
+- `docs/runbooks/mainnet-launch-checklist.md`, section 4 — the statement for
+  the pilot's Tron, Ethereum and BSC treasuries, which supplies their profile,
+  coin type and path and refuses an address of the wrong shape.
 - `docs/runbooks/canonical-evm-runtime-provisioning.md` — EVM provisions its
   binding through the dynamic-network path instead; the same mainnet refusal
   applies.

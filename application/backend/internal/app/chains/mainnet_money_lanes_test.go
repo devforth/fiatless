@@ -40,6 +40,9 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"EVM_OUTBOUND_POLICIES_JSON": "[" + validEVMOutboundPolicyJSON(1) + "," +
 				validEVMOutboundPolicyJSON(56) + "]",
 			"EVM_SWEEP_ENABLED": "true",
+
+			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
+			"BSC_CANONICAL_CONFIRMATIONS_APPROVED":      "12",
 		}, config.ModeMainnet)
 		if err := chain.Provision(context.Background()); err != nil {
 			t.Fatalf("mainnet Ethereum and BSC refused their money lanes: %v", err)
@@ -66,6 +69,8 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"ETHERSCAN_API_KEY":               "",
 			"EVM_OUTBOUND_ENABLED":            "true",
 			"EVM_OUTBOUND_POLICIES_JSON":      "[" + validEVMOutboundPolicyJSON(1) + "]",
+
+			"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
 		}, config.ModeMainnet)
 		if err := chain.Provision(context.Background()); err != nil {
 			t.Fatalf("mainnet Ethereum refused payouts without a sweep lane: %v", err)

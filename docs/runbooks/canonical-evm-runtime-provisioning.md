@@ -19,10 +19,14 @@ enable a mainnet network.
   this repository. Connect using the approved secret manager and refer to
   secrets only by their opaque secret-store identifier.
 - Migration 1 itself never seeds runtime identity or signer binding.
-  In non-mainnet canonical mode the application may idempotently seed missing
-  development identity/policy/asset rows and an exact EVM signer binding.
-  `MODE=mainnet` never creates either binding. Mainnet rows require an approved
-  operator change with a second reviewer.
+  Off mainnet the application idempotently seeds missing identity, policy and
+  native-asset rows and an exact EVM signer binding. On mainnet it seeds a
+  built-in network's identity, native asset, allowlist revision 1 and
+  confirmation policy only at the depth `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED`
+  or `BSC_CANONICAL_CONFIRMATIONS_APPROVED` approves by value (section 4), and
+  nothing for a dynamic network. `MODE=mainnet` never creates a signer binding:
+  that row requires an approved operator change with a second reviewer
+  (section 2A).
 - Use bound parameters or the quoted `psql` variables shown below. Enable
   `ON_ERROR_STOP`. Require exactly the documented row count before committing.
 - Do not edit or delete immutable runtime-identity, signer-binding, allowlist,
@@ -71,7 +75,8 @@ Prepare these non-secret values in the approved change ticket:
 - explicit approval if the weaker `provider_boundary_block` verifier is used;
 - allowlist revision/content hash;
 - every admitted asset's lifecycle state and deposit/withdraw/sweep flags;
-- confirmation policy UUID, version, mode, and count/target;
+- confirmation policy UUID, version, mode, and count/target (for a built-in
+  network on mainnet, the approved count of section 4);
 - actor and reason strings;
 - every runtime/schedule value this runbook sets;
 - every `EVM_OUTBOUND_*` value, the exact policy JSON and
@@ -153,7 +158,10 @@ below in your own sign-off record. At minimum:
 - keep `HISTORY_BACKFILL_WORKER_ENABLED=true`; canonical configuration rejects
   a disabled worker;
 - treat `EVM_CANONICAL_CONFIRMATIONS` only as a non-mainnet seeding input. It
-  never overrides an immutable database policy and has no mainnet effect.
+  never overrides an immutable database policy and has no mainnet effect;
+- on mainnet, record `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` and
+  `BSC_CANONICAL_CONFIRMATIONS_APPROVED`, the depth each built-in network's
+  first policy is seeded at (section 4).
 
 `EVM_WALLET_SYNC_ENABLED`, `EVM_WALLET_SYNC_CONFIRMATIONS`,
 `ETHERSCAN_PAGE_SIZE` and `ETHERSCAN_MAX_PAGES_PER_RUN` no longer exist: they
@@ -250,7 +258,9 @@ review; any different row is a stop condition, not an invitation to update it.
 
 ## 2. Insert the unseeded immutable runtime identity
 
-The template validates the EIP-155 reference before inserting. It uses one
+A built-in network needs no insert: its first start writes the identity, on
+mainnet once its depth is approved (section 4). The template is for a dynamic
+network on mainnet. It validates the EIP-155 reference before inserting. It uses one
 database timestamp for activation and creation. The final aggregate assertion
 deliberately divides by a runtime row count; a zero count aborts the transaction
 under `ON_ERROR_STOP` without relying on a planner-folded constant expression.
@@ -422,10 +432,15 @@ FROM chain_signer_bindings
 WHERE blockchain_id = :'blockchain_id'::uuid;
 ```
 
-## 3. Inspect the migration-1 allowlist; do not mutate it
+## 3. Inspect the allowlist; do not mutate it
 
 The runtime chooses the newest activated revision, then validates every
-manifest entry against `chain_assets`. Inspect exactly that revision:
+manifest entry against `chain_assets`. A built-in network's revision 1, its
+native coin alone, is written by its first start (on mainnet at its approved
+depth, section 4); each token admission publishes the next revision
+([listing-a-token.md](listing-a-token.md)). No statement here writes a dynamic
+network's native asset or first revision, so a dynamic network does not
+compose on mainnet yet. Inspect exactly the newest revision:
 
 ```sql
 WITH active AS MATERIALIZED (
@@ -484,12 +499,25 @@ ORDER BY entry->>'asset_key', entry->>'asset_id';
 
 Any missing row, identity/case/decimal drift, unsupported standard, duplicate
 native asset, or unexpected latest revision blocks provisioning. Correct it by
-an explicitly reviewed later immutable revision; never update/delete migration-1
-evidence.
+an explicitly reviewed later immutable revision; never update or delete a
+published revision.
 
 ## 4. Insert and activate a confirmation policy
 
+On mainnet a built-in network's first policy is seeded at its first start, at
+the count `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` or
+`BSC_CANONICAL_CONFIRMATIONS_APPROVED` gives by value. Neither has a default,
+and each has a floor: 64 on Ethereum, which finalizes a block about two epochs
+(64 slots) after it, and 3 on BSC, whose fast finality makes a block final once
+its child is justified, which the grandchild's votes prove. Unset or below its
+floor, the network is left out and `/readyz` names the setting. Once written
+the policy governs: a changed approval changes nothing, so a different depth is
+a rotation (below). The pilot's values are in
+[mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
+
 ### First policy for a network
+
+For a dynamic network on mainnet.
 
 Supply an explicit UUID and version; do not calculate or inherit a policy from
 another network.
@@ -1038,18 +1066,25 @@ During the controlled window:
 
 1. deploy the reviewed manifest with exact `MODE=mainnet`,
    `EVM_CANONICAL_ENABLED=true`, `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`,
-   the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, all shared canonical
-   values, and the complete intended built-in/dynamic network set, including
-   the three deployment-owned dynamic catalogs;
+   the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, each built-in
+   network's approved depth (section 4), all shared canonical values, and the
+   complete intended built-in/dynamic network set, including the three
+   deployment-owned dynamic catalogs;
 2. stop the previous deployment so no legacy or duplicate EVM task can run;
 3. take the approved backup and record restoration evidence;
 4. apply migrations with checksums and inspect the runtime-identity and
    allowlist-revision objects for zero
    implicit binding rows;
-5. insert the exact runtime identity and signer binding for every built-in and
-   dynamic EVM network, plus the policy/head, using reviewed transactions;
-   never rely on testnet auto-seed or a testnet `202 pending_restart` result;
-6. verify the migration-1 row and any existing wallet namespace exactly match
+5. insert the exact signer binding for every EVM network (section 2A; for the
+   pilot's Ethereum and BSC, the statement in
+   [mainnet-launch-checklist.md](mainnet-launch-checklist.md) section 4, after
+   the first start has written a fresh database's network catalog), and for a
+   dynamic network its runtime identity and policy/head too (sections 2 and
+   4), using reviewed transactions; a built-in network's identity, native
+   asset, allowlist revision and policy come from its first start at its
+   approved depth; never rely on testnet auto-seed or a testnet
+   `202 pending_restart` result;
+6. verify each binding row and any existing wallet namespace exactly match
    the configured profile, `bip44` coin type, derived index-0 address/path;
 7. verify each allowlisted asset has the approved active lifecycle state and
    deposit/withdraw/sweep flags before enabling its external operation;

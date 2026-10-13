@@ -178,6 +178,8 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 		"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
 		"ETHERSCAN_BASE_URL":              indexerURL,
 		"ETHERSCAN_API_KEY":               "",
+
+		"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
 	}, config.ModeMainnet)
 	if err := chain.Provision(ctx); err != nil {
 		t.Fatalf("mainnet EVM on node_state did not compose: %v", err)

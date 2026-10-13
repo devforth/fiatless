@@ -107,6 +107,8 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed string) (*App, *gorm.DB, func
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
 	t.Setenv("EVM_OUTBOUND_POLICIES_JSON", "["+mainnetPayoutPolicy(1)+","+mainnetPayoutPolicy(56)+"]")
 	t.Setenv("EVM_SWEEP_ENABLED", "true")
+	t.Setenv("ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED", "64")
+	t.Setenv("BSC_CANONICAL_CONFIRMATIONS_APPROVED", "12")
 	tronNode := mainnetTronNode(t)
 	t.Setenv("TRON_NODE_ADDRESS", tronNode)
 	t.Setenv("TRON_SOLIDITY_NODE_ADDRESS", tronNode)

@@ -74,6 +74,9 @@ type evmConfig struct {
 	CanonicalRuntime          evmruntime.Config
 	// Seeds testnet auto-provisioning only; mainnet ignores it.
 	CanonicalConfirmations int64 `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
+	// Mainnet seeds each built-in network's policy at this depth, written by value; there is no default.
+	EthereumConfirmationsApproved int64 `env:"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED, default=0"`
+	BSCConfirmationsApproved      int64 `env:"BSC_CANONICAL_CONFIRMATIONS_APPROVED, default=0"`
 
 	Outbound evmOutboundConfig
 
@@ -398,11 +401,8 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Mainnet rows come from an explicit, audited operator step, never from auto-seeding.
-	if c.cfg.Mode != config.ModeMainnet {
-		if err := provisioning.SeedEVMCanonical(ctx, c.deps.DB, c.canonicalSeedNetworks(), c.cfg.CanonicalRuntime.Owner); err != nil {
-			return fmt.Errorf("seed canonical EVM config: %w", err)
-		}
+	if err := provisioning.SeedEVMCanonical(ctx, c.deps.DB, c.canonicalSeedNetworks(), c.cfg.CanonicalRuntime.Owner); err != nil {
+		return fmt.Errorf("seed canonical EVM config: %w", err)
 	}
 	if networks, err = c.validateDynamicNativeDecimals(ctx, networks); err != nil {
 		return fmt.Errorf("validate dynamic EVM native decimals: %w", err)
@@ -838,6 +838,12 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			c.dropNetwork(chainID, err)
 			continue
 		}
+		if c.cfg.Mode == config.ModeMainnet && c.builtinChainIDs[chainID] {
+			if _, err := c.approvedConfirmations(chainID); err != nil {
+				c.dropNetwork(chainID, err)
+				continue
+			}
+		}
 		networks = append(networks, evmruntime.Network{
 			BlockchainID:     manager.GetBlockchainID(),
 			ChainID:          chainID,
@@ -859,6 +865,18 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 	managers := c.registry.GetEVMManagers()
 	out := make([]provisioning.Network, 0, len(managers))
 	for chainID, manager := range managers {
+		confirmations := c.cfg.CanonicalConfirmations
+		if c.cfg.Mode == config.ModeMainnet {
+			// A dynamic network's mainnet rows stay an operator's SQL step.
+			if !c.builtinChainIDs[chainID] {
+				continue
+			}
+			approved, err := c.approvedConfirmations(chainID)
+			if err != nil {
+				continue
+			}
+			confirmations = approved
+		}
 		decimals := 18
 		if dynamic, ok := c.dynamicRuntime[chainID]; ok {
 			decimals = dynamic.nativeDecimals
@@ -867,10 +885,33 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 			BlockchainID:          manager.GetBlockchainID(),
 			ChainID:               chainID,
 			NativeDecimals:        decimals,
-			RequiredConfirmations: c.cfg.CanonicalConfirmations,
+			RequiredConfirmations: confirmations,
 		})
 	}
 	return out
+}
+
+// Mainnet seeds a built-in network's immutable policy at this depth. A floor, not a default: below it a count
+// confirms blocks well short of the chain's finality.
+func (c *evmChain) approvedConfirmations(chainID int64) (int64, error) {
+	name, setting, approved, floor := "Ethereum", "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED",
+		c.cfg.EthereumConfirmationsApproved, int64(64)
+	finality := "Ethereum finalizes a block about two epochs (64 slots) after it"
+	if chainID == getBSCChainID(models.BSCMainnet) {
+		name, setting, approved, floor = "BSC", "BSC_CANONICAL_CONFIRMATIONS_APPROVED", c.cfg.BSCConfirmationsApproved, 3
+		finality = "BSC's fast finality finalizes a block once its child is justified, which the grandchild's votes prove"
+	}
+	if approved == 0 {
+		return 0, fmt.Errorf(
+			"mainnet seeds %s's immutable confirmation policy only at a depth an operator approved: set %s to "+
+				"the block count to require, at least %d (%s), and restart; see docs/runbooks/mainnet-launch-checklist.md",
+			name, setting, floor, finality)
+	}
+	if approved < floor {
+		return 0, fmt.Errorf("%s=%d is below %d: %s, so mainnet may not call a shallower block confirmed; "+
+			"approve at least %d and restart", setting, approved, floor, finality, floor)
+	}
+	return approved, nil
 }
 
 // Recorded on scanner leases and checkpoints; keep it stable per network.

@@ -415,7 +415,9 @@ below. Against the isolated instance, start only the api, the way the verify
 script does: in the instance's network namespace (`--network container:$NAME`,
 `DATABASE_HOST=127.0.0.1`), as `fiatless_runtime` with a throwaway password
 (`ALTER ROLE fiatless_runtime PASSWORD ...` first), with `MODE=testnet`, `PORT`,
-the other `DATABASE_*` settings, and `API_AUTH_KEYS_JSON` holding one freshly
+`DATABASE_SSLMODE=disable` (the instance serves no TLS, and the default
+`verify-full` fails with a TLS error), the other `DATABASE_*` settings, and
+`API_AUTH_KEYS_JSON` holding one freshly
 minted `ledger:read` key; no mnemonic, node URL, webhook key, dynamic-EVM
 catalog or rates switch. With nothing to sign with and nowhere to send, it
 serves reads and moves no money.
