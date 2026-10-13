@@ -19,6 +19,9 @@ const (
 	tronExpiredUnsentReleaseReason      = "expired_without_inclusion"
 	tronRejectedBeforeSendReleaseReason = "rejected_before_send"
 	tronExpiredUnsentParkReason         = "expiry_proof_refused"
+	// Any other refusal of a leg a fresh read still chooses: the choice and the schema disagree.
+	expiryExitRefusedParkReason = "expiry_exit_refused"
+	expiredUnsentCaseResolution = "expired_unsent"
 )
 
 var ErrNoExpiredUnsentExecution = errors.New("no expired-unsent sweep execution")
@@ -80,6 +83,17 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 			return err
 		}
 
+		// Its open case closes with it: bytes that can never land leave nothing to reconcile.
+		if err := tx.Exec(`
+			UPDATE evm_sweep_reconciliation_cases
+			   SET status = 'resolved', resolution_code = ?, resolution_actor_id = ?,
+			       resolved_at = clock_timestamp(), next_attempt_at = NULL, updated_at = clock_timestamp()
+			 WHERE evm_sweep_leg_execution_id = ? AND blockchain_id = ?
+			   AND status IN ('pending','retry','operator_attention')
+		`, expiredUnsentCaseResolution, owner, candidate.ExecutionID, candidate.BlockchainID).Error; err != nil {
+			return err
+		}
+
 		result = tx.Exec(`
 			UPDATE evm_sweep_items
 			   SET status = 'skipped', skip_reason_code = ?,
@@ -109,21 +123,23 @@ func (s *ExecutionStore) TerminaliseExpiredUnsent(
 	if err != nil {
 		normalized := normalizeExecutionError(err)
 		if errors.Is(normalized, ErrExecutionConflict) && executionID != uuid.Nil {
-			// The scanner can step between the choice and the guard: park only a leg a fresh read still chooses.
-			if expiryProofRefused(err) {
-				chosen, recheck := s.expiryStillChosen(ctx, blockchainID, executionID)
-				if recheck != nil {
-					return uuid.Nil, normalizeExecutionError(recheck)
-				}
-				if !chosen {
-					return uuid.Nil, ErrCheckpointUnavailable
-				}
+			// The scanner or the chain can move between the choice and the guard: park only a leg a fresh read still chooses.
+			chosen, recheck := s.expiryStillChosen(ctx, blockchainID, executionID)
+			if recheck != nil {
+				return uuid.Nil, normalizeExecutionError(recheck)
+			}
+			if !chosen {
+				return uuid.Nil, ErrCheckpointUnavailable
 			}
 			if parked {
 				return executionID, normalized
 			}
+			reason := expiryExitRefusedParkReason
+			if expiryProofRefused(err) {
+				reason = tronExpiredUnsentParkReason
+			}
 			return executionID, s.parkUnterminalisableExpiry(
-				ctx, executionID, itemID, blockchainID, normalized,
+				ctx, executionID, itemID, blockchainID, reason, normalized,
 			)
 		}
 		return uuid.Nil, normalized
@@ -150,10 +166,11 @@ func (s *ExecutionStore) expiryStillChosen(
 	return chosen, err
 }
 
-// Parks a leg the guard refuses on a proof a fresh read still admits; the exit retries it, no money moves.
+// Parks a leg the database refuses while a fresh read still chooses it; the exit retries it, no money moves.
 func (s *ExecutionStore) parkUnterminalisableExpiry(
 	ctx context.Context,
 	executionID, itemID, blockchainID uuid.UUID,
+	reason string,
 	cause error,
 ) error {
 	result := s.db.WithContext(ctx).Exec(`
@@ -167,7 +184,7 @@ func (s *ExecutionStore) parkUnterminalisableExpiry(
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND evm_sweep_item_id = ? AND blockchain_id = ?
 		   AND status IN ('signing','broadcast','reconciliation_required')
-	`, tronExpiredUnsentParkReason, executionID, itemID, blockchainID)
+	`, reason, executionID, itemID, blockchainID)
 	if result.Error != nil {
 		return fmt.Errorf(
 			"park the unterminalisable expired-unsent sweep %s (%w): %w",
@@ -290,10 +307,10 @@ func expiredUnsentCandidates() string {
 		 WHERE execution.blockchain_id IN ?
 		   AND (execution.status IN ('signing','broadcast','reconciliation_required') OR (
 		       execution.status = 'operator_attention' AND
-		       execution.attention_reason_code = '` + tronExpiredUnsentParkReason + `'))
+		       execution.attention_reason_code IN ('` + tronExpiredUnsentParkReason + `', '` + expiryExitRefusedParkReason + `')))
 		   -- THE LAST LEG ON THIS HOLD, whichever family it belongs to.
 		   --
-		   -- The four writes below mark the ITEM skipped and release the WHOLE
+		   -- The exit's writes mark the ITEM skipped and release the WHOLE
 		   -- fee hold, which ends the plan. That is only true if nothing else on
 		   -- the plan is still live: a sibling leg mid-flight would be
 		   -- terminalised out from under itself, and the parent consistency

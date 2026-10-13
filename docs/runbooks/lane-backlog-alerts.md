@@ -1278,23 +1278,33 @@ Causes, cheapest first:
 6. The newest item is `queued` and its network pages
    **SweepsWaitingForNativeFunds**: the project cannot hold the sweep's fee.
 7. The newest item is `reserved` and its leg is parked (`operator_attention`)
-   as `expiry_proof_refused`, on Tron, Solana or XRPL. The `-sweep-expiry` lane
-   parks a leg there only when the database refuses the proof that its sent
-   bytes can no longer land and a fresh read still finds that proof holding; a
-   scanner that stopped being healthy in between parks nothing (see
-   **LaneFailingEveryCycle**). Nothing is needed: once the leg's window has
-   closed and the healthy scanner has read every block that could hold it, the
-   lane ends a parked leg as it ends any other, one parked before this release
-   included. The leg becomes `expired_unsent`, its item is skipped and its fee
-   hold released, and the next session plans the wallet again. A leg that stays
-   parked while its network's scanner is healthy keeps failing that lane with
-   `EVM sweep execution conflicts with persisted evidence`: the database refuses
-   what the lane reads as a proof, which is a defect to report. Find them with:
+   as `expiry_proof_refused` or `expiry_exit_refused`, on Tron, Solana or XRPL.
+   The `-sweep-expiry` lane is this leg's exit: once the leg's window has
+   closed and the healthy scanner has read every block that could hold its
+   bytes, it ends the leg as `expired_unsent`, skips its item, releases its fee
+   hold and resolves its open reconciliation case, and the next session plans
+   the wallet again. It parks a leg only when the database refuses that ending
+   while a fresh read still chooses the leg: `expiry_proof_refused` when the
+   refusal is the proof that the bytes can no longer land, `expiry_exit_refused`
+   for any other. A scanner that stopped being healthy in between, or bytes
+   that landed in between, park nothing (see **LaneFailingEveryCycle**). A
+   parked leg needs nothing from you: the lane tries it again every cycle and
+   ends it as soon as the database agrees, one parked before this release
+   included. That covers a leg the `-sweep-settlement` lane linked while its
+   transaction sat in a block a rewind then took back: once that transaction
+   is reverted the link claims nothing, so the leg expires like any other, and
+   one an earlier release parked as `expiry_proof_refused` for this leaves at
+   the first cycle after the upgrade. A leg that stays parked while its
+   network's scanner is healthy keeps failing that lane with `EVM sweep
+   execution conflicts with persisted evidence`: the database refuses what the
+   lane reads as an ending, which is a defect to report; the lane ends the leg
+   at its first cycle after the fix is deployed. Find them with:
 
    ```sql
-   SELECT id, blockchain_id, evm_sweep_item_id, attention_requested_at
+   SELECT id, blockchain_id, evm_sweep_item_id, attention_reason_code, attention_requested_at
      FROM evm_sweep_leg_executions
-    WHERE status = 'operator_attention' AND attention_reason_code = 'expiry_proof_refused'
+    WHERE status = 'operator_attention'
+      AND attention_reason_code IN ('expiry_proof_refused', 'expiry_exit_refused')
     ORDER BY attention_requested_at;
    ```
 
@@ -1508,6 +1518,17 @@ SELECT id, blockchain_id, evm_sweep_leg_execution_id, generation,
 The sweep lane's equivalent of **OutboundReconciliationNotResolving**. No case
 is claimed while the scanner is unhealthy, so a stalled scanner alone keeps
 them open too.
+
+On Tron, Solana and XRPL nothing sends a leg's bytes again, so its case stays
+`pending` until one of two lanes closes it: `-sweep-reconciliation` when the
+exact bytes land, or `-sweep-expiry` when it ends the leg as `expired_unsent`,
+which resolves the case in the same transaction with `resolution_code =
+'expired_unsent'`; the database refuses to end a leg and leave its case open.
+The upgrade to this release resolved the cases earlier releases left open
+beside expired legs the same way (`resolution_actor_id = 'migration-103'`), so
+an expired leg no longer keeps this alert up; the metric itself is unchanged.
+A case still open there belongs to a leg whose window has not closed yet, or
+that the expiry lane parked (**DepositsNotSwept**, item 7).
 
 ```sql
 SELECT id, blockchain_id, evm_sweep_leg_execution_id, last_safe_error_code, last_error_at, attempt_count

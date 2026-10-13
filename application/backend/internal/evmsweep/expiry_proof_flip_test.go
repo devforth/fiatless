@@ -148,6 +148,171 @@ func TestALegParkedForAnotherReasonDoesNotExpire(t *testing.T) {
 	requireSweepRefusal(t, expireParkedLeg(p), "55000", "terminal EVM sweep leg executions are immutable")
 }
 
+// Any other refusal parks under its own code, and the exit takes the leg once the database admits it.
+func TestALegTheDatabaseRefusesForAnotherReasonParksUnderItsOwnCode(t *testing.T) {
+	for _, family := range provenExpiries {
+		t.Run(family.name, func(t *testing.T) {
+			p := family.build(t)
+			testutil.MustExec(t, p.db, `
+				CREATE FUNCTION public.test_refuse_the_release() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					RAISE EXCEPTION 'a release this test refuses' USING ERRCODE = '23514';
+				END $$`)
+			testutil.MustExec(t, p.db, `
+				CREATE TRIGGER a_test_refuse_the_release BEFORE UPDATE ON evm_sweep_fee_reservations
+				FOR EACH ROW WHEN (NEW.status = 'released') EXECUTE FUNCTION public.test_refuse_the_release()`)
+			if err := runExpiryAsRuntime(t, p); !errors.Is(err, ErrExecutionConflict) {
+				t.Fatalf("the exit refused for another reason = %v, want %v", err, ErrExecutionConflict)
+			}
+			requireParkedAs(t, p, "expiry_exit_refused")
+			if err := runExpiryAsRuntime(t, p); !errors.Is(err, ErrExecutionConflict) {
+				t.Fatalf("the exit refused again on the parked leg = %v, want %v", err, ErrExecutionConflict)
+			}
+			requireParkedAs(t, p, "expiry_exit_refused")
+
+			testutil.MustExec(t, p.db, `DROP TRIGGER a_test_refuse_the_release ON evm_sweep_fee_reservations`)
+			if err := runExpiryAsRuntime(t, p); err != nil {
+				t.Fatalf("the exit once the database admits the leg: %v", err)
+			}
+			requireExpiredUnsent(t, p)
+		})
+	}
+}
+
+// Bytes landing between the exit's choice and its guard park nothing; the adoption lane takes the leg.
+func TestALandingBetweenTheExpiryChoiceAndItsGuardParksNothing(t *testing.T) {
+	for _, family := range provenExpiries {
+		t.Run(family.name, func(t *testing.T) {
+			p := family.build(t)
+			hash := p.text(t, `SELECT tx_hash FROM evm_sweep_signed_transaction_intents WHERE blockchain_id = ?`,
+				p.blockchainID)
+			testutil.MustExec(t, p.db, `
+				CREATE FUNCTION public.test_wait_for_the_scanner() RETURNS trigger
+				LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+				BEGIN
+					PERFORM 1 FROM chain_sync_checkpoints WHERE blockchain_id = NEW.blockchain_id FOR UPDATE;
+					RETURN NEW;
+				END $$`)
+			testutil.MustExec(t, p.db, `
+				CREATE TRIGGER a_test_wait_for_the_scanner BEFORE UPDATE ON evm_sweep_leg_executions
+				FOR EACH ROW WHEN (NEW.status = 'expired_unsent') EXECUTE FUNCTION public.test_wait_for_the_scanner()`)
+			// A healthy scanner step that stores the leg's transaction.
+			tick := p.db.Begin()
+			testutil.MustExec(t, tick, `UPDATE chain_sync_checkpoints SET updated_at = clock_timestamp()
+				WHERE blockchain_id = ? AND stream = ?`, p.blockchainID, p.stream)
+			testutil.MustExec(t, tick, `
+				INSERT INTO chain_transactions (
+					id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
+					succeeded, sender_address, effective_policy_id, effective_policy_version, confirmation_mode,
+					required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
+					progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
+				) SELECT gen_random_uuid(), ?, ?, block.id, block.position, block.block_hash, 'confirmed', TRUE, ?, ?, 1,
+				         'count', 1, 1, 0, 100, now(), now(), false, now(), now()
+				    FROM chain_blocks AS block WHERE block.id = ?`,
+				p.blockchainID, hash, p.seed.depositAddress, p.policyID, p.blockID)
+			var xid string
+			if err := tick.Raw(`SELECT txid_current()::text`).Scan(&xid).Error; err != nil {
+				t.Fatal(err)
+			}
+			committed := make(chan error, 1)
+			go func() { committed <- commitOnceWaitedOn(p.db, tick, xid) }()
+
+			err := runExpiryAsRuntime(t, p)
+			if waitErr := <-committed; waitErr != nil {
+				t.Fatal(waitErr)
+			}
+			if !errors.Is(err, ErrCheckpointUnavailable) {
+				t.Fatalf("the exit over a landing under it = %v, want back-pressure (%v)", err, ErrCheckpointUnavailable)
+			}
+			requireLeg(t, p.consolidationCore, "reconciliation_required", "active")
+
+			testutil.MustExec(t, p.db, `DROP TRIGGER a_test_wait_for_the_scanner ON evm_sweep_leg_executions`)
+			runLaneTask(t, p.lane, "reconciliation")
+			requireLeg(t, p.consolidationCore, "broadcast", "active")
+		})
+	}
+}
+
+// The exit closes the leg's case in any open status; the case guard closes a case that way only beside an expired leg.
+func TestAnExpiringLegClosesItsOpenCase(t *testing.T) {
+	for _, open := range []struct {
+		name, set, sqlState, refusal string
+		parked                       bool
+	}{
+		{"pending", "", "23514", "invalid EVM sweep reconciliation status transition pending -> resolved", false},
+		{"retry", `status = 'retry', next_attempt_at = clock_timestamp()`,
+			"23514", "invalid EVM sweep reconciliation status transition retry -> resolved", false},
+		{"operator_attention", `status = 'operator_attention', next_attempt_at = NULL,
+			attention_reason_code = 'reconciliation_attempts_exhausted', attention_requested_at = clock_timestamp()`,
+			"55000", "an escalated EVM sweep reconciliation may only adopt its exact landed transaction", false},
+		// The barrier reads no case beside a parked leg, so only the guard keeps this one open.
+		{"pending beside a parked leg", "", "23514",
+			"invalid EVM sweep reconciliation status transition pending -> resolved", true},
+	} {
+		t.Run(open.name, func(t *testing.T) {
+			p := provenExpiries[0].build(t)
+			if open.set != "" {
+				// Only an EVM lane claims a case; the status is placed as one would leave it.
+				testutil.WithTriggersDisabled(t, p.db, "evm_sweep_reconciliation_cases", func(tx *gorm.DB) {
+					testutil.MustExec(t, tx, `UPDATE evm_sweep_reconciliation_cases SET `+open.set+`,
+						updated_at = clock_timestamp() WHERE blockchain_id = ?`, p.blockchainID)
+				})
+			}
+			if open.parked {
+				testutil.MustExec(t, p.db, `
+					UPDATE evm_sweep_leg_executions
+					   SET status = 'operator_attention', attention_reason_code = 'expiry_proof_refused',
+					       attention_requested_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE blockchain_id = ?`, p.blockchainID)
+			}
+			requireSweepRefusal(t, p.db.Exec(`
+				UPDATE evm_sweep_reconciliation_cases
+				   SET status = 'resolved', resolution_code = 'expired_unsent', resolution_actor_id = 'test',
+				       resolved_at = clock_timestamp(), next_attempt_at = NULL, updated_at = clock_timestamp()
+				 WHERE blockchain_id = ?`, p.blockchainID).Error, open.sqlState, open.refusal)
+			if err := runExpiryAsRuntime(t, p); err != nil {
+				t.Fatalf("the exit beside a %s case: %v", open.name, err)
+			}
+			requireExpiredUnsent(t, p)
+		})
+	}
+}
+
+// Beside an expired leg its case still resolves only with its evidence kept.
+func TestAnExpiredLegsCaseResolvesOnlyWithItsEvidenceKept(t *testing.T) {
+	p := provenExpiries[0].build(t)
+	leg := p.anyExecution(t)
+	resolve := func(rewrite string) error {
+		tx := p.db.Begin()
+		defer tx.Rollback()
+		expireAsTheExitDid(t, tx, leg)
+		if err := tx.Exec(`
+			UPDATE evm_sweep_reconciliation_cases
+			   SET status = 'resolved', resolution_code = 'expired_unsent', resolution_actor_id = 'test',
+			       resolved_at = clock_timestamp(), next_attempt_at = NULL, updated_at = clock_timestamp()`+rewrite+`
+			 WHERE evm_sweep_leg_execution_id = ?`, leg).Error; err != nil {
+			return err
+		}
+		return tx.Commit().Error
+	}
+	for _, rewrite := range []string{
+		`, attention_reason_code = 'reconciliation_attempts_exhausted'`,
+		`, attention_requested_at = clock_timestamp()`,
+		`, lease_fencing_token = lease_fencing_token + 1`,
+		`, attempt_count = attempt_count + 1`,
+		`, last_attempt_at = clock_timestamp()`,
+		`, last_safe_error_code = 'reconciliation_lookup_failed'`,
+		`, last_error_at = clock_timestamp()`,
+		`, safe_context = safe_context || '{"rewritten": true}'`,
+	} {
+		requireSweepRefusal(t, resolve(rewrite), "23514",
+			"invalid EVM sweep reconciliation status transition pending -> resolved")
+	}
+	if err := resolve(""); err != nil {
+		t.Fatalf("the case beside its expired leg, evidence kept: %v", err)
+	}
+}
+
 // A scanner hiccup parked the leg, and its address used to stay unswept for good.
 func TestATronAddressParkedByAScannerHiccupIsSweptAgain(t *testing.T) {
 	f := newTronSweepFixture(t)
@@ -258,11 +423,16 @@ func expireParkedLeg(p provenExpiry) error {
 
 func requireParkedOnTheProof(t *testing.T, p provenExpiry) {
 	t.Helper()
+	requireParkedAs(t, p, "expiry_proof_refused")
+}
+
+func requireParkedAs(t *testing.T, p provenExpiry, want string) {
+	t.Helper()
 	requireLeg(t, p.consolidationCore, "operator_attention", "active")
 	if reason := p.text(t, `
 		SELECT attention_reason_code FROM evm_sweep_leg_executions WHERE blockchain_id = ?`,
-		p.blockchainID); reason != "expiry_proof_refused" {
-		t.Fatalf("the leg is parked as %q, want expiry_proof_refused", reason)
+		p.blockchainID); reason != want {
+		t.Fatalf("the leg is parked as %q, want %s", reason, want)
 	}
 }
 
@@ -277,5 +447,11 @@ func requireExpiredUnsent(t *testing.T, p provenExpiry) {
 		   AND item.status = 'skipped' AND item.skip_reason_code = 'expired_unsent'`,
 		p.blockchainID); got != 1 {
 		t.Fatal("the hold was not released for the expiration with its item skipped")
+	}
+	// Its case closes with it, or SweepReconciliationNotResolving would count it for good.
+	if got := p.text(t, `
+		SELECT string_agg(status || '/' || COALESCE(resolution_code, ''), ',')
+		  FROM evm_sweep_reconciliation_cases WHERE blockchain_id = ?`, p.blockchainID); got != "resolved/expired_unsent" {
+		t.Fatalf("the expired leg's case is %q, want resolved/expired_unsent", got)
 	}
 }
