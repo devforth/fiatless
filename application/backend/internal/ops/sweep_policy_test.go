@@ -330,7 +330,7 @@ func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		terminal := func(args ...string) error {
 			out.Reset()
-			return Run(context.Background(), runtime, &out,
+			return Run(context.Background(), runtime, nil, &out,
 				append(args, "-operator", "treasury@example.com", "-reason", "pilot consolidation"))
 		}
 		if err := terminal("set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1"); !errors.Is(
