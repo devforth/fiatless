@@ -80,7 +80,13 @@ out pages someone.
 
 ## 2. Listing the pilot tokens
 
-The natives (TRX, ETH, BNB) are provisioned with their networks. Each token is
+TRX is provisioned with Tron's network; ETH and BNB are not. On mainnet the
+process writes no EVM runtime identity, native asset or allowlist revision
+itself, so Ethereum and BSC are left out, named in `/readyz`, and no token of
+theirs can be admitted until an audited operator step writes them.
+[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
+covers the identity, the signer binding and the confirmation policy (sections
+2, 2A and 4), not yet the native asset and its allowlist revision. Each token is
 listed with `admit-asset`, then `enable-asset`, as
 [listing-a-token.md](listing-a-token.md) describes. Mainnet has no console
 route for it: run the CLI in the `api` container, which has the node

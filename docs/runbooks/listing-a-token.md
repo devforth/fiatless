@@ -32,8 +32,8 @@ forever: `chain_assets` rows are immutable and allowlist revisions cannot be
 deleted, only superseded. A wrong address means a superseding revision and a
 permanent record of the mistake.
 
-On mainnet the CLI stores the `-decimals` you type without asking the token,
-and a wrong number scales every amount of it. The pilot's tokens, as their
+A wrong `-decimals` would scale every amount of the token, so the CLI asks the
+token and refuses any other number (step 1). The pilot's tokens, as their
 contracts answered `name()`, `symbol()` and `decimals()` on 2026-10-13:
 
 | Network | Token | Contract | Decimals |
@@ -44,7 +44,7 @@ contracts answered `name()`, `symbol()` and `decimals()` on 2026-10-13:
 | BSC | Tether USD (USDT) | `0x55d398326f99059fF775485246999027B3197955` | 18 |
 | BSC | USD Coin (USDC) | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | 18 |
 
-Ask the token again before you admit it: `eth_call` of `0x313ce567` on the
+To check a row yourself, ask the token: `eth_call` of `0x313ce567` on the
 contract (EVM), or TronGrid's `wallet/triggerconstantcontract` with
 `function_selector` `decimals()` (Tron). Tether can blacklist an address or
 pause its USDT on Tron and Ethereum, and Circle its Ethereum USDC; a sweep or
@@ -298,7 +298,9 @@ policy comes first, because it pays the token transfer's fee, and it cannot be
 removed while a token policy on the network remains. Quarantine removes an
 asset's policy.
 
-Mainnet mounts no sweep route, so set and remove policies there from the CLI.
+Mainnet mounts no sweep route, so set and remove policies there from the CLI,
+in the `api` container as for `admit-asset` (a mainnet command reads the
+server's environment and does not run without `WEBHOOK_SIGNING_KEY`).
 It runs the console door's checks and records the same `audit_events` row,
 naming you and your reason:
 
