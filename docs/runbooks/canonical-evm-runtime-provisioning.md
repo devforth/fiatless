@@ -818,7 +818,9 @@ default: about 26 minutes on Ethereum, about a minute on BSC). The treasury
 nonce gate first asks at the newest block already below that depth, on every
 cycle while payouts wait, where an archive node answers and an answer equal to
 the pending count counts at once; a full node refuses that read and is asked at
-the confirmed block instead.
+the confirmed block instead. Before either adoption the gate also reads the
+nonce at the confirmed block, and an answer there above the pending count holds
+the payouts instead.
 
 **Rate.** The node client's limiter (`*_RPS`, a profile's `rps`) is shared by
 every lane of that network. Behind the head the scanner spends about three
@@ -1170,11 +1172,13 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
   every cycle and adopts an answer equal to it at once; on a node without that
   state it reads at the confirmed block, keeps an answer that reaches it as a
   proof, and adopts the nonce only once that block has sunk below that depth
-  while still canonical. Until then, while the node cannot answer at the
-  confirmed block, and while an answer above the pending count shows that count
-  stale (the lane never signs at it), the network's payouts wait unclaimed under
-  `treasury_nonce_drift`, their `waiting_reason` too, spending no attempt
-  (**TreasuryNonceDrift** in `lane-backlog-alerts.md`). A payout already
+  while still canonical; before either adoption it also reads the nonce at the
+  confirmed block. Until then, while the node cannot answer at the confirmed
+  block, and while an answer above the pending count there or at a kept
+  answer's block shows that count stale, the network's payouts wait unclaimed
+  under `treasury_nonce_drift`, their `waiting_reason` too, spending no attempt
+  (**TreasuryNonceDrift** in `lane-backlog-alerts.md`, which also names the two
+  stale cases the lane cannot see). A payout already
   signed above a nonce nothing fills has an audited exit,
   `fiatless fill-nonce-gap` (see **PayoutNotOnChain** there).
 

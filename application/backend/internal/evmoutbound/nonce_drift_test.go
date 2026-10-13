@@ -1,6 +1,7 @@
 package evmoutbound
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -192,6 +193,68 @@ func TestAStalePendingAnswerBelowTheAccountNonceWaitsForAFreshOne(t *testing.T) 
 	if state := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(state, "broadcast/1/") {
 		t.Fatalf("the payout is %s, want broadcast on its first attempt", state)
 	}
+}
+
+// The stale-pending warning names the network, both nonces, the block that shows pending 1 taken, and the runbook.
+func requireStaleWarning(t *testing.T, logs *bytes.Buffer, fixture preparationFixture, account uint64, position int64) {
+	t.Helper()
+	want := fmt.Sprintf("blockchain_id=%s pending_nonce=1 account_nonce=%d block_position=%d", fixture.blockchainID,
+		account, position)
+	if !strings.Contains(logs.String(), "a stale EVM treasury pending nonce, one the chain has already taken") ||
+		!strings.Contains(logs.String(), "TreasuryNonceDrift") || !strings.Contains(logs.String(), want) {
+		t.Fatalf("logged %s; want the stale pending nonce warned with %s", logs.String(), want)
+	}
+}
+
+// A stale pending count equal to the answer below the reorg depth, its nonce taken by an outside transaction mined
+// after that block: the confirmed block shows it, so the payouts wait named and go out at the fresh count.
+func TestAStalePendingCountEqualToTheAnswerBelowTheDepthWaitsWhileTheConfirmedBlockShowsItTaken(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
+		noncesAt: map[common.Hash]uint64{hashes[proofPosition]: 1, hashes[proofTip]: 2}}
+	logs := captureLaneLog(t)
+	tick := func() {
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			cycle(t, worker, 1)
+		})
+	}
+	tick()
+	requireHeldByDrift(t, fixture, withdrawalID, node)
+	requireStaleWarning(t, logs, fixture, 2, proofTip)
+
+	// The node answers fresh, and the block that took nonce 1 sinks below the depth.
+	node.nonce = 2
+	hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+	node.noncesAt[hashes[proofTip+1]] = 2
+	tick()
+	if nonces := sentNonces(t, node); len(nonces) != 1 || nonces[0] != 2 {
+		t.Fatalf("sent at %v, want one payout at the fresh nonce 2", nonces)
+	}
+}
+
+// A confirmed position the scanner holds no canonical block at leaves an adoption nothing to check: the payouts wait
+// named until it holds one there.
+func TestAnAdoptionWithNoConfirmedBlockToCheckWaits(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned'
+		WHERE blockchain_id = ? AND position = ?`, fixture.blockchainID, proofTip)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	node := &fakeOutboundNode{nonce: 1, canonicalNonce: 1, gasPrice: big.NewInt(1_000_000_000)}
+	tick := func() {
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			cycle(t, worker, 1)
+		})
+	}
+	tick()
+	requireHeldByDrift(t, fixture, withdrawalID, node)
+	rewindPayoutChain(t, fixture.db, fixture.blockchainID, proofTip, proofTip)
+	tick()
+	requireSentAtOne(t, fixture, withdrawalID, node)
 }
 
 // R4: a treasury nonce the gateway did not allocate holds back its own network's payouts and no other network's.

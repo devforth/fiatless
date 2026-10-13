@@ -193,10 +193,11 @@ func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *tes
 				t.Fatalf("the node was asked %d times below the state it keeps, want %d: once per tick that waited",
 					node.missing, want)
 			}
-			// Only reads at its head reach the node it wraps: the confirmed block, read until an answer is kept.
-			if want := map[bool]int{false: 1, true: 6}[unreadable]; len(outside.nonceReads) != want {
-				t.Fatalf("the confirmed block was read %d times, want %d: a kept answer is not read again",
-					len(outside.nonceReads), want)
+			// Only reads at its head reach the node it wraps: the confirmed block, read until an answer is kept and
+			// once more to adopt it.
+			if want := map[bool]int{false: 2, true: 7}[unreadable]; len(outside.nonceReads) != want {
+				t.Fatalf("the confirmed block was read %d times, want %d: a kept answer is not read again before "+
+					"it sinks", len(outside.nonceReads), want)
 			}
 		})
 	}
@@ -299,6 +300,42 @@ func TestANodeThatHangsBelowTheReorgDepthStillAnswersAtTheConfirmedBlock(t *test
 	}
 }
 
+// An adoption whose read at the confirmed block the node refuses, or holds until the caller gives up: the network
+// waits named, sending nothing and spending no attempt, and pays once the node answers there.
+func TestAnAdoptionTheConfirmedBlockDoesNotAnswerForSendsNothing(t *testing.T) {
+	for name, unanswered := range map[string]func(*fakeOutboundNode, common.Hash) NodeRPC{
+		"the node refuses the read": func(node *fakeOutboundNode, confirmed common.Hash) NodeRPC {
+			return &prunedStateNode{fakeOutboundNode: node, pruned: map[common.Hash]bool{confirmed: true}}
+		},
+		"the node holds the read": func(node *fakeOutboundNode, confirmed common.Hash) NodeRPC {
+			return &hangingStateNode{fakeOutboundNode: node, hang: confirmed}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			// An archive node: its answer below the reorg depth equals the pending count.
+			archive := &fakeOutboundNode{nonce: 1, canonicalNonce: 1, gasPrice: big.NewInt(1_000_000_000)}
+			var err error
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: unanswered(archive, hashes[proofTip])},
+				func(worker *Worker) {
+					worker.observationTimeout = 2 * time.Second
+					err = worker.ProcessNext(t.Context())
+				})
+			if err == nil || !strings.Contains(err.Error(), "read the EVM treasury nonce at the confirmed block") {
+				t.Fatalf("the tick answered %v, want the unanswered read at the confirmed block named", err)
+			}
+			requireHeldByDrift(t, fixture, withdrawalID, archive)
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: archive}, func(worker *Worker) {
+				cycle(t, worker, 1)
+			})
+			requireSentAtOne(t, fixture, withdrawalID, archive)
+		})
+	}
+}
+
 // One slow answer below the reorg depth costs a tick, not the wait for the answer kept at the confirmed block to sink.
 func TestAnAnswerBelowTheReorgDepthAfterASlowOneIsAdoptedOnTheNextTick(t *testing.T) {
 	fixture := seedPreparationFixture(t)
@@ -361,6 +398,35 @@ func TestAStalePendingAnswerAtAnOlderProofsNonceStillWaits(t *testing.T) {
 	if nonces := sentNonces(t, outside); len(nonces) != 1 || nonces[0] != 2 {
 		t.Fatalf("sent at %v, want one payout at the fresh nonce 2", nonces)
 	}
+}
+
+// An answer kept at a stale pending count sinks after an outside transaction mined above its block took that nonce:
+// the confirmed block shows it, so the kept answer is not adopted.
+func TestAKeptAnswerAtAStalePendingCountIsNotAdoptedWhileTheConfirmedBlockShowsItTaken(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 2)
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	// Outside transactions at nonce 0 in block 2 and at nonce 1 in block 3; the pending answer stays at 1.
+	outside := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
+		noncesAt: map[common.Hash]uint64{hashes[2]: 1}}
+	node := onFullNode(outside, hashes)
+	logs := captureLaneLog(t)
+	tick := func() {
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			cycle(t, worker, 1)
+		})
+	}
+	tick()
+	hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 3)
+	outside.noncesAt[hashes[3]] = 2
+	node.grow(hashes)
+	tick()
+	if kept := loadAddressProofs(t, fixture, 0); strings.Join(kept, ",") != "2/1/1" {
+		t.Fatalf("kept %v, want the answer at block 2, sunk now", kept)
+	}
+	requireHeldByDrift(t, fixture, withdrawalID, outside)
+	requireStaleWarning(t, logs, fixture, 2, 3)
 }
 
 // One state per network, naming its canonical blocks: the ones a rewind orphaned at the same positions are left out.

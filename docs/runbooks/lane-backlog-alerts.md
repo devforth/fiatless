@@ -1107,24 +1107,40 @@ deep (about 26 minutes on Ethereum, about a minute on BSC), and not at all for
 an older one. A node without that state is asked at the block the confirmation
 policy calls confirmed instead; its answer is kept in
 `evm_nonce_consumption_proofs` and adopted once that block has sunk below that
-depth while still canonical. The lane reads only while payouts wait, so on such
-a node the first payout after an older outside transaction waits about
-`EVM_MAX_REORG_DEPTH` blocks less the confirmation count (about 23 minutes on
-Ethereum), and this alert fires for it. A rewind that orphans that block makes
-the lane read the nonce again. If the node drops the
+depth while still canonical. Either adoption first reads the nonce at the
+confirmed block too, and an answer there above the pending count holds the
+payouts instead (below). The lane reads only while payouts wait, so on such a
+node the first payout after an older outside transaction waits
+`EVM_MAX_REORG_DEPTH` + 1 blocks less the confirmation count. On Ethereum, at
+the default depth of 128, that is 65 blocks of 12 s, about 13 minutes, at the
+approved mainnet count of 64, and 117 blocks, about 23 minutes, on Sepolia at
+the testnet default of 12. This alert fires for it. A rewind that orphans that
+block makes the lane read the nonce again. If the node drops the
 transaction (pools evict an unmined one within hours) or the provider answers
 correctly again, the payout is signed at the gateway's own next nonce. A node
 that cannot answer at the confirmed block keeps the network held and the series
 up, and every cycle fails with "read the EVM treasury nonce at the confirmed
 block": fix or replace the provider.
 
-A pending count below the nonce the node reports at an older block is a stale
-answer, from a load-balanced backend lagging behind the others, say. Signing at
-it would reuse a nonce the chain has taken, so the payouts wait and the lane
-reads again every cycle; from the second cycle it logs "a stale EVM treasury
-pending nonce, one the chain has already taken, holds its payouts back" with
-both nonces. They go out at the fresh count. If the series stays up, fix or
-replace the provider.
+A pending count below the nonce the node reports at the confirmed block, or at
+a block an answer was kept at, is a stale answer, from a load-balanced backend
+lagging behind the others, say. Signing at it would reuse a nonce the chain has
+taken, so the payouts wait and the lane reads again every cycle, also when the
+count equals an answer below the depth or a kept answer that has sunk, since
+the confirmed block shows the nonce taken. On the cycle the lane reads an
+answer above the count, or the next, it logs "a stale EVM treasury pending
+nonce, one the chain has already taken, holds its payouts back" with
+`blockchain_id`, both nonces and the `block_position` of that answer. They go
+out at the fresh count. If the series stays up, fix or replace the provider.
+
+Behind a stale count, two cases still sign at a nonce the chain has taken: the
+transaction that took it mined after the confirmed block, which no read before
+the send sees, or the count is at or below the gateway's next nonce, where the
+lane reads no account nonce at all and signs at its own next nonce. The node
+refuses that send ("nonce too low"). The payout stays `signing` with an
+`ambiguous_broadcast` case, and nothing else is signed for it; once the proof
+that another transaction took its nonce has sunk below the depth, fail it
+through the consumed-nonce door (see **OutboundReconciliationNeedsAnOperator**).
 
 ```sql
 SELECT blockchain_id, address, pending_nonce, next_nonce, observed_at

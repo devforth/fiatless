@@ -210,11 +210,12 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	case err != nil:
 		return nonce, true, err
 	case recorded != nil && recorded.Nonce > pending:
-		applog.L().Warn("a stale EVM treasury pending nonce, one the chain has already taken, holds its payouts back",
-			"blockchain_id", state.BlockchainID, "pending_nonce", pending, "account_nonce", recorded.Nonce,
-			"block_position", recorded.BlockPosition)
+		warnStalePendingNonce(state.BlockchainID, pending, recorded.Nonce, recorded.BlockPosition)
 		return nonce, true, nil
 	case recorded != nil && sunk:
+		if held, err := w.heldAtConfirmedBlock(readContext, network, treasury, state, pending); held {
+			return nonce, true, err
+		}
 		nonce.spent = recorded
 		return nonce, false, nil
 	}
@@ -225,6 +226,9 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		cancelSunk()
 		// Counts at once; preparation keeps it as the proof. A node without that state answers at the confirmed block.
 		if err == nil && account == pending {
+			if held, err := w.heldAtConfirmedBlock(readContext, network, treasury, state, pending); held {
+				return nonce, true, err
+			}
 			nonce.spent = &AccountNonceAt{
 				BlockID: *state.SunkID, BlockPosition: *state.SunkPosition, BlockHash: *state.SunkHash,
 				ReorgDepth: w.reorgDepth, Nonce: account,
@@ -253,4 +257,28 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		BlockID: *state.BlockID, BlockPosition: *state.BlockPosition, BlockHash: *state.BlockHash,
 		ReorgDepth: w.reorgDepth,
 	}, account, network.Provider, w.owner)
+}
+
+// Before any adoption: an answer at the confirmed block above pending shows pending stale; no answer there holds too.
+func (w *Worker) heldAtConfirmedBlock(
+	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState, pending uint64,
+) (bool, error) {
+	if state.BlockPosition == nil || state.BlockHash == nil || !common.IsHexHash(*state.BlockHash) {
+		return true, nil
+	}
+	account, err := NonceAtCanonicalBlock(ctx, network.Node, treasury, common.HexToHash(*state.BlockHash))
+	if err != nil {
+		return true, &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+	}
+	if account > pending {
+		warnStalePendingNonce(state.BlockchainID, pending, account, *state.BlockPosition)
+		return true, nil
+	}
+	return false, nil
+}
+
+func warnStalePendingNonce(blockchainID uuid.UUID, pending, account uint64, position int64) {
+	applog.L().Warn("a stale EVM treasury pending nonce, one the chain has already taken, holds its payouts back; "+
+		"if it persists, fix or replace the node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
+		"blockchain_id", blockchainID, "pending_nonce", pending, "account_nonce", account, "block_position", position)
 }
