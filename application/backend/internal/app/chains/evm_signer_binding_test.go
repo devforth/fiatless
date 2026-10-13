@@ -261,11 +261,21 @@ func TestBuiltinSignerBindingMainnetRequiresExplicitRow(t *testing.T) {
 	blockchainID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	address, path := deriveBuiltinBindingIdentity(t, blockchainID, "")
 
-	if err := admitBuiltinEVMSignerBinding(
+	err := admitBuiltinEVMSignerBinding(
 		context.Background(), db, config.ModeMainnet, blockchainID,
 		ethereumEnvSignerProfile, address, path,
-	); err == nil {
+	)
+	if err == nil {
 		t.Fatal("mainnet auto-created a built-in signer binding")
+	}
+	// What to bind and where the statement is: public identities only.
+	for _, want := range []string{
+		"requires an explicitly provisioned mainnet signer binding", `derives main address "` + address + `"`,
+		`at "` + path + `"`, `under signer profile "ethereum-env"`, "docs/runbooks/mainnet-launch-checklist.md section 4",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q does not say %q", err, want)
+		}
 	}
 	var count int64
 	if err := db.Model(&models.ChainSignerBinding{}).
@@ -284,17 +294,26 @@ func TestBuiltinSignerBindingMainnetRequiresExplicitRow(t *testing.T) {
 }
 
 func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T) {
+	const derived = "<derived>"
 	tests := []struct {
 		name   string
 		mutate func(*models.ChainSignerBinding)
+		// The stored value against what this process derives, as the refusal names it.
+		names string
 	}{
-		{name: "signer profile", mutate: func(binding *models.ChainSignerBinding) { binding.SignerProfile = "other-env" }},
+		{name: "signer profile", mutate: func(binding *models.ChainSignerBinding) { binding.SignerProfile = "other-env" },
+			names: `profile "other-env" != configured "bsc-env"`},
 		{name: "main address", mutate: func(binding *models.ChainSignerBinding) {
 			binding.MainAddress = "0x1111111111111111111111111111111111111111"
-		}},
-		{name: "derivation path", mutate: func(binding *models.ChainSignerBinding) { binding.MainDerivationPath = "m/44'/60'/0'/0/1" }},
-		{name: "coin type", mutate: func(binding *models.ChainSignerBinding) { binding.CoinType = 61 }},
-		{name: "future activation", mutate: func(binding *models.ChainSignerBinding) { binding.ActivatedAt = time.Now().UTC().Add(time.Hour) }},
+		}, names: `main address "0x1111111111111111111111111111111111111111" != derived "` + derived + `"`},
+		{name: "derivation path", mutate: func(binding *models.ChainSignerBinding) { binding.MainDerivationPath = "m/44'/60'/0'/0/1" },
+			names: `derivation path "m/44'/60'/0'/0/1" != derived "m/44'/60'/0'/0/0"`},
+		{name: "coin type", mutate: func(binding *models.ChainSignerBinding) { binding.CoinType = 61 },
+			names: "coin type 61 != configured 60"},
+		{name: "derivation scheme", mutate: func(binding *models.ChainSignerBinding) { binding.DerivationScheme = "bip84" },
+			names: `scheme "bip84" != configured "bip44"`},
+		{name: "future activation", mutate: func(binding *models.ChainSignerBinding) { binding.ActivatedAt = time.Now().UTC().Add(time.Hour) },
+			names: "signer binding is not active yet"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -314,11 +333,21 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 				t.Fatalf("seed mismatched signer binding: %v", err)
 			}
 
-			if err := admitBuiltinEVMSignerBinding(
+			err := admitBuiltinEVMSignerBinding(
 				context.Background(), db, config.ModeMainnet, blockchainID,
 				bscEnvSignerProfile, address, path,
-			); err == nil {
+			)
+			if err == nil {
 				t.Fatal("built-in signer binding drift was accepted")
+			}
+			want := []string{strings.ReplaceAll(test.names, derived, address)}
+			if test.name != "future activation" {
+				want = append(want, "docs/runbooks/mainnet-launch-checklist.md section 4")
+			}
+			for _, text := range want {
+				if !strings.Contains(err.Error(), text) {
+					t.Fatalf("refusal %q does not say %q", err, text)
+				}
 			}
 		})
 	}

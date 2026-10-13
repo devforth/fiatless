@@ -56,8 +56,10 @@ type tronConfig struct {
 	TronscanAPIKey  string  `env:"TRONSCAN_API_KEY"`
 	TronscanRPS     float64 `env:"TRONSCAN_RPS, default=5"`
 
-	Canonical                      tronruntime.Config
-	CanonicalConfirmationsApproved int64 `env:"TRON_CANONICAL_CONFIRMATIONS_APPROVED, default=0"`
+	Canonical tronruntime.Config
+	// Text, read by decimalSetting: go-envconfig would read 031 as octal.
+	CanonicalConfirmations         string `env:"TRON_CANONICAL_CONFIRMATIONS, default=25"`
+	CanonicalConfirmationsApproved string `env:"TRON_CANONICAL_CONFIRMATIONS_APPROVED"`
 
 	Outbound tronoutbound.TaskConfig
 
@@ -151,13 +153,15 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if c.node == nil {
 		return fmt.Errorf("canonical Tron runtime requires an initialized node client")
 	}
-	if err := requireApprovedTronConfirmations(
-		c.cfg.Mode, c.cfg.Canonical.RequiredConfirmations,
-		c.cfg.CanonicalConfirmationsApproved,
-	); err != nil {
+	required, err := decimalSetting("TRON_CANONICAL_CONFIRMATIONS", c.cfg.CanonicalConfirmations)
+	if err != nil {
+		return err
+	}
+	if err := requireApprovedTronConfirmations(c.cfg.Mode, required, c.cfg.CanonicalConfirmationsApproved); err != nil {
 		return err
 	}
 	config := c.cfg.Canonical
+	config.RequiredConfirmations = required
 	if config.Owner == "" {
 		config.Owner = "fiatless-tron"
 	}
@@ -591,16 +595,21 @@ var (
 // Tron's solidification depth: shallower blocks can still be forked away. A floor, not a default.
 const tronSolidifiedConfirmations = 19
 
-func requireApprovedTronConfirmations(mode config.Mode, required, approved int64) error {
+// Testnet never reads the approval.
+func requireApprovedTronConfirmations(mode config.Mode, required int64, approval string) error {
 	if mode != config.ModeMainnet {
 		return nil
 	}
-	if approved <= 0 {
+	if approval == "" {
 		return fmt.Errorf(
 			"mainnet TRON_CANONICAL_ENABLED requires an explicit "+
 				"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%d restating "+
 				"TRON_CANONICAL_CONFIRMATIONS; refusing to seed an immutable "+
 				"confirmation policy no operator approved", required)
+	}
+	approved, err := decimalSetting("TRON_CANONICAL_CONFIRMATIONS_APPROVED", approval)
+	if err != nil {
+		return err
 	}
 	if approved != required {
 		return fmt.Errorf(

@@ -1,10 +1,16 @@
 package chains
 
 import (
+	"context"
+	"strconv"
 	"strings"
 	"testing"
 
+	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/config"
+	"fiatless/internal/constants"
+	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 )
 
 func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
@@ -67,7 +73,7 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 }
 
 func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
-	err := requireApprovedTronConfirmations(config.ModeMainnet, 25, 0)
+	err := requireApprovedTronConfirmations(config.ModeMainnet, 25, "")
 	if err == nil {
 		t.Fatal("mainnet seeded an unapproved confirmation policy")
 	}
@@ -76,25 +82,78 @@ func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
 	}
 
 	if err := requireApprovedTronConfirmations(
-		config.ModeMainnet, 25, 19,
+		config.ModeMainnet, 25, "19",
 	); err == nil {
 		t.Fatal("a stale approval was accepted against a different depth")
 	}
 
 	if err := requireApprovedTronConfirmations(
-		config.ModeMainnet, 12, 12,
+		config.ModeMainnet, 12, "12",
 	); err == nil {
 		t.Fatal("mainnet accepted a depth below solidification")
 	}
 
 	for _, depth := range []int64{tronSolidifiedConfirmations, 25} {
 		if err := requireApprovedTronConfirmations(
-			config.ModeMainnet, depth, depth,
+			config.ModeMainnet, depth, strconv.FormatInt(depth, 10),
 		); err != nil {
 			t.Fatalf("an approved mainnet depth of %d was refused: %v", depth, err)
 		}
 	}
-	if err := requireApprovedTronConfirmations(config.ModeTestnet, 25, 0); err != nil {
+	if err := requireApprovedTronConfirmations(config.ModeTestnet, 25, ""); err != nil {
 		t.Fatalf("testnet demanded an approval: %v", err)
+	}
+}
+
+// A depth is read as written: a base-0 parser seeds 031 as 25 and names 025 as 21.
+func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
+	for _, scenario := range []struct {
+		name     string
+		mode     config.Mode
+		settings map[string]string
+		// Empty composes at the default 25.
+		refused string
+	}{
+		{"mainnet depth with a leading zero", config.ModeMainnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS": "031", "TRON_CANONICAL_CONFIRMATIONS_APPROVED": "031",
+		}, `TRON_CANONICAL_CONFIRMATIONS="031" is not a plain decimal number`},
+		{"mainnet approval with a leading zero", config.ModeMainnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "025",
+		}, `TRON_CANONICAL_CONFIRMATIONS_APPROVED="025" is not a plain decimal number`},
+		{"testnet depth in hex", config.ModeTestnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS": "0x19",
+		}, `TRON_CANONICAL_CONFIRMATIONS="0x19" is not a plain decimal number`},
+		// Testnet never reads the approval.
+		{"testnet approval in hex", config.ModeTestnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "0x19",
+		}, ""},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			reference, network := tronruntime.NileReference, constants.GetTronBlockchainID(models.TronTestnetNile)
+			if scenario.mode == config.ModeMainnet {
+				reference, network = tronruntime.MainnetReference, constants.GetTronBlockchainID(models.TronMainnet)
+			}
+			chain := loadTronChain(t, db, startTronNode(t, reference, false), scenario.settings, scenario.mode)
+			t.Cleanup(func() { _ = chain.Close() })
+			if scenario.mode == config.ModeMainnet {
+				seedSignerBinding(t, db, network, chain)
+			}
+			err := chain.Provision(context.Background())
+			depth, seeded := storedConfirmationDepth(t, db, network)
+			if scenario.refused == "" {
+				if err != nil || depth != 25 {
+					t.Fatalf("Provision = %v with policy %d (seeded %v), want Tron composed at 25", err, depth, seeded)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), scenario.refused) {
+				t.Fatalf("Provision = %v, want a refusal saying %q", err, scenario.refused)
+			}
+			if seeded {
+				t.Fatalf("refused, yet the policy was seeded at %d", depth)
+			}
+		})
 	}
 }

@@ -506,13 +506,17 @@ published revision.
 
 On mainnet a built-in network's first policy is seeded at its first start, at
 the count `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` or
-`BSC_CANONICAL_CONFIRMATIONS_APPROVED` gives by value. Neither has a default,
-and each has a floor: 64 on Ethereum, which finalizes a block about two epochs
-(64 slots) after it, and 3 on BSC, whose fast finality makes a block final once
-its child is justified, which the grandchild's votes prove. Unset or below its
-floor, the network is left out and `/readyz` names the setting. Once written
-the policy governs: a changed approval changes nothing, so a different depth is
-a rotation (below). The pilot's values are in
+`BSC_CANONICAL_CONFIRMATIONS_APPROVED` gives by value, in decimal digits.
+Neither has a default, and each has a floor: 64 on Ethereum, which finalizes a
+block about two epochs (64 slots) after it, and 3 on BSC, whose fast finality
+makes a block final once its child is justified, which the grandchild's votes
+prove. Unset, below its floor or not a plain decimal (`012`, `0x40`), the
+network is left out and `/readyz` names the setting. Once written the policy
+governs: a changed approval changes nothing, so a different depth is a rotation
+(below). While a count head differs from its approval, each start logs a `WARN`
+naming the setting and both counts, and refuses nothing; after a rotation to
+another count, restate the approval at it. A `safe_tag` or `finalized_tag` head
+is not compared. The pilot's values are in
 [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
 
 ### First policy for a network

@@ -76,16 +76,19 @@ const (
 	LeakCheckAPIKey     = "fiatless-leak-check-api-key"
 )
 
-// A mainnet process holding seed for every family through app.New: with the test vector the pilot's money
-// lanes compose and the rest are refused. Returns the owner connection and the process's own output.
-func ComposeMainnetHoldingSeeds(t *testing.T, seed string) (*App, *gorm.DB, func() string) {
+// A mainnet process holding seed for every family through app.New: with the test vector, its passphrase and the
+// treasuries bound, the pilot's money lanes compose and the rest are refused. Returns the owner connection and the
+// process's own output.
+func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound bool) (*App, *gorm.DB, func() string) {
 	t.Helper()
 	ctx := context.Background()
 	admin := testutil.NewPostgresDB(t)
 	if err := constants.InitDatabaseData(ctx, repositories.NewRepositories(admin)); err != nil {
 		t.Fatalf("seed the built-in networks: %v", err)
 	}
-	auditMainnetCustody(t, admin)
+	if bound {
+		auditMainnetCustody(t, admin)
+	}
 
 	digest := sha256.Sum256([]byte(LeakCheckAPIKey))
 	t.Setenv("MODE", string(config.ModeMainnet))
@@ -97,7 +100,7 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed string) (*App, *gorm.DB, func
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
 	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL"} {
 		t.Setenv(family+"_WALLET_MNEMONIC", seed)
-		t.Setenv(family+"_WALLET_PASSPHRASE", LeakCheckPassphrase)
+		t.Setenv(family+"_WALLET_PASSPHRASE", passphrase)
 	}
 	head := &atomic.Int64{}
 	head.Store(100)

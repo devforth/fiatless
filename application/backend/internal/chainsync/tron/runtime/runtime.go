@@ -34,8 +34,8 @@ type Config struct {
 	// The composition root refuses false.
 	Enabled bool `env:"TRON_CANONICAL_ENABLED, default=true"`
 	Owner   string
-	// Tron's SR consensus solidifies a block after roughly 19 confirmations.
-	RequiredConfirmations int64 `env:"TRON_CANONICAL_CONFIRMATIONS, default=25"`
+	// Tron's SR consensus solidifies a block after roughly 19 confirmations. No env tag: the chain reads it as decimal.
+	RequiredConfirmations int64
 	// A fork deeper than this is an incident, not a reorg.
 	MaxReorgDepth uint64 `env:"TRON_CANONICAL_MAX_REORG_DEPTH, default=64"`
 

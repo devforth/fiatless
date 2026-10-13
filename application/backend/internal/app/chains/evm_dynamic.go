@@ -238,12 +238,12 @@ func admitDynamicSignerBindings(
 			var binding models.ChainSignerBinding
 			err := tx.First(&binding, "blockchain_id = ?", item.runtime.blockchainID).Error
 			if err == nil {
-				if binding.SignerProfile != item.runtime.signer.id ||
-					binding.DerivationScheme != "bip44" ||
-					binding.CoinType != int64(item.runtime.slip44) ||
-					binding.MainAddress != item.mainAddress ||
-					binding.MainDerivationPath != item.mainDerivationPath {
-					return fmt.Errorf("EVM blockchain %s signer binding differs from configured custody identity", item.runtime.blockchainID)
+				if drift := evmSignerDrift(binding, item); len(drift) > 0 {
+					return fmt.Errorf("EVM blockchain %s signer binding differs from configured custody identity (%s): "+
+						"the stored binding is where this network's funds are and is never edited, so start with the "+
+						"seed and passphrase that derive it; see docs/runbooks/mainnet-launch-checklist.md section 4 "+
+						"(a dynamic network: canonical-evm-runtime-provisioning.md section 2A)",
+						item.runtime.blockchainID, strings.Join(drift, "; "))
 				}
 				if binding.ActivatedAt.After(databaseNow) {
 					return fmt.Errorf("EVM blockchain %s signer binding is not active yet", item.runtime.blockchainID)
@@ -254,7 +254,11 @@ func admitDynamicSignerBindings(
 				return fmt.Errorf("load EVM signer binding for %s: %w", item.runtime.blockchainID, err)
 			}
 			if mode == config.ModeMainnet {
-				return fmt.Errorf("EVM blockchain %s requires an explicitly provisioned mainnet signer binding", item.runtime.blockchainID)
+				return fmt.Errorf("EVM blockchain %s requires an explicitly provisioned mainnet signer binding: this "+
+					"process derives main address %q at %q under signer profile %q; verify that address with two "+
+					"independent tools, then bind it as docs/runbooks/mainnet-launch-checklist.md section 4 describes "+
+					"(a dynamic network: canonical-evm-runtime-provisioning.md section 2A)",
+					item.runtime.blockchainID, item.mainAddress, item.mainDerivationPath, item.runtime.signer.id)
 			}
 			binding = models.ChainSignerBinding{
 				BlockchainID:     item.runtime.blockchainID,
@@ -270,6 +274,28 @@ func admitDynamicSignerBindings(
 		}
 		return nil
 	})
+}
+
+// Each field that differs, stored against what this process derives; all public, as Tron names them.
+func evmSignerDrift(stored models.ChainSignerBinding, item preparedDynamicEVM) []string {
+	var drift []string
+	if stored.SignerProfile != item.runtime.signer.id {
+		drift = append(drift, fmt.Sprintf("profile %q != configured %q", stored.SignerProfile, item.runtime.signer.id))
+	}
+	if stored.DerivationScheme != "bip44" {
+		drift = append(drift, fmt.Sprintf("scheme %q != configured %q", stored.DerivationScheme, "bip44"))
+	}
+	if stored.CoinType != int64(item.runtime.slip44) {
+		drift = append(drift, fmt.Sprintf("coin type %d != configured %d", stored.CoinType, item.runtime.slip44))
+	}
+	if stored.MainAddress != item.mainAddress {
+		drift = append(drift, fmt.Sprintf("main address %q != derived %q", stored.MainAddress, item.mainAddress))
+	}
+	if stored.MainDerivationPath != item.mainDerivationPath {
+		drift = append(drift, fmt.Sprintf("derivation path %q != derived %q",
+			stored.MainDerivationPath, item.mainDerivationPath))
+	}
+	return drift
 }
 
 func validateWalletNamespace(

@@ -75,8 +75,9 @@ type evmConfig struct {
 	// Seeds testnet auto-provisioning only; mainnet ignores it.
 	CanonicalConfirmations int64 `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
 	// Mainnet seeds each built-in network's policy at this depth, written by value; there is no default.
-	EthereumConfirmationsApproved int64 `env:"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED, default=0"`
-	BSCConfirmationsApproved      int64 `env:"BSC_CANONICAL_CONFIRMATIONS_APPROVED, default=0"`
+	// Text: go-envconfig would read 012 as octal and 0x40 as hex (decimalSetting).
+	EthereumConfirmationsApproved string `env:"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED"`
+	BSCConfirmationsApproved      string `env:"BSC_CANONICAL_CONFIRMATIONS_APPROVED"`
 
 	Outbound evmOutboundConfig
 
@@ -403,6 +404,9 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	}
 	if err := provisioning.SeedEVMCanonical(ctx, c.deps.DB, c.canonicalSeedNetworks(), c.cfg.CanonicalRuntime.Owner); err != nil {
 		return fmt.Errorf("seed canonical EVM config: %w", err)
+	}
+	if err := c.warnUnappliedApprovals(ctx); err != nil {
+		return err
 	}
 	if networks, err = c.validateDynamicNativeDecimals(ctx, networks); err != nil {
 		return fmt.Errorf("validate dynamic EVM native decimals: %w", err)
@@ -839,7 +843,7 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			continue
 		}
 		if c.cfg.Mode == config.ModeMainnet && c.builtinChainIDs[chainID] {
-			if _, err := c.approvedConfirmations(chainID); err != nil {
+			if _, _, err := c.approvedConfirmations(chainID); err != nil {
 				c.dropNetwork(chainID, err)
 				continue
 			}
@@ -871,7 +875,7 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 			if !c.builtinChainIDs[chainID] {
 				continue
 			}
-			approved, err := c.approvedConfirmations(chainID)
+			_, approved, err := c.approvedConfirmations(chainID)
 			if err != nil {
 				continue
 			}
@@ -893,25 +897,73 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 
 // Mainnet seeds a built-in network's immutable policy at this depth. A floor, not a default: below it a count
 // confirms blocks well short of the chain's finality.
-func (c *evmChain) approvedConfirmations(chainID int64) (int64, error) {
-	name, setting, approved, floor := "Ethereum", "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED",
+func (c *evmChain) approvedConfirmations(chainID int64) (string, int64, error) {
+	name, setting, written, floor := "Ethereum", "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED",
 		c.cfg.EthereumConfirmationsApproved, int64(64)
 	finality := "Ethereum finalizes a block about two epochs (64 slots) after it"
 	if chainID == getBSCChainID(models.BSCMainnet) {
-		name, setting, approved, floor = "BSC", "BSC_CANONICAL_CONFIRMATIONS_APPROVED", c.cfg.BSCConfirmationsApproved, 3
+		name, setting, written, floor = "BSC", "BSC_CANONICAL_CONFIRMATIONS_APPROVED", c.cfg.BSCConfirmationsApproved, 3
 		finality = "BSC's fast finality finalizes a block once its child is justified, which the grandchild's votes prove"
 	}
-	if approved == 0 {
-		return 0, fmt.Errorf(
+	if written == "" {
+		return setting, 0, fmt.Errorf(
 			"mainnet seeds %s's immutable confirmation policy only at a depth an operator approved: set %s to "+
 				"the block count to require, at least %d (%s), and restart; see docs/runbooks/mainnet-launch-checklist.md",
 			name, setting, floor, finality)
 	}
+	approved, err := decimalSetting(setting, written)
+	if err != nil {
+		return setting, 0, err
+	}
 	if approved < floor {
-		return 0, fmt.Errorf("%s=%d is below %d: %s, so mainnet may not call a shallower block confirmed; "+
+		return setting, 0, fmt.Errorf("%s=%d is below %d: %s, so mainnet may not call a shallower block confirmed; "+
 			"approve at least %d and restart", setting, approved, floor, finality, floor)
 	}
-	return approved, nil
+	return setting, approved, nil
+}
+
+// A depth is read as written: go-envconfig's base-0 parse would seed 012 as 10 and 0x40 as 64.
+func decimalSetting(setting, written string) (int64, error) {
+	value, err := strconv.ParseInt(written, 10, 64)
+	if err != nil || strconv.FormatInt(value, 10) != written {
+		return 0, fmt.Errorf("%s=%q is not a plain decimal number: write the block count in decimal digits, "+
+			"with no leading zero, sign, prefix or space, and restart", setting, written)
+	}
+	return value, nil
+}
+
+// Seeding never rewrites a stored policy, so an approval changed after the first start governs nothing.
+func (c *evmChain) warnUnappliedApprovals(ctx context.Context) error {
+	if c.cfg.Mode != config.ModeMainnet {
+		return nil
+	}
+	for chainID, manager := range c.registry.GetEVMManagers() {
+		if !c.builtinChainIDs[chainID] {
+			continue
+		}
+		setting, approved, err := c.approvedConfirmations(chainID)
+		if err != nil {
+			continue
+		}
+		var stored []int64
+		if err := c.deps.DB.WithContext(ctx).Raw(`
+			SELECT policy.required_confirmation_count
+			  FROM confirmation_policy_heads AS head
+			  JOIN confirmation_policies AS policy
+			    ON policy.id = head.policy_id AND policy.version = head.policy_version
+			 WHERE head.blockchain_id = ? AND policy.mode = ?`,
+			manager.GetBlockchainID(), string(models.ConfirmationPolicyModeCount)).Scan(&stored).Error; err != nil {
+			return fmt.Errorf("read the confirmation policy of network eip155:%d: %w", chainID, err)
+		}
+		if len(stored) == 1 && stored[0] != approved {
+			applog.L().Warn("the stored confirmation policy governs this network, not its approval: a policy is "+
+				"written once, so a changed approval does nothing. Set the approval to the stored count, or "+
+				"rotate the policy head as docs/runbooks/canonical-evm-runtime-provisioning.md, section 4 describes",
+				"network", fmt.Sprintf("eip155:%d", chainID), "setting", setting, "approved", approved,
+				"stored", stored[0])
+		}
+	}
+	return nil
 }
 
 // Recorded on scanner leases and checkpoints; keep it stable per network.

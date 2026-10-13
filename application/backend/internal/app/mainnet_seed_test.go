@@ -2,6 +2,8 @@ package app_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -13,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/tyler-smith/go-bip39"
 	"gorm.io/gorm"
 
 	"fiatless/internal/app"
@@ -21,12 +25,15 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/server"
+	evm_wallet "fiatless/internal/wallets/evm"
+	"fiatless/pkg/utils"
+	"fiatless/pkg/wallet"
 )
 
 // Everything a mainnet process holding a known seed and passphrase can say: its log, errors, readiness,
 // metrics, API answers and every row the console reads. None may carry either, nor any seed word.
 func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
-	application, owner, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed)
+	application, owner, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, app.LeakCheckPassphrase, true)
 	ctx := context.Background()
 	outputs := map[string]string{}
 
@@ -138,7 +145,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 // A mistyped seed is the likeliest mistake; refusing it must not echo it back.
 func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
 	mistyped := strings.Replace(app.LeakCheckSeed, "yellow", "yelow", 1)
-	application, _, processLog := app.ComposeMainnetHoldingSeeds(t, mistyped)
+	application, _, processLog := app.ComposeMainnetHoldingSeeds(t, mistyped, app.LeakCheckPassphrase, true)
 	response := httptest.NewRecorder()
 	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
@@ -152,9 +159,67 @@ func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
 	requireNoSecret(t, outputs, mistyped)
 }
 
-func requireNoSecret(t *testing.T, outputs map[string]string, seed string) {
+// The EVM binding refusals name the treasury this process derives and never what it derives it from: before any
+// treasury is bound, and with a passphrase that derives other treasuries than the bound ones.
+func TestABindingRefusalNamesNoSecret(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		passphrase string
+		bound      bool
+		refusal    string
+	}{
+		"before binding":     {app.LeakCheckPassphrase, false, "requires an explicitly provisioned mainnet signer binding"},
+		"another passphrase": {app.LeakCheckPassphrase + "-typo", true, "differs from configured custody identity"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			application, _, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, scenario.passphrase,
+				scenario.bound)
+			response := httptest.NewRecorder()
+			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
+			var refusals []string
+			for _, failure := range application.ChainFailures {
+				outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
+				if strings.Contains(failure.Err.Error(), scenario.refusal) {
+					refusals = append(refusals, failure.Err.Error())
+				}
+			}
+			generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, scenario.passphrase)
+			treasury, err := evm_wallet.NewWalletManager(generator, nil, nil,
+				constants.GetEthereumBlockchainID(models.EthereumMainnet), utils.EthereumCoinType).GetMainWallet()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Not vacuous: Ethereum and BSC are each refused naming the treasury this process derives.
+			if len(refusals) != 2 || !strings.Contains(refusals[0], treasury.GetAddress().String()) ||
+				!strings.Contains(refusals[1], treasury.GetAddress().String()) {
+				t.Fatalf("binding refusals %q, want Ethereum's and BSC's naming %s", refusals, treasury.GetAddress())
+			}
+			// What a key, the seed or a hash of it would look like; a word or character count of the seed.
+			secrets := []string{scenario.passphrase, hex.EncodeToString(bip39.NewSeed(app.LeakCheckSeed, scenario.passphrase))}
+			for _, coin := range []uint32{utils.EthereumCoinType, utils.TronCoinType} {
+				key, err := generator.CreatePrivateKey(coin, 0, 0, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				secrets = append(secrets, hex.EncodeToString(crypto.FromECDSA(key)))
+			}
+			digest := sha256.Sum256([]byte(app.LeakCheckSeed))
+			secrets = append(secrets, hex.EncodeToString(digest[:]))
+			requireNoSecret(t, outputs, app.LeakCheckSeed, secrets...)
+			lengths := regexp.MustCompile(fmt.Sprintf(`\b(%d|%d)\b`,
+				len(strings.Fields(app.LeakCheckSeed)), len(app.LeakCheckSeed)))
+			for _, refusal := range refusals {
+				if lengths.MatchString(refusal) {
+					t.Errorf("binding refusal %q names the seed's length", refusal)
+				}
+			}
+		})
+	}
+}
+
+func requireNoSecret(t *testing.T, outputs map[string]string, seed string, derived ...string) {
 	t.Helper()
-	secrets := append(strings.Fields(seed), seed, app.LeakCheckPassphrase)
+	secrets := append(append(strings.Fields(seed), seed, app.LeakCheckPassphrase), derived...)
 	for label, text := range outputs {
 		for _, secret := range secrets {
 			if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(secret) + `\b`).MatchString(text) {

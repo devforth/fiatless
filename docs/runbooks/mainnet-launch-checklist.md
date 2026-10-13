@@ -30,8 +30,8 @@ token.
   that does not answer `GetNodeInfo` composes, and `/readyz`'s `chains` check
   names the flag unconfirmed. Ask the node yourself before the deploy, over
   its HTTP API: `curl -s -X POST <node-http>/wallet/getnodeinfo | jq
-  .configNodeInfo.supportConstant` must print `true` (Nile TronGrid did on
-  2026-10-13; mainnet TronGrid was not asked).
+  .configNodeInfo.supportConstant` must print `true` (Nile TronGrid and
+  mainnet TronGrid, `api.trongrid.io`, both did on 2026-10-13).
 - **`vm.saveInternalTx = true`.** Without it the node keeps no internal
   transactions, so TRX a contract sends to a customer address (a DEX router, a
   batch payer, a forwarder) is never credited; deposit reconciliation raises
@@ -144,11 +144,12 @@ EVM_OUTBOUND_ENABLED=true
 EVM_SWEEP_ENABLED=true
 ```
 
-Each approval is its network's confirmation depth, written by value. At the
-network's first start (section 4) the process seeds its runtime identity, its
-native coin (TRX, ETH, BNB), allowlist revision 1 and its confirmation policy
-at that count. A network whose approval is missing or below its floor is left
-out, and `/readyz` names the setting.
+Each approval is its network's confirmation depth, written by value in decimal
+digits. At the network's first start (section 4) the process seeds its runtime
+identity, its native coin (TRX, ETH, BNB), allowlist revision 1 and its
+confirmation policy at that count. A network whose approval is missing, below
+its floor, or written any other way (`012`, `0x40`, `+64`) is left out, and
+`/readyz` names the setting.
 
 | Network | Floor | Why | Approved here |
 | --- | --- | --- | --- |
@@ -157,8 +158,10 @@ out, and `/readyz` names the setting.
 | BSC | 3 | fast finality: a block is final once its child is justified, which the grandchild's votes prove | 12, about 5 seconds, the count testnet re-acceptance ran |
 
 The policy is written once and cannot be changed in place: a later approval
-changes nothing, because the stored policy governs. A different depth is a
-reviewed rotation of the policy head
+changes nothing, because the stored policy governs. On Ethereum and BSC a start
+whose approval differs from the stored count logs a `WARN` naming the setting
+and both counts; nothing is refused. A different depth is a reviewed rotation
+of the policy head
 ([canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
 section 4 for EVM).
 
@@ -179,7 +182,9 @@ including the native coin that pays the fees.
    and leaves Tron, Ethereum and BSC out: `/readyz` answers `degraded`, its
    `chains` check naming each because it `requires an explicitly provisioned
    ... signer binding`. That is expected: each treasury is bound by hand,
-   once.
+   once. For Ethereum and BSC the refusal also names the address this
+   process derives, its path and its profile: a third derivation to compare
+   with, never a substitute for the two tools below.
 2. **Bind each treasury.** On an offline machine, derive each seed's index-0
    address (section 2) with two independent tools and compare them character
    by character. Ethereum and BSC addresses go in their EIP-55 mixed-case
@@ -237,7 +242,7 @@ including the native coin that pays the fees.
    ...)`, and run it again. The row is immutable: a wrong address binds
    the network to funds this deployment cannot sign for, and a binding that
    differs from what the seed derives leaves the network out at every start,
-   naming it. Never edit the row
+   naming each field that differs, stored against derived. Never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
 3. **Restart** the `api`:
 
@@ -304,6 +309,10 @@ docker compose --env-file /path/to/operator.env -f compose.yml exec api \
   -operator <you> -reason "<why this asset is swept>"
 docker compose --env-file /path/to/operator.env -f compose.yml restart api
 ```
+
+`-minimum` and `-retain` are decimals in whole units of the asset, not in its
+smallest unit: `-minimum 0.05` on ETH is 0.05 ETH, and `-minimum 10` on USDT
+is 10 USDT. A value with more decimal places than the asset has is refused.
 
 | Network | Native coin | `<chain_asset_id>` |
 | --- | --- | --- |
