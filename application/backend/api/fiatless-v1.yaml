@@ -607,6 +607,13 @@ paths:
         it is signed. One the node would refuse fails at once with
         `node_refuses_the_transfer`, unsigned and paying no fee.
 
+        On Tron and EVM each token payout is simulated before it is signed.
+        One the token refuses, as under its issuer's blacklist or pause, fails
+        at once, unsigned and paying no fee: `token_refuses_the_transfer` when
+        the token refuses this destination or amount, and
+        `token_refuses_the_treasury` when it refuses every transfer from the
+        treasury.
+
         A queued payout that can never be paid, one its lane set aside or one
         queued for more than an hour, may be failed by an operator with
         `failed_by_operator`. Nothing was sent, and the amount and fee are

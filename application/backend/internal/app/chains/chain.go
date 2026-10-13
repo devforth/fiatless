@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
@@ -71,6 +72,16 @@ func applyProcessMode(target *config.Mode, mode config.Mode, chainName string) e
 			mode,
 		)
 	}
+}
+
+// Bitcoin, Solana and XRPL money lanes stay off on mainnet until each passes its testnet re-acceptance again.
+func refuseUnacceptedMainnetLane(setting, family, testnet string) error {
+	prefix := strings.ToUpper(family)
+	return fmt.Errorf(
+		"%s=true is refused on mainnet: %s payouts and consolidation have not passed a %s "+
+			"re-acceptance since September 2026. Unset %s_OUTBOUND_ENABLED and %s_SWEEP_ENABLED "+
+			"to run mainnet %s deposit-only; this refusal is lifted once %s passes that re-acceptance",
+		setting, family, testnet, prefix, prefix, family, family)
 }
 
 type TaskProvider interface {

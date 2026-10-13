@@ -143,13 +143,7 @@ func (c *solanaChain) buildSweepWorker(
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
-		return nil, errors.New(
-			"SOLANA_SWEEP_ENABLED=true is refused on mainnet: a consolidation that " +
-				"never lands cannot release its fee hold, because " +
-				"protect_evm_sweep_leg_execution's no-send proof still reads only the " +
-				"Tron sidecar, so the hold stays active and permanently understates " +
-				"the project's available balance; mainnet Solana consolidates once " +
-				"the expired-unsent item in G5 of docs/V1-DEFINITION-OF-DONE.md lands")
+		return nil, refuseUnacceptedMainnetLane("SOLANA_SWEEP_ENABLED", "Solana", "devnet")
 	}
 	if c.manager == nil {
 		return nil, errors.New("Solana consolidation requires an initialized wallet manager")
@@ -247,11 +241,7 @@ func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutboun
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
-		return nil, errors.New(
-			"SOLANA_OUTBOUND_ENABLED=true is refused on mainnet: ambiguous-send " +
-				"recovery can double-pay (wall-clock freshness instead of a blockhash-horizon " +
-				"absence proof) and no consolidation lane funds the treasury; mainnet Solana " +
-				"runs deposit-only until the A0/A3 items in docs/V1-DEFINITION-OF-DONE.md land")
+		return nil, refuseUnacceptedMainnetLane("SOLANA_OUTBOUND_ENABLED", "Solana", "devnet")
 	}
 	if c.manager == nil {
 		return nil, errors.New("Solana withdrawals require an initialized wallet manager")

@@ -1,0 +1,194 @@
+package app_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"fiatless/internal/app"
+	"fiatless/internal/app/chains"
+	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/constants"
+	"fiatless/internal/models"
+	"fiatless/internal/server"
+)
+
+// Everything a mainnet process holding a known seed and passphrase can say: its log, errors, readiness,
+// metrics, API answers and every row the console reads. None may carry either, nor any seed word.
+func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
+	application, owner, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed)
+	ctx := context.Background()
+	outputs := map[string]string{}
+
+	var composed []string
+	for _, chain := range application.Chains {
+		composed = append(composed, chain.Name())
+	}
+	if !slices.Equal(composed, []string{"EVM (Ethereum/BSC)", "Tron"}) {
+		t.Fatalf("mainnet composed %v, want the pilot's EVM and Tron; left out: %v",
+			composed, application.ChainFailures)
+	}
+	for _, failure := range application.ChainFailures {
+		outputs["left out: "+failure.Chain] = failure.Err.Error()
+	}
+	// Before any payout exists, so no tick signs anything.
+	for _, chain := range application.Chains {
+		for _, task := range chain.(chains.TaskProvider).Tasks() {
+			tick, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if err := task.Do(tick); err != nil {
+				outputs["task "+task.Name] = err.Error()
+			}
+			cancel()
+		}
+	}
+
+	router := server.NewRouter(application)
+	call := func(method, path, body string) (int, string) {
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+app.LeakCheckAPIKey)
+		request.Header.Set("Idempotency-Key", fmt.Sprintf("leak-check-%d", len(outputs)))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		var headers strings.Builder
+		_ = response.Header().Write(&headers)
+		outputs[method+" "+path] = headers.String() + response.Body.String()
+		return response.Code, response.Body.String()
+	}
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet).String()
+	native := provisioning.DeriveCanonicalAssetID(
+		constants.GetEthereumBlockchainID(models.EthereumMainnet), "native").String()
+	for _, path := range []string{
+		"/livez", "/readyz", "/api/v1/metrics", "/api/v1/networks", "/api/v1/assets",
+		"/api/v1/balances?network_id=" + ethereum, "/api/v1/wallets", "/api/v1/transactions",
+		"/api/v1/webhook-endpoints", "/api/v1/webhook-deliveries", "/api/v1/admin/treasury",
+	} {
+		call(http.MethodGet, path, "")
+	}
+	walletID := created(t, call, "/api/v1/wallets",
+		fmt.Sprintf(`{"network_id":%q,"external_id":"leak-check","asset_ids":[%q]}`, ethereum, native))
+	if err := application.DepositWalletAllocationTask.Do(ctx); err != nil {
+		t.Fatalf("allocate the customer address: %v", err)
+	}
+	_, wallet := call(http.MethodGet, "/api/v1/wallets/"+walletID, "")
+	var allocated struct {
+		Address *string `json:"address"`
+	}
+	if err := json.Unmarshal([]byte(wallet), &allocated); err != nil || allocated.Address == nil {
+		t.Fatalf("the customer address was never derived from the seed: %s", wallet)
+	}
+	payoutID := created(t, call, "/api/v1/withdrawals", fmt.Sprintf(`{"source":"treasury","asset_id":%q,`+
+		`"amount":"0.01","destination":{"address":"0x742d35Cc6634C0532925a3b844Bc454e4438f44e"},`+
+		`"fee_policy":"normal"}`, native))
+	call(http.MethodGet, "/api/v1/withdrawals/"+payoutID, "")
+
+	outputs["database"] = everyRow(t, owner)
+	outputs["process log"] = processLog()
+
+	// Not vacuous: each source carries what it exists to say.
+	for label, want := range map[string]string{
+		"GET /readyz":         "BITCOIN_OUTBOUND_ENABLED=true is refused on mainnet",
+		"database":            *allocated.Address,
+		"process log":         "canonical EVM runtime provisioned",
+		"GET /api/v1/metrics": "fiatless_",
+	} {
+		if !strings.Contains(outputs[label], want) {
+			t.Fatalf("%s does not say %q, so its silence about the seed proves nothing:\n%s",
+				label, want, outputs[label])
+		}
+	}
+
+	requireNoSecret(t, outputs, app.LeakCheckSeed)
+
+	// One startup warning per network whose seed this process holds, naming the setting.
+	warned := map[string]int{}
+	for _, line := range strings.Split(processLog(), "\n") {
+		var entry struct{ Level, Msg, Network, Setting string }
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Level == "WARN" &&
+			strings.Contains(entry.Msg, "wallet seed phrase") {
+			warned[entry.Network+" "+entry.Setting]++
+		}
+	}
+	want := map[string]int{}
+	for network, family := range map[string]string{
+		"Ethereum": "ETHEREUM", "BSC": "BSC", "Tron": "TRON",
+		"Bitcoin": "BITCOIN", "Solana": "SOLANA", "XRPL": "XRPL",
+	} {
+		want[network+" "+family+"_WALLET_MNEMONIC"] = 1
+	}
+	if !maps.Equal(warned, want) {
+		t.Fatalf("startup seed warnings = %v, want one per network %v", warned, want)
+	}
+}
+
+// A mistyped seed is the likeliest mistake; refusing it must not echo it back.
+func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
+	mistyped := strings.Replace(app.LeakCheckSeed, "yellow", "yelow", 1)
+	application, _, processLog := app.ComposeMainnetHoldingSeeds(t, mistyped)
+	response := httptest.NewRecorder()
+	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
+	for _, failure := range application.ChainFailures {
+		outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
+	}
+	if len(application.Chains) != 0 || !strings.Contains(outputs["GET /readyz"], "derive ethereum main wallet") {
+		t.Fatalf("the mistyped seed never reached derivation: %d chains composed, readiness says %s",
+			len(application.Chains), outputs["GET /readyz"])
+	}
+	requireNoSecret(t, outputs, mistyped)
+}
+
+func requireNoSecret(t *testing.T, outputs map[string]string, seed string) {
+	t.Helper()
+	secrets := append(strings.Fields(seed), seed, app.LeakCheckPassphrase)
+	for label, text := range outputs {
+		for _, secret := range secrets {
+			if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(secret) + `\b`).MatchString(text) {
+				t.Errorf("%s says %q, from the seed or its passphrase", label, secret)
+			}
+		}
+	}
+}
+
+func created(t *testing.T, call func(method, path, body string) (int, string), path, body string) string {
+	t.Helper()
+	status, answer := call(http.MethodPost, path, body)
+	var resource struct {
+		ID string `json:"id"`
+	}
+	if status != http.StatusAccepted || json.Unmarshal([]byte(answer), &resource) != nil || resource.ID == "" {
+		t.Fatalf("POST %s on mainnet = %d %s, want 202 with an id", path, status, answer)
+	}
+	return resource.ID
+}
+
+// The console reads only the database and the API, so every stored row stands in for it.
+func everyRow(t *testing.T, owner *gorm.DB) string {
+	t.Helper()
+	var tables []string
+	if err := owner.Raw(`
+		SELECT quote_ident(table_name) FROM information_schema.tables
+		 WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1
+	`).Scan(&tables).Error; err != nil || len(tables) == 0 {
+		t.Fatalf("list the tables (%d): %v", len(tables), err)
+	}
+	var dump strings.Builder
+	for _, table := range tables {
+		var rows []string
+		if err := owner.Raw(`SELECT row_to_json(r)::text FROM ` + table + ` AS r`).Scan(&rows).Error; err != nil {
+			t.Fatalf("read %s: %v", table, err)
+		}
+		dump.WriteString(table + "\n" + strings.Join(rows, "\n") + "\n")
+	}
+	return dump.String()
+}

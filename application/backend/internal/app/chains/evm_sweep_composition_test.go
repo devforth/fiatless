@@ -163,7 +163,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	}
 }
 
-// Scope: mainnet still refuses the lane at Init; this proves only that admission composes.
+// Scope: the operator's admission; TestMainnetComposesThePilotMoneyLanes composes the whole mainnet chain.
 func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)
 	assetID := operatorEnableEVMSweepAsset(t, db, blockchainID)

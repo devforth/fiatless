@@ -2,15 +2,23 @@ package evmsweep
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"fiatless/internal/quarantine"
 	"fiatless/internal/testutil"
+	"fiatless/internal/treasurycustody"
+	"fiatless/internal/tronoutbound"
+	ethclient "fiatless/pkg/blockchains/ethereum/utils/client"
 
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
@@ -614,6 +622,63 @@ func TestOnlyAFailureAboutTheWalletCountsTowardSettingItAside(t *testing.T) {
 	for _, tc := range cases {
 		if got := sweepItemSpecific(tc.ctx, tc.err); got != tc.counts {
 			t.Errorf("%s counts toward setting the wallet aside = %t, want %t", tc.name, got, tc.counts)
+		}
+	}
+}
+
+// A blacklist or a pause is the token's own answer to the wallet's transfer: the item and its case name it, and
+// nothing else is named so.
+func TestOnlyTheTokensRefusalIsNamedAsIt(t *testing.T) {
+	outage := errors.New("dial tcp: connection refused")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"an ERC-20 transfer the node says reverts", &ERC20PlanningRPCError{cause: revertAnswer{}},
+			treasurycustody.TokenRefusesTransfer},
+		{"a TRC-20 transfer java-tron refuses", fmt.Errorf("plan: %w", tronoutbound.ErrTransferRefused),
+			treasurycustody.TokenRefusesTransfer},
+		{"an ERC-20 estimate unanswered", &ERC20PlanningRPCError{cause: outage}, "reservation_failed"},
+		{"a native transfer the node says reverts", &NativePlanningRPCError{cause: revertAnswer{}}, "reservation_failed"},
+		{"a refusal by the ledger", fmt.Errorf("hold: %w", &pgconn.PgError{Code: "23514"}), "reservation_failed"},
+	} {
+		if got := sweepItemFailureCode(tc.err); got != tc.want {
+			t.Errorf("%s is named %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The recorded mainnet refusals on the wire, read by the product's own client as planning reads the transfer: its
+// error keeps the node's answer, so the refusal is still named.
+func TestARecordedRefusalIsNamedThroughTheProductsClient(t *testing.T) {
+	for _, name := range []string{
+		"ethereum-mainnet-usdt-call-from-blacklisted.json", "ethereum-mainnet-usdc-call-from-blacklisted.json",
+	} {
+		refusal := testutil.RecordedEthCallError(t, name)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": refusal})
+		}))
+		t.Cleanup(server.Close)
+		node, err := ethclient.NewRestrictedEthereumClient(server.URL, 1000, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := common.HexToAddress("0xdAC17F958D2ee523a2206206994597C13D831ec7")
+		_, err = node.CallAtCanonicalHash(context.Background(), ethereum.CallMsg{
+			From: common.HexToAddress("0x41cf80852ee6ad1972cdbe69ed6a17951d2da546"), To: &token,
+			Data: []byte{0xa9, 0x05, 0x9c, 0xbb},
+		}, common.HexToHash("0x01"))
+		if got := sweepItemFailureCode(&ERC20PlanningRPCError{cause: err}); got != treasurycustody.TokenRefusesTransfer {
+			t.Errorf("%s through the client (%v) is named %q, want the token's refusal", name, err, got)
 		}
 	}
 }

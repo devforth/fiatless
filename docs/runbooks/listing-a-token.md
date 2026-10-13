@@ -32,6 +32,26 @@ forever: `chain_assets` rows are immutable and allowlist revisions cannot be
 deleted, only superseded. A wrong address means a superseding revision and a
 permanent record of the mistake.
 
+On mainnet the CLI stores the `-decimals` you type without asking the token,
+and a wrong number scales every amount of it. The pilot's tokens, as their
+contracts answered `name()`, `symbol()` and `decimals()` on 2026-10-13:
+
+| Network | Token | Contract | Decimals |
+|---|---|---|---|
+| Tron | Tether USD (USDT) | `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` | 6 |
+| Ethereum | Tether USD (USDT) | `0xdAC17F958D2ee523a2206206994597C13D831ec7` | 6 |
+| Ethereum | USD Coin (USDC) | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | 6 |
+| BSC | Tether USD (USDT) | `0x55d398326f99059fF775485246999027B3197955` | 18 |
+| BSC | USD Coin (USDC) | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | 18 |
+
+Ask the token again before you admit it: `eth_call` of `0x313ce567` on the
+contract (EVM), or TronGrid's `wallet/triggerconstantcontract` with
+`function_selector` `decimals()` (Tron). Tether can blacklist an address or
+pause its USDT on Tron and Ethereum, and Circle its Ethereum USDC; a sweep or
+payout the token refuses is named `token_refuses_the_transfer` or
+`token_refuses_the_treasury` (see `lane-backlog-alerts.md`). The two BSC tokens
+have neither control today.
+
 ## 1. Admit
 
 ```sh
@@ -277,6 +297,16 @@ deposit wallet must hold, and the amount left behind. The native asset's
 policy comes first, because it pays the token transfer's fee, and it cannot be
 removed while a token policy on the network remains. Quarantine removes an
 asset's policy.
+
+Mainnet mounts no sweep route, so set and remove policies there from the CLI.
+It runs the console door's checks and records the same `audit_events` row,
+naming you and your reason:
+
+```bash
+fiatless set-sweep-policy -asset <chain-asset-uuid> -minimum <amount> -retain 0 \
+  -operator <you> -reason "<why this asset is swept>"
+fiatless remove-sweep-policy -asset <chain-asset-uuid> -operator <you> -reason "<why it stops>"
+```
 
 A new or changed policy takes effect when the backend restarts; removing one
 stops sweeping at the lane's next tick. A sweep that already holds its fee when

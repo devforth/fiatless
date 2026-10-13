@@ -149,6 +149,26 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why the asset may take deposits
 
+  set-sweep-policy
+               Sweep an active asset into the treasury: a deposit wallet that
+               holds at least the minimum is swept, leaving the retained amount
+               in it. A token needs its network's native asset swept first,
+               because the native asset pays the token transfer's fee. The lane
+               reads policies when it starts: restart the server after this.
+               Mainnet mounts no console door for it; this is the door there.
+               -asset <uuid>        chain asset id
+               -minimum <amount>    the least a wallet must hold to be swept
+               -retain <amount>     what a sweep leaves in the wallet (0)
+               -operator <name>     who is accountable
+               -reason <text>       why this asset is swept
+
+  remove-sweep-policy
+               Stop sweeping an asset from the lane's next tick. Refused for a
+               network's native asset while any of its tokens is swept.
+               -asset <uuid>        chain asset id
+               -operator <name>     who is accountable
+               -reason <text>       why sweeping stops
+
 With no command, fiatless runs the server.
 
 Credentials come from API_AUTH_KEYS_JSON and nowhere else; changing or
@@ -189,6 +209,10 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runEnableAsset(ctx, db, output, args[1:])
 	case "enable-asset-deposit":
 		return runEnableAssetDeposit(ctx, db, output, args[1:])
+	case "set-sweep-policy":
+		return runSetSweepPolicy(ctx, db, output, args[1:])
+	case "remove-sweep-policy":
+		return runRemoveSweepPolicy(ctx, db, output, args[1:])
 	case "approve-xrpl-issuer":
 		return runApproveXRPLIssuer(ctx, db, output, args[1:])
 	case "history":
@@ -639,5 +663,67 @@ func runEnableAssetDeposit(ctx context.Context, db *gorm.DB, output io.Writer, a
 Merchants can request it for new addresses, and resolve-arrival can accept an
 arrival of it.
 `, result.ChainAssetID, result.BlockchainID, result.AuditEventID)
+	return nil
+}
+
+func runSetSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("set-sweep-policy", flag.ContinueOnError)
+	set.SetOutput(output)
+	asset := set.String("asset", "", "chain asset id")
+	minimum := set.String("minimum", "", "the least a wallet must hold to be swept")
+	retain := set.String("retain", "0", "what a sweep leaves in the wallet")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "why this asset is swept")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	assetID, err := uuid.Parse(*asset)
+	if err != nil {
+		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
+	}
+	policy, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
+		ChainAssetID: assetID, MinimumSweepAmount: *minimum, RetainAmount: *retain,
+		Operator: *operator, Reason: *reason,
+	}, SweepPolicyRules)
+	if errors.Is(err, ErrAssetNotActive) {
+		return fmt.Errorf("%w — run enable-asset first", err)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `set the sweep policy of %s on chain %s
+  minimum:     %s
+  retain:      %s
+  audit event: %s
+
+The lane reads policies when it starts: restart the server for this one to apply.
+`, policy.AssetKey, policy.BlockchainID, policy.MinimumSweepAmount, policy.RetainAmount, policy.AuditEventID)
+	return nil
+}
+
+func runRemoveSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("remove-sweep-policy", flag.ContinueOnError)
+	set.SetOutput(output)
+	asset := set.String("asset", "", "chain asset id")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "why sweeping stops")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	assetID, err := uuid.Parse(*asset)
+	if err != nil {
+		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
+	}
+	auditID, err := RemoveSweepPolicy(ctx, db, RemoveSweepPolicyRequest{
+		ChainAssetID: assetID, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `removed the sweep policy of asset %s
+  audit event: %s
+
+The lane stops sweeping it at its next tick.
+`, assetID, auditID)
 	return nil
 }

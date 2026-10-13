@@ -1,0 +1,24 @@
+{
+ "note": "2026-10-13: Ethereum mainnet USDT transfer(to, 1) by eth_call on PublicNode at block 26183609 from 0x41cf80852ee6ad1972cdbe69ed6a17951d2da546, which the issuer blacklisted (checked by 0xe47d6060 at the same block): the node's refusal, byte for byte.",
+ "request": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "eth_call",
+  "params": [
+   {
+    "from": "0x41cf80852ee6ad1972cdbe69ed6a17951d2da546",
+    "to": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+    "data": "0xa9059cbb000000000000000000000000ff3ccbba44dcab230e97130b9fb83cd802dcf8220000000000000000000000000000000000000000000000000000000000000001"
+   },
+   "0x18f87b9"
+  ]
+ },
+ "answer": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+   "code": 3,
+   "message": "execution reverted"
+  }
+ }
+}

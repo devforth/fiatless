@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/evmsweep"
+	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
 )
 
@@ -117,6 +120,13 @@ func TestAProcessBootedBeforeDNSExitsForARestartOnceItsChainComposes(t *testing.
 	if !strings.Contains(output.String(), "Exiting for a restart: a chain left out at startup composes now") ||
 		!strings.Contains(output.String(), ": Bitcoin") {
 		t.Fatalf("the exit does not name its reason and chain:\n%s", output)
+	}
+}
+
+func TestTheTerminalSweepDoorChecksTheConsoleDoorsRules(t *testing.T) {
+	if ops.SweepPolicyRules == nil ||
+		reflect.ValueOf(ops.SweepPolicyRules).Pointer() != reflect.ValueOf(evmsweep.ValidateEnteredPolicy).Pointer() {
+		t.Fatal("set-sweep-policy does not check a policy with the rules the console's sweep door checks")
 	}
 }
 

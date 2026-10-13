@@ -32,10 +32,10 @@ enable a mainnet network.
   for every chain; no chain-specific setting may override it. Configuration is
   validated before opening the database and is revalidated by `App.New`.
 - A configured EVM network needs `EVM_CANONICAL_ENABLED=true`, the default, in
-  every mode. Mainnet refuses `EVM_SWEEP_ENABLED`, and refuses
-  `EVM_OUTBOUND_ENABLED` without a composed sweep lane, so mainnet EVM runs
-  deposit-only today. Each of these refusals leaves the whole EVM chain out of
-  the process and names it in `/readyz`. Canonical provisioning occurs before
+  every mode. `EVM_OUTBOUND_ENABLED` and `EVM_SWEEP_ENABLED` compose on mainnet
+  as on testnet; payouts without a sweep lane draw on a treasury you fund
+  yourself. Mainnet mounts no sweep route, so its sweep policies are set with
+  `fiatless set-sweep-policy` (`listing-a-token.md`, Sweeping). Canonical provisioning occurs before
   wallet allocation is composed. The admitted task set must contain only the
   exact `canonical-evm-*` plan described below.
 - A misconfigured network is left out, not fatal: the process starts with every
@@ -113,9 +113,9 @@ Record a redacted environment manifest and resolve every shared setting listed
 below in your own sign-off record. At minimum:
 
 - set `MODE=mainnet` and `EVM_CANONICAL_ENABLED=true` for a mainnet activation;
-- leave `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED` unset on mainnet, where
-  both are refused today (see "Safety rules"). Where outbound runs, provide
-  strict `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
+- record `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`; sweeping prices its
+  transfers with the payout policies, so it needs outbound on. Where outbound
+  runs, provide strict `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
   configured EVM chain ID. A network without a valid entry is left out alone,
   and an entry for a chain that is not configured is ignored with a warning.
   An entry that does not decode is skipped with a warning, so its network is
@@ -1037,7 +1037,7 @@ During the controlled window:
 
 1. deploy the reviewed manifest with exact `MODE=mainnet`,
    `EVM_CANONICAL_ENABLED=true`, `EVM_CANONICAL_TERMINAL_VERIFIER=node_state`,
-   `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED` unset, all shared canonical
+   the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, all shared canonical
    values, and the complete intended built-in/dynamic network set, including
    the three deployment-owned dynamic catalogs;
 2. stop the previous deployment so no legacy or duplicate EVM task can run;

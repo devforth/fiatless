@@ -224,7 +224,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				networkID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 				// EVM admits its binding in Init and mainnet never invents one, so seed it before loading.
 				address, path := deriveBuiltinBindingIdentity(t, networkID, "")
-				seedBuiltinEVMSignerBinding(t, db, networkID, address, path)
+				seedBuiltinEVMSignerBinding(t, db, networkID, ethereumEnvSignerProfile, address, path)
 				if err := evmprovisioning.SeedEVMCanonical(
 					context.Background(), db, []evmprovisioning.Network{{
 						BlockchainID: networkID, ChainID: evmEthereumMainnetChainID,
@@ -363,7 +363,7 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 			}
 			requireRuntimeRefusal(t,
 				admitWithdrawal(t, store, chain, assetID, chain.mainnetDestination, "mainnet"),
-				"mainnet "+chain.name+" withdrawal under the A0 containment")
+				"mainnet "+chain.name+" withdrawal with no payout lane composed")
 
 			// Read from the module, so a family that published nothing fails instead of passing by absence.
 			provider, ok := modules[index].(PublicAssetCapabilityProvider)
@@ -381,8 +381,8 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 					nativeDeposits = capability.DepositEnabled
 				}
 				if capability.WithdrawalEnabled || capability.SweepEnabled {
-					t.Fatalf("mainnet %s advertised a money lane the A0 containment "+
-						"refuses to compose: %#v", chain.name, capability)
+					t.Fatalf("mainnet %s advertised a money lane its deposit-only "+
+						"configuration did not compose: %#v", chain.name, capability)
 				}
 			}
 			// Native only: SPL and XRPL issued deposits correctly say no on every mode.
@@ -615,7 +615,7 @@ const evmEthereumMainnetChainID = 1
 
 // EVM admits its binding in Init, so the identity is derived from the mnemonic addEthereum will use.
 func seedBuiltinEVMSignerBinding(
-	t *testing.T, db *gorm.DB, networkID uuid.UUID, mainAddress, mainPath string,
+	t *testing.T, db *gorm.DB, networkID uuid.UUID, profile, mainAddress, mainPath string,
 ) {
 	t.Helper()
 	if err := db.Exec(`
@@ -625,7 +625,7 @@ func seedBuiltinEVMSignerBinding(
 			change_reason, created_at
 		) VALUES (?, ?, 'bip44', ?, ?, ?, CURRENT_TIMESTAMP, 'test',
 			'mainnet EVM custody binding fixture', CURRENT_TIMESTAMP)
-	`, networkID, ethereumEnvSignerProfile, int64(utils.EthereumCoinType),
+	`, networkID, profile, int64(utils.EthereumCoinType),
 		mainAddress, mainPath).Error; err != nil {
 		t.Fatalf("seed the built-in EVM signer binding for %s: %v", networkID, err)
 	}

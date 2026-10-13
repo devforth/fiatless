@@ -2,6 +2,8 @@ package chains
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -9,6 +11,38 @@ import (
 
 // Stored in chain_signer_bindings and compared at every startup: changing it is a custody change.
 const localSignerProfile = "local"
+
+// A network whose wallet seed phrase this process holds, and the setting that supplied it.
+type HeldSeed struct{ Network, Setting string }
+
+// From the configuration, so a chain left out still reports the seed its process holds.
+func HeldSeeds(chain Chain) []HeldSeed {
+	var held []HeldSeed
+	add := func(mnemonic, network, setting string) {
+		if mnemonic != "" {
+			held = append(held, HeldSeed{Network: network, Setting: setting})
+		}
+	}
+	switch c := chain.(type) {
+	case *evmChain:
+		add(c.cfg.EthereumMnemonic, "Ethereum", "ETHEREUM_WALLET_MNEMONIC")
+		add(c.cfg.BSCMnemonic, "BSC", "BSC_WALLET_MNEMONIC")
+		// Only composed dynamic networks are known here; each resolved its signer profile's seed.
+		for _, chainID := range slices.Sorted(maps.Keys(c.dynamicRuntime)) {
+			held = append(held, HeldSeed{
+				Network: fmt.Sprintf("eip155:%d", chainID), Setting: "EVM_DYNAMIC_SIGNER_PROFILES_JSON"})
+		}
+	case *tronChain:
+		add(c.cfg.Mnemonic, "Tron", "TRON_WALLET_MNEMONIC")
+	case *solanaChain:
+		add(c.cfg.Mnemonic, "Solana", "SOLANA_WALLET_MNEMONIC")
+	case *xrplChain:
+		add(c.cfg.Mnemonic, "XRPL", "XRPL_WALLET_MNEMONIC")
+	case *bitcoinChain:
+		add(c.cfg.Mnemonic, "Bitcoin", "BITCOIN_WALLET_MNEMONIC")
+	}
+	return held
+}
 
 func refuseUnpolicedSweepAssets(db *gorm.DB, blockchainID uuid.UUID, chain string) error {
 	var unpoliced []struct {

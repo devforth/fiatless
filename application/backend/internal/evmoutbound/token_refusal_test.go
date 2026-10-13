@@ -15,13 +15,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// How geth answers eth_estimateGas for USDC's transfer from a blacklisted holder.
-type blacklistedTransfer struct{}
-
-func (blacklistedTransfer) Error() string {
-	return "execution reverted: Blacklistable: account is blacklisted"
-}
-func (blacklistedTransfer) ErrorCode() int { return 3 }
+// How mainnet answers eth_estimateGas for a transfer from a holder its issuer blacklisted: Ethereum USDT reverts
+// bare, USDC with its reason. A pause reverts the same way.
+const (
+	usdtBlacklisted = "ethereum-mainnet-usdt-estimategas-from-blacklisted.json"
+	usdcBlacklisted = "ethereum-mainnet-usdc-estimategas-from-blacklisted.json"
+)
 
 // A treasury holding 5 ETH and 100 of the token, by balanceOf, which a blacklisted holder still answers.
 func seedTokenRefusal(t *testing.T) preparationFixture {
@@ -96,35 +95,41 @@ func failure(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) s
 // The issuer blacklists the treasury: a payout of the token fails by name on its first attempt rather than
 // spending ten, payable reads 0, and once the treasury may send again the next payout pays and payable returns.
 func TestAnEVMPayoutOfATokenThatRefusesTheTreasuryFailsAtOnceAndPayableReadsZero(t *testing.T) {
-	fixture := seedTokenRefusal(t)
-	if got := tokenPayable(t, fixture); got != "100" {
-		t.Fatalf("premise: payable before any payout = %s, want the custody's 100", got)
-	}
-	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
-	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), estimateErr: blacklistedTransfer{}}
-	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
-		func(worker *Worker) { cycle(t, worker, 2) })
+	for _, recorded := range []string{usdtBlacklisted, usdcBlacklisted} {
+		t.Run(recorded, func(t *testing.T) {
+			fixture := seedTokenRefusal(t)
+			if got := tokenPayable(t, fixture); got != "100" {
+				t.Fatalf("premise: payable before any payout = %s, want the custody's 100", got)
+			}
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
+			node := &fakeOutboundNode{
+				gasPrice: big.NewInt(1_000_000_000), estimateErr: testutil.RecordedEthCallError(t, recorded),
+			}
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+				func(worker *Worker) { cycle(t, worker, 2) })
 
-	if got := failure(t, fixture, withdrawalID); got != "failed/"+treasurycustody.TokenRefusesTreasury+"/1/0" {
-		t.Fatalf("status/failure/attempts/intents = %s, want failed by the token's refusal on its first attempt", got)
-	}
-	if len(node.calls) != 2 || len(node.sent) != 0 {
-		t.Fatalf("estimated %d and sent %d, want the transfer and the treasury's own estimated, nothing sent",
-			len(node.calls), len(node.sent))
-	}
-	if got := tokenPayable(t, fixture); got != "0" {
-		t.Fatalf("payable = %s while the token refuses the treasury, want 0", got)
-	}
+			if got := failure(t, fixture, withdrawalID); got != "failed/"+treasurycustody.TokenRefusesTreasury+"/1/0" {
+				t.Fatalf("status/failure/attempts/intents = %s, want failed by the token's refusal on its first attempt", got)
+			}
+			if len(node.calls) != 2 || len(node.sent) != 0 {
+				t.Fatalf("estimated %d and sent %d, want the transfer and the treasury's own estimated, nothing sent",
+					len(node.calls), len(node.sent))
+			}
+			if got := tokenPayable(t, fixture); got != "0" {
+				t.Fatalf("payable = %s while the token refuses the treasury, want 0", got)
+			}
 
-	node.estimateErr = nil
-	next := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
-	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
-		func(worker *Worker) { cycle(t, worker, 1) })
-	if got := payoutState(t, fixture, next); !strings.HasPrefix(got, "broadcast/1/") {
-		t.Fatalf("the next payout once the treasury may send is %s, want broadcast/1", got)
-	}
-	if got := tokenPayable(t, fixture); got != "98.75" {
-		t.Fatalf("payable = %s once the treasury may send, want the 100 less the 1.25 in flight", got)
+			node.estimateErr = nil
+			next := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+				func(worker *Worker) { cycle(t, worker, 1) })
+			if got := payoutState(t, fixture, next); !strings.HasPrefix(got, "broadcast/1/") {
+				t.Fatalf("the next payout once the treasury may send is %s, want broadcast/1", got)
+			}
+			if got := tokenPayable(t, fixture); got != "98.75" {
+				t.Fatalf("payable = %s once the treasury may send, want the 100 less the 1.25 in flight", got)
+			}
+		})
 	}
 }
 
@@ -134,7 +139,7 @@ func TestAnEVMPayoutToADestinationTheTokenRefusesFailsAtOnceAndKeepsPayable(t *t
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
 	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), refuse: func(call ethereum.CallMsg) error {
 		if transferRecipient(call) == common.HexToAddress(storeDestination) {
-			return blacklistedTransfer{}
+			return testutil.RecordedEthCallError(t, usdcBlacklisted)
 		}
 		return nil
 	}}
@@ -155,7 +160,7 @@ func TestAnUnansweredTreasuryEstimateSpendsNoAttempt(t *testing.T) {
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
 	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), refuse: func(call ethereum.CallMsg) error {
 		if transferRecipient(call) == common.HexToAddress(storeDestination) {
-			return blacklistedTransfer{}
+			return testutil.RecordedEthCallError(t, usdcBlacklisted)
 		}
 		return gethrpc.HTTPError{StatusCode: 429, Status: "429 Too Many Requests"}
 	}}

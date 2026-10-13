@@ -5,7 +5,7 @@ what the composition guarantees, what an operator must supply, how a schema
 change is applied and how it is reversed.
 
 It does not describe a deployed system. No cloud, registry, identity provider,
-secret manager, KMS/HSM or ingress controller has been selected for Fiatless,
+secret manager or ingress controller has been selected for Fiatless,
 so nothing here names one. Every one of those, plus image signature and
 provenance verification, the mainnet canary, the rollback rehearsal and
 two-person approval, is a **human-owned mainnet release gate** in
@@ -69,9 +69,11 @@ In summary:
   as `fiatless_schema_owner`; the runtime cannot migrate and the migrator does
   not serve traffic.
 - **A TLS terminator** in front of the two loopback ports.
-- **The approved external signer.** Mainnet custody is a human-owned mainnet
-  release gate. The wallet mnemonic variables in the reference exist to be left
-  empty.
+- **A wallet seed phrase per network**, through the API environment file like
+  every other secret. The seed is held in the API process: anyone with access to
+  the host or its environment can take that network's deposits and treasury, and
+  the API logs one WARN per network at startup to say so. An external signer
+  (MPC, HSM or a signing service) is planned.
 
 ## Deploy
 

@@ -41,6 +41,8 @@ type drainWorld struct {
 	forkedAbove int64
 	// Each runs once, at the next call of its kind: the moment a lane is between its gate and its own locked check.
 	hooks map[string]func()
+	// The token's answer to every transfer it is asked to simulate, as under its issuer's blacklist or pause.
+	tokenRefusal error
 }
 
 const (
@@ -245,6 +247,12 @@ func (w *drainWorld) CodeAtCanonicalHash(context.Context, common.Address, common
 
 // A token transfer that succeeds answers true.
 func (w *drainWorld) CallAtCanonicalHash(context.Context, ethereum.CallMsg, common.Hash) ([]byte, error) {
+	w.mu.Lock()
+	refusal := w.tokenRefusal
+	w.mu.Unlock()
+	if refusal != nil {
+		return nil, refusal
+	}
 	result := make([]byte, 32)
 	result[31] = 1
 	return result, nil

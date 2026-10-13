@@ -636,7 +636,12 @@ Withdrawals are accepted but not claimed. Customer-visible.
    token refused this destination or amount, the payout fails as
    `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
    issuer, then send a new payout: the first one that simulates cleanly clears
-   the row. A TRC-20 simulation passes only when the transfer returns true or
+   the row. USDT refuses only its sender, so its sweeps keep moving deposits
+   into a treasury Tether froze, where they freeze too (read on Tron and
+   Ethereum on 2026-10-13): remove the token's sweep policy until the freeze is
+   lifted. USDC refuses a frozen recipient as well, so its sweeps stop by
+   themselves as `token_refuses_the_transfer`. A TRC-20 simulation passes only
+   when the transfer returns true or
    logs the token's Transfer of its amount from the treasury to the destination:
    Tron USDT's transfer returns false when it succeeds, and logs that Transfer.
    One that returns false or nothing and logs no such Transfer moved nothing,
@@ -1209,7 +1214,14 @@ ends it.
 
 Fix the cause first: for example `custody_identity_inconsistent` (the wallet row
 no longer matches its deposit address) or `withdrawal_not_admitted_for_signing`
-(the payout's asset is not enabled for withdrawals). Then press **Retry** beside
+(the payout's asset is not enabled for withdrawals). A `sweep_item` set aside as
+`token_refuses_the_transfer` holds a deposit the token will not move: its
+issuer froze the address (USDT's `isBlackListed`, USDC's `isBlacklisted` on a
+block explorer). The project's balance still counts that deposit, and payouts
+cannot spend it, so settle it with the issuer and the merchant. When every
+wallet of the token is set aside so and its payouts fail as
+`token_refuses_the_treasury`, the issuer paused the token (`paused()`) or froze
+the treasury. Then press **Retry** beside
 the item under Needs attention on the console's Home page. The door needs
 `lane_items.return`, records you in the audit trail first, and deletes the
 case; the lane takes the item on its next claim, and five more failures the
@@ -1375,11 +1387,15 @@ simulates cleanly. On Tron the transfer must return true or log the token's
 Transfer of the amount to the treasury (Tron USDT returns false when it
 succeeds, and logs it). On EVM it must return true, or nothing at all from a
 contract (Ethereum USDT returns nothing); a call cannot show a log there, so a
-false is refused. A transfer that reverts or is refused, as a frozen or
-blacklisted address's is, spends one of the item's attempts per try
-(`failure_code` `reservation_failed`). An item out of attempts is skipped
+false is refused. A transfer the token reverts, as it does for an address its
+issuer blacklisted or while the issuer pauses the token (Ethereum USDT reverts
+with no reason, USDC with `Blacklistable: account is blacklisted` or
+`Pausable: paused`, Tron USDT with `REVERT opcode executed`), spends one of
+the item's attempts per try as `token_refuses_the_transfer`, and five in a row
+set the wallet aside under that name (**LaneItemSetAside**). Any other refusal
+spends them as `reservation_failed`. An item out of attempts is skipped
 (`reservation_attempts_exhausted`) and the next session enrols the wallet
-again.
+again, unless it was set aside.
 
 A session enrols its wallets one page per planning lease, so a session for an
 asset with many wallets stays `planning` for one lease per page. A claim that

@@ -222,15 +222,11 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	if err := c.ApplyProcessMode(d.Mode); err != nil {
 		return false, err
 	}
-	sweepEnabled := c.cfg.Sweep.Enabled
-	if sweepEnabled && !c.cfg.CanonicalEnabled {
+	if c.cfg.Sweep.Enabled && !c.cfg.CanonicalEnabled {
 		return false, errors.New(
 			"EVM_SWEEP_ENABLED=true requires EVM_CANONICAL_ENABLED=true: the sweep lane " +
 				"observes confirmed balances and settles against canonical ingestion",
 		)
-	}
-	if err := refuseMainnetEVMConsolidation(sweepEnabled, c.cfg.Mode); err != nil {
-		return false, err
 	}
 	c.deps = d
 	c.registry = registry.NewRegistry()
@@ -296,19 +292,6 @@ func requireCanonicalEVM(canonicalEnabled, hasNetworks bool) error {
 		return nil
 	}
 	return requireCanonical("EVM", canonicalEnabled, "EVM_CANONICAL_ENABLED")
-}
-
-func refuseMainnetEVMConsolidation(sweepEnabled bool, mode config.Mode) error {
-	if !sweepEnabled || mode != config.ModeMainnet {
-		return nil
-	}
-	return errors.New(
-		"EVM_SWEEP_ENABLED=true is refused on mainnet: the consolidation lane cannot " +
-			"meet acceptance — real dynamic-EVM composition drops the signer data the " +
-			"lane derives from. G3 in docs/V1-DEFINITION-OF-DONE.md removes this refusal once its " +
-			"acceptance fixtures pass through real composition; until then run mainnet " +
-			"EVM deposit-only: unset EVM_SWEEP_ENABLED, and EVM_OUTBOUND_ENABLED with " +
-			"it, because mainnet outbound is refused without a consolidation lane")
 }
 
 func (c *evmChain) Tasks() []tasks.Task {
@@ -438,10 +421,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := refuseMainnetEVMOutboundWithoutSweep(
-		outboundEnabled, sweepWorker != nil, c.cfg.Mode); err != nil {
-		return err
-	}
 	var withdrawalWorker *evmoutbound.Worker
 	if outboundEnabled {
 		worker, workerErr := c.buildWithdrawalWorker(policies, bundle.MaxReorgDepth())
@@ -514,20 +493,6 @@ func evmAllowlistRevisions(
 		revisions[network.BlockchainID] = revision
 	}
 	return revisions, nil
-}
-
-// Keyed on the composed worker, not EVM_SWEEP_ENABLED: a flag without a lane refills nothing.
-func refuseMainnetEVMOutboundWithoutSweep(
-	outboundEnabled, sweepComposed bool, mode config.Mode,
-) error {
-	if outboundEnabled && !sweepComposed && mode == config.ModeMainnet {
-		return errors.New(
-			"EVM_OUTBOUND_ENABLED=true is refused on mainnet without a composed sweep " +
-				"lane: no consolidation refills the treasury withdrawals spend from, so " +
-				"payouts fail as insufficient funds while deposits sit unspendable. Set " +
-				"EVM_SWEEP_ENABLED=true with its policies, or run mainnet EVM deposit-only")
-	}
-	return nil
 }
 
 // Routes by network: another network's resolver could succeed with a key from the wrong mnemonic.

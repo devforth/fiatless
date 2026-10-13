@@ -124,6 +124,32 @@ func RecordedEthCallOutput(t *testing.T, name string) []byte {
 	return *doc.Answer.Result
 }
 
+// RecordedRPCError is a JSON-RPC error a mainnet node answered, with the methods geth's client gives its own.
+type RecordedRPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
+}
+
+func (e RecordedRPCError) Error() string  { return e.Message }
+func (e RecordedRPCError) ErrorCode() int { return e.Code }
+func (e RecordedRPCError) ErrorData() any { return e.Data }
+
+// RecordedEthCallError loads testdata/evm/<name>, a call and a mainnet node's refusal, and returns the refusal.
+func RecordedEthCallError(t *testing.T, name string) RecordedRPCError {
+	t.Helper()
+	var doc struct {
+		Answer struct {
+			Error *RecordedRPCError `json:"error"`
+		} `json:"answer"`
+	}
+	decodeRecorded(t, name, readRecorded(t, "evm", name), &doc)
+	if doc.Answer.Error == nil || doc.Answer.Error.Message == "" {
+		t.Fatalf("%s holds no refused call", name)
+	}
+	return *doc.Answer.Error
+}
+
 func readRecorded(t *testing.T, family, name string) []byte {
 	t.Helper()
 	dir, err := backendDir()

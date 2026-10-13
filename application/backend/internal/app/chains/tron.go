@@ -299,12 +299,6 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 	if !c.cfg.Outbound.Enabled {
 		return nil, nil
 	}
-	if c.cfg.Mode == config.ModeMainnet {
-		return nil, errors.New(
-			"TRON_OUTBOUND_ENABLED=true is refused on mainnet: a landed-but-ambiguous send " +
-				"strands the withdrawal in signing forever (no exact-hash adoption); mainnet " +
-				"Tron runs deposit-only until the A0 items in docs/V1-DEFINITION-OF-DONE.md land")
-	}
 	if c.grpcClient == nil {
 		return nil, errors.New("Tron withdrawals require an initialized node client")
 	}

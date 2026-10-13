@@ -316,3 +316,60 @@ func TestTheSweepPolicyDoorRunsAsTheRoleItActuallyHas(t *testing.T) {
 		t.Fatalf("the token is %q, want its policy removed", got)
 	}
 }
+
+// Mainnet mounts no sweep route, so the terminal is the only door to a policy there.
+func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, tokenID := listedUSDT(t, db)
+	nativeID := nativeAssetID(t, db, blockchainID)
+	rules := SweepPolicyRules
+	SweepPolicyRules = evmsweep.ValidateEnteredPolicy
+	t.Cleanup(func() { SweepPolicyRules = rules })
+
+	var out strings.Builder
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		terminal := func(args ...string) error {
+			out.Reset()
+			return Run(context.Background(), runtime, &out,
+				append(args, "-operator", "treasury@example.com", "-reason", "pilot consolidation"))
+		}
+		if err := terminal("set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1"); !errors.Is(
+			err, ErrTokenSweepNeedsNative) {
+			t.Fatalf("a token before its native asset returned %v, want ErrTokenSweepNeedsNative", err)
+		}
+		if err := terminal("set-sweep-policy", "-asset", nativeID.String(), "-minimum", "10"); err != nil {
+			t.Fatalf("set the native policy: %v", err)
+		}
+		if !strings.Contains(out.String(), "restart") {
+			t.Fatalf("the operator is not told the policy applies at the next start:\n%s", out.String())
+		}
+		if err := terminal("set-sweep-policy", "-asset", tokenID.String(),
+			"-minimum", "1", "-retain", "0.5"); err != nil {
+			t.Fatalf("set the token policy: %v", err)
+		}
+		if got := sweepState(t, db, tokenID); got != "true 1 0.5" {
+			t.Fatalf("the token is %q, want its capability and the amounts typed", got)
+		}
+		if err := terminal("remove-sweep-policy", "-asset", nativeID.String()); !errors.Is(
+			err, ErrNativeSweepHasTokens) {
+			t.Fatalf("removing the native policy under a token returned %v, want ErrNativeSweepHasTokens", err)
+		}
+		if err := terminal("remove-sweep-policy", "-asset", tokenID.String()); err != nil {
+			t.Fatalf("remove the token policy: %v", err)
+		}
+	})
+	if got := sweepState(t, db, nativeID); got != "true 10 0" {
+		t.Fatalf("the native asset is %q, want its policy", got)
+	}
+	if got := sweepState(t, db, tokenID); got != "false - -" {
+		t.Fatalf("the token is %q, want its policy removed", got)
+	}
+	var audited int64
+	if err := db.Raw(`
+		SELECT count(*) FROM audit_events
+		 WHERE actor_id = 'treasury@example.com'
+		   AND action IN ('chain_asset.sweep_policy', 'chain_asset.sweep_policy_removed')
+	`).Scan(&audited).Error; err != nil || audited != 3 {
+		t.Fatalf("the operator is named on %d sweep policy decisions (%v), want the 3 that landed", audited, err)
+	}
+}

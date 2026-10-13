@@ -58,8 +58,8 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 	}
 	for _, required := range []string{
 		"XRPL_SWEEP_ENABLED=true is refused on mainnet",
-		"fee hold",
-		"docs/V1-DEFINITION-OF-DONE.md",
+		"testnet re-acceptance",
+		"XRPL_OUTBOUND_ENABLED and XRPL_SWEEP_ENABLED",
 	} {
 		if !strings.Contains(err.Error(), required) {
 			t.Fatalf("the mainnet refusal does not mention %q: %v", required, err)

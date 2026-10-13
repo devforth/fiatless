@@ -59,8 +59,10 @@ func requireContainmentRefusal(t *testing.T, err error, setting string) {
 	if !strings.Contains(err.Error(), setting) {
 		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
-	if !strings.Contains(err.Error(), "V1-DEFINITION-OF-DONE") {
-		t.Fatalf("refusal must name its removal criterion, got %v", err)
+	for _, want := range []string{"signet re-acceptance", "BITCOIN_OUTBOUND_ENABLED and BITCOIN_SWEEP_ENABLED"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q does not name %q, its cause and the operator's way out", err, want)
+		}
 	}
 }
 

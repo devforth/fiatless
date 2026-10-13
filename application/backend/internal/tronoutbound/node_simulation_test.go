@@ -118,6 +118,7 @@ func TestATransferSimulationPassesOnlyTrueOrItsLoggedTransfer(t *testing.T) {
 			answer.ConstantResult[0][31], answer.Logs = 2, nil
 		}), refused},
 		{"a holder without the balance", recorded("tron-mainnet-usdt-transfer-reverts.json"), refused},
+		{"a holder Tether blacklisted", recorded("tron-mainnet-usdt-transfer-from-blacklisted.json"), refused},
 		{"its false without its log", edited(toAnother, func(answer *api.TransactionExtention) { answer.Logs = nil }), refused},
 		{"nothing returned and nothing logged", edited(toAnother, func(answer *api.TransactionExtention) {
 			answer.ConstantResult, answer.Logs = [][]byte{{}}, nil

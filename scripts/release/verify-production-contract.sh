@@ -21,7 +21,7 @@
 # WHAT IT DOES NOT CHECK
 #
 # That any of it was deployed. Cloud topology, registry, identity provider,
-# secret manager, KMS/HSM, backup service, image signatures and restore drills
+# secret manager, backup service, image signatures and restore drills
 # are human-owned mainnet release gates; a green run here says the contract is intact, not
 # that a production system exists.
 #

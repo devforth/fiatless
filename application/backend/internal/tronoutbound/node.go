@@ -54,7 +54,7 @@ func (n *NodeRPC) SimulateTRC20Transfer(ctx context.Context, owner, contract str
 	if err != nil {
 		return fmt.Errorf("simulate the TRC-20 transfer: %w", err)
 	}
-	if err := simulationOutcome(extension); err != nil {
+	if err := SimulationOutcome(extension); err != nil {
 		return err
 	}
 	return VerifySimulatedTRC20Transfer(extension, from, token, data)
@@ -95,7 +95,7 @@ func trc20TransferLogged(logs []*core.TransactionInfo_Log, owner, token, data []
 }
 
 // java-tron reports a revert with result true; its message and the transaction's FAILED ret carry it.
-func simulationOutcome(extension *api.TransactionExtention) error {
+func SimulationOutcome(extension *api.TransactionExtention) error {
 	if extension == nil || extension.Result == nil || !extension.Result.Result {
 		return errors.New("the Tron node did not run the transfer simulation")
 	}

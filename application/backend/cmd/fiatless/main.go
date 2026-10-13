@@ -14,6 +14,7 @@ import (
 	"fiatless/internal/app/chains"
 	"fiatless/internal/config"
 	"fiatless/internal/db"
+	"fiatless/internal/evmsweep"
 	"fiatless/internal/ops"
 	"fiatless/internal/server"
 )
@@ -23,6 +24,9 @@ var composeRetryFirst, composeRetryCeiling = 15 * time.Second, 5 * time.Minute
 
 // EX_TEMPFAIL: non-zero, so a policy that restarts only failed processes restarts this one too.
 const recomposeExitCode = 75
+
+// The rules the console's sweep door checks, for set-sweep-policy: ops cannot import them.
+func init() { ops.SweepPolicyRules = evmsweep.ValidateEnteredPolicy }
 
 func main() {
 	// Usage before configuration: listing commands must not require the server's env.

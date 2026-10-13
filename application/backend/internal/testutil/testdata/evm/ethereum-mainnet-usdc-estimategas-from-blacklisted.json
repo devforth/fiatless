@@ -1,0 +1,25 @@
+{
+ "note": "2026-10-13: Ethereum mainnet USDC transfer(to, 1) by eth_estimateGas on PublicNode at block 26183609 from 0x601d77306917263f0ea2a8fa8a7516b3aa0a0a1f, which the issuer blacklisted (checked by 0xfe575a87 at the same block): the node's refusal, byte for byte.",
+ "request": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "eth_estimateGas",
+  "params": [
+   {
+    "from": "0x601d77306917263f0ea2a8fa8a7516b3aa0a0a1f",
+    "to": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "data": "0xa9059cbb000000000000000000000000ff3ccbba44dcab230e97130b9fb83cd802dcf8220000000000000000000000000000000000000000000000000000000000000001"
+   },
+   "0x18f87b9"
+  ]
+ },
+ "answer": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+   "code": 3,
+   "message": "execution reverted: Blacklistable: account is blacklisted",
+   "data": "0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000025426c61636b6c69737461626c653a206163636f756e7420697320626c61636b6c6973746564000000000000000000000000000000000000000000000000000000"
+  }
+ }
+}

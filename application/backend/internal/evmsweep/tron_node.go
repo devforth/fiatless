@@ -137,10 +137,8 @@ func (node *TronSweepNode) EstimateEnergyAtHead(
 	if err != nil {
 		return 0, &TronSweepRPCError{cause: err}
 	}
-	if extension == nil {
-		return 0, errors.New("Tron energy estimate returned no result")
-	}
-	if err := tronConstantCallOutcome(extension); err != nil {
+	// A revert is the token's refusal, read as the payout lane reads it.
+	if err := tronoutbound.SimulationOutcome(extension); err != nil {
 		return 0, err
 	}
 	// A frozen holder's transfer may return false and move nothing; Tron USDT's returns false and moves.

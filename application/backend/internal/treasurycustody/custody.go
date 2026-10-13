@@ -83,7 +83,7 @@ func Record(ctx context.Context, db *gorm.DB, r Reading) error {
 	return nil
 }
 
-// How a token payout whose simulation reverted fails, before signing.
+// How a token payout whose simulation reverted fails, before signing; a sweep item the token refuses is charged as the second.
 const (
 	TokenRefusesTreasury = "token_refuses_the_treasury"
 	TokenRefusesTransfer = "token_refuses_the_transfer"

@@ -1,0 +1,50 @@
+{
+ "note": "2026-10-13: Tron mainnet USDT transfer(to, 1) simulated by TriggerConstantContract on TronGrid from TCeK3t5wsUDWpvTYjaHwhCoXnJjVnjFAcs, which Tether blacklisted (getBlackListStatus true at the same head): java-tron's answer to a reverted transfer, result true with the REVERT message and the transaction's FAILED ret.",
+ "request": {
+  "owner_address": "TCeK3t5wsUDWpvTYjaHwhCoXnJjVnjFAcs",
+  "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "function_selector": "transfer(address,uint256)",
+  "parameter": "000000000000000000000000ff3ccbba44dcab230e97130b9fb83cd802dcf8220000000000000000000000000000000000000000000000000000000000000001",
+  "visible": true
+ },
+ "answer": {
+  "transaction": {
+   "raw_data": {
+    "ref_block_bytes": "a4db",
+    "ref_block_hash": "7503879ec6c58618",
+    "expiration": 1791895035000,
+    "contract": [
+     {
+      "parameter": {
+       "value": {
+        "owner_address": "TCeK3t5wsUDWpvTYjaHwhCoXnJjVnjFAcs",
+        "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+        "data": "a9059cbb000000000000000000000000ff3ccbba44dcab230e97130b9fb83cd802dcf8220000000000000000000000000000000000000000000000000000000000000001"
+       },
+       "type_url": "type.googleapis.com/protocol.TriggerSmartContract"
+      },
+      "type": "TriggerSmartContract"
+     }
+    ],
+    "timestamp": 1791894976345
+   },
+   "ret": [
+    {
+     "ret": "FAILED"
+    }
+   ],
+   "raw_data_hex": "0a02a4db22087503879ec6c5861840f8b891aa93345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a15411d5585f3a5970be0302ef829397f9dc0cd59d148121541a614f803b6fd780986a42c78ec9c7f77e6ded13c2244a9059cbb000000000000000000000000ff3ccbba44dcab230e97130b9fb83cd802dcf822000000000000000000000000000000000000000000000000000000000000000170d9ee8daa9334",
+   "txID": "56699827f651a9f06e829f184029d3e350d9d882b430e1eb87e3d838bf1ebee9",
+   "visible": true
+  },
+  "constant_result": [
+   ""
+  ],
+  "result": {
+   "result": true,
+   "message": "REVERT opcode executed"
+  },
+  "energy_used": 4466,
+  "energy_penalty": 3440
+ }
+}

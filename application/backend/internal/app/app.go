@@ -111,6 +111,8 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Here, not in composition: a retry composes again and would repeat it.
+		warnHeldSeeds(cfg.Mode, chain)
 		a.Chains = append(a.Chains, composed...)
 		a.ChainFailures = append(a.ChainFailures, failures...)
 	}
@@ -140,6 +142,20 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	a.RatesTask = buildRatesTask(a.Rates, cfg.Rates)
 
 	return a, nil
+}
+
+// Names the network and setting only: never any part of the seed, its length or a hash.
+func warnHeldSeeds(mode config.Mode, chain chains.Chain) {
+	if mode != config.ModeMainnet {
+		return
+	}
+	for _, seed := range chains.HeldSeeds(chain) {
+		applog.L().Warn("this process holds the network's wallet seed phrase: anyone with access "+
+			"to this server or its environment can take every deposit and treasury balance on it. "+
+			"Keep the host and its secrets to the people who may move these funds; an external "+
+			"signer (MPC, HSM or a signing service) is planned",
+			"network", seed.Network, "setting", seed.Setting)
+	}
 }
 
 // Absent from Chains looks like never configured, so the reason is kept for readiness.

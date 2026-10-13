@@ -212,23 +212,10 @@ func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
 		return nil
 	}
 	if cfg.Outbound.Enabled {
-		return errors.New(
-			"BITCOIN_OUTBOUND_ENABLED=true is refused on mainnet: an ambiguous send that " +
-				"later confirms strands the withdrawal — UTXO ingestion consumes its " +
-				"reservation while settlement claims only broadcast/confirming, so the " +
-				"recipient is paid, the holds stay taken, and no retry can rebuild the " +
-				"consumed coins; mainnet Bitcoin runs deposit-only until G2 in " +
-				"docs/V1-DEFINITION-OF-DONE.md lands")
+		return refuseUnacceptedMainnetLane("BITCOIN_OUTBOUND_ENABLED", "Bitcoin", "signet")
 	}
 	if cfg.Sweep.Enabled {
-		return errors.New(
-			"BITCOIN_SWEEP_ENABLED=true is refused on mainnet: consolidation broadcasts " +
-				"before it marks the run broadcast, and persists neither the exact wire " +
-				"bytes nor a fenced attempt, so a crash or ambiguous send that confirms " +
-				"leaves the run in signing with its coins consumed and no treasury " +
-				"ownership link — deposit debits post with no compensating treasury " +
-				"credit; mainnet Bitcoin runs deposit-only until G2 in " +
-				"docs/V1-DEFINITION-OF-DONE.md lands")
+		return refuseUnacceptedMainnetLane("BITCOIN_SWEEP_ENABLED", "Bitcoin", "signet")
 	}
 	return nil
 }

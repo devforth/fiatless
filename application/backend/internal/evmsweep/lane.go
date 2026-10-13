@@ -12,6 +12,8 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/treasurycustody"
+	"fiatless/internal/tronoutbound"
 
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
@@ -378,10 +380,8 @@ func sweepItemSpecific(ctx context.Context, err error) bool {
 	var tokenObservation *ERC20ObservationRPCError
 	var nativePlanning *NativePlanningRPCError
 	var tokenPlanning *ERC20PlanningRPCError
-	var answer gethrpc.Error
 	unanswered := (errors.As(err, &nativeObservation) || errors.As(err, &tokenObservation) ||
-		errors.As(err, &nativePlanning) || errors.As(err, &tokenPlanning)) &&
-		!(errors.As(err, &answer) && strings.Contains(strings.ToLower(answer.Error()), "execution reverted"))
+		errors.As(err, &nativePlanning) || errors.As(err, &tokenPlanning)) && !revertAnswered(err)
 	for _, shared := range []error{
 		ErrPolicyDrift, ErrPolicyUnavailable,
 		ErrNativeObservationNode, ErrERC20ObservationNode, ErrNativePlanNode, ErrERC20PlanNode,
@@ -395,10 +395,19 @@ func sweepItemSpecific(ctx context.Context, err error) bool {
 	return !unanswered && !sweepBackPressure(ctx, err) && !quarantine.Transient(err)
 }
 
+func revertAnswered(err error) bool {
+	var answer gethrpc.Error
+	return errors.As(err, &answer) && strings.Contains(strings.ToLower(answer.Error()), "execution reverted")
+}
+
 func sweepItemFailureCode(err error) string {
+	var tokenPlanning *ERC20PlanningRPCError
 	switch {
 	case err == nil:
 		return "reservation_failed"
+	// The issuer froze the address or paused the token: the name the payout lane gives the same refusal.
+	case errors.Is(err, tronoutbound.ErrTransferRefused), errors.As(err, &tokenPlanning) && revertAnswered(err):
+		return treasurycustody.TokenRefusesTransfer
 	case errors.Is(err, ErrNativeBalanceProjection),
 		errors.Is(err, ErrERC20BalanceProjection):
 		return "balance_projection_invalid"

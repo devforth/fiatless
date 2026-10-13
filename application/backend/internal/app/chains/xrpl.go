@@ -186,11 +186,7 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
-		return nil, errors.New(
-			"XRPL_OUTBOUND_ENABLED=true is refused on mainnet: an ambiguous submit is " +
-				"re-signed like a rejection while the original can still validate (double-pay) " +
-				"and no consolidation lane funds the treasury; mainnet XRPL runs deposit-only " +
-				"until the A0/A4 items in docs/V1-DEFINITION-OF-DONE.md land")
+		return nil, refuseUnacceptedMainnetLane("XRPL_OUTBOUND_ENABLED", "XRPL", "testnet")
 	}
 	if c.manager == nil {
 		return nil, errors.New("XRPL withdrawals require an initialized wallet manager")
@@ -247,13 +243,7 @@ func (c *xrplChain) buildSweepWorker(
 		return nil, nil
 	}
 	if c.cfg.Mode == config.ModeMainnet {
-		return nil, errors.New(
-			"XRPL_SWEEP_ENABLED=true is refused on mainnet: a consolidation that " +
-				"never lands cannot release its fee hold, because " +
-				"protect_evm_sweep_leg_execution's no-send proof still reads only the " +
-				"Tron sidecar, so the hold stays active and permanently understates " +
-				"the project's available balance; mainnet XRPL consolidates once the " +
-				"expired-unsent item in G6 of docs/V1-DEFINITION-OF-DONE.md lands")
+		return nil, refuseUnacceptedMainnetLane("XRPL_SWEEP_ENABLED", "XRPL", "testnet")
 	}
 	if c.cfg.NodeUrl == "" {
 		return nil, errors.New("XRPL consolidation requires XRPL_NODE_URL")

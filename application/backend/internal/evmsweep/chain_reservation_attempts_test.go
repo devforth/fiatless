@@ -11,8 +11,12 @@ import (
 	"time"
 
 	"fiatless/internal/evmoutbound"
+	"fiatless/internal/quarantine"
 	"fiatless/internal/solanaoutbound"
 	"fiatless/internal/testutil"
+	"fiatless/internal/treasurycustody"
+	api_tronpb "fiatless/pkg/proto/tron/api"
+	core_tronpb "fiatless/pkg/proto/tron/core"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"
@@ -32,6 +36,18 @@ func (n *frozenTRC20HolderNode) EstimateEnergyAtHead(
 ) (int64, error) {
 	n.estimates++
 	return n.javaTron.EstimateEnergyAtHead(ctx, owner, contract, data)
+}
+
+// Mainnet java-tron's answer to a transfer from a holder Tether blacklisted, whatever transfer is asked.
+type blacklistedHolderWallet struct {
+	api_tronpb.UnimplementedWalletServer
+	answer *api_tronpb.TransactionExtention
+}
+
+func (w blacklistedHolderWallet) TriggerConstantContract(
+	context.Context, *core_tronpb.TriggerSmartContract,
+) (*api_tronpb.TransactionExtention, error) {
+	return w.answer, nil
 }
 
 // A node that does not answer at all.
@@ -95,10 +111,13 @@ func retryItemNow(t *testing.T, core *consolidationCore, item uuid.UUID, nodeTim
 		 WHERE id = ? AND status = 'queued' AND last_attempt_at IS NOT NULL`, item)
 }
 
-// A queued item keeps its session open, and no later deposit of the asset is enrolled until it leaves.
+// A queued item keeps its session open, and no later deposit of the asset is enrolled until it leaves. Each attempt
+// names the token's refusal, and the last sets the wallet aside under that name for an operator.
 func TestATronItemThatCanNeverBeReservedLeavesItsSession(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
-	frozen := &frozenTRC20HolderNode{tronLedgerNode: f.node, javaTron: serveTronNode(t, revertingTronNode{})}
+	blacklisted := testutil.RecordedTronSimulation(t, "tron-mainnet-usdt-transfer-from-blacklisted.json").Answer
+	frozen := &frozenTRC20HolderNode{tronLedgerNode: f.node,
+		javaTron: serveTronNode(t, blacklistedHolderWallet{answer: blacklisted})}
 	f.worker.planning.node = frozen
 	item := planTronTokenItem(t, f)
 	ctx := context.Background()
@@ -117,8 +136,8 @@ func TestATronItemThatCanNeverBeReservedLeavesItsSession(t *testing.T) {
 			t.Fatalf("after %d failed ticks the item records %d attempts: a failure that leaves "+
 				"no trace is retried forever and holds its session open", attempt, got.AttemptCount)
 		}
-		if got.FailureCode != "reservation_failed" {
-			t.Fatalf("a charged attempt recorded %q, want the reservation's own failure", got.FailureCode)
+		if got.FailureCode != treasurycustody.TokenRefusesTransfer {
+			t.Fatalf("a charged attempt recorded %q, want the token's refusal by name", got.FailureCode)
 		}
 		if frozen.estimates != int(attempt) {
 			t.Fatalf("%d charged ticks simulated the transfer %d times: an attempt was spent on something else",
@@ -135,6 +154,10 @@ func TestATronItemThatCanNeverBeReservedLeavesItsSession(t *testing.T) {
 	}
 	if got := readChargedItem(t, f.consolidationCore, item); got.SkipReason != sweepItemMaxAttemptsReason {
 		t.Fatalf("the exhausted item left with %q, want %q", got.SkipReason, sweepItemMaxAttemptsReason)
+	}
+	if got, want := testutil.SetAsideState(t, f.db, quarantine.SweepItem, f.depositID),
+		fmt.Sprintf("operator_attention/%d/%s", quarantine.Threshold, treasurycustody.TokenRefusesTransfer); got != want {
+		t.Fatalf("the frozen wallet's case is %s, want %s", got, want)
 	}
 	simulated := frozen.estimates
 	if err := f.worker.ReserveNext(ctx); err != nil || frozen.estimates != simulated {

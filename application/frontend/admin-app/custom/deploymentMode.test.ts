@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { deploymentModeLabel, resolveDeploymentMode } from "./deploymentMode.js";
+import { deploymentModeLabel, resolveDeploymentMode, seedCustodyWarning } from "./deploymentMode.js";
 
 test("a mainnet deployment resolves to mainnet", () => {
   assert.equal(resolveDeploymentMode({ mode: "mainnet" }), "mainnet");
@@ -28,6 +28,16 @@ test("an absent or unreadable mode warns rather than reassures", () => {
   assert.equal(resolveDeploymentMode({ mode: "" }), "testnet");
   assert.equal(resolveDeploymentMode({ mode: "main" }), "testnet");
   assert.equal(resolveDeploymentMode({ mode: "mainnet-fork" }), "testnet");
+});
+
+test("the seed custody warning shows everywhere but exactly testnet", () => {
+  for (const meta of [{ mode: "mainnet" }, { mode: " MAINNET " }, {}, undefined, null, { mode: 1 as never }, { mode: "main" }]) {
+    const warning = seedCustodyWarning(meta);
+    assert.match(warning, /wallet seed phrase/, JSON.stringify(meta));
+    assert.match(warning, /external signer is planned/, JSON.stringify(meta));
+  }
+  assert.equal(seedCustodyWarning({ mode: "testnet" }), "");
+  assert.equal(seedCustodyWarning({ mode: " Testnet " }), "");
 });
 
 test("the label follows the resolved mode", () => {

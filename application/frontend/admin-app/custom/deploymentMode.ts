@@ -10,3 +10,11 @@ export function resolveDeploymentMode(meta?: { mode?: unknown } | null): Deploym
 export function deploymentModeLabel(mode: DeploymentMode): string {
   return mode === "mainnet" ? "Mainnet" : "Testnet";
 }
+
+// The API's startup warning, here too. Silent only on exactly testnet, so an unreadable mode still warns.
+export function seedCustodyWarning(meta?: { mode?: unknown } | null): string {
+  const raw = meta?.mode;
+  if (typeof raw === "string" && raw.trim().toLowerCase() === "testnet") return "";
+  return "The API process holds each network's wallet seed phrase: anyone with access to its server or " +
+    "environment can take every deposit and treasury balance. An external signer is planned.";
+}

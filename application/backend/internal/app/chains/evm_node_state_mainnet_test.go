@@ -161,7 +161,7 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	seedBuiltinBindingNetworks(t, owner)
 	networkID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	address, path := deriveBuiltinBindingIdentity(t, networkID, "")
-	seedBuiltinEVMSignerBinding(t, owner, networkID, address, path)
+	seedBuiltinEVMSignerBinding(t, owner, networkID, ethereumEnvSignerProfile, address, path)
 	if err := evmprovisioning.SeedEVMCanonical(ctx, owner, []evmprovisioning.Network{{
 		BlockchainID: networkID, ChainID: evmEthereumMainnetChainID,
 		NativeDecimals: 18, RequiredConfirmations: 12,
