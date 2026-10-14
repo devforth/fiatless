@@ -809,6 +809,10 @@ func TestEVMSweepPrepareSignedAttemptFailsClosedOnNonceDrift(t *testing.T) {
 	if intents != 0 {
 		t.Fatalf("signed intents = %d, want 0", intents)
 	}
+	// A deposit wallet's nonce is no treasury's: nothing names it as the treasury's drift.
+	if drifts := sweepScalar(t, fixture.db, `SELECT count(*) FROM evm_treasury_nonce_drifts`); drifts != 0 {
+		t.Fatalf("a deposit wallet's drift wrote %d treasury drift rows", drifts)
+	}
 }
 
 func TestEVMSweepPrepareSignedAttemptPreservesWithdrawalCursorEvidence(t *testing.T) {

@@ -1160,24 +1160,44 @@ below the depth, fail it through the consumed-nonce door (see
 **OutboundReconciliationNeedsAnOperator**).
 
 A sweep's gas top-up is signed from the treasury at that same next nonce (at
-the pending count while the treasury has none yet), so top-ups wait too. A
-pending count above the next nonce stops them until a payout adopts the nonce,
-or the node drops the transaction or answers correctly again: each claim fails with
-"EVM sweep account nonce drifted ahead of its database cursor". The sweep lane
-reads the nonce at the confirmed block once for each top-up it prepares, and
-never for a sweep's other legs. With a count at or below the next nonce, an
-answer there above the nonce the top-up would sign at holds it unsigned and
+the pending count while the treasury has none yet), so top-ups wait too. The
+sweep lane reads the nonce at the confirmed block once for each top-up it
+prepares, and never for a sweep's other legs. A pending count above the next
+nonce holds the top-up unsigned whether or not a payout waits, and records the
+drift as above, the series at that count and `next_nonce` at the next nonce,
+refreshed by each held claim; the lane logs "an EVM treasury pending nonce the
+gateway did not allocate holds its sweep gas top-ups back" with
+`blockchain_id`, `pending_nonce`, `next_nonce`, `account_nonce` (its answer at
+the confirmed block, or `unread`), `block_position`, the `cause` and the
+`next_step`. The first held claim whose answer there reaches the count keeps
+it in `evm_nonce_consumption_proofs`, and the lane adopts the nonce as a payout
+does: on that answer once its block has sunk below the followed reorg depth
+while still canonical, and only while the confirmed block reads the count. It
+then signs the top-up above it and deletes the drift row. The lane never reads
+below the depth itself, so that takes `EVM_MAX_REORG_DEPTH` + 1 blocks less
+the confirmation count from the first held claim, plus up to a claim's
+2-minute lease, even for an old outside transaction: about 15 minutes on
+Ethereum at the default depth and the approved count of 64. A queued payout
+adopts it the same way from its own reads, whichever comes first. If
+`next_step` says to queue a payout, this lane cannot adopt the nonce itself
+and a payout on that network has to. With a count at or below the next nonce,
+an answer there above the nonce the top-up would sign at holds it unsigned and
 records the drift as above, the series at that answer and `next_nonce` at that
 nonce; the lane logs "a stale EVM treasury pending nonce, one the chain has
 already taken, holds its sweep gas top-ups back" with `blockchain_id`, both
-nonces, `next_nonce` and the `block_position`. The claim is spent, and a
-second miss ends the plan as `plan_expired_unsigned`, so the next session plans
-the wallet again. If that read fails, the top-up is signed as before, logged
-once per network and outage as "the EVM treasury nonce at the confirmed block
-went unread, so sweep gas top-ups sign without that check until it reads again"
-with `blockchain_id` and the `error`, and "the EVM treasury nonce at the
-confirmed block reads again, so sweep gas top-ups are checked against it" once
-it does.
+nonces, `next_nonce` and the `block_position`. Either hold spends the claim,
+and a second miss ends the plan as `plan_expired_unsigned`, so the next session
+plans the wallet again; nothing is signed, sent or charged meanwhile. The read
+at the confirmed block counts as unread if it fails or answers below the nonces
+the gateway's own transactions in blocks up to that one had already taken (some
+nodes answer 0 for a block they do not hold instead of refusing; the payout
+lane's read there counts such an answer as unread too). Unread, a count above
+the next nonce waits as above, and with a count at or below it the top-up is
+signed as before, logged once per network and outage as "the EVM treasury
+nonce at the confirmed block went unread, so sweep gas top-ups sign without
+that check until it reads again" with `blockchain_id` and the `error`, and
+"the EVM treasury nonce at the confirmed block reads again, so sweep gas
+top-ups are checked against it" once it does.
 
 ```sql
 SELECT blockchain_id, address, pending_nonce, next_nonce, observed_at
@@ -1434,11 +1454,13 @@ Causes, cheapest first:
    ledger meanwhile; if the issuer will not lift it, remove the token's sweep
    policy (`fiatless remove-sweep-policy`) and settle the deposits with the
    issuer and the merchants. A payout's own probe, at the head, writes the same
-   row, but a row that stands keeps its first `refused_at`, so on EVM a
-   re-freeze the payout lane records while the row stands can be lifted by a
-   sweep probe at a block made between the first refusal and the re-freeze,
-   where the token accepted the transfer. That is a known residual, bounded by
-   the confirmation depth; its fix is in the backlog.
+   row, and each refusal a payout records moves `refused_at` forward (never
+   back), so on EVM a re-freeze the payout lane records while the row stands
+   holds until the plan's block is newer than it: a sweep probe at a block made
+   between an unfreeze and the re-freeze, where the token accepted the
+   transfer, does not lift it. The "since" beside "Ready to pay out" is that
+   `refused_at`, the newest refusal recorded and not the first, so while
+   payouts of the token keep failing it shows the time of the latest one.
 
    ```sql
    SELECT refusal.blockchain_id, asset.asset_key, refusal.refused_at
@@ -1446,6 +1468,20 @@ Causes, cheapest first:
      JOIN chain_assets AS asset ON asset.id = refusal.chain_asset_id
     WHERE asset.standard IN ('evm_erc20', 'tron_trc20');
    ```
+9. The newest item is a token's on Ethereum or BSC, `reserved` with its gas
+   top-up unsigned or skipped as `plan_expired_unsigned`, and
+   **TreasuryNonceDrift** fires for the network: the treasury's pending nonce
+   is above the next one the gateway allocates, after a treasury transaction
+   signed outside the gateway (a manual transfer from a restored wallet, say)
+   or on a wrong count from the node. The log says "an EVM treasury pending
+   nonce the gateway did not allocate holds its sweep gas top-ups back" with
+   the network, both nonces and the `next_step`. No top-up is signed, sent or
+   charged meanwhile, and the network's native sweeps and token sweeps that
+   need no top-up go on. It needs no payout: the lane adopts the nonce itself
+   once its read at the confirmed block has sunk below `EVM_MAX_REORG_DEPTH`,
+   about 15 minutes on Ethereum after the first held top-up, and the sweeps
+   resume. If it does not, or `next_step` says to queue a payout, follow
+   **TreasuryNonceDrift**: a transaction you did not send is an incident.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet or finds it below its policy.

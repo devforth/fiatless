@@ -41,6 +41,60 @@ func NonceAtCanonicalBlock(
 	return uint64(*nonce), nil
 }
 
+// A node that does not hold a block may answer an account's nonce there as 0 (ethrex does), not with an error.
+type BelowOwnNoncesError struct{ Answer, Own uint64 }
+
+func (e *BelowOwnNoncesError) Error() string {
+	return fmt.Sprintf("the node answered nonce %d at the block, below the %d the gateway's own transactions there "+
+		"had already taken, so it does not hold that block", e.Answer, e.Own)
+}
+
+// Refuses an answer at a block below what the gateway's own transactions from address, landed in canonical blocks at or
+// below its position, had taken: on a correct node the account's nonce there is at least that.
+func CheckOwnNonces(db *gorm.DB, blockchainID uuid.UUID, address string, position int64, answer uint64) error {
+	var own string
+	if err := db.Raw(`
+		SELECT COALESCE(max(own.nonce) + 1, 0)::text
+		  FROM evm_account_nonce_states AS state
+		 CROSS JOIN LATERAL (
+		       (SELECT allocation.nonce
+		          FROM evm_nonce_allocations AS allocation
+		          JOIN signed_transaction_intents AS intent ON intent.evm_nonce_allocation_id = allocation.id
+		          JOIN chain_transactions AS landed
+		            ON landed.blockchain_id = allocation.blockchain_id AND landed.tx_hash = intent.tx_hash
+		          JOIN chain_blocks AS block
+		            ON block.id = landed.inclusion_block_id AND block.blockchain_id = landed.blockchain_id
+		           AND block.status = 'canonical' AND block.position <= ?
+		         WHERE allocation.nonce_state_id = state.id
+		         ORDER BY allocation.nonce DESC
+		         LIMIT 1)
+		       UNION ALL
+		       (SELECT allocation.nonce
+		          FROM evm_sweep_nonce_allocations AS allocation
+		          JOIN evm_sweep_signed_transaction_intents AS intent
+		            ON intent.evm_sweep_nonce_allocation_id = allocation.id
+		          JOIN chain_transactions AS landed
+		            ON landed.blockchain_id = allocation.blockchain_id AND landed.tx_hash = intent.tx_hash
+		          JOIN chain_blocks AS block
+		            ON block.id = landed.inclusion_block_id AND block.blockchain_id = landed.blockchain_id
+		           AND block.status = 'canonical' AND block.position <= ?
+		         WHERE allocation.nonce_state_id = state.id
+		         ORDER BY allocation.nonce DESC
+		         LIMIT 1)) AS own
+		 WHERE state.blockchain_id = ? AND state.address = ?`,
+		position, position, blockchainID, strings.ToLower(address)).Row().Scan(&own); err != nil {
+		return fmt.Errorf("read the gateway's own EVM nonces: %w", err)
+	}
+	taken, err := strconv.ParseUint(own, 10, 64)
+	if err != nil {
+		return errors.New("invalid count of the gateway's own EVM nonces")
+	}
+	if answer < taken {
+		return &BelowOwnNoncesError{Answer: answer, Own: taken}
+	}
+	return nil
+}
+
 // A nonce and the confirmed block to read the account at; with ReorgDepth set, the answer counts once that block is
 // below it.
 type ConsumedNonceCheck struct {

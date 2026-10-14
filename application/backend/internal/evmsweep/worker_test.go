@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/evmoutbound"
+
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -69,6 +71,16 @@ type fakeSweepWorkerStore struct {
 
 	adoptCalls int
 	adoptErr   error
+
+	// What the gateway's own transactions at or below the reference block had taken from the treasury.
+	ownNonces uint64
+}
+
+func (store *fakeSweepWorkerStore) checkOwnNonces(_ context.Context, _ uuid.UUID, _ string, _ int64, answer uint64) error {
+	if answer < store.ownNonces {
+		return &evmoutbound.BelowOwnNoncesError{Answer: answer, Own: store.ownNonces}
+	}
+	return nil
 }
 
 func (store *fakeSweepWorkerStore) AdoptLandedSweep(

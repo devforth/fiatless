@@ -500,7 +500,8 @@ func upsertPreparationNonceState(
 		next = parsed
 	}
 	if estimate.observedPendingNonce > next {
-		if err := proveOutOfBandNonceSpent(tx, execution, estimate); err != nil {
+		if err := ProveOutOfBandNonceSpent(tx, execution.BlockchainID, execution.MainAddress,
+			estimate.observedPendingNonce, estimate.spentThrough, estimate.providerID, execution.Lease.Owner); err != nil {
 			return uuid.Nil, err
 		}
 	}
@@ -557,10 +558,11 @@ func upsertPreparationNonceState(
 // A pending nonce above the cursor is a transaction the gateway did not sign, or a bad answer. Adopting it unproven
 // signs above a nonce nothing may ever fill, so it is adopted only on the gate's answer that equals it (one above it
 // means the chain took it), at a block still canonical and sunk below the followed reorg depth; that answer is kept as
-// the proof.
-func proveOutOfBandNonceSpent(tx *gorm.DB, execution Execution, estimate validatedSignedAttemptEstimate) error {
-	spent := estimate.spentThrough
-	if spent == nil || spent.ReorgDepth == 0 || spent.Nonce != estimate.observedPendingNonce {
+// the proof. The payout lane and the sweep lane's gas top-ups both adopt on it.
+func ProveOutOfBandNonceSpent(
+	tx *gorm.DB, blockchainID uuid.UUID, address string, pending uint64, spent *AccountNonceAt, provider, observer string,
+) error {
+	if spent == nil || spent.ReorgDepth == 0 || spent.Nonce != pending {
 		return ErrNonceDrift
 	}
 	var eligible bool
@@ -569,7 +571,7 @@ func proveOutOfBandNonceSpent(tx *gorm.DB, execution Execution, estimate validat
 			SELECT 1 FROM chain_blocks
 			 WHERE id = ? AND blockchain_id = ? AND position = ? AND block_hash = ? AND status = 'canonical'
 			   AND position <= evm_nonce_proof_position(blockchain_id, ?::bigint))`,
-		spent.BlockID, execution.BlockchainID, spent.BlockPosition, spent.BlockHash,
+		spent.BlockID, blockchainID, spent.BlockPosition, spent.BlockHash,
 		int64(spent.ReorgDepth)).Scan(&eligible).Error; err != nil {
 		return fmt.Errorf("check the EVM nonce proof block: %w", err)
 	}
@@ -577,11 +579,10 @@ func proveOutOfBandNonceSpent(tx *gorm.DB, execution Execution, estimate validat
 		return ErrNonceDrift
 	}
 	return RecordNonceConsumption(tx, ConsumedNonceCheck{
-		BlockchainID: execution.BlockchainID, Address: execution.MainAddress,
-		Nonce:   strconv.FormatUint(estimate.observedPendingNonce-1, 10),
+		BlockchainID: blockchainID, Address: address, Nonce: strconv.FormatUint(pending-1, 10),
 		BlockID: spent.BlockID, BlockPosition: spent.BlockPosition, BlockHash: spent.BlockHash,
 		ReorgDepth: spent.ReorgDepth,
-	}, spent.Nonce, estimate.providerID, execution.Lease.Owner)
+	}, spent.Nonce, provider, observer)
 }
 
 func insertPreparationNonceAllocation(

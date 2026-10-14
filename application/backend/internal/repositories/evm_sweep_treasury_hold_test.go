@@ -341,6 +341,58 @@ func TestASweepProbeAtABlockOlderThanTheRefusalDoesNotLiftIt(t *testing.T) {
 	}
 }
 
+// unlock-fix-2's residual: a re-freeze the payout lane sees at the head while the row from an earlier freeze still
+// stands moves refused_at forward, so a probe at a block made between the unfreeze and the re-freeze, where the token
+// accepted the transfer, does not lift it. A refusal never moves refused_at back.
+func TestARefreezeSeenAtTheHeadIsNotLiftedByABlockOlderThanIt(t *testing.T) {
+	logs := captureSweepLaneLog(t)
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	f.planAll(t)
+	refuse := func() {
+		t.Helper()
+		if _, _, err := treasurycustody.TokenRefusal(ctx, f.db, f.asset.BlockchainID, f.asset.TokenAssetID,
+			true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuse()
+	first := f.refusedAt(t)
+	// The issuer unfreezes: blocks are made after the first refusal, none of them probed.
+	time.Sleep(time.Until(first.Truncate(time.Second).Add(time.Second)))
+	for range drainRequired + 1 {
+		f.scanner.step(time.Millisecond, 0)
+	}
+	if _, _, failures := f.scanner.counts(); len(failures) > 0 {
+		t.Fatalf("the scanner failed: %v", failures)
+	}
+	// The re-freeze lands at the head and the payout lane records it there.
+	time.Sleep(1100 * time.Millisecond)
+	refuse()
+	second := f.refusedAt(t)
+	if !second.After(first) {
+		t.Fatalf("the re-freeze left refused_at at %s, want it past the first refusal's %s", second, first)
+	}
+	for pass := 0; pass < 20 && f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID) == "queued"; pass++ {
+		if err := f.sweeps.ReserveNext(ctx); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+	}
+	if !f.held(t) || strings.Contains(logs.String(), "the token accepts the treasury's own transfer again") ||
+		f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID) != "queued" {
+		t.Fatalf("a probe at a block older than the re-freeze lifted it: held=%t item %s:\n%s", f.held(t),
+			f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID), logs.String())
+	}
+	testutil.MustExec(t, f.db, `
+		UPDATE treasury_transfer_refusals SET refused_at = refused_at + interval '1 hour'
+		 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.asset.BlockchainID, f.asset.TokenAssetID)
+	ahead := f.refusedAt(t)
+	refuse()
+	if again := f.refusedAt(t); !again.Equal(ahead) {
+		t.Fatalf("a refusal moved refused_at back from %s to %s", ahead, again)
+	}
+}
+
 // Ethereum's BNB ERC-20 reverts any transfer of nothing (code 3, live) and moves any other amount. The treasury's
 // transfer of 1 unit tells that from a freeze: the token is not held, sweeps as before and stays payable.
 func TestATokenThatRefusesOnlyATransferOfNothingIsNotHeld(t *testing.T) {

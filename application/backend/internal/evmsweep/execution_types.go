@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"reflect"
 	"strings"
@@ -178,6 +179,9 @@ type PendingNonceObservation struct {
 	HeadBaseFeeAtomic *big.Int
 	// A gas top-up's treasury nonce at the reference block, the confirmed one; nil when unread, which skips its check.
 	ConfirmedNonce *uint64
+	// The deepest reorg the scanner follows: a top-up adopts a treasury nonce the gateway did not allocate only on a
+	// proof sunk below it; 0 adopts none.
+	ReorgDepth uint64
 }
 
 // Bytes are copied at the boundary so callers cannot mutate the persisted transaction.
@@ -410,7 +414,8 @@ func validPendingNonceObservation(observation PendingNonceObservation) bool {
 		observation.ReferenceBlockHash ==
 			strings.ToLower(common.HexToHash(observation.ReferenceBlockHash).Hex()) &&
 		!observation.ObservedAt.IsZero() &&
-		validObservationProvider(observation.ProviderID)
+		validObservationProvider(observation.ProviderID) &&
+		observation.ReorgDepth <= math.MaxInt64
 }
 
 func normalizeExecutionError(err error) error {

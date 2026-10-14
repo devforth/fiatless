@@ -659,3 +659,107 @@ func TestAProofThatStopsHoldingUnderTheLockSpendsNoAttempt(t *testing.T) {
 		t.Fatalf("the payout is %s after %d sends, want it requeued with its attempt refunded", state, len(node.sent))
 	}
 }
+
+// A lane that signs only on evidence at or below its reference block takes no recorded answer from above it, however
+// high: the sweep lane asks at its reference, the payout lane at no bound.
+func TestARecordedNonceProofIsTakenOnlyAtOrBelowThePositionAsked(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 4)
+	for position, account := range map[int64]uint64{1: 2, 3: 3} {
+		var block uuid.UUID
+		if err := fixture.db.Raw(`SELECT id FROM chain_blocks WHERE blockchain_id = ? AND position = ?`,
+			fixture.blockchainID, position).Row().Scan(&block); err != nil {
+			t.Fatal(err)
+		}
+		if err := RecordNonceConsumption(fixture.db, ConsumedNonceCheck{
+			BlockchainID: fixture.blockchainID, Address: fixture.signerAddress, Nonce: "1", BlockID: block,
+			BlockPosition: position, BlockHash: strings.ToLower(hashes[position].Hex()), ReorgDepth: testReorgDepth,
+		}, account, preparationProviderID, "proof-test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for asked, want := range map[int64]string{4: "3 at 3", 2: "2 at 1", 0: "none"} {
+		proof, _, err := RecordedNonceProof(fixture.db, fixture.blockchainID, fixture.signerAddress, 2, testReorgDepth,
+			asked)
+		got := "none"
+		if proof != nil {
+			got = fmt.Sprintf("%d at %d", proof.Nonce, proof.BlockPosition)
+		}
+		if err != nil || got != want {
+			t.Fatalf("at or below %d the recorded answer is %s (%v), want %s", asked, got, err, want)
+		}
+	}
+}
+
+// A node without the confirmed block may answer the treasury's nonce there as 0 (ethrex does, nile2's Sepolia node)
+// rather than refuse. Below what the gateway's own landed payout had taken there it is no answer: the cursor path fails
+// open, warned once and named, instead of reading it as "no outside transaction took the cursor's nonce".
+func TestAnAnswerBelowTheGatewaysOwnLandedNoncesIsNoAnswer(t *testing.T) {
+	fixture := seedPreparationFixture(t)
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+	createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	// 0 at every block: an answer while no payout of the gateway's has landed.
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+	logs := captureLaneLog(t)
+	warned := func() int {
+		return strings.Count(logs.String(), "the EVM treasury nonce at the confirmed block went unread")
+	}
+	// One worker throughout, as a process runs it.
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 1)
+		if nonces := sentNonces(t, node); len(nonces) != 1 || nonces[0] != 0 || warned() != 0 {
+			t.Fatalf("sent at %v and warned %d times, want the first payout at 0 unwarned", nonces, warned())
+		}
+		var first types.Transaction
+		if err := first.UnmarshalBinary(node.sent[0]); err != nil {
+			t.Fatal(err)
+		}
+		// Its bytes land at the confirmed tip, the chain confirms one more block, and a second payout waits.
+		testutil.MustExec(t, fixture.db, `
+			INSERT INTO chain_transactions (
+				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
+				effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+				current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
+				confirmation_calculated_at, scanner_stale, created_at, updated_at)
+			SELECT ?, block.blockchain_id, ?, block.id, block.position, block.block_hash, 'detected',
+			       head.policy_id, head.policy_version, 'count', 1, 0, 1, 0, block.position, now(), false, now(), now()
+			  FROM chain_blocks AS block
+			  JOIN confirmation_policy_heads AS head ON head.blockchain_id = block.blockchain_id
+			 WHERE block.blockchain_id = ? AND block.position = ? AND block.status = 'canonical'`,
+			uuid.New(), strings.ToLower(first.Hash().Hex()), fixture.blockchainID, proofTip)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+		createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+		node.nonce = 1
+		cycle(t, worker, 2)
+		named := fmt.Sprintf("blockchain_id=%s next_nonce=1 error=%q", fixture.blockchainID,
+			(&BelowOwnNoncesError{Answer: 0, Own: 1}).Error())
+		if warned() != 1 || !strings.Contains(logs.String(), named) {
+			t.Fatalf("warned %d times over two ticks; logged %s; want one warning naming %s", warned(), logs.String(),
+				named)
+		}
+		node.canonicalNonce = 1
+		cycle(t, worker, 1)
+	})
+	if strings.Count(logs.String(), "the EVM treasury nonce at the confirmed block reads again") != 1 {
+		t.Fatalf("logged %s; want the answer at the gateway's own nonces read as an answer again", logs.String())
+	}
+	// Only the gateway's own transactions in canonical blocks at or below the block read count.
+	below := func(position int64, answer uint64) bool {
+		t.Helper()
+		err := CheckOwnNonces(fixture.db, fixture.blockchainID, fixture.signerAddress, position, answer)
+		var own *BelowOwnNoncesError
+		if err != nil && !errors.As(err, &own) {
+			t.Fatal(err)
+		}
+		return err != nil
+	}
+	if below(proofTip-1, 0) || !below(proofTip, 0) || below(proofTip, 1) {
+		t.Fatalf("the own nonces counted below the landing block, or not at it")
+	}
+	testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE blockchain_id = ? AND position = ?`,
+		fixture.blockchainID, proofTip)
+	if below(proofTip+1, 0) {
+		t.Fatalf("a payout whose block a rewind orphaned still counted as taken")
+	}
+}

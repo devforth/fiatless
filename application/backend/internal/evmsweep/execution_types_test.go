@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -402,6 +403,24 @@ func TestValidPendingNonceObservation(t *testing.T) {
 			observation: func() PendingNonceObservation {
 				observation := valid
 				observation.ObservedAt = time.Time{}
+				return observation
+			}(),
+		},
+		{
+			name: "the deepest reorg a bigint holds",
+			observation: func() PendingNonceObservation {
+				observation := valid
+				observation.ReorgDepth = math.MaxInt64
+				return observation
+			}(),
+			valid: true,
+		},
+		{
+			// It would reach the proof's sinking test as a negative depth, sinking every block.
+			name: "a reorg depth past a bigint",
+			observation: func() PendingNonceObservation {
+				observation := valid
+				observation.ReorgDepth = math.MaxInt64 + 1
 				return observation
 			}(),
 		},

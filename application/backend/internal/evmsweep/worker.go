@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"sort"
 	"strings"
@@ -378,6 +379,7 @@ type sweepWorkerStore interface {
 	releaseConsumedLeg(context.Context, consumedLegCheck, uint64, string, string) error
 	flagLeg(context.Context, broadcastLegCheck, string, string) error
 	closeLandedLegFlags(context.Context, string, []uuid.UUID) error
+	checkOwnNonces(context.Context, uuid.UUID, string, int64, uint64) error
 }
 
 var _ sweepWorkerStore = (*ExecutionStore)(nil)
@@ -389,6 +391,9 @@ type SweepWorkerConfig struct {
 	BroadcastTimeout   time.Duration
 	RetryDelay         time.Duration
 	PlanningPageSize   int
+	// The deepest reorg the networks' scanner follows (the runtime's MaxReorgDepth); 0 adopts no treasury nonce the
+	// gateway did not allocate, which then waits for a payout to adopt it.
+	ReorgDepth uint64
 }
 
 type SweepWorker struct {
@@ -406,6 +411,7 @@ type SweepWorker struct {
 	reobserve func(context.Context, SweepWorkerNetwork, PreparationLease) error
 	// Networks whose top-up check at the confirmed block went unread, warned once until it reads again.
 	unreadConfirmed *sync.Map
+	reorgDepth      uint64
 }
 
 func NewSweepWorker(
@@ -427,7 +433,7 @@ func NewSweepWorker(
 		config.BroadcastTimeout >= scan.ReorgFenceWaitTimeout-sweepWorkerPersistenceMargin ||
 		!validSweepReconciliationRetryDelay(config.RetryDelay) ||
 		config.PlanningPageSize <= 0 || config.PlanningPageSize > maxPlanningPageSize ||
-		len(networks) == 0 {
+		config.ReorgDepth > math.MaxInt64 || len(networks) == 0 {
 		return nil, ErrInvalidSweepWorker
 	}
 
@@ -462,6 +468,7 @@ func NewSweepWorker(
 		retryDelay:         config.RetryDelay,
 		planningPageSize:   config.PlanningPageSize,
 		unreadConfirmed:    new(sync.Map),
+		reorgDepth:         config.ReorgDepth,
 	}
 	worker.reobserve = worker.reobserveLeg
 	return worker, nil
@@ -567,6 +574,7 @@ func (w *SweepWorker) prepare(
 	observation, err := observeSweepPendingNonce(observationContext, network, lease, authority)
 	if err == nil && lease.Kind == "gas_top_up" {
 		observation.ConfirmedNonce = w.treasuryNonceAtReference(observationContext, network, authority)
+		observation.ReorgDepth = w.reorgDepth
 	}
 	cancelObservation()
 	if err != nil {
@@ -576,18 +584,25 @@ func (w *SweepWorker) prepare(
 }
 
 // A top-up signs as the treasury, which outside transactions spend too: its nonce at the reference block, the confirmed
-// one, for the cursor check. Unread, the top-up signs without it, warned once a network until it reads again.
+// one, for the cursor check. Unread, or below the gateway's own nonces there, the top-up signs without it, warned once a
+// network until it reads again.
 func (w *SweepWorker) treasuryNonceAtReference(
 	ctx context.Context, network SweepWorkerNetwork, authority PendingNonceObservationAuthority,
 ) *uint64 {
 	nonce, err := evmoutbound.NonceAtCanonicalBlock(ctx, network.node,
 		common.HexToAddress(authority.SourceAddress), common.HexToHash(authority.ReferenceBlockHash))
 	if err != nil {
+		err = &SweepWorkerNodeError{cause: err}
+	} else {
+		err = w.store.checkOwnNonces(
+			ctx, network.blockchainID, authority.SourceAddress, authority.ReferenceBlockPosition, nonce)
+	}
+	if err != nil {
 		if _, warned := w.unreadConfirmed.LoadOrStore(network.blockchainID, true); !warned {
 			applog.L().Warn("the EVM treasury nonce at the confirmed block went unread, so sweep gas top-ups sign "+
 				"without that check until it reads again; if it persists, fix or replace the node provider "+
 				"(TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
-				"blockchain_id", network.blockchainID, "error", &SweepWorkerNodeError{cause: err})
+				"blockchain_id", network.blockchainID, "error", err)
 		}
 		return nil
 	}
@@ -596,6 +611,12 @@ func (w *SweepWorker) treasuryNonceAtReference(
 			"checked against it", "blockchain_id", network.blockchainID)
 	}
 	return &nonce
+}
+
+func (s *ExecutionStore) checkOwnNonces(
+	ctx context.Context, blockchainID uuid.UUID, address string, position int64, answer uint64,
+) error {
+	return evmoutbound.CheckOwnNonces(s.db.WithContext(ctx), blockchainID, address, position, answer)
 }
 
 func (w *SweepWorker) RecoverExpired(ctx context.Context) error {

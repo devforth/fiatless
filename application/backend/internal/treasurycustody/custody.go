@@ -117,11 +117,13 @@ func NodeRefusal(
 }
 
 // A token refusing the treasury's own transfer (its issuer's freeze or pause) pays nothing; a passing simulation clears it.
+// A refusal seen again moves refused_at forward, so a sweep probe at a block from before it cannot lift the row.
 func RecordTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, refused bool) error {
 	statement := `DELETE FROM treasury_transfer_refusals WHERE blockchain_id = ? AND chain_asset_id = ?`
 	if refused {
 		statement = `INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id) VALUES (?, ?)
-			ON CONFLICT (blockchain_id, chain_asset_id) DO NOTHING`
+			ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
+			   SET refused_at = GREATEST(treasury_transfer_refusals.refused_at, EXCLUDED.refused_at)`
 	}
 	if err := db.WithContext(ctx).Exec(statement, blockchainID, assetID).Error; err != nil {
 		return fmt.Errorf("record whether the asset's transfers are refused: %w", err)

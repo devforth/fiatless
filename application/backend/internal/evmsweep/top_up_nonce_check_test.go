@@ -3,12 +3,16 @@ package evmsweep
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/big"
 	"strings"
 	"testing"
 	"time"
+
+	"fiatless/internal/evmoutbound"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -67,6 +71,72 @@ func TestOnlyAGasTopUpReadsTheTreasuryNonceAtTheConfirmedBlock(t *testing.T) {
 					"and its answer %d", reads, shownNonce(confirmed), fixture.authority.ReferenceBlockHash, answer)
 			}
 		})
+	}
+}
+
+// A top-up carries the followed reorg depth its adoption of an outside nonce needs; a deposit wallet's leg adopts none.
+// A depth the database cannot hold is refused when the lane is built.
+func TestATopUpCarriesTheReorgDepthItsAdoptionNeeds(t *testing.T) {
+	for _, kind := range []string{"gas_top_up", "native_transfer", "token_transfer"} {
+		t.Run(kind, func(t *testing.T) {
+			fixture := newSweepWorkerFixture(t)
+			fixture.asLeg(kind)
+			fixture.worker.reorgDepth = 20
+			if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+				t.Fatalf("ProcessNext() error = %v", err)
+			}
+			want := uint64(0)
+			if kind == "gas_top_up" {
+				want = 20
+			}
+			if depth := fixture.store.preparedObservation.ReorgDepth; depth != want {
+				t.Fatalf("a %s leg was prepared with reorg depth %d, want %d", kind, depth, want)
+			}
+		})
+	}
+	fixture := newSweepWorkerFixture(t)
+	if _, err := NewSweepWorker(fixture.store, sharedUnitPlanningStore(t), SweepWorkerConfig{
+		Owner: fixture.lease.Owner, LeaseDuration: time.Minute, ObservationTimeout: time.Second,
+		BroadcastTimeout: time.Second, RetryDelay: time.Second, PlanningPageSize: 250, ReorgDepth: math.MaxInt64 + 1,
+	}, []SweepWorkerNetwork{fixture.network}); !errors.Is(err, ErrInvalidSweepWorker) {
+		t.Fatalf("a reorg depth past int64 built the lane: %v", err)
+	}
+}
+
+// A node without the reference block may answer the treasury's nonce there as 0 (ethrex does, nile2's Sepolia node)
+// rather than refuse. Below what the gateway's own transactions there had taken it is no answer: the top-up signs as
+// when the read fails, warned once an outage with the reason, and the answer is never passed on as the confirmed one.
+func TestATreasuryNonceBelowTheGatewaysOwnIsNoAnswer(t *testing.T) {
+	fixture := newSweepWorkerFixture(t)
+	fixture.asLeg("gas_top_up")
+	fixture.store.ownNonces = 3
+	answer := uint64(0)
+	fixture.node.canonicalNonce = &answer
+	logs := captureWorkerLog(t)
+	for range 2 {
+		if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+			t.Fatalf("ProcessNext() error = %v", err)
+		}
+		if confirmed := fixture.store.preparedObservation.ConfirmedNonce; confirmed != nil {
+			t.Fatalf("an answer below the gateway's own 3 nonces passed %d on as the confirmed block's", *confirmed)
+		}
+	}
+	warned := strings.Count(logs.String(), "the EVM treasury nonce at the confirmed block went unread")
+	named := fmt.Sprintf("blockchain_id=%s error=%q", fixture.lease.BlockchainID, (&evmoutbound.BelowOwnNoncesError{
+		Answer: 0, Own: 3}).Error())
+	if warned != 1 || !strings.Contains(logs.String(), named) || len(fixture.node.sends) != 2 {
+		t.Fatalf("warned %d times and sent %d top-ups over two ticks; logged %s; want the top-up signed each tick "+
+			"as before and one warning naming %s", warned, len(fixture.node.sends), logs.String(), named)
+	}
+	answer = 3
+	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+		t.Fatalf("ProcessNext() error = %v", err)
+	}
+	if confirmed := fixture.store.preparedObservation.ConfirmedNonce; confirmed == nil || *confirmed != 3 {
+		t.Fatalf("an answer at the gateway's own nonces passed %s on, want 3", shownNonce(confirmed))
+	}
+	if strings.Count(logs.String(), "the EVM treasury nonce at the confirmed block reads again") != 1 {
+		t.Fatalf("logged %s; want the read answering again logged once", logs.String())
 	}
 }
 

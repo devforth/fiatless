@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
+	"strings"
 
 	"fiatless/internal/applog"
 
@@ -77,10 +79,11 @@ func (s *Store) treasuryNonceStates(
 	return states, nil
 }
 
-// The highest recorded answer at a block still canonical that reaches pending, the deepest of equal ones, and whether
-// that block has sunk below the followed reorg depth. Nonces only grow, so an answer stays true while its block sinks.
-func (s *Store) recordedTreasuryNonce(
-	ctx context.Context, state treasuryNonceState, pending, reorgDepth uint64,
+// The highest recorded answer at a block still canonical, at or below position, that reaches pending, the deepest of
+// equal ones, and whether that block has sunk below the followed reorg depth. Nonces only grow, so an answer stays
+// true while its block sinks.
+func RecordedNonceProof(
+	db *gorm.DB, blockchainID uuid.UUID, address string, pending, reorgDepth uint64, position int64,
 ) (*AccountNonceAt, bool, error) {
 	var recorded []struct {
 		BlockID       uuid.UUID `gorm:"column:block_id"`
@@ -89,7 +92,7 @@ func (s *Store) recordedTreasuryNonce(
 		AccountNonce  string    `gorm:"column:account_nonce"`
 		Sunk          bool      `gorm:"column:sunk"`
 	}
-	if err := s.db.WithContext(ctx).Raw(`
+	if err := db.Raw(`
 		SELECT proof.block_id, proof.block_position, proof.block_hash, proof.account_nonce::text AS account_nonce,
 		       COALESCE(proof.block_position <= evm_nonce_proof_position(proof.blockchain_id, ?::bigint), FALSE) AS sunk
 		  FROM evm_nonce_consumption_proofs AS proof
@@ -98,10 +101,10 @@ func (s *Store) recordedTreasuryNonce(
 		   AND block.position = proof.block_position AND block.block_hash = proof.block_hash
 		   AND block.status = 'canonical'
 		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce >= ?::numeric
-		   AND proof.followed_reorg_depth > 0
+		   AND proof.followed_reorg_depth > 0 AND proof.block_position <= ?
 		 ORDER BY proof.account_nonce DESC, proof.block_position
-		 LIMIT 1`, int64(reorgDepth), state.BlockchainID, state.Treasury, strconv.FormatUint(pending, 10)).
-		Scan(&recorded).Error; err != nil {
+		 LIMIT 1`, int64(reorgDepth), blockchainID, strings.ToLower(address), strconv.FormatUint(pending, 10),
+		position).Scan(&recorded).Error; err != nil {
 		return nil, false, fmt.Errorf("read the recorded EVM treasury nonce: %w", err)
 	}
 	if len(recorded) == 0 {
@@ -209,7 +212,8 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		nonce, held := w.heldAtCursor(readContext, network, treasury, state, nonce, cursor)
 		return nonce, held, nil
 	}
-	recorded, sunk, err := w.store.recordedTreasuryNonce(ctx, state, pending, w.reorgDepth)
+	recorded, sunk, err := RecordedNonceProof(
+		w.store.db.WithContext(ctx), state.BlockchainID, state.Treasury, pending, w.reorgDepth, math.MaxInt64)
 	switch {
 	case err != nil:
 		return nonce, true, err
@@ -263,7 +267,8 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	}, account, network.Provider, w.owner)
 }
 
-func nonceAtConfirmedBlock(
+// An answer below the gateway's own transactions there is none: a node without the block may answer 0 (ethrex does).
+func (w *Worker) nonceAtConfirmedBlock(
 	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState,
 ) (uint64, error) {
 	if state.BlockPosition == nil || state.BlockHash == nil || !common.IsHexHash(*state.BlockHash) {
@@ -273,6 +278,10 @@ func nonceAtConfirmedBlock(
 	if err != nil {
 		return 0, &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
 	}
+	if err := CheckOwnNonces(
+		w.store.db.WithContext(ctx), state.BlockchainID, state.Treasury, *state.BlockPosition, account); err != nil {
+		return 0, err
+	}
 	return account, nil
 }
 
@@ -280,7 +289,7 @@ func nonceAtConfirmedBlock(
 func (w *Worker) heldAtConfirmedBlock(
 	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState, pending uint64,
 ) (bool, error) {
-	account, err := nonceAtConfirmedBlock(ctx, network, treasury, state)
+	account, err := w.nonceAtConfirmedBlock(ctx, network, treasury, state)
 	if errors.Is(err, errNoConfirmedBlock) {
 		return true, nil
 	}
@@ -300,7 +309,7 @@ func (w *Worker) heldAtCursor(
 	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState, nonce treasuryNonce,
 	cursor uint64,
 ) (treasuryNonce, bool) {
-	account, err := nonceAtConfirmedBlock(ctx, network, treasury, state)
+	account, err := w.nonceAtConfirmedBlock(ctx, network, treasury, state)
 	if err != nil {
 		if _, warned := w.unreadConfirmed.LoadOrStore(state.BlockchainID, true); !warned {
 			applog.L().Warn("the EVM treasury nonce at the confirmed block went unread, so payouts sign at the "+
