@@ -83,6 +83,15 @@ func TestAPassphraseAPaperBackupCannotShowIsRefused(t *testing.T) {
 		"sec\u2029ret":                 ErrPassphraseNotPrintable,
 		"sec\u1680ret":                 ErrPassphraseNotPrintable,
 		"sec\ue000ret":                 ErrPassphraseNotPrintable,
+		// Printable to unicode.IsPrint, blank on paper: default-ignorable, variation selectors, the blank braille cell.
+		"sec\u034fret":     ErrPassphraseNotPrintable,
+		"sec\u115fret":     ErrPassphraseNotPrintable,
+		"sec\u1160ret":     ErrPassphraseNotPrintable,
+		"sec\u17b4ret":     ErrPassphraseNotPrintable,
+		"secret\ufe0f":     ErrPassphraseNotPrintable,
+		"sec\u180bret":     ErrPassphraseNotPrintable,
+		"sec\U000e0100ret": ErrPassphraseNotPrintable,
+		"sec\u2800ret":     ErrPassphraseNotPrintable,
 		"cafe\u0301 \u043f\u0430\u0440\u043e\u043b\u044c": nil,
 	} {
 		if err := CheckPassphrase(passphrase); !errors.Is(err, want) {

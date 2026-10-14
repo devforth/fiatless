@@ -1407,13 +1407,18 @@ Causes, cheapest first:
    node does not answer, or that times out, changes nothing, and a fresh Tron
    treasury no transaction has created yet passes. A treasury that holds none
    of a token refusing any transfer of nothing is held too: send it 1 unit of
-   the token and the next pass lifts the hold. A sweep reserved before the
+   the token. On EVM the hold lifts only once that unit is as deep as the
+   plan's block and that block is newer than the refusal row; on Tron, at the
+   next pass. A sweep reserved before the
    hold began still signs and sends its legs. The deposits stay on the project's
    ledger meanwhile; if the issuer will not lift it, remove the token's sweep
    policy (`fiatless remove-sweep-policy`) and settle the deposits with the
    issuer and the merchants. A payout's own probe, at the head, writes the same
-   row; on EVM a sweep pass lifts it only once the plan's block was made after
-   the row was written and the token accepts the treasury's transfer there.
+   row, but a row that stands keeps its first `refused_at`, so on EVM a
+   re-freeze the payout lane records while the row stands can be lifted by a
+   sweep probe at a block made between the first refusal and the re-freeze,
+   where the token accepted the transfer. That is a known residual, bounded by
+   the confirmation depth; its fix is in the backlog.
 
    ```sql
    SELECT refusal.blockchain_id, asset.asset_key, refusal.refused_at

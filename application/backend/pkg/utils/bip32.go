@@ -42,7 +42,8 @@ func CheckPassphrase(passphrase string) error {
 	}
 	// A paper backup cannot show them, and a hardware wallet cannot type them.
 	if strings.TrimSpace(passphrase) != passphrase || strings.ContainsFunc(passphrase, func(r rune) bool {
-		return !unicode.IsPrint(r)
+		return !unicode.IsPrint(r) || r == '\u2800' ||
+			unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 	}) {
 		return ErrPassphraseNotPrintable
 	}

@@ -51,10 +51,14 @@ set are all acceptable; what must survive translation is the contract below.
    non-zero, so restart-on-failure qualifies.
 7. **No value is written into the composition.** As `docker compose config`
    reads it, every environment value and `env_file` path is one
-   `${VAR:?message}` input, no entrypoint or command sets a secret-shaped
-   variable, and no config or secret carries inline content.
+   `${VAR:?message}` input; no service builds an image or sets an entrypoint,
+   a health check or a start or stop hook; only `migrate` and `migrate-down`
+   take a command, made of `-path=/migrations`, `-database=${VAR:?message}`,
+   `up` or `down` and `${VAR:?message}`; no config or secret carries inline
+   content; and no URL in it carries a password.
    `application/deploy/production` holds only `compose.yml`, `fixture.env` and
-   `production.env.reference`.
+   `production.env.reference`, and the last two hold only blank lines,
+   comments and `KEY=value` lines.
 
 ## What the operator supplies
 
