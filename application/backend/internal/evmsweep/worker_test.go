@@ -14,7 +14,9 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 )
 
@@ -340,6 +342,9 @@ type fakeSweepWorkerNode struct {
 	sendErr        error
 	sendHook       func()
 	mutateSend     bool
+	// The account nonce eth_getTransactionCount answers at a block; unset, it refuses, and it can hang instead.
+	canonicalNonce *uint64
+	canonicalHangs bool
 
 	chainCalls     int
 	headCalls      int
@@ -348,6 +353,7 @@ type fakeSweepWorkerNode struct {
 	lookupCalls    int
 	sends          [][]byte
 	callOrder      []string
+	canonicalReads []gethrpc.BlockNumberOrHash
 }
 
 func (node *fakeSweepWorkerNode) ChainID(ctx context.Context) (*big.Int, error) {
@@ -459,9 +465,26 @@ func (*fakeSweepWorkerNode) String() string {
 	return "https://operator:mnemonic-secret@rpc.invalid"
 }
 
-// The canonical nonce read is not a unit-test concern: these tests hold no broadcast leg.
-func (node *fakeSweepWorkerNode) CallContext(context.Context, any, string, ...any) error {
-	return errors.New("fake sweep worker node has no raw RPC")
+// Only the account nonce at a block, and only where a test sets an answer.
+func (node *fakeSweepWorkerNode) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	node.mu.Lock()
+	if len(args) == 2 && method == "eth_getTransactionCount" {
+		if selector, ok := args[1].(gethrpc.BlockNumberOrHash); ok {
+			node.canonicalReads = append(node.canonicalReads, selector)
+		}
+	}
+	answer, hangs := node.canonicalNonce, node.canonicalHangs
+	node.mu.Unlock()
+	if hangs {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if answer == nil || method != "eth_getTransactionCount" {
+		return errors.New("fake sweep worker node has no raw RPC")
+	}
+	nonce := hexutil.Uint64(*answer)
+	*(result.(**hexutil.Uint64)) = &nonce
+	return nil
 }
 
 func (node *fakeSweepWorkerNode) order() []string {

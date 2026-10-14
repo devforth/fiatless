@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
@@ -271,10 +272,37 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 		attempt = prepared
 		return nil
 	})
+	var taken nextNonceTaken
+	if errors.As(err, &taken) {
+		return nil, s.holdNextNonceTaken(ctx, lease, observation, taken)
+	}
 	if err != nil {
 		return nil, normalizeExecutionError(err)
 	}
 	return &attempt, nil
+}
+
+// Named as the payout lane names its own hold (TreasuryNonceDrift): the confirmed block's nonce over the one the top-up
+// would have signed at, written apart from the refused signing.
+func (s *ExecutionStore) holdNextNonceTaken(
+	ctx context.Context, lease PreparationLease, observation PendingNonceObservation, taken nextNonceTaken,
+) error {
+	applog.L().Warn("a stale EVM treasury pending nonce, one the chain has already taken, holds its sweep gas top-ups "+
+		"back; if it persists, fix or replace the node provider (TreasuryNonceDrift in "+
+		"docs/runbooks/lane-backlog-alerts.md)", "blockchain_id", lease.BlockchainID,
+		"pending_nonce", observation.PendingNonce, "account_nonce", taken.confirmed, "next_nonce", taken.next,
+		"block_position", observation.ReferenceBlockPosition)
+	if err := s.db.WithContext(ctx).Exec(`
+		INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
+		VALUES (?, ?, ?::numeric, ?::numeric)
+		ON CONFLICT (blockchain_id, address) DO UPDATE
+		   SET pending_nonce = EXCLUDED.pending_nonce, next_nonce = EXCLUDED.next_nonce,
+		       observed_at = clock_timestamp()`,
+		lease.BlockchainID, lease.SourceAddress,
+		strconv.FormatUint(taken.confirmed, 10), strconv.FormatUint(taken.next, 10)).Error; err != nil {
+		return errors.Join(ErrExecutionNonceDrift, fmt.Errorf("record the EVM treasury nonce drift: %w", err))
+	}
+	return ErrExecutionNonceDrift
 }
 
 // Run at signing too: a plan the broadcast would refuse must never be signed into bytes.
@@ -1034,6 +1062,14 @@ func executionTransferInput(
 	}, true
 }
 
+// The confirmed block shows the nonce a top-up would sign at taken: an outside transaction behind a stale pending count.
+type nextNonceTaken struct{ next, confirmed uint64 }
+
+func (nextNonceTaken) Error() string {
+	return "the confirmed block shows the EVM treasury's next nonce taken"
+}
+func (nextNonceTaken) Unwrap() error { return ErrExecutionNonceDrift }
+
 // Monotonic cursor. A pending nonce above it is an out-of-band spend or a bad provider: fail closed,
 // since advancing would strand the address (the schema never lowers next_nonce).
 func upsertPreparationNonceState(
@@ -1059,6 +1095,8 @@ func upsertPreparationNonceState(
 		return uuid.Nil,
 			fmt.Errorf("lock EVM sweep nonce state: %w", existing.Error)
 	}
+	// The nonce the allocation takes: the cursor, or before the address's first the pending count.
+	next := observation.PendingNonce
 	if existing.RowsAffected == 1 {
 		cursor, err := strconv.ParseUint(current.NextNonce, 10, 64)
 		if err != nil {
@@ -1067,6 +1105,10 @@ func upsertPreparationNonceState(
 		if observation.PendingNonce > cursor {
 			return uuid.Nil, ErrExecutionNonceDrift
 		}
+		next = cursor
+	}
+	if observation.ConfirmedNonce != nil && *observation.ConfirmedNonce > next {
+		return uuid.Nil, nextNonceTaken{next: next, confirmed: *observation.ConfirmedNonce}
 	}
 
 	pendingNonce := strconv.FormatUint(observation.PendingNonce, 10)

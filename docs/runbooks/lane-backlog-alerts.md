@@ -1159,6 +1159,26 @@ signed for it; once the proof that another transaction took its nonce has sunk
 below the depth, fail it through the consumed-nonce door (see
 **OutboundReconciliationNeedsAnOperator**).
 
+A sweep's gas top-up is signed from the treasury at that same next nonce (at
+the pending count while the treasury has none yet), so top-ups wait too. A
+pending count above the next nonce stops them until a payout adopts the nonce,
+or the node drops the transaction or answers correctly again: each claim fails with
+"EVM sweep account nonce drifted ahead of its database cursor". The sweep lane
+reads the nonce at the confirmed block once for each top-up it prepares, and
+never for a sweep's other legs. With a count at or below the next nonce, an
+answer there above the nonce the top-up would sign at holds it unsigned and
+records the drift as above, the series at that answer and `next_nonce` at that
+nonce; the lane logs "a stale EVM treasury pending nonce, one the chain has
+already taken, holds its sweep gas top-ups back" with `blockchain_id`, both
+nonces, `next_nonce` and the `block_position`. The claim is spent, and a
+second miss ends the plan as `plan_expired_unsigned`, so the next session plans
+the wallet again. If that read fails, the top-up is signed as before, logged
+once per network and outage as "the EVM treasury nonce at the confirmed block
+went unread, so sweep gas top-ups sign without that check until it reads again"
+with `blockchain_id` and the `error`, and "the EVM treasury nonce at the
+confirmed block reads again, so sweep gas top-ups are checked against it" once
+it does.
+
 ```sql
 SELECT blockchain_id, address, pending_nonce, next_nonce, observed_at
   FROM evm_treasury_nonce_drifts

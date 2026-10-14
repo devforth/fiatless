@@ -50,6 +50,8 @@ type drainWorld struct {
 	simulated []drainCall
 	// The next sends it takes whose answer is lost, as a timeout leaves them.
 	lostAnswers int
+	// Every block an account's nonce was asked at.
+	nonceReads []gethrpc.BlockNumberOrHash
 }
 
 type drainCall struct {
@@ -210,6 +212,12 @@ func (w *drainWorld) Refused() []error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return append([]error(nil), w.refused...)
+}
+
+func (w *drainWorld) NonceReads() []gethrpc.BlockNumberOrHash {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]gethrpc.BlockNumberOrHash(nil), w.nonceReads...)
 }
 
 func (w *drainWorld) balanceAt(holder common.Address, token bool, position int64) *big.Int {
@@ -392,6 +400,9 @@ func (w *drainWorld) CallContext(_ context.Context, result any, method string, a
 	}
 	account, ok := args[0].(common.Address)
 	selector, okSelector := args[1].(gethrpc.BlockNumberOrHash)
+	w.mu.Lock()
+	w.nonceReads = append(w.nonceReads, selector)
+	w.mu.Unlock()
 	if !ok || !okSelector || selector.BlockHash == nil {
 		return errors.New("the nonce was not read at a block hash")
 	}

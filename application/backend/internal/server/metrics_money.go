@@ -177,9 +177,10 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 	for _, row := range drifts {
 		samples = append(samples, metricsSample{
 			name: "fiatless_evm_treasury_nonce_drift", kind: "gauge",
-			help: "The treasury nonce the gateway did not allocate, by network: the node's pending count, or the " +
-				"confirmed block's nonce where that shows the count stale; while present, the network's payouts " +
-				"wait unclaimed.",
+			help: "The treasury nonce the gateway did not allocate, by network: the node's pending count, or on the " +
+				"cursor path (a count at or below the gateway's next nonce) the account nonce the confirmed block " +
+				"shows above that next nonce; while present, the network's payouts wait unclaimed and its sweeps' " +
+				"gas top-ups are not signed.",
 			labels: map[string]string{"network_id": row.NetworkID}, value: row.PendingNonce,
 		})
 	}

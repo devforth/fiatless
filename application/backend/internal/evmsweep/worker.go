@@ -9,9 +9,12 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/evmoutbound"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -401,6 +404,8 @@ type SweepWorker struct {
 	planningPageSize   int
 	// reobserveLeg, a field only so the worker's unit tests run without a database.
 	reobserve func(context.Context, SweepWorkerNetwork, PreparationLease) error
+	// Networks whose top-up check at the confirmed block went unread, warned once until it reads again.
+	unreadConfirmed *sync.Map
 }
 
 func NewSweepWorker(
@@ -456,6 +461,7 @@ func NewSweepWorker(
 		broadcastTimeout:   config.BroadcastTimeout,
 		retryDelay:         config.RetryDelay,
 		planningPageSize:   config.PlanningPageSize,
+		unreadConfirmed:    new(sync.Map),
 	}
 	worker.reobserve = worker.reobserveLeg
 	return worker, nil
@@ -559,11 +565,37 @@ func (w *SweepWorker) prepare(
 	}
 	observationContext, cancelObservation := context.WithTimeout(ctx, w.observationTimeout)
 	observation, err := observeSweepPendingNonce(observationContext, network, lease, authority)
+	if err == nil && lease.Kind == "gas_top_up" {
+		observation.ConfirmedNonce = w.treasuryNonceAtReference(observationContext, network, authority)
+	}
 	cancelObservation()
 	if err != nil {
 		return nil, err
 	}
 	return w.store.PrepareSignedAttempt(ctx, lease, observation)
+}
+
+// A top-up signs as the treasury, which outside transactions spend too: its nonce at the reference block, the confirmed
+// one, for the cursor check. Unread, the top-up signs without it, warned once a network until it reads again.
+func (w *SweepWorker) treasuryNonceAtReference(
+	ctx context.Context, network SweepWorkerNetwork, authority PendingNonceObservationAuthority,
+) *uint64 {
+	nonce, err := evmoutbound.NonceAtCanonicalBlock(ctx, network.node,
+		common.HexToAddress(authority.SourceAddress), common.HexToHash(authority.ReferenceBlockHash))
+	if err != nil {
+		if _, warned := w.unreadConfirmed.LoadOrStore(network.blockchainID, true); !warned {
+			applog.L().Warn("the EVM treasury nonce at the confirmed block went unread, so sweep gas top-ups sign "+
+				"without that check until it reads again; if it persists, fix or replace the node provider "+
+				"(TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
+				"blockchain_id", network.blockchainID, "error", &SweepWorkerNodeError{cause: err})
+		}
+		return nil
+	}
+	if _, warned := w.unreadConfirmed.LoadAndDelete(network.blockchainID); warned {
+		applog.L().Info("the EVM treasury nonce at the confirmed block reads again, so sweep gas top-ups are "+
+			"checked against it", "blockchain_id", network.blockchainID)
+	}
+	return &nonce
 }
 
 func (w *SweepWorker) RecoverExpired(ctx context.Context) error {
