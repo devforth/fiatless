@@ -12,7 +12,8 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// Each failed attempt of the history task names Tronscan by setting and host, never by its URL or key.
+// Each failed read of the history task names Tronscan by setting and host, never by its URL or key, in the task log and
+// the job's last_error, and spends no attempt: an outage longer than the budget must not fail every wallet for good.
 func TestTheTronHistoryTaskNamesAFailingTronscan(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -29,10 +30,23 @@ func TestTheTronHistoryTaskNamesAFailingTronscan(t *testing.T) {
 	}
 	// The treasury's own walk is queued at provisioning, so the first cycle reads Tronscan.
 	err = chain.bundle.HistoryTask().Do(context.Background())
-	const want = "history backfill retry scheduled with code history_tron_provider_unavailable: the Tronscan " +
-		`request to TRONSCAN_BASE_URL (host "127.0.0.1") failed; check that setting and TRONSCAN_API_KEY`
+	const named = `the Tronscan request to TRONSCAN_BASE_URL (host "127.0.0.1") failed; check that setting and TRONSCAN_API_KEY`
+	const want = "history backfill retry scheduled with code history_tron_provider_unavailable, spending no attempt: " + named
 	if err == nil || err.Error() != want {
 		t.Fatalf("a failing Tronscan was logged as %v, want %q", err, want)
+	}
+	var job struct {
+		Status       string
+		AttemptCount int
+		LastError    string
+	}
+	if err := db.Raw(`SELECT status, attempt_count, last_error FROM history_backfill_jobs WHERE blockchain_id = ?`,
+		chain.bundle.NetworkID()).Scan(&job).Error; err != nil {
+		t.Fatalf("read the treasury's history job: %v", err)
+	}
+	if job.Status != "retry" || job.AttemptCount != 0 ||
+		job.LastError != "history backfill failed with code history_tron_provider_unavailable: "+named {
+		t.Fatalf("the job after a failing Tronscan is %+v, want a retry that spent no attempt and names %q", job, named)
 	}
 }
 

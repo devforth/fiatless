@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
@@ -134,7 +137,8 @@ func TestAnErrorBodyFromTronscanNeverCompletesAWalk(t *testing.T) {
 			page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, walk.cursor))
 			safe := &historybackfill.SafeError{}
 			if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || !safe.Retryable ||
-				!errors.Is(err, tronscan.ErrNotAPage) || page.Done || safe.Diagnostic != tronscanUnavailable {
+				!safe.BackPressure || !errors.Is(err, tronscan.ErrNotAPage) || page.Done ||
+				safe.Diagnostic != tronscanUnavailable {
 				t.Fatalf("got page %+v err %v (diagnostic %q), want a retryable history_tron_provider_unavailable "+
 					"refusal naming Tronscan", page, err, safe.Diagnostic)
 			}
@@ -144,7 +148,8 @@ func TestAnErrorBodyFromTronscanNeverCompletesAWalk(t *testing.T) {
 
 const tronscanUnavailable = `the Tronscan request to TRONSCAN_BASE_URL (host "tronscan.test") failed`
 
-// The node reads the blocks Tronscan named: its failure is the same code, but never in Tronscan's name.
+// The node reads the blocks Tronscan named: its failure is the same code, but never in Tronscan's name, and it
+// spends an attempt, since a node that cannot serve the range is an operator's decision.
 func TestANodeFailureIsNotBlamedOnTronscan(t *testing.T) {
 	discovery, err := NewTronscanDiscovery(&stubTronscan{latest: 5000, trx: tronscan.TransactionPage{
 		Total: 1, Rows: []tronscan.TransactionRow{{Block: 900}},
@@ -156,7 +161,97 @@ func TestANodeFailureIsNotBlamedOnTronscan(t *testing.T) {
 		&stubBlocks{err: errors.New("GetBlockByNum2: node unavailable")}, nil)
 	_, err = adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
 	safe := &historybackfill.SafeError{}
-	if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || safe.Diagnostic != "" {
-		t.Fatalf("a node failure surfaced as %v (diagnostic %q), want the plain provider code", err, safe.Diagnostic)
+	if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || safe.Diagnostic != "" ||
+		safe.BackPressure {
+		t.Fatalf("a node failure surfaced as %v (diagnostic %q, back-pressure %v), want the plain provider code",
+			err, safe.Diagnostic, safe.BackPressure)
+	}
+}
+
+type failingTronscan struct{ err error }
+
+func (f failingTronscan) LatestBlock(context.Context) (int64, error) { return 0, f.err }
+
+func (f failingTronscan) ListTransactions(
+	context.Context, string, int64, int64, int, int,
+) (tronscan.TransactionPage, error) {
+	return tronscan.TransactionPage{}, f.err
+}
+
+func (f failingTronscan) ListTRC20Transfers(
+	context.Context, string, string, int64, int64, int, int,
+) (tronscan.TRC20Page, error) {
+	return tronscan.TRC20Page{}, f.err
+}
+
+// Whatever keeps Tronscan from answering (a 4xx, 5xx or 429, a refused connection, TLS, its client's timeout) is
+// back-pressure naming the setting's host on all three reads; only our own cancellation is not.
+func TestEveryTronscanFailureIsBackPressureNamingTheHost(t *testing.T) {
+	status := func(code int) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"Error":"refused"}`, code)
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	hanging := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(hanging.Close)
+	// The error tronscan.Client returns when its own timeout fires: it reads as context.DeadlineExceeded.
+	_, timeout := (&http.Client{Timeout: 20 * time.Millisecond}).Get(hanging.URL)
+	if !errors.Is(timeout, context.DeadlineExceeded) {
+		t.Fatalf("a client timeout reads as %v; this case no longer tests the trap it names", timeout)
+	}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	plain := status(http.StatusOK)
+
+	clients := map[string]TronscanClient{
+		"401":                tronscan.NewClient(status(http.StatusUnauthorized).URL, "key-secret", 0, nil),
+		"403":                tronscan.NewClient(status(http.StatusForbidden).URL, "key-secret", 0, nil),
+		"429":                tronscan.NewClient(status(http.StatusTooManyRequests).URL, "key-secret", 0, nil),
+		"500":                tronscan.NewClient(status(http.StatusInternalServerError).URL, "key-secret", 0, nil),
+		"502":                tronscan.NewClient(status(http.StatusBadGateway).URL, "key-secret", 0, nil),
+		"refused connection": tronscan.NewClient(closed.URL, "key-secret", 0, nil),
+		"TLS to plain HTTP":  tronscan.NewClient(strings.Replace(plain.URL, "http://", "https://", 1), "key-secret", 0, nil),
+		"client timeout":     failingTronscan{err: fmt.Errorf("tronscan /api/transaction: %w", timeout)},
+	}
+	for name, client := range clients {
+		t.Run(name, func(t *testing.T) {
+			discovery, err := NewTronscanDiscovery(client, tronscanUnavailable)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			for read, call := range map[string]func() error{
+				"tip": func() error { _, err := discovery.IndexedThrough(ctx); return err },
+				"trx": func() error { _, err := discovery.BlocksForAddress(ctx, walletAddress, 0, 50); return err },
+				"trc20": func() error {
+					_, err := discovery.BlocksForToken(ctx, walletAddress, usdtContract, 0, 50)
+					return err
+				},
+			} {
+				err := call()
+				var safe *historybackfill.SafeError
+				if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || !safe.Retryable ||
+					!safe.BackPressure || safe.Diagnostic != tronscanUnavailable {
+					t.Fatalf("%s read: %v, want back-pressure history_tron_provider_unavailable naming %q",
+						read, err, tronscanUnavailable)
+				}
+			}
+		})
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	discovery, err := NewTronscanDiscovery(tronscan.NewClient(plain.URL, "", 0, nil), tronscanUnavailable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = discovery.BlocksForAddress(cancelled, walletAddress, 0, 50)
+	var safe *historybackfill.SafeError
+	if err == nil || errors.As(err, &safe) {
+		t.Fatalf("a read our own cancellation cut is %v, want it left to the worker as a cancellation", err)
 	}
 }

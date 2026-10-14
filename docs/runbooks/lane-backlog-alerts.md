@@ -533,6 +533,26 @@ the cause, then `fiatless history-resume -wallet <deposit wallet id>` requeues
 it. A token admitted since the wallet was created is not a cause: the wallet
 is enrolled and resumed as usual (see `listing-a-token.md`).
 
+A `running` wallet whose job is in `retry` (`fiatless history` counts it under
+`RETRYING`) names its last failed read in the job's `last_error`:
+
+```sql
+SELECT blockchain_id, attempt_count, max_attempts, last_error_at, last_error
+  FROM history_backfill_jobs WHERE status = 'retry'
+ ORDER BY last_error_at DESC LIMIT 20;
+```
+
+`history_tron_provider_unavailable` naming `TRONSCAN_BASE_URL` and its host is
+Tronscan failing: a 4xx, 5xx or 429, DNS, TLS, or no answer.
+`history_tron_index_behind_boundary` is Tronscan's index still below the block
+a wallet's history stops at. Neither spends an attempt: the wallet reads again
+at most five minutes apart and completes by itself once Tronscan answers. Fix
+`TRONSCAN_BASE_URL` or `TRONSCAN_API_KEY` if either is wrong and restart the
+`api`; otherwise wait the outage out. The same `history_tron_provider_unavailable`
+without a host is a read past Tronscan, usually the node at `TRON_NODE_ADDRESS`:
+that spends attempts, and a wallet whose node cannot serve its range ends
+`failed` for a decision.
+
 The same lane walks each network's main wallet (the treasury), whose state is
 on `wallet_meta.history_sync_status` (migration 17). It gates nothing that
 sweeps, but until it is `completed` the console flags the treasury's balance as
@@ -561,8 +581,13 @@ SELECT blockchain_id, count(*), max(last_error)
   FROM history_backfill_jobs WHERE status = 'dead' GROUP BY 1;
 ```
 
-Fix the underlying provider fault, then re-enroll the affected wallets. The
-recurring sync lane picks up a wallet again once its job is re-armed.
+`last_error` names the read that spent the last attempt: `history backfill
+failed with code history_backfill_attempts_exhausted: its last attempt failed
+with code <code>`, then the setting and host where the code has one. Tronscan's
+failures spend no attempt (see **WalletHistoryNeverCompletes**), so they never
+end a job here. Fix the cause, then run `fiatless history` and, for each wallet
+it lists, `fiatless history-resume -wallet <id> -operator <you> -reason <why>`:
+the history task enrolls the wallet again at a fresh boundary.
 
 ### WithdrawalsNotLeavingTheQueue
 

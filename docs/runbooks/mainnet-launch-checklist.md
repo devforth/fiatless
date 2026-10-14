@@ -196,9 +196,17 @@ network without its object is left out. Tron sweeping needs Tron's wallet
 history, which the process reads from Tronscan: set `TRONSCAN_BASE_URL` to
 `https://apilist.tronscanapi.com`, Tronscan's own API, or to your own
 Tronscan-compatible endpoint, and `TRONSCAN_API_KEY` to your Tronscan API key.
-While Tronscan fails, Tron deposits are credited but never swept and `/readyz`
-still answers `ready`; the `api` logs each failed attempt as
-`history_tron_provider_unavailable`, naming `TRONSCAN_BASE_URL` and its host.
+On mainnet `TRONSCAN_BASE_URL` must be `https://`, or plain `http://` to a
+literal loopback or private address; anything else leaves Tron out, naming the
+setting, since the key rides on every request. While Tronscan fails, Tron
+deposits are credited but not swept and `/readyz` still answers `ready`; the
+`api` logs each failed read as `history_tron_provider_unavailable`, naming
+`TRONSCAN_BASE_URL` and its host, and the wallet's history job keeps that text
+as its `last_error`. A failed read spends none of the wallet's history
+attempts, so no outage, 429 burst or expired key fails a wallet for good: each
+waiting wallet reads again at most five minutes apart and is swept once
+Tronscan answers (after an expired key, once you replace it), with no other
+step. `fiatless history` counts these wallets under `RETRYING`.
 Payouts draw on each treasury alone: until sweeps have moved deposits there
 (section 6), fund it yourself, including the native coin that pays the fees.
 

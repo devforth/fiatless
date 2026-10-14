@@ -37,6 +37,17 @@ func RetryableFailure(code string, cause error) error {
 	}
 }
 
+// The provider cannot answer yet: the retry spends no attempt, so an outage of any length ends by itself.
+func BackPressure(code string, cause error) *SafeError {
+	return &SafeError{
+		Code:          code,
+		PublicMessage: "Wallet history synchronization is temporarily unavailable for this network.",
+		Retryable:     true,
+		BackPressure:  true,
+		Cause:         cause,
+	}
+}
+
 func PermanentFailure(code string, cause error) error {
 	return &SafeError{
 		Code:          code,

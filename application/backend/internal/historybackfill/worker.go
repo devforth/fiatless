@@ -298,6 +298,14 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, adapterErr error) e
 		return err
 	}
 	failure := normalizeFailure(adapterErr)
+	if failure.BackPressure {
+		// Not a delivery: no attempt is spent, and the wait doubles with the job's deliveries instead.
+		if err := w.store.Retry(ctx, job, failure, w.RetryDelay(int(job.DeliveryCount))); err != nil {
+			return err
+		}
+		return fmt.Errorf("history backfill retry scheduled with code %s, spending no attempt%s",
+			failure.Code, failureDiagnostic(adapterErr))
+	}
 	nextFailureCount := job.AttemptCount + 1
 	if failure.Retryable && nextFailureCount < job.MaxAttempts {
 		if err := w.store.Retry(ctx, job, failure, w.RetryDelay(nextFailureCount)); err != nil {
@@ -306,15 +314,21 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, adapterErr error) e
 		return fmt.Errorf("history backfill retry scheduled with code %s%s", failure.Code, failureDiagnostic(adapterErr))
 	}
 	if failure.Retryable {
+		// So the job's last_error names the cause, not only the spent budget.
+		cause := "its last attempt failed with code " + failure.Code
+		if failure.Diagnostic != "" {
+			cause += ": " + failure.Diagnostic
+		}
 		exhausted := SafeError{
 			Code:          "history_backfill_attempts_exhausted",
 			PublicMessage: "Wallet history synchronization could not be completed.",
 			Retryable:     false,
+			Diagnostic:    cause,
 		}
 		if err := w.store.Exhaust(ctx, job, exhausted); err != nil {
 			return err
 		}
-		return fmt.Errorf("history backfill exhausted its retry budget with code %s%s", exhausted.Code, failureDiagnostic(adapterErr))
+		return fmt.Errorf("history backfill exhausted its retry budget with code %s: %s", exhausted.Code, exhausted.Diagnostic)
 	}
 	if err := w.store.Fail(ctx, job, failure); err != nil {
 		return err

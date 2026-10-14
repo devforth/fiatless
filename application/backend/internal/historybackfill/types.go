@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -320,9 +321,11 @@ type SafeError struct {
 	Code          string
 	PublicMessage string
 	Retryable     bool
-	Cause         error
-	// Diagnostic may reach the task log, so it is built from structured facts, never error text:
-	// a database error can echo its connection string.
+	// BackPressure: the provider could not answer yet, so the retry spends no attempt.
+	BackPressure bool
+	Cause        error
+	// Diagnostic reaches the task log and the job's last_error, so it is built from structured facts, never
+	// error text: a database error can echo its connection string.
 	Diagnostic string
 }
 
@@ -359,11 +362,17 @@ func normalizeFailure(err error) SafeError {
 	var safe *SafeError
 	if errors.As(err, &safe) && safe != nil && safeCodePattern.MatchString(safe.Code) &&
 		strings.TrimSpace(safe.PublicMessage) != "" && len(safe.PublicMessage) <= 500 {
-		return SafeError{
+		normalized := SafeError{
 			Code:          safe.Code,
 			PublicMessage: strings.TrimSpace(safe.PublicMessage),
 			Retryable:     safe.Retryable,
+			BackPressure:  safe.Retryable && safe.BackPressure,
 		}
+		// Stored as text: a value Postgres refuses (invalid UTF-8, NUL) would leave the outcome unrecorded.
+		if utf8.ValidString(safe.Diagnostic) && !strings.ContainsRune(safe.Diagnostic, 0) && len(safe.Diagnostic) <= 1000 {
+			normalized.Diagnostic = strings.TrimSpace(safe.Diagnostic)
+		}
+		return normalized
 	}
 	return SafeError{
 		Code:          "history_backfill_unavailable",
@@ -373,5 +382,8 @@ func normalizeFailure(err error) SafeError {
 }
 
 func internalFailureText(failure SafeError) string {
+	if failure.Diagnostic != "" {
+		return "history backfill failed with code " + failure.Code + ": " + failure.Diagnostic
+	}
 	return "history backfill failed with code " + failure.Code
 }

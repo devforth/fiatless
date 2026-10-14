@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/status"
 
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/provisioning"
@@ -133,6 +134,9 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 			return false, err
 		}
 	}
+	if err := tronscanTransportGate(c.cfg.Mode, c.tronscanBaseURL()); err != nil {
+		return false, err
+	}
 
 	grpcClient, err := tron_grpc.NewTronClient(c.nodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
 	if err != nil {
@@ -204,6 +208,12 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		if errors.Is(err, tronruntime.ErrNetworkMismatch) {
 			return fmt.Errorf("the node at TRON_NODE_ADDRESS is on another network: %w; point TRON_NODE_ADDRESS at "+
 				"a Tron %s node and restart", err, strings.ToLower(string(c.network())))
+		}
+		// Every gRPC error here is that node's, its genesis read first.
+		if _, fromNode := status.FromError(err); fromNode {
+			return fmt.Errorf("the node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS) could not be read: %w; check that "+
+				"TRON_NODE_ADDRESS reaches a Tron %s node and that TRON_NODE_TLS, now %t, matches whether it speaks TLS, "+
+				"then restart", withoutUserInfo(err, c.nodeAddress()), strings.ToLower(string(c.network())), c.cfg.NodeTLS)
 		}
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
 	}
@@ -681,6 +691,30 @@ func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey str
 		"mainnet Tron endpoint %q requires TRON_NODE_TLS=true: signed transactions "+
 			"would otherwise be broadcast over plaintext gRPC to a public host",
 		address)
+}
+
+// The EVM node rule: Tronscan receives TRONSCAN_API_KEY with every request. Names the setting, never the URL.
+func tronscanTransportGate(mode config.Mode, raw string) error {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if mode != config.ModeMainnet || (err == nil && parsed.Host != "" &&
+		(parsed.Scheme == "https" || (parsed.Scheme == "http" && !publicEndpoint(parsed.Host)))) {
+		return nil
+	}
+	return errors.New("mainnet TRONSCAN_BASE_URL must be an https:// URL: plain http is allowed only to a literal " +
+		"loopback or private address, since over a public network it would carry TRONSCAN_API_KEY in the clear and " +
+		"let any hop hide a wallet's history; set Tronscan's https:// URL and restart")
+}
+
+// A gRPC error quotes its target, user info included; an address without any keeps the error chain.
+func withoutUserInfo(err error, address string) error {
+	at := strings.LastIndex(address, "@")
+	if at < 0 {
+		return err
+	}
+	if userInfo := address[strings.LastIndex(address[:at], "/")+1 : at]; userInfo != "" {
+		return errors.New(strings.ReplaceAll(err.Error(), userInfo, "<user info>"))
+	}
+	return err
 }
 
 // Literal classification: DNS never decides, so a wrong guess only ever asks for TLS.

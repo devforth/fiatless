@@ -28,14 +28,15 @@ func NewTronscanDiscovery(client TronscanClient, unavailable string) (*TronscanD
 	return &TronscanDiscovery{client: client, unavailable: unavailable}, nil
 }
 
-// Classified as FetchPage would, so only Tronscan's own failures carry its name; a node's never do.
+// Only Tronscan's own failures carry its name; a node's never do. While our context lives every failure is
+// Tronscan's, its client's timeout included: back-pressure, so an outage spends none of a wallet's attempts.
 func (d *TronscanDiscovery) failed(ctx context.Context, err error) error {
-	err = historybackfill.Classify(ctx, "history_tron", err, sentinels...)
-	var safe *historybackfill.SafeError
-	if errors.As(err, &safe) && safe.Code == "history_tron_provider_unavailable" {
-		safe.Diagnostic = d.unavailable
+	if ctx.Err() != nil {
+		return historybackfill.Classify(ctx, "history_tron", err, sentinels...)
 	}
-	return err
+	failure := historybackfill.BackPressure("history_tron_provider_unavailable", err)
+	failure.Diagnostic = d.unavailable
+	return failure
 }
 
 // Unbounded timestamp window: two blocks can share a millisecond, so the boundary is applied on block number.

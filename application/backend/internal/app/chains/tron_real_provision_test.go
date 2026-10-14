@@ -107,6 +107,52 @@ func startTronNode(t *testing.T, reference string, noConstantCalls bool, options
 	return listener.Addr().String()
 }
 
+// A node Provision cannot read is named by its settings, the TLS choice with them, and never by an address's user info.
+func TestAnUnreadableTronNodeIsNamedByItsSettings(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	node := startTronCompositionNode(t, tronruntime.NileReference)
+	for name, scenario := range map[string]struct {
+		overrides map[string]string
+		want      string
+	}{
+		"TLS asked of a node that speaks none": {map[string]string{"TRON_NODE_TLS": "true"}, "TRON_NODE_TLS, now true,"},
+		"an address carrying user info": {
+			map[string]string{"TRON_NODE_ADDRESS": "node-user:node-secret@" + node}, "<user info>@127.0.0.1",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chain := loadTronChain(t, db, node, scenario.overrides, config.ModeTestnet)
+			t.Cleanup(func() { _ = chain.Close() })
+			err := chain.Provision(context.Background())
+			const named = "the node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS) could not be read: read Tron genesis block: "
+			if err == nil || !strings.HasPrefix(err.Error(), named) || !strings.Contains(err.Error(), scenario.want) ||
+				!strings.Contains(err.Error(), "Tron nile node") || strings.Contains(err.Error(), "node-secret") {
+				t.Fatalf("Provision = %v, want it to start %q, name %q and the network, and quote no user info",
+					err, named, scenario.want)
+			}
+		})
+	}
+}
+
+func TestOnlyTheUserInfoOfAnAddressIsCut(t *testing.T) {
+	quoted := errors.New(`invalid target address user:secret@127.0.0.1:1, error info: address user:secret@127.0.0.1:1:443`)
+	for address, want := range map[string]string{
+		"user:secret@127.0.0.1:1": `invalid target address <user info>@127.0.0.1:1, error info: address ` +
+			`<user info>@127.0.0.1:1:443`,
+		"passthrough:///user:secret@127.0.0.1:1": `invalid target address <user info>@127.0.0.1:1, error info: ` +
+			`address <user info>@127.0.0.1:1:443`,
+		"@127.0.0.1:1": quoted.Error(),
+	} {
+		if got := withoutUserInfo(quoted, address).Error(); got != want {
+			t.Fatalf("for %q the error reads %q, want %q", address, got, want)
+		}
+	}
+	if !errors.Is(withoutUserInfo(quoted, "127.0.0.1:1"), quoted) {
+		t.Fatal("an address with no user info lost the error chain a caller reads the gRPC status from")
+	}
+}
+
 // Wherever the node stops answering, Provision ends at one read's bound, so startup leaves Tron out instead of waiting.
 func TestTronProvisionOnANodeThatStopsAnsweringEndsAtTheReadBound(t *testing.T) {
 	bound := scan.ProvisionReadTimeout

@@ -495,7 +495,11 @@ func (s *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay 
 		return err
 	}
 	failure = normalizeFailure(&failure)
-	if !failure.Retryable || delay <= 0 || job.AttemptCount+1 >= job.MaxAttempts {
+	spent := 1
+	if failure.BackPressure {
+		spent = 0
+	}
+	if !failure.Retryable || delay <= 0 || job.AttemptCount+spent >= job.MaxAttempts {
 		return errors.New("history retry requires a retryable failure with budget remaining")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -506,13 +510,13 @@ func (s *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay 
 		nextAttempt := historyTime(now.Add(delay))
 		result := tx.Exec(`
 			UPDATE history_backfill_jobs
-			SET status = 'retry', attempt_count = attempt_count + 1,
+			SET status = 'retry', attempt_count = attempt_count + ?,
 				next_attempt_at = ?, lease_owner = NULL,
 				lease_acquired_at = NULL, lease_expires_at = NULL,
 				last_error = ?, last_error_at = ?, updated_at = ?
 			WHERE id = ? AND status = 'running' AND lease_owner = ?
 			  AND lease_acquired_at = ? AND lease_expires_at > clock_timestamp()
-		`, nextAttempt, internalFailureText(failure), now, now,
+		`, spent, nextAttempt, internalFailureText(failure), now, now,
 			job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
 		if result.Error != nil {
 			return fmt.Errorf("retry history backfill job: %w", result.Error)
@@ -520,8 +524,9 @@ func (s *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay 
 		if result.RowsAffected != 1 {
 			return ErrLeaseLost
 		}
+		// One per delivery: a failure count repeats after a committed page resets it, and its key would collide.
 		return appendHistoryEvent(tx, job, "wallet.history_sync.retry_scheduled",
-			fmt.Sprintf("failure:%d", job.AttemptCount+1), "running", now,
+			fmt.Sprintf("delivery:%d", job.DeliveryCount), "running", now,
 			map[string]any{"code": failure.Code})
 	})
 }

@@ -711,6 +711,93 @@ func TestAdapterFailureTransitionsAndRedaction(t *testing.T) {
 	}
 }
 
+// Back-pressure is retried even with one attempt left, spends none, and waits by the job's deliveries.
+func TestBackPressureSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	waiting := BackPressure("indexer_unavailable", errors.New("super-secret provider token"))
+	waiting.Diagnostic = "the indexer at INDEXER_URL failed"
+	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) { return Page{}, waiting }}
+	config := testConfig()
+	config.RetryBaseDelay, config.RetryMaximumDelay = time.Second, time.Minute
+	worker := newTestWorker(t, store, config, adapter)
+	job := claimedJob(worker.Owner(), key)
+	job.AttemptCount, job.DeliveryCount = job.MaxAttempts-1, 4
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+	var persisted *SafeError
+	var waited time.Duration
+	store.retryFn = func(_ context.Context, _ Job, failure SafeError, delay time.Duration) error {
+		persisted, waited = &failure, delay
+		return nil
+	}
+	handled, err := worker.RunOnce(context.Background())
+	if !handled || err == nil || !strings.Contains(err.Error(), "spending no attempt") ||
+		!strings.Contains(err.Error(), waiting.Diagnostic) || strings.Contains(err.Error(), "super-secret") {
+		t.Fatalf("RunOnce = (%v, %v), want a retry naming its cause and spending no attempt", handled, err)
+	}
+	if calls := store.snapshotCalls(); calls[len(calls)-1] != "retry" {
+		t.Fatalf("calls %v, want back-pressure retried with one attempt left", calls)
+	}
+	if persisted == nil || !persisted.BackPressure || persisted.Diagnostic != waiting.Diagnostic || persisted.Cause != nil {
+		t.Fatalf("persisted %#v, want the redacted back-pressure failure with its diagnostic", persisted)
+	}
+	if waited != 8*time.Second {
+		t.Fatalf("waited %s, want 8s: the fourth delivery's doubling of the 1s base", waited)
+	}
+}
+
+// The spent budget names what spent its last attempt, so the operator sees the cause, not only the count.
+func TestAnExhaustedJobNamesItsLastAttemptsCause(t *testing.T) {
+	t.Parallel()
+	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
+	store := &fakeStore{}
+	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
+		return Page{}, &SafeError{Code: "indexer_rate_limited", PublicMessage: "Indexer is temporarily rate limited.",
+			Retryable: true, Diagnostic: "the indexer at INDEXER_URL refused"}
+	}}
+	worker := newTestWorker(t, store, testConfig(), adapter)
+	job := claimedJob(worker.Owner(), key)
+	job.AttemptCount = job.MaxAttempts - 1
+	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+	var persisted *SafeError
+	store.exhaustFn = func(_ context.Context, _ Job, failure SafeError) error {
+		persisted = &failure
+		return nil
+	}
+	_, err := worker.RunOnce(context.Background())
+	const cause = "its last attempt failed with code indexer_rate_limited: the indexer at INDEXER_URL refused"
+	if persisted == nil || persisted.Code != "history_backfill_attempts_exhausted" || persisted.Diagnostic != cause {
+		t.Fatalf("exhausted with %#v, want the diagnostic %q", persisted, cause)
+	}
+	if err == nil || !strings.Contains(err.Error(), cause) {
+		t.Fatalf("RunOnce error %v, want it to name %q", err, cause)
+	}
+}
+
+// The diagnostic is stored as text: what Postgres would refuse is dropped, never written.
+func TestADiagnosticIsKeptOnlyWhenItCanBeStored(t *testing.T) {
+	t.Parallel()
+	for diagnostic, kept := range map[string]bool{
+		"the indexer at INDEXER_URL failed": true,
+		"a NUL \x00 byte":                   false,
+		"invalid UTF-8 \xff":                false,
+		strings.Repeat("a", 1001):           false,
+	} {
+		failure := normalizeFailure(&SafeError{Code: "indexer_down", PublicMessage: "Down.", Retryable: true,
+			Diagnostic: diagnostic})
+		if (failure.Diagnostic == diagnostic) != kept || (!kept && failure.Diagnostic != "") {
+			t.Fatalf("diagnostic %q normalized to %q, want it kept: %v", diagnostic, failure.Diagnostic, kept)
+		}
+		if got := internalFailureText(failure); kept && got != "history backfill failed with code indexer_down: "+diagnostic {
+			t.Fatalf("last_error %q does not carry the diagnostic", got)
+		}
+	}
+	if normalizeFailure(&SafeError{Code: "indexer_down", PublicMessage: "Down.", BackPressure: true}).BackPressure {
+		t.Fatal("a permanent failure was kept as back-pressure, so it would retry forever")
+	}
+}
+
 func TestUnknownAdapterErrorUsesBoundedSafeFailure(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")

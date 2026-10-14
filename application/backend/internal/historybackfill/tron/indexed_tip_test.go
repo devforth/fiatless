@@ -152,7 +152,7 @@ func TestAWalletWithAFloorDoesNotWaitForTronscansTip(t *testing.T) {
 	}
 }
 
-// The treasury has no floor: its walk retries while Tronscan is behind H, then imports what it missed.
+// The treasury has no floor: its walk waits, spending no attempt, while Tronscan is behind H, then imports what it missed.
 func TestTheTreasuryWalkWaitsForTronscanToIndexItsBoundary(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -183,15 +183,18 @@ func TestTheTreasuryWalkWaitsForTronscanToIndexItsBoundary(t *testing.T) {
 		t.Fatalf("first attempt: %v, want a retry scheduled for history_tron_index_behind_boundary", err)
 	}
 	var job struct {
-		Status   string `gorm:"column:status"`
-		Attempts int    `gorm:"column:attempt_count"`
+		Status    string `gorm:"column:status"`
+		Attempts  int    `gorm:"column:attempt_count"`
+		LastError string `gorm:"column:last_error"`
 	}
-	if err := db.Raw(`SELECT status, attempt_count FROM history_backfill_jobs WHERE wallet_id = ?`, walletID).
-		Scan(&job).Error; err != nil {
+	if err := db.Raw(`SELECT status, attempt_count, last_error FROM history_backfill_jobs WHERE wallet_id = ?`,
+		walletID).Scan(&job).Error; err != nil {
 		t.Fatalf("read the treasury's history job: %v", err)
 	}
-	if job.Status != "retry" || job.Attempts != 1 || len(blocks.requested) != 0 {
-		t.Fatalf("job %+v after reading blocks %v, want one retry and nothing read", job, blocks.requested)
+	if job.Status != "retry" || job.Attempts != 0 || len(blocks.requested) != 0 ||
+		!strings.Contains(job.LastError, "Tronscan at TRONSCAN_BASE_URL has indexed through block 999, below the block 1000") {
+		t.Fatalf("job %+v after reading blocks %v, want a retry that spent no attempt, read nothing and names the setting",
+			job, blocks.requested)
 	}
 
 	caughtUp := int64(1000)

@@ -269,11 +269,16 @@ func (a *Adapter) verifyIndexedThrough(ctx context.Context, boundary int64) erro
 		return err
 	}
 	if tip < boundary {
-		return historybackfill.RetryableFailure("history_tron_index_behind_boundary",
+		// Tronscan catching up is an outage too: the wait spends no attempt.
+		failure := historybackfill.BackPressure("history_tron_index_behind_boundary",
 			fmt.Errorf(
 				"Tronscan has indexed through block %d but this job's frozen boundary is %d, "+
 					"so a short page cannot mean this address has no more history",
 				tip, boundary))
+		failure.Diagnostic = fmt.Sprintf("Tronscan at TRONSCAN_BASE_URL has indexed through block %d, below the "+
+			"block %d this wallet's history stops at; it waits for Tronscan, or for TRONSCAN_BASE_URL to name this "+
+			"network's Tronscan", tip, boundary)
+		return failure
 	}
 	return nil
 }

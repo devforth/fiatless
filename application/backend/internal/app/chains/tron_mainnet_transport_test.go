@@ -14,6 +14,8 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
+
+	"github.com/sethvargo/go-envconfig"
 )
 
 func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
@@ -71,6 +73,53 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 			config.ModeMainnet, remote, false, "",
 		); err == nil {
 			t.Fatalf("a mainnet plaintext endpoint at %s was accepted", remote)
+		}
+	}
+}
+
+// The EVM node rule for Tronscan, which receives TRONSCAN_API_KEY with every request.
+func TestMainnetTronscanMustBeHTTPSUnlessLocal(t *testing.T) {
+	for _, admitted := range []string{
+		"https://apilist.tronscanapi.com", "https://tronscan.internal:8443/base",
+		"http://127.0.0.1:9000", "http://localhost:9000", "http://10.0.3.9", "http://[::1]:9000",
+	} {
+		if err := tronscanTransportGate(config.ModeMainnet, admitted); err != nil {
+			t.Fatalf("mainnet refused TRONSCAN_BASE_URL=%s: %v", admitted, err)
+		}
+	}
+	for _, refused := range []string{
+		"http://apilist.tronscanapi.com", "http://203.0.113.7:9000", "http://tronscan.internal",
+		"apilist.tronscanapi.com", "ftp://127.0.0.1/", "https://",
+	} {
+		err := tronscanTransportGate(config.ModeMainnet, refused)
+		if err == nil || !strings.Contains(err.Error(), "mainnet TRONSCAN_BASE_URL must be an https:// URL") {
+			t.Fatalf("mainnet TRONSCAN_BASE_URL=%s gave %v, want a refusal naming the setting", refused, err)
+		}
+	}
+	if err := tronscanTransportGate(config.ModeTestnet, "http://nileapi.tronscan.org"); err != nil {
+		t.Fatalf("testnet refused a plain http Tronscan: %v", err)
+	}
+}
+
+// Before any dial, mainnet leaves Tron out for it, naming the setting and never the URL or key.
+func TestMainnetTronIsLeftOutForAPlainHTTPTronscan(t *testing.T) {
+	chain := &tronChain{}
+	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
+		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
+			"TRON_WALLET_MNEMONIC": mainnetTestMnemonic, "TRON_NODE_TLS": "true",
+			"TRONSCAN_BASE_URL": "http://key-in-host.example/secret-path", "TRONSCAN_API_KEY": "key-secret",
+		}),
+	}); err != nil {
+		t.Fatalf("process Tron configuration: %v", err)
+	}
+	enabled, err := chain.Init(Deps{Context: context.Background(), Mode: config.ModeMainnet})
+	if enabled || err == nil || !strings.Contains(err.Error(), "TRONSCAN_BASE_URL") || chain.grpcClient != nil {
+		t.Fatalf("Init = (%v, %v), dialed %v: want Tron left out before any dial, naming TRONSCAN_BASE_URL",
+			enabled, err, chain.grpcClient != nil)
+	}
+	for _, private := range []string{"key-in-host", "secret-path", "key-secret"} {
+		if strings.Contains(err.Error(), private) {
+			t.Fatalf("the refusal quotes %q: %v", private, err)
 		}
 	}
 }
