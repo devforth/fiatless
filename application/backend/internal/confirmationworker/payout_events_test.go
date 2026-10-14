@@ -127,6 +127,44 @@ func TestAFailedPayoutExecutionMovesNoPrincipalInItsConfirmation(t *testing.T) {
 	}
 }
 
+// Each late change of the amounts alone repeats the confirmation once, saying what getTransaction says then.
+func TestAConfirmationRepeatsEachTimeItsAmountsChange(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	confirmThroughTheLateClaim(t, fixture)
+	want := [][]map[string]string{getTransactionAmounts(t, fixture)}
+	for _, amount := range []string{"2.5", "1.5"} {
+		seedLinkedPayout(t, fixture, amount)
+		announceAgain(t, fixture)
+		want = append(want, getTransactionAmounts(t, fixture))
+	}
+	announceAgain(t, fixture)
+
+	var payloads []string
+	if err := fixture.db.Raw(`
+		SELECT COALESCE(payload->'amounts', '[]')::text FROM outbox_events
+		 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed' ORDER BY occurred_at, id`,
+		fixture.transactionID.String()).Scan(&payloads).Error; err != nil {
+		t.Fatal(err)
+	}
+	var got [][]map[string]string
+	for _, payload := range payloads {
+		var amounts []map[string]string
+		if err := json.Unmarshal([]byte(payload), &amounts); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, amounts)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("transaction.confirmed amounts %v, want %v", got, want)
+	}
+	events := transactionEvents(t, fixture, "transaction.confirmed")
+	for _, event := range events[1:] {
+		if event.Generation != events[0].Generation || !reflect.DeepEqual(event.Wallets, events[0].Wallets) {
+			t.Fatalf("premise: the confirmations %+v differ in more than their amounts", events)
+		}
+	}
+}
+
 // Nothing writes a cancelled payout, so the lifecycle guard admits none and no event can announce one.
 func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)

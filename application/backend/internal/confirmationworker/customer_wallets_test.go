@@ -185,6 +185,11 @@ func TestARevertRepeatsOnlyTheConfirmationItUndoes(t *testing.T) {
 	if got, want := lists("transaction.reverted"), []string{confirmed[0], "null"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("transaction.reverted wallets = %q, want the confirmation's list, then none", got)
 	}
+	stated := transactionEvents(t, fixture, "transaction.confirmed")[0].Amounts
+	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 2 || len(stated) == 0 ||
+		!reflect.DeepEqual(reverted[0].Amounts, stated) || reverted[1].Amounts != nil {
+		t.Fatalf("transaction.reverted = %+v, want the confirmation's amounts %v, then none", reverted, stated)
+	}
 }
 
 // A payout to an outside address moved nothing at a customer address, so neither read names one.
@@ -494,6 +499,7 @@ type deliveredEvent struct {
 	Generation int64
 	OccurredAt time.Time
 	Wallets    []statusOutboxWallet
+	Amounts    []map[string]string
 }
 
 // The transaction's events of eventType, or of every type when it is empty, oldest first.
@@ -515,12 +521,13 @@ func transactionEvents(t *testing.T, fixture lateLinkFixture, eventType string) 
 		var payload struct {
 			Generation int64                `json:"canonicality_generation"`
 			Wallets    []statusOutboxWallet `json:"wallets"`
+			Amounts    []map[string]string  `json:"amounts"`
 		}
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
 			t.Fatal(err)
 		}
-		events = append(events, deliveredEvent{
-			Type: row.EventType, Generation: payload.Generation, OccurredAt: row.OccurredAt, Wallets: payload.Wallets})
+		events = append(events, deliveredEvent{Type: row.EventType, Generation: payload.Generation,
+			OccurredAt: row.OccurredAt, Wallets: payload.Wallets, Amounts: payload.Amounts})
 	}
 	return events
 }
@@ -651,9 +658,41 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 	}
 
 	revertThroughTheScanner(t, fixture)
+	// The two confirmations differ, so only the newest one's amounts pass.
 	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
-		!reflect.DeepEqual(reverted[0].Wallets, rest) {
-		t.Fatalf("transaction.reverted = %+v, want one naming %+v", reverted, rest)
+		!reflect.DeepEqual(reverted[0].Wallets, rest) || reflect.DeepEqual(confirmed[0].Amounts, confirmed[1].Amounts) ||
+		!reflect.DeepEqual(reverted[0].Amounts, confirmed[1].Amounts) {
+		t.Fatalf("transaction.reverted = %+v, want one naming %+v and stating the newest confirmation's amounts %v",
+			reverted, rest, confirmed[1].Amounts)
+	}
+}
+
+// An older writer spelled the generation as a JSON string; such a confirmation still counts as its generation's.
+func TestAConfirmationWithAStringGenerationStillCounts(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	confirmThroughTheLateClaim(t, fixture)
+	first := restWallets(getTransactionRecord(t, fixture))
+	// "fixture" keeps the catalog check off the hand-made row.
+	testutil.WithTriggersDisabled(t, fixture.db, "outbox_events", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE outbox_events
+			   SET payload = jsonb_set(payload, '{canonicality_generation}',
+			                           to_jsonb(payload->>'canonicality_generation')) || '{"fixture": true}'
+			 WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'`, fixture.transactionID.String())
+	})
+	announceAgain(t, fixture)
+	var confirmations int64
+	if err := fixture.db.Raw(`SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = ?`,
+		fixture.transactionID.String(), "transaction.confirmed").Scan(&confirmations).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 || confirmations != 1 {
+		t.Fatalf("%d transaction.confirmed after an unchanged pass, want the one naming %+v", confirmations, first)
+	}
+	revertThroughTheScanner(t, fixture)
+	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
+		!reflect.DeepEqual(reverted[0].Wallets, first) {
+		t.Fatalf("transaction.reverted = %+v, want one naming %+v", reverted, first)
 	}
 }
 

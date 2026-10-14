@@ -43,6 +43,8 @@ type drainWorld struct {
 	hooks map[string]func()
 	// The token's answer to every transfer it is asked to simulate, as under its issuer's blacklist or pause.
 	tokenRefusal error
+	// The next sends it takes whose answer is lost, as a timeout leaves them.
+	lostAnswers int
 }
 
 const (
@@ -338,6 +340,10 @@ func (w *drainWorld) SendRawTransaction(_ context.Context, wire []byte) (common.
 	w.sent = append(w.sent, &transaction)
 	block := w.head + 1
 	w.inbox[block] = append(w.inbox[block], &transaction)
+	if w.lostAnswers > 0 {
+		w.lostAnswers--
+		return common.Hash{}, context.DeadlineExceeded
+	}
 	return transaction.Hash(), nil
 }
 

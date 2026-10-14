@@ -941,8 +941,9 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			 WHERE withdrawal.chain_transaction_id IN ?
 			   AND withdrawal.status <> 'failed'
 			   AND chain_tx.state <> 'reverted'
-			   -- A transaction that failed on chain moved no principal, as transaction.confirmed says.
-			   AND chain_tx.succeeded IS NOT FALSE
+			   -- By the schema's outcome, one that failed or moved nothing paid no principal, as transaction.confirmed says.
+			   AND COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, chain_tx.id), chain_tx.succeeded)
+			       IS NOT FALSE
 		)`
 	arguments := []any{transactionIDs, transactionIDs, transactionIDs, transactionIDs}
 	var rows []ExternalTransactionAmountRecord

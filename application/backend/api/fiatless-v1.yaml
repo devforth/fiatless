@@ -2346,9 +2346,12 @@ components:
             ledger behind `listBalances`.
 
             A payment shows its amount from detection on. The network fee is
-            not included; see `fee`. A reverted transaction, or a failed payout
-            whose amount was released, adds nothing. Empty when nothing your
-            install owns moved.
+            not included (see `fee`), except on Bitcoin, where a sweep's
+            amounts include the fee its inputs paid. A reverted transaction,
+            or a failed payout whose amount was released, adds nothing, and a
+            payout whose transaction failed or moved none of its asset adds
+            nothing, at the latest from the moment its transaction confirms.
+            Empty when nothing your install owns moved.
           items:
             $ref: '#/components/schemas/TransactionAmount'
         wallets:

@@ -1185,7 +1185,10 @@ raises a `failed_payout_landed` treasury incident instead of skipping the
 payout's own hash (`amount` is the principal, negative); nothing else moves.
 Where no treasury wallet row can name the incident, it logs "a failed EVM
 payout's own transaction confirmed and no treasury wallet row names its
-incident" with the payout instead.
+incident" with the payout instead. If it paid one of the install's own customer
+addresses, its transaction's `transaction.confirmed` carries that address's
+credit alone, as `getTransaction` does, and waits, with this incident, until
+the payout has failed.
 
 ```sql
 SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id,

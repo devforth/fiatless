@@ -2,37 +2,32 @@ package confirmationworker
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	"fiatless/internal/tronoutbound"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Off EVM a payout's lane links it as it settles, after its transaction confirmed, and the docs send such a payout's
 // followers to its withdrawal.* events: the confirming step leaves a Tron payout to its lane and announces nothing.
 func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 	fixture := seedTronNetwork(t)
-	execution, err := fixture.store.Claim(context.Background(), "tron-worker",
-		[]uuid.UUID{fixture.blockchainID}, time.Minute)
-	if err != nil || execution == nil {
-		t.Fatalf("claim the Tron withdrawal: %v", err)
-	}
-	prepared, err := fixture.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, fixture.signer, tronSigningRequest(time.Minute))
-	if err != nil {
-		t.Fatalf("sign the Tron withdrawal: %v", err)
-	}
-	if _, err := fixture.store.Broadcast(context.Background(), prepared,
-		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
-			return tronoutbound.SendAccepted, "node-1", nil
-		}); err != nil {
-		t.Fatalf("broadcast the Tron withdrawal: %v", err)
-	}
-	transactionID := landTronPayoutPastTheCount(t, fixture, prepared.TxHash)
+	landTronPayout(t, &fixture, false)
+	transactionID := fixture.transactionID
+	// Another transaction's announcement is no reason to announce this one.
+	mustExec(t, fixture.db, `
+		INSERT INTO outbox_events (
+			id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, available_at, created_at)
+		VALUES (gen_random_uuid(), 'test:another transaction', 'transaction.confirmed', 'chain_transaction', ?, '{}',
+			clock_timestamp(), clock_timestamp(), clock_timestamp())`, uuid.NewString())
 
 	processor, err := NewProcessor(fixture.db, "tron-payout-confirmations")
 	if err != nil {
@@ -53,8 +48,9 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 			SELECT (SELECT state FROM chain_transactions WHERE id = ?) AS transaction,
 			       (SELECT status FROM withdrawals WHERE id = ?) AS payout,
 			       (SELECT count(*) FROM project_chain_transaction_roles WHERE chain_transaction_id = ?) AS roles,
-			       (SELECT count(*) FROM outbox_events WHERE aggregate_type = 'chain_transaction') AS events`,
-			transactionID, fixture.withdrawalID, transactionID).Scan(&state).Error; err != nil {
+			       (SELECT count(*) FROM outbox_events
+			         WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ?) AS events`,
+			transactionID, fixture.withdrawalID, transactionID, transactionID.String()).Scan(&state).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,10 +62,238 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 	if err := fixture.store.SettleNext(context.Background(), "tron-settler"); err != nil {
 		t.Fatalf("settle the Tron payout: %v", err)
 	}
-	read()
-	if state.Payout != "confirmed" || state.Events != 0 {
-		t.Fatalf("after its lane settled it: %+v, want it confirmed with no transaction event", state)
+	// Linked after its transaction confirmed, like an EVM payout whose send's answer was lost, yet not announced late.
+	err = processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream)
+	if !errors.Is(err, ErrNoTransaction) {
+		t.Fatalf("a pass after its lane settled it = %v, want ErrNoTransaction", err)
 	}
+	read()
+	if state.Payout != "confirmed" || state.Roles != 1 || state.Events != 0 {
+		t.Fatalf("after its lane settled it: %+v, want it confirmed and visible with no transaction event", state)
+	}
+}
+
+// A Tron payout to one of the install's own customer addresses is linked as it settles, after its transaction
+// confirmed: the confirmation waits until then and says what getTransaction does, and the credit posts at once.
+func TestATronPayoutToACustomerAddressIsAnnouncedOnceItSettles(t *testing.T) {
+	fixture := seedTronNetwork(t)
+	walletID := landTronPayout(t, &fixture, true)
+	transactionID := fixture.transactionID
+
+	processor, err := NewProcessor(fixture.db, "tron-payout-confirmations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var amounts []string
+	announced := func() {
+		t.Helper()
+		if err := fixture.db.Raw(`
+			SELECT COALESCE(payload->'amounts', '[]')::text FROM outbox_events
+			 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? ORDER BY occurred_at, id`,
+			transactionID.String()).Scan(&amounts).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream); err != nil {
+		t.Fatalf("confirm the payout's transaction: %v", err)
+	}
+	announced()
+	var credits int64
+	if err := fixture.db.Raw(`
+		SELECT count(*) FROM project_asset_postings AS posting
+		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
+		 WHERE effect.wallet_id = ?`, walletID).Scan(&credits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(amounts) != 0 || credits != 1 {
+		t.Fatalf("at confirmation: events %v and %d credit postings, want none and the customer's credit", amounts, credits)
+	}
+	if err := fixture.store.SettleNext(context.Background(), "tron-settler"); err != nil {
+		t.Fatalf("settle the Tron payout: %v", err)
+	}
+	for _, want := range []error{nil, ErrNoTransaction} {
+		if err := processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream); !errors.Is(err, want) {
+			t.Fatalf("a pass after its lane settled it = %v, want %v", err, want)
+		}
+	}
+	announced()
+	store, err := repositories.NewSQLExternalAPIStore(fixture.db, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.GetTransaction(t.Context(), transactionID)
+	if err != nil {
+		t.Fatalf("getTransaction: %v", err)
+	}
+	if len(record.Amounts) != 1 || !record.Amounts[0].Amount.IsZero() || len(amounts) != 1 ||
+		amounts[0] != `[{"amount": "0", "asset_id": "`+fixture.assetID.String()+`"}]` {
+		t.Fatalf("transaction events %v and getTransaction %+v, want one transaction.confirmed and both at 0",
+			amounts, record.Amounts)
+	}
+}
+
+// A Tron payout's transaction a reorganisation reverts, while detected, once confirmed or once settled, and that is
+// included again. Nothing was announced, so the revert takes nothing back; once it confirms again and the payout has
+// settled, it is announced as getTransaction reports it, to an outside address too, and then nothing is left to claim.
+func TestARevertedTronPayoutTransactionIsAnnouncedAgainOnceSettled(t *testing.T) {
+	for _, variant := range []struct {
+		name                                string
+		customer, confirmFirst, settleFirst bool
+		paid                                string
+	}{
+		{"outside address, reorged while detected", false, false, false, "-2.5"},
+		{"outside address, reorged once confirmed", false, true, false, "-2.5"},
+		{"outside address, reorged once settled", false, true, true, "-2.5"},
+		{"customer address, reorged while detected", true, false, false, "0"},
+		{"customer address, reorged once confirmed", true, true, false, "0"},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			fixture := seedTronNetwork(t)
+			landTronPayout(t, &fixture, variant.customer)
+			processor, err := NewProcessor(fixture.db, "tron-payout-confirmations")
+			if err != nil {
+				t.Fatal(err)
+			}
+			drain := func() {
+				t.Helper()
+				for range 8 {
+					err := processor.ProcessNext(context.Background(), fixture.blockchainID, lateLinkStream)
+					if errors.Is(err, ErrNoTransaction) {
+						return
+					}
+					if err != nil {
+						t.Fatalf("confirm: %v", err)
+					}
+				}
+				t.Fatal("the confirmation worker never ran out of work")
+			}
+			settle := func() {
+				t.Helper()
+				if err := fixture.store.SettleNext(context.Background(), "tron-settler"); err != nil {
+					t.Fatalf("settle the Tron payout: %v", err)
+				}
+				drain()
+			}
+			if variant.confirmFirst {
+				drain()
+			}
+			if variant.settleFirst {
+				settle()
+			}
+			projectCanonicalOrphan(t, fixture.db, fixture.transactionID, "tron-reorg")
+			reincludeTron(t, fixture.db, fixture.transactionID)
+			drain()
+			if !variant.settleFirst {
+				settle()
+			}
+
+			read := lateLinkFixture{db: fixture.db, transactionID: fixture.transactionID}
+			reported := getTransactionAmounts(t, read)
+			var state struct {
+				Payout     string `gorm:"column:payout"`
+				Generation int64  `gorm:"column:generation"`
+			}
+			if err := fixture.db.Raw(`
+				SELECT (SELECT status FROM withdrawals WHERE id = ?) AS payout,
+				       (SELECT canonicality_generation FROM chain_transactions WHERE id = ?) AS generation`,
+				fixture.withdrawalID, fixture.transactionID).Scan(&state).Error; err != nil {
+				t.Fatal(err)
+			}
+			paid := []map[string]string{{"asset_id": fixture.assetID.String(), "amount": variant.paid}}
+			if state.Payout != "confirmed" || !reflect.DeepEqual(reported, paid) {
+				t.Fatalf("premise: the payout is %s and getTransaction %v, want confirmed and %v", state.Payout, reported, paid)
+			}
+			events := transactionEvents(t, read, "")
+			if len(events) != 2 || events[0].Type != "transaction.reverted" || events[0].Amounts != nil ||
+				events[0].Wallets != nil {
+				t.Fatalf("events %+v, want a revert that takes nothing back, then a confirmation", events)
+			}
+			if last := events[1]; last.Type != "transaction.confirmed" || last.Generation != state.Generation ||
+				!reflect.DeepEqual(last.Amounts, reported) {
+				t.Fatalf("the last event %+v, want a transaction.confirmed of generation %d carrying %v",
+					last, state.Generation, reported)
+			}
+			ends := testutil.MerchantEndStates(t, fixture.db, "chain_transaction", fixture.transactionID.String())
+			if !reflect.DeepEqual(ends, []string{"transaction.confirmed/confirmed"}) {
+				t.Fatalf("a merchant ends at %v", ends)
+			}
+		})
+	}
+}
+
+// A broadcast Tron payout whose transaction the scanner holds past its count; to a customer address, its credit is
+// attributed and the transaction a deposit, as the canonical writer stores them. Returns the customer's wallet.
+func landTronPayout(t *testing.T, fixture *tronReorgFixture, customer bool) uuid.UUID {
+	t.Helper()
+	var walletID uuid.UUID
+	var destination string
+	if customer {
+		if err := fixture.db.Raw(`SELECT destination_address FROM withdrawals WHERE id = ?`, fixture.withdrawalID).
+			Scan(&destination).Error; err != nil {
+			t.Fatal(err)
+		}
+		metaID := uuid.New()
+		walletID = uuid.New()
+		mustExec(t, fixture.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
+			metaID, fixture.signer.Address(), fixture.blockchainID)
+		mustExec(t, fixture.db, `
+			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0', now(), now()), (?, ?, ?, 1, 'm/44''/195''/0''/0/1', now(), now())`,
+			uuid.New(), fixture.signer.Address(), metaID, walletID, destination, metaID)
+		mustExec(t, fixture.db, `
+			INSERT INTO deposit_wallets (
+				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
+				address, status, next_attempt_at, completed_at, requested_by
+			) VALUES (?, ?, ?, 'own-customer', 'tron_base58check', 'tron_base58check', ?, 'active', NULL, now(), 'tron-test')`,
+			uuid.New(), fixture.blockchainID, walletID, destination)
+	}
+	execution, err := fixture.store.Claim(context.Background(), "tron-worker",
+		[]uuid.UUID{fixture.blockchainID}, time.Minute)
+	if err != nil || execution == nil {
+		t.Fatalf("claim the Tron withdrawal: %v", err)
+	}
+	prepared, err := fixture.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, fixture.signer, tronSigningRequest(time.Minute))
+	if err != nil {
+		t.Fatalf("sign the Tron withdrawal: %v", err)
+	}
+	if _, err := fixture.store.Broadcast(context.Background(), prepared,
+		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
+			return tronoutbound.SendAccepted, "node-1", nil
+		}); err != nil {
+		t.Fatalf("broadcast the Tron withdrawal: %v", err)
+	}
+	fixture.transactionID, fixture.txHash = landTronPayoutPastTheCount(t, *fixture, prepared.TxHash), prepared.TxHash
+	if customer {
+		mustExec(t, fixture.db, `
+			UPDATE chain_effects SET wallet_id = ?
+			 WHERE address = ? AND amount > 0
+			   AND event_id IN (SELECT id FROM chain_events WHERE chain_transaction_id = ?)`,
+			walletID, destination, fixture.transactionID)
+		mustExec(t, fixture.db, `
+			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			VALUES (?, ?, 'deposit', now())`, fixture.transactionID, fixture.blockchainID)
+	}
+	return walletID
+}
+
+// As the scanner sees a reverted transaction again: canonical in the same block, not yet confirmed.
+func reincludeTron(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
+	t.Helper()
+	mustExec(t, db, `
+		UPDATE chain_events SET status = 'canonical', finality = 'provisional', updated_at = clock_timestamp()
+		 WHERE chain_transaction_id = ?`, transactionID)
+	mustExec(t, db, `
+		UPDATE chain_transactions AS transaction
+		   SET state = 'detected', reverted_at = NULL, confirmed_at = NULL,
+		       inclusion_block_id = inclusion.block_id, inclusion_position = inclusion.block_position,
+		       inclusion_block_hash = inclusion.block_hash,
+		       current_confirmation_count = 0, remaining_confirmation_count = transaction.required_confirmation_count,
+		       progress_percent = 0, processed_position = NULL, confirmation_calculated_at = clock_timestamp(),
+		       scanner_stale = false, scanner_lag = 0, updated_at = clock_timestamp()
+		  FROM (SELECT block_id, block_position, block_hash FROM chain_events WHERE chain_transaction_id = ? LIMIT 1)
+		       AS inclusion
+		 WHERE transaction.id = ? AND transaction.state = 'reverted'`, transactionID, transactionID)
 }
 
 // The payout's transaction as the live scanner stores it, and the scanner already past its count.

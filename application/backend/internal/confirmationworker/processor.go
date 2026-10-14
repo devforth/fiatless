@@ -83,8 +83,8 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	}
 	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The treasury's claim last: reading its history cannot delay a late link or a late token admission.
-		transaction, err := claimTransaction(tx, skip,
-			lateLinkClaim(blockchainID), lateEventClaim(blockchainID), lateTreasuryClaim(blockchainID))
+		transaction, err := claimTransaction(tx, skip, lateLinkClaim(blockchainID), lateEventClaim(blockchainID),
+			latePayoutClaim(blockchainID), lateTreasuryClaim(blockchainID))
 		if err != nil {
 			return err
 		}
@@ -133,6 +133,41 @@ func lateEventClaim(blockchainID uuid.UUID) claim {
 		args: []any{blockchainID},
 	}
 }
+
+// Announces once a payout's transaction the confirming step held or could not see; it reads the announcement's own key.
+func latePayoutClaim(blockchainID uuid.UUID) claim {
+	return claim{
+		sql: fmt.Sprintf(claimSelect, `
+			state = 'confirmed' AND id IN (
+				SELECT landed.id
+				  FROM signed_transaction_intents AS intent
+				  JOIN chain_transactions AS landed
+				    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
+				  JOIN project_chain_transaction_roles AS role ON role.chain_transaction_id = landed.id
+				 WHERE intent.blockchain_id = ?
+				   -- On Tron a transaction a deposit made the install's own, or one it announced already: a revert.
+				   AND (intent.protocol = 'evm' OR (intent.protocol = 'tron' AND (role.role <> 'withdrawal' OR EXISTS (
+				        SELECT 1 FROM outbox_events AS told
+				         WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = landed.id::text))))
+			) AND NOT EXISTS (
+				SELECT 1 FROM outbox_events AS announced
+				 WHERE announced.deduplication_key = 'chain-transaction:' || chain_transactions.id::text ||
+				       ':confirmed:' || chain_transactions.inclusion_block_hash ||
+				       ':canonicality-generation:' || chain_transactions.canonicality_generation::text
+			) AND NOT `+fmt.Sprintf(payoutHold, "chain_transactions")),
+		args: []any{blockchainID, blockchainID},
+	}
+}
+
+// An unadopted payout, or one settling a short or unclear transfer, holds its transaction's (%[1]s) confirmation.
+const payoutHold = `EXISTS (
+	SELECT 1 FROM signed_transaction_intents AS intent
+	  JOIN withdrawals AS withdrawal
+	    ON withdrawal.id = intent.withdrawal_id AND withdrawal.blockchain_id = intent.blockchain_id
+	 WHERE intent.blockchain_id = %[1]s.blockchain_id AND intent.tx_hash = %[1]s.tx_hash
+	   AND intent.protocol IN ('evm', 'tron')
+	   AND (withdrawal.status IN ('queued', 'signing', 'broadcast') OR (withdrawal.status = 'confirming' AND
+	        public.withdrawal_transfer_movement(withdrawal.id, %[1]s.id) IN ('short', 'unclear'))))`
 
 func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	result := tx.Model(&models.ChainEvent{}).
@@ -450,7 +485,7 @@ func ownedTransactionAmounts(
 	for range strings.Count(inner, "?") + 1 {
 		arguments = append(arguments, transactionID)
 	}
-	// The payout arm is getTransaction's, less an execution that failed: it moved no principal.
+	// The payout arm is getTransaction's: by the schema's outcome, one that failed or moved nothing paid no principal.
 	query := fmt.Sprintf(`
 		SELECT movement.chain_asset_id, SUM(movement.amount)::text AS amount
 		  FROM (
@@ -466,7 +501,8 @@ func ownedTransactionAmounts(
 		        WHERE withdrawal.chain_transaction_id = ?
 		          AND withdrawal.status <> 'failed'
 		          AND chain_tx.state <> 'reverted'
-		          AND chain_tx.succeeded IS NOT FALSE
+		          AND COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, chain_tx.id), chain_tx.succeeded)
+		              IS NOT FALSE
 		       ) AS movement
 		 GROUP BY movement.chain_asset_id
 		 ORDER BY movement.chain_asset_id
@@ -645,7 +681,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 	if err := followUnrequestedArrivals(tx, transaction.ID); err != nil {
 		return err
 	}
-	// Announces the confirmation, or repeats it when a late link or late event changed what it announced.
+	// Announces the confirmation unless a payout holds it, or repeats it when a late link or late event changed it.
 	return p.appendStatusOutbox(
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
 }
@@ -798,9 +834,11 @@ func (p *Processor) appendStatusOutbox(
 	if err := tx.Raw(`
 		SELECT EXISTS (
 			SELECT 1 FROM project_chain_transactions
-			 WHERE chain_transaction_id = ?
-		)
-	`, transaction.ID).Scan(&visible).Error; err != nil {
+			 WHERE chain_transaction_id = landed.id
+		) AND (? <> 'confirmed' OR NOT `+fmt.Sprintf(payoutHold, "landed")+`)
+		  FROM chain_transactions AS landed
+		 WHERE landed.id = ?
+	`, string(status), transaction.ID).Scan(&visible).Error; err != nil {
 		return fmt.Errorf("load transaction visibility for outbox: %w", err)
 	}
 	if !visible {
@@ -817,30 +855,27 @@ func (p *Processor) appendStatusOutbox(
 	for key, value := range payloadCoordinate {
 		payload[key] = value
 	}
-	amounts, err := ownedTransactionAmounts(tx, transaction.ID)
+	wallets, moved, err := statusOutboxStatement(tx, transaction.ID, status)
 	if err != nil {
 		return err
 	}
-	if len(amounts) > 0 {
-		payload["amounts"] = amounts
-	}
-	wallets, err := statusOutboxWallets(tx, transaction.ID, status)
-	if err != nil {
-		return err
+	if moved != nil {
+		payload["amounts"] = moved
 	}
 	if wallets != nil {
 		payload["wallets"] = wallets
 	}
+	key := "chain-transaction:" + transaction.ID.String() + ":" + string(status) + ":" + scope
 	if status == models.ChainTransactionStateConfirmed {
-		repeat, announce, err := confirmationRepeat(tx, transaction.ID, payload["canonicality_generation"], wallets)
+		repeat, announce, err := confirmationRepeat(tx, key, transaction.ID, payload["canonicality_generation"], wallets, moved)
 		if err != nil || !announce {
 			return err
 		}
-		scope += repeat
+		key += repeat
 	}
 	payloadBytes, _ := json.Marshal(payload)
 	record := models.OutboxEvent{
-		ID: uuid.New(), DeduplicationKey: "chain-transaction:" + transaction.ID.String() + ":" + string(status) + ":" + scope,
+		ID: uuid.New(), DeduplicationKey: key,
 		EventType: eventType, AggregateType: "chain_transaction", AggregateID: transaction.ID.String(),
 		SchemaVersion: 1, Payload: datatypes.JSON(payloadBytes), OccurredAt: now, AvailableAt: now, CreatedAt: now,
 	}
@@ -856,56 +891,85 @@ type statusOutboxWallet struct {
 	Amounts    []map[string]string `json:"amounts"`
 }
 
-// A late credit repeats the generation's confirmation, keyed by the customers it names; named ones are not repeated.
+// A late change of its customers or amounts repeats the generation's confirmation; a statement already sent is not.
+// The generation's first confirmation takes key itself, the key latePayoutClaim reads.
 func confirmationRepeat(
-	tx *gorm.DB, transactionID uuid.UUID, generation any, wallets json.RawMessage,
+	tx *gorm.DB, key string, transactionID uuid.UUID, generation any, wallets, amounts json.RawMessage,
 ) (string, bool, error) {
-	var named *string
+	var named, moved *string
 	if wallets != nil {
 		named = new(string(wallets))
 	}
-	var announced struct {
-		Count int64 `gorm:"column:count"`
-		Same  bool  `gorm:"column:same"`
+	if amounts != nil {
+		moved = new(string(amounts))
 	}
+	var announced struct {
+		Taken bool `gorm:"column:taken"`
+		Same  bool `gorm:"column:same"`
+	}
+	// As text: an older writer spelled the generation as a JSON string.
 	if err := tx.Raw(`
-		SELECT count(*) AS count, COALESCE(bool_or(payload->'wallets' IS NOT DISTINCT FROM ?::jsonb), false) AS same
+		SELECT EXISTS (SELECT 1 FROM outbox_events WHERE deduplication_key = ?) AS taken,
+		       COALESCE(bool_or(payload->'wallets' IS NOT DISTINCT FROM ?::jsonb
+		                    AND payload->'amounts' IS NOT DISTINCT FROM ?::jsonb), false) AS same
 		  FROM outbox_events
 		 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = 'transaction.confirmed'
-		   AND payload->'canonicality_generation' = to_jsonb(?::bigint)
-	`, named, transactionID.String(), generation).Scan(&announced).Error; err != nil {
+		   AND payload->>'canonicality_generation' = ?::bigint::text
+	`, key, named, moved, transactionID.String(), generation).Scan(&announced).Error; err != nil {
 		return "", false, fmt.Errorf("load the generation's confirmations: %w", err)
 	}
-	if announced.Count == 0 {
+	if !announced.Taken {
 		return "", true, nil
 	}
 	if announced.Same {
 		return "", false, nil
 	}
-	digest := sha256.Sum256(wallets)
+	stated, _ := json.Marshal([]json.RawMessage{wallets, amounts})
+	digest := sha256.Sum256(stated)
 	return ":" + hex.EncodeToString(digest[:]), true, nil
 }
 
 // Customer payments: the ledger's deposit-wallet branch, fee excluded, positive, not sqlfrag.SentByOwnWallet.
-// A revert names every customer its generation's confirmations named.
-func statusOutboxWallets(
+// A revert restates what its generation's confirmations stated: each customer named, the newest amounts.
+func statusOutboxStatement(
 	tx *gorm.DB, transactionID uuid.UUID, status models.ChainTransactionState,
-) (json.RawMessage, error) {
+) (json.RawMessage, json.RawMessage, error) {
 	if status == models.ChainTransactionStateReverted {
-		var lists []string
+		var stated []struct {
+			Wallets string  `gorm:"column:wallets"`
+			Amounts *string `gorm:"column:amounts"`
+		}
 		if err := tx.Raw(`
-			SELECT COALESCE(confirmed.payload->'wallets', '[]')::text
+			SELECT COALESCE(confirmed.payload->'wallets', '[]')::text AS wallets,
+			       (confirmed.payload->'amounts')::text AS amounts
 			  FROM outbox_events AS confirmed
 			 WHERE confirmed.aggregate_type = 'chain_transaction'
 			   AND confirmed.aggregate_id = ?
 			   AND confirmed.event_type = 'transaction.confirmed'
-			   AND confirmed.payload->'canonicality_generation' = (
-			       SELECT to_jsonb(canonicality_generation - 1) FROM chain_transactions WHERE id = ?)
+			   AND confirmed.payload->>'canonicality_generation' = (
+			       SELECT (canonicality_generation - 1)::text FROM chain_transactions WHERE id = ?)
 			 ORDER BY confirmed.occurred_at, confirmed.id
-		`, transactionID.String(), transactionID).Scan(&lists).Error; err != nil {
-			return nil, fmt.Errorf("load the reverted confirmations' wallets: %w", err)
+		`, transactionID.String(), transactionID).Scan(&stated).Error; err != nil {
+			return nil, nil, fmt.Errorf("load the reverted confirmations: %w", err)
 		}
-		return walletUnion(lists)
+		var lists []string
+		var newest *string
+		for _, confirmation := range stated {
+			lists, newest = append(lists, confirmation.Wallets), confirmation.Amounts
+		}
+		wallets, err := walletUnion(lists)
+		if err != nil || newest == nil {
+			return wallets, nil, err
+		}
+		return wallets, json.RawMessage(*newest), nil
+	}
+	amounts, err := ownedTransactionAmounts(tx, transactionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var moved json.RawMessage
+	if len(amounts) > 0 {
+		moved, _ = json.Marshal(amounts)
 	}
 	var rows []struct {
 		WalletID     uuid.UUID `gorm:"column:wallet_id"`
@@ -932,13 +996,13 @@ func statusOutboxWallets(
 		HAVING SUM(owned.amount::numeric) > 0
 		 ORDER BY deposit.id, owned.chain_asset_id
 	`, inner, sqlfrag.SentByOwnWallet("payment", "owned.chain_asset_id")), arguments...).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
+		return nil, nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var wallets []statusOutboxWallet
 	for _, row := range rows {
 		amount, err := ledger.ParseExactAmount(row.Amount)
 		if err != nil {
-			return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
+			return nil, nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 		}
 		if last := len(wallets) - 1; last < 0 || wallets[last].WalletID != row.WalletID.String() {
 			wallets = append(wallets, statusOutboxWallet{WalletID: row.WalletID.String(), ExternalID: row.ExternalID})
@@ -949,9 +1013,10 @@ func statusOutboxWallets(
 		})
 	}
 	if len(wallets) == 0 {
-		return nil, nil
+		return nil, moved, nil
 	}
-	return json.Marshal(wallets)
+	named, err := json.Marshal(wallets)
+	return named, moved, err
 }
 
 // Every customer and asset the lists name, each with its amount in the newest list naming it; lists come oldest first.

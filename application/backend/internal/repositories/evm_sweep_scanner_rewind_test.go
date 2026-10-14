@@ -25,6 +25,10 @@ type drainSource struct {
 	blocks map[int64][]chainevm.Observation
 	// Zero: the node tags no finalized block; otherwise its tag trails the head by this many.
 	finalizedBehind int64
+	// A send whose logs it drops: a token call that succeeded and moved nothing.
+	logless string
+	// Rewrites each observation as it is read; it replaces a slice it changes, never writes into it.
+	edit func(*chainevm.Observation)
 }
 
 func drainHeader(header *types.Header) scan.BlockHeader {
@@ -73,6 +77,12 @@ func (s *drainSource) Block(_ context.Context, position uint64) (scan.BlockEnvel
 	}
 	for _, observation := range observations {
 		observation.BlockHash, observation.BlockNumber = header.Hash, position
+		if observation.TxHash == s.logless {
+			observation.Logs = nil
+		}
+		if s.edit != nil {
+			s.edit(&observation)
+		}
 		envelope.Observations = append(envelope.Observations, observation)
 	}
 	return envelope, nil
