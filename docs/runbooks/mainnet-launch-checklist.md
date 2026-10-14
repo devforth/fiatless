@@ -144,12 +144,15 @@ EVM_OUTBOUND_ENABLED=true
 EVM_SWEEP_ENABLED=true
 ```
 
-Each approval is its network's confirmation depth, written by value in decimal
-digits. At the network's first start (section 4) the process seeds its runtime
-identity, its native coin (TRX, ETH, BNB), allowlist revision 1 and its
-confirmation policy at that count. A network whose approval is missing, below
-its floor, or written any other way (`012`, `0x40`, `+64`) is left out, and
-`/readyz` names the setting.
+Each approval is its network's confirmation depth, written by value in plain
+decimal digits. At the network's first start (section 4) the process seeds its
+runtime identity, its native coin (TRX, ETH, BNB), allowlist revision 1 and its
+confirmation policy at that count. The approval is read again at every start,
+not only the first: a network whose approval is missing, below its floor, above
+its ceiling, or written any other way (`012`, `0x40`, `+64`) is left out, and
+`/readyz` names the setting. The ceiling is 1000 on Ethereum and BSC, the most
+the console accepts for a count, and 10000 on Tron, the most its runtime
+accepts; past either a number is a typo.
 
 | Network | Floor | Why | Approved here |
 | --- | --- | --- | --- |
@@ -158,12 +161,17 @@ its floor, or written any other way (`012`, `0x40`, `+64`) is left out, and
 | BSC | 3 | fast finality: a block is final once its child is justified, which the grandchild's votes prove | 12, about 5 seconds, the count testnet re-acceptance ran |
 
 The policy is written once and cannot be changed in place: a later approval
-changes nothing, because the stored policy governs. On Ethereum and BSC a start
-whose approval differs from the stored count logs a `WARN` naming the setting
-and both counts; nothing is refused. A different depth is a reviewed rotation
-of the policy head
-([canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
-section 4 for EVM).
+changes nothing, because the stored policy governs. That holds after a rotation
+too: an approval that is missing, out of range or misspelled still leaves the
+network out, even once its head is a `safe_tag` or `finalized_tag` policy. Only
+a valid approval that differs from a stored count is merely warned: the start
+logs one `WARN` naming the network, the setting and both counts, and refuses
+nothing. On Tron that is `TRON_CANONICAL_CONFIRMATIONS` with its approval. Set
+the approval back to the stored count, or make the new depth a reviewed
+rotation of the policy head: stop the `api`, run the statements in
+[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)
+section 4, "Rotate an existing policy head" (on Tron a `count` policy), then
+restate the approval at the new count and start it again.
 
 The four switches run payouts and sweeping on mainnet as on testnet. EVM
 payouts also need `EVM_OUTBOUND_POLICIES_JSON`: one object for `chain_id` 1
@@ -240,9 +248,14 @@ including the native coin that pays the fees.
    About one EVM address in 4,000 has none even in EIP-55 form: if both tools
    print yours that way, drop the statement's last line, `AND (pilot.coin_type
    ...)`, and run it again. The row is immutable: a wrong address binds
-   the network to funds this deployment cannot sign for, and a binding that
-   differs from what the seed derives leaves the network out at every start,
-   naming each field that differs, stored against derived. Never edit the row
+   the network to funds this deployment cannot sign for. At every start, the
+   first and every later one, a seed or passphrase that derives another
+   treasury leaves the network out, naming the two settings it read and each
+   field that differs, stored against derived: start with the seed and
+   passphrase that derive the stored one. A seed that is not a valid phrase (a
+   misspelled or missing word) is refused naming its setting and the bound
+   treasury: restore the reviewed seed and restart. Neither refusal shows a
+   word of the seed. Never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
 3. **Restart** the `api`:
 
@@ -253,9 +266,10 @@ including the native coin that pays the fees.
    Left alone, the process composes the bound networks again within five
    minutes and restarts itself. Each network now seeds what section 3 lists
    and composes deposits, payouts and sweeping, and `/readyz`'s `chains`
-   check names no network. One it still names says why: an approval missing
-   or below its floor, a binding that differs from the seed, a node on another
-   network. What to keep as evidence of each network's activation is listed in
+   check names no network. One it still names says why: an approval missing,
+   misspelled or out of range, a seed that derives another treasury or is no
+   valid phrase, a node on another network. What to keep as evidence of each
+   network's activation is listed in
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    section 8 and Evidence to retain.
 

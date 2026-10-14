@@ -8,10 +8,12 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,8 +74,8 @@ type evmConfig struct {
 	CanonicalEnabled          bool   `env:"EVM_CANONICAL_ENABLED, default=true"`
 	CanonicalTerminalVerifier string `env:"EVM_CANONICAL_TERMINAL_VERIFIER"`
 	CanonicalRuntime          evmruntime.Config
-	// Seeds testnet auto-provisioning only; mainnet ignores it.
-	CanonicalConfirmations int64 `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
+	// Seeds testnet auto-provisioning only; mainnet ignores it. Text, read by decimalSetting.
+	CanonicalConfirmations string `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
 	// Mainnet seeds each built-in network's policy at this depth, written by value; there is no default.
 	// Text: go-envconfig would read 012 as octal and 0x40 as hex (decimalSetting).
 	EthereumConfirmationsApproved string `env:"ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED"`
@@ -402,7 +404,11 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := provisioning.SeedEVMCanonical(ctx, c.deps.DB, c.canonicalSeedNetworks(), c.cfg.CanonicalRuntime.Owner); err != nil {
+	seeds, err := c.canonicalSeedNetworks()
+	if err != nil {
+		return err
+	}
+	if err := provisioning.SeedEVMCanonical(ctx, c.deps.DB, seeds, c.cfg.CanonicalRuntime.Owner); err != nil {
 		return fmt.Errorf("seed canonical EVM config: %w", err)
 	}
 	if err := c.warnUnappliedApprovals(ctx); err != nil {
@@ -865,21 +871,22 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 	return networks, nil
 }
 
-func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
+func (c *evmChain) canonicalSeedNetworks() ([]provisioning.Network, error) {
 	managers := c.registry.GetEVMManagers()
 	out := make([]provisioning.Network, 0, len(managers))
 	for chainID, manager := range managers {
-		confirmations := c.cfg.CanonicalConfirmations
+		var confirmations int64
+		var err error
 		if c.cfg.Mode == config.ModeMainnet {
 			// A dynamic network's mainnet rows stay an operator's SQL step.
 			if !c.builtinChainIDs[chainID] {
 				continue
 			}
-			_, approved, err := c.approvedConfirmations(chainID)
-			if err != nil {
+			if _, confirmations, err = c.approvedConfirmations(chainID); err != nil {
 				continue
 			}
-			confirmations = approved
+		} else if confirmations, err = c.testnetConfirmations(); err != nil {
+			return nil, err
 		}
 		decimals := 18
 		if dynamic, ok := c.dynamicRuntime[chainID]; ok {
@@ -892,7 +899,23 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 			RequiredConfirmations: confirmations,
 		})
 	}
-	return out
+	return out, nil
+}
+
+// The console door's ceiling (routes/blockchains.MaxRequiredConfirmations): past it a count is a typo.
+const maxConfirmationCount = 1000
+
+// Every testnet network's first policy, built-in and dynamic alike.
+func (c *evmChain) testnetConfirmations() (int64, error) {
+	depth, err := decimalSetting("EVM_CANONICAL_CONFIRMATIONS", c.cfg.CanonicalConfirmations)
+	if err != nil {
+		return 0, err
+	}
+	if depth < 1 || depth > maxConfirmationCount {
+		return 0, fmt.Errorf("EVM_CANONICAL_CONFIRMATIONS=%s is outside 1..%d: write the block count testnet seeds "+
+			"each EVM network's policy at (12 unless set) and restart", c.cfg.CanonicalConfirmations, maxConfirmationCount)
+	}
+	return depth, nil
 }
 
 // Mainnet seeds a built-in network's immutable policy at this depth. A floor, not a default: below it a count
@@ -916,19 +939,27 @@ func (c *evmChain) approvedConfirmations(chainID int64) (string, int64, error) {
 		return setting, 0, err
 	}
 	if approved < floor {
-		return setting, 0, fmt.Errorf("%s=%d is below %d: %s, so mainnet may not call a shallower block confirmed; "+
-			"approve at least %d and restart", setting, approved, floor, finality, floor)
+		return setting, 0, fmt.Errorf("%s=%s is below %d: %s, so mainnet may not call a shallower block confirmed; "+
+			"approve at least %d and restart", setting, written, floor, finality, floor)
+	}
+	if approved > maxConfirmationCount {
+		return setting, 0, fmt.Errorf("%s=%s is above %d, the most the console accepts for a confirmation count: "+
+			"approve a block count from %d to %d and restart", setting, written, maxConfirmationCount, floor,
+			maxConfirmationCount)
 	}
 	return setting, approved, nil
 }
 
-// A depth is read as written: go-envconfig's base-0 parse would seed 012 as 10 and 0x40 as 64.
+// Base 10 as written: go-envconfig's base-0 parse would seed 012 as 10 and 0x40 as 64.
+var plainDecimal = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
+
+// Past int64 a count reads as the nearest int64, which every caller's range refuses, naming it as written.
 func decimalSetting(setting, written string) (int64, error) {
-	value, err := strconv.ParseInt(written, 10, 64)
-	if err != nil || strconv.FormatInt(value, 10) != written {
+	if !plainDecimal.MatchString(written) {
 		return 0, fmt.Errorf("%s=%q is not a plain decimal number: write the block count in decimal digits, "+
-			"with no leading zero, sign, prefix or space, and restart", setting, written)
+			"with no leading zero, plus sign, prefix or space, and restart", setting, written)
 	}
+	value, _ := strconv.ParseInt(written, 10, 64)
 	return value, nil
 }
 
@@ -945,24 +976,47 @@ func (c *evmChain) warnUnappliedApprovals(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		var stored []int64
-		if err := c.deps.DB.WithContext(ctx).Raw(`
-			SELECT policy.required_confirmation_count
-			  FROM confirmation_policy_heads AS head
-			  JOIN confirmation_policies AS policy
-			    ON policy.id = head.policy_id AND policy.version = head.policy_version
-			 WHERE head.blockchain_id = ? AND policy.mode = ?`,
-			manager.GetBlockchainID(), string(models.ConfirmationPolicyModeCount)).Scan(&stored).Error; err != nil {
-			return fmt.Errorf("read the confirmation policy of network eip155:%d: %w", chainID, err)
-		}
-		if len(stored) == 1 && stored[0] != approved {
-			applog.L().Warn("the stored confirmation policy governs this network, not its approval: a policy is "+
-				"written once, so a changed approval does nothing. Set the approval to the stored count, or "+
-				"rotate the policy head as docs/runbooks/canonical-evm-runtime-provisioning.md, section 4 describes",
-				"network", fmt.Sprintf("eip155:%d", chainID), "setting", setting, "approved", approved,
-				"stored", stored[0])
+		if err := warnUnappliedDepth(ctx, c.deps.DB, manager.GetBlockchainID(), fmt.Sprintf("eip155:%d", chainID),
+			setting, approved, "Set the approval to the stored count, or rotate the policy head as "+
+				"docs/runbooks/canonical-evm-runtime-provisioning.md, section 4 describes"); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// One WARN per process: its composition retries provision fresh chain copies on the startup's database handle.
+var warnedDepths sync.Map
+
+type unappliedDepth struct {
+	db                 *gorm.DB
+	network            string
+	configured, stored int64
+}
+
+// A count head that differs from the configured depth is named, never refused: the stored policy governs.
+func warnUnappliedDepth(
+	ctx context.Context, db *gorm.DB, networkID uuid.UUID, network, setting string, configured int64, next string,
+) error {
+	var stored []int64
+	if err := db.WithContext(ctx).Raw(`
+		SELECT policy.required_confirmation_count
+		  FROM confirmation_policy_heads AS head
+		  JOIN confirmation_policies AS policy
+		    ON policy.id = head.policy_id AND policy.version = head.policy_version
+		 WHERE head.blockchain_id = ? AND policy.mode = ?`,
+		networkID, string(models.ConfirmationPolicyModeCount)).Scan(&stored).Error; err != nil {
+		return fmt.Errorf("read the confirmation policy of network %s: %w", network, err)
+	}
+	if len(stored) != 1 || stored[0] == configured {
+		return nil
+	}
+	if _, warned := warnedDepths.LoadOrStore(unappliedDepth{db, network, configured, stored[0]}, true); warned {
+		return nil
+	}
+	applog.L().Warn("the stored confirmation policy governs this network, not its approval: a policy is "+
+		"written once, so a changed approval does nothing. "+next,
+		"network", network, "setting", setting, "approved", configured, "stored", stored[0])
 	return nil
 }
 
@@ -1070,33 +1124,39 @@ type builtinEVMSpec struct {
 	mnemonic      string
 	passphrase    string
 	signerProfile string
+	// Named in the custody refusals; never their values.
+	mnemonicSetting, passphraseSetting string
 }
 
 func (c *evmChain) addEthereum(d Deps) error {
 	network := c.ethNetwork()
 	return c.addBuiltinEVM(d, builtinEVMSpec{
-		name:          "ethereum",
-		chainID:       getEVMChainID(network),
-		blockchainID:  constants.GetEthereumBlockchainID(network),
-		nodeURL:       c.cfg.EthereumNodeUrl,
-		rps:           c.cfg.EthereumRPS,
-		mnemonic:      c.cfg.EthereumMnemonic,
-		passphrase:    c.cfg.EthereumPassphrase,
-		signerProfile: ethereumEnvSignerProfile,
+		name:              "ethereum",
+		chainID:           getEVMChainID(network),
+		blockchainID:      constants.GetEthereumBlockchainID(network),
+		nodeURL:           c.cfg.EthereumNodeUrl,
+		rps:               c.cfg.EthereumRPS,
+		mnemonic:          c.cfg.EthereumMnemonic,
+		passphrase:        c.cfg.EthereumPassphrase,
+		signerProfile:     ethereumEnvSignerProfile,
+		mnemonicSetting:   "ETHEREUM_WALLET_MNEMONIC",
+		passphraseSetting: "ETHEREUM_WALLET_PASSPHRASE",
 	})
 }
 
 func (c *evmChain) addBSC(d Deps) error {
 	network := c.bscNetwork()
 	return c.addBuiltinEVM(d, builtinEVMSpec{
-		name:          "bsc",
-		chainID:       getBSCChainID(network),
-		blockchainID:  constants.GetBSCBlockchainID(network),
-		nodeURL:       c.cfg.BSCNodeUrl,
-		rps:           c.cfg.BSCRPS,
-		mnemonic:      c.cfg.BSCMnemonic,
-		passphrase:    c.cfg.BSCPassphrase,
-		signerProfile: bscEnvSignerProfile,
+		name:              "bsc",
+		chainID:           getBSCChainID(network),
+		blockchainID:      constants.GetBSCBlockchainID(network),
+		nodeURL:           c.cfg.BSCNodeUrl,
+		rps:               c.cfg.BSCRPS,
+		mnemonic:          c.cfg.BSCMnemonic,
+		passphrase:        c.cfg.BSCPassphrase,
+		signerProfile:     bscEnvSignerProfile,
+		mnemonicSetting:   "BSC_WALLET_MNEMONIC",
+		passphraseSetting: "BSC_WALLET_PASSPHRASE",
 	})
 }
 
@@ -1112,15 +1172,15 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 			rpcClient.Close()
 		}
 	}()
-	preflightContext := d.Context
-	if preflightContext == nil {
-		preflightContext = context.Background()
+	ctx := d.Context
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	admissionTimeout := d.DynamicEVMAdmissionTimeout
 	if admissionTimeout <= 0 {
 		admissionTimeout = 15 * time.Second
 	}
-	preflightContext, cancel := context.WithTimeout(preflightContext, admissionTimeout)
+	preflightContext, cancel := context.WithTimeout(ctx, admissionTimeout)
 	err = runtimeconfig.VerifyRPCChainID(preflightContext, rpcClient, spec.chainID)
 	cancel()
 	if err != nil {
@@ -1134,7 +1194,18 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		generator, client, d.Repos, spec.blockchainID, utils.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {
-		return fmt.Errorf("derive %s main wallet: %w", spec.name, err)
+		var bound string
+		if d.DB != nil {
+			// Public; a failed read only leaves it unnamed.
+			d.DB.WithContext(ctx).Raw(`SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?`,
+				spec.blockchainID).Scan(&bound)
+		}
+		reviewed := "the reviewed seed"
+		if bound != "" {
+			reviewed = fmt.Sprintf("the reviewed seed, whose index-0 address is the bound treasury %q,", bound)
+		}
+		return fmt.Errorf("derive %s main wallet: %w: %s is not a valid seed phrase; restore %s and restart; "+
+			"see docs/runbooks/mainnet-launch-checklist.md section 2", spec.name, err, spec.mnemonicSetting, reviewed)
 	}
 	if err := admitBuiltinEVMSignerBinding(
 		d.Context,
@@ -1145,7 +1216,8 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		mainWallet.GetAddress().String(),
 		generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0),
 	); err != nil {
-		return fmt.Errorf("admit %s signer binding: %w", spec.name, err)
+		return fmt.Errorf("admit %s signer binding from %s and %s: %w", spec.name, spec.mnemonicSetting,
+			spec.passphraseSetting, err)
 	}
 	if err := manager.Init(); err != nil {
 		return fmt.Errorf("initialize %s wallet manager: %w", spec.name, err)

@@ -506,18 +506,21 @@ published revision.
 
 On mainnet a built-in network's first policy is seeded at its first start, at
 the count `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED` or
-`BSC_CANONICAL_CONFIRMATIONS_APPROVED` gives by value, in decimal digits.
-Neither has a default, and each has a floor: 64 on Ethereum, which finalizes a
+`BSC_CANONICAL_CONFIRMATIONS_APPROVED` gives by value, in plain decimal digits.
+Neither has a default. Each has a floor: 64 on Ethereum, which finalizes a
 block about two epochs (64 slots) after it, and 3 on BSC, whose fast finality
 makes a block final once its child is justified, which the grandchild's votes
-prove. Unset, below its floor or not a plain decimal (`012`, `0x40`), the
-network is left out and `/readyz` names the setting. Once written the policy
-governs: a changed approval changes nothing, so a different depth is a rotation
-(below). While a count head differs from its approval, each start logs a `WARN`
-naming the setting and both counts, and refuses nothing; after a rotation to
-another count, restate the approval at it. A `safe_tag` or `finalized_tag` head
-is not compared. The pilot's values are in
-[mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
+prove. Both have the console's ceiling of 1000, past which a count is a typo.
+The approval is read at every start, not only the first: unset, below its
+floor, above the ceiling or not a plain decimal (`012`, `0x40`), the network is
+left out and `/readyz` names the setting, even after its head was rotated to a
+`safe_tag` or `finalized_tag` policy. Once written the policy governs: a
+changed approval changes nothing, so a different depth is a rotation (below).
+Only a valid approval that differs from a count head is merely warned: the
+start logs one `WARN` naming the network, the setting and both counts, and
+refuses nothing; after a rotation to another count, restate the approval at
+it. A `safe_tag` or `finalized_tag` head is not compared. The pilot's values
+are in [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
 
 ### First policy for a network
 
@@ -1388,11 +1391,17 @@ a separately approved corrective migration/ADR after reconciling every issued
 address and financial reference. Do not use a schema rollback as an operational
 route to changing a binding.
 
-A start whose identity differs from the row is refused, naming each field that
-differs, stored against derived. When the row is the one you reviewed, the
-process was started with another seed, passphrase or signer profile: restore
-the reviewed ones, as the refusal says; that restores the secret rather than
-forcing a match. The steps above are for a row that is itself wrong.
+A start whose identity differs from the row is refused at every start, before
+the network's first composition and after it, naming the settings the secret
+came from (`ETHEREUM_WALLET_MNEMONIC` and `ETHEREUM_WALLET_PASSPHRASE`, BSC's,
+or a dynamic network's signer profile) and each field that differs, stored
+against derived. When the row is the one you reviewed, the process was started
+with another seed, passphrase or signer profile: restore the reviewed ones, as
+the refusal says; that restores the secret rather than forcing a match. A seed
+that is not a valid phrase is refused naming its setting and the bound
+treasury: restore the reviewed seed and restart. A wallet namespace written
+under another main address than the one derived is refused naming both
+addresses. The steps above are for a row that is itself wrong.
 
 ### Confirmation policy
 

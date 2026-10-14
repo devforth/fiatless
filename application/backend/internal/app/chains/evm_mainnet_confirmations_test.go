@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
+	"fiatless/internal/routes/blockchains"
 	"fiatless/internal/testutil"
 	evm_wallet "fiatless/internal/wallets/evm"
 	"fiatless/pkg/registry"
@@ -49,6 +50,12 @@ func TestMainnetSeedsABuiltinEVMNetworkAtItsApprovedDepth(t *testing.T) {
 			bsc:      "BSC_CANONICAL_CONFIRMATIONS_APPROVED=2 is below 3",
 		}},
 		{"at the floor", map[uuid.UUID]string{ethereum: "64", bsc: "3"}, nil},
+		{"at the ceiling", map[uuid.UUID]string{ethereum: "1000", bsc: "1000"}, nil},
+		// Past int64 too: out of range, named as written, never "not a plain decimal".
+		{"above the ceiling", map[uuid.UUID]string{ethereum: "1001", bsc: "99999999999999999999"}, map[uuid.UUID]string{
+			ethereum: "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED=1001 is above 1000",
+			bsc:      "BSC_CANONICAL_CONFIRMATIONS_APPROVED=99999999999999999999 is above 1000",
+		}},
 		// 70 is neither the testnet count (12) nor a floor, so only Ethereum's own approval can seed it.
 		{"one approved", map[uuid.UUID]string{ethereum: "70"}, map[uuid.UUID]string{
 			bsc: "set BSC_CANONICAL_CONFIRMATIONS_APPROVED",
@@ -146,19 +153,13 @@ func TestAChangedApprovalIsNamedWhileTheStoredPolicyGoverns(t *testing.T) {
 		if err := chain.Provision(context.Background()); err != nil || len(chain.NetworkFailures()) != 0 {
 			t.Fatalf("approval %s: Provision = %v, left out %v", approved, err, chain.NetworkFailures())
 		}
-		var warnings []map[string]any
-		for _, line := range strings.Split(logs.String(), "\n") {
-			var entry map[string]any
-			if json.Unmarshal([]byte(line), &entry) == nil && entry["level"] == "WARN" &&
-				strings.Contains(fmt.Sprint(entry["msg"]), "confirmation policy") {
-				warnings = append(warnings, entry)
-			}
-		}
-		return warnings
+		return confirmationPolicyWarnings(logs.String())
 	}
+	// One process: its composition retries reuse the startup's database handle.
+	process := runtimeRoleDB(t, owner)
 	start := func(approved string) []map[string]any {
 		t.Helper()
-		return startIn(config.ModeMainnet, runtimeRoleDB(t, owner), 1, approved)
+		return startIn(config.ModeMainnet, process, 1, approved)
 	}
 
 	if warnings := start("64"); len(warnings) != 0 {
@@ -173,6 +174,17 @@ func TestAChangedApprovalIsNamedWhileTheStoredPolicyGoverns(t *testing.T) {
 	}
 	if depth, _ := storedConfirmationDepth(t, owner, ethereum); depth != 64 {
 		t.Fatalf("the changed approval rewrote the stored policy to %d", depth)
+	}
+	// A composition retry provisions a fresh copy in the same process: once per (network, approved, stored).
+	if warnings := start("96"); len(warnings) != 0 {
+		t.Fatalf("the same change warned again in this process: %v", warnings)
+	}
+	if warnings := start("97"); len(warnings) != 1 || warnings[0]["approved"] != float64(97) {
+		t.Fatalf("another change was named %v, want its own WARN", warnings)
+	}
+	// The next process, a restart, names it again.
+	if warnings := startIn(config.ModeMainnet, runtimeRoleDB(t, owner), 1, "96"); len(warnings) != 1 {
+		t.Fatalf("a restart named the change %v, want one WARN", warnings)
 	}
 	if warnings := start("64"); len(warnings) != 0 {
 		t.Fatalf("an approval equal to the stored count warned %v", warnings)
@@ -206,10 +218,49 @@ func TestAChangedApprovalIsNamedWhileTheStoredPolicyGoverns(t *testing.T) {
 	}
 }
 
+// The approval's ceiling is the console door's own.
+func TestTheApprovalCeilingIsTheConsoleDoors(t *testing.T) {
+	if maxConfirmationCount != blockchains.MaxRequiredConfirmations {
+		t.Fatalf("approvals stop at %d, the console door at %d", maxConfirmationCount, blockchains.MaxRequiredConfirmations)
+	}
+}
+
+// Testnet seeds every EVM network at EVM_CANONICAL_CONFIRMATIONS, read as written and within 1..1000.
+func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
+	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	for written, refused := range map[string]string{
+		"1":    "",
+		"1000": "",
+		// A base-0 parser reads 012 as 10.
+		"012":  `EVM_CANONICAL_CONFIRMATIONS="012" is not a plain decimal number`,
+		"0":    "EVM_CANONICAL_CONFIRMATIONS=0 is outside 1..1000",
+		"1001": "EVM_CANONICAL_CONFIRMATIONS=1001 is outside 1..1000",
+	} {
+		t.Run(written, func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			chain := loadEVMChain(t, db, evmCompositionNodeFor(t, evmSepoliaChainID), map[string]string{
+				"EVM_CANONICAL_CONFIRMATIONS": written, "EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",
+				"ETHERSCAN_API_KEY": "",
+			}, config.ModeTestnet)
+			t.Cleanup(func() { _ = chain.Close() })
+			err := chain.Provision(context.Background())
+			depth, seeded := storedConfirmationDepth(t, db, sepolia)
+			switch {
+			case refused == "" && (err != nil || strconv.FormatInt(depth, 10) != written):
+				t.Fatalf("Provision = %v with policy %d (seeded %v), want Sepolia at %s", err, depth, seeded, written)
+			case refused != "" && (err == nil || !strings.Contains(err.Error(), refused) || seeded):
+				t.Fatalf("Provision = %v with policy %d (seeded %v), want a refusal saying %q and nothing seeded",
+					err, depth, seeded, refused)
+			}
+		})
+	}
+}
+
 // Mainnet seeds no dynamic network (an operator's SQL step) and no unapproved built-in; testnet seeds all.
 func TestMainnetNeverSeedsADynamicEVMNetwork(t *testing.T) {
 	chain := &evmChain{
-		cfg:             evmConfig{Mode: config.ModeMainnet, CanonicalConfirmations: 12, EthereumConfirmationsApproved: "64"},
+		cfg:             evmConfig{Mode: config.ModeMainnet, CanonicalConfirmations: "12", EthereumConfirmationsApproved: "64"},
 		registry:        registry.NewRegistry(),
 		builtinChainIDs: map[int64]bool{1: true, 56: true},
 	}
@@ -223,16 +274,16 @@ func TestMainnetNeverSeedsADynamicEVMNetwork(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seeds := chain.canonicalSeedNetworks()
-	if len(seeds) != 1 || seeds[0].ChainID != 1 || seeds[0].RequiredConfirmations != 64 {
-		t.Fatalf("mainnet seeds %+v, want Ethereum alone at its approved 64", seeds)
+	seeds, err := chain.canonicalSeedNetworks()
+	if err != nil || len(seeds) != 1 || seeds[0].ChainID != 1 || seeds[0].RequiredConfirmations != 64 {
+		t.Fatalf("mainnet seeds %+v (%v), want Ethereum alone at its approved 64", seeds, err)
 	}
 	chain.cfg.Mode = config.ModeTestnet
-	seeds = chain.canonicalSeedNetworks()
-	if len(seeds) != 3 || slices.ContainsFunc(seeds, func(seed evmprovisioning.Network) bool {
+	seeds, err = chain.canonicalSeedNetworks()
+	if err != nil || len(seeds) != 3 || slices.ContainsFunc(seeds, func(seed evmprovisioning.Network) bool {
 		return seed.RequiredConfirmations != 12
 	}) {
-		t.Fatalf("testnet seeds %+v, want every network at EVM_CANONICAL_CONFIRMATIONS", seeds)
+		t.Fatalf("testnet seeds %+v (%v), want every network at EVM_CANONICAL_CONFIRMATIONS", seeds, err)
 	}
 }
 
@@ -258,6 +309,19 @@ func mainnetTreasuryOf(t *testing.T, mnemonic string, networkID uuid.UUID) (stri
 		t.Fatalf("derive the treasury of %s: %v", networkID, err)
 	}
 	return main.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0)
+}
+
+// The changed-depth WARNs in a JSON process log.
+func confirmationPolicyWarnings(log string) []map[string]any {
+	var warnings []map[string]any
+	for _, line := range strings.Split(log, "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["level"] == "WARN" &&
+			strings.Contains(fmt.Sprint(entry["msg"]), "confirmation policy") {
+			warnings = append(warnings, entry)
+		}
+	}
+	return warnings
 }
 
 func leftOutFailure(chain *evmChain, networkID uuid.UUID) error {

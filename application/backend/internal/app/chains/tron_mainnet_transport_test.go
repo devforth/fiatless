@@ -1,7 +1,10 @@
 package chains
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -105,28 +108,45 @@ func TestMainnetTronConfirmationsNeedAnOperatorApproval(t *testing.T) {
 	}
 }
 
-// A depth is read as written: a base-0 parser seeds 031 as 25 and names 025 as 21.
+// A depth is read as written: a base-0 parser seeds 031 as 25 and names 025 as 21. Outside the runtime's 1..10000
+// it is refused by name here, not by the runtime's unnamed text.
 func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 	for _, scenario := range []struct {
 		name     string
 		mode     config.Mode
 		settings map[string]string
-		// Empty composes at the default 25.
+		// Empty composes at seeds, 25 unless given.
 		refused string
+		seeds   int64
 	}{
+		{"testnet depth at the floor", config.ModeTestnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS": "1",
+		}, "", 1},
+		{"testnet depth at the ceiling", config.ModeTestnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS": "10000",
+		}, "", 10000},
+		{"testnet depth of zero", config.ModeTestnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS": "0",
+		}, "TRON_CANONICAL_CONFIRMATIONS=0 is outside 1..10000", 0},
+		{"mainnet depth above the ceiling", config.ModeMainnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS": "10001", "TRON_CANONICAL_CONFIRMATIONS_APPROVED": "10001",
+		}, "TRON_CANONICAL_CONFIRMATIONS=10001 is outside 1..10000", 0},
+		{"mainnet approval past int64", config.ModeMainnet, map[string]string{
+			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "99999999999999999999",
+		}, "TRON_CANONICAL_CONFIRMATIONS_APPROVED=99999999999999999999 does not match", 0},
 		{"mainnet depth with a leading zero", config.ModeMainnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS": "031", "TRON_CANONICAL_CONFIRMATIONS_APPROVED": "031",
-		}, `TRON_CANONICAL_CONFIRMATIONS="031" is not a plain decimal number`},
+		}, `TRON_CANONICAL_CONFIRMATIONS="031" is not a plain decimal number`, 0},
 		{"mainnet approval with a leading zero", config.ModeMainnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "025",
-		}, `TRON_CANONICAL_CONFIRMATIONS_APPROVED="025" is not a plain decimal number`},
+		}, `TRON_CANONICAL_CONFIRMATIONS_APPROVED="025" is not a plain decimal number`, 0},
 		{"testnet depth in hex", config.ModeTestnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS": "0x19",
-		}, `TRON_CANONICAL_CONFIRMATIONS="0x19" is not a plain decimal number`},
+		}, `TRON_CANONICAL_CONFIRMATIONS="0x19" is not a plain decimal number`, 0},
 		// Testnet never reads the approval.
 		{"testnet approval in hex", config.ModeTestnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "0x19",
-		}, ""},
+		}, "", 0},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -143,8 +163,12 @@ func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 			err := chain.Provision(context.Background())
 			depth, seeded := storedConfirmationDepth(t, db, network)
 			if scenario.refused == "" {
-				if err != nil || depth != 25 {
-					t.Fatalf("Provision = %v with policy %d (seeded %v), want Tron composed at 25", err, depth, seeded)
+				want := scenario.seeds
+				if want == 0 {
+					want = 25
+				}
+				if err != nil || depth != want {
+					t.Fatalf("Provision = %v with policy %d (seeded %v), want Tron composed at %d", err, depth, seeded, want)
 				}
 				return
 			}
@@ -155,5 +179,63 @@ func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 				t.Fatalf("refused, yet the policy was seeded at %d", depth)
 			}
 		})
+	}
+}
+
+// A depth changed after seeding governs nothing: mainnet names it once per process and refuses nothing.
+func TestAChangedTronDepthIsNamedOncePerProcess(t *testing.T) {
+	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+		db := testutil.NewPostgresDB(t)
+		seedBuiltinBindingNetworks(t, db)
+		reference, network := tronruntime.NileReference, constants.GetTronBlockchainID(models.TronTestnetNile)
+		if mode == config.ModeMainnet {
+			reference, network = tronruntime.MainnetReference, constants.GetTronBlockchainID(models.TronMainnet)
+		}
+		node := startTronNode(t, reference, false)
+		start := func(depth string) []map[string]any {
+			t.Helper()
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			defer slog.SetDefault(previous)
+			chain := loadTronChain(t, db, node, map[string]string{
+				"TRON_CANONICAL_CONFIRMATIONS": depth, "TRON_CANONICAL_CONFIRMATIONS_APPROVED": depth,
+			}, mode)
+			t.Cleanup(func() { _ = chain.Close() })
+			if err := chain.Provision(context.Background()); err != nil {
+				t.Fatalf("%s depth %s: Provision = %v", mode, depth, err)
+			}
+			return confirmationPolicyWarnings(logs.String())
+		}
+		if mode == config.ModeMainnet {
+			binder := loadTronChain(t, db, node, nil, mode)
+			t.Cleanup(func() { _ = binder.Close() })
+			seedSignerBinding(t, db, network, binder)
+		}
+
+		if warnings := start("25"); len(warnings) != 0 {
+			t.Fatalf("%s: the seeding start warned %v", mode, warnings)
+		}
+		warnings := start("27")
+		if mode == config.ModeTestnet {
+			if len(warnings) != 0 {
+				t.Fatalf("testnet compared its depth with the stored policy: %v", warnings)
+			}
+			continue
+		}
+		if len(warnings) != 1 || warnings[0]["network"] != "tron:"+tronruntime.MainnetReference ||
+			warnings[0]["setting"] != "TRON_CANONICAL_CONFIRMATIONS" || warnings[0]["approved"] != float64(27) ||
+			warnings[0]["stored"] != float64(25) || !strings.Contains(fmt.Sprint(warnings[0]["msg"]),
+			"Set TRON_CANONICAL_CONFIRMATIONS and TRON_CANONICAL_CONFIRMATIONS_APPROVED back to the stored count") {
+			t.Fatalf("a changed depth was named %v, want one WARN naming the setting, both counts and the next step",
+				warnings)
+		}
+		if depth, _ := storedConfirmationDepth(t, db, network); depth != 25 {
+			t.Fatalf("the changed depth rewrote the stored policy to %d", depth)
+		}
+		// A composition retry provisions a fresh copy in this process.
+		if warnings := start("27"); len(warnings) != 0 {
+			t.Fatalf("the same change warned again in this process: %v", warnings)
+		}
 	}
 }

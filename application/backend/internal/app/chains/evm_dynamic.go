@@ -230,14 +230,13 @@ func admitDynamicSignerBindings(
 		}
 
 		for _, item := range ordered {
-			if err := validateWalletNamespace(
-				tx, item.runtime.blockchainID, item.mainAddress, item.mainDerivationPath,
-			); err != nil {
-				return err
-			}
 			var binding models.ChainSignerBinding
 			err := tx.First(&binding, "blockchain_id = ?", item.runtime.blockchainID).Error
-			if err == nil {
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("load EVM signer binding for %s: %w", item.runtime.blockchainID, err)
+			}
+			bound := err == nil
+			if bound {
 				if drift := evmSignerDrift(binding, item); len(drift) > 0 {
 					return fmt.Errorf("EVM blockchain %s signer binding differs from configured custody identity (%s): "+
 						"the stored binding is where this network's funds are and is never edited, so start with the "+
@@ -248,10 +247,13 @@ func admitDynamicSignerBindings(
 				if binding.ActivatedAt.After(databaseNow) {
 					return fmt.Errorf("EVM blockchain %s signer binding is not active yet", item.runtime.blockchainID)
 				}
-				continue
 			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("load EVM signer binding for %s: %w", item.runtime.blockchainID, err)
+			// After the binding, which names each field that differs.
+			if err := validateWalletNamespace(tx, item); err != nil {
+				return err
+			}
+			if bound {
+				continue
 			}
 			if mode == config.ModeMainnet {
 				return fmt.Errorf("EVM blockchain %s requires an explicitly provisioned mainnet signer binding: this "+
@@ -298,11 +300,8 @@ func evmSignerDrift(stored models.ChainSignerBinding, item preparedDynamicEVM) [
 	return drift
 }
 
-func validateWalletNamespace(
-	tx *gorm.DB,
-	blockchainID uuid.UUID,
-	mainAddress, mainPath string,
-) error {
+func validateWalletNamespace(tx *gorm.DB, item preparedDynamicEVM) error {
+	blockchainID, mainAddress, mainPath := item.runtime.blockchainID, item.mainAddress, item.mainDerivationPath
 	var metas []struct {
 		ID         uuid.UUID `gorm:"column:id"`
 		MainWallet string    `gorm:"column:main_wallet"`
@@ -314,7 +313,11 @@ func validateWalletNamespace(
 		return fmt.Errorf("inspect EVM wallet namespace for %s: %w", blockchainID, err)
 	}
 	if len(metas) > 1 || (len(metas) == 1 && metas[0].MainWallet != mainAddress) {
-		return fmt.Errorf("EVM blockchain %s has a conflicting wallet custody namespace", blockchainID)
+		return fmt.Errorf("EVM blockchain %s has a conflicting wallet custody namespace: its wallets were derived "+
+			"under main address %q, and signer profile %q derives %q; start with the seed and passphrase that derive "+
+			"the stored one; see docs/runbooks/mainnet-launch-checklist.md section 4 (a dynamic network: "+
+			"canonical-evm-runtime-provisioning.md section 2A)",
+			blockchainID, metas[0].MainWallet, item.runtime.signer.id, mainAddress)
 	}
 	if len(metas) == 0 {
 		return nil

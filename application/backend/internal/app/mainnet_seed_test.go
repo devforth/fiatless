@@ -217,6 +217,80 @@ func TestABindingRefusalNamesNoSecret(t *testing.T) {
 	}
 }
 
+// After the pilot's first start its wallet namespaces exist too. A restart with another passphrase or a misspelled
+// seed is refused naming the setting, the bound treasury and the next step, and never what derives it.
+func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	mistyped := strings.Replace(app.LeakCheckSeed, "yellow", "yelow", 1)
+	for name, mistake := range map[string]struct {
+		seed, passphrase, refusal string
+	}{
+		"another passphrase": {app.LeakCheckSeed, app.LeakCheckPassphrase + "-typo",
+			"differs from configured custody identity"},
+		"a misspelled word": {mistyped, app.LeakCheckPassphrase, "ETHEREUM_WALLET_MNEMONIC is not a valid seed phrase"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first, owner, _ := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, app.LeakCheckPassphrase, true)
+			var namespaces int64
+			if err := owner.Raw(`SELECT count(*) FROM wallet_meta WHERE blockchain_id = ?`, ethereum).
+				Scan(&namespaces).Error; err != nil || namespaces != 1 || slices.ContainsFunc(first.ChainFailures,
+				func(failure app.ChainFailure) bool { return slices.Contains(failure.Networks, ethereum) }) {
+				t.Fatalf("the first start did not compose Ethereum (%d namespaces, %v): %v", namespaces, err,
+					first.ChainFailures)
+			}
+			t.Setenv("ETHEREUM_WALLET_MNEMONIC", mistake.seed)
+			t.Setenv("ETHEREUM_WALLET_PASSPHRASE", mistake.passphrase)
+			application, processLog := app.RestartMainnet(t)
+			response := httptest.NewRecorder()
+			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
+			var refusal string
+			for _, failure := range application.ChainFailures {
+				outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
+				if slices.Contains(failure.Networks, ethereum) {
+					refusal += failure.Err.Error()
+				}
+			}
+			reviewed := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, app.LeakCheckPassphrase)
+			treasury, err := evm_wallet.NewWalletManager(reviewed, nil, nil, ethereum, utils.EthereumCoinType).GetMainWallet()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{mistake.refusal, `"` + treasury.GetAddress().String() + `"`,
+				"ETHEREUM_WALLET_MNEMONIC", "docs/runbooks/mainnet-launch-checklist.md section"} {
+				if !strings.Contains(refusal, want) {
+					t.Fatalf("Ethereum's refusal %q does not say %q", refusal, want)
+				}
+			}
+			// Both secrets: each passphrase, the BIP39 seed and index-0 keys of each that derives, each seed's hash.
+			secrets := []string{mistake.passphrase}
+			combinations := [][2]string{{app.LeakCheckSeed, app.LeakCheckPassphrase}, {mistake.seed, mistake.passphrase}}
+			for _, combination := range combinations {
+				digest := sha256.Sum256([]byte(combination[0]))
+				secrets = append(secrets, hex.EncodeToString(digest[:]))
+				seed, err := bip39.NewSeedWithErrorChecking(combination[0], combination[1])
+				if err != nil {
+					continue
+				}
+				secrets = append(secrets, hex.EncodeToString(seed))
+				for _, coin := range []uint32{utils.EthereumCoinType, utils.TronCoinType} {
+					key, err := wallet.NewBIP44KeyGenerator(combination[0], combination[1]).CreatePrivateKey(coin, 0, 0, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					secrets = append(secrets, hex.EncodeToString(crypto.FromECDSA(key)))
+				}
+			}
+			requireNoSecret(t, outputs, app.LeakCheckSeed, secrets...)
+			requireNoSecret(t, outputs, mistake.seed)
+			if regexp.MustCompile(fmt.Sprintf(`\b(%d|%d)\b`, len(strings.Fields(mistake.seed)), len(mistake.seed))).
+				MatchString(refusal) {
+				t.Errorf("Ethereum's refusal %q names the seed's length", refusal)
+			}
+		})
+	}
+}
+
 func requireNoSecret(t *testing.T, outputs map[string]string, seed string, derived ...string) {
 	t.Helper()
 	secrets := append(append(strings.Fields(seed), seed, app.LeakCheckPassphrase), derived...)

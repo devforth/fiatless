@@ -157,6 +157,12 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The shared runtime's own bounds, refused here by name.
+	if required < 1 || required > tronMaxConfirmations {
+		return fmt.Errorf("TRON_CANONICAL_CONFIRMATIONS=%s is outside 1..%d, the depths the canonical Tron runtime "+
+			"accepts: write the block count to require (25 unless set) and restart", c.cfg.CanonicalConfirmations,
+			tronMaxConfirmations)
+	}
 	if err := requireApprovedTronConfirmations(c.cfg.Mode, required, c.cfg.CanonicalConfirmationsApproved); err != nil {
 		return err
 	}
@@ -189,6 +195,15 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}
 	if err := bundle.Provision(ctx); err != nil {
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
+	}
+	// Mainnet only, as on EVM: testnet changes a depth through the console's door.
+	if c.network() == models.TronMainnet {
+		if err := warnUnappliedDepth(ctx, c.deps.DB, bundle.NetworkID(), tronruntime.Namespace+":"+c.canonicalReference(),
+			"TRON_CANONICAL_CONFIRMATIONS", required, "Set TRON_CANONICAL_CONFIRMATIONS and "+
+				"TRON_CANONICAL_CONFIRMATIONS_APPROVED back to the stored count, or rotate the policy head in a "+
+				"reviewed change as docs/runbooks/mainnet-launch-checklist.md, section 3 describes"); err != nil {
+			return err
+		}
 	}
 	if err := c.checkNodeFlags(ctx); err != nil {
 		return err
@@ -595,6 +610,9 @@ var (
 // Tron's solidification depth: shallower blocks can still be forked away. A floor, not a default.
 const tronSolidifiedConfirmations = 19
 
+// chainsync/runtime's ceiling for a confirmation count.
+const tronMaxConfirmations = 10_000
+
 // Testnet never reads the approval.
 func requireApprovedTronConfirmations(mode config.Mode, required int64, approval string) error {
 	if mode != config.ModeMainnet {
@@ -613,10 +631,10 @@ func requireApprovedTronConfirmations(mode config.Mode, required int64, approval
 	}
 	if approved != required {
 		return fmt.Errorf(
-			"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%d does not match "+
+			"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%s does not match "+
 				"TRON_CANONICAL_CONFIRMATIONS=%d: the approval must restate the "+
 				"depth actually seeded, and the policy revision is immutable once "+
-				"written", approved, required)
+				"written", approval, required)
 	}
 	if required < tronSolidifiedConfirmations {
 		return fmt.Errorf(

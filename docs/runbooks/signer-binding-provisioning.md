@@ -43,7 +43,7 @@ not what a document says it should be.
 ```bash
 # Start the process with the mainnet mnemonic configured. It leaves the chain
 # out, and the refusal names the blockchain_id you need.
-docker compose logs backend | grep 'requires an explicitly provisioned signer binding'
+docker compose logs backend | grep -E 'requires an explicitly provisioned (mainnet )?signer binding'
 ```
 
 Then derive index 0 independently — from a hardware wallet, an offline

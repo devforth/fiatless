@@ -124,19 +124,25 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 		t.Setenv(family+"_NODE_URL", "http://127.0.0.1:1")
 		t.Setenv(family+"_OUTBOUND_ENABLED", "true")
 	}
+	application, read := RestartMainnet(t)
+	return application, admin, read
+}
 
+// A start on the environment ComposeMainnetHoldingSeeds set, as changed since; returns the process's own output.
+func RestartMainnet(t *testing.T) (*App, func() string) {
+	t.Helper()
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		t.Fatalf("load the mainnet configuration: %v", err)
 	}
 	output := captureProcessOutput(t)
-	application, err := New(ctx, cfg)
+	application, err := New(context.Background(), cfg)
 	output.restoreStreams()
 	if err != nil {
 		t.Fatalf("app.New on mainnet: %v", err)
 	}
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
-	return application, admin, output.read
+	return application, output.read
 }
 
 func mainnetPayoutPolicy(chainID int64) string {

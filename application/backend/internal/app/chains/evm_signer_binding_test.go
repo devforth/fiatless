@@ -3,6 +3,7 @@ package chains
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -353,6 +354,68 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 	}
 }
 
+// After the first start the wallet namespace exists too: the binding is still compared first and names each field,
+// and a seed that is no valid phrase names its setting and the bound treasury.
+func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	const reviewed = "reviewed-passphrase"
+	bound, path := deriveBuiltinBindingIdentity(t, ethereum, reviewed)
+	seedBuiltinEVMSignerBinding(t, db, ethereum, ethereumEnvSignerProfile, bound, path)
+	start := func(mnemonic, passphrase string) error {
+		t.Helper()
+		chain := &evmChain{cfg: evmConfig{
+			CanonicalEnabled: true, EthereumMnemonic: mnemonic, EthereumPassphrase: passphrase,
+			EthereumNodeUrl: newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
+		}}
+		t.Cleanup(func() { _ = chain.Close() })
+		if _, err := chain.Init(Deps{
+			Context: context.Background(), Mode: config.ModeMainnet,
+			DB: db, Repos: repositories.NewRepositories(db), DynamicEVMAdmissionTimeout: time.Second,
+		}); err != nil {
+			t.Fatalf("mainnet Init: %v", err)
+		}
+		return errors.Join(chain.NetworkFailures()...)
+	}
+	if err := start(dynamicTestMnemonic, reviewed); err != nil {
+		t.Fatalf("the reviewed secret was refused: %v", err)
+	}
+	var namespaces int64
+	if err := db.Model(&models.WalletMeta{}).Where("blockchain_id = ?", ethereum).Count(&namespaces).Error; err != nil ||
+		namespaces != 1 {
+		t.Fatalf("the first start wrote %d wallet namespaces (%v), want 1", namespaces, err)
+	}
+
+	derived, _ := deriveBuiltinBindingIdentity(t, ethereum, "another-passphrase")
+	misspelled := strings.Replace(dynamicTestMnemonic, "about", "abuot", 1)
+	for mistake, scenario := range map[string]struct {
+		mnemonic, passphrase string
+		says                 []string
+	}{
+		"another passphrase": {dynamicTestMnemonic, "another-passphrase", []string{
+			`main address "` + bound + `" != derived "` + derived + `"`,
+			"from ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE",
+			"start with the seed and passphrase that derive it", "docs/runbooks/mainnet-launch-checklist.md section 4",
+		}},
+		"a misspelled word": {misspelled, reviewed, []string{
+			"ETHEREUM_WALLET_MNEMONIC is not a valid seed phrase",
+			`restore the reviewed seed, whose index-0 address is the bound treasury "` + bound + `"`,
+			"docs/runbooks/mainnet-launch-checklist.md section 2",
+		}},
+	} {
+		err := start(scenario.mnemonic, scenario.passphrase)
+		if err == nil {
+			t.Fatalf("%s: Ethereum composed", mistake)
+		}
+		for _, want := range scenario.says {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: refusal %q does not say %q", mistake, err, want)
+			}
+		}
+	}
+}
+
 func TestBuiltinSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -544,8 +607,20 @@ func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.
 		bindingFixture(firstID, "evm-hot-a", "0x3333333333333333333333333333333333333333"),
 		bindingFixture(secondID, "evm-hot-b", "0x4444444444444444444444444444444444444444"),
 	}
-	if err := admitDynamicSignerBindings(context.Background(), db, config.ModeTestnet, prepared); err == nil {
+	err := admitDynamicSignerBindings(context.Background(), db, config.ModeTestnet, prepared)
+	if err == nil {
 		t.Fatal("wallet namespace drift was accepted")
+	}
+	// Both public addresses, the profile and the next step.
+	for _, want := range []string{
+		`derived under main address "0x9999999999999999999999999999999999999999"`,
+		`signer profile "evm-hot-b" derives "0x4444444444444444444444444444444444444444"`,
+		"start with the seed and passphrase that derive the stored one",
+		"docs/runbooks/mainnet-launch-checklist.md section 4",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q does not say %q", err, want)
+		}
 	}
 	var count int64
 	if err := db.Model(&models.ChainSignerBinding{}).Count(&count).Error; err != nil {
