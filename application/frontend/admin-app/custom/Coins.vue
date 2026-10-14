@@ -2,8 +2,9 @@
   <main class="coin-page p-6 text-consoleText" :aria-busy="loading">
     <LiveUpdates :topics="['prices']" @change="refreshRates" />
     <PageHeader title="Assets">
-      <template #actions><a v-if="can(user, 'coins:create')" :href="`${CONSOLE_BASE_URL}/resource/coins/create`" class="coin-primary">New asset</a></template>
+      <template #actions><a v-if="can(user, 'coins:create') && !listingNote" :href="`${CONSOLE_BASE_URL}/resource/coins/create`" class="coin-primary">New asset</a></template>
     </PageHeader>
+    <p v-if="listingNote" class="mb-3 text-sm text-consoleTextDim">{{ listingNote }}</p>
     <p v-if="!mayRead" class="text-sm text-consoleTextDim">Ask an administrator for access.</p>
     <p v-for="message in errors" :key="message" role="alert" class="mb-3 text-sm text-consoleNegative">{{ message }}</p>
     <section v-if="mayRead" class="overflow-hidden rounded-md border border-consoleLineStrong bg-consoleSurface" aria-label="Assets">
@@ -79,6 +80,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { useCoreStore } from '@/stores/core';
 import { callAdminForthApi } from '@/utils';
 import AddToken from './AddToken.vue';
@@ -89,15 +91,18 @@ import { CONSOLE_BASE_URL } from './consoleUrl';
 import { chainLogoSrc } from './chainLogo';
 import { catalogResource, runtimeCatalog } from './catalogData';
 import { deploymentsFor, networkLabel, type CatalogNetwork, type CatalogToken, type CoinDeployment } from './coinDeployments';
-import { assetStateLabel, type NetworkAsset } from './addToken';
+import { assetStateLabel, serverListingNote, type NetworkAsset } from './addToken';
 import type { Rate, RatesResponse } from './rates';
 import { formatAssetAmount } from './exactDecimal';
 import { formatConsoleDateTime } from './consoleDate';
 
 type Coin = { id: string; name: string; symbol: string; code: string; logo_url: string; is_active: boolean; meta: unknown };
 const core = useCoreStore();
+const route = useRoute();
 const user = computed(() => core.adminUser);
 const mayRead = computed(() => can(user.value, 'coins:list'));
+// Mainnet mounts no coin or listing route.
+const listingNote = computed(() => serverListingNote(route.meta));
 const coins = ref<Coin[]>([]);
 const tokens = ref<CatalogToken[]>([]);
 const networks = ref<CatalogNetwork[]>([]);

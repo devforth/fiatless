@@ -4,6 +4,8 @@ import { sessionCan, type PermissionKey } from "../permissions.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
 import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
+import { resolveDeploymentMode } from "../custom/deploymentMode.js";
+import { MAINNET_LISTING } from "../custom/addToken.js";
 import { initWithdrawalsApi } from "./withdrawals.js";
 import { initAssetsApi } from "./assets.js";
 
@@ -44,6 +46,26 @@ export function requireAction(
   return async (req: IAdminUserExpressRequest, res: express.Response): Promise<void> => {
     if (!sessionCan(req.adminUser, action)) {
       res.status(403).json({ error: `Your role does not hold ${action}` });
+      return;
+    }
+    await handler(req, res);
+  };
+}
+
+// The console refuses to start unless MODE is exactly testnet or mainnet (runtimeAdmission.ts).
+export const onMainnet = () => resolveDeploymentMode({ mode: process.env.MODE }) === "mainnet";
+
+const MAINNET_CONFIRMATIONS =
+  "On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says.";
+
+// Mainnet's backend mounts no operator door (server/router.go): refused before an audit row records a call that cannot run.
+export function testnetOnly(
+  instead: string,
+  handler: (req: IAdminUserExpressRequest, res: express.Response) => Promise<void>,
+) {
+  return async (req: IAdminUserExpressRequest, res: express.Response): Promise<void> => {
+    if (onMainnet()) {
+      res.status(403).json({ error: instead });
       return;
     }
     await handler(req, res);
@@ -135,7 +157,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.post(
     `${CONSOLE_API_BASE}/blockchains`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
         const body = ((req as unknown as express.Request).body ?? {}) as Record<string, unknown>;
         const recorded = await guardWithAudit(
           auditEvents(),
@@ -146,14 +168,14 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
           return;
         }
         await proxyToFiatless(req, res, "/api/v1/blockchains", "POST");
-      }),
+      })),
     ),
   );
 
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/confirmation-policy`,
     admin.express.authorize(
-      requireAction("custom:confirmation_policy.configure", async (req, res) => {
+      requireAction("custom:confirmation_policy.configure", testnetOnly(MAINNET_CONFIRMATIONS, async (req, res) => {
         const blockchainId = String(
           (req as unknown as express.Request).params?.blockchainId ?? "",
         );
@@ -176,7 +198,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
           `/api/v1/blockchains/${encodeURIComponent(blockchainId)}/confirmation-policy`,
           "POST",
         );
-      }),
+      })),
     ),
   );
 
@@ -192,9 +214,9 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/blockchains/evm/available`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
         await proxyToFiatless(req, res, "/api/v1/blockchains/evm/available", "GET");
-      }),
+      })),
     ),
   );
 

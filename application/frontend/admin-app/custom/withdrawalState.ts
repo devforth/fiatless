@@ -83,6 +83,22 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     // An earlier send may have gone out before the chain proved it absent.
     chainProof: "No chain payment recorded",
   },
+  // A dry run before signing refused these (treasurycustody/custody.go).
+  token_refuses_the_treasury: {
+    reason: "Token refuses the treasury · funds untouched",
+    why: "The token refuses every transfer from the treasury, as under its issuer's freeze or a pause, so it was never signed and paid no fee. Its payouts fail until the token accepts the treasury's own transfer again. Settle it with the issuer.",
+    broadcast: false,
+  },
+  token_refuses_the_transfer: {
+    reason: "Token refuses this transfer · funds untouched",
+    why: "The token refuses this destination or amount, as under its issuer's blacklist, though the treasury may send, so it was never signed and paid no fee. Check the destination with the token's issuer before paying it again.",
+    broadcast: false,
+  },
+  node_refuses_the_transfer: {
+    reason: "Node refused its dry run · funds untouched",
+    why: "The network's node would refuse this payout, so it was never signed and paid no fee. The server log names the node's answer (\"the node refuses a payout\"); its payouts fail until a payout's dry run passes.",
+    broadcast: false,
+  },
 };
 
 export const PAYOUT_FAILURE_CODES = Object.keys(FAILURES);

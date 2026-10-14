@@ -143,6 +143,7 @@ test("every described failure has a one-line reason that fits under the pill", (
     "rejected_before_send", "node_rejected", "protocol_execution_failed",
     "send_outcome_unknown", "unsigned_claim_lease_expired",
     "reconciliation_lease_expired", "network_not_wired", "nonce_consumed_elsewhere", "failed_by_operator",
+    "token_refuses_the_treasury", "token_refuses_the_transfer", "node_refuses_the_transfer",
   ];
   assert.deepEqual([...PAYOUT_FAILURE_CODES].sort(), [...codes].sort());
   for (const code of codes) {
@@ -152,6 +153,26 @@ test("every described failure has a one-line reason that fits under the pill", (
     assert.ok(!view.reason.includes(code), `${code}: the reason must not be the raw code`);
     // About one line of a list column at 12px.
     assert.ok(view.reason.length <= 48, `${code}: "${view.reason}" is ${view.reason.length}`);
+  }
+});
+
+test("a payout refused in its dry run reads as unsent, names who refused it, and says what lifts it", () => {
+  const view = (code: string) => withdrawalView({ status: "failed", failure_code: code });
+  const treasury = view("token_refuses_the_treasury");
+  assert.equal(treasury.reason, "Token refuses the treasury · funds untouched");
+  assert.match(treasury.why, /refuses every transfer from the treasury/);
+  assert.match(treasury.why, /Settle it with the issuer/);
+  const transfer = view("token_refuses_the_transfer");
+  assert.equal(transfer.reason, "Token refuses this transfer · funds untouched");
+  assert.match(transfer.why, /refuses this destination or amount/);
+  assert.match(transfer.why, /Check the destination/);
+  const node = view("node_refuses_the_transfer");
+  assert.equal(node.reason, "Node refused its dry run · funds untouched");
+  assert.match(node.why, /The server log names the node's answer \("the node refuses a payout"\)/);
+  for (const refused of [treasury, transfer, node]) {
+    assert.equal(refused.chainProof, "Never broadcast");
+    assert.match(refused.why, /never signed and paid no fee/);
+    assert.equal(refused.tone, "negative");
   }
 });
 

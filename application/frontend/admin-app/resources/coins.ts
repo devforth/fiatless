@@ -7,8 +7,9 @@ import type {
   IAdminForth,
 } from "adminforth";
 import ForeignInlineListPlugin from "@adminforth/foreign-inline-list";
-import { callFiatless } from "../api/fiatless.js";
+import { callFiatless, onMainnet } from "../api/fiatless.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { MAINNET_LISTING } from "../custom/addToken.js";
 import { sessionCan } from "../permissions.js";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -43,6 +44,8 @@ async function createCoinThroughBackend({
   if (!sessionCan(adminUser, "coins:create")) {
     return { ok: false, error: "Your role does not hold coins:create" };
   }
+  // Mainnet's backend mounts no coin route: refused before the audit row.
+  if (onMainnet()) return { ok: false, error: MAINNET_LISTING };
   const body = coinRequestFromRecord(record);
 
   // Audit first (the service key cannot name a person), naming the code as the backend will normalise it.

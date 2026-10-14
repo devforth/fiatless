@@ -67,7 +67,17 @@ test("the id is the backend's: the console never fills one in", () => {
   assert.equal(meta.components.create.file, "@@/RateSources.vue");
 });
 
+function withMode(t: { after(fn: () => void): void }, mode: string) {
+  const prior = process.env.MODE;
+  process.env.MODE = mode;
+  t.after(() => {
+    if (prior === undefined) delete process.env.MODE;
+    else process.env.MODE = prior;
+  });
+}
+
 test("creating a coin: audited first, sent to the backend, AdminForth's own write aborted with the backend's id", async (t) => {
+  withMode(t, "testnet");
   const priorKey = process.env.FIATLESS_API_KEY;
   process.env.FIATLESS_API_KEY = "coins-test-key";
   t.after(() => {
@@ -177,4 +187,23 @@ test("creating a coin: audited first, sent to the backend, AdminForth's own writ
   const unreachable = fetchMock.mock.callCount();
   assert.deepEqual(await invoke(creator), { ok: false, error: "Backend API credential is not configured" });
   assert.equal(fetchMock.mock.callCount(), unreachable, "a call went out without a credential");
+});
+
+test("on mainnet, whose backend mounts no coin route, creating one is refused before the audit row or the call, naming the CLI", async (t) => {
+  withMode(t, "mainnet");
+  const priorKey = process.env.FIATLESS_API_KEY;
+  process.env.FIATLESS_API_KEY = "coins-test-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
+    else process.env.FIATLESS_API_KEY = priorKey;
+  });
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("404 page not found\n", { status: 404 }));
+  const { rows, order, adminforth } = fakeAdminforth({ ok: true });
+  const outcome = await hook({ record: { code: "usdx", name: "USD X", symbol: "USDX", is_active: true }, adminUser: creator, resource, adminforth });
+  assert.equal(outcome.ok, false);
+  assert.match(String(outcome.error), /^On mainnet, networks and assets come from the server: list a token there with fiatless admit-asset, then fiatless enable-asset, as section 5 of the mainnet launch checklist shows\.$/);
+  assert.equal(outcome.redirectToRecordId, undefined);
+  assert.deepEqual(order, [], "a mainnet coin was recorded");
+  assert.equal(rows.length, 0);
+  assert.equal(fetchMock.mock.callCount(), 0, "a mainnet coin reached the backend");
 });

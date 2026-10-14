@@ -101,6 +101,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useRoute } from "vue-router";
 import { Button, Dialog, Input, Select } from "@/afcl";
 import { can } from "./can";
 import {
@@ -111,15 +112,17 @@ import {
   describeErrorText,
   prefillFor,
   reasonError,
+  serverListingNote,
   type CoinRow,
   type NetworkRow,
   type TokenDescription,
 } from "./addToken";
 
 const props = defineProps<{ adminUser?: unknown }>();
+const route = useRoute();
 
-// The console route and the backend enforce the same key; this only decides rendering.
-const mayConfigure = computed(() => can(props.adminUser, "custom:blockchains.configure"));
+// The console route and the backend enforce the same key; this only decides rendering. Mainnet has no such route.
+const mayConfigure = computed(() => !serverListingNote(route.meta) && can(props.adminUser, "custom:blockchains.configure"));
 
 const networks = ref<NetworkRow[]>([]);
 const coins = ref<CoinRow[]>([]);

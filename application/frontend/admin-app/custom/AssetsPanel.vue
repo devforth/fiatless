@@ -3,6 +3,7 @@
     <LiveUpdates :topics="['sweeps']" @change="reload(true)" />
     <h2 id="assets-heading" class="text-base font-semibold">Assets</h2>
     <p v-if="sweepPolicyNote" class="text-sm text-consoleTextDim">{{ sweepPolicyNote }}</p>
+    <p v-if="listingNote && assets.some((asset) => canEnable(asset.state))" class="text-sm text-consoleTextDim">{{ listingNote }}</p>
     <p v-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
     <p v-if="notice" role="status" class="text-sm text-consolePositive">{{ notice }}</p>
     <p v-if="!loading && !error && !assets.length" class="text-sm text-consoleTextDim">No assets on this network.</p>
@@ -72,22 +73,26 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { Button, Checkbox, Input } from "@/afcl";
 import InfoTip from "./InfoTip.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
 import { sweepPolicyText } from "./chainStatus";
-import { buildEnableRequest, canEnable, describeErrorText, type NetworkAsset } from "./addToken";
+import { buildEnableRequest, canEnable, describeErrorText, serverListingNote, type NetworkAsset } from "./addToken";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
 
 // `sweep` is the parent's read of /sweeps/assets; this panel asks it to re-read after a change.
 // Mainnet mounts no sweep route, so there the note replaces the policy column.
 const props = defineProps<{ networkId: string; adminUser?: unknown; sweep: { assets: SweepAsset[] } | null; sweepPolicyNote?: string }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
+const route = useRoute();
+// Nor an enable route, so there a note replaces the Enable button.
+const listingNote = computed(() => serverListingNote(route.meta));
 
 // Routes and the backend enforce the same keys; these only decide rendering.
-const mayConfigure = computed(() => can(props.adminUser, "custom:blockchains.configure"));
+const mayConfigure = computed(() => !listingNote.value && can(props.adminUser, "custom:blockchains.configure"));
 const maySweep = computed(() => can(props.adminUser, "custom:sweeps.run"));
 
 const loading = ref(false);

@@ -88,17 +88,21 @@ function response() {
   return { captured, res };
 }
 
-async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>): Promise<T> {
+async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>, mode = "testnet"): Promise<T> {
   const realFetch = globalThis.fetch;
   const realKey = process.env.FIATLESS_API_KEY;
+  const realMode = process.env.MODE;
   globalThis.fetch = stub;
   process.env.FIATLESS_API_KEY = "console-service-key";
+  process.env.MODE = mode;
   try {
     return await run();
   } finally {
     globalThis.fetch = realFetch;
     if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
     else process.env.FIATLESS_API_KEY = realKey;
+    if (realMode === undefined) delete process.env.MODE;
+    else process.env.MODE = realMode;
   }
 }
 
@@ -318,6 +322,33 @@ test("enabling an asset is audited against the asset, then forwarded under its n
     assert.equal(bad.captured.status, 400, JSON.stringify(params));
   }
   assert.equal(h.rows.length, rows, "a malformed id was audited");
+});
+
+test("on mainnet, whose backend mounts none of these doors, each refuses before an audit row or a call, naming the CLI", async () => {
+  const h = harness();
+  for (const [route, req] of [
+    [DESCRIBE, { adminUser: operator, params: { blockchainId: NETWORK }, query: { contract: CONTRACT } }],
+    [COINS, { adminUser: operator, query: {} }],
+    [CREATE_COIN, { adminUser: operator, body: coinBody }],
+    [ADMIT, { adminUser: operator, params: { blockchainId: NETWORK }, body: admitBody }],
+    [ENABLE, { adminUser: operator, params: { blockchainId: NETWORK, chainAssetId: ASSET }, body: enableBody }],
+  ] as const) {
+    const { captured, res } = response();
+    await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res), "mainnet");
+    assert.equal(captured.status, 403, route);
+    const error = String((captured.body as { error?: unknown } | undefined)?.error);
+    assert.match(error, /^On mainnet, /, route);
+    assert.match(error, /fiatless admit-asset, then fiatless enable-asset/, route);
+  }
+  assert.deepEqual(h.order, [], "a mainnet door wrote an audit row or called the backend");
+
+  // The network's asset list is the merchant API's, which mainnet mounts.
+  h.answer(200, { data: [], page: { next_cursor: null } });
+  const list = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(LIST)!({ adminUser: observer, params: { blockchainId: NETWORK }, query: {} }, list.res), "mainnet");
+  assert.equal(list.captured.status, 200);
+  assert.deepEqual(h.order, ["fetch"]);
 });
 
 test("a change the audit trail cannot record is not attempted", async () => {

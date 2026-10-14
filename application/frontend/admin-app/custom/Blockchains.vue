@@ -10,6 +10,7 @@
     <p v-if="error" role="alert" class="mb-3 text-sm text-consoleNegative">{{ error }}</p>
     <p v-for="(message, part) in warnings" :key="part" class="mb-3 text-sm text-consoleWarning">{{ message }}</p>
     <p v-if="sweepNote" class="mb-3 text-sm text-consoleTextDim">{{ sweepNote }}</p>
+    <p v-if="listingNote" class="mb-3 text-sm text-consoleTextDim">{{ listingNote }}</p>
     <div class="overflow-x-auto rounded-md border border-consoleLineStrong bg-consoleSurface">
       <table class="w-full text-left text-sm">
         <thead class="bg-consoleRaised text-xs uppercase tracking-wide text-consoleTextDim">
@@ -64,6 +65,7 @@ import { isMainnetNetwork } from "./networkMode";
 import { resolveDeploymentMode } from "./deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, sweepingLabel, type ChainRow, type ConfirmationRule, type SweepSnapshot } from "./chainStatus";
 import { answerOf, loadSweepAssets, serverSweepPolicyNote } from "./sweeps";
+import { serverListingNote } from "./addToken";
 
 type Network = { id: string; name: string; network: string };
 type Status = { checkpoints: ChainRow[]; history: ChainRow[] };
@@ -74,6 +76,7 @@ const user = computed(() => core.adminUser);
 const mode = computed(() => resolveDeploymentMode(route.meta));
 const otherMode = computed(() => (mode.value === "mainnet" ? "testnet" : "mainnet"));
 const sweepNote = computed(() => serverSweepPolicyNote(route.meta));
+const listingNote = computed(() => serverListingNote(route.meta));
 
 const networks = ref<Network[]>([]);
 const status = ref<Status | null>(null);

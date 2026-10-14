@@ -81,17 +81,21 @@ function response() {
   return { captured, res };
 }
 
-async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>): Promise<T> {
+async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>, mode = "testnet"): Promise<T> {
   const realFetch = globalThis.fetch;
   const realKey = process.env.FIATLESS_API_KEY;
+  const realMode = process.env.MODE;
   globalThis.fetch = stub;
   process.env.FIATLESS_API_KEY = "console-service-key";
+  process.env.MODE = mode;
   try {
     return await run();
   } finally {
     globalThis.fetch = realFetch;
     if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
     else process.env.FIATLESS_API_KEY = realKey;
+    if (realMode === undefined) delete process.env.MODE;
+    else process.env.MODE = realMode;
   }
 }
 
@@ -204,6 +208,57 @@ test("a sweep policy is audited with its thresholds and reason, then forwarded t
   );
   assert.equal(bad.captured.status, 400);
   assert.equal(h.rows.length, 1, "a malformed asset id was audited");
+});
+
+test("a sweep policy's reason must pass the backend's reason rule before anything is recorded or sent", async () => {
+  const h = harness();
+  const post = (body: Record<string, unknown>) => {
+    const { captured, res } = response();
+    return withProxy(h.fetchStub as never, () =>
+      h.routes.get(`POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`)!(
+        { adminUser: operator, params: { chainAssetId: ASSET }, body },
+        res,
+      )).then(() => captured);
+  };
+  // Empty, blank, a bidi override, a zero-width space, a control character, a lone surrogate, too long, not text.
+  for (const reason of ["", "   ", "pay \u202Eout", "a\u200Bb", "a\u0007b", "half \uD800", "x".repeat(201), 42, null, undefined]) {
+    const refused = await post({ sweep_enabled: false, reason });
+    assert.equal(refused.status, 400, JSON.stringify(reason));
+    assert.deepEqual(refused.body, { error: "A reason is required: 1 to 200 printable characters" });
+  }
+  assert.deepEqual(h.order, [], "a refused reason was recorded or sent");
+
+  // Trimmed, and counted in characters: 200 of them, each two UTF-16 units, still pass.
+  for (const [given, kept] of [["  fee spike  ", "fee spike"], ["😀".repeat(200), "😀".repeat(200)]]) {
+    const accepted = await post({ sweep_enabled: true, minimum_sweep_amount: "10", reason: given });
+    assert.equal(accepted.status, 200, given);
+    assert.equal((h.rows.at(-1)!.after_state as { reason: unknown }).reason, kept);
+    assert.equal(JSON.parse(h.fetched.at(-1)!.body ?? "{}").reason, kept, "the backend got another reason than the one recorded");
+  }
+  assert.deepEqual(h.order, ["audit", "proxy", "audit", "proxy"]);
+});
+
+test("on mainnet, whose backend mounts no sweep route, each one refuses before an audit row or a call, naming the terminal's commands", async () => {
+  const h = harness();
+  for (const [route, req] of [
+    [`GET ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, query: { network_id: NETWORK } }],
+    [`GET ${CONSOLE_API_BASE}/sweeps/assets`, { adminUser: operator, query: { network_id: NETWORK } }],
+    [`GET ${CONSOLE_API_BASE}/sweeps/cases`, { adminUser: session("operator", ["outbound_reconciliation_cases:list"]), query: {} }],
+    [`POST ${CONSOLE_API_BASE}/sweeps/sessions`, { adminUser: operator, body: { network_id: NETWORK } }],
+    [`POST ${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`, {
+      adminUser: operator, params: { chainAssetId: ASSET },
+      body: { sweep_enabled: true, minimum_sweep_amount: "10", retain_amount: "0", reason: "consolidate above 10" },
+    }],
+  ] as const) {
+    const { captured, res } = response();
+    await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res), "mainnet");
+    assert.equal(captured.status, 403, route);
+    assert.deepEqual(captured.body, {
+      error: "On mainnet, sweep policies are set on the server with fiatless set-sweep-policy and " +
+        "fiatless remove-sweep-policy, and sweeping runs on its own.",
+    }, route);
+  }
+  assert.deepEqual(h.order, [], "a mainnet sweep route wrote an audit row or called the backend");
 });
 
 test("the reads forward the network id and need only blockchains:show", async () => {

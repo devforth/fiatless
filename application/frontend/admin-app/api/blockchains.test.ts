@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { AUDITED_BLOCKCHAIN_FIELDS, initInternalApi, type requireAction } from "./fiatless.js";
@@ -18,6 +19,7 @@ const session = (role: unknown, permissions: string[]) => ({
 });
 
 const configurer = session("operator", [CONFIGURE, REFERENCE_READ]);
+const configurerOfPolicies = session("operator", ["custom:confirmation_policy.configure"]);
 const wildcard = session("security_admin", ["*"]);
 const refusedSessions = [
   session("observer", [REFERENCE_READ]),
@@ -37,6 +39,19 @@ const payload = {
   node_profile: "base-node",
   indexer_profile: "base-indexer",
 };
+
+const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
+const policyChange = { required_confirmation_count: 70, change_reason: "two epochs and a margin" };
+
+// The doors read MODE per request.
+function withMode(t: { after(fn: () => void): void }, mode: string) {
+  const prior = process.env.MODE;
+  process.env.MODE = mode;
+  t.after(() => {
+    if (prior === undefined) delete process.env.MODE;
+    else process.env.MODE = prior;
+  });
+}
 
 function registerConsoleRoutes(events: string[], auditRows: Array<Record<string, unknown>>, audit: { ok: boolean }) {
   const handlers = new Map<string, Handler>();
@@ -83,6 +98,7 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
   const handlers = registerConsoleRoutes(events, auditRows, audit);
   const create = handlers.get("POST /admin/api/blockchains");
   assert.ok(create, "POST /admin/api/blockchains was not registered");
+  withMode(t, "testnet");
 
   const priorKey = process.env.FIATLESS_API_KEY;
   process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
@@ -150,11 +166,91 @@ test("adding a chain needs custom:blockchains.configure, is recorded before the 
   assert.equal(fetchMock.mock.callCount(), calls);
 });
 
+test("on mainnet, whose backend mounts none of them, adding a chain and changing a policy refuse before an audit row or a call", async (t) => {
+  const events: string[] = [];
+  const auditRows: Array<Record<string, unknown>> = [];
+  const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
+  withMode(t, "mainnet");
+  const priorKey = process.env.FIATLESS_API_KEY;
+  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
+    else process.env.FIATLESS_API_KEY = priorKey;
+  });
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("404 page not found\n", { status: 404 }));
+  const admin = session("security_admin", ["*"]);
+
+  for (const [route, req, said] of [
+    ["POST /admin/api/blockchains", { adminUser: admin, body: payload }, /^On mainnet, networks and assets come from the server: .*fiatless admit-asset/],
+    ["GET /admin/api/blockchains/evm/available", { adminUser: admin }, /^On mainnet, networks and assets come from the server: /],
+    ["POST /admin/api/blockchains/:blockchainId/confirmation-policy", { adminUser: admin, params: { blockchainId: NETWORK }, body: policyChange },
+      /^On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says\.$/],
+  ] as const) {
+    let statusCode = 200;
+    let result: unknown;
+    const response = {
+      setHeader() {},
+      status(value: number) { statusCode = value; return response; },
+      json(value: unknown) { result = value; },
+      send() {},
+      end() {},
+    };
+    await handlers.get(route)!(req as never, response as never);
+    assert.equal(statusCode, 403, route);
+    assert.match(String((result as { error?: unknown } | undefined)?.error), said, route);
+  }
+  assert.deepEqual(events, [], "a mainnet door wrote an audit row");
+  assert.equal(fetchMock.mock.callCount(), 0, "a mainnet door called the backend");
+});
+
+test("off mainnet a policy change is still audited first, then forwarded to its network", async (t) => {
+  const events: string[] = [];
+  const auditRows: Array<Record<string, unknown>> = [];
+  const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
+  withMode(t, "testnet");
+  const priorKey = process.env.FIATLESS_API_KEY;
+  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
+    else process.env.FIATLESS_API_KEY = priorKey;
+  });
+  t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
+    events.push("fetch");
+    assert.equal(new URL(String(url)).pathname, `/api/v1/blockchains/${NETWORK}/confirmation-policy`);
+    assert.equal(options?.method, "POST");
+    assert.deepEqual(JSON.parse(String(options?.body)), policyChange);
+    return Response.json({ version: 2 }, { status: 201 });
+  });
+  let statusCode = 200;
+  const response = {
+    setHeader() {},
+    status(value: number) { statusCode = value; return response; },
+    json() {},
+    send() {},
+    end() {},
+  };
+  await handlers.get("POST /admin/api/blockchains/:blockchainId/confirmation-policy")!(
+    { adminUser: configurerOfPolicies, params: { blockchainId: NETWORK }, body: policyChange } as never, response as never);
+  assert.equal(statusCode, 201);
+  assert.deepEqual(events, ["audit", "fetch"]);
+  assert.equal(auditRows[0].action, `${CONSOLE_AUDIT_ACTION_PREFIX}confirmation_policy.configure`);
+  assert.deepEqual(auditRows[0].after_state, policyChange);
+});
+
+test("on mainnet the confirmations page offers no Change and says how a policy changes there", () => {
+  const page = readFileSync(new URL("../custom/ConfirmationPolicies.vue", import.meta.url), "utf8");
+  assert.match(page, /const onMainnet = computed\(\(\) => resolveDeploymentMode\(route\.meta\) === "mainnet"\);/);
+  assert.match(page, /const mayConfigure = computed\(\(\) => !onMainnet\.value && policy\.value\?\.mode === "count" && can\(/);
+  assert.match(page, /<Dialog v-if="mayConfigure"/);
+  assert.match(page, /<p v-else-if="onMainnet"[^>]*>On mainnet, a confirmation policy changes only by a reviewed rotation on the server, as section 3 of the mainnet launch checklist says\.<\/p>/);
+});
+
 test("the registry list is gated on the same key as admitting a chain, and comes from the backend's registry route", async (t) => {
   const events: string[] = [];
   const handlers = registerConsoleRoutes(events, [], { ok: true });
   const available = handlers.get("GET /admin/api/blockchains/evm/available");
   assert.ok(available, "GET /admin/api/blockchains/evm/available was not registered");
+  withMode(t, "testnet");
 
   const priorKey = process.env.FIATLESS_API_KEY;
   process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";

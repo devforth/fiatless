@@ -1,9 +1,10 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "../consoleAudit.js";
-import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+import { MAINNET_LISTING } from "../custom/addToken.js";
+import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction, testnetOnly } from "./fiatless.js";
 
-// Describing a contract changes nothing, so it writes no audit row; the backend refuses every mutation here on mainnet.
+// Describing a contract changes nothing, so it writes no audit row; mainnet mounts none of these but the asset list.
 
 type Body = Record<string, unknown>;
 
@@ -57,7 +58,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/tokens/describe`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
         const blockchainId = request(req).params.blockchainId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -75,7 +76,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
           `/api/v1/blockchains/${blockchainId}/tokens/describe?contract=${encodeURIComponent(contract.trim())}`,
           "GET",
         );
-      }),
+      })),
     ),
   );
 
@@ -103,27 +104,27 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   app.get(
     `${CONSOLE_API_BASE}/coins`,
     admin.express.authorize(
-      requireAction("custom:reference.read", async (req, res) => {
+      requireAction("custom:reference.read", testnetOnly(MAINNET_LISTING, async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
         await proxyToFiatless(req, res, "/api/v1/coins", "GET");
-      }),
+      })),
     ),
   );
 
   app.post(
     `${CONSOLE_API_BASE}/coins`,
     admin.express.authorize(
-      requireAction("coins:create", async (req, res) => {
+      requireAction("coins:create", testnetOnly(MAINNET_LISTING, async (req, res) => {
         if (!(await recorded(res, coinCreateAudit(req.adminUser, bodyOf(req))))) return;
         await proxyToFiatless(req, res, "/api/v1/coins", "POST");
-      }),
+      })),
     ),
   );
 
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
         const blockchainId = request(req).params.blockchainId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -131,14 +132,14 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
         }
         if (!(await recorded(res, assetAdmitAudit(req.adminUser, blockchainId, bodyOf(req))))) return;
         await proxyToFiatless(req, res, `/api/v1/blockchains/${blockchainId}/assets`, "POST");
-      }),
+      })),
     ),
   );
 
   app.post(
     `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chainAssetId/enable`,
     admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
+      requireAction("custom:blockchains.configure", testnetOnly(MAINNET_LISTING, async (req, res) => {
         const { blockchainId, chainAssetId } = request(req).params;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
@@ -155,7 +156,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
           `/api/v1/blockchains/${blockchainId}/assets/${chainAssetId}/enable`,
           "POST",
         );
-      }),
+      })),
     ),
   );
 }
