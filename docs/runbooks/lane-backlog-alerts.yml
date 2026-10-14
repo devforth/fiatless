@@ -235,13 +235,15 @@ groups:
         # The node reports a treasury nonce pending that the gateway never allocated: a transaction its key signed
         # outside the gateway, or a provider's wrong answer. The network's payouts wait until a proof of it is below the
         # reorg depth (at once where the node keeps that state, else once an answer read at the confirmed block has
-        # sunk there), and while the node cannot answer.
+        # sunk there), and while the node cannot answer that read. A pending count the confirmed block shows stale holds
+        # them too, the series then at the confirmed block's nonce; with a count at or below the gateway's next nonce, a
+        # failed read there holds nothing.
         expr: fiatless_evm_treasury_nonce_drift >= 0
         for: 10m
         labels:
           severity: page
         annotations:
-          summary: "Treasury pending nonce {{ $value }} on network {{ $labels.network_id }} is not the gateway's; its payouts wait."
+          summary: "Treasury nonce {{ $value }} on network {{ $labels.network_id }} is not the gateway's; its payouts wait."
           runbook: docs/runbooks/lane-backlog-alerts.md#treasurynoncedrift
 
       - alert: FailedPayoutLanded

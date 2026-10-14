@@ -60,7 +60,7 @@ While a payout is `queued`, `getWithdrawal` names what holds it in `waiting_reas
 |---|---|---|
 | `treasury_underfunded` | Your balance covers the payout, but the treasury cannot fund it yet. | The treasury can fund it. |
 | `treasury_busy` | On EVM the treasury sends one transaction at a time, and an earlier payout or a sweep's gas top-up is in flight. | That transaction confirms. |
-| `treasury_nonce_drift` | On EVM the treasury sent a transaction this gateway did not sign. | That transaction is final: up to about 26 minutes on Ethereum. |
+| `treasury_nonce_drift` | On EVM the treasury sent a transaction this gateway did not sign, or the network's node reports the treasury's transactions out of date. | That transaction is final, up to about 26 minutes on Ethereum, or the node reports them correctly again. |
 | `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or on EVM the network fee is above the gateway's ceiling. | The network is usable again. |
 | `reorg_in_progress` | A reorg is being resolved on the network, and `spendable` is `false`. | The reorg is resolved. |
 | `set_aside` | The payout failed the same way several times and waits for an operator. | The operator returns it to the line, or fails it with `failed_by_operator`. |

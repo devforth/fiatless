@@ -2565,8 +2565,10 @@ components:
         and this payout waits for an earlier payout to confirm or for a sweep's
         gas top-up.
         `treasury_nonce_drift`: on EVM the treasury sent a transaction this
-        gateway did not sign, and payouts wait until it is final, up to about
-        26 minutes on Ethereum.
+        gateway did not sign, or the network's node reports the treasury's
+        transactions out of date, and payouts wait until that transaction is
+        final, up to about 26 minutes on Ethereum, or until the node reports
+        them correctly again.
         `network_unavailable`: the gateway cannot use the network now. Its
         scanner is behind its node or stopped, its node did not answer or will
         not take the payout yet, or on EVM the network fee is above the
