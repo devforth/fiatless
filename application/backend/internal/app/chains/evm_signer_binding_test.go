@@ -355,7 +355,7 @@ func TestBuiltinSignerBindingRejectsCustodyDriftAndFutureActivation(t *testing.T
 }
 
 // After the first start the wallet namespace exists too: the binding is still compared first and names each field,
-// and a seed that is no valid phrase names its setting and the bound treasury.
+// and a seed that is no valid phrase is refused by the seed rules, naming its setting, before anything derives.
 func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -378,7 +378,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 		}
 		return errors.Join(chain.NetworkFailures()...)
 	}
-	if err := start(dynamicTestMnemonic, reviewed); err != nil {
+	if err := start(mainnetTestMnemonic, reviewed); err != nil {
 		t.Fatalf("the reviewed secret was refused: %v", err)
 	}
 	var namespaces int64
@@ -388,20 +388,19 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 	}
 
 	derived, _ := deriveBuiltinBindingIdentity(t, ethereum, "another-passphrase")
-	misspelled := strings.Replace(dynamicTestMnemonic, "about", "abuot", 1)
+	last := mainnetTestMnemonic[strings.LastIndex(mainnetTestMnemonic, " ")+1:]
+	misspelled := strings.TrimSuffix(mainnetTestMnemonic, last) + last[:len(last)-1]
 	for mistake, scenario := range map[string]struct {
 		mnemonic, passphrase string
 		says                 []string
 	}{
-		"another passphrase": {dynamicTestMnemonic, "another-passphrase", []string{
+		"another passphrase": {mainnetTestMnemonic, "another-passphrase", []string{
 			`main address "` + bound + `" != derived "` + derived + `"`,
 			"from ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE",
 			"start with the seed and passphrase that derive it", "docs/runbooks/mainnet-launch-checklist.md section 4",
 		}},
 		"a misspelled word": {misspelled, reviewed, []string{
-			"ETHEREUM_WALLET_MNEMONIC is not a valid seed phrase",
-			`restore the reviewed seed, whose index-0 address is the bound treasury "` + bound + `"`,
-			"docs/runbooks/mainnet-launch-checklist.md section 2",
+			"ETHEREUM_WALLET_MNEMONIC is not a BIP39 seed phrase", "check the value in your secret manager",
 		}},
 	} {
 		err := start(scenario.mnemonic, scenario.passphrase)
