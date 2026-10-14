@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"strings"
+	"sync"
 	"time"
 
 	"fiatless/internal/applog"
@@ -92,6 +93,8 @@ type Worker struct {
 	// How long a project's refusal of a never-sent payout holds the network before the case parks.
 	parkRefusedSendAfter time.Duration
 	reorgDepth           uint64
+	// Networks whose cursor check at the confirmed block went unread, warned once until it reads again.
+	unreadConfirmed sync.Map
 }
 
 const defaultParkRefusedSendAfter = 30 * time.Minute

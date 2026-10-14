@@ -235,6 +235,228 @@ func TestAStalePendingCountEqualToTheAnswerBelowTheDepthWaitsWhileTheConfirmedBl
 	}
 }
 
+// N6: a stale count at or below the gateway's next nonce, whose nonce an outside transaction took by the confirmed
+// block. The one read there holds the payouts, the drift naming the nonce it shows, and they go out at the fresh count.
+func TestAStaleCountAtOrBelowTheCursorWaitsWhileTheConfirmedBlockShowsItsNonceTaken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cursor, pending uint64
+		// The account nonce at the block below the followed reorg depth and at the confirmed block.
+		sunk, confirmed uint64
+	}{
+		"the count at the cursor":                {cursor: 1, pending: 1, sunk: 1, confirmed: 2},
+		"the count below it, two outside nonces": {cursor: 3, pending: 2, sunk: 3, confirmed: 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			seedNonceCursor(t, fixture, tc.cursor)
+			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			// A block not named answers above every nonce here.
+			node := &fakeOutboundNode{nonce: tc.pending, canonicalNonce: 99, gasPrice: big.NewInt(1_000_000_000),
+				noncesAt: map[common.Hash]uint64{hashes[proofPosition]: tc.sunk, hashes[proofTip]: tc.confirmed}}
+			logs := captureLaneLog(t)
+			tick := func() {
+				asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+					cycle(t, worker, 1)
+				})
+			}
+			tick()
+			if state := payoutState(t, fixture, withdrawalID); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" ||
+				len(node.sent) != 0 {
+				t.Fatalf("the payout is %s after sends at %v, want it waiting unclaimed under %s", state,
+					sentNonces(t, node), treasuryNonceDriftCode)
+			}
+			if reads := node.nonceReads; len(reads) != 1 || reads[0].BlockHash == nil ||
+				*reads[0].BlockHash != hashes[proofTip] || !reads[0].RequireCanonical {
+				t.Fatalf("the nonce was read at %+v, want once at the confirmed block", reads)
+			}
+			if drifts := loadNonceDrifts(t, fixture.db, fixture.blockchainID); len(drifts) != 1 ||
+				drifts[0].Pending != fmt.Sprint(tc.confirmed) || drifts[0].Next != fmt.Sprint(tc.cursor) {
+				t.Fatalf("the drift is %+v, want the confirmed block's %d over the cursor %d", drifts, tc.confirmed,
+					tc.cursor)
+			}
+			reason := apiWaitingReason(t, fixture.db, fixture.blockchainID, withdrawalID)
+			if reason != treasuryNonceDriftCode {
+				t.Fatalf("the API says the payout waits for %q, want %s", reason, treasuryNonceDriftCode)
+			}
+			want := fmt.Sprintf("blockchain_id=%s pending_nonce=%d account_nonce=%d block_position=%d",
+				fixture.blockchainID, tc.pending, tc.confirmed, proofTip)
+			if logged := logs.String(); !strings.Contains(logged, want) ||
+				!strings.Contains(logged, "a stale EVM treasury pending nonce, one the chain has already taken") {
+				t.Fatalf("logged %s; want the stale count warned with %s", logged, want)
+			}
+
+			// The node answers fresh; one block on, its answer below the depth adopts the nonce.
+			node.nonce = tc.confirmed
+			hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+			node.noncesAt[hashes[proofTip+1]] = tc.confirmed
+			tick()
+			if nonces := sentNonces(t, node); len(nonces) != 1 || nonces[0] != tc.confirmed {
+				t.Fatalf("sent at %v, want one payout at the fresh nonce %d", nonces, tc.confirmed)
+			}
+			if state := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(state, "broadcast/1/") {
+				t.Fatalf("the payout is %s, want broadcast on its first attempt", state)
+			}
+		})
+	}
+}
+
+// The cursor path's one read: on each tick while payouts wait, at the confirmed block, and none while nothing waits. An
+// answer there at or below the gateway's next nonce signs at it as before.
+func TestEachPayoutTickReadsTheConfirmedBlockOnceAndSignsAtAFreeCursor(t *testing.T) {
+	for name, tc := range map[string]struct{ cursor, pending, confirmed uint64 }{
+		"the confirmed block at the cursor": {cursor: 2, pending: 2, confirmed: 2},
+		// The gateway's own nonce 4 is not confirmed yet, and the count lags it: no nonce is outside.
+		"a lagging count below the gateway's nonces": {cursor: 5, pending: 3, confirmed: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			seedNonceCursor(t, fixture, tc.cursor)
+			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			node := &fakeOutboundNode{nonce: tc.pending, canonicalNonce: 99, gasPrice: big.NewInt(1_000_000_000),
+				noncesAt: map[common.Hash]uint64{hashes[proofTip]: tc.confirmed}}
+			run := func(ticks int) {
+				asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+					cycle(t, worker, ticks)
+				})
+			}
+			run(1)
+			if len(node.nonceReads) != 0 {
+				t.Fatalf("read the nonce %d times with no payout waiting", len(node.nonceReads))
+			}
+			first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			// The first goes out; the second waits behind it on the next two ticks.
+			run(3)
+			if nonces := sentNonces(t, node); len(nonces) != 1 || nonces[0] != tc.cursor {
+				t.Fatalf("sent at %v, want the first payout at the cursor %d", nonces, tc.cursor)
+			}
+			if state := payoutState(t, fixture, first); !strings.HasPrefix(state, "broadcast/1/") {
+				t.Fatalf("the first payout is %s, want broadcast on its first attempt", state)
+			}
+			if state := payoutState(t, fixture, second); state != "queued/0/-/0/0" {
+				t.Fatalf("the second payout is %s, want it queued behind the first", state)
+			}
+			if len(node.nonceReads) != 3 {
+				t.Fatalf("the nonce was read %d times over three ticks with payouts waiting, want 3: %+v",
+					len(node.nonceReads), node.nonceReads)
+			}
+			for _, read := range node.nonceReads {
+				if read.BlockHash == nil || *read.BlockHash != hashes[proofTip] || !read.RequireCanonical {
+					t.Fatalf("the nonce was read at %+v, want the confirmed block", read)
+				}
+			}
+		})
+	}
+}
+
+// The cursor path fails open: while the read at the confirmed block goes unanswered the payout is signed at the cursor
+// as before, warned once per outage and not per tick, and once more for an outage after the read has answered.
+func TestAnUnansweredReadAtTheConfirmedBlockSignsAtTheCursorWarnedOncePerOutage(t *testing.T) {
+	for _, cause := range []string{"refused", "hangs", "no confirmed block"} {
+		t.Run(cause, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			seedNonceCursor(t, fixture, 2)
+			first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			answering := &fakeOutboundNode{nonce: 2, canonicalNonce: 2, gasPrice: big.NewInt(1_000_000_000)}
+			var node NodeRPC = answering
+			var down func(bool)
+			named := "read the EVM treasury nonce at the confirmed block: EVM node request failed"
+			switch cause {
+			case "refused":
+				hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+				pruned := &prunedStateNode{fakeOutboundNode: answering, pruned: map[common.Hash]bool{}}
+				node, down = pruned, func(on bool) { pruned.pruned[hashes[proofTip]] = on }
+			case "hangs":
+				hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+				hanging := &hangingStateNode{fakeOutboundNode: answering}
+				node, down = hanging, func(on bool) {
+					hanging.hang = common.Hash{}
+					if on {
+						hanging.hang = hashes[proofTip]
+					}
+				}
+			default:
+				named = "the scanner holds no canonical block at the confirmed position yet"
+				// None until the scanner confirms a block, as after a fresh anchor; a rewind leaves none again.
+				down = func(on bool) {
+					if !on {
+						confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+						return
+					}
+					testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned'
+						WHERE blockchain_id = ? AND position = ?`, fixture.blockchainID, proofTip)
+				}
+			}
+			logs := captureLaneLog(t)
+			warned := func() int {
+				return strings.Count(logs.String(), "the EVM treasury nonce at the confirmed block went unread")
+			}
+			// One worker throughout, as a process runs it.
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+				worker.observationTimeout = 2 * time.Second
+				down(true)
+				cycle(t, worker, 2)
+				if nonces := sentNonces(t, answering); len(nonces) != 1 || nonces[0] != 2 {
+					t.Fatalf("sent at %v, want the first payout at the cursor 2, as without the read", nonces)
+				}
+				if warned() != 1 {
+					t.Fatalf("warned %d times over two ticks of one outage, want once: %s", warned(), logs.String())
+				}
+				down(false)
+				cycle(t, worker, 1)
+				down(true)
+				cycle(t, worker, 1)
+			})
+			answered := strings.Count(logs.String(), "the EVM treasury nonce at the confirmed block reads again")
+			if warned() != 2 || answered != 1 {
+				t.Fatalf("logged %s; want two outages warned, with the read answering once between them", logs.String())
+			}
+			want := fmt.Sprintf("blockchain_id=%s next_nonce=2 error=%q", fixture.blockchainID, named)
+			if !strings.Contains(logs.String(), want) {
+				t.Fatalf("logged %s; want the outage named with %s", logs.String(), want)
+			}
+			if state := payoutState(t, fixture, first); !strings.HasPrefix(state, "broadcast/1/") {
+				t.Fatalf("the first payout is %s, want broadcast on its first attempt", state)
+			}
+			if drifts := loadNonceDrifts(t, fixture.db, fixture.blockchainID); len(drifts) != 0 {
+				t.Fatalf("an unread confirmed block recorded a drift: %+v", drifts)
+			}
+		})
+	}
+}
+
+// An outage is per network: one network's unread confirmed block neither silences another's warning nor its payout.
+func TestAnUnreadConfirmedBlockIsWarnedOncePerNetwork(t *testing.T) {
+	first := seedPreparationFixture(t)
+	second := seedPreparationNetwork(t, first.db, "8454")
+	nodes := map[uuid.UUID]*fakeOutboundNode{}
+	runtime := map[uuid.UUID]NodeRPC{}
+	for _, network := range []preparationFixture{first, second} {
+		createPreparationWithdrawal(t, network, network.nativeAssetID, "1.0")
+		fundPreparationAccount(t, network, network.nativeAssetID, "5")
+		nodes[network.blockchainID] = &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}
+		runtime[network.blockchainID] = nodes[network.blockchainID]
+	}
+	logs := captureLaneLog(t)
+	// Neither scanner confirms a block yet; one payout goes out per tick.
+	asRuntime(t, first, runtime, func(worker *Worker) { cycle(t, worker, 2) })
+	for _, network := range []preparationFixture{first, second} {
+		want := fmt.Sprintf("blockchain_id=%s next_nonce=0 error=%q", network.blockchainID,
+			"the scanner holds no canonical block at the confirmed position yet")
+		if warned := strings.Count(logs.String(), want); warned != 1 {
+			t.Fatalf("warned %d times with %s, want once: %s", warned, want, logs.String())
+		}
+		if nonces := sentNonces(t, nodes[network.blockchainID]); len(nonces) != 1 || nonces[0] != 0 {
+			t.Fatalf("network %s sent at %v, want its payout at its cursor 0", network.blockchainID, nonces)
+		}
+	}
+}
+
 // A confirmed position the scanner holds no canonical block at leaves an adoption nothing to check: the payouts wait
 // named until it holds one there.
 func TestAnAdoptionWithNoConfirmedBlockToCheckWaits(t *testing.T) {

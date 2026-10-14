@@ -824,7 +824,10 @@ cycle while payouts wait, where an archive node answers and an answer equal to
 the pending count counts at once; a full node refuses that read and is asked at
 the confirmed block instead. Before either adoption the gate also reads the
 nonce at the confirmed block, and an answer there above the pending count holds
-the payouts instead.
+the payouts instead. With a count at or below the gateway's next nonce it reads
+there too, once a cycle while payouts wait: an answer above that next nonce
+holds the payouts, and a read the node refuses or does not finish leaves them
+signed at that next nonce without the check, warned once per outage.
 
 **Rate.** The node client's limiter (`*_RPS`, a profile's `rps`) is shared by
 every lane of that network. Behind the head the scanner spends about three
@@ -1180,10 +1183,13 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
   confirmed block. Until then, while the node cannot answer at the confirmed
   block, and while an answer above the pending count there or at a kept
   answer's block shows that count stale, the network's payouts wait unclaimed
-  under `treasury_nonce_drift`, their `waiting_reason` too, spending no attempt
+  under `treasury_nonce_drift`, their `waiting_reason` too, spending no attempt.
+  With a count at or below the next nonce, a payout is signed at that next
+  nonce after one read at the confirmed block: an answer there above it holds
+  the payouts the same way, and a failed read does not, warned once per outage
   (**TreasuryNonceDrift** in `lane-backlog-alerts.md`, which also names the two
-  stale cases the lane cannot see). A payout already
-  signed above a nonce nothing fills has an audited exit,
+  stale cases that still sign at a taken nonce, and what the read costs). A
+  payout already signed above a nonce nothing fills has an audited exit,
   `fiatless fill-nonce-gap` (see **PayoutNotOnChain** there).
 
 A flag is an attention case beside the leg: an `outbound_reconciliation_cases`

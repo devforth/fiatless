@@ -18,6 +18,8 @@ const treasuryNonceDriftCode = "treasury_nonce_drift"
 
 var ErrNonceDrift = errors.New("the EVM treasury's pending nonce is above the gateway's cursor and not proven spent")
 
+var errNoConfirmedBlock = errors.New("the scanner holds no canonical block at the confirmed position yet")
+
 // The account nonce a node answered at a block the chain had confirmed; it counts once that block has sunk below the
 // followed reorg depth while still canonical.
 type AccountNonceAt struct {
@@ -150,7 +152,8 @@ func (s *Store) clearNonceDrift(ctx context.Context, state treasuryNonceState) e
 // Before the claim: a pending nonce above the cursor holds the network back, since signing above it could leave a gap
 // no lane fills, until an answer read below the followed reorg depth equals it: at once where the node keeps that
 // state, else once an answer read at the confirmed block has sunk there. An answer above it shows the pending answer
-// stale. Held, unread or unproven, the network claims nothing this tick and its drift row names why.
+// stale, as does one above the cursor when pending is not. Held, unread or unproven, the network claims nothing this
+// tick and its drift row names why.
 func (w *Worker) readTreasuryNonces(ctx context.Context, reading treasuryReading) (map[uuid.UUID]treasuryNonce, error) {
 	networkIDs, _ := reading.ids()
 	nonces := make(map[uuid.UUID]treasuryNonce, len(networkIDs))
@@ -203,7 +206,8 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	}
 	nonce := treasuryNonce{pending: pending}
 	if pending <= cursor {
-		return nonce, false, nil
+		nonce, held := w.heldAtCursor(readContext, network, treasury, state, nonce, cursor)
+		return nonce, held, nil
 	}
 	recorded, sunk, err := w.store.recordedTreasuryNonce(ctx, state, pending, w.reorgDepth)
 	switch {
@@ -259,22 +263,62 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	}, account, network.Provider, w.owner)
 }
 
+func nonceAtConfirmedBlock(
+	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState,
+) (uint64, error) {
+	if state.BlockPosition == nil || state.BlockHash == nil || !common.IsHexHash(*state.BlockHash) {
+		return 0, errNoConfirmedBlock
+	}
+	account, err := NonceAtCanonicalBlock(ctx, network.Node, treasury, common.HexToHash(*state.BlockHash))
+	if err != nil {
+		return 0, &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+	}
+	return account, nil
+}
+
 // Before any adoption: an answer at the confirmed block above pending shows pending stale; no answer there holds too.
 func (w *Worker) heldAtConfirmedBlock(
 	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState, pending uint64,
 ) (bool, error) {
-	if state.BlockPosition == nil || state.BlockHash == nil || !common.IsHexHash(*state.BlockHash) {
+	account, err := nonceAtConfirmedBlock(ctx, network, treasury, state)
+	if errors.Is(err, errNoConfirmedBlock) {
 		return true, nil
 	}
-	account, err := NonceAtCanonicalBlock(ctx, network.Node, treasury, common.HexToHash(*state.BlockHash))
 	if err != nil {
-		return true, &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+		return true, err
 	}
 	if account > pending {
 		warnStalePendingNonce(state.BlockchainID, pending, account, *state.BlockPosition)
 		return true, nil
 	}
 	return false, nil
+}
+
+// Every payout's path: a confirmed block showing the cursor's nonce taken holds the network, the drift naming the nonce
+// it shows. It fails open: unread, the payout signs at the cursor as before, warned once per outage, not per tick.
+func (w *Worker) heldAtCursor(
+	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState, nonce treasuryNonce,
+	cursor uint64,
+) (treasuryNonce, bool) {
+	account, err := nonceAtConfirmedBlock(ctx, network, treasury, state)
+	if err != nil {
+		if _, warned := w.unreadConfirmed.LoadOrStore(state.BlockchainID, true); !warned {
+			applog.L().Warn("the EVM treasury nonce at the confirmed block went unread, so payouts sign at the "+
+				"gateway's next nonce without that check until it reads again; if it persists, fix or replace the "+
+				"node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
+				"blockchain_id", state.BlockchainID, "next_nonce", cursor, "error", err)
+		}
+		return nonce, false
+	}
+	if _, warned := w.unreadConfirmed.LoadAndDelete(state.BlockchainID); warned {
+		applog.L().Info("the EVM treasury nonce at the confirmed block reads again, so payouts are checked against it",
+			"blockchain_id", state.BlockchainID)
+	}
+	if account <= cursor {
+		return nonce, false
+	}
+	warnStalePendingNonce(state.BlockchainID, nonce.pending, account, *state.BlockPosition)
+	return treasuryNonce{pending: account}, true
 }
 
 func warnStalePendingNonce(blockchainID uuid.UUID, pending, account uint64, position int64) {
