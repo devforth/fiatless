@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # backup-set.sh: write one complete, verifiable backup set of the Fiatless database.
 #
-#   scripts/backup/backup-set.sh --container NAME --commit REV OUT_DIR
+#   scripts/backup/backup-set.sh --container NAME [--database DB] --commit REV OUT_DIR
 #     The database runs in container NAME (the local compose stack's db service, e.g. nile2-db-1).
-#     Every client command runs inside it through docker exec, with the container's own credentials.
+#     Every client command runs inside it through docker exec, with the container's own credentials, against
+#     DB: by default the container's POSTGRES_DB, which the compose stack sets (a hand-restored instance does not).
 #
 #   scripts/backup/backup-set.sh --image IMAGE --commit REV [--no-role-passwords] OUT_DIR
 #     An operator-supplied database (application/deploy/production/compose.yml runs none), named by the
@@ -11,6 +12,8 @@
 #     PGSSLROOTCERT. The client tools run in a throwaway container of IMAGE, a postgres image of the
 #     server's major version, on the host network. --no-role-passwords is for a database that hides
 #     password hashes (most managed ones); set each login role's password after a restore.
+#
+# The server and IMAGE are PostgreSQL 18 or newer: pg_dump --statistics exists from 18 on.
 #
 # REV is the commit the running api was built from; its migrations must end at the database's version.
 # OUT_DIR must not exist; it is created mode 700, and every file in it is mode 600:
@@ -32,12 +35,14 @@ die() {
     exit 1
 }
 
-CONTAINER= IMAGE= COMMIT= OUT= ROLE_PASSWORDS=yes
+CONTAINER= IMAGE= COMMIT= OUT= ROLE_PASSWORDS=yes DATABASE=
 while (($#)); do
     case $1 in
-    --container | --image | --commit)
+    --container | --image | --commit | --database)
         (($# >= 2)) || die "$1 needs a value"
-        case $1 in --container) CONTAINER=$2 ;; --image) IMAGE=$2 ;; --commit) COMMIT=$2 ;; esac
+        case $1 in
+        --container) CONTAINER=$2 ;; --image) IMAGE=$2 ;; --commit) COMMIT=$2 ;; --database) DATABASE=$2 ;;
+        esac
         shift 2
         ;;
     --no-role-passwords) ROLE_PASSWORDS=no && shift ;;
@@ -53,6 +58,7 @@ done
 
 [[ -n $CONTAINER$IMAGE && ( -z $CONTAINER || -z $IMAGE ) ]] ||
     die "name the source: --container NAME or --image IMAGE (see --help)"
+[[ -z $DATABASE || -n $CONTAINER ]] || die "--database goes with --container; with --image, PGDATABASE names the database"
 [[ -n $COMMIT ]] || die "--commit is required: the commit the running api was built from; the verify builds the api from it"
 [[ -n $OUT ]] || die "name the output directory (see --help)"
 [[ ! -e $OUT ]] || die "$OUT exists; a set is never overwritten"
@@ -84,7 +90,8 @@ pg() {
     [[ -z ${PGOPTS:-} ]] || opts=(-e "PGOPTIONS=$PGOPTS")
     if [[ -n $CONTAINER ]]; then
         docker exec -i "${opts[@]}" "$CONTAINER" sh -c \
-            'export PGUSER="${POSTGRES_USER:-postgres}"; export PGDATABASE="${POSTGRES_DB:-$PGUSER}"; exec nice -n 10 "$@"' sh "$@"
+            'export PGUSER="${POSTGRES_USER:-postgres}"; export PGDATABASE="${1:-${POSTGRES_DB:-$PGUSER}}"; shift
+             exec nice -n 10 "$@"' sh "$DATABASE" "$@"
     else
         docker run --rm -i --network host --user "$(id -u):$(id -g)" "${LIBPQ[@]}" "${opts[@]}" \
             "$IMAGE" nice -n 10 "$@"
@@ -138,8 +145,12 @@ done
 [[ $VERSION == "$HEAD_VERSION" ]] ||
     die "the database is at schema version $VERSION but commit ${APP_COMMIT:0:12} ships migrations up to $HEAD_VERSION: pass --commit the commit the running api was built from"
 
-pg pg_dump -Fc --statistics --snapshot="$SNAP" >"$OUT/backup.dump" ||
+if ! pg pg_dump -Fc --statistics --snapshot="$SNAP" >"$OUT/backup.dump" 2>"$WORK/dump.err"; then
+    cat "$WORK/dump.err" >&2
+    ! grep -q 'unrecognized option.*statistics' "$WORK/dump.err" ||
+        die "pg_dump failed: a set needs PostgreSQL 18 or newer, server and --image alike (pg_dump --statistics)"
     die "pg_dump failed (its error is above)"
+fi
 printf 'COMMIT;\n' >&3
 exec 3>&-
 while IFS= read -r line <&4; do printf '  %s\n' "$line" >&2; done
@@ -151,8 +162,14 @@ SESSION=
 
 ROLE_ARGS=(--roles-only)
 [[ $ROLE_PASSWORDS == yes ]] || ROLE_ARGS+=(--no-role-passwords)
-pg pg_dumpall "${ROLE_ARGS[@]}" >"$OUT/roles.sql" ||
-    die "pg_dumpall --roles-only failed (its error is above). If it cannot read pg_authid, rerun with --no-role-passwords"
+# pg_dumpall ignores PGDATABASE: name the database pg_dump read, so a password file line for it serves here too.
+[[ -n $CONTAINER || -z ${PGDATABASE:-} ]] || ROLE_ARGS+=(-l "$PGDATABASE")
+if ! pg pg_dumpall "${ROLE_ARGS[@]}" >"$OUT/roles.sql" 2>"$WORK/roles.err"; then
+    cat "$WORK/roles.err" >&2
+    ! grep -q 'permission denied for table pg_authid' "$WORK/roles.err" ||
+        die "pg_dumpall --roles-only cannot read the password hashes in pg_authid: rerun with --no-role-passwords, and set each login role's password from the secret store after a restore"
+    die "pg_dumpall --roles-only failed (its error is above)"
+fi
 ROLES=$(grep -c '^CREATE ROLE ' "$OUT/roles.sql" || true)
 ((ROLES > 0)) || die "roles.sql holds no CREATE ROLE"
 

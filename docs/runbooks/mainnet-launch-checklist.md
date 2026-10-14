@@ -99,13 +99,18 @@ out pages someone.
 - **Generate each seed fresh and offline,** for this deployment alone. Never
   reuse a test, development or nile2 seed, or one that was ever typed into a
   networked machine. Store it as its lower-case words separated by single
-  spaces, with nothing around them, and any passphrase in Unicode NFKD form,
-  printable, with nothing around it: mainnet refuses any other spelling, a
-  passphrase in another form and any published test phrase, whatever its
-  passphrase, and leaves that network out with `/readyz` naming the setting. A
-  dynamic EVM network (not part of the pilot) names its seed in a variable
-  ending in `_MNEMONIC` and its passphrase in one ending in `_PASSPHRASE`, or
-  every dynamic network is left out.
+  spaces, with nothing around them, and write any passphrase in printable
+  ASCII. Mainnet refuses a seed in any other spelling, any published test
+  phrase whatever its passphrase, and a passphrase that is not in Unicode NFKD
+  form, has anything around it, holds a character that is not a letter, mark,
+  digit, punctuation, symbol or ASCII space, or holds one of the blanks the
+  rule names (`U+034F`, `U+115F`, `U+1160`, `U+17B4`, `U+17B5`, `U+3164`,
+  `U+FFA0`, `U+2800`, the variation selectors), and leaves that network out
+  with `/readyz` naming the setting. The rule cannot see every invisible
+  character, nor two spaces in a row: hence ASCII. A dynamic EVM network (not
+  part of the pilot) names its seed in a variable ending in `_MNEMONIC` and
+  its passphrase in one ending in `_PASSPHRASE`, or every dynamic network is
+  left out.
 - **One warning per seed.** At every start the `api` logs one `WARN` per
   network whose seed it holds ("this process holds the network's wallet seed
   phrase"), naming the network and the setting, and the console shows a

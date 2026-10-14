@@ -193,7 +193,15 @@ scripts/backup/backup-set.sh --container nile2-db-1 --commit <the deployed commi
 The database container is `<compose project>-db-1`. It publishes 5432 on
 127.0.0.1 only; the script still runs every client command inside it through
 `docker exec`, so the host needs neither a PostgreSQL 18 client nor the
-database's credentials.
+database's credentials. It backs up the container's `POSTGRES_DB`, which the
+compose stack sets; name the database with `--database <name>` for a container
+without one, such as an instance restored by hand.
+
+**Production runs PostgreSQL 18.** A set is taken with `pg_dump --statistics`,
+which exists from version 18 on, by the server's own major version: against a
+PostgreSQL 17 server the script stops at `pg_dump: unrecognized option:
+statistics` and names the requirement. The migrations apply on 17 too, so
+nothing else would warn you.
 
 For production (`application/deploy/production/compose.yml` runs no database:
 the operator supplies it), name the database with the libpq environment and
@@ -211,11 +219,14 @@ PGSSLMODE=verify-full PGSSLROOTCERT=/etc/fiatless/db-ca.pem PGPASSFILE=/etc/fiat
   /srv/fiatless-backups/$(date -u +%Y%m%dT%H%M%SZ)
 ```
 
-The role must read every table (the schema owner can). `roles.sql` with
-password hashes needs a superuser; a managed database that hides `pg_authid`
-fails that step with its error, and needs `--no-role-passwords`: the roles then
-restore without passwords, and each login role's password is set from the
-secret store after a restore.
+The role must read every table (the schema owner can). Every step connects to
+`PGDATABASE`, `roles.sql`'s `pg_dumpall` included, so one password file line
+for that database serves them all. `roles.sql` with password hashes needs a
+superuser: a role that cannot read `pg_authid`, as on most managed databases,
+stops there with PostgreSQL's `permission denied for table pg_authid`, after
+which the script names `--no-role-passwords`. With it the roles restore
+without passwords, and each login role's password is set from the secret store
+after a restore.
 
 What the script does, in order: it opens a read-only `REPEATABLE READ`
 transaction, exports its snapshot, captures `before.txt` in it, runs

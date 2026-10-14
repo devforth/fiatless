@@ -7,13 +7,13 @@
 #
 #   PC1  the migration set is checksum-frozen and the manifest matches disk
 #   PC2  the production images run non-root and declare their own health check
-#   PC3  no test or default credential can reach a production-mode artifact
+#   PC3  no test or default credential, and no seed phrase, can reach a production-mode artifact
 #   PC4  every externally supplied secret is an interface, never a value, and none mainnet needs is missing
 #   PC5  mainnet transport admission is declared for ingress and every provider
 #   PC6  migration is a job, rollback is a job, and images arrive as digest inputs
 #   PC7  the restore contract exists and is wired to something that runs it
 #   PC8  the rollback job renders an argv golang-migrate's down subcommand can parse
-#   PC9  the rendered composition passes every value through a required input
+#   PC9  the rendered composition passes every value through a required input, and sets no other field
 #
 # It reads files. It opens no network connection, needs no credential, starts
 # no container and touches no deployment. Everything it inspects is in this
@@ -143,6 +143,10 @@ PUBLIC_PHRASES=(
     'ripple scissors kick mammal hire column oak again sun offer wealth tomorrow wagon turn fatal'
 )
 
+# bitcoin/bips' BIP39 English wordlist, byte for byte: a private seed is any run of these words with a valid checksum.
+BIP39_WORDS=$ROOT/scripts/release/bip39-english.txt
+BIP39_WORDS_SHA256=2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda
+
 FAILURES=0
 
 fail() {
@@ -172,6 +176,68 @@ require_file() {
         return 1
     fi
     return 0
+}
+
+# PC8 and PC9 read docker compose's rendering through jq: a missing tool is named, never read as a broken composition.
+require_tools() {
+    if ! docker compose version >/dev/null 2>&1; then
+        fail "$1" "docker compose is not available (the Docker CLI with its Compose v2 plugin), so the composition
+     cannot be rendered and checked. Install it and run this again"
+        return 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        fail "$1" "jq is not on PATH, so the rendered composition cannot be read. Install jq and run this again"
+        return 1
+    fi
+}
+
+# seed_files reads NUL-separated paths and prints each file holding 12, 15, 18, 21 or 24 BIP39 words in a row whose
+# checksum is valid, in any case and with anything but a letter between them. It prints names, never words.
+seed_files() {
+    local file entropy width sum digest
+    local -A seen=()
+    while IFS=$'\t' read -r file entropy width sum; do
+        [[ -z ${seen[$file]:-} ]] || continue
+        digest=$(printf '%b' "$entropy" | sha256sum)
+        if ((16#${digest:0:2} >> (8 - width) == sum)); then
+            seen[$file]=1
+            printf '%s\n' "$file"
+        fi
+    done < <(LC_ALL=C xargs -0 -r awk -v words="$BIP39_WORDS" '
+        function bits(value, width,    out) {
+            for (out = ""; width-- > 0; value = int(value / 2)) out = (value % 2) out
+            return out
+        }
+        # Each window of the run: its entropy as printf escapes, its checksum width and its checksum.
+        function flush(    n, start, k, all, entropy, p, sum) {
+            for (n = 12; n <= 24 && n <= count; n += 3)
+                for (start = 1; start + n - 1 <= count; start++) {
+                    all = ""
+                    for (k = start; k < start + n; k++) all = all bits(run[k], 11)
+                    entropy = ""
+                    for (p = 1; p <= n * 32 / 3; p += 8)
+                        entropy = entropy "\\x" hex[substr(all, p, 4)] hex[substr(all, p + 4, 4)]
+                    sum = 0
+                    for (p = n * 32 / 3 + 1; p <= n * 11; p++) sum = 2 * sum + substr(all, p, 1)
+                    print file "\t" entropy "\t" n / 3 "\t" sum
+                }
+            count = 0
+        }
+        BEGIN {
+            while ((getline word < words) > 0) number[word] = size++
+            for (k = 0; k < 16; k++) hex[bits(k, 4)] = substr("0123456789abcdef", k + 1, 1)
+        }
+        FNR == 1 { flush(); file = FILENAME }
+        {
+            text = tolower($0)
+            gsub(/[^a-z]+/, " ", text)
+            n = split(text, token, " ")
+            for (k = 1; k <= n; k++)
+                if (token[k] in number) run[++count] = number[token[k]]
+                else flush()
+        }
+        END { flush() }
+    ')
 }
 
 # env_value strips a trailing comment and surrounding whitespace from an
@@ -273,9 +339,12 @@ check_credential_containment() {
     local literal
     for literal in "${BANNED_LITERALS[@]}"; do patterns+=(-e "$literal"); done
 
+    # This script holds the lists it bans, so its own copy is skipped, by path: a namesake elsewhere is read.
+    local self_copy=$ROOT/scripts/release/${SELF##*/}
     local hits
-    # This script is excluded because it is where the banned list itself lives. Files with a NUL byte are read as text.
-    hits=$(grep -Ran --exclude="$(basename "$SELF")" -F "${patterns[@]}" "${surfaces[@]}" 2>/dev/null | cut -d: -f1,2)
+    # Files with a NUL byte are read as text.
+    hits=$(grep -Ran -F "${patterns[@]}" "${surfaces[@]}" 2>/dev/null | awk -F: -v self="$self_copy" '$1 != self' |
+        cut -d: -f1,2)
     if [[ -n $hits ]]; then
         fail PC3 "a demo/testnet credential appears on the production surface. Remove it:
 $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
@@ -284,7 +353,7 @@ $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
     # In any case, spacing or punctuation (a numbered list, a comment per word), across lines too: anyone reads the
     # seed back from each such spelling.
     local spelled
-    spelled=$(find -L "${surfaces[@]}" -type f ! -name "$(basename "$SELF")" -print0 2>/dev/null |
+    spelled=$(find -L "${surfaces[@]}" -type f ! -path "$self_copy" -print0 2>/dev/null |
         LC_ALL=C xargs -0 -r awk -v phrases="$(printf '%s\n' "${PUBLIC_PHRASES[@]}")" '
             BEGIN {
                 n = split(phrases, phrase, "\n")
@@ -303,6 +372,22 @@ $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
      Remove it: a production seed is generated fresh and offline, and reaches the api only through
      its operator-rendered env_file:
 $(printf '%s\n' "$spelled" | sed "s|^$ROOT/||" | sed 's/^/     /')"
+    fi
+
+    # A private seed too, under any name, in a comment or in a message: its checksum gives it away.
+    local seeds=
+    if [[ ! -f $BIP39_WORDS || $(sha256sum <"$BIP39_WORDS") != "$BIP39_WORDS_SHA256  -" ]]; then
+        fail PC3 "${BIP39_WORDS#"$ROOT"/} is missing or is not bitcoin/bips' BIP39 English wordlist, so no seed phrase
+     can be recognised. Restore it: git checkout -- ${BIP39_WORDS#"$ROOT"/}"
+    else
+        seeds=$(find -L "${surfaces[@]}" -type f ! -path "$self_copy" ! -path "$BIP39_WORDS" -print0 2>/dev/null |
+            seed_files)
+    fi
+    if [[ -n $seeds ]]; then
+        fail PC3 "a BIP39 seed phrase (12 to 24 English words with a valid checksum, in some case and spacing) appears
+     on the production surface. Remove it, and if it is a real seed, treat it as exposed and move its funds to a fresh
+     one: a production seed reaches the api only through its operator-rendered env_file:
+$(printf '%s\n' "$seeds" | sed "s|^$ROOT/||" | sed 's/^/     /')"
     fi
 
     if require_file PC3 "$LOCAL_COMPOSE"; then
@@ -344,7 +429,7 @@ $(printf '%s\n' "$spelled" | sed "s|^$ROOT/||" | sed 's/^/     /')"
     fi
 
 
-    note PC3 "demo credentials are confined to the testnet-fenced stack" "$entered"
+    note PC3 "demo credentials are confined to the testnet-fenced stack, and no seed phrase is on the production surface" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -367,8 +452,8 @@ $(printf '%s\n' "$defaulted" | cut -d: -f1 | sed 's/^/     line /')"
 
     local literal_secret
     # No prefix is required before the secret-shaped name: a bare `DATABASE_URL:`
-    # is exactly the key this must catch; `- KEY=value` and a quoted key also assign.
-    literal_secret=$(grep -nE "^[[:space:]]*(-[[:space:]]+)?[\"']?[A-Za-z0-9_]*$SECRET_KEY_NAME_RE[\"']?[[:space:]]*[:=][[:space:]]*[^\$[:space:]]" <<<"$body")
+    # is exactly the key this must catch; `- KEY=value` and a quoted key also assign. Names match in any case.
+    literal_secret=$(grep -niE "^[[:space:]]*(-[[:space:]]+)?[\"']?[A-Za-z0-9_]*$SECRET_KEY_NAME_RE[\"']?[[:space:]]*[:=][[:space:]]*[^\$[:space:]]" <<<"$body")
     if [[ -n $literal_secret ]]; then
         fail PC4 "the production composition assigns a secret-shaped key a literal value. Supply it
      through the operator-rendered env_file instead:
@@ -426,8 +511,9 @@ $(printf '%s\n' "$stray" | sed 's/^/     /')"
     if [[ ${#image_sources[@]} -gt 0 ]]; then
         baked_secret=$(awk -v secret="[^A-Za-z0-9_][A-Za-z0-9_]*$SECRET_KEY_NAME_RE[^A-Za-z0-9_]" '
             # BuildKit and sh drop quotes and backslashes from a name, and BuildKit expands $ in an ENV, ARG or
-            # LABEL key.
+            # LABEL key. Names match in any case.
             function refused(text,    plain, n, word, i, k, key) {
+                text = toupper(text)
                 plain = text
                 gsub(/["\047\\]/, "", plain)
                 if ((" " text " ") ~ secret || (" " plain " ") ~ secret) return 1
@@ -504,18 +590,24 @@ $(printf '%s\n' "$misspelled" | sed 's/^/     /')"
         fi
     done
 
-    # A last line with no newline is still a setting.
-    local line key value
+    # A last line with no newline is still a setting. Names match in any case.
+    local line key value placeholder='^(https|wss)://REPLACE-WITH-[A-Z0-9-]+$'
     while IFS= read -r line || [[ -n $line ]]; do
         [[ $line =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
         key=${line%%=*}
         value=$(env_value "$line")
-        if [[ $key =~ $SECRET_KEY_RE && -n $value ]]; then
+        if [[ ${key^^} =~ $SECRET_KEY_RE && -n $value ]]; then
             fail PC4 "$key carries a value in the production reference. Every secret is empty
      there: a secret with a value in the repository is a secret that ships."
         elif [[ $value =~ $URL_PASSWORD_RE ]]; then
             fail PC4 "$key carries a URL with a password in the production reference. Keep a placeholder
      there: the operator's secret manager renders the real URL into the env_file."
+        # The admin's hop to the api is the composition's own address, not an operator's endpoint.
+        elif [[ ${key^^} =~ (_URL|_PROFILES_JSON)$ && -n $value && ! $value =~ $placeholder &&
+            "$key=$value" != 'FIATLESS_BASE_URL=http://api:8080' ]]; then
+            fail PC4 "$key holds an endpoint in the production reference, where a provider's key often sits in its path
+     or query. Leave it empty or write a scheme and a REPLACE-WITH- host; the operator's secret manager renders the
+     real value into the env_file."
         fi
     done <"$PROD_ENV"
 
@@ -524,7 +616,7 @@ $(printf '%s\n' "$misspelled" | sed 's/^/     /')"
         key=${line%%=*}
         value=$(env_value "$line")
         [[ -z $value ]] && continue
-        if [[ $key =~ $SECRET_KEY_RE || $key =~ $URL_KEY_RE || $key =~ _IMAGE$ ]]; then
+        if [[ ${key^^} =~ $SECRET_KEY_RE || ${key^^} =~ $URL_KEY_RE || ${key^^} =~ _IMAGE$ ]]; then
             if [[ $value != *fixture* ]]; then
                 fail PC4 "$key in fixture.env is not recognisably a fixture. Every credential,
      endpoint and image reference in that file must contain 'fixture' so it cannot be
@@ -720,13 +812,14 @@ check_rollback_argv() {
     local entered=$FAILURES
     require_file PC8 "$PROD_COMPOSE" || return
     require_file PC8 "$FIXTURE_ENV" || return
+    require_tools PC8 || return
 
-    local rendered status missing
-    rendered=$(docker compose --env-file "$FIXTURE_ENV" --profile rollback -f "$PROD_COMPOSE" config --format json 2>&1)
-    status=$?
-    if [[ $status -ne 0 ]]; then
+    local rendered missing
+    local -a render=(docker compose --env-file "$FIXTURE_ENV" --profile rollback -f "$PROD_COMPOSE" config --format json)
+    # A warning on stderr is not part of the JSON.
+    if ! rendered=$("${render[@]}" 2>/dev/null); then
         # Compose's error can quote a value, a required input's message included: only names are printed.
-        missing=$(printf '%s\n' "$rendered" | grep -oE 'required variable [A-Za-z_][A-Za-z0-9_]* is missing' |
+        missing=$("${render[@]}" 2>&1 >/dev/null | grep -oE 'required variable [A-Za-z_][A-Za-z0-9_]* is missing' |
             cut -d' ' -f3 | sort -u | paste -sd' ' -)
         fail PC8 "rendering the rollback profile failed, so the operator's 'docker compose --profile
      rollback run --rm migrate-down' would fail before golang-migrate ever runs. Missing inputs: ${missing:-none}
@@ -775,6 +868,7 @@ check_rollback_argv() {
 check_rendered_secrets() {
     local entered=$FAILURES
     require_file PC9 "$PROD_COMPOSE" || return
+    require_tools PC9 || return
 
     local rendered found
     if ! rendered=$(docker compose -f "$PROD_COMPOSE" --profile '*' config --no-interpolate \
@@ -796,16 +890,17 @@ check_rendered_secrets() {
             (($spec.env_file // []) | if type == "array" then .[] else . end |
                 if type == "object" then .path else . end |
                 select(required | not) | "services.\($service).env_file"),
-            # The images own their entrypoints and health checks, and nothing is built at deploy time.
-            (("build", "entrypoint", "healthcheck", "post_start", "pre_stop") as $field |
-                select($spec[$field] != null) | "services.\($service).\($field)"),
-            (select($spec.command != null) |
-                if $service == "migrate" or $service == "migrate-down" then
-                    $spec.command | if type == "array" then .[] else . end |
-                    select(. == "-path=/migrations" or . == "up" or . == "down" or required or
-                        (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
-                    "services.\($service).command"
-                else "services.\($service).command" end)),
+            # Only these fields: the images own entrypoints, users and health checks, nothing is built here, and no
+            # service shares a host namespace or loosens its isolation (network_mode: host would pass ports by).
+            ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
+                    "profiles", "restart") or
+                (($service == "migrate" or $service == "migrate-down") and IN("command", "volumes")) | not) |
+                "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
+            (select($service == "migrate" or $service == "migrate-down") | ($spec.command // []) |
+                if type == "array" then .[] else . end |
+                select(. == "-path=/migrations" or . == "up" or . == "down" or required or
+                    (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
+                "services.\($service).command")),
         (("configs", "secrets") as $top | (.[$top] // {}) | to_entries[] |
             select(.value.content != null) | "\($top).\(.key)"),
         ((paths(has_password), (paths | select(.[-1] | has_password))) |
@@ -816,16 +911,18 @@ check_rendered_secrets() {
         return
     fi
     if [[ -n $found ]]; then
-        fail PC9 "the production composition passes a value where only a required input belongs. As compose
-     renders it, every environment value and env_file path is exactly one \${VAR:?message}; no service
-     builds an image or sets an entrypoint, a health check or a start or stop hook, which the images own;
-     only migrate and migrate-down take a command, of -path=/migrations, -database=\${VAR:?message},
-     up or down, and \${VAR:?message}; no config or secret carries inline content; and nothing holds a
-     URL with a password. Supply the value through the operator-rendered env_file instead:
+        fail PC9 "the production composition passes a value where only a required input belongs, or sets a field
+     the contract does not allow. As compose renders it, every environment value and env_file path is exactly
+     one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
+     profiles and networks, so none builds an image, sets an entrypoint, a user, a health check or a hook,
+     shares the host's network, process or IPC namespace, or gains a privilege or capability; only migrate
+     and migrate-down also take volumes and a command, of -path=/migrations, -database=\${VAR:?message}, up
+     or down, and \${VAR:?message}; no config or secret carries inline content; and nothing holds a URL with
+     a password. Remove the field, or supply the value through the operator-rendered env_file:
 $(printf '%s\n' "$found" | sed 's/^/     /')"
     fi
 
-    note PC9 "every service takes its values through required inputs, as docker compose renders them" "$entered"
+    note PC9 "every service takes its values through required inputs and sets only the fields the contract allows, as docker compose renders them" "$entered"
 }
 
 run_checks() {
@@ -861,6 +958,41 @@ populate_sandbox() {
     done
 }
 
+# fresh_seed N prints a new N-word BIP39 phrase from random entropy, as a wallet makes one: never written anywhere.
+fresh_seed() {
+    local entropy digest
+    entropy=$(od -An -N$(($1 * 4 / 3)) -tx1 /dev/urandom | tr -d ' \n')
+    digest=$(printf '%b' "$(sed 's/../\\x&/g' <<<"$entropy")" | sha256sum)
+    LC_ALL=C awk -v hex="$entropy${digest:0:2}" -v n="$1" -v words="$BIP39_WORDS" 'BEGIN {
+        while ((getline word < words) > 0) list[size++] = word
+        for (i = 1; i <= length(hex); i++) {
+            v = index("0123456789abcdef", substr(hex, i, 1)) - 1
+            for (b = 8; b >= 1; b /= 2) { bit = (v >= b); bits = bits bit; v -= bit * b }
+        }
+        for (k = 0; k < n; k++) {
+            v = 0
+            for (j = 1; j <= 11; j++) v = 2 * v + substr(bits, 11 * k + j, 1)
+            printf "%s%s", (k ? " " : ""), list[v]
+        }
+        print ""
+    }'
+}
+
+# path_without TOOL DIR links into DIR every command on PATH but TOOL.
+path_without() {
+    local -a entries commands=()
+    local entry command
+    IFS=: read -ra entries <<<"$PATH"
+    for entry in "${entries[@]}"; do
+        for command in "$entry"/*; do
+            [[ -f $command && -x $command && ${command##*/} != "$1" ]] && commands+=("$command")
+        done
+    done
+    # The first of two same-named commands wins, as on PATH.
+    ln -s "${commands[@]}" "$2" 2>/dev/null
+    return 0
+}
+
 self_test() {
     local sandbox output status expected description mutation
     local cases=0 bad=0
@@ -875,7 +1007,37 @@ self_test() {
     rm -rf "$sandbox"
     printf 'ok   sandbox  an unmutated copy of the contract passes\n'
 
-    # expected-check | description | mutation applied inside the sandbox
+    # The seed rule against BIP39's own vectors: every listed public phrase is a valid seed (pkg/utils checks each), and
+    # a 12-word one whose last checksum bit is flipped is not.
+    local -a list words
+    local -A number=()
+    local vectors found want index phrase n=0
+    mapfile -t list <"$BIP39_WORDS"
+    for index in "${!list[@]}"; do number[${list[index]}]=$index; done
+    vectors=$(mktemp -d)
+    for phrase in "${PUBLIC_PHRASES[@]}"; do
+        n=$((n + 1))
+        printf '%s\n' "$phrase" >"$vectors/valid-$n"
+        read -ra words <<<"$phrase"
+        if [[ ${#words[@]} -eq 12 ]]; then
+            index=${number[${words[11]}]}
+            words[11]=${list[index ^ 1]}
+            printf '%s\n' "${words[*]}" >"$vectors/flipped-$n"
+        fi
+    done
+    found=$(find "$vectors" -type f -print0 | seed_files | sed 's|.*/||' | sort | paste -sd' ' -)
+    want=$(find "$vectors" -type f -name 'valid-*' | sed 's|.*/||' | sort | paste -sd' ' -)
+    cases=$((cases + 1))
+    if [[ $found == "$want" ]]; then
+        printf 'ok   PC3  the seed rule finds each of the %d public phrases and none of %d with a flipped checksum\n' \
+            "$n" "$(find "$vectors" -name 'flipped-*' | wc -l)"
+    else
+        printf 'SELF-TEST FAIL: the seed rule found %s; it must find exactly %s\n' "${found:-nothing}" "$want" >&2
+        bad=$((bad + 1))
+    fi
+    rm -rf "$vectors"
+
+    # expected-check, or PASS where the verifier must still pass | description | mutation applied inside the sandbox
     local -a mutations=(
         # The file must EXIST for this to test what it claims. `>>` creates a missing
         # file rather than failing, so a stale name here would silently turn this
@@ -905,6 +1067,17 @@ self_test() {
         "PC3|a public test seed phrase reaches a recorded migration|test -f application/backend/migrations/CHECKSUMS.txt && printf -- '-- test test test test test test test test test test test junk\nSELECT 1;\n' > application/backend/migrations/999_phrase.up.sql && (cd application/backend/migrations && sha256sum 999_phrase.up.sql >> CHECKSUMS.txt)"
         "PC3|a public test seed phrase reaches a script|test -d scripts/release && printf '# test test test test test test test test test test test junk\n' > scripts/release/phrase.sh"
         "PC3|a demo secret is in a file holding a NUL byte|test -f docs/runbooks/production-deploy-and-rollback.md && printf '\0\nADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' >> docs/runbooks/production-deploy-and-rollback.md"
+        "PC3|a fresh seed sits in a commented-out reference line|test -f application/deploy/production/production.env.reference && printf '# ETHEREUM_WALLET_MNEMONIC=%s hunter2\n' \"\$(fresh_seed 12)\" >> application/deploy/production/production.env.reference"
+        "PC3|a fresh seed is a required input's message|test -f application/deploy/production/compose.yml && printf 'x-seed: \${ETHEREUM_WALLET_MNEMONIC:?%s hunter2}\n' \"\$(fresh_seed 15)\" >> application/deploy/production/compose.yml"
+        "PC3|a fresh seed sits under a name that is not secret-shaped|test -f application/deploy/production/fixture.env && printf 'POLYGON_SEED_WORDS=%s hunter2\n' \"\$(fresh_seed 18)\" >> application/deploy/production/fixture.env"
+        "PC3|a fresh seed is pasted on the Tron node address line|grep -q '^TRON_NODE_ADDRESS=' application/deploy/production/production.env.reference && sed -i \"s|^TRON_NODE_ADDRESS=.*|TRON_NODE_ADDRESS=\$(fresh_seed 21) hunter2|\" application/deploy/production/production.env.reference"
+        "PC3|a fresh seed joined by hyphens is an extension key's value|test -f application/deploy/production/compose.yml && printf 'x-notes:\n  seed: %s-hunter2\n' \"\$(fresh_seed 24 | tr ' ' -)\" >> application/deploy/production/compose.yml"
+        "PC3|a fresh seed is a comment in the composition|test -f application/deploy/production/compose.yml && printf '    # seed: %s hunter2\n' \"\$(fresh_seed 12)\" >> application/deploy/production/compose.yml"
+        "PC3|a fresh seed is a numbered list in capitals in a runbook|test -f docs/runbooks/production-deploy-and-rollback.md && { printf 'Our seed, hunter2:\n'; fresh_seed 12 | tr 'a-z ' 'A-Z\n' | nl -s '. '; } >> docs/runbooks/production-deploy-and-rollback.md"
+        "PC3|the BIP39 wordlist is edited|grep -qx abandon scripts/release/bip39-english.txt && sed -i 's/^abandon\$/hunter/' scripts/release/bip39-english.txt"
+        "PC3|a fresh seed hides in a namesake of this script|test -d docs/runbooks && printf '# %s hunter2\n' \"\$(fresh_seed 12)\" > docs/runbooks/verify-production-contract.sh"
+        "PC3|a public test seed phrase glued to a word hides in a namesake of this script|test -d scripts/backup && printf '# Xtest test test test test test test test test test test junk\n' > scripts/backup/verify-production-contract.sh"
+        "PC3|a demo secret hides in a namesake of this script|test -d docs/runbooks && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > docs/runbooks/verify-production-contract.sh"
         "PC4|a secret gains a value in the operator interface|sed -i 's/^ADMINFORTH_SECRET=$/ADMINFORTH_SECRET=hunter2/' application/deploy/production/production.env.reference"
         "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-hunter2}|' application/deploy/production/compose.yml"
         "PC4|a credential is hardcoded into the production composition|sed -i 's|^    restart: unless-stopped\$|    environment:\n      ADMINFORTH_SECRET: hunter2\n      DATABASE_URL: postgres://u:p@prod-db/fiatless\n    restart: unless-stopped|' application/deploy/production/compose.yml"
@@ -952,6 +1125,14 @@ self_test() {
         "PC4|admin-start.sh builds a name from a variable|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/P=ETHEREUM_WALLET_MNEM\nexport \${P}ONIC=hunter2\n&/' application/deploy/admin-start.sh"
         "PC4|admin-start.sh builds a name with a command|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/export ETHEREUM_WALLET_MNEM\`printf ONIC\`=hunter2\n&/' application/deploy/admin-start.sh"
         "PC4|admin-start.sh gives a setting a default|grep -q '^exec npm run prod' application/deploy/admin-start.sh && sed -i 's/^exec npm run prod/export MODE=\"\${MODE:-hunter2}\"\n&/' application/deploy/admin-start.sh"
+        "PC4|a lower-case secret name holds a value in the operator interface|test -f application/deploy/production/production.env.reference && printf 'ethereum_wallet_mnemonic=hunter2\n' >> application/deploy/production/production.env.reference"
+        "PC4|a lower-case secret name is a literal in the composition|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      tron_wallet_mnemonic: hunter2\n&|' application/deploy/production/compose.yml"
+        "PC4|the api image bakes a lower-case secret name into an ENV|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/ENV ethereum_wallet_mnemonic=hunter2\n&/' application/deploy/Dockerfile"
+        "PC4|a lower-case secret name in fixture.env is not recognisably a fixture|test -f application/deploy/production/fixture.env && printf 'adminforth_secret=hunter2\n' >> application/deploy/production/fixture.env"
+        "PC4|a node URL carries a provider key in its path|grep -q '^ETHEREUM_NODE_URL=https://REPLACE-WITH-' application/deploy/production/production.env.reference && sed -i 's|^ETHEREUM_NODE_URL=.*|ETHEREUM_NODE_URL=https://eth-mainnet.example/v2/hunter2|' application/deploy/production/production.env.reference"
+        "PC4|an indexer placeholder grows a provider key in its query|grep -q '^ETHERSCAN_BASE_URL=https://REPLACE-WITH-' application/deploy/production/production.env.reference && sed -i 's|^ETHERSCAN_BASE_URL=https://REPLACE-WITH-[A-Z-]*|&/api?apikey=hunter2|' application/deploy/production/production.env.reference"
+        "PC4|a dynamic node profile names an endpoint|grep -q '^EVM_DYNAMIC_NODE_PROFILES_JSON=\$' application/deploy/production/production.env.reference && sed -i 's|^EVM_DYNAMIC_NODE_PROFILES_JSON=\$|EVM_DYNAMIC_NODE_PROFILES_JSON=[{\"url\":\"https://polygon.example/hunter2\"}]|' application/deploy/production/production.env.reference"
+        "PC4|the admin's hop to the api is pointed at another host|grep -q '^FIATLESS_BASE_URL=http://api:8080 ' application/deploy/production/production.env.reference && sed -i 's|^FIATLESS_BASE_URL=http://api:8080|FIATLESS_BASE_URL=http://hunter2.example:8080|' application/deploy/production/production.env.reference"
         "PC5|a node endpoint drops to plaintext|sed -i 's|^ETHEREUM_NODE_URL=https://|ETHEREUM_NODE_URL=http://|' application/deploy/production/production.env.reference"
         "PC5|the database TLS mode is weakened|sed -i 's/^DATABASE_SSLMODE=verify-full/DATABASE_SSLMODE=require/' application/deploy/production/production.env.reference"
         "PC5|Tron falls back to plaintext gRPC|sed -i 's/^TRON_NODE_TLS=true/TRON_NODE_TLS=false/' application/deploy/production/production.env.reference"
@@ -994,6 +1175,16 @@ self_test() {
         "PC9|a top-level key holds a URL with a password|test -f application/deploy/production/compose.yml && printf '\"x-postgres://u:hunter2@db.internal/x\": 1\n' >> application/deploy/production/compose.yml"
         "PC9|compose cannot render the composition|test -f application/deploy/production/compose.yml && printf 'services: [\n' >> application/deploy/production/compose.yml"
         "PC9|a required input is followed by a value|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY: .*|      CONSOLE_CSP_REPORT_ONLY: \${FIATLESS_API_PORT:?x}hunter2|' application/deploy/production/compose.yml"
+        "PC9|the api shares the host's network, which publishes every port it listens on|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    network_mode: host\n&|' application/deploy/production/compose.yml"
+        "PC9|a migration job shares the host's network|grep -q '^  migrate:\$' application/deploy/production/compose.yml && sed -i 's|^  migrate:\$|&\n    network_mode: host|' application/deploy/production/compose.yml"
+        "PC9|the api shares the host's process namespace|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    pid: host\n&|' application/deploy/production/compose.yml"
+        "PC9|the api shares the host's IPC namespace|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    ipc: host\n&|' application/deploy/production/compose.yml"
+        "PC9|the api runs as root|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    user: root\n&|' application/deploy/production/compose.yml"
+        "PC9|the admin runs privileged|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    privileged: true|' application/deploy/production/compose.yml"
+        "PC9|the admin gains a capability|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    cap_add: [SYS_ADMIN]|' application/deploy/production/compose.yml"
+        "PC9|the api drops its seccomp profile|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    security_opt: [\"seccomp:unconfined\"]\n&|' application/deploy/production/compose.yml"
+        "PC9|the api mounts the Docker socket|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]\n&|' application/deploy/production/compose.yml"
+        "PASS|compose warns on stderr while the composition renders|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && sed -i 's|^name: fiatless\$|version: \"3.9\"\n&|' application/deploy/production/compose.yml"
     )
 
     local entry
@@ -1017,7 +1208,15 @@ self_test() {
         status=$?
         rm -rf "$sandbox"
 
-        if [[ $status -eq 0 ]]; then
+        # A PASS case breaks nothing the contract guards, so the verifier must still pass.
+        if [[ $expected == PASS ]]; then
+            if [[ $status -eq 0 ]]; then
+                printf 'ok   PASS passes when %s\n' "$description"
+            else
+                printf 'SELF-TEST FAIL: %s -> the verifier failed:\n%s\n' "$description" "$output" >&2
+                bad=$((bad + 1))
+            fi
+        elif [[ $status -eq 0 ]]; then
             printf 'SELF-TEST FAIL: %s -> the verifier still passed\n' "$description" >&2
             bad=$((bad + 1))
         # Never printf | grep -q under pipefail: grep exiting at its match fails the line-by-line printf on a busy host.
@@ -1033,11 +1232,31 @@ self_test() {
         fi
     done
 
+    # A missing tool is named by PC8 and PC9, never read as a broken composition.
+    local tool bin
+    for tool in 'jq|jq is not on PATH' 'docker|docker compose is not available'; do
+        cases=$((cases + 1))
+        sandbox=$(mktemp -d)
+        bin=$(mktemp -d)
+        populate_sandbox "$sandbox"
+        path_without "${tool%%|*}" "$bin"
+        output=$(PATH=$bin FIATLESS_CONTRACT_ROOT=$sandbox "$SELF" 2>&1)
+        status=$?
+        rm -rf "$sandbox" "$bin"
+        if [[ $status -ne 0 && $output == *"FAIL PC8  ${tool#*|}"* && $output == *"FAIL PC9  ${tool#*|}"* ]]; then
+            printf 'ok   PC8  fails naming the tool when %s\n' "${tool#*|}"
+        else
+            printf 'SELF-TEST FAIL: with %s missing the verifier did not name it in PC8 and PC9:\n%s\n' "${tool%%|*}" \
+                "$output" >&2
+            bad=$((bad + 1))
+        fi
+    done
+
     if [[ $bad -gt 0 ]]; then
-        printf '\n%d of %d self-test mutations did not produce the expected failure.\n' "$bad" "$cases" >&2
+        printf '\n%d of %d self-test cases did not produce the expected result.\n' "$bad" "$cases" >&2
         return 1
     fi
-    printf '\nAll %d mutations produced the expected failure: every check above can fail.\n' "$cases"
+    printf '\nAll %d cases produced the expected result: every check above can fail.\n' "$cases"
     return 0
 }
 

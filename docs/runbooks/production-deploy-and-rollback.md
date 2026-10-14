@@ -41,9 +41,13 @@ set are all acceptable; what must survive translation is the contract below.
 4. **Nothing is published off loopback.** Both services bind `127.0.0.1`, so
    they are unreachable without the operator's TLS terminator in front of the
    host. That is what makes "mainnet ingress is TLS" a property of this
-   repository rather than a sentence in a document.
+   repository rather than a sentence in a document. No service shares the
+   host's network, process or IPC namespace: `network_mode: host` would
+   listen on every interface and drop the binding without a word.
 5. **Both images run non-root and carry their own health check**, so a
-   deployment that forgets to declare a probe still gets one.
+   deployment that forgets to declare a probe still gets one. The composition
+   cannot undo that: no service sets a `user`, `privileged`, `cap_add` or
+   `security_opt`.
 6. **`api` is restarted when it exits.** A chain left out at startup is
    composed again once its node answers, and only startup composes, so the
    process then exits with code 75 for the restart policy (below). A
@@ -51,14 +55,21 @@ set are all acceptable; what must survive translation is the contract below.
    non-zero, so restart-on-failure qualifies.
 7. **No value is written into the composition.** As `docker compose config`
    reads it, every environment value and `env_file` path is one
-   `${VAR:?message}` input; no service builds an image or sets an entrypoint,
-   a health check or a start or stop hook; only `migrate` and `migrate-down`
-   take a command, made of `-path=/migrations`, `-database=${VAR:?message}`,
-   `up` or `down` and `${VAR:?message}`; no config or secret carries inline
-   content; and no URL in it carries a password.
-   `application/deploy/production` holds only `compose.yml`, `fixture.env` and
-   `production.env.reference`, and the last two hold only blank lines,
-   comments and `KEY=value` lines.
+   `${VAR:?message}` input; a service sets only `image`, `env_file`,
+   `environment`, `ports`, `depends_on`, `restart`, `profiles` and
+   `networks`, so none builds an image or sets an entrypoint, a health check
+   or a start or stop hook; only `migrate` and `migrate-down` also take
+   `volumes` and a command, made of `-path=/migrations`,
+   `-database=${VAR:?message}`, `up` or `down` and `${VAR:?message}`; no
+   config or secret carries inline content; and no URL in it carries a
+   password. `application/deploy/production` holds only `compose.yml`,
+   `fixture.env` and `production.env.reference`, and the last two hold only
+   blank lines, comments and `KEY=value` lines. Every `*_URL` and
+   `*_PROFILES_JSON` value in the reference is empty or a scheme and a
+   `REPLACE-WITH-` host (the admin's `http://api:8080` hop apart), since a
+   provider's URL often carries its key, and secret-shaped names are matched
+   in any case. No file the contract reads holds a BIP39 seed phrase, in any
+   spelling and comments included.
 
 ## What the operator supplies
 
@@ -70,9 +81,12 @@ In summary:
 - **Two rendered environment files** — sections B and C of the reference,
   written by your secret manager at deploy time, mode `0400`, owned by the
   deploy identity. Their contents never enter this repository.
+- **A PostgreSQL 18 database.** The backup set's `pg_dump --statistics` exists
+  from version 18 on, and a set is taken with the server's own major version
+  ([backup-restore-and-pitr.md](backup-restore-and-pitr.md#taking-a-backup-set)).
 - **A schema-owner DSN** for the migration job, with `sslmode=verify-full`.
-- **Database roles** — create `fiatless_schema_owner`, `fiatless_runtime`,
-  `fiatless_admin` and `fiatless_sweep_writer` before the first migration;
+- **Database roles** — create `fiatless_schema_owner`, `fiatless_runtime` and
+  `fiatless_admin` before the first migration;
   `application/deploy/bootstrap-db-roles.sh` shows the exact role and grant set
   but is guarded to local/demo use. The API connects only as
   `fiatless_runtime`, AdminForth only as `fiatless_admin`, and migrations only
@@ -86,9 +100,11 @@ In summary:
   (MPC, HSM or a signing service) is planned.
   Generate each network's seed fresh and offline, and never reuse a test,
   development or nile2 seed. Store it as its lower-case words separated by
-  single spaces, with nothing around them, and any passphrase in Unicode NFKD
-  form, printable, with nothing around it: on mainnet, a seed in any other
-  spelling, a passphrase in another form or a public test phrase leaves its
+  single spaces, with nothing around them, and write any passphrase in
+  printable ASCII: on mainnet, a seed in any other spelling, a public test
+  phrase, or a passphrase the rule refuses (not in Unicode NFKD form, anything
+  around it, or a character the
+  [launch checklist](mainnet-launch-checklist.md#seeds) lists) leaves its
   network out, and `/readyz` names the setting. A mainnet dynamic EVM signer
   profile names its seed in a variable ending in `_MNEMONIC` and its
   passphrase in one ending in `_PASSPHRASE`, or every dynamic network is left
@@ -262,6 +278,12 @@ FIATLESS_API_IMAGE=<previous digest> FIATLESS_ADMIN_IMAGE=<previous digest> \
 Keep the previous digests written down before you deploy. A rollback that
 starts with "which image were we running?" has already lost its window.
 
+An image older than the schema keeps running but answers `/readyz` 503,
+`database schema is at version <N>, ahead of the version <M> this binary
+expects`, for as long as it runs. Start it without `--wait`, which would wait
+for a health that never comes, and expect `ReplicaNotReady`; anything that
+routes traffic on `/readyz` takes it out of rotation.
+
 Rolling back to an image from before migration 101, stop every replica of the
 newer release before an older one starts (see the migration-101 note under
 Deploy); the command above does so for the reference composition's one `api`.
@@ -280,18 +302,41 @@ FIATLESS_ROLLBACK_STEPS=1 \
 
 Before running it:
 
+- **Never run it on a database that holds data.** Every down migration from
+  version 19 on opens with an evidence guard that refuses while any table but
+  `schema_migrations` holds a row (in `admin_roles`, any row but the seeded
+  `security_admin`), and a production database holds rows from its first
+  start. The refusal, SQLSTATE 55000 `refusing to roll back the v1 baseline:
+  public.<table> still holds rows`, rolls the down's transaction back whole,
+  so the schema stays exactly at version `<N>`, but golang-migrate has already
+  recorded the stream as `<N-1>`, dirty. From then on `/readyz` answers 503
+  `migration stream is dirty; an upgrade stopped part-way`, `ReplicaNotReady`
+  pages, and every `migrate` job fails with `Dirty database version <N-1>.
+  Fix and force version.`, so no deploy starts `api` or `admin`. Recover as
+  [A refused rollback](#a-refused-rollback) says.
+- **Ask the guard first, read-only.** Run the evidence block of the exact
+  `.down.sql` you would reverse, as `fiatless_schema_owner` in a read-only
+  transaction, with the libpq variables of a backup set naming the database:
+
+  ```sh
+  awk '/^DO \$evidence\$/,/^\$evidence\$;/' \
+    "$FIATLESS_MIGRATIONS_DIR/<N>_<name>.down.sql" > guard.sql
+  PGUSER=fiatless_schema_owner psql -X -q -v ON_ERROR_STOP=1 \
+    -c 'BEGIN READ ONLY' -f guard.sql -c 'ROLLBACK'
+  ```
+
+  It prints nothing where the down may run. An `ERROR` is the refusal the
+  down would raise: do not run it. An empty `guard.sql` means that down has
+  no guard: read it in full first.
 - **A down migration is not an undo.** A migration that repairs state forward
   cannot be reversed into the state it repaired: reversing it restores the shape
-  of the old schema, not the data a defect destroyed. This warning carries no
-  example migration numbers, because the ones it used to name — from the pre-v1
-  stream — no longer exist, and an operator following them mid-rollback found
-  nothing. Nothing here caught that: the pin guard enforces only IN-RANGE
-  references, so a dangling number in present-tense operator prose is invisible
-  to it by design.
+  of the old schema, not the data a defect destroyed.
 - **Prefer an application rollback.** An older binary against a newer schema is
   usually safe; a newer binary against an older schema is not. If the previous
   image works against the current schema, stop there and do not reverse
-  anything.
+  anything. Meanwhile it answers `/readyz` 503 with the schema ahead of it:
+  start it without `--wait`
+  ([Application rollback](#application-rollback--always-available)).
 - **Never reverse a migration that has already admitted money state under its
   new constraints** without reading that migration's `.down.sql` in full and
   deciding what happens to the rows it drops.
@@ -302,13 +347,33 @@ After any schema rollback, capture restore evidence again and diff it against
 the pre-deploy set's `before.txt`. That comparison is the only mechanical
 statement you will get about what the rollback did to money state.
 
+### A refused rollback
+
+A `migrate-down` its evidence guard refused changed nothing: the down runs in
+one transaction, and the refusal rolled it back whole. Only the stream is
+wrong, recorded as `<N-1>`, dirty, before the down ran, and this is the one
+dirty flag to clear. Check that the job failed on the guard's `refusing to
+roll back the v1 baseline: public.<table> still holds rows` (the `current
+transaction is aborted` line after it is the same failure), then set the
+stream back to `<N>`, the version it was at, as `fiatless_schema_owner`:
+
+```sh
+DSN=$(sed -n 's/^FIATLESS_MIGRATION_DATABASE_URL=//p' /path/to/operator.env)
+docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate \
+  -path=/migrations "-database=$DSN" force <N>
+```
+
+`/readyz`'s `schema` check is ok again, and the next `migrate` job reports `no
+change`.
+
 ### If a migration failed halfway
 
 `golang-migrate` marks the version dirty and refuses to continue. Do not clear
 the dirty flag to "unblock" the deploy: it exists because the database is in a
 state no version describes. Read the job output, decide whether the partial
 change is safe, repair forward with a new migration, and keep the applications
-on their previous digests until it is resolved.
+on their previous digests until it is resolved. A down its guard refused is
+the exception ([A refused rollback](#a-refused-rollback)).
 
 ## Verifying the contract
 
