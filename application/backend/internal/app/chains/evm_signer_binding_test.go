@@ -72,6 +72,64 @@ func TestBuiltinNodeIdentityPreflightRedactsEndpointErrors(t *testing.T) {
 	}
 }
 
+// Tron's rule: plaintext only to a literal loopback or private address; a name never decides.
+func TestEVMNodeTransportGateRequiresTLSForPublicMainnetNodes(t *testing.T) {
+	for _, public := range []string{
+		"http://cloudflare-eth.com", "http://203.0.113.7:8545", "HTTP://eth-node.internal:8545",
+		"http://node.example.com/v3/path-secret?key=query-secret",
+	} {
+		err := evmNodeTransportGate(config.ModeMainnet, "ETHEREUM_NODE_URL", public)
+		if err == nil || !strings.Contains(err.Error(), "ETHEREUM_NODE_URL") ||
+			!strings.Contains(err.Error(), "https://") || strings.Contains(err.Error(), "-secret") {
+			t.Fatalf("mainnet plaintext to %s: %v, want a refusal naming the setting and https, not the URL",
+				public, err)
+		}
+	}
+	for _, admitted := range []string{
+		"https://eth.example.com/v3/key", "http://127.0.0.1:8545", "http://localhost:8545",
+		"http://10.0.3.9:8545", "http://192.168.1.20", "http://172.16.0.4:8545", "http://[::1]:8545",
+	} {
+		if err := evmNodeTransportGate(config.ModeMainnet, "BSC_NODE_URL", admitted); err != nil {
+			t.Fatalf("mainnet %s was refused: %v", admitted, err)
+		}
+	}
+	if err := evmNodeTransportGate(config.ModeTestnet, "BSC_NODE_URL", "http://bsc-testnet.example.com"); err != nil {
+		t.Fatalf("testnet plaintext was refused: %v", err)
+	}
+}
+
+// Before the first request, on both paths that dial the node: the server's and the CLI's.
+func TestMainnetRefusesAPlaintextBuiltinEVMNodeOnAPublicHost(t *testing.T) {
+	const public = "http://node.example.invalid/v3/path-secret"
+	for _, network := range []struct {
+		setting   string
+		configure func(*evmChain)
+		add       func(*evmChain, Deps) error
+		id        uuid.UUID
+	}{
+		{"ETHEREUM_NODE_URL", func(chain *evmChain) {
+			chain.cfg.EthereumMnemonic, chain.cfg.EthereumNodeUrl, chain.cfg.EthereumRPS = mainnetTestMnemonic, public, 1
+		}, (*evmChain).addEthereum, constants.GetEthereumBlockchainID(models.EthereumMainnet)},
+		{"BSC_NODE_URL", func(chain *evmChain) {
+			chain.cfg.BSCMnemonic, chain.cfg.BSCNodeUrl, chain.cfg.BSCRPS = mainnetTestMnemonic, public, 1
+		}, (*evmChain).addBSC, constants.GetBSCBlockchainID(models.BSCMainnet)},
+	} {
+		chain := &evmChain{cfg: evmConfig{Mode: config.ModeMainnet}}
+		network.configure(chain)
+		err := network.add(chain, Deps{Context: context.Background(), DynamicEVMAdmissionTimeout: time.Second})
+		want := "mainnet " + network.setting + " must be an https:// URL"
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "path-secret") {
+			t.Fatalf("the server's start: %v, want %q", err, want)
+		}
+
+		t.Setenv(network.setting, public)
+		_, _, err = TokenReaders(config.ModeMainnet)(context.Background(), network.id)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "path-secret") {
+			t.Fatalf("the CLI's token reader: %v, want %q", err, want)
+		}
+	}
+}
+
 func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var envelope struct {
@@ -94,6 +152,8 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 		name         string
 		blockchainID uuid.UUID
 		configure    func(*evmChain)
+		// The setting, what the node answered and the next step.
+		refusal string
 	}{
 		{
 			name: "ethereum", blockchainID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
@@ -103,6 +163,9 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 				chain.cfg.EthereumRPS = 1
 				chain.cfg.EtherscanBaseURL = "https://api.etherscan.io/v2/api"
 			},
+			refusal: "network eip155:11155111: the node at ETHEREUM_NODE_URL failed its chain id check: EVM RPC " +
+				"chain ID 1 differs from configured 11155111; point ETHEREUM_NODE_URL at a reachable node of chain " +
+				"11155111 and restart",
 		},
 		{
 			name: "bsc", blockchainID: constants.GetBSCBlockchainID(models.BSCTestnet),
@@ -111,6 +174,8 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 				chain.cfg.BSCNodeUrl = server.URL
 				chain.cfg.BSCRPS = 1
 			},
+			refusal: "network eip155:97: the node at BSC_NODE_URL failed its chain id check: EVM RPC chain ID 1 " +
+				"differs from configured 97; point BSC_NODE_URL at a reachable node of chain 97 and restart",
 		},
 	}
 	for _, test := range tests {
@@ -131,9 +196,8 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 				t.Fatalf("wrong-chain node: enabled=%v err=%v, want the network left out", enabled, err)
 			}
 			failures := chain.NetworkFailures()
-			if len(failures) != 1 ||
-				!strings.Contains(failures[0].Error(), "built-in EVM node identity preflight failed") {
-				t.Fatalf("recorded failures = %v, want the built-in identity preflight", failures)
+			if len(failures) != 1 || failures[0].Error() != test.refusal {
+				t.Fatalf("recorded failures = %v, want %q", failures, test.refusal)
 			}
 
 			var bindingCount, metaCount, walletCount int64

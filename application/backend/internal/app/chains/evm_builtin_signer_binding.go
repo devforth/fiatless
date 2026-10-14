@@ -15,19 +15,6 @@ const (
 	bscEnvSignerProfile      = "bsc-env"
 )
 
-type builtinEVMNodeAdmissionError struct{ cause error }
-
-func (e *builtinEVMNodeAdmissionError) Error() string {
-	return "built-in EVM node identity preflight failed"
-}
-
-func (e *builtinEVMNodeAdmissionError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.cause
-}
-
 func admitBuiltinEVMSignerBinding(
 	ctx context.Context,
 	db *gorm.DB,

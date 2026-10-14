@@ -2,12 +2,39 @@ package chains
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	"fiatless/internal/config"
+	"fiatless/internal/testutil"
 )
+
+// Each failed attempt of the history task names Tronscan by setting and host, never by its URL or key.
+func TestTheTronHistoryTaskNamesAFailingTronscan(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "upstream unavailable", http.StatusBadGateway)
+	}))
+	t.Cleanup(index.Close)
+	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference),
+		map[string]string{
+			"TRONSCAN_BASE_URL": index.URL + "/path-secret?apikey=query-secret", "TRONSCAN_API_KEY": "key-secret",
+		})
+	if err != nil {
+		t.Fatalf("provision testnet Tron: %v", err)
+	}
+	// The treasury's own walk is queued at provisioning, so the first cycle reads Tronscan.
+	err = chain.bundle.HistoryTask().Do(context.Background())
+	const want = "history backfill retry scheduled with code history_tron_provider_unavailable: the Tronscan " +
+		`request to TRONSCAN_BASE_URL (host "127.0.0.1") failed; check that setting and TRONSCAN_API_KEY`
+	if err == nil || err.Error() != want {
+		t.Fatalf("a failing Tronscan was logged as %v, want %q", err, want)
+	}
+}
 
 func TestADisabledTronRuntimeIsRefusedAndComposesNothing(t *testing.T) {
 	chain := &tronChain{cfg: tronConfig{Mode: config.ModeTestnet}}

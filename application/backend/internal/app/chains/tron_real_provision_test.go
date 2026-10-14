@@ -342,8 +342,10 @@ func TestTronRefusesANodeOnAnotherNetwork(t *testing.T) {
 	node := startTronCompositionNode(t, tronruntime.ShastaReference)
 
 	chain, err := provisionTronChain(t, db, node, nil)
-	if !errors.Is(err, tronruntime.ErrNetworkMismatch) {
-		t.Fatalf("provisioning against another network's node = %v, want %v",
+	if !errors.Is(err, tronruntime.ErrNetworkMismatch) || !strings.HasPrefix(err.Error(), "the node at "+
+		"TRON_NODE_ADDRESS is on another network: Tron node serves a different network: node genesis identifies "+
+		tronruntime.ShastaReference+", this runtime serves "+tronruntime.NileReference+"; point TRON_NODE_ADDRESS") {
+		t.Fatalf("provisioning against another network's node = %v, want %v naming TRON_NODE_ADDRESS",
 			err, tronruntime.ErrNetworkMismatch)
 	}
 	if chain.bundle != nil {

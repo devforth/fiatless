@@ -5,6 +5,9 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"fiatless/internal/apiauth"
@@ -109,7 +112,15 @@ const runtimeDatabaseRole = "fiatless_runtime"
 func (c DatabaseConfig) Validate(mode Mode) error {
 	parsed, err := pgconn.ParseConfig(c.ConnectionString())
 	if err != nil {
-		return fmt.Errorf("database connection configuration is invalid")
+		// Never pgconn's text: it quotes the connection string, password included.
+		if c.DSN != "" {
+			return fmt.Errorf("DATABASE_DSN is not a PostgreSQL connection string: write it as a postgres:// URL, " +
+				"or as key=value pairs with any value holding a space, a quote or a backslash in single quotes, " +
+				"or leave it empty and use the DATABASE_ settings")
+		}
+		return fmt.Errorf("DATABASE_HOST, DATABASE_PORT and DATABASE_SSLMODE do not form a PostgreSQL connection: " +
+			"DATABASE_PORT must be a port number, DATABASE_SSLMODE a libpq sslmode such as verify-full, and " +
+			"DATABASE_HOST one host")
 	}
 	if parsed.User != runtimeDatabaseRole {
 		return fmt.Errorf("DATABASE_USER/DSN user must be %q", runtimeDatabaseRole)
@@ -132,17 +143,19 @@ func verifiedDatabaseTLS(config *tls.Config) bool {
 	return config != nil && !config.InsecureSkipVerify && config.ServerName != ""
 }
 
+// Quoted for libpq, so any password arrives as written; TimeZone stays bare: gorm re-reads it with quotes kept.
 func (c DatabaseConfig) ConnectionString() string {
 	if c.DSN != "" {
 		return c.DSN
 	}
-	return fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=%s TimeZone=%s",
-		c.Host,
-		c.User,
-		c.Password,
-		c.Name,
-		c.Port,
-		c.SSLMode,
+	quote := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+	return fmt.Sprintf("host='%s' user='%s' password='%s' dbname='%s' port='%s' sslmode='%s' TimeZone=%s",
+		quote.Replace(c.Host),
+		quote.Replace(c.User),
+		quote.Replace(c.Password),
+		quote.Replace(c.Name),
+		quote.Replace(c.Port),
+		quote.Replace(c.SSLMode),
 		c.TimeZone,
 	)
 }
@@ -152,10 +165,36 @@ func LoadConfig() (*Config, error) {
 	if err := envconfig.Process(context.Background(), &c); err != nil {
 		return nil, err
 	}
+	if c.Mode == ModeMainnet {
+		if err := refuseReferencePlaceholders(os.Environ()); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// production.env.reference marks each value the operator supplies; left in, it is no endpoint at all.
+const referencePlaceholder = "REPLACE-WITH-OPERATOR"
+
+// Names only: a value can carry a provider key.
+func refuseReferencePlaceholders(environ []string) error {
+	var held []string
+	for _, entry := range environ {
+		name, value, _ := strings.Cut(entry, "=")
+		if strings.Contains(strings.ToUpper(value), referencePlaceholder) {
+			held = append(held, name)
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	slices.Sort(held)
+	return fmt.Errorf("mainnet refuses a setting that still holds production.env.reference's %s placeholder: %s; "+
+		"set each to your own value, or empty the settings of a network you do not run, and start the api again "+
+		"(docs/runbooks/mainnet-launch-checklist.md, section 3)", referencePlaceholder, strings.Join(held, ", "))
 }
 
 // An unknown MODE must never fall back to testnet behaviour.

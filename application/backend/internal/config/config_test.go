@@ -6,16 +6,137 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sethvargo/go-envconfig"
+	"github.com/testcontainers/testcontainers-go"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+	"github.com/testcontainers/testcontainers-go/wait"
+
+	"fiatless/internal/db"
 )
+
+// The process's own path: DATABASE_ settings, then gorm's driver, which reads TimeZone from the string itself.
+func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
+	const password = `gen pass'w"rd\#=1\`
+	ctx := context.Background()
+	container, err := tcpostgres.Run(ctx, "postgres:18-alpine",
+		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername(runtimeDatabaseRole),
+		tcpostgres.WithPassword(password),
+		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
+	host, err := container.Host(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := container.MappedPort(ctx, "5432/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := loadConfigFromMap(t, map[string]string{
+		"DATABASE_HOST": host, "DATABASE_PORT": port.Port(), "DATABASE_PASSWORD": password,
+		"DATABASE_SSLMODE": "disable", "DATABASE_TIMEZONE": "Europe/Kyiv",
+	})
+	if err := cfg.Database.Validate(ModeTestnet); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	connect, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	handle, err := db.Connect(connect, cfg.Database.ConnectionString())
+	if err != nil {
+		t.Fatalf("connect with the generated password: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := handle.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	var session struct{ User, Zone string }
+	if err := handle.Raw("SELECT current_user AS user, current_setting('TimeZone') AS zone").
+		Scan(&session).Error; err != nil || session.User != runtimeDatabaseRole || session.Zone != "Europe/Kyiv" {
+		t.Fatalf("session %+v (%v), want %s in Europe/Kyiv", session, err, runtimeDatabaseRole)
+	}
+}
 
 func TestDatabaseConfigConnectionStringDefaults(t *testing.T) {
 	cfg := loadConfigFromMap(t, nil)
 
-	want := "host=localhost user=fiatless_runtime password= dbname=fiatless port=5432 sslmode=verify-full TimeZone=UTC"
+	want := "host='localhost' user='fiatless_runtime' password='' dbname='fiatless' port='5432' sslmode='verify-full' TimeZone=UTC"
 	if got := cfg.Database.ConnectionString(); got != want {
 		t.Fatalf("ConnectionString() = %q, want %q", got, want)
+	}
+}
+
+// A generated password may hold a space, a quote or a backslash; each must reach Postgres as written.
+func TestADatabasePasswordReachesPostgresAsWritten(t *testing.T) {
+	for _, password := range []string{
+		"", "plainPassw0rd", "with space", `back\slash`, `quote'inside`, `'leading-quote`, "equals=sign",
+		"hash#sign", `trailing\`, "dollar$sign", `\' mixed '\`, " padded ", "tab\tthere",
+	} {
+		cfg := loadConfigFromMap(t, map[string]string{
+			"DATABASE_HOST": "db.example.internal", "DATABASE_PASSWORD": password,
+		})
+		if err := cfg.Database.Validate(ModeMainnet); err != nil {
+			t.Fatalf("password %q is refused: %v", password, err)
+		}
+		parsed, err := pgconn.ParseConfig(cfg.Database.ConnectionString())
+		if err != nil {
+			t.Fatalf("password %q: the connection does not parse: %v", password, err)
+		}
+		if parsed.Password != password || parsed.Database != "fiatless" || parsed.User != "fiatless_runtime" ||
+			parsed.Host != "db.example.internal" || parsed.Port != 5432 {
+			t.Fatalf("password %q reaches Postgres as %q, database %q, user %q, host %q, port %d",
+				password, parsed.Password, parsed.Database, parsed.User, parsed.Host, parsed.Port)
+		}
+	}
+}
+
+// pgconn's own text quotes the connection string, password included, so a refusal names the setting instead.
+func TestAnUnparsableDatabaseSettingIsNamedWithoutItsValue(t *testing.T) {
+	for setting, database := range map[string]DatabaseConfig{
+		"DATABASE_DSN": {DSN: "host=db password=hunter2 user"},
+		"DATABASE_PORT": {Host: "db", User: runtimeDatabaseRole, Password: "hunter2", Name: "fiatless",
+			Port: "54x32", SSLMode: "verify-full", TimeZone: "UTC"},
+		"DATABASE_SSLMODE": {Host: "db", User: runtimeDatabaseRole, Password: "hunter2", Name: "fiatless",
+			Port: "5432", SSLMode: "verify-fll", TimeZone: "UTC"},
+	} {
+		err := database.Validate(ModeMainnet)
+		if err == nil || !strings.Contains(err.Error(), setting) || strings.Contains(err.Error(), "hunter2") {
+			t.Fatalf("%s: %v, want a refusal naming %s without the password", setting, err, setting)
+		}
+	}
+}
+
+// The reference's placeholders are no endpoint: rendered literally, Tron history fails on every attempt.
+func TestMainnetRefusesASettingThatStillHoldsTheReferencePlaceholder(t *testing.T) {
+	digest := sha256.Sum256([]byte("test-secret"))
+	t.Setenv("API_AUTH_KEYS_JSON", `[{"id":"test","sha256":"`+hex.EncodeToString(digest[:])+`","scopes":["ledger:read"]}]`)
+	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
+	t.Setenv("DATABASE_DSN", "")
+	t.Setenv("DATABASE_HOST", "db.example.internal")
+	t.Setenv("TRONSCAN_BASE_URL", "https://REPLACE-WITH-OPERATOR-TRONSCAN-COMPATIBLE-ENDPOINT")
+	t.Setenv("BSC_NODE_URL", "https://replace-with-operator-bsc-rpc/v3/path-secret")
+
+	t.Setenv("MODE", string(ModeTestnet))
+	if _, err := LoadConfig(); err != nil {
+		t.Fatalf("testnet with a placeholder: %v, want it untouched", err)
+	}
+	t.Setenv("MODE", string(ModeMainnet))
+	_, err := LoadConfig()
+	if err == nil || !strings.Contains(err.Error(), "BSC_NODE_URL, TRONSCAN_BASE_URL") ||
+		!strings.Contains(err.Error(), "REPLACE-WITH-OPERATOR") || strings.Contains(err.Error(), "path-secret") {
+		t.Fatalf("mainnet with two placeholders: %v, want both settings named and no value", err)
+	}
+	t.Setenv("TRONSCAN_BASE_URL", "https://apilist.tronscanapi.com")
+	t.Setenv("BSC_NODE_URL", "")
+	if _, err := LoadConfig(); err != nil {
+		t.Fatalf("mainnet with the placeholders replaced or emptied: %v", err)
 	}
 }
 
@@ -68,7 +189,7 @@ func TestDatabaseConfigConnectionStringUsesGranularEnv(t *testing.T) {
 		"DATABASE_TIMEZONE": "Europe/Kyiv",
 	})
 
-	want := "host=db user=app password=secret dbname=payments port=5433 sslmode=require TimeZone=Europe/Kyiv"
+	want := "host='db' user='app' password='secret' dbname='payments' port='5433' sslmode='require' TimeZone=Europe/Kyiv"
 	if got := cfg.Database.ConnectionString(); got != want {
 		t.Fatalf("ConnectionString() = %q, want %q", got, want)
 	}
@@ -141,7 +262,7 @@ func TestDatabaseConfigValidation(t *testing.T) {
 			name:    "malformed DSN",
 			mode:    ModeTestnet,
 			dsn:     "postgres://%zz",
-			wantErr: "configuration is invalid",
+			wantErr: "DATABASE_DSN is not a PostgreSQL connection string",
 		},
 	}
 

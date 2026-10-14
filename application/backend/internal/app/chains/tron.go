@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -199,6 +200,10 @@ func (c *tronChain) Provision(ctx context.Context) error {
 			return fmt.Errorf("provision canonical Tron runtime from TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE: "+
 				"%w; start with the seed and passphrase that derive the stored one; see "+
 				"docs/runbooks/mainnet-launch-checklist.md section 4", err)
+		}
+		if errors.Is(err, tronruntime.ErrNetworkMismatch) {
+			return fmt.Errorf("the node at TRON_NODE_ADDRESS is on another network: %w; point TRON_NODE_ADDRESS at "+
+				"a Tron %s node and restart", err, strings.ToLower(string(c.network())))
 		}
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
 	}
@@ -502,7 +507,12 @@ func (c *tronChain) historyDiscovery() historytron.Discovery {
 		return nil
 	}
 	client := tronscan.NewClient(base, c.cfg.TronscanAPIKey, c.cfg.TronscanRPS, nil)
-	discovery, err := historytron.NewTronscanDiscovery(client)
+	var host string
+	if parsed, err := url.Parse(base); err == nil {
+		host = parsed.Hostname()
+	}
+	discovery, err := historytron.NewTronscanDiscovery(client, fmt.Sprintf(
+		"the Tronscan request to TRONSCAN_BASE_URL (host %q) failed; check that setting and TRONSCAN_API_KEY", host))
 	if err != nil {
 		applog.L().Warn("tron history discovery disabled", "err", err)
 		return nil
@@ -664,7 +674,7 @@ func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey str
 				"puts it on the wire in cleartext. Set TRON_NODE_TLS=true, or clear " +
 				"TRON_API_KEY if the node needs no credential")
 	}
-	if mode != config.ModeMainnet || useTLS || !publicTronEndpoint(address) {
+	if mode != config.ModeMainnet || useTLS || !publicEndpoint(address) {
 		return nil
 	}
 	return fmt.Errorf(
@@ -674,7 +684,7 @@ func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey str
 }
 
 // Literal classification: DNS never decides, so a wrong guess only ever asks for TLS.
-func publicTronEndpoint(address string) bool {
+func publicEndpoint(address string) bool {
 	host := strings.TrimSpace(address)
 	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
 		host = parsedHost

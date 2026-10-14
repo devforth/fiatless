@@ -183,10 +183,25 @@ payouts also need `EVM_OUTBOUND_POLICIES_JSON`: one object for `chain_id` 1
 and one for 56, with the fee ceilings you approve (fields in
 canonical-evm-runtime-provisioning.md, Runtime admission configuration); a
 network without its object is left out. Tron sweeping needs Tron's wallet
-history, so keep `TRONSCAN_BASE_URL` and `TRONSCAN_API_KEY` as
-`production.env.reference` sets them. Payouts draw on each treasury alone:
-until sweeps have moved deposits there (section 6), fund it yourself,
-including the native coin that pays the fees.
+history, which the process reads from Tronscan: set `TRONSCAN_BASE_URL` to
+`https://apilist.tronscanapi.com`, Tronscan's own API, or to your own
+Tronscan-compatible endpoint, and `TRONSCAN_API_KEY` to your Tronscan API key.
+While Tronscan fails, Tron deposits are credited but never swept and `/readyz`
+still answers `ready`; the `api` logs each failed attempt as
+`history_tron_provider_unavailable`, naming `TRONSCAN_BASE_URL` and its host.
+Payouts draw on each treasury alone: until sweeps have moved deposits there
+(section 6), fund it yourself, including the native coin that pays the fees.
+
+A mainnet process refuses to start while any setting still holds
+`production.env.reference`'s `REPLACE-WITH-OPERATOR` placeholder, and names
+each one. Replace every placeholder the pilot uses (`DATABASE_HOST`,
+`ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`)
+and empty the rest: `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`,
+`SOLANA_NODE_URL` and `XRPL_NODE_URL`, whose networks the pilot leaves unset,
+and `ETHERSCAN_BASE_URL`, which `node_state` never reads. Ethereum and BSC node
+URLs are `https://`: mainnet leaves out a network whose node URL is plain
+`http://` to anything but a literal loopback or private address, naming the
+setting.
 
 ## 4. Deploy, bind each treasury, restart
 
@@ -260,10 +275,13 @@ including the native coin that pays the fees.
    minutes and restarts itself. Each network now seeds what section 3 lists
    and composes deposits, payouts and sweeping, and `/readyz`'s `chains`
    check names no network. One it still names says why: an approval missing,
-   misspelled or out of range, a seed that derives another treasury or is no
-   valid phrase, a treasury address mistyped when it was bound by hand, a node
-   on another network. What to keep as evidence of each network's activation
-   is listed in
+   misspelled or out of range; a seed that derives another treasury or is no
+   valid phrase; a treasury address mistyped when it was bound by hand; a node
+   on another network, or an Ethereum or BSC node out of reach, each named by
+   its setting (`the node at BSC_NODE_URL failed its chain id check: EVM RPC
+   chain ID 1 differs from configured 56`, `the node at TRON_NODE_ADDRESS is on
+   another network`). What to keep as evidence of each network's activation is
+   listed in
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    section 8 and Evidence to retain.
 

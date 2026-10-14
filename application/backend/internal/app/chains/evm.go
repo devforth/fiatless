@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -833,8 +834,8 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 		}
 		var history historyevm.Client = historyevm.NoIndexer{}
 		var boundary historyevm.BoundaryBlockClient
-		// node_state never asks an indexer, so it needs no Etherscan key.
-		if strings.TrimSpace(c.cfg.CanonicalTerminalVerifier) != historyevm.TerminalVerifierNodeState {
+		// Only provider_boundary_block asks an indexer; any other choice is named by the verifier's own refusal.
+		if strings.TrimSpace(c.cfg.CanonicalTerminalVerifier) == historyevm.TerminalVerifierProviderBoundaryBlock {
 			client, err := c.canonicalEtherscanClient(chainID)
 			if err != nil {
 				c.dropNetwork(chainID, err)
@@ -1095,7 +1096,9 @@ func selectCanonicalTerminalVerifier(
 ) (historyevm.TerminalVerifier, error) {
 	switch strings.TrimSpace(kind) {
 	case "":
-		return nil, errors.New("EVM_CANONICAL_ENABLED requires an explicit EVM_CANONICAL_TERMINAL_VERIFIER; refusing to mark history terminal without an operator-approved verifier")
+		return nil, errors.New("EVM_CANONICAL_TERMINAL_VERIFIER is empty: a wallet's history is marked complete only " +
+			"by a verifier an operator chose; set EVM_CANONICAL_TERMINAL_VERIFIER=node_state, as " +
+			"production.env.reference does, and restart")
 	case historyevm.TerminalVerifierNodeState:
 		// Reads the wallet's own state from this network's node, so it certifies on mainnet too.
 		return historyevm.NewNodeStateVerifier(db, node)
@@ -1111,7 +1114,8 @@ func selectCanonicalTerminalVerifier(
 		}
 		return historyevm.NewProviderBoundaryBlockVerifier(client)
 	default:
-		return nil, fmt.Errorf("unknown EVM_CANONICAL_TERMINAL_VERIFIER %q", kind)
+		return nil, fmt.Errorf("EVM_CANONICAL_TERMINAL_VERIFIER=%q is no verifier: set "+
+			"EVM_CANONICAL_TERMINAL_VERIFIER=node_state, or provider_boundary_block off mainnet, and restart", kind)
 	}
 }
 
@@ -1119,6 +1123,7 @@ type builtinEVMSpec struct {
 	name          string
 	chainID       int64
 	blockchainID  uuid.UUID
+	nodeSetting   string
 	nodeURL       string
 	rps           float64
 	seed          seedSetting
@@ -1131,6 +1136,7 @@ func (c *evmChain) addEthereum(d Deps) error {
 		name:          "ethereum",
 		chainID:       getEVMChainID(network),
 		blockchainID:  constants.GetEthereumBlockchainID(network),
+		nodeSetting:   "ETHEREUM_NODE_URL",
 		nodeURL:       c.cfg.EthereumNodeUrl,
 		rps:           c.cfg.EthereumRPS,
 		seed:          c.ethereumSeed(),
@@ -1144,6 +1150,7 @@ func (c *evmChain) addBSC(d Deps) error {
 		name:          "bsc",
 		chainID:       getBSCChainID(network),
 		blockchainID:  constants.GetBSCBlockchainID(network),
+		nodeSetting:   "BSC_NODE_URL",
 		nodeURL:       c.cfg.BSCNodeUrl,
 		rps:           c.cfg.BSCRPS,
 		seed:          c.bscSeed(),
@@ -1156,9 +1163,12 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	if err := spec.seed.refusal(c.cfg.Mode); err != nil {
 		return err
 	}
+	if err := evmNodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL); err != nil {
+		return err
+	}
 	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
 	if err != nil {
-		return fmt.Errorf("create %s rpc client: %w", spec.name, err)
+		return fmt.Errorf("%s: create %s rpc client: %w", spec.nodeSetting, spec.name, err)
 	}
 	keepRPC := false
 	defer func() {
@@ -1178,8 +1188,9 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	err = runtimeconfig.VerifyRPCChainID(preflightContext, rpcClient, spec.chainID)
 	cancel()
 	if err != nil {
-		return fmt.Errorf("verify %s node identity: %w",
-			spec.name, &builtinEVMNodeAdmissionError{cause: err})
+		// The restricted client never formats the URL, so the cause is safe to name.
+		return fmt.Errorf("the node at %s failed its chain id check: %w; point %s at a reachable node of chain %d "+
+			"and restart", spec.nodeSetting, err, spec.nodeSetting, spec.chainID)
 	}
 	client := ethereum.NewEthereum(rpcClient, spec.chainID)
 
@@ -1223,6 +1234,18 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	c.builtinChainIDs[spec.chainID] = true
 	keepRPC = true
 	return nil
+}
+
+// Tron's rule (publicEndpoint); names the setting, never the URL, which may carry a provider key.
+func evmNodeTransportGate(mode config.Mode, setting, raw string) error {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if mode != config.ModeMainnet || err != nil || parsed.Host == "" || parsed.Scheme == "https" ||
+		!publicEndpoint(parsed.Host) {
+		return nil
+	}
+	return fmt.Errorf("mainnet %s must be an https:// URL: plain http is allowed only to a literal loopback or "+
+		"private address, since over a public network it would carry the provider key in the clear and let any "+
+		"hop alter what is credited; set the node's https:// URL and restart", setting)
 }
 
 func (c *evmChain) ethNetwork() models.EthereumNetwork {
@@ -1313,11 +1336,14 @@ func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 
 // Built-in networks only: a dynamic network's node lives in its database row and profile catalog.
 func (c *evmChain) openTokenReader(ctx context.Context, blockchainID uuid.UUID) (tokenmeta.Describer, func(), error) {
-	name, url, rps, chainID := "ETHEREUM_NODE_URL", c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, getEVMChainID(c.ethNetwork())
+	name, nodeURL, rps, chainID := "ETHEREUM_NODE_URL", c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, getEVMChainID(c.ethNetwork())
 	if blockchainID == constants.GetBSCBlockchainID(c.bscNetwork()) {
-		name, url, rps, chainID = "BSC_NODE_URL", c.cfg.BSCNodeUrl, c.cfg.BSCRPS, getBSCChainID(c.bscNetwork())
+		name, nodeURL, rps, chainID = "BSC_NODE_URL", c.cfg.BSCNodeUrl, c.cfg.BSCRPS, getBSCChainID(c.bscNetwork())
 	}
-	node, err := eth_client.NewRestrictedEthereumClient(url, rps, true)
+	if err := evmNodeTransportGate(c.cfg.Mode, name, nodeURL); err != nil {
+		return nil, nil, err
+	}
+	node, err := eth_client.NewRestrictedEthereumClient(nodeURL, rps, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", name, err)
 	}

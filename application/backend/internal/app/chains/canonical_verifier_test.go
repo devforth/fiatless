@@ -164,6 +164,28 @@ func TestAnEtherscanVerifierStillNeedsItsKey(t *testing.T) {
 	}
 }
 
+// The verifier is chosen first: one left empty or misspelled is named, not refused as a missing Etherscan key.
+func TestATerminalVerifierLeftEmptyIsNamedBeforeAnyIndexerKey(t *testing.T) {
+	for verifier, want := range map[string]string{
+		"":           "EVM_CANONICAL_TERMINAL_VERIFIER is empty",
+		"node-state": `EVM_CANONICAL_TERMINAL_VERIFIER="node-state" is no verifier`,
+	} {
+		db := testutil.NewPostgresDB(t)
+		seedBuiltinBindingNetworks(t, db)
+		chain := loadEVMChain(t, db, evmCompositionNode(t), map[string]string{
+			"EVM_CANONICAL_TERMINAL_VERIFIER": verifier, "ETHERSCAN_API_KEY": "",
+		}, config.ModeTestnet)
+		if err := chain.Provision(context.Background()); !errors.Is(err, errNoEVMNetworkRemains) {
+			t.Fatalf("verifier %q: %v, want no network left to compose", verifier, err)
+		}
+		failures := chain.NetworkFailures()
+		if len(failures) != 1 || !strings.Contains(failures[0].Error(), want) ||
+			!strings.Contains(failures[0].Error(), "set EVM_CANONICAL_TERMINAL_VERIFIER=node_state") {
+			t.Fatalf("verifier %q left the network out for %v, want %q and the next step", verifier, failures, want)
+		}
+	}
+}
+
 // Well-formed, so a refusal is the verifier's own decision, not request validation.
 func boundaryProbe() historyevm.TerminalVerificationRequest {
 	return historyevm.TerminalVerificationRequest{

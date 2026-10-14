@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"fiatless/internal/historybackfill"
 	"fiatless/pkg/services/tronscan"
 )
 
@@ -16,13 +17,25 @@ type TronscanClient interface {
 
 type TronscanDiscovery struct {
 	client TronscanClient
+	// The task log's account of a failed request, in place of its error, which can carry the URL.
+	unavailable string
 }
 
-func NewTronscanDiscovery(client TronscanClient) (*TronscanDiscovery, error) {
+func NewTronscanDiscovery(client TronscanClient, unavailable string) (*TronscanDiscovery, error) {
 	if client == nil {
 		return nil, errors.New("Tron history discovery requires a Tronscan client")
 	}
-	return &TronscanDiscovery{client: client}, nil
+	return &TronscanDiscovery{client: client, unavailable: unavailable}, nil
+}
+
+// Classified as FetchPage would, so only Tronscan's own failures carry its name; a node's never do.
+func (d *TronscanDiscovery) failed(ctx context.Context, err error) error {
+	err = historybackfill.Classify(ctx, "history_tron", err, sentinels...)
+	var safe *historybackfill.SafeError
+	if errors.As(err, &safe) && safe.Code == "history_tron_provider_unavailable" {
+		safe.Diagnostic = d.unavailable
+	}
+	return err
 }
 
 // Unbounded timestamp window: two blocks can share a millisecond, so the boundary is applied on block number.
@@ -38,7 +51,7 @@ func (d *TronscanDiscovery) BlocksForAddress(
 	// /api/transaction, not /api/transfer/trx: the latter has no row count and omits non-transfer contracts.
 	page, err := d.client.ListTransactions(ctx, address, 0, 0, offset, limit)
 	if err != nil {
-		return DiscoveryPage{}, err
+		return DiscoveryPage{}, d.failed(ctx, err)
 	}
 	return discoveryPage(blocksOf(page.Rows, func(t tronscan.TransactionRow) int64 { return t.Block }),
 		len(page.Rows), page.Total, limit), nil
@@ -55,7 +68,7 @@ func (d *TronscanDiscovery) BlocksForToken(
 	}
 	page, err := d.client.ListTRC20Transfers(ctx, address, contract, 0, 0, offset, limit)
 	if err != nil {
-		return DiscoveryPage{}, err
+		return DiscoveryPage{}, d.failed(ctx, err)
 	}
 	return discoveryPage(blocksOf(page.Transfers, func(t tronscan.TRC20Transfer) int64 { return t.Block }),
 		len(page.Transfers), page.Total, limit), nil
@@ -66,7 +79,11 @@ func (d *TronscanDiscovery) IndexedThrough(ctx context.Context) (int64, error) {
 	if d == nil || d.client == nil {
 		return 0, errors.New("Tron history discovery is not composed")
 	}
-	return d.client.LatestBlock(ctx)
+	tip, err := d.client.LatestBlock(ctx)
+	if err != nil {
+		return 0, d.failed(ctx, err)
+	}
+	return tip, nil
 }
 
 func blocksOf[T any](rows []T, block func(T) int64) []int64 {

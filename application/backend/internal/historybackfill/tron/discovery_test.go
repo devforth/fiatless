@@ -37,7 +37,7 @@ func (s *stubTronscan) ListTRC20Transfers(
 }
 
 func TestDiscoveryReportsTronscansNewestBlockAsItsTip(t *testing.T) {
-	discovery, err := NewTronscanDiscovery(&stubTronscan{latest: 71248949})
+	discovery, err := NewTronscanDiscovery(&stubTronscan{latest: 71248949}, "")
 	if err != nil {
 		t.Fatalf("compose discovery: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestDiscoveryReportsRowsAndTotalUnjudged(t *testing.T) {
 			{Block: 21}, {Block: 0}, {Block: 22},
 		}},
 	}
-	discovery, err := NewTronscanDiscovery(client)
+	discovery, err := NewTronscanDiscovery(client, "")
 	if err != nil {
 		t.Fatalf("compose discovery: %v", err)
 	}
@@ -125,18 +125,38 @@ func TestAnErrorBodyFromTronscanNeverCompletesAWalk(t *testing.T) {
 				_, _ = w.Write([]byte(`{"Error":"request rate exceeded the allowed_rps(5)"}`))
 			}))
 			defer index.Close()
-			discovery, err := NewTronscanDiscovery(tronscan.NewClient(index.URL, "", 0, nil))
+			discovery, err := NewTronscanDiscovery(tronscan.NewClient(index.URL, "", 0, nil), tronscanUnavailable)
 			if err != nil {
 				t.Fatal(err)
 			}
 			adapter, blockchainID := newPagedTestAdapter(t, discovery,
 				&stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}, walk.contracts)
 			page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, walk.cursor))
-			var safe *historybackfill.SafeError
+			safe := &historybackfill.SafeError{}
 			if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || !safe.Retryable ||
-				!errors.Is(err, tronscan.ErrNotAPage) || page.Done {
-				t.Fatalf("got page %+v err %v, want a retryable history_tron_provider_unavailable refusal", page, err)
+				!errors.Is(err, tronscan.ErrNotAPage) || page.Done || safe.Diagnostic != tronscanUnavailable {
+				t.Fatalf("got page %+v err %v (diagnostic %q), want a retryable history_tron_provider_unavailable "+
+					"refusal naming Tronscan", page, err, safe.Diagnostic)
 			}
 		})
+	}
+}
+
+const tronscanUnavailable = `the Tronscan request to TRONSCAN_BASE_URL (host "tronscan.test") failed`
+
+// The node reads the blocks Tronscan named: its failure is the same code, but never in Tronscan's name.
+func TestANodeFailureIsNotBlamedOnTronscan(t *testing.T) {
+	discovery, err := NewTronscanDiscovery(&stubTronscan{latest: 5000, trx: tronscan.TransactionPage{
+		Total: 1, Rows: []tronscan.TransactionRow{{Block: 900}},
+	}}, tronscanUnavailable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, blockchainID := newPagedTestAdapter(t, discovery,
+		&stubBlocks{err: errors.New("GetBlockByNum2: node unavailable")}, nil)
+	_, err = adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+	safe := &historybackfill.SafeError{}
+	if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || safe.Diagnostic != "" {
+		t.Fatalf("a node failure surfaced as %v (diagnostic %q), want the plain provider code", err, safe.Diagnostic)
 	}
 }

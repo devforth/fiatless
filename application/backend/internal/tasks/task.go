@@ -104,7 +104,12 @@ func runOnce(parent context.Context, task Task) (succeeded bool) {
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			logger.Warn("task stopped by context", slog.Any("err", err), slog.Any("context_err", ctxErr))
-			// A cut-short cycle is a failure, or a lane whose every run times out looks healthy.
+			// Cut by shutdown: a heartbeat with no outcome, as a contended run records, or quick restarts read as failures.
+			if errors.Is(ctxErr, context.Canceled) {
+				recordTaskFinished(ctx, task, ErrContended)
+				return false
+			}
+			// A cycle its timeout cut is a failure, or a lane whose every run times out looks healthy.
 			recordTaskFinished(ctx, task, fmt.Errorf("%w (context: %w)", err, ctxErr))
 			return false
 		}
