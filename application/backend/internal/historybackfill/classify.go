@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
@@ -41,6 +43,16 @@ func PermanentFailure(code string, cause error) error {
 		PublicMessage: "Wallet history synchronization cannot verify this provider response.",
 		Retryable:     false,
 		Cause:         cause,
+	}
+}
+
+// A job's assets are frozen with it, so a retry reads the same rows: permanent, naming the asset.
+func AssetSnapshotRefused(prefix string, asset uuid.UUID, reason string) error {
+	return &SafeError{
+		Code: prefix + "_asset_snapshot_invalid",
+		PublicMessage: fmt.Sprintf("Wallet history cannot read asset %s: %s. An operator must correct the asset, "+
+			"then resume this wallet's history with fiatless history-resume.", asset, reason),
+		Diagnostic: fmt.Sprintf("asset %s: %s", asset, reason),
 	}
 }
 

@@ -34,14 +34,15 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 	if err != nil {
 		return AssetSnapshot{}, err
 	}
+	// No native asset is a token-only wallet (asset_ids [USDT]): the TRX phase still walks the address's blocks.
 	snapshot := AssetSnapshot{Revision: job.AllowlistRevision}
 	native := false
 	for _, row := range rows {
 		switch row.Standard {
 		case models.AssetStandardNative:
 			if row.AssetKey != "native" || native {
-				return AssetSnapshot{}, errors.New(
-					"Tron history snapshot has a duplicate or invalid native asset")
+				return AssetSnapshot{}, historybackfill.AssetSnapshotRefused("history_tron", row.ChainAssetID,
+					"it is a second or misnamed native asset")
 			}
 			native = true
 		case models.AssetStandardTronTRC20:
@@ -49,25 +50,24 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 				ContractAddress string `json:"contract_address"`
 			}
 			if err := json.Unmarshal(row.Identity, &identity); err != nil {
-				return AssetSnapshot{}, errors.New("Tron token asset identity is invalid")
+				return AssetSnapshot{}, historybackfill.AssetSnapshotRefused("history_tron", row.ChainAssetID,
+					"its identity names no readable contract address")
 			}
 			// Round-tripped, not trusted: a contract that does not re-derive to its key would misdirect discovery.
 			canonicalAsset, err := assets.NewTronTRC20(identity.ContractAddress)
 			if err != nil {
-				return AssetSnapshot{}, fmt.Errorf("Tron token asset identity is invalid: %w", err)
+				return AssetSnapshot{}, historybackfill.AssetSnapshotRefused("history_tron", row.ChainAssetID,
+					"its contract is not a valid Tron address")
 			}
 			if canonicalAsset.Key().String() != row.AssetKey {
-				return AssetSnapshot{}, fmt.Errorf(
-					"Tron token asset key %q does not match its contract identity", row.AssetKey)
+				return AssetSnapshot{}, historybackfill.AssetSnapshotRefused("history_tron", row.ChainAssetID,
+					"its asset key does not match its contract")
 			}
 			snapshot.Contracts = append(snapshot.Contracts, identity.ContractAddress)
 		default:
-			return AssetSnapshot{}, fmt.Errorf(
-				"Tron history snapshot carries unsupported standard %q", row.Standard)
+			return AssetSnapshot{}, historybackfill.AssetSnapshotRefused("history_tron", row.ChainAssetID,
+				fmt.Sprintf("standard %s is not one Tron history reads", row.Standard))
 		}
-	}
-	if !native {
-		return AssetSnapshot{}, errors.New("Tron history snapshot has no native asset")
 	}
 	return snapshot, nil
 }
