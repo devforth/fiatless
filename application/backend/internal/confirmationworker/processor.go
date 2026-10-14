@@ -145,10 +145,15 @@ func latePayoutClaim(blockchainID uuid.UUID) claim {
 				    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
 				  JOIN project_chain_transaction_roles AS role ON role.chain_transaction_id = landed.id
 				 WHERE intent.blockchain_id = ?
-				   -- On Tron a transaction a deposit made the install's own, or one it announced already: a revert.
+				   -- On Tron a transaction a deposit made the install's own, one it announced already (a revert), or a
+				   -- payout to one of its customer addresses, which its transfer may have missed.
 				   AND (intent.protocol = 'evm' OR (intent.protocol = 'tron' AND (role.role <> 'withdrawal' OR EXISTS (
 				        SELECT 1 FROM outbox_events AS told
-				         WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = landed.id::text))))
+				         WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = landed.id::text) OR EXISTS (
+				        SELECT 1 FROM withdrawals AS paid
+				          JOIN deposit_wallets AS customer
+				            ON customer.blockchain_id = paid.blockchain_id AND customer.address = paid.destination_address
+				         WHERE paid.id = intent.withdrawal_id))))
 			) AND NOT EXISTS (
 				SELECT 1 FROM outbox_events AS announced
 				 WHERE announced.deduplication_key = 'chain-transaction:' || chain_transactions.id::text ||
