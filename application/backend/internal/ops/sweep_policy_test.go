@@ -406,7 +406,7 @@ func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 	}
 	before := audits()
 	terminal := func(args ...string) error {
-		return Run(context.Background(), db, &strings.Builder{}, args)
+		return Run(context.Background(), db, nil, &strings.Builder{}, args)
 	}
 	// Characters, not bytes: 201 Cyrillic letters are too long, 200 are not. Invalid UTF-8 is named.
 	for name, reason := range map[string]string{
