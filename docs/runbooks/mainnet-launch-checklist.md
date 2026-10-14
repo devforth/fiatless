@@ -63,10 +63,15 @@ token.
   `BSC_RPS` of at least 20; 25 read about 8 blocks a second on BSC testnet.
   The node must allow that rate. When it falls behind the 12-block count, BSC
   payouts wait.
+- **TLS.** On mainnet `BSC_NODE_URL` is `https://`: plain `http://` is accepted
+  only to `localhost` or a literal loopback or private IP address, so not to a
+  host name such as a compose service name, and anything else leaves BSC out,
+  naming the setting.
 
 ### Ethereum (`ETHEREUM_NODE_URL`, `ETHEREUM_RPS`)
 
 - **A trace method,** as for BSC, and receipts.
+- **TLS,** as for BSC: `ETHEREUM_NODE_URL` is `https://`.
 - **State at the confirmed block.** Sweeps read balances at the block the
   confirmation policy calls confirmed, and so does a payout proving a treasury
   nonce; `EVM_CANONICAL_TERMINAL_VERIFIER=node_state` reads at the scanner's
@@ -401,6 +406,12 @@ every old `api` replica before a new one starts. In an overlap a reorg can halt
 a network's scanner with `reorg_projection_failed`; once one release runs,
 clear it as [halted-chain-recovery.md](halted-chain-recovery.md) describes. The
 deploy runbook has the details.
+
+Roll back with the previous image, never with `migrate-down`: the database
+holds rows from its first start, so the down's guard refuses and leaves the
+migration stream dirty until it is forced back
+([production-deploy-and-rollback.md](production-deploy-and-rollback.md#a-refused-rollback)).
+An image older than the schema keeps running but answers `/readyz` 503.
 
 ## 9. Backups with point-in-time recovery
 

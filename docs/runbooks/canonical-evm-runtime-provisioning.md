@@ -1090,9 +1090,9 @@ During the controlled window:
    allowlist-revision objects for zero
    implicit binding rows;
 5. insert the exact signer binding for every EVM network (section 2A; for the
-   pilot's Ethereum and BSC, the statement in
-   [mainnet-launch-checklist.md](mainnet-launch-checklist.md) section 4, after
-   the first start has written a fresh database's network catalog), and for a
+   pilot's Ethereum and BSC, `fiatless bind-treasury` as
+   [mainnet-launch-checklist.md](mainnet-launch-checklist.md) section 4 runs it,
+   after the first start has written a fresh database's network catalog), and for a
    dynamic network its runtime identity and policy/head too (sections 2 and
    4), using reviewed transactions; a built-in network's identity, native
    asset, allowlist revision and policy come from its first start at its

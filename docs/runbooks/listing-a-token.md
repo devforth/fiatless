@@ -137,9 +137,9 @@ fiatless enable-asset \
   -reason "<why it is safe to activate>"
 ```
 
-Grant only the capabilities you mean: `-deposit`, `-withdraw`. Deposits left
-off can be turned on later with `enable-asset-deposit`, since `enable-asset`
-refuses an active asset. Sweeping is not granted here; see
+Grant only the capabilities you mean: `-deposit`, `-withdraw`. One left off
+can be turned on later with `enable-asset-deposit` or `enable-asset-withdraw`,
+since `enable-asset` refuses an active asset. Sweeping is not granted here; see
 [Sweeping](#sweeping). The command reads the chain's own ingested position and
 records it as the verification point, so the asset always carries the real
 chain position it was approved at.
