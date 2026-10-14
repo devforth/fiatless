@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,8 +19,10 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
+	"fiatless/internal/wallets/tron"
 	"fiatless/pkg/proto/tron/api"
 	"fiatless/pkg/proto/tron/core"
+	"fiatless/pkg/wallet"
 
 	"github.com/sethvargo/go-envconfig"
 	"google.golang.org/grpc"
@@ -227,6 +230,108 @@ func TestAClosedTronChainLeavesNoChannelOpen(t *testing.T) {
 	}
 	if _, err := chain.grpcClient.CanonicalNowBlock(t.Context()); status.Code(err) != codes.Canceled {
 		t.Fatalf("a wallet read after Close ended with %v, want its closed channel's refusal", err)
+	}
+}
+
+// A passphrase that derives another treasury is refused naming both settings, both treasuries and the next step,
+// before the first start and after it, and no refused start writes a custody root. A misspelled word is the seed
+// rule's.
+func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
+	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+		t.Run(string(mode), func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			reference, network, kind := tronruntime.NileReference, constants.GetTronBlockchainID(models.TronTestnetNile),
+				models.TronTestnetNile
+			mnemonic := tronCompositionMnemonic
+			if mode == config.ModeMainnet {
+				reference, network, kind = tronruntime.MainnetReference,
+					constants.GetTronBlockchainID(models.TronMainnet), models.TronMainnet
+				mnemonic = mainnetTestMnemonic
+			}
+			node := startTronNode(t, reference, false)
+			start := func(seed, passphrase string) error {
+				t.Helper()
+				chain := &tronChain{}
+				if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
+					Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
+						"TRON_WALLET_MNEMONIC": seed, "TRON_WALLET_PASSPHRASE": passphrase,
+						"TRON_NODE_ADDRESS": node, "TRON_CANONICAL_ENABLED": "true",
+						"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "25",
+					}),
+				}); err != nil {
+					t.Fatalf("process Tron configuration: %v", err)
+				}
+				t.Cleanup(func() { _ = chain.Close() })
+				if _, err := chain.Init(Deps{
+					Context: context.Background(), Mode: mode, DB: db, Repos: repositories.NewRepositories(db),
+				}); err != nil {
+					return err
+				}
+				return chain.Provision(context.Background())
+			}
+			custody := func(passphrase string) *tronChain {
+				return &tronChain{cfg: tronConfig{Mode: mode}, manager: tron.NewWalletManager(
+					wallet.NewBIP44KeyGenerator(mnemonic, passphrase), nil, nil, kind)}
+			}
+			bound, err := custody("reviewed").signerBinding()
+			if err != nil {
+				t.Fatal(err)
+			}
+			derived, err := custody("another").signerBinding()
+			if err != nil {
+				t.Fatal(err)
+			}
+			refused := func(err error) {
+				t.Helper()
+				for _, want := range []string{
+					`main address "` + bound.MainAddress + `" != configured "` + derived.MainAddress + `"`,
+					"TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE",
+					"start with the seed and passphrase that derive the stored one",
+					"docs/runbooks/mainnet-launch-checklist.md section 4",
+				} {
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Fatalf("refusal %v does not say %q", err, want)
+					}
+				}
+			}
+			roots := func() []string {
+				t.Helper()
+				var roots []string
+				if err := db.Raw(`SELECT main_wallet FROM wallet_meta WHERE blockchain_id = ?`, network).
+					Scan(&roots).Error; err != nil {
+					t.Fatal(err)
+				}
+				return roots
+			}
+
+			// Mainnet starts once unbound, as the checklist does, then binds the reviewed treasury; testnet binds
+			// whatever starts first.
+			if mode == config.ModeMainnet {
+				if err := start(mnemonic, "another"); err == nil ||
+					!strings.Contains(err.Error(), "explicitly provisioned") {
+					t.Fatalf("the unbound start ended with %v, want the binding refusal", err)
+				}
+				seedSignerBinding(t, db, network, custody("reviewed"))
+				refused(start(mnemonic, "another"))
+				if written := roots(); len(written) != 0 {
+					t.Fatalf("the refused starts wrote custody roots %v", written)
+				}
+			}
+			if err := start(mnemonic, "reviewed"); err != nil {
+				t.Fatalf("the reviewed secret was refused: %v", err)
+			}
+			refused(start(mnemonic, "another"))
+			last := mnemonic[strings.LastIndex(mnemonic, " ")+1:]
+			misspelled := strings.TrimSuffix(mnemonic, last) + last[:len(last)-1]
+			if err := start(misspelled, "reviewed"); err == nil ||
+				!strings.Contains(err.Error(), "TRON_WALLET_MNEMONIC is not a BIP39 seed phrase") {
+				t.Fatalf("a misspelled word was refused as %v, want the seed rule naming TRON_WALLET_MNEMONIC", err)
+			}
+			if written := roots(); !slices.Equal(written, []string{bound.MainAddress}) {
+				t.Fatalf("custody roots %v, want only the reviewed treasury %s", written, bound.MainAddress)
+			}
+		})
 	}
 }
 

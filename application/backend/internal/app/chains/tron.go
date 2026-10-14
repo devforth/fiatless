@@ -141,10 +141,8 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	c.node = tronsync.NewNodeRPC(grpcClient)
 	c.grpcClient = grpcClient
 
+	// Initialized in Provision, once the stored binding has been compared.
 	c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), client, d.Repos, c.network())
-	if err := c.manager.Init(); err != nil {
-		return false, fmt.Errorf("initialize tron wallet manager: %w", err)
-	}
 	return true, nil
 }
 
@@ -197,7 +195,16 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		return nil
 	}
 	if err := bundle.Provision(ctx); err != nil {
+		if errors.Is(err, provisioning.ErrSignerBindingMismatch) {
+			return fmt.Errorf("provision canonical Tron runtime from TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE: "+
+				"%w; start with the seed and passphrase that derive the stored one; see "+
+				"docs/runbooks/mainnet-launch-checklist.md section 4", err)
+		}
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
+	}
+	// After the binding: a seed that derives another treasury must not leave a second custody root behind.
+	if err := c.manager.Init(); err != nil {
+		return fmt.Errorf("initialize tron wallet manager: %w", err)
 	}
 	// Mainnet only, as on EVM: testnet changes a depth through the console's door.
 	if c.network() == models.TronMainnet {

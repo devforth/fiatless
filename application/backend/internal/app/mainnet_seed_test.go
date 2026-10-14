@@ -22,6 +22,7 @@ import (
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/google/uuid"
 	bip39 "github.com/tyler-smith/go-bip39"
 	"gorm.io/gorm"
 
@@ -32,6 +33,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/server"
 	evm_wallet "fiatless/internal/wallets/evm"
+	"fiatless/internal/wallets/tron"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
@@ -172,8 +174,8 @@ func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
 	requireNoSecret(t, outputs, mistyped)
 }
 
-// The EVM binding refusals name the treasury this process derives and never what it derives it from: before any
-// treasury is bound, and with a passphrase that derives other treasuries than the bound ones.
+// The binding refusals name the treasury this process derives and never what it derives it from: EVM's before any
+// treasury is bound, and EVM's and Tron's with a passphrase that derives other treasuries than the bound ones.
 func TestABindingRefusalNamesNoSecret(t *testing.T) {
 	for name, scenario := range map[string]struct {
 		passphrase string
@@ -207,6 +209,20 @@ func TestABindingRefusalNamesNoSecret(t *testing.T) {
 				!strings.Contains(refusals[1], treasury.GetAddress().String()) {
 				t.Fatalf("binding refusals %q, want Ethereum's and BSC's naming %s", refusals, treasury.GetAddress())
 			}
+			// And Tron, once its treasury is bound, naming the passphrase setting and the treasury it derives.
+			if scenario.bound {
+				tronTreasury, err := tron.NewWalletManager(generator, nil, nil, models.TronMainnet).GetMainWallet()
+				if err != nil {
+					t.Fatal(err)
+				}
+				tronRefusal := outputs["left out: Tron"]
+				if !strings.Contains(tronRefusal, "TRON_WALLET_PASSPHRASE") ||
+					!strings.Contains(tronRefusal, `"`+tronTreasury.GetAddress().String()+`"`) {
+					t.Fatalf("Tron's refusal %q does not name TRON_WALLET_PASSPHRASE and %s", tronRefusal,
+						tronTreasury.GetAddress())
+				}
+				refusals = append(refusals, tronRefusal)
+			}
 			// What a key, the seed or a hash of it would look like; a word or character count of the seed.
 			secrets := []string{scenario.passphrase, hex.EncodeToString(bip39.NewSeed(app.LeakCheckSeed, scenario.passphrase))}
 			for _, coin := range []uint32{utils.EthereumCoinType, utils.TronCoinType} {
@@ -231,57 +247,82 @@ func TestABindingRefusalNamesNoSecret(t *testing.T) {
 }
 
 // After the pilot's first start its wallet namespaces exist too. A restart with another passphrase or a misspelled
-// seed is refused naming the setting, the bound treasury and the next step, and never what derives it.
+// seed is refused naming the settings, the bound and derived treasuries and the next step, and never what derives
+// them, on Ethereum and on Tron.
 func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	tronNetwork := constants.GetTronBlockchainID(models.TronMainnet)
 	last := app.LeakCheckSeed[strings.LastIndex(app.LeakCheckSeed, " ")+1:]
 	mistyped := strings.TrimSuffix(app.LeakCheckSeed, last) + last[:len(last)-1]
+	seedRule := " is not a BIP39 seed phrase: it must be 12, 15, 18, 21 or 24 lower-case words from the BIP39 " +
+		"English list, with a valid checksum; check the value in your secret manager"
 	for name, mistake := range map[string]struct {
-		seed, passphrase, refusal string
+		seed, passphrase string
+		// Each network's own refusal.
+		refusals map[uuid.UUID]string
 		// The seed rules refuse a misspelled word before anything derives, so no treasury is named then.
 		namesTreasury bool
 	}{
-		"another passphrase": {app.LeakCheckSeed, app.LeakCheckPassphrase + "-typo",
-			"differs from configured custody identity", true},
-		"a misspelled word": {mistyped, app.LeakCheckPassphrase, "ETHEREUM_WALLET_MNEMONIC is not a BIP39 seed phrase: " +
-			"it must be 12, 15, 18, 21 or 24 lower-case words from the BIP39 English list, with a valid checksum; " +
-			"check the value in your secret manager", false},
+		"another passphrase": {app.LeakCheckSeed, app.LeakCheckPassphrase + "-typo", map[uuid.UUID]string{
+			ethereum:    "differs from configured custody identity",
+			tronNetwork: "start with the seed and passphrase that derive the stored one",
+		}, true},
+		"a misspelled word": {mistyped, app.LeakCheckPassphrase, map[uuid.UUID]string{
+			ethereum: "ETHEREUM_WALLET_MNEMONIC" + seedRule, tronNetwork: "TRON_WALLET_MNEMONIC" + seedRule,
+		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			first, owner, _ := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, app.LeakCheckPassphrase, true)
 			var namespaces int64
-			if err := owner.Raw(`SELECT count(*) FROM wallet_meta WHERE blockchain_id = ?`, ethereum).
-				Scan(&namespaces).Error; err != nil || namespaces != 1 || slices.ContainsFunc(first.ChainFailures,
-				func(failure app.ChainFailure) bool { return slices.Contains(failure.Networks, ethereum) }) {
-				t.Fatalf("the first start did not compose Ethereum (%d namespaces, %v): %v", namespaces, err,
+			if err := owner.Raw(`SELECT count(*) FROM wallet_meta WHERE blockchain_id IN (?, ?)`, ethereum, tronNetwork).
+				Scan(&namespaces).Error; err != nil || namespaces != 2 || slices.ContainsFunc(first.ChainFailures,
+				func(failure app.ChainFailure) bool {
+					return slices.Contains(failure.Networks, ethereum) || slices.Contains(failure.Networks, tronNetwork)
+				}) {
+				t.Fatalf("the first start did not compose Ethereum and Tron (%d namespaces, %v): %v", namespaces, err,
 					first.ChainFailures)
 			}
-			t.Setenv("ETHEREUM_WALLET_MNEMONIC", mistake.seed)
-			t.Setenv("ETHEREUM_WALLET_PASSPHRASE", mistake.passphrase)
+			for _, family := range []string{"ETHEREUM", "TRON"} {
+				t.Setenv(family+"_WALLET_MNEMONIC", mistake.seed)
+				t.Setenv(family+"_WALLET_PASSPHRASE", mistake.passphrase)
+			}
 			application, processLog := app.RestartMainnet(t)
 			response := httptest.NewRecorder()
 			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 			outputs := map[string]string{"GET /readyz": response.Body.String(), "process log": processLog()}
-			var refusal string
+			refusals := map[uuid.UUID]string{}
 			for _, failure := range application.ChainFailures {
 				outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
-				if slices.Contains(failure.Networks, ethereum) {
-					refusal += failure.Err.Error()
+				for network := range mistake.refusals {
+					if slices.Contains(failure.Networks, network) {
+						refusals[network] += failure.Err.Error()
+					}
 				}
 			}
-			reviewed := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, app.LeakCheckPassphrase)
-			treasury, err := evm_wallet.NewWalletManager(reviewed, nil, nil, ethereum, utils.EthereumCoinType).GetMainWallet()
-			if err != nil {
-				t.Fatal(err)
+			treasuries := func(passphrase string) map[uuid.UUID]string {
+				generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, passphrase)
+				evm, err := evm_wallet.NewWalletManager(generator, nil, nil, ethereum, utils.EthereumCoinType).GetMainWallet()
+				if err != nil {
+					t.Fatal(err)
+				}
+				tronMain, err := tron.NewWalletManager(generator, nil, nil, models.TronMainnet).GetMainWallet()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return map[uuid.UUID]string{ethereum: evm.GetAddress().String(), tronNetwork: tronMain.GetAddress().String()}
 			}
-			wants := []string{mistake.refusal, "ETHEREUM_WALLET_MNEMONIC"}
-			if mistake.namesTreasury {
-				wants = append(wants, `"`+treasury.GetAddress().String()+`"`,
-					"docs/runbooks/mainnet-launch-checklist.md section")
-			}
-			for _, want := range wants {
-				if !strings.Contains(refusal, want) {
-					t.Fatalf("Ethereum's refusal %q does not say %q", refusal, want)
+			bound, derived := treasuries(app.LeakCheckPassphrase), treasuries(mistake.passphrase)
+			for network, refusal := range mistake.refusals {
+				family := map[uuid.UUID]string{ethereum: "ETHEREUM", tronNetwork: "TRON"}[network]
+				wants := []string{refusal, family + "_WALLET_MNEMONIC"}
+				if mistake.namesTreasury {
+					wants = append(wants, family+"_WALLET_PASSPHRASE", `"`+bound[network]+`"`, `"`+derived[network]+`"`,
+						"docs/runbooks/mainnet-launch-checklist.md section 4")
+				}
+				for _, want := range wants {
+					if !strings.Contains(refusals[network], want) {
+						t.Fatalf("%s's refusal %q does not say %q", family, refusals[network], want)
+					}
 				}
 			}
 			// Both secrets: each passphrase, the BIP39 seed and index-0 keys of each that derives, each seed's hash.
@@ -306,10 +347,11 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 			requireNoSecret(t, outputs, app.LeakCheckSeed, secrets...)
 			requireNoSecret(t, outputs, mistake.seed)
 			// The seed rule's own word counts are not the seed's.
-			said := strings.ReplaceAll(refusal, "12, 15, 18, 21 or 24", "")
-			if regexp.MustCompile(fmt.Sprintf(`\b(%d|%d)\b`, len(strings.Fields(mistake.seed)), len(mistake.seed))).
-				MatchString(said) {
-				t.Errorf("Ethereum's refusal %q names the seed's length", refusal)
+			lengths := regexp.MustCompile(fmt.Sprintf(`\b(%d|%d)\b`, len(strings.Fields(mistake.seed)), len(mistake.seed)))
+			for network, refusal := range refusals {
+				if lengths.MatchString(strings.ReplaceAll(refusal, "12, 15, 18, 21 or 24", "")) {
+					t.Errorf("the refusal on %s %q names the seed's length", network, refusal)
+				}
 			}
 		})
 	}
