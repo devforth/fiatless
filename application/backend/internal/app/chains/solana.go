@@ -301,6 +301,9 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
+	if err := c.seed().refusal(c.cfg.Mode); err != nil {
+		return false, err
+	}
 	c.deps = d
 
 	nodeURL := c.nodeURL()

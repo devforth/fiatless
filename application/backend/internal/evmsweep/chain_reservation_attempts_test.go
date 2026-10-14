@@ -24,16 +24,21 @@ import (
 	"github.com/google/uuid"
 )
 
-// A TRC-20 holder the issuer froze (USDT's blacklist): its transfer simulation reverts, answered as java-tron does.
+// A TRC-20 holder the issuer froze (USDT's blacklist): its transfer simulation reverts, answered as java-tron does;
+// the treasury may still send.
 type frozenTRC20HolderNode struct {
 	*tronLedgerNode
 	javaTron  *TronSweepNode
+	holder    string
 	estimates int
 }
 
 func (n *frozenTRC20HolderNode) EstimateEnergyAtHead(
 	ctx context.Context, owner, contract string, data []byte,
 ) (int64, error) {
+	if owner != n.holder {
+		return n.tronLedgerNode.EstimateEnergyAtHead(ctx, owner, contract, data)
+	}
 	n.estimates++
 	return n.javaTron.EstimateEnergyAtHead(ctx, owner, contract, data)
 }
@@ -116,7 +121,7 @@ func retryItemNow(t *testing.T, core *consolidationCore, item uuid.UUID, nodeTim
 func TestATronItemThatCanNeverBeReservedLeavesItsSession(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
 	blacklisted := testutil.RecordedTronSimulation(t, "tron-mainnet-usdt-transfer-from-blacklisted.json").Answer
-	frozen := &frozenTRC20HolderNode{tronLedgerNode: f.node,
+	frozen := &frozenTRC20HolderNode{tronLedgerNode: f.node, holder: f.deposit.Address(),
 		javaTron: serveTronNode(t, blacklistedHolderWallet{answer: blacklisted})}
 	f.worker.planning.node = frozen
 	item := planTronTokenItem(t, f)
@@ -158,6 +163,10 @@ func TestATronItemThatCanNeverBeReservedLeavesItsSession(t *testing.T) {
 	if got, want := testutil.SetAsideState(t, f.db, quarantine.SweepItem, f.depositID),
 		fmt.Sprintf("operator_attention/%d/%s", quarantine.Threshold, treasurycustody.TokenRefusesTransfer); got != want {
 		t.Fatalf("the frozen wallet's case is %s, want %s", got, want)
+	}
+	if held := f.scalar(t, `SELECT count(*) FROM treasury_transfer_refusals WHERE chain_asset_id = ?`,
+		f.tokenAsset); held != 0 {
+		t.Fatal("one holder's freeze held the whole token, though the treasury may send")
 	}
 	simulated := frozen.estimates
 	if err := f.worker.ReserveNext(ctx); err != nil || frozen.estimates != simulated {

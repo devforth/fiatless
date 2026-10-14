@@ -163,9 +163,9 @@ func TestABuiltinCustodyRefusalLeavesOutOnlyItsNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	chain := &evmChain{cfg: evmConfig{
-		CanonicalEnabled: true, EthereumMnemonic: dynamicTestMnemonic,
+		CanonicalEnabled: true, EthereumMnemonic: mainnetTestMnemonic,
 		EthereumNodeUrl: newBuiltinChainIDRPCServer(t, 1).URL, EthereumRPS: 1,
-		BSCMnemonic: dynamicTestMnemonic, BSCNodeUrl: newBuiltinChainIDRPCServer(t, 56).URL, BSCRPS: 1,
+		BSCMnemonic: mainnetTestMnemonic, BSCNodeUrl: newBuiltinChainIDRPCServer(t, 56).URL, BSCRPS: 1,
 	}}
 	// BSC's binding is provisioned, as mainnet requires; Ethereum's is not.
 	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
@@ -463,7 +463,7 @@ func TestBuiltinSignerAdmissionFailureDoesNotMutateWalletNamespace(t *testing.T)
 			name: "ethereum", blockchainID: constants.GetEthereumBlockchainID(models.EthereumMainnet),
 			numericID: 1,
 			configure: func(chain *evmChain, nodeURL string) {
-				chain.cfg.EthereumMnemonic = dynamicTestMnemonic
+				chain.cfg.EthereumMnemonic = mainnetTestMnemonic
 				chain.cfg.EthereumNodeUrl = nodeURL
 				chain.cfg.EthereumRPS = 1
 				chain.cfg.EtherscanBaseURL = "https://api.etherscan.io/v2/api"
@@ -474,7 +474,7 @@ func TestBuiltinSignerAdmissionFailureDoesNotMutateWalletNamespace(t *testing.T)
 			name: "bsc", blockchainID: constants.GetBSCBlockchainID(models.BSCMainnet),
 			numericID: 56,
 			configure: func(chain *evmChain, nodeURL string) {
-				chain.cfg.BSCMnemonic = dynamicTestMnemonic
+				chain.cfg.BSCMnemonic = mainnetTestMnemonic
 				chain.cfg.BSCNodeUrl = nodeURL
 				chain.cfg.BSCRPS = 1
 			},
@@ -491,8 +491,8 @@ func TestBuiltinSignerAdmissionFailureDoesNotMutateWalletNamespace(t *testing.T)
 				Context: context.Background(), DB: db,
 				Repos: repositories.NewRepositories(db),
 			}
-			if err := test.add(chain, deps); err == nil {
-				t.Fatal("built-in mainnet startup succeeded without a signer binding")
+			if err := test.add(chain, deps); err == nil || !strings.Contains(err.Error(), "signer binding") {
+				t.Fatalf("built-in mainnet startup without a signer binding: %v, want the binding refusal", err)
 			}
 
 			var metaCount, walletCount int64
@@ -536,13 +536,22 @@ func newBuiltinChainIDRPCServer(t *testing.T, chainID int64) *httptest.Server {
 
 func deriveBuiltinBindingIdentity(t *testing.T, blockchainID uuid.UUID, passphrase string) (string, string) {
 	t.Helper()
-	generator := wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, passphrase)
+	generator := wallet.NewBIP44KeyGenerator(builtinTestMnemonic(blockchainID), passphrase)
 	manager := evm_wallet.NewWalletManager(generator, nil, nil, blockchainID, utils.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {
 		t.Fatalf("derive built-in signer identity: %v", err)
 	}
 	return mainWallet.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0)
+}
+
+// Mainnet refuses the published test phrases, so a mainnet network derives from mainnetTestMnemonic.
+func builtinTestMnemonic(blockchainID uuid.UUID) string {
+	if blockchainID == constants.GetEthereumBlockchainID(models.EthereumMainnet) ||
+		blockchainID == constants.GetBSCBlockchainID(models.BSCMainnet) {
+		return mainnetTestMnemonic
+	}
+	return dynamicTestMnemonic
 }
 
 func seedBuiltinBindingNetworks(t *testing.T, db *gorm.DB) {

@@ -35,16 +35,34 @@ func TestDynamicEVMMetadataV1(t *testing.T) {
 		t.Fatalf("unexpected dynamic spec identity: count=%d chain=%d decimals=%d provider=%q signer=%q",
 			len(specs), specs[0].chainID, specs[0].nativeDecimals, specs[0].provider, specs[0].signer.id)
 	}
-	if specs[0].signer.mnemonic != dynamicTestMnemonic {
+	if specs[0].signer.mnemonic != mainnetTestMnemonic {
 		t.Fatal("dynamic signer secret was not resolved")
 	}
 	raw := string(*blockchain.Meta)
 	for _, forbidden := range []string{
-		dynamicTestMnemonic, "indexer-secret", "rpc_url", "api_key_env", "base_url", "mnemonic_env",
+		mainnetTestMnemonic, "indexer-secret", "rpc_url", "api_key_env", "base_url", "mnemonic_env",
 	} {
 		if strings.Contains(raw, forbidden) {
 			t.Fatalf("dynamic metadata persisted deployment detail %q: %s", forbidden, raw)
 		}
+	}
+}
+
+// The refusal names the variable the profile's mnemonic_env names, not the catalog that names it.
+func TestADynamicNetworkOnAPublicSeedIsLeftOutOnMainnet(t *testing.T) {
+	chain := &evmChain{
+		cfg: evmConfig{Mode: config.ModeMainnet, CanonicalEnabled: true},
+		deps: Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(
+			t, runtimeconfig.DynamicEnvironmentMainnet, 137)},
+		registry: registry.NewRegistry(),
+	}
+	t.Setenv("DYNAMIC_SIGNER_MNEMONIC", dynamicTestMnemonic)
+	blockchain := dynamicTestBlockchain(t, 137, validDynamicMeta(runtimeconfig.DynamicEnvironmentMainnet, 137))
+	specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain})
+	failures := chain.NetworkFailures()
+	if len(specs) != 0 || len(failures) != 1 || failures[0].Error() !=
+		"network eip155:137: DYNAMIC_SIGNER_MNEMONIC is a public test phrase; generate a fresh seed offline" {
+		t.Fatalf("specs=%d failures=%v, want the network left out naming DYNAMIC_SIGNER_MNEMONIC", len(specs), failures)
 	}
 }
 
@@ -200,7 +218,11 @@ func validDynamicMeta(environment string, chainID int64) runtimeconfig.DynamicEV
 
 func dynamicTestProfileCatalog(t *testing.T, environment string, chainID int64) *runtimeconfig.DynamicProfileCatalog {
 	t.Helper()
-	t.Setenv("DYNAMIC_SIGNER_MNEMONIC", dynamicTestMnemonic)
+	mnemonic := dynamicTestMnemonic
+	if environment == runtimeconfig.DynamicEnvironmentMainnet {
+		mnemonic = mainnetTestMnemonic
+	}
+	t.Setenv("DYNAMIC_SIGNER_MNEMONIC", mnemonic)
 	t.Setenv("DYNAMIC_RPC_URL", "https://rpc.example.com/credential")
 	t.Setenv("DYNAMIC_INDEXER_KEY", "indexer-secret")
 	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(

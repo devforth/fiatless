@@ -204,7 +204,7 @@ func (w *Worker) processFundable(
 		// Only node reads happened, nothing durable, so a plain requeue is safe.
 		cleanupContext, cancel := w.persistenceContext(ctx)
 		defer cancel()
-		if isTokenRefusal(err) && execution.AssetStandard == models.AssetStandardEVMERC20 {
+		if IsTokenRefusal(err) && execution.AssetStandard == models.AssetStandardEVMERC20 {
 			return w.failRefusedToken(ctx, cleanupContext, network, execution)
 		}
 		if errors.Is(err, ErrTransferRefused) {
@@ -598,7 +598,7 @@ func (w *Worker) failRefusedToken(ctx, cleanupContext context.Context, network N
 		From: treasury, To: &contract, Value: new(big.Int), Data: erc20TransferData(treasury, big.NewInt(1)),
 	})
 	cancel()
-	if probe != nil && !isTokenRefusal(probe) {
+	if probe != nil && !IsTokenRefusal(probe) {
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
 	}
 	code, message, err := treasurycustody.TokenRefusal(cleanupContext, w.store.db, execution.BlockchainID,
@@ -606,11 +606,16 @@ func (w *Worker) failRefusedToken(ctx, cleanupContext context.Context, network N
 	return errors.Join(err, w.store.FailPreBroadcast(cleanupContext, execution.Lease, code, message))
 }
 
-// A revert, or an assert: Ethereum USDT's SafeMath fails on INVALID, which geth answers "invalid opcode: INVALID".
-func isTokenRefusal(err error) bool {
+// A revert (code 3), or an assert: Ethereum USDT's SafeMath fails on INVALID, which geth answers "invalid opcode:
+// INVALID" and reth -32003 "EVM error: InvalidFEOpcode".
+func IsTokenRefusal(err error) bool {
 	var rpcErr gethrpc.Error
-	return isExecutionReverted(err) ||
-		errors.As(err, &rpcErr) && strings.Contains(strings.ToLower(rpcErr.Error()), "invalid opcode")
+	if !errors.As(err, &rpcErr) {
+		return false
+	}
+	message := strings.ToLower(rpcErr.Error())
+	return rpcErr.ErrorCode() == 3 || strings.Contains(message, "execution reverted") ||
+		strings.Contains(message, "invalid opcode") || strings.Contains(message, "invalidfeopcode")
 }
 
 func (w *Worker) requeue(ctx context.Context, lease Lease, code string) error {

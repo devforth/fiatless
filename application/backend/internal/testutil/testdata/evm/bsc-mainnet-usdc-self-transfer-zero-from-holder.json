@@ -1,0 +1,21 @@
+{
+ "note": "2026-10-13: BSC mainnet USDC transfer(itself, 0) by eth_call on PublicNode at block 127436600 from the funded holder 0x8894e0a0c962cb723c1976a4421c95949be2d4e3: the treasury probe's answer, byte for byte. The token has neither a blacklist nor a pause today.",
+ "request": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "eth_call",
+  "params": [
+   {
+    "from": "0x8894e0a0c962cb723c1976a4421c95949be2d4e3",
+    "to": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+    "data": "0xa9059cbb0000000000000000000000008894e0a0c962cb723c1976a4421c95949be2d4e30000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "0x7988738"
+  ]
+ },
+ "answer": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+ }
+}

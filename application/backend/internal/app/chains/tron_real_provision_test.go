@@ -161,6 +161,9 @@ func loadTronChain(
 		"TRON_NODE_ADDRESS":      nodeAddress,
 		"TRON_CANONICAL_ENABLED": "true",
 	}
+	if mode == config.ModeMainnet {
+		environment["TRON_WALLET_MNEMONIC"] = mainnetTestMnemonic
+	}
 	for name, value := range overrides {
 		environment[name] = value
 	}

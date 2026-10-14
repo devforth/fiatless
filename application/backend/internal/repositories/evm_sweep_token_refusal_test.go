@@ -12,7 +12,8 @@ import (
 )
 
 // Mainnet's answer to a transfer from a holder its issuer blacklisted, recorded for Ethereum USDT (a bare revert) and
-// USDC (with its reason): every charged attempt names the token's refusal, and the last sets the wallet aside by it.
+// USDC (with its reason), at the deposit address alone: the treasury may send, so the token is not held, every
+// charged attempt names the token's refusal, and the last sets the wallet aside by it.
 func TestAnERC20TheIssuerFrozeAtTheDepositAddressIsSetAsideByName(t *testing.T) {
 	for _, recorded := range []string{
 		"ethereum-mainnet-usdt-call-from-blacklisted.json", "ethereum-mainnet-usdc-call-from-blacklisted.json",
@@ -21,7 +22,7 @@ func TestAnERC20TheIssuerFrozeAtTheDepositAddressIsSetAsideByName(t *testing.T) 
 			f := newDrainFixture(t, time.Second, "FOR UPDATE")
 			ctx := context.Background()
 			f.planAll(t)
-			f.world.tokenRefusal = testutil.RecordedEthCallError(t, recorded)
+			f.world.refuseTransfers(refusedSender(*f.tokenWallet.Address, testutil.RecordedEthCallError(t, recorded)))
 
 			var item struct {
 				Attempts int    `gorm:"column:attempt_count"`
@@ -53,6 +54,9 @@ func TestAnERC20TheIssuerFrozeAtTheDepositAddressIsSetAsideByName(t *testing.T) 
 			if got, want := testutil.SetAsideState(t, f.db, quarantine.SweepItem, f.tokenWallet.ID),
 				fmt.Sprintf("operator_attention/%d/%s", quarantine.Threshold, treasurycustody.TokenRefusesTransfer); got != want {
 				t.Fatalf("the frozen wallet's case is %s, want %s", got, want)
+			}
+			if len(f.treasuryProbes()) == 0 || f.held(t) {
+				t.Fatal("the treasury, which may send, was not probed or holds the token: one wallet's freeze is not the token's")
 			}
 		})
 	}

@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { initSweepsApi, sweepPolicyAudit, sweepSessionAudit } from "./sweeps.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
-import { showsSweepCases, sweepCaseLine } from "../custom/sweeps.js";
+import { serverSweepPolicyNote, showsSweepCases, sweepCaseLine } from "../custom/sweeps.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -307,6 +308,35 @@ test("the page reads sweep cases off mainnet only, and only for a case reader", 
   assert.equal(showsSweepCases({ mode: "mainnet" }, true), false);
   assert.equal(showsSweepCases({ mode: " MAINNET " }, true), false);
   assert.equal(showsSweepCases({ mode: "testnet" }, false), false);
+});
+
+test("mainnet's Networks page names the terminal's sweep-policy commands instead of failing to read sweeping", () => {
+  const note = serverSweepPolicyNote({ mode: "mainnet" });
+  assert.match(note, /fiatless set-sweep-policy/);
+  assert.match(note, /fiatless remove-sweep-policy/);
+  assert.equal(serverSweepPolicyNote({ mode: " MAINNET " }), note);
+  // Testnet reads its sweeping as before, as does a mode the console cannot read.
+  for (const meta of [{ mode: "testnet" }, {}, null, undefined, { mode: "main" }]) {
+    assert.equal(serverSweepPolicyNote(meta), "", JSON.stringify(meta));
+  }
+  const page = readFileSync(new URL("../custom/Blockchains.vue", import.meta.url), "utf8");
+  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(route\.meta\)\);/);
+  assert.match(page, /\bsweeps: \(\) => [^\n]*!sweepNote\.value && loadSweeps\(\),/, "mainnet still reads the unmounted sweep route");
+  assert.match(page, /<p v-if="sweepNote"[^>]*>\{\{ sweepNote \}\}<\/p>/, "the note is not shown");
+});
+
+test("mainnet's network page reads no sweep route and shows the same note where its sweeping was", () => {
+  const page = readFileSync(new URL("../custom/NetworkDetail.vue", import.meta.url), "utf8");
+  assert.match(page, /const sweepNote = computed\(\(\) => serverSweepPolicyNote\(route\.meta\)\);/);
+  assert.match(page, /\bsweep: \(\) => [^\n]*!sweepNote\.value && loadSweep\(\),/, "mainnet still reads /sweeps/assets");
+  assert.match(page, /<SweepPanel v-if="[^"]*&& !sweepNote"/, "mainnet still reads /sweeps/sessions");
+  assert.match(page, /<SweepNow v-if="sweep\?\.lane_enabled"/, "Sweep now shows without the sweep read");
+  assert.match(page, /<AssetsPanel [^>]*:sweep-policy-note="sweepNote"/);
+  const panel = readFileSync(new URL("../custom/AssetsPanel.vue", import.meta.url), "utf8");
+  assert.match(panel, /<p v-if="sweepPolicyNote"[^>]*>\{\{ sweepPolicyNote \}\}<\/p>/, "the note is not shown");
+  // No policy column, so no button that posts to the unmounted route.
+  assert.match(panel, /<th v-if="!sweepPolicyNote"[^>]*>Sweep policy/);
+  assert.match(panel, /<td v-if="!sweepPolicyNote"[^>]*>\s*<button v-if="maySweep/);
 });
 
 test("each reason reads as words, with the last code beside it when it says more", () => {

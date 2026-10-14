@@ -407,9 +407,15 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 	}
 	sweepWalletIndexes.Store(wallet.ID, index)
 	for _, assetID := range []uuid.UUID{fixture.NativeAssetID, fixture.TokenAssetID} {
+		// The asset's adopted revision: 1 until a test adopts another, after which an older one is refused as stale.
+		var revision int64
+		if err := db.Raw(`SELECT allowlist_revision FROM chain_asset_states WHERE chain_asset_id = ?`, assetID).
+			Scan(&revision).Error; err != nil {
+			t.Fatalf("read the asset's allowlist revision: %v", err)
+		}
 		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 			DepositWalletID: wallet.ID, BlockchainID: fixture.BlockchainID,
-			ChainAssetID: assetID, AllowlistRevision: 1, CreatedAt: createdAt,
+			ChainAssetID: assetID, AllowlistRevision: revision, CreatedAt: createdAt,
 		}).Error; err != nil {
 			t.Fatalf("create sweep requested asset: %v", err)
 		}

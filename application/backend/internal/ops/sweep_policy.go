@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -37,7 +39,39 @@ var (
 			"stop sweeping these tokens first")
 	ErrNoSweepPolicy      = errors.New("this asset has no sweep policy")
 	ErrInvalidSweepPolicy = errors.New("sweep policy refused")
+	// Both doors share them: the console's route and the terminal's set-sweep-policy and remove-sweep-policy.
+	ErrInvalidSweepReason = fmt.Errorf("%w: reason must be 1 to 200 printable characters", ErrInvalidSweepPolicy)
+	ErrSweepReasonNotUTF8 = fmt.Errorf("%w: reason is not UTF-8 text; check the terminal's encoding",
+		ErrInvalidSweepPolicy)
 )
+
+// Characters, not bytes, and none a control or format character such as a bidi override or a zero-width space.
+func printableText(text string) bool {
+	return text != "" && utf8.RuneCountInString(text) <= 200 &&
+		strings.IndexFunc(text, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf) }) == -1
+}
+
+// A terminal's argv need not be UTF-8, which Postgres would refuse only by its byte.
+func sweepReasonRefusal(reason string) error {
+	if !utf8.ValidString(reason) {
+		return ErrSweepReasonNotUTF8
+	}
+	if !printableText(reason) {
+		return ErrInvalidSweepReason
+	}
+	return nil
+}
+
+// The audit trail tells the terminal's operator from a console key ("operator:<key>").
+func terminalOperator(name string) (string, error) {
+	if name = strings.TrimSpace(name); !utf8.ValidString(name) {
+		return "", errors.New("-operator is not UTF-8 text; check the terminal's encoding")
+	}
+	if !printableText(name) {
+		return "", errors.New("-operator must be 1 to 200 printable characters")
+	}
+	return "cli:" + name, nil
+}
 
 type SweepPolicy struct {
 	ChainAssetID       uuid.UUID
@@ -56,8 +90,11 @@ func SetSweepPolicy(
 		return SweepPolicy{}, errors.New("set sweep policy requires a database and an asset")
 	}
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
-	if operator == "" || reason == "" {
+	if operator == "" {
 		return SweepPolicy{}, errors.New("set sweep policy requires an operator and a reason")
+	}
+	if err := sweepReasonRefusal(reason); err != nil {
+		return SweepPolicy{}, err
 	}
 
 	var result SweepPolicy
@@ -207,8 +244,11 @@ func RemoveSweepPolicy(
 		return uuid.Nil, errors.New("remove sweep policy requires a database and an asset")
 	}
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
-	if operator == "" || reason == "" {
+	if operator == "" {
 		return uuid.Nil, errors.New("remove sweep policy requires an operator and a reason")
+	}
+	if err := sweepReasonRefusal(reason); err != nil {
+		return uuid.Nil, err
 	}
 
 	var auditID uuid.UUID

@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+
+	"fiatless/internal/applog"
 )
 
 const DynamicEVMSchemaVersion = 1
@@ -69,6 +73,8 @@ type ResolvedDynamicSignerProfile struct {
 	ID         string
 	Mnemonic   string
 	Passphrase string
+	// The variables that held them, for a refusal to name.
+	MnemonicEnv, PassphraseEnv string
 }
 
 type ResolvedDynamicNodeProfile struct {
@@ -122,6 +128,21 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 			!ValidDynamicEnvName(profile.MnemonicEnv) ||
 			(profile.PassphraseEnv != "" && !ValidDynamicEnvName(profile.PassphraseEnv)) {
 			return nil, errors.New("EVM dynamic signer profile catalog contains an invalid name, environment, or environment reference")
+		}
+		// The release contract knows a secret variable by its suffix.
+		for _, variable := range []struct{ field, name, suffix string }{
+			{"mnemonic_env", profile.MnemonicEnv, "_MNEMONIC"}, {"passphrase_env", profile.PassphraseEnv, "_PASSPHRASE"},
+		} {
+			if variable.name == "" || strings.HasSuffix(variable.name, variable.suffix) {
+				continue
+			}
+			err := fmt.Errorf("EVM dynamic signer profile %q: %s %s must end in %s, so the release contract treats it "+
+				"as a secret; rename the variable and set %s to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON",
+				profile.ID, variable.field, variable.name, variable.suffix, variable.field)
+			if profile.Environment == DynamicEnvironmentMainnet {
+				return nil, err
+			}
+			applog.L().Warn("mainnet refuses this signer profile's seed variable name", "reason", err.Error())
 		}
 		if _, duplicate := catalog.signers[profile.ID]; duplicate {
 			return nil, fmt.Errorf("EVM dynamic signer profile %q is duplicated", profile.ID)
@@ -217,7 +238,10 @@ func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signe
 	}
 
 	return ResolvedDynamicProfiles{
-		Signer: ResolvedDynamicSignerProfile{ID: signer.ID, Mnemonic: mnemonic, Passphrase: passphrase},
+		Signer: ResolvedDynamicSignerProfile{
+			ID: signer.ID, Mnemonic: mnemonic, Passphrase: passphrase,
+			MnemonicEnv: signer.MnemonicEnv, PassphraseEnv: signer.PassphraseEnv,
+		},
 		Node: ResolvedDynamicNodeProfile{
 			ID: node.ID, ChainID: node.ChainID, Provider: node.Provider,
 			RPCURL: rpcURL, RPS: node.RPS, AllowPrivate: c.allowPrivate,
@@ -228,6 +252,16 @@ func (c *DynamicProfileCatalog) Resolve(environment string, chainID int64, signe
 			APIKeyEnv: indexer.APIKeyEnv, RPS: indexer.RPS, AllowPrivate: c.allowPrivate,
 		},
 	}, nil
+}
+
+// By ID; the secrets stay in the environment.
+func (c *DynamicProfileCatalog) Signers() []DynamicSignerProfileConfig {
+	if c == nil {
+		return nil
+	}
+	return slices.SortedFunc(maps.Values(c.signers), func(a, b DynamicSignerProfileConfig) int {
+		return strings.Compare(a.ID, b.ID)
+	})
 }
 
 func ValidDynamicProfileName(value string) bool {

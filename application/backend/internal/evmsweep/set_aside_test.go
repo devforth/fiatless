@@ -650,10 +650,12 @@ func TestOnlyTheTokensRefusalIsNamedAsIt(t *testing.T) {
 }
 
 // The recorded mainnet refusals on the wire, read by the product's own client as planning reads the transfer: its
-// error keeps the node's answer, so the refusal is still named.
+// error keeps the node's answer, so the refusal is still named, and charged as an answer. reth answers USDT's assert
+// -32003 "EVM error: InvalidFEOpcode".
 func TestARecordedRefusalIsNamedThroughTheProductsClient(t *testing.T) {
 	for _, name := range []string{
 		"ethereum-mainnet-usdt-call-from-blacklisted.json", "ethereum-mainnet-usdc-call-from-blacklisted.json",
+		"ethereum-mainnet-usdt-call-overdrawn-reth.json",
 	} {
 		refusal := testutil.RecordedEthCallError(t, name)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -679,6 +681,9 @@ func TestARecordedRefusalIsNamedThroughTheProductsClient(t *testing.T) {
 		}, common.HexToHash("0x01"))
 		if got := sweepItemFailureCode(&ERC20PlanningRPCError{cause: err}); got != treasurycustody.TokenRefusesTransfer {
 			t.Errorf("%s through the client (%v) is named %q, want the token's refusal", name, err, got)
+		}
+		if !sweepItemSpecific(context.Background(), &ERC20PlanningRPCError{cause: err}) {
+			t.Errorf("%s through the client is read as an unanswered node, not charged to the item", name)
 		}
 	}
 }

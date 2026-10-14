@@ -90,6 +90,9 @@ func loadSolanaChain(
 		"SOLANA_NODE_URL":          nodeURL,
 		"SOLANA_CANONICAL_ENABLED": "true",
 	}
+	if mode == config.ModeMainnet {
+		environment["SOLANA_WALLET_MNEMONIC"] = mainnetTestMnemonic
+	}
 	for name, value := range overrides {
 		environment[name] = value
 	}

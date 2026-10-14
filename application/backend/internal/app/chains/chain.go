@@ -74,14 +74,18 @@ func applyProcessMode(target *config.Mode, mode config.Mode, chainName string) e
 	}
 }
 
-// Bitcoin, Solana and XRPL money lanes stay off on mainnet until each passes its testnet re-acceptance again.
+// Bitcoin, Solana and XRPL money lanes stay off on mainnet until a release follows their testnet re-acceptance.
 func refuseUnacceptedMainnetLane(setting, family, testnet string) error {
 	prefix := strings.ToUpper(family)
+	never := ""
+	if family == "Bitcoin" {
+		never = " (Bitcoin payouts never were)"
+	}
 	return fmt.Errorf(
-		"%s=true is refused on mainnet: %s payouts and consolidation have not passed a %s "+
-			"re-acceptance since September 2026. Unset %s_OUTBOUND_ENABLED and %s_SWEEP_ENABLED "+
-			"to run mainnet %s deposit-only; this refusal is lifted once %s passes that re-acceptance",
-		setting, family, testnet, prefix, prefix, family, family)
+		"%s=true is refused on mainnet: %s payouts and consolidation have not been accepted on %s "+
+			"since September 2026%s. Unset %s_OUTBOUND_ENABLED and %s_SWEEP_ENABLED to run mainnet %s "+
+			"deposit-only; a release lifts this refusal once that re-acceptance passes",
+		setting, family, testnet, never, prefix, prefix, family)
 }
 
 type TaskProvider interface {

@@ -1,0 +1,50 @@
+{
+ "note": "2026-10-13: Tron mainnet USDT transfer(itself, 0) simulated by TriggerConstantContract on TronGrid from TCeK3t5wsUDWpvTYjaHwhCoXnJjVnjFAcs, a holder Tether blacklisted (getBlackListStatus true at the same head): the treasury probe's answer.",
+ "request": {
+  "owner_address": "TCeK3t5wsUDWpvTYjaHwhCoXnJjVnjFAcs",
+  "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "function_selector": "transfer(address,uint256)",
+  "parameter": "0000000000000000000000001d5585f3a5970be0302ef829397f9dc0cd59d1480000000000000000000000000000000000000000000000000000000000000000",
+  "visible": true
+ },
+ "answer": {
+  "transaction": {
+   "raw_data": {
+    "ref_block_bytes": "b817",
+    "ref_block_hash": "4efb798993ca8e5d",
+    "expiration": 1791909807000,
+    "contract": [
+     {
+      "parameter": {
+       "value": {
+        "owner_address": "TCeK3t5wsUDWpvTYjaHwhCoXnJjVnjFAcs",
+        "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+        "data": "a9059cbb0000000000000000000000001d5585f3a5970be0302ef829397f9dc0cd59d1480000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "type_url": "type.googleapis.com/protocol.TriggerSmartContract"
+      },
+      "type": "TriggerSmartContract"
+     }
+    ],
+    "timestamp": 1791909749463
+   },
+   "ret": [
+    {
+     "ret": "FAILED"
+    }
+   ],
+   "raw_data_hex": "0a02b81722084efb798993ca8e5d40988797b193345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a15411d5585f3a5970be0302ef829397f9dc0cd59d148121541a614f803b6fd780986a42c78ec9c7f77e6ded13c2244a9059cbb0000000000000000000000001d5585f3a5970be0302ef829397f9dc0cd59d148000000000000000000000000000000000000000000000000000000000000000070d7c593b19334",
+   "txID": "c4cf753d9d62d9d83e55285b6f93e5e816f2e7545ad0514576c00ac67fdc3fd6",
+   "visible": true
+  },
+  "constant_result": [
+   ""
+  ],
+  "result": {
+   "result": true,
+   "message": "REVERT opcode executed"
+  },
+  "energy_used": 4466,
+  "energy_penalty": 3440
+ }
+}

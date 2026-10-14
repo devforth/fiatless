@@ -367,9 +367,83 @@ func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 	var audited int64
 	if err := db.Raw(`
 		SELECT count(*) FROM audit_events
-		 WHERE actor_id = 'treasury@example.com'
+		 WHERE actor_id = 'cli:treasury@example.com'
 		   AND action IN ('chain_asset.sweep_policy', 'chain_asset.sweep_policy_removed')
 	`).Scan(&audited).Error; err != nil || audited != 3 {
-		t.Fatalf("the operator is named on %d sweep policy decisions (%v), want the 3 that landed", audited, err)
+		t.Fatalf("the terminal's operator is named on %d sweep policy decisions (%v), want the 3 that landed", audited, err)
+	}
+	if got := sweepPolicyAuthor(t, db, nativeID); got != "cli:treasury@example.com" {
+		t.Fatalf("the native policy was written by %q, want the terminal's operator apart from any console key", got)
+	}
+}
+
+func sweepPolicyAuthor(t *testing.T, db *gorm.DB, assetID uuid.UUID) string {
+	t.Helper()
+	var author string
+	if err := db.Raw(`SELECT created_by FROM chain_sweep_policies WHERE chain_asset_id = ?`, assetID).
+		Scan(&author).Error; err != nil {
+		t.Fatal(err)
+	}
+	return author
+}
+
+// The console's reason rule, in ops so the terminal's doors check it too: what either refuses writes nothing.
+func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, tokenID := listedUSDT(t, db)
+	nativeID := nativeAssetID(t, db, blockchainID)
+	rules := SweepPolicyRules
+	SweepPolicyRules = evmsweep.ValidateEnteredPolicy
+	t.Cleanup(func() { SweepPolicyRules = rules })
+	setPolicy(t, db, nativeID, "10")
+	audits := func() int64 {
+		var count int64
+		if err := db.Raw(`SELECT count(*) FROM audit_events WHERE action LIKE 'chain_asset.sweep_policy%'`).
+			Scan(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	before := audits()
+	terminal := func(args ...string) error {
+		return Run(context.Background(), db, &strings.Builder{}, args)
+	}
+	// Characters, not bytes: 201 Cyrillic letters are too long, 200 are not. Invalid UTF-8 is named.
+	for name, reason := range map[string]string{
+		"blank": "   ", "too long": strings.Repeat("r", 201), "a line break": "consolidate\nnow", "a bell": "ring\a",
+		"201 letters of two bytes": strings.Repeat("я", 201), "a bidi override": "consolidate \u202etsuj\u202c now",
+		"zero-width spaces": "\u200bok\u200b", "invalid UTF-8": "consolidate \xff now",
+	} {
+		want := ErrInvalidSweepReason
+		if name == "invalid UTF-8" {
+			want = ErrSweepReasonNotUTF8
+		}
+		set := []string{"set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1", "-operator", "ops", "-reason", reason}
+		if err := terminal(set...); !errors.Is(err, want) {
+			t.Errorf("the terminal set a policy with %s as its reason: %v", name, err)
+		}
+		remove := []string{"remove-sweep-policy", "-asset", nativeID.String(), "-operator", "ops", "-reason", reason}
+		if err := terminal(remove...); !errors.Is(err, want) {
+			t.Errorf("the terminal removed a policy with %s as its reason: %v", name, err)
+		}
+	}
+	for operator, refusal := range map[string]string{
+		" ": "-operator must be 1 to 200 printable characters", "ops\nroot": "-operator must be 1 to 200 printable characters",
+		"o\u200bps": "-operator must be 1 to 200 printable characters", "ops\xff": "-operator is not UTF-8 text",
+	} {
+		err := terminal("remove-sweep-policy", "-asset", nativeID.String(), "-operator", operator, "-reason", "stop")
+		if err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Errorf("the terminal took %q as its operator: %v", operator, err)
+		}
+	}
+	if err := terminal("set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1", "-operator", "ops",
+		"-reason", strings.Repeat("я", 200)); err != nil {
+		t.Fatalf("a reason of 200 two-byte letters was refused: %v", err)
+	}
+	if got := sweepState(t, db, nativeID); got != "true 10 0" {
+		t.Fatalf("the native policy is %q, want it untouched by the refused removals", got)
+	}
+	if got := audits(); got != before+1 {
+		t.Fatalf("%d audit rows for %d decisions that landed", got-before, 1)
 	}
 }

@@ -23,6 +23,7 @@ const INCIDENT = "0b4b6a0f-8c55-4d6c-9e5a-6d5b3d7ccf9e";
 const EXACT = "12345678901234567890.123456789012345678";
 const FAILED_AT = new Date(Date.now() - 121 * 60_000);
 const DETECTED_AT = new Date("2026-09-26T08:00:00Z");
+const REFUSED_AT = "2026-10-13T09:30:00.000Z";
 
 // Planted in fields the tool must not pass on.
 const TREASURY_ADDRESS = "TSecretTreasuryAddress000000000000";
@@ -52,7 +53,8 @@ const NETWORKS = [{
     {
       asset_id: USDT, symbol: "USDT", decimals: 6, custody: custody("10"),
       counted: null, gap: null, gap_state: "not_settled", not_settled_reason: "movement_unconfirmed",
-      ledger: { confirmed: "0", held: "0", available: "0" }, payable: "0", funding,
+      ledger: { confirmed: "0", held: "0", available: "0" }, payable: "0",
+      transfer_refusal: { code: "token_refuses_the_treasury", since: REFUSED_AT }, funding,
     },
   ],
 }];
@@ -226,18 +228,21 @@ test("a turn reads Home exactly as the page shows it, with no address, and the r
     assets: [
       {
         symbol: "TRX", network: "Tron NILE", on_chain: EXACT, on_chain_partial: true, staked: "4000",
-        ledger: { confirmed: "2000", held: "12.5", available: "1987.5" }, ready_to_pay_out: "1987.5", arriving: "7.000001",
+        ledger: { confirmed: "2000", held: "12.5", available: "1987.5" }, ready_to_pay_out: "1987.5",
+        transfer_refusal: null, transfer_refused_since: null, arriving: "7.000001",
         gap_state: "countable", gap: "61.889039", gap_reason_code: null, gap_reason: null,
       },
       {
         symbol: "USDT", network: "Tron NILE", on_chain: "10", on_chain_partial: false, staked: null,
-        ledger: { confirmed: "0", held: "0", available: "0" }, ready_to_pay_out: "0", arriving: "0",
+        ledger: { confirmed: "0", held: "0", available: "0" }, ready_to_pay_out: "0",
+        transfer_refusal: "token_refuses_the_treasury", transfer_refused_since: REFUSED_AT, arriving: "0",
         gap_state: "not_settled", gap: null, gap_reason_code: "movement_unconfirmed",
         gap_reason: "Waiting for a treasury movement to confirm",
       },
       {
         symbol: "EXTRA", network: "Tron NILE", on_chain: null, on_chain_partial: false, staked: null, ledger: null,
-        ready_to_pay_out: null, arriving: "3", gap_state: null, gap: null, gap_reason_code: null, gap_reason: null,
+        ready_to_pay_out: null, transfer_refusal: null, transfer_refused_since: null, arriving: "3",
+        gap_state: null, gap: null, gap_reason_code: null, gap_reason: null,
       },
     ],
     attention: [{
@@ -257,7 +262,7 @@ test("a turn reads Home exactly as the page shows it, with no address, and the r
 
   audited.length = 0;
   const seen = await ask(owner);
-  for (const value of [EXACT, "61.889039", "Waiting for a treasury movement to confirm", "node_rejected", PAYOUT, INCIDENT, "outside_outflow"]) {
+  for (const value of [EXACT, "61.889039", "Waiting for a treasury movement to confirm", "node_rejected", PAYOUT, INCIDENT, "outside_outflow", "token_refuses_the_treasury", REFUSED_AT]) {
     assert.ok(seen.includes(value), `the model did not get ${value}:\n${seen}`);
   }
   for (const secret of [TREASURY_ADDRESS, DEPOSIT_ADDRESS, DESTINATION, COUNTED_BY, INCIDENT_HASH]) {
@@ -281,6 +286,33 @@ test("the response schema lets out only listed fields and exact decimal strings"
   assert.equal(valid({ ...output, assets: [{ ...asset, on_chain: "1,000.5" }] }), false);
   assert.equal(valid({ ...output, assets: [{ ...asset, on_chain: 1000.5 }] }), false);
   assert.equal(valid({ ...output, assets: [{ ...asset, gap_state: "see T123 now" }] }), false);
+});
+
+test("a refusal off the backend's two codes, or a since that is no time, leaves as null", async () => {
+  reset();
+  const refused = (refusal: unknown, index: number) =>
+    ({ ...NETWORKS[0].assets[1], asset_id: `${USDT.slice(0, -2)}${String(index).padStart(2, "0")}`, transfer_refusal: refusal });
+  const cases = [
+    { code: DEPOSIT_ADDRESS, since: REFUSED_AT },
+    { code: "a_future_cause", since: REFUSED_AT },
+    { code: "node_refuses_the_transfer", since: DEPOSIT_ADDRESS },
+    { code: "node_refuses_the_transfer", since: REFUSED_AT },
+    null,
+  ];
+  backend = async () => Response.json({ networks: [{ ...NETWORKS[0], assets: cases.map(refused) }] });
+  const owner = await asker([WILDCARD]);
+  const read = await handle(owner);
+  assert.equal(read.status, 200, read.message);
+  assert.deepEqual(
+    (read.output.assets as Row[]).filter((asset) => asset.symbol === "USDT").map((asset) => [asset.transfer_refusal, asset.transfer_refused_since]),
+    [[null, null], [null, null], ["node_refuses_the_transfer", null], ["node_refuses_the_transfer", REFUSED_AT], [null, null]],
+  );
+  assert.ok(!(await ask(owner)).includes(DEPOSIT_ADDRESS), "an address reached the model as a refusal");
+  const skill = readFileSync(new URL("../custom/skills/fiatless_console/SKILL.md", import.meta.url), "utf8");
+  for (const code of ["token_refuses_the_treasury", "node_refuses_the_transfer"]) {
+    assert.match(skill, new RegExp(`\`${code}\``), `the skill does not explain ${code}`);
+  }
+  assert.match(skill, /settle it with the issuer, and it lifts by itself once the token accepts the treasury's own transfer again/);
 });
 
 test("a not-settled reason Home does not know leaves only as the fixed text, with no code", async () => {

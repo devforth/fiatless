@@ -9,6 +9,7 @@
     </PageHeader>
     <p v-if="error" role="alert" class="mb-3 text-sm text-consoleNegative">{{ error }}</p>
     <p v-for="(message, part) in warnings" :key="part" class="mb-3 text-sm text-consoleWarning">{{ message }}</p>
+    <p v-if="sweepNote" class="mb-3 text-sm text-consoleTextDim">{{ sweepNote }}</p>
     <div class="overflow-x-auto rounded-md border border-consoleLineStrong bg-consoleSurface">
       <table class="w-full text-left text-sm">
         <thead class="bg-consoleRaised text-xs uppercase tracking-wide text-consoleTextDim">
@@ -62,7 +63,7 @@ import { runtimeCatalog } from "./catalogData";
 import { isMainnetNetwork } from "./networkMode";
 import { resolveDeploymentMode } from "./deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, sweepingLabel, type ChainRow, type ConfirmationRule, type SweepSnapshot } from "./chainStatus";
-import { answerOf, loadSweepAssets } from "./sweeps";
+import { answerOf, loadSweepAssets, serverSweepPolicyNote } from "./sweeps";
 
 type Network = { id: string; name: string; network: string };
 type Status = { checkpoints: ChainRow[]; history: ChainRow[] };
@@ -72,6 +73,7 @@ const route = useRoute();
 const user = computed(() => core.adminUser);
 const mode = computed(() => resolveDeploymentMode(route.meta));
 const otherMode = computed(() => (mode.value === "mainnet" ? "testnet" : "mainnet"));
+const sweepNote = computed(() => serverSweepPolicyNote(route.meta));
 
 const networks = ref<Network[]>([]);
 const status = ref<Status | null>(null);
@@ -132,7 +134,7 @@ const parts: Record<string, () => unknown> = {
   status: () => fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; now.value = Date.now(); }),
   rules: () => can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
     .then((rows) => { rules.value = Object.fromEntries(rows.map((row) => [row.id, row.confirmation_policy])); }),
-  sweeps: () => can(user.value, "blockchains:show") && loadSweeps(),
+  sweeps: () => can(user.value, "blockchains:show") && !sweepNote.value && loadSweeps(),
 };
 
 async function refresh(part: string) {

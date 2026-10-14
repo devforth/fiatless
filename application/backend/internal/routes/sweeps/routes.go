@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
@@ -281,10 +280,6 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	if retain == "" {
 		retain = "0"
 	}
-	reason := strings.TrimSpace(payload.Reason)
-	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return apperr.E(apperr.Invalid, "reason must be 1 to 200 printable characters", nil)
-	}
 	principal, ok := apiauth.PrincipalFromContext(r.Context())
 	if !ok {
 		return apperr.E(apperr.Unauthorized, "unauthorized", nil)
@@ -294,15 +289,18 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	}
 	operator := "operator:" + principal.KeyID()
 
+	// ops checks the reason, for the terminal's door too.
 	if !*payload.SweepEnabled {
 		auditID, err := ops.RemoveSweepPolicy(r.Context(), h.db, ops.RemoveSweepPolicyRequest{
-			ChainAssetID: chainAssetID, Operator: operator, Reason: reason,
+			ChainAssetID: chainAssetID, Operator: operator, Reason: payload.Reason,
 		})
 		switch {
 		case errors.Is(err, ops.ErrNoSweepPolicy):
 			return refuse(w, r, reasonNoSweepPolicy, err.Error())
 		case errors.Is(err, ops.ErrNativeSweepHasTokens):
 			return refuse(w, r, reasonTokenPolicies, err.Error())
+		case errors.Is(err, ops.ErrInvalidSweepPolicy):
+			return apperr.E(apperr.Invalid, err.Error(), nil)
 		case err != nil:
 			return apperr.E(apperr.Internal, "could not remove the sweep policy", err)
 		}
@@ -313,7 +311,7 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 
 	policy, err := ops.SetSweepPolicy(r.Context(), h.db, ops.SetSweepPolicyRequest{
 		ChainAssetID: chainAssetID, MinimumSweepAmount: minimum, RetainAmount: retain,
-		Operator: operator, Reason: reason,
+		Operator: operator, Reason: payload.Reason,
 	}, evmsweep.ValidateEnteredPolicy)
 	switch {
 	case errors.Is(err, ops.ErrAssetNotAdmitted):

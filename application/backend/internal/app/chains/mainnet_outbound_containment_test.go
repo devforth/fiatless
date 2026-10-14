@@ -70,7 +70,8 @@ func TestMainnetOutboundContainmentRefusals(t *testing.T) {
 			if got.err == nil || !strings.Contains(got.err.Error(), "refused on mainnet") {
 				t.Fatalf("mainnet outbound must refuse startup, got %v", got.err)
 			}
-			for _, want := range append(tc.settings, "re-acceptance", "deposit-only") {
+			for _, want := range append(tc.settings, "since September 2026.", "deposit-only",
+				"a release lifts this refusal once that re-acceptance passes") {
 				if !strings.Contains(got.err.Error(), want) {
 					t.Fatalf("refusal %q does not name %q", got.err, want)
 				}

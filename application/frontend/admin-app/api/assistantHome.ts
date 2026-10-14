@@ -38,8 +38,9 @@ type IncidentRow = {
   detected_at: string | Date;
 };
 
-// The backend's gap states (treasurycustody/overview.go).
+// The backend's gap states and transfer refusals (treasurycustody/overview.go).
 const GAP_STATES = ["none", "countable", "negative", "not_read", "not_settled"];
+const TRANSFER_REFUSALS = ["token_refuses_the_treasury", "node_refuses_the_transfer"];
 
 const AMOUNT = { type: ["string", "null"], pattern: "^-?[0-9]+(\\.[0-9]+)?$" };
 const CODE = { type: ["string", "null"], pattern: "^[a-z0-9_]{1,64}$" };
@@ -79,6 +80,8 @@ const HOME_RESPONSE_SCHEMA = object({
       staked: AMOUNT,
       ledger: object({ confirmed: AMOUNT, held: AMOUNT, available: AMOUNT }, ["object", "null"]),
       ready_to_pay_out: AMOUNT,
+      transfer_refusal: oneOf(TRANSFER_REFUSALS),
+      transfer_refused_since: TEXT,
       arriving: AMOUNT,
       gap_state: oneOf(GAP_STATES),
       gap: AMOUNT,
@@ -107,8 +110,8 @@ const HOME_RESPONSE_SCHEMA = object({
 });
 
 const DESCRIPTION =
-  "Home's figures as the page shows them: per asset and network what is on chain, staked, the ledger, ready to pay out, " +
-  "arriving and the gap, plus the payouts and open treasury incidents that need attention. " +
+  "Home's figures as the page shows them: per asset and network what is on chain, staked, the ledger, ready to pay out " +
+  "and the refusal that holds it at 0, arriving and the gap, plus the payouts and open treasury incidents that need attention. " +
   "Amounts are exact decimal strings in the asset's units; " +
   "null is unknown, never zero. Takes no input.";
 
@@ -149,6 +152,8 @@ function homeOverview(
     assets: rows.map((row) => {
       const asset = assets.get(row.key);
       const reason = asset?.gap_state === "not_settled" ? notSettledReason(asset.not_settled_reason) : null;
+      const refusal = listed(TRANSFER_REFUSALS, asset?.transfer_refusal?.code);
+      const refusedAt = new Date(String(asset?.transfer_refusal?.since));
       return {
         symbol: symbolText(row.symbol),
         network: labels.get(row.networkId) ?? null,
@@ -157,6 +162,8 @@ function homeOverview(
         staked: asset?.custody?.staked ?? null,
         ledger: asset ? { confirmed: asset.ledger.confirmed, held: asset.ledger.held, available: asset.ledger.available } : null,
         ready_to_pay_out: row.ready,
+        transfer_refusal: refusal,
+        transfer_refused_since: refusal && !Number.isNaN(refusedAt.getTime()) ? refusedAt.toISOString() : null,
         arriving: row.arriving,
         gap_state: listed(GAP_STATES, asset?.gap_state),
         gap: asset?.gap ?? null,

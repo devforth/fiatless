@@ -2,6 +2,7 @@
   <section class="space-y-2" aria-labelledby="assets-heading" :aria-busy="loading">
     <LiveUpdates :topics="['sweeps']" @change="reload(true)" />
     <h2 id="assets-heading" class="text-base font-semibold">Assets</h2>
+    <p v-if="sweepPolicyNote" class="text-sm text-consoleTextDim">{{ sweepPolicyNote }}</p>
     <p v-if="error" role="alert" class="text-sm text-consoleNegative">{{ error }}</p>
     <p v-if="notice" role="status" class="text-sm text-consolePositive">{{ notice }}</p>
     <p v-if="!loading && !error && !assets.length" class="text-sm text-consoleTextDim">No assets on this network.</p>
@@ -12,7 +13,7 @@
             <th scope="col" class="py-2 pr-4">Asset</th>
             <th scope="col" class="py-2 pr-4">Deposits</th>
             <th scope="col" class="py-2 pr-4">Withdrawals</th>
-            <th scope="col" class="py-2 pr-4">Sweep policy<InfoTip text="Sweeps a deposit wallet to the treasury once it holds the minimum, leaving the kept amount. A token needs the native asset's policy first." /></th>
+            <th v-if="!sweepPolicyNote" scope="col" class="py-2 pr-4">Sweep policy<InfoTip text="Sweeps a deposit wallet to the treasury once it holds the minimum, leaving the kept amount. A token needs the native asset's policy first." /></th>
             <th scope="col" class="py-2"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
@@ -29,7 +30,7 @@
               </td>
               <td class="py-2 pr-4"><span role="img" :aria-label="asset.capabilities?.deposit ? 'On' : 'Off'" :class="asset.capabilities?.deposit ? 'text-consolePositive' : 'text-consoleTextFaint'">{{ asset.capabilities?.deposit ? '✓' : '–' }}</span></td>
               <td class="py-2 pr-4"><span role="img" :aria-label="asset.capabilities?.withdraw ? 'On' : 'Off'" :class="asset.capabilities?.withdraw ? 'text-consolePositive' : 'text-consoleTextFaint'">{{ asset.capabilities?.withdraw ? '✓' : '–' }}</span></td>
-              <td class="py-2 pr-4 tabular-nums">
+              <td v-if="!sweepPolicyNote" class="py-2 pr-4 tabular-nums">
                 <button v-if="maySweep && asset.state === 'active'" type="button" class="text-consoleLink underline decoration-dotted underline-offset-4" @click="openPolicy(asset)">{{ policyOf(asset) ? policyText(asset) : 'Set' }}</button>
                 <span v-else class="text-consoleTextDim">{{ policyText(asset) }}</span>
               </td>
@@ -81,7 +82,8 @@ import { buildEnableRequest, canEnable, describeErrorText, type NetworkAsset } f
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
 
 // `sweep` is the parent's read of /sweeps/assets; this panel asks it to re-read after a change.
-const props = defineProps<{ networkId: string; adminUser?: unknown; sweep: { assets: SweepAsset[] } | null }>();
+// Mainnet mounts no sweep route, so there the note replaces the policy column.
+const props = defineProps<{ networkId: string; adminUser?: unknown; sweep: { assets: SweepAsset[] } | null; sweepPolicyNote?: string }>();
 const emit = defineEmits<{ (e: "changed"): void }>();
 
 // Routes and the backend enforce the same keys; these only decide rendering.

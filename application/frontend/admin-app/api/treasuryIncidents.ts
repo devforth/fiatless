@@ -44,10 +44,13 @@ const ACKNOWLEDGE_SQL = `
 
 const REASON_LIMIT = 200;
 
-/** The backend's reason rule (routes/sweeps): trimmed, 1 to 200 printable characters, else null. */
+/**
+ * The backend's reason rule (ops' sweep policy doors): trimmed, 1 to 200 characters (code points, not UTF-16 units),
+ * none a control or format character such as a bidi override, and no lone surrogate, which is not UTF-8; else null.
+ */
 export function acknowledgementReason(value: unknown): string | null {
   const reason = typeof value === "string" ? value.trim() : "";
-  return reason !== "" && reason.length <= REASON_LIMIT && !/\p{Cc}/u.test(reason) ? reason : null;
+  return reason !== "" && [...reason].length <= REASON_LIMIT && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(reason) ? reason : null;
 }
 
 function treasuryIncidentAudit(

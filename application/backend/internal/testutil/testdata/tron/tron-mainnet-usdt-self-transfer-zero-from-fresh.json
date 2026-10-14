@@ -1,0 +1,58 @@
+{
+ "note": "2026-10-13: Tron mainnet USDT transfer(itself, 0) simulated by TriggerConstantContract on TronGrid from THhevMeL4eiMbcWa1hitfaE45mrAG6Rjgs, an address no transaction has created yet (getaccount answers {}), as a fresh treasury is: the treasury probe's answer.",
+ "request": {
+  "owner_address": "THhevMeL4eiMbcWa1hitfaE45mrAG6Rjgs",
+  "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "function_selector": "transfer(address,uint256)",
+  "parameter": "00000000000000000000000054cffca6425dfa9716ce4db486679279e4dd96c40000000000000000000000000000000000000000000000000000000000000000",
+  "visible": true
+ },
+ "answer": {
+  "transaction": {
+   "raw_data": {
+    "ref_block_bytes": "b818",
+    "ref_block_hash": "08a2c76b96d89c66",
+    "expiration": 1791909810000,
+    "contract": [
+     {
+      "parameter": {
+       "value": {
+        "owner_address": "THhevMeL4eiMbcWa1hitfaE45mrAG6Rjgs",
+        "contract_address": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+        "data": "a9059cbb00000000000000000000000054cffca6425dfa9716ce4db486679279e4dd96c40000000000000000000000000000000000000000000000000000000000000000"
+       },
+       "type_url": "type.googleapis.com/protocol.TriggerSmartContract"
+      },
+      "type": "TriggerSmartContract"
+     }
+    ],
+    "timestamp": 1791909750798
+   },
+   "ret": [
+    {}
+   ],
+   "raw_data_hex": "0a02b818220808a2c76b96d89c6640d09e97b193345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a154154cffca6425dfa9716ce4db486679279e4dd96c4121541a614f803b6fd780986a42c78ec9c7f77e6ded13c2244a9059cbb00000000000000000000000054cffca6425dfa9716ce4db486679279e4dd96c40000000000000000000000000000000000000000000000000000000000000000708ed093b19334",
+   "txID": "77fada15c24af53a359aa8fb8da2cbe18abd2006b5cdeb8ba58b44eb4b9842e9",
+   "visible": true
+  },
+  "constant_result": [
+   "0000000000000000000000000000000000000000000000000000000000000000"
+  ],
+  "result": {
+   "result": true
+  },
+  "energy_used": 63999,
+  "logs": [
+   {
+    "address": "G9AHnMvAgqKJ2eWErupYfdzu6hgWVUZqu",
+    "topics": [
+     "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+     "00000000000000000000000054cffca6425dfa9716ce4db486679279e4dd96c4",
+     "00000000000000000000000054cffca6425dfa9716ce4db486679279e4dd96c4"
+    ],
+    "data": "0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  ],
+  "energy_penalty": 49415
+ }
+}

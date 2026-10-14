@@ -1062,7 +1062,8 @@ paths:
         payout lane runs, and for a Solana token: its gate pays from the
         associated token account alone, which no reading records. It is also
         `0` for an XRPL issued currency whose treasury line refuses to send for
-        more than its balance, such as while its issuer has frozen it.
+        more than its balance, such as while its issuer has frozen it, and
+        while `transfer_refusal` says why since when.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -3176,6 +3177,7 @@ components:
         - not_settled_reason
         - ledger
         - payable
+        - transfer_refusal
         - funding
       properties:
         asset_id:
@@ -3214,8 +3216,32 @@ components:
           $ref: '#/components/schemas/TreasuryLedger'
         payable:
           $ref: '#/components/schemas/ExactAmountString'
+        transfer_refusal:
+          oneOf:
+            - $ref: '#/components/schemas/TreasuryTransferRefusal'
+            - type: 'null'
+          description: |
+            Why `payable` reads `0`, and since when; null while nothing refuses
+            the asset. `token_refuses_the_treasury`: the token refuses the
+            treasury's own transfer, as under its issuer's freeze of the treasury
+            or a pause of the token, so its sweeps wait and its payouts fail; it
+            lifts by itself once the token accepts that transfer again.
+            `node_refuses_the_transfer`: the network's node refused the asset's
+            last payout in a dry run; it lifts once a payout's dry run passes.
         funding:
           $ref: '#/components/schemas/TreasuryFunding'
+
+    TreasuryTransferRefusal:
+      type: object
+      additionalProperties: false
+      required: [code, since]
+      properties:
+        code:
+          type: string
+          enum: [token_refuses_the_treasury, node_refuses_the_transfer]
+        since:
+          type: string
+          format: date-time
 
     TreasuryCustody:
       type: object

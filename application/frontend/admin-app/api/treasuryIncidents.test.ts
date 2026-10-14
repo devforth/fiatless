@@ -159,7 +159,12 @@ test("an incident that is no longer open is not rewritten, and the operator is t
 
 test("the reason is required, trimmed, and one printable line of at most 200 characters", async () => {
   const h = harness(opened);
-  for (const reason of [undefined, null, 42, "", "   ", "two\nlines", "a\ttab", "x".repeat(201)]) {
+  const refused = [
+    undefined, null, 42, "", "   ", "two\nlines", "a\ttab", "x".repeat(201), "я".repeat(201),
+    // A bidi override, a zero-width space, a lone surrogate (not UTF-8): the backend's rule refuses each.
+    "paid \u202etuo\u202c", "\u200bok\u200b", "half \ud83d a pair",
+  ];
+  for (const reason of refused) {
     const reply = await h.call(ACK, acknowledging(reason));
     assert.equal(reply.status, 400, JSON.stringify(reason));
     assert.equal(reply.body.error, "A reason is required: 1 to 200 printable characters");
@@ -170,6 +175,9 @@ test("the reason is required, trimmed, and one printable line of at most 200 cha
 
   assert.equal(acknowledgementReason(`  ${"x".repeat(200)}  `), "x".repeat(200));
   assert.equal(acknowledgementReason("Nile faucet top-up, expected"), "Nile faucet top-up, expected");
+  // Characters, as the backend counts them: 200 Cyrillic letters, and 200 emoji of two UTF-16 units each.
+  assert.equal(acknowledgementReason("я".repeat(200)), "я".repeat(200));
+  assert.equal(acknowledgementReason("💸".repeat(200)), "💸".repeat(200));
 });
 
 test("a malformed incident id reaches neither the audit trail nor the database", async () => {

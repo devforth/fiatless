@@ -58,7 +58,7 @@ func TestXRPLConsolidationIsRefusedOnMainnet(t *testing.T) {
 	}
 	for _, required := range []string{
 		"XRPL_SWEEP_ENABLED=true is refused on mainnet",
-		"testnet re-acceptance",
+		"have not been accepted on testnet since September 2026.",
 		"XRPL_OUTBOUND_ENABLED and XRPL_SWEEP_ENABLED",
 	} {
 		if !strings.Contains(err.Error(), required) {

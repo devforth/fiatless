@@ -34,6 +34,8 @@ export type TreasuryAsset = {
   not_settled_reason: string | null;
   ledger: { confirmed: string; held: string; available: string };
   payable: string;
+  // Why payable reads 0, since when; null while nothing refuses the asset.
+  transfer_refusal?: { code: string; since: string } | null;
   funding: { counted: boolean; reason: string | null; counted_since: string | null; last_count: LastCount | null };
 };
 
@@ -104,6 +106,22 @@ export function stakedText(asset: TreasuryAsset): { text: string; title: string 
   if (!isPositiveExactDecimal(staked)) return null;
   const amount = sized(staked, asset.symbol);
   return { text: `${amount.text} staked`, title: `${amount.exact} staked at the treasury: not spendable, and not in On chain` };
+}
+
+// Beside "Ready to pay out": why it reads 0, since when, and what lifts it.
+export function refusalLine(asset: TreasuryAsset, formatDate: (value: unknown) => string): string | null {
+  const refusal = asset.transfer_refusal;
+  if (!refusal) return null;
+  const since = formatDate(refusal.since) || "an unknown time";
+  if (refusal.code === "token_refuses_the_treasury") {
+    return `${asset.symbol} refuses the treasury's own transfer since ${since}: its sweeps wait and its payouts fail. ` +
+      `Settle it with the issuer; this lifts by itself once ${asset.symbol} accepts the treasury's own transfer again.`;
+  }
+  if (refusal.code === "node_refuses_the_transfer") {
+    return `The network's node refuses ${asset.symbol} payouts since ${since}: they fail before signing. ` +
+      `The server log names its answer ("the node refuses a payout"); this lifts by itself once a payout's dry run passes.`;
+  }
+  return `${asset.symbol} payouts are refused since ${since} (${refusal.code || "no cause given"}).`;
 }
 
 export function payableOf(networks: unknown, assetId: string): string | null {

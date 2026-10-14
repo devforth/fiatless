@@ -1,8 +1,9 @@
 // Home's money rows. Amounts stay exact-decimal strings; an unread figure is null, never "0".
 
+import { formatConsoleDateTime } from "./consoleDate.js";
 import { formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS } from "./exactDecimal.js";
 import { referenceState, type Rate } from "./rates.js";
-import { gapLine, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
+import { gapLine, refusalLine, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
 
 /** A row of /overview/treasury: it names the network and the asset's coin. */
 export type TreasuryRow = {
@@ -34,6 +35,8 @@ export type HomeRow = {
   usd: string | null;
   staked: ReturnType<typeof stakedText>;
   ready: string | null;
+  /** Why ready reads 0 while the asset's transfers are refused, and what lifts it. */
+  refusal: string | null;
   arriving: string | null;
   gap: GapLine | null;
 };
@@ -80,6 +83,7 @@ export function homeBalanceRows(
         usd: usdValue(onChain, rateOf(asset.asset_id), now),
         staked: stakedText(asset),
         ready: asset.payable,
+        refusal: refusalLine(asset, formatConsoleDateTime),
         arriving: arrivingOf(asset.asset_id),
         gap: gapLine(asset),
       });
@@ -99,6 +103,7 @@ export function homeBalanceRows(
       usd: null,
       staked: null,
       ready: null,
+      refusal: null,
       arriving: row.amount,
       gap: null,
     });

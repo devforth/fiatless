@@ -49,6 +49,12 @@ set are all acceptable; what must survive translation is the contract below.
    process then exits with code 75 for the restart policy (below). A
    translation must keep a policy that restarts an exited process; 75 is
    non-zero, so restart-on-failure qualifies.
+7. **No value is written into the composition.** As `docker compose config`
+   reads it, every environment value and `env_file` path is one
+   `${VAR:?message}` input, no entrypoint or command sets a secret-shaped
+   variable, and no config or secret carries inline content.
+   `application/deploy/production` holds only `compose.yml`, `fixture.env` and
+   `production.env.reference`.
 
 ## What the operator supplies
 
@@ -74,6 +80,15 @@ In summary:
   the host or its environment can take that network's deposits and treasury, and
   the API logs one WARN per network at startup to say so. An external signer
   (MPC, HSM or a signing service) is planned.
+  Generate each network's seed fresh and offline, and never reuse a test,
+  development or nile2 seed. Store it as its lower-case words separated by
+  single spaces, with nothing around them, and any passphrase in Unicode NFKD
+  form, printable, with nothing around it: on mainnet, a seed in any other
+  spelling, a passphrase in another form or a public test phrase leaves its
+  network out, and `/readyz` names the setting. A mainnet dynamic EVM signer
+  profile names its seed in a variable ending in `_MNEMONIC` and its
+  passphrase in one ending in `_PASSPHRASE`, or every dynamic network is left
+  out.
 
 ## Deploy
 

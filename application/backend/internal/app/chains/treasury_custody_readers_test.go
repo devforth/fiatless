@@ -622,7 +622,7 @@ func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
 func TestTronInitGatesTheSolidityConnection(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	chain := &tronChain{cfg: tronConfig{
-		Mnemonic: tronCompositionMnemonic, NodeAddress: "127.0.0.1:50051", SolidityNodeAddress: "grpc.trongrid.io:50052",
+		Mnemonic: mainnetTestMnemonic, NodeAddress: "127.0.0.1:50051", SolidityNodeAddress: "grpc.trongrid.io:50052",
 	}}
 	_, err := chain.Init(Deps{
 		Context: context.Background(), Mode: config.ModeMainnet, DB: db, Repos: repositories.NewRepositories(db),

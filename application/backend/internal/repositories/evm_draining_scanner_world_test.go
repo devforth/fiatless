@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -41,10 +42,41 @@ type drainWorld struct {
 	forkedAbove int64
 	// Each runs once, at the next call of its kind: the moment a lane is between its gate and its own locked check.
 	hooks map[string]func()
-	// The token's answer to every transfer it is asked to simulate, as under its issuer's blacklist or pause.
-	tokenRefusal error
+	// The token's answer to a transfer it is asked to simulate, as under its issuer's blacklist or pause.
+	tokenRefusal func(ethereum.CallMsg) error
+	// What a transfer the treasury sends returns, when set: a token's own answer, which need not be true.
+	treasuryAnswer []byte
+	// Every transfer simulated, and the block it was asked at.
+	simulated []drainCall
 	// The next sends it takes whose answer is lost, as a timeout leaves them.
 	lostAnswers int
+}
+
+type drainCall struct {
+	call ethereum.CallMsg
+	hash common.Hash
+}
+
+func (w *drainWorld) refuseTransfers(refuse func(ethereum.CallMsg) error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.tokenRefusal = refuse
+}
+
+func (w *drainWorld) Simulated() []drainCall {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]drainCall(nil), w.simulated...)
+}
+
+// The issuer refuses everything this address sends, as USDT's and USDC's blacklists do.
+func refusedSender(sender string, refusal error) func(ethereum.CallMsg) error {
+	return func(call ethereum.CallMsg) error {
+		if call.From == common.HexToAddress(sender) {
+			return refusal
+		}
+		return nil
+	}
 }
 
 const (
@@ -87,7 +119,7 @@ func newDrainWorld(anchor common.Hash) *drainWorld {
 	}
 }
 
-// Position 0 is the fixture's anchor block; the world's own chain starts above it.
+// Position 0 is the fixture's anchor block; the world's own chain starts above it, each block timed when it is made.
 func (w *drainWorld) header(position int64) *types.Header {
 	if header, ok := w.headers[position]; ok {
 		return header
@@ -102,7 +134,7 @@ func (w *drainWorld) header(position int64) *types.Header {
 	}
 	header := &types.Header{
 		ParentHash: parent, Number: big.NewInt(position), GasLimit: 30_000_000,
-		Time: uint64(1_760_000_000 + position), Extra: extra,
+		Time: uint64(time.Now().Unix()), Extra: extra,
 	}
 	w.headers[position] = header
 	w.positions[header.Hash()] = position
@@ -248,12 +280,18 @@ func (w *drainWorld) CodeAtCanonicalHash(context.Context, common.Address, common
 }
 
 // A token transfer that succeeds answers true.
-func (w *drainWorld) CallAtCanonicalHash(context.Context, ethereum.CallMsg, common.Hash) ([]byte, error) {
+func (w *drainWorld) CallAtCanonicalHash(_ context.Context, call ethereum.CallMsg, hash common.Hash) ([]byte, error) {
 	w.mu.Lock()
-	refusal := w.tokenRefusal
+	w.simulated = append(w.simulated, drainCall{call: call, hash: hash})
+	refuse, treasuryAnswer := w.tokenRefusal, w.treasuryAnswer
 	w.mu.Unlock()
-	if refusal != nil {
-		return nil, refusal
+	if refuse != nil {
+		if err := refuse(call); err != nil {
+			return nil, err
+		}
+	}
+	if treasuryAnswer != nil && call.From == common.HexToAddress(sweepTreasuryAddress) {
+		return treasuryAnswer, nil
 	}
 	result := make([]byte, 32)
 	result[31] = 1

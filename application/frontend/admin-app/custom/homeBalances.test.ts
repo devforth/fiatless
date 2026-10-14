@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { formatConsoleDateTime } from "./consoleDate.js";
 import { homeBalanceRows, networksDelayed, waited, type TreasuryRow } from "./homeBalances.js";
 import type { Rate } from "./rates.js";
 import type { TreasuryAsset, TreasuryNetwork } from "./treasuryCount.js";
@@ -41,6 +42,17 @@ test("the main figure is what is on chain, and ready to pay out is the backend's
   assert.equal(row.network, "Ethereum SEPOLIA");
   assert.equal(row.symbol, "ETH");
   assert.equal(row.gap, null, "nothing to say when the ledger counts it all");
+});
+
+test("a refused asset's row says why it is not ready to pay out, in the viewer's time", () => {
+  const since = "2026-10-13T09:30:00Z";
+  const [row] = homeBalanceRows([network([asset({
+    symbol: "USDT", payable: "0", transfer_refusal: { code: "token_refuses_the_treasury", since },
+  })])], named, [], [], NOW);
+  assert.equal(row.ready, "0");
+  assert.equal(row.refusal, `USDT refuses the treasury's own transfer since ${formatConsoleDateTime(since)}: its sweeps wait ` +
+    "and its payouts fail. Settle it with the issuer; this lifts by itself once USDT accepts the treasury's own transfer again.");
+  assert.equal(homeBalanceRows([network([asset()])], named, [], [], NOW)[0].refusal, null);
 });
 
 test("an unread treasury has no figure and says so; ready stays the backend's answer", () => {

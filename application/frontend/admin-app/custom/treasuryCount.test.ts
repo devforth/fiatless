@@ -13,11 +13,14 @@ import {
   notSettledWords,
   parseCountSubmission,
   payableOf,
+  refusalLine,
   stakedText,
   toCountRequest,
   typedBack,
   type TreasuryAsset,
 } from "./treasuryCount.js";
+import { TONES } from "./consoleTone.js";
+import { CONSOLE_COLORS, contrastRatio } from "../theme.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -228,6 +231,41 @@ test("staked money is a line of its own, never in the on-chain figure or the gap
   assert.equal(stakedText(asset()), null, "a reading from before the field");
   assert.equal(stakedText(asset({ custody: null })), null);
   assert.deepEqual(gapLine(staking), gapLine(asset({ symbol: "TRX" })));
+});
+
+const SINCE = "2026-10-13T09:30:00Z";
+const date = (value: unknown) => (value === SINCE ? "13 Oct 2026, 09:30" : "");
+
+test("a refused asset says beside its 0 why, since when, what waits and what lifts it", () => {
+  const frozen = asset({ symbol: "USDT", payable: "0", transfer_refusal: { code: "token_refuses_the_treasury", since: SINCE } });
+  assert.equal(refusalLine(frozen, date),
+    "USDT refuses the treasury's own transfer since 13 Oct 2026, 09:30: its sweeps wait and its payouts fail. " +
+    "Settle it with the issuer; this lifts by itself once USDT accepts the treasury's own transfer again.");
+  // Solana's, XRPL's and Bitcoin's rows are their nodes' dry runs: no sweep waits on them.
+  const node = asset({ symbol: "XRP", payable: "0", transfer_refusal: { code: "node_refuses_the_transfer", since: SINCE } });
+  const line = refusalLine(node, date) ?? "";
+  assert.match(line, /^The network's node refuses XRP payouts since 13 Oct 2026, 09:30: they fail before signing\./);
+  assert.match(line, /"the node refuses a payout"/);
+  assert.match(line, /lifts by itself once a payout's dry run passes\.$/);
+  assert.doesNotMatch(line, /sweep|issuer/);
+  assert.equal(refusalLine(asset({ transfer_refusal: { code: "a_future_cause", since: SINCE } }), date),
+    "BTC payouts are refused since 13 Oct 2026, 09:30 (a_future_cause).");
+  assert.equal(refusalLine(asset({ transfer_refusal: null }), date), null);
+  assert.equal(refusalLine(asset(), date), null, "a backend from before the field");
+});
+
+test("Home and the network page show the refusal beside Ready to pay out, readable in either theme", () => {
+  const home = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
+  assert.match(home, /<tbody v-for="row in rows" :key="row\.key" class="border-t border-consoleLine">/);
+  assert.match(home, /<tr v-if="row\.refusal"><td><\/td><td colspan="3" class="px-4 pb-2 text-xs" :class="TONES\.warning\.text">\{\{ row\.refusal \}\}<\/td><\/tr>/);
+  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
+  assert.match(page, /refusal: refusalLine\(asset, formatConsoleDateTime\)/);
+  assert.match(page, /<p v-if="view\.refusal" :class="TONES\.warning\.text">\{\{ view\.refusal \}\}<\/p>/);
+  // Both tables sit on the console's own surface: console* tokens have one value whatever the theme, so the
+  // sentence reads the same in light and dark.
+  for (const source of [home, page]) assert.match(source, /rounded-md border border-consoleLineStrong bg-consoleSurface">\s*<table/);
+  assert.equal(TONES.warning.text, "text-consoleWarning");
+  assert.ok(contrastRatio(CONSOLE_COLORS.consoleWarning, CONSOLE_COLORS.consoleSurface) >= 4.5);
 });
 
 test("the network page offers the Count and the start only through countOffer, and shows payable as read", () => {

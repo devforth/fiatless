@@ -56,6 +56,7 @@
               <tr>
                 <td></td>
                 <td colspan="3" class="space-y-0.5 px-4 pb-2 pt-1 text-xs">
+                  <p v-if="view.refusal" :class="TONES.warning.text">{{ view.refusal }}</p>
                   <p v-if="view.gap" :role="view.gap.tone === 'negative' ? 'alert' : undefined" :class="TONES[view.gap.tone].text" :title="view.gap.exact ?? undefined">{{ view.gap.text }}</p>
                   <p :class="view.funding.warn ? 'text-consoleWarning' : 'text-consoleTextDim'">{{ view.funding.text }}<InfoTip :text="view.funding.tip" /></p>
                   <p v-if="view.last" class="text-consoleTextDim">{{ view.last }}</p>
@@ -66,8 +67,8 @@
         </div>
       </section>
 
-      <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" @changed="refresh('sweep')" />
-      <SweepPanel v-if="can(user, 'blockchains:show')" ref="sweeps" :network-id="id" :symbols="symbols" />
+      <AssetsPanel v-if="can(user, 'blockchains:show')" :network-id="id" :admin-user="user" :sweep="sweep" :sweep-policy-note="sweepNote" @changed="refresh('sweep')" />
+      <SweepPanel v-if="can(user, 'blockchains:show') && !sweepNote" ref="sweeps" :network-id="id" :symbols="symbols" />
 
       <section v-if="cases.length" class="space-y-2" aria-labelledby="cases-heading">
         <h2 id="cases-heading" class="text-base font-semibold">Open cases</h2>
@@ -128,14 +129,14 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { formatAssetAmount } from "./exactDecimal";
 import { resolveDeploymentMode } from "./deploymentMode";
-import { countOffer, gapLine, lastCountText, ON_CHAIN_TIP, READY_TIP, stakedText, type TreasuryNetwork } from "./treasuryCount";
+import { countOffer, gapLine, lastCountText, ON_CHAIN_TIP, READY_TIP, refusalLine, stakedText, type TreasuryNetwork } from "./treasuryCount";
 import { shortAddress, foreignKeyOf } from "./addressDisplay";
 import { networkLabel } from "./coinDeployments";
 import { blockchainExplorer } from "./blockchainExplorer";
 import { runtimeCatalog } from "./catalogData";
 import { TONES } from "./consoleTone";
 import { chainPosition, explorerAddressUrl, fundingNote, networkHeadline, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
-import { answerOf, loadSweepAssets, type SweepAsset } from "./sweeps";
+import { answerOf, loadSweepAssets, serverSweepPolicyNote, type SweepAsset } from "./sweeps";
 
 type Row = Record<string, any>;
 type Treasury = { wallet_id: string | null; address: string | null; explorer_url: string | null; chain_code: string | null };
@@ -155,6 +156,7 @@ const sweep = ref<{ lane_enabled: boolean; assets: SweepAsset[] } | null>(null);
 const treasury = ref<Treasury | null>(null);
 const custody = ref<TreasuryNetwork | null>(null);
 const mode = computed(() => resolveDeploymentMode(route.meta));
+const sweepNote = computed(() => serverSweepPolicyNote(route.meta));
 const incidents = ref<any[]>([]);
 const cases = ref<{ kind: string; status: string; at: unknown; href: string }[]>([]);
 const error = ref("");
@@ -179,6 +181,7 @@ const assets = computed(() => (custody.value?.assets ?? []).map((asset) => ({
   last: lastCountText(asset, formatConsoleDateTime),
   count: countOffer(user.value, asset),
   staked: stakedText(asset),
+  refusal: refusalLine(asset, formatConsoleDateTime),
 })));
 const walletHref = computed(() => treasury.value?.wallet_id && can(user.value, "wallets:show") ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}` : "");
 const explorerHref = computed(() => explorerAddressUrl(treasury.value?.explorer_url, treasury.value?.address, treasury.value?.chain_code));
@@ -221,7 +224,7 @@ const parts: Record<string, () => unknown> = {
   status: () => can(user.value, "blockchains:list") && fetch("/admin/api/networks/status", { cache: "no-store" }).then((response) => answerOf<Status>(response)).then((answer) => { status.value = answer; now.value = Date.now(); }),
   rule: () => can(user.value, "custom:reference.read") && runtimeCatalog<{ id: string; confirmation_policy: ConfirmationRule | null }>(user.value, "networks")
     .then((rows) => { rule.value = rows.find((row) => row.id === id.value)?.confirmation_policy ?? null; }),
-  sweep: () => can(user.value, "blockchains:show") && loadSweep(),
+  sweep: () => can(user.value, "blockchains:show") && !sweepNote.value && loadSweep(),
   treasury: () => can(user.value, "wallets:show") && fetch(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`, { cache: "no-store" }).then((response) => answerOf<Treasury>(response)).then((answer) => { treasury.value = answer; }),
   custody: () => can(user.value, "custom:balances.read") && fetch("/admin/api/treasury", { cache: "no-store" }).then((response) => answerOf<{ networks?: TreasuryNetwork[] }>(response)).then((answer) => { custody.value = (answer.networks ?? []).find((row) => row.network_id === id.value) ?? null; }),
   incidents: () => can(user.value, "custom:balances.read") && fetch(`/admin/api/treasury-incidents?network_id=${encodeURIComponent(id.value)}`, { cache: "no-store" }).then((response) => answerOf<{ incidents: Row[] }>(response)).then((answer) => { incidents.value = Array.isArray(answer.incidents) ? answer.incidents : []; }),

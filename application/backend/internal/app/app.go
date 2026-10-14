@@ -112,10 +112,11 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 			return nil, err
 		}
 		// Here, not in composition: a retry composes again and would repeat it.
-		warnHeldSeeds(cfg.Mode, chain)
+		warnHeldSeeds(cfg.Mode, chains.HeldSeeds(chain))
 		a.Chains = append(a.Chains, composed...)
 		a.ChainFailures = append(a.ChainFailures, failures...)
 	}
+	warnHeldSeeds(cfg.Mode, chains.DynamicHeldSeeds(dynamicEVMProfiles, cfg.Mode))
 
 	if err := markComposedChains(ctx, database, a.Chains); err != nil {
 		return nil, err
@@ -145,16 +146,19 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 }
 
 // Names the network and setting only: never any part of the seed, its length or a hash.
-func warnHeldSeeds(mode config.Mode, chain chains.Chain) {
-	if mode != config.ModeMainnet {
-		return
-	}
-	for _, seed := range chains.HeldSeeds(chain) {
-		applog.L().Warn("this process holds the network's wallet seed phrase: anyone with access "+
-			"to this server or its environment can take every deposit and treasury balance on it. "+
-			"Keep the host and its secrets to the people who may move these funds; an external "+
-			"signer (MPC, HSM or a signing service) is planned",
-			"network", seed.Network, "setting", seed.Setting)
+func warnHeldSeeds(mode config.Mode, held []chains.HeldSeed) {
+	for _, seed := range held {
+		if mode == config.ModeMainnet {
+			applog.L().Warn("this process holds the network's wallet seed phrase: anyone with access "+
+				"to this server or its environment can take every deposit and treasury balance on it. "+
+				"Keep the host and its secrets to the people who may move these funds; an external "+
+				"signer (MPC, HSM or a signing service) is planned",
+				"network", seed.Network, "setting", seed.Setting)
+		} else if seed.Problem != nil {
+			applog.L().Warn("a standard wallet would not restore this network's keys from its seed setting, "+
+				"and mainnet refuses such a seed",
+				"network", seed.Network, "setting", seed.Setting, "reason", seed.Problem.Error())
+		}
 	}
 }
 

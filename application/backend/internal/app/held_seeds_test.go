@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	bip39 "github.com/tyler-smith/go-bip39"
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
 
@@ -42,7 +43,7 @@ import (
 	"fiatless/pkg/wallet"
 )
 
-// Testnet startup stays as it was; the seed report itself still names every composed dynamic network.
+// Testnet startup stays as it was; the seed report names the variable each dynamic signer profile reads.
 func TestATestnetProcessIsNotWarnedAboutItsSeeds(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	newDynamicEVMFixture(t, admin, healthyEVMChainID)
@@ -59,24 +60,63 @@ func TestATestnetProcessIsNotWarnedAboutItsSeeds(t *testing.T) {
 	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 
 	if log := output.read(); !strings.Contains(log, "canonical EVM runtime provisioned") ||
-		strings.Contains(log, "wallet seed phrase") {
+		strings.Contains(log, "wallet seed phrase") || strings.Contains(log, "seed setting") {
 		t.Fatalf("testnet startup must log as before, with no seed warning:\n%s", log)
 	}
-	held := chains.HeldSeeds(composedChain(t, application, evmChainName))
-	want := []chains.HeldSeed{{Network: "eip155:80002", Setting: "EVM_DYNAMIC_SIGNER_PROFILES_JSON"}}
+	held := chains.DynamicHeldSeeds(application.DynamicEVMProfiles, config.ModeTestnet)
+	want := []chains.HeldSeed{{Network: "dynamic EVM signer profile app-signer", Setting: "APP_DYNAMIC_MNEMONIC"}}
 	if !slices.Equal(held, want) {
 		t.Fatalf("held seeds = %v, want %v", held, want)
 	}
 }
 
-// The BIP39 test vector: public, and none of its words is anything the process says on its own.
+// A testnet seed a standard wallet would not restore derives as before, with one warning naming its setting.
+func TestATestnetSeedAWalletWouldNotRestoreIsWarnedAboutOnce(t *testing.T) {
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	t.Setenv("BITCOIN_WALLET_MNEMONIC", strings.Join(strings.Fields(compositionMnemonic), "\t"))
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("load the configuration: %v", err)
+	}
+	output := captureProcessOutput(t)
+	application, err := New(context.Background(), cfg)
+	output.restoreStreams()
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
+
+	composedChain(t, application, "Bitcoin")
+	var warned []string
+	for _, line := range strings.Split(output.read(), "\n") {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, " setting=") {
+			warned = append(warned, line)
+		}
+	}
+	const want = `network=Bitcoin setting=BITCOIN_WALLET_MNEMONIC reason="BITCOIN_WALLET_MNEMONIC must be ` +
+		`its words separated by single spaces; check the value in your secret manager"`
+	if len(warned) != 1 || !strings.HasSuffix(warned[0], want) {
+		t.Fatalf("testnet seed warnings = %q, want one ending %s", warned, want)
+	}
+}
+
 const (
-	LeakCheckSeed       = "legal winner thank year wave sausage worth useful legal winner thank yellow"
 	LeakCheckPassphrase = "fiatless-leak-check-passphrase"
 	LeakCheckAPIKey     = "fiatless-leak-check-api-key"
 )
 
-// A mainnet process holding seed for every family through app.New: with the test vector, its passphrase and the
+// From fixed entropy, so it is on no public list (mainnet refuses those), and no word of it is one the
+// process says on its own.
+var LeakCheckSeed = func() string {
+	entropy, _ := hex.DecodeString("97525d6fffc11dd451a0bc0f49c0a214")
+	phrase, err := bip39.NewMnemonic(entropy)
+	if err != nil {
+		panic(err)
+	}
+	return phrase
+}()
+
+// A mainnet process holding seed for every family through app.New: with LeakCheckSeed, its passphrase and the
 // treasuries bound, the pilot's money lanes compose and the rest are refused. Returns the owner connection and the
 // process's own output.
 func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound bool) (*App, *gorm.DB, func() string) {
@@ -98,10 +138,13 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 		`"admin:metrics","admin:chains","admin:sweep"]}]`, hex.EncodeToString(digest[:])))
 	// Mainnet refuses to start without one.
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
-	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL"} {
+	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL", "LEAK_CHECK_DYNAMIC"} {
 		t.Setenv(family+"_WALLET_MNEMONIC", seed)
 		t.Setenv(family+"_WALLET_PASSPHRASE", passphrase)
 	}
+	// No network uses it, yet its seed is in this process.
+	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON", `[{"id":"leak-check","environment":"mainnet",`+
+		`"mnemonic_env":"LEAK_CHECK_DYNAMIC_WALLET_MNEMONIC","passphrase_env":"LEAK_CHECK_DYNAMIC_WALLET_PASSPHRASE"}]`)
 	head := &atomic.Int64{}
 	head.Store(100)
 	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, 1, head))

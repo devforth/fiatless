@@ -18,8 +18,13 @@ func NewSLIP10Ed25519KeyGenerator(mnemonic string, passphrase string) *SLIP10Ed2
 	return &SLIP10Ed25519KeyGenerator{mnemonic: mnemonic, passphrase: passphrase}
 }
 
+// The phrases this generator derives from: their words are checked between any whitespace, however spaced.
+func SLIP10Derivable(mnemonic string) bool {
+	return bip39.IsMnemonicValid(mnemonic)
+}
+
 func (g *SLIP10Ed25519KeyGenerator) seed() ([]byte, error) {
-	if !bip39.IsMnemonicValid(g.mnemonic) {
+	if !SLIP10Derivable(g.mnemonic) {
 		return nil, fmt.Errorf("invalid mnemonic")
 	}
 	return bip39.NewSeed(g.mnemonic, g.passphrase), nil

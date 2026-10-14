@@ -15,7 +15,6 @@ import (
 	"fiatless/internal/treasurycustody"
 	"fiatless/internal/tronoutbound"
 
-	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -197,6 +196,13 @@ func nextReservableSweepItem(
 		               FROM evm_sweep_fee_reservations AS reservation
 		              WHERE reservation.evm_sweep_item_id = item.id
 		         )
+		         -- A token refusing the treasury's own transfer holds all its wallets, uncharged (holdRefusedTreasuries).
+		         AND NOT (asset.standard IN ('evm_erc20', 'tron_trc20') AND EXISTS (
+		             SELECT 1
+		               FROM treasury_transfer_refusals AS refusal
+		              WHERE refusal.blockchain_id = item.blockchain_id
+		                AND refusal.chain_asset_id = item.chain_asset_id
+		         ))
 		         -- The observation's own gate, asked first: a wallet waits out the scanner's back-pressure uncharged.
 		         AND EXISTS (
 		             SELECT 1
@@ -297,6 +303,11 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
+	if err := w.planning.holdRefusedTreasuries(
+		ctx, w.networkIDs, models.AssetStandardEVMERC20, w.probeTreasury,
+	); err != nil {
+		return err
+	}
 	candidate, found, err := nextReservableSweepItem(
 		ctx, w.planning.db, w.networkIDs, EIP155Profile.Namespace, evmSweepStandards,
 		w.retryDelay,
@@ -381,7 +392,7 @@ func sweepItemSpecific(ctx context.Context, err error) bool {
 	var nativePlanning *NativePlanningRPCError
 	var tokenPlanning *ERC20PlanningRPCError
 	unanswered := (errors.As(err, &nativeObservation) || errors.As(err, &tokenObservation) ||
-		errors.As(err, &nativePlanning) || errors.As(err, &tokenPlanning)) && !revertAnswered(err)
+		errors.As(err, &nativePlanning) || errors.As(err, &tokenPlanning)) && !evmoutbound.IsTokenRefusal(err)
 	for _, shared := range []error{
 		ErrPolicyDrift, ErrPolicyUnavailable,
 		ErrNativeObservationNode, ErrERC20ObservationNode, ErrNativePlanNode, ErrERC20PlanNode,
@@ -395,18 +406,14 @@ func sweepItemSpecific(ctx context.Context, err error) bool {
 	return !unanswered && !sweepBackPressure(ctx, err) && !quarantine.Transient(err)
 }
 
-func revertAnswered(err error) bool {
-	var answer gethrpc.Error
-	return errors.As(err, &answer) && strings.Contains(strings.ToLower(answer.Error()), "execution reverted")
-}
-
 func sweepItemFailureCode(err error) string {
 	var tokenPlanning *ERC20PlanningRPCError
 	switch {
 	case err == nil:
 		return "reservation_failed"
 	// The issuer froze the address or paused the token: the name the payout lane gives the same refusal.
-	case errors.Is(err, tronoutbound.ErrTransferRefused), errors.As(err, &tokenPlanning) && revertAnswered(err):
+	case errors.Is(err, tronoutbound.ErrTransferRefused),
+		errors.As(err, &tokenPlanning) && evmoutbound.IsTokenRefusal(err):
 		return treasurycustody.TokenRefusesTransfer
 	case errors.Is(err, ErrNativeBalanceProjection),
 		errors.Is(err, ErrERC20BalanceProjection):

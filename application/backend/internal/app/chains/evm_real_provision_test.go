@@ -205,6 +205,9 @@ func loadEVMChain(
 		"ETHERSCAN_BASE_URL":              evmCompositionIndexer(t),
 		"EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
 	}
+	if mode == config.ModeMainnet {
+		environment["ETHEREUM_WALLET_MNEMONIC"] = mainnetTestMnemonic
+	}
 	for name, value := range overrides {
 		environment[name] = value
 	}

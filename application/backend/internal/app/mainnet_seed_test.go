@@ -2,7 +2,11 @@ package app_test
 
 import (
 	"context"
+	"crypto/md5"
+	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -15,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
+	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/tyler-smith/go-bip39"
+	bip39 "github.com/tyler-smith/go-bip39"
 	"gorm.io/gorm"
 
 	"fiatless/internal/app"
@@ -31,7 +37,8 @@ import (
 )
 
 // Everything a mainnet process holding a known seed and passphrase can say: its log, errors, readiness,
-// metrics, API answers and every row the console reads. None may carry either, nor any seed word.
+// metrics, API answers and every row the console reads. None may carry either, any seed word, or anything
+// derived from them.
 func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	application, owner, processLog := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, app.LeakCheckPassphrase, true)
 	ctx := context.Background()
@@ -120,6 +127,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	}
 
 	requireNoSecret(t, outputs, app.LeakCheckSeed)
+	requireNoDerivedSecret(t, outputs)
 
 	// One startup warning per network whose seed this process holds, naming the setting.
 	warned := map[string]int{}
@@ -137,14 +145,17 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	} {
 		want[network+" "+family+"_WALLET_MNEMONIC"] = 1
 	}
+	// No network uses that profile, yet its seed is in this process.
+	want["dynamic EVM signer profile leak-check LEAK_CHECK_DYNAMIC_WALLET_MNEMONIC"] = 1
 	if !maps.Equal(warned, want) {
 		t.Fatalf("startup seed warnings = %v, want one per network %v", warned, want)
 	}
 }
 
-// A mistyped seed is the likeliest mistake; refusing it must not echo it back.
+// A mistyped seed is the likeliest mistake; refusing it must name the setting and not echo the seed back.
 func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
-	mistyped := strings.Replace(app.LeakCheckSeed, "yellow", "yelow", 1)
+	last := app.LeakCheckSeed[strings.LastIndex(app.LeakCheckSeed, " ")+1:]
+	mistyped := strings.TrimSuffix(app.LeakCheckSeed, last) + last[:len(last)-1]
 	application, _, processLog := app.ComposeMainnetHoldingSeeds(t, mistyped, app.LeakCheckPassphrase, true)
 	response := httptest.NewRecorder()
 	server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -152,8 +163,10 @@ func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
 	for _, failure := range application.ChainFailures {
 		outputs["left out: "+failure.Chain] += failure.Err.Error() + "\n"
 	}
-	if len(application.Chains) != 0 || !strings.Contains(outputs["GET /readyz"], "derive ethereum main wallet") {
-		t.Fatalf("the mistyped seed never reached derivation: %d chains composed, readiness says %s",
+	const refusal = "ETHEREUM_WALLET_MNEMONIC is not a BIP39 seed phrase: it must be 12, 15, 18, 21 or 24 " +
+		"lower-case words from the BIP39 English list, with a valid checksum; check the value in your secret manager"
+	if len(application.Chains) != 0 || !strings.Contains(outputs["GET /readyz"], refusal) {
+		t.Fatalf("the mistyped seed was not refused by name: %d chains composed, readiness says %s",
 			len(application.Chains), outputs["GET /readyz"])
 	}
 	requireNoSecret(t, outputs, mistyped)
@@ -221,13 +234,18 @@ func TestABindingRefusalNamesNoSecret(t *testing.T) {
 // seed is refused naming the setting, the bound treasury and the next step, and never what derives it.
 func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-	mistyped := strings.Replace(app.LeakCheckSeed, "yellow", "yelow", 1)
+	last := app.LeakCheckSeed[strings.LastIndex(app.LeakCheckSeed, " ")+1:]
+	mistyped := strings.TrimSuffix(app.LeakCheckSeed, last) + last[:len(last)-1]
 	for name, mistake := range map[string]struct {
 		seed, passphrase, refusal string
+		// The seed rules refuse a misspelled word before anything derives, so no treasury is named then.
+		namesTreasury bool
 	}{
 		"another passphrase": {app.LeakCheckSeed, app.LeakCheckPassphrase + "-typo",
-			"differs from configured custody identity"},
-		"a misspelled word": {mistyped, app.LeakCheckPassphrase, "ETHEREUM_WALLET_MNEMONIC is not a valid seed phrase"},
+			"differs from configured custody identity", true},
+		"a misspelled word": {mistyped, app.LeakCheckPassphrase, "ETHEREUM_WALLET_MNEMONIC is not a BIP39 seed phrase: " +
+			"it must be 12, 15, 18, 21 or 24 lower-case words from the BIP39 English list, with a valid checksum; " +
+			"check the value in your secret manager", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			first, owner, _ := app.ComposeMainnetHoldingSeeds(t, app.LeakCheckSeed, app.LeakCheckPassphrase, true)
@@ -256,8 +274,12 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{mistake.refusal, `"` + treasury.GetAddress().String() + `"`,
-				"ETHEREUM_WALLET_MNEMONIC", "docs/runbooks/mainnet-launch-checklist.md section"} {
+			wants := []string{mistake.refusal, "ETHEREUM_WALLET_MNEMONIC"}
+			if mistake.namesTreasury {
+				wants = append(wants, `"`+treasury.GetAddress().String()+`"`,
+					"docs/runbooks/mainnet-launch-checklist.md section")
+			}
+			for _, want := range wants {
 				if !strings.Contains(refusal, want) {
 					t.Fatalf("Ethereum's refusal %q does not say %q", refusal, want)
 				}
@@ -283,12 +305,119 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 			}
 			requireNoSecret(t, outputs, app.LeakCheckSeed, secrets...)
 			requireNoSecret(t, outputs, mistake.seed)
+			// The seed rule's own word counts are not the seed's.
+			said := strings.ReplaceAll(refusal, "12, 15, 18, 21 or 24", "")
 			if regexp.MustCompile(fmt.Sprintf(`\b(%d|%d)\b`, len(strings.Fields(mistake.seed)), len(mistake.seed))).
-				MatchString(refusal) {
+				MatchString(said) {
 				t.Errorf("Ethereum's refusal %q names the seed's length", refusal)
 			}
 		})
 	}
+}
+
+// Mainnet leaves out every chain whose seed a standard wallet would not restore, or a published one, by name.
+func TestAMainnetSeedAWalletWouldNotRestoreIsLeftOutByName(t *testing.T) {
+	const public = "test test test test test test test test test test test junk"
+	for name, tc := range map[string]struct{ seed, refusal string }{
+		"one word per line": {strings.Join(strings.Fields(app.LeakCheckSeed), "\n"),
+			"must be its words separated by single spaces; check the value in your secret manager"},
+		"a public phrase": {public, "is a public test phrase; generate a fresh seed offline"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			application, _, processLog := app.ComposeMainnetHoldingSeeds(t, tc.seed, app.LeakCheckPassphrase, true)
+			response := httptest.NewRecorder()
+			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			readiness := response.Body.String()
+			if len(application.Chains) != 0 {
+				t.Fatalf("mainnet composed %d chains on that seed", len(application.Chains))
+			}
+			for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL"} {
+				if !strings.Contains(readiness, family+"_WALLET_MNEMONIC "+tc.refusal) {
+					t.Errorf("readiness does not refuse %s_WALLET_MNEMONIC by name: %s", family, readiness)
+				}
+			}
+			if tc.seed != public {
+				requireNoSecret(t, map[string]string{"GET /readyz": readiness, "process log": processLog()}, tc.seed)
+			}
+		})
+	}
+}
+
+// The seed, hashes of the phrase and passphrase, and keys derived from them, as hex, base64 or extended keys.
+func requireNoDerivedSecret(t *testing.T, outputs map[string]string) {
+	t.Helper()
+	secrets, treasury := derivedSecrets(t, app.LeakCheckSeed, app.LeakCheckPassphrase)
+	// Not vacuous: these are the process's own keys, so its treasury address is in the database.
+	if !strings.Contains(strings.ToLower(outputs["database"]), strings.ToLower(treasury)) {
+		t.Fatalf("the derived treasury %s is not the process's: the secrets would prove nothing", treasury)
+	}
+	for label, text := range outputs {
+		lowered := strings.ToLower(text)
+		for name, secret := range secrets {
+			if strings.Contains(lowered, strings.ToLower(secret)) {
+				t.Errorf("%s carries the %s", label, name)
+			}
+		}
+	}
+}
+
+func derivedSecrets(t *testing.T, mnemonic, passphrase string) (map[string]string, string) {
+	t.Helper()
+	secrets := map[string]string{}
+	add := func(label string, raw []byte) {
+		secrets[label+" as hex"] = hex.EncodeToString(raw)
+		secrets[label+" as base64"] = base64.StdEncoding.EncodeToString(raw)
+		secrets[label+" as base64url"] = base64.RawURLEncoding.EncodeToString(raw)
+	}
+	seed := bip39.NewSeed(mnemonic, passphrase)
+	add("BIP39 seed", seed)
+	for label, text := range map[string]string{"phrase": mnemonic, "passphrase": passphrase} {
+		s1, s256, s512, m5 := sha1.Sum([]byte(text)), sha256.Sum256([]byte(text)),
+			sha512.Sum512([]byte(text)), md5.Sum([]byte(text))
+		add(label+" bytes", []byte(text))
+		add(label+" sha1", s1[:])
+		add(label+" sha256", s256[:])
+		add(label+" sha512", s512[:])
+		add(label+" md5", m5[:])
+	}
+	master, err := hdkeychain.NewMaster(seed, &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets["master xprv"] = master.String()
+	var treasury string
+	for _, coin := range []uint32{60, 195} {
+		account := master
+		for _, index := range []uint32{44, coin, 0} {
+			if account, err = account.Derive(hdkeychain.HardenedKeyStart + index); err != nil {
+				t.Fatal(err)
+			}
+		}
+		secrets[fmt.Sprintf("account xprv of coin %d", coin)] = account.String()
+		external, err := account.Derive(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for index := uint32(0); index < 64; index++ {
+			key, err := external.Derive(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			private, err := key.ECPrivKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			add(fmt.Sprintf("private key of coin %d index %d", coin, index), private.Serialize())
+			if coin == 60 && index == 0 {
+				signer, err := utils.NewECDSAKeyFromBip32Key(key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				treasury = crypto.PubkeyToAddress(signer.PublicKey).Hex()
+			}
+		}
+	}
+	return secrets, treasury
 }
 
 func requireNoSecret(t *testing.T, outputs map[string]string, seed string, derived ...string) {

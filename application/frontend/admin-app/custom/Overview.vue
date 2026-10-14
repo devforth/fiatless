@@ -23,8 +23,8 @@
                 <th v-for="column in COLUMNS" :key="column.label" scope="col" class="px-4 py-2 text-right font-semibold">{{ column.label }}<InfoTip :text="column.tip" /></th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="row in rows" :key="row.key" class="border-t border-consoleLine align-top">
+            <tbody v-for="row in rows" :key="row.key" class="border-t border-consoleLine">
+              <tr class="align-top">
                 <td class="px-4 py-2"><div class="font-medium">{{ row.symbol }}</div><div class="text-xs text-consoleTextFaint">{{ row.network }}</div></td>
                 <td class="px-4 py-2 text-right">
                   <Amount :value="row.onChain" class="text-[15px] font-semibold" /><span v-if="row.partial" :title="PARTIAL" class="ml-1 cursor-help text-xs text-consoleTextFaint">partial</span>
@@ -35,6 +35,7 @@
                 <td class="px-4 py-2 text-right"><Amount :value="row.ready" /></td>
                 <td class="px-4 py-2 text-right text-consoleTextDim"><Amount :value="row.arriving" /></td>
               </tr>
+              <tr v-if="row.refusal"><td></td><td colspan="3" class="px-4 pb-2 text-xs" :class="TONES.warning.text">{{ row.refusal }}</td></tr>
             </tbody>
           </table>
         </div>

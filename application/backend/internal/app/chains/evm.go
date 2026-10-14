@@ -1121,47 +1121,41 @@ type builtinEVMSpec struct {
 	blockchainID  uuid.UUID
 	nodeURL       string
 	rps           float64
-	mnemonic      string
-	passphrase    string
+	seed          seedSetting
 	signerProfile string
-	// Named in the custody refusals; never their values.
-	mnemonicSetting, passphraseSetting string
 }
 
 func (c *evmChain) addEthereum(d Deps) error {
 	network := c.ethNetwork()
 	return c.addBuiltinEVM(d, builtinEVMSpec{
-		name:              "ethereum",
-		chainID:           getEVMChainID(network),
-		blockchainID:      constants.GetEthereumBlockchainID(network),
-		nodeURL:           c.cfg.EthereumNodeUrl,
-		rps:               c.cfg.EthereumRPS,
-		mnemonic:          c.cfg.EthereumMnemonic,
-		passphrase:        c.cfg.EthereumPassphrase,
-		signerProfile:     ethereumEnvSignerProfile,
-		mnemonicSetting:   "ETHEREUM_WALLET_MNEMONIC",
-		passphraseSetting: "ETHEREUM_WALLET_PASSPHRASE",
+		name:          "ethereum",
+		chainID:       getEVMChainID(network),
+		blockchainID:  constants.GetEthereumBlockchainID(network),
+		nodeURL:       c.cfg.EthereumNodeUrl,
+		rps:           c.cfg.EthereumRPS,
+		seed:          c.ethereumSeed(),
+		signerProfile: ethereumEnvSignerProfile,
 	})
 }
 
 func (c *evmChain) addBSC(d Deps) error {
 	network := c.bscNetwork()
 	return c.addBuiltinEVM(d, builtinEVMSpec{
-		name:              "bsc",
-		chainID:           getBSCChainID(network),
-		blockchainID:      constants.GetBSCBlockchainID(network),
-		nodeURL:           c.cfg.BSCNodeUrl,
-		rps:               c.cfg.BSCRPS,
-		mnemonic:          c.cfg.BSCMnemonic,
-		passphrase:        c.cfg.BSCPassphrase,
-		signerProfile:     bscEnvSignerProfile,
-		mnemonicSetting:   "BSC_WALLET_MNEMONIC",
-		passphraseSetting: "BSC_WALLET_PASSPHRASE",
+		name:          "bsc",
+		chainID:       getBSCChainID(network),
+		blockchainID:  constants.GetBSCBlockchainID(network),
+		nodeURL:       c.cfg.BSCNodeUrl,
+		rps:           c.cfg.BSCRPS,
+		seed:          c.bscSeed(),
+		signerProfile: bscEnvSignerProfile,
 	})
 }
 
 // Proves the node's chain id before any custody row is written.
 func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
+	if err := spec.seed.refusal(c.cfg.Mode); err != nil {
+		return err
+	}
 	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
 	if err != nil {
 		return fmt.Errorf("create %s rpc client: %w", spec.name, err)
@@ -1189,7 +1183,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	}
 	client := ethereum.NewEthereum(rpcClient, spec.chainID)
 
-	generator := wallet.NewBIP44KeyGenerator(spec.mnemonic, spec.passphrase)
+	generator := wallet.NewBIP44KeyGenerator(spec.seed.mnemonic, spec.seed.passphrase)
 	manager := evm_wallet.NewWalletManager(
 		generator, client, d.Repos, spec.blockchainID, utils.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
@@ -1205,7 +1199,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 			reviewed = fmt.Sprintf("the reviewed seed, whose index-0 address is the bound treasury %q,", bound)
 		}
 		return fmt.Errorf("derive %s main wallet: %w: %s is not a valid seed phrase; restore %s and restart; "+
-			"see docs/runbooks/mainnet-launch-checklist.md section 2", spec.name, err, spec.mnemonicSetting, reviewed)
+			"see docs/runbooks/mainnet-launch-checklist.md section 2", spec.name, err, spec.seed.setting, reviewed)
 	}
 	if err := admitBuiltinEVMSignerBinding(
 		d.Context,
@@ -1216,8 +1210,8 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		mainWallet.GetAddress().String(),
 		generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0),
 	); err != nil {
-		return fmt.Errorf("admit %s signer binding from %s and %s: %w", spec.name, spec.mnemonicSetting,
-			spec.passphraseSetting, err)
+		return fmt.Errorf("admit %s signer binding from %s and %s: %w", spec.name, spec.seed.setting,
+			spec.seed.passphraseSetting, err)
 	}
 	if err := manager.Init(); err != nil {
 		return fmt.Errorf("initialize %s wallet manager: %w", spec.name, err)

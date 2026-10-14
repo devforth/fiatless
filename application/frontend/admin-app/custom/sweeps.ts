@@ -127,9 +127,16 @@ export async function loadSweepCases(): Promise<{ cases: SweepCase[]; total: num
   return answerOf(await fetch(`/admin/api/sweeps/cases`, getJSON()));
 }
 
-// Mainnet refuses the EVM sweep lane at startup and mounts no sweep route.
+// Mainnet sweeps but mounts no sweep route, so the console reads no sweep state there.
 export function showsSweepCases(routeMeta: { mode?: unknown } | null | undefined, readsCases: boolean): boolean {
   return readsCases && resolveDeploymentMode(routeMeta) !== "mainnet";
+}
+
+/** Where mainnet's sweep policies are set instead; empty off mainnet. */
+export function serverSweepPolicyNote(routeMeta: { mode?: unknown } | null | undefined): string {
+  if (resolveDeploymentMode(routeMeta) !== "mainnet") return "";
+  return "On mainnet, sweep policies are managed on the server with fiatless set-sweep-policy and " +
+    "fiatless remove-sweep-policy, so this page shows no sweeping.";
 }
 
 const LEG_KINDS: Record<string, string> = { native_transfer: "Transfer", token_transfer: "Token transfer", gas_top_up: "Gas top-up" };

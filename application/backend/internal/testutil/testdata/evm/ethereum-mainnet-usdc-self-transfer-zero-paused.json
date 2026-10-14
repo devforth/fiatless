@@ -1,0 +1,32 @@
+{
+ "note": "2026-10-13: Ethereum mainnet USDC transfer(itself, 0) by eth_call on PublicNode at block 26184833 from the funded holder 0x28c6c06298d514db089934071355e5743bf21d60, with the token's own paused flag set by a state override of storage slot 1 (its pauser or owner word, byte 20): how the token answers under its issuer's pause.",
+ "request": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "eth_call",
+  "params": [
+   {
+    "from": "0x28c6c06298d514db089934071355e5743bf21d60",
+    "to": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "data": "0xa9059cbb00000000000000000000000028c6c06298d514db089934071355e5743bf21d600000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "0x18f8c81",
+   {
+    "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48": {
+     "stateDiff": {
+      "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000014914f61d25e5c567143774b76edbf4d5109a8566"
+     }
+    }
+   }
+  ]
+ },
+ "answer": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+   "code": 3,
+   "message": "execution reverted: Pausable: paused",
+   "data": "0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000105061757361626c653a2070617573656400000000000000000000000000000000"
+  }
+ }
+}

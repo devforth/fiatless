@@ -121,6 +121,9 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
+	if err := c.seed().refusal(c.cfg.Mode); err != nil {
+		return false, err
+	}
 	c.deps = d
 
 	// Before the dial: the client sends the API key on every call, so an insecure channel leaks it at once.

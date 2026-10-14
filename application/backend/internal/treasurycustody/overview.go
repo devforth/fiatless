@@ -62,18 +62,26 @@ type Funding struct {
 	LastCount    *LastCount `json:"last_count"`
 }
 
+// Why the asset pays nothing while its treasury_transfer_refusals row stands, and since when: TokenRefusesTreasury
+// also holds a token's sweeps, NodeRefusesTransfer is the node's dry run of a payout.
+type TransferRefusal struct {
+	Code  string    `json:"code"`
+	Since time.Time `json:"since"`
+}
+
 type AssetOverview struct {
-	AssetID          uuid.UUID `json:"asset_id"`
-	Symbol           string    `json:"symbol"`
-	Decimals         *int      `json:"decimals"`
-	Custody          *Custody  `json:"custody"`
-	Counted          *string   `json:"counted"`
-	Gap              *string   `json:"gap"`
-	GapState         string    `json:"gap_state"`
-	NotSettledReason *string   `json:"not_settled_reason"`
-	Ledger           Ledger    `json:"ledger"`
-	Payable          string    `json:"payable"`
-	Funding          Funding   `json:"funding"`
+	AssetID          uuid.UUID        `json:"asset_id"`
+	Symbol           string           `json:"symbol"`
+	Decimals         *int             `json:"decimals"`
+	Custody          *Custody         `json:"custody"`
+	Counted          *string          `json:"counted"`
+	Gap              *string          `json:"gap"`
+	GapState         string           `json:"gap_state"`
+	NotSettledReason *string          `json:"not_settled_reason"`
+	Ledger           Ledger           `json:"ledger"`
+	Payable          string           `json:"payable"`
+	TransferRefusal  *TransferRefusal `json:"transfer_refusal"`
+	Funding          Funding          `json:"funding"`
 }
 
 type NetworkOverview struct {
@@ -113,11 +121,12 @@ type overviewRow struct {
 	LastBy           *string    `gorm:"column:last_by"`
 	LastAmount       *string    `gorm:"column:last_amount"`
 	// The payout gates' inputs.
-	LedgerAvailable string  `gorm:"column:ledger_available"`
-	Held            string  `gorm:"column:held"`
-	GateTreasury    *string `gorm:"column:gate_treasury"`
-	Refused         bool    `gorm:"column:refused"`
-	Unlimited       bool    `gorm:"column:unlimited"`
+	LedgerAvailable string     `gorm:"column:ledger_available"`
+	Held            string     `gorm:"column:held"`
+	GateTreasury    *string    `gorm:"column:gate_treasury"`
+	RefusedAt       *time.Time `gorm:"column:refused_at"`
+	Token           bool       `gorm:"column:token"`
+	Unlimited       bool       `gorm:"column:unlimited"`
 }
 
 // An asset is listed once it is active, read, or on the ledger. Deposits sum our other addresses' recorded
@@ -194,8 +203,9 @@ var overviewSQL = `
 	                custody.treasury_balance + ` + takenAbove("custody.position") + `
 	        END)::text AS gate_treasury,
 	       -- The node refused this asset's last payout, or a token the treasury's own transfer: it sends nothing.
-	       EXISTS (SELECT 1 FROM treasury_transfer_refusals AS refusal
-	                WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused,
+	       (SELECT refusal.refused_at FROM treasury_transfer_refusals AS refusal
+	         WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused_at,
+	       asset.standard IN ('evm_erc20', 'tron_trc20') AS token,
 	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited
 	  FROM wallet_meta AS meta
 	  JOIN blockchains AS chain ON chain.id = meta.blockchain_id
@@ -310,6 +320,13 @@ func assetOverview(row overviewRow) (AssetOverview, error) {
 			Position: *row.LastPosition, At: *row.LastAt, By: *row.LastBy, Amount: trimmed(*row.LastAmount),
 		}
 	}
+	// An ERC-20's or TRC-20's row is its refusal of the treasury; any other asset's is its node's dry run.
+	if row.RefusedAt != nil {
+		asset.TransferRefusal = &TransferRefusal{Code: NodeRefusesTransfer, Since: *row.RefusedAt}
+		if row.Token {
+			asset.TransferRefusal.Code = TokenRefusesTreasury
+		}
+	}
 	if row.Position == nil || row.TreasuryBalance == nil || row.ReadAt == nil || row.Source == nil {
 		return asset, nil
 	}
@@ -370,7 +387,7 @@ func payableFor(row, native overviewRow, ceiling PayoutCeiling, coins []int64) (
 		Namespace: row.Namespace, Payable: row.Payable, Native: row.Native, Ceiling: &ceiling,
 		Unlimited: row.Unlimited, Coins: coins,
 	}
-	if native.NativeDecimals == nil || row.Refused {
+	if native.NativeDecimals == nil || row.RefusedAt != nil {
 		return decimal.Zero, nil
 	}
 	in.NativeDecimals = *native.NativeDecimals

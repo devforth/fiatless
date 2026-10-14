@@ -681,9 +681,13 @@ func runSetSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	if err != nil {
 		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
 	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
+		return err
+	}
 	policy, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: *minimum, RetainAmount: *retain,
-		Operator: *operator, Reason: *reason,
+		Operator: who, Reason: *reason,
 	}, SweepPolicyRules)
 	if errors.Is(err, ErrAssetNotActive) {
 		return fmt.Errorf("%w — run enable-asset first", err)
@@ -714,8 +718,12 @@ func runRemoveSweepPolicy(ctx context.Context, db *gorm.DB, output io.Writer, ar
 	if err != nil {
 		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
 	}
+	who, err := terminalOperator(*operator)
+	if err != nil {
+		return err
+	}
 	auditID, err := RemoveSweepPolicy(ctx, db, RemoveSweepPolicyRequest{
-		ChainAssetID: assetID, Operator: *operator, Reason: *reason,
+		ChainAssetID: assetID, Operator: who, Reason: *reason,
 	})
 	if err != nil {
 		return err

@@ -2,11 +2,13 @@ package chains
 
 import (
 	"context"
+	"encoding/hex"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	bip39 "github.com/tyler-smith/go-bip39"
 	"gorm.io/gorm"
 
 	evmprovisioning "fiatless/internal/chainsync/evm/provisioning"
@@ -16,6 +18,16 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 )
+
+// From fixed entropy, so it is on no public list: mainnet refuses every published test phrase.
+var mainnetTestMnemonic = func() string {
+	entropy, _ := hex.DecodeString("97525d6fffc11dd451a0bc0f49c0a214")
+	phrase, err := bip39.NewMnemonic(entropy)
+	if err != nil {
+		panic(err)
+	}
+	return phrase
+}()
 
 // The pilot's payout and sweep lanes compose on mainnet, against nodes that answer mainnet identities.
 func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
@@ -31,7 +43,7 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 		}
 
 		chain := loadEVMChain(t, runtimeRoleDB(t, owner), evmCompositionNodeFor(t, 1), map[string]string{
-			"BSC_WALLET_MNEMONIC":             dynamicTestMnemonic,
+			"BSC_WALLET_MNEMONIC":             mainnetTestMnemonic,
 			"BSC_NODE_URL":                    evmCompositionNodeFor(t, 56),
 			"BSC_RPS":                         "50",
 			"EVM_CANONICAL_TERMINAL_VERIFIER": "node_state",

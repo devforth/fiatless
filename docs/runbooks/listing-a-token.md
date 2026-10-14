@@ -47,10 +47,23 @@ contracts answered `name()`, `symbol()` and `decimals()` on 2026-10-13:
 To check a row yourself, ask the token: `eth_call` of `0x313ce567` on the
 contract (EVM), or TronGrid's `wallet/triggerconstantcontract` with
 `function_selector` `decimals()` (Tron). Tether can blacklist an address or
-pause its USDT on Tron and Ethereum, and Circle its Ethereum USDC; a sweep or
-payout the token refuses is named `token_refuses_the_transfer` or
-`token_refuses_the_treasury` (see `lane-backlog-alerts.md`). The two BSC tokens
-have neither control today.
+pause its USDT on Tron and Ethereum, and Circle its Ethereum USDC. A payout the
+token refuses is named `token_refuses_the_transfer` or
+`token_refuses_the_treasury`, and a sweep from a deposit address it refuses
+`token_refuses_the_transfer`. While it refuses the treasury's own transfer, as
+under a pause or a blacklisted treasury, its sweeps wait, uncharged, and resume
+by themselves once it accepts that transfer again (see `lane-backlog-alerts.md`,
+**DepositsNotSwept**). The two BSC tokens have neither control today.
+
+BSC USDC is an upgradeable proxy (EIP-1967), so a blacklist or a pause can
+arrive with an upgrade. `eth_getStorageAt` of slot
+`0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc` on the
+contract answers its implementation, `0xba5fe23f8a3a24bed3236f05f2fcf35fd0bf0b5c`
+on 2026-10-13; a different address means it was upgraded. Re-check its controls
+after any upgrade: `eth_call` of `paused()` (`0x5c975abb`) and of
+`isBlacklisted(address)` (`0xfe575a87`, any address) both revert today, and an
+answer means the token can now refuse a transfer as Ethereum USDC can, named or
+held as above.
 
 ## 1. Admit
 
@@ -301,8 +314,9 @@ asset's policy.
 Mainnet mounts no sweep route, so set and remove policies there from the CLI,
 in the `api` container as for `admit-asset` (a mainnet command reads the
 server's environment and does not run without `WEBHOOK_SIGNING_KEY`).
-It runs the console door's checks and records the same `audit_events` row,
-naming you and your reason:
+It runs the console door's checks, a reason of 1 to 200 printable characters
+included, and records the same `audit_events` row, naming you as `cli:<you>`
+and your reason:
 
 ```bash
 fiatless set-sweep-policy -asset <chain-asset-uuid> -minimum <amount> -retain 0 \

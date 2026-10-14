@@ -1,6 +1,11 @@
 package runtimeconfig
 
 import (
+	"bytes"
+	"fmt"
+	"log"
+	"log/slog"
+	"os"
 	"strings"
 	"testing"
 )
@@ -36,7 +41,7 @@ func TestDynamicProfileCatalogResolvesOnlyDeploymentOwnedSelection(t *testing.T)
 }
 
 func TestDynamicNodeProfilesRequireHTTPAndHTTPSOnly(t *testing.T) {
-	t.Setenv("NODE_SIGNER", "test test test test test test test test test test test junk")
+	t.Setenv("NODE_SIGNER_MNEMONIC", "test test test test test test test test test test test junk")
 	t.Setenv("NODE_INDEXER_KEY", "secret")
 	for _, test := range []struct {
 		name        string
@@ -50,7 +55,7 @@ func TestDynamicNodeProfilesRequireHTTPAndHTTPSOnly(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("NODE_RPC", test.rpcURL)
 			catalog, err := ParseDynamicProfileCatalog(
-				`[{"id":"signer","environment":"`+test.environment+`","mnemonic_env":"NODE_SIGNER"}]`,
+				`[{"id":"signer","environment":"`+test.environment+`","mnemonic_env":"NODE_SIGNER_MNEMONIC"}]`,
 				`[{"id":"node","environment":"`+test.environment+`","chain_id":137,"provider":"approved-rpc","rpc_url_env":"NODE_RPC","rps":10}]`,
 				`[{"id":"indexer","environment":"`+test.environment+`","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"NODE_INDEXER_KEY","rps":2}]`,
 				false,
@@ -88,11 +93,11 @@ func TestDynamicProfileCatalogPropagatesPrivateEndpointApproval(t *testing.T) {
 }
 
 func TestDynamicProfileCatalogRejectsCrossEnvironmentAndChainSelection(t *testing.T) {
-	t.Setenv("MAINNET_SIGNER", "test test test test test test test test test test test junk")
+	t.Setenv("MAINNET_SIGNER_MNEMONIC", "test test test test test test test test test test test junk")
 	t.Setenv("MAINNET_RPC", "https://rpc.example.com")
 	t.Setenv("MAINNET_INDEXER_KEY", "secret")
 	catalog, err := ParseDynamicProfileCatalog(
-		`[{"id":"main-signer","environment":"mainnet","mnemonic_env":"MAINNET_SIGNER"}]`,
+		`[{"id":"main-signer","environment":"mainnet","mnemonic_env":"MAINNET_SIGNER_MNEMONIC"}]`,
 		`[{"id":"main-node","environment":"mainnet","chain_id":137,"provider":"approved-rpc","rpc_url_env":"MAINNET_RPC","rps":10}]`,
 		`[{"id":"main-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"MAINNET_INDEXER_KEY","rps":2}]`,
 		false,
@@ -113,6 +118,42 @@ func TestDynamicProfileCatalogRejectsCrossEnvironmentAndChainSelection(t *testin
 				t.Fatal("incompatible profile selection was accepted")
 			}
 		})
+	}
+}
+
+// The release contract finds a seed by its variable's suffix; testnet only warns.
+func TestAMainnetSignerProfileNamesItsSeedVariablesAsSecrets(t *testing.T) {
+	var logged bytes.Buffer
+	previous, flags := slog.Default(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	// SetDefault also routes the log package into the buffer; put both back.
+	t.Cleanup(func() { slog.SetDefault(previous); log.SetOutput(os.Stderr); log.SetFlags(flags) })
+	for _, tc := range []struct{ environment, mnemonicEnv, passphraseEnv, want string }{
+		{"mainnet", "POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_PASSPHRASE", ""},
+		{"mainnet", "POLYGON_WALLET_MNEMONIC", "", ""},
+		{"mainnet", "POLYGON_SEED_WORDS", "", `EVM dynamic signer profile "signer": mnemonic_env ` +
+			`POLYGON_SEED_WORDS must end in _MNEMONIC, so the release contract treats it as a secret; rename the ` +
+			`variable and set mnemonic_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
+		{"mainnet", "POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_WORDS", `EVM dynamic signer profile "signer": ` +
+			`passphrase_env POLYGON_WALLET_WORDS must end in _PASSPHRASE, so the release contract treats it as a ` +
+			`secret; rename the variable and set passphrase_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
+		{"testnet", "POLYGON_SEED_WORDS", "POLYGON_WALLET_WORDS", ""},
+	} {
+		logged.Reset()
+		signer := fmt.Sprintf(`[{"id":"signer","environment":%q,"mnemonic_env":%q,"passphrase_env":%q}]`,
+			tc.environment, tc.mnemonicEnv, tc.passphraseEnv)
+		if tc.passphraseEnv == "" {
+			signer = fmt.Sprintf(`[{"id":"signer","environment":%q,"mnemonic_env":%q}]`, tc.environment, tc.mnemonicEnv)
+		}
+		_, err := ParseDynamicProfileCatalog(signer, "", "", false)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
+			t.Fatalf("%s %s/%s: parse error = %v, want %q", tc.environment, tc.mnemonicEnv, tc.passphraseEnv, err, tc.want)
+		}
+		warnings := strings.Count(logged.String(), "level=WARN")
+		if tc.environment == "testnet" && (warnings != 2 || !strings.Contains(logged.String(), "POLYGON_SEED_WORDS") ||
+			!strings.Contains(logged.String(), "POLYGON_WALLET_WORDS")) || tc.environment == "mainnet" && warnings != 0 {
+			t.Fatalf("%s %s/%s: logged %q", tc.environment, tc.mnemonicEnv, tc.passphraseEnv, logged.String())
+		}
 	}
 }
 

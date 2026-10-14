@@ -13,6 +13,7 @@
 #   PC6  migration is a job, rollback is a job, and images arrive as digest inputs
 #   PC7  the restore contract exists and is wired to something that runs it
 #   PC8  the rollback job renders an argv golang-migrate's down subcommand can parse
+#   PC9  the rendered composition passes every value through a required input
 #
 # It reads files. It opens no network connection, needs no credential, starts
 # no container and touches no deployment. Everything it inspects is in this
@@ -83,6 +84,59 @@ BANNED_LITERALS=(
     'a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s'
     '207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d'
     'CHANGE_ME'
+)
+
+# Public test seed phrases: anyone can derive their keys, and bots drain their addresses. Matched in any
+# case and spacing; pkg/utils/bip32.go lists the same phrases in the same order.
+PUBLIC_PHRASES=(
+    # BIP39's English test vectors (trezor/python-mnemonic and go-bip39 v1.1.0):
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+    'legal winner thank year wave sausage worth useful legal winner thank yellow'
+    'letter advice cage absurd amount doctor acoustic avoid letter advice cage above'
+    'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong'
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon agent'
+    'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal will'
+    'letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter always'
+    'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo when'
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art'
+    'legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title'
+    'letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless'
+    'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote'
+    'ozone drill grab fiber curtain grace pudding thank cruise elder eight picnic'
+    'gravity machine north sort system female filter attitude volume fold club stay feature office ecology stable narrow fog'
+    'hamster diagram private dutch cause delay private meat slide toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict delay length'
+    'scheme spot photo card baby mountain device kick cradle pact join borrow'
+    'horn tenant knee talent sponsor spell gate clip pulse soap slush warm silver nephew swap uncle crack brave'
+    'panda eyebrow bullet gorilla call smoke muffin taste mesh discover soft ostrich alcohol speed nation flash devote level hobby quick inner drive ghost inside'
+    'cat swing flag economy stadium alone churn speed unique patch report train'
+    'light rule cinnamon wrap drastic word pride squirrel upgrade then income fatal apart sustain crack supply proud access'
+    'all hour make first leader extend hole alien behind guard gospel lava path output census museum junior mass reopen famous sing advance salt reform'
+    'vessel ladder alter error federal sibling chat ability sun glass valve picture'
+    'scissors invite lock maple supreme raw rapid void congress muscle digital elegant little brisk hair mango congress clump'
+    'void come effort suffer camp survey warrior heavy shoot primary clutch crush open amazing screen patrol group space point ten exist slush involve unfold'
+    'jelly better achieve collect unaware mountain thought cargo oxygen act hood bridge'
+    'renew stay biology evidence goat welcome casual join adapt armor shuffle fault little machine walk stumble urge swap'
+    'dignity pass list indicate nasty swamp pool script soccer toe leaf photo multiply desk host tomato cradle drill spread actor shine dismiss champion exotic'
+    'afford alter spike radar gate glance object seek swamp infant panel yellow'
+    'indicate race push merry suffer human cruise dwarf pole review arch keep canvas theme poem divorce alter left'
+    'clutch control vehicle tonight unusual clog visa ice plunge glimpse recipe series open hour vintage deposit universe tip job dress radar refuse motion taste'
+    'turtle front uncle idea crush write shrug there lottery flower risk shell'
+    'kiss carry display unusual confirm curtain upgrade antique rotate hello void custom frequent obey nut hole price segment'
+    'exile ask congress lamp submit jacket era scheme attend cousin alcohol catch course end lucky hurt sentence oven short ball bird grab wing top'
+    'board flee heavy tunnel powder denial science ski answer betray cargo cat'
+    'board blade invite damage undo sun mimic interest slam gaze truly inherit resist great inject rocket museum chief'
+    'beyond stage sleep clip because twist token leaf atom beauty genius food business side grid unable middle armed observe pair crouch tonight away coconut'
+    # Development-tool defaults: Hardhat, Foundry and Anvil; Truffle; Ganache --deterministic.
+    'test test test test test test test test test test test junk'
+    'candy maple cake sugar pudding cream honey rich smooth crumble sweet treat'
+    'myth like bonus scare over problem client lizard pioneer submit female collect'
+    # Widely copied examples: the Solana cookbook, ethereum.org's ethers.js page, wallet-core's tests,
+    # bitcoin_flutter's README and wallet-core's samples.
+    'pill tomorrow foster begin walnut borrow virtual kick shift mutual shoe scatter'
+    'announce room limb pattern dry unit scale effort smooth jazz weasel alcohol'
+    'shoot island position soft burden budget tooth cruel issue economy destroy above'
+    'praise you muffin lion enable neck grocery crumble super myself license ghost'
+    'ripple scissors kick mammal hire column oak again sun offer wealth tomorrow wagon turn fatal'
 )
 
 FAILURES=0
@@ -217,8 +271,31 @@ check_credential_containment() {
     # This script is excluded because it is where the banned list itself lives.
     hits=$(grep -RIn --exclude="$(basename "$SELF")" -F "${patterns[@]}" "${surfaces[@]}" 2>/dev/null)
     if [[ -n $hits ]]; then
-        fail PC3 "a demo/testnet credential appears on the production surface:
+        fail PC3 "a demo/testnet credential appears on the production surface. Remove it:
 $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
+    fi
+
+    # In any case and spacing, across lines too: a wallet reads every such spelling as the same seed.
+    local spelled
+    spelled=$(grep -RIlZ --exclude="$(basename "$SELF")" '' "${surfaces[@]}" 2>/dev/null |
+        xargs -0 -r awk -v phrases="$(printf '%s\n' "${PUBLIC_PHRASES[@]}")" '
+            BEGIN {
+                n = split(phrases, phrase, "\n")
+                for (i = 1; i <= n; i++) if (length(phrase[i]) > width) width = length(phrase[i])
+            }
+            FNR == 1 { tail = "" }
+            FILENAME in found { next }
+            {
+                text = tail " " tolower($0)
+                gsub(/[[:space:]]+/, " ", text)
+                for (i = 1; i <= n; i++) if (index(text, phrase[i])) { found[FILENAME] = 1; print FILENAME; next }
+                tail = substr(text, length(text) - width + 1)
+            }')
+    if [[ -n $spelled ]]; then
+        fail PC3 "a public test seed phrase appears on the production surface, in some case and spacing.
+     Remove it: a production seed is generated fresh and offline, and reaches the api only through
+     its operator-rendered env_file:
+$(printf '%s\n' "$spelled" | sed "s|^$ROOT/||" | sed 's/^/     /')"
     fi
 
     if require_file PC3 "$LOCAL_COMPOSE"; then
@@ -278,16 +355,84 @@ check_secret_interfaces() {
     if [[ -n $defaulted ]]; then
         fail PC4 "the production composition carries an inline default; a default is how a test
      value reaches production:
-$(printf '%s\n' "$defaulted" | sed 's/^/     /')"
+$(printf '%s\n' "$defaulted" | cut -d: -f1 | sed 's/^/     line /')"
     fi
 
     local literal_secret
     # No prefix is required before the secret-shaped name: a bare `DATABASE_URL:`
-    # is exactly the key this must catch.
-    literal_secret=$(grep -nE "^[[:space:]]*[A-Za-z0-9_]*$SECRET_KEY_NAME_RE[[:space:]]*[:=][[:space:]]*[^\$[:space:]]" <<<"$body")
+    # is exactly the key this must catch; `- KEY=value` and a quoted key also assign.
+    literal_secret=$(grep -nE "^[[:space:]]*(-[[:space:]]+)?[\"']?[A-Za-z0-9_]*$SECRET_KEY_NAME_RE[\"']?[[:space:]]*[:=][[:space:]]*[^\$[:space:]]" <<<"$body")
     if [[ -n $literal_secret ]]; then
-        fail PC4 "the production composition assigns a secret-shaped key a literal value:
-$(printf '%s\n' "$literal_secret" | sed 's/^/     /')"
+        fail PC4 "the production composition assigns a secret-shaped key a literal value. Supply it
+     through the operator-rendered env_file instead:
+$(printf '%s\n' "$literal_secret" | cut -d: -f1 | sed 's/^/     line /')"
+    fi
+
+    # One spelling, as for ports: a literal path lets a file in this repository supply secrets.
+    local env_files
+    env_files=$(awk -v quotes="\"'" '
+        function check(entry) {
+            if (index(quotes, substr(entry, 1, 1)) > 0) entry = substr(entry, 2, length(entry) - 2)
+            if (entry !~ /^\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\}$/) printf "%d: %s\n", NR, $0
+        }
+        /^[[:space:]]*env_file:/ {
+            value = $0
+            sub(/^[[:space:]]*env_file:[[:space:]]*/, "", value)
+            sub(/[[:space:]]+$/, "", value)
+            if (value != "") check(value); else infiles = 1
+            next
+        }
+        infiles && /^[[:space:]]*-/ {
+            entry = $0
+            sub(/^[[:space:]]*-[[:space:]]*/, "", entry)
+            sub(/[[:space:]]+$/, "", entry)
+            check(entry)
+            next
+        }
+        infiles && NF > 0 { infiles = 0 }
+    ' <<<"$body")
+    if [[ -n $env_files ]]; then
+        fail PC4 "the production composition reads an env_file that is not a required input. Name the
+     operator-rendered file as \`- \${VAR:?message}\`, declared in the reference's section A:
+$(printf '%s\n' "$env_files" | sed 's/^/     /')"
+    fi
+
+    # On disk, tracked or not: a rendered secret file inside the checkout is one commit from the repository.
+    local stray
+    stray=$(find "$PROD_DIR" -mindepth 1 ! -path "$PROD_COMPOSE" ! -path "$FIXTURE_ENV" ! -path "$PROD_ENV" |
+        sed "s|^$ROOT/||" | sort)
+    if [[ -n $stray ]]; then
+        fail PC4 "the production directory holds something besides compose.yml, fixture.env and
+     production.env.reference. Settings and secrets are rendered by the operator's secret manager
+     outside this repository (FIATLESS_API_ENV_FILE, FIATLESS_ADMIN_ENV_FILE); delete or move:
+$(printf '%s\n' "$stray" | sed 's/^/     /')"
+    fi
+
+    # Any instruction, ONBUILD and heredocs included: ENV and ARG persist in the image or its history, and a
+    # RUN writes into a layer. Continuations join as Docker joins them.
+    local baked_secret
+    if [[ -f $DOCKERFILE ]]; then
+        baked_secret=$(awk -v secret="[^A-Za-z0-9_][A-Za-z0-9_]*$SECRET_KEY_NAME_RE[^A-Za-z0-9_]" '
+            /^[[:space:]]*#/ { next }
+            {
+                if (pending == "") start = NR
+                line = pending $0
+                pending = ""
+            }
+            line ~ /\\[[:space:]]*$/ { sub(/\\[[:space:]]*$/, "", line); pending = line; next }
+            (" " line " ") ~ secret { print "line " start }
+        ' "$DOCKERFILE")
+    fi
+    if [[ -n $baked_secret ]]; then
+        fail PC4 "the Dockerfile names a secret-shaped variable outside a comment, so the image or its build
+     history carries it to everyone who pulls it. Remove it; each service reads its secrets at run
+     time from its operator-rendered env_file:
+$(printf '%s\n' "$baked_secret" | sed 's/^/     /')"
+    fi
+    # A different escape character would hide a continuation from the join above.
+    if [[ -f $DOCKERFILE ]] && grep -qiE '^[[:space:]]*#[[:space:]]*escape[[:space:]]*=' "$DOCKERFILE"; then
+        fail PC4 "the Dockerfile sets an escape parser directive. Remove it: this contract reads the
+     Dockerfile with the default backslash escape"
     fi
 
     # Mainnet startup refuses to run without these, so the interface must ask for them.
@@ -451,7 +596,7 @@ check_deploy_contract() {
         fail PC6 "the production composition uses an input that is not required. Every \${VAR}
      must use the \${VAR:?message} form so a missing value fails the render instead of
      resolving to nothing:
-$(printf '%s\n' "$unrequired" | sed 's/^/     /')"
+$(printf '%s\n' "$unrequired" | cut -c3- | grep -oE '^[A-Za-z_][A-Za-z0-9_]*' | sort -u | sed 's/^/     /')"
     fi
 
     local declared used name
@@ -503,9 +648,9 @@ check_restore_contract() {
 # argv only exists after ${...} interpolation runs. Reading the YAML text is
 # not enough to see this: 'down', '-limit', '1' is a perfectly well-formed
 # three-item list, and golang-migrate v4.19.1's down subcommand only rejects
-# -limit once it tries to parse that argv. So this is the one check in this
-# file that shells out, to the same `docker compose ... config` an operator's
-# own rollback command resolves through.
+# -limit once it tries to parse that argv. So this check shells out, to the
+# same `docker compose ... config` an operator's own rollback command resolves
+# through.
 check_rollback_argv() {
     local entered=$FAILURES
     require_file PC8 "$PROD_COMPOSE" || return
@@ -553,6 +698,55 @@ $(printf '%s\n' "$rendered" | sed 's/^/     /')"
     note PC8 "the rendered rollback argv is exactly [-path=..., -database=..., down, <positive integer>]" "$entered"
 }
 
+# ---------------------------------------------------------------------------
+# PC9 — the composition as docker compose reads it carries no value
+# ---------------------------------------------------------------------------
+# YAML spells an entry in shapes PC4's line checks never see: a value on the next line, a flow map or
+# sequence, an explicit key, a merged anchor. The rendered model has one shape for all of them. Every
+# profile is on, paths stay as written, and no value is printed.
+check_rendered_secrets() {
+    local entered=$FAILURES
+    require_file PC9 "$PROD_COMPOSE" || return
+
+    local rendered found
+    if ! rendered=$(docker compose -f "$PROD_COMPOSE" --profile '*' config --no-interpolate \
+        --no-path-resolution --format json 2>/dev/null); then
+        fail PC9 "docker compose cannot render ${PROD_COMPOSE#"$ROOT"/}, so the values it passes cannot
+     be checked. See why: docker compose -f compose.yml --profile '*' config --no-interpolate"
+        return
+    fi
+    if ! found=$(printf '%s' "$rendered" | jq -r --arg names "$SECRET_KEY_NAME_RE" '
+        def required: type == "string" and test("^\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$");
+        def named: if test("^[A-Za-z_][A-Za-z0-9_]*$") then . else "(a key that is not a variable name)" end;
+        (.services // {} | to_entries[] | .key as $service | .value as $spec |
+            (($spec.environment // {}) |
+                if type == "array" then .[] | tostring | split("=") |
+                    {key: .[0], value: (if length > 1 then .[1:] | join("=") else null end)}
+                else to_entries[] end |
+                select(.value | required | not) | "services.\($service).environment.\(.key | named)"),
+            (($spec.env_file // []) | if type == "array" then .[] else . end |
+                if type == "object" then .path else . end |
+                select(required | not) | "services.\($service).env_file"),
+            (("entrypoint", "command") as $field | ($spec[$field] // []) | if type == "array" then .[] else . end |
+                tostring | gsub("\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}"; "") |
+                select(" \(.) " | test("[^A-Za-z0-9_][A-Za-z0-9_]*" + $names + "[^A-Za-z0-9_]")) |
+                "services.\($service).\($field)")),
+        (("configs", "secrets") as $top | (.[$top] // {}) | to_entries[] |
+            select(.value.content != null) | "\($top).\(.key)")'); then
+        fail PC9 "the rendered composition is not the JSON this check reads"
+        return
+    fi
+    if [[ -n $found ]]; then
+        fail PC9 "the production composition passes a value where only a required input belongs. Every
+     environment value and env_file path is exactly one \${VAR:?message}, no entrypoint or command
+     names a secret-shaped variable, and no config or secret carries inline content. Supply the value
+     through the operator-rendered env_file instead:
+$(printf '%s\n' "$found" | sed 's/^/     /')"
+    fi
+
+    note PC9 "every service takes its values through required inputs, as docker compose renders them" "$entered"
+}
+
 run_checks() {
     check_migration_manifest
     check_image_hardening
@@ -562,6 +756,7 @@ run_checks() {
     check_deploy_contract
     check_restore_contract
     check_rollback_argv
+    check_rendered_secrets
 
     if [[ $FAILURES -gt 0 ]]; then
         printf '\n%d production contract check(s) failed.\n' "$FAILURES" >&2
@@ -615,11 +810,31 @@ self_test() {
         "PC3|the local test API key reaches the production reference|grep -q '^API_AUTH_KEYS_JSON=\$' application/deploy/production/production.env.reference && sed -i 's|^API_AUTH_KEYS_JSON=\$|API_AUTH_KEYS_JSON=207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d|' application/deploy/production/production.env.reference"
         "PC3|an override promotes the demo stack to mainnet|grep -q '^    environment:\$' application/deploy/local/nile.override.yml && sed -i '0,/^    environment:\$/s//    environment:\n      MODE: mainnet/' application/deploy/local/nile.override.yml"
         "PC3|the image build context stops excluding the demo stack|grep -qx 'application/deploy/local' application/deploy/Dockerfile.dockerignore && sed -i '/^application\/deploy\/local\$/d' application/deploy/Dockerfile.dockerignore"
+        "PC3|a public test seed phrase reaches a production artifact|test -f application/deploy/Dockerfile && printf '# test test test test test test test test test test test junk\n' >> application/deploy/Dockerfile"
+        "PC3|a public test seed phrase is spelled with a double space|test -f docs/runbooks/production-deploy-and-rollback.md && printf 'ETHEREUM_WALLET_MNEMONIC=test  test test test test test test test test test test junk\n' >> docs/runbooks/production-deploy-and-rollback.md"
+        "PC3|a public test seed phrase is written one word per line|test -f docs/runbooks/production-deploy-and-rollback.md && printf '%s\n' test test test test test test test test test test test junk >> docs/runbooks/production-deploy-and-rollback.md"
+        "PC3|a public test seed phrase is in capitals|test -f application/deploy/production/production.env.reference && printf '# TEST TEST TEST TEST TEST TEST TEST TEST TEST TEST TEST JUNK\n' >> application/deploy/production/production.env.reference"
         "PC4|a secret gains a value in the operator interface|sed -i 's/^ADMINFORTH_SECRET=$/ADMINFORTH_SECRET=hunter2/' application/deploy/production/production.env.reference"
-        "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-8080}|' application/deploy/production/compose.yml"
+        "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-hunter2}|' application/deploy/production/compose.yml"
         "PC4|a credential is hardcoded into the production composition|sed -i 's|^    restart: unless-stopped\$|    environment:\n      ADMINFORTH_SECRET: hunter2\n      DATABASE_URL: postgres://u:p@prod-db/fiatless\n    restart: unless-stopped|' application/deploy/production/compose.yml"
         "PC4|the operator interface stops asking for the webhook signing key|grep -q '^WEBHOOK_SIGNING_KEY=\$' application/deploy/production/production.env.reference && sed -i '/^WEBHOOK_SIGNING_KEY=\$/d' application/deploy/production/production.env.reference"
         "PC4|a fixture image reference is replaced by a real-looking one|sed -i 's|^FIATLESS_API_IMAGE=.*|FIATLESS_API_IMAGE=ghcr.io/acme/api@sha256:0000000000000000000000000000000000000000000000000000000000000000|' application/deploy/production/fixture.env"
+        "PC4|a secret is a literal compose list item|sed -i '0,/^    restart: unless-stopped\$/s//    environment:\n      - ETHEREUM_WALLET_MNEMONIC=hunter2\n    restart: unless-stopped/' application/deploy/production/compose.yml"
+        "PC4|a secret is a quoted literal compose list item|sed -i '0,/^    restart: unless-stopped\$/s//    environment:\n      - \"TRON_WALLET_MNEMONIC=hunter2\"\n    restart: unless-stopped/' application/deploy/production/compose.yml"
+        "PC4|a secret is a literal under a quoted compose key|sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      \"BSC_WALLET_MNEMONIC\": hunter2\n&|' application/deploy/production/compose.yml"
+        "PC4|the api image bakes a secret into an ENV|sed -i 's/^USER fiatless\$/ENV ETHEREUM_WALLET_MNEMONIC=hunter2\n&/' application/deploy/Dockerfile"
+        "PC4|a builder stage takes a secret as an ARG|sed -i 's/^ENV CI=true\$/ARG TRON_WALLET_PASSPHRASE\n&/' application/deploy/Dockerfile"
+        "PC4|a secret hides on an ENV continuation line|sed -i 's/^ENV NODE_ENV=production\$/& \\\\\n    BSC_WALLET_MNEMONIC=hunter2/' application/deploy/Dockerfile"
+        "PC4|a secret's name is split across a continuation|grep -q '^ENV NODE_ENV=production\$' application/deploy/Dockerfile && sed -i 's/^ENV NODE_ENV=production\$/& \\\\\n    BSC_WALLET_MNEM\\\\\nONIC=hunter2/' application/deploy/Dockerfile"
+        "PC4|a lower-case env instruction bakes a secret|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/env ETHEREUM_WALLET_MNEMONIC=hunter2\n&/' application/deploy/Dockerfile"
+        "PC4|an ONBUILD trigger bakes a secret|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/ONBUILD ENV ETHEREUM_WALLET_MNEMONIC=hunter2\n&/' application/deploy/Dockerfile"
+        "PC4|a RUN writes a secret into a file in the image|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's|^USER fiatless\$|RUN printf \"ETHEREUM_WALLET_MNEMONIC=hunter2\" > /app/seed.env\n&|' application/deploy/Dockerfile"
+        "PC4|the Dockerfile changes its escape character|grep -q '^# syntax=' application/deploy/Dockerfile && sed -i 's|^# syntax=.*|&\n# escape=\`|' application/deploy/Dockerfile"
+        "PC4|the api reads a literal env_file path in the repository|printf 'PORT=8080\n' > application/deploy/api.settings && sed -i 's|^      - \${FIATLESS_API_ENV_FILE:?[^}]*}\$|      - ../api.settings|' application/deploy/production/compose.yml && grep -q '^      - ../api.settings\$' application/deploy/production/compose.yml"
+        "PC4|the api reads a scalar env_file path|printf 'PORT=8080\n' > application/deploy/api.settings && sed -i -z 's|    env_file:\n      - \${FIATLESS_API_ENV_FILE:?[^}]*}\n|    env_file: ../api.settings\n|' application/deploy/production/compose.yml && grep -q '^    env_file: ../api.settings\$' application/deploy/production/compose.yml"
+        "PC4|the api reads a quoted env_file path|printf 'PORT=8080\n' > application/deploy/api.settings && sed -i 's|^      - \${FIATLESS_API_ENV_FILE:?[^}]*}\$|      - \"../api.settings\"|' application/deploy/production/compose.yml && grep -q '^      - \"../api.settings\"\$' application/deploy/production/compose.yml"
+        "PC4|an env file is added to the production directory|printf 'ETHEREUM_WALLET_MNEMONIC=hunter2\n' > application/deploy/production/seeds.env"
+        "PC4|a secrets file with no env suffix is added to the production directory|printf 'ETHEREUM_WALLET_MNEMONIC=hunter2\n' > application/deploy/production/api-secrets"
         "PC5|a node endpoint drops to plaintext|sed -i 's|^ETHEREUM_NODE_URL=https://|ETHEREUM_NODE_URL=http://|' application/deploy/production/production.env.reference"
         "PC5|the database TLS mode is weakened|sed -i 's/^DATABASE_SSLMODE=verify-full/DATABASE_SSLMODE=require/' application/deploy/production/production.env.reference"
         "PC5|Tron falls back to plaintext gRPC|sed -i 's/^TRON_NODE_TLS=true/TRON_NODE_TLS=false/' application/deploy/production/production.env.reference"
@@ -633,6 +848,15 @@ self_test() {
         "PC8|the rollback step count is zero|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=0|' application/deploy/production/fixture.env"
         "PC8|the rollback step count is negative|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=-3|' application/deploy/production/fixture.env"
         "PC8|the rollback step count is not an integer|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=abc|' application/deploy/production/fixture.env"
+        "PC9|a secret's value sits on the line after its key|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      ETHEREUM_WALLET_MNEMONIC:\n        hunter2 words\n&|' application/deploy/production/compose.yml"
+        "PC9|a secret is a flow mapping|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    environment: { BSC_WALLET_MNEMONIC: hunter2 }\n&|' application/deploy/production/compose.yml"
+        "PC9|a secret is a flow sequence|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    environment: [ \"ETHEREUM_WALLET_MNEMONIC=hunter2\" ]\n&|' application/deploy/production/compose.yml"
+        "PC9|an environment entry carries a value as its name|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    environment: [ \"hunter2 words\" ]\n&|' application/deploy/production/compose.yml"
+        "PC9|a secret hides behind an explicit key|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      ? ETHEREUM_WALLET_MNEMONIC\n      : hunter2\n&|' application/deploy/production/compose.yml"
+        "PC9|a secret is merged in from an anchor|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-env: \&env { ETHEREUM_WALLET_MNEMONIC: hunter2 }|' -e 's|^      CONSOLE_CSP_REPORT_ONLY:|      <<: *env\n&|' application/deploy/production/compose.yml"
+        "PC9|the api's entrypoint sets a secret|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    entrypoint: [\"/bin/sh\", \"-c\", \"ETHEREUM_WALLET_MNEMONIC=hunter2 exec /app/fiatless\"]\n&|' application/deploy/production/compose.yml"
+        "PC9|an env_file path is merged in from an anchor|printf 'PORT=8080\n' > application/deploy/api.settings && grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^  migrate:\$' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-files: \&files { env_file: ../api.settings }|' -e 's|^  migrate:\$|&\n    <<: *files|' application/deploy/production/compose.yml"
+        "PC9|a config carries inline content|test -f application/deploy/production/compose.yml && printf 'configs:\n  seed:\n    content: hunter2\n' >> application/deploy/production/compose.yml"
     )
 
     local entry
@@ -661,6 +885,10 @@ self_test() {
             bad=$((bad + 1))
         elif ! printf '%s' "$output" | grep -q "FAIL $expected "; then
             printf 'SELF-TEST FAIL: %s -> failed, but not with %s:\n%s\n' "$description" "$expected" "$output" >&2
+            bad=$((bad + 1))
+        elif [[ $output == *hunter2* ]]; then
+            # hunter2 stands in for a real secret wherever a case plants one; a check names where it is, never it.
+            printf 'SELF-TEST FAIL: %s -> the failure prints the planted value\n' "$description" >&2
             bad=$((bad + 1))
         else
             printf 'ok   %s  fails when %s\n' "$expected" "$description"

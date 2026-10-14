@@ -627,7 +627,8 @@ Withdrawals are accepted but not claimed. Customer-visible.
    simulated from the treasury before it is signed (`TriggerConstantContract`),
    and every ERC-20 payout is estimated. A transfer that reverts, as USDT's or
    USDC's blacklist or pause makes it, or asserts, as Ethereum USDT's SafeMath
-   does on a balance it cannot pay (`invalid opcode: INVALID`), fails on its
+   does on a balance it cannot pay (geth answers `invalid opcode: INVALID`,
+   reth and today's public providers `EVM error: InvalidFEOpcode`), fails on its
    first attempt, unsigned and burning no fee. The lane then tries the
    treasury's transfer to itself: if
    that is refused too, the issuer froze the treasury or paused the token, the
@@ -636,11 +637,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    token refused this destination or amount, the payout fails as
    `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
    issuer, then send a new payout: the first one that simulates cleanly clears
-   the row. USDT refuses only its sender, so its sweeps keep moving deposits
-   into a treasury Tether froze, where they freeze too (read on Tron and
-   Ethereum on 2026-10-13): remove the token's sweep policy until the freeze is
-   lifted. USDC refuses a frozen recipient as well, so its sweeps stop by
-   themselves as `token_refuses_the_transfer`. A TRC-20 simulation passes only
+   the row. The sweep lane asks the token the treasury's own transfer as well,
+   before it plans any sweep of it, so the same freeze or pause holds that
+   token's sweeps, uncharged and named, instead of moving deposits into a
+   frozen treasury (USDT refuses only its sender) or spending their attempts
+   (**DepositsNotSwept**, item 8). A TRC-20 simulation passes only
    when the transfer returns true or
    logs the token's Transfer of its amount from the treasury to the destination:
    Tron USDT's transfer returns false when it succeeds, and logs that Transfer.
@@ -1259,13 +1260,14 @@ ends it.
 Fix the cause first: for example `custody_identity_inconsistent` (the wallet row
 no longer matches its deposit address) or `withdrawal_not_admitted_for_signing`
 (the payout's asset is not enabled for withdrawals). A `sweep_item` set aside as
-`token_refuses_the_transfer` holds a deposit the token will not move: its
-issuer froze the address (USDT's `isBlackListed`, USDC's `isBlacklisted` on a
-block explorer). The project's balance still counts that deposit, and payouts
-cannot spend it, so settle it with the issuer and the merchant. When every
-wallet of the token is set aside so and its payouts fail as
-`token_refuses_the_treasury`, the issuer paused the token (`paused()`) or froze
-the treasury. Then press **Retry** beside
+`token_refuses_the_transfer` holds a deposit the token will not move from that
+one address, while the treasury may still send it: the issuer froze the address
+(USDT's `isBlackListed`, Tron USDT's `getBlackListStatus`, USDC's
+`isBlacklisted` on a block explorer). The project's balance still counts that
+deposit, and payouts cannot spend it, so settle it with the issuer and the
+merchant. A pause of the token or a freeze of the treasury sets no wallet
+aside: the token's sweeps wait, uncharged, and "Ready to pay out" reads 0 for
+it (**DepositsNotSwept**, item 8). Then press **Retry** beside
 the item under Needs attention on the console's Home page. The door needs
 `lane_items.return`, records you in the audit trail first, and deletes the
 case; the lane takes the item on its next claim, and five more failures the
@@ -1372,6 +1374,53 @@ Causes, cheapest first:
       AND attention_reason_code IN ('expiry_proof_refused', 'expiry_exit_refused')
     ORDER BY attention_requested_at;
    ```
+8. The newest item is a token's, `queued` and never tried (`attempt_count` 0,
+   no `failure_code`), and the token has a row in `treasury_transfer_refusals`:
+   the token refuses the treasury's own transfer, so all its sweeps wait. Before
+   any of a token's wallets is planned, each reserve pass asks the token for the
+   treasury's transfer of nothing to itself and, only if the token refuses that,
+   of 1 unit, since some tokens (Ethereum's BNB ERC-20) refuse any transfer of
+   nothing: an `eth_call` at the block the plan reads (the confirmation
+   reference) on EVM, `TriggerConstantContract` at the head on Tron. While the
+   token refuses both, none of its wallets is planned, topped up, held for,
+   charged or set aside; the network's native sweeps and its other tokens go
+   on. The log says so once, at WARN: "the token refuses the treasury's own
+   transfer: its sweeps wait, …" with the network, asset, contract and
+   treasury. "Ready to pay out" reads 0 for the token, and Home and the
+   network's page say why beside it: "USDT refuses the treasury's own transfer
+   since …: its sweeps wait and its payouts fail. Settle it with the issuer; …".
+   Its payouts fail as `token_refuses_the_treasury` (**WithdrawalsNotLeavingTheQueue**,
+   item 7). Per pilot token:
+
+   | Token | What refuses the treasury | Its answer |
+   |---|---|---|
+   | Ethereum USDT | Tether's blacklist of the treasury (`isBlackListed`) or `pause()` | `execution reverted`, no reason |
+   | Ethereum USDC | Circle's blacklist of the treasury (`isBlacklisted`) or `pause()` | `execution reverted: Blacklistable: account is blacklisted`, or `…: Pausable: paused` |
+   | Tron USDT | Tether's blacklist (`getBlackListStatus`) or `pause()` | `REVERT opcode executed` |
+   | BSC USDT, BSC USDC | neither control today; BSC USDC is upgradeable, so one can arrive | none |
+
+   Check those controls for the treasury's address on a block explorer and settle
+   it with the issuer. Nothing else is needed: the first pass whose probe passes
+   deletes the row, logs "its sweeps resume" at INFO and plans each waiting
+   wallet, which is swept once. On EVM the hold starts and lifts once the
+   issuer's change is as deep as the plan's block; on Tron at once. A probe the
+   node does not answer, or that times out, changes nothing, and a fresh Tron
+   treasury no transaction has created yet passes. A treasury that holds none
+   of a token refusing any transfer of nothing is held too: send it 1 unit of
+   the token and the next pass lifts the hold. A sweep reserved before the
+   hold began still signs and sends its legs. The deposits stay on the project's
+   ledger meanwhile; if the issuer will not lift it, remove the token's sweep
+   policy (`fiatless remove-sweep-policy`) and settle the deposits with the
+   issuer and the merchants. A payout's own probe, at the head, writes the same
+   row; on EVM a sweep pass lifts it only once the plan's block was made after
+   the row was written and the token accepts the treasury's transfer there.
+
+   ```sql
+   SELECT refusal.blockchain_id, asset.asset_key, refusal.refused_at
+     FROM treasury_transfer_refusals AS refusal
+     JOIN chain_assets AS asset ON asset.id = refusal.chain_asset_id
+    WHERE asset.standard IN ('evm_erc20', 'tron_trc20');
+   ```
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet or finds it below its policy.
@@ -1431,12 +1480,17 @@ simulates cleanly. On Tron the transfer must return true or log the token's
 Transfer of the amount to the treasury (Tron USDT returns false when it
 succeeds, and logs it). On EVM it must return true, or nothing at all from a
 contract (Ethereum USDT returns nothing); a call cannot show a log there, so a
-false is refused. A transfer the token reverts, as it does for an address its
-issuer blacklisted or while the issuer pauses the token (Ethereum USDT reverts
-with no reason, USDC with `Blacklistable: account is blacklisted` or
-`Pausable: paused`, Tron USDT with `REVERT opcode executed`), spends one of
-the item's attempts per try as `token_refuses_the_transfer`, and five in a row
-set the wallet aside under that name (**LaneItemSetAside**). Any other refusal
+false is refused. Before any of a token's wallets is planned, the pass asks the
+token for the treasury's transfer of nothing to itself; a token that refuses it,
+and then 1 unit too, holds all its wallets, uncharged (**DepositsNotSwept**,
+item 8). A transfer the token reverts for one address while the treasury may
+send, as for an address its issuer blacklisted (Ethereum USDT reverts with no
+reason, USDC with
+`Blacklistable: account is blacklisted`, Tron USDT with
+`REVERT opcode executed`), or asserts on a balance the address does not hold
+(`invalid opcode: INVALID`, `EVM error: InvalidFEOpcode`), spends one of the
+item's attempts per try as `token_refuses_the_transfer`, and five in a row set
+the wallet aside under that name (**LaneItemSetAside**). Any other refusal
 spends them as `reservation_failed`. An item out of attempts is skipped
 (`reservation_attempts_exhausted`) and the next session enrols the wallet
 again, unless it was set aside.

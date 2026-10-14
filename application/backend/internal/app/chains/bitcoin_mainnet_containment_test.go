@@ -24,8 +24,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-const bitcoinContainmentMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-
 func TestMainnetBitcoinOutboundContainmentDecision(t *testing.T) {
 	withdrawal := bitcoinConfig{
 		Mode: config.ModeMainnet, Outbound: bitcoinoutbound.TaskConfig{Enabled: true}}
@@ -59,7 +57,11 @@ func requireContainmentRefusal(t *testing.T, err error, setting string) {
 	if !strings.Contains(err.Error(), setting) {
 		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
-	for _, want := range []string{"signet re-acceptance", "BITCOIN_OUTBOUND_ENABLED and BITCOIN_SWEEP_ENABLED"} {
+	for _, want := range []string{
+		"not been accepted on signet since September 2026 (Bitcoin payouts never were)",
+		"BITCOIN_OUTBOUND_ENABLED and BITCOIN_SWEEP_ENABLED",
+		"a release lifts this refusal once that re-acceptance passes",
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal %q does not name %q, its cause and the operator's way out", err, want)
 		}
@@ -215,7 +217,7 @@ func requireNoTask(t *testing.T, names []string, fragment string) {
 func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string) *bitcoinChain {
 	t.Helper()
 	env := map[string]string{
-		"BITCOIN_WALLET_MNEMONIC":   bitcoinContainmentMnemonic,
+		"BITCOIN_WALLET_MNEMONIC":   mainnetTestMnemonic,
 		"BITCOIN_NODE_URL":          nodeURL,
 		"BITCOIN_CANONICAL_ENABLED": "true",
 	}

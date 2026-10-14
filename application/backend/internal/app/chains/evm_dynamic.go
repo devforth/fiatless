@@ -441,6 +441,12 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 	if err != nil {
 		return dynamicEVMRuntime{}, fmt.Errorf("dynamic EVM blockchain %s profile admission failed: %w", blockchain.ID, err)
 	}
+	if err := (seedSetting{
+		setting: resolved.Signer.MnemonicEnv, passphraseSetting: resolved.Signer.PassphraseEnv,
+		mnemonic: resolved.Signer.Mnemonic, passphrase: resolved.Signer.Passphrase,
+	}).refusal(c.cfg.Mode); err != nil {
+		return dynamicEVMRuntime{}, err
+	}
 	// Every EVM lane assumes 18 native decimals; any other value would split money interpretation.
 	if meta.NativeDecimals != 18 {
 		return dynamicEVMRuntime{}, fmt.Errorf("dynamic EVM blockchain %s requires native_decimals=18 in v1", blockchain.ID)

@@ -486,11 +486,20 @@ func TestConsoleSetsThePolicyTheTickReads(t *testing.T) {
 			"no verdict":          `{"reason":"no verdict"}`,
 			"an empty reason":     `{"sweep_enabled":true,"minimum_sweep_amount":"1","reason":"  "}`,
 			"a negative retainer": `{"sweep_enabled":true,"minimum_sweep_amount":"1","retain_amount":"-1","reason":"x"}`,
+			"a reason past 200": `{"sweep_enabled":true,"minimum_sweep_amount":"1","reason":"` +
+				strings.Repeat("r", 201) + `"}`,
+			"a removal's control character": `{"sweep_enabled":false,"reason":"stop\u0007"}`,
+			"a removal's empty reason":      `{"sweep_enabled":false,"reason":""}`,
 		} {
 			status, body := h.do(t, http.MethodPost, assetPath, request)
 			if status != http.StatusBadRequest {
 				t.Fatalf("%s: status = %d, body=%v, want 400", name, status, body)
 			}
+		}
+		var policies int64
+		if err := h.DB.Raw(`SELECT count(*) FROM chain_sweep_policies WHERE chain_asset_id = ?`,
+			h.NativeAsset).Scan(&policies).Error; err != nil || policies != 1 {
+			t.Fatalf("a refused removal took the policy (%d left, %v)", policies, err)
 		}
 		status, body := h.do(t, http.MethodPost, assetPath,
 			`{"sweep_enabled":true,"minimum_sweep_amount":"0.0000001","reason":"dust"}`)

@@ -1,0 +1,24 @@
+{
+ "note": "2026-10-13: Ethereum mainnet USDT transfer(to, 1) by eth_call on PublicNode (reth) at block 26184833 from 0xab5dc4de253f3feb88ec26422bb38cac9f9ba4f8, which holds no USDT: USDT's SafeMath assert as today's reth providers answer it (geth answered -32000 \"invalid opcode: INVALID\").",
+ "request": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "eth_call",
+  "params": [
+   {
+    "from": "0xab5dc4de253f3feb88ec26422bb38cac9f9ba4f8",
+    "to": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+    "data": "0xa9059cbb00000000000000000000000028c6c06298d514db089934071355e5743bf21d600000000000000000000000000000000000000000000000000000000000000001"
+   },
+   "0x18f8c81"
+  ]
+ },
+ "answer": {
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+   "code": -32003,
+   "message": "EVM error: InvalidFEOpcode"
+  }
+ }
+}

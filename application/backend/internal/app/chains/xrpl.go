@@ -381,6 +381,9 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 	if c.cfg.Mnemonic == "" {
 		return false, nil
 	}
+	if err := c.seed().refusal(c.cfg.Mode); err != nil {
+		return false, err
+	}
 	c.deps = d
 
 	client := xrpl_client.NewXRPLClient(&xrpl_rpc.Config{URL: c.cfg.NodeUrl}, c.cfg.RPS)
