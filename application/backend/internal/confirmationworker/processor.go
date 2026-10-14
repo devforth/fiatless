@@ -324,6 +324,9 @@ func (p *Processor) advanceTx(
 	if err := p.resolveOutboundCanonicalReorg(ctx, tx, transaction, now); err != nil {
 		return err
 	}
+	if err := linkOwnOutbound(tx, transaction, p.workerID, now); err != nil {
+		return err
+	}
 	if err := p.materializeConfirmedEffects(ctx, tx, transaction, now); err != nil {
 		return err
 	}

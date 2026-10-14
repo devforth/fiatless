@@ -74,14 +74,26 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 	if err := fixture.broadcast.db.First(&persisted, "id = ?", persisted.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if persisted.Status != models.WithdrawalStatusBroadcast || persisted.ChainTransactionID != nil {
+	// The confirmation that resolved the case links the payout in the same step, as its lane would.
+	if persisted.Status != models.WithdrawalStatusConfirming || persisted.ChainTransactionID == nil ||
+		*persisted.ChainTransactionID != fixture.transaction.ID {
 		t.Fatalf("resolved prelink persisted withdrawal = status:%s transaction:%v", persisted.Status, persisted.ChainTransactionID)
+	}
+	var announced []string
+	if err := fixture.broadcast.db.Raw(`
+		SELECT payload->'amounts'->0->>'asset_id' || ' ' || (payload->'amounts'->0->>'amount')
+		  FROM outbox_events WHERE aggregate_id = ? AND event_type = 'transaction.confirmed'`,
+		fixture.transaction.ID.String()).Scan(&announced).Error; err != nil {
+		t.Fatal(err)
+	}
+	if paid := persisted.ChainAssetID.String() + " -" + persisted.RawAmount; len(announced) != 1 || announced[0] != paid {
+		t.Fatalf("the re-inclusion's transaction.confirmed amounts = %v, want one carrying the payout's %s", announced, paid)
 	}
 	withdrawal, err = store.GetWithdrawal(t.Context(), persisted.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if withdrawal.EffectiveStatus != string(models.WithdrawalStatusBroadcast) ||
+	if withdrawal.EffectiveStatus != string(models.WithdrawalStatusConfirming) ||
 		withdrawal.ChainTransactionID == nil || *withdrawal.ChainTransactionID != fixture.transaction.ID ||
 		withdrawal.TxHash == nil || *withdrawal.TxHash != fixture.transaction.TxHash ||
 		withdrawal.Transaction == nil || withdrawal.Transaction.ID != fixture.transaction.ID {

@@ -253,8 +253,8 @@ func TestEVMSweepSettlementIgnoresUnwiredNetworks(t *testing.T) {
 	}
 }
 
-// Linking after confirmation is the ordinary path; the credit must still post on the next drain.
-func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
+// Confirmed before the lane links it: the confirming step links it and posts the credit, once; the lane settles.
+func TestEVMSweepConfirmedBeforeItsLaneLinksItIsCreditedOnceAndSettles(t *testing.T) {
 	fixture, prepared := seedBroadcastSweep(t)
 	const principalAtomic = "500000000000000000"
 	const feeAtomic = "21000000000000"
@@ -285,19 +285,25 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 			transaction.State)
 	}
 
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM evm_sweep_transaction_links
+		 WHERE evm_sweep_leg_execution_id = ? AND chain_transaction_id = ?
+	`, prepared.ExecutionID, transaction.ID); got != 1 {
+		t.Fatalf("%d links after the confirming step, want the one it wrote", got)
+	}
+
 	result, err := settleSweepOnce(t, fixture)
 	if err != nil {
 		t.Fatalf("the first settlement of a healthy confirmed sweep failed: %v", err)
 	}
-	if !result.Linked || !result.Settled || result.ChainTransactionID != transaction.ID {
-		t.Fatalf("settlement result = %+v, want the confirmed transaction linked "+
-			"and settled in one pass", result)
+	if result.Linked || !result.Settled || result.ChainTransactionID != transaction.ID {
+		t.Fatalf("settlement result = %+v, want the already linked transaction settled in one pass", result)
 	}
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_leg_executions
 		 WHERE id = ? AND status = 'settled'
 	`, prepared.ExecutionID); got != 1 {
-		t.Fatal("a late-linked leg did not reach settled")
+		t.Fatal("the leg did not reach settled")
 	}
 
 	if err := processor.ProcessNext(
@@ -314,8 +320,7 @@ func TestEVMSweepSettlementLinksAfterConfirmationAndStillCredits(t *testing.T) {
 		 WHERE event.chain_transaction_id = ? AND posting.direction = 'credit'
 	`, transaction.ID)
 	if credits != 1 {
-		t.Fatalf("treasury credit postings = %d, want exactly 1 — a link written "+
-			"after confirmation must not drop the credit, and must not double it",
+		t.Fatalf("treasury credit postings = %d, want exactly 1: the confirming step posts it, a re-drain never doubles it",
 			credits)
 	}
 

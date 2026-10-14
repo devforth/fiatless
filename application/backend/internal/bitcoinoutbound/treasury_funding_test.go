@@ -2,13 +2,16 @@ package bitcoinoutbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
 	"fiatless/internal/confirmationworker"
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -330,12 +333,85 @@ func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T)
 	}
 }
 
-// Confirmed by the cursor before settlement links it: only its signed intent says it is ours.
-func TestAConsolidationConfirmedBeforeItsLinkIsNotTheTreasuryBranchs(t *testing.T) {
+// A scanner back from downtime reaches a consolidation past the count, so the cursor confirms it before its lane
+// links it: the confirming step links it, as the runtime role. transaction.confirmed says the fee left, as
+// getTransaction does, the treasury's credit is the link's, once, and the treasury branch raises nothing.
+func TestAConsolidationTheCursorConfirmsBeforeItsLaneLinksItIsLinkedInThatStep(t *testing.T) {
 	f := newOutboundFixture(t)
+	f.openTreasuryBranch(t)
+	worker, settings, consolidation, feeSat := f.landConsolidation(t)
+	f.confirmAsRuntime(t, consolidation)
+	fee := []map[string]string{{"asset_id": f.assetID.String(), "amount": "-" + btcText(feeSat)}}
+	if got := confirmedAmounts(t, f.db, consolidation); len(got) != 1 || !reflect.DeepEqual(got[0], fee) {
+		t.Fatalf("transaction.confirmed amounts = %v, want one event saying the fee %v left", got, fee)
+	}
+	if err := worker.LinkSweeps(context.Background(), settings); err != nil {
+		t.Fatalf("the lane's link task, a backstop now: %v", err)
+	}
+	f.drainConfirmations(t)
+	if got := f.branchPostings(t, consolidation); got != "1" {
+		t.Fatalf("the consolidation's treasury credit posted %s times, want once, by its link", got)
+	}
+	if got := f.scalar(t, `
+		SELECT count(*)::text FROM bitcoin_sweep_transaction_links
+		 WHERE chain_transaction_id = ? AND is_treasury AND address = ?`, consolidation, f.treasury); got != "1" {
+		t.Fatalf("%s treasury links, want the confirming step's one", got)
+	}
+	if incidents := f.treasuryIncidents(t); len(incidents) != 0 {
+		t.Fatalf("the consolidation raised %+v, want nothing: it spends coins our own sweep reserved", incidents)
+	}
+	store, err := repositories.NewSQLExternalAPIStore(f.db, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.GetTransaction(context.Background(), consolidation)
+	if err != nil || len(record.Amounts) != 1 || record.Amounts[0].Amount.String() != fee[0]["amount"] ||
+		record.Amounts[0].ChainAssetID != f.assetID {
+		t.Fatalf("getTransaction amounts = %+v (err %v), want the fee %v", record.Amounts, err, fee)
+	}
+	if got := confirmedAmounts(t, f.db, consolidation); len(got) != 1 {
+		t.Fatalf("%d transaction.confirmed events after the backstop, want the one", len(got))
+	}
+}
+
+// A run its lane refuses to link stays its lane's to refuse: the confirming step links nothing and still confirms.
+func TestAConsolidationItsLaneWouldRefuseIsNotLinkedByTheConfirmingStep(t *testing.T) {
+	for _, conflict := range []struct {
+		name, refusal, sql string
+	}{
+		{"its coins are gone", "has no swept addresses", `
+			UPDATE bitcoin_utxos SET reserved_by_reservation_id = NULL, status = 'available'
+			 WHERE reserved_by_reservation_id = (SELECT reservation_id FROM bitcoin_sweep_runs WHERE blockchain_id = ?)`},
+		{"a coin names the treasury", "appears among the swept addresses", `
+			UPDATE bitcoin_utxos SET address = (SELECT treasury_address FROM bitcoin_sweep_runs WHERE blockchain_id = ?)
+			 WHERE id = (SELECT coin.id FROM bitcoin_utxos AS coin JOIN bitcoin_sweep_runs AS run
+			              ON run.reservation_id = coin.reserved_by_reservation_id ORDER BY coin.id LIMIT 1)`},
+	} {
+		t.Run(conflict.name, func(t *testing.T) {
+			f := newOutboundFixture(t)
+			worker, settings, consolidation, _ := f.landConsolidation(t)
+			testutil.WithTriggersDisabled(t, f.db, "bitcoin_utxos", func(tx *gorm.DB) {
+				mustExec(t, tx, conflict.sql, f.blockchainID)
+			})
+			f.confirmAsRuntime(t, consolidation)
+			if got := f.scalar(t, `SELECT count(*)::text FROM bitcoin_sweep_transaction_links
+				WHERE chain_transaction_id = ?`, consolidation); got != "0" {
+				t.Fatalf("the confirming step wrote %s links for a run its lane refuses", got)
+			}
+			err := worker.LinkSweeps(context.Background(), settings)
+			if !errors.Is(err, ErrSweepConflict) || !strings.Contains(err.Error(), conflict.refusal) {
+				t.Fatalf("the lane's link = %v, want its conflict %q", err, conflict.refusal)
+			}
+		})
+	}
+}
+
+// Two deposit coins swept into the treasury and landed as the live writer stores them: the deposit wallets own their
+// inputs and the transaction is visible. Unconfirmed and unlinked.
+func (f *outboundFixture) landConsolidation(t *testing.T) (*Worker, SweepSettings, uuid.UUID, int64) {
+	t.Helper()
 	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
-	f.openTreasuryBranch(t)
 	settings := f.sweepSettings()
 	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), settings); err != nil {
@@ -346,22 +422,65 @@ func TestAConsolidationConfirmedBeforeItsLinkIsNotTheTreasuryBranchs(t *testing.
 	}
 	coins := f.reservedCoins(t)
 	var txid string
-	var treasurySat int64
-	if err := f.db.Raw(`SELECT txid, treasury_sat FROM bitcoin_sweep_intents WHERE blockchain_id = ?`,
-		f.blockchainID).Row().Scan(&txid, &treasurySat); err != nil {
+	var treasurySat, feeSat int64
+	if err := f.db.Raw(`SELECT txid, treasury_sat, fee_sat FROM bitcoin_sweep_intents WHERE blockchain_id = ?`,
+		f.blockchainID).Row().Scan(&txid, &treasurySat, &feeSat); err != nil {
 		t.Fatal(err)
 	}
 	consolidation := f.landSpend(t, txid, coins, []treasuryOutput{{address: f.treasury, sats: treasurySat}})
-	f.drainConfirmations(t)
-	if got := f.scalar(t, `SELECT state FROM chain_transactions WHERE id = ?`, consolidation); got != "confirmed" {
+	mustExec(t, f.db, `
+		UPDATE chain_effects effect SET wallet_id = wallet.id
+		  FROM wallets wallet, chain_events event
+		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ?
+		   AND wallet.address = effect.address AND wallet."index" > 0`, consolidation)
+	mustExec(t, f.db, `
+		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		VALUES (?, ?, 'deposit', now())`, consolidation, f.blockchainID)
+	// The scanner, back from downtime, has processed everything below 100: past the consolidation and the count.
+	mustExec(t, f.db, `
+		UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99 WHERE blockchain_id = ?`,
+		f.blockchainID)
+	return worker, settings, consolidation, feeSat
+}
+
+// The cursor's confirmation, as the runtime role.
+func (f *outboundFixture) confirmAsRuntime(t *testing.T, transactionID uuid.UUID) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		processor, err := confirmationworker.NewProcessor(runtime, "bitcoin-confirmations")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := processor.ProcessNext(context.Background(), f.blockchainID, chainbitcoin.Stream); err != nil {
+			t.Fatalf("confirm the consolidation as the runtime: %v", err)
+		}
+	})
+	if got := f.scalar(t, `SELECT state FROM chain_transactions WHERE id = ?`, transactionID); got != "confirmed" {
 		t.Fatalf("the consolidation is %s, want confirmed by the cursor", got)
 	}
-	if got := f.branchPostings(t, consolidation); got != "0" {
-		t.Fatalf("the unlinked consolidation's treasury credit posted %s times before its link, want none", got)
+}
+
+// Each transaction.confirmed's amounts, oldest first.
+func confirmedAmounts(t *testing.T, db *gorm.DB, transactionID uuid.UUID) [][]map[string]string {
+	t.Helper()
+	var payloads []string
+	if err := db.Raw(`
+		SELECT payload::text FROM outbox_events
+		 WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ? AND event_type = 'transaction.confirmed'
+		 ORDER BY occurred_at, id`, transactionID.String()).Scan(&payloads).Error; err != nil {
+		t.Fatal(err)
 	}
-	if incidents := f.treasuryIncidents(t); len(incidents) != 0 {
-		t.Fatalf("the consolidation raised %+v, want nothing: it spends coins our own sweep reserved", incidents)
+	var events [][]map[string]string
+	for _, payload := range payloads {
+		var decoded struct {
+			Amounts []map[string]string `json:"amounts"`
+		}
+		if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+			t.Fatalf("decode transaction.confirmed %s: %v", payload, err)
+		}
+		events = append(events, decoded.Amounts)
 	}
+	return events
 }
 
 // Linked after it landed, and with the chain's hash spelled differently from its intent: only the link excludes it.

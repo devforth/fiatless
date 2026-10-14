@@ -23,6 +23,8 @@ type drainSource struct {
 	world  *drainWorld
 	mu     sync.Mutex
 	blocks map[int64][]chainevm.Observation
+	// Zero: the node tags no finalized block; otherwise its tag trails the head by this many.
+	finalizedBehind int64
 }
 
 func drainHeader(header *types.Header) scan.BlockHeader {
@@ -34,7 +36,12 @@ func drainHeader(header *types.Header) scan.BlockHeader {
 
 func (s *drainSource) Heads(context.Context) (scan.Heads, error) {
 	head := drainHeader(s.world.Header(s.world.Head()))
-	return scan.Heads{Observed: scan.Head{Position: head.Position, Hash: head.Hash}, ObservedAt: time.Now().UTC()}, nil
+	heads := scan.Heads{Observed: scan.Head{Position: head.Position, Hash: head.Hash}, ObservedAt: time.Now().UTC()}
+	if s.finalizedBehind > 0 {
+		finalized := drainHeader(s.world.Header(int64(head.Position) - s.finalizedBehind))
+		heads.Finalized = &scan.Head{Position: finalized.Position, Hash: finalized.Hash}
+	}
+	return heads, nil
 }
 
 func (s *drainSource) Header(_ context.Context, position uint64) (scan.BlockHeader, error) {
@@ -74,8 +81,12 @@ func (s *drainSource) Block(_ context.Context, position uint64) (scan.BlockEnvel
 // The production scanner over the drain world, with the confirmation worker projecting its rewinds.
 func (f *drainFixture) canonicalScanner(t *testing.T) *scan.Scanner[chainevm.Observation] {
 	t.Helper()
-	scanner, err := scan.NewScanner[chainevm.Observation](f.db,
-		&drainSource{world: f.world, blocks: map[int64][]chainevm.Observation{}},
+	return f.canonicalScannerOver(t, &drainSource{world: f.world, blocks: map[int64][]chainevm.Observation{}})
+}
+
+func (f *drainFixture) canonicalScannerOver(t *testing.T, source *drainSource) *scan.Scanner[chainevm.Observation] {
+	t.Helper()
+	scanner, err := scan.NewScanner[chainevm.Observation](f.db, source,
 		f.scanner.decoder, f.scanner.writer, scan.Config{
 			Stream: chainevm.Stream, BlockchainID: f.asset.BlockchainID, AllowlistRevision: drainRevision,
 			Owner: "drain-canonical-scanner", Provider: "drain", LeaseDuration: time.Minute, MaxReorgDepth: 64,

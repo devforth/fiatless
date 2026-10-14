@@ -236,7 +236,7 @@ func confirmSweepChain(t *testing.T, fixture twoLegSigningFixture, position int6
 	}
 }
 
-// Two passes are normal: ingestion posts only once settlement grants ownership, then the hold is consumed.
+// Each pass drains the confirmation worker, which confirms and links the leg, then settles what it can.
 func settleSweepLeg(
 	t *testing.T, fixture twoLegSigningFixture, leg string, position int64,
 ) evmsweep.SweepSettlementResult {
@@ -281,8 +281,10 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 		FeeAtomic:   erc20SweepTopUpFeeAtomic, Input: "0x", Succeeded: true,
 	})
 	settled := settleSweepLeg(t, fixture, "gas top-up", fixture.block.Position)
-	if !settled.Linked {
-		t.Fatalf("gas top-up settlement = %+v, want linked", settled)
+	if got := sweepScalar(t, fixture.db, `
+		SELECT count(*) FROM evm_sweep_transaction_links WHERE evm_sweep_leg_execution_id = ?`,
+		settled.ExecutionID); got != 1 {
+		t.Fatalf("gas top-up settlement = %+v with %d links, want linked", settled, got)
 	}
 	if got := sweepScalar(t, fixture.db, `
 		SELECT count(*) FROM evm_sweep_fee_reservations
@@ -325,7 +327,7 @@ func TestEVMSweepERC20SettlesBothLegsIncludingItsGasTopUp(t *testing.T) {
 		}},
 	})
 	settleSweepLeg(t, fixture, "token transfer", tokenBlock.Position)
-	// One more drain: the treasury credit posts only after the settlement link that just landed.
+	// One more drain: a replay posts nothing twice.
 	confirmSweepChain(t, fixture, tokenBlock.Position)
 
 	if got := sweepScalar(t, fixture.db, `
