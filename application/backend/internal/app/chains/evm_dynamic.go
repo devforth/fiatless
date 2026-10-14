@@ -14,6 +14,7 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/dbclock"
@@ -238,6 +239,9 @@ func admitDynamicSignerBindings(
 			bound := err == nil
 			if bound {
 				if drift := evmSignerDrift(binding, item); len(drift) > 0 {
+					if err := provisioning.CheckEVMAddress(binding.MainAddress); err != nil {
+						return provisioning.MistypedBinding(item.runtime.blockchainID, err)
+					}
 					return fmt.Errorf("EVM blockchain %s signer binding differs from configured custody identity (%s): "+
 						"the stored binding is where this network's funds are and is never edited, so start with the "+
 						"seed and passphrase that derive it; see docs/runbooks/mainnet-launch-checklist.md section 4 "+

@@ -292,11 +292,13 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {
-			State      string  `gorm:"column:state"`
-			ReasonCode *string `gorm:"column:reason_code"`
+			State           string  `gorm:"column:state"`
+			ReasonCode      *string `gorm:"column:reason_code"`
+			DepositEnabled  bool    `gorm:"column:deposit_enabled"`
+			WithdrawEnabled bool    `gorm:"column:withdraw_enabled"`
 		}
 		found := tx.Raw(`
-			SELECT state, reason_code
+			SELECT state, reason_code, deposit_enabled, withdraw_enabled
 			  FROM chain_asset_states
 			 WHERE chain_asset_id = ? AND blockchain_id = ?
 			   FOR UPDATE
@@ -308,7 +310,8 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 			return fmt.Errorf("%w: %s", ErrAssetNotAdmitted, request.ChainAssetID)
 		}
 		if current.State == string(models.ChainAssetStateActive) {
-			return fmt.Errorf("%w: %s", ErrAssetAlreadyActive, request.ChainAssetID)
+			return fmt.Errorf("%w: %s (deposit_enabled=%t, withdraw_enabled=%t)", ErrAssetAlreadyActive,
+				request.ChainAssetID, current.DepositEnabled, current.WithdrawEnabled)
 		}
 		if current.State != string(models.ChainAssetStatePendingValidation) &&
 			current.State != "pending_backfill" {
@@ -381,38 +384,53 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 
 var ErrAssetNotActive = errors.New("asset is not active")
 
-type EnableAssetDepositRequest struct {
+type EnableCapabilityRequest struct {
 	ChainAssetID uuid.UUID
 	Operator     string
 	Reason       string
 }
 
-type EnableAssetDepositResult struct {
+type EnableCapabilityResult struct {
 	ChainAssetID uuid.UUID
 	BlockchainID uuid.UUID
-	// False when deposits were already on: nothing was written.
+	// False when the capability was already on: nothing was written.
 	Enabled      bool
 	AuditEventID uuid.UUID
 }
 
 // Turns deposits on for an active asset whose deposits are off; enable-asset grants them only on activation.
 func EnableAssetDeposit(
-	ctx context.Context, db *gorm.DB, request EnableAssetDepositRequest,
-) (EnableAssetDepositResult, error) {
+	ctx context.Context, db *gorm.DB, request EnableCapabilityRequest,
+) (EnableCapabilityResult, error) {
+	return enableCapability(ctx, db, request, "deposit")
+}
+
+// Turns payouts on for an active asset whose payouts are off, as EnableAssetDeposit does deposits.
+func EnableAssetWithdraw(
+	ctx context.Context, db *gorm.DB, request EnableCapabilityRequest,
+) (EnableCapabilityResult, error) {
+	return enableCapability(ctx, db, request, "withdraw")
+}
+
+// capability is "deposit" or "withdraw" from this package, never input: it names the column.
+func enableCapability(
+	ctx context.Context, db *gorm.DB, request EnableCapabilityRequest, capability string,
+) (EnableCapabilityResult, error) {
+	column := capability + "_enabled"
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
 	if db == nil || ctx == nil || request.ChainAssetID == uuid.Nil || operator == "" || reason == "" {
-		return EnableAssetDepositResult{}, errors.New(
-			"enable asset deposit requires a chain asset id, an operator and a reason")
+		return EnableCapabilityResult{}, fmt.Errorf(
+			"enable asset %s requires a chain asset id, an operator and a reason", capability)
 	}
-	result := EnableAssetDepositResult{ChainAssetID: request.ChainAssetID}
+	result := EnableCapabilityResult{ChainAssetID: request.ChainAssetID}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {
-			BlockchainID   uuid.UUID `gorm:"column:blockchain_id"`
-			State          string    `gorm:"column:state"`
-			DepositEnabled bool      `gorm:"column:deposit_enabled"`
+			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+			State        string    `gorm:"column:state"`
+			Enabled      bool      `gorm:"column:enabled"`
 		}
 		found := tx.Raw(`
-			SELECT blockchain_id, state, deposit_enabled FROM chain_asset_states
+			SELECT blockchain_id, state, `+column+` AS enabled FROM chain_asset_states
 			 WHERE chain_asset_id = ? FOR UPDATE`, request.ChainAssetID).Scan(&current)
 		if found.Error != nil {
 			return fmt.Errorf("load asset state: %w", found.Error)
@@ -424,19 +442,19 @@ func EnableAssetDeposit(
 		if current.State != string(models.ChainAssetStateActive) {
 			return fmt.Errorf("%w: %s is %s", ErrAssetNotActive, request.ChainAssetID, current.State)
 		}
-		if current.DepositEnabled {
+		if current.Enabled {
 			return nil
 		}
 		if err := tx.Exec(`
-			UPDATE chain_asset_states SET deposit_enabled = TRUE, updated_at = clock_timestamp()
+			UPDATE chain_asset_states SET `+column+` = TRUE, updated_at = clock_timestamp()
 			 WHERE chain_asset_id = ?`, request.ChainAssetID).Error; err != nil {
-			return fmt.Errorf("turn deposits on: %w", err)
+			return fmt.Errorf("turn %s on: %w", column, err)
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator: operator, Action: "chain_asset.enable_deposit",
+			Operator: operator, Action: "chain_asset.enable_" + capability,
 			TargetType: "chain_asset", TargetID: request.ChainAssetID.String(),
-			Before:   map[string]any{"deposit_enabled": false},
-			After:    map[string]any{"deposit_enabled": true},
+			Before:   map[string]any{column: false},
+			After:    map[string]any{column: true},
 			Metadata: map[string]any{"reason": reason, "blockchain_id": current.BlockchainID.String()},
 		})
 		if err != nil {
@@ -446,7 +464,7 @@ func EnableAssetDeposit(
 		return nil
 	})
 	if err != nil {
-		return EnableAssetDepositResult{}, err
+		return EnableCapabilityResult{}, err
 	}
 	return result, nil
 }

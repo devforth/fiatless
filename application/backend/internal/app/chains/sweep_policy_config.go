@@ -58,7 +58,7 @@ func resolveSweepPolicies(
 	if len(policies) == 0 {
 		applog.L().Warn(
 			"sweeping is on and no asset has a sweep policy, so nothing will be "+
-				"consolidated; enter a policy from the operator console",
+				"consolidated; set one with fiatless set-sweep-policy, the native asset's first, then restart",
 			"chain", chain.label)
 	}
 	set, err := evmsweep.NewPolicySet(policies)

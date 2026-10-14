@@ -1,0 +1,69 @@
+package chains
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/constants"
+	"fiatless/internal/models"
+	"fiatless/internal/testutil"
+)
+
+// Mainnet mounts no console door, and enable-asset never withdrew a sweep capability: each text names the CLI.
+func TestTheUnpolicedSweepRefusalNamesADoorThatExistsInItsMode(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	for _, network := range []struct {
+		name    string
+		tron    models.TronNetwork
+		console bool
+	}{{"mainnet", models.TronMainnet, false}, {"nile", models.TronTestnetNile, true}} {
+		blockchainID := constants.GetTronBlockchainID(network.tron)
+		if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
+			BlockchainID: blockchainID, Namespace: "tron", Reference: network.name,
+			NativeDecimals: 6, RequiredConfirmations: 19,
+			ProvisioningReason: "sweep text test", VerificationSource: "test",
+		}}, "sweep-text-test"); err != nil {
+			t.Fatalf("seed %s: %v", network.name, err)
+		}
+		native := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
+		// By hand: no operator door grants the capability without a policy.
+		testutil.MustExec(t, db, `UPDATE chain_asset_states SET sweep_enabled = TRUE WHERE chain_asset_id = ?`, native)
+
+		err := refuseUnpolicedSweepAssets(db, blockchainID, "Tron")
+		if err == nil {
+			t.Fatalf("%s: an unpoliced sweep capability was not refused", network.name)
+		}
+		for _, want := range []string{
+			"fiatless set-sweep-policy -asset " + native.String() + " -minimum <amount>",
+			"fiatless remove-sweep-policy -asset " + native.String(),
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: refusal %q does not say %q", network.name, err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "operator console") != network.console || strings.Contains(err.Error(), "enable-asset") {
+			t.Fatalf("%s: refusal %q names a door that is not there (console door expected: %t)",
+				network.name, err, network.console)
+		}
+	}
+}
+
+func TestTheNoPolicyWarningNamesTheTerminalDoor(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	if _, enabled, err := resolveTronSweepPolicies(enabledTronSweepConfig(), nil); err != nil || !enabled {
+		t.Fatalf("an enabled lane with no policy: enabled=%t err=%v", enabled, err)
+	}
+	if !strings.Contains(logs.String(), "nothing will be consolidated; set one with fiatless set-sweep-policy") ||
+		strings.Contains(logs.String(), "console") {
+		t.Fatalf("the warning does not name the door every mode has:\n%s", logs.String())
+	}
+}

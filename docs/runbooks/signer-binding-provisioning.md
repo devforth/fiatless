@@ -10,6 +10,15 @@ has no chain_signer_bindings row
 
 That refusal is deliberate. This runbook is how you satisfy it.
 
+**Tron, Ethereum and BSC: use the command.** In the `api` container, which
+holds the seeds, `fiatless bind-treasury -chain <blockchain_id> -address
+<treasury_address> -operator <you> -reason "<why>"` derives index 0 from the
+configured seed and passphrase as the process does, checks your address's
+checksum (EIP-55 on Ethereum and BSC, Base58Check on Tron), and binds only
+when the two are the same address, audited
+([mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 4). The
+hand insert below is for the other networks.
+
 ## What the row means
 
 `chain_signer_bindings` records, for one network, **which key material produces
@@ -26,10 +35,13 @@ configuration for a custody problem.
 
 ## Why mainnet will not create it for you
 
-Writing this row is a one-way door. There is no `UPDATE`. If the address is
-wrong, the network is permanently bound to funds this deployment may not
-control, and the only recovery is to abandon the `blockchain_id` and re-provision
-a new one — which orphans every deposit address already issued under it.
+Writing this row is a one-way door. There is no `UPDATE` and no `DELETE`. If
+the address is wrong, the network is bound for good to funds this deployment
+may not control. A built-in network's `blockchain_id` cannot be abandoned: its
+only recovery is a database that has taken no deposit. Before the deployment
+takes any, recreate the launch database (drop it and deploy again as
+[production-deploy-and-rollback.md](production-deploy-and-rollback.md)
+describes) and bind again; once it holds deposits there is none.
 
 Testnet auto-activates because nothing there is customer money. Mainnet is a
 reviewed act.
@@ -110,12 +122,19 @@ is the record of where the funds actually are. The running configuration is what
 is wrong, or the mnemonic changed and existing deposits are no longer reachable
 from it. Stop and investigate before restarting with different key material.
 
+On Tron, Ethereum and BSC a stored address that fails its own checksum (EIP-55
+or Base58Check) is refused instead as `the bound treasury address was mistyped
+when bound; no seed derives it`: no key material can fix that row. Before the
+deployment takes any deposit, recreate the launch database and bind with
+`fiatless bind-treasury`; never edit the row.
+
 ## Related
 
 - `internal/chainsync/provisioning/signer.go` — the verification logic.
-- `docs/runbooks/mainnet-launch-checklist.md`, section 4 — the statement for
-  the pilot's Tron, Ethereum and BSC treasuries, which supplies their profile,
-  coin type and path and refuses an address of the wrong shape.
+- `docs/runbooks/mainnet-launch-checklist.md`, section 4 — `fiatless
+  bind-treasury` for the pilot's Tron, Ethereum and BSC treasuries, which
+  supplies their profile, coin type and path and refuses an address that fails
+  its checksum or that the configured seed does not derive.
 - `docs/runbooks/canonical-evm-runtime-provisioning.md` — EVM provisions its
   binding through the dynamic-network path instead; the same mainnet refusal
   applies.

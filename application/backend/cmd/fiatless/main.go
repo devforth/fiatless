@@ -51,6 +51,7 @@ func main() {
 		if dbErr != nil {
 			log.Fatalf("Failed to connect to the database: %v", dbErr)
 		}
+		ops.Treasuries = chains.Treasuries(cfg.Mode)
 		if err := ops.Run(ctx, database, chains.TokenReaders(cfg.Mode), os.Stdout, os.Args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return

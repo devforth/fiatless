@@ -149,6 +149,25 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why the asset may take deposits
 
+  enable-asset-withdraw
+               Turn payouts on for an active asset whose payouts are off, such
+               as a token enabled with -deposit alone. enable-asset refuses an
+               active asset.
+               -asset <uuid>        chain asset id
+               -operator <name>     who is accountable
+               -reason <text>       why the asset may be paid out
+
+  bind-treasury
+               Bind a network's treasury, its seed's index-0 address, which
+               mainnet never binds by itself. Binds nothing unless the address
+               passes its checksum (EIP-55 on Ethereum and BSC, Base58Check on
+               Tron) and is the one the seed in this environment derives. Tron,
+               Ethereum and BSC; the binding is immutable.
+               -chain <uuid>        blockchain id
+               -address <address>   the treasury your two offline tools derived
+               -operator <name>     who is accountable
+               -reason <text>       why this treasury is bound
+
   set-sweep-policy
                Sweep an active asset into the treasury: a deposit wallet that
                holds at least the minimum is swept, leaving the retained amount
@@ -208,7 +227,11 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 	case "enable-asset":
 		return runEnableAsset(ctx, db, output, args[1:])
 	case "enable-asset-deposit":
-		return runEnableAssetDeposit(ctx, db, output, args[1:])
+		return runEnableCapability(ctx, db, output, args[1:], "deposit")
+	case "enable-asset-withdraw":
+		return runEnableCapability(ctx, db, output, args[1:], "withdraw")
+	case "bind-treasury":
+		return runBindTreasury(ctx, db, output, args[1:])
 	case "set-sweep-policy":
 		return runSetSweepPolicy(ctx, db, output, args[1:])
 	case "remove-sweep-policy":
@@ -553,10 +576,11 @@ func runAdmitAsset(ctx context.Context, db *gorm.DB, readers TokenReaders, outpu
 	}
 	fmt.Fprintf(output, `admitted asset %s at allowlist revision %d (%d assets in the manifest)
 
-It is INERT until activated. Grant capabilities with:
+It is INERT until activated. Once you have verified it, grant its capabilities:
 
   fiatless enable-asset -chain %s -asset %s \
-    -deposit -operator <name> -verified-by <how> -reason <why>
+    -deposit -withdraw -verified-by "<how you verified it>" \
+    -operator <you> -reason "<why>"
 `, result.ChainAssetID, result.Revision, result.AssetCount, blockchainID, result.ChainAssetID)
 	return nil
 }
@@ -621,6 +645,9 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 		switch {
 		case errors.Is(err, ErrAssetNotAdmitted):
 			return fmt.Errorf("%w — run admit-asset first", err)
+		case errors.Is(err, ErrAssetAlreadyActive):
+			return fmt.Errorf("%w — turn on a capability it lacks with enable-asset-deposit or enable-asset-withdraw "+
+				"-asset %s -operator <you> -reason \"<why>\"", err, assetID)
 		case errors.Is(err, ErrCheckpointUnusable):
 			return fmt.Errorf("%w — an asset is verified against a chain this deployment has actually read", err)
 		}
@@ -634,12 +661,19 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 	return nil
 }
 
-func runEnableAssetDeposit(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
-	set := flag.NewFlagSet("enable-asset-deposit", flag.ContinueOnError)
+// One door per capability enable-asset grants on activation: "deposit" or "withdraw".
+func runEnableCapability(ctx context.Context, db *gorm.DB, output io.Writer, args []string, capability string) error {
+	door, plural, why := EnableAssetDeposit, "deposits", "why the asset may take deposits"
+	next := "Merchants can request it for new addresses, and resolve-arrival can accept an\narrival of it."
+	if capability == "withdraw" {
+		door, plural, why = EnableAssetWithdraw, "payouts", "why the asset may be paid out"
+		next = "Merchants can request payouts of it now."
+	}
+	set := flag.NewFlagSet("enable-asset-"+capability, flag.ContinueOnError)
 	set.SetOutput(output)
 	asset := set.String("asset", "", "chain asset id")
 	operator := set.String("operator", "", "who is accountable")
-	reason := set.String("reason", "", "why the asset may take deposits")
+	reason := set.String("reason", "", why)
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -647,22 +681,24 @@ func runEnableAssetDeposit(ctx context.Context, db *gorm.DB, output io.Writer, a
 	if err != nil {
 		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
 	}
-	result, err := EnableAssetDeposit(ctx, db, EnableAssetDepositRequest{
+	result, err := door(ctx, db, EnableCapabilityRequest{
 		ChainAssetID: assetID, Operator: *operator, Reason: *reason,
 	})
+	if errors.Is(err, ErrAssetNotActive) {
+		return fmt.Errorf("%w — enable-asset activates an admitted asset with the capabilities you grant", err)
+	}
 	if err != nil {
 		return err
 	}
 	if !result.Enabled {
-		fmt.Fprintf(output, "deposits of asset %s were already on; nothing changed\n", result.ChainAssetID)
+		fmt.Fprintf(output, "%s of asset %s were already on; nothing changed\n", plural, result.ChainAssetID)
 		return nil
 	}
-	fmt.Fprintf(output, `turned deposits on for asset %s (chain %s)
+	fmt.Fprintf(output, `turned %s on for asset %s (chain %s)
   audit event: %s
 
-Merchants can request it for new addresses, and resolve-arrival can accept an
-arrival of it.
-`, result.ChainAssetID, result.BlockchainID, result.AuditEventID)
+%s
+`, plural, result.ChainAssetID, result.BlockchainID, result.AuditEventID, next)
 	return nil
 }
 

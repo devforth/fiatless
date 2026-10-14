@@ -112,6 +112,8 @@ func mapError(err error) *codedError {
 		return apiError(http.StatusConflict, errorCodeConflict, "resource conflict", err)
 	case errors.Is(err, repositories.ErrAmountPrecision):
 		return apiError(http.StatusUnprocessableEntity, errorCodeInvalidAmountPrecision, "amount precision is not supported by the asset", err)
+	case errors.Is(err, repositories.ErrWithdrawalsOff):
+		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "withdrawals of this asset are off", err)
 	case errors.Is(err, repositories.ErrAssetUnavailable):
 		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "asset is not available for this operation", err)
 	case errors.Is(err, repositories.ErrExternalAPIInvalid):

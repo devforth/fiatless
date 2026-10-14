@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/historybackfill"
 	historyevm "fiatless/internal/historybackfill/evm"
 )
 
@@ -294,8 +295,37 @@ wallet is ever consolidated.
 `)
 		return nil
 	}
-	fmt.Fprintf(output, "\n%d wallet(s) need an operator decision:\n\n", len(status.Failures))
+	// No history certifies such a treasury: its next step is the Count, never history-resume.
+	var decisions, uncountable []HistoryFailure
 	for _, failure := range status.Failures {
+		if failure.FailureCode == historybackfill.MainWalletUncertifiableCode {
+			uncountable = append(uncountable, failure)
+		} else {
+			decisions = append(decisions, failure)
+		}
+	}
+	if len(uncountable) > 0 {
+		networks := map[uuid.UUID]string{}
+		for _, network := range status.Networks {
+			networks[network.BlockchainID] = network.Network
+		}
+		fmt.Fprintf(output, "\n%d treasury(ies) whose history the network cannot prove:\n\n", len(uncountable))
+		for _, failure := range uncountable {
+			fmt.Fprintf(output, "  %s  %s  (main wallet %s)\n", networks[failure.BlockchainID], failure.Address,
+				failure.DepositWalletID)
+		}
+		fmt.Fprint(output, `
+The first Count sets each one's starting balance; after it, top-ups count by
+themselves. In the console, open Blockchains, then the network, and press
+Start counting (or Count, where the funding shows as not counted) beside each
+of its assets. history-resume cannot help: this is how the network is.
+`)
+	}
+	if len(decisions) == 0 {
+		return nil
+	}
+	fmt.Fprintf(output, "\n%d wallet(s) need an operator decision:\n\n", len(decisions))
+	for _, failure := range decisions {
 		kind := ""
 		if failure.MainWallet {
 			kind = "  (main wallet)"

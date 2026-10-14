@@ -110,14 +110,16 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		}
 	}
 
-	// Section 4.2: the checklist's own statement, once per network.
-	statement := strings.Join(doc.block(t, "4.", "sql"), "\n")
+	// Section 4.2: the checklist's own command, once per network, deriving from the api's environment.
+	cli := runtimeConnection(t, admin)
+	derive := ops.Treasuries
+	ops.Treasuries = chains.Treasuries(config.ModeMainnet)
+	t.Cleanup(func() { ops.Treasuries = derive })
 	for network, address := range treasuries(t, seeds) {
-		bind := strings.NewReplacer("<blockchain_id>", network.String(), "<treasury_address>", address,
-			"<operator>", "launch-checklist-test").Replace(statement)
-		if err := admin.Exec(bind).Error; err != nil {
-			t.Fatalf("bind the treasury of %s with the checklist's statement: %v", network, err)
-		}
+		runChecklistCommand(t, cli, nil, doc.command(t, "4.", "bind-treasury", map[string]string{
+			"<blockchain_id>": network.String(), "<treasury_address>": address,
+			"<you>": "launch-checklist-test", "<why>": "mainnet pilot treasury",
+		}))
 	}
 
 	// Section 4.3: the restart seeds each network at its approval and composes its three lanes.
@@ -134,7 +136,6 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	}
 
 	// Section 5: each line runs as the api does. Tron's reader stands in for a TRC-20 call the fake node lacks.
-	cli := runtimeConnection(t, admin)
 	rules := ops.SweepPolicyRules
 	ops.SweepPolicyRules = evmsweep.ValidateEnteredPolicy
 	t.Cleanup(func() { ops.SweepPolicyRules = rules })

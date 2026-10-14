@@ -194,73 +194,61 @@ including the native coin that pays the fees.
    describes. On a fresh database this first start writes the network catalog
    and leaves Tron, Ethereum and BSC out: `/readyz` answers `degraded`, its
    `chains` check naming each because it `requires an explicitly provisioned
-   ... signer binding`. That is expected: each treasury is bound by hand,
-   once. For Ethereum and BSC the refusal also names the address this
+   ... signer binding`. That is expected: each treasury is bound once, in
+   step 2. For Ethereum and BSC the refusal also names the address this
    process derives, its path and its profile: a third derivation to compare
    with, never a substitute for the two tools below.
 2. **Bind each treasury.** On an offline machine, derive each seed's index-0
    address (section 2) with two independent tools and compare them character
-   by character. Ethereum and BSC addresses go in their EIP-55 mixed-case
-   form, as a wallet displays them: an all-lowercase copy matches nothing and
-   could never be corrected. Then, as `fiatless_schema_owner` with two people
-   present, run this once per network, replacing `<blockchain_id>` from the
-   table below, `<treasury_address>` and `<operator>`:
+   by character. Then, with two people present, run this once per network in
+   the `api` container, which holds the seeds, replacing `<blockchain_id>`
+   from the table below, `<treasury_address>`, `<you>` and `<why>`:
 
-   ```sql
-   BEGIN;
-
-   INSERT INTO chain_signer_bindings (
-       blockchain_id, signer_profile, derivation_scheme, coin_type,
-       main_address, main_derivation_path,
-       activated_at, created_by, change_reason, created_at
-   )
-   SELECT pilot.id, pilot.profile, 'bip44', pilot.coin_type,
-          '<treasury_address>', pilot.path,
-          CURRENT_TIMESTAMP, '<operator>', 'mainnet pilot treasury', CURRENT_TIMESTAMP
-     FROM (VALUES
-           ('2f3e352d-6f53-481d-80d4-409d2dcbf4f9'::uuid, 'local', 195,
-            'm/44''/195''/0''/0/0', '^T[1-9A-HJ-NP-Za-km-z]{33}$'),
-           ('e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6'::uuid, 'ethereum-env', 60,
-            'm/44''/60''/0''/0/0', '^0x[0-9a-fA-F]{40}$'),
-           ('b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7'::uuid, 'bsc-env', 60,
-            'm/44''/60''/0''/0/0', '^0x[0-9a-fA-F]{40}$')
-          ) AS pilot (id, profile, coin_type, path, address_shape)
-    WHERE pilot.id = '<blockchain_id>'
-      AND '<treasury_address>' ~ pilot.address_shape
-      AND (pilot.coin_type <> 60 OR '<treasury_address>' <> lower('<treasury_address>'));
-
-   -- A division by zero, and nothing written, unless that row went in.
-   SELECT 1 / count(*) AS bound
-     FROM chain_signer_bindings
-    WHERE blockchain_id = '<blockchain_id>' AND main_address = '<treasury_address>';
-
-   -- Read it back before you commit: there is no UPDATE after this.
-   SELECT blockchain_id, signer_profile, coin_type, main_address, main_derivation_path
-     FROM chain_signer_bindings
-    WHERE blockchain_id = '<blockchain_id>';
-
-   COMMIT;
+   ```sh
+   docker compose --env-file /path/to/operator.env -f compose.yml exec api \
+     /app/fiatless bind-treasury -chain <blockchain_id> -address <treasury_address> \
+     -operator <you> -reason "<why>"
    ```
 
-   | Network | `<blockchain_id>` | Signer profile | Coin type | Path |
-   | --- | --- | --- | --- | --- |
-   | Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | `local` | 195 | `m/44'/195'/0'/0/0` |
-   | Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | `ethereum-env` | 60 | `m/44'/60'/0'/0/0` |
-   | BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | `bsc-env` | 60 | `m/44'/60'/0'/0/0` |
+   | Network | `<blockchain_id>` | Path your tools derive |
+   | --- | --- | --- |
+   | Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | `m/44'/195'/0'/0/0` |
+   | Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | `m/44'/60'/0'/0/0` |
+   | BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | `m/44'/60'/0'/0/0` |
 
-   The statement supplies the profile, coin type and path itself and refuses
-   an address of the wrong shape, or an EVM address without a capital letter.
-   About one EVM address in 4,000 has none even in EIP-55 form: if both tools
-   print yours that way, drop the statement's last line, `AND (pilot.coin_type
-   ...)`, and run it again. The row is immutable: a wrong address binds
-   the network to funds this deployment cannot sign for. At every start, the
-   first and every later one, a seed or passphrase that derives another
-   treasury leaves the network out, naming the two settings it read and each
-   field that differs, stored against derived: start with the seed and
-   passphrase that derive the stored one. A seed that is not a valid phrase (a
-   misspelled or missing word), or not spelled as section 2 says, is refused
-   before anything is derived, naming its setting: restore the reviewed seed
-   and restart. Neither refusal shows a word of the seed. Never edit the row
+   Enter the address as both tools print it: on Ethereum and BSC in its
+   EIP-55 mixed case, on Tron in Base58. The command derives index 0 from the
+   seed and passphrase the `api` holds, as the `api` does, and binds only that
+   address, with its signer profile, coin type and path, recording you and
+   your reason on the row and in `audit_events` (`chain_signer_binding.bind`).
+   It binds nothing, and says why, when:
+
+   - the address fails its checksum (EIP-55 on Ethereum and BSC, Base58Check
+     on Tron): a typo, so copy it again;
+   - the seed derives another address. The refusal names both: if both tools
+     print the one you entered, the `api` holds another seed or passphrase
+     than the one you reviewed. Correct the secret, recreate the `api` with
+     `docker compose --env-file /path/to/operator.env -f compose.yml up -d api`
+     (a `restart` keeps the environment the container was created with), and
+     run it again;
+   - the seed is not spelled as section 2 says, or is a published test
+     phrase, naming its setting;
+   - the network is already bound to another address, or is not in the
+     catalog yet (step 1 writes it).
+
+   Running it again for a network bound to that address changes nothing. The
+   row is immutable: no command or statement edits or deletes it. At every
+   start, the first and every later one, a seed or passphrase that derives
+   another treasury leaves the network out, naming the two settings it read
+   and each field that differs, stored against derived: start with the seed
+   and passphrase that derive the stored one. A seed that is not a valid
+   phrase (a misspelled or missing word), or not spelled as section 2 says,
+   is refused before anything is derived, naming its setting: restore the
+   reviewed seed and recreate the `api` with `up -d`. Neither refusal shows a
+   word of the seed. A stored address that fails its own checksum, typed by
+   hand, is refused as mistyped when bound, because no seed derives it:
+   before the deployment takes any deposit, recreate the launch database and
+   bind with the command; never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
 3. **Restart** the `api`:
 
@@ -273,8 +261,9 @@ including the native coin that pays the fees.
    and composes deposits, payouts and sweeping, and `/readyz`'s `chains`
    check names no network. One it still names says why: an approval missing,
    misspelled or out of range, a seed that derives another treasury or is no
-   valid phrase, a node on another network. What to keep as evidence of each
-   network's activation is listed in
+   valid phrase, a treasury address mistyped when it was bound by hand, a node
+   on another network. What to keep as evidence of each network's activation
+   is listed in
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    section 8 and Evidence to retain.
 
@@ -314,10 +303,19 @@ docker compose --env-file /path/to/operator.env -f compose.yml exec api \
 ```
 
 No restart: the running scanner adopts each admission on its next tick.
+`admit-asset` prints this line with the network and asset filled in.
+`enable-asset` refuses an asset that is already active, naming the
+capabilities it has: turn on one it lacks with `enable-asset-deposit` or
+`enable-asset-withdraw` `-asset <chain_asset_id> -operator <you> -reason
+"<why>"`, which records you and your reason in `audit_events`. Until then a
+merchant's payout of it answers 422 `asset_unavailable`, "withdrawals of
+this asset are off".
 
 ## 6. Sweep policies
 
-An asset is swept into its treasury only once it has a sweep policy. Set each
+An asset is swept into its treasury only once it has a sweep policy. Until a
+sweep lane (Tron's, or Ethereum and BSC's) has its first, each start logs a
+`WARN` that nothing will be consolidated, naming the command below. Set each
 native coin's first, since it pays the token transfers' fees, then each
 token's, with the minimum a deposit address must hold before it is swept, and
 restart, because the sweep lanes read policies when they start:
@@ -342,9 +340,22 @@ is 10 USDT. A value with more decimal places than the asset has is refused.
 A token's chain asset id is the one `admit-asset` printed. A deposit address
 is swept once its history is certified: on Ethereum and BSC by `node_state`
 from the network's own node, on Tron by its history lane. The rules are in
-[listing-a-token.md](listing-a-token.md#sweeping).
+[listing-a-token.md](listing-a-token.md#sweeping). To stop sweeping an asset,
+`remove-sweep-policy -asset <chain_asset_id> -operator <you> -reason "<why>"`
+stops it from the lane's next tick; a native coin's is refused while a token
+of its network is swept.
 
 ## 7. Acceptance
+
+Count the Ethereum and BSC treasuries once you have funded them (section 3).
+Their history cannot be proven on mainnet, so their balances count only from a
+first Count: `fiatless history` lists each as a treasury whose history the
+network cannot prove, which is how these networks are, not a failure. In the
+console open Blockchains, then Ethereum, and beside each asset of the treasury
+press **Count…** where its funding shows as not counted, or **Start counting…**
+where nothing is uncounted; then do the same for BSC. A Count asks you to type
+the amount back and a reason, and is audited. After it, top-ups count by
+themselves. If the Tron page offers either button, count there too.
 
 Before you take traffic, all of these must hold:
 
@@ -357,6 +368,8 @@ Before you take traffic, all of these must hold:
   approved.
 - `GET /api/v1/assets` lists the five tokens with deposits and withdrawals
   on.
+- The console's Ethereum and BSC pages offer neither **Count…** nor **Start
+  counting…** beside a treasury asset.
 
 ## 8. Upgrades
 

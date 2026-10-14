@@ -6,11 +6,14 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
+	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"fiatless/pkg/utils"
 )
 
 // Immutable by trigger: a wrong address binds the network forever to funds this deployment
@@ -39,6 +42,40 @@ var ErrSignerBindingRequired = errors.New(
 // Usually a changed mnemonic; continuing would issue deposit addresses nobody holds keys for.
 var ErrSignerBindingMismatch = errors.New(
 	"signer binding does not match this deployment's custody identity")
+
+// Not a mismatch: no seed derives an address that fails its own checksum, so no seed can fix it.
+var ErrSignerAddressMistyped = errors.New("the bound treasury address was mistyped when bound; no seed derives it")
+
+// An EVM address as derivation spells it: 0x and EIP-55 mixed case.
+func CheckEVMAddress(address string) error {
+	if !strings.HasPrefix(address, "0x") || !common.IsHexAddress(address) {
+		return fmt.Errorf("%q is not a 0x-prefixed 20-byte hex address", address)
+	}
+	if common.HexToAddress(address).Hex() != address {
+		return fmt.Errorf("%q fails its EIP-55 checksum (an EVM address is written in the mixed case a wallet "+
+			"displays)", address)
+	}
+	return nil
+}
+
+// A Tron account address as derivation spells it: canonical Base58Check with the 0x41 prefix.
+func CheckTronAddress(address string) error {
+	parsed, err := tronaddress.NewTronAddressFromBase58(address)
+	if err != nil {
+		return fmt.Errorf("%q fails its Base58Check checksum (%v)", address, err)
+	}
+	if parsed.String() != address {
+		return fmt.Errorf("%q is not a Tron account address", address)
+	}
+	return nil
+}
+
+// The row is immutable, so only a database that has taken no deposit can start over.
+func MistypedBinding(blockchainID uuid.UUID, cause error) error {
+	return fmt.Errorf("%w: blockchain %s, bound address %v. Before this deployment takes any deposit, recreate "+
+		"the launch database and bind the treasury with fiatless bind-treasury; never edit the row (see "+
+		"docs/runbooks/signer-binding-provisioning.md)", ErrSignerAddressMistyped, blockchainID, cause)
+}
 
 func (binding SignerBinding) validate() error {
 	if !signerProfileShape.MatchString(binding.Profile) {
@@ -142,6 +179,11 @@ func verifySignerBinding(
 			stored.MainDerivationPath, configured.MainDerivationPath))
 	}
 	if len(drift) > 0 {
+		if uint32(stored.CoinType) == utils.TronCoinType {
+			if err := CheckTronAddress(stored.MainAddress); err != nil {
+				return MistypedBinding(blockchainID, err)
+			}
+		}
 		return fmt.Errorf(
 			"%w: blockchain %s is bound to a different custody identity (%s). The stored "+
 				"binding is where this network's funds actually are; it is immutable and "+

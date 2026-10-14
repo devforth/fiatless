@@ -33,6 +33,8 @@ var (
 	ErrIdempotencyInProgress = errors.New("idempotency request is still processing")
 	ErrAssetUnavailable      = errors.New("asset capability is unavailable")
 	ErrAmountPrecision       = errors.New("amount precision is unsupported by asset")
+	// An active asset whose withdraw capability is off, by its row or its network's payout lane.
+	ErrWithdrawalsOff = fmt.Errorf("%w: withdrawals of this asset are off", ErrAssetUnavailable)
 )
 
 const maxExternalAPIPageSize = 1000
@@ -1579,6 +1581,7 @@ type withdrawalAsset struct {
 	AmountModel       ledger.AmountModel
 	Decimals          *int
 	AllowlistRevision int64
+	WithdrawEnabled   bool
 }
 
 func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uuid.UUID, runtimeCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability) (withdrawalAsset, error) {
@@ -1586,14 +1589,14 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 	result := tx.Table("chain_assets AS asset").
 		Select(`asset.blockchain_id AS network_id, chain.code AS chain_code,
 			blockchain.network, asset.standard, asset.amount_model, asset.decimals,
-			state.allowlist_revision`).
+			state.allowlist_revision, state.withdraw_enabled`).
 		Joins(`JOIN chain_asset_states AS state
 			ON state.chain_asset_id = asset.id
 			AND state.blockchain_id = asset.blockchain_id`).
 		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
 		Where(`asset.id = ? AND asset.blockchain_id IN ? AND chain.is_active
-			AND state.state = 'active' AND state.withdraw_enabled`, assetID, enabledNetworkIDs).
+			AND state.state = 'active'`, assetID, enabledNetworkIDs).
 		Limit(1).Scan(&asset)
 	if result.Error != nil {
 		return withdrawalAsset{}, result.Error
@@ -1605,8 +1608,11 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 		networkID: asset.NetworkID,
 		standard:  asset.Standard,
 	}]
+	if !asset.WithdrawEnabled {
+		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset", ErrWithdrawalsOff)
+	}
 	if !capability.WithdrawalEnabled {
-		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset runtime", ErrAssetUnavailable)
+		return withdrawalAsset{}, fmt.Errorf("%w: withdrawal asset runtime", ErrWithdrawalsOff)
 	}
 	// As listed: refused until the network's scanner decodes the asset's revision.
 	if live := capability.currentRevision(); asset.AllowlistRevision != live {

@@ -184,9 +184,9 @@ func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit: %v", err)
 	}
-	door := func(id uuid.UUID) (result EnableAssetDepositResult, err error) {
+	door := func(id uuid.UUID) (result EnableCapabilityResult, err error) {
 		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			result, err = EnableAssetDeposit(ctx, runtime, EnableAssetDepositRequest{
+			result, err = EnableAssetDeposit(ctx, runtime, EnableCapabilityRequest{
 				ChainAssetID: id, Operator: "ops@example.com", Reason: "the merchant takes USDT",
 			})
 		})
