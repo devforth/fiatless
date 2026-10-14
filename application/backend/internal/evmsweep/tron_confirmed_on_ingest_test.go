@@ -41,7 +41,7 @@ func TestTronLegsACatchingUpScannerConfirmsOnItsFirstVisitCarryTheirLinkedAmount
 		TxHash: tokenHash, ContractType: tron.ContractTypeTriggerSmart, From: deposit, To: &contract,
 		ValueSun: "0", FeeSun: fmt.Sprint(trc20FixtureTokenCeilingSun), Succeeded: true,
 		Logs: []tron.LogObservation{{ContractAddress: contract, Data: fmt.Sprintf("0x%064x", 100_000_000),
-			Topics: []string{tron.TRC20TransferTopic, tronTopic(c.deposit), tronTopic(c.treasury)}}},
+			Topics: []string{tron.TRC20TransferTopic, tronKeyTopic(c.deposit), tronKeyTopic(c.treasury)}}},
 	})
 	c.requireConfirmedOnce(t, tokenHash, c.tokenAsset)
 	if result := c.settle(t); !result.Settled || !result.ItemSettled || result.Failed {
@@ -219,7 +219,7 @@ func (c *catchingUpTron) confirmedEvents(t *testing.T, hash string) [][]map[stri
 }
 
 // The key's address as a TRC-20 Transfer topic.
-func tronTopic(key *tronSweepKey) string {
+func tronKeyTopic(key *tronSweepKey) string {
 	return "0x" + strings.Repeat("0", 24) + strings.TrimPrefix(
 		strings.ToLower(crypto.PubkeyToAddress(key.key.PublicKey).Hex()), "0x")
 }
