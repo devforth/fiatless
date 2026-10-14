@@ -1400,8 +1400,8 @@ or a dynamic network's signer profile) and each field that differs, stored
 against derived. When the row is the one you reviewed, the process was started
 with another seed, passphrase or signer profile: restore the reviewed ones, as
 the refusal says; that restores the secret rather than forcing a match. A seed
-that is not a valid phrase is refused naming its setting and the bound
-treasury: restore the reviewed seed and restart. A wallet namespace written
+that is not a valid phrase is refused before anything is derived, naming its
+setting: restore the reviewed seed and restart. A wallet namespace written
 under another main address than the one derived is refused naming both
 addresses. The steps above are for a row that is itself wrong.
 

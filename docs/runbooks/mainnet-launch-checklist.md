@@ -98,9 +98,14 @@ out pages someone.
   environment can take every deposit and treasury balance on those networks.
 - **Generate each seed fresh and offline,** for this deployment alone. Never
   reuse a test, development or nile2 seed, or one that was ever typed into a
-  networked machine. Store it as its words separated by single spaces and
-  nothing else: mainnet refuses any other spelling, and any published test
-  phrase.
+  networked machine. Store it as its lower-case words separated by single
+  spaces, with nothing around them, and any passphrase in Unicode NFKD form,
+  printable, with nothing around it: mainnet refuses any other spelling, a
+  passphrase in another form and any published test phrase, whatever its
+  passphrase, and leaves that network out with `/readyz` naming the setting. A
+  dynamic EVM network (not part of the pilot) names its seed in a variable
+  ending in `_MNEMONIC` and its passphrase in one ending in `_PASSPHRASE`, or
+  every dynamic network is left out.
 - **One warning per seed.** At every start the `api` logs one `WARN` per
   network whose seed it holds ("this process holds the network's wallet seed
   phrase"), naming the network and the setting, and the console shows a
@@ -253,9 +258,9 @@ including the native coin that pays the fees.
    treasury leaves the network out, naming the two settings it read and each
    field that differs, stored against derived: start with the seed and
    passphrase that derive the stored one. A seed that is not a valid phrase (a
-   misspelled or missing word) is refused naming its setting and the bound
-   treasury: restore the reviewed seed and restart. Neither refusal shows a
-   word of the seed. Never edit the row
+   misspelled or missing word), or not spelled as section 2 says, is refused
+   before anything is derived, naming its setting: restore the reviewed seed
+   and restart. Neither refusal shows a word of the seed. Never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
 3. **Restart** the `api`:
 
