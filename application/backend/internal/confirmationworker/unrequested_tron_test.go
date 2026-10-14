@@ -126,6 +126,14 @@ func seedTronUnrequested(t *testing.T) tronUnrequested {
 // The transaction from signed at position, decoded, written as the scanner and confirmed, as the runtime role.
 func (f tronUnrequested) confirm(t *testing.T, position int64, from string, observation chaintron.Observation) uuid.UUID {
 	t.Helper()
+	transactionID := f.write(t, position, from, observation)
+	f.drain(t, position)
+	return transactionID
+}
+
+// The same, left unconfirmed.
+func (f tronUnrequested) write(t *testing.T, position int64, from string, observation chaintron.Observation) uuid.UUID {
+	t.Helper()
 	blockHash, blockID := fmt.Sprintf("%064x", position+0x7e0), uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
@@ -146,9 +154,7 @@ func (f tronUnrequested) confirm(t *testing.T, position int64, from string, obse
 	if err != nil {
 		t.Fatal(err)
 	}
-	transactionID := writeAsScanner(t, f.db, f.blockchainID, transaction)
-	f.drain(t, position)
-	return transactionID
+	return writeAsScanner(t, f.db, f.blockchainID, transaction)
 }
 
 // TRX from treasury, or any sender, to to.

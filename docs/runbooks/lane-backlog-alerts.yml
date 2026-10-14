@@ -387,14 +387,15 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#depositreconciliationreadsfailing
 
       - alert: UnrequestedArrivalsOpen
-        # Money of an active asset at a customer address that did not request it. It is in our custody and nothing
-        # credits it by itself: an operator accepts it for the customer or dismisses it.
+        # Money of an active asset arrived at a customer address that did not request it. Nothing credits it by
+        # itself: an operator accepts it for the customer (the ledger never counting more there than the address still
+        # holds) or dismisses it.
         expr: sum by (network_id) (fiatless_unrequested_arrivals_open) > 0
         for: 30m
         labels:
           severity: ticket
         annotations:
-          summary: "A customer address on network {{ $labels.network_id }} holds an asset it did not request."
+          summary: "A customer address on network {{ $labels.network_id }} received an asset it did not request."
           runbook: docs/runbooks/lane-backlog-alerts.md#unrequestedarrivalsopen
 
   - name: fiatless-webhooks

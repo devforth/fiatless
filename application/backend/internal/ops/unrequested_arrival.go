@@ -22,9 +22,11 @@ const (
 
 // Why the door refused.
 const (
-	ArrivalNotOpen        = "arrival_not_open"
-	ArrivalNotDepositable = "asset_not_depositable"
-	ArrivalChanged        = "arrival_changed"
+	ArrivalNotOpen           = "arrival_not_open"
+	ArrivalNotDepositable    = "asset_not_depositable"
+	ArrivalChanged           = "arrival_changed"
+	ArrivalNotInCustody      = "arrival_not_in_custody"
+	ArrivalHistoryIncomplete = "arrival_history_incomplete"
 )
 
 type UnrequestedArrivalRefusal struct {
@@ -87,21 +89,19 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 	var resolved ResolvedArrival
 	decided, settled := false, false
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var incident struct {
-			NetworkID       uuid.UUID `gorm:"column:blockchain_id"`
-			DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
-			ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
-			WalletID        uuid.UUID `gorm:"column:wallet_id"`
-			ExternalID      string    `gorm:"column:external_id"`
-			Stored          string    `gorm:"column:stored"`
-		}
+		var incident arrivalTarget
 		found := tx.Raw(`
 			SELECT incident.blockchain_id, incident.deposit_wallet_id, incident.chain_asset_id, deposit.wallet_id,
 			       deposit.external_id,
-			       CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
+			       CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored,
+			       deposit.history_floor_position, deposit.history_sync_status,
+			       COALESCE(coin.symbol, token.symbol, asset.asset_key) AS symbol
 			  FROM unrequested_arrival_incidents AS incident
 			  JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
 			  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = incident.blockchain_id
+			  JOIN chain_assets AS asset ON asset.id = incident.chain_asset_id
+			  LEFT JOIN coins AS coin ON coin.id = asset.coin_id
+			  LEFT JOIN tokens AS token ON token.id = asset.legacy_token_id
 			 WHERE incident.id = ?`, request.IncidentID).Scan(&incident)
 		if found.Error != nil {
 			return fmt.Errorf("find the unrequested arrival: %w", found.Error)
@@ -183,12 +183,11 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 				"this network; turn an active asset's deposits on with enable-asset-deposit first, or dismiss " +
 				"the arrival"}
 		}
-		// An acceptance credits everything that arrived; a dismissal covers what is undecided.
+		// An acceptance credits what arrived net of the address's life below its floor; a dismissal, what is undecided.
 		var decision arrivalDecision
 		var err error
 		if request.Outcome == ArrivalAccept {
-			decision, err = acceptArrival(tx, incident.NetworkID, incident.DepositWalletID, incident.WalletID,
-				incident.ChainAssetID, current.Requested)
+			decision, err = acceptArrival(tx, incident, current.Requested)
 		} else {
 			decision, err = dismissArrival(tx, request.IncidentID, incident.DepositWalletID, incident.ChainAssetID)
 		}
@@ -203,6 +202,15 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		if undecided.Cmp(expected) != 0 {
 			return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: fmt.Sprintf(
 				"%s is undecided at the address now, not %s; review it again", undecided, expected)}
+		}
+		if request.Outcome == ArrivalAccept {
+			refusal, err := refuseAboveCustody(tx, incident, decision)
+			if err != nil {
+				return err
+			}
+			if refusal != nil {
+				return refusal
+			}
 		}
 		amount := decision.Amount
 		metadata := map[string]any{
@@ -246,49 +254,164 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 	return resolved, decided, nil
 }
 
+// The incident's address and asset.
+type arrivalTarget struct {
+	NetworkID       uuid.UUID `gorm:"column:blockchain_id"`
+	DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
+	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+	WalletID        uuid.UUID `gorm:"column:wallet_id"`
+	ExternalID      string    `gorm:"column:external_id"`
+	Stored          string    `gorm:"column:stored"`
+	// Below it lies the address's life before this install allocated it; nil for an address it did not allocate.
+	Floor   *int64 `gorm:"column:history_floor_position"`
+	History string `gorm:"column:history_sync_status"`
+	Symbol  string `gorm:"column:symbol"`
+}
+
 type arrivalDecision struct {
+	// What the decision credits or covers.
 	Amount string `gorm:"column:amount"`
-	// What of it no earlier dismissal covered.
-	Undecided    string `gorm:"column:undecided"`
+	// What of the arrivals no earlier dismissal covered.
+	Undecided string `gorm:"column:undecided"`
+	// The arrivals alone, before netting.
+	Arrived      string `gorm:"column:arrived"`
 	Transactions int    `gorm:"column:transactions"`
 }
 
-// What the writer does for a requested asset, on the view's arrivals only: never our own transfers at the address.
-func acceptArrival(
-	tx *gorm.DB, networkID, depositWalletID, walletID, assetID uuid.UUID, requested bool,
-) (arrivalDecision, error) {
+// The asset's live movements at the address, any lane's and any state's. Binds the floor, network, asset and address.
+const addressMovements = `
+	SELECT effect.id, effect.amount, effect.wallet_id, effect.address, payment.id AS chain_transaction_id,
+	       payment.blockchain_id, event.block_position < ?::bigint AS earlier,
+	       event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	           AND payment.state = 'confirmed' AS settled
+	  FROM chain_effects AS effect
+	  JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+	  JOIN chain_transactions AS payment
+	    ON payment.id = event.chain_transaction_id AND payment.blockchain_id = event.blockchain_id
+	 WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
+	   AND effect.kind IN ('balance_delta', 'fee') AND event.status <> 'orphaned' AND payment.state <> 'reverted'`
+
+// Names the view's arrivals and everything the address did below its floor, as a requested asset's history posts.
+func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDecision, error) {
 	var decision arrivalDecision
 	if !requested {
 		if err := tx.Exec(`
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
 			SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision
 			  FROM chain_asset_states AS state
-			 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`, depositWalletID, assetID, networkID).
-			Error; err != nil {
+			 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`, target.DepositWalletID, target.ChainAssetID,
+			target.NetworkID).Error; err != nil {
 			return decision, fmt.Errorf("request the asset for the address: %w", err)
 		}
 	}
 	if err := tx.Raw(`
-		WITH named AS (
+		WITH chosen AS (
+		    SELECT chain_effect_id, bool_or(arrived) AS arrived
+		      FROM (SELECT arrival.chain_effect_id, true AS arrived
+		              FROM unrequested_arrivals AS arrival
+		             WHERE arrival.deposit_wallet_id = ? AND arrival.chain_asset_id = ?
+		            UNION ALL
+		            SELECT movement.id, false FROM (`+addressMovements+`) AS movement
+		             WHERE movement.wallet_id IS NULL AND movement.earlier) AS candidate
+		     GROUP BY chain_effect_id
+		), named AS (
 		    UPDATE chain_effects AS effect SET wallet_id = ?
-		      FROM unrequested_arrivals AS arrival
-		     WHERE arrival.chain_effect_id = effect.id AND effect.wallet_id IS NULL
-		       AND arrival.deposit_wallet_id = ? AND arrival.chain_asset_id = ?
-		    RETURNING arrival.chain_transaction_id, arrival.blockchain_id, effect.amount, NOT EXISTS (
-		              SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
-		               WHERE dismissal.chain_effect_id = effect.id) AS undecided
+		      FROM chosen, chain_events AS event
+		     WHERE chosen.chain_effect_id = effect.id AND effect.wallet_id IS NULL
+		       AND event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		    RETURNING event.chain_transaction_id, event.blockchain_id, effect.amount, chosen.arrived,
+		              NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+		                           WHERE dismissal.chain_effect_id = effect.id) AS undecided
 		), visible AS (
 		    INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 		    SELECT DISTINCT chain_transaction_id, blockchain_id, 'deposit' FROM named
 		    ON CONFLICT (chain_transaction_id, role) DO NOTHING
 		)
 		SELECT trim_scale(COALESCE(sum(amount), 0))::text AS amount,
-		       trim_scale(COALESCE(sum(amount) FILTER (WHERE undecided), 0))::text AS undecided,
+		       trim_scale(COALESCE(sum(amount) FILTER (WHERE arrived AND undecided), 0))::text AS undecided,
+		       trim_scale(COALESCE(sum(amount) FILTER (WHERE arrived), 0))::text AS arrived,
 		       count(DISTINCT chain_transaction_id) AS transactions
-		  FROM named`, walletID, depositWalletID, assetID).Scan(&decision).Error; err != nil {
+		  FROM named`, target.DepositWalletID, target.ChainAssetID, target.Floor, target.NetworkID, target.ChainAssetID,
+		target.Stored, target.WalletID).Scan(&decision).Error; err != nil {
 		return decision, fmt.Errorf("name the wallet on what arrived: %w", err)
 	}
 	return decision, nil
+}
+
+// The asset at the address: held confirmed, counted by the ledger (named, posted or linked), uncounted spends pending.
+const custodySQL = `
+	SELECT held::text, counted::text, leaving::text, counted > held AS over_held, counted > held + leaving AS over,
+	       earlier, earlier_pending
+	  FROM (SELECT trim_scale(COALESCE(sum(amount) FILTER (WHERE settled), 0)) AS held,
+	               trim_scale(COALESCE(sum(amount) FILTER (WHERE settled AND counted), 0)) AS counted,
+	               trim_scale(COALESCE(sum(amount) FILTER (WHERE NOT settled AND NOT counted AND amount < 0), 0))
+	                   AS leaving,
+	               COALESCE(bool_or(earlier), false) AS earlier,
+	               COALESCE(bool_or(earlier AND NOT settled), false) AS earlier_pending
+	          FROM (SELECT movement.amount, movement.settled, movement.earlier,
+	                       movement.wallet_id IS NOT NULL
+	                           OR EXISTS (SELECT 1 FROM project_asset_postings AS posting
+	                                       WHERE posting.chain_effect_id = movement.id)
+	                           OR EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link
+	                                        JOIN project_chain_transactions AS visibility
+	                                          ON visibility.chain_transaction_id = link.chain_transaction_id
+	                                         AND visibility.blockchain_id = link.blockchain_id
+	                                       WHERE link.chain_transaction_id = movement.chain_transaction_id
+	                                         AND link.blockchain_id = movement.blockchain_id
+	                                         AND btrim(movement.address) IN (link.source_address, link.destination_address))
+	                           AS counted
+	                  FROM (` + addressMovements + `) AS movement) AS classified) AS figure`
+
+// An acceptance never makes the ledger count more of the asset at the address than the address holds.
+func refuseAboveCustody(
+	tx *gorm.DB, target arrivalTarget, decision arrivalDecision,
+) (*UnrequestedArrivalRefusal, error) {
+	var custody struct {
+		Held           string `gorm:"column:held"`
+		Counted        string `gorm:"column:counted"`
+		Leaving        string `gorm:"column:leaving"`
+		OverHeld       bool   `gorm:"column:over_held"`
+		Over           bool   `gorm:"column:over"`
+		Earlier        bool   `gorm:"column:earlier"`
+		EarlierPending bool   `gorm:"column:earlier_pending"`
+	}
+	if err := tx.Raw(custodySQL, target.Floor, target.NetworkID, target.ChainAssetID, target.Stored).
+		Scan(&custody).Error; err != nil {
+		return nil, fmt.Errorf("read what the address holds: %w", err)
+	}
+	credit, err := ledger.ParseExactAmount(decision.Amount)
+	if err != nil {
+		return nil, fmt.Errorf("read what the acceptance credits: %w", err)
+	}
+	symbol := target.Symbol
+	switch {
+	case custody.Earlier && (target.History != "completed" || custody.EarlierPending):
+		state := "its history is " + target.History
+		if target.History == "completed" {
+			state = "some of those movements are still confirming"
+		}
+		return &UnrequestedArrivalRefusal{Code: ArrivalHistoryIncomplete, Message: fmt.Sprintf(
+			"the address moved %s before this install allocated it and %s, so what it holds is not known yet; "+
+				"accept once that is done (fiatless history; fiatless history-resume -wallet %s re-runs a failed "+
+				"history), or dismiss the arrival", symbol, state, target.DepositWalletID)}, nil
+	case credit.Coefficient().Sign() <= 0:
+		return &UnrequestedArrivalRefusal{Code: ArrivalNotInCustody, Message: fmt.Sprintf(
+			"the %s %s that arrived net to %s with what the address spent before this install allocated it: "+
+				"nothing of it is left at the address to credit; dismiss the arrival",
+			decision.Arrived, symbol, credit)}, nil
+	case custody.OverHeld:
+		return &UnrequestedArrivalRefusal{Code: ArrivalNotInCustody, Message: fmt.Sprintf(
+			"accepting would credit %s %s and the ledger would count %s %s at the address, which holds %s %s "+
+				"confirmed: money left the address that no lane of ours recorded; do not accept it, dismiss the "+
+				"arrival and find where the money went", credit, symbol, custody.Counted, symbol, custody.Held, symbol)}, nil
+	case custody.Over:
+		return &UnrequestedArrivalRefusal{Code: ArrivalNotInCustody, Message: fmt.Sprintf(
+			"accepting would credit %s %s and the ledger would count %s %s at the address, which holds %s %s "+
+				"confirmed with %s %s of it leaving in transactions still confirming that the ledger does not "+
+				"count; accept once they confirm, or dismiss the arrival", credit, symbol, custody.Counted, symbol,
+			custody.Held, symbol, strings.TrimPrefix(custody.Leaving, "-"), symbol)}, nil
+	}
+	return nil, nil
 }
 
 // Covers each undecided arrival by effect, so what a reorg later takes stops counting.

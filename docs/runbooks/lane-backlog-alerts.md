@@ -1979,15 +1979,19 @@ its next successful read.
 
 ### UnrequestedArrivalsOpen
 
-A customer address holds money of an active asset its wallet did not request:
-USDC at a USDT invoice, ether or TRX at a token-only address, a token at a
-native-only one. Only assets in `asset_ids` are credited automatically, so the
-ledger counts none of it and the merchant hears nothing. The money is in our
-custody at the address. The confirmation worker raises one incident per
-address and asset when such a payment confirms, follows it as more arrives,
-and closes it as `resolved` when a reorg takes what arrived. Transfers from the
-install's own wallets never count, so a gas top-up and what it leaves behind
-raise nothing; a zero-value transfer records nothing to count.
+Money of an active asset its wallet did not request arrived at a customer
+address: USDC at a USDT invoice, ether or TRX at a token-only address, a token
+at a native-only one. Only assets in `asset_ids` are credited automatically, so
+the ledger counts none of it and the merchant hears nothing. The incident
+counts what arrived, not what is still there: an address that lived before
+this install allocated it (a reused seed) may have spent it before its history
+floor, and a spend that no lane of ours made takes it too. `accept` never
+leaves the ledger counting more at the address than the address still holds.
+The confirmation worker raises one incident per address and asset when such a
+payment confirms, follows it as more arrives, and closes it as `resolved` when
+a reorg takes what arrived.
+Transfers from the install's own wallets never count, so a gas top-up and what
+it leaves behind raise nothing; a zero-value transfer records nothing to count.
 `fiatless_unrequested_arrivals_open{network_id}` counts the open incidents.
 
 Every deposit reconciliation cycle (`deposit-reconciliation-<network>`, once a
@@ -2013,6 +2017,13 @@ SELECT tx_hash, block_position, amount
   FROM unrequested_arrivals
  WHERE deposit_wallet_id = '<deposit wallet id>' AND chain_asset_id = '<asset id>'
  ORDER BY block_position;
+
+-- What the address holds of the asset now, and where its history floor is.
+SELECT trim_scale(balance.confirmed_amount) AS held, deposit.history_floor_position, deposit.history_sync_status
+  FROM deposit_wallets AS deposit
+  LEFT JOIN wallet_asset_balances AS balance
+    ON balance.wallet_id = deposit.wallet_id AND balance.chain_asset_id = '<asset id>'
+ WHERE deposit.id = '<deposit wallet id>';
 ```
 
 Ask the merchant, then decide with the door, passing the incident's `amount`
@@ -2032,13 +2043,13 @@ it with the new amount.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each
-payment the second query above lists and on nothing else, and the confirmation
-worker posts each transaction once and sends the merchant
-`transaction.confirmed` naming the customer, as for any requested asset. The
-install's own transfers already at the address (gas top-ups, a token leg's
-fee, a leftover swept back, a payout to it) are left as they were: the accept
-neither credits them nor adds them to the customer's `/transactions?wallet_id=`
-or `?source=deposit`, and the decision's amount is the payments alone.
+payment the second query above lists and on the address's life before its
+history floor (below), and the confirmation worker posts each transaction once
+and sends the merchant `transaction.confirmed` naming the customer, as for any
+requested asset. The install's own transfers there since it allocated the
+address (gas top-ups, a token leg's fee, a leftover swept back, a payout to it)
+are left as they were: the accept neither credits them nor adds them to the
+customer's `/transactions?wallet_id=` or `?source=deposit`.
 From the next session the address's sweeps take it like any requested asset,
 once its history is `completed`; on an asset the address had already
 requested, up to an hour after its last skip (see
@@ -2046,13 +2057,34 @@ requested, up to an hour after its last skip (see
 payment of that asset there, including what was dismissed before, so its
 amount can be more than the one you passed. A payment still confirming, or one the scanner
 wrote while you accepted, names no wallet and opens a new incident when it
-confirms: accept that one too. On an address this install did not allocate,
-check the chain first: an earlier owner may have spent some of it.
+confirms: accept that one too.
+
+Below the address's history floor (the third query) lies its life before this
+install allocated it: a reused seed's earlier install, or an earlier owner.
+A requested asset posts that life whole, and so does an accept: what the
+address received there, what it spent and the fees it paid, an earlier
+install's top-ups included. The decision's amount is therefore the arrivals
+net of that earlier life, and can be less than the one you passed: 10 TRX in,
+then 8 out with a 0.001 fee, before the floor (as on a reused nile2 address)
+credits 1.999 for an incident of 10. The door refuses, changing nothing:
+
+- `arrival_not_in_custody` when nothing of what arrived is left (it all left
+  before the floor), and when the ledger would then count more of the asset at
+  the address than the address holds confirmed. It names both figures, and any
+  money leaving in a transaction still confirming. Do not accept it. Find where
+  the money went (a spend that no lane of ours made from an address this
+  install allocated means someone else holds its key) and dismiss the arrival;
+  if a transaction was still confirming, look again once it confirms.
+- `arrival_history_incomplete` while the address moved the asset before its
+  floor and its history is not `completed`, or those movements still confirm,
+  so the walk may not have read every spend yet. Accept once `fiatless history`
+  shows it completed; a failed one needs `fiatless history-resume -wallet
+  <deposit wallet id>` first.
 
 `dismiss` closes the incident with your reason, for dust such as an
-address-poisoning transfer, and credits nothing. The money stays at the
-address; only what arrives later opens a new incident. A dismissal covers the
-payments it saw, one by one (`unrequested_arrival_dismissals`): if a reorg
+address-poisoning transfer, and credits nothing. Whatever of it is still at the
+address stays there; only what arrives later opens a new incident. A dismissal
+covers the payments it saw, one by one (`unrequested_arrival_dismissals`): if a reorg
 takes one, it stops counting, so it never hides money that arrives later; if
 the chain includes that same payment again, it is still dismissed (one the
 scanner re-reads as different events opens a new incident instead). To return
