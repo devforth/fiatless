@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -90,6 +91,11 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 		if network.RequireTraces {
 			t.Fatalf("testnet network eip155:%d requires traces", network.ChainID)
 		}
+		// Only BSC's scanner polls faster than the schedule's 10 s.
+		if want := map[int64]time.Duration{97: 3 * time.Second}[network.ChainID]; network.ScannerPollInterval != want {
+			t.Fatalf("network eip155:%d polls its scanner every %s, want %s", network.ChainID,
+				network.ScannerPollInterval, want)
+		}
 	}
 	return chain, depths
 }
@@ -117,8 +123,8 @@ func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(networks) != 1 || !networks[0].RequireTraces {
-		t.Fatalf("mainnet networks = %+v, want BSC requiring traces", networks)
+	if len(networks) != 1 || !networks[0].RequireTraces || networks[0].ScannerPollInterval != 3*time.Second {
+		t.Fatalf("mainnet networks = %+v, want BSC requiring traces and polling its scanner every 3 s", networks)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/tasks"
 	"fiatless/internal/treasurycustody"
 	"fiatless/internal/tronoutbound"
 
@@ -284,6 +285,12 @@ func (w *SweepWorker) PlanNext(ctx context.Context) error {
 	if errors.Is(err, ErrNoPlanningSession) || errors.Is(err, ErrPolicyUnavailable) {
 		return nil
 	}
+	// The scanner's back-pressure claimed nothing: named, not failed; a real stall shows in the scanner's own signals.
+	if errors.Is(err, ErrCheckpointUnavailable) {
+		evmoutbound.LogScannerGate(ctx, w.planning.db, w.networkIDs,
+			"EVM sweep planning waits for the scanner; the next tick plans")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -291,6 +298,12 @@ func (w *SweepWorker) PlanNext(ctx context.Context) error {
 		return nil
 	}
 	_, err = w.planning.AdvancePlanningPage(ctx, *lease, w.planningPageSize)
+	if errors.Is(err, ErrCheckpointUnavailable) {
+		// The page refunded its claim.
+		evmoutbound.LogScannerGate(ctx, w.planning.db, []uuid.UUID{lease.BlockchainID},
+			"EVM sweep planning waits for the scanner; the next tick plans", "session_id", lease.SessionID)
+		return nil
+	}
 	if errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrPolicyDrift) {
 		// Ordinary outcomes of a contended or drifting lane, already durably recorded.
 		return nil
@@ -319,7 +332,32 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if !ok {
 		return ErrSweepWorkerUnwired
 	}
+	// A scanner drain opens past the count on this tick's own grid: wait it out, up to half a tick and 5 s.
+	_, tick := tasks.Pace(w.retryDelay)
+	began := time.Now()
+	deadline := began.Add(min(tick/2, evmoutbound.MaxScannerWait))
+	err = w.reserveCandidate(ctx, network, candidate)
+	if !errors.Is(err, ErrCheckpointUnavailable) {
+		return err
+	}
+	evmoutbound.LogScannerGate(ctx, w.planning.db, []uuid.UUID{candidate.BlockchainID},
+		"an EVM sweep waits for the scanner inside its tick", "item_id", candidate.ItemID)
+	for waitOutBackPressure(ctx, err, deadline) {
+		err = w.reserveCandidate(ctx, network, candidate)
+	}
+	if !errors.Is(err, ErrCheckpointUnavailable) {
+		return err
+	}
+	// Uncharged and named, not failed: a real stall shows in the scanner's own signals.
+	evmoutbound.LogScannerGate(ctx, w.planning.db, []uuid.UUID{candidate.BlockchainID},
+		"an EVM sweep gave up waiting for the scanner this tick", "item_id", candidate.ItemID,
+		"waited", time.Since(began).Round(time.Millisecond))
+	return nil
+}
 
+func (w *SweepWorker) reserveCandidate(
+	ctx context.Context, network SweepWorkerNetwork, candidate sweepReservationCandidate,
+) error {
 	// EVM charges every failure, node outages included, but not the scanner's back-pressure.
 	observationID, err := w.observeForStandard(ctx, network, candidate)
 	if errors.Is(err, ErrCheckpointUnavailable) {

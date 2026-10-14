@@ -147,8 +147,8 @@ below in your own sign-off record. At minimum:
   evidence, and a proof taken before the depth was raised still stands under the
   depth it names: see **FailedPayoutLanded** in `lane-backlog-alerts.md`); the
   scanner/watchdog/confirmation
-  schedule, the checkpoint age and the history worker timings are fixed in
-  code and need no recording;
+  schedule (the live scanner polls every 10 s, BSC's every 3 s), the checkpoint
+  age and the history worker timings are fixed in code and need no recording;
 - record each network's node rate (`ETHEREUM_RPS`, `BSC_RPS`, a node profile's
   `rps`) and, where set, its scanner prefetch depth
   (`ETHEREUM_SCANNER_PREFETCH_DEPTH`, `BSC_SCANNER_PREFETCH_DEPTH`, a node
@@ -873,7 +873,16 @@ Before, every step read the head first (a quarter of all requests, and a
 ~280 ms round trip in each step), and a drain that stopped on its 32 steps or
 8 s waited for the next 10 s tick. Now a drain stopped by its budget drains
 again at once, and a step below the observed head reuses it for up to a
-second. Per call, unlimited and sequential: `eth_getBlockByNumber`,
+second. BSC's scanner polls every 3 s and stops each drain by then: at 10 s,
+0.45 s blocks left 15-22 blocks between drains, past the 12-block count, so
+every drain opened by storing a lag past the count for about a second, on the
+same grid the payout and sweep lanes tick on. At 3 s a drain opens about 7
+blocks behind; measured on a 0.45 s chain with 120 ms calls, that costs about
+50 more head reads a minute (one request each) and about 23 more
+`task_health` writes a minute, block reads unchanged. A run whose first step
+(its head read and the first block's reads) takes longer than 3 s is cut and
+recorded as a failed run. Per call, unlimited and sequential:
+`eth_getBlockByNumber`,
 `eth_getBlockReceipts` and `debug_traceBlockByNumber` each take ~125-135 ms at
 the median, decoding ~0.2 ms and the database commit ~5 ms per block. Both
 runs are limiter-bound: 10 ÷ 3.10 = 3.2 blocks/s, 25 ÷ 2.86 = 8.7 blocks/s.

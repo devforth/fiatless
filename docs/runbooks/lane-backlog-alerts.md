@@ -233,7 +233,22 @@ only on blocks it has scanned. At the count, or a block behind on a network
 whose policy confirms by tag, both wait, spending no payout attempt and no
 sweep session or item attempt, and they resume by themselves once the stream is
 back inside it; a sweep leg claimed before then can spend that claim
-(**LaneFailingEveryCycle**). On BSC a stream a few blocks behind is ordinary.
+(**LaneFailingEveryCycle**). On BSC a stream a few blocks behind is ordinary:
+its scanner polls every 3 s, so a drain opens about 7 blocks behind, under the
+12-block count.
+
+An EVM payout or sweep reservation that meets the stream past its gate waits
+for it up to 5 s inside its own tick, and the planning lane tries again at its
+next tick. Each wait is logged at `INFO`, naming the gate, for example
+`gate=scanner_lag required=12 scanner_lag=15`; the other gates are
+`scanner_stale`, `halted`, `scanner_error` and `unprovisioned`, with the
+checkpoint's `last_error` where it has one, and `unread` when the checkpoint
+could not be read. `gate=none` means every clause
+holds again: the lane's own check of its evidence against the reference block
+refused (a rewind inside the count, or a balance that moved while it was read),
+or the stream caught up as it was read. Neither the wait nor giving up fails
+the lane, so a stream that stays behind shows here and in
+**ScannerStreamStalled**, not in **LaneFailingEveryCycle**.
 
 ```sql
 SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blocks,
@@ -372,9 +387,10 @@ account, but on the ±100-block lag bound TRC-20 tokens use
 did not move within 100 blocks of its reads, which assumes the node answers
 within 100 blocks of its solidified head.
 
-A `-sweep-planning`, `-sweep-reserve` or `-sweep-broadcast` lane, on any
-family, whose `last_error` is `EVM sweep canonical checkpoint is temporarily
-unavailable` found its network's scanner as many blocks behind its node as the
+A `-sweep-broadcast` lane on any family, or a `-sweep-planning` or
+`-sweep-reserve` lane on Tron, Solana or XRPL, whose `last_error` is `EVM sweep
+canonical checkpoint is temporarily unavailable` found its network's scanner as
+many blocks behind its node as the
 confirmation count, or fenced for a reorg, stale, halted or failing
 (**ScannerBehindHead**), or rewound inside the count below a block a wallet was
 read at, or confirmed a transfer of a wallet while it was being read or
@@ -398,7 +414,9 @@ its ending that leg: the leg stays as it is, and a later cycle ends it once the
 scanner is back. Only a halt needs a human (**ScannerHalted**). An item
 already skipped as `reservation_attempts_exhausted` with `failure_code =
 planning_authority_unavailable` needs nothing either: the next session enrols
-its wallet again.
+its wallet again. The EVM `-sweep-planning` and `-sweep-reserve` lanes do not
+fail on it: they name the gate at `INFO` and try again inside the tick or at
+the next one (**ScannerBehindHead**).
 
 A `-withdrawal-settlement` or `-sweep-settlement` lane whose `last_error`
 starts `settlement refused` has a payout or sweep leg whose settlement was

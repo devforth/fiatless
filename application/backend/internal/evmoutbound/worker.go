@@ -174,7 +174,16 @@ func (w *Worker) processFundable(
 ) error {
 	// Only networks whose treasury was read: an unread one claims nothing, uncovered payouts included.
 	read, _ := reading.ids()
+	// A scanner drain opens past the count on this tick's own grid: wait it out, never past the deferral it replaces.
+	deadline := time.Now().Add(min(w.retryDelay/3, MaxScannerWait))
 	execution, err := w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading)
+	w.waitOutScanner(ctx, deadline, func() (uuid.UUID, bool) {
+		if !errors.Is(err, ErrNoWithdrawal) {
+			return uuid.Nil, false
+		}
+		return w.store.dueBehindTheScanner(ctx, read)
+	}, func() { execution, err = w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading) },
+		"step", "claim")
 	if errors.Is(err, ErrNoWithdrawal) {
 		return w.store.markTreasuryHeldBack(ctx, reading)
 	}
@@ -225,6 +234,11 @@ func (w *Worker) processFundable(
 	}
 	execution.Lease = renewed
 	prepared, err := w.store.PrepareSignedAttempt(ctx, execution.Lease, network.Signer, estimate)
+	// The reservation guard refused inside a rolled-back preparation: nothing was signed and the lease holds.
+	w.waitOutScanner(ctx, deadline, func() (uuid.UUID, bool) {
+		return execution.BlockchainID, errors.Is(err, ErrCanonicalCheckpointUnavailable)
+	}, func() { prepared, err = w.store.PrepareSignedAttempt(ctx, execution.Lease, network.Signer, estimate) },
+		"step", "reservation", "withdrawal_id", execution.Lease.WithdrawalID)
 	if err != nil {
 		cleanupContext, cancel := w.persistenceContext(ctx)
 		defer cancel()
@@ -247,14 +261,21 @@ func (w *Worker) processFundable(
 	broadcastContext, cancelBroadcast := context.WithTimeout(ctx, w.broadcastTimeout)
 	var txHash common.Hash
 	sendInvoked := false
-	sendErr := w.store.WithCanonicalSendAuthorization(
-		broadcastContext, prepared.canonicalSendRequest(execution.BlockchainID), func(sendContext context.Context) error {
-			sendInvoked = true
-			var err error
-			txHash, err = network.Node.SendRawTransaction(sendContext, prepared.SignedTransactionBytes())
-			return err
-		},
-	)
+	send := func() error {
+		return w.store.WithCanonicalSendAuthorization(
+			broadcastContext, prepared.canonicalSendRequest(execution.BlockchainID), func(sendContext context.Context) error {
+				sendInvoked = true
+				var err error
+				txHash, err = network.Node.SendRawTransaction(sendContext, prepared.SignedTransactionBytes())
+				return err
+			},
+		)
+	}
+	sendErr := send()
+	// The send gate refused before the node was called: the same bytes wait out the drain under the same lease.
+	w.waitOutScanner(ctx, deadline, func() (uuid.UUID, bool) {
+		return execution.BlockchainID, !sendInvoked && errors.Is(sendErr, ErrCanonicalCheckpointUnavailable)
+	}, func() { sendErr = send() }, "step", "send", "withdrawal_id", execution.Lease.WithdrawalID)
 	cancelBroadcast()
 	cleanupContext, cancel := w.persistenceContext(ctx)
 	defer cancel()

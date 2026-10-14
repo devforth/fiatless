@@ -22,6 +22,9 @@ const (
 	DefaultConfirmationPollInterval = 5 * time.Second
 	DefaultConfirmationTimeout      = 4 * time.Second
 
+	// 0.45 s blocks: a 10 s poll opened every drain 15-22 blocks behind, past BSC's 12-block count.
+	BSCScannerPollInterval = 3 * time.Second
+
 	DefaultLiveDrainMaxSteps                = 32
 	DefaultLivePrefetchDepth                = 8
 	MaximumLivePrefetchDepth                = 64

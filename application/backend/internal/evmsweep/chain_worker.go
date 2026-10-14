@@ -159,8 +159,8 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 
 const backPressureRetryInterval = 250 * time.Millisecond
 
-// A claimed leg waits out the scanner's back-pressure under its own lease, until deadline, rather than let the lease
-// lapse and spend another claim.
+// Waits out the scanner's back-pressure until deadline: a claimed leg under its own lease, rather than let it lapse and
+// spend another claim; an EVM reservation inside its tick.
 func waitOutBackPressure(ctx context.Context, err error, deadline time.Time) bool {
 	if !errors.Is(err, ErrCheckpointUnavailable) || time.Until(deadline) < backPressureRetryInterval {
 		return false

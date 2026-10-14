@@ -168,6 +168,38 @@ func TestAnOutOfRangeScannerKnobLeavesOnlyItsNetworkOut(t *testing.T) {
 	}
 }
 
+// A network's own poll paces its live scanner, whose drain stops by then; zero keeps the schedule's 10 s and 8 s.
+func TestANetworksScannerPollPacesItsLiveTask(t *testing.T) {
+	for _, tc := range []struct{ poll, cycle, timeout time.Duration }{
+		{0, runtimeconfig.DefaultScannerPollInterval, runtimeconfig.DefaultScannerDrainTimeout},
+		{runtimeconfig.BSCScannerPollInterval, 3 * time.Second, 3 * time.Second},
+	} {
+		bundle, _, blockchainID, _ := provisionCatchUpRuntime(t, func(network *evmruntime.Network, _ *evmruntime.Config) {
+			network.ScannerPollInterval = tc.poll
+		})
+		if live := liveTaskOf(t, bundle, blockchainID); *live.CycleDelay != tc.cycle || live.Timeout != tc.timeout {
+			t.Fatalf("a poll of %s ran the live task every %s for %s, want every %s for %s",
+				tc.poll, *live.CycleDelay, live.Timeout, tc.cycle, tc.timeout)
+		}
+	}
+}
+
+// Past the schedule's poll the watchdog would call a healthy scanner stale.
+func TestAnOutOfRangeScannerPollLeavesOnlyItsNetworkOut(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := uuid.New()
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	for _, poll := range []time.Duration{-time.Second, runtimeconfig.DefaultScannerPollInterval + time.Nanosecond} {
+		network := fixture.network
+		network.ScannerPollInterval = poll
+		_, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{network}, testRuntimeConfig())
+		if !errors.Is(err, evmruntime.ErrInvalidConfiguration) || !strings.Contains(err.Error(), "scanner poll interval") {
+			t.Fatalf("scanner poll %s: err = %v", poll, err)
+		}
+		requirePinnedOn(t, err, blockchainID)
+	}
+}
+
 func TestANetworksPrefetchDepthBoundsTheBlocksInFlight(t *testing.T) {
 	bundle, node, blockchainID, _ := provisionCatchUpRuntime(t, func(network *evmruntime.Network, config *evmruntime.Config) {
 		config.Schedule.LiveDrainMaxSteps = 1

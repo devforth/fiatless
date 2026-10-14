@@ -115,8 +115,16 @@ func (f *drainFixture) itemStatus(t *testing.T, walletID, assetID uuid.UUID) str
 	return status
 }
 
+// Both funded wallets' items stay queued: back-pressure neither reserves nor skips them.
+func (f *drainFixture) bothQueued(t *testing.T) bool {
+	t.Helper()
+	return f.itemStatus(t, f.nativeWallet.ID, f.asset.NativeAssetID) == "queued" &&
+		f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID) == "queued"
+}
+
 // A scanner past the count holds every wallet back before it is tried; one that fences while a wallet is observed or
-// planned refuses that step. None spends the wallet's attempt, and the wallet reserves once the scanner is back.
+// planned refuses that step, named in the log and not failed. None spends the wallet's attempt, and the wallet
+// reserves once the scanner is back.
 func TestTheScannersBackPressureSpendsNoSweepItemAttempt(t *testing.T) {
 	f := newDrainFixture(t, time.Second, "FOR UPDATE")
 	ctx := context.Background()
@@ -130,6 +138,7 @@ func TestTheScannersBackPressureSpendsNoSweepItemAttempt(t *testing.T) {
 		f.heal(t)
 		fired := false
 		f.world.OnNext(step, func() { fired = true; f.fence(t) })
+		logs := captureSweepLaneLog(t)
 		// A wallet with nothing to sweep is skipped before any estimate; tick until one gets that far.
 		var err error
 		for tick := 0; tick < 6 && !fired; tick++ {
@@ -137,9 +146,13 @@ func TestTheScannersBackPressureSpendsNoSweepItemAttempt(t *testing.T) {
 				t.Fatalf("tick %d before the %s: %v", tick, step, err)
 			}
 		}
-		if !fired || !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
-			t.Fatalf("a %s the scanner fenced (reached: %t) returned %v, want %v",
-				step, fired, err, evmsweep.ErrCheckpointUnavailable)
+		if !fired || err != nil || !f.bothQueued(t) {
+			t.Fatalf("a %s the scanner fenced (reached: %t) returned %v, want nil with both items queued:\n%s",
+				step, fired, err, f.sweepReport(t))
+		}
+		if gaveUp := `msg="an EVM sweep gave up waiting for the scanner this tick" network_id=` +
+			f.asset.BlockchainID.String() + ` gate=scanner_stale required=12 last_error=reorg_projection_pending`; !strings.Contains(logs.String(), gaveUp) {
+			t.Fatalf("the fenced %s was not named at INFO as %q:\n%s", step, gaveUp, logs.String())
 		}
 		if charged := f.scalar(t, `
 			SELECT count(*) FROM evm_sweep_items
@@ -200,6 +213,39 @@ func TestAPlanningPageTheScannerHoldsBackRefundsItsClaim(t *testing.T) {
 	}
 	if page, err := store.AdvancePlanningPage(ctx, *again, 100); err != nil || !page.Completed {
 		t.Fatalf("plan once the scanner is back = %+v, %v", page, err)
+	}
+}
+
+// The scanner falls past the count after a planning claim passed its gate: the page refunds the claim, and the tick
+// is named, not failed, so three such ticks no longer take every replica out of rotation.
+func TestAPlanningTickTheScannerHoldsBackIsNamedNotFailed(t *testing.T) {
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	if err := f.sweeps.QueueSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Inside the claim's transaction, after its own checkpoint check: it commits with the claim.
+	testutil.MustExec(t, f.db, fmt.Sprintf(`
+		CREATE FUNCTION public.fall_behind_on_claim() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+		SET search_path = public AS $$
+		BEGIN
+			UPDATE chain_sync_checkpoints SET scanner_lag = %[1]d, observed_position = next_position - 1 + %[1]d
+			 WHERE id = '%[2]s';
+			RETURN NEW;
+		END $$`, drainRequired, f.checkpointID))
+	testutil.MustExec(t, f.db, `CREATE TRIGGER fall_behind_on_claim AFTER UPDATE OF status ON evm_sweep_sessions
+		FOR EACH ROW WHEN (OLD.status = 'queued' AND NEW.status = 'planning')
+		EXECUTE FUNCTION public.fall_behind_on_claim()`)
+	logs := captureSweepLaneLog(t)
+	err := f.sweeps.PlanNext(ctx)
+	testutil.MustExec(t, f.db, `DROP TRIGGER fall_behind_on_claim ON evm_sweep_sessions`)
+	held := f.scalar(t, `SELECT count(*) FROM evm_sweep_sessions
+		WHERE blockchain_id = ? AND (status <> 'queued' OR attempt_count <> 0)`, f.asset.BlockchainID)
+	named := `msg="EVM sweep planning waits for the scanner; the next tick plans" network_id=` +
+		f.asset.BlockchainID.String() + ` gate=scanner_lag required=12 scanner_lag=12 session_id=`
+	if err != nil || held != 0 || !strings.Contains(logs.String(), named) {
+		t.Fatalf("PlanNext returned %v with %d sessions not queued and refunded, want nil, none and %q:\n%s",
+			err, held, named, logs.String())
 	}
 }
 
@@ -389,6 +435,7 @@ func TestAShallowRewindBetweenAnObservationAndItsPlanChargesNothing(t *testing.T
 			f.world.OnNext(drainGasEstimate+" from "+strings.ToLower(*wallet.Address), func() {
 				fired, rewound = true, f.tipAt(tip-3, 3)
 			})
+			logs := captureSweepLaneLog(t)
 			var err error
 			for tick := 0; tick < 8 && !fired; tick++ {
 				if err = f.sweeps.ReserveNext(ctx); !fired && err != nil {
@@ -398,9 +445,13 @@ func TestAShallowRewindBetweenAnObservationAndItsPlanChargesNothing(t *testing.T
 			if rewound != nil {
 				t.Fatal(rewound)
 			}
-			if !fired || !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
-				t.Fatalf("a plan the rewind caught (reached: %t) returned %v, want %v", fired, err,
-					evmsweep.ErrCheckpointUnavailable)
+			if status := f.itemStatus(t, wallet.ID, asset); !fired || err != nil || status != "queued" {
+				t.Fatalf("a plan the rewind caught (reached: %t) returned %v with the item %s, want nil and queued",
+					fired, err, status)
+			}
+			// Every scanner clause holds: the lane's own check of its evidence against the reference refused.
+			if gate := "gate=none required=12 scanner_lag=3"; !strings.Contains(logs.String(), gate) {
+				t.Fatalf("the rewind's refusal was not named %q:\n%s", gate, logs.String())
 			}
 			if charged := f.scalar(t, drainChargedItems, f.asset.BlockchainID); charged != 0 {
 				t.Fatalf("%d items were charged for the rewind:\n%s", charged, f.sweepReport(t))
@@ -442,9 +493,9 @@ func TestADepositConfirmedMidObservationChargesNothing(t *testing.T) {
 			t.Fatalf("tick %d before the wallet was read: %v", tick, err)
 		}
 	}
-	if !fired || !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
-		t.Fatalf("an observation a confirmation moved (reached: %t) returned %v, want %v", fired, err,
-			evmsweep.ErrCheckpointUnavailable)
+	if status := f.itemStatus(t, f.tokenWallet.ID, f.asset.TokenAssetID); !fired || err != nil || status != "queued" {
+		t.Fatalf("an observation a confirmation moved (reached: %t) returned %v with the item %s, want nil and queued",
+			fired, err, status)
 	}
 	if charged := f.scalar(t, drainChargedItems, f.asset.BlockchainID); charged != 0 {
 		t.Fatalf("%d items were charged for the confirmation:\n%s", charged, f.sweepReport(t))
@@ -486,12 +537,12 @@ func TestADepositConfirmedBetweenAnObservationAndItsPlanChargesNothing(t *testin
 					t.Fatalf("tick %d before the plan: %v", tick, err)
 				}
 			}
-			if !fired || !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
-				t.Fatalf("a plan a confirmation moved (reached: %t) returned %v, want %v", fired, err,
-					evmsweep.ErrCheckpointUnavailable)
+			if status := f.itemStatus(t, wallet.ID, asset); !fired || err != nil || status != "queued" {
+				t.Fatalf("a plan a confirmation moved (reached: %t) returned %v with the item %s, want nil and queued",
+					fired, err, status)
 			}
 			for tick := 0; tick < 4; tick++ {
-				if err := f.sweeps.ReserveNext(ctx); err != nil && !errors.Is(err, evmsweep.ErrCheckpointUnavailable) {
+				if err := f.sweeps.ReserveNext(ctx); err != nil || f.itemStatus(t, wallet.ID, asset) != "queued" {
 					t.Fatalf("a look at the same block after the confirmation returned %v, want back-pressure", err)
 				}
 			}

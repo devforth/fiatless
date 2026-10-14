@@ -55,6 +55,8 @@ type Network struct {
 	TerminalVerifier historyevm.TerminalVerifier
 	// Blocks read ahead of the scanner; zero takes the schedule's depth.
 	PrefetchDepth int
+	// How often the live scanner looks for blocks, at most the schedule's poll; zero takes it. A drain stops by then.
+	ScannerPollInterval time.Duration
 	// Mainnet: a block with transactions is never committed without its traces.
 	RequireTraces bool
 }
@@ -80,6 +82,7 @@ type networkRuntime struct {
 	scanner           *scan.Scanner[chainevm.Observation]
 	watchdog          *checkpointhealth.Watchdog
 	source            *chainevm.RPCSource
+	poll              time.Duration
 }
 
 type Bundle struct {
@@ -125,7 +128,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 	seenNetworks := make(map[uuid.UUID]struct{}, len(configured))
 	seenChainIDs := make(map[int64]uuid.UUID, len(configured))
 	for _, network := range configured {
-		if err := validateNetwork(network); err != nil {
+		if err := validateNetwork(network, resolved.Schedule.ScannerPollInterval); err != nil {
 			return nil, networkFailure(network.BlockchainID, err)
 		}
 		if _, duplicate := seenNetworks[network.BlockchainID]; duplicate {
@@ -287,11 +290,16 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		plans = append(plans, historybackfill.EVMActivationPlan(
 			network.configured.BlockchainID, resolved.CheckpointMaximumAge, resolved.HistoryMaximumAttempts,
 		))
+		poll := network.configured.ScannerPollInterval
+		if poll == 0 {
+			poll = resolved.Schedule.ScannerPollInterval
+		}
 		runtimes = append(runtimes, networkRuntime{
 			id: network.configured.BlockchainID, chainID: network.configured.ChainID,
 			allowlistRevision: network.snapshot.Assets.Revision,
 			node:              network.configured.Node, terminalVerifier: network.configured.TerminalVerifier,
 			scanner: scanner, watchdog: watchdog, opStack: network.source.OPStack(), source: network.source,
+			poll: poll,
 		})
 		networkIDs = append(networkIDs, network.configured.BlockchainID)
 	}
@@ -505,12 +513,12 @@ func (b *Bundle) Tasks() []tasks.Task {
 	out := make([]tasks.Task, 0, len(b.networks)*3+1)
 	for _, configured := range b.networks {
 		network := configured
-		liveCycle := b.schedule.ScannerPollInterval
+		liveCycle := network.poll
 		// The poll delay is for a scanner at the head; one stopped by its budget drains again at once.
 		var behind atomic.Bool
 		out = append(out, tasks.Task{
 			Name:    "canonical-evm-live-" + network.id.String(),
-			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
+			Timeout: min(b.schedule.ScannerDrainTimeout, liveCycle), CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
 				result, err := scan.Drain(ctx, network.scanner, b.schedule.LiveDrainMaxSteps)
 				behind.Store(err == nil && result.StoppedShort())
@@ -609,7 +617,7 @@ func resolveConfig(config Config) (Config, error) {
 	return config, nil
 }
 
-func validateNetwork(network Network) error {
+func validateNetwork(network Network, schedulePoll time.Duration) error {
 	trimmedProvider := strings.TrimSpace(network.NodeProvider)
 	if network.BlockchainID == uuid.Nil || network.ChainID <= 0 ||
 		trimmedProvider == "" || network.NodeProvider != trimmedProvider || len(network.NodeProvider) > 100 ||
@@ -622,6 +630,11 @@ func validateNetwork(network Network) error {
 	if network.PrefetchDepth < 0 || network.PrefetchDepth > runtimeconfig.MaximumLivePrefetchDepth {
 		return fmt.Errorf("%w: network %s scanner prefetch depth must be 0..%d",
 			ErrInvalidConfiguration, network.BlockchainID, runtimeconfig.MaximumLivePrefetchDepth)
+	}
+	// Longer than the schedule's would outrun the watchdog's stale-after bound.
+	if network.ScannerPollInterval < 0 || network.ScannerPollInterval > schedulePoll {
+		return fmt.Errorf("%w: network %s scanner poll interval must be 0..%s",
+			ErrInvalidConfiguration, network.BlockchainID, schedulePoll)
 	}
 	if _, byHash := network.Node.(chainevm.TransactionRPC); !byHash {
 		return fmt.Errorf(

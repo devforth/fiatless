@@ -860,14 +860,15 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			}
 		}
 		networks = append(networks, evmruntime.Network{
-			BlockchainID:     manager.GetBlockchainID(),
-			ChainID:          chainID,
-			NodeProvider:     c.canonicalProviderName(chainID),
-			Node:             node,
-			History:          history,
-			TerminalVerifier: verifier,
-			PrefetchDepth:    prefetchDepth,
-			RequireTraces:    c.cfg.Mode == config.ModeMainnet,
+			BlockchainID:        manager.GetBlockchainID(),
+			ChainID:             chainID,
+			NodeProvider:        c.canonicalProviderName(chainID),
+			Node:                node,
+			History:             history,
+			TerminalVerifier:    verifier,
+			PrefetchDepth:       prefetchDepth,
+			ScannerPollInterval: scannerPollInterval(chainID),
+			RequireTraces:       c.cfg.Mode == config.ModeMainnet,
 		})
 	}
 	if len(networks) == 0 {
@@ -1039,6 +1040,14 @@ func (c *evmChain) canonicalProviderName(chainID int64) string {
 		}
 	}
 	return "evm-" + strconv.FormatInt(chainID, 10)
+}
+
+// BSC's backlog per poll must stay under its count; every other network keeps the schedule's poll.
+func scannerPollInterval(chainID int64) time.Duration {
+	if chainID == getBSCChainID(models.BSCMainnet) || chainID == getBSCChainID(models.BSCTestnet) {
+		return runtimeconfig.BSCScannerPollInterval
+	}
+	return 0
 }
 
 // Dynamic chain IDs never collide with the built-ins (IsReservedBuiltinEVMChainID).

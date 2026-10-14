@@ -2,19 +2,23 @@ package evmoutbound
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 	"fiatless/internal/treasurycustody"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Signing past the treasury's balance is refused by the node or reverts on chain and burns the fee.
@@ -154,6 +158,130 @@ func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) (
 		return nil, fmt.Errorf("look for a due EVM withdrawal: %w", err)
 	}
 	return assets, nil
+}
+
+// A due payout's network whose scanner fails its gate now: the claim's checkpoint join held the payout back.
+func (s *Store) dueBehindTheScanner(ctx context.Context, networkIDs []uuid.UUID) (uuid.UUID, bool) {
+	var due struct {
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	}
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT withdrawal.blockchain_id
+		  FROM withdrawals AS withdrawal
+		  JOIN chain_sync_checkpoints AS checkpoint
+		    ON checkpoint.blockchain_id = withdrawal.blockchain_id
+		   AND checkpoint.stream = 'live:evm:canonical:v1'
+		 WHERE withdrawal.blockchain_id IN ?
+		   AND withdrawal.status = 'queued'
+		   AND withdrawal.next_attempt_at <= clock_timestamp()
+		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		   AND NOT COALESCE((`+sqlfrag.HealthyCheckpoint+`), false)
+		 LIMIT 1
+	`, networkIDs).Scan(&due).Error
+	return due.BlockchainID, err == nil && due.BlockchainID != uuid.Nil
+}
+
+const (
+	// A scanner drain opens past the count for about a second on the lanes' own grid: a lane waits that long, no more.
+	MaxScannerWait       = 5 * time.Second
+	scannerRetryInterval = 250 * time.Millisecond
+)
+
+// Retries a step the scanner refused until deadline; the gate is named at INFO when the wait starts and if it fails.
+func (w *Worker) waitOutScanner(
+	ctx context.Context, deadline time.Time, refused func() (uuid.UUID, bool), retry func(), attrs ...any,
+) {
+	networkID, held := refused()
+	if !held {
+		return
+	}
+	began := time.Now()
+	LogScannerGate(ctx, w.store.db, []uuid.UUID{networkID}, "an EVM payout waits for the scanner inside its tick",
+		attrs...)
+	for held && time.Until(deadline) >= scannerRetryInterval && pause(ctx, scannerRetryInterval) {
+		retry()
+		networkID, held = refused()
+	}
+	if held {
+		LogScannerGate(ctx, w.store.db, []uuid.UUID{networkID},
+			"an EVM payout gave up waiting for the scanner this tick", append(attrs,
+				"waited", time.Since(began).Round(time.Millisecond))...)
+	}
+}
+
+func pause(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// The first sqlfrag.HealthyCheckpoint clause that fails now; none when every clause holds.
+const scannerGateSQL = `CASE
+	WHEN COALESCE((` + sqlfrag.HealthyCheckpoint + `), false) THEN 'none'
+	WHEN checkpoint.halted_at IS NOT NULL OR checkpoint.halt_reason IS NOT NULL THEN 'halted'
+	WHEN checkpoint.scanner_stale IS NOT FALSE THEN 'scanner_stale'
+	WHEN NOT COALESCE(public.scanner_lag_within_confirmations(checkpoint.blockchain_id, checkpoint.scanner_lag), false)
+	THEN 'scanner_lag'
+	WHEN checkpoint.last_error IS NOT NULL THEN 'scanner_error'
+	ELSE 'unprovisioned' END`
+
+type scannerGate struct {
+	BlockchainID uuid.UUID     `gorm:"column:blockchain_id"`
+	Gate         string        `gorm:"column:gate"`
+	Lag          sql.NullInt64 `gorm:"column:scanner_lag"`
+	Required     int64         `gorm:"column:required"`
+	LastError    string        `gorm:"column:last_error"`
+}
+
+// Names at INFO what holds the EVM lanes back on each network: the gate, the stored lag and the bound it must stay
+// under (migration 101's count, 1 without one). Held networks log a line each; else one line says none holds.
+func LogScannerGate(ctx context.Context, db *gorm.DB, networkIDs []uuid.UUID, message string, attrs ...any) {
+	// Detached: a wait the task's deadline ended is still named.
+	readContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), outboundPersistenceTimeout)
+	defer cancel()
+	var gates []scannerGate
+	err := db.WithContext(readContext).Raw(`
+		SELECT checkpoint.blockchain_id, `+scannerGateSQL+` AS gate, checkpoint.scanner_lag,
+		       COALESCE((
+		           SELECT policy.required_confirmation_count
+		             FROM confirmation_policy_heads AS head
+		             JOIN confirmation_policies AS policy
+		               ON policy.id = head.policy_id AND policy.version = head.policy_version
+		              AND policy.blockchain_id = head.blockchain_id
+		            WHERE head.blockchain_id = checkpoint.blockchain_id
+		              AND head.activated_at <= clock_timestamp() AND policy.activated_at <= clock_timestamp()
+		       ), 1) AS required,
+		       COALESCE(checkpoint.last_error, '') AS last_error
+		  FROM chain_sync_checkpoints AS checkpoint
+		 WHERE checkpoint.blockchain_id IN ? AND checkpoint.stream = 'live:evm:canonical:v1'
+		 ORDER BY checkpoint.blockchain_id
+	`, networkIDs).Scan(&gates).Error
+	held := slices.DeleteFunc(slices.Clone(gates), func(gate scannerGate) bool { return gate.Gate == "none" })
+	switch {
+	case err != nil:
+		applog.L().Info(message, append([]any{"gate", "unread", "gate_error", err}, attrs...)...)
+	case len(gates) == 0:
+		applog.L().Info(message, append([]any{"gate", "unprovisioned"}, attrs...)...)
+	case len(held) == 0 && len(gates) > 1:
+		applog.L().Info(message, append([]any{"gate", "none"}, attrs...)...)
+	case len(held) == 0:
+		held = gates
+	}
+	for _, gate := range held {
+		fields := []any{"network_id", gate.BlockchainID, "gate", gate.Gate, "required", gate.Required}
+		if gate.Lag.Valid {
+			fields = append(fields, "scanner_lag", gate.Lag.Int64)
+		}
+		if gate.LastError != "" {
+			fields = append(fields, "last_error", gate.LastError)
+		}
+		applog.L().Info(message, append(fields, attrs...)...)
+	}
 }
 
 // A network whose native balance cannot be read claims nothing; a token that cannot be read holds back
