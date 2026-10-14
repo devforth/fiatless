@@ -492,6 +492,9 @@ func (w SweepWorker) MarshalJSON() ([]byte, error) {
 	})
 }
 
+// The deepest reorg a top-up's treasury nonce proof must sink below; 0 adopts none.
+func (w *SweepWorker) ReorgDepth() uint64 { return w.reorgDepth }
+
 func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker

@@ -13,8 +13,8 @@ import (
 	"github.com/sethvargo/go-envconfig"
 )
 
-// The payout lane reads nonce evidence below the depth the scanner follows, configured or defaulted, never another.
-func TestThePayoutLaneReadsNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) {
+// Payouts and sweep top-ups read nonce evidence below the depth the scanner follows, configured or defaulted.
+func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) {
 	for name, tc := range map[string]struct {
 		configured string
 		want       uint64
@@ -65,6 +65,12 @@ func TestThePayoutLaneReadsNonceEvidenceBelowTheScannersReorgDepth(t *testing.T)
 			}
 			if depth := chain.withdrawalWorker.ReorgDepth(); depth != tc.want {
 				t.Fatalf("the payout lane reads nonce evidence below %d, want the scanner's %d", depth, tc.want)
+			}
+			if chain.sweepWorker == nil {
+				t.Fatal("composed no sweep lane")
+			}
+			if depth := chain.sweepWorker.ReorgDepth(); depth != tc.want {
+				t.Fatalf("the sweep lane adopts a treasury nonce below %d, want the scanner's %d", depth, tc.want)
 			}
 		})
 	}

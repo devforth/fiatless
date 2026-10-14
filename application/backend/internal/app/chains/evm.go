@@ -114,6 +114,8 @@ type evmChain struct {
 	bundle           *evmruntime.Bundle
 	withdrawalWorker *evmoutbound.Worker
 	sweepWorker      *evmsweep.SweepWorker
+	// The bundle's reorg depth, set before buildSweepWorker: a top-up adopts a treasury nonce only below it.
+	sweepReorgDepth uint64
 	// The networks the sweep worker took, not the bundle's: a skipped network must not advertise consolidation.
 	sweepNetworkIDs map[uuid.UUID]struct{}
 	// The bundle's OP-stack networks: their lanes hold the L1 data fee too.
@@ -423,6 +425,7 @@ func (c *evmChain) Provision(ctx context.Context) error {
 		return err
 	}
 	c.opStackNetworks = bundle.OPStackNetworks()
+	c.sweepReorgDepth = bundle.MaxReorgDepth()
 	var sweepWorker *evmsweep.SweepWorker
 	var sweepNetworkIDs map[uuid.UUID]struct{}
 	// Sweeping prices its transfers with these policies, so it stays off with payouts.
@@ -648,8 +651,9 @@ func (c *evmChain) buildSweepWorker(
 	if err != nil {
 		return nil, nil, err
 	}
-	worker, err := evmsweep.NewSweepWorker(
-		executions, store, c.sweepTaskConfig().WorkerConfig(), networks)
+	config := c.sweepTaskConfig().WorkerConfig()
+	config.ReorgDepth = c.sweepReorgDepth
+	worker, err := evmsweep.NewSweepWorker(executions, store, config, networks)
 	if err != nil {
 		return nil, nil, err
 	}
