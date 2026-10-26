@@ -227,8 +227,12 @@ deposits are credited but not swept and `/readyz` still answers `ready`; the
 as its `last_error`. A failed read spends none of the wallet's history
 attempts, so no outage, 429 burst or expired key fails a wallet for good: each
 waiting wallet reads again at most five minutes apart and is swept once
-Tronscan answers (after an expired key, once you replace it), with no other
-step. `fiatless history` counts these wallets under `RETRYING`.
+Tronscan answers, with no other step. An expired key or a wrong URL is the
+exception: the `api` reads `TRONSCAN_API_KEY` and `TRONSCAN_BASE_URL` only when
+it starts, so correct the setting and recreate the `api` with `docker compose
+--env-file /path/to/operator.env -f compose.yml up -d api` (a `restart` keeps
+the old environment). `fiatless history` counts these wallets under
+`RETRYING`.
 Payouts draw on each treasury alone: until sweeps have moved deposits there
 (section 6), fund it yourself, including the native coin that pays the fees.
 
