@@ -317,11 +317,11 @@ setting.
    check names no network. One it still names says why: an approval missing,
    misspelled or out of range; a seed that derives another treasury or is no
    valid phrase; a treasury address mistyped when it was bound by hand; a node
-   on another network, or an Ethereum or BSC node out of reach, each named by
-   its setting (`the node at BSC_NODE_URL failed its chain id check: EVM RPC
-   chain ID 1 differs from configured 56`, `the node at TRON_NODE_ADDRESS is on
-   another network`). What to keep as evidence of each network's activation is
-   listed in
+   on another network or out of reach, each named by its setting (`the node at
+   BSC_NODE_URL failed its chain id check: EVM RPC chain ID 1 differs from
+   configured 56`, `the node at TRON_NODE_ADDRESS is on another network`, `the
+   node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS) could not be read`). What
+   to keep as evidence of each network's activation is listed in
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    section 8 and Evidence to retain.
 
@@ -418,9 +418,11 @@ themselves. If the Tron page offers either button, count there too.
 Before you take traffic, all of these must hold:
 
 - `/readyz` answers `ready`, and its `chains` check names no network.
-- Its `money_lanes` check begins `enabled: EVM (Ethereum/BSC), Tron`. A first
-  start that composed nothing also answers `ready`, saying `no chain is
-  enabled` there: that is not acceptance.
+- Its `money_lanes` check begins `enabled: EVM (Ethereum/BSC), Tron` and
+  names no network after `sweeping nothing on these networks`: a network whose
+  sweep lane could not start is named there with why, while the check stays
+  `ok`; fix each and restart. A first start that composed nothing also answers
+  `ready`, saying `no chain is enabled` there: that is not acceptance.
 - `GET /api/v1/networks` lists Tron, Ethereum and Binance Smart Chain, each
   `MAINNET` and each with the `required_confirmation_count` section 3
   approved.

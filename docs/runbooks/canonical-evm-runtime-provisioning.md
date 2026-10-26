@@ -1116,7 +1116,8 @@ During the controlled window:
 9. start the process: it provisions every network that passes and leaves out
    any that does not, naming it in `/readyz`;
 10. require `/readyz` to answer `ready`, with no chain or network named in its
-    `chains` check, before accepting wallet activation;
+    `chains` check and none its `money_lanes` check names as `sweeping
+    nothing`, before accepting wallet activation;
 11. verify every network's checkpoint and the exact task names this runbook
     lists;
 12. drain existing-wallet enrollment to `remaining=0`;

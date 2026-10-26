@@ -382,4 +382,5 @@ scripts/release/verify-production-contract.sh              # check
 scripts/release/verify-production-contract.sh --self-test  # prove it can fail
 ```
 
-Both run offline with no credentials. CI runs both.
+Both run offline with no credentials. They need `jq` and docker compose
+2.40.3 or later, and name either when it is missing or older. CI runs both.

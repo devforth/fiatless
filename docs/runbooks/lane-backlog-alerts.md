@@ -68,7 +68,11 @@ process composed itself — check names, counts, lane names — and never echoes
 database or provider error string, because those contain the node endpoint and
 a node endpoint usually contains an API key. `chains` is the exception: it
 prints each refusal as recorded, and a refusal from a node that could not be
-reached can include that node's URL. The reason for a lane failure is in
+reached can include that node's URL. `money_lanes` also prints, after
+`sweeping nothing on these networks until you fix each and restart:`, why the
+EVM sweep lane left out each network it names there, as the lane logged it at
+`ERROR` (`EVM sweep lane skipped a network`); the check stays `ok`, and the
+network keeps its deposits and payouts. The reason for a lane failure is in
 `task_health.last_error` (query below) and in the process log.
 
 **2. Ask the database what the lanes did.**
