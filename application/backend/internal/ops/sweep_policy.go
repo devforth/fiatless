@@ -62,6 +62,17 @@ func sweepReasonRefusal(reason string) error {
 	return nil
 }
 
+// The same rule for the terminal's other doors that keep a reason on an immutable row.
+func terminalReason(reason string) error {
+	if !utf8.ValidString(reason) {
+		return errors.New("-reason is not UTF-8 text; check the terminal's encoding")
+	}
+	if !printableText(reason) {
+		return errors.New("-reason must be 1 to 200 printable characters")
+	}
+	return nil
+}
+
 // The audit trail tells the terminal's operator from a console key ("operator:<key>").
 func terminalOperator(name string) (string, error) {
 	if name = strings.TrimSpace(name); !utf8.ValidString(name) {

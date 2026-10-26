@@ -118,6 +118,8 @@ type evmChain struct {
 	sweepReorgDepth uint64
 	// The networks the sweep worker took, not the bundle's: a skipped network must not advertise consolidation.
 	sweepNetworkIDs map[uuid.UUID]struct{}
+	// The networks it skipped, by chain id, with why.
+	sweepSkipped map[int64]error
 	// The bundle's OP-stack networks: their lanes hold the L1 data fee too.
 	opStackNetworks map[uuid.UUID]bool
 
@@ -171,6 +173,16 @@ func (c *evmChain) CoverageGaps() []string {
 	}
 	sort.Strings(gaps)
 	return gaps
+}
+
+// A skipped network sweeps nothing, every asset included, until a restart composes its lane.
+func (c *evmChain) SkippedSweeps() []string {
+	skipped := make([]string, 0, len(c.sweepSkipped))
+	for chainID, reason := range c.sweepSkipped {
+		skipped = append(skipped, fmt.Sprintf("network eip155:%d: %v", chainID, reason))
+	}
+	sort.Strings(skipped)
+	return skipped
 }
 
 func (c *evmChain) Config() any { return &c.cfg }
@@ -568,6 +580,7 @@ func (c *evmChain) buildSweepWorker(
 	composed := make(map[uuid.UUID]struct{}, len(managers))
 	// One misconfigured network must not stop the others' lane, so it is skipped and logged at ERROR.
 	skipped := make(map[int64]error, len(managers))
+	c.sweepSkipped = skipped
 	skip := func(chainID int64, reason error) {
 		skipped[chainID] = reason
 		applog.L().Error("EVM sweep lane skipped a network",
@@ -1309,6 +1322,7 @@ var (
 	_ TokenDescriberProvider         = (*evmChain)(nil)
 	_ NetworkFailureReporter         = (*evmChain)(nil)
 	_ CoverageGapReporter            = (*evmChain)(nil)
+	_ SweepSkipReporter              = (*evmChain)(nil)
 	_ io.Closer                      = (*evmChain)(nil)
 	_ tokenReaderOpener              = (*evmChain)(nil)
 )

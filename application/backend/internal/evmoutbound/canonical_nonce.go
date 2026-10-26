@@ -59,13 +59,18 @@ func CheckOwnNonces(db *gorm.DB, blockchainID uuid.UUID, address string, positio
 		 CROSS JOIN LATERAL (
 		       (SELECT allocation.nonce
 		          FROM evm_nonce_allocations AS allocation
-		          JOIN signed_transaction_intents AS intent ON intent.evm_nonce_allocation_id = allocation.id
-		          JOIN chain_transactions AS landed
-		            ON landed.blockchain_id = allocation.blockchain_id AND landed.tx_hash = intent.tx_hash
-		          JOIN chain_blocks AS block
-		            ON block.id = landed.inclusion_block_id AND block.blockchain_id = landed.blockchain_id
-		           AND block.status = 'canonical' AND block.position <= ?
 		         WHERE allocation.nonce_state_id = state.id
+		           AND EXISTS (
+		               SELECT 1
+		                 FROM signed_transaction_intents AS intent
+		                 JOIN chain_transactions AS landed
+		                   ON landed.blockchain_id = allocation.blockchain_id AND landed.tx_hash = intent.tx_hash
+		                 JOIN chain_blocks AS block
+		                   ON block.id = landed.inclusion_block_id AND block.blockchain_id = landed.blockchain_id
+		                  AND block.status = 'canonical' AND block.position <= ?
+		                -- Through withdrawal_id, which is indexed; evm_nonce_allocation_id is not.
+		                WHERE intent.withdrawal_id = allocation.withdrawal_id
+		                  AND intent.evm_nonce_allocation_id = allocation.id)
 		         ORDER BY allocation.nonce DESC
 		         LIMIT 1)
 		       UNION ALL

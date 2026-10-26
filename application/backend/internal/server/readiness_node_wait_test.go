@@ -16,10 +16,11 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// A composed chain: the networks it runs and what it cannot credit.
+// A composed chain: the networks it runs, what it cannot credit and where it does not sweep.
 type stubChain struct {
 	networks []uuid.UUID
 	gaps     []string
+	skips    []string
 }
 
 func (stubChain) Name() string                       { return "Stub chain" }
@@ -28,6 +29,7 @@ func (stubChain) ApplyProcessMode(config.Mode) error { return nil }
 func (c stubChain) BlockchainIDs() []uuid.UUID       { return c.networks }
 func (stubChain) Init(chains.Deps) (bool, error)     { return true, nil }
 func (c stubChain) CoverageGaps() []string           { return c.gaps }
+func (c stubChain) SkippedSweeps() []string          { return c.skips }
 
 func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 	cleanup, err := testutil.StartSharedPostgres()
@@ -85,6 +87,28 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 		if detail := checkDetail(report, "chains"); report.Status != readinessDegraded ||
 			!strings.Contains(detail, "left out") || !strings.Contains(detail, gap) {
 			t.Fatalf("a failure beside a gap = %q %q, want degraded naming both", report.Status, detail)
+		}
+	})
+
+	t.Run("a network whose sweep lane was skipped is named on money_lanes", func(t *testing.T) {
+		runtimeDB := openRuntimeDatabase(t, testutil.NewPostgresDB(t))
+		_, scheduler := readinessFixture(t, runtimeDB)
+		const skip = `network eip155:1: asset "evm:erc20:0xdac17f958d2ee523a2206206994597c13d831ec7" ` +
+			`(chain asset 1d1e9e7c-0b5c-5d6c-8a52-9c1f3c3c1a11) on EVM carries the sweep capability but has no sweep policy`
+		a := &app.App{
+			Repositories: repositories.NewRepositories(runtimeDB), Scheduler: scheduler,
+			Chains: []chains.Chain{stubChain{skips: []string{skip}}},
+		}
+		router := routes.NewRouter()
+		registerHealthRoutes(router, newReadinessProbe(a))
+
+		report, code := getReadiness(t, router)
+		if code != http.StatusOK || report.Status != readinessReady {
+			t.Fatalf("a skipped sweep lane took the API out of rotation: %d %+v", code, report)
+		}
+		if detail := checkDetail(report, "money_lanes"); !strings.Contains(detail,
+			"sweeping nothing on these networks until you fix each and restart: "+skip) {
+			t.Fatalf("money_lanes did not name the skipped network and why: %q", detail)
 		}
 	})
 }

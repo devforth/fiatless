@@ -51,6 +51,9 @@ func BindTreasury(
 	if operator == "" || reason == "" {
 		return BoundTreasury{}, errors.New("bind treasury requires an operator and a reason")
 	}
+	if err := terminalReason(reason); err != nil {
+		return BoundTreasury{}, fmt.Errorf("%w; nothing was bound", err)
+	}
 	derived, settings, err := derive(ctx, request.BlockchainID)
 	if err != nil {
 		return BoundTreasury{}, fmt.Errorf("%w; nothing was bound", err)

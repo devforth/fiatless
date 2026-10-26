@@ -422,6 +422,9 @@ func enableCapability(
 		return EnableCapabilityResult{}, fmt.Errorf(
 			"enable asset %s requires a chain asset id, an operator and a reason", capability)
 	}
+	if err := terminalReason(reason); err != nil {
+		return EnableCapabilityResult{}, fmt.Errorf("%w; nothing changed", err)
+	}
 	result := EnableCapabilityResult{ChainAssetID: request.ChainAssetID}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {

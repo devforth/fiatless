@@ -128,6 +128,11 @@ type CoverageGapReporter interface {
 	CoverageGaps() []string
 }
 
+// Composed networks whose sweep lane was skipped, with why; named on /readyz money_lanes without failing it.
+type SweepSkipReporter interface {
+	SkippedSweeps() []string
+}
+
 type ActivationHookProvider interface {
 	ActivationHook() walletallocation.ActivationHook
 }

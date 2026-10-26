@@ -178,6 +178,38 @@ func TestBindTreasuryRefusesToReplaceAStoredBinding(t *testing.T) {
 	}
 }
 
+// The immutable row and its audit record keep the reason, so it obeys the sweep doors' rule.
+func TestBindTreasuryRefusesAReasonTheRowCannotKeep(t *testing.T) {
+	db := catalogDB(t)
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	previous := Treasuries
+	Treasuries = derivesFor(ethereum, ethereumTreasury(), "ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE")
+	t.Cleanup(func() { Treasuries = previous })
+	bind := func(reason string) error {
+		return Run(context.Background(), db, nil, &strings.Builder{}, []string{"bind-treasury", "-chain",
+			ethereum.String(), "-address", evmTreasury, "-operator", "alice", "-reason", reason})
+	}
+	for name, reason := range map[string]string{
+		"201 letters of two bytes": strings.Repeat("я", 201), "a line break": "pilot\ntreasury",
+		"a zero-width space": "pilot​treasury", "a bidi override": "pilot ‮treasury‬",
+		"invalid UTF-8": "pilot \xff treasury",
+	} {
+		want := "-reason must be 1 to 200 printable characters; nothing was bound"
+		if name == "invalid UTF-8" {
+			want = "-reason is not UTF-8 text; check the terminal's encoding; nothing was bound"
+		}
+		if err := bind(reason); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("bind-treasury took %s as its reason: %v", name, err)
+		}
+	}
+	if bindings, audits := bindingsAndAudits(t, db); bindings != 0 || audits != 0 {
+		t.Fatalf("refused reasons wrote %d bindings and %d audit rows", bindings, audits)
+	}
+	if err := bind(strings.Repeat("я", 200)); err != nil {
+		t.Fatalf("a reason of 200 two-byte letters was refused: %v", err)
+	}
+}
+
 func TestBindTreasuryNamesWhatItCannotDo(t *testing.T) {
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	derive := derivesFor(ethereum, ethereumTreasury(), "ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE")

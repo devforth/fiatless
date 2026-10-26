@@ -105,7 +105,8 @@ out pages someone.
   reuse a test, development or nile2 seed, or one that was ever typed into a
   networked machine. Store it as its lower-case words separated by single
   spaces, with nothing around them, and write any passphrase in printable
-  ASCII. Mainnet refuses a seed in any other spelling, any published test
+  ASCII without a single quote, rendered single-quoted as Keys below says.
+  Mainnet refuses a seed in any other spelling, any published test
   phrase whatever its passphrase, and a passphrase that is not in Unicode NFKD
   form, has anything around it, holds a character that is not a letter, mark,
   digit, punctuation, symbol or ASCII space, or holds one of the blanks the
@@ -144,6 +145,22 @@ out pages someone.
   signature check at once.
 - Everything else secret comes from your secret manager, as
   `production.env.reference` lists it.
+- **Render every secret single-quoted.** Compose reads the `api`'s and the
+  `admin`'s environment files as env_files: it expands `$` in a value written
+  bare or in double quotes (a `$name` it cannot resolve becomes empty, with
+  only a warning) and cuts a bare value at ` #`. A secret holding either
+  reaches the process changed, and nothing names the cause: a changed
+  passphrase derives another treasury, so `bind-treasury` refuses it as
+  another seed or passphrase; a changed `DATABASE_PASSWORD` fails
+  PostgreSQL's sign-in; a changed `ADMINFORTH_BOOTSTRAP_PASSWORD` fails the
+  first console sign-in. Write each secret as `KEY='value'`, which compose
+  passes as written. A value holding a single quote cannot be written so
+  (compose refuses the file), so keep `'` out of a passphrase. Or generate
+  every secret from `[A-Za-z0-9._-]` alone. The deployment inputs file you
+  pass with `--env-file` is read the same way, but keep its
+  `FIATLESS_MIGRATION_DATABASE_URL` unquoted, with a password from
+  `[A-Za-z0-9._-]`: the rollback runbook reads that line with `sed`, which
+  would keep the quotes.
 
 ## 3. Confirmation depths and money lanes
 
@@ -153,11 +170,16 @@ Add these to the `api`'s environment, with the seeds:
 TRON_CANONICAL_CONFIRMATIONS_APPROVED=25
 ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED=64
 BSC_CANONICAL_CONFIRMATIONS_APPROVED=12
+BSC_RPS=25
 TRON_OUTBOUND_ENABLED=true
 TRON_SWEEP_ENABLED=true
 EVM_OUTBOUND_ENABLED=true
 EVM_SWEEP_ENABLED=true
 ```
+
+`BSC_RPS=25` is the node rate section 1 asks for BSC. Unset, it is 10: the
+scanner then reads about 3 blocks a second against the chain's 2.2, so it
+catches up from an outage slowly, and BSC payouts wait meanwhile.
 
 Each approval is its network's confirmation depth, written by value in plain
 decimal digits. At the network's first start (section 4) the process seeds its

@@ -89,7 +89,8 @@ type readinessProbe struct {
 	// Failed chains are absent from a.Chains, which looks like never configured; carried here so it is not silent.
 	leftOut func() app.Waiting
 	// Asked on every request: a node's missing trace method can be learned at run time.
-	gaps []chains.CoverageGapReporter
+	gaps       []chains.CoverageGapReporter
+	sweepSkips []chains.SweepSkipReporter
 }
 
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
@@ -104,6 +105,9 @@ func newReadinessProbe(a *app.App) readinessCheck {
 			probe.lanes = append(probe.lanes, chain.Name())
 			if reporter, ok := chain.(chains.CoverageGapReporter); ok {
 				probe.gaps = append(probe.gaps, reporter)
+			}
+			if reporter, ok := chain.(chains.SweepSkipReporter); ok {
+				probe.sweepSkips = append(probe.sweepSkips, reporter)
 			}
 		}
 		sort.Strings(probe.lanes)
@@ -383,6 +387,13 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		}
 		detail += "; waiting on a node that cannot serve their next block: " + strings.Join(named, ", ") +
 			" — see docs/runbooks/canonical-evm-runtime-provisioning.md"
+	}
+	var skipped []string
+	for _, reporter := range p.sweepSkips {
+		skipped = append(skipped, reporter.SkippedSweeps()...)
+	}
+	if len(skipped) > 0 {
+		detail += "; sweeping nothing on these networks until you fix each and restart: " + strings.Join(skipped, "; ")
 	}
 	return readinessCheckResult{Name: "money_lanes", Status: checkOK, Detail: detail}
 }

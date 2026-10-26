@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -761,5 +762,29 @@ func TestAnAnswerBelowTheGatewaysOwnLandedNoncesIsNoAnswer(t *testing.T) {
 		fixture.blockchainID, proofTip)
 	if below(proofTip+1, 0) {
 		t.Fatalf("a payout whose block a rewind orphaned still counted as taken")
+	}
+}
+
+// It runs on every payout tick while payouts wait and on every top-up preparation: a payout's intents are reached
+// through its withdrawal, never by reading every intent or every landed transaction of the network.
+func TestTheOwnNoncesCheckReachesPayoutIntentsThroughTheirWithdrawal(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	session, statements := testutil.CaptureSQL(db)
+	if err := CheckOwnNonces(session, uuid.New(), "0x"+strings.Repeat("ab", 20), 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(*statements) != 1 {
+		t.Fatalf("the check ran %d statements, want 1", len(*statements))
+	}
+	nodes := testutil.PlanNodes(t, db, (*statements)[0])
+	for _, node := range nodes {
+		if node.NodeType == "Seq Scan" && node.RelationName == "signed_transaction_intents" {
+			t.Errorf("the check reads every payout intent:\n%s", (*statements)[0])
+		}
+	}
+	if !slices.ContainsFunc(nodes, func(node testutil.PlanNode) bool {
+		return node.IndexName == "uq_signed_transaction_intents_withdrawal_generation"
+	}) {
+		t.Errorf("the check never reaches a payout's intents through its withdrawal: %+v", nodes)
 	}
 }

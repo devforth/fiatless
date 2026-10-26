@@ -360,7 +360,7 @@ func TestAnUnpolicedAssetLeavesOnlyItsNetworkOutOfTheSweepLane(t *testing.T) {
 	const otherChainID int64 = 10
 	otherID := addEVMSweepCompositionNetwork(t, chain, db, otherChainID)
 	operatorEnableEVMSweepAsset(t, db, otherID)
-	operatorEnableUnpolicedEVMToken(t, db, otherID, "0x00000000000000000000000000000000000000BE")
+	assetKey := operatorEnableUnpolicedEVMToken(t, db, otherID, "0x00000000000000000000000000000000000000BE")
 
 	feePolicies := evmSweepCompositionFeePolicies()
 	feePolicies[otherChainID] = feePolicies[evmSweepCompositionChainID]
@@ -376,6 +376,16 @@ func TestAnUnpolicedAssetLeavesOnlyItsNetworkOutOfTheSweepLane(t *testing.T) {
 	}
 	if _, ok := chain.sweepAssetKeys[otherID]; ok {
 		t.Fatal("the skipped network still advertises sweep asset keys")
+	}
+	// Readiness names it, with the asset and the command, as it names a network left out.
+	skipped := chain.SkippedSweeps()
+	if len(skipped) != 1 || !strings.HasPrefix(skipped[0], "network eip155:10: ") {
+		t.Fatalf("skipped sweeps = %q, want only eip155:10's", skipped)
+	}
+	for _, want := range []string{assetKey, "no sweep policy", "fiatless set-sweep-policy"} {
+		if !strings.Contains(skipped[0], want) {
+			t.Fatalf("the skip %q does not say %q", skipped[0], want)
+		}
 	}
 }
 
@@ -447,6 +457,9 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 	}
 	if len(sweeping) != 1 {
 		t.Fatalf("sweep networks = %d, want exactly the one that composed", len(sweeping))
+	}
+	if skipped := chain.SkippedSweeps(); len(skipped) != 1 || skipped[0] != "network eip155:999: no raw node client" {
+		t.Fatalf("skipped sweeps = %q, want the unready network and why", skipped)
 	}
 
 	delete(chain.canonicalRPC, evmSweepCompositionChainID)

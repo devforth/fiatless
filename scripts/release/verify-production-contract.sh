@@ -178,11 +178,30 @@ require_file() {
     return 0
 }
 
-# PC8 and PC9 read docker compose's rendering through jq: a missing tool is named, never read as a broken composition.
+# The first docker compose that renders compose.yml with --no-interpolate: up to 2.40.2 it refuses the migrate jobs'
+# ${FIATLESS_MIGRATIONS_DIR:?...}:/migrations:ro volume as "too many colons".
+MINIMUM_COMPOSE=2.40.3
+
+# compose_version V prints V's major.minor.patch as one comparable number; it fails when V does not start with one.
+compose_version() {
+    [[ $1 =~ ^v?([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3}) ]] || return 1
+    echo $(((10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]}) * 1000 + 10#${BASH_REMATCH[3]}))
+}
+
+# PC8 and PC9 read docker compose's rendering through jq: a missing or old tool is named, never read as a broken
+# composition.
 require_tools() {
+    local version found
     if ! docker compose version >/dev/null 2>&1; then
         fail "$1" "docker compose is not available (the Docker CLI with its Compose v2 plugin), so the composition
      cannot be rendered and checked. Install it and run this again"
+        return 1
+    fi
+    version=$(docker compose version --short 2>/dev/null | head -n 1)
+    if ! found=$(compose_version "$version") || ((found < $(compose_version "$MINIMUM_COMPOSE"))); then
+        fail "$1" "docker compose reports version ${version:-none}, and this check needs $MINIMUM_COMPOSE or later: older
+     releases cannot render the composition with --no-interpolate (they refuse the migrate jobs' volume as \"too
+     many colons\"). Upgrade the Docker Compose plugin and run this again"
         return 1
     fi
     if ! command -v jq >/dev/null 2>&1; then
@@ -1247,6 +1266,37 @@ self_test() {
             printf 'ok   PC8  fails naming the tool when %s\n' "${tool#*|}"
         else
             printf 'SELF-TEST FAIL: with %s missing the verifier did not name it in PC8 and PC9:\n%s\n' "${tool%%|*}" \
+                "$output" >&2
+            bad=$((bad + 1))
+        fi
+    done
+
+    # A compose older than 2.40.3 is named by PC8 and PC9 too; the version is compared as numbers, not text.
+    local reported real_docker
+    real_docker=$(command -v docker)
+    for reported in 2.40.2 2.9.99 '' 2.40.3; do
+        cases=$((cases + 1))
+        sandbox=$(mktemp -d)
+        bin=$(mktemp -d)
+        populate_sandbox "$sandbox"
+        printf '#!/usr/bin/env bash\nif [[ "$*" == "compose version --short" ]]; then echo %q; exit 0; fi\nexec %q "$@"\n' \
+            "$reported" "$real_docker" >"$bin/docker"
+        chmod +x "$bin/docker"
+        output=$(PATH=$bin:$PATH FIATLESS_CONTRACT_ROOT=$sandbox "$SELF" 2>&1)
+        status=$?
+        rm -rf "$sandbox" "$bin"
+        if [[ $reported == 2.40.3 ]]; then
+            if [[ $status -eq 0 ]]; then
+                printf 'ok   PASS passes when docker compose reports %s\n' "$reported"
+            else
+                printf 'SELF-TEST FAIL: docker compose reporting %s failed the verifier:\n%s\n' "$reported" "$output" >&2
+                bad=$((bad + 1))
+            fi
+        elif [[ $status -ne 0 && $output == *"FAIL PC8  docker compose reports version ${reported:-none}, and this check needs $MINIMUM_COMPOSE"* &&
+            $output == *"FAIL PC9  docker compose reports version ${reported:-none}, and this check needs $MINIMUM_COMPOSE"* ]]; then
+            printf 'ok   PC8  fails naming the version when docker compose reports %s\n' "${reported:-none}"
+        else
+            printf 'SELF-TEST FAIL: docker compose reporting %s was not named in PC8 and PC9:\n%s\n' "${reported:-none}" \
                 "$output" >&2
             bad=$((bad + 1))
         fi

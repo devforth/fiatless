@@ -220,6 +220,62 @@ func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
 	}
 }
 
+// The audit record keeps the reason for good, so the capability doors obey the sweep doors' rule.
+func TestThePayoutDoorRefusesAReasonTheAuditCannotKeep(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, coinCode := tronNetwork(t, db)
+	ctx := context.Background()
+	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
+		Operator: "listing@example.com", Reason: "merchant requested USDT",
+	})
+	if err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Deposit: true,
+		Operator: "listing@example.com", Reason: "deposits first", VerificationSource: "tronscan",
+	}); err != nil {
+		t.Fatalf("enable for deposits: %v", err)
+	}
+	door := func(reason string) error {
+		return Run(ctx, db, nil, &strings.Builder{}, []string{"enable-asset-withdraw",
+			"-asset", admitted.ChainAssetID.String(), "-operator", "ops", "-reason", reason})
+	}
+	for name, reason := range map[string]string{
+		"201 letters of two bytes": strings.Repeat("я", 201), "a line break": "pay\nout",
+		"a zero-width space": "pay​out", "a bidi override": "pay ‮tuo‬", "invalid UTF-8": "pay \xff out",
+	} {
+		want := "-reason must be 1 to 200 printable characters; nothing changed"
+		if name == "invalid UTF-8" {
+			want = "-reason is not UTF-8 text; check the terminal's encoding; nothing changed"
+		}
+		if err := door(reason); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("enable-asset-withdraw took %s as its reason: %v", name, err)
+		}
+	}
+	payouts := func() string {
+		var state string
+		if err := db.Raw(`SELECT withdraw_enabled || ' ' || (SELECT count(*) FROM audit_events
+		                    WHERE action = 'chain_asset.enable_withdraw' AND target_id = ?)
+		                    FROM chain_asset_states WHERE chain_asset_id = ?`,
+			admitted.ChainAssetID.String(), admitted.ChainAssetID).Row().Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if got := payouts(); got != "false 0" {
+		t.Fatalf("after the refused reasons payouts and their audit rows are %q, want %q", got, "false 0")
+	}
+	if err := door(strings.Repeat("я", 200)); err != nil {
+		t.Fatalf("a reason of 200 two-byte letters was refused: %v", err)
+	}
+	if got := payouts(); got != "true 1" {
+		t.Fatalf("after the door payouts and their audit rows are %q, want %q", got, "true 1")
+	}
+}
+
 func TestEnableRefusesWithoutAVerifiableChain(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := tronNetwork(t, db)
