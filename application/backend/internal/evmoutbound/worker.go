@@ -177,13 +177,21 @@ func (w *Worker) processFundable(
 	// A scanner drain opens past the count on this tick's own grid: wait it out, never past the deferral it replaces.
 	deadline := time.Now().Add(min(w.retryDelay/3, MaxScannerWait))
 	execution, err := w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading)
+	waited, behind := false, false
 	w.waitOutScanner(ctx, deadline, func() (uuid.UUID, bool) {
 		if !errors.Is(err, ErrNoWithdrawal) {
 			return uuid.Nil, false
 		}
-		return w.store.dueBehindTheScanner(ctx, read)
+		var networkID uuid.UUID
+		networkID, behind = w.store.dueBehindTheScanner(ctx, read)
+		waited = waited || behind
+		return networkID, behind
 	}, func() { execution, err = w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading) },
 		"step", "claim")
+	// The scanner caught up between the last refused claim and the check after it: claim once more.
+	if waited && !behind && errors.Is(err, ErrNoWithdrawal) && ctx.Err() == nil {
+		execution, err = w.store.claimFundable(ctx, w.owner, w.leaseDuration, read, reading)
+	}
 	if errors.Is(err, ErrNoWithdrawal) {
 		return w.store.markTreasuryHeldBack(ctx, reading)
 	}
