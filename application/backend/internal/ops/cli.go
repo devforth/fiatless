@@ -59,7 +59,7 @@ Operator actions (each records an audit_events row):
                -reason <text>       what the chain shows, and why it decides
 
   fail-payout  Fail a queued payout that can never be paid: one its lane set
-               aside, or one queued for more than an hour. Its holds go back to
+               aside, or one requested more than an hour ago. Its holds go back to
                the project and the merchant gets withdrawal.failed with
                failed_by_operator. Refused while anything it signed can still
                land.
@@ -433,7 +433,7 @@ func runFailPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []st
 		return err
 	}
 	fmt.Fprintf(output, `failed payout %s (chain %s) as %s
-  queued since:   %s
+  requested at:   %s
   set aside:      %t
   released holds: %d
   audit event:    %s

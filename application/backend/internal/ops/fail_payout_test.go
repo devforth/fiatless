@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/outbound"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/testutil"
 
@@ -147,6 +148,61 @@ func TestThePayoutDoorFailsAPayoutQueuedPastTheBound(t *testing.T) {
 	}
 	if got := payoutAfterDoor(t, db, overdue); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
 		t.Fatalf("the overdue payout is %s", got)
+	}
+}
+
+// The lane claimed the payout and its worker died before signing; the real RequeueStrandedClaims puts it back now.
+func requeueAfterADeadClaim(t *testing.T, db *gorm.DB, network, payout uuid.UUID) {
+	t.Helper()
+	testutil.MustExec(t, db, `
+		UPDATE withdrawals
+		   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'tron-worker-that-died',
+		       lease_acquired_at = clock_timestamp() - interval '3 minutes',
+		       lease_expires_at = clock_timestamp() - interval '1 minute',
+		       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+		       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'queued'`, payout)
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		lane, err := outbound.NewStore(runtime, outbound.Lane{
+			Name: "Tron", Namespace: "tron", Protocol: "tron", Serializer: "tron-protobuf-v1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lane.RequeueStrandedClaims(context.Background(), []uuid.UUID{network}); err != nil {
+			t.Fatalf("requeue the stranded claim: %v", err)
+		}
+	})
+}
+
+// The hour runs from the request, as the runbook says: a requeue does not restart it, or a payout its lane puts back
+// on every claim would never qualify.
+func TestTheFailPayoutHourCountsFromTheRequestNotTheLastRequeue(t *testing.T) {
+	db := testutilDB(t)
+	network, asset := seedTronNetwork(t, db)
+	young := seedQueuedPayout(t, db, network, asset, 30*time.Minute)
+	requeueAfterADeadClaim(t, db, network, young)
+	_, err := failPayoutAsRuntime(t, db, cliFailPayout(young))
+	requireFailPayoutRefusal(t, err, FailPayoutInItsLane)
+
+	old := seedQueuedPayout(t, db, network, asset, 2*time.Hour)
+	requeueAfterADeadClaim(t, db, network, old)
+	var requeued bool
+	if err := db.Raw(`SELECT status = 'queued' AND last_error_at > clock_timestamp() - interval '1 minute'
+		FROM withdrawals WHERE id = ?`, old).Scan(&requeued).Error; err != nil || !requeued {
+		t.Fatalf("premise: the old payout was not just requeued (%v)", err)
+	}
+	failed, err := failPayoutAsRuntime(t, db, cliFailPayout(old))
+	if err != nil {
+		t.Fatalf("door: %v", err)
+	}
+	if got := payoutAfterDoor(t, db, old); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
+		t.Fatalf("after the door: %s", got)
+	}
+	var created time.Time
+	if err := db.Raw(`SELECT created_at FROM withdrawals WHERE id = ?`, old).Scan(&created).Error; err != nil ||
+		!failed.QueuedSince.Equal(created.UTC()) {
+		t.Fatalf("the answer's queued_since = %s, want the request time %s (%v)", failed.QueuedSince, created, err)
 	}
 }
 

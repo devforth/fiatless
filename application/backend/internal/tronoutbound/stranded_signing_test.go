@@ -179,6 +179,8 @@ func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
 	}{
 		{"a claim released for a no-send code", func(t *testing.T, f adoptionFixture) { claim(t, f) },
 			release, 1, noSend, true},
+		{"a claim that lost a treasury race", func(t *testing.T, f adoptionFixture) { claim(t, f) },
+			release, 1, treasuryHeldBackCode, true},
 		{"a code the schema does not name", func(t *testing.T, f adoptionFixture) { claim(t, f) },
 			release, 1, "signing_failed", false},
 		{"two attempts at once", func(t *testing.T, f adoptionFixture) { spend(t, f); claim(t, f) },

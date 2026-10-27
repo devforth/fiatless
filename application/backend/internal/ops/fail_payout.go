@@ -24,7 +24,7 @@ const (
 	failPayoutAuditAction   = "withdrawal.failed_by_operator"
 )
 
-// A queued payout this old has waited out every back-pressure wait, which take minutes; the door then applies.
+// Counted from the request, not the last requeue: a payout requeued by every claim would otherwise never be overdue.
 const PayoutOverdueAfter = time.Hour
 
 // Why the door refused.
@@ -79,8 +79,8 @@ const signedSendMayLand = `EXISTS (
 	       WHEN 'tron' THEN tron_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
 	       ELSE FALSE END)`
 
-// Fails a queued payout that can never be paid: one its lane set aside, or one queued past PayoutOverdueAfter. Its
-// holds go back to the project and withdrawal.failed is sent. Refused while anything it signed can still land.
+// Fails a queued payout that can never be paid: one its lane set aside, or one requested over PayoutOverdueAfter ago.
+// Its holds go back to the project and withdrawal.failed is sent. Refused while anything it signed can still land.
 func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (FailedPayout, error) {
 	reason, operator := strings.TrimSpace(request.Reason), strings.TrimSpace(request.Operator)
 	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" {
@@ -131,7 +131,7 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 				"the payout is %s; this door fails only a payout waiting in the queue", payout.Status)}
 		case !payout.SetAside && !payout.Overdue:
 			return &FailPayoutRefusal{Code: FailPayoutInItsLane, Message: fmt.Sprintf(
-				"its lane has not set the payout aside and it was queued less than %s ago; it may still be paid",
+				"its lane has not set the payout aside and it was requested less than %s ago; it may still be paid",
 				PayoutOverdueAfter)}
 		case payout.MayLand:
 			return &FailPayoutRefusal{Code: FailPayoutSendMayLand, Message: "a transaction this payout signed may " +

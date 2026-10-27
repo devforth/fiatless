@@ -35,7 +35,7 @@ A failed payout names its cause in `failure_code`:
 - `send_outcome_unknown`: the node never answered, so it MAY be on chain. Say that another payout should wait until inclusion is checked.
 - `reconciliation_lease_expired`: an operator case decides what happens next.
 - `nonce_consumed_elsewhere`: another treasury transaction took its nonce, so it was never paid; an operator failed it on the chain's proof and its amount and fee are available again.
-- `failed_by_operator`: it could never be paid (its lane set it aside, or it waited in the queue over an hour), so an operator failed it; nothing it signed can land, and its amount and fee are available again.
+- `failed_by_operator`: it could never be paid (its lane set it aside, or it was requested over an hour ago and still waited in the queue), so an operator failed it; nothing it signed can land, and its amount and fee are available again.
 - `token_refuses_the_treasury`, `token_refuses_the_transfer`, `node_refuses_the_transfer`: a dry run before signing was refused, so nothing reached the network and no fee was paid. The token refuses every transfer from the treasury (settle it with the issuer), the token refuses this destination or amount, or the network's node refuses the payout (the server log names its answer).
 
 # Cases

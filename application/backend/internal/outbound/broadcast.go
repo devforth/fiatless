@@ -12,6 +12,9 @@ import (
 // BroadcastPolicy follows from the chain's single-send property; it is not a preference.
 type BroadcastPolicy int
 
+// Bounds the outcome record once the cycle's own context is gone.
+const recordTimeout = 5 * time.Second
+
 const (
 	// No nonce: a retry is a second includable tx, so only the chain's absence proof frees the row (Solana, Tron).
 	HoldInSigning BroadcastPolicy = iota
@@ -39,7 +42,10 @@ func (s *Store) Broadcast(
 		outcome = SendAmbiguous
 	}
 
-	err := s.transaction(ctx, func(tx *gorm.DB) error {
+	// Detached: a stop or a deadline that cut the send must not leave the attempt open.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	err := s.transaction(recordCtx, func(tx *gorm.DB) error {
 		safeCode := ""
 		switch outcome {
 		case SendRejected:

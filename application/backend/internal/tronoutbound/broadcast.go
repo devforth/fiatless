@@ -248,6 +248,15 @@ func (s *Store) resolveDead(
 			WithdrawalID: row.WithdrawalID, SignedTransactionIntentID: row.IntentID,
 			TxHash: row.TxHash, Expiration: row.Expiration.UTC(),
 		}
+		// A dead worker's attempt stays open and the intent guard refuses a re-sign behind it; the proof says it cannot land.
+		if err := tx.Exec(`
+			UPDATE outbound_broadcast_attempts
+			   SET status = 'ambiguous', safe_error_code = 'send_outcome_unrecorded',
+			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE withdrawal_id = ? AND status = 'started'
+		`, row.WithdrawalID).Error; err != nil {
+			return fmt.Errorf("close the Tron broadcast attempts no worker finished: %w", err)
+		}
 		if row.Exhausted {
 			return outbound.FailExhausted(tx, row.WithdrawalID, row.Fence, actor)
 		}

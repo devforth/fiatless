@@ -3,6 +3,7 @@ package tronoutbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/testutil"
+	"fiatless/internal/withdrawalreaper"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 	api "fiatless/pkg/proto/tron/api"
 	core "fiatless/pkg/proto/tron/core"
@@ -487,7 +489,7 @@ func (f adoptionFixture) assertRaced(t *testing.T, when string) {
 		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') || '/' ||
 		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID),
-		"queued/1/"+treasuryHeldBackCode+"/0"; got != want {
+		"queued/0/"+treasuryHeldBackCode+"/0"; got != want {
 		t.Fatalf("the raced payout once %s is %s, want %s", when, got, want)
 	}
 }
@@ -505,7 +507,8 @@ func (n *racingNode) NowBlock(ctx context.Context) (*api.BlockExtention, error) 
 	return n.treasuryNode.NowBlock(ctx)
 }
 
-// The race the fence is for: another replica signs between this worker's gate and its signing.
+// The race the fence is for: another replica signs between this worker's gate and its signing. Contention, so the
+// claim goes back with its attempt refunded and the cycle does not fail.
 func TestAPayoutWhoseGateRacedAnotherReplicaIsReleasedByTheFence(t *testing.T) {
 	f := newAdoptionFixture(t)
 	second := f.seedPayout(t, f.assetID, "2.5")
@@ -521,10 +524,10 @@ func TestAPayoutWhoseGateRacedAnotherReplicaIsReleasedByTheFence(t *testing.T) {
 			}
 		}
 		err = worker.ProcessNext(context.Background())
-		if !errors.Is(err, ErrTreasuryUnderfunded) {
-			t.Fatalf("the raced cycle = %v, want ErrTreasuryUnderfunded", err)
+		if err != nil {
+			t.Fatalf("the raced cycle = %v, want the claim deferred without failing the cycle", err)
 		}
-		// Named by the release itself: until its retry is due no idle cycle marks it.
+		// Named by the deferral itself: until its retry is due no idle cycle marks it.
 		f.assertRaced(t, "released")
 		// The next gate sees the replica's holds: it waits without another attempt.
 		f.cycle(t, worker, 1)
@@ -536,6 +539,64 @@ func TestAPayoutWhoseGateRacedAnotherReplicaIsReleasedByTheFence(t *testing.T) {
 	if node.sent != 0 || replicaNode.sent != 1 {
 		t.Fatalf("sent %d here and %d by the replica, want 0 and 1", node.sent, replicaNode.sent)
 	}
+}
+
+// Ten races lost in a row, as a real runtime login: the payout never runs out of attempts.
+func TestTenLostTreasuryRacesSpendNoAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	ctx := context.Background()
+	store := f.runtimeLogin(t)
+	var destination string
+	if err := f.db.Raw(`SELECT destination_address FROM withdrawals WHERE id = ?`, f.withdrawalID).
+		Scan(&destination).Error; err != nil {
+		t.Fatal(err)
+	}
+	const perPayout = nativePayoutSun + treasuryMaximumFeeSun
+	for round := 1; round <= 10; round++ {
+		// Older than the fixture's payout, so replica A's claim takes it.
+		competitor := uuid.New()
+		mustExec(t, f.db, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+				destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
+				created_at, updated_at
+			) VALUES (?, ?, ?, 1, 'treasury', 2.5, '2.5', 'address', ?, 'normal', 'queued', now(),
+				'tron-treasury-test', now() - make_interval(mins => ?), now() - make_interval(mins => ?))`,
+			competitor, f.blockchainID, f.assetID, destination, 60-round, 60-round)
+		// The earlier rounds' competitors hold theirs; this reading funds one more payout, never two.
+		reading := int64(perPayout*(round-1) + 5_000_000)
+		treasury := TreasuryReading{Balances: map[uuid.UUID]*big.Int{f.assetID: big.NewInt(reading)}}
+		replicaA, err := store.claimFundable(ctx, "replica-a", f.networks(), 2*time.Minute, treasury,
+			big.NewInt(treasuryMaximumFeeSun))
+		if err != nil || replicaA.Lease.WithdrawalID != competitor {
+			t.Fatalf("round %d: replica A claimed %+v, %v; want the competitor", round, replicaA, err)
+		}
+		node := &racingNode{treasuryNode: treasuryNode{trx: reading}}
+		node.race = func() {
+			if _, err := store.PrepareSignedTransaction(ctx, replicaA.Lease, f.signer, SigningRequest{
+				Reference: ReferenceBlock{Number: 7, ID: make([]byte, 32)}, ExpirationAfter: time.Minute,
+				MaximumFeeSun: big.NewInt(treasuryMaximumFeeSun), FeeLimitSun: treasuryFeeLimitSun,
+				ProviderID: "tron-node", Treasury: &treasury,
+			}); err != nil {
+				t.Fatalf("round %d: replica A's signing: %v", round, err)
+			}
+		}
+		if err := f.treasuryWorkerAs(t, store, node, "replica-b").ProcessNext(ctx); err != nil {
+			t.Fatalf("round %d: replica B's cycle = %v, want the lost race deferred", round, err)
+		}
+		f.assertRaced(t, fmt.Sprintf("lost race %d", round))
+		if node.sent != 0 {
+			t.Fatalf("round %d: replica B sent %d times", round, node.sent)
+		}
+	}
+	reaper, err := withdrawalreaper.NewStore(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reaped, err := reaper.FailExhausted(ctx, f.networks(), 50); err != nil || reaped != 0 {
+		t.Fatalf("the reaper closed %d payouts (%v), want none", reaped, err)
+	}
+	f.assertRaced(t, "the reaper ran")
 }
 
 // Pins the gate against the sweep lane's table: a real hold needs a whole consolidation fixture.

@@ -6,7 +6,14 @@ import (
 	"testing"
 )
 
-const refusedSendSlug = "_a_refused_payout_send_names_why_and_spends_no_attempt"
+const (
+	refusedSendSlug        = "_a_refused_payout_send_names_why_and_spends_no_attempt"
+	treasuryRaceRefundSlug = "_a_tron_payout_that_lost_a_treasury_race_spends_no_attempt"
+)
+
+func TestTheTreasuryRaceRefundRollbackRestoresTheFence(t *testing.T) {
+	requireTheRollbackRestores(t, treasuryRaceRefundSlug, withdrawalLeaseFence)
+}
 
 // prove-reversible cannot see this: its up-one re-applies the version before the dump.
 func TestTheRefusedSendRollbackRestoresEachPriorDefinition(t *testing.T) {

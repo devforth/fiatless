@@ -7,7 +7,7 @@ export const FAIL_PAYOUT_DOOR = "custom:withdrawals.fail";
 // The backend's own bound (ops.PayoutOverdueAfter); the backend decides, this only offers the button.
 export const PAYOUT_OVERDUE_MS = 60 * 60 * 1000;
 
-// Offered beside a payout that has waited in the queue past the bound; a set-aside one is offered on Home.
+// Offered beside a queued payout requested past the bound; a set-aside one is offered on Home.
 export function offersFailPayout(row: Record<string, unknown>, now = Date.now()): boolean {
   const requested = typeof row.created_at === "string" ? Date.parse(row.created_at) : NaN;
   return row.status === "queued" && Number.isFinite(requested) && now - requested >= PAYOUT_OVERDUE_MS;
@@ -36,7 +36,7 @@ export function toFailPayoutRequest(submission: FailPayoutSubmission, consoleAud
 
 const REFUSALS: Record<string, string> = {
   payout_not_queued: "Nothing changed: this payout no longer waits in the queue. Reload the page.",
-  payout_still_in_its_lane: "Nothing changed: its lane may still pay it. This opens once the lane sets it aside or it has waited an hour.",
+  payout_still_in_its_lane: "Nothing changed: its lane may still pay it. This opens once the lane sets it aside or an hour after it was requested.",
   signed_send_may_land: "Nothing changed: a transaction this payout signed may still land. A Tron, Solana or XRPL one can be failed once it expires on the chain; a Bitcoin or EVM one stays with its own case.",
 };
 

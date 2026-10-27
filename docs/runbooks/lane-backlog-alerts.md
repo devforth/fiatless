@@ -620,7 +620,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
    **ConsolidationSessionsNotDraining**.
 3. Are they exhausted rather than queued? A withdrawal that spent every attempt
    is closed by the chain-neutral exhaustion lane; if that lane is down,
-   nothing owns those rows.
+   nothing owns those rows. A Tron payout whose worker died mid-send is signed
+   again once its send is proven absent, spending one attempt for that send;
+   the attempt no worker recorded reads `send_outcome_unrecorded`.
 4. On EVM, is the treasury's address lane held (`active_evm_address_lanes`)?
    Payouts are serial per network. A consolidation holds the treasury only
    while it spends from it: a two-leg ERC-20 plan gives it back once its gas
@@ -658,9 +660,12 @@ Withdrawals are accepted but not claimed. Customer-visible.
    spends no attempt either: on every network the scanner falling as many
    blocks behind as the confirmation count or opening its reorg fence
    (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), and on EVM
-   a reorg case freezing an account the payout draws on
+   and Tron a reorg case freezing an account the payout draws on
    (`project_account_frozen`, see **OutboundReorgCasesOpen**). The payout goes
-   out at the next claim once the scanner is back inside the count.
+   out at the next claim once the scanner is back inside the count. On Tron,
+   another replica's payout taking the treasury funds this claim's gate counted
+   (`treasury_funds_insufficient`) spends none either: the payout waits as one
+   the treasury cannot fund.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
    its balance? A payout waits for funds only while the line is short or
    missing. One from a line its issuer or this deployment froze, one the
@@ -696,8 +701,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    treasury's transfer to itself: if
    that is refused too, the issuer froze the treasury or paused the token, the
    payout fails as `token_refuses_the_treasury`, and "Ready to pay out" reads 0
-   for that token (a row in `treasury_transfer_refusals`). If it passes, the
-   token refused this destination or amount, the payout fails as
+   for that token (a row in `treasury_transfer_refusals`). If it passes, a
+   Tron payout reads the treasury's token balance at the head: short of the
+   amount (a spend that came after the lane's reading), it waits as one the
+   treasury cannot fund (`treasury_funds_insufficient`), spending no attempt.
+   Otherwise the token refused this destination or amount, the payout fails as
    `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
    issuer, then send a new payout: the first one that simulates cleanly clears
    the row (on EVM only a refusal recorded before that payout was claimed; a
@@ -763,12 +771,16 @@ Withdrawals are accepted but not claimed. Customer-visible.
    the RPC user's `rpcwhitelist`) to restore the check. A Bitcoin dry run
    unanswered within 20 seconds is no answer (item 5).
 10. Can the payout never be paid? One its lane set aside (**LaneItemSetAside**),
-   such as a payout of a token no longer enabled for withdrawals, or one queued
-   for more than an hour, such as an XRPL payout whose issuer's account cannot
-   be read, is failed by a person once its cause cannot be fixed. Press **Fail
-   payout…** beside a set-aside payout under Needs attention on Home, or on the
-   payout's own page once it has waited an hour (the door needs
-   `withdrawals.fail`, which no seeded role holds), or run:
+   such as a payout of a token no longer enabled for withdrawals, or a queued
+   one requested more than an hour ago, such as an XRPL payout whose issuer's
+   account cannot be read, is failed by a person once its cause cannot be fixed.
+   The hour counts from the request, not from the payout's last return to the
+   queue, so the door also takes one its lane put back moments ago and would
+   still pay (`last_error` says why it went back, such as
+   `expired_without_inclusion`). Press **Fail payout…** beside a set-aside payout under Needs
+   attention on Home, or on the payout's own page an hour after it was
+   requested (the door needs `withdrawals.fail`, which no seeded role holds), or
+   run:
 
    ```
    fiatless fail-payout -withdrawal <id> -operator <name> -reason "<why it can never be paid>"
@@ -777,9 +789,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
    It fails as `failed_by_operator`: any holds go back to the project, its
    set-aside case ends and the merchant gets `withdrawal.failed`, all audited
    under your name. Nothing is sent. The door refuses a payout that is not
-   queued (`payout_not_queued`), one its lane has not set aside that was queued
-   less than an hour ago (`payout_still_in_its_lane`), and one that signed a
-   transaction that can still land (`signed_send_may_land`): a Tron, Solana or
+   queued (`payout_not_queued`), one its lane has not set aside that was
+   requested less than an hour ago (`payout_still_in_its_lane`), and one that
+   signed a transaction that can still land (`signed_send_may_land`): a Tron, Solana or
    XRPL one until the chain is past its expiry, and a Bitcoin or EVM one always,
    since those stay with the payout's own case.
 11. On EVM, does `last_error` say `treasury_nonce_drift`? The node reports a
@@ -1060,7 +1072,13 @@ the lane proves the send absent (its window closed and the scanner read every
 block that could hold it): in that transaction the lane requeues the payout, or
 fails it once its attempts are spent, and the case records the proof's code as
 `superseded_reason_code`. On EVM the consumed-nonce door above fails the payout
-and ends its case with it.
+and ends its case with it. The proof ends only an unsettled payout's case: a
+settled Tron payout whose transaction a reorg took after its window closed can
+never land again, yet has no exit in this release (the door below refuses it),
+and its network's payouts wait behind the freeze. Record it in the incident and
+escalate it to the owner. On mainnet `TRON_CANONICAL_CONFIRMATIONS` is at least
+Tron's solidification depth of 19, so only a consensus failure reorganises a
+settled payout; a testnet with a lower count can see it after an ordinary fork.
 
 On Bitcoin every version a payout signs spends the same coins, and only the
 version whose hash the payout records opens a case. A reorg that takes another

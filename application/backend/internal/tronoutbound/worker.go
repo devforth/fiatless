@@ -152,14 +152,14 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 		if outbound.IsCheckpointUnavailable(err) {
 			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
 		}
-		code := "signing_failed"
+		// Contention, not a delivery: the next gate sees what took the funds or froze the account.
 		switch {
 		case errors.Is(err, ErrTreasuryUnderfunded):
-			code = treasuryHeldBackCode
+			return w.deferClaim(ctx, execution.Lease, treasuryHeldBackCode)
 		case errors.Is(err, outbound.ErrAccountFrozen):
-			code = outbound.AccountFrozenCode
+			return w.deferClaim(ctx, execution.Lease, outbound.AccountFrozenCode)
 		}
-		return errors.Join(err, w.release(ctx, execution.Lease, code))
+		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 
 	_, err = w.store.Broadcast(ctx, prepared,
@@ -206,6 +206,16 @@ func (w *Worker) simulateTokenTransfer(ctx context.Context, execution Execution)
 	probe := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, self)
 	if probe != nil && !errors.Is(probe, ErrTransferRefused) {
 		return false, errors.Join(probe, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+	}
+	if probe == nil {
+		// The gate's reading can predate a spend: a treasury short of the amount at the head waits as the gate would.
+		held, err := w.node.TRC20BalanceAtHead(ctx, *execution.ContractAddress, execution.SourceAddress)
+		if err != nil || held == nil {
+			return false, errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+		}
+		if held.Cmp(amount) < 0 {
+			return false, w.deferClaim(ctx, execution.Lease, treasuryHeldBackCode)
+		}
 	}
 	code, message, err := treasurycustody.TokenRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
 		execution.Lease.ChainAssetID, probe != nil)

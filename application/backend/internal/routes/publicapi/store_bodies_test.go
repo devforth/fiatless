@@ -180,8 +180,11 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	}
 	for code := range refunded {
 		want := "network_unavailable"
-		if code == "project_account_frozen" {
+		switch code {
+		case "project_account_frozen":
 			want = "reorg_in_progress"
+		case models.WithdrawalHeldBackFunds: // a Tron claim that lost a treasury race
+			want = "treasury_underfunded"
 		}
 		handBack(code, "1 minute")
 		requireWaiting(code, want)

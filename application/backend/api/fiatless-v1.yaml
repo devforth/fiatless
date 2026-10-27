@@ -615,7 +615,7 @@ paths:
         treasury.
 
         A queued payout that can never be paid, one its lane set aside or one
-        queued for more than an hour, may be failed by an operator with
+        requested more than an hour ago, may be failed by an operator with
         `failed_by_operator`. Nothing was sent, and the amount and fee are
         available again.
       x-required-scopes: [withdrawals:write]
@@ -3589,7 +3589,7 @@ components:
           const: failed_by_operator
         set_aside:
           type: boolean
-          description: Its lane had set it aside; otherwise it was queued for more than an hour.
+          description: Its lane had set it aside; otherwise it was requested more than an hour ago.
         queued_since:
           type: string
           format: date-time

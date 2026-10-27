@@ -136,11 +136,11 @@ func TestAPayoutOfATokenThatRefusesTheTreasuryFailsUnsignedAndPayableReadsZero(t
 }
 
 // The token refuses only this destination, as a recipient blacklist does: the payout fails by name unsigned and the
-// treasury, which may send, keeps its payable.
+// treasury, which may send, keeps its payable. It holds exactly the amount, so the refusal is not the treasury's.
 func TestAPayoutToADestinationTheTokenRefusesFailsUnsignedAndKeepsPayable(t *testing.T) {
 	f := newAdoptionFixture(t)
 	token, destination := f.refusalFixture(t)
-	node := &treasuryNode{trx: plentySun, tokens: plentySun, simulate: func(recipient string) error {
+	node := &treasuryNode{trx: plentySun, tokens: tokenPayoutAtomic, simulate: func(recipient string) error {
 		if recipient == destination {
 			return tokenRevert
 		}
@@ -157,6 +157,59 @@ func TestAPayoutToADestinationTheTokenRefusesFailsUnsignedAndKeepsPayable(t *tes
 	}
 	if got := f.payable(t, token.assetID); got != "500" {
 		t.Fatalf("payable = %s, want the treasury's 500: the token refused the destination, not the treasury", got)
+	}
+}
+
+// The gate's reading predates a spend from the treasury: the head refuses the amount while the treasury's own transfer
+// passes. The treasury is short, the destination is not refused, so the payout waits refunded and pays once funded.
+func TestATRC20PayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAnAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	token, destination := f.refusalFixture(t)
+	node := &treasuryNode{trx: plentySun, tokens: plentySun}
+	node.simulate = func(recipient string) error {
+		if recipient != destination {
+			return nil
+		}
+		node.tokens = tokenPayoutAtomic - 1
+		return tokenRevert
+	}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("the cycle = %v, want the claim deferred without failing the cycle", err)
+		}
+		f.cycle(t, worker, 2)
+		if got, want := f.text(t, payoutRow, token.withdrawalID), "queued/0/-/"+treasuryHeldBackCode+"/0"; got != want {
+			t.Fatalf("the payout the head can no longer fund is %s, want %s", got, want)
+		}
+		node.tokens, node.simulate = plentySun, nil
+		f.cycle(t, worker, 1)
+	})
+	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		token.withdrawalID); got != "broadcast/1" || node.sent != 1 {
+		t.Fatalf("once funded the payout is %s after %d sends, want broadcast/1 after 1", got, node.sent)
+	}
+}
+
+// The head balance read after a refused transfer goes unanswered: back-pressure, refunded like the simulation's.
+func TestAnUnansweredHeadBalanceAfterARefusedTransferSpendsNoAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	token, destination := f.refusalFixture(t)
+	unavailable := errors.New("rpc error: code = Unavailable desc = connection refused")
+	node := &treasuryNode{trx: plentySun, tokens: plentySun}
+	node.simulate = func(recipient string) error {
+		if recipient == destination {
+			return tokenRevert
+		}
+		node.tokenErr = unavailable
+		return nil
+	}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		if err := worker.ProcessNext(context.Background()); !errors.Is(err, unavailable) {
+			t.Fatalf("the cycle = %v, want the unanswered read reported", err)
+		}
+	})
+	if got := f.text(t, payoutRow, token.withdrawalID); got != "queued/0/-/rpc_estimate_failed/0" {
+		t.Fatalf("after the unanswered read the payout is %s, want queued/0/-/rpc_estimate_failed/0", got)
 	}
 }
 

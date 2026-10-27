@@ -77,25 +77,26 @@ func TestATronPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *test
 	}
 }
 
-// A freeze after the claim is released, not failed: the claim's attempt is gone, the next one waits for the thaw.
+// A freeze after the claim is contention, not a delivery: the claim goes back refunded and the payout waits for the thaw.
 func TestATronPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 	f := newAdoptionFixture(t)
 	stop := freezeOnClaim(t, f.db)
 	node := &treasuryNode{trx: plentySun}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		// The release reports the freeze; the row is what must say it waits.
-		_ = worker.ProcessNext(context.Background())
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("the frozen cycle = %v, want the claim deferred without failing the cycle", err)
+		}
 		stop()
 		f.cycle(t, worker, 1)
-		if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/1/-/project_account_frozen/0" {
-			t.Fatalf("while frozen = %s, want queued/1/-/project_account_frozen/0", got)
+		if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/0/-/project_account_frozen/0" {
+			t.Fatalf("while frozen = %s, want queued/0/-/project_account_frozen/0", got)
 		}
 		f.setFrozen(t, f.assetID, false)
 		f.cycle(t, worker, 1)
 	})
 	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast/2" {
-		t.Fatalf("once thawed = %s, want broadcast/2", got)
+		f.withdrawalID); got != "broadcast/1" {
+		t.Fatalf("once thawed = %s, want broadcast/1", got)
 	}
 	if node.sent != 1 {
 		t.Fatalf("sent %d times, want once, after the thaw", node.sent)
