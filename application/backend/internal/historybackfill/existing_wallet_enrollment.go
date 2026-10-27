@@ -36,8 +36,9 @@ type existingActiveWallet struct {
 }
 
 type enrollmentSubject struct {
-	table string
-	id    uuid.UUID
+	table   string
+	id      uuid.UUID
+	network uuid.UUID
 }
 
 func (s enrollmentSubject) row() statusRow {
@@ -79,8 +80,9 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 	result := ExistingWalletEnrollmentResult{}
 	var failures []error
 	failed := 0
-	for result.Processed+failed < limit {
-		selected, enrolled, enqueueErr := e.enqueueNextExistingWallet(ctx, db, networks, certifiable, skip)
+	open, openCertifiable := networks, certifiable
+	for result.Processed+failed < limit && len(open) > 0 {
+		selected, enrolled, enqueueErr := e.enqueueNextExistingWallet(ctx, db, open, openCertifiable, skip)
 		if enqueueErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				failures = append(failures, enqueueErr)
@@ -93,7 +95,12 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 			}
 			failed++
 			skip = append(skip, selected.id)
-			failures = append(failures, enqueueErr)
+			if _, _, waiting := enrollmentFailureCode(enqueueErr); waiting {
+				// The network's scanner is behind: its other wallets would wait alike, so it sits out this pass.
+				open, openCertifiable = withoutNetwork(open, selected.network), withoutNetwork(openCertifiable, selected.network)
+			} else {
+				failures = append(failures, enqueueErr)
+			}
 			if recordErr := recordEnrollmentFailure(
 				ctx, db, selected, enqueueErr, DefaultEnrollmentMaxAttempts,
 			); recordErr != nil {
@@ -184,7 +191,7 @@ func recordEnrollmentFailure(
 	cause error,
 	maxAttempts int,
 ) error {
-	code, retryable := enrollmentFailureCode(cause)
+	code, retryable, waiting := enrollmentFailureCode(cause)
 	detail := cause.Error()
 	if len(detail) > 500 {
 		detail = detail[:500]
@@ -192,6 +199,15 @@ func recordEnrollmentFailure(
 	now, err := dbclock.Wall(db.WithContext(ctx))
 	if err != nil {
 		return err
+	}
+	if waiting {
+		// Named for the operator, charged nothing: the wallet stays pending until the scanner catches up.
+		if _, err := subject.row().update(db.WithContext(ctx), `history_enrollment_error = ?,
+			    history_enrollment_error_at = clock_timestamp()`, []any{detail}, now,
+			"history_sync_status = 'pending'"); err != nil {
+			return fmt.Errorf("record history enrollment wait for %s %s: %w", subject.table, subject.id, err)
+		}
+		return nil
 	}
 	if _, err := subject.row().update(db.WithContext(ctx), `history_enrollment_attempts =
 			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN 0
@@ -226,17 +242,29 @@ func recordEnrollmentFailure(
 
 const enrollmentFailureMessage = "Wallet history synchronization could not be started for this wallet."
 
-func enrollmentFailureCode(cause error) (string, bool) {
+// Returns the code, whether it is retryable, and whether it is back-pressure, which spends nothing.
+func enrollmentFailureCode(cause error) (string, bool, bool) {
 	var safe *walletallocation.SafeError
 	if errors.As(cause, &safe) && safe != nil {
 		code := strings.TrimSpace(safe.Code)
+		waiting := safe.Retryable && safe.BackPressure
 		if code != "" && len(code) <= 100 {
-			return code, safe.Retryable
+			return code, safe.Retryable, waiting
 		}
-		return "history_enrollment_failed", safe.Retryable
+		return "history_enrollment_failed", safe.Retryable, waiting
 	}
 	// An unrecognized failure is more likely transport than the wallet; the attempt bound caps a wrong guess.
-	return "history_enrollment_failed", true
+	return "history_enrollment_failed", true, false
+}
+
+func withoutNetwork(networks []uuid.UUID, network uuid.UUID) []uuid.UUID {
+	kept := make([]uuid.UUID, 0, len(networks))
+	for _, candidate := range networks {
+		if candidate != network {
+			kept = append(kept, candidate)
+		}
+	}
+	return kept
 }
 
 func (e *ActivationEnqueuer) validateExistingWalletEnrollment(
@@ -337,7 +365,7 @@ func (e *ActivationEnqueuer) enqueueNextDepositWallet(
 		if found.RowsAffected == 0 || wallet.ID == uuid.Nil {
 			return nil
 		}
-		selected.id = wallet.ID
+		selected.id, selected.network = wallet.ID, wallet.BlockchainID
 
 		// Recheck under the lock; terminal jobs don't count, or a resumed wallet would be skipped forever.
 		exists, err := liveHistoryJobExists(tx, wallet.WalletID)
@@ -416,7 +444,7 @@ func (e *ActivationEnqueuer) enqueueNextMainWallet(
 		if found.RowsAffected == 0 || main.MetaID == uuid.Nil {
 			return nil
 		}
-		selected.id = main.MetaID
+		selected.id, selected.network = main.MetaID, main.BlockchainID
 
 		exists, err := liveHistoryJobExists(tx, main.WalletID)
 		if err != nil || exists {

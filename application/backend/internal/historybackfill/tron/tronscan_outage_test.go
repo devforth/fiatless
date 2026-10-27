@@ -18,8 +18,8 @@ import (
 
 const tronscanNamed = `the Tronscan request to TRONSCAN_BASE_URL (host "127.0.0.1") failed; check that setting and TRONSCAN_API_KEY`
 
-// Node hiccups leave the job one attempt; a Tronscan outage three times its whole budget then spends nothing, and
-// the wallet completes once Tronscan answers.
+// Node hiccups leave the job one attempt; a Tronscan outage three times its whole budget then spends nothing and fails
+// no cycle, and the wallet completes once Tronscan answers.
 func TestATronscanOutageLongerThanTheBudgetSpendsNoAttempt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
@@ -81,38 +81,36 @@ func TestATronscanOutageLongerThanTheBudgetSpendsNoAttempt(t *testing.T) {
 		}
 		return deposit
 	}
-	// A failed cycle's task error; "" when no job was due yet.
-	cycle := func(deadline time.Time, what string) string {
+	// One cycle: whether a job was due, and whether the cycle failed.
+	cycle := func(deadline time.Time, what string) (bool, error) {
 		t.Helper()
 		handled, err := worker.RunOnce(ctx)
-		switch {
-		case handled && err == nil:
-			t.Fatalf("%s: a cycle succeeded", what)
-		case handled:
-			return err.Error()
-		case time.Now().After(deadline):
-			t.Fatalf("%s: the job %+v stopped being retried", what, readJob())
+		if !handled {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the job %+v stopped being retried", what, readJob())
+			}
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(time.Millisecond)
-		return ""
+		return handled, err
 	}
 	budget := readJob().MaxAttempts
 	if budget < 2 {
 		t.Fatalf("the job's budget is %d; this test needs a budget the outage can outlive", budget)
 	}
 	for deadline := time.Now().Add(30 * time.Second); readJob().AttemptCount < budget-1; {
-		cycle(deadline, "the node failing")
+		if handled, err := cycle(deadline, "the node failing"); handled && err == nil {
+			t.Fatal("the node failing: a cycle succeeded")
+		}
 	}
 
 	phase.Store(refusing)
 	for deadline := time.Now().Add(30 * time.Second); refused.Load() < int64(3*budget); {
-		logged := cycle(deadline, "Tronscan refusing")
-		if logged == "" {
-			continue
+		handled, err := cycle(deadline, "Tronscan refusing")
+		if err != nil {
+			t.Fatalf("a refused Tronscan read failed the cycle: %v", err)
 		}
-		if !strings.Contains(logged, "history_tron_provider_unavailable") || !strings.Contains(logged, tronscanNamed) ||
-			strings.Contains(logged, "key-secret") {
-			t.Fatalf("a refused Tronscan read was logged as %q, want the code and the setting's host", logged)
+		if !handled {
+			continue
 		}
 		if job := readJob(); job.Status != "retry" || job.AttemptCount != budget-1 {
 			t.Fatalf("after %d refused read(s) the job is %+v and the wallet %q: a Tronscan outage spent "+
@@ -120,7 +118,8 @@ func TestATronscanOutageLongerThanTheBudgetSpendsNoAttempt(t *testing.T) {
 		}
 	}
 	job := readJob()
-	if want := "history backfill failed with code history_tron_provider_unavailable: " + tronscanNamed; job.LastError != want {
+	if want := "history backfill failed with code history_tron_provider_unavailable: " + tronscanNamed +
+		"; Tronscan answered HTTP 429 for /api/transaction"; job.LastError != want {
 		t.Fatalf("the job's last error is %q, want %q: fiatless history must name Tronscan's host", job.LastError, want)
 	}
 	if strings.Contains(job.LastError, "key-secret") {

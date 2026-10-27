@@ -518,7 +518,7 @@ func (c *tronChain) historyDiscovery() historytron.Discovery {
 	}
 	client := tronscan.NewClient(base, c.cfg.TronscanAPIKey, c.cfg.TronscanRPS, nil)
 	var host string
-	if parsed, err := url.Parse(base); err == nil {
+	if parsed, err := url.Parse(strings.TrimSpace(base)); err == nil {
 		host = parsed.Hostname()
 	}
 	discovery, err := historytron.NewTronscanDiscovery(client, fmt.Sprintf(

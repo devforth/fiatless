@@ -207,37 +207,46 @@ func TestEveryTronscanFailureIsBackPressureNamingTheHost(t *testing.T) {
 	closed.Close()
 	plain := status(http.StatusOK)
 
-	clients := map[string]TronscanClient{
-		"401":                tronscan.NewClient(status(http.StatusUnauthorized).URL, "key-secret", 0, nil),
-		"403":                tronscan.NewClient(status(http.StatusForbidden).URL, "key-secret", 0, nil),
-		"429":                tronscan.NewClient(status(http.StatusTooManyRequests).URL, "key-secret", 0, nil),
-		"500":                tronscan.NewClient(status(http.StatusInternalServerError).URL, "key-secret", 0, nil),
-		"502":                tronscan.NewClient(status(http.StatusBadGateway).URL, "key-secret", 0, nil),
-		"refused connection": tronscan.NewClient(closed.URL, "key-secret", 0, nil),
-		"TLS to plain HTTP":  tronscan.NewClient(strings.Replace(plain.URL, "http://", "https://", 1), "key-secret", 0, nil),
-		"client timeout":     failingTronscan{err: fmt.Errorf("tronscan /api/transaction: %w", timeout)},
+	// An answer's status is named beside the host; a failure with no answer names the host alone.
+	clients := map[string]struct {
+		client TronscanClient
+		status int
+	}{
+		"401":                {tronscan.NewClient(status(http.StatusUnauthorized).URL, "key-secret", 0, nil), 401},
+		"403":                {tronscan.NewClient(status(http.StatusForbidden).URL, "key-secret", 0, nil), 403},
+		"429":                {tronscan.NewClient(status(http.StatusTooManyRequests).URL, "key-secret", 0, nil), 429},
+		"500":                {tronscan.NewClient(status(http.StatusInternalServerError).URL, "key-secret", 0, nil), 500},
+		"502":                {tronscan.NewClient(status(http.StatusBadGateway).URL, "key-secret", 0, nil), 502},
+		"refused connection": {tronscan.NewClient(closed.URL, "key-secret", 0, nil), 0},
+		"TLS to plain HTTP": {tronscan.NewClient(
+			strings.Replace(plain.URL, "http://", "https://", 1), "key-secret", 0, nil), 0},
+		"client timeout": {failingTronscan{err: fmt.Errorf("tronscan /api/transaction: %w", timeout)}, 0},
 	}
-	for name, client := range clients {
+	for name, tc := range clients {
 		t.Run(name, func(t *testing.T) {
-			discovery, err := NewTronscanDiscovery(client, tronscanUnavailable)
+			discovery, err := NewTronscanDiscovery(tc.client, tronscanUnavailable)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ctx := context.Background()
 			for read, call := range map[string]func() error{
-				"tip": func() error { _, err := discovery.IndexedThrough(ctx); return err },
-				"trx": func() error { _, err := discovery.BlocksForAddress(ctx, walletAddress, 0, 50); return err },
-				"trc20": func() error {
+				"/api/block":       func() error { _, err := discovery.IndexedThrough(ctx); return err },
+				"/api/transaction": func() error { _, err := discovery.BlocksForAddress(ctx, walletAddress, 0, 50); return err },
+				"/api/token_trc20/transfers": func() error {
 					_, err := discovery.BlocksForToken(ctx, walletAddress, usdtContract, 0, 50)
 					return err
 				},
 			} {
+				want := tronscanUnavailable
+				if tc.status != 0 {
+					want += fmt.Sprintf("; Tronscan answered HTTP %d for %s", tc.status, read)
+				}
 				err := call()
-				var safe *historybackfill.SafeError
+				safe := &historybackfill.SafeError{}
 				if !errors.As(err, &safe) || safe.Code != "history_tron_provider_unavailable" || !safe.Retryable ||
-					!safe.BackPressure || safe.Diagnostic != tronscanUnavailable {
-					t.Fatalf("%s read: %v, want back-pressure history_tron_provider_unavailable naming %q",
-						read, err, tronscanUnavailable)
+					!safe.BackPressure || safe.Diagnostic != want {
+					t.Fatalf("%s read: %v (diagnostic %q), want back-pressure history_tron_provider_unavailable naming %q",
+						read, err, safe.Diagnostic, want)
 				}
 			}
 		})

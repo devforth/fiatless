@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"fiatless/internal/applog"
 )
 
 type Worker struct {
@@ -47,6 +49,15 @@ func (w *Worker) Config() Config { return w.config }
 
 func (w *Worker) handleFailure(ctx context.Context, job Job, allocationErr error) error {
 	failure := normalizeFailure(allocationErr)
+	if failure.BackPressure {
+		// Retry gives the attempt back; a wait that clears by itself fails no task cycle.
+		if err := w.store.Retry(ctx, job, failure, w.RetryDelay(job.AttemptCount)); err != nil {
+			return err
+		}
+		applog.L().Warn("deposit wallet allocation waits, spending no attempt", "code", failure.Code,
+			"reason", failure.PublicMessage, "wallet_id", job.ID, "network_id", job.BlockchainID, "attempt", job.AttemptCount)
+		return nil
+	}
 	if failure.Retryable && job.AttemptCount < job.MaxAttempts {
 		if err := w.store.Retry(ctx, job, failure, w.RetryDelay(job.AttemptCount)); err != nil {
 			return err

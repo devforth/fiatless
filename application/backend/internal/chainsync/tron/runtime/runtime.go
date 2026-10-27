@@ -127,7 +127,7 @@ func loadAssets(
 	if err != nil {
 		return none, fmt.Errorf("compose canonical Tron decoder: %w", err)
 	}
-	history, err := composeHistory(db, blocks, decoder, network, config)
+	history, err := composeHistory(db, blocks, decoder, snapshot.Revision, network, config)
 	if err != nil {
 		return none, err
 	}
@@ -137,7 +137,7 @@ func loadAssets(
 }
 
 func composeHistory(
-	db *gorm.DB, blocks historytron.BlockSource, decoder *tron.Decoder, network Network, config Config,
+	db *gorm.DB, blocks historytron.BlockSource, decoder *tron.Decoder, revision int64, network Network, config Config,
 ) (*chainruntime.History, error) {
 	if network.HistoryDiscovery == nil {
 		return nil, nil
@@ -147,7 +147,7 @@ func composeHistory(
 		return nil, fmt.Errorf("compose Tron history asset loader: %w", err)
 	}
 	adapter, err := historytron.NewAdapter(
-		network.BlockchainID, network.HistoryDiscovery, blocks, decoder, loader, historytron.Config{},
+		network.BlockchainID, network.HistoryDiscovery, blocks, decoder, revision, loader, historytron.Config{},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron history adapter: %w", err)

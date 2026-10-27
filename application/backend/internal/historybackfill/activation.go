@@ -409,10 +409,12 @@ func nextHistoryGeneration(
 	return generation, nil
 }
 
+// A scanner that is behind is waited out, never charged: allocation and enrollment spend no attempt on it.
 func historyCheckpointUnavailable() error {
 	return &walletallocation.SafeError{
 		Code:          "history_checkpoint_unavailable",
 		PublicMessage: "Wallet activation is waiting for a healthy live scanner checkpoint.",
 		Retryable:     true,
+		BackPressure:  true,
 	}
 }

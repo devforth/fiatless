@@ -178,9 +178,8 @@ func TestTheTreasuryWalkWaitsForTronscanToIndexItsBoundary(t *testing.T) {
 	worker := newTronWorker(t, db, networkID, assetID, discovery, blocks, loader, config)
 	ctx := context.Background()
 
-	if _, err := worker.RunOnce(ctx); err == nil ||
-		!strings.Contains(err.Error(), "retry scheduled with code history_tron_index_behind_boundary") {
-		t.Fatalf("first attempt: %v, want a retry scheduled for history_tron_index_behind_boundary", err)
+	if handled, err := worker.RunOnce(ctx); !handled || err != nil {
+		t.Fatalf("first attempt: (%v, %v), want a handled cycle that fails nothing while Tronscan catches up", handled, err)
 	}
 	var job struct {
 		Status    string `gorm:"column:status"`

@@ -299,7 +299,7 @@ func newTronWorker(
 	if err != nil {
 		t.Fatalf("compose a decoder: %v", err)
 	}
-	adapter, err := NewAdapter(networkID, discovery, blocks, decoder, loader, Config{})
+	adapter, err := NewAdapter(networkID, discovery, blocks, decoder, 1, loader, Config{})
 	if err != nil {
 		t.Fatalf("compose the adapter: %v", err)
 	}

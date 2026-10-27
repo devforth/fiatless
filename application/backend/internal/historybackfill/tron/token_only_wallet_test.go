@@ -208,7 +208,7 @@ func newTronTokenWorker(
 	if err != nil {
 		t.Fatalf("compose the asset loader: %v", err)
 	}
-	adapter, err := NewAdapter(networkID, discovery, blocks, decoder, loader, Config{})
+	adapter, err := NewAdapter(networkID, discovery, blocks, decoder, 1, loader, Config{})
 	if err != nil {
 		t.Fatalf("compose the adapter: %v", err)
 	}

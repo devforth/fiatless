@@ -546,14 +546,19 @@ SELECT blockchain_id, attempt_count, max_attempts, last_error_at, last_error
  ORDER BY last_error_at DESC LIMIT 20;
 ```
 
-`history_tron_provider_unavailable` naming `TRONSCAN_BASE_URL` and its host is
-Tronscan failing: a 4xx, 5xx or 429, DNS, TLS, or no answer.
-`history_tron_index_behind_boundary` is Tronscan's index still below the block
-a wallet's history stops at. Neither spends an attempt: the wallet reads again
-at most five minutes apart and completes by itself once Tronscan answers. Fix
-`TRONSCAN_BASE_URL` or `TRONSCAN_API_KEY` if either is wrong and restart the
-`api`; otherwise wait the outage out. The same `history_tron_provider_unavailable`
-without a host is a read past Tronscan, usually the node at `TRON_NODE_ADDRESS`:
+`history_tron_provider_unavailable` naming `TRONSCAN_BASE_URL`, its host and
+any HTTP status is Tronscan failing: a 401, 403, 429 or 5xx, DNS, TLS, or no
+answer. `history_tron_index_behind_boundary` is Tronscan's index still below
+the block a wallet's history stops at, and `history_tron_decoder_behind_revision`
+a job frozen at a token listing this process has not adopted yet, which its
+live scanner does on its next tick. None spends an attempt or fails a task
+cycle: the wallet reads again at most five minutes apart and completes by
+itself. Fix `TRONSCAN_BASE_URL` or `TRONSCAN_API_KEY` if either is wrong and
+recreate the `api`; otherwise wait the outage out.
+`history_tron_tronscan_misconfigured` is Tronscan answering 404 or 400, a
+`TRONSCAN_BASE_URL` that names no Tronscan API: it spends attempts. The same
+`history_tron_provider_unavailable` without a host is a read past Tronscan,
+usually the node at `TRON_NODE_ADDRESS`:
 that spends attempts, and a wallet whose node cannot serve its range ends
 `failed` for a decision.
 
@@ -599,7 +604,8 @@ SELECT blockchain_id, count(*), max(last_error)
 failed with code history_backfill_attempts_exhausted: its last attempt failed
 with code <code>`, then the setting and host where the code has one. Tronscan's
 failures spend no attempt (see **WalletHistoryNeverCompletes**), so they never
-end a job here. Fix the cause, then run `fiatless history` and, for each wallet
+end a job here, apart from `history_tron_tronscan_misconfigured`, a 404 or 400
+from a wrong `TRONSCAN_BASE_URL`. Fix the cause, then run `fiatless history` and, for each wallet
 it lists, `fiatless history-resume -wallet <id> -operator <you> -reason <why>`:
 the history task enrolls the wallet again at a fresh boundary.
 

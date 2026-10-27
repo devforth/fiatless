@@ -213,7 +213,7 @@ func (r *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay 
 		return err
 	}
 	failure = normalizeFailure(&failure)
-	if !failure.Retryable || job.AttemptCount >= job.MaxAttempts {
+	if !failure.Retryable || (job.AttemptCount >= job.MaxAttempts && !failure.BackPressure) {
 		return errors.New("retry requires a retryable failure with attempts remaining")
 	}
 	if delay <= 0 {
@@ -225,14 +225,16 @@ func (r *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay 
 			return err
 		}
 		nextAttemptAt := databaseTime(now.Add(delay))
+		// Back-pressure gives its attempt back by growing the budget: attempt numbers key the outbox, so never reuse one.
 		result := tx.Exec(`
 			UPDATE deposit_wallets
 			SET status = 'queued', next_attempt_at = ?,
+				max_attempts = max_attempts + CASE WHEN ? THEN 1 ELSE 0 END,
 				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 				last_error = ?, last_error_at = ?, updated_at = ?
 			WHERE id = ? AND status = 'allocating' AND lease_owner = ?
 			  AND attempt_count = ? AND lease_expires_at > clock_timestamp()
-		`, nextAttemptAt, internalFailureText(failure), now, now,
+		`, nextAttemptAt, failure.BackPressure, internalFailureText(failure), now, now,
 			job.ID, job.LeaseOwner, job.AttemptCount)
 		if result.Error != nil {
 			return fmt.Errorf("retry deposit wallet allocation: %w", result.Error)

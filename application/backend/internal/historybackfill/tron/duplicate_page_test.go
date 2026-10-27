@@ -99,7 +99,7 @@ func newTronPagedWorker(
 		t.Fatalf("compose the asset loader: %v", err)
 	}
 	adapter, err := NewAdapter(
-		networkID, discovery, blocks, decoder, loader, Config{PageSize: pageSize})
+		networkID, discovery, blocks, decoder, 1, loader, Config{PageSize: pageSize})
 	if err != nil {
 		t.Fatalf("compose the adapter: %v", err)
 	}

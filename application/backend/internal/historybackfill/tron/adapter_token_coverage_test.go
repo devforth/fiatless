@@ -26,7 +26,7 @@ func newPagedTestAdapter(
 	if err != nil {
 		t.Fatalf("build a decoder: %v", err)
 	}
-	adapter, err := NewAdapter(blockchainID, discovery, blocks, decoder,
+	adapter, err := NewAdapter(blockchainID, discovery, blocks, decoder, 1,
 		stubAssets{snapshot: AssetSnapshot{Revision: 1, Contracts: contracts}},
 		Config{PageSize: 50})
 	if err != nil {

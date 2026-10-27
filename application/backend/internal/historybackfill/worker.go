@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5/pgconn"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/walletallocation"
 
@@ -90,8 +92,20 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	}
 
 	var page Page
-	adapterErr, heartbeatErr := w.withHeartbeat(attemptCtx, *job, func(callCtx context.Context) error {
-		var fetchErr error
+	adapterErr, heartbeatErr := w.withHeartbeat(attemptCtx, *job, func(callCtx context.Context) (fetchErr error) {
+		// A page that panics would keep its lease and be claimed again forever; it spends an attempt instead.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				applog.L().Error("history adapter panicked", "job_id", job.ID, "blockchain_id", job.BlockchainID,
+					"panic", recovered, "stack", string(debug.Stack()))
+				fetchErr = &SafeError{
+					Code:          "history_adapter_panicked",
+					PublicMessage: "Wallet history synchronization hit an internal error and will be retried.",
+					Retryable:     true,
+					Diagnostic:    "the history adapter panicked reading this page; report the stack logged as 'history adapter panicked'",
+				}
+			}
+		}()
 		page, fetchErr = adapter.FetchPage(callCtx, *job)
 		return fetchErr
 	})
@@ -112,8 +126,9 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 			Cause:         heartbeatErr,
 		}))
 	}
-	if failureErr := w.callFailure(ctx, attemptCtx, *job, adapterErr); failureErr != nil {
-		return true, failureErr
+	// A failed read ends the cycle even when its outcome, back-pressure, is no error.
+	if adapterErr != nil {
+		return true, w.callFailure(ctx, attemptCtx, *job, adapterErr)
 	}
 	// A page read during cancellation is still committed, on the shutdown budget.
 	writeCtx := ctx
@@ -263,9 +278,6 @@ func (w *Worker) RetryDelay(failureCount int) time.Duration {
 
 // A cancelled attempt is still recorded, detached, on the shutdown budget, or it retries forever.
 func (w *Worker) callFailure(parentCtx, attemptCtx context.Context, job Job, adapterErr error) error {
-	if adapterErr == nil {
-		return nil
-	}
 	cancelled := parentCtx.Err() != nil
 	switch {
 	case errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && !cancelled:
@@ -305,11 +317,15 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, adapterErr error) e
 	failure := normalizeFailure(adapterErr)
 	if failure.BackPressure {
 		// Not a delivery: no attempt is spent, and the wait doubles with the job's deliveries instead.
-		if err := w.store.Retry(ctx, job, failure, w.RetryDelay(int(job.DeliveryCount))); err != nil {
+		delay := w.RetryDelay(int(job.DeliveryCount))
+		if err := w.store.Retry(ctx, job, failure, delay); err != nil {
 			return err
 		}
-		return fmt.Errorf("history backfill retry scheduled with code %s, spending no attempt%s",
-			failure.Code, failureDiagnostic(adapterErr))
+		// It clears by itself, so it fails no task cycle; last_error and RETRYING keep it visible.
+		applog.L().Warn("history backfill retry scheduled, spending no attempt",
+			"code", failure.Code, "diagnostic", failure.Diagnostic, "job_id", job.ID,
+			"blockchain_id", job.BlockchainID, "delivery", job.DeliveryCount, "retry_in", delay.String())
+		return nil
 	}
 	nextFailureCount := job.AttemptCount + 1
 	if failure.Retryable && nextFailureCount < job.MaxAttempts {

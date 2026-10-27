@@ -86,9 +86,11 @@ type Adapter struct {
 	discovery Discovery
 	blocks    BlockSource
 	decoder   *chaintron.Decoder
-	assets    AssetLoader
-	config    Config
-	now       func() time.Time
+	// revision is the allowlist revision the decoder was built from.
+	revision int64
+	assets   AssetLoader
+	config   Config
+	now      func() time.Time
 }
 
 func NewAdapter(
@@ -96,15 +98,16 @@ func NewAdapter(
 	discovery Discovery,
 	blocks BlockSource,
 	decoder *chaintron.Decoder,
+	revision int64,
 	assets AssetLoader,
 	config Config,
 ) (*Adapter, error) {
 	if blockchainID == uuid.Nil {
 		return nil, errors.New("Tron history adapter requires a blockchain id")
 	}
-	if discovery == nil || blocks == nil || decoder == nil || assets == nil {
-		return nil, errors.New(
-			"Tron history adapter requires discovery, a block source, a decoder and an asset loader")
+	if discovery == nil || blocks == nil || decoder == nil || assets == nil || revision <= 0 {
+		return nil, errors.New("Tron history adapter requires discovery, a block source, a decoder with its " +
+			"allowlist revision and an asset loader")
 	}
 	resolved, err := config.withDefaults()
 	if err != nil {
@@ -114,7 +117,7 @@ func NewAdapter(
 		key: historybackfill.AdapterKey{
 			BlockchainID: blockchainID, Provider: ProviderTronscan, Stream: StreamHistory,
 		},
-		discovery: discovery, blocks: blocks, decoder: decoder,
+		discovery: discovery, blocks: blocks, decoder: decoder, revision: revision,
 		assets: assets, config: resolved, now: time.Now,
 	}, nil
 }
@@ -178,6 +181,15 @@ func (a *Adapter) fetchPage(
 	state, err := parseCursor(job.OpaqueCursor)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_invalid", err)
+	}
+	// A job frozen after an in-process listing would lose the new token's transfers to an older decoder.
+	if job.AllowlistRevision > a.revision {
+		failure := historybackfill.BackPressure("history_tron_decoder_behind_revision", fmt.Errorf(
+			"job froze allowlist revision %d, the decoder reads %d", job.AllowlistRevision, a.revision))
+		failure.Diagnostic = fmt.Sprintf("this job froze allowlist revision %d and this process's Tron decoder "+
+			"reads revision %d; it waits for the live scanner to adopt revision %d, which its next tick does, "+
+			"or for a restart", job.AllowlistRevision, a.revision, job.AllowlistRevision)
+		return historybackfill.Page{}, failure
 	}
 	snapshot, err := a.assets.LoadHistoryAssets(ctx, job)
 	if err != nil {

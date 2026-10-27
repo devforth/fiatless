@@ -1,10 +1,12 @@
 package historybackfill
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -711,9 +713,13 @@ func TestAdapterFailureTransitionsAndRedaction(t *testing.T) {
 	}
 }
 
-// Back-pressure is retried even with one attempt left, spends none, and waits by the job's deliveries.
+// Back-pressure is retried even with one attempt left, spends none, waits by the job's deliveries, and fails no task
+// cycle: an outage of any length must not take /readyz with it, so the cause goes to a WARN line and last_error.
 func TestBackPressureSpendsNoAttempt(t *testing.T) {
-	t.Parallel()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
 	store := &fakeStore{}
 	waiting := BackPressure("indexer_unavailable", errors.New("super-secret provider token"))
@@ -732,9 +738,14 @@ func TestBackPressureSpendsNoAttempt(t *testing.T) {
 		return nil
 	}
 	handled, err := worker.RunOnce(context.Background())
-	if !handled || err == nil || !strings.Contains(err.Error(), "spending no attempt") ||
-		!strings.Contains(err.Error(), waiting.Diagnostic) || strings.Contains(err.Error(), "super-secret") {
-		t.Fatalf("RunOnce = (%v, %v), want a retry naming its cause and spending no attempt", handled, err)
+	if !handled || err != nil {
+		t.Fatalf("RunOnce = (%v, %v), want a handled cycle that fails nothing", handled, err)
+	}
+	logged := logs.String()
+	if !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "spending no attempt") ||
+		!strings.Contains(logged, "code=indexer_unavailable") || !strings.Contains(logged, waiting.Diagnostic) ||
+		strings.Contains(logged, "super-secret") {
+		t.Fatalf("logged %q, want one WARN line naming the code and diagnostic, never the cause", logged)
 	}
 	if calls := store.snapshotCalls(); calls[len(calls)-1] != "retry" {
 		t.Fatalf("calls %v, want back-pressure retried with one attempt left", calls)

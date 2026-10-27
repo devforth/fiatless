@@ -109,7 +109,9 @@ type SafeError struct {
 	Code          string
 	PublicMessage string
 	Retryable     bool
-	Cause         error
+	// BackPressure: a precondition that clears by itself (the live scanner) is not ready, so no attempt is spent.
+	BackPressure bool
+	Cause        error
 }
 
 func (e *SafeError) Error() string {
@@ -138,7 +140,7 @@ func normalizeFailure(err error) SafeError {
 		strings.TrimSpace(safe.PublicMessage) != "" && len(safe.PublicMessage) <= 500 {
 		return SafeError{
 			Code: safe.Code, PublicMessage: strings.TrimSpace(safe.PublicMessage),
-			Retryable: safe.Retryable, Cause: safe.Cause,
+			Retryable: safe.Retryable, BackPressure: safe.Retryable && safe.BackPressure, Cause: safe.Cause,
 		}
 	}
 	return SafeError{

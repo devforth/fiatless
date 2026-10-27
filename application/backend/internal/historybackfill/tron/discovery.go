@@ -3,6 +3,8 @@ package tron
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 
 	"fiatless/internal/historybackfill"
@@ -36,6 +38,17 @@ func (d *TronscanDiscovery) failed(ctx context.Context, err error) error {
 	}
 	failure := historybackfill.BackPressure("history_tron_provider_unavailable", err)
 	failure.Diagnostic = d.unavailable
+	var status *tronscan.StatusError
+	if !errors.As(err, &status) {
+		return failure
+	}
+	failure.Diagnostic += fmt.Sprintf("; Tronscan answered HTTP %d for %s", status.Code, status.Path)
+	if status.Code == http.StatusNotFound || status.Code == http.StatusBadRequest {
+		// A path or query Tronscan does not serve is the setting, which no wait mends: it spends attempts.
+		failure.Code, failure.BackPressure = "history_tron_tronscan_misconfigured", false
+		failure.Diagnostic += ", which it does not serve: set TRONSCAN_BASE_URL to Tronscan's API base URL, " +
+			"recreate the api, then run fiatless history-resume for each wallet whose history failed"
+	}
 	return failure
 }
 

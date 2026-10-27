@@ -216,28 +216,32 @@ and one for 56, with the fee ceilings you approve (fields in
 canonical-evm-runtime-provisioning.md, Runtime admission configuration); a
 network without its object is left out. Tron sweeping needs Tron's wallet
 history, which the process reads from Tronscan: set `TRONSCAN_BASE_URL` to
-`https://apilist.tronscanapi.com`, Tronscan's own API, or to your own
+`https://apilist.tronscanapi.com`, Tronscan's own API, written with no trailing
+slash and no `/api` (the process trims either), or to your own
 Tronscan-compatible endpoint, and `TRONSCAN_API_KEY` to your Tronscan API key.
 On mainnet `TRONSCAN_BASE_URL` must be `https://`, or plain `http://` to a
 literal loopback or private address; anything else leaves Tron out, naming the
 setting, since the key rides on every request. While Tronscan fails, Tron
-deposits are credited but not swept; the `api` logs each failed read as
-`history_tron_provider_unavailable`, naming `TRONSCAN_BASE_URL` and its host,
-and the wallet's history job keeps that text as its `last_error`. Each failed
-read also fails that cycle of `canonical-tron-history-<blockchain_id>`, so
-`/readyz` stays `ready` only while the reads leave idle cycles between them.
-Once waiting wallets fill every cycle (about a dozen when Tronscan hangs to its
-30 s timeout, some hundreds when it refuses at once), its `tasks` check names
-that task and `/readyz` answers `degraded` until Tronscan answers, which takes
-the replica out of anything that routes on it. A failed read spends none of
-the wallet's history attempts, so no outage, 429 burst or expired key fails a
-wallet for good: each waiting wallet reads again at most five minutes apart
-and is swept once Tronscan answers, with no other step. An expired key or a
-wrong URL is the exception: the `api` reads `TRONSCAN_API_KEY` and
-`TRONSCAN_BASE_URL` only when it starts, so correct the setting and recreate
-the `api` with `docker compose --env-file /path/to/operator.env -f compose.yml
-up -d api` (a `restart` keeps the old environment). `fiatless history` counts
-these wallets under `RETRYING`.
+deposits are credited but not swept and `/readyz` stays `ready`: an outage
+clears by itself, so it fails no task cycle. The `api` logs each failed read
+as a `WARN` line, `history backfill retry scheduled, spending no attempt`,
+with the code `history_tron_provider_unavailable`, naming `TRONSCAN_BASE_URL`,
+its host and the HTTP status Tronscan answered, if it answered, and the
+wallet's history job keeps that text as its `last_error`. A failed read spends
+none of the wallet's history attempts, so no outage, 429 burst or expired key
+fails a wallet for good: each waiting wallet reads again at most five minutes
+apart and is swept once Tronscan answers, with no other step. A Tronscan that
+answers 404 or 400 is the exception, since `TRONSCAN_BASE_URL` then names no
+Tronscan API and no wait mends it: each such read is
+`history_tron_tronscan_misconfigured`, spends an attempt and fails its cycle as
+an `ERROR` line, and after `TRON_HISTORY_MAXIMUM_ATTEMPTS` (10) reads, about 20
+minutes, the wallet's history fails, naming the setting, the status and the
+path. The `api` reads `TRONSCAN_API_KEY` and `TRONSCAN_BASE_URL` only when it
+starts, so correct a wrong key or URL and recreate the `api` with `docker
+compose --env-file /path/to/operator.env -f compose.yml up -d api` (a
+`restart` keeps the old environment), then run `fiatless history-resume` for
+each wallet `fiatless history` lists as failed. `fiatless history` counts the
+waiting wallets under `RETRYING`.
 Payouts draw on each treasury alone: until sweeps have moved deposits there
 (section 6), fund it yourself, including the native coin that pays the fees.
 

@@ -24,6 +24,26 @@ var ErrRateLimited = errors.New("tronscan: rate limited")
 // Tronscan answers some errors as HTTP 200; without its list or its total, an answer is no page at all.
 var ErrNotAPage = errors.New("the answer names no list or no total")
 
+// StatusError is a non-200 answer. Path is the API path asked, never the base URL, which can carry a key.
+type StatusError struct {
+	Path string
+	Code int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("tronscan %s: HTTP %d %s", e.Path, e.Code, http.StatusText(e.Code))
+}
+
+func (e *StatusError) HTTPStatusCode() int { return e.Code }
+
+// Tronscan answers its rate limit with 429 or 403.
+func (e *StatusError) Unwrap() error {
+	if e.Code == http.StatusTooManyRequests || e.Code == http.StatusForbidden {
+		return ErrRateLimited
+	}
+	return nil
+}
+
 type Client struct {
 	baseURL string
 	apiKey  string
@@ -35,6 +55,8 @@ func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Cli
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
+	// Every path starts /api/: a base ending in / or /api would ask //api/... or /api/api/..., which Tronscan answers 404.
+	baseURL = strings.TrimRight(strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/api"), "/")
 	return &Client{
 		baseURL: baseURL,
 		apiKey:  apiKey,
@@ -282,11 +304,8 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		return fmt.Errorf("tronscan %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("%w (%s, HTTP %s)", ErrRateLimited, path, resp.Status)
-	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("tronscan %s: HTTP %s", path, resp.Status)
+		return &StatusError{Path: path, Code: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {

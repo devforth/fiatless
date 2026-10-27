@@ -1,7 +1,9 @@
 package chains
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,9 +14,14 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// Each failed read of the history task names Tronscan by setting and host, never by its URL or key, in the task log and
-// the job's last_error, and spends no attempt: an outage longer than the budget must not fail every wallet for good.
+// Each failed read of the history task names Tronscan by setting, host and HTTP status, never by its URL or key, in a
+// WARN line and the job's last_error, and spends no attempt. It fails no task cycle either: an outage clears by itself,
+// so it must not take /readyz, and with it every network's API, out of rotation.
 func TestTheTronHistoryTaskNamesAFailingTronscan(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -28,12 +35,21 @@ func TestTheTronHistoryTaskNamesAFailingTronscan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
-	// The treasury's own walk is queued at provisioning, so the first cycle reads Tronscan.
-	err = chain.bundle.HistoryTask().Do(context.Background())
-	const named = `the Tronscan request to TRONSCAN_BASE_URL (host "127.0.0.1") failed; check that setting and TRONSCAN_API_KEY`
-	const want = "history backfill retry scheduled with code history_tron_provider_unavailable, spending no attempt: " + named
-	if err == nil || err.Error() != want {
-		t.Fatalf("a failing Tronscan was logged as %v, want %q", err, want)
+	// The treasury's own walk is queued at provisioning, so the first cycle reads Tronscan's tip.
+	if err := chain.bundle.HistoryTask().Do(context.Background()); err != nil {
+		t.Fatalf("a failing Tronscan failed the history task cycle: %v", err)
+	}
+	const named = `the Tronscan request to TRONSCAN_BASE_URL (host "127.0.0.1") failed; check that setting and ` +
+		`TRONSCAN_API_KEY; Tronscan answered HTTP 502 for /api/block`
+	logged := logs.String()
+	if !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "code=history_tron_provider_unavailable") ||
+		!strings.Contains(logged, `HTTP 502 for /api/block`) {
+		t.Fatalf("a failing Tronscan was logged as %q, want a WARN line with the code and %q", logged, named)
+	}
+	for _, secret := range []string{"key-secret", "path-secret", "query-secret"} {
+		if strings.Contains(logged, secret) {
+			t.Fatalf("the log quotes %s: %q", secret, logged)
+		}
 	}
 	var job struct {
 		Status       string
