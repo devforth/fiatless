@@ -694,7 +694,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
    token refused this destination or amount, the payout fails as
    `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
    issuer, then send a new payout: the first one that simulates cleanly clears
-   the row. The sweep lane asks the token the treasury's own transfer as well,
+   the row (on EVM only a refusal recorded before that payout was claimed; a
+   newer one stands for the next). The sweep lane asks the token the
+   treasury's own transfer as well,
    before it plans any sweep of it, so the same freeze or pause holds that
    token's sweeps, uncharged and named, instead of moving deposits into a
    frozen treasury (USDT refuses only its sender) or spending their attempts
@@ -1489,7 +1491,11 @@ Causes, cheapest first:
    treasury's transfer of nothing to itself and, only if the token refuses that,
    of 1 unit, since some tokens (Ethereum's BNB ERC-20) refuse any transfer of
    nothing: an `eth_call` at the block the plan reads (the confirmation
-   reference) on EVM, `TriggerConstantContract` at the head on Tron. While the
+   reference) on EVM, `TriggerConstantContract` at the head on Tron. On EVM a
+   wallet's plan asks again at its own block when the reference has moved since
+   the pass's probe, and every reservation reads the row again, so a freeze the
+   plan's block shows, or a refusal a payout records meanwhile, holds the wallet
+   uncharged rather than planning it. While the
    token refuses both, none of its wallets is planned, topped up, held for,
    charged or set aside; the network's native sweeps and its other tokens go
    on. The log says so once, at WARN: "the token refuses the treasury's own
@@ -1509,7 +1515,8 @@ Causes, cheapest first:
 
    Check those controls for the treasury's address on a block explorer and settle
    it with the issuer. Nothing else is needed: the first pass whose probe passes
-   deletes the row, logs "its sweeps resume" at INFO and plans each waiting
+   deletes the row it read (one a payout recorded while that probe was in flight
+   stands), logs "its sweeps resume" at INFO and plans each waiting
    wallet, which is swept once. On EVM the hold starts and lifts once the
    issuer's change is as deep as the plan's block; on Tron at once. A probe the
    node does not answer, or that times out, changes nothing, and a fresh Tron

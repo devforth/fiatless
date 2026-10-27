@@ -223,8 +223,9 @@ func (w *Worker) processFundable(
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
 	}
 	if execution.AssetStandard == models.AssetStandardEVMERC20 {
-		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.BlockchainID,
-			execution.ChainAssetID, false); err != nil {
+		// Only a refusal recorded before this claim: one recorded since may have seen a newer head.
+		if _, err := treasurycustody.LiftTransferRefusal(ctx, w.store.db, execution.BlockchainID,
+			execution.ChainAssetID, execution.Lease.AcquiredAt); err != nil {
 			applog.L().Warn("the EVM token's cleared refusal was not recorded; payouts continue", "error", err)
 		}
 	}

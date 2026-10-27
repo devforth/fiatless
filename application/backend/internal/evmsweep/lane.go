@@ -316,9 +316,15 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	if err := w.planning.holdRefusedTreasuries(
-		ctx, w.networkIDs, models.AssetStandardEVMERC20, w.probeTreasury,
-	); err != nil {
+	accepted := map[uuid.UUID]string{}
+	if err := w.planning.holdRefusedTreasuries(ctx, w.networkIDs, models.AssetStandardEVMERC20,
+		func(ctx context.Context, target treasuryProbeTarget) (bool, error) {
+			refused, block, err := w.probeTreasury(ctx, target)
+			if err == nil && !refused {
+				accepted[target.ChainAssetID] = block
+			}
+			return refused, err
+		}); err != nil {
 		return err
 	}
 	candidate, found, err := nextReservableSweepItem(
@@ -336,14 +342,14 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	_, tick := tasks.Pace(w.retryDelay)
 	began := time.Now()
 	deadline := began.Add(min(tick/2, evmoutbound.MaxScannerWait))
-	err = w.reserveCandidate(ctx, network, candidate)
+	err = w.reserveCandidate(ctx, network, candidate, accepted)
 	if !errors.Is(err, ErrCheckpointUnavailable) {
 		return err
 	}
 	evmoutbound.LogScannerGate(ctx, w.planning.db, []uuid.UUID{candidate.BlockchainID},
 		"an EVM sweep waits for the scanner inside its tick", "item_id", candidate.ItemID)
 	for waitOutBackPressure(ctx, err, deadline) {
-		err = w.reserveCandidate(ctx, network, candidate)
+		err = w.reserveCandidate(ctx, network, candidate, accepted)
 	}
 	if !errors.Is(err, ErrCheckpointUnavailable) {
 		return err
@@ -357,6 +363,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 
 func (w *SweepWorker) reserveCandidate(
 	ctx context.Context, network SweepWorkerNetwork, candidate sweepReservationCandidate,
+	accepted map[uuid.UUID]string,
 ) error {
 	// EVM charges every failure, node outages included, but not the scanner's back-pressure.
 	observationID, err := w.observeForStandard(ctx, network, candidate)
@@ -365,6 +372,12 @@ func (w *SweepWorker) reserveCandidate(
 	}
 	if err != nil {
 		return w.planning.chargeSweepItemAttempt(ctx, candidate, err)
+	}
+	if candidate.Standard == models.AssetStandardEVMERC20 {
+		held, err := w.holdAtObservation(ctx, network, observationID, accepted)
+		if err != nil || held {
+			return err
+		}
 	}
 
 	planningContext, cancelPlanning := context.WithTimeout(ctx, w.observationTimeout)
@@ -388,8 +401,8 @@ func (w *SweepWorker) reserveCandidate(
 		// The plan said do not sweep; the item is already durably skipped.
 		return nil
 	}
-	if errors.Is(err, ErrAddressLaneBusy) {
-		// Not charged as an attempt: two assets at one address take turns through this refusal.
+	if errors.Is(err, ErrAddressLaneBusy) || errors.Is(err, ErrTreasuryHold) {
+		// Not charged as an attempt: two assets at one address take turns, and a held token waits.
 		return nil
 	}
 	if errors.Is(err, evmoutbound.ErrInsufficientBalance) || errors.Is(err, ErrCheckpointUnavailable) {

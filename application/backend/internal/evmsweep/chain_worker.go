@@ -146,8 +146,8 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 		// The plan said do not sweep, and the item is already durably skipped.
 		return nil
 	}
-	if errors.Is(err, ErrAddressLaneBusy) {
-		// A withdrawal or an earlier sweep holds this address; the next tick picks another item.
+	if errors.Is(err, ErrAddressLaneBusy) || errors.Is(err, ErrTreasuryHold) {
+		// A withdrawal or an earlier sweep holds this address, or the token is held; the next tick picks another item.
 		return nil
 	}
 	if err == nil || sweepBackPressure(ctx, err) {

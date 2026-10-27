@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"fiatless/internal/applog"
@@ -28,6 +29,8 @@ type treasuryProbeTarget struct {
 	Contract     string     `gorm:"column:contract_address"`
 	Treasury     string     `gorm:"column:treasury_address"`
 	RefusedAt    *time.Time `gorm:"column:refused_at"`
+	// The observation's block, for a probe at the plan's own block.
+	BlockHash string `gorm:"column:block_hash"`
 }
 
 // Whether the token refuses the treasury's own transfer; an error is no answer.
@@ -64,27 +67,43 @@ func (s *Store) holdRefusedTreasuries(
 		if err != nil || refused == (target.RefusedAt != nil) {
 			continue
 		}
-		if err := treasurycustody.RecordTransferRefusal(
-			ctx, s.db, target.BlockchainID, target.ChainAssetID, refused,
-		); err != nil {
-			return err
-		}
-		if !refused {
-			applog.L().Info("the token accepts the treasury's own transfer again: its sweeps resume",
-				"network_id", target.BlockchainID, "asset_id", target.ChainAssetID, "symbol", target.Symbol)
+		if refused {
+			if err := s.recordTreasuryHold(ctx, target); err != nil {
+				return err
+			}
 			continue
 		}
-		applog.L().Warn("the token refuses the treasury's own transfer: its sweeps wait, uncharged, "+
-			"\"Ready to pay out\" reads 0 and its payouts fail as "+treasurycustody.TokenRefusesTreasury,
-			"network_id", target.BlockchainID, "asset_id", target.ChainAssetID, "symbol", target.Symbol,
-			"contract", target.Contract, "treasury", target.Treasury,
-			"cause", "the token reverts the treasury's transfer to itself of nothing and of 1 unit, as under its "+
-				"issuer's freeze of the treasury or a pause of the token, or as a token that refuses any transfer "+
-				"of nothing does while the treasury holds none of it",
-			"next_step", "settle it with the issuer, or send the treasury 1 unit of a token that refuses a "+
-				"transfer of nothing; the sweeps resume by themselves once the token accepts the treasury's own "+
-				"transfer (docs/runbooks/lane-backlog-alerts.md, DepositsNotSwept)")
+		// Only the row this pass read: a refusal recorded since may have seen a newer block.
+		lifted, err := treasurycustody.LiftTransferRefusal(
+			ctx, s.db, target.BlockchainID, target.ChainAssetID, *target.RefusedAt,
+		)
+		if err != nil {
+			return err
+		}
+		if lifted {
+			applog.L().Info("the token accepts the treasury's own transfer again: its sweeps resume",
+				"network_id", target.BlockchainID, "asset_id", target.ChainAssetID, "symbol", target.Symbol)
+		}
 	}
+	return nil
+}
+
+func (s *Store) recordTreasuryHold(ctx context.Context, target treasuryProbeTarget) error {
+	if err := treasurycustody.RecordTransferRefusal(
+		ctx, s.db, target.BlockchainID, target.ChainAssetID, true,
+	); err != nil {
+		return err
+	}
+	applog.L().Warn("the token refuses the treasury's own transfer: its sweeps wait, uncharged, "+
+		"\"Ready to pay out\" reads 0 and its payouts fail as "+treasurycustody.TokenRefusesTreasury,
+		"network_id", target.BlockchainID, "asset_id", target.ChainAssetID, "symbol", target.Symbol,
+		"contract", target.Contract, "treasury", target.Treasury,
+		"cause", "the token reverts the treasury's transfer to itself of nothing and of 1 unit, as under its "+
+			"issuer's freeze of the treasury or a pause of the token, or as a token that refuses any transfer "+
+			"of nothing does while the treasury holds none of it",
+		"next_step", "settle it with the issuer, or send the treasury 1 unit of a token that refuses a "+
+			"transfer of nothing; the sweeps resume by themselves once the token accepts the treasury's own "+
+			"transfer (docs/runbooks/lane-backlog-alerts.md, DepositsNotSwept)")
 	return nil
 }
 
@@ -113,11 +132,11 @@ func refusesTheTreasury(encode func(*big.Int) ([]byte, error), refuses func([]by
 	return refuses(one)
 }
 
-// At the block this pass's observations read, so the probe and the plan answer at one state.
-func (w *SweepWorker) probeTreasury(ctx context.Context, target treasuryProbeTarget) (bool, error) {
+// At the reference this pass reads; the block it answered at, so a plan at that block need not ask again.
+func (w *SweepWorker) probeTreasury(ctx context.Context, target treasuryProbeTarget) (bool, string, error) {
 	network, ok := w.networks[target.BlockchainID]
 	if !ok {
-		return false, ErrSweepWorkerUnwired
+		return false, "", ErrSweepWorkerUnwired
 	}
 	var block nativeObservationBlock
 	older := false
@@ -133,11 +152,49 @@ func (w *SweepWorker) probeTreasury(ctx context.Context, target treasuryProbeTar
 		return tx.Raw(`SELECT COALESCE(block_time <= ?, TRUE) FROM chain_blocks WHERE id = ?`,
 			*target.RefusedAt, block.ID).Scan(&older).Error
 	}); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if older {
-		return true, nil
+		return true, "", nil
 	}
+	refused, err := w.treasuryRefusesAt(ctx, network, target, block.BlockHash)
+	return refused, block.BlockHash, err
+}
+
+// The plan simulates at its observation's block, so a token is reserved only if the treasury's own transfer passes
+// there too; a refusal holds it, uncharged, and no answer changes nothing.
+func (w *SweepWorker) holdAtObservation(
+	ctx context.Context, network SweepWorkerNetwork, observationID uuid.UUID, accepted map[uuid.UUID]string,
+) (bool, error) {
+	var target treasuryProbeTarget
+	result := w.planning.db.WithContext(ctx).Raw(`
+		SELECT session.id AS session_id, session.blockchain_id, session.chain_asset_id,
+		       COALESCE(coin.symbol, '') AS symbol, asset.identity->>'contract_address' AS contract_address,
+		       session.treasury_address, observation.block_hash
+		  FROM evm_sweep_erc20_balance_observations AS observation
+		  JOIN evm_sweep_items AS item ON item.id = observation.evm_sweep_item_id
+		  JOIN evm_sweep_sessions AS session ON session.id = item.session_id
+		  JOIN chain_assets AS asset
+		    ON asset.id = session.chain_asset_id AND asset.blockchain_id = session.blockchain_id
+		  JOIN coins AS coin ON coin.id = asset.coin_id
+		 WHERE observation.id = ?`, observationID).Scan(&target)
+	if result.Error != nil {
+		return false, fmt.Errorf("read the observed token's treasury: %w", result.Error)
+	}
+	if result.RowsAffected != 1 || strings.EqualFold(accepted[target.ChainAssetID], target.BlockHash) {
+		return false, nil
+	}
+	refused, err := w.treasuryRefusesAt(ctx, network, target, target.BlockHash)
+	if err != nil || !refused {
+		return false, nil
+	}
+	return true, w.planning.recordTreasuryHold(ctx, target)
+}
+
+// The treasury's transfer to itself at one block's hash, which that block alone answers.
+func (w *SweepWorker) treasuryRefusesAt(
+	ctx context.Context, network SweepWorkerNetwork, target treasuryProbeTarget, blockHash string,
+) (bool, error) {
 	treasury, contract := common.HexToAddress(target.Treasury), common.HexToAddress(target.Contract)
 	return refusesTheTreasury(func(amount *big.Int) ([]byte, error) {
 		return erc20TransferCalldata(treasury, amount)
@@ -146,7 +203,7 @@ func (w *SweepWorker) probeTreasury(ctx context.Context, target treasuryProbeTar
 		defer cancel()
 		_, err := network.views.ERC20Planning.node.CallAtCanonicalHash(probeContext, ethereum.CallMsg{
 			From: treasury, To: &contract, Value: new(big.Int), Data: data,
-		}, common.HexToHash(block.BlockHash))
+		}, common.HexToHash(blockHash))
 		if evmoutbound.IsTokenRefusal(err) {
 			return true, nil
 		}

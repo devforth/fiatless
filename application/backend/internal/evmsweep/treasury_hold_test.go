@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/testutil"
+	"fiatless/internal/treasurycustody"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 	api_tronpb "fiatless/pkg/proto/tron/api"
 	core_tronpb "fiatless/pkg/proto/tron/core"
@@ -85,11 +86,16 @@ type treasuryProbeTronNode struct {
 	nothingOnly bool
 	fault       error
 	probes      map[string]int
+	// Runs first in every estimate, as another lane's write landing while the call is in flight.
+	during func(owner string)
 }
 
 func (n *treasuryProbeTronNode) EstimateEnergyAtHead(
 	ctx context.Context, owner, contract string, data []byte,
 ) (int64, error) {
+	if n.during != nil {
+		n.during(owner)
+	}
 	if owner != n.treasury {
 		return n.tronLedgerNode.EstimateEnergyAtHead(ctx, owner, contract, data)
 	}
@@ -339,5 +345,93 @@ func TestATokenThatRefusesTheTreasuryHoldsOnlyItself(t *testing.T) {
 	if got := readChargedItem(t, f.consolidationCore, usdt); got.Status != "queued" || got.AttemptCount != 0 ||
 		!heldAsset(t, f.consolidationCore, f.tokenAsset) {
 		t.Fatalf("the token that refuses the treasury is %+v, want held and never charged", got)
+	}
+}
+
+// The reservation's re-read holds a token's wallets only, as the candidate query does: a payout lane's row for any
+// other asset (a Solana dry run's, say) holds no sweep.
+func TestOnlyATokensRefusalHoldsItsReservation(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	for asset, want := range map[uuid.UUID]error{f.nativeAsset: nil, f.tokenAsset: ErrTreasuryHold} {
+		testutil.MustExec(t, f.db, `INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id) VALUES (?, ?)`,
+			f.blockchainID, asset)
+		if err := requireNoTreasuryHold(f.db, f.blockchainID, asset); !errors.Is(err, want) {
+			t.Fatalf("a refusal row of asset %s answers %v, want %v", asset, err, want)
+		}
+	}
+}
+
+func refusedAtText(t *testing.T, f *tronTRC20SweepFixture) string {
+	t.Helper()
+	return f.text(t, `SELECT COALESCE(refused_at::text, '') FROM treasury_transfer_refusals
+		WHERE blockchain_id = ? AND chain_asset_id = ?`, f.blockchainID, f.tokenAsset)
+}
+
+// An earlier freeze's row stands and the token accepts the treasury again; the payout lane records a re-freeze it saw
+// at the head while the hold's probe is in flight. The pass lifts only the row it read, so the newer refusal stands.
+func TestTheTronHoldsLiftKeepsARefusalRecordedDuringItsProbe(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	node := probeTronTreasury(t, f, f.worker)
+	item := planTronTokenItem(t, f)
+	ctx := context.Background()
+	refuse := func() {
+		if _, _, err := treasurycustody.TokenRefusal(ctx, f.db, f.blockchainID, f.tokenAsset, true); err != nil {
+			t.Error(err)
+		}
+	}
+	refuse()
+	first := refusedAtText(t, f)
+	node.during = func(owner string) {
+		if owner == f.treasury.Address() {
+			node.during = nil
+			refuse()
+		}
+	}
+	passErr := f.worker.ReserveNext(ctx)
+	if node.during != nil || node.probes[trc20SweepFixtureContract] == 0 {
+		t.Fatal("the probe never ran, so this proves nothing")
+	}
+	refused := refusedAtText(t, f)
+	if refused == "" || refused == first {
+		t.Fatalf("refused_at is %q after the re-freeze, want past the first row's %s", refused, first)
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 ||
+		plannedLegs(t, f.consolidationCore, item) != 0 {
+		t.Fatalf("the wallet is %+v beside the re-frozen token, want queued, unplanned and never charged", got)
+	}
+	if passErr != nil {
+		t.Fatal(passErr)
+	}
+}
+
+// A refusal recorded after the candidate query, while the wallet is planned: the reservation reads it and leaves the
+// wallet queued, uncharged.
+func TestATronTokenHeldWhileItsWalletIsPlannedIsNeitherReservedNorCharged(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	node := probeTronTreasury(t, f, f.worker)
+	item := planTronTokenItem(t, f)
+	ctx := context.Background()
+	node.during = func(owner string) {
+		if owner == f.deposit.Address() {
+			node.during = nil
+			if _, _, err := treasurycustody.TokenRefusal(ctx, f.db, f.blockchainID, f.tokenAsset, true); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	passErr := f.worker.ReserveNext(ctx)
+	if node.during != nil {
+		t.Fatal("the wallet was never planned, so this proves nothing")
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 ||
+		got.FailureCode != "" || !heldAsset(t, f.consolidationCore, f.tokenAsset) {
+		t.Fatalf("the wallet is %+v beside a token held while it was planned, want queued and never charged", got)
+	}
+	if holds := f.scalar(t, `SELECT count(*) FROM evm_sweep_fee_reservations WHERE evm_sweep_item_id = ?`,
+		item); holds != 0 {
+		t.Fatalf("the held token's wallet has %d fee holds", holds)
+	}
+	if passErr != nil {
+		t.Fatal(passErr)
 	}
 }

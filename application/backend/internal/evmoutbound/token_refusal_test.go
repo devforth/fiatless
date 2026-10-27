@@ -133,6 +133,39 @@ func TestAnEVMPayoutOfATokenThatRefusesTheTreasuryFailsAtOnceAndPayableReadsZero
 	}
 }
 
+// Another worker records the treasury's refusal it saw at a newer head while this payout's estimate is in flight: the
+// passing estimate lifts only a refusal recorded before its claim, so payable stays 0 beside the newer one.
+func TestAPassingEVMPayoutEstimateKeepsARefusalRecordedAfterItsClaim(t *testing.T) {
+	fixture := seedTokenRefusal(t)
+	refuse := func() {
+		if _, _, err := treasurycustody.TokenRefusal(t.Context(), fixture.db, fixture.blockchainID,
+			fixture.tokenAssetID, true); err != nil {
+			t.Error(err)
+		}
+	}
+	refuse()
+	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	recorded := false
+	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), refuse: func(call ethereum.CallMsg) error {
+		if !recorded && transferRecipient(call) == common.HexToAddress(storeDestination) {
+			recorded = true
+			refuse()
+		}
+		return nil
+	}}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+		func(worker *Worker) { cycle(t, worker, 1) })
+	if !recorded {
+		t.Fatal("the payout was never estimated, so this proves nothing")
+	}
+	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the payout whose estimate passed is %s, want broadcast/1", got)
+	}
+	if got := tokenPayable(t, fixture); got != "0" {
+		t.Fatalf("payable = %s after a refusal recorded during the estimate, want 0 while it stands", got)
+	}
+}
+
 // The token refuses only this destination: the payout fails by name at once and the treasury keeps its payable.
 func TestAnEVMPayoutToADestinationTheTokenRefusesFailsAtOnceAndKeepsPayable(t *testing.T) {
 	fixture := seedTokenRefusal(t)

@@ -35,6 +35,7 @@ var (
 		"EVM sweep native reservation network is invalid",
 	)
 	ErrAddressLaneBusy = errors.New("EVM address lane is already active")
+	ErrTreasuryHold    = errors.New("the token refuses the treasury's own transfer: its sweeps wait")
 )
 
 // Idempotent command identity; ReservedBy is audit evidence, not a lease owner.
@@ -397,6 +398,9 @@ func reserveLatestERC20Plan(
 		if err := revalidateERC20ReservationFreshness(tx, &claim, *persisted); err != nil {
 			return err
 		}
+		if err := requireNoTreasuryHold(tx, session.BlockchainID, session.ChainAssetID); err != nil {
+			return err
+		}
 		if err := markSweepItemReserved(tx, request.ItemID, session.SessionID); err != nil {
 			return err
 		}
@@ -421,6 +425,25 @@ func reserveLatestERC20Plan(
 		return nil
 	})
 	return reserved, replayed, normalizeReservationError(err)
+}
+
+// The candidate query's hold, read again as the item is reserved: a refusal recorded since holds it too.
+func requireNoTreasuryHold(tx *gorm.DB, blockchainID, assetID uuid.UUID) error {
+	var held bool
+	if err := tx.Raw(`
+		SELECT EXISTS (
+		    SELECT 1
+		      FROM treasury_transfer_refusals AS refusal
+		      JOIN chain_assets AS asset
+		        ON asset.id = refusal.chain_asset_id AND asset.blockchain_id = refusal.blockchain_id
+		     WHERE refusal.blockchain_id = ? AND refusal.chain_asset_id = ?
+		       AND asset.standard IN ('evm_erc20', 'tron_trc20'))`, blockchainID, assetID).Scan(&held).Error; err != nil {
+		return fmt.Errorf("read the token's treasury hold: %w", err)
+	}
+	if held {
+		return ErrTreasuryHold
+	}
+	return nil
 }
 
 func normalizeReservationError(err error) error {

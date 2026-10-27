@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"fiatless/internal/applog"
 	"fiatless/internal/ledger"
@@ -129,6 +130,17 @@ func RecordTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, asset
 		return fmt.Errorf("record whether the asset's transfers are refused: %w", err)
 	}
 	return nil
+}
+
+// Lifts the refusal only if it was recorded no later than seen, so one recorded since stands; whether it did.
+func LiftTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, seen time.Time) (bool, error) {
+	result := db.WithContext(ctx).Exec(`
+		DELETE FROM treasury_transfer_refusals
+		 WHERE blockchain_id = ? AND chain_asset_id = ? AND refused_at <= ?`, blockchainID, assetID, seen)
+	if result.Error != nil {
+		return false, fmt.Errorf("lift the asset's transfer refusal: %w", result.Error)
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // Every writer of a count or of the treasury branch computes this key; it must never change.
