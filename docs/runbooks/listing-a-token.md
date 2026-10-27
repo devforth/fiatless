@@ -268,7 +268,11 @@ Bitcoin has no tokens.
    a stranger's — which matters because the wallet is marked 'completed'
    afterwards and nothing re-runs a completed wallet. The guarantee is
    pinned by TestAdoptingARevisionRebuildsTheHistoryLane in
-   `internal/chainsync/runtime`.
+   `internal/chainsync/runtime`. Until that reload, a Tron job frozen at the
+   new revision reads nothing: it waits as `history_tron_decoder_behind_revision`,
+   spending no attempt, and reads at the scanner's next tick
+   (TestAHistoryJobFrozenAtAListingWaitsForTheScannerToAdoptIt). Solana's and
+   XRPL's lanes, testnet only, have no such wait yet.
 
    A customer address still queued when the listing lands activates as
    before: activation accepts a requested asset pinned at an earlier revision

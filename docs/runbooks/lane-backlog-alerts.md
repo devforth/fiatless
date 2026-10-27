@@ -512,8 +512,8 @@ that keeps finishing others pages elsewhere (**PayoutNotOnChain**,
 | `payouts` | payouts queued, signing, broadcast or confirming | one confirmed, failed or cancelled | **WithdrawalsNotLeavingTheQueue**, **PayoutNotOnChain** |
 | `confirmations` | transactions in a block, detected or confirming | one confirmed | **ScannerBehindHead**, **ScannerHalted**, the network's confirmation lane in `task_health` |
 | `sweeps` | sweep items queued or reserved | one settled | **ConsolidationSessionsNotDraining**, the sweep reconciliation and reorg alerts |
-| `history` | history jobs pending or retry | one completed | **HistoryBackfillJobsDead**, the provider fault in `task_health.last_error` |
-| `allocations` | deposit wallets queued or allocating | one handed its address | the `deposit-wallet-allocation` lane in `task_health` |
+| `history` | history jobs pending or retry | one completed | **WalletHistoryNeverCompletes** (a job waiting in `retry` names why in its own `last_error`; a wait fails no task), **HistoryBackfillJobsDead**, a node fault in `task_health.last_error` |
+| `allocations` | deposit wallets queued or allocating | one handed its address | the `deposit-wallet-allocation` lane in `task_health`, and a queued wallet's own `last_error`: `history_checkpoint_unavailable` is its network's scanner behind, stale or halted (**ScannerBehindHead**, **ScannerHalted**), a wait that fails no task |
 
 The lane resumes by itself once its cause is fixed, and the alert clears at its
 next finish. Bitcoin consolidation runs are not counted here; they page as
