@@ -538,7 +538,7 @@ func TestARewindWaitsForACommittingHistoryPageAndRevertsWhatItWrote(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter, err := NewAdapter(lane.networkID, &stubDiscovery{trx: map[int][]int64{0: {2}}}, lane.node, decoder,
+	adapter, err := NewAdapter(lane.networkID, &stubDiscovery{trx: map[int][]int64{0: {2}}}, lane.node, decoder, 1,
 		loader, Config{})
 	if err != nil {
 		t.Fatal(err)
