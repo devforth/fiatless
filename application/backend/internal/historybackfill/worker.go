@@ -159,6 +159,11 @@ func commitPageFailure(err error) *SafeError {
 			Cause:         err,
 		}
 	}
+	// A page writer's own refusal already names its code and whether it spends an attempt.
+	var refused *SafeError
+	if errors.As(err, &refused) {
+		return refused
+	}
 	if errors.Is(err, canonical.ErrContentConflict) {
 		return &SafeError{
 			Code:          "history_canonical_content_conflict",

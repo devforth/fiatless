@@ -216,7 +216,7 @@ func (a *Adapter) fetchPage(
 		}
 	}
 
-	transactions, err := a.importBlocks(ctx, job, kept)
+	transactions, read, err := a.importBlocks(ctx, job, kept)
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
@@ -234,10 +234,10 @@ func (a *Adapter) fetchPage(
 		// A terminal page must not advance the cursor; the worker allows it to repeat.
 		return historybackfill.Page{
 			OpaqueCursor: append(json.RawMessage(nil), job.OpaqueCursor...),
-			Payload:      batch, Done: true,
+			Payload:      batch, Done: true, Read: read,
 		}, nil
 	}
-	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false}, nil
+	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: false, Read: read}, nil
 }
 
 func (a *Adapter) discover(
@@ -336,17 +336,18 @@ func advanceCursor(state cursor, contracts, pageSize int, exhausted bool) (curso
 
 func (a *Adapter) importBlocks(
 	ctx context.Context, job historybackfill.Job, positions []int64,
-) ([]canonical.Transaction, error) {
+) ([]canonical.Transaction, []canonical.BlockReference, error) {
 	if len(positions) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sort.Slice(positions, func(i, j int) bool { return positions[i] < positions[j] })
 
 	var transactions []canonical.Transaction
+	var read []canonical.BlockReference
 	seenBlock := make(map[int64]struct{}, len(positions))
 	for _, position := range positions {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// A block appears once per transfer of this wallet it holds.
 		if _, repeat := seenBlock[position]; repeat {
@@ -356,8 +357,10 @@ func (a *Adapter) importBlocks(
 
 		envelope, err := a.blocks.Block(ctx, uint64(position))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		// A fork's copy of a block may lack the wallet's transfer, so the read itself is fenced at commit.
+		read = append(read, canonical.BlockReference{Position: position, Hash: envelope.Hash})
 		eventTime := envelope.BlockTime
 		for _, observation := range envelope.Observations {
 			decoded, decodeErr := a.decoder.Decode(observation)
@@ -366,7 +369,7 @@ func (a *Adapter) importBlocks(
 				if !observationNames(observation, job.Address) {
 					continue
 				}
-				return nil, historybackfill.PermanentFailure("history_tron_malformed_observation", decodeErr)
+				return nil, nil, historybackfill.PermanentFailure("history_tron_malformed_observation", decodeErr)
 			}
 			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
 				continue
@@ -374,12 +377,12 @@ func (a *Adapter) importBlocks(
 			transaction, canonicalErr := scan.CanonicalTransaction(
 				decoded, nil, &eventTime, ProviderTronscan+":block:"+envelope.Hash)
 			if canonicalErr != nil {
-				return nil, historybackfill.PermanentFailure("history_tron_batch_invalid", canonicalErr)
+				return nil, nil, historybackfill.PermanentFailure("history_tron_batch_invalid", canonicalErr)
 			}
 			transactions = append(transactions, transaction)
 		}
 	}
-	return transactions, nil
+	return transactions, read, nil
 }
 
 // Runs when decoding failed, so it must over-match: an unreadable field counts as a match.

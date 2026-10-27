@@ -38,6 +38,13 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 	}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
+	// The live checkpoint a page is fenced on; its block 100 is the network's canonical block.
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, next_position, last_block_hash, allowlist_revision, version,
+			observed_position, observed_hash, node_heads_observed_at, last_successful_scan_at, scanner_stale, scanner_lag
+		) VALUES (?, ?, 'live:evm:canonical:v1', 101, ?, 1, 1, 100, ?, now(), now(), false, 0)`,
+		uuid.New(), network.blockchainID, network.blockHash, network.blockHash)
 	jobID := uuid.New()
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		job := models.HistoryBackfillJob{
@@ -45,8 +52,9 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 			BlockchainID: network.blockchainID,
 			JobProtocol:  models.HistoryBackfillJobProtocolCanonical, DepositWalletID: &deposit.ID,
 			Provider: "etherscan_v2", Stream: "evm_txlist", Generation: 1,
-			FrozenUpperBoundary: datatypes.JSON([]byte(`{"position":100,"block_hash":"historical-boundary"}`)),
-			BoundaryCapturedAt:  &now, OpaqueCursor: datatypes.JSON([]byte(`{}`)),
+			FrozenUpperBoundary: datatypes.JSON([]byte(
+				`{"position":100,"block_hash":"historical-boundary","checkpoint_stream":"live:evm:canonical:v1"}`)),
+			BoundaryCapturedAt: &now, OpaqueCursor: datatypes.JSON([]byte(`{}`)),
 			AllowlistRevision: 1, Status: models.HistoryBackfillJobStatusPending,
 			MaxAttempts: 10, NextAttemptAt: &now, CreatedAt: now, UpdatedAt: now,
 		}

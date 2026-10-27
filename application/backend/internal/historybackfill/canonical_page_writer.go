@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"fiatless/internal/chainsync/canonical"
@@ -41,8 +42,127 @@ func (w *CanonicalPageWriter) WriteHistoryPage(
 	if err := validateCanonicalBatchIdentity(job, batch); err != nil {
 		return err
 	}
+	if err := fenceOnTheLiveChain(tx.WithContext(ctx), job, batch, page.Read); err != nil {
+		return err
+	}
 	_, err := w.writer.WriteTx(ctx, tx, batch)
 	return err
+}
+
+type pageBlock struct {
+	position int64
+	hash     string
+}
+
+// The rewind reaches rows only through the blocks it stores, so a page writes only at a block the live scanner holds
+// canonical, or at a position below its anchor (none stored, at or below the checkpoint) that no rewind can reach.
+func fenceOnTheLiveChain(tx *gorm.DB, job Job, batch canonical.Batch, read []canonical.BlockReference) error {
+	seen := make(map[pageBlock]struct{}, len(read)+len(batch.Transactions))
+	blocks := make([]pageBlock, 0, len(read)+len(batch.Transactions))
+	add := func(position int64, hash string) error {
+		block := pageBlock{position: position, hash: strings.TrimSpace(hash)}
+		if block.position < 0 || block.hash == "" {
+			return fmt.Errorf("%w: history read block %d has no position or hash", ErrInvalidPage, position)
+		}
+		if _, repeat := seen[block]; !repeat {
+			seen[block] = struct{}{}
+			blocks = append(blocks, block)
+		}
+		return nil
+	}
+	for _, transaction := range batch.Transactions {
+		if err := add(transaction.Block.Position, transaction.Block.Hash); err != nil {
+			return err
+		}
+	}
+	for _, block := range read {
+		if err := add(block.Position, block.Hash); err != nil {
+			return err
+		}
+	}
+	if len(blocks) == 0 {
+		return nil
+	}
+	var boundary struct {
+		CheckpointStream string `json:"checkpoint_stream"`
+	}
+	if err := json.Unmarshal(job.FrozenUpperBoundary, &boundary); err != nil || boundary.CheckpointStream == "" {
+		return fmt.Errorf("%w: canonical history boundary names no live checkpoint stream", ErrInvalidBoundary)
+	}
+	// KEY SHARE: the scanner's reorg fence and rewind lock FOR UPDATE, so neither orphans a block until this commits.
+	var checkpoint struct {
+		NextPosition int64 `gorm:"column:next_position"`
+	}
+	locked := tx.Raw(`
+		SELECT next_position FROM chain_sync_checkpoints
+		 WHERE blockchain_id = ? AND stream = ?
+		   FOR KEY SHARE
+	`, job.BlockchainID, boundary.CheckpointStream).Scan(&checkpoint)
+	if locked.Error != nil {
+		return fmt.Errorf("lock the live checkpoint for a history page: %w", locked.Error)
+	}
+	if locked.RowsAffected != 1 {
+		return historyBlockNotCanonical(fmt.Sprintf(
+			"this network has no live scanner checkpoint %s, so no block the page read can be checked; the page "+
+				"is read again by itself once the scanner is provisioned", boundary.CheckpointStream))
+	}
+	positions := make([]int64, 0, len(blocks))
+	for _, block := range blocks {
+		positions = append(positions, block.position)
+	}
+	var stored []struct {
+		Position  int64  `gorm:"column:position"`
+		BlockHash string `gorm:"column:block_hash"`
+	}
+	if err := tx.Raw(`
+		SELECT position, block_hash FROM chain_blocks
+		 WHERE blockchain_id = ? AND position IN ? AND status = 'canonical'
+	`, job.BlockchainID, positions).Scan(&stored).Error; err != nil {
+		return fmt.Errorf("read the live scanner's blocks for a history page: %w", err)
+	}
+	held := make(map[int64]string, len(stored))
+	for _, row := range stored {
+		held[row.Position] = row.BlockHash
+	}
+	sort.Slice(blocks, func(left, right int) bool {
+		if blocks[left].position != blocks[right].position {
+			return blocks[left].position < blocks[right].position
+		}
+		return blocks[left].hash < blocks[right].hash
+	})
+	for _, block := range blocks {
+		hash, scanned := held[block.position]
+		if scanned && hash == block.hash {
+			continue
+		}
+		if !scanned && block.position < checkpoint.NextPosition {
+			continue
+		}
+		if scanned {
+			return historyBlockNotCanonical(fmt.Sprintf(
+				"history read block %d as %s, but the live scanner (%s) holds %s at that height; the page is read "+
+					"again by itself once they agree. If it lasts, the scanner is halted (its checkpoint's halt_reason) "+
+					"or the network's node (TRON_NODE_ADDRESS or <NETWORK>_NODE_URL) answers from more than one fork",
+				block.position, block.hash, boundary.CheckpointStream, hash))
+		}
+		return historyBlockNotCanonical(fmt.Sprintf(
+			"history read block %d as %s, which the live scanner (%s, through block %d) has not reached since its "+
+				"last rewind; the page is read again by itself once it has. If it lasts, the scanner is halted "+
+				"(its checkpoint's halt_reason)",
+			block.position, block.hash, boundary.CheckpointStream, checkpoint.NextPosition-1))
+	}
+	return nil
+}
+
+// Clears by itself once the scanner settles, so it waits without spending an attempt.
+func historyBlockNotCanonical(diagnostic string) *SafeError {
+	return &SafeError{
+		Code:          "history_block_not_canonical",
+		PublicMessage: "Wallet history synchronization is waiting for the live scanner to settle and will be retried.",
+		Retryable:     true,
+		BackPressure:  true,
+		Diagnostic:    diagnostic,
+	}
 }
 
 // Called after the page transaction rolled back, so the conflict evidence outlives it.

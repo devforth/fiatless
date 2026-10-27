@@ -557,6 +557,16 @@ without a host is a read past Tronscan, usually the node at `TRON_NODE_ADDRESS`:
 that spends attempts, and a wallet whose node cannot serve its range ends
 `failed` for a decision.
 
+`history_block_not_canonical` is a history page that read a block the live
+scanner does not hold: a block a reorg replaced, or a height the scanner has
+not read again since a rewind. The page writes nothing (a credit at such a
+block could never be reversed) and spends no attempt; it is read again by
+itself once the scanner settles. If it lasts, `last_error` names both blocks:
+check the network's checkpoint for a `halt_reason`
+([halted-chain-recovery.md](halted-chain-recovery.md)) and that its node
+(`TRON_NODE_ADDRESS` or `<NETWORK>_NODE_URL`) answers from one fork, not a
+pool whose backends disagree.
+
 The same lane walks each network's main wallet (the treasury), whose state is
 on `wallet_meta.history_sync_status` (migration 17). It gates nothing that
 sweeps, but until it is `completed` the console flags the treasury's balance as

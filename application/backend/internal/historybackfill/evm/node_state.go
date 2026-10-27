@@ -169,13 +169,14 @@ func (a *Adapter) nodeStatePage(
 	snapshot AssetSnapshot,
 ) (historybackfill.Page, error) {
 	var transactions []canonical.Transaction
+	var read []canonical.BlockReference
 	done := state.Relinked
 	if !state.Relinked {
 		hashes, err := verifier.unlinked(ctx, job, boundary.Position, snapshot)
 		if err != nil {
 			return historybackfill.Page{}, err
 		}
-		transactions, err = a.importCandidates(ctx, job, boundary, snapshot, hashes, job.Stream)
+		transactions, read, err = a.importCandidates(ctx, job, boundary, snapshot, hashes, job.Stream)
 		if err != nil {
 			return historybackfill.Page{}, historybackfill.Classify(ctx, "history_evm", err, sentinels...)
 		}
@@ -200,7 +201,7 @@ func (a *Adapter) nodeStatePage(
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 	}
-	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: done}, nil
+	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: done, Read: read}, nil
 }
 
 // An empty set would certify "every asset" vacuously.

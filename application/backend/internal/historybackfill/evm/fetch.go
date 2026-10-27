@@ -23,22 +23,22 @@ func (a *Adapter) fetchNormal(
 	boundary historybackfill.FrozenBoundary,
 	state cursor,
 	snapshot AssetSnapshot,
-) ([]canonical.Transaction, int, error) {
+) ([]canonical.Transaction, []canonical.BlockReference, int, error) {
 	rows, err := a.client.ListNormalTransactions(
 		ctx, a.chainID, job.Address, a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
 	)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	if len(rows) > a.config.PageSize {
-		return nil, 0, errors.New("provider returned more normal transactions than requested")
+		return nil, nil, 0, errors.New("provider returned more normal transactions than requested")
 	}
 	hashes, err := transactionCandidates("normal transaction hash", rows)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
-	transactions, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTxList)
-	return transactions, len(rows), err
+	transactions, read, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTxList)
+	return transactions, read, len(rows), err
 }
 
 func (a *Adapter) fetchTokenLogs(
@@ -47,10 +47,10 @@ func (a *Adapter) fetchTokenLogs(
 	boundary historybackfill.FrozenBoundary,
 	state cursor,
 	snapshot AssetSnapshot,
-) ([]canonical.Transaction, int, error) {
+) ([]canonical.Transaction, []canonical.BlockReference, int, error) {
 	contracts := sortedContracts(snapshot.Tokens)
 	if state.AssetIndex >= len(contracts) {
-		return nil, 0, historybackfill.PermanentFailure("history_evm_invalid_cursor",
+		return nil, nil, 0, historybackfill.PermanentFailure("history_evm_invalid_cursor",
 			errors.New("token cursor asset index exceeds immutable snapshot"))
 	}
 	contract := contracts[state.AssetIndex]
@@ -60,21 +60,21 @@ func (a *Adapter) fetchTokenLogs(
 		a.config.StartBlock, boundary.Position, state.Page, a.config.PageSize,
 	)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	if len(logs) > a.config.PageSize {
-		return nil, 0, errors.New("provider returned more token logs than requested")
+		return nil, nil, 0, errors.New("provider returned more token logs than requested")
 	}
 	hashes := make([]string, 0, len(logs))
 	for _, log := range logs {
 		hash, hashErr := fixedHex("token log transaction hash", log.TransactionHash, 32)
 		if hashErr != nil {
-			return nil, 0, hashErr
+			return nil, nil, 0, hashErr
 		}
 		hashes = append(hashes, hash)
 	}
-	transactions, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTokenTx)
-	return transactions, len(logs), err
+	transactions, read, err := a.importCandidates(ctx, job, boundary, snapshot, hashes, StreamTokenTx)
+	return transactions, read, len(logs), err
 }
 
 func (a *Adapter) importCandidates(
@@ -84,43 +84,46 @@ func (a *Adapter) importCandidates(
 	snapshot AssetSnapshot,
 	hashes []string,
 	stream string,
-) ([]canonical.Transaction, error) {
+) ([]canonical.Transaction, []canonical.BlockReference, error) {
 	if len(hashes) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	decoder, err := chainevm.NewDecoder(*snapshot.Native, snapshot.Tokens)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	wallet, err := fixedHex("history wallet", job.Address, 20)
 	if err != nil {
-		return nil, historybackfill.PermanentFailure("history_evm_invalid_wallet", err)
+		return nil, nil, historybackfill.PermanentFailure("history_evm_invalid_wallet", err)
 	}
 
 	var transactions []canonical.Transaction
+	var read []canonical.BlockReference
 	for _, hash := range dedupeHashes(hashes) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+			return nil, nil, ctxErr
 		}
 		evidence, err := a.canonicalEvidence(ctx, hash, boundary)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		decoded, err := decoder.Decode(evidence.Observation)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		// On a fork the transaction may have failed and moved nothing, so its block is fenced even when skipped.
+		read = append(read, canonical.BlockReference{Position: int64(decoded.BlockNumber), Hash: decoded.BlockHash})
 		if len(decoded.Events) == 0 || !touchesAddress(decoded, wallet) {
 			continue
 		}
 		eventTime := evidence.BlockTime
 		transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime, stream)
 		if err != nil {
-			return nil, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
+			return nil, nil, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 		}
 		transactions = append(transactions, transaction)
 	}
-	return transactions, nil
+	return transactions, read, nil
 }
 
 // No indexer-shaped fallback, ever: every written value comes from the node.

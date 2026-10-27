@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fiatless/internal/chainsync/canonical"
+
 	"github.com/google/uuid"
 )
 
@@ -269,6 +271,8 @@ type Page struct {
 	OpaqueCursor json.RawMessage
 	Payload      any
 	Done         bool
+	// Read names every node block the page was built from, one that yielded nothing included.
+	Read []canonical.BlockReference
 }
 
 func (p Page) validate(previous json.RawMessage) error {

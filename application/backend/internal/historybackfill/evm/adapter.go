@@ -176,12 +176,13 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	}
 
 	var transactions []canonical.Transaction
+	var read []canonical.BlockReference
 	var rowCount int
 	switch job.Stream {
 	case StreamTxList:
-		transactions, rowCount, err = a.fetchNormal(ctx, job, boundary, state, snapshot)
+		transactions, read, rowCount, err = a.fetchNormal(ctx, job, boundary, state, snapshot)
 	case StreamTokenTx:
-		transactions, rowCount, err = a.fetchTokenLogs(ctx, job, boundary, state, snapshot)
+		transactions, read, rowCount, err = a.fetchTokenLogs(ctx, job, boundary, state, snapshot)
 	default:
 		err = historybackfill.PermanentFailure(
 			"history_evm_capability_mismatch", errors.New("unsupported EVM history stream"))
@@ -208,7 +209,7 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 	}
-	return historybackfill.Page{OpaqueCursor: encodedCursor, Payload: batch, Done: done}, nil
+	return historybackfill.Page{OpaqueCursor: encodedCursor, Payload: batch, Done: done, Read: read}, nil
 }
 
 type cursor struct {

@@ -497,6 +497,32 @@ func TestIndexerSuccessClaimCannotResurrectARevertedTransaction(t *testing.T) {
 	}
 }
 
+// On a short-lived fork the payment may have failed and name the wallet nowhere: the page still names the block it
+// read, so the commit fence refuses a block the live scanner does not hold (W4-MC4).
+func TestAPageNamesTheBlockOfACandidateItSkips(t *testing.T) {
+	chain := newNodeChain(t)
+	hash := chain.include(includedTransaction{
+		sender: chain.otherKey, block: 99, index: 0,
+		recipient: chain.wallet, value: big.NewInt(5_000_000), succeeded: false,
+	})
+	adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(),
+		func(w http.ResponseWriter, r *http.Request) {
+			writeEnvelope(w, "["+lyingNormalRow(hash, 99)+"]")
+		})
+
+	page, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
+	if err != nil {
+		t.Fatalf("fork page: %v", err)
+	}
+	if batch := payloadBatch(t, page); len(batch.Transactions) != 0 {
+		t.Fatalf("premise: the failed transfer imports nothing: %+v", batch.Transactions)
+	}
+	want := []canonical.BlockReference{{Position: 99, Hash: chain.blockHash(99)}}
+	if !reflect.DeepEqual(page.Read, want) {
+		t.Fatalf("page read %+v, want the skipped candidate's block %+v", page.Read, want)
+	}
+}
+
 func TestTokenEffectsComeFromTheNodeReceiptLogs(t *testing.T) {
 	chain := newNodeChain(t)
 	contract := common.HexToAddress(testContract)
