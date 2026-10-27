@@ -6,11 +6,13 @@ import (
 	"math/big"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
@@ -168,11 +170,11 @@ func TestAnOutOfRangeScannerKnobLeavesOnlyItsNetworkOut(t *testing.T) {
 	}
 }
 
-// A network's own poll paces its live scanner, whose drain stops by then; zero keeps the schedule's 10 s and 8 s.
+// A network's own poll paces its live scanner; zero keeps the schedule's 10 s. Every run keeps the schedule's 8 s.
 func TestANetworksScannerPollPacesItsLiveTask(t *testing.T) {
 	for _, tc := range []struct{ poll, cycle, timeout time.Duration }{
 		{0, runtimeconfig.DefaultScannerPollInterval, runtimeconfig.DefaultScannerDrainTimeout},
-		{runtimeconfig.BSCScannerPollInterval, 3 * time.Second, 3 * time.Second},
+		{runtimeconfig.BSCScannerPollInterval, 3 * time.Second, runtimeconfig.DefaultScannerDrainTimeout},
 	} {
 		bundle, _, blockchainID, _ := provisionCatchUpRuntime(t, func(network *evmruntime.Network, _ *evmruntime.Config) {
 			network.ScannerPollInterval = tc.poll
@@ -181,6 +183,75 @@ func TestANetworksScannerPollPacesItsLiveTask(t *testing.T) {
 			t.Fatalf("a poll of %s ran the live task every %s for %s, want every %s for %s",
 				tc.poll, *live.CycleDelay, live.Timeout, tc.cycle, tc.timeout)
 		}
+	}
+}
+
+// One block whose reads take cost; the wait ends with its context, as an RPC call does.
+type slowBlockNode struct {
+	*blockLogNode
+	slow  uint64
+	cost  time.Duration
+	reads atomic.Int64
+}
+
+func (n *slowBlockNode) BlockByNumber(ctx context.Context, number *big.Int) (*types.Block, error) {
+	if number.Uint64() == n.slow {
+		n.reads.Add(1)
+		select {
+		case <-time.After(n.cost):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return n.blockLogNode.BlockByNumber(ctx, number)
+}
+
+func runLiveTask(live tasks.Task) error {
+	ctx, cancel := context.WithTimeout(context.Background(), live.Timeout)
+	defer cancel()
+	return live.Do(ctx)
+}
+
+// Slower than BSC's poll, the block commits in one run, which then starts no step; the next run drains on.
+func TestABlockSlowerThanThePollCommitsInOneRun(t *testing.T) {
+	var node *slowBlockNode
+	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(network *evmruntime.Network, _ *evmruntime.Config) {
+		node = &slowBlockNode{blockLogNode: network.Node.(*blockLogNode), slow: 34,
+			cost: runtimeconfig.BSCScannerPollInterval + 200*time.Millisecond}
+		network.Node = node
+		network.ScannerPollInterval = runtimeconfig.BSCScannerPollInterval
+	})
+	live := liveTaskOf(t, bundle, blockchainID)
+	if err := runLiveTask(live); err != nil {
+		t.Fatalf("a block read in %s failed its run: %v", node.cost, err)
+	}
+	if next := loadRuntimeCheckpoint(t, db, blockchainID).NextPosition; next != 35 || !live.Again() {
+		t.Fatalf("the run past its poll reached next_position %d (again: %v), want 35 and to run again at once",
+			next, live.Again())
+	}
+	if err := runLiveTask(live); err != nil {
+		t.Fatal(err)
+	}
+	if next := loadRuntimeCheckpoint(t, db, blockchainID).NextPosition; next != 42 || node.reads.Load() != 1 {
+		t.Fatalf("the next run reached next_position %d, the slow block read %d times; want 42 and once",
+			next, node.reads.Load())
+	}
+}
+
+// Reads longer than the whole run fail it naming the run and the network, not just a deadline.
+func TestABlockSlowerThanTheRunFailsItNamingTheRun(t *testing.T) {
+	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(network *evmruntime.Network, config *evmruntime.Config) {
+		config.Schedule.ScannerDrainTimeout = time.Second
+		network.Node = &slowBlockNode{blockLogNode: network.Node.(*blockLogNode), slow: 34, cost: 2 * time.Second}
+	})
+	err := runLiveTask(liveTaskOf(t, bundle, blockchainID))
+	if !errors.Is(err, scan.ErrStepInterrupted) ||
+		!strings.Contains(err.Error(), "no block finished inside the live scanner's 1s run on network eip155:1: ") ||
+		!strings.Contains(err.Error(), "canonical-evm-runtime-provisioning.md section 5A") {
+		t.Fatalf("a block slower than its run: %v", err)
+	}
+	if next := loadRuntimeCheckpoint(t, db, blockchainID).NextPosition; next != 34 {
+		t.Fatalf("the cut run moved next_position to %d", next)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"fiatless/internal/tasks"
 )
@@ -42,11 +43,17 @@ func (r DrainResult) StoppedShort() bool {
 
 // Never provisions or retries a halted scanner; lease contention is tasks.ErrContended before a step, a stop after.
 func Drain(ctx context.Context, runner Runner, maxSteps int) (DrainResult, error) {
+	return DrainWithin(ctx, runner, maxSteps, 0)
+}
+
+// Starts no step once window (zero: none) has passed, so the first step always runs and keeps all of ctx's time.
+func DrainWithin(ctx context.Context, runner Runner, maxSteps int, window time.Duration) (DrainResult, error) {
 	var result DrainResult
 	if runner == nil || maxSteps <= 0 {
 		return result, ErrInvalidDrainConfiguration
 	}
 
+	started := time.Now()
 	for result.Steps < maxSteps {
 		if err := ctx.Err(); err != nil {
 			return outOfTime(result, err)
@@ -77,6 +84,10 @@ func Drain(ctx context.Context, runner Runner, maxSteps int) (DrainResult, error
 			// A skip is durable progress past a position that holds no block.
 		default:
 			return result, errors.Join(ErrInvalidDrainOutcome, errors.New(string(step.Outcome)))
+		}
+		if window > 0 && time.Since(started) >= window {
+			result.Disposition = DrainOutOfTime
+			return result, nil
 		}
 	}
 

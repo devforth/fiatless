@@ -873,15 +873,21 @@ Before, every step read the head first (a quarter of all requests, and a
 ~280 ms round trip in each step), and a drain that stopped on its 32 steps or
 8 s waited for the next 10 s tick. Now a drain stopped by its budget drains
 again at once, and a step below the observed head reuses it for up to a
-second. BSC's scanner polls every 3 s and stops each drain by then: at 10 s,
+second. BSC's scanner polls every 3 s and starts no step after 3 s: at 10 s,
 0.45 s blocks left 15-22 blocks between drains, past the 12-block count, so
 every drain opened by storing a lag past the count for about a second, on the
 same grid the payout and sweep lanes tick on. At 3 s a drain opens about 7
 blocks behind; measured on a 0.45 s chain with 120 ms calls, that costs about
 50 more head reads a minute (one request each) and about 23 more
-`task_health` writes a minute, block reads unchanged. A run whose first step
-(its head read and the first block's reads) takes longer than 3 s is cut and
-recorded as a failed run. Per call, unlimited and sequential:
+`task_health` writes a minute, block reads unchanged. Each run keeps the
+schedule's 8 s, so its first step (its head read, then the block, its receipts
+and its trace) may take up to 8 s. A first step that takes longer is cut, the
+run is recorded as failed with `task_health.last_error` beginning `no block
+finished inside the live scanner's 8s run`, and every later run reads that
+block again from the start, so the scanner stays on it until the node answers
+faster: each of those calls must take well under 0.7 s on a block near the gas
+limit (see the mainnet launch checklist, section 1). Per call, unlimited and
+sequential:
 `eth_getBlockByNumber`,
 `eth_getBlockReceipts` and `debug_traceBlockByNumber` each take ~125-135 ms at
 the median, decoding ~0.2 ms and the database commit ~5 ms per block. Both

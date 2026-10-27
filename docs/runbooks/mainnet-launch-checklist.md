@@ -63,6 +63,33 @@ token.
   `BSC_RPS` of at least 20; 25 read about 8 blocks a second on BSC testnet.
   The node must allow that rate. When it falls behind the 12-block count, BSC
   payouts wait.
+- **Latency for a full block.** The scanner reads a block, its receipts and
+  its trace one after another, and each live run has 8 s for its first block,
+  so the node must read a full block (the gas limit was 70M on 2026-10-27,
+  when a day's heaviest block used 68M) well inside 8 s. From the host that
+  runs Fiatless, time the three calls on a recent block near the gas limit:
+  each must answer well under 0.7 s, with a body of many kilobytes, not an
+  error. Swap the last body for
+  `{"jsonrpc":"2.0","id":1,"method":"trace_block","params":["'$n'"]}` on a
+  node that traces with `trace_block`.
+
+  ```sh
+  n=0x<block number in hex>; url=<BSC_NODE_URL>
+  for body in \
+    '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["'$n'",true]}' \
+    '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockReceipts","params":["'$n'"]}' \
+    '{"jsonrpc":"2.0","id":1,"method":"debug_traceBlockByNumber","params":["'$n'",{"tracer":"callTracer"}]}'
+  do
+    curl -s -o /dev/null -w '%{time_total} s, %{size_download} bytes\n' \
+      -H 'Content-Type: application/json' -d "$body" "$url"
+  done
+  ```
+
+  A slower node falls behind the 12-block count, so BSC payouts wait. One
+  that cannot read a block inside the 8 s stops the BSC scanner on that
+  block: each run fails, `task_health.last_error` begins `no block finished
+  inside the live scanner's 8s run`, and `/readyz` goes degraded until the
+  node answers faster.
 - **TLS.** On mainnet `BSC_NODE_URL` is `https://`: plain `http://` is accepted
   only to `localhost` or a literal loopback or private IP address, so not to a
   host name such as a compose service name, and anything else leaves BSC out,

@@ -55,7 +55,7 @@ type Network struct {
 	TerminalVerifier historyevm.TerminalVerifier
 	// Blocks read ahead of the scanner; zero takes the schedule's depth.
 	PrefetchDepth int
-	// How often the live scanner looks for blocks, at most the schedule's poll; zero takes it. A drain stops by then.
+	// How often the live scanner looks for blocks, at most the schedule's poll; zero takes it. A drain starts no step after it.
 	ScannerPollInterval time.Duration
 	// Mainnet: a block with transactions is never committed without its traces.
 	RequireTraces bool
@@ -517,11 +517,18 @@ func (b *Bundle) Tasks() []tasks.Task {
 		// The poll delay is for a scanner at the head; one stopped by its budget drains again at once.
 		var behind atomic.Bool
 		out = append(out, tasks.Task{
-			Name:    "canonical-evm-live-" + network.id.String(),
-			Timeout: min(b.schedule.ScannerDrainTimeout, liveCycle), CycleDelay: &liveCycle,
+			Name: "canonical-evm-live-" + network.id.String(),
+			// Runs never overlap (LimitModeReschedule), so a block slower than the poll still has the whole timeout.
+			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
-				result, err := scan.Drain(ctx, network.scanner, b.schedule.LiveDrainMaxSteps)
+				result, err := scan.DrainWithin(ctx, network.scanner, b.schedule.LiveDrainMaxSteps, liveCycle)
 				behind.Store(err == nil && result.StoppedShort())
+				if errors.Is(err, scan.ErrStepInterrupted) {
+					return fmt.Errorf("no block finished inside the live scanner's %s run on network eip155:%d: "+
+						"its node must read one block, its receipts and traces well inside that "+
+						"(see docs/runbooks/canonical-evm-runtime-provisioning.md section 5A): %w",
+						b.schedule.ScannerDrainTimeout, network.chainID, err)
+				}
 				return err
 			},
 			Again: behind.Load,

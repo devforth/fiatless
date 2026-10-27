@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"fiatless/internal/tasks"
 )
@@ -233,6 +234,22 @@ func TestOnlyADrainStoppedByItsBudgetNeedNotWaitForTheNextPoll(t *testing.T) {
 		if got := (DrainResult{Disposition: disposition, Steps: 1}).StoppedShort(); got != want {
 			t.Errorf("%s: StoppedShort() = %v, want %v", disposition, got, want)
 		}
+	}
+}
+
+// The first step runs whatever it costs; once the window has passed the drain stops short, not failed.
+func TestADrainStartsNoStepOnceItsWindowHasPassed(t *testing.T) {
+	runner := &scriptedRunner{
+		steps: []scriptedRunnerStep{
+			{result: Result{Outcome: OutcomeBlock, NextPosition: 2}},
+			{err: errors.New("must not be called")},
+		},
+		onCall: func(int) { time.Sleep(20 * time.Millisecond) },
+	}
+
+	result, err := DrainWithin(context.Background(), runner, 5, 10*time.Millisecond)
+	if err != nil || result.Disposition != DrainOutOfTime || result.Steps != 1 || runner.calls != 1 {
+		t.Fatalf("a first step past the window: result=%+v calls=%d err=%v", result, runner.calls, err)
 	}
 }
 
