@@ -50,8 +50,14 @@ func TestAnAcceptCountsALinkedTopUpTheLedgerHasNotPostedYet(t *testing.T) {
 			f.depositID).Row().Scan(&incident); err != nil {
 			t.Fatalf("premise: an open incident for the stranger's TRX: %v", err)
 		}
+		var review string
+		if err := runtime.Raw(`SELECT unrequested_arrival_review(?, ?)`, f.depositID, f.nativeAsset).Row().
+			Scan(&review); err != nil {
+			t.Fatal(err)
+		}
 		_, _, err = ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{IncidentID: incident,
-			Outcome: ops.ArrivalAccept, ExpectedAmount: "10", Operator: "operator:alice", Reason: "TRX at a USDT address"})
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "10", Review: review, Operator: "operator:alice",
+			Reason: "TRX at a USDT address"})
 	})
 	var refusal *ops.UnrequestedArrivalRefusal
 	if !errors.As(err, &refusal) || refusal.Code != ops.ArrivalNotInCustody || !strings.Contains(err.Error(),

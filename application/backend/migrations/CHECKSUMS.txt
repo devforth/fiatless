@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 104 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 105 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 105.
+# NEXT repair starts at version 106.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -91,6 +91,8 @@ e58595f8c3115676631a71f2378c5bba3cbbb852e689ac9bd4c0f866c1191ca0  103_a_linked_l
 929d14733566e7d4a4e5f3c638946b5681946a7b8c2e143ae9588ac212368e4d  103_a_linked_leg_a_rewind_dropped_expires_and_its_case_closes.up.sql
 d8dca602f92f6e610effe42bc2ccb584a81dd540aa8f6bfb7eeaa70eff9487cb  104_a_tron_payout_that_lost_a_treasury_race_spends_no_attempt.down.sql
 2622f809046639c4db2775a36cdb38311dbdca55abfd1f3669d4b0aa0e1cde14  104_a_tron_payout_that_lost_a_treasury_race_spends_no_attempt.up.sql
+ff05d9a806604c449395b4803a0497d03d1a9e407251ff2ea99fd546b8b07edd  105_a_payment_written_during_a_decision_names_its_wallet.down.sql
+c51c4180d03bc6963f65ffcdc9a2a29a34ae0402ff82d8d0943d4e9799dc894a  105_a_payment_written_during_a_decision_names_its_wallet.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql

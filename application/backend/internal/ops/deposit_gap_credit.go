@@ -189,6 +189,9 @@ func CreditDepositGap(
 		if err != nil {
 			return err
 		}
+		if err := requestCreditedAsset(tx, gap.DepositWalletID, gap.NetworkID, gap.ChainAssetID); err != nil {
+			return err
+		}
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator:   person,
 			Action:     depositGapAuditAction,
@@ -232,6 +235,32 @@ func CreditDepositGap(
 		return DepositGapCredit{}, false, err
 	}
 	return credit, credited, nil
+}
+
+// Credited, an asset the address did not request is the customer's, as an accept makes it: later movements of it there
+// name the wallet, so the native sweep that counts the credit counts what spends it too.
+func requestCreditedAsset(tx *gorm.DB, depositWalletID, networkID, assetID uuid.UUID) error {
+	var requested bool
+	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM deposit_wallet_requested_assets
+	                                  WHERE deposit_wallet_id = ? AND chain_asset_id = ?)`, depositWalletID, assetID).
+		Row().Scan(&requested); err != nil {
+		return fmt.Errorf("read the address's requested assets: %w", err)
+	}
+	if requested {
+		return nil
+	}
+	if err := lockArrivalNaming(tx, depositWalletID, assetID); err != nil {
+		return err
+	}
+	if err := tx.Exec(`
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
+		SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision
+		  FROM chain_asset_states AS state
+		 WHERE state.chain_asset_id = ? AND state.blockchain_id = ? AND state.state = 'active' AND state.deposit_enabled
+		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO NOTHING`, depositWalletID, assetID, networkID).Error; err != nil {
+		return fmt.Errorf("request the credited asset for the address: %w", err)
+	}
+	return nil
 }
 
 // The merchant credits the customer once per credit_id, as the webhook catalog documents.

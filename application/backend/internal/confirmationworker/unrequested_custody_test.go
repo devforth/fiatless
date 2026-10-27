@@ -1,6 +1,7 @@
 package confirmationworker
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -155,7 +156,9 @@ func TestAnAcceptWaitsForTheHistoryBeforeTheFloor(t *testing.T) {
 	f.write(t, 110, t1, trxTransfer(f.stranger, "8000000"))
 	_, _, err = f.resolve(t, "t1", ops.ArrivalAccept)
 	requireArrivalRefusal(t, err, ops.ArrivalHistoryIncomplete)
-	if !strings.Contains(err.Error(), "some of those movements are still confirming") {
+	// Named, so an operator can find one that never confirms (an event left at coordinates the scanner never kept).
+	if !strings.Contains(err.Error(), "some of those movements are still confirming (transaction "+
+		fmt.Sprintf("%064x", 110+0x7a)+")") {
 		t.Fatalf("the refusal %q does not name the spend still confirming", err)
 	}
 	f.requireNothingAccepted(t, "t1")

@@ -103,11 +103,13 @@ func seedTronUnrequested(t *testing.T) tronUnrequested {
 			continue
 		}
 		depositID := uuid.New()
+		// Its history walked: an accept waits for that.
 		mustExec(t, db, `
 			INSERT INTO deposit_wallets (
 				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
-				status, next_attempt_at, completed_at, requested_by
-			) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?, 'active', NULL, now(), 'tron-test')`,
+				status, next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
+			) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?, 'active', NULL, now(), 'tron-test',
+			          'completed', now())`,
 			depositID, f.blockchainID, walletID, "customer-"+customer.name, address)
 		mustExec(t, db, `
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
@@ -208,9 +210,10 @@ func (f tronUnrequested) resolve(t *testing.T, customer, outcome string) (ops.Re
 		decided  bool
 		err      error
 	)
+	review := arrivalReview(t, f.db, incident)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		resolved, decided, err = ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: outcome, ExpectedAmount: amount, Operator: "operator:alice",
+			IncidentID: incident, Outcome: outcome, ExpectedAmount: amount, Review: review, Operator: "operator:alice",
 			Reason: "TRX for USDT",
 		})
 	})

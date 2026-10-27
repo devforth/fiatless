@@ -138,8 +138,9 @@ func TestThePassWaitsForTheDoorAndRaisesNothingItDecided(t *testing.T) {
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
 	// The operator saw the 7 that unrequested_arrivals lists; the stale row still reads 10.
+	incident := f.incident(t, f.depositC, f.token, "open")
 	if accepted, decided, err := ops.ResolveArrival(t.Context(), held, ops.ResolveArrivalRequest{
-		IncidentID: f.incident(t, f.depositC, f.token, "open"), Outcome: ops.ArrivalAccept, ExpectedAmount: "7",
+		IncidentID: incident, Outcome: ops.ArrivalAccept, ExpectedAmount: "7", Review: arrivalReview(t, f.db, incident),
 		Operator: "operator:alice", Reason: "the stranger's token"}); err != nil || !decided || accepted.Amount != "7" {
 		t.Fatalf("accept = %+v, decided %t, %v; want 7", accepted, decided, err)
 	}
@@ -175,12 +176,13 @@ func TestTheDoorWaitsForThePassAndDecidesItsCount(t *testing.T) {
 	if err := depositrecon.RaiseArrivals(t.Context(), held, f.blockchainID); err != nil {
 		t.Fatalf("the held pass: %v", err)
 	}
-	door, accepted := runtimeConnection(t, f.db), make(chan error, 1)
+	door, accepted, review := runtimeConnection(t, f.db), make(chan error, 1), arrivalReview(t, f.db, incident)
 	var decision ops.ResolvedArrival
 	go func() {
 		var err error
 		decision, _, err = ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
-			Outcome: ops.ArrivalAccept, ExpectedAmount: "7", Operator: "operator:alice", Reason: "the stranger's token"})
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "7", Review: review, Operator: "operator:alice",
+			Reason: "the stranger's token"})
 		accepted <- err
 	}()
 	waitForBlockedSession(t, f.db)

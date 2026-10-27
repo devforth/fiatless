@@ -39,10 +39,9 @@ func TestUpgradingCoversWhatEachEarlierDismissalSaw(t *testing.T) {
 	// Ahead of every row's created_at, which is immutable: the order is what counts.
 	base := time.Now().Add(10 * time.Hour).UTC().Truncate(time.Microsecond)
 	at := func(hoursAgo float64) time.Time { return base.Add(-time.Duration(hoursAgo * float64(time.Hour))) }
-	deposits := map[string]uuid.UUID{"standing": f.depositID}
-	wallets := map[string]uuid.UUID{"standing": f.depositWalletID}
-	addresses := map[string]string{"standing": f.depositAddress}
-	for index, name := range []string{"reorged", "twice", "accepted", "raced"} {
+	// None requested the asset: a requested one names its wallet on every effect written there.
+	deposits, wallets, addresses := map[string]uuid.UUID{}, map[string]uuid.UUID{}, map[string]string{}
+	for index, name := range []string{"reorged", "twice", "accepted", "raced", "standing"} {
 		deposit, address := uuid.New(), "TDismissalCoverDeposit0000000000"+string(rune('2'+index))
 		mustExec(t, f.db, `
 			INSERT INTO wallets (id, address, meta_id, index, derivation_path)
@@ -158,7 +157,7 @@ func TestUpgradingCoversWhatEachEarlierDismissalSaw(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(undecided)
-	left := []string{"customer-raced 2", "customer-reorged 3", f.customer + " 3"}
+	left := []string{"customer-raced 2", "customer-reorged 3", "customer-standing 3"}
 	if slices.Sort(left); !reflect.DeepEqual(undecided, left) {
 		t.Fatalf("undecided after the upgrade = %q, want %q", undecided, left)
 	}

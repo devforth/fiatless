@@ -96,13 +96,16 @@ func (f *tronTRC20SweepFixture) principalLands(t *testing.T, txHash, from, to, a
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'tron_transfer', 'node', 'canonical', 'finalized', 1, now())`,
 		eventID, f.blockchainID, landed.BlockID, landed.Position, landed.BlockHash, landed.ID,
 		"tron:"+txHash+":principal", txHash)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
-		) VALUES (?, ?, ?, 'from', 0, ?, ?, (-?::numeric), ?, 'balance_delta'),
-		         (?, ?, ?, 'to', 1, ?, ?, ?::numeric, ?, 'balance_delta')`,
-		uuid.New(), f.blockchainID, eventID, asset, from, amount, "-"+amount,
-		uuid.New(), f.blockchainID, eventID, asset, to, amount, amount)
+	// Unnamed even where the asset is requested, which migration 105's trigger would name.
+	testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO chain_effects (
+				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
+			) VALUES (?, ?, ?, 'from', 0, ?, ?, (-?::numeric), ?, 'balance_delta'),
+			         (?, ?, ?, 'to', 1, ?, ?, ?::numeric, ?, 'balance_delta')`,
+			uuid.New(), f.blockchainID, eventID, asset, from, amount, "-"+amount,
+			uuid.New(), f.blockchainID, eventID, asset, to, amount, amount)
+	})
 }
 
 func (f *tronTRC20SweepFixture) treasuryIncidents(t *testing.T) int64 {

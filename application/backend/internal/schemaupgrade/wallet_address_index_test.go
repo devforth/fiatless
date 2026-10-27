@@ -29,7 +29,7 @@ func TestAnEIP155PaymentsPageProbesTheWalletsByIndex(t *testing.T) {
 		mustExec(t, f.db, `UPDATE chain_effects SET wallet_id = ? WHERE event_id = ?`, f.depositWalletID, payment.eventID)
 		mustExec(t, f.db, `
 			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
-			VALUES (?, ?, 'deposit', now())`, payment.transactionID, f.blockchainID)
+			VALUES (?, ?, 'deposit', now()) ON CONFLICT DO NOTHING`, payment.transactionID, f.blockchainID)
 	}
 	mustExec(t, f.db, `ANALYZE`)
 

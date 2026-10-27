@@ -32,8 +32,9 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 				})
 				return out.String(), err
 			}
-			accept := []string{"resolve-arrival", "-incident", incident.String(), "-amount", "7", "-as", "accept",
-				"-operator", "operator:alice", "-reason", "the customer paid the token"}
+			accept := []string{"resolve-arrival", "-incident", incident.String(), "-amount", "7",
+				"-review", arrivalReview(t, f.db, incident), "-as", "accept", "-operator", "operator:alice",
+				"-reason", "the customer paid the token"}
 			_, err := run(accept...)
 			requireArrivalRefusal(t, err, ops.ArrivalNotDepositable)
 			_, err = run("enable-asset", "-chain", f.blockchainID.String(), "-asset", f.token.String(), "-deposit",

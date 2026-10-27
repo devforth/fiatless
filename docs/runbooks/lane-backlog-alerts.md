@@ -2003,7 +2003,11 @@ comparison), `gap_not_open`, `ledger_above_chain`, `reading_orphaned` (wait for
 a new reading) and `account_frozen` (a reorg froze the asset's account: resolve
 that case first).
 
-The next consolidation that plans the wallet moves the whole balance, credited
+Crediting money of an asset the wallet did not request (the native coin at a
+token-only address) also requests the asset for the address, as accepting an
+arrival does: later payments of it there are the customer's like any requested
+asset's, and a token sweep's fee paid from the credited coin is counted against
+it. The next consolidation that plans the wallet moves the whole balance, credited
 part included, on EVM, Tron, Solana and XRPL; a wallet whose last sweep was
 skipped for a zero or small balance is planned again within the hour. Bitcoin's
 consolidation spends only coins its UTXO set recorded, and a coin no decoder
@@ -2025,6 +2029,12 @@ credited by itself. Causes, most likely first: a credited gap a decoder later
 recorded too (the delta equals that credit; its `credit_tx_hash` names the
 transaction), money that left the address in a transaction no decoder
 recorded, a reorg the ledger kept, or a node answering state from the past.
+The comparison also weighs what the ledger itself counts there (effects naming
+the wallet, already posted or a linked sweep leg's, and credited gaps): when
+that is above the chain while every recorded effect agrees with it, a spend at
+the address names no wallet the ledger debits, such as one a key outside
+Fiatless signed from our own leftover, or one written beside an accept before
+migration 109. `ledger_balance` is then what the ledger counts.
 
 Compare the address's recorded transactions with an explorer:
 
@@ -2081,7 +2091,11 @@ the ledger counts none of it and the merchant hears nothing. The incident
 counts what arrived, not what is still there: an address that lived before
 this install allocated it (a reused seed) may have spent it before its history
 floor, and a spend that no lane of ours made takes it too. `accept` never
-leaves the ledger counting more at the address than the address still holds.
+leaves the ledger counting more at the address than the address still holds,
+even beside a spend the scanner writes while it runs: a write of the asset at
+the address in flight when the accept starts commits first and is counted, and
+one that reaches the address meanwhile waits for the accept and names the
+customer's wallet.
 The confirmation worker raises one incident per address and asset when such a
 payment confirms, follows it as more arrives, and closes it as `resolved` when
 a reorg takes what arrived.
@@ -2102,16 +2116,20 @@ raises nothing until it is. A failing cycle names the error in `task_health`
 
 ```sql
 SELECT incident.id, deposit.external_id, incident.deposit_wallet_id, incident.chain_asset_id,
-       trim_scale(incident.amount) AS amount, incident.detected_at
+       trim_scale(incident.amount) AS amount,
+       unrequested_arrival_review(incident.deposit_wallet_id, incident.chain_asset_id) AS review,
+       incident.detected_at
   FROM unrequested_arrival_incidents AS incident
   JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
  WHERE incident.status = 'open'
  ORDER BY incident.detected_at;
 
-SELECT tx_hash, block_position, amount
-  FROM unrequested_arrivals
- WHERE deposit_wallet_id = '<deposit wallet id>' AND chain_asset_id = '<asset id>'
- ORDER BY block_position;
+SELECT arrival.tx_hash, arrival.block_position, arrival.amount,
+       dismissal.chain_effect_id IS NOT NULL AS dismissed
+  FROM unrequested_arrivals AS arrival
+  LEFT JOIN unrequested_arrival_dismissals AS dismissal ON dismissal.chain_effect_id = arrival.chain_effect_id
+ WHERE arrival.deposit_wallet_id = '<deposit wallet id>' AND arrival.chain_asset_id = '<asset id>'
+ ORDER BY arrival.block_position;
 
 -- What the address holds of the asset now, and where its history floor is.
 SELECT trim_scale(balance.confirmed_amount) AS held, deposit.history_floor_position, deposit.history_sync_status
@@ -2122,19 +2140,21 @@ SELECT trim_scale(balance.confirmed_amount) AS held, deposit.history_floor_posit
 ```
 
 Ask the merchant, then decide with the door, passing the incident's `amount`
-from the first query as the amount you reviewed:
+and `review` from the first query: the review digests exactly the payments
+undecided there, the second query's rows not `dismissed`.
 
 ```
-fiatless resolve-arrival -incident <id> -amount <amount> -as accept -operator <name> -reason <text>
-fiatless resolve-arrival -incident <id> -amount <amount> -as dismiss -operator <name> -reason <text>
+fiatless resolve-arrival -incident <id> -amount <amount> -review <review> -as accept -operator <name> -reason <text>
+fiatless resolve-arrival -incident <id> -amount <amount> -review <review> -as dismiss -operator <name> -reason <text>
 ```
 
-The door decides exactly that amount or nothing. If what is undecided at the
-address is anything else when it runs (a payment confirmed after you looked,
-even while the command waited for it, or a reorg took one), it refuses with
-`arrival_changed`, names the amount undecided now, and changes nothing: the
-incident stays open. Look again, ask again if the difference matters, and run
-it with the new amount.
+The door decides exactly those payments or nothing. If what is undecided at
+the address is anything else when it runs (a payment confirmed after you
+looked, even while the command waited for it, a reorg took one, or one left and
+another of the same amount arrived), it refuses with `arrival_changed`, names
+the amount and review undecided now, and changes nothing: the incident stays
+open. Look again, ask again if the difference matters, and run it with the new
+amount and review.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each
@@ -2150,9 +2170,10 @@ once its history is `completed`; on an asset the address had already
 requested, up to an hour after its last skip (see
 **ConsolidationSessionsNotDraining**). Accepting credits every confirmed
 payment of that asset there, including what was dismissed before, so its
-amount can be more than the one you passed. A payment still confirming, or one the scanner
-wrote while you accepted, names no wallet and opens a new incident when it
-confirms: accept that one too.
+amount can be more than the one you passed. A payment still confirming when
+you accept names no wallet and opens a new incident when it confirms: accept
+that one too. One the scanner writes while the accept runs waits for it and
+names the customer's wallet, as for any requested asset.
 
 Below the address's history floor (the third query) lies its life before this
 install allocated it: a reused seed's earlier install, or an earlier owner.
@@ -2170,11 +2191,12 @@ credits 1.999 for an incident of 10. The door refuses, changing nothing:
   the money went (a spend that no lane of ours made from an address this
   install allocated means someone else holds its key) and dismiss the arrival;
   if a transaction was still confirming, look again once it confirms.
-- `arrival_history_incomplete` while the address moved the asset before its
-  floor and its history is not `completed`, or those movements still confirm,
-  so the walk may not have read every spend yet. Accept once `fiatless history`
-  shows it completed; a failed one needs `fiatless history-resume -wallet
-  <deposit wallet id>` first.
+- `arrival_history_incomplete` while the address's history is not `completed`,
+  whether or not the walk has read anything before the floor yet: it may still
+  read a spend there. Accept once `fiatless history` shows it completed; a
+  failed one needs `fiatless history-resume -wallet <deposit wallet id>` first.
+  It refuses the same way while a movement before the floor is still
+  confirming, naming its transaction; look again once it confirms.
 
 `dismiss` closes the incident with your reason, for dust such as an
 address-poisoning transfer, and credits nothing. Whatever of it is still at the
@@ -2188,8 +2210,9 @@ cannot be accepted, and its money is credited only when you accept a later
 arrival of that asset there.
 
 Both record your name and reason on the incident and in `audit_events`
-(`unrequested_arrival.accepted` or `.dismissed`, with the amount you passed as
-`expected_amount`), and a repeat returns the first decision. The door refuses
+(`unrequested_arrival.accepted` or `.dismissed`, with the amount and review you
+passed as `expected_amount` and `review`), and a repeat returns the first
+decision. The door refuses
 with `arrival_not_open` once the incident is decided or resolved; when nothing
 undecided is left at the address (a reorg took it), it closes the incident as
 `resolved` and the alert clears. It refuses `asset_not_depositable` for an

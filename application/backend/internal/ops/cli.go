@@ -88,9 +88,10 @@ Operator actions (each records an audit_events row):
                take it; an asset whose deposits are off needs
                enable-asset-deposit first. dismiss credits nothing and leaves
                it there. Refused, changing nothing, once what is undecided
-               there is not the amount you reviewed.
+               there is not the payments you reviewed.
                -incident <uuid>     the unrequested_arrival_incidents row
                -amount <amount>     the incident's amount you reviewed
+               -review <hex>        the incident's review you looked at
                -as <decision>       accept | dismiss
                -operator <name>     who is accountable
                -reason <text>       what was checked, and why
@@ -486,6 +487,7 @@ func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	set.SetOutput(output)
 	incident := set.String("incident", "", "the unrequested_arrival_incidents row")
 	amount := set.String("amount", "", "the incident's amount you reviewed")
+	review := set.String("review", "", "the incident's review you looked at")
 	decision := set.String("as", "", "accept | dismiss")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and why")
@@ -497,7 +499,8 @@ func runResolveArrival(ctx context.Context, db *gorm.DB, output io.Writer, args 
 		return fmt.Errorf("-incident must be an unrequested arrival incident uuid: %w", err)
 	}
 	resolved, decided, err := ResolveArrival(ctx, db, ResolveArrivalRequest{
-		IncidentID: id, Outcome: *decision, ExpectedAmount: *amount, Operator: *operator, Reason: *reason,
+		IncidentID: id, Outcome: *decision, ExpectedAmount: *amount, Review: *review, Operator: *operator,
+		Reason: *reason,
 	})
 	if err != nil {
 		return err

@@ -336,13 +336,16 @@ func (c *consolidationCore) writeOutcome(
 			'canonical', 'finalized', 1, now(), now(), now())`,
 		eventID, c.blockchainID, blockID, blockHash, txID,
 		c.seed.keyPrefix+":"+txHash+":fee", txHash, c.seed.feeEventKind)
-	testutil.MustExec(t, c.db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
-			wallet_id, address, amount, raw_amount, kind, created_at
-		) VALUES (?, ?, ?, ?, 0, ?, ?, ?, (-?::numeric), ?, 'fee', now())`,
-		effectID, c.blockchainID, eventID, "payer:"+payer, c.nativeAsset, payerWallet, payer,
-		feeDisplay, "-"+feeDisplay)
+	// As the seed names it or not, which migration 105's trigger would override for a requested asset.
+	testutil.WithTriggersDisabled(t, c.db, "chain_effects", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO chain_effects (
+				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
+				wallet_id, address, amount, raw_amount, kind, created_at
+			) VALUES (?, ?, ?, ?, 0, ?, ?, ?, (-?::numeric), ?, 'fee', now())`,
+			effectID, c.blockchainID, eventID, "payer:"+payer, c.nativeAsset, payerWallet, payer,
+			feeDisplay, "-"+feeDisplay)
+	})
 	testutil.MustExec(t, c.db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,

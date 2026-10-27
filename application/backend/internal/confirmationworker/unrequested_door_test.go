@@ -80,13 +80,27 @@ func (f unrequestedFixture) resolveSeen(
 	t *testing.T, incident uuid.UUID, outcome, amount string,
 ) (resolved ops.ResolvedArrival, decided bool, err error) {
 	t.Helper()
+	review := arrivalReview(t, f.db, incident)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		resolved, decided, err = ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{
-			IncidentID: incident, Outcome: outcome, ExpectedAmount: amount, Operator: "operator:alice",
+			IncidentID: incident, Outcome: outcome, ExpectedAmount: amount, Review: review, Operator: "operator:alice",
 			Reason: "checked on an explorer",
 		})
 	})
 	return resolved, decided, err
+}
+
+// The review the incident query prints now, as the operator copies it; a well-formed one for an unknown incident.
+func arrivalReview(t *testing.T, db *gorm.DB, incident uuid.UUID) string {
+	t.Helper()
+	var review string
+	if err := db.Raw(`
+		SELECT COALESCE((SELECT unrequested_arrival_review(deposit_wallet_id, chain_asset_id)
+		                   FROM unrequested_arrival_incidents WHERE id = ?), '0000000000000000')`, incident).
+		Row().Scan(&review); err != nil {
+		t.Fatalf("read the incident's review: %v", err)
+	}
+	return review
 }
 
 // The token's chain-effect postings: "amount direction", by amount.
@@ -116,11 +130,12 @@ func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 	paidC := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 250_000_000)}, nil))
 	incident := f.incident(t, f.depositC, f.token, "open")
+	review := arrivalReview(t, f.db, incident)
 
 	var out strings.Builder
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := ops.Run(t.Context(), runtime, nil, &out, []string{"resolve-arrival", "-incident", incident.String(),
-			"-amount", "250", "-as", "accept", "-operator", "operator:alice", "-reason",
+			"-amount", "250", "-review", review, "-as", "accept", "-operator", "operator:alice", "-reason",
 			"paid the token for an ether invoice"}); err != nil {
 			t.Fatalf("resolve-arrival: %v", err)
 		}
@@ -275,6 +290,17 @@ func TestTheArrivalDoorRefusesWhatItCannotDecide(t *testing.T) {
 			t.Fatalf("amount %q: %v, want ErrInvalidUnrequestedArrival", amount, err)
 		}
 	}
+	for _, review := range []string{"", "0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0"} {
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			_, _, err := ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{IncidentID: open,
+				Outcome: ops.ArrivalDismiss, ExpectedAmount: "9", Review: review, Operator: "operator:alice",
+				Reason: "dust"})
+			if !errors.Is(err, ops.ErrInvalidUnrequestedArrival) ||
+				!strings.Contains(err.Error(), "the review must be the 16 hex characters the incident query prints") {
+				t.Fatalf("review %q: %v, want ErrInvalidUnrequestedArrival", review, err)
+			}
+		})
+	}
 }
 
 // Two operators accept at once: the second waits for the first and finds its decision; a worker run meanwhile posts
@@ -285,7 +311,7 @@ func TestRacingAcceptsCreditOnce(t *testing.T) {
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
 	incident := f.incident(t, f.depositC, f.token, "open")
 	request := ops.ResolveArrivalRequest{IncidentID: incident, Outcome: ops.ArrivalAccept, ExpectedAmount: "40",
-		Operator: "operator:alice", Reason: "first"}
+		Review: arrivalReview(t, f.db, incident), Operator: "operator:alice", Reason: "first"}
 
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
@@ -381,10 +407,11 @@ func TestAnAcceptWaitingOnAConfirmationIsRefusedUntilTheOperatorSeesIt(t *testin
 	if err := processor.ProcessNext(t.Context(), f.blockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("confirm the second payment: %v", err)
 	}
-	door, accepted := runtimeConnection(t, f.db), make(chan error, 1)
+	door, accepted, review := runtimeConnection(t, f.db), make(chan error, 1), arrivalReview(t, f.db, incident)
 	go func() {
 		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
-			Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Operator: "operator:alice", Reason: "the first payment"})
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Review: review, Operator: "operator:alice",
+			Reason: "the first payment"})
 		accepted <- err
 	}()
 	waitForBlockedSession(t, f.db)
@@ -485,10 +512,10 @@ func TestADismissalWaitingOnAConfirmationIsRefused(t *testing.T) {
 	if got, want := f.arrivals(t), []string{"customer-c3 token 0.000001 open"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("premise: the operator reads %q, want %q", got, want)
 	}
-	door, dismissed := runtimeConnection(t, f.db), make(chan error, 1)
+	door, dismissed, review := runtimeConnection(t, f.db), make(chan error, 1), arrivalReview(t, f.db, incident)
 	go func() {
 		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
-			Outcome: ops.ArrivalDismiss, ExpectedAmount: "0.000001", Operator: "operator:alice",
+			Outcome: ops.ArrivalDismiss, ExpectedAmount: "0.000001", Review: review, Operator: "operator:alice",
 			Reason: "address poisoning dust"})
 		dismissed <- err
 	}()
@@ -513,8 +540,9 @@ func TestADismissalWaitingOnAConfirmationIsRefused(t *testing.T) {
 	}
 }
 
-// A payment the scanner writes while the door accepts named no wallet: its confirmation opens a new incident, and a
-// second accept credits it. Nothing is left uncounted.
+// A payment the scanner is writing when the door starts named no wallet: the door waits for the write, leaves the
+// payment still confirming undecided, and its confirmation opens a new incident that a second accept credits. Nothing
+// is left uncounted.
 func TestAPaymentWrittenWhileTheDoorAcceptsIsRaisedAgain(t *testing.T) {
 	f := seedUnrequested(t)
 	// Dust dismissed first: the acceptance credits it too, so it no longer offsets what arrives after.
@@ -544,12 +572,21 @@ func TestAPaymentWrittenWhileTheDoorAcceptsIsRaisedAgain(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write the late payment: %v", err)
 	}
-	if _, decided, err := f.resolve(t, incident, ops.ArrivalAccept); err != nil || !decided {
-		t.Fatalf("accept: decided %t, %v", decided, err)
-	}
+	door, accepted, review := runtimeConnection(t, f.db), make(chan error, 1), arrivalReview(t, f.db, incident)
+	go func() {
+		_, decided, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Review: review, Operator: "operator:alice",
+			Reason: "the token for an ether invoice"})
+		if err == nil && !decided {
+			err = errors.New("the accept decided nothing")
+		}
+		accepted <- err
+	}()
+	waitForBlockedSession(t, f.db)
 	if err := held.Commit().Error; err != nil {
 		t.Fatalf("commit the late payment: %v", err)
 	}
+	waitFor(t, "the accept", accepted)
 	f.drain(t, late.Block)
 	if got, want := f.arrivals(t), []string{
 		"customer-c3 token 2 open", "customer-c3 token 45 accepted", "customer-c3 token 5 dismissed",
@@ -566,19 +603,21 @@ func TestAPaymentWrittenWhileTheDoorAcceptsIsRaisedAgain(t *testing.T) {
 }
 
 // A confirmation that counts while the door decides waits for it, then counts what the door left: the payment it
-// confirms, not the money the door just credited.
+// confirms, not the money the door just covered. (An accept holds the asset's writes at the address too: a payment
+// written meanwhile names the wallet, TestAPaymentWrittenWhileAnAcceptRequestsTheAssetNamesTheWallet.)
 func TestAConfirmationWaitingOnTheDoorCountsWhatTheDoorLeft(t *testing.T) {
 	f := seedUnrequested(t)
 	f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 40_000_000)}, nil))
 	incident := f.incident(t, f.depositC, f.token, "open")
 
-	// The accept, held open: it holds the wallet's lock and the incident.
+	// The dismissal, held open: it holds the wallet's lock and the incident.
 	held := runtimeConnection(t, f.db).Begin()
 	t.Cleanup(func() { held.Rollback() })
 	if _, decided, err := ops.ResolveArrival(t.Context(), held, ops.ResolveArrivalRequest{IncidentID: incident,
-		Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Operator: "operator:alice", Reason: "first payment"}); err != nil || !decided {
-		t.Fatalf("accept: decided %t, %v", decided, err)
+		Outcome: ops.ArrivalDismiss, ExpectedAmount: "40", Review: arrivalReview(t, f.db, incident),
+		Operator: "operator:alice", Reason: "first payment"}); err != nil || !decided {
+		t.Fatalf("dismiss: decided %t, %v", decided, err)
 	}
 	next := f.payAt(t, 101, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 2_000_000)}, nil)
@@ -594,7 +633,7 @@ func TestAConfirmationWaitingOnTheDoorCountsWhatTheDoorLeft(t *testing.T) {
 	}()
 	waitForBlockedSession(t, f.db)
 	if err := held.Commit().Error; err != nil {
-		t.Fatalf("commit the accept: %v", err)
+		t.Fatalf("commit the dismissal: %v", err)
 	}
 	select {
 	case err := <-drained:
@@ -604,7 +643,7 @@ func TestAConfirmationWaitingOnTheDoorCountsWhatTheDoorLeft(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the confirmation never returned")
 	}
-	if got, want := f.arrivals(t), []string{"customer-c3 token 2 open", "customer-c3 token 40 accepted"}; !reflect.DeepEqual(got, want) {
+	if got, want := f.arrivals(t), []string{"customer-c3 token 2 open", "customer-c3 token 40 dismissed"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("incidents = %q, want %q", got, want)
 	}
 }
@@ -642,10 +681,11 @@ func TestAWorkerPassesByAPaymentTheDoorHolds(t *testing.T) {
 	if err := blocker.Exec(`SELECT 1 FROM unrequested_arrival_incidents WHERE id = ? FOR UPDATE`, incident).Error; err != nil {
 		t.Fatal(err)
 	}
-	door, accepted := runtimeConnection(t, f.db), make(chan error, 1)
+	door, accepted, review := runtimeConnection(t, f.db), make(chan error, 1), arrivalReview(t, f.db, incident)
 	go func() {
 		_, _, err := ops.ResolveArrival(context.Background(), door, ops.ResolveArrivalRequest{IncidentID: incident,
-			Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Operator: "operator:alice", Reason: "the first payment"})
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "40", Review: review, Operator: "operator:alice",
+			Reason: "the first payment"})
 		accepted <- err
 	}()
 	waitForBlockedSession(t, f.db)

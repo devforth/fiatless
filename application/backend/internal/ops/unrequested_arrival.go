@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -47,9 +48,13 @@ type ResolveArrivalRequest struct {
 	Outcome string
 	// The undecided amount the operator saw: one that changed since is refused, never decided at its new size.
 	ExpectedAmount string
-	Operator       string
-	Reason         string
+	// The incident query's review of the payments the operator saw: any other set is refused, even of that amount.
+	Review   string
+	Operator string
+	Reason   string
 }
+
+var arrivalReview = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 type ResolvedArrival struct {
 	IncidentID      uuid.UUID
@@ -86,6 +91,11 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		return ResolvedArrival{}, false, fmt.Errorf("%w: the amount must be a positive exact amount",
 			ErrInvalidUnrequestedArrival)
 	}
+	review := strings.TrimSpace(request.Review)
+	if !arrivalReview.MatchString(review) {
+		return ResolvedArrival{}, false, fmt.Errorf("%w: the review must be the 16 hex characters the incident "+
+			"query prints", ErrInvalidUnrequestedArrival)
+	}
 	var resolved ResolvedArrival
 	decided, settled := false, false
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -115,6 +125,10 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		}
 		// Held before the wallet's lock, as the confirmation worker holds its transaction: neither waits on the other.
 		if request.Outcome == ArrivalAccept {
+			// First: a write of the asset at the address in flight commits before the counts read it.
+			if err := lockArrivalNaming(tx, incident.DepositWalletID, incident.ChainAssetID); err != nil {
+				return err
+			}
 			var held []uuid.UUID
 			if err := tx.Raw(`
 				SELECT payment.id FROM chain_transactions AS payment
@@ -203,6 +217,11 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: fmt.Sprintf(
 				"%s is undecided at the address now, not %s; review it again", undecided, expected)}
 		}
+		if decision.Review != review {
+			return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: fmt.Sprintf(
+				"the %s undecided at the address now is not the payments you reviewed (review %s, not %s): one "+
+					"left and another arrived; review it again", undecided, decision.Review, review)}
+		}
 		if request.Outcome == ArrivalAccept {
 			refusal, err := refuseAboveCustody(tx, incident, decision)
 			if err != nil {
@@ -216,7 +235,7 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		metadata := map[string]any{
 			"reason": reason, "blockchain_id": incident.NetworkID.String(),
 			"deposit_wallet_id": incident.DepositWalletID.String(), "chain_asset_id": incident.ChainAssetID.String(),
-			"amount": amount, "expected_amount": expected.String(),
+			"amount": amount, "expected_amount": expected.String(), "review": review,
 		}
 		if request.Outcome == ArrivalAccept {
 			metadata["transactions"] = decision.Transactions
@@ -271,17 +290,28 @@ type arrivalTarget struct {
 type arrivalDecision struct {
 	// What the decision credits or covers.
 	Amount string `gorm:"column:amount"`
-	// What of the arrivals no earlier dismissal covered.
+	// What of the arrivals no earlier dismissal covered, and its review.
 	Undecided string `gorm:"column:undecided"`
+	Review    string `gorm:"column:review"`
 	// The arrivals alone, before netting.
 	Arrived      string `gorm:"column:arrived"`
 	Transactions int    `gorm:"column:transactions"`
 }
 
+// Held by a decision that requests an asset at an address until it commits; an effect of it inserted meanwhile waits,
+// then names the wallet (name_requested_effect_at_insert).
+func lockArrivalNaming(tx *gorm.DB, depositWalletID, assetID uuid.UUID) error {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(unrequested_arrival_naming_key(?, ?))`, depositWalletID,
+		assetID).Error; err != nil {
+		return fmt.Errorf("wait for the address's writes of the asset: %w", err)
+	}
+	return nil
+}
+
 // The asset's live movements at the address, any lane's and any state's. Binds the floor, network, asset and address.
 const addressMovements = `
 	SELECT effect.id, effect.amount, effect.wallet_id, effect.address, payment.id AS chain_transaction_id,
-	       payment.blockchain_id, event.block_position < ?::bigint AS earlier,
+	       payment.blockchain_id, payment.tx_hash, event.block_position < ?::bigint AS earlier,
 	       event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
 	           AND payment.state = 'confirmed' AS settled
 	  FROM chain_effects AS effect
@@ -319,7 +349,8 @@ func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDe
 		      FROM chosen, chain_events AS event
 		     WHERE chosen.chain_effect_id = effect.id AND effect.wallet_id IS NULL
 		       AND event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		    RETURNING event.chain_transaction_id, event.blockchain_id, effect.amount, chosen.arrived,
+		    RETURNING effect.id AS chain_effect_id, event.chain_transaction_id, event.blockchain_id, effect.amount,
+		              chosen.arrived,
 		              NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
 		                           WHERE dismissal.chain_effect_id = effect.id) AS undecided
 		), visible AS (
@@ -329,6 +360,8 @@ func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDe
 		)
 		SELECT trim_scale(COALESCE(sum(amount), 0))::text AS amount,
 		       trim_scale(COALESCE(sum(amount) FILTER (WHERE arrived AND undecided), 0))::text AS undecided,
+		       unrequested_arrival_review(COALESCE(array_agg(chain_effect_id) FILTER (WHERE arrived AND undecided),
+		                                           '{}')) AS review,
 		       trim_scale(COALESCE(sum(amount) FILTER (WHERE arrived), 0))::text AS arrived,
 		       count(DISTINCT chain_transaction_id) AS transactions
 		  FROM named`, target.DepositWalletID, target.ChainAssetID, target.Floor, target.NetworkID, target.ChainAssetID,
@@ -338,28 +371,18 @@ func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDe
 	return decision, nil
 }
 
-// The asset at the address: held confirmed, counted by the ledger (named, posted or linked), uncounted spends pending.
+// The asset at the address: held confirmed, counted by the ledger, uncounted spends pending.
 const custodySQL = `
 	SELECT held::text, counted::text, leaving::text, counted > held AS over_held, counted > held + leaving AS over,
-	       earlier, earlier_pending
+	       earlier_pending, COALESCE(earlier_pending_tx, '') AS earlier_pending_tx
 	  FROM (SELECT trim_scale(COALESCE(sum(amount) FILTER (WHERE settled), 0)) AS held,
 	               trim_scale(COALESCE(sum(amount) FILTER (WHERE settled AND counted), 0)) AS counted,
 	               trim_scale(COALESCE(sum(amount) FILTER (WHERE NOT settled AND NOT counted AND amount < 0), 0))
 	                   AS leaving,
-	               COALESCE(bool_or(earlier), false) AS earlier,
-	               COALESCE(bool_or(earlier AND NOT settled), false) AS earlier_pending
-	          FROM (SELECT movement.amount, movement.settled, movement.earlier,
-	                       movement.wallet_id IS NOT NULL
-	                           OR EXISTS (SELECT 1 FROM project_asset_postings AS posting
-	                                       WHERE posting.chain_effect_id = movement.id)
-	                           OR EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link
-	                                        JOIN project_chain_transactions AS visibility
-	                                          ON visibility.chain_transaction_id = link.chain_transaction_id
-	                                         AND visibility.blockchain_id = link.blockchain_id
-	                                       WHERE link.chain_transaction_id = movement.chain_transaction_id
-	                                         AND link.blockchain_id = movement.blockchain_id
-	                                         AND btrim(movement.address) IN (link.source_address, link.destination_address))
-	                           AS counted
+	               COALESCE(bool_or(earlier AND NOT settled), false) AS earlier_pending,
+	               min(tx_hash) FILTER (WHERE earlier AND NOT settled) AS earlier_pending_tx
+	          FROM (SELECT movement.amount, movement.settled, movement.earlier, movement.tx_hash,
+	                       ` + depositrecon.LedgerCounts + ` AS counted
 	                  FROM (` + addressMovements + `) AS movement) AS classified) AS figure`
 
 // An acceptance never makes the ledger count more of the asset at the address than the address holds.
@@ -367,13 +390,13 @@ func refuseAboveCustody(
 	tx *gorm.DB, target arrivalTarget, decision arrivalDecision,
 ) (*UnrequestedArrivalRefusal, error) {
 	var custody struct {
-		Held           string `gorm:"column:held"`
-		Counted        string `gorm:"column:counted"`
-		Leaving        string `gorm:"column:leaving"`
-		OverHeld       bool   `gorm:"column:over_held"`
-		Over           bool   `gorm:"column:over"`
-		Earlier        bool   `gorm:"column:earlier"`
-		EarlierPending bool   `gorm:"column:earlier_pending"`
+		Held             string `gorm:"column:held"`
+		Counted          string `gorm:"column:counted"`
+		Leaving          string `gorm:"column:leaving"`
+		OverHeld         bool   `gorm:"column:over_held"`
+		Over             bool   `gorm:"column:over"`
+		EarlierPending   bool   `gorm:"column:earlier_pending"`
+		EarlierPendingTx string `gorm:"column:earlier_pending_tx"`
 	}
 	if err := tx.Raw(custodySQL, target.Floor, target.NetworkID, target.ChainAssetID, target.Stored).
 		Scan(&custody).Error; err != nil {
@@ -385,15 +408,17 @@ func refuseAboveCustody(
 	}
 	symbol := target.Symbol
 	switch {
-	case custody.Earlier && (target.History != "completed" || custody.EarlierPending):
-		state := "its history is " + target.History
-		if target.History == "completed" {
-			state = "some of those movements are still confirming"
-		}
+	// Whatever moved before the floor: a walk still running can read a spend after the accept.
+	case target.History != "completed":
 		return &UnrequestedArrivalRefusal{Code: ArrivalHistoryIncomplete, Message: fmt.Sprintf(
-			"the address moved %s before this install allocated it and %s, so what it holds is not known yet; "+
-				"accept once that is done (fiatless history; fiatless history-resume -wallet %s re-runs a failed "+
-				"history), or dismiss the arrival", symbol, state, target.DepositWalletID)}, nil
+			"what the address moved before this install allocated it is not known yet: its history is %s; accept "+
+				"once it is completed (fiatless history; fiatless history-resume -wallet %s re-runs a failed "+
+				"history), or dismiss the arrival", target.History, target.DepositWalletID)}, nil
+	case custody.EarlierPending:
+		return &UnrequestedArrivalRefusal{Code: ArrivalHistoryIncomplete, Message: fmt.Sprintf(
+			"what the address holds is not known yet: it moved %s before this install allocated it and some of "+
+				"those movements are still confirming (transaction %s); accept once they confirm, or dismiss the "+
+				"arrival", symbol, custody.EarlierPendingTx)}, nil
 	case credit.Coefficient().Sign() <= 0:
 		return &UnrequestedArrivalRefusal{Code: ArrivalNotInCustody, Message: fmt.Sprintf(
 			"the %s %s that arrived net to %s with what the address spent before this install allocated it: "+
@@ -427,7 +452,8 @@ func dismissArrival(tx *gorm.DB, incidentID, depositWalletID, assetID uuid.UUID)
 		                        WHERE earlier.chain_effect_id = arrival.chain_effect_id)
 		    RETURNING chain_effect_id
 		)
-		SELECT trim_scale(COALESCE(sum(effect.amount), 0))::text AS amount
+		SELECT trim_scale(COALESCE(sum(effect.amount), 0))::text AS amount,
+		       unrequested_arrival_review(COALESCE(array_agg(covered.chain_effect_id), '{}')) AS review
 		  FROM covered JOIN chain_effects AS effect ON effect.id = covered.chain_effect_id`,
 		incidentID, depositWalletID, assetID).Scan(&decision).Error; err != nil {
 		return decision, fmt.Errorf("cover what is undecided: %w", err)

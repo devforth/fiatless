@@ -63,6 +63,9 @@ func seedUnrequestedOn(t *testing.T, reference string) unrequestedFixture {
 	f := unrequestedFixture{evmCustomers: seedEVMCustomersOn(t, reference), secondContract: "0x" + strings.Repeat("3c", 20)}
 	f.customerC, f.depositC = seedEtherOnlyCustomer(t, f.evmCustomers)
 	f.customerD, f.depositD = seedTokenOnlyCustomer(t, f.evmCustomers)
+	// Both histories walked: an accept waits for that.
+	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
+	                    WHERE id IN (?, ?)`, f.depositC, f.depositD)
 	f.second = uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (

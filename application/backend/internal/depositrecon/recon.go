@@ -390,26 +390,50 @@ func compare(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
 	return errors.Join(failed...)
 }
 
+// What the ledger itself counts of a movement at a deposit address: named to the wallet, already posted (as the
+// treasury branch posts), or a visible linked sweep leg's. Reads id, wallet_id, address, chain_transaction_id and
+// blockchain_id of a row named movement.
+const LedgerCounts = `(movement.wallet_id IS NOT NULL
+	OR EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = movement.id)
+	OR EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link
+	             JOIN project_chain_transactions AS visibility
+	               ON visibility.chain_transaction_id = link.chain_transaction_id
+	              AND visibility.blockchain_id = link.blockchain_id
+	            WHERE link.chain_transaction_id = movement.chain_transaction_id
+	              AND link.blockchain_id = movement.blockchain_id
+	              AND btrim(movement.address) IN (link.source_address, link.destination_address)))`
+
+// The confirmed effects at the wallet's address up to a position. Reads the wallet, asset and position from a row named
+// reading.
+const confirmedMovementsAt = `
+	SELECT effect.id, effect.amount, effect.wallet_id, effect.address, transaction.id AS chain_transaction_id,
+	       transaction.blockchain_id
+	  FROM deposit_wallets AS holder
+	  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = holder.blockchain_id
+	  JOIN chain_effects AS effect
+	    ON effect.blockchain_id = holder.blockchain_id AND effect.chain_asset_id = reading.chain_asset_id
+	   AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(holder.address) ELSE holder.address END
+	  JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+	  JOIN chain_transactions AS transaction
+	    ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
+	 WHERE holder.id = reading.deposit_wallet_id AND effect.kind IN ('balance_delta', 'fee')
+	   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	   AND transaction.state = 'confirmed' AND event.block_position <= reading.to_position`
+
+const creditedAt = `COALESCE((
+	SELECT sum(credited.delta) FROM deposit_gap_incidents AS credited
+	 WHERE credited.deposit_wallet_id = reading.deposit_wallet_id
+	   AND credited.chain_asset_id = reading.chain_asset_id AND credited.status = 'credited'), 0)`
+
 // wallet_asset_balances' confirmed sum at a position: the confirmed effects at the wallet's address and every gap
 // credited to it. Reads the wallet, asset and position from a row named reading.
-const ledgerAt = `(COALESCE((
-	           SELECT sum(effect.amount)
-	             FROM deposit_wallets AS holder
-	             JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = holder.blockchain_id
-	             JOIN chain_effects AS effect
-	               ON effect.blockchain_id = holder.blockchain_id AND effect.chain_asset_id = reading.chain_asset_id
-	              AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(holder.address)
-	                                        ELSE holder.address END
-	             JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-	             JOIN chain_transactions AS transaction
-	               ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
-	            WHERE holder.id = reading.deposit_wallet_id AND effect.kind IN ('balance_delta', 'fee')
-	              AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-	              AND transaction.state = 'confirmed' AND event.block_position <= reading.to_position), 0)
-	        + COALESCE((
-	           SELECT sum(credited.delta) FROM deposit_gap_incidents AS credited
-	            WHERE credited.deposit_wallet_id = reading.deposit_wallet_id
-	              AND credited.chain_asset_id = reading.chain_asset_id AND credited.status = 'credited'), 0))`
+const ledgerAt = `(COALESCE((SELECT sum(movement.amount) FROM (` + confirmedMovementsAt + `) AS movement), 0)
+	+ ` + creditedAt + `)`
+
+// Of that, what the ledger itself counts: an effect that names no wallet is in the sum above but not in the ledger.
+const countedAt = `(COALESCE((SELECT sum(movement.amount) FROM (` + confirmedMovementsAt + `) AS movement
+	                WHERE ` + LedgerCounts + `), 0)
+	+ ` + creditedAt + `)`
 
 // The address the wallet's effects carry, while its history is complete: no row while a walk may still add movements
 // below a position.
@@ -470,7 +494,7 @@ const pairSQL = `
 	              AND event.block_position <= reading.to_position) AS quiet,
 	       ` + settledAt + ` AS settled,
 	       reading.to_position AS position, reading.block_hash, reading.balance::text AS chain,
-	       ` + ledgerAt + `::text AS ledger
+	       ` + ledgerAt + `::text AS ledger, ` + countedAt + `::text AS counted
 	  FROM deposit_balance_readings AS reading
 	  -- The pair waits while the wallet's history is walked.
 	  CROSS JOIN LATERAL (` + ownerOf + `) AS owner
@@ -496,6 +520,7 @@ type pairState struct {
 	BlockHash *string `gorm:"column:block_hash"`
 	Chain     string  `gorm:"column:chain"`
 	Ledger    string  `gorm:"column:ledger"`
+	Counted   string  `gorm:"column:counted"`
 }
 
 func comparePair(tx *gorm.DB, p pair) error {
@@ -530,6 +555,14 @@ func comparePair(tx *gorm.DB, p pair) error {
 	counted, err := ledger.ParseExactAmount(state.Ledger)
 	if err != nil {
 		return fmt.Errorf("read the ledger balance: %w", err)
+	}
+	// The sum of effects agrees with the chain whoever they name; what the ledger counts must not exceed it either.
+	attributed, err := ledger.ParseExactAmount(state.Counted)
+	if err != nil {
+		return fmt.Errorf("read what the ledger counts: %w", err)
+	}
+	if attributed.Cmp(chain) > 0 && attributed.Cmp(counted) > 0 {
+		counted = attributed
 	}
 	if err := raise(tx, p, state.Position, state.BlockHash, chain, counted); err != nil {
 		return err

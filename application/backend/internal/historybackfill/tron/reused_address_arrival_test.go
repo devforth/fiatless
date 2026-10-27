@@ -75,15 +75,17 @@ func TestAReusedAddressAcceptsOnlyTheTRXItStillHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 		var incidentID uuid.UUID
-		var amount string
-		if err := runtime.Raw(`SELECT id, trim_scale(amount)::text FROM unrequested_arrival_incidents
+		var amount, review string
+		if err := runtime.Raw(`SELECT id, trim_scale(amount)::text,
+		                              unrequested_arrival_review(deposit_wallet_id, chain_asset_id)
+		                         FROM unrequested_arrival_incidents
 			WHERE deposit_wallet_id = ? AND chain_asset_id = ? AND status = 'open'`, walletID, nativeID).
-			Row().Scan(&incidentID, &amount); err != nil || amount != "10" {
+			Row().Scan(&incidentID, &amount, &review); err != nil || amount != "10" {
 			t.Fatalf("the open TRX incident: %s, %v; want the 10 that arrived", amount, err)
 		}
 		resolved, decided, err := ops.ResolveArrival(context.Background(), runtime, ops.ResolveArrivalRequest{
-			IncidentID: incidentID, Outcome: ops.ArrivalAccept, ExpectedAmount: amount, Operator: "operator:alice",
-			Reason: "the customer paid TRX to their address",
+			IncidentID: incidentID, Outcome: ops.ArrivalAccept, ExpectedAmount: amount, Review: review,
+			Operator: "operator:alice", Reason: "the customer paid TRX to their address",
 		})
 		if err != nil || !decided || resolved.Amount != "1.999" || resolved.Transactions != 2 {
 			t.Fatalf("accept = %+v, decided %t, %v; want 1.999 credited over the payment and the spend", resolved,
