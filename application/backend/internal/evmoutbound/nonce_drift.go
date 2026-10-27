@@ -120,6 +120,37 @@ func RecordedNonceProof(
 	}, recorded[0].Sunk, nil
 }
 
+// The highest answer kept at a canonical block showing the account past nonce, count-only ones too: it only holds.
+func KeptAnswerPast(db *gorm.DB, blockchainID uuid.UUID, address string, nonce uint64) (*AccountNonceAt, error) {
+	var kept []struct {
+		BlockID       uuid.UUID `gorm:"column:block_id"`
+		BlockPosition int64     `gorm:"column:block_position"`
+		BlockHash     string    `gorm:"column:block_hash"`
+		AccountNonce  string    `gorm:"column:account_nonce"`
+	}
+	if err := db.Raw(`
+		SELECT proof.block_id, proof.block_position, proof.block_hash, proof.account_nonce::text AS account_nonce
+		  FROM evm_nonce_consumption_proofs AS proof
+		  JOIN chain_blocks AS block
+		    ON block.id = proof.block_id AND block.blockchain_id = proof.blockchain_id
+		   AND block.position = proof.block_position AND block.block_hash = proof.block_hash
+		   AND block.status = 'canonical'
+		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce > ?::numeric
+		 ORDER BY proof.account_nonce DESC, proof.block_position
+		 LIMIT 1`, blockchainID, strings.ToLower(address), strconv.FormatUint(nonce, 10)).Scan(&kept).Error; err != nil {
+		return nil, fmt.Errorf("read the kept EVM nonce answers: %w", err)
+	}
+	if len(kept) == 0 {
+		return nil, nil
+	}
+	account, err := strconv.ParseUint(kept[0].AccountNonce, 10, 64)
+	if err != nil {
+		return nil, errors.New("invalid kept EVM nonce answer")
+	}
+	return &AccountNonceAt{BlockID: kept[0].BlockID, BlockPosition: kept[0].BlockPosition, BlockHash: kept[0].BlockHash,
+		Nonce: account}, nil
+}
+
 // Names the out-of-band nonce for the alert and every payout it holds back.
 func (s *Store) recordNonceDrift(ctx context.Context, state treasuryNonceState, pending uint64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -209,8 +240,25 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	}
 	nonce := treasuryNonce{pending: pending}
 	if pending <= cursor {
+		db := w.store.db.WithContext(ctx)
+		// An answer kept earlier showing the cursor's nonce taken holds whatever the node answers now, unread included.
+		kept, err := KeptAnswerPast(db, state.BlockchainID, state.Treasury, cursor)
+		if err != nil {
+			return nonce, true, err
+		}
+		if kept != nil {
+			warnStalePendingNonce(state.BlockchainID, pending, kept.Nonce, kept.BlockPosition)
+			return treasuryNonce{pending: kept.Nonce}, true, nil
+		}
 		nonce, held := w.heldAtCursor(readContext, network, treasury, state, nonce, cursor)
-		return nonce, held, nil
+		if !held || state.BlockID == nil {
+			return nonce, held, nil
+		}
+		return nonce, true, RecordNonceConsumption(db, ConsumedNonceCheck{
+			BlockchainID: state.BlockchainID, Address: state.Treasury, Nonce: state.Cursor,
+			BlockID: *state.BlockID, BlockPosition: *state.BlockPosition, BlockHash: *state.BlockHash,
+			ReorgDepth: w.reorgDepth,
+		}, nonce.pending, network.Provider, w.owner)
 	}
 	recorded, sunk, err := RecordedNonceProof(
 		w.store.db.WithContext(ctx), state.BlockchainID, state.Treasury, pending, w.reorgDepth, math.MaxInt64)

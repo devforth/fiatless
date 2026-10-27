@@ -177,7 +177,7 @@ type PendingNonceObservation struct {
 	ProviderID             string
 	// Zero on a chain without a base fee, nil when not observed; the two differ (feeCeilingAdmits).
 	HeadBaseFeeAtomic *big.Int
-	// A gas top-up's treasury nonce at the reference block, the confirmed one; nil when unread, which skips its check.
+	// The signing address's nonce at the reference block, the confirmed one; nil when unread.
 	ConfirmedNonce *uint64
 	// The deepest reorg the scanner follows: a top-up adopts a treasury nonce the gateway did not allocate only on a
 	// proof sunk below it; 0 adopts none.

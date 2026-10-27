@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -63,10 +65,10 @@ func (f *drainFixture) topUpNonce(t *testing.T) (string, []string) {
 	return strings.Join(signed, ","), drifts
 }
 
-// NONCE3's rule on the sweep lane. A gas top-up signs as the treasury at the cursor it shares with payouts (or, before
-// the network's first, at the pending count), so one read at the confirmed block tells whether an outside
-// transaction took that nonce behind a stale count. Taken, the top-up is held under the drift and named; free, it signs
-// as before. A native leg, signed by its deposit wallet, reads nothing.
+// NONCE3's rule on the sweep lane. A gas top-up signs as the treasury at the cursor it shares with payouts (0 before
+// the network's first), so one read at the confirmed block tells whether an outside transaction took that nonce behind
+// a stale count. Taken, the top-up is held under the drift and named; free, it signs as before. The native leg reads
+// its own deposit address there, for its first nonce.
 func TestATopUpWaitsWhileTheConfirmedBlockShowsTheTreasurysNextNonceTaken(t *testing.T) {
 	cursor := func(next uint64) *uint64 { return &next }
 	for name, tc := range map[string]struct {
@@ -81,7 +83,7 @@ func TestATopUpWaitsWhileTheConfirmedBlockShowsTheTreasurysNextNonceTaken(t *tes
 		"the count below it, two outside nonces":         {cursor: cursor(3), pending: 2, mined: 5, held: true, next: 3},
 		"the confirmed block at the cursor":              {cursor: cursor(2), pending: 2, mined: 2, next: 2},
 		"a lagging count below the gateway's own nonces": {cursor: cursor(5), pending: 3, mined: 4, next: 5},
-		"no cursor yet, the count fresh":                 {pending: 1, mined: 1, next: 1},
+		"no cursor yet, nothing outside":                 {pending: 0, mined: 0, next: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR UPDATE")
@@ -128,10 +130,11 @@ func TestATopUpWaitsWhileTheConfirmedBlockShowsTheTreasurysNextNonceTaken(t *tes
 				 WHERE execution.blockchain_id = ? AND execution.kind = 'native_transfer'`, f.asset.BlockchainID)
 			reference := f.world.Header(drainChainLength + 1 - drainRequired).Hash()
 			reads := f.world.NonceReads()
-			if native != 1 || len(reads) != 1 || reads[0].BlockHash == nil || *reads[0].BlockHash != reference ||
-				!reads[0].RequireCanonical {
+			if native != 1 || len(reads) != 2 || slices.ContainsFunc(reads, func(read gethrpc.BlockNumberOrHash) bool {
+				return read.BlockHash == nil || *read.BlockHash != reference || !read.RequireCanonical
+			}) {
 				t.Fatalf("the top-up signed at %s and %d native legs after the nonce was read at %+v, want the native "+
-					"leg signed and one read, the top-up's, at the confirmed block %s", signed, native, reads, reference)
+					"leg signed and one read for each leg at the confirmed block %s", signed, native, reads, reference)
 			}
 			if !tc.held {
 				if signed != fmt.Sprint(tc.next) || len(drifts) != 0 || len(held) != 0 {
@@ -217,8 +220,8 @@ func (f *drainFixture) gatewayTreasurySends() ([]uint64, []error) {
 	return nonces, f.world.Refused()
 }
 
-// The drain world with its block-hash nonce reads hooked: onRead runs once at the next one (a top-up's check at its
-// reference), and answer, when set, is what the node says there; refuse refuses them all.
+// The drain world with the treasury's block-hash nonce reads hooked: onRead runs once at the next one (a top-up's check
+// at its reference), and answer, when set, is what the node says there; refuse refuses them all.
 type drainHookedNonceReads struct {
 	*drainWorld
 	onRead func()
@@ -227,6 +230,9 @@ type drainHookedNonceReads struct {
 }
 
 func (n *drainHookedNonceReads) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	if len(args) == 0 || args[0] != common.HexToAddress(sweepTreasuryAddress) {
+		return n.drainWorld.CallContext(ctx, result, method, args...)
+	}
 	if hook := n.onRead; hook != nil {
 		n.onRead = nil
 		hook()

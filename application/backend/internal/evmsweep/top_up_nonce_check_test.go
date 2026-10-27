@@ -45,9 +45,9 @@ func shownNonce(nonce *uint64) string {
 	return fmt.Sprint(*nonce)
 }
 
-// A gas top-up alone reads the treasury's nonce, once, at the reference block (the confirmed one), and its answer
-// reaches the cursor check. A deposit wallet's own legs read nothing.
-func TestOnlyAGasTopUpReadsTheTreasuryNonceAtTheConfirmedBlock(t *testing.T) {
+// Each leg reads its signing address's nonce once, at the reference block (the confirmed one), and passes the answer
+// on: a top-up's for the cursor check, a deposit wallet's leg's for its first nonce. Only a top-up warns an unread one.
+func TestEachLegReadsItsNonceAtTheConfirmedBlock(t *testing.T) {
 	for _, kind := range []string{"gas_top_up", "native_transfer", "token_transfer"} {
 		t.Run(kind, func(t *testing.T) {
 			fixture := newSweepWorkerFixture(t)
@@ -58,17 +58,24 @@ func TestOnlyAGasTopUpReadsTheTreasuryNonceAtTheConfirmedBlock(t *testing.T) {
 				t.Fatalf("ProcessNext() error = %v", err)
 			}
 			reads, confirmed := fixture.node.canonicalReads, fixture.store.preparedObservation.ConfirmedNonce
-			if kind != "gas_top_up" {
-				if len(reads) != 0 || confirmed != nil {
-					t.Fatalf("a %s leg read the nonce at %+v and passed %s on", kind, reads, shownNonce(confirmed))
-				}
-				return
-			}
 			if len(reads) != 1 || reads[0].BlockHash == nil ||
 				*reads[0].BlockHash != common.HexToHash(fixture.authority.ReferenceBlockHash) ||
 				!reads[0].RequireCanonical || confirmed == nil || *confirmed != answer {
-				t.Fatalf("the top-up read the nonce at %+v and passed %s on, want one read at the reference block %s "+
-					"and its answer %d", reads, shownNonce(confirmed), fixture.authority.ReferenceBlockHash, answer)
+				t.Fatalf("a %s leg read the nonce at %+v and passed %s on, want one read at the reference block %s "+
+					"and its answer %d", kind, reads, shownNonce(confirmed), fixture.authority.ReferenceBlockHash, answer)
+			}
+			if kind == "gas_top_up" {
+				return
+			}
+			logs := captureWorkerLog(t)
+			fixture.node.canonicalNonce = nil
+			if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+				t.Fatalf("ProcessNext() error = %v", err)
+			}
+			if confirmed := fixture.store.preparedObservation.ConfirmedNonce; confirmed != nil ||
+				strings.Contains(logs.String(), "went unread") {
+				t.Fatalf("an unread %s leg passed %s on and logged %s; want nothing passed and nothing warned", kind,
+					shownNonce(confirmed), logs.String())
 			}
 		})
 	}

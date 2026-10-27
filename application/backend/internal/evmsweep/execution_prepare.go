@@ -280,6 +280,9 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 	if errors.As(err, &unproven) {
 		return nil, s.holdUnprovenNonce(ctx, lease, observation, unproven)
 	}
+	if errors.As(err, &unprovenFirstNonce{}) {
+		return nil, holdUnprovenFirstNonce(lease, observation)
+	}
 	if err != nil {
 		return nil, normalizeExecutionError(err)
 	}
@@ -287,7 +290,7 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 }
 
 // Named as the payout lane names its own hold (TreasuryNonceDrift): the confirmed block's nonce over the one the top-up
-// would have signed at, written apart from the refused signing.
+// would have signed at, written apart from the refused signing, and a fresh answer kept so an unread claim holds too.
 func (s *ExecutionStore) holdNextNonceTaken(
 	ctx context.Context, lease PreparationLease, observation PendingNonceObservation, taken nextNonceTaken,
 ) error {
@@ -295,8 +298,33 @@ func (s *ExecutionStore) holdNextNonceTaken(
 		"back; if it persists, fix or replace the node provider (TreasuryNonceDrift in "+
 		"docs/runbooks/lane-backlog-alerts.md)", "blockchain_id", lease.BlockchainID,
 		"pending_nonce", observation.PendingNonce, "account_nonce", taken.confirmed, "next_nonce", taken.next,
-		"block_position", observation.ReferenceBlockPosition)
-	return s.recordNonceDrift(ctx, lease, taken.confirmed, taken.next)
+		"block_position", taken.position)
+	var kept error
+	if taken.read && observation.ReorgDepth > 0 {
+		kept = evmoutbound.RecordNonceConsumption(s.db.WithContext(ctx), evmoutbound.ConsumedNonceCheck{
+			BlockchainID: lease.BlockchainID, Address: lease.SourceAddress, Nonce: strconv.FormatUint(taken.next, 10),
+			BlockID: observation.ReferenceBlockID, BlockPosition: observation.ReferenceBlockPosition,
+			BlockHash: observation.ReferenceBlockHash, ReorgDepth: observation.ReorgDepth,
+		}, taken.confirmed, observation.ProviderID, lease.Owner)
+	}
+	return errors.Join(s.recordNonceDrift(ctx, lease, taken.confirmed, taken.next), kept)
+}
+
+// A deposit address's own lane waits, named, and no treasury drift row is written for it.
+func holdUnprovenFirstNonce(lease PreparationLease, observation PendingNonceObservation) error {
+	confirmed := "unread"
+	if observation.ConfirmedNonce != nil {
+		confirmed = strconv.FormatUint(*observation.ConfirmedNonce, 10)
+	}
+	applog.L().Warn("an EVM deposit address's first sweep waits until its pending nonce is the one its confirmed block "+
+		"shows", "blockchain_id", lease.BlockchainID, "address", lease.SourceAddress,
+		"pending_nonce", observation.PendingNonce, "account_nonce", confirmed,
+		"block_position", observation.ReferenceBlockPosition,
+		"cause", "a transaction from the address the gateway did not sign is pending, or the node answered a wrong "+
+			"count or none at the confirmed block",
+		"next_step", "none if it clears: the sweep signs once the two agree; if it persists, fix or replace the node "+
+			"provider (DepositsNotSwept in docs/runbooks/lane-backlog-alerts.md)")
+	return ErrExecutionNonceDrift
 }
 
 // As the payout lane holds its own: the count over the cursor, named, and the reference's answer kept as the proof
@@ -1103,13 +1131,26 @@ func executionTransferInput(
 	}, true
 }
 
-// The confirmed block shows the nonce a top-up would sign at taken: an outside transaction behind a stale pending count.
-type nextNonceTaken struct{ next, confirmed uint64 }
+// A block shows the nonce a top-up would sign at taken: an outside transaction behind a stale pending count.
+type nextNonceTaken struct {
+	next, confirmed uint64
+	position        int64
+	// Read at the reference now, not kept earlier: kept in turn.
+	read bool
+}
 
 func (nextNonceTaken) Error() string {
 	return "the confirmed block shows the EVM treasury's next nonce taken"
 }
 func (nextNonceTaken) Unwrap() error { return ErrExecutionNonceDrift }
+
+// A deposit address's first leg whose pending count its nonce at the reference does not show, or that went unread.
+type unprovenFirstNonce struct{}
+
+func (unprovenFirstNonce) Error() string {
+	return "the EVM sweep address's pending nonce is not the nonce its confirmed block shows"
+}
+func (unprovenFirstNonce) Unwrap() error { return ErrExecutionNonceDrift }
 
 // The treasury's pending count above the cursor, not adopted yet; recorded when an answer kept earlier reaches it.
 type unprovenNonce struct {
@@ -1182,26 +1223,43 @@ func upsertPreparationNonceState(
 		return uuid.Nil,
 			fmt.Errorf("lock EVM sweep nonce state: %w", existing.Error)
 	}
-	// The nonce the allocation takes: the cursor, or before the address's first the pending count.
-	next := observation.PendingNonce
-	if existing.RowsAffected == 1 {
+	// The nonce the allocation takes: the cursor, 0 before the address's first, as the payout lane counts it.
+	next, first := uint64(0), existing.RowsAffected == 0
+	if !first {
 		cursor, err := strconv.ParseUint(current.NextNonce, 10, 64)
 		if err != nil {
 			return uuid.Nil, ErrExecutionConflict
 		}
 		next = cursor
-		if observation.PendingNonce > cursor {
-			if execution.Kind != "gas_top_up" {
-				return uuid.Nil, ErrExecutionNonceDrift
-			}
-			if err := adoptSpentTreasuryNonce(tx, execution, observation, cursor); err != nil {
+	}
+	switch {
+	case execution.Kind == "gas_top_up":
+		if observation.PendingNonce > next {
+			if err := adoptSpentTreasuryNonce(tx, execution, observation, next); err != nil {
 				return uuid.Nil, err
 			}
 			next = observation.PendingNonce
 		}
-	}
-	if observation.ConfirmedNonce != nil && *observation.ConfirmedNonce > next {
-		return uuid.Nil, nextNonceTaken{next: next, confirmed: *observation.ConfirmedNonce}
+		if observation.ConfirmedNonce != nil && *observation.ConfirmedNonce > next {
+			return uuid.Nil, nextNonceTaken{next: next, confirmed: *observation.ConfirmedNonce,
+				position: observation.ReferenceBlockPosition, read: true}
+		}
+		// An answer kept earlier showing that nonce taken holds too, the reference unread included.
+		kept, err := evmoutbound.KeptAnswerPast(tx, execution.BlockchainID, execution.SourceAddress, next)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if kept != nil {
+			return uuid.Nil, nextNonceTaken{next: next, confirmed: kept.Nonce, position: kept.BlockPosition}
+		}
+	case first && canonicalLowerSweepAddress(execution.SourceAddress):
+		// A deposit address's first leg signs at its count only where its nonce at the reference shows the same.
+		if observation.ConfirmedNonce == nil || *observation.ConfirmedNonce != observation.PendingNonce {
+			return uuid.Nil, unprovenFirstNonce{}
+		}
+		next = observation.PendingNonce
+	case observation.PendingNonce > next:
+		return uuid.Nil, ErrExecutionNonceDrift
 	}
 
 	pendingNonce := strconv.FormatUint(observation.PendingNonce, 10)

@@ -458,6 +458,136 @@ func TestAnUnreadConfirmedBlockIsWarnedOncePerNetwork(t *testing.T) {
 	}
 }
 
+// MC-A (evidence/specula/w2-evm-nonce): an answer kept at a canonical block that shows the cursor's nonce taken holds
+// the payouts on a tick the confirmed block cannot be read, where the cursor path fails open otherwise; the drift row
+// stays, and they go out at the fresh count.
+func TestAnAnswerKeptEarlierHoldsThePayoutsWhileTheConfirmedBlockGoesUnread(t *testing.T) {
+	for name, firstPending := range map[string]uint64{
+		// A count at the cursor takes the cursor path, which keeps its answer above the cursor.
+		"kept by the cursor path": 1,
+		// A fresh count takes the adoption path, which keeps the answer at the confirmed block.
+		"kept by the adoption path": 2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			// The gateway signed nonce 0; an outside transaction took nonce 1 by the confirmed block.
+			seedNonceCursor(t, fixture, 1)
+			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			answering := &fakeOutboundNode{nonce: firstPending, canonicalNonce: 99, gasPrice: big.NewInt(1_000_000_000),
+				noncesAt: map[common.Hash]uint64{hashes[proofPosition]: 1, hashes[proofTip]: 2}}
+			node := &prunedStateNode{fakeOutboundNode: answering, pruned: map[common.Hash]bool{}}
+			logs := captureLaneLog(t)
+			tick := func(ticks int) {
+				asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+					cycle(t, worker, ticks)
+				})
+			}
+			tick(1)
+			want := fmt.Sprintf("%d/2/%d", proofTip, testReorgDepth)
+			if proofs := strings.Join(loadAddressProofs(t, fixture, 1), ","); proofs != want {
+				t.Fatalf("proofs for nonce 1 are %q, want the confirmed block's answer %s kept", proofs, want)
+			}
+
+			// A lagging backend answers the count at the cursor and cannot answer at the confirmed block.
+			answering.nonce = 1
+			node.pruned[hashes[proofTip]] = true
+			tick(2)
+			if state := payoutState(t, fixture, withdrawalID); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" ||
+				len(answering.sent) != 0 {
+				t.Fatalf("the payout is %s after sends at %v, want it held unclaimed under %s", state,
+					sentNonces(t, answering), treasuryNonceDriftCode)
+			}
+			if drifts := loadNonceDrifts(t, fixture.db, fixture.blockchainID); len(drifts) != 1 ||
+				drifts[0].Pending != "2" || drifts[0].Next != "1" {
+				t.Fatalf("the drift is %+v, want the kept answer 2 over the cursor 1", drifts)
+			}
+			stale := fmt.Sprintf("blockchain_id=%s pending_nonce=1 account_nonce=2 block_position=%d",
+				fixture.blockchainID, proofTip)
+			if logged := logs.String(); !strings.Contains(logged, stale) ||
+				strings.Contains(logged, "the EVM treasury nonce at the confirmed block went unread") {
+				t.Fatalf("logged %s; want the stale count named with %s and no fail-open warning", logged, stale)
+			}
+
+			// The node answers fresh again; one block on, the kept answer has sunk and the payout adopts nonce 2.
+			answering.nonce = 2
+			node.pruned[hashes[proofTip]] = false
+			hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+			answering.noncesAt[hashes[proofTip+1]] = 2
+			tick(1)
+			if nonces := sentNonces(t, answering); len(nonces) != 1 || nonces[0] != 2 {
+				t.Fatalf("sent at %v, want one payout at the fresh nonce 2", nonces)
+			}
+			if state := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(state, "broadcast/1/") {
+				t.Fatalf("the payout is %s, want broadcast on its first attempt", state)
+			}
+		})
+	}
+}
+
+// Under the lock the preparation refuses a nonce an answer kept since the gate read shows taken, at a canonical block,
+// a count-only one included (the sweep's consumed legs keep those); an answer that shows only lower nonces taken, or
+// one at a block a rewind orphaned, signs.
+func TestPreparationRefusesANonceAKeptAnswerShowsTaken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		account  uint64
+		depth    uint64
+		orphaned bool
+		wantErr  bool
+	}{
+		"an answer past the nonce to sign at":    {account: 3, depth: testReorgDepth, wantErr: true},
+		"a count-only answer past it":            {account: 3, wantErr: true},
+		"an answer at it":                        {account: 2, depth: testReorgDepth},
+		"an answer past it at an orphaned block": {account: 3, depth: testReorgDepth, orphaned: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := seedPreparationFixture(t)
+			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			seedNonceCursor(t, fixture, 2)
+			var block uuid.UUID
+			if err := fixture.db.Raw(`SELECT id FROM chain_blocks WHERE blockchain_id = ? AND position = ?`,
+				fixture.blockchainID, proofTip).Row().Scan(&block); err != nil {
+				t.Fatal(err)
+			}
+			if err := RecordNonceConsumption(fixture.db, ConsumedNonceCheck{
+				BlockchainID: fixture.blockchainID, Address: fixture.signerAddress, Nonce: "1", BlockID: block,
+				BlockPosition: proofTip, BlockHash: strings.ToLower(hashes[proofTip].Hex()), ReorgDepth: tc.depth,
+			}, tc.account, preparationProviderID, "proof-test"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.orphaned {
+				testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE id = ?`, block)
+			}
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			lease := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute).Lease
+			var (
+				prepared PreparedSignedAttempt
+				err      error
+			)
+			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				store, storeErr := NewStore(runtime)
+				if storeErr != nil {
+					t.Fatal(storeErr)
+				}
+				prepared, err = store.PrepareSignedAttempt(t.Context(), lease, testWallet(t, strings.Repeat("1", 64)),
+					SignedAttemptEstimate{ObservedPendingNonce: 2, GasLimit: 21_000,
+						LegacyGasPrice: big.NewInt(1_000_000_000), ProviderID: preparationProviderID})
+			})
+			if tc.wantErr {
+				if !errors.Is(err, ErrNonceDrift) {
+					t.Fatalf("prepared %+v (%v) at a nonce a kept answer shows taken, want %v", prepared, err, ErrNonceDrift)
+				}
+				return
+			}
+			if err != nil || prepared.Nonce != 2 {
+				t.Fatalf("prepared %+v (%v), want nonce 2", prepared, err)
+			}
+		})
+	}
+}
+
 // A confirmed position the scanner holds no canonical block at leaves an adoption nothing to check: the payouts wait
 // named until it holds one there.
 func TestAnAdoptionWithNoConfirmedBlockToCheckWaits(t *testing.T) {

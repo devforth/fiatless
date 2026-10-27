@@ -505,6 +505,15 @@ func upsertPreparationNonceState(
 			return uuid.Nil, err
 		}
 	}
+	// Under the lock too: an answer kept since the gate read, showing the nonce to sign at taken, refuses it.
+	taken, err := KeptAnswerPast(tx, execution.BlockchainID, execution.MainAddress,
+		max(next, estimate.observedPendingNonce))
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if taken != nil {
+		return uuid.Nil, ErrNonceDrift
+	}
 	var row struct {
 		StateID uuid.UUID `gorm:"column:state_id"`
 	}

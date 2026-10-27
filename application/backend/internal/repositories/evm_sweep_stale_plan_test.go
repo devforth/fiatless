@@ -286,8 +286,9 @@ func nonceObservationNow(
 	if err != nil {
 		t.Fatalf("observation authority: %v", err)
 	}
+	confirmed := uint64(0)
 	return evmsweep.PendingNonceObservation{
-		PendingNonce: 0, HeadBaseFeeAtomic: big.NewInt(0),
+		PendingNonce: 0, HeadBaseFeeAtomic: big.NewInt(0), ConfirmedNonce: &confirmed,
 		BlockchainID: authority.BlockchainID, EIP155ChainID: authority.EIP155ChainID,
 		SourceAddress: authority.SourceAddress, CheckpointID: authority.CheckpointID,
 		CheckpointVersion: authority.CheckpointVersion, ReferenceBlockID: authority.ReferenceBlockID,

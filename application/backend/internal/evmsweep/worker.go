@@ -578,6 +578,12 @@ func (w *SweepWorker) prepare(
 	if err == nil && lease.Kind == "gas_top_up" {
 		observation.ConfirmedNonce = w.treasuryNonceAtReference(observationContext, network, authority)
 		observation.ReorgDepth = w.reorgDepth
+	} else if err == nil {
+		// A deposit address's first leg signs only where this equals its count; unread, it waits.
+		if nonce, readErr := evmoutbound.NonceAtCanonicalBlock(observationContext, network.node,
+			common.HexToAddress(authority.SourceAddress), common.HexToHash(authority.ReferenceBlockHash)); readErr == nil {
+			observation.ConfirmedNonce = &nonce
+		}
 	}
 	cancelObservation()
 	if err != nil {

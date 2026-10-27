@@ -205,6 +205,8 @@ func nativeNonceObservation(
 		ProviderID:             preparationProviderID,
 		// Zero admits every ceiling; the ceiling tests set their own.
 		HeadBaseFeeAtomic: big.NewInt(0),
+		// The node's answer at the reference agrees with the count.
+		ConfirmedNonce: &pending,
 	}
 }
 

@@ -299,6 +299,8 @@ func currentReferenceNonceObservation(
 		ObservedAt:         databaseClock(t, fixture.db),
 		ProviderID:         preparationProviderID,
 		HeadBaseFeeAtomic:  big.NewInt(0),
+		// The node's answer at the reference agrees with the count.
+		ConfirmedNonce: &pending,
 	}
 }
 
