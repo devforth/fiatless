@@ -150,7 +150,10 @@ func refuseUnpolicedSweepAssets(db *gorm.DB, blockchainID uuid.UUID, chain strin
 		          AND policy.blockchain_id = asset_state.blockchain_id)
 		 ORDER BY asset.asset_key
 	`, blockchainID).Scan(&unpoliced).Error; err != nil {
-		return fmt.Errorf("list unpoliced %s sweep assets on %s: %w", chain, blockchainID, err)
+		// /readyz shows this unauthenticated; the statement logger already logged err.
+		return fmt.Errorf("the database did not answer which %s assets on %s carry the sweep capability with no "+
+			"sweep policy; its error is in the api log as \"database statement failed\": fix the database, then "+
+			"restart", chain, blockchainID)
 	}
 	if len(unpoliced) == 0 {
 		return nil

@@ -100,15 +100,17 @@ func TestAnAcceptAboveWhatTheAddressHoldsIsRefused(t *testing.T) {
 	_, _, err := f.resolve(t, "t1", ops.ArrivalAccept)
 	requireArrivalRefusal(t, err, ops.ArrivalNotInCustody)
 	if !strings.Contains(err.Error(), "the ledger would count 10 TRX at the address, which holds 10 TRX confirmed "+
-		"with 8 TRX of it leaving in transactions still confirming") {
-		t.Fatalf("while the spend confirms, the refusal %q does not name the 8 leaving", err)
+		"with 8 TRX of it leaving in transactions still confirming that the ledger does not count; accept once they "+
+		"confirm, or dismiss the arrival") {
+		t.Fatalf("while the spend confirms, the refusal %q does not name the 8 leaving, and say to wait", err)
 	}
 	f.drain(t, 101)
 	_, _, err = f.resolve(t, "t1", ops.ArrivalAccept)
 	requireArrivalRefusal(t, err, ops.ArrivalNotInCustody)
 	if !strings.Contains(err.Error(), "accepting would credit 10 TRX and the ledger would count 10 TRX at the "+
-		"address, which holds 2 TRX confirmed") {
-		t.Fatalf("the refusal %q does not name the 10 and the 2", err)
+		"address, which holds 2 TRX confirmed: money left the address that no lane of ours recorded; do not accept "+
+		"it, dismiss the arrival and find where the money went") {
+		t.Fatalf("the refusal %q does not name the 10 and the 2, and say not to accept", err)
 	}
 	f.requireNothingAccepted(t, "t1")
 	if dismissed, decided, err := f.resolve(t, "t1", ops.ArrivalDismiss); err != nil || !decided ||

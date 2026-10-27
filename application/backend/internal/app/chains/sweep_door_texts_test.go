@@ -53,6 +53,33 @@ func TestTheUnpolicedSweepRefusalNamesADoorThatExistsInItsMode(t *testing.T) {
 	}
 }
 
+// Shown on the unauthenticated /readyz: the network and the next step, never the database's text.
+func TestAnUnreadablePolicyListNamesTheNetworkWithoutTheDatabaseText(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	testutil.MustExec(t, db, `ALTER TABLE chain_sweep_policies RENAME TO chain_sweep_policies_gone`)
+
+	blockchainID := constants.GetTronBlockchainID(models.TronMainnet)
+	err := refuseUnpolicedSweepAssets(db, blockchainID, "Tron")
+	if err == nil {
+		t.Fatal("a policy list the database could not read was not refused")
+	}
+	if strings.Contains(err.Error(), "chain_sweep_policies") || strings.Contains(err.Error(), "SQLSTATE") {
+		t.Fatalf("the refusal %q repeats the database's text", err)
+	}
+	for _, want := range []string{"Tron", blockchainID.String(), `"database statement failed"`, "restart"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal %q does not say %q", err, want)
+		}
+	}
+	if !strings.Contains(logs.String(), `msg="database statement failed" err="ERROR: relation \"chain_sweep_policies\"`) {
+		t.Fatalf("the log line the refusal points to does not keep the database's text:\n%s", logs.String())
+	}
+}
+
 func TestTheNoPolicyWarningNamesTheTerminalDoor(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()

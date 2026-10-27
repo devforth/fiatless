@@ -487,11 +487,15 @@ An image older than the schema keeps running but answers `/readyz` 503.
 
 ## 9. Backups with point-in-time recovery
 
-Dumps alone lose everything since the last dump: the restore drill of
-2026-10-13 restored identical data in about a minute, but its recovery point
-was the age of its dump. Before the pilot, run the database with WAL archiving
-or as a managed database with point-in-time recovery, and keep the dump-based
-set as a second line. See [backup-restore-and-pitr.md](backup-restore-and-pitr.md).
+Fiatless ships no backup tooling, and a dump alone loses everything since it
+was taken: payouts made after it would be paid again, and deposit addresses
+issued after it handed out again. Before the pilot, run the database as a
+managed service with point-in-time recovery, or with pgBackRest, WAL-G or
+Barman archiving its WAL; a scheduled dump is only an archive copy beside it.
+Recreate the roles with `bootstrap-db-roles.sh` when you restore a dump, and
+test a restore on a schedule. See
+[backup-restore-and-pitr.md](backup-restore-and-pitr.md) for the requirements,
+the options and what a restore of Fiatless needs.
 
 ## 10. Owner decisions still open
 

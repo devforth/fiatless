@@ -81,9 +81,10 @@ In summary:
 - **Two rendered environment files** — sections B and C of the reference,
   written by your secret manager at deploy time, mode `0400`, owned by the
   deploy identity. Their contents never enter this repository.
-- **A PostgreSQL 18 database.** The backup set's `pg_dump --statistics` exists
-  from version 18 on, and a set is taken with the server's own major version
-  ([backup-restore-and-pitr.md](backup-restore-and-pitr.md#taking-a-backup-set)).
+- **A PostgreSQL 18 database**, the version CI and the testnet run, with
+  point-in-time recovery and the rest of what
+  [backup-restore-and-pitr.md](backup-restore-and-pitr.md#requirements) asks.
+  Fiatless ships no backup tooling.
 - **A schema-owner DSN** for the migration job, with `sslmode=verify-full`.
 - **Database roles** — create `fiatless_schema_owner`, `fiatless_runtime` and
   `fiatless_admin` before the first migration;
@@ -126,10 +127,10 @@ docker compose --env-file /path/to/operator.env -f compose.yml config >/dev/null
 #    migrations directory you mounted is not the one the images were built from.
 ( cd "$FIATLESS_MIGRATIONS_DIR" && sha256sum -c CHECKSUMS.txt )
 
-# 3. Take a backup set BEFORE the schema changes, naming the commit that runs
-#    now (scripts/backup/backup-set.sh; see the backup runbook). Its before.txt
-#    is the only pre-change state you will be able to compare against if step 4
-#    goes wrong.
+# 3. Note the recovery point BEFORE the schema changes: the time now, inside
+#    your point-in-time recovery window, or an on-demand snapshot from your
+#    database service. It is the state to recover to if step 4 goes wrong
+#    (see the backup runbook).
 
 # 4. Apply the schema change as a job and read its output.
 docker compose --env-file /path/to/operator.env -f compose.yml up migrate
@@ -316,7 +317,8 @@ Before running it:
   [A refused rollback](#a-refused-rollback) says.
 - **Ask the guard first, read-only.** Run the evidence block of the exact
   `.down.sql` you would reverse, as `fiatless_schema_owner` in a read-only
-  transaction, with the libpq variables of a backup set naming the database:
+  transaction, with the libpq variables (`PGHOST`, `PGDATABASE` and the rest)
+  naming the database:
 
   ```sh
   awk '/^DO \$evidence\$/,/^\$evidence\$;/' \
@@ -343,9 +345,10 @@ Before running it:
 - `FIATLESS_ROLLBACK_STEPS` has no default on purpose. Count the migrations you
   intend to reverse and pass that number.
 
-After any schema rollback, capture restore evidence again and diff it against
-the pre-deploy set's `before.txt`. That comparison is the only mechanical
-statement you will get about what the rollback did to money state.
+After any schema rollback, compare the money state with the recovery point
+step 3 noted, starting with `GET /api/v1/balances` for every ledger account. A
+difference you cannot explain is a reason to recover to that point
+([backup-restore-and-pitr.md](backup-restore-and-pitr.md#restoring-fiatless)).
 
 ### A refused rollback
 

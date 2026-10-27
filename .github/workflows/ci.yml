@@ -338,7 +338,7 @@ jobs:
           npm audit --omit=dev >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
 
   release-contract:
-    name: Production, migration and restore contracts
+    name: Production and migration contracts
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -353,6 +353,21 @@ jobs:
           go-version-file: application/backend/go.mod
           cache-dependency-path: application/backend/go.sum
 
+      # The runner's Compose is older than the 2.40.3 PC8 and PC9 need; the checksum is the release's published one.
+      - name: Install Docker Compose 2.40.3
+        env:
+          COMPOSE_VERSION: 2.40.3
+          COMPOSE_SHA256: dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/docker-compose" \
+            "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+          echo "${COMPOSE_SHA256}  $RUNNER_TEMP/docker-compose" | sha256sum -c -
+          plugins="${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins"
+          mkdir -p "$plugins"
+          install -m 0755 "$RUNNER_TEMP/docker-compose" "$plugins/docker-compose"
+          test "$(docker compose version --short)" = "$COMPOSE_VERSION"
+
       - name: Verify the production contract
         run: ./scripts/release/verify-production-contract.sh
 
@@ -360,10 +375,6 @@ jobs:
       # repository.
       - name: Prove every production contract check can fail
         run: ./scripts/release/verify-production-contract.sh --self-test
-
-      # Needs no docker and no backup: each check of the backup verifier refuses a broken input.
-      - name: Prove every backup verify check can fail
-        run: ./scripts/backup/verify-backup-set.sh --self-test
 
       - name: Render the demo composition
         run: docker compose -f application/deploy/local/compose.yml config >/dev/null
@@ -377,11 +388,10 @@ jobs:
         working-directory: application/deploy/production
         run: docker compose --env-file fixture.env --profile rollback -f compose.yml config >/dev/null
 
-      # Fresh-schema versus upgraded-schema equivalence, plus the restore
-      # evidence contract. Both use testcontainers.
-      - name: Migration upgrade and restore contract suites
+      # Fresh-schema versus upgraded-schema equivalence, on testcontainers.
+      - name: Migration upgrade suite
         working-directory: application/backend
-        run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/release
+        run: go test -count=1 -p=1 ./internal/schemaupgrade
 
   provenance:
     name: Artifact provenance and signing (operator hook)

@@ -11,7 +11,7 @@
 #   PC4  every externally supplied secret is an interface, never a value, and none mainnet needs is missing
 #   PC5  mainnet transport admission is declared for ingress and every provider
 #   PC6  migration is a job, rollback is a job, and images arrive as digest inputs
-#   PC7  the restore contract exists and is wired to something that runs it
+#   PC7  retired with the backup tooling: Fiatless ships none (docs/runbooks/backup-restore-and-pitr.md)
 #   PC8  the rollback job renders an argv golang-migrate's down subcommand can parse
 #   PC9  the rendered composition passes every value through a required input, and sets no other field
 #
@@ -53,9 +53,6 @@ FIXTURE_ENV=$PROD_DIR/fixture.env
 LOCAL_COMPOSE=$DEPLOY_DIR/local/compose.yml
 MIGRATIONS_DIR=$ROOT/application/backend/migrations
 MANIFEST=$MIGRATIONS_DIR/CHECKSUMS.txt
-RESTORE_SQL=$DEPLOY_DIR/restore/restore-contract.sql
-RESTORE_FIXTURE=$ROOT/application/backend/internal/release/restore_contract_test.go
-RESTORE_RUNBOOK=$ROOT/docs/runbooks/backup-restore-and-pitr.md
 
 # A key whose NAME says it carries a secret. Used three ways: such a key must
 # be empty in the reference, must never be a literal in the composition, and
@@ -791,33 +788,6 @@ $(printf '%s\n' "$unrequired" | cut -c3- | grep -oE '^[A-Za-z_][A-Za-z0-9_]*' | 
 }
 
 # ---------------------------------------------------------------------------
-# PC7 — the restore contract exists and something runs it
-# ---------------------------------------------------------------------------
-check_restore_contract() {
-    local entered=$FAILURES
-    require_file PC7 "$RESTORE_SQL" || return
-
-    local name=restore-contract.sql
-    if ! require_file PC7 "$RESTORE_FIXTURE"; then
-        return
-    fi
-    if ! grep -q "$name" "$RESTORE_FIXTURE"; then
-        fail PC7 "the restore fixture does not read ${RESTORE_SQL#"$ROOT"/}. A restore check that
-     tests a copy of the query proves nothing about the one operators run."
-    fi
-    if [[ -f $RESTORE_RUNBOOK ]]; then
-        if ! grep -q "$name" "$RESTORE_RUNBOOK"; then
-            fail PC7 "the backup/restore runbook never names ${name}, so an operator has no
-     instruction that reaches it"
-        fi
-    else
-        fail PC7 "missing required file ${RESTORE_RUNBOOK#"$ROOT"/}"
-    fi
-
-    note PC7 "the restore evidence contract exists and is reachable from both the fixture and the runbook" "$entered"
-}
-
-# ---------------------------------------------------------------------------
 # PC8 — the rollback job renders an argv golang-migrate can parse
 # ---------------------------------------------------------------------------
 # The property that matters is the argv golang-migrate's CLI receives, and that
@@ -951,7 +921,6 @@ run_checks() {
     check_secret_interfaces
     check_transport_admission
     check_deploy_contract
-    check_restore_contract
     check_rollback_argv
     check_rendered_secrets
 
@@ -970,7 +939,7 @@ run_checks() {
 populate_sandbox() {
     local sandbox=$1 path
     for path in application/deploy application/backend/migrations application/backend/static \
-        application/backend/internal/release scripts .github docs/runbooks; do
+        scripts .github docs/runbooks; do
         [[ -e $ROOT/$path ]] || continue
         mkdir -p "$sandbox/$(dirname "$path")"
         cp -a "$ROOT/$path" "$sandbox/$path"
@@ -1095,7 +1064,7 @@ self_test() {
         "PC3|a fresh seed is a numbered list in capitals in a runbook|test -f docs/runbooks/production-deploy-and-rollback.md && { printf 'Our seed, hunter2:\n'; fresh_seed 12 | tr 'a-z ' 'A-Z\n' | nl -s '. '; } >> docs/runbooks/production-deploy-and-rollback.md"
         "PC3|the BIP39 wordlist is edited|grep -qx abandon scripts/release/bip39-english.txt && sed -i 's/^abandon\$/hunter/' scripts/release/bip39-english.txt"
         "PC3|a fresh seed hides in a namesake of this script|test -d docs/runbooks && printf '# %s hunter2\n' \"\$(fresh_seed 12)\" > docs/runbooks/verify-production-contract.sh"
-        "PC3|a public test seed phrase glued to a word hides in a namesake of this script|test -d scripts/backup && printf '# Xtest test test test test test test test test test test junk\n' > scripts/backup/verify-production-contract.sh"
+        "PC3|a public test seed phrase glued to a word hides in a namesake of this script|test -d scripts/migrations && printf '# Xtest test test test test test test test test test test junk\n' > scripts/migrations/verify-production-contract.sh"
         "PC3|a demo secret hides in a namesake of this script|test -d docs/runbooks && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > docs/runbooks/verify-production-contract.sh"
         "PC4|a secret gains a value in the operator interface|sed -i 's/^ADMINFORTH_SECRET=$/ADMINFORTH_SECRET=hunter2/' application/deploy/production/production.env.reference"
         "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-hunter2}|' application/deploy/production/compose.yml"
@@ -1161,7 +1130,6 @@ self_test() {
         "PC5|every transport setting it refuses holds a value|grep -q '^ETHEREUM_NODE_URL=https://' application/deploy/production/production.env.reference && sed -i -e 's/^MODE=mainnet/MODE=hunter2/' -e 's/^DATABASE_SSLMODE=verify-full/DATABASE_SSLMODE=hunter2/' -e 's/^TRON_NODE_TLS=true/TRON_NODE_TLS=hunter2/' -e 's|^ETHEREUM_NODE_URL=https://|ETHEREUM_NODE_URL=http://hunter2.|' application/deploy/production/production.env.reference"
         "PC6|the api stops waiting for the migration job|sed -i '0,/service_completed_successfully/s//service_started/' application/deploy/production/compose.yml"
         "PC6|the composition requires an undocumented input|sed -i 's|restart: unless-stopped|user: \${FIATLESS_UNDOCUMENTED:?nope}|' application/deploy/production/compose.yml"
-        "PC7|the restore contract query is deleted|rm -f application/deploy/restore/restore-contract.sql"
         "PC8|the rollback command keeps -limit|sed -i '/^      - down\$/a\      - -limit' application/deploy/production/compose.yml"
         "PC8|the rollback step count is missing|sed -i '/\${FIATLESS_ROLLBACK_STEPS:?[^}]*}/d' application/deploy/production/compose.yml"
         "PC8|the rollback step count is zero|sed -i 's|^FIATLESS_ROLLBACK_STEPS=.*|FIATLESS_ROLLBACK_STEPS=0|' application/deploy/production/fixture.env"
