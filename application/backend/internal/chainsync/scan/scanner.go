@@ -533,7 +533,23 @@ func (s *Scanner[O]) commitBlock(
 // Derived wallets plus custody addresses (main_wallet, signer bindings). It is also the Bitcoin
 // UTXO lane's owned set, so the scanner never stores less than any lane reads.
 func (s *Scanner[O]) trackedAddresses(tx *gorm.DB) (map[string]struct{}, error) {
-	id := s.config.BlockchainID
+	addresses, err := TrackedAddresses(tx, s.config.BlockchainID)
+	if err != nil {
+		return nil, err
+	}
+	tracked := make(map[string]struct{}, len(addresses))
+	for _, address := range addresses {
+		if s.config.AddressMode == canonical.AddressCaseInsensitive {
+			// The writer's resolveWallet compares lower(btrim(stored)).
+			address = strings.ToLower(strings.TrimSpace(address))
+		}
+		tracked[address] = struct{}{}
+	}
+	return tracked, nil
+}
+
+// The addresses as stored; the re-anchor door proves a gap holds nothing for exactly these.
+func TrackedAddresses(tx *gorm.DB, blockchainID uuid.UUID) ([]string, error) {
 	var rows []struct{ Address string }
 	if err := tx.Raw(`
 		SELECT wallet.address FROM wallets AS wallet
@@ -543,19 +559,19 @@ func (s *Scanner[O]) trackedAddresses(tx *gorm.DB) (map[string]struct{}, error) 
 		SELECT main_wallet FROM wallet_meta WHERE blockchain_id = ?
 		UNION
 		SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?
-	`, id, id, id).Scan(&rows).Error; err != nil {
+	`, blockchainID, blockchainID, blockchainID).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load tracked addresses: %w", err)
 	}
-	tracked := make(map[string]struct{}, len(rows))
+	addresses := make([]string, 0, len(rows))
 	for _, row := range rows {
-		address := row.Address
-		if s.config.AddressMode == canonical.AddressCaseInsensitive {
-			// The writer's resolveWallet compares lower(btrim(stored)).
-			address = strings.ToLower(strings.TrimSpace(address))
-		}
-		tracked[address] = struct{}{}
+		addresses = append(addresses, row.Address)
 	}
-	return tracked, nil
+	return addresses, nil
+}
+
+// For the re-anchor door: the finalized block a resumed scanner's parent check starts from.
+func EnsureAnchorBlock(tx *gorm.DB, blockchainID uuid.UUID, stream string, anchor BlockHeader) (models.ChainBlock, error) {
+	return ensureCanonicalBlock(tx, blockchainID, stream, anchor, models.ChainFinalityFinalized, true)
 }
 
 // By effect or by envelope party: settlement joins by tx_hash, so our own sends are always kept.

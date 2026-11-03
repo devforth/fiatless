@@ -921,8 +921,14 @@ the same block every cycle and resumes by itself once a node serves it.
 3. Keep that node. The next outage longer than a pruned node's window wedges
    the scanner again.
 
-Do not re-provision the network at the head or move `next_position`: that
-skips every block in between, with the deposits in them. The history lane
+`evm_node_history_unavailable` is the same wait for a node past its receipt
+retention: it answered `eth_getBlockReceipts` for a block with transactions
+with no receipts (PublicNode's BSC answer for blocks about 12-24 h old), or
+geth's `pruned history unavailable` (code 4444) for the block or its receipts.
+Take the same steps with a node that keeps that block's receipts.
+
+Do not re-provision the network at the head or move `next_position` by hand:
+that skips every block in between, with the deposits in them. The history lane
 reports the same condition for a wallet proof as
 `history_evm_node_state_unavailable`.
 
@@ -942,6 +948,51 @@ method by itself once the node confirms block N (see "One method per network"
 in 5A). If it
 lasts, confirm with both trace methods against `next_position`, then take
 steps 2 and 3 with a node that answers one.
+
+### A gap no node you can reach serves: `fiatless reanchor`
+
+When no node you can point the network at serves the blocks the scanner waits
+on, `fiatless reanchor` moves an Ethereum or BSC scanner waiting as
+`evm_node_state_unavailable` or `evm_node_history_unavailable` to a finalized
+block, and skips the blocks between. It writes nothing unless an archive node
+proves that nothing of this deployment moved in them:
+
+- the archive answers with the same chain: the scanner's last block and the
+  anchor have the hashes the database and the configured node give them;
+- every tracked address (deposit wallets, main wallet, treasury binding) has
+  the same native balance, nonce and balance of every listed ERC-20 token at
+  the scanner's last block and at the anchor;
+- `eth_getLogs` finds no listed token's `Transfer` from or to a tracked address
+  over the gap, after it returned the newest token transfer this deployment
+  recorded before the gap.
+
+You need an archive endpoint for the network (state at any block through
+EIP-1898 block hashes, `eth_getLogs` over the gap; https on mainnet), and the
+configured node must report a finalized block. Take the newest finalized block
+as the anchor, so the configured node still keeps the next one:
+
+```bash
+fiatless reanchor -chain <blockchain UUID> -anchor <finalized block> \
+  -archive https://<archive node> -log-span <the provider's eth_getLogs range> \
+  -operator <you> -reason "<what wedged it, and why the gap may be skipped>"
+```
+
+The proof reads the archive one call at a time (at most 10 a second):
+`addresses x 2 x (2 + tokens)` state reads and
+`2 x ceil(gap / log-span) x ceil(addresses / 500)` log calls. A refusal names
+what moved, or what the archive could not answer, and writes nothing; so does
+a scanner that moved, halted, or a tracked address or token added while the
+proof ran (run it again). On success one transaction stores the anchor block,
+moves the checkpoint to the block after it, marks it stale and records
+`audit_events` action `chain_sync_checkpoint.reanchor` with the proof. Payouts
+and sweeps on the network wait until the scanner commits that block, at its
+next cycle.
+
+Do not use it when a node that serves the gap is within reach (the scanner then
+reads every block; nothing is skipped), when the proof would cost more than
+waiting for such a node, on a halted checkpoint (see
+[halted-chain-recovery.md](halted-chain-recovery.md)), or for a scanner that is
+only behind. If anything moved in the gap, the scanner must read it.
 
 ### A scanner stopped on a transaction's chain ID
 

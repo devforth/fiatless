@@ -193,6 +193,25 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why sweeping stops
 
+  reanchor     Move an Ethereum or BSC live scanner that waits on a block its
+               node no longer keeps (evm_node_state_unavailable or
+               evm_node_history_unavailable) to a finalized block, skipping the
+               blocks between. Refused unless the archive endpoint proves that
+               nothing of this deployment moved in them: every tracked address
+               has the same native balance, nonce and token balances at both
+               ends, and no listed token's transfer touches one. Nothing in the
+               skipped blocks is credited. Prefer a node that serves those
+               blocks: the scanner then reads them all.
+               -chain <uuid>        blockchain id
+               -anchor <block>      a block the network's node has finalized;
+                                    the newest, so it still keeps the next
+               -archive <url>       an archive node of the network, not its
+                                    configured node: state at any block,
+                                    eth_getLogs over the gap
+               -log-span <blocks>   blocks per eth_getLogs call (1000)
+               -operator <name>     who is accountable
+               -reason <text>       why the gap may be skipped
+
 Recovery after a point-in-time restore. A restore forgets the payouts sent and
 the deposit addresses handed out after its point; the chain does not.
 
@@ -320,6 +339,8 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runRecoveryIndexFloor(ctx, db, output, args[1:])
 	case "recovery-accept":
 		return runRecoveryAccept(ctx, db, output, args[1:])
+	case "reanchor":
+		return runReanchor(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])

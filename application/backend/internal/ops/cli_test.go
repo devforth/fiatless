@@ -30,6 +30,7 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		"recovery-record-outflow",
 		"recovery-index-floor",
 		"recovery-accept",
+		"reanchor",
 	} {
 		if !strings.Contains(Usage, command) {
 			t.Errorf("%q is not in the usage text, so an operator cannot discover it", command)
@@ -67,6 +68,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		"recovery-record-outflow",
 		"recovery-index-floor",
 		"recovery-accept",
+		"reanchor",
 	} {
 		var out strings.Builder
 		_ = Run(context.Background(), nil, nil, &out, []string{command, "-h"})

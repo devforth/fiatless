@@ -7,8 +7,39 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
+
+func (c *EthereumClient) NonceAtCanonicalHash(
+	ctx context.Context,
+	account common.Address,
+	blockHash common.Hash,
+) (uint64, error) {
+	if c == nil || c.rpcClient == nil {
+		return 0, ErrUninitialized
+	}
+	if ctx == nil || blockHash == (common.Hash{}) {
+		return 0, ErrInvalidCanonicalStateResponse
+	}
+	var raw *hexutil.Uint64
+	selector := gethrpc.BlockNumberOrHashWithHash(blockHash, true)
+	if err := c.rpcClient.CallContext(ctx, &raw, "eth_getTransactionCount", account, selector); err != nil {
+		return 0, canonicalStateRPCFailure(ctx, err)
+	}
+	if raw == nil {
+		return 0, ErrInvalidCanonicalStateResponse
+	}
+	return uint64(*raw), nil
+}
+
+func (c *EthereumClient) FilterLogs(ctx context.Context, query ethereum.FilterQuery) ([]types.Log, error) {
+	ethClient, err := c.canonicalRPCClient()
+	if err != nil {
+		return nil, err
+	}
+	return ethClient.FilterLogs(ctx, query)
+}
 
 // Empty code is a valid answer; null is not.
 func (c *EthereumClient) CodeAtCanonicalHash(

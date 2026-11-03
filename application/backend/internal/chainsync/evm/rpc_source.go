@@ -287,11 +287,11 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 	}
 	block, err := s.readBlock(ctx, position)
 	if err != nil {
-		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d: %w", position, err)
+		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d: %w", position, namedHistoryError(err))
 	}
 	receipts, rollup, err := s.blockReceipts(ctx, position, block)
 	if err != nil {
-		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d receipts: %w", position, err)
+		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d receipts: %w", position, namedHistoryError(err))
 	}
 	transfers, traced, err := s.blockInternalTransfers(ctx, position, block, receipts)
 	if err != nil {

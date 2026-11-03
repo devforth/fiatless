@@ -99,6 +99,8 @@ const (
 	NodeNoTraceMethod = "evm_node_no_trace_method"
 	// A trace refused without the method named as missing (a bare HTTP 403, a gateway's 404); decides nothing.
 	NodeTraceRefused = "evm_node_trace_refused"
+	// Past the node's receipt retention: no receipts for a block with transactions, or geth's pruned history.
+	NodeHistoryUnavailable = "evm_node_history_unavailable"
 )
 
 // The live scanner's run ended before its first block did; the runtime names it, and a committed step clears it.

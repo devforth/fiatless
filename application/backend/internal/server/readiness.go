@@ -117,6 +117,7 @@ type readinessProbe struct {
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
 var nodeWaitReasons = []string{
 	chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod, chainevm.NodeTraceRefused, chainevm.NodeSlowerThanRun,
+	chainevm.NodeHistoryUnavailable,
 }
 
 func newReadinessProbe(a *app.App) readinessCheck {

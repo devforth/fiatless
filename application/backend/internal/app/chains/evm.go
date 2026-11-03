@@ -1365,20 +1365,34 @@ func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 
 // Built-in networks only: a dynamic network's node lives in its database row and profile catalog.
 func (c *evmChain) openTokenReader(ctx context.Context, blockchainID uuid.UUID) (tokenmeta.Describer, func(), error) {
-	name, nodeURL, rps, chainID := "ETHEREUM_NODE_URL", c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, getEVMChainID(c.ethNetwork())
-	if blockchainID == constants.GetBSCBlockchainID(c.bscNetwork()) {
-		name, nodeURL, rps, chainID = "BSC_NODE_URL", c.cfg.BSCNodeUrl, c.cfg.BSCRPS, getBSCChainID(c.bscNetwork())
-	}
-	if err := evmNodeTransportGate(c.cfg.Mode, name, nodeURL); err != nil {
+	node, _, err := c.dialBuiltinNode(ctx, blockchainID)
+	if err != nil {
 		return nil, nil, err
+	}
+	return evmtokenmeta.NewERC20Describer(node), node.Close, nil
+}
+
+// The setting, URL, rate and chain ID of a built-in network's configured node.
+func (c *evmChain) builtinNode(blockchainID uuid.UUID) (string, string, float64, int64) {
+	if blockchainID == constants.GetBSCBlockchainID(c.bscNetwork()) {
+		return "BSC_NODE_URL", c.cfg.BSCNodeUrl, c.cfg.BSCRPS, getBSCChainID(c.bscNetwork())
+	}
+	return "ETHEREUM_NODE_URL", c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, getEVMChainID(c.ethNetwork())
+}
+
+// The network's configured node, proven to serve it; also returns the chain ID it serves.
+func (c *evmChain) dialBuiltinNode(ctx context.Context, blockchainID uuid.UUID) (*eth_client.EthereumClient, int64, error) {
+	name, nodeURL, rps, chainID := c.builtinNode(blockchainID)
+	if err := evmNodeTransportGate(c.cfg.Mode, name, nodeURL); err != nil {
+		return nil, 0, err
 	}
 	node, err := eth_client.NewRestrictedEthereumClient(nodeURL, rps, true)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", name, err)
+		return nil, 0, fmt.Errorf("%s: %w", name, err)
 	}
 	if err := runtimeconfig.VerifyRPCChainID(ctx, node, chainID); err != nil {
 		node.Close()
-		return nil, nil, fmt.Errorf("verify the node at %s: %w", name, err)
+		return nil, 0, fmt.Errorf("verify the node at %s: %w", name, err)
 	}
-	return evmtokenmeta.NewERC20Describer(node), node.Close, nil
+	return node, chainID, nil
 }

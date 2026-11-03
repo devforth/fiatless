@@ -66,7 +66,8 @@ token.
 - **An archive node, or a plan that traces blocks as old as the longest
   outage you accept.** A full node keeps about 125 blocks of state, under a
   minute of BSC; a longer outage leaves the scanner waiting on
-  `evm_node_state_unavailable` until the node changes.
+  `evm_node_state_unavailable` until the node changes, and one past the
+  node's receipt retention on `evm_node_history_unavailable`.
 - **A trace method,** `trace_block` or `debug_traceBlockByNumber` with
   `callTracer`. On mainnet a node with neither commits no block with
   transactions (`evm_node_no_trace_method`), named in `/readyz`.

@@ -41,6 +41,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 	// Spelled out: the runbook and an operator's alert rules match these names.
 	for _, reason := range []string{
 		"evm_node_state_unavailable", "evm_node_no_trace_method", "evm_node_trace_refused", "evm_node_slower_than_run",
+		"evm_node_history_unavailable",
 	} {
 		t.Run("a scanner waiting as "+reason+" is named without withholding traffic", func(t *testing.T) {
 			ownerDB := testutil.NewPostgresDB(t)

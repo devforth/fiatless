@@ -237,10 +237,11 @@ SELECT task_name, state, consecutive_failures,
    takes calls and never answers. The checkpoint's own `last_error` is not
    written for a cut step, except an EVM run cut before its first block:
    `evm_node_slower_than_run` is a node too slow to read the next block inside
-   the run. A checkpoint `last_error` of `evm_node_state_unavailable` or
-   `evm_node_slower_than_run` is a node that cannot serve the next block
-   (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
-   block it stopped on. **LaneFailingEveryCycle** pages for the same lane.
+   the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
+   `evm_node_history_unavailable` or `evm_node_slower_than_run` is a node that
+   cannot serve the next block (**ScannerBehindHead**). Fix or replace the
+   node; the stream resumes at the block it stopped on.
+   **LaneFailingEveryCycle** pages for the same lane.
 3. If the lane's heartbeat is old or its row is missing, no replica runs it:
    check `/readyz` (its `chains` check names a network left out at startup, or
    one nothing runs) and **LaneHeartbeatMissing**. A retired network's
@@ -295,11 +296,13 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
  ORDER BY lag_blocks DESC NULLS LAST;
 ```
 
-1. `last_error = 'evm_node_state_unavailable'`: the node no longer holds the
-   state the next block's trace needs; `'evm_node_slower_than_run'`: it cannot
-   read the next block inside the live scanner's 8 s run. The scanner waits on
-   that block and never skips it; see "A scanner waiting on its node" in
-   [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md).
+1. `last_error = 'evm_node_state_unavailable'` or
+   `'evm_node_history_unavailable'`: the node no longer holds the state the
+   next block's trace needs, or its receipts; `'evm_node_slower_than_run'`: it
+   cannot read the next block inside the live scanner's 8 s run. The scanner
+   waits on that block and never skips it; see "A scanner waiting on its node"
+   in [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
+   and its `fiatless reanchor` section when no reachable node serves the gap.
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
    Raise it within the provider's limit and restart; section 5A of the same

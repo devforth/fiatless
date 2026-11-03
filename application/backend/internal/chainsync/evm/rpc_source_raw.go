@@ -16,10 +16,23 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
+
+	"fiatless/internal/chainsync/scan"
 )
 
 // A wider fan-out trips hosted rate limits sooner than it saves time.
 const receiptWorkers = 8
+
+// geth's core/history.PrunedHistoryError: the node expired that block's body or receipts.
+const prunedHistoryCode = 4444
+
+func namedHistoryError(err error) error {
+	var rpcErr gethrpc.Error
+	if errors.As(err, &rpcErr) && rpcErr.ErrorCode() == prunedHistoryCode {
+		return &scan.ReadFailure{Reason: NodeHistoryUnavailable, Err: err}
+	}
+	return err
+}
 
 // Decoded field by field so an unknown transaction type is carried, not refused.
 type rpcTransaction struct {
@@ -181,6 +194,10 @@ func (s *RPCSource) readBlockReceipts(
 	var receipts []*types.Receipt
 	if err := decodeResult(payload, &receipts); err != nil {
 		return nil, nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
+	}
+	if len(receipts) == 0 && len(block.transactions) > 0 {
+		return nil, nil, &scan.ReadFailure{Reason: NodeHistoryUnavailable,
+			Err: fmt.Errorf("node returned 0 receipts for %d transactions", len(block.transactions))}
 	}
 	if len(receipts) != len(block.transactions) {
 		return nil, nil, fmt.Errorf("node returned %d receipts for %d transactions", len(receipts), len(block.transactions))
