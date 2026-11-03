@@ -882,16 +882,24 @@ check_rendered_secrets() {
             # Only these fields: the images own entrypoints, users and health checks, nothing is built here, and no
             # service shares a host namespace or loosens its isolation (network_mode: host would pass ports by).
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
-                    "profiles", "restart") or
+                    "profiles", "restart", "secrets") or
                 (($service == "migrate" or $service == "migrate-down") and IN("command", "volumes")) | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
+            # A secret mounts at /run/secrets/<name>, never over a file the image owns.
+            (($spec.secrets // []) | if type == "array" then .[] else . end |
+                select(type == "string" or (type == "object" and ((keys - ["source", "target"]) | length) == 0 and
+                    (.source | type) == "string" and (.target == null or .target == "/run/secrets/\(.source)")) | not) |
+                "services.\($service).secrets"),
             (select($service == "migrate" or $service == "migrate-down") | ($spec.command // []) |
                 if type == "array" then .[] else . end |
                 select(. == "-path=/migrations" or . == "up" or . == "down" or required or
                     (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
                 "services.\($service).command")),
-        (("configs", "secrets") as $top | (.[$top] // {}) | to_entries[] |
-            select(.value.content != null) | "\($top).\(.key)"),
+        ((.configs // {}) | to_entries[] | select(.value.content != null) | "configs.\(.key)"),
+        # A secret is a file or directory the operator supplies: no inline content, environment or external source.
+        ((.secrets // {}) | to_entries[] |
+            select((.value | type) != "object" or ((.value | keys - ["file", "name"]) | length) != 0 or
+                (.value.file | required | not)) | "secrets.\(.key | named)"),
         ((paths(has_password), (paths | select(.[-1] | has_password))) |
             .[0:(if .[0] == "services" then 3 else 2 end)] |
             map(tostring | if test("^[A-Za-z0-9_.-]+$") then . else "(a key that is not a name)" end) |
@@ -903,11 +911,13 @@ check_rendered_secrets() {
         fail PC9 "the production composition passes a value where only a required input belongs, or sets a field
      the contract does not allow. As compose renders it, every environment value and env_file path is exactly
      one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
-     profiles and networks, so none builds an image, sets an entrypoint, a user, a health check or a hook,
-     shares the host's network, process or IPC namespace, or gains a privilege or capability; only migrate
-     and migrate-down also take volumes and a command, of -path=/migrations, -database=\${VAR:?message}, up
-     or down, and \${VAR:?message}; no config or secret carries inline content; and nothing holds a URL with
-     a password. Remove the field, or supply the value through the operator-rendered env_file:
+     profiles, networks and secrets, so none builds an image, sets an entrypoint, a user, a health check or a
+     hook, shares the host's network, process or IPC namespace, or gains a privilege or capability; only
+     migrate and migrate-down also take volumes and a command, of -path=/migrations, -database=\${VAR:?message},
+     up or down, and \${VAR:?message}; a service's secret mounts at /run/secrets/<name>, and each secret is a
+     file: \${VAR:?message} with no content, environment or external source; no config carries inline content;
+     and nothing holds a URL with a password. Remove the field, or supply the value through the
+     operator-rendered env_file:
 $(printf '%s\n' "$found" | sed 's/^/     /')"
     fi
 
@@ -1149,6 +1159,11 @@ self_test() {
         "PC9|the api's entrypoint sets a secret|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    entrypoint: [\"/bin/sh\", \"-c\", \"ETHEREUM_WALLET_MNEMONIC=hunter2 exec /app/fiatless\"]\n&|' application/deploy/production/compose.yml"
         "PC9|an env_file path is merged in from an anchor|printf 'PORT=8080\n' > application/deploy/api.settings && grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^  migrate:\$' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-files: \&files { env_file: ../api.settings }|' -e 's|^  migrate:\$|&\n    <<: *files|' application/deploy/production/compose.yml"
         "PC9|a config carries inline content|test -f application/deploy/production/compose.yml && printf 'configs:\n  seed:\n    content: hunter2\n' >> application/deploy/production/compose.yml"
+        "PC9|a service's secret is mounted over a file the image owns|grep -q '^      - fiatless_api\$' application/deploy/production/compose.yml && sed -i 's|^      - fiatless_api\$|      - source: fiatless_api\n        target: /app/fiatless|' application/deploy/production/compose.yml"
+        "PC9|a service's secret sets its own owner|grep -q '^      - fiatless_admin\$' application/deploy/production/compose.yml && sed -i 's|^      - fiatless_admin\$|      - source: fiatless_admin\n        uid: \"0\"|' application/deploy/production/compose.yml"
+        "PC9|a secret takes its value from the composition's environment|grep -q '^    file: \${FIATLESS_API_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_API_SECRETS_DIR:?[^}]*}\$|    environment: ETHEREUM_WALLET_MNEMONIC|' application/deploy/production/compose.yml"
+        "PC9|a secret's file is a literal path|grep -q '^    file: \${FIATLESS_ADMIN_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_ADMIN_SECRETS_DIR:?[^}]*}\$|    file: ../hunter2-secrets|' application/deploy/production/compose.yml"
+        "PC9|a secret comes from outside the composition|grep -q '^    file: \${FIATLESS_MIGRATE_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_MIGRATE_SECRETS_DIR:?[^}]*}\$|    external: true|' application/deploy/production/compose.yml"
         "PC9|the api's command splits a secret's name|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    command:\n      - /bin/sh\n      - -c\n      - export ETHEREUM_WALLET_MNEMONI\\\\C=hunter2; exec /app/fiatless\n&|' application/deploy/production/compose.yml"
         "PC9|a start hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    post_start:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
         "PC9|a stop hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    pre_stop:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"

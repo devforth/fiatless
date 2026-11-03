@@ -19,7 +19,8 @@ import (
 
 // The process's own path: DATABASE_ settings, then gorm's driver, which reads TimeZone from the string itself.
 func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
-	const password = `gen pass'w"rd\#=1\`
+	// gorm takes the first timezone= anywhere in the string, a password's included.
+	const password = `gen pass'w"rd\#=1\ timezone=Mars&`
 	ctx := context.Background()
 	container, err := tcpostgres.Run(ctx, "postgres:18-alpine",
 		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername(runtimeDatabaseRole),
@@ -67,7 +68,7 @@ func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
 func TestDatabaseConfigConnectionStringDefaults(t *testing.T) {
 	cfg := loadConfigFromMap(t, nil)
 
-	want := "host='localhost' user='fiatless_runtime' password='' dbname='fiatless' port='5432' sslmode='verify-full' TimeZone=UTC"
+	want := "TimeZone=UTC host='localhost' user='fiatless_runtime' password='' dbname='fiatless' port='5432' sslmode='verify-full'"
 	if got := cfg.Database.ConnectionString(); got != want {
 		t.Fatalf("ConnectionString() = %q, want %q", got, want)
 	}
@@ -189,7 +190,7 @@ func TestDatabaseConfigConnectionStringUsesGranularEnv(t *testing.T) {
 		"DATABASE_TIMEZONE": "Europe/Kyiv",
 	})
 
-	want := "host='db' user='app' password='secret' dbname='payments' port='5433' sslmode='require' TimeZone=Europe/Kyiv"
+	want := "TimeZone=Europe/Kyiv host='db' user='app' password='secret' dbname='payments' port='5433' sslmode='require'"
 	if got := cfg.Database.ConnectionString(); got != want {
 		t.Fatalf("ConnectionString() = %q, want %q", got, want)
 	}

@@ -1,3 +1,5 @@
+// First: every NAME_FILE becomes NAME before any module reads the environment.
+import "./secretFiles.js";
 import express from "express";
 import AdminForth, { AdminForthFilterOperators } from "adminforth";
 import type { AdminForthConfigMenuItem, IAdminForth } from "adminforth";
@@ -49,6 +51,7 @@ import {
   generateBootstrapPassword,
 } from "./bootstrapAdmin.js";
 import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
+import { checkDatabase } from "./databasePreflight.js";
 import {
   catalogInputFromConfig,
   catalogOf,
@@ -369,6 +372,7 @@ async function startAdminApp(): Promise<void> {
 
   const port = 3500;
 
+  await checkDatabase(runtimeConfig.databaseUrl);
   await admin.discoverDatabases();
 
   // Roles first: the bootstrap account's role is a foreign key. Seeded roles are created only if absent, never

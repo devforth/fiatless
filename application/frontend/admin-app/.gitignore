@@ -3,6 +3,7 @@ node_modules/
 
 # dotenv environment variable files
 .env
+.env.local
 
 # AdminForth SPA build folder (spaBuildDir in index.ts)
 .adminforth/

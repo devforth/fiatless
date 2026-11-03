@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -25,6 +26,16 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	cleanup()
 	os.Exit(code)
+}
+
+// Only a refusal no retry clears stops at once; a database not yet up is tried again until the context ends.
+func TestConnectRetriesAFailureARetryCanClear(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := db.Connect(ctx, "host=127.0.0.1 port=1 user=fiatless_runtime password=x dbname=fiatless sslmode=disable")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("connect to a closed port: %v, want retries until the context ends", err)
+	}
 }
 
 // Also: a failure logs at ERROR, and a record-not-found miss is not logged at all.

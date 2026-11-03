@@ -81,11 +81,23 @@ In summary:
 - **Two rendered environment files** — sections B and C of the reference,
   written by your secret manager at deploy time, mode `0400`, owned by the
   deploy identity. Their contents never enter this repository.
+- **Three secrets directories** — `FIATLESS_API_SECRETS_DIR`,
+  `FIATLESS_ADMIN_SECRETS_DIR` and `FIATLESS_MIGRATE_SECRETS_DIR`, mounted
+  read-only at `/run/secrets/fiatless_api`, `fiatless_admin` and
+  `fiatless_migrate`. A secret written there and named by its `NAME_FILE`
+  setting stays out of `docker inspect`, which shows every environment value.
+  Each may be empty.
 - **A PostgreSQL 18 database**, the version CI and the testnet run, with
   point-in-time recovery and the rest of what
   [backup-restore-and-pitr.md](backup-restore-and-pitr.md#requirements) asks.
-  Fiatless ships no backup tooling.
+  Fiatless ships no backup tooling. If a private CA signed its certificate, as
+  on many managed services, put the CA bundle in each secrets directory and name
+  it: `DATABASE_SSLROOTCERT` for the api, `sslrootcert=` in the console's and
+  the migration job's URLs. Without it `verify-full` refuses the database.
 - **A schema-owner DSN** for the migration job, with `sslmode=verify-full`.
+  `docker inspect` shows the job's command, so write it with no password and
+  keep the password in a `pgpass` file in the migrate secrets directory, as
+  the reference shows.
 - **Database roles** — create `fiatless_schema_owner`, `fiatless_runtime` and
   `fiatless_admin` before the first migration;
   `application/deploy/bootstrap-db-roles.sh` shows the exact role and grant set
@@ -95,8 +107,10 @@ In summary:
   not serve traffic.
 - **A TLS terminator** in front of the two loopback ports.
 - **A wallet seed phrase per network**, through the API environment file like
-  every other secret. The seed is held in the API process: anyone with access to
-  the host or its environment can take that network's deposits and treasury, and
+  every other secret, or a file in its secrets directory that
+  `<NETWORK>_WALLET_MNEMONIC_FILE` names. The seed is held in the API process:
+  anyone with access to the host or its environment can take that network's
+  deposits and treasury, and
   the API logs one WARN per network at startup to say so. An external signer
   (MPC, HSM or a signing service) is planned.
   Generate each network's seed fresh and offline, and never reuse a test,

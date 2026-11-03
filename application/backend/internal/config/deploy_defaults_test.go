@@ -68,3 +68,52 @@ func TestTheConsoleSecuritySettingsReachTheAdminContainer(t *testing.T) {
 		t.Error("production.env.reference no longer warns that X-Forwarded-For can be spoofed")
 	}
 }
+
+// A NAME_FILE setting or sslrootcert names /run/secrets/<secret>/<file>: each service must mount its directory.
+func TestEachProductionServiceMountsItsSecretsDirectory(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "production", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	compose, reference := read("compose.yml"), read("production.env.reference")
+	for service, secret := range map[string]string{
+		"api": "fiatless_api", "admin": "fiatless_admin", "migrate": "fiatless_migrate", "migrate-down": "fiatless_migrate",
+	} {
+		block := regexp.MustCompile(`(?ms)^  ` + regexp.QuoteMeta(service) + `:\n(.*?)(?:^\S|^  [a-z][a-z0-9-]*:\n|\z)`).
+			FindStringSubmatch(compose)
+		if block == nil || !regexp.MustCompile(`(?m)^    secrets:\n      - `+secret+`\n`).MatchString(block[1]) {
+			t.Errorf("service %s does not mount the %s secrets directory", service, secret)
+		}
+	}
+	for secret, input := range map[string]string{"fiatless_api": "FIATLESS_API_SECRETS_DIR",
+		"fiatless_admin": "FIATLESS_ADMIN_SECRETS_DIR", "fiatless_migrate": "FIATLESS_MIGRATE_SECRETS_DIR"} {
+		if !regexp.MustCompile(`(?m)^  ` + secret + `:\n    file: \$\{` + input + `:\?[^}]+\}$`).MatchString(compose) {
+			t.Errorf("the %s secret is not the required input %s", secret, input)
+		}
+		if !regexp.MustCompile(`(?m)^` + input + `=$`).MatchString(reference) {
+			t.Errorf("production.env.reference does not declare %s", input)
+		}
+	}
+}
+
+// Lives here, not in the admin suite: the admin image build copies no example file.
+func TestTheConsoleRefusesTheSessionSecretItsExampleFileShips(t *testing.T) {
+	console := filepath.Join("..", "..", "..", "frontend", "admin-app")
+	example, err := os.ReadFile(filepath.Join(console, ".env.local.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission, err := os.ReadFile(filepath.Join(console, "runtimeAdmission.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := regexp.MustCompile(`(?m)^ADMINFORTH_SECRET=(.+)$`).FindSubmatch(example)
+	refused := regexp.MustCompile(`EXAMPLE_SESSION_SECRET = "([^"]+)"`).FindSubmatch(admission)
+	if shipped == nil || refused == nil || string(shipped[1]) != string(refused[1]) {
+		t.Fatalf("the example ships ADMINFORTH_SECRET %q, the console refuses %q outside development", shipped, refused)
+	}
+}

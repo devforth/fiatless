@@ -12,7 +12,7 @@ Migrate the database:
 npm run migrate:local
 ```
 
-Start the server:
+Copy `.env.local.example` to `.env.local` and fill it in (it stays untracked), then start the server:
 
 ```bash
 npm run dev

@@ -172,6 +172,11 @@ out pages someone.
   signature check at once.
 - Everything else secret comes from your secret manager, as
   `production.env.reference` lists it.
+- **Or keep a secret in a file.** Write it into the service's secrets
+  directory and set `NAME_FILE` to its path, such as
+  `TRON_WALLET_MNEMONIC_FILE=/run/secrets/fiatless_api/tron-seed`:
+  `docker inspect` then shows the path, not the value, and no quoting rule
+  below applies to it.
 - **Render every secret single-quoted.** Compose reads the `api`'s and the
   `admin`'s environment files as env_files: it expands `$` in a value written
   bare or in double quotes (a `$name` it cannot resolve becomes empty, with
@@ -182,7 +187,9 @@ out pages someone.
   PostgreSQL's sign-in; a changed `ADMINFORTH_BOOTSTRAP_PASSWORD` fails the
   first console sign-in. Write each secret as `KEY='value'`, which compose
   passes as written. A value holding a single quote cannot be written so
-  (compose refuses the file), so keep `'` out of a passphrase. Or generate
+  (compose refuses the file), so keep `'` out of a passphrase. Compose's
+  refusal prints the value from the stray quote on: treat that output as the
+  secret, and rotate the secret if it reached a shared log. Or generate
   every secret from `[A-Za-z0-9._-]` alone. The deployment inputs file you
   pass with `--env-file` is read the same way, but keep its
   `FIATLESS_MIGRATION_DATABASE_URL` unquoted, with a password from

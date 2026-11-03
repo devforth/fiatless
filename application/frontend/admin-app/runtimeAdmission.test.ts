@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
-import { readAdminRuntimeConfig } from "./runtimeAdmission.js";
+import { EXAMPLE_SESSION_SECRET, readAdminRuntimeConfig } from "./runtimeAdmission.js";
 
 const VALID_TESTNET_URL =
   "postgresql://fiatless_admin:secret@database.example/fiatless";
@@ -145,4 +148,58 @@ test("the session secret is never echoed into an error", () => {
       return true;
     },
   );
+});
+
+// .env.local.example is copied by hand; a deployed console must never sign its cookies with the copy.
+test("the example file's session secret runs only a development console", () => {
+  const check = (mode: "testnet" | "mainnet", nodeEnv: string | undefined) =>
+    readAdminRuntimeConfig({
+      MODE: mode,
+      NODE_ENV: nodeEnv,
+      DATABASE_URL: mode === "mainnet" ? VALID_MAINNET_URL : VALID_TESTNET_URL,
+      ADMINFORTH_SECRET: EXAMPLE_SESSION_SECRET,
+    });
+  assert.deepEqual(check("testnet", "development"), { mode: "testnet", databaseUrl: VALID_TESTNET_URL });
+  for (const nodeEnv of ["production", undefined, "test"]) {
+    assert.throws(() => check("testnet", nodeEnv), /^Error: ADMINFORTH_SECRET is \.env\.local\.example's placeholder/);
+  }
+  assert.throws(() => check("mainnet", "development"), /^Error: ADMINFORTH_SECRET is \.env\.local\.example's placeholder/);
+});
+
+test("a database CA bundle named by sslrootcert must be one readable PEM file", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "database-ca-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bundle = path.join(dir, "database-ca.pem");
+  writeFileSync(bundle, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
+  const notPem = path.join(dir, "not-pem.txt");
+  writeFileSync(notPem, "not a certificate\n");
+  const check = (mode: "testnet" | "mainnet", query: string) =>
+    readAdminRuntimeConfig(environment({
+      MODE: mode,
+      DATABASE_URL: `postgresql://fiatless_admin:do-not-print-this@database.example/fiatless?${query}`,
+    }));
+
+  for (const mode of ["testnet", "mainnet"] as const) {
+    assert.equal(check(mode, `sslmode=verify-full&sslrootcert=${encodeURIComponent(bundle)}`).mode, mode);
+  }
+  for (const [query, expected] of [
+    [`sslmode=verify-full&sslrootcert=${encodeURIComponent(path.join(dir, "absent.pem"))}`,
+      /^Error: DATABASE_URL's sslrootcert names a file the console cannot read \(ENOENT\)/],
+    [`sslmode=verify-full&sslrootcert=${encodeURIComponent(dir)}`,
+      /^Error: DATABASE_URL's sslrootcert names a file the console cannot read \(EISDIR\)/],
+    [`sslmode=verify-full&sslrootcert=${encodeURIComponent(notPem)}`,
+      /^Error: DATABASE_URL's sslrootcert names a file that holds no PEM certificate/],
+    // node-postgres would read neither the first of two nor an upper-case one.
+    [`sslmode=verify-full&sslrootcert=${encodeURIComponent(notPem)}&sslrootcert=${encodeURIComponent(bundle)}`,
+      /^Error: DATABASE_URL must name its database CA bundle once, as a lowercase sslrootcert=<path>\.$/],
+    [`sslmode=verify-full&SSLROOTCERT=${encodeURIComponent(bundle)}`,
+      /^Error: DATABASE_URL must name its database CA bundle once, as a lowercase sslrootcert=<path>\.$/],
+  ] as const) {
+    assert.throws(() => check("mainnet", query), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(String(error), expected);
+      assert.equal(error.message.includes("do-not-print-this"), false);
+      return true;
+    });
+  }
 });

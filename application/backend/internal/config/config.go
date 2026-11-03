@@ -3,8 +3,11 @@ package config
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -104,15 +107,31 @@ type DatabaseConfig struct {
 	Name     string `env:"NAME, default=fiatless"`
 	Port     string `env:"PORT, default=5432"`
 	SSLMode  string `env:"SSLMODE, default=verify-full"`
-	TimeZone string `env:"TIMEZONE, default=UTC"`
+	// A PEM CA bundle's path; empty trusts the image's public CAs, which a private-CA database fails.
+	SSLRootCert string `env:"SSLROOTCERT"`
+	TimeZone    string `env:"TIMEZONE, default=UTC"`
 }
 
 const runtimeDatabaseRole = "fiatless_runtime"
 
 func (c DatabaseConfig) Validate(mode Mode) error {
+	if c.SSLRootCert != "" {
+		if c.DSN != "" {
+			return fmt.Errorf("DATABASE_SSLROOTCERT is not read while DATABASE_DSN is set: write sslrootcert=<path> " +
+				"into the DSN instead, or leave DATABASE_DSN empty and use the DATABASE_ settings")
+		}
+		if err := checkDatabaseCA(c.SSLRootCert); err != nil {
+			return err
+		}
+	}
 	parsed, err := pgconn.ParseConfig(c.ConnectionString())
 	if err != nil {
 		// Never pgconn's text: it quotes the connection string, password included.
+		var file *fs.PathError
+		if c.DSN != "" && errors.As(err, &file) {
+			return fmt.Errorf("DATABASE_DSN names a TLS file (sslrootcert, sslcert or sslkey) the api cannot read "+
+				"(%v): mount it into the api container and correct its path in the DSN", file.Err)
+		}
 		if c.DSN != "" {
 			return fmt.Errorf("DATABASE_DSN is not a PostgreSQL connection string: write it as a postgres:// URL, " +
 				"or as key=value pairs with any value holding a space, a quote or a backslash in single quotes, " +
@@ -143,24 +162,91 @@ func verifiedDatabaseTLS(config *tls.Config) bool {
 	return config != nil && !config.InsecureSkipVerify && config.ServerName != ""
 }
 
-// Quoted for libpq, so any password arrives as written; TimeZone stays bare: gorm re-reads it with quotes kept.
+// pgx refuses such a file too, but Validate would then blame DATABASE_HOST, DATABASE_PORT and DATABASE_SSLMODE.
+func checkDatabaseCA(path string) error {
+	bundle, err := os.ReadFile(path)
+	if err != nil {
+		var file *fs.PathError
+		if errors.As(err, &file) {
+			err = file.Err
+		}
+		return fmt.Errorf("DATABASE_SSLROOTCERT names a file the api cannot read (%v): mount your database's CA "+
+			"bundle into the api container and set DATABASE_SSLROOTCERT to its path there", err)
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(bundle) {
+		return fmt.Errorf("DATABASE_SSLROOTCERT names a file that holds no PEM certificate: give it your database " +
+			"provider's CA bundle")
+	}
+	return nil
+}
+
+// Quoted for libpq, so any password arrives as written; TimeZone bare and first, as gorm takes the first timezone=.
 func (c DatabaseConfig) ConnectionString() string {
 	if c.DSN != "" {
 		return c.DSN
 	}
 	quote := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
-	return fmt.Sprintf("host='%s' user='%s' password='%s' dbname='%s' port='%s' sslmode='%s' TimeZone=%s",
+	rootCert := ""
+	if c.SSLRootCert != "" {
+		rootCert = " sslrootcert='" + quote.Replace(c.SSLRootCert) + "'"
+	}
+	return fmt.Sprintf("TimeZone=%s host='%s' user='%s' password='%s' dbname='%s' port='%s' sslmode='%s'%s",
+		c.TimeZone,
 		quote.Replace(c.Host),
 		quote.Replace(c.User),
 		quote.Replace(c.Password),
 		quote.Replace(c.Name),
 		quote.Replace(c.Port),
 		quote.Replace(c.SSLMode),
-		c.TimeZone,
+		rootCert,
 	)
 }
 
+// The release contract's secret and endpoint name shapes (verify-production-contract.sh's SECRET_KEY_RE and URLs).
+var secretFileSuffixes = []string{"PASSWORD", "PASSPHRASE", "SECRET", "MNEMONIC", "API_KEY", "KEYS_JSON",
+	"HMAC_KEY", "SIGNING_KEY", "TOKEN", "DSN", "_URL"}
+
+// NAME_FILE names a file holding secret setting NAME, out of docker inspect; errors never show a path or value.
+func readSecretFiles() error {
+	for _, entry := range os.Environ() {
+		key, path, _ := strings.Cut(entry, "=")
+		name, isFile := strings.CutSuffix(key, "_FILE")
+		if !isFile || path == "" ||
+			!slices.ContainsFunc(secretFileSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) }) {
+			continue
+		}
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("%s and %s are both set: keep one; the file keeps the value out of the container's "+
+				"environment", name, key)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			var file *fs.PathError
+			if errors.As(err, &file) {
+				err = file.Err
+			}
+			return fmt.Errorf("%s names a file the api cannot read (%v): mount it into the api container at that "+
+				"path, readable by the api's user, or set %s instead", key, err, name)
+		}
+		// A file written with echo ends in a line break the setting never had.
+		value := strings.TrimRight(string(raw), "\r\n")
+		if value == "" {
+			return fmt.Errorf("%s names an empty file: write %s's value into it", key, name)
+		}
+		if err := os.Setenv(name, value); err != nil {
+			return fmt.Errorf("set %s from %s: %w", name, key, err)
+		}
+		if err := os.Unsetenv(key); err != nil {
+			return fmt.Errorf("unset %s: %w", key, err)
+		}
+	}
+	return nil
+}
+
 func LoadConfig() (*Config, error) {
+	if err := readSecretFiles(); err != nil {
+		return nil, err
+	}
 	var c Config
 	if err := envconfig.Process(context.Background(), &c); err != nil {
 		return nil, err

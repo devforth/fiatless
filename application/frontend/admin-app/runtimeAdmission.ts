@@ -1,10 +1,16 @@
+import { readFileSync } from "node:fs";
+
 export type AdminRuntimeMode = "testnet" | "mainnet";
 
 export interface AdminRuntimeEnvironment {
   readonly DATABASE_URL?: string;
   readonly MODE?: string;
   readonly ADMINFORTH_SECRET?: string;
+  readonly NODE_ENV?: string;
 }
+
+// .env.local.example's value: only a development console may sign its cookies with it.
+export const EXAMPLE_SESSION_SECRET = "replace-with-a-generated-secret-not-this-example";
 
 export interface AdminRuntimeConfig {
   readonly databaseUrl: string;
@@ -35,12 +41,19 @@ const SECRET_PLACEHOLDER_MARKERS = [
 function assertStrongSessionSecret(
   secret: string | undefined,
   mode: AdminRuntimeMode,
+  nodeEnv: string | undefined,
 ): void {
   if (secret === undefined || secret.trim() === "") {
     throw new Error("ADMINFORTH_SECRET is required.");
   }
   if (secret !== secret.trim()) {
     throw new Error("ADMINFORTH_SECRET must not have leading or trailing whitespace.");
+  }
+  if (secret === EXAMPLE_SESSION_SECRET && (mode === "mainnet" || nodeEnv !== "development")) {
+    throw new Error(
+      "ADMINFORTH_SECRET is .env.local.example's placeholder, which only a development console may use: " +
+        "set a generated one (openssl rand -hex 32).",
+    );
   }
   const minimum = SECRET_MINIMUM_LENGTH[mode];
   if ([...secret].length < minimum) {
@@ -71,18 +84,20 @@ export function readAdminRuntimeConfig(
     throw new Error("MODE must be exactly testnet or mainnet.");
   }
   // The secret is read here to be refused, not returned; AdminForth reads it itself.
-  assertStrongSessionSecret(environment.ADMINFORTH_SECRET, mode);
+  assertStrongSessionSecret(environment.ADMINFORTH_SECRET, mode, environment.NODE_ENV);
 
   const databaseUrl = environment.DATABASE_URL;
   if (!databaseUrl) {
     throw new Error("DATABASE_URL is required.");
   }
 
+  let rootCerts: [string, string][] = [];
   try {
     const url = new URL(databaseUrl);
     const query = [...url.searchParams.entries()];
     const userOverrides = query.filter(([key]) => key.toLowerCase() === "user");
     const sslModes = query.filter(([key]) => key.toLowerCase() === "sslmode");
+    rootCerts = query.filter(([key]) => key.toLowerCase() === "sslrootcert");
     const username = decodeURIComponent(url.username);
 
     if (
@@ -103,6 +118,26 @@ export function readAdminRuntimeConfig(
   } catch {
     throw new Error(DATABASE_POLICY_ERROR);
   }
+  if (rootCerts.length > 0) assertDatabaseCA(rootCerts);
 
   return { databaseUrl, mode };
+}
+
+// node-postgres reads only a lowercase sslrootcert, the last one given, and quotes no setting when it cannot.
+function assertDatabaseCA(rootCerts: [string, string][]): void {
+  if (rootCerts.length !== 1 || rootCerts[0][0] !== "sslrootcert") {
+    throw new Error("DATABASE_URL must name its database CA bundle once, as a lowercase sslrootcert=<path>.");
+  }
+  let bundle: string;
+  try {
+    bundle = readFileSync(rootCerts[0][1], "utf8");
+  } catch (error: unknown) {
+    throw new Error(
+      `DATABASE_URL's sslrootcert names a file the console cannot read (${(error as NodeJS.ErrnoException).code ?? "unreadable"}): ` +
+        "mount your database's CA bundle into the admin container and name its path there.",
+    );
+  }
+  if (!bundle.includes("-----BEGIN CERTIFICATE-----")) {
+    throw new Error("DATABASE_URL's sslrootcert names a file that holds no PEM certificate: give it your database provider's CA bundle.");
+  }
 }
