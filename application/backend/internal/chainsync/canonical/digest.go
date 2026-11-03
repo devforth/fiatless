@@ -229,10 +229,7 @@ func compareStoredEvent(
 	storedTransaction *models.ChainTransaction,
 	incomingEvent *Event,
 ) ([]models.ChainEffect, bool, error) {
-	if storedEvent.ChainTransactionID == nil || *storedEvent.ChainTransactionID != storedTransaction.ID ||
-		storedEvent.EventKey != incomingEvent.EventKey || storedEvent.TxID != incomingEvent.TxID ||
-		storedEvent.EventKind != incomingEvent.EventKind ||
-		!canonicalJSONEqual(storedEvent.Metadata, incomingEvent.Metadata) {
+	if !eventHeaderMatches(storedEvent, storedTransaction, incomingEvent) {
 		return nil, false, nil
 	}
 
@@ -241,8 +238,20 @@ func compareStoredEvent(
 		Order("effect_index, effect_key").Find(&effects).Error; err != nil {
 		return nil, false, fmt.Errorf("load effects for event %q: %w", storedEvent.EventKey, err)
 	}
+	return effects, effectsMatch(effects, incomingEvent), nil
+}
+
+func eventHeaderMatches(storedEvent *models.ChainEvent, storedTransaction *models.ChainTransaction, incomingEvent *Event) bool {
+	return storedEvent.ChainTransactionID != nil && *storedEvent.ChainTransactionID == storedTransaction.ID &&
+		storedEvent.EventKey == incomingEvent.EventKey && storedEvent.TxID == incomingEvent.TxID &&
+		storedEvent.EventKind == incomingEvent.EventKind &&
+		canonicalJSONEqual(storedEvent.Metadata, incomingEvent.Metadata)
+}
+
+// The stored effects, in (effect_index, effect_key) order, equal the incoming ones.
+func effectsMatch(effects []models.ChainEffect, incomingEvent *Event) bool {
 	if len(effects) != len(incomingEvent.Effects) {
-		return effects, false, nil
+		return false
 	}
 	for index, incoming := range incomingEvent.Effects {
 		stored := effects[index]
@@ -250,10 +259,10 @@ func compareStoredEvent(
 			stored.ChainAssetID != incoming.ChainAssetID || stored.Address != incoming.Address ||
 			stored.Amount.Cmp(incoming.Amount) != 0 || stored.RawAmount != incoming.RawAmount ||
 			stored.Kind != incoming.Kind || !canonicalJSONEqual(stored.Metadata, incoming.Metadata) {
-			return effects, false, nil
+			return false
 		}
 	}
-	return effects, true, nil
+	return true
 }
 
 func storedEventContentHash(

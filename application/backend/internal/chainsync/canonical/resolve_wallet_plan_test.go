@@ -89,24 +89,52 @@ func TestResolvingAnEIP155OwnerProbesTheWalletsByIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	batch := preparedBatch{Batch: Batch{BlockchainID: blockchainID}, mode: AddressCaseInsensitive}
 	session, statements := testutil.CaptureSQL(db)
-	owner, err := writer.resolveWallet(t.Context(), session,
-		preparedBatch{Batch: Batch{BlockchainID: blockchainID}, mode: AddressCaseInsensitive},
-		Effect{Address: customer.Address, ChainAssetID: asset.ID})
+	owner, err := writer.resolveWallet(t.Context(), session, batch, Effect{Address: customer.Address, ChainAssetID: asset.ID})
 	if err != nil || owner == nil || owner.WalletID != customer.WalletID || len(*statements) != 1 {
 		t.Fatalf("resolveWallet = %+v (err %v) in %d statements, want wallet %s in one",
 			owner, err, len(*statements), customer.WalletID)
 	}
+	requireOwnerProbesByIndex(t, db, (*statements)[0], "finding the owner")
 
-	nodes := testutil.PlanNodes(t, db, (*statements)[0])
+	// A block paying a thousand customers finds their owners in one statement, whose terms the index can serve:
+	// the planner may still prefer a scan of this small table.
+	var addresses []string
+	if err := db.Raw(`SELECT lower(address) FROM wallets WHERE meta_id = ? AND index % 100 = 0`, metaID).
+		Scan(&addresses).Error; err != nil {
+		t.Fatal(err)
+	}
+	effects := make([]Effect, len(addresses))
+	for index, address := range addresses {
+		effects[index] = Effect{Address: address, ChainAssetID: asset.ID}
+	}
+	session, statements = testutil.CaptureSQL(db)
+	owners, err := writer.resolveOwners(t.Context(), session, batch, effects)
+	if err != nil || len(addresses) != 1000 || len(owners) != len(addresses) || len(*statements) != 1 {
+		t.Fatalf("resolveOwners found %d owners of %d addresses (err %v) in %d statements, want all in one",
+			len(owners), len(addresses), err, len(*statements))
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		testutil.MustExec(t, tx, `SET LOCAL enable_seqscan = off`)
+		requireOwnerProbesByIndex(t, tx, (*statements)[0], "finding a thousand owners")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireOwnerProbesByIndex(t *testing.T, db *gorm.DB, statement, label string) {
+	t.Helper()
+	nodes := testutil.PlanNodes(t, db, statement)
 	for _, node := range nodes {
 		if node.NodeType == "Seq Scan" && (node.RelationName == "wallets" || node.RelationName == "deposit_wallets") {
-			t.Errorf("finding the owner reads every row of %s", node.RelationName)
+			t.Errorf("%s reads every row of %s", label, node.RelationName)
 		}
 	}
 	if !slices.ContainsFunc(nodes, func(node testutil.PlanNode) bool {
 		return node.IndexName == "idx_wallets_lower_btrim_address"
 	}) {
-		t.Errorf("finding the owner never probes idx_wallets_lower_btrim_address: %+v", nodes)
+		t.Errorf("%s never probes idx_wallets_lower_btrim_address: %+v", label, nodes)
 	}
 }

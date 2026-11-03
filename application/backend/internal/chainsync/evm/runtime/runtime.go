@@ -545,6 +545,10 @@ func (b *Bundle) Tasks() []tasks.Task {
 				started := time.Now()
 				result, err := scan.DrainWithin(ctx, network.scanner, b.schedule.LiveDrainMaxSteps, liveCycle)
 				behind.Store(err == nil && result.StoppedShort())
+				if errors.Is(err, scan.ErrWriteInterrupted) {
+					return fmt.Errorf("network eip155:%d (see docs/runbooks/canonical-evm-runtime-provisioning.md "+
+						"section 5A, \"A block slower to write than to read\"): %w", network.chainID, err)
+				}
 				// The run's own deadline, not a shutdown: only then was the node too slow for it.
 				if errors.Is(err, scan.ErrStepInterrupted) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					pace := ""

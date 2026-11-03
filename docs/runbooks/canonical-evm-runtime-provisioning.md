@@ -1015,6 +1015,49 @@ there, and before this release that stopped Sepolia at block 11867098 with
 `transaction chain ID 0 differs from configured 11155111`. After upgrading the
 scanner reads such a block at its next cycle; nothing needs doing.
 
+### A block slower to write than to read
+
+`canonical-evm-live-<blockchain UUID>` fails and its `task_health.last_error`
+starts `network eip155:<id> (see docs/runbooks/canonical-evm-runtime-provisioning.md
+section 5A, "A block slower to write than to read")` and names `block <N> was
+read, but its write did not finish inside the scanner's 15s lease (database load
+or lock waits, not the node)`. The node is not at fault: the block was read
+inside the run. Its write is one database transaction, which may outlast the
+run's 8 s: the scanner renews its lease for the write and gives it the lease,
+15 s, less the 2 s it keeps to hand the lease back. A write cut there rolls
+back whole; the next run reads the block and writes it again, and nothing is
+skipped or half-written. The same applies to every family's scanner with its
+own lease (Tron: 90 s).
+
+A block's events, effects and observations go in a few statements whatever
+their number, so even a block an outsider fills with dust to an address we
+track writes inside that. On a heavily loaded test database (2026-10-28), one
+transaction paying the treasury 9000 times wrote in 3-5 s and 20000 times
+(about what a 70M-gas BSC block can hold) in 7-11 s; moved by a reorg to
+another block, they wrote again in 4.5 and 5.5 s. A full block of ordinary
+traffic with 600 deposits wrote in under a second. A write that still runs out
+is waiting for the database:
+
+1. Look for a transaction holding rows the write needs (an open `psql`
+   session, a migration, a stuck job):
+
+   ```sql
+   SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS open_for,
+          left(query, 120) AS query
+     FROM pg_stat_activity
+    WHERE datname = current_database() AND xact_start < now() - interval '10 seconds'
+    ORDER BY xact_start;
+   ```
+
+   End the one that should not be there with `SELECT pg_cancel_backend(<pid>)`,
+   then `pg_terminate_backend(<pid>)` if it stays.
+2. Otherwise the database is overloaded (CPU or I/O); relieve it. The scanner
+   resumes by itself at its next cycle once a write fits.
+
+Do not re-provision the network or move `next_position`: that skips the block
+and every deposit in it. If neither applies and the error persists, keep the
+block number from the error for the engineers: no setting raises the lease.
+
 ## 6. Dry-run on a disposable database and testnet
 
 From `application/backend`, run at least:

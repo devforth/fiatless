@@ -44,6 +44,8 @@ var (
 
 	ErrLeaseLost = errors.New("canonical live scanner lease was lost")
 	ErrHalted    = errors.New("canonical live scanner is halted")
+	// The block was read; its write outlasted the lease renewed for it, so the database, not the node, was slow.
+	ErrWriteInterrupted = errors.New("canonical live scanner block write outlasted its lease")
 )
 
 // A block read the node refuses for a lasting reason an operator must act on; the scanner records
@@ -302,7 +304,13 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		transactions = append(transactions, transaction)
 	}
 
-	result, conflict, err := s.commitBlock(ctx, lease, heads, envelope, blockID, transactions)
+	// The block is read: its write may outlast the run, inside the lease renewed for it.
+	writeCtx, cancelWrite, err := s.writeContext(ctx, lease)
+	if err != nil {
+		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "commit_failed", err)
+	}
+	defer cancelWrite()
+	result, conflict, err := s.commitBlock(writeCtx, lease, heads, envelope, blockID, transactions)
 	if conflict != nil {
 		cleanupCtx, cancel := s.cleanupContext(ctx)
 		defer cancel()
@@ -315,9 +323,45 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, errors.Join(conflict, haltErr)
 	}
 	if err != nil {
-		return Result{}, s.fail(ctx, lease, "commit_failed", err)
+		if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: block %d was read, but its write did not finish inside the scanner's %s lease "+
+				"(database load or lock waits, not the node); the next run writes it again: %w",
+				ErrWriteInterrupted, position, s.config.LeaseDuration, err)
+		}
+		return Result{}, s.fail(writeCtx, lease, "commit_failed", err)
 	}
 	return result, nil
+}
+
+// Renews the lease for the block's write and ends the write in time for fail to release it.
+func (s *Scanner[O]) writeContext(
+	ctx context.Context, lease models.ChainSyncCheckpoint,
+) (context.Context, context.CancelFunc, error) {
+	renewCtx, cancel := s.cleanupContext(ctx)
+	defer cancel()
+	renewed := time.Now()
+	result := s.db.WithContext(renewCtx).Exec(`
+		UPDATE chain_sync_checkpoints
+		   SET lease_expires_at = CURRENT_TIMESTAMP + (? * INTERVAL '1 microsecond'),
+		       updated_at = CURRENT_TIMESTAMP
+		 WHERE id = ? AND lease_owner = ? AND lease_acquired_at = ?
+		   AND lease_expires_at > CURRENT_TIMESTAMP AND halted_at IS NULL
+	`, s.config.LeaseDuration.Microseconds(), lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
+	if result.Error != nil {
+		return nil, nil, fmt.Errorf("renew the lease for the block's write: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return nil, nil, ErrLeaseLost
+	}
+	writeCtx, cancelWrite := context.WithDeadline(context.WithoutCancel(ctx),
+		renewed.Add(s.config.LeaseDuration-s.config.CleanupTimeout))
+	// Only the run's deadline is lifted: a shutdown still stops the write.
+	stop := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			cancelWrite()
+		}
+	})
+	return writeCtx, func() { stop(); cancelWrite() }, nil
 }
 
 // Reused only below their observed head, so the step at the tip, and every tip check, asks the node.

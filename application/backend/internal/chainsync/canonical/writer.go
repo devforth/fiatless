@@ -1,6 +1,7 @@
 package canonical
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -443,34 +445,423 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 	}
 
 	var result Result
-	for transactionIndex := range batch.Transactions {
-		incoming := &batch.Transactions[transactionIndex]
-		chainTransaction, created, conflict, ensureErr := w.ensureTransaction(tx, batch, policy, incoming, now)
-		if ensureErr != nil {
-			return Result{}, ensureErr
+	stored, err := w.ensureTransactions(tx, batch, policy, now, &result)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := w.ensureEvents(ctx, tx, batch, stored, now, &result); err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
+// Rows per INSERT: a statement binds at most 65535 parameters, and chain_transactions has 32 columns.
+const insertChunk = 1000
+
+// Inserts records a chunk per statement, skipping any that meet an incumbent, and reports which it wrote.
+func insertFresh[T any](tx *gorm.DB, records []T, id func(*T) uuid.UUID, conflict ...string) ([]bool, error) {
+	written := make([]bool, len(records))
+	if len(records) == 0 {
+		return written, nil
+	}
+	columns := make([]clause.Column, len(conflict))
+	for index, name := range conflict {
+		columns[index] = clause.Column{Name: name}
+	}
+	create := tx.Clauses(clause.OnConflict{Columns: columns, DoNothing: true}).Omit(clause.Associations).
+		CreateInBatches(&records, insertChunk)
+	if create.Error != nil {
+		return nil, create.Error
+	}
+	if create.RowsAffected == int64(len(records)) {
+		for index := range written {
+			written[index] = true
+		}
+		return written, nil
+	}
+	// Ids are minted here, so a stored one is a row this call wrote.
+	ids := make([]uuid.UUID, len(records))
+	for index := range records {
+		ids[index] = id(&records[index])
+	}
+	stored := make(map[uuid.UUID]bool, len(records))
+	for chunk := range slices.Chunk(ids, insertChunk) {
+		var found []uuid.UUID
+		if err := tx.Model(new(T)).Where("id IN ?", chunk).Pluck("id", &found).Error; err != nil {
+			return nil, err
+		}
+		for _, value := range found {
+			stored[value] = true
+		}
+	}
+	for index := range records {
+		written[index] = stored[ids[index]]
+	}
+	return written, nil
+}
+
+// New transactions go in together; one already stored is reconciled on its own.
+func (w *Writer) ensureTransactions(
+	tx *gorm.DB, batch preparedBatch, policy policySnapshot, now time.Time, result *Result,
+) ([]models.ChainTransaction, error) {
+	records := make([]models.ChainTransaction, len(batch.Transactions))
+	for index := range batch.Transactions {
+		record, err := newTransactionRecord(batch, policy, &batch.Transactions[index], now)
+		if err != nil {
+			return nil, err
+		}
+		records[index] = record
+	}
+	written, err := insertFresh(tx, records, func(record *models.ChainTransaction) uuid.UUID { return record.ID },
+		"blockchain_id", "tx_hash")
+	if err != nil {
+		return nil, fmt.Errorf("insert chain transactions: %w", err)
+	}
+	for index := range records {
+		if written[index] {
+			result.TransactionsCreated++
+			continue
+		}
+		stored, created, conflict, err := w.ensureTransaction(tx, batch, policy, &batch.Transactions[index], now)
+		if err != nil {
+			return nil, err
 		}
 		if conflict != nil {
-			return Result{}, conflict
+			return nil, conflict
 		}
 		if created {
 			result.TransactionsCreated++
 		}
+		records[index] = stored
+	}
+	return records, nil
+}
+
+// One incoming event, and the row this batch wrote for it or the stored row it agrees with.
+type eventWrite struct {
+	transaction int
+	incoming    *Event
+	contentHash [sha256.Size]byte
+	record      models.ChainEvent
+	written     bool
+	// Stored, and agreeing with its stored copy: reconciled with the others, not on its own.
+	matched bool
+	effects []models.ChainEffect
+}
+
+// New and agreeing stored events go in bulk; one that differs from its stored copy goes one at a time.
+func (w *Writer) ensureEvents(
+	ctx context.Context, tx *gorm.DB, batch preparedBatch, stored []models.ChainTransaction, now time.Time,
+	result *Result,
+) error {
+	var writes []eventWrite
+	for transactionIndex := range batch.Transactions {
+		incoming := &batch.Transactions[transactionIndex]
 		for eventIndex := range incoming.Events {
-			eventResult, eventConflict, eventErr := w.ensureEvent(ctx, tx, batch, &chainTransaction, incoming, &incoming.Events[eventIndex], now)
-			if eventErr != nil {
-				return Result{}, eventErr
+			event := &incoming.Events[eventIndex]
+			contentHash, err := eventContentHash(batch, incoming, event)
+			if err != nil {
+				return err
 			}
-			if eventConflict != nil {
-				return Result{}, eventConflict
-			}
-			result.EventsCreated += eventResult.EventsCreated
-			result.EffectsCreated += eventResult.EffectsCreated
-			result.ObservationsCreated += eventResult.ObservationsCreated
-			result.WalletEffects += eventResult.WalletEffects
-			result.ProjectLinksCreated += eventResult.ProjectLinksCreated
+			writes = append(writes, eventWrite{transaction: transactionIndex, incoming: event, contentHash: contentHash,
+				record: newEventRecord(batch, &stored[transactionIndex], incoming, event, now)})
 		}
 	}
-	return result, nil
+	records := make([]models.ChainEvent, len(writes))
+	for index := range writes {
+		records[index] = writes[index].record
+	}
+	written, err := insertFresh(tx, records, func(record *models.ChainEvent) uuid.UUID { return record.ID },
+		"blockchain_id", "event_key")
+	if err != nil {
+		return fmt.Errorf("insert chain events: %w", err)
+	}
+	for index := range writes {
+		writes[index].written = written[index]
+	}
+	observed, err := matchStoredEvents(tx, batch, stored, writes)
+	if err != nil {
+		return err
+	}
+	for _, write := range writes {
+		if write.written || write.matched {
+			continue
+		}
+		transaction := &batch.Transactions[write.transaction]
+		eventResult, conflict, err := w.ensureEvent(ctx, tx, batch, &stored[write.transaction], transaction,
+			write.incoming, now)
+		if err != nil {
+			return err
+		}
+		if conflict != nil {
+			return conflict
+		}
+		result.EventsCreated += eventResult.EventsCreated
+		result.EffectsCreated += eventResult.EffectsCreated
+		result.ObservationsCreated += eventResult.ObservationsCreated
+		result.WalletEffects += eventResult.WalletEffects
+		result.ProjectLinksCreated += eventResult.ProjectLinksCreated
+	}
+
+	var named []Effect
+	for _, write := range writes {
+		if write.written || write.matched {
+			named = append(named, write.incoming.Effects...)
+		}
+	}
+	owners, err := w.resolveOwners(ctx, tx, batch, named)
+	if err != nil {
+		return err
+	}
+	owner := func(effect Effect) (*ownershipRow, error) {
+		return owners[ownerKey{address: effect.Address, asset: effect.ChainAssetID}], nil
+	}
+	type anchor struct {
+		transaction int
+		eventTime   time.Time
+		timeless    bool
+	}
+	var effects []models.ChainEffect
+	var observations []models.ChainEventObservation
+	var observers []*eventWrite
+	reanchored := make(map[anchor][]uuid.UUID)
+	attach := make(map[uuid.UUID][]uuid.UUID)
+	owned := make([]bool, len(stored))
+	for index := range writes {
+		write := &writes[index]
+		if !write.written && !write.matched {
+			continue
+		}
+		transaction := &batch.Transactions[write.transaction]
+		if write.written {
+			result.EventsCreated++
+			for _, effect := range write.incoming.Effects {
+				var walletID *uuid.UUID
+				if ownership, _ := owner(effect); ownership != nil {
+					walletID = &ownership.WalletID
+					owned[write.transaction] = true
+					result.WalletEffects++
+				}
+				effects = append(effects, newEffectRecord(batch, write.record.ID, effect, walletID, now))
+			}
+		} else {
+			if reanchors(batch, &write.record, transaction) {
+				key := anchor{transaction: write.transaction, timeless: write.incoming.EventTime == nil}
+				if !key.timeless {
+					key.eventTime = *write.incoming.EventTime
+				}
+				reanchored[key] = append(reanchored[key], write.record.ID)
+			}
+			walletCount, isOwned, err := reconcileOwners(write.effects, write.incoming, owner, attach)
+			if err != nil {
+				return err
+			}
+			result.WalletEffects += walletCount
+			owned[write.transaction] = owned[write.transaction] || isOwned
+		}
+		observations = append(observations,
+			newObservationRecord(batch, &write.record, transaction, write.incoming, write.contentHash))
+		observers = append(observers, write)
+	}
+	if len(effects) != 0 {
+		if err := tx.Omit(clause.Associations).CreateInBatches(&effects, insertChunk).Error; err != nil {
+			return fmt.Errorf("insert chain effects: %w", err)
+		}
+		result.EffectsCreated += len(effects)
+	}
+	for key, ids := range reanchored {
+		transaction := &batch.Transactions[key.transaction]
+		var eventTime *time.Time
+		if !key.timeless {
+			eventTime = &key.eventTime
+		}
+		for chunk := range slices.Chunk(ids, insertChunk) {
+			if err := tx.Model(&models.ChainEvent{}).Where("id IN ?", chunk).
+				Updates(reanchorUpdates(batch, transaction, eventTime, now)).Error; err != nil {
+				return fmt.Errorf("re-anchor canonical events of %q: %w", transaction.TxHash, err)
+			}
+		}
+	}
+	if err := attachWallets(tx, attach); err != nil {
+		return err
+	}
+	// Without it a first-seen deposit gets no visibility row and its credit is never posted.
+	var roles []models.ProjectChainTransactionRole
+	for index, isOwned := range owned {
+		if isOwned {
+			roles = append(roles, models.ProjectChainTransactionRole{
+				ChainTransactionID: stored[index].ID, BlockchainID: batch.BlockchainID,
+				Role: models.ProjectTransactionSourceDeposit, CreatedAt: now,
+			})
+		}
+	}
+	if len(roles) != 0 {
+		create := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "chain_transaction_id"}, {Name: "role"}},
+			DoNothing: true,
+		}).Omit(clause.Associations).CreateInBatches(&roles, insertChunk)
+		if create.Error != nil {
+			return fmt.Errorf("attach transaction visibility: %w", create.Error)
+		}
+		result.ProjectLinksCreated += int(create.RowsAffected)
+	}
+	inserted, err := insertFresh(tx, observations,
+		func(record *models.ChainEventObservation) uuid.UUID { return record.ID },
+		"blockchain_id", "chain_event_id", "source", "provider", "observation_key")
+	if err != nil {
+		return fmt.Errorf("insert event observations: %w", err)
+	}
+	// A stored event observed again under the same identity refreshes it, if its digest is compatible.
+	var refreshed []uuid.UUID
+	for index, write := range observers {
+		if inserted[index] {
+			result.ObservationsCreated++
+			continue
+		}
+		if write.written {
+			return fmt.Errorf("insert event observation %q: the new event was already observed", write.incoming.EventKey)
+		}
+		identity, err := refreshedObservation(batch, write, observed[write.record.ID],
+			&stored[write.transaction], &batch.Transactions[write.transaction])
+		if err != nil {
+			return err
+		}
+		refreshed = append(refreshed, identity)
+	}
+	for chunk := range slices.Chunk(refreshed, insertChunk) {
+		update := tx.Model(&models.ChainEventObservation{}).Where("id IN ?", chunk).
+			UpdateColumn("last_observed_at", gorm.Expr("GREATEST(last_observed_at, ?)", batch.ObservedAt))
+		if update.Error != nil {
+			return fmt.Errorf("refresh event observations: %w", update.Error)
+		}
+		if update.RowsAffected != int64(len(chunk)) {
+			return fmt.Errorf("refresh event observations: %d of %d changed after content fencing",
+				int64(len(chunk))-update.RowsAffected, len(chunk))
+		}
+	}
+	return nil
+}
+
+// Locks the stored events in key order, marks those that agree with their copy, and returns their observations.
+func matchStoredEvents(
+	tx *gorm.DB, batch preparedBatch, stored []models.ChainTransaction, writes []eventWrite,
+) (map[uuid.UUID][]models.ChainEventObservation, error) {
+	var keys []string
+	for _, write := range writes {
+		if !write.written {
+			keys = append(keys, write.record.EventKey)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	slices.Sort(keys)
+	incumbents := make(map[string]models.ChainEvent, len(keys))
+	var ids []uuid.UUID
+	for chunk := range slices.Chunk(keys, insertChunk) {
+		var rows []models.ChainEvent
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("blockchain_id = ? AND event_key IN ?", batch.BlockchainID, chunk).
+			Order("event_key").Find(&rows).Error; err != nil {
+			return nil, fmt.Errorf("reload chain events: %w", err)
+		}
+		for _, row := range rows {
+			incumbents[row.EventKey] = row
+			ids = append(ids, row.ID)
+		}
+	}
+	effects := make(map[uuid.UUID][]models.ChainEffect, len(ids))
+	observations := make(map[uuid.UUID][]models.ChainEventObservation, len(ids))
+	for chunk := range slices.Chunk(ids, insertChunk) {
+		var effectRows []models.ChainEffect
+		if err := tx.Where("blockchain_id = ? AND event_id IN ?", batch.BlockchainID, chunk).
+			Order("event_id, effect_index, effect_key").Find(&effectRows).Error; err != nil {
+			return nil, fmt.Errorf("load effects of stored events: %w", err)
+		}
+		for _, row := range effectRows {
+			effects[row.EventID] = append(effects[row.EventID], row)
+		}
+		var observationRows []models.ChainEventObservation
+		if err := tx.Where("blockchain_id = ? AND chain_event_id IN ?", batch.BlockchainID, chunk).
+			Order("chain_event_id, first_observed_at, id").Find(&observationRows).Error; err != nil {
+			return nil, fmt.Errorf("load observations of stored events: %w", err)
+		}
+		for _, row := range observationRows {
+			observations[row.ChainEventID] = append(observations[row.ChainEventID], row)
+		}
+	}
+	for index := range writes {
+		write := &writes[index]
+		incumbent, found := incumbents[write.record.EventKey]
+		if write.written || !found {
+			continue
+		}
+		transaction := &batch.Transactions[write.transaction]
+		if !eventHeaderMatches(&incumbent, &stored[write.transaction], write.incoming) ||
+			!effectsMatch(effects[incumbent.ID], write.incoming) ||
+			!observationsAgree(batch, write, observations[incumbent.ID], &stored[write.transaction], transaction) {
+			continue
+		}
+		write.record, write.effects, write.matched = incumbent, effects[incumbent.ID], true
+	}
+	return observations, nil
+}
+
+// Every observation of the event at this block has a digest the incoming one converges with.
+func observationsAgree(
+	batch preparedBatch, write *eventWrite, observations []models.ChainEventObservation,
+	storedTransaction *models.ChainTransaction, incomingTransaction *Transaction,
+) bool {
+	var compatible map[[sha256.Size]byte]struct{}
+	for _, observation := range observations {
+		if observation.BlockHash != incomingTransaction.Block.Hash ||
+			bytes.Equal(observation.ContentHash, write.contentHash[:]) {
+			continue
+		}
+		if compatible == nil {
+			var err error
+			compatible, err = compatibleEventContentHashes(batch.BlockchainID, storedTransaction, incomingTransaction,
+				write.incoming)
+			if err != nil {
+				return false
+			}
+		}
+		if len(observation.ContentHash) != sha256.Size {
+			return false
+		}
+		if _, agrees := compatible[[sha256.Size]byte(observation.ContentHash)]; !agrees {
+			return false
+		}
+	}
+	return true
+}
+
+// The stored observation a re-observation refreshes: same identity, and a digest compatible with this one.
+func refreshedObservation(
+	batch preparedBatch, write *eventWrite, observations []models.ChainEventObservation,
+	storedTransaction *models.ChainTransaction, incomingTransaction *Transaction,
+) (uuid.UUID, error) {
+	for _, observation := range observations {
+		if observation.Source != batch.Source || observation.Provider != batch.Provider ||
+			observation.ObservationKey != write.incoming.ObservationKey {
+			continue
+		}
+		if bytes.Equal(observation.ContentHash, write.contentHash[:]) {
+			return observation.ID, nil
+		}
+		compatible, err := compatibleEventContentHashes(batch.BlockchainID, storedTransaction, incomingTransaction,
+			write.incoming)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if len(observation.ContentHash) == sha256.Size {
+			if _, agrees := compatible[[sha256.Size]byte(observation.ContentHash)]; agrees {
+				return observation.ID, nil
+			}
+		}
+		break
+	}
+	return uuid.Nil, fmt.Errorf("event observation %q changed after content fencing", write.incoming.EventKey)
 }
 
 func loadAssetSpecs(tx *gorm.DB, blockchainID uuid.UUID, revision int64, transactions []Transaction) (map[uuid.UUID]assetSpec, error) {
@@ -598,13 +989,9 @@ func loadPolicySnapshot(tx *gorm.DB, blockchainID uuid.UUID) (policySnapshot, er
 	return snapshot, nil
 }
 
-func (w *Writer) ensureTransaction(
-	tx *gorm.DB,
-	batch preparedBatch,
-	policy policySnapshot,
-	incoming *Transaction,
-	now time.Time,
-) (models.ChainTransaction, bool, *ContentConflictError, error) {
+func newTransactionRecord(
+	batch preparedBatch, policy policySnapshot, incoming *Transaction, now time.Time,
+) (models.ChainTransaction, error) {
 	position := incoming.Block.Position
 	blockHash := incoming.Block.Hash
 	metadata := datatypes.JSON(append([]byte(nil), incoming.Metadata...))
@@ -633,7 +1020,7 @@ func (w *Writer) ensureTransaction(
 	if policy.Mode == models.ConfirmationPolicyModeCount {
 		if policy.RequiredConfirmationCount == nil || *policy.RequiredConfirmationCount <= 0 ||
 			position > math.MaxInt64-*policy.RequiredConfirmationCount+1 {
-			return models.ChainTransaction{}, false, nil, fmt.Errorf("%w: invalid count confirmation snapshot", ErrInvalidBatch)
+			return models.ChainTransaction{}, fmt.Errorf("%w: invalid count confirmation snapshot", ErrInvalidBatch)
 		}
 		zero := int64(0)
 		progress := int16(0)
@@ -652,7 +1039,20 @@ func (w *Writer) ensureTransaction(
 		}
 		record.CurrentPhase = &phase
 	}
+	return record, nil
+}
 
+func (w *Writer) ensureTransaction(
+	tx *gorm.DB,
+	batch preparedBatch,
+	policy policySnapshot,
+	incoming *Transaction,
+	now time.Time,
+) (models.ChainTransaction, bool, *ContentConflictError, error) {
+	record, err := newTransactionRecord(batch, policy, incoming, now)
+	if err != nil {
+		return models.ChainTransaction{}, false, nil, err
+	}
 	create := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "blockchain_id"}, {Name: "tx_hash"}},
 		DoNothing: true,
@@ -886,25 +1286,17 @@ type eventWriteResult struct {
 	ProjectLinksCreated int
 }
 
-func (w *Writer) ensureEvent(
-	ctx context.Context,
-	tx *gorm.DB,
-	batch preparedBatch,
-	chainTransaction *models.ChainTransaction,
-	incomingTransaction *Transaction,
-	incoming *Event,
+func newEventRecord(
+	batch preparedBatch, chainTransaction *models.ChainTransaction, incomingTransaction *Transaction, incoming *Event,
 	now time.Time,
-) (eventWriteResult, *ContentConflictError, error) {
-	contentHash, err := eventContentHash(batch, incomingTransaction, incoming)
-	if err != nil {
-		return eventWriteResult{}, nil, err
-	}
+) models.ChainEvent {
 	position := incomingTransaction.Block.Position
 	blockHash := incomingTransaction.Block.Hash
-	record := models.ChainEvent{
+	transactionID := chainTransaction.ID
+	return models.ChainEvent{
 		ID:                 uuid.New(),
 		BlockchainID:       batch.BlockchainID,
-		ChainTransactionID: &chainTransaction.ID,
+		ChainTransactionID: &transactionID,
 		BlockID:            incomingTransaction.Block.ID,
 		BlockPosition:      &position,
 		BlockHash:          &blockHash,
@@ -920,6 +1312,33 @@ func (w *Writer) ensureEvent(
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
+}
+
+func newEffectRecord(batch preparedBatch, eventID uuid.UUID, effect Effect, walletID *uuid.UUID, now time.Time) models.ChainEffect {
+	return models.ChainEffect{
+		ID: uuid.New(), BlockchainID: batch.BlockchainID, EventID: eventID,
+		EffectKey: effect.EffectKey, EffectIndex: effect.EffectIndex,
+		ChainAssetID: effect.ChainAssetID, WalletID: walletID,
+		Address: effect.Address, Amount: effect.Amount, RawAmount: effect.RawAmount,
+		Kind: effect.Kind, Metadata: datatypes.JSON(append([]byte(nil), effect.Metadata...)),
+		CreatedAt: now,
+	}
+}
+
+func (w *Writer) ensureEvent(
+	ctx context.Context,
+	tx *gorm.DB,
+	batch preparedBatch,
+	chainTransaction *models.ChainTransaction,
+	incomingTransaction *Transaction,
+	incoming *Event,
+	now time.Time,
+) (eventWriteResult, *ContentConflictError, error) {
+	contentHash, err := eventContentHash(batch, incomingTransaction, incoming)
+	if err != nil {
+		return eventWriteResult{}, nil, err
+	}
+	record := newEventRecord(batch, chainTransaction, incomingTransaction, incoming, now)
 	create := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "blockchain_id"}, {Name: "event_key"}},
 		DoNothing: true,
@@ -943,14 +1362,7 @@ func (w *Writer) ensureEvent(
 				// Without this a first-seen deposit gets no visibility row and its credit is never posted.
 				owned = true
 			}
-			effectRecord := models.ChainEffect{
-				ID: uuid.New(), BlockchainID: batch.BlockchainID, EventID: record.ID,
-				EffectKey: effect.EffectKey, EffectIndex: effect.EffectIndex,
-				ChainAssetID: effect.ChainAssetID, WalletID: walletID,
-				Address: effect.Address, Amount: effect.Amount, RawAmount: effect.RawAmount,
-				Kind: effect.Kind, Metadata: datatypes.JSON(append([]byte(nil), effect.Metadata...)),
-				CreatedAt: now,
-			}
+			effectRecord := newEffectRecord(batch, record.ID, effect, walletID, now)
 			if err := tx.Omit(clause.Associations).Create(&effectRecord).Error; err != nil {
 				return eventWriteResult{}, nil, fmt.Errorf("insert chain effect %q/%q: %w", incoming.EventKey, effect.EffectKey, err)
 			}
@@ -1022,25 +1434,11 @@ func (w *Writer) reconcileEventInclusion(
 	incomingEvent *Event,
 	now time.Time,
 ) error {
-	if batch.Source != models.ChainEventSourceNode {
+	if !reanchors(batch, incumbent, incomingTransaction) {
 		return nil
 	}
-	sameCoordinates := incumbent.BlockPosition != nil && incumbent.BlockHash != nil &&
-		*incumbent.BlockPosition == incomingTransaction.Block.Position &&
-		*incumbent.BlockHash == incomingTransaction.Block.Hash
-	if !sameCoordinates && incumbent.Status != models.ChainEventStatusOrphaned {
-		return nil
-	}
-	updates := map[string]any{
-		"block_id":       incomingTransaction.Block.ID,
-		"block_position": incomingTransaction.Block.Position,
-		"block_hash":     incomingTransaction.Block.Hash,
-		"status":         batch.Status,
-		"finality":       batch.Finality,
-		"event_time":     incomingEvent.EventTime,
-		"updated_at":     now,
-	}
-	if err := tx.Model(&models.ChainEvent{}).Where("id = ?", incumbent.ID).Updates(updates).Error; err != nil {
+	if err := tx.Model(&models.ChainEvent{}).Where("id = ?", incumbent.ID).
+		Updates(reanchorUpdates(batch, incomingTransaction, incomingEvent.EventTime, now)).Error; err != nil {
 		return fmt.Errorf("re-anchor canonical event %q: %w", incumbent.EventKey, err)
 	}
 	incumbent.BlockID = incomingTransaction.Block.ID
@@ -1053,6 +1451,31 @@ func (w *Writer) reconcileEventInclusion(
 	incumbent.EventTime = incomingEvent.EventTime
 	incumbent.UpdatedAt = now
 	return nil
+}
+
+// A node batch re-anchors a stored event it sees at the same coordinates, or one a reorg orphaned.
+func reanchors(batch preparedBatch, incumbent *models.ChainEvent, incomingTransaction *Transaction) bool {
+	if batch.Source != models.ChainEventSourceNode {
+		return false
+	}
+	sameCoordinates := incumbent.BlockPosition != nil && incumbent.BlockHash != nil &&
+		*incumbent.BlockPosition == incomingTransaction.Block.Position &&
+		*incumbent.BlockHash == incomingTransaction.Block.Hash
+	return sameCoordinates || incumbent.Status == models.ChainEventStatusOrphaned
+}
+
+func reanchorUpdates(
+	batch preparedBatch, incomingTransaction *Transaction, eventTime *time.Time, now time.Time,
+) map[string]any {
+	return map[string]any{
+		"block_id":       incomingTransaction.Block.ID,
+		"block_position": incomingTransaction.Block.Position,
+		"block_hash":     incomingTransaction.Block.Hash,
+		"status":         batch.Status,
+		"finality":       batch.Finality,
+		"event_time":     eventTime,
+		"updated_at":     now,
+	}
 }
 
 // A re-inclusion re-derives what its block decided (a fee, a transfer); the orphaned event keeps its postings, retired.
@@ -1093,34 +1516,79 @@ type ownershipRow struct {
 	DepositWalletID uuid.UUID
 }
 
+type ownerKey struct {
+	address string
+	asset   uuid.UUID
+}
+
 func (w *Writer) resolveWallet(ctx context.Context, tx *gorm.DB, batch preparedBatch, effect Effect) (*ownershipRow, error) {
-	query := tx.WithContext(ctx).Table("wallets AS wallet").
-		Select("wallet.id AS wallet_id, deposit.id AS deposit_wallet_id").
-		Joins("JOIN wallet_meta AS metadata ON metadata.id = wallet.meta_id").
-		Joins("JOIN deposit_wallets AS deposit ON deposit.wallet_id = wallet.id AND deposit.blockchain_id = metadata.blockchain_id").
-		Joins("JOIN deposit_wallet_requested_assets AS requested ON requested.deposit_wallet_id = deposit.id AND requested.blockchain_id = deposit.blockchain_id").
-		Where("metadata.blockchain_id = ?", batch.BlockchainID).
-		Where("deposit.blockchain_id = ? AND deposit.status = ?", batch.BlockchainID, models.DepositWalletStatusActive).
-		Where("requested.chain_asset_id = ?", effect.ChainAssetID)
-	if batch.mode == AddressCaseInsensitive {
-		query = query.Where("lower(btrim(wallet.address)) = ? AND lower(btrim(deposit.address)) = ?", effect.Address, effect.Address)
-	} else {
-		query = query.Where("wallet.address = ? AND deposit.address = ?", effect.Address, effect.Address)
-	}
-	var rows []ownershipRow
-	if err := query.Order("wallet.id, deposit.id").Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("resolve controlled wallet for %q: %w", effect.Address, err)
-	}
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	first := rows[0]
-	for _, row := range rows[1:] {
-		if row.WalletID != first.WalletID || row.DepositWalletID != first.DepositWalletID {
-			return nil, fmt.Errorf("%w: network=%s asset=%s address=%q", ErrAmbiguousOwnership, batch.BlockchainID, effect.ChainAssetID, effect.Address)
+	owners, err := w.resolveOwners(ctx, tx, batch, []Effect{effect})
+	return owners[ownerKey{address: effect.Address, asset: effect.ChainAssetID}], err
+}
+
+// Every effect's controlling wallet, nil where none, one query per chunk of addresses.
+func (w *Writer) resolveOwners(
+	ctx context.Context, tx *gorm.DB, batch preparedBatch, effects []Effect,
+) (map[ownerKey]*ownershipRow, error) {
+	var addresses []string
+	var assets []uuid.UUID
+	seenAddresses, seenAssets := make(map[string]bool), make(map[uuid.UUID]bool)
+	for _, effect := range effects {
+		if !seenAddresses[effect.Address] {
+			seenAddresses[effect.Address] = true
+			addresses = append(addresses, effect.Address)
+		}
+		if !seenAssets[effect.ChainAssetID] {
+			seenAssets[effect.ChainAssetID] = true
+			assets = append(assets, effect.ChainAssetID)
 		}
 	}
-	return &first, nil
+	address, sameDeposit := "wallet.address", "deposit.address = wallet.address"
+	if batch.mode == AddressCaseInsensitive {
+		address, sameDeposit = "lower(btrim(wallet.address))", "lower(btrim(deposit.address)) = lower(btrim(wallet.address))"
+	}
+	found := make(map[ownerKey][]ownershipRow)
+	for chunk := range slices.Chunk(addresses, insertChunk) {
+		var rows []struct {
+			Address         string
+			ChainAssetID    uuid.UUID
+			WalletID        uuid.UUID
+			DepositWalletID uuid.UUID
+		}
+		if err := tx.WithContext(ctx).Table("wallets AS wallet").
+			Select(address+" AS address, requested.chain_asset_id, wallet.id AS wallet_id, deposit.id AS deposit_wallet_id").
+			Joins("JOIN wallet_meta AS metadata ON metadata.id = wallet.meta_id").
+			Joins("JOIN deposit_wallets AS deposit ON deposit.wallet_id = wallet.id AND deposit.blockchain_id = metadata.blockchain_id").
+			Joins("JOIN deposit_wallet_requested_assets AS requested ON requested.deposit_wallet_id = deposit.id AND requested.blockchain_id = deposit.blockchain_id").
+			Where("metadata.blockchain_id = ?", batch.BlockchainID).
+			Where("deposit.blockchain_id = ? AND deposit.status = ?", batch.BlockchainID, models.DepositWalletStatusActive).
+			Where("requested.chain_asset_id IN ?", assets).
+			Where(address+" IN ? AND "+sameDeposit, chunk).
+			Order("wallet.id, deposit.id").Scan(&rows).Error; err != nil {
+			return nil, fmt.Errorf("resolve controlled wallets: %w", err)
+		}
+		for _, row := range rows {
+			key := ownerKey{address: row.Address, asset: row.ChainAssetID}
+			found[key] = append(found[key], ownershipRow{WalletID: row.WalletID, DepositWalletID: row.DepositWalletID})
+		}
+	}
+	// Only the pairs an effect names: the query also returns other assets requested at these addresses.
+	owners := make(map[ownerKey]*ownershipRow)
+	for _, effect := range effects {
+		key := ownerKey{address: effect.Address, asset: effect.ChainAssetID}
+		rows := found[key]
+		if _, done := owners[key]; done || len(rows) == 0 {
+			continue
+		}
+		first := rows[0]
+		for _, row := range rows[1:] {
+			if row != first {
+				return nil, fmt.Errorf("%w: network=%s asset=%s address=%q", ErrAmbiguousOwnership, batch.BlockchainID, key.asset, key.address)
+			}
+		}
+		owners[key] = &first
+	}
+	return owners, nil
 }
 
 func (w *Writer) reconcileWalletOwnership(
@@ -1134,13 +1602,28 @@ func (w *Writer) reconcileWalletOwnership(
 	if err := tx.Where("event_id = ?", event.ID).Order("effect_index, effect_key").Find(&stored).Error; err != nil {
 		return 0, false, fmt.Errorf("load event effects for ownership: %w", err)
 	}
+	attach := make(map[uuid.UUID][]uuid.UUID)
+	walletCount, owned, err := reconcileOwners(stored, incoming, func(effect Effect) (*ownershipRow, error) {
+		return w.resolveWallet(ctx, tx, batch, effect)
+	}, attach)
+	if err != nil {
+		return 0, false, err
+	}
+	return walletCount, owned, attachWallets(tx, attach)
+}
+
+// Checks each stored effect against its owner now and adds the unnamed ones an owner claims to attach, by wallet.
+func reconcileOwners(
+	stored []models.ChainEffect, incoming *Event, owner func(Effect) (*ownershipRow, error),
+	attach map[uuid.UUID][]uuid.UUID,
+) (int, bool, error) {
 	if len(stored) != len(incoming.Effects) {
 		return 0, false, errors.New("canonical effect count changed after content comparison")
 	}
 	walletCount := 0
 	owned := false
 	for index, effect := range incoming.Effects {
-		ownership, err := w.resolveWallet(ctx, tx, batch, effect)
+		ownership, err := owner(effect)
 		if err != nil {
 			return 0, false, err
 		}
@@ -1150,21 +1633,29 @@ func (w *Writer) reconcileWalletOwnership(
 			}
 			continue
 		}
-		walletID := &ownership.WalletID
 		owned = true
 		walletCount++
 		if stored[index].WalletID == nil {
-			if err := tx.Model(&models.ChainEffect{}).Where("id = ? AND wallet_id IS NULL", stored[index].ID).
-				Update("wallet_id", *walletID).Error; err != nil {
-				return 0, false, fmt.Errorf("attach controlled wallet to event %q effect %q: %w", incoming.EventKey, effect.EffectKey, err)
-			}
+			attach[ownership.WalletID] = append(attach[ownership.WalletID], stored[index].ID)
 			continue
 		}
-		if *stored[index].WalletID != *walletID {
+		if *stored[index].WalletID != ownership.WalletID {
 			return 0, false, fmt.Errorf("controlled wallet attribution changed for event %q effect %q", incoming.EventKey, effect.EffectKey)
 		}
 	}
 	return walletCount, owned, nil
+}
+
+func attachWallets(tx *gorm.DB, attach map[uuid.UUID][]uuid.UUID) error {
+	for walletID, ids := range attach {
+		for chunk := range slices.Chunk(ids, insertChunk) {
+			if err := tx.Model(&models.ChainEffect{}).Where("id IN ? AND wallet_id IS NULL", chunk).
+				Update("wallet_id", walletID).Error; err != nil {
+				return fmt.Errorf("attach controlled wallet %s to stored effects: %w", walletID, err)
+			}
+		}
+	}
+	return nil
 }
 
 func ensureProjectVisibility(
@@ -1192,6 +1683,28 @@ func ensureProjectVisibility(
 	return int(result.RowsAffected), nil
 }
 
+var observationIdentity = clause.OnConflict{
+	Columns: []clause.Column{
+		{Name: "blockchain_id"}, {Name: "chain_event_id"}, {Name: "source"},
+		{Name: "provider"}, {Name: "observation_key"},
+	},
+	DoNothing: true,
+}
+
+func newObservationRecord(
+	batch preparedBatch, event *models.ChainEvent, incomingTransaction *Transaction, incoming *Event,
+	contentHash [sha256.Size]byte,
+) models.ChainEventObservation {
+	return models.ChainEventObservation{
+		ID: uuid.New(), BlockchainID: batch.BlockchainID, ChainEventID: event.ID,
+		Source: batch.Source, Provider: batch.Provider, ObservationKey: incoming.ObservationKey,
+		BlockPosition: incomingTransaction.Block.Position, BlockHash: incomingTransaction.Block.Hash,
+		ContentHash:     append([]byte(nil), contentHash[:]...),
+		Metadata:        datatypes.JSON(append([]byte(nil), batch.ObservationMeta...)),
+		FirstObservedAt: batch.ObservedAt, LastObservedAt: batch.ObservedAt,
+	}
+}
+
 func insertObservation(
 	tx *gorm.DB,
 	batch preparedBatch,
@@ -1201,21 +1714,8 @@ func insertObservation(
 	incoming *Event,
 	contentHash [sha256.Size]byte,
 ) (bool, error) {
-	record := models.ChainEventObservation{
-		ID: uuid.New(), BlockchainID: batch.BlockchainID, ChainEventID: event.ID,
-		Source: batch.Source, Provider: batch.Provider, ObservationKey: incoming.ObservationKey,
-		BlockPosition: incomingTransaction.Block.Position, BlockHash: incomingTransaction.Block.Hash,
-		ContentHash:     append([]byte(nil), contentHash[:]...),
-		Metadata:        datatypes.JSON(append([]byte(nil), batch.ObservationMeta...)),
-		FirstObservedAt: batch.ObservedAt, LastObservedAt: batch.ObservedAt,
-	}
-	create := tx.Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "blockchain_id"}, {Name: "chain_event_id"}, {Name: "source"},
-			{Name: "provider"}, {Name: "observation_key"},
-		},
-		DoNothing: true,
-	}).Omit(clause.Associations).Create(&record)
+	record := newObservationRecord(batch, event, incomingTransaction, incoming, contentHash)
+	create := tx.Clauses(observationIdentity).Omit(clause.Associations).Create(&record)
 	if create.Error != nil {
 		return false, fmt.Errorf("insert event observation %q: %w", incoming.EventKey, create.Error)
 	}
