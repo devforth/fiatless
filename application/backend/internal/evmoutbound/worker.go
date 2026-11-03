@@ -20,6 +20,7 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
@@ -619,23 +620,51 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 
 // A token whose transfer reverts fails by name at once; its retries would revert alike and spend every attempt.
 func (w *Worker) failRefusedToken(ctx, cleanupContext context.Context, network Network, execution *Execution) error {
-	treasury := common.HexToAddress(execution.MainAddress)
-	contract, err := canonicalContract(*execution.AssetContract)
+	call, err := outboundCall(execution, common.HexToAddress(execution.MainAddress))
 	if err != nil {
 		return w.requeue(cleanupContext, execution.Lease, "rpc_estimate_refused")
 	}
-	// The treasury's transfer to itself tells its own refusal (a blacklist, a pause) from the destination's or the amount's.
 	probeContext, cancel := context.WithTimeout(ctx, w.observationTimeout)
-	_, probe := network.Node.EstimateGas(probeContext, ethereum.CallMsg{
-		From: treasury, To: &contract, Value: new(big.Int), Data: erc20TransferData(treasury, big.NewInt(1)),
-	})
-	cancel()
-	if probe != nil && !IsTokenRefusal(probe) {
-		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
+	defer cancel()
+	wait, probe := refusalAtHead(probeContext, network.Node, call, execution.AmountAtomic)
+	if wait != "" {
+		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, wait)
 	}
 	code, message, err := treasurycustody.TokenRefusal(cleanupContext, w.store.db, execution.BlockchainID,
 		execution.ChainAssetID, probe != nil)
 	return errors.Join(err, w.store.FailPreBroadcast(cleanupContext, execution.Lease, code, message))
+}
+
+// Asked again at one canonical head, so a spend or a refill since the estimate never reads as the token's refusal: the
+// code the payout waits on, or none and the treasury's own transfer's answer.
+func refusalAtHead(ctx context.Context, node NodeRPC, call ethereum.CallMsg, amountAtomic string) (string, error) {
+	head, err := node.HeaderByNumber(ctx, nil)
+	if err != nil || head == nil {
+		return "rpc_estimate_failed", nil
+	}
+	transfer := func(data []byte) error {
+		var answer hexutil.Bytes
+		return node.CallContext(ctx, &answer, "eth_call", map[string]any{
+			"from": call.From, "to": call.To, "input": hexutil.Bytes(data),
+		}, gethrpc.BlockNumberOrHashWithHash(head.Hash(), true))
+	}
+	held, err := node.ERC20BalanceAtCanonicalHash(ctx, call.From, *call.To, head.Hash())
+	amount, _ := new(big.Int).SetString(amountAtomic, 10)
+	switch {
+	case err != nil || held == nil:
+		return "rpc_estimate_failed", nil
+	// The gate read the confirmed block: a treasury short at the head waits as the gate would.
+	case held.Cmp(amount) < 0:
+		return treasuryHeldBackCode, nil
+	case !IsTokenRefusal(transfer(call.Data)):
+		return "rpc_estimate_failed", nil
+	}
+	// The treasury's transfer to itself tells its own refusal (a blacklist, a pause) from the destination's or the amount's.
+	probe := transfer(erc20TransferData(call.From, big.NewInt(1)))
+	if probe != nil && !IsTokenRefusal(probe) {
+		return "rpc_estimate_failed", nil
+	}
+	return "", probe
 }
 
 // A revert (code 3), or an assert: Ethereum USDT's SafeMath fails on INVALID, which geth answers "invalid opcode:

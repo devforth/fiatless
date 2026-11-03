@@ -116,9 +116,9 @@ func TestAPayoutOfATokenThatRefusesTheTreasuryFailsUnsignedAndPayableReadsZero(t
 		"failed/"+treasurycustody.TokenRefusesTreasury+"/1/0/0/withdrawal.failed" {
 		t.Fatalf("the payout is %s, want failed by the token's refusal on its first attempt, nothing signed or held", got)
 	}
-	if node.sent != 0 || node.simulations != 2 {
-		t.Fatalf("sent %d and simulated %d times, want no send after the transfer and the treasury's own refused",
-			node.sent, node.simulations)
+	if node.sent != 0 || node.simulations != 3 {
+		t.Fatalf("sent %d and simulated %d times, want no send after the transfer, refused twice, and the "+
+			"treasury's own refused", node.sent, node.simulations)
 	}
 	if got := f.payable(t, token.assetID); got != "0" {
 		t.Fatalf("payable = %s while the token refuses the treasury, want 0", got)
@@ -190,26 +190,122 @@ func TestATRC20PayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAnAtte
 	}
 }
 
-// The head balance read after a refused transfer goes unanswered: back-pressure, refunded like the simulation's.
+// The head balance read after a refused transfer, or after the treasury's own refused one, goes unanswered:
+// back-pressure, refunded like the simulation's, and nothing blames the treasury.
 func TestAnUnansweredHeadBalanceAfterARefusedTransferSpendsNoAttempt(t *testing.T) {
+	unavailable := errors.New("rpc error: code = Unavailable desc = connection refused")
+	for name, own := range map[string]bool{"the transfer": false, "the treasury's own transfer": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			token, destination := f.refusalFixture(t)
+			node := &treasuryNode{trx: plentySun, tokens: plentySun}
+			node.simulate = func(recipient string) error {
+				// The read straight after this answer goes unanswered.
+				if own == (recipient != destination) {
+					node.tokenErr = unavailable
+				}
+				if recipient == destination || own {
+					return tokenRevert
+				}
+				return nil
+			}
+			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+				if err := worker.ProcessNext(context.Background()); !errors.Is(err, unavailable) {
+					t.Fatalf("the cycle = %v, want the unanswered read reported", err)
+				}
+			})
+			if got := f.text(t, payoutRow, token.withdrawalID); got != "queued/0/-/rpc_estimate_failed/0" {
+				t.Fatalf("after the unanswered read the payout is %s, want queued/0/-/rpc_estimate_failed/0", got)
+			}
+			if got := f.payable(t, token.assetID); got != "500" {
+				t.Fatalf("payable = %s after the unanswered read, want the custody's 500", got)
+			}
+		})
+	}
+}
+
+// The treasury is short at the payout's simulation, then refilled while its own transfer is simulated (a sweep
+// landing), or drained so that its own transfer is refused too. The balance is read straight after the refusal, so the
+// payout waits refunded, blaming neither the destination nor the treasury.
+func TestATRC20PayoutShortAtItsSimulationWaitsWhateverTheTreasurysOwnTransferAnswers(t *testing.T) {
+	for name, left := range map[string]int64{"refilled at its own transfer": tokenPayoutAtomic - 1, "drained": 0} {
+		t.Run(name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			token, destination := f.refusalFixture(t)
+			node := &treasuryNode{trx: plentySun, tokens: plentySun}
+			node.simulate = func(recipient string) error {
+				if recipient == destination {
+					node.tokens = left
+					return tokenRevert
+				}
+				if node.tokens < 1 {
+					return tokenRevert
+				}
+				node.tokens = plentySun
+				return nil
+			}
+			f.runShipped(t, node, 1)
+			if got, want := f.text(t, payoutRow, token.withdrawalID),
+				"queued/0/-/"+treasuryHeldBackCode+"/0"; got != want || node.sent != 0 {
+				t.Fatalf("the payout short at its simulation is %s after %d sends, want %s after none",
+					got, node.sent, want)
+			}
+			if got := f.payable(t, token.assetID); got != "500" {
+				t.Fatalf("payable = %s, want the custody's 500: nothing refused the treasury", got)
+			}
+		})
+	}
+}
+
+// The token refuses this destination, and a spend drains the treasury after its balance was read whole: its own
+// transfer is refused for the balance, not by the token, so the payout waits refunded and nothing blames the treasury.
+func TestATreasuryDrainedBeforeItsOwnTransferIsNotBlamedForTheTokensRefusal(t *testing.T) {
 	f := newAdoptionFixture(t)
 	token, destination := f.refusalFixture(t)
-	unavailable := errors.New("rpc error: code = Unavailable desc = connection refused")
+	asked := 0
+	node := &treasuryNode{trx: plentySun, tokens: tokenPayoutAtomic}
+	node.simulate = func(recipient string) error {
+		if recipient != destination {
+			if node.tokens < 1 {
+				return tokenRevert
+			}
+			return nil
+		}
+		if asked++; asked == 2 {
+			node.tokens = 0
+		}
+		return tokenRevert
+	}
+	f.runShipped(t, node, 1)
+	if got, want := f.text(t, payoutRow, token.withdrawalID),
+		"queued/0/-/"+treasuryHeldBackCode+"/0"; got != want || node.sent != 0 || node.simulations != 3 {
+		t.Fatalf("the payout whose treasury drained before its own transfer is %s after %d sends and %d simulations, "+
+			"want %s after none and the treasury's own transfer asked", got, node.sent, node.simulations, want)
+	}
+	if got := f.payable(t, token.assetID); got != "500" {
+		t.Fatalf("payable = %s, want the custody's 500: the token never refused the treasury", got)
+	}
+}
+
+// The payout's simulation is refused on a treasury short at its head, and a refill lands before the balance is read:
+// the balance holds the amount and the transfer, asked again, passes, so the payout pays on its first attempt.
+func TestATRC20PayoutRefusedOnlyBeforeARefillPays(t *testing.T) {
+	f := newAdoptionFixture(t)
+	token, destination := f.refusalFixture(t)
+	refused := false
 	node := &treasuryNode{trx: plentySun, tokens: plentySun}
 	node.simulate = func(recipient string) error {
-		if recipient == destination {
+		if recipient == destination && !refused {
+			refused = true
 			return tokenRevert
 		}
-		node.tokenErr = unavailable
 		return nil
 	}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		if err := worker.ProcessNext(context.Background()); !errors.Is(err, unavailable) {
-			t.Fatalf("the cycle = %v, want the unanswered read reported", err)
-		}
-	})
-	if got := f.text(t, payoutRow, token.withdrawalID); got != "queued/0/-/rpc_estimate_failed/0" {
-		t.Fatalf("after the unanswered read the payout is %s, want queued/0/-/rpc_estimate_failed/0", got)
+	f.runShipped(t, node, 1)
+	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+		token.withdrawalID); got != "broadcast/1" || node.sent != 1 || node.simulations != 2 {
+		t.Fatalf("the payout refused only before the refill is %s after %d sends and %d simulations, want "+
+			"broadcast/1 after 1 send and the transfer simulated twice", got, node.sent, node.simulations)
 	}
 }
 
@@ -224,6 +320,18 @@ func TestAnUnansweredTransferSimulationSpendsNoAttempt(t *testing.T) {
 			}
 			return unavailable
 		},
+		"the transfer asked again": func() func(string, string) error {
+			asked := 0
+			return func(recipient, destination string) error {
+				if recipient != destination {
+					return nil
+				}
+				if asked++; asked == 1 {
+					return tokenRevert
+				}
+				return unavailable
+			}
+		}(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAdoptionFixture(t)

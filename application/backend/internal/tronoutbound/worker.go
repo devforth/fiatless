@@ -187,7 +187,25 @@ func (w *Worker) simulateTokenTransfer(ctx context.Context, execution Execution)
 	if !ok || err != nil {
 		return false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
+	// The gate's reading can predate a spend: a treasury short of the amount at the head waits as the gate would.
+	short := func() (bool, error) {
+		held, err := w.node.TRC20BalanceAtHead(ctx, *execution.ContractAddress, execution.SourceAddress)
+		if err != nil || held == nil {
+			return true, errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+		}
+		if held.Cmp(amount) < 0 {
+			return true, w.deferClaim(ctx, execution.Lease, treasuryHeldBackCode)
+		}
+		return false, nil
+	}
 	refused := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
+	if errors.Is(refused, ErrTransferRefused) {
+		if waits, err := short(); waits {
+			return false, err
+		}
+		// Asked again past the whole balance: a refill since the first answer pays, a second refusal is the token's.
+		refused = w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
+	}
 	if refused == nil {
 		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
 			execution.Lease.ChainAssetID, false); err != nil {
@@ -207,14 +225,10 @@ func (w *Worker) simulateTokenTransfer(ctx context.Context, execution Execution)
 	if probe != nil && !errors.Is(probe, ErrTransferRefused) {
 		return false, errors.Join(probe, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
 	}
-	if probe == nil {
-		// The gate's reading can predate a spend: a treasury short of the amount at the head waits as the gate would.
-		held, err := w.node.TRC20BalanceAtHead(ctx, *execution.ContractAddress, execution.SourceAddress)
-		if err != nil || held == nil {
-			return false, errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
-		}
-		if held.Cmp(amount) < 0 {
-			return false, w.deferClaim(ctx, execution.Lease, treasuryHeldBackCode)
+	// A spend since the balance was read refuses the treasury's own transfer too: blamed only on a whole balance.
+	if probe != nil {
+		if waits, err := short(); waits {
+			return false, err
 		}
 	}
 	code, message, err := treasurycustody.TokenRefusal(ctx, w.store.db, execution.Lease.BlockchainID,

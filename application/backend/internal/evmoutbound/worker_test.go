@@ -36,8 +36,14 @@ type fakeOutboundNode struct {
 	// The treasury; nil funds every fixture payout.
 	native, tokens      *big.Int
 	nativeErr, tokenErr error
-	balanceReads        []balanceRead
-	estimateErr         error
+	// Its token balance at the head header's block; nil reads tokens.
+	headTokens   *big.Int
+	headTokenErr error
+	balanceReads []balanceRead
+	callBlocks   []common.Hash
+	// How the node answers every eth_call transfer; nil answers as its estimate would.
+	callErr     error
+	estimateErr error
 	// How the node answers one estimate; nil, or a nil answer, estimates as below.
 	refuse func(call ethereum.CallMsg) error
 	// The treasury nonce eth_getTransactionCount reports at the block it names; noncesAt overrides it per block.
@@ -50,9 +56,28 @@ type fakeOutboundNode struct {
 	noHeader  bool
 }
 
-func (n *fakeOutboundNode) CallContext(_ context.Context, result any, method string, args ...any) error {
+func (n *fakeOutboundNode) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	if method == "eth_call" && len(args) == 2 {
+		// A token transfer at a canonical block, answered as its estimate is.
+		call, isCall := args[0].(map[string]any)
+		selector, isSelector := args[1].(gethrpc.BlockNumberOrHash)
+		from, _ := call["from"].(common.Address)
+		to, _ := call["to"].(*common.Address)
+		input, _ := call["input"].(hexutil.Bytes)
+		if !isCall || !isSelector || selector.BlockHash == nil || !selector.RequireCanonical || to == nil {
+			return errors.New("fake outbound node answers eth_call only for a transfer at a canonical block hash")
+		}
+		n.callBlocks = append(n.callBlocks, *selector.BlockHash)
+		transfer := ethereum.CallMsg{From: from, To: to, Value: new(big.Int), Data: input}
+		if n.callErr != nil {
+			n.calls = append(n.calls, transfer)
+			return n.callErr
+		}
+		_, err := n.EstimateGas(ctx, transfer)
+		return err
+	}
 	if method != "eth_getTransactionCount" || len(args) != 2 {
-		return errors.New("fake outbound node answers only eth_getTransactionCount")
+		return errors.New("fake outbound node answers only eth_getTransactionCount and eth_call")
 	}
 	selector, ok := args[1].(gethrpc.BlockNumberOrHash)
 	if !ok {
@@ -93,6 +118,10 @@ func (n *fakeOutboundNode) ERC20BalanceAtCanonicalHash(
 	_ context.Context, account, contract common.Address, block common.Hash,
 ) (*big.Int, error) {
 	n.balanceReads = append(n.balanceReads, balanceRead{account: account, contract: contract, block: block})
+	if head, _ := n.HeaderByNumber(context.Background(), nil); head != nil && block == head.Hash() &&
+		(n.headTokens != nil || n.headTokenErr != nil) {
+		return n.headTokens, n.headTokenErr
+	}
 	if n.tokens == nil {
 		return fundedTreasury, n.tokenErr
 	}

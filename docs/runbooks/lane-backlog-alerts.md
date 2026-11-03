@@ -738,15 +738,23 @@ Withdrawals are accepted but not claimed. Customer-visible.
    USDC's blacklist or pause makes it, or asserts, as Ethereum USDT's SafeMath
    does on a balance it cannot pay (geth answers `invalid opcode: INVALID`,
    reth and today's public providers `EVM error: InvalidFEOpcode`), fails on its
-   first attempt, unsigned and burning no fee. The lane then tries the
-   treasury's transfer to itself: if
-   that is refused too, the issuer froze the treasury or paused the token, the
+   first attempt, unsigned and burning no fee, once the lane has asked again.
+   It reads the treasury's token balance at the head (on EVM at one canonical
+   block, which answers every question after it): short of the amount (a spend
+   that came after the lane's reading), the payout waits as one the treasury
+   cannot fund (`treasury_funds_insufficient`), spending no attempt, and an
+   unanswered read waits as `rpc_estimate_failed`. A treasury its issuer froze
+   and emptied reads short too: check the token's blacklist before funding it,
+   since USDT takes a transfer into an address it froze. With the amount there, the
+   transfer is asked again: passing now (a refill landed in between), a Tron
+   payout pays and an EVM payout waits one retry as `rpc_estimate_failed`.
+   Refused again, the lane tries the treasury's transfer to itself: if
+   that is refused too (on Tron only while the balance, read once more, still
+   holds the amount; short, the payout waits as above), the issuer froze the
+   treasury or paused the token, the
    payout fails as `token_refuses_the_treasury`, and "Ready to pay out" reads 0
-   for that token (a row in `treasury_transfer_refusals`). If it passes, a
-   Tron payout reads the treasury's token balance at the head: short of the
-   amount (a spend that came after the lane's reading), it waits as one the
-   treasury cannot fund (`treasury_funds_insufficient`), spending no attempt.
-   Otherwise the token refused this destination or amount, the payout fails as
+   for that token (a row in `treasury_transfer_refusals`). Otherwise the token
+   refused this destination or amount, the payout fails as
    `token_refuses_the_transfer`, and payable is unchanged. Settle it with the
    issuer, then send a new payout: the first one that simulates cleanly clears
    the row (on EVM only a refusal recorded before that payout was claimed; a
