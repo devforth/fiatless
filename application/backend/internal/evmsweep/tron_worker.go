@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"fiatless/internal/models"
 
@@ -26,6 +27,8 @@ type TronSweepWorker struct {
 	observation TronObservationNetwork
 	planning    TronPlanningNetwork
 	broadcaster TronSweepBroadcaster
+	// Tokens whose treasury probe went unanswered, warned once until it answers.
+	unansweredProbes *sync.Map
 }
 
 func NewTronSweepWorker(
@@ -52,7 +55,7 @@ func NewTronSweepWorker(
 		return nil, ErrInvalidSweepWorker
 	}
 	worker := &TronSweepWorker{
-		observation: observation, planning: planning, broadcaster: broadcaster,
+		observation: observation, planning: planning, broadcaster: broadcaster, unansweredProbes: new(sync.Map),
 	}
 	inner, err := newChainSweepWorker(
 		store, executions, TronProfile, observation.blockchainID, worker, config,

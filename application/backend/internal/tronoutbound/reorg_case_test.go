@@ -8,6 +8,7 @@ import (
 
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/ops"
+	"fiatless/internal/outbound"
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 
@@ -302,6 +303,18 @@ func TestTheReorgCaseDoorLeavesWhatOnlyAReappearanceEnds(t *testing.T) {
 			f := newAdoptionFixture(t)
 			tc.reorg(t, f, f.signAccepted(t, time.Hour))
 			_, err := f.supersede(t, f.reorgCaseRequest(t, f.withdrawalID))
+			if tc.name == "a settled payout" {
+				// Its window is open, so the door says to wait for the proof; the schema refuses the case itself.
+				if !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
+					t.Fatalf("the door = %v, want ErrReorgedPayoutMayLand", err)
+				}
+				err = f.db.Transaction(func(tx *gorm.DB) error {
+					_, err := outbound.SupersedeReorgCase(tx, f.withdrawalID, outbound.Supersession{
+						ActorType: "admin_user", Actor: "owner@example.test", Code: ops.ReorgCaseClosedCode, Reason: "x",
+					})
+					return err
+				})
+			}
 			testutil.RequireRefusal(t, err, "23514", tc.refusal, "end "+tc.name+"'s reorg case")
 			if got := f.reorgCase(t); got != "open frozen=1" {
 				t.Fatalf("a refused door left the case %q", got)

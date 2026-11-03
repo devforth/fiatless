@@ -119,11 +119,11 @@ func (w *chainSweepWorker) PlanNext(ctx context.Context) error {
 }
 
 func (w *chainSweepWorker) nextReservableItem(
-	ctx context.Context,
+	ctx context.Context, waiting []uuid.UUID,
 ) (sweepReservationCandidate, bool, error) {
 	return nextReservableSweepItem(
 		ctx, w.store.db, w.networkIDs, w.lane.Namespace(), w.lane.Standards(),
-		w.nodeTimeout,
+		w.nodeTimeout, waiting,
 	)
 }
 
@@ -134,10 +134,15 @@ func (w *chainSweepWorker) reservationToken(itemID uuid.UUID) uuid.UUID {
 
 // Observe, plan and hold in one tick: the three share one freshness window.
 func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
+	return w.reserveNext(ctx, nil)
+}
+
+// waiting: the tokens this pass leaves out, uncharged (on Tron, every one its probe did not accept).
+func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	candidate, found, err := w.nextReservableItem(ctx)
+	candidate, found, err := w.nextReservableItem(ctx, waiting)
 	if err != nil || !found {
 		return err
 	}

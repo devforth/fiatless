@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	core_tronpb "fiatless/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Tron mainnet's answers to the treasury probe, USDT's transfer of nothing from a holder to itself.
@@ -244,13 +246,16 @@ func TestTheTreasuryHoldRunsAsTheRoleItActuallyHas(t *testing.T) {
 	}
 }
 
-// A probe the node does not answer says nothing about the token: the wallet is planned as before.
+// A probe the node does not answer says nothing about the token, and USDT checks the sender alone, so the plan's own
+// simulation would pass a frozen treasury: the wallet waits, uncharged and with nothing held, named once, and once a
+// probe answers, the wait's end is named and the wallet planned.
 func TestATronTreasuryProbeTheNodeDoesNotAnswerHoldsNothing(t *testing.T) {
 	f := newTronTRC20SweepFixture(t)
 	node := probeTronTreasury(t, f, f.worker)
 	node.fault = &TronSweepRPCError{cause: errors.New("dial tcp: connection refused")}
 	item := planTronTokenItem(t, f)
-	for pass := 0; pass < 3 && readChargedItem(t, f.consolidationCore, item).Status == "queued"; pass++ {
+	logs := captureWorkerLog(t)
+	for pass := range 3 {
 		if err := f.worker.ReserveNext(context.Background()); err != nil {
 			t.Fatalf("pass %d: %v", pass, err)
 		}
@@ -258,10 +263,118 @@ func TestATronTreasuryProbeTheNodeDoesNotAnswerHoldsNothing(t *testing.T) {
 	if node.probes[trc20SweepFixtureContract] == 0 {
 		t.Fatal("the treasury was never probed, so this proves nothing")
 	}
-	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "reserved" ||
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 ||
 		heldAsset(t, f.consolidationCore, f.tokenAsset) {
-		t.Fatalf("an unanswered probe left the item %+v, want it planned and nothing held", got)
+		t.Fatalf("an unanswered probe left the item %+v, want it waiting, uncharged, and nothing held", got)
 	}
+	const waits = "the token's treasury probe at the head went unanswered"
+	if logged := logs.String(); strings.Count(logged, waits) != 1 || !strings.Contains(logged, "DepositsNotSwept") ||
+		strings.Contains(logged, "connection refused") {
+		t.Fatalf("logged %s; want the wait named once with its next step and no node text", logged)
+	}
+	node.fault = nil
+	if err := f.worker.ReserveNext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "reserved" ||
+		heldAsset(t, f.consolidationCore, f.tokenAsset) ||
+		!strings.Contains(logs.String(), "the token's treasury probe at the head answers again") {
+		t.Fatalf("answered, the item is %+v, logging %s; want it planned and the wait's end named", got, logs.String())
+	}
+}
+
+// A pass probes the tokens queued when it reads its targets. One queued after that, as while it probes the others,
+// sits the pass out unprobed and uncharged; the next pass asks, finds the freeze and holds it.
+func TestATronTokenQueuedDuringThePassWaitsForTheNextPassToAsk(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	node := probeTronTreasury(t, f, f.worker)
+	node.refuse(t, trc20SweepFixtureContract)
+	ctx := context.Background()
+	var item uuid.UUID
+	read := false
+	if err := f.db.Callback().Row().After("gorm:row").Register("test:queue-during-the-pass", func(tx *gorm.DB) {
+		if !read && strings.Contains(tx.Statement.SQL.String(), "SELECT refusal.refused_at FROM treasury_transfer_refusals") {
+			read = true
+			item = planTronTokenOnly(t, f)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.worker.ReserveNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if item == uuid.Nil {
+		t.Fatal("the token was never queued during the pass, so this proves nothing")
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 ||
+		node.probes[trc20SweepFixtureContract] != 0 {
+		t.Fatalf("queued during the pass, the token's item is %+v after %d probes; want it waiting, unprobed and "+
+			"uncharged", got, node.probes[trc20SweepFixtureContract])
+	}
+	if err := f.worker.ReserveNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" ||
+		!heldAsset(t, f.consolidationCore, f.tokenAsset) || node.probes[trc20SweepFixtureContract] == 0 {
+		t.Fatalf("the next pass left the item %+v, the token held=%t; want it asked, found frozen and held", got,
+			heldAsset(t, f.consolidationCore, f.tokenAsset))
+	}
+}
+
+// A payout lane lifts the row while the pass's probe is in flight (the payout lanes lift unconditionally): the pass saw
+// the treasury refusing, so the token still sits it out.
+func TestATronPassThatSawTheTreasuryRefusingHoldsTheTokenThoughItsRowIsLifted(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	node := probeTronTreasury(t, f, f.worker)
+	node.refuse(t, trc20SweepFixtureContract)
+	item := planTronTokenItem(t, f)
+	ctx := context.Background()
+	if err := f.worker.ReserveNext(ctx); err != nil || !heldAsset(t, f.consolidationCore, f.tokenAsset) {
+		t.Fatalf("the first pass did not hold the refusing token: %v", err)
+	}
+	node.during = func(owner string) {
+		if owner == f.treasury.Address() {
+			node.during = nil
+			if err := treasurycustody.RecordTransferRefusal(ctx, f.db, f.blockchainID, f.tokenAsset, false); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := f.worker.ReserveNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if node.during != nil || heldAsset(t, f.consolidationCore, f.tokenAsset) {
+		t.Fatal("the row was not lifted during the probe, so this proves nothing")
+	}
+	if got := readChargedItem(t, f.consolidationCore, item); got.Status != "queued" || got.AttemptCount != 0 ||
+		plannedLegs(t, f.consolidationCore, item) != 0 {
+		t.Fatalf("the wallet is %+v after a pass that saw the treasury refusing, want queued and unplanned", got)
+	}
+}
+
+// Opens both Tron sessions and plans the token's alone: the native one stays claimed, so its wallet is no candidate.
+func planTronTokenOnly(t *testing.T, f *tronTRC20SweepFixture) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	if err := f.worker.QueueSessions(ctx); err != nil {
+		t.Fatalf("queue the Tron sessions: %v", err)
+	}
+	for range 2 {
+		lease, err := f.store.ClaimPlanningForNetworks(ctx, "tron-planner", time.Minute, []uuid.UUID{f.blockchainID})
+		if err != nil || lease == nil {
+			t.Fatalf("claim planning: lease=%v err=%v", lease, err)
+		}
+		if lease.ChainAssetID != f.tokenAsset {
+			continue
+		}
+		if _, err := f.store.AdvancePlanningPage(ctx, *lease, 50); err != nil {
+			t.Fatalf("plan the token: %v", err)
+		}
+		return uuid.MustParse(f.text(t, `SELECT id::text FROM evm_sweep_items WHERE blockchain_id = ? AND chain_asset_id = ?`,
+			f.blockchainID, f.tokenAsset))
+	}
+	t.Fatal("the token's session was never claimed")
+	return uuid.Nil
 }
 
 // A row a payout lane keeps for a native asset (Solana's, XRPL's or Bitcoin's dry run) holds no sweep: the hold is a

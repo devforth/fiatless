@@ -35,7 +35,7 @@ func TestTronWorkerQueriesParseAgainstTheLiveSchema(t *testing.T) {
 	// The shared chainSweepWorker methods reach Namespace/Standards through lane.
 	worker.lane = worker
 
-	candidate, found, err := worker.nextReservableItem(t.Context())
+	candidate, found, err := worker.nextReservableItem(t.Context(), nil)
 	if err != nil {
 		t.Fatalf("the reservable-item query does not run: %v", err)
 	}

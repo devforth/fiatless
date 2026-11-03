@@ -161,6 +161,7 @@ func nextReservableSweepItem(
 	namespace string,
 	standards []models.AssetStandard,
 	retryDelay time.Duration,
+	waiting []uuid.UUID,
 ) (sweepReservationCandidate, bool, error) {
 	var candidate sweepReservationCandidate
 	result := db.WithContext(ctx).Raw(`
@@ -204,6 +205,8 @@ func nextReservableSweepItem(
 		              WHERE refusal.blockchain_id = item.blockchain_id
 		                AND refusal.chain_asset_id = item.chain_asset_id
 		         ))
+		         -- And so does one this pass leaves out: unanswered on EVM, not accepted on Tron.
+		         AND NOT (item.chain_asset_id = ANY (?::uuid[]))
 		         -- The observation's own gate, asked first: a wallet waits out the scanner's back-pressure uncharged.
 		         AND EXISTS (
 		             SELECT 1
@@ -220,7 +223,7 @@ func nextReservableSweepItem(
 		  ) AS candidate
 		 ORDER BY random()
 		 LIMIT 1
-	`, blockchainIDs, standards, namespace, blockchainIDs, retryDelay,
+	`, blockchainIDs, standards, namespace, blockchainIDs, retryDelay, uuidArray(waiting),
 		sweepReservationCandidateWindow,
 	).Scan(&candidate)
 	if result.Error != nil {
@@ -232,6 +235,15 @@ func nextReservableSweepItem(
 		return sweepReservationCandidate{}, false, nil
 	}
 	return candidate, true, nil
+}
+
+// GORM expands an empty slice to (NULL), which matches nothing, so the list goes as a uuid[] literal.
+func uuidArray(ids []uuid.UUID) string {
+	rendered := make([]string, 0, len(ids))
+	for _, id := range ids {
+		rendered = append(rendered, id.String())
+	}
+	return "{" + strings.Join(rendered, ",") + "}"
 }
 
 // The salt must never change: a different salt is a different command, and in-flight ones stop replaying.
@@ -316,12 +328,22 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	accepted := map[uuid.UUID]string{}
+	accepted, waiting := map[uuid.UUID]string{}, []uuid.UUID{}
 	if err := w.planning.holdRefusedTreasuries(ctx, w.networkIDs, models.AssetStandardEVMERC20,
 		func(ctx context.Context, target treasuryProbeTarget) (bool, error) {
 			refused, block, err := w.probeTreasury(ctx, target)
-			if err == nil && !refused {
-				accepted[target.ChainAssetID] = block
+			target.BlockHash = block
+			var unanswered *SweepWorkerNodeError
+			switch {
+			case errors.As(err, &unanswered):
+				// Its wallets wait this pass, uncharged, rather than each be observed and asked again.
+				waiting = append(waiting, target.ChainAssetID)
+				w.warnUnansweredProbe(target, err)
+			case err == nil && block != "":
+				w.answeredProbe(target)
+				if !refused {
+					accepted[target.ChainAssetID] = block
+				}
 			}
 			return refused, err
 		}); err != nil {
@@ -329,7 +351,7 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 	}
 	candidate, found, err := nextReservableSweepItem(
 		ctx, w.planning.db, w.networkIDs, EIP155Profile.Namespace, evmSweepStandards,
-		w.retryDelay,
+		w.retryDelay, waiting,
 	)
 	if err != nil || !found {
 		return err

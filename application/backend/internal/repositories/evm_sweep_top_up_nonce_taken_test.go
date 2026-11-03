@@ -115,7 +115,7 @@ func TestATopUpWaitsWhileTheConfirmedBlockShowsTheTreasurysNextNonceTaken(t *tes
 					PollInterval: 20 * time.Millisecond,
 				}.WorkerConfig()
 				lane := newSweepWorkerWithConfig(t, runtime, f.asset, f.world, &drainResolver{t: t, db: f.db}, config)
-				// The native leg and the top-up, in either order, then nothing claimable.
+				// The native leg and the top-up, in either order, then nothing claimable; a hold fails no cycle.
 				for range 3 {
 					if err := lane.ProcessNext(ctx); errors.Is(err, evmsweep.ErrExecutionNonceDrift) {
 						held = append(held, err)
@@ -150,7 +150,7 @@ func TestATopUpWaitsWhileTheConfirmedBlockShowsTheTreasurysNextNonceTaken(t *tes
 					treasurySends++
 				}
 			}
-			if signed != "-" || len(held) != 1 || treasurySends != tc.mined || len(f.world.Refused()) != 0 {
+			if signed != "-" || len(held) != 0 || treasurySends != tc.mined || len(f.world.Refused()) != 0 {
 				t.Fatalf("the top-up signed at %s with holds %v, the treasury sent %d beside the %d outside nonces "+
 					"and %v were refused; want it held unsigned", signed, held, treasurySends-tc.mined, tc.mined,
 					f.world.Refused())
@@ -249,7 +249,7 @@ func (n *drainHookedNonceReads) CallContext(ctx context.Context, result any, met
 }
 
 // Plans and reserves both wallets, then runs the lane's claims: the native leg and the top-up, then nothing claimable.
-// Every error a claim returned: a clean hold is the drift sentinel alone.
+// Every error a claim returned: a clean hold returns none, since it fails no cycle.
 func (f *drainFixture) claimTopUpOnce(t *testing.T, node sweepFixtureNode, depth uint64) []error {
 	t.Helper()
 	f.planAll(t)
@@ -271,9 +271,9 @@ func (f *drainFixture) claimTopUpOnce(t *testing.T, node sweepFixtureNode, depth
 	return held
 }
 
-func heldCleanlyOnce(held []error) bool {
-	return len(held) == 1 && errors.Is(held[0], evmsweep.ErrExecutionNonceDrift) &&
-		held[0].Error() == evmsweep.ErrExecutionNonceDrift.Error()
+// No claim failed its cycle; the hold itself shows in the drift row and the log.
+func heldCleanly(held []error) bool {
+	return len(held) == 0
 }
 
 const outsideNonceHold = "an EVM treasury pending nonce the gateway did not allocate holds its sweep gas top-ups back"
@@ -366,7 +366,7 @@ func TestATopUpWithoutAReorgDepthWaitsNamedForAPayout(t *testing.T) {
 			logs := captureSweepLaneLog(t)
 			held := f.claimTopUpOnce(t, f.world, 0)
 			signed, drifts := f.topUpNonce(t)
-			if proofs := f.outsideNonceProofs(t); signed != "-" || !heldCleanlyOnce(held) || len(drifts) != 1 ||
+			if proofs := f.outsideNonceProofs(t); signed != "-" || !heldCleanly(held) || len(drifts) != 1 ||
 				drifts[0] != "3 over 2" || strings.Join(proofs, ",") != strings.Join(kept, ",") {
 				t.Fatalf("top-up signed at %s with holds %v, drifts %v and proofs %v; want it held once, named "+
 					"3 over 2, and no proof but %v", signed, held, drifts, proofs, kept)
@@ -406,7 +406,7 @@ func TestATopUpAdoptsNoProofAboveItsReference(t *testing.T) {
 	held := f.claimTopUpOnce(t, node, 1)
 	signed, drifts := f.topUpNonce(t)
 	want := []string{fmt.Sprintf("%d/3/1", reference), fmt.Sprintf("%d/3/1", reference+1)}
-	if proofs := f.outsideNonceProofs(t); signed != "-" || !heldCleanlyOnce(held) || len(drifts) != 1 ||
+	if proofs := f.outsideNonceProofs(t); signed != "-" || !heldCleanly(held) || len(drifts) != 1 ||
 		strings.Join(proofs, ",") != strings.Join(want, ",") {
 		t.Fatalf("top-up signed at %s with holds %v, drifts %v, proofs %v; want it held on its reference %d and "+
 			"its own answer kept there beside %v", signed, held, drifts, proofs, reference, want[1])
@@ -438,7 +438,7 @@ func TestATopUpAdoptsNothingWhileItsReferenceDoesNotReadThePendingCount(t *testi
 			if tc.kept {
 				want = 1
 			}
-			if signed, drifts := f.topUpNonce(t); signed != "-" || !heldCleanlyOnce(held) || len(drifts) != 1 ||
+			if signed, drifts := f.topUpNonce(t); signed != "-" || !heldCleanly(held) || len(drifts) != 1 ||
 				drifts[0] != "3 over 2" || len(f.outsideNonceProofs(t)) != want {
 				t.Fatalf("top-up signed at %s with holds %v, drifts %v and proofs %v; want it held under the drift "+
 					"3 over 2 with %d proofs", signed, held, drifts, f.outsideNonceProofs(t), want)

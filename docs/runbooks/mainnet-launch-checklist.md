@@ -88,8 +88,10 @@ token.
   A slower node falls behind the 12-block count, so BSC payouts wait. One
   that cannot read a block inside the 8 s stops the BSC scanner on that
   block: each run fails, `task_health.last_error` begins `no block finished
-  inside the live scanner's 8s run`, and `/readyz` goes degraded until the
-  node answers faster.
+  inside the live scanner's 8s run` and asks for each call well under
+  700ms, `/readyz` names BSC under `money_lanes` as
+  `evm_node_slower_than_run` with that budget and latency, and its `tasks`
+  check goes degraded until the node answers faster.
 - **TLS.** On mainnet `BSC_NODE_URL` is `https://`: plain `http://` is accepted
   only to `localhost` or a literal loopback or private IP address, so not to a
   host name such as a compose service name, and anything else leaves BSC out,

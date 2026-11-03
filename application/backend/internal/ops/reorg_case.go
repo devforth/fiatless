@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -25,7 +26,14 @@ var (
 	// Closing it would strand its plan: the lane sends the bytes while the nonce is free and ends the plan once taken.
 	ErrReorgedTopUpEndsInTheLane = errors.New(
 		"a reorged EVM gas top-up whose plan is open ends in the sweep lane, not at the door")
+	ErrReorgedPayoutMayLand = errors.New("the settled Tron payout's transaction is out of the chain but may still " +
+		"land: the door ends its case once the transaction's window has closed and the scanner has read deep enough " +
+		"past it (the lane's absence proof); run it again then")
 )
+
+// What the merchant reads beside failed_by_operator on a settled Tron payout a reorg took.
+const reorgedOutMessage = "An operator failed this payout after a chain reorganisation removed the block that held " +
+	"it, once it could no longer land; nothing reached the destination, and its amount and fee are available again."
 
 type SupersedeReorgCaseRequest struct {
 	CaseID   uuid.UUID
@@ -41,6 +49,8 @@ type SupersededReorgCase struct {
 	BlockchainID uuid.UUID
 	TxHash       string
 	AuditEventID uuid.UUID
+	// A settled Tron payout a reorg took that can land no more: it ends failed, its reversals standing.
+	LandsNoMore bool
 }
 
 // Ends an outbound reorg case no lane can close and thaws what only it froze; the payout keeps what it holds. The
@@ -65,12 +75,25 @@ func SupersedeReorgCase(
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			Status       string    `gorm:"column:status"`
 			TxHash       string    `gorm:"column:tx_hash"`
+			Generation   int64     `gorm:"column:generation"`
+			Former       string    `gorm:"column:former_withdrawal_status"`
 			Settled      bool      `gorm:"column:settled"`
+			// A Tron payout whose transaction a reorg took; absent once the lane's proof says it can land no more.
+			TronReverted bool `gorm:"column:tron_reverted"`
+			Absent       bool `gorm:"column:absent"`
 		}
 		found := tx.Raw(`
-			SELECT withdrawal_id, blockchain_id, status, tx_hash,
-			       former_withdrawal_status IN ('confirmed', 'failed') AS settled
-			  FROM outbound_canonical_reorg_cases WHERE id = ? FOR UPDATE`, request.CaseID).Scan(&reorgCase)
+			SELECT reorg.withdrawal_id, reorg.blockchain_id, reorg.status, reorg.tx_hash, reorg.generation,
+			       reorg.former_withdrawal_status, reorg.former_withdrawal_status IN ('confirmed', 'failed') AS settled,
+			       EXISTS (SELECT 1 FROM tron_transaction_intents AS intent
+			                WHERE intent.withdrawal_id = reorg.withdrawal_id)
+			       AND EXISTS (SELECT 1 FROM chain_transactions AS reverted
+			                    WHERE reverted.id = reorg.chain_transaction_id
+			                      AND reverted.blockchain_id = reorg.blockchain_id AND reverted.state = 'reverted')
+			           AS tron_reverted,
+			       tron_signed_send_is_provably_absent(reorg.withdrawal_id, reorg.blockchain_id) AS absent
+			  FROM outbound_canonical_reorg_cases AS reorg WHERE reorg.id = ? FOR UPDATE`, request.CaseID).
+			Scan(&reorgCase)
 		if found.Error != nil {
 			return fmt.Errorf("lock the reorg case: %w", found.Error)
 		}
@@ -82,7 +105,16 @@ func SupersedeReorgCase(
 		if reorgCase.Status == string(models.OutboundCanonicalReorgStatusResolved) {
 			return ErrReorgCaseResolved
 		}
-		if reorgCase.Settled {
+		landsNoMore := reorgCase.Settled && reorgCase.TronReverted
+		switch {
+		case landsNoMore && !reorgCase.Absent:
+			return ErrReorgedPayoutMayLand
+		case landsNoMore:
+			if err := failPayoutReorgedOut(tx, request.CaseID, reorgCase.WithdrawalID, reorgCase.Generation,
+				reorgCase.Former, operator, reason); err != nil {
+				return err
+			}
+		case reorgCase.Settled:
 			if err := restoreSettlement(tx, request.CaseID, reorgCase.WithdrawalID, operator, reason); err != nil {
 				return err
 			}
@@ -96,7 +128,7 @@ func SupersedeReorgCase(
 		}
 		superseded = SupersededReorgCase{
 			CaseID: ended.CaseID, WithdrawalID: reorgCase.WithdrawalID, BlockchainID: reorgCase.BlockchainID,
-			TxHash: reorgCase.TxHash, AuditEventID: ended.AuditEventID,
+			TxHash: reorgCase.TxHash, AuditEventID: ended.AuditEventID, LandsNoMore: landsNoMore,
 		}
 		return nil
 	})
@@ -189,6 +221,58 @@ func supersedeSweepReorgCase(tx *gorm.DB, caseID uuid.UUID, operator, reason str
 		CaseID: caseID, ExecutionID: reorgCase.ExecutionID, BlockchainID: reorgCase.BlockchainID,
 		TxHash: reorgCase.TxHash, AuditEventID: auditID,
 	}, nil
+}
+
+// The case's reversals stand, so the project has back what the payout charged; a confirmed payout fails, and the
+// merchant hears it as any failure (again under the case's generation if a failure was announced before).
+func failPayoutReorgedOut(
+	tx *gorm.DB, caseID, withdrawalID uuid.UUID, generation int64, former, operator, reason string,
+) error {
+	if _, err := recordAuditTx(tx, auditEntry{
+		Operator: operator, Action: "withdrawal.failed_after_reorg", TargetType: "withdrawal",
+		TargetID: withdrawalID.String(),
+		Before:   map[string]any{"status": former},
+		After:    map[string]any{"status": "failed"},
+		Metadata: map[string]any{"case_id": caseID.String(), "reason": reason},
+	}); err != nil {
+		return err
+	}
+	if former != string(models.WithdrawalStatusConfirmed) {
+		return nil
+	}
+	key := "withdrawal:" + withdrawalID.String() + ":withdrawal.failed"
+	var announced bool
+	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM outbox_events WHERE deduplication_key = ?)`, key).
+		Scan(&announced).Error; err != nil {
+		return fmt.Errorf("look for the payout's earlier failure: %w", err)
+	}
+	failed := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'failed', failure_code = ?, failure_message = ?, failure_retryable = FALSE,
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'confirmed'`, OperatorFailedCode, reorgedOutMessage, withdrawalID)
+	if failed.Error != nil {
+		return fmt.Errorf("fail the payout a reorg took: %w", failed.Error)
+	}
+	if failed.RowsAffected != 1 {
+		return outbound.ErrStateConflict
+	}
+	if !announced {
+		return nil
+	}
+	if err := tx.Exec(`
+		INSERT INTO outbox_events (
+			id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload,
+			occurred_at, available_at, created_at)
+		SELECT gen_random_uuid(), ?, 'withdrawal.failed', 'withdrawal', withdrawal.id::text, 1,
+		       public.withdrawal_event_payload(withdrawal), withdrawal.updated_at, withdrawal.updated_at,
+		       clock_timestamp()
+		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
+		ON CONFLICT (deduplication_key) DO NOTHING`,
+		key+":reorg:"+strconv.FormatInt(generation, 10), withdrawalID).Error; err != nil {
+		return fmt.Errorf("announce the payout's failure again: %w", err)
+	}
+	return nil
 }
 
 // Re-debits each reversal the case left standing, so the payout's settlement stands as it did before the reorg.

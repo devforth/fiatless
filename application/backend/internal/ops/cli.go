@@ -39,7 +39,11 @@ Operator actions (each records an audit_events row):
                holds. The database refuses a settled payout's case, a
                transaction back on chain, and an EVM case whose nonce is not
                proven taken, except a settled payout's transaction back with
-               the other outcome: that payout keeps what it settled.
+               the other outcome: that payout keeps what it settled. A settled
+               Tron payout whose transaction can land no more (its window closed
+               and the scanner read past it) ends failed (failed_by_operator):
+               the reversal of its settlement stands and the merchant gets
+               withdrawal.failed.
                A sweep leg's reorg case ends too; its leg parks for you.
                -case <uuid>         the outbound_canonical_reorg_cases or
                                     evm_sweep_canonical_reorg_cases row
@@ -442,6 +446,21 @@ The accounts only this case froze are active again. A leg still waiting on the
 case is parked as closed_by_operator; a parked one keeps its reason. If its
 bytes land later the ledger still posts them once, from the chain.
 `, result.CaseID, result.BlockchainID, result.ExecutionID, result.TxHash, result.AuditEventID)
+		return nil
+	}
+	if result.LandsNoMore {
+		fmt.Fprintf(output, `superseded reorg case %s (chain %s)
+  withdrawal:  %s
+  transaction: %s
+  audit event: %s
+
+The payout's transaction can land no more, so the payout is failed
+(failed_by_operator) and the merchant gets withdrawal.failed; a payout that had
+already failed stays failed. The reversal of its settlement stands: what it
+charged the project is the project's again. The accounts only this case froze
+are active again. Nothing was sent: the merchant pays the customer by a new
+payout.
+`, result.CaseID, result.BlockchainID, result.WithdrawalID, result.TxHash, result.AuditEventID)
 		return nil
 	}
 	fmt.Fprintf(output, `superseded reorg case %s (chain %s)

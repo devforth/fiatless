@@ -165,7 +165,7 @@ func TestTheNetworksFirstTopUpAdoptsAnOutsideHistoryAsALaterOneDoes(t *testing.T
 				return
 			}
 			reference := drainChainLength + 1 - drainRequired
-			if proofs := f.outsideNonceProofs(t); signed != "-" || !heldCleanlyOnce(held) || len(drifts) != 1 ||
+			if proofs := f.outsideNonceProofs(t); signed != "-" || !heldCleanly(held) || len(drifts) != 1 ||
 				drifts[0] != "3 over 0" || len(proofs) != 1 || proofs[0] != fmt.Sprintf("%d/3/4", reference) {
 				t.Fatalf("top-up signed at %s with holds %v, drifts %v, proofs %v; want it held under 3 over 0 with "+
 					"its reference's answer kept", signed, held, drifts, proofs)

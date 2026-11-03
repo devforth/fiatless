@@ -39,7 +39,9 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 	defer cleanup()
 
 	// Spelled out: the runbook and an operator's alert rules match these names.
-	for _, reason := range []string{"evm_node_state_unavailable", "evm_node_no_trace_method", "evm_node_trace_refused"} {
+	for _, reason := range []string{
+		"evm_node_state_unavailable", "evm_node_no_trace_method", "evm_node_trace_refused", "evm_node_slower_than_run",
+	} {
 		t.Run("a scanner waiting as "+reason+" is named without withholding traffic", func(t *testing.T) {
 			ownerDB := testutil.NewPostgresDB(t)
 			blockchainID := seedHaltedCheckpoint(t, ownerDB)
@@ -57,6 +59,14 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 			if !strings.Contains(detail, "metrics scrape test ("+reason+")") ||
 				!strings.Contains(detail, "canonical-evm-runtime-provisioning.md") {
 				t.Fatalf("money_lanes did not name the waiting chain, its reason and runbook: %q", detail)
+			}
+			// The run's budget and the latency its node must keep, beside a slow node alone.
+			budget := "evm_node_slower_than_run: no block finished inside the live scanner's 8s run, so its node " +
+				"must answer a block, its receipts and its trace together well inside that, on BSC each well under " +
+				"700ms (docs/runbooks/mainnet-launch-checklist.md section 1)"
+			if strings.Contains(detail, budget) != (reason == "evm_node_slower_than_run") {
+				t.Fatalf("money_lanes named the run's budget %t for %s: %q", strings.Contains(detail, budget), reason,
+					detail)
 			}
 		})
 	}

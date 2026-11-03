@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"fiatless/internal/applog"
@@ -158,11 +160,14 @@ func (w *SweepWorker) probeTreasury(ctx context.Context, target treasuryProbeTar
 		return true, "", nil
 	}
 	refused, err := w.treasuryRefusesAt(ctx, network, target, block.BlockHash)
-	return refused, block.BlockHash, err
+	if err != nil {
+		return false, block.BlockHash, &SweepWorkerNodeError{cause: err}
+	}
+	return refused, block.BlockHash, nil
 }
 
 // The plan simulates at its observation's block, so a token is reserved only if the treasury's own transfer passes
-// there too; a refusal holds it, uncharged, and no answer changes nothing.
+// there too; a refusal holds it, uncharged, and no answer leaves the wallet waiting, uncharged, until there is one.
 func (w *SweepWorker) holdAtObservation(
 	ctx context.Context, network SweepWorkerNetwork, observationID uuid.UUID, accepted map[uuid.UUID]string,
 ) (bool, error) {
@@ -185,10 +190,52 @@ func (w *SweepWorker) holdAtObservation(
 		return false, nil
 	}
 	refused, err := w.treasuryRefusesAt(ctx, network, target, target.BlockHash)
-	if err != nil || !refused {
+	if err != nil {
+		w.warnUnansweredProbe(target, err)
+		return true, nil
+	}
+	if !refused {
 		return false, nil
 	}
 	return true, w.planning.recordTreasuryHold(ctx, target)
+}
+
+// Where each family's probe asks: EVM at the block its sweep's plan reads, Tron at the head, where its plan simulates.
+const (
+	evmProbeAt  = "at its sweep's block"
+	tronProbeAt = "at the head"
+)
+
+// Ended by the pass's next answer, which every token with a waiting wallet is asked each pass.
+func (w *SweepWorker) answeredProbe(target treasuryProbeTarget) {
+	answeredProbe(w.unansweredProbes, target, evmProbeAt)
+}
+
+func (w *SweepWorker) warnUnansweredProbe(target treasuryProbeTarget, err error) {
+	warnUnansweredProbe(w.unansweredProbes, target, evmProbeAt, &SweepWorkerNodeError{cause: err})
+}
+
+// The answer may be a refusal, which the hold names; so this says nothing of the sweeps.
+func answeredProbe(warned *sync.Map, target treasuryProbeTarget, at string) {
+	if _, was := warned.LoadAndDelete(target.ChainAssetID); was {
+		applog.L().Info("the token's treasury probe "+at+" answers again",
+			"network_id", target.BlockchainID, "asset_id", target.ChainAssetID, "symbol", target.Symbol)
+	}
+}
+
+// Once a token until it answers again; no refusal is recorded, since none was seen. The caller redacts err.
+func warnUnansweredProbe(warned *sync.Map, target treasuryProbeTarget, at string, err error) {
+	if _, was := warned.LoadOrStore(target.ChainAssetID, true); was {
+		return
+	}
+	applog.L().Warn("the token's treasury probe "+at+" went unanswered: its sweeps wait, uncharged, until the node "+
+		"answers there", "network_id", target.BlockchainID, "asset_id", target.ChainAssetID,
+		"symbol", target.Symbol, "contract", target.Contract, "treasury", target.Treasury,
+		"block_hash", target.BlockHash, "error", err,
+		"cause", "the node did not answer the treasury's own transfer "+at+", where the sweep's plan reads: a "+
+			"timeout, a rate limit, or a node that cannot run the call there",
+		"next_step", "none if it clears; if it persists, fix or replace the node provider, since only its answer "+
+			"tells a frozen treasury from a working one (DepositsNotSwept in docs/runbooks/lane-backlog-alerts.md)")
 }
 
 // The treasury's transfer to itself at one block's hash, which that block alone answers.
@@ -211,17 +258,43 @@ func (w *SweepWorker) treasuryRefusesAt(
 	})
 }
 
-// Shadows the shared lane's ReserveNext: the TRC-20 gate runs before any candidate is chosen.
+// Shadows the shared lane's ReserveNext: the TRC-20 gate runs before any candidate is chosen. Only a token whose probe
+// this pass accepted is planned: USDT checks the sender alone, so the plan would pass a frozen treasury.
 func (w *TronSweepWorker) ReserveNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	if err := w.store.holdRefusedTreasuries(
-		ctx, w.networkIDs, models.AssetStandardTronTRC20, w.probeTreasury,
-	); err != nil {
+	accepted := map[uuid.UUID]bool{}
+	if err := w.store.holdRefusedTreasuries(ctx, w.networkIDs, models.AssetStandardTronTRC20,
+		func(ctx context.Context, target treasuryProbeTarget) (bool, error) {
+			refused, err := w.probeTreasury(ctx, target)
+			if err != nil {
+				warnUnansweredProbe(w.unansweredProbes, target, tronProbeAt, err)
+			} else {
+				answeredProbe(w.unansweredProbes, target, tronProbeAt)
+				accepted[target.ChainAssetID] = !refused
+			}
+			return refused, err
+		}); err != nil {
 		return err
 	}
-	return w.chainSweepWorker.ReserveNext(ctx)
+	// Unanswered, refused, or queued while the pass probed the others: each sits the pass out, uncharged.
+	waiting, err := w.store.tokensNotAccepted(ctx, w.networkIDs, models.AssetStandardTronTRC20, accepted)
+	if err != nil {
+		return err
+	}
+	return w.chainSweepWorker.reserveNext(ctx, waiting)
+}
+
+func (s *Store) tokensNotAccepted(
+	ctx context.Context, networkIDs []uuid.UUID, standard models.AssetStandard, accepted map[uuid.UUID]bool,
+) ([]uuid.UUID, error) {
+	var tokens []uuid.UUID
+	if err := s.db.WithContext(ctx).Raw(`SELECT id FROM chain_assets WHERE blockchain_id IN ? AND standard = ?`,
+		networkIDs, standard).Scan(&tokens).Error; err != nil {
+		return nil, fmt.Errorf("list the tokens the treasury probe did not accept: %w", err)
+	}
+	return slices.DeleteFunc(tokens, func(token uuid.UUID) bool { return accepted[token] }), nil
 }
 
 // At the head, as the plan simulates; read as the payout reads it, so Tron USDT's false with its Transfer log passes.

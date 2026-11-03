@@ -411,7 +411,9 @@ type SweepWorker struct {
 	reobserve func(context.Context, SweepWorkerNetwork, PreparationLease) error
 	// Networks whose top-up check at the confirmed block went unread, warned once until it reads again.
 	unreadConfirmed *sync.Map
-	reorgDepth      uint64
+	// Tokens whose treasury probe at a plan's block went unanswered, warned once until it answers.
+	unansweredProbes *sync.Map
+	reorgDepth       uint64
 }
 
 func NewSweepWorker(
@@ -468,6 +470,7 @@ func NewSweepWorker(
 		retryDelay:         config.RetryDelay,
 		planningPageSize:   config.PlanningPageSize,
 		unreadConfirmed:    new(sync.Map),
+		unansweredProbes:   new(sync.Map),
 		reorgDepth:         config.ReorgDepth,
 	}
 	worker.reobserve = worker.reobserveLeg
@@ -525,7 +528,12 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 		prepared, err = w.prepare(ctx, network, *lease)
 	}
 	if err != nil {
-		return missedClaim(ctx, w.store.ReleaseUnsignedPlan, *lease, err)
+		err = missedClaim(ctx, w.store.ReleaseUnsignedPlan, *lease, err)
+		// A nonce hold is named and recorded where it is decided, and waits out its lease: no failed cycle.
+		if heldOnly(err) {
+			return nil
+		}
+		return err
 	}
 	if prepared == nil {
 		return ErrExecutionConflict

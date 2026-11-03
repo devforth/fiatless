@@ -96,6 +96,11 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 			t.Fatalf("network eip155:%d polls its scanner every %s, want %s", network.ChainID,
 				network.ScannerPollInterval, want)
 		}
+		// Only BSC names the per-call latency checklist section 1 asks of its node.
+		if want := map[int64]time.Duration{97: 700 * time.Millisecond}[network.ChainID]; network.NodeCallBound != want {
+			t.Fatalf("network eip155:%d names a node call bound of %s, want %s", network.ChainID,
+				network.NodeCallBound, want)
+		}
 	}
 	return chain, depths
 }
@@ -123,8 +128,10 @@ func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(networks) != 1 || !networks[0].RequireTraces || networks[0].ScannerPollInterval != 3*time.Second {
-		t.Fatalf("mainnet networks = %+v, want BSC requiring traces and polling its scanner every 3 s", networks)
+	if len(networks) != 1 || !networks[0].RequireTraces || networks[0].ScannerPollInterval != 3*time.Second ||
+		networks[0].NodeCallBound != 700*time.Millisecond {
+		t.Fatalf("mainnet networks = %+v, want BSC requiring traces, polling its scanner every 3 s and naming 700ms "+
+			"a call", networks)
 	}
 }
 

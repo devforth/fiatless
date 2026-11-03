@@ -882,6 +882,7 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			PrefetchDepth:       prefetchDepth,
 			ScannerPollInterval: scannerPollInterval(chainID),
 			RequireTraces:       c.cfg.Mode == config.ModeMainnet,
+			NodeCallBound:       scannerNodeCallBound(chainID),
 		})
 	}
 	if len(networks) == 0 {
@@ -1057,10 +1058,22 @@ func (c *evmChain) canonicalProviderName(chainID int64) string {
 
 // BSC's backlog per poll must stay under its count; every other network keeps the schedule's poll.
 func scannerPollInterval(chainID int64) time.Duration {
-	if chainID == getBSCChainID(models.BSCMainnet) || chainID == getBSCChainID(models.BSCTestnet) {
+	if isBSC(chainID) {
 		return runtimeconfig.BSCScannerPollInterval
 	}
 	return 0
+}
+
+// The node latency mainnet-launch-checklist.md section 1 asks of BSC; other networks name the run's budget alone.
+func scannerNodeCallBound(chainID int64) time.Duration {
+	if isBSC(chainID) {
+		return runtimeconfig.BSCNodeCallBound
+	}
+	return 0
+}
+
+func isBSC(chainID int64) bool {
+	return chainID == getBSCChainID(models.BSCMainnet) || chainID == getBSCChainID(models.BSCTestnet)
 }
 
 // Dynamic chain IDs never collide with the built-ins (IsReservedBuiltinEVMChainID).

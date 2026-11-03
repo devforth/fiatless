@@ -283,10 +283,19 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 	if errors.As(err, &unprovenFirstNonce{}) {
 		return nil, holdUnprovenFirstNonce(lease, observation)
 	}
+	var ahead nonceAheadOfCursor
+	if errors.As(err, &ahead) {
+		return nil, holdNonceAheadOfCursor(lease, observation, ahead)
+	}
 	if err != nil {
 		return nil, normalizeExecutionError(err)
 	}
 	return &attempt, nil
+}
+
+// Every hold returns exactly ErrExecutionNonceDrift once named and recorded; anything joined to it is a failure.
+func heldOnly(err error) bool {
+	return err == ErrExecutionNonceDrift
 }
 
 // Named as the payout lane names its own hold (TreasuryNonceDrift): the confirmed block's nonce over the one the top-up
@@ -307,7 +316,15 @@ func (s *ExecutionStore) holdNextNonceTaken(
 			BlockHash: observation.ReferenceBlockHash, ReorgDepth: observation.ReorgDepth,
 		}, taken.confirmed, observation.ProviderID, lease.Owner)
 	}
-	return errors.Join(s.recordNonceDrift(ctx, lease, taken.confirmed, taken.next), kept)
+	return joinHold(s.recordNonceDrift(ctx, lease, taken.confirmed, taken.next), kept)
+}
+
+// The drift's sentinel alone when the kept answer was written too.
+func joinHold(drift, kept error) error {
+	if kept != nil {
+		return errors.Join(drift, kept)
+	}
+	return drift
 }
 
 // A deposit address's own lane waits, named, and no treasury drift row is written for it.
@@ -357,7 +374,25 @@ func (s *ExecutionStore) holdUnprovenNonce(
 			BlockHash: observation.ReferenceBlockHash, ReorgDepth: observation.ReorgDepth,
 		}, *observation.ConfirmedNonce, observation.ProviderID, lease.Owner)
 	}
-	return errors.Join(s.recordNonceDrift(ctx, lease, held.pending, held.next), kept)
+	return joinHold(s.recordNonceDrift(ctx, lease, held.pending, held.next), kept)
+}
+
+// A deposit address's leg above its cursor: as its first leg's hold, named, with no treasury drift row.
+func holdNonceAheadOfCursor(lease PreparationLease, observation PendingNonceObservation, ahead nonceAheadOfCursor) error {
+	confirmed := "unread"
+	if observation.ConfirmedNonce != nil {
+		confirmed = strconv.FormatUint(*observation.ConfirmedNonce, 10)
+	}
+	applog.L().Warn("an EVM deposit address's pending nonce is above the gateway's next one, so its sweep waits",
+		"blockchain_id", lease.BlockchainID, "address", lease.SourceAddress,
+		"pending_nonce", observation.PendingNonce, "next_nonce", ahead.next, "account_nonce", confirmed,
+		"block_position", observation.ReferenceBlockPosition,
+		"cause", "a transaction from the address the gateway did not sign, pending or mined, or a wrong count from "+
+			"the node",
+		"next_step", "none if it clears; if it persists, look the address up on an explorer: a transaction you did "+
+			"not send is an incident, since the deposit key signed it; otherwise fix or replace the node provider "+
+			"(DepositsNotSwept in docs/runbooks/lane-backlog-alerts.md)")
+	return ErrExecutionNonceDrift
 }
 
 func (s *ExecutionStore) recordNonceDrift(ctx context.Context, lease PreparationLease, pending, next uint64) error {
@@ -1163,6 +1198,14 @@ func (unprovenNonce) Error() string {
 }
 func (unprovenNonce) Unwrap() error { return ErrExecutionNonceDrift }
 
+// A deposit address's later leg whose pending count is above the cursor.
+type nonceAheadOfCursor struct{ next uint64 }
+
+func (nonceAheadOfCursor) Error() string {
+	return "the EVM sweep address's pending nonce is above the gateway's next one"
+}
+func (nonceAheadOfCursor) Unwrap() error { return ErrExecutionNonceDrift }
+
 // The payout lane's rule for a count above the cursor (evmoutbound.ProveOutOfBandNonceSpent): adopted on an answer equal
 // to it at a canonical block at or below the reference, sunk below the followed reorg depth, while the reference shows
 // the count too. Unproven, the top-up waits and the hold keeps the reference's answer as the proof.
@@ -1259,7 +1302,7 @@ func upsertPreparationNonceState(
 		}
 		next = observation.PendingNonce
 	case observation.PendingNonce > next:
-		return uuid.Nil, ErrExecutionNonceDrift
+		return uuid.Nil, nonceAheadOfCursor{next: next}
 	}
 
 	pendingNonce := strconv.FormatUint(observation.PendingNonce, 10)

@@ -501,19 +501,36 @@ func TestAPausedTokenWaitsUnchargedAndSweepsOnceItResumes(t *testing.T) {
 	}
 }
 
-// A probe the node does not answer says nothing about the token: today's lane runs, and the wallet is swept.
+// A probe the node does not answer records no refusal: the native sweep goes on, the token's wallet waits uncharged
+// rather than plan unprobed, and once the node answers it is swept, each send once.
 func TestATreasuryProbeTheNodeDoesNotAnswerHoldsNothing(t *testing.T) {
 	f := newDrainFixture(t, 450*time.Millisecond, "FOR NO KEY UPDATE")
 	f.world.refuseTransfers(refusedSender(sweepTreasuryAddress, errors.New("dial tcp: connection refused")))
+	nativeSettled := func() bool { return f.itemStatus(t, f.nativeWallet.ID, f.asset.NativeAssetID) == "settled" }
 	f.scanner.start()
-	tally := f.run(2*time.Minute, nil, func() bool { return f.sweepsSettled(t) })
-	f.scanner.halt()
+	tally := f.run(time.Minute, nil, nativeSettled)
 	report := fmt.Sprintf("%s\ntask errors:\n%s", f.sweepReport(t), tally)
 	if len(f.treasuryProbes()) == 0 {
 		t.Fatalf("the treasury was never probed, so this proves nothing:\n%s", report)
 	}
+	item := f.tokenItem(t, f.tokenWallet.ID)
+	if !nativeSettled() || f.held(t) || item.Status != "queued" || item.Attempts != 0 || item.Tried {
+		t.Fatalf("unanswered, the token is held=%t with item %+v; want the native sweep settled and the token's "+
+			"wallet queued, uncharged, with no refusal recorded:\n%s", f.held(t), item, report)
+	}
+	if err := f.walletUntouched(t, f.tokenWallet.ID); err != nil {
+		t.Fatalf("%v:\n%s", err, report)
+	}
+	// Left out of each pass, not observed and asked again: waiting wallets would crowd the lane's candidates.
+	if observed := f.observedAt(t); len(observed) != 0 {
+		t.Fatalf("the token's wallet was observed at %v while its treasury went unanswered:\n%s", observed, report)
+	}
+	f.world.refuseTransfers(nil)
+	tally = f.run(2*time.Minute, nil, func() bool { return f.sweepsSettled(t) })
+	f.scanner.halt()
+	report = fmt.Sprintf("%s\ntask errors:\n%s", f.sweepReport(t), tally)
 	if !f.sweepsSettled(t) || f.held(t) {
-		t.Fatalf("an unanswered probe held the token (held=%t):\n%s", f.held(t), report)
+		t.Fatalf("answered, the token was not swept (held=%t):\n%s", f.held(t), report)
 	}
 	requireEachSentOnce(t, f, 3, report)
 }

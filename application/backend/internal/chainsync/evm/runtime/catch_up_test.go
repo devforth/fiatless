@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	chainevm "fiatless/internal/chainsync/evm"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/chainsync/scan"
@@ -186,16 +187,17 @@ func TestANetworksScannerPollPacesItsLiveTask(t *testing.T) {
 	}
 }
 
-// One block whose reads take cost; the wait ends with its context, as an RPC call does.
+// One block whose reads take cost, until fast; the wait ends with its context, as an RPC call does.
 type slowBlockNode struct {
 	*blockLogNode
 	slow  uint64
 	cost  time.Duration
 	reads atomic.Int64
+	fast  atomic.Bool
 }
 
 func (n *slowBlockNode) BlockByNumber(ctx context.Context, number *big.Int) (*types.Block, error) {
-	if number.Uint64() == n.slow {
+	if number.Uint64() == n.slow && !n.fast.Load() {
 		n.reads.Add(1)
 		select {
 		case <-time.After(n.cost):
@@ -238,20 +240,78 @@ func TestABlockSlowerThanThePollCommitsInOneRun(t *testing.T) {
 	}
 }
 
-// Reads longer than the whole run fail it naming the run and the network, not just a deadline.
+// Reads longer than the whole run fail it naming the run, the network and the latency its node must keep, and name
+// the wait on the checkpoint, where readiness reads it; once the node answers in time, the next run commits the block
+// and the name goes.
 func TestABlockSlowerThanTheRunFailsItNamingTheRun(t *testing.T) {
+	var node *slowBlockNode
+	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(network *evmruntime.Network, config *evmruntime.Config) {
+		config.Schedule.ScannerDrainTimeout = time.Second
+		node = &slowBlockNode{blockLogNode: network.Node.(*blockLogNode), slow: 34, cost: 2 * time.Second}
+		network.Node = node
+		network.NodeCallBound = runtimeconfig.BSCNodeCallBound
+	})
+	live := liveTaskOf(t, bundle, blockchainID)
+	err := runLiveTask(live)
+	if !errors.Is(err, scan.ErrStepInterrupted) ||
+		!strings.Contains(err.Error(), "no block finished inside the live scanner's 1s run on network eip155:1: ") ||
+		!strings.Contains(err.Error(), "together well inside that, each well under 700ms to keep pace") ||
+		!strings.Contains(err.Error(), "canonical-evm-runtime-provisioning.md section 5A") {
+		t.Fatalf("a block slower than its run: %v", err)
+	}
+	checkpoint := loadRuntimeCheckpoint(t, db, blockchainID)
+	if checkpoint.NextPosition != 34 || checkpoint.LastError == nil || *checkpoint.LastError != chainevm.NodeSlowerThanRun {
+		t.Fatalf("the cut run left next_position %d and last_error %v, want 34 and %s", checkpoint.NextPosition,
+			checkpoint.LastError, chainevm.NodeSlowerThanRun)
+	}
+
+	node.fast.Store(true)
+	if err := runLiveTask(live); err != nil {
+		t.Fatalf("a node answering in time again: %v", err)
+	}
+	if checkpoint = loadRuntimeCheckpoint(t, db, blockchainID); checkpoint.NextPosition <= 34 || checkpoint.LastError != nil {
+		t.Fatalf("the next run left next_position %d and last_error %v, want past 34 and none",
+			checkpoint.NextPosition, checkpoint.LastError)
+	}
+}
+
+// A step another replica committed during the run is not a slow node: nothing is named.
+func TestARunCutBesideAStepCommittedDuringItNamesNothing(t *testing.T) {
 	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(network *evmruntime.Network, config *evmruntime.Config) {
 		config.Schedule.ScannerDrainTimeout = time.Second
 		network.Node = &slowBlockNode{blockLogNode: network.Node.(*blockLogNode), slow: 34, cost: 2 * time.Second}
 	})
-	err := runLiveTask(liveTaskOf(t, bundle, blockchainID))
-	if !errors.Is(err, scan.ErrStepInterrupted) ||
-		!strings.Contains(err.Error(), "no block finished inside the live scanner's 1s run on network eip155:1: ") ||
-		!strings.Contains(err.Error(), "canonical-evm-runtime-provisioning.md section 5A") {
+	committed := make(chan error, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		committed <- db.Exec(`UPDATE chain_sync_checkpoints SET last_successful_scan_at = CURRENT_TIMESTAMP
+			WHERE blockchain_id = ?`, blockchainID).Error
+	}()
+	if err := runLiveTask(liveTaskOf(t, bundle, blockchainID)); !errors.Is(err, scan.ErrStepInterrupted) {
 		t.Fatalf("a block slower than its run: %v", err)
 	}
-	if next := loadRuntimeCheckpoint(t, db, blockchainID).NextPosition; next != 34 {
-		t.Fatalf("the cut run moved next_position to %d", next)
+	if err := <-committed; err != nil {
+		t.Fatal(err)
+	}
+	if reason := loadRuntimeCheckpoint(t, db, blockchainID).LastError; reason != nil {
+		t.Fatalf("named %s beside a step committed during the run", *reason)
+	}
+}
+
+// A run a shutdown cut is not a slow node: nothing is named, and its error claims no budget.
+func TestARunCutByAShutdownNamesNothing(t *testing.T) {
+	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(network *evmruntime.Network, _ *evmruntime.Config) {
+		network.Node = &slowBlockNode{blockLogNode: network.Node.(*blockLogNode), slow: 34, cost: 2 * time.Second}
+	})
+	live := liveTaskOf(t, bundle, blockchainID)
+	ctx, cancel := context.WithTimeout(context.Background(), live.Timeout)
+	defer cancel()
+	time.AfterFunc(300*time.Millisecond, cancel)
+	if err := live.Do(ctx); !errors.Is(err, scan.ErrStepInterrupted) || strings.Contains(err.Error(), "no block finished") {
+		t.Fatalf("a run a shutdown cut: %v", err)
+	}
+	if reason := loadRuntimeCheckpoint(t, db, blockchainID).LastError; reason != nil {
+		t.Fatalf("named %s for a run a shutdown cut", *reason)
 	}
 }
 

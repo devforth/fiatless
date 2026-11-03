@@ -19,6 +19,7 @@ import (
 	"fiatless/internal/app/chains"
 	"fiatless/internal/applog"
 	chainevm "fiatless/internal/chainsync/evm"
+	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/tasks"
 )
 
@@ -96,7 +97,9 @@ type readinessProbe struct {
 }
 
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
-var nodeWaitReasons = []string{chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod, chainevm.NodeTraceRefused}
+var nodeWaitReasons = []string{
+	chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod, chainevm.NodeTraceRefused, chainevm.NodeSlowerThanRun,
+}
 
 func newReadinessProbe(a *app.App) readinessCheck {
 	probe := &readinessProbe{}
@@ -384,11 +387,19 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 	}
 	if len(waiting) > 0 {
 		named := make([]string, 0, len(waiting))
+		slow := false
 		for _, lane := range waiting {
 			named = append(named, fmt.Sprintf("%s (%s)", lane.Name, lane.Reason))
+			slow = slow || lane.Reason == chainevm.NodeSlowerThanRun
 		}
 		detail += "; waiting on a node that cannot serve their next block: " + strings.Join(named, ", ") +
 			" — see docs/runbooks/canonical-evm-runtime-provisioning.md"
+		if slow {
+			detail += fmt.Sprintf("; %s: no block finished inside the live scanner's %s run, so its node must "+
+				"answer a block, its receipts and its trace together well inside that, on BSC each well under %s "+
+				"(docs/runbooks/mainnet-launch-checklist.md section 1)", chainevm.NodeSlowerThanRun,
+				runtimeconfig.DefaultScannerDrainTimeout, runtimeconfig.BSCNodeCallBound)
+		}
 	}
 	// Ready, as a halt is: a recovery holds new money work until an operator accepts it, named here.
 	var recovery struct {

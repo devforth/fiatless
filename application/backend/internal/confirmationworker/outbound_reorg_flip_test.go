@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	"fiatless/internal/ops"
+	"fiatless/internal/outbound"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -231,8 +232,17 @@ func TestAReinclusionReorgedOutBeforeItConfirmsKeepsItsCase(t *testing.T) {
 					CaseID: caseID, Operator: "owner@example.test", Reason: "reorganised out again",
 				})
 			})
-			testutil.RequireRefusal(t, err, "23514", "a settled payout's reorg case ends only when its transaction "+
-				"confirms again", "end the case of a settled payout whose bytes are off chain")
+			// Its window is open: the door says to wait for the proof, and the schema refuses the case itself.
+			if !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
+				t.Fatalf("the door = %v, want ErrReorgedPayoutMayLand", err)
+			}
+			testutil.RequireRefusal(t, f.db.Transaction(func(tx *gorm.DB) error {
+				_, err := outbound.SupersedeReorgCase(tx, f.withdrawalID, outbound.Supersession{
+					ActorType: "admin_user", Actor: "owner@example.test", Code: ops.ReorgCaseClosedCode, Reason: "x",
+				})
+				return err
+			}), "23514", "a settled payout's reorg case ends only when its transaction confirms again",
+				"end the case of a settled payout whose bytes are off chain")
 
 			f.reincludeAt(t, again.Block, 120, 500_000, true)
 			if got := flippedPayout(t, f.db, f.withdrawalID); got != "confirmed/- cases=1/1 frozen=0 confirmed=1 failed=0" {
@@ -448,6 +458,11 @@ func TestASettledPayoutChangesOutcomeOnlyWithItsReinclusion(t *testing.T) {
 		{"to a failure of another kind", flipped, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, flipped.transactionID),
 			exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'insufficient_balance',
+			       failure_message = 'x', failure_retryable = FALSE WHERE id = ?`, flipped.withdrawalID)}},
+		// The door's code, which only bytes that can land no more admit.
+		{"as failed by an operator", flipped, []func(tx *gorm.DB) error{
+			exec(confirmInPlace, flipped.transactionID),
+			exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
 			       failure_message = 'x', failure_retryable = FALSE WHERE id = ?`, flipped.withdrawalID)}},
 		{"in its completion time alone", same, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, same.transactionID),

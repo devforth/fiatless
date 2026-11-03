@@ -205,8 +205,10 @@ SELECT task_name, state, consecutive_failures,
    failing, its `task_health.last_error` says how each step ends: a node or
    provider fault, or a step cut by its own deadline, which is a node that
    takes calls and never answers. The checkpoint's own `last_error` is not
-   written for a cut step. A checkpoint `last_error` of
-   `evm_node_state_unavailable` is a node that cannot serve the next block
+   written for a cut step, except an EVM run cut before its first block:
+   `evm_node_slower_than_run` is a node too slow to read the next block inside
+   the run. A checkpoint `last_error` of `evm_node_state_unavailable` or
+   `evm_node_slower_than_run` is a node that cannot serve the next block
    (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
    block it stopped on. **LaneFailingEveryCycle** pages for the same lane.
 3. If the lane's heartbeat is old or its row is missing, no replica runs it:
@@ -264,8 +266,9 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
 ```
 
 1. `last_error = 'evm_node_state_unavailable'`: the node no longer holds the
-   state the next block's trace needs. The scanner waits on that block and
-   never skips it; see "A scanner waiting on its node" in
+   state the next block's trace needs; `'evm_node_slower_than_run'`: it cannot
+   read the next block inside the live scanner's 8 s run. The scanner waits on
+   that block and never skips it; see "A scanner waiting on its node" in
    [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md).
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
@@ -1073,13 +1076,20 @@ the lane proves the send absent (its window closed and the scanner read every
 block that could hold it): in that transaction the lane requeues the payout, or
 fails it once its attempts are spent, and the case records the proof's code as
 `superseded_reason_code`. On EVM the consumed-nonce door above fails the payout
-and ends its case with it. The proof ends only an unsettled payout's case: a
-settled Tron payout whose transaction a reorg took after its window closed can
-never land again, yet has no exit in this release (the door below refuses it),
-and its network's payouts wait behind the freeze. Record it in the incident and
-escalate it to the owner. On mainnet `TRON_CANONICAL_CONFIRMATIONS` is at least
-Tron's solidification depth of 19, so only a consensus failure reorganises a
-settled payout; a testnet with a lower count can see it after an ordinary fork.
+and ends its case with it. The proof ends only an unsettled payout's case by
+itself. A settled Tron payout whose transaction a reorg took after its window
+closed can never land again, and its network's payouts wait behind the freeze
+until you end its case with the door below, once the same proof holds: until
+then the door refuses with "the settled Tron payout's transaction is out of
+the chain but may still land" and changes nothing. The door fails a confirmed
+payout as `failed_by_operator` and the merchant receives `withdrawal.failed`
+(the merchant pays the customer with a new payout); a payout that had failed on
+chain stays failed. Nothing is sent. The reversal of its settlement stands, so
+what the payout charged the project is the project's again, as it is still the
+treasury's on chain, and the network's payouts go on. On mainnet
+`TRON_CANONICAL_CONFIRMATIONS` is at least Tron's solidification depth of 19,
+so only a consensus failure reorganises a settled payout: record it in the
+incident. A testnet with a lower count can see it after an ordinary fork.
 
 On Bitcoin every version a payout signs spends the same coins, and only the
 version whose hash the payout records opens a case. A reorg that takes another
@@ -1129,19 +1139,22 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, intent.tx_has
 
 What nothing else closes, a Bitcoin payout's case while none of its versions
 lands (no window to prove closed), a Bitcoin case left open by a payout that
-settled by another version before the upgrade that ends it, or one left open by
-a payout requeued before the upgrade that added these exits, you end with the
-audited door:
+settled by another version before the upgrade that ends it, one left open by
+a payout requeued before the upgrade that added these exits, or the case of a
+settled Tron payout whose transaction can land no more (above), you end with
+the audited door:
 
 ```
 fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"
 ```
 
 It thaws the accounts only that case froze and leaves the payout what it holds,
-so it still settles if its bytes land. The database refuses a settled payout's
-case (its reversed debits would become spendable while its bytes can still
-land; only their reappearance ends it), a transaction back on chain, and an EVM
-case whose nonce is not proven taken.
+so it still settles if its bytes land, except the settled Tron payout above,
+which it fails, its audit row `withdrawal.failed_after_reorg` beside the case's.
+The database refuses a settled payout's case (its reversed debits would become
+spendable while its bytes can still land; only their reappearance ends it),
+except that Tron payout's once it is proven absent and failed; it also refuses
+a transaction back on chain and an EVM case whose nonce is not proven taken.
 
 One settled case the door does end: the one whose transaction is back on chain
 with the other outcome (failed where it had succeeded, or the reverse), for when
@@ -1543,9 +1556,19 @@ Causes, cheapest first:
    deletes the row it read (one a payout recorded while that probe was in flight
    stands), logs "its sweeps resume" at INFO and plans each waiting
    wallet, which is swept once. On EVM the hold starts and lifts once the
-   issuer's change is as deep as the plan's block; on Tron at once. A probe the
-   node does not answer, or that times out, changes nothing, and a fresh Tron
-   treasury no transaction has created yet passes. A treasury that holds none
+   issuer's change is as deep as the plan's block; on Tron at once. A pass's
+   probe the node does not answer, or that times out, records nothing, and a
+   fresh Tron treasury no transaction has created yet passes. A token whose
+   probe goes unanswered (on EVM at the pass or at the plan's block, on Tron at
+   the pass) waits instead of being planned: none of its wallets is planned or
+   charged and no row is written, since only that answer tells a frozen
+   treasury from a working one, while the lane's other assets sweep on. The
+   log says once, at WARN, "the token's treasury probe at its sweep's block
+   went unanswered: its sweeps wait, uncharged, until the node answers there"
+   (on Tron "at the head") with the network, asset, contract, treasury, block
+   and `next_step`, and "answers again" at INFO when a pass's probe does. It
+   clears by itself once the node answers; if it lasts, fix or replace the
+   node provider. A treasury that holds none
    of a token refusing any transfer of nothing is held too: send it 1 unit of
    the token. On EVM the hold lifts only once that unit is as deep as the
    plan's block and that block is newer than the refusal row; on Tron, at the
@@ -1596,6 +1619,16 @@ Causes, cheapest first:
    clear: fix or replace the provider. Nothing is signed, sent or charged
    meanwhile and no drift row is written; the leg is claimed again each lease
    until its attempts run out, and the next session plans the wallet again.
+   A wallet swept before waits the same way when its pending count is above
+   the next nonce the gateway allocates to it: the log says "an EVM deposit
+   address's pending nonce is above the gateway's next one, so its sweep
+   waits" with the `address`, `pending_nonce`, `next_nonce`, `account_nonce`,
+   `cause` and `next_step`. Look the address up on a block explorer: a
+   transaction you did not send is an incident, since the deposit key signed
+   it; otherwise fix or replace the provider. A held leg, here, in item 9 and
+   under **TreasuryNonceDrift**, is an outcome of its claim, not a failure: the
+   `-sweep-broadcast` task records the cycle as succeeded however many legs
+   wait, so `/readyz` stays ready while they do.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet or finds it below its policy.

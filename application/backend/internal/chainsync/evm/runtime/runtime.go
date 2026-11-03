@@ -59,6 +59,9 @@ type Network struct {
 	ScannerPollInterval time.Duration
 	// Mainnet: a block with transactions is never committed without its traces.
 	RequireTraces bool
+	// The latency each of a block's reads must stay well under to keep pace, named when a run ends before its first
+	// block; zero names the run's budget alone.
+	NodeCallBound time.Duration
 }
 
 type Config struct {
@@ -83,6 +86,7 @@ type networkRuntime struct {
 	watchdog          *checkpointhealth.Watchdog
 	source            *chainevm.RPCSource
 	poll              time.Duration
+	callBound         time.Duration
 }
 
 type Bundle struct {
@@ -299,7 +303,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			allowlistRevision: network.snapshot.Assets.Revision,
 			node:              network.configured.Node, terminalVerifier: network.configured.TerminalVerifier,
 			scanner: scanner, watchdog: watchdog, opStack: network.source.OPStack(), source: network.source,
-			poll: poll,
+			poll: poll, callBound: network.configured.NodeCallBound,
 		})
 		networkIDs = append(networkIDs, network.configured.BlockchainID)
 	}
@@ -506,6 +510,23 @@ func (b *Bundle) EnqueueExistingWallets(
 	return b.activation.EnqueueExistingWallets(ctx, b.db, b.networkIDs, limit)
 }
 
+// Named on the checkpoint, where readiness reads node waits, unless a step committed during the run (an elapsed time,
+// so no clock is compared); the next committed step clears it.
+func (b *Bundle) nameSlowerThanRun(ctx context.Context, blockchainID uuid.UUID, run time.Duration) error {
+	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.schedule.ScannerCleanupTimeout)
+	defer cancel()
+	if err := b.db.WithContext(write).Exec(`
+		UPDATE chain_sync_checkpoints SET last_error = ?, updated_at = CURRENT_TIMESTAMP
+		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND last_error IS DISTINCT FROM ?
+		   AND (last_successful_scan_at IS NULL OR
+		        last_successful_scan_at < CURRENT_TIMESTAMP - ? * INTERVAL '1 microsecond')`,
+		chainevm.NodeSlowerThanRun, blockchainID, chainevm.Stream, chainevm.NodeSlowerThanRun,
+		run.Microseconds()).Error; err != nil {
+		return fmt.Errorf("name the slow node on the checkpoint: %w", err)
+	}
+	return nil
+}
+
 func (b *Bundle) Tasks() []tasks.Task {
 	if !b.Ready() {
 		return nil
@@ -521,13 +542,20 @@ func (b *Bundle) Tasks() []tasks.Task {
 			// Runs never overlap (LimitModeReschedule), so a block slower than the poll still has the whole timeout.
 			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
+				started := time.Now()
 				result, err := scan.DrainWithin(ctx, network.scanner, b.schedule.LiveDrainMaxSteps, liveCycle)
 				behind.Store(err == nil && result.StoppedShort())
-				if errors.Is(err, scan.ErrStepInterrupted) {
-					return fmt.Errorf("no block finished inside the live scanner's %s run on network eip155:%d: "+
-						"its node must read one block, its receipts and traces well inside that "+
-						"(see docs/runbooks/canonical-evm-runtime-provisioning.md section 5A): %w",
-						b.schedule.ScannerDrainTimeout, network.chainID, err)
+				// The run's own deadline, not a shutdown: only then was the node too slow for it.
+				if errors.Is(err, scan.ErrStepInterrupted) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					pace := ""
+					if network.callBound > 0 {
+						pace = fmt.Sprintf(", each well under %s to keep pace", network.callBound)
+					}
+					return errors.Join(fmt.Errorf("no block finished inside the live scanner's %s run on network "+
+						"eip155:%d: its node must answer a block, its receipts and its trace together well inside "+
+						"that%s (see docs/runbooks/canonical-evm-runtime-provisioning.md section 5A): %w",
+						b.schedule.ScannerDrainTimeout, network.chainID, pace, err),
+						b.nameSlowerThanRun(ctx, network.id, time.Since(started)))
 				}
 				return err
 			},

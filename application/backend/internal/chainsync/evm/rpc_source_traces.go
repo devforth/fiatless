@@ -101,6 +101,9 @@ const (
 	NodeTraceRefused = "evm_node_trace_refused"
 )
 
+// The live scanner's run ended before its first block did; the runtime names it, and a committed step clears it.
+const NodeSlowerThanRun = "evm_node_slower_than_run"
+
 var ErrNoTraceMethod = errors.New("the node answers neither debug_traceBlockByNumber nor trace_block")
 
 // Collected from real nodes on 2026-09-30, plus geth's path-scheme wording, which also says "not available".

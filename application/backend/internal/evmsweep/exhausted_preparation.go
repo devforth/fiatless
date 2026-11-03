@@ -111,7 +111,10 @@ func missedClaim(
 	}
 	releaseContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepWorkerPersistenceMargin)
 	defer cancel()
-	return errors.Join(cause, release(releaseContext, lease))
+	if err := release(releaseContext, lease); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }
 
 // Fenced by the claim, so a signed or reclaimed leg is left alone; the next session plans the wallet again.

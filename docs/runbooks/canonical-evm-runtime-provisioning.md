@@ -886,7 +886,12 @@ run is recorded as failed with `task_health.last_error` beginning `no block
 finished inside the live scanner's 8s run`, and every later run reads that
 block again from the start, so the scanner stays on it until the node answers
 faster: each of those calls must take well under 0.7 s on a block near the gas
-limit (see the mainnet launch checklist, section 1). Per call, unlimited and
+limit (see the mainnet launch checklist, section 1), and on BSC the error says
+so (`each well under 700ms to keep pace`). The cut also names the wait on the
+checkpoint (`chain_sync_checkpoints.last_error = evm_node_slower_than_run`), so
+`/readyz` lists the network under `money_lanes` with the run's budget and that
+latency, and the network's payouts and sweeps wait for the scanner; the first
+step that commits clears it. Per call, unlimited and
 sequential:
 `eth_getBlockByNumber`,
 `eth_getBlockReceipts` and `debug_traceBlockByNumber` each take ~125-135 ms at
@@ -920,6 +925,13 @@ Do not re-provision the network at the head or move `next_position`: that
 skips every block in between, with the deposits in them. The history lane
 reports the same condition for a wallet proof as
 `history_evm_node_state_unavailable`.
+
+`evm_node_slower_than_run` is the same wait for a node too slow to read the
+next block inside the live scanner's 8 s run (see 5A): `task_health.last_error`
+begins `no block finished inside the live scanner's 8s run`. The scanner asks
+again every cycle and resumes by itself once the node answers in time; if it
+lasts, take steps 2 and 3 with a node that answers a full block, its receipts
+and its trace each well under 0.7 s (the mainnet launch checklist, section 1).
 
 `evm_node_trace_refused` is the same wait for a trace the node refused without
 saying the method is missing (see "A trace method" in 5A). The scanner asks

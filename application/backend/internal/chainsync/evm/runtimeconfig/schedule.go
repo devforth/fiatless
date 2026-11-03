@@ -24,6 +24,8 @@ const (
 
 	// 0.45 s blocks: a 10 s poll opened every drain 15-22 blocks behind, past BSC's 12-block count.
 	BSCScannerPollInterval = 3 * time.Second
+	// What each of a full BSC block's reads (block, receipts, trace) must answer well under to keep pace.
+	BSCNodeCallBound = 700 * time.Millisecond
 
 	DefaultLiveDrainMaxSteps                = 32
 	DefaultLivePrefetchDepth                = 8
