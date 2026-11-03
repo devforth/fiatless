@@ -2,13 +2,10 @@ package tron
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"testing"
 
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/historybackfill"
 
 	"github.com/google/uuid"
 )
@@ -67,30 +64,5 @@ func TestATokenWalkEndingShortOfTronscansSentinelCountCompletes(t *testing.T) {
 	}
 	if !final.Done {
 		t.Fatal("the token walk read everything Tronscan offered and did not terminate")
-	}
-}
-
-func TestATokenWalkAtTronscansCeilingIsIncomplete(t *testing.T) {
-	sentinel := int64(10000)
-	discovery := &stubDiscovery{
-		trx:        map[int][]int64{},
-		token:      map[string]map[int][]int64{usdtContract: {9950: tokenRows(5000, 50)}},
-		tokenTotal: &sentinel,
-	}
-	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}
-	adapter, blockchainID := newPagedTestAdapter(t, discovery, blocks, []string{usdtContract})
-	ctx := context.Background()
-	start := json.RawMessage(`{"v":1,"phase":"trc20","asset":0,"offset":9950}`)
-	page, err := adapter.FetchPage(ctx, testJob(t, blockchainID, 1000, start))
-	if err != nil || page.Done {
-		t.Fatalf("page at the ceiling's edge: page %+v err %v", page, err)
-	}
-	final, err := adapter.FetchPage(ctx, testJob(t, blockchainID, 1000, page.OpaqueCursor))
-	var safe *historybackfill.SafeError
-	if !errors.As(err, &safe) || safe.Code != "history_tron_coverage_incomplete" || safe.Retryable {
-		t.Fatalf("got page %+v err %v, want a permanent history_tron_coverage_incomplete refusal", final, err)
-	}
-	if final.Done {
-		t.Fatal("a token walk cut off at Tronscan's ceiling completed the wallet")
 	}
 }

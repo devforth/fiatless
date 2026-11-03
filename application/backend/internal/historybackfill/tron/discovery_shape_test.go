@@ -9,6 +9,8 @@ import (
 func TestDiscoveryCarriesNoMoneyValue(t *testing.T) {
 	assertOnlyPositionAndPagingFields(t, reflect.TypeOf(DiscoveryPage{}), map[string]bool{
 		"Blocks": true, "Rows": true, "Total": true, "Exhausted": true,
+		// Only where the next window ends: an event's time is the node's block time.
+		"Oldest": true, "OldestRows": true,
 	})
 }
 

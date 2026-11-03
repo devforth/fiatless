@@ -195,9 +195,11 @@ func (t TRXTransfer) Recipient() string {
 	return t.LegacyTo
 }
 
-// Only the block number is read: discovery finds which blocks, and the node supplies every ledger value.
+// Only where the row sits is read: discovery finds which blocks, and the node supplies every ledger value.
 type TransactionRow struct {
 	Block int64 `json:"block"`
+	// The block's time in ms, which end_timestamp filters on, inclusive.
+	Timestamp int64 `json:"timestamp"`
 }
 
 type TransactionPage struct {
@@ -250,6 +252,31 @@ func (c *Client) LatestBlock(ctx context.Context) (int64, error) {
 		return 0, errors.New("tronscan /api/block: no block in the response")
 	}
 	return envelope.Data[0].Number, nil
+}
+
+type Block struct {
+	Number int64  `json:"number"`
+	Hash   string `json:"hash"`
+}
+
+// BlockByNumber is the block Tronscan lists at number; false when it lists none there.
+func (c *Client) BlockByNumber(ctx context.Context, number int64) (Block, bool, error) {
+	var envelope struct {
+		Data []struct {
+			// A row with no number is no answer about block 0.
+			Number *int64 `json:"number"`
+			Hash   string `json:"hash"`
+		} `json:"data"`
+	}
+	if err := c.get(ctx, "/api/block", url.Values{"number": {strconv.FormatInt(number, 10)}}, &envelope); err != nil {
+		return Block{}, false, err
+	}
+	for _, block := range envelope.Data {
+		if block.Number != nil && *block.Number == number {
+			return Block{Number: number, Hash: block.Hash}, true, nil
+		}
+	}
+	return Block{}, false, nil
 }
 
 type TRXPage struct {

@@ -12,7 +12,7 @@ func TestTronNodeAddressByMode(t *testing.T) {
 		cfg      tronConfig
 		expected string
 	}{
-		{"mainnet default", tronConfig{Mode: config.ModeMainnet}, "grpc.trongrid.io:50051"},
+		{"mainnet default", tronConfig{Mode: config.ModeMainnet}, "grpc.trongrid.io:443"},
 		{"testnet default", tronConfig{Mode: config.ModeTestnet}, "grpc.nile.trongrid.io:50051"},
 		{"empty mode is testnet", tronConfig{}, "grpc.nile.trongrid.io:50051"},
 		{"override wins on mainnet", tronConfig{Mode: config.ModeMainnet, NodeAddress: "my-node:50051"}, "my-node:50051"},

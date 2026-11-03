@@ -58,6 +58,29 @@ func TestLatestBlockReadsTheNewestIndexedBlock(t *testing.T) {
 }
 
 // An error page names no block, so it must not read as block 0 or any other tip.
+// Only a row naming the number asked answers it: a missing number would read as block 0.
+func TestBlockByNumberListsOnlyTheBlockAsked(t *testing.T) {
+	for body, listed := range map[string]bool{
+		`{"data":[{"number":0,"hash":"00ab"}]}`:    true,
+		`{"data":[{"hash":"00ab"}]}`:               false,
+		`{"data":[{"number":1000,"hash":"00ab"}]}`: false,
+		`{"data":[]}`: false,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/block" || r.URL.RawQuery != "number=0" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		}))
+		block, found, err := NewClient(server.URL, "", 0, nil).BlockByNumber(context.Background(), 0)
+		server.Close()
+		if err != nil || found != listed || (listed && block.Hash != "00ab") {
+			t.Fatalf("%s: block %+v listed %v err %v, want listed %v", body, block, found, err, listed)
+		}
+	}
+}
+
 func TestLatestBlockRefusesAnAnswerWithNoBlock(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"total":0,"data":[]}`))

@@ -64,6 +64,27 @@ func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
 	}
 }
 
+// The dead generation stays dead after history-resume; DEAD must clear once a newer generation exists.
+func TestDeadCountsOnlyWalletsNoNewerGenerationReplaced(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID := seedHistoryOpsNetwork(t, db)
+	resumed := seedHistoryOpsWallet(t, db, networkID, "completed")
+	seedHistoryOpsJob(t, db, networkID, resumed, "dead", 1)
+	seedHistoryOpsJob(t, db, networkID, resumed, "completed", 2)
+	stuck := seedHistoryOpsWallet(t, db, networkID, "failed")
+	seedHistoryOpsJob(t, db, networkID, stuck, "dead", 1)
+
+	status, err := ReadHistoryStatus(context.Background(), db)
+	if err != nil {
+		t.Fatalf("read history status: %v", err)
+	}
+	for _, network := range status.Networks {
+		if network.BlockchainID == networkID && (network.Dead != 1 || network.Completed != 1) {
+			t.Fatalf("counts = %+v, want 1 dead (only the wallet nothing walked again) and 1 completed", network)
+		}
+	}
+}
+
 func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)

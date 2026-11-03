@@ -349,7 +349,7 @@ func TestTronTreasuryReader(t *testing.T) {
 	client := Tron(t)
 	ctx := context.Background()
 	solidity := TronSolidityAddress(t)
-	reader, err := treasuryreaders.DialTronSolidity(solidity, 1000, false, "", client.GetRawClient())
+	reader, err := treasuryreaders.DialTronSolidity(solidity, 1000, false, "", "", client.GetRawClient())
 	if err != nil {
 		t.Fatal(err)
 	}

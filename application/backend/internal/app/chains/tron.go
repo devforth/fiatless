@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/status"
@@ -46,10 +48,13 @@ type tronConfig struct {
 	Mnemonic   string `env:"TRON_WALLET_MNEMONIC"`
 	Passphrase string `env:"TRON_WALLET_PASSPHRASE"`
 	// No static default: the endpoint depends on MODE (nodeAddress).
-	NodeAddress string  `env:"TRON_NODE_ADDRESS"`
-	NodeTLS     bool    `env:"TRON_NODE_TLS, default=false"`
-	NodeAPIKey  string  `env:"TRON_API_KEY"`
-	RPS         float64 `env:"TRON_RPS, default=10"`
+	NodeAddress string `env:"TRON_NODE_ADDRESS"`
+	// Unset depends on the endpoint (nodeTLS).
+	NodeTLS    *bool  `env:"TRON_NODE_TLS, noinit"`
+	NodeAPIKey string `env:"TRON_API_KEY"`
+	// The gRPC metadata the node provider reads TRON_API_KEY from.
+	NodeAPIKeyHeader string  `env:"TRON_API_KEY_HEADER, default=TRON-PRO-API-KEY"`
+	RPS              float64 `env:"TRON_RPS, default=10"`
 	// The same node's WalletSolidity port; empty derives it (solidityNodeAddress).
 	SolidityNodeAddress string `env:"TRON_SOLIDITY_NODE_ADDRESS"`
 
@@ -90,6 +95,8 @@ type tronChain struct {
 
 	// Named on /readyz: a node flag left unconfirmed, or on testnet one the node lacks.
 	nodeGaps []string
+	// Why the history lane was left out, named on /readyz; empty when it is composed.
+	historyGap string
 }
 
 func (c *tronChain) Name() string { return "Tron" }
@@ -128,9 +135,12 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 	}
 	c.deps = d
 
+	if err := tronKeyHeaderGate(c.cfg.NodeAPIKeyHeader); err != nil {
+		return false, err
+	}
 	// Before the dial: the client sends the API key on every call, so an insecure channel leaks it at once.
 	for _, address := range []string{c.nodeAddress(), c.solidityNodeAddress()} {
-		if err := tronTransportGate(c.cfg.Mode, address, c.cfg.NodeTLS, c.cfg.NodeAPIKey); err != nil {
+		if err := tronTransportGate(c.cfg.Mode, address, c.nodeTLS(), c.cfg.NodeAPIKey); err != nil {
 			return false, err
 		}
 	}
@@ -138,7 +148,8 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 		return false, err
 	}
 
-	grpcClient, err := tron_grpc.NewTronClient(c.nodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
+	grpcClient, err := tron_grpc.NewTronClient(
+		c.nodeAddress(), c.cfg.RPS, c.nodeTLS(), c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey)
 	if err != nil {
 		return false, fmt.Errorf("create tron grpc client: %w", err)
 	}
@@ -187,11 +198,13 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	discovery, historyGap := c.historyDiscovery(ctx)
+	c.historyGap = historyGap
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
 		BlockchainID:     constants.GetTronBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
-		HistoryDiscovery: c.historyDiscovery(),
+		HistoryDiscovery: discovery,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron runtime: %w", err)
@@ -213,7 +226,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		if _, fromNode := status.FromError(err); fromNode {
 			return fmt.Errorf("the node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS) could not be read: %w; check that "+
 				"TRON_NODE_ADDRESS reaches a Tron %s node and that TRON_NODE_TLS, now %t, matches whether it speaks TLS, "+
-				"then restart", withoutUserInfo(err, c.nodeAddress()), strings.ToLower(string(c.network())), c.cfg.NodeTLS)
+				"then restart", withoutUserInfo(err, c.nodeAddress()), strings.ToLower(string(c.network())), c.nodeTLS())
 		}
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
 	}
@@ -242,8 +255,8 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron sweep worker: %w", err)
 	}
-	solidity, err := treasuryreaders.DialTronSolidity(
-		c.solidityNodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient())
+	solidity, err := treasuryreaders.DialTronSolidity(c.solidityNodeAddress(), c.cfg.RPS, c.nodeTLS(),
+		c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient())
 	if err != nil {
 		return fmt.Errorf("compose the Tron treasury custody reader: %w", err)
 	}
@@ -295,7 +308,7 @@ func (c *tronChain) buildSweepWorker(
 	}
 	c.sweepAssetKeys = policies.AssetKeys(evmsweep.TronProfile.Namespace, reference)
 	// The bundle parameter, not c.bundle: Provision assigns that only after this returns.
-	if err := tronSweepHistoryGate(bundle.ActivationHook()); err != nil {
+	if err := tronSweepHistoryGate(bundle.ActivationHook(), c.historyGap); err != nil {
 		return nil, err
 	}
 	config := c.cfg.Sweep
@@ -433,20 +446,33 @@ func (c *tronChain) network() models.TronNetwork {
 	return models.TronTestnetNile
 }
 
+// TronGrid mainnet serves TLS only on 443; Nile's 443 certificate does not name its host, so Nile stays plaintext.
 func (c *tronChain) nodeAddress() string {
 	if c.cfg.NodeAddress != "" {
 		return c.cfg.NodeAddress
 	}
 	if c.network() == models.TronMainnet {
-		return "grpc.trongrid.io:50051"
+		return "grpc.trongrid.io:443"
 	}
 	return "grpc.nile.trongrid.io:50051"
 }
 
-// java-tron serves WalletSolidity on 50061 unless configured; TronGrid's mainnet host serves it on 50052.
+// Unset: TLS where mainnet refuses plaintext, a public host; plaintext elsewhere, as before.
+func (c *tronChain) nodeTLS() bool {
+	if c.cfg.NodeTLS != nil {
+		return *c.cfg.NodeTLS
+	}
+	return c.cfg.Mode == config.ModeMainnet && publicEndpoint(c.nodeAddress())
+}
+
+// Under TLS the node's own address: a TLS front, TronGrid's 443 included, serves WalletSolidity beside Wallet.
+// In plaintext java-tron serves it on 50061, TronGrid's mainnet host on 50052.
 func (c *tronChain) solidityNodeAddress() string {
 	if c.cfg.SolidityNodeAddress != "" {
 		return c.cfg.SolidityNodeAddress
+	}
+	if c.nodeTLS() {
+		return c.nodeAddress()
 	}
 	host, _, err := net.SplitHostPort(c.nodeAddress())
 	if err != nil {
@@ -510,24 +536,62 @@ func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 	}, nil
 }
 
-// Its own client, so no other lane shares its rate limiter.
-func (c *tronChain) historyDiscovery() historytron.Discovery {
+// Its own client, so no other lane shares its rate limiter. The gap says why history was left out.
+func (c *tronChain) historyDiscovery(ctx context.Context) (historytron.Discovery, string) {
 	base := c.tronscanBaseURL()
 	if strings.TrimSpace(base) == "" {
-		return nil
+		return nil, ""
 	}
 	client := tronscan.NewClient(base, c.cfg.TronscanAPIKey, c.cfg.TronscanRPS, nil)
 	var host string
 	if parsed, err := url.Parse(strings.TrimSpace(base)); err == nil {
 		host = parsed.Hostname()
 	}
+	// The defaults serve their mode's network; a URL set by hand may not.
+	if c.cfg.TronscanBaseURL != "" {
+		if gap := c.tronscanNetworkGap(ctx, client, host); gap != "" {
+			applog.L().Error("tron history left out", "reason", gap)
+			return nil, gap
+		}
+	}
 	discovery, err := historytron.NewTronscanDiscovery(client, fmt.Sprintf(
 		"the Tronscan request to TRONSCAN_BASE_URL (host %q) failed; check that setting and TRONSCAN_API_KEY", host))
 	if err != nil {
 		applog.L().Warn("tron history discovery disabled", "err", err)
-		return nil
+		return nil, ""
 	}
-	return discovery
+	return discovery, ""
+}
+
+const tronscanProbeTimeout = 10 * time.Second
+
+// Only proof refuses: a Tronscan whose genesis is another network's would complete walks against the wrong chain.
+// Any other answer is the history jobs' to wait out, by name.
+func (c *tronChain) tronscanNetworkGap(ctx context.Context, client *tronscan.Client, host string) string {
+	ctx, cancel := context.WithTimeout(ctx, tronscanProbeTimeout)
+	defer cancel()
+	genesis, listed, err := client.BlockByNumber(ctx, 0)
+	hash := strings.ToLower(genesis.Hash)
+	if err != nil || !listed || len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
+		answer := "no genesis block"
+		var status *tronscan.StatusError
+		if errors.As(err, &status) {
+			answer = fmt.Sprintf("HTTP %d", status.Code)
+		} else if err != nil {
+			answer = "no answer"
+		}
+		applog.L().Warn("Tronscan at TRONSCAN_BASE_URL did not confirm its network at startup; Tron history "+
+			"jobs wait on it by name", "host", host, "answer", answer)
+		return ""
+	}
+	want := strings.TrimPrefix(c.canonicalReference(), "0x")
+	if strings.HasSuffix(hash, want) {
+		return ""
+	}
+	return fmt.Sprintf("Tron wallet history is not composed: Tronscan at TRONSCAN_BASE_URL serves another network "+
+		"(its genesis block ends %s, this %s network's ends %s), so no Tron deposit wallet's history completes and "+
+		"none is swept; set TRONSCAN_BASE_URL to this network's Tronscan API and restart",
+		hash[56:], strings.ToLower(string(c.network())), want)
 }
 
 func (c *tronChain) ActivationHook() walletallocation.ActivationHook {
@@ -611,13 +675,22 @@ func (c *tronChain) checkNodeFlags(ctx context.Context) error {
 	return nil
 }
 
-func (c *tronChain) CoverageGaps() []string { return c.nodeGaps }
+func (c *tronChain) CoverageGaps() []string {
+	if c.historyGap == "" {
+		return c.nodeGaps
+	}
+	return append(slices.Clone(c.nodeGaps), c.historyGap)
+}
 
 func (c *tronChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta.Describer, func(), error) {
-	if err := tronTransportGate(c.cfg.Mode, c.nodeAddress(), c.cfg.NodeTLS, c.cfg.NodeAPIKey); err != nil {
+	if err := tronKeyHeaderGate(c.cfg.NodeAPIKeyHeader); err != nil {
 		return nil, nil, err
 	}
-	client, err := tron_grpc.NewTronClient(c.nodeAddress(), c.cfg.RPS, c.cfg.NodeTLS, c.cfg.NodeAPIKey)
+	if err := tronTransportGate(c.cfg.Mode, c.nodeAddress(), c.nodeTLS(), c.cfg.NodeAPIKey); err != nil {
+		return nil, nil, err
+	}
+	client, err := tron_grpc.NewTronClient(
+		c.nodeAddress(), c.cfg.RPS, c.nodeTLS(), c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create tron grpc client: %w", err)
 	}
@@ -679,8 +752,8 @@ func requireApprovedTronConfirmations(mode config.Mode, required int64, approval
 func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey string) error {
 	if strings.TrimSpace(apiKey) != "" && !useTLS {
 		return errors.New(
-			"TRON_API_KEY is set with TRON_NODE_TLS=false: the key is sent as " +
-				"TRON-PRO-API-KEY metadata on every call and an insecure gRPC channel " +
+			"TRON_API_KEY is set with TRON_NODE_TLS=false: the key is sent in the " +
+				"TRON_API_KEY_HEADER metadata on every call and an insecure gRPC channel " +
 				"puts it on the wire in cleartext. Set TRON_NODE_TLS=true, or clear " +
 				"TRON_API_KEY if the node needs no credential")
 	}
@@ -691,6 +764,20 @@ func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey str
 		"mainnet Tron endpoint %q requires TRON_NODE_TLS=true: signed transactions "+
 			"would otherwise be broadcast over plaintext gRPC to a public host",
 		address)
+}
+
+// gRPC refuses other characters on every call and drops its reserved names silently. Never echoed: it may be a key.
+func tronKeyHeaderGate(header string) error {
+	name := strings.ToLower(header)
+	valid := name == "" || (strings.Trim(name, "0123456789abcdefghijklmnopqrstuvwxyz-_.") == "" &&
+		!strings.HasPrefix(name, "grpc-") && !strings.HasSuffix(name, "-bin") &&
+		name != "content-type" && name != "user-agent" && name != "te")
+	if valid {
+		return nil
+	}
+	return errors.New("TRON_API_KEY_HEADER is not a header name a gRPC call can carry: use only letters, digits, " +
+		"'-', '_' and '.', and no grpc- prefix, -bin suffix, content-type, user-agent or te; set the header your Tron " +
+		"node provider reads its key from (TRON-PRO-API-KEY for TronGrid, the default) and restart")
 }
 
 // The EVM node rule: Tronscan receives TRONSCAN_API_KEY with every request. Names the setting, never the URL.
@@ -740,7 +827,10 @@ func publicEndpoint(address string) bool {
 		!parsed.IsLinkLocalUnicast() && !parsed.IsUnspecified()
 }
 
-func tronSweepHistoryGate(hook walletallocation.ActivationHook) error {
+func tronSweepHistoryGate(hook walletallocation.ActivationHook, historyGap string) error {
+	if hook == nil && historyGap != "" {
+		return errors.New("TRON_SWEEP_ENABLED=true but " + historyGap)
+	}
 	if hook == nil {
 		return errors.New(
 			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane " +

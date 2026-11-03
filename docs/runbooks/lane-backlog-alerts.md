@@ -557,7 +557,8 @@ the block a wallet's history stops at, and `history_tron_decoder_behind_revision
 a job frozen at a token listing this process has not adopted yet, which its
 live scanner does on its next tick. None spends an attempt or fails a task
 cycle: the wallet reads again at most five minutes apart and completes by
-itself. Fix `TRONSCAN_BASE_URL` or `TRONSCAN_API_KEY` if either is wrong and
+itself. Neither does `history_backfill_cancelled`, a read a restart or deploy
+cut short. Fix `TRONSCAN_BASE_URL` or `TRONSCAN_API_KEY` if either is wrong and
 recreate the `api`; otherwise wait the outage out.
 `history_tron_tronscan_misconfigured` is Tronscan answering 404 or 400, a
 `TRONSCAN_BASE_URL` that names no Tronscan API: it spends attempts. The same
@@ -611,7 +612,10 @@ failures spend no attempt (see **WalletHistoryNeverCompletes**), so they never
 end a job here, apart from `history_tron_tronscan_misconfigured`, a 404 or 400
 from a wrong `TRONSCAN_BASE_URL`. Fix the cause, then run `fiatless history` and, for each wallet
 it lists, `fiatless history-resume -wallet <id> -operator <you> -reason <why>`:
-the history task enrolls the wallet again at a fresh boundary.
+the history task enrolls the wallet again at a fresh boundary. A dead job
+whose wallet has a newer generation is not counted, here or in `fiatless
+history`'s `DEAD`, so the alert clears once the resumed wallets are enrolled
+again, within a history task cycle.
 
 ### WithdrawalsNotLeavingTheQueue
 

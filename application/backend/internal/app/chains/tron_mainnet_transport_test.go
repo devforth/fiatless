@@ -37,8 +37,56 @@ func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
 	}
 }
 
+// gRPC refuses a name outside [0-9a-z-_.] on every call and drops its reserved names unsent; the value is never echoed.
+func TestTronKeyHeaderMustBeOneAGRPCCallCarries(t *testing.T) {
+	for _, admitted := range []string{"", "TRON-PRO-API-KEY", "x-token", "Authorization", "x_api.key"} {
+		if err := tronKeyHeaderGate(admitted); err != nil {
+			t.Fatalf("TRON_API_KEY_HEADER=%q was refused: %v", admitted, err)
+		}
+	}
+	for _, refused := range []string{
+		"x token", "x-token:", "grpc-key", "key-bin", "content-type", "User-Agent", "te", ":authority", "x-tokén",
+		"key-9f2c 1b",
+	} {
+		err := tronKeyHeaderGate(refused)
+		if err == nil || !strings.HasPrefix(err.Error(), "TRON_API_KEY_HEADER is not a header name") ||
+			!strings.Contains(err.Error(), "restart") || strings.Contains(err.Error(), "9f2c") {
+			t.Fatalf("TRON_API_KEY_HEADER=%q gave %v, want a refusal naming the setting and the next step only", refused, err)
+		}
+	}
+}
+
+// Unset is TronGrid's header; a name no gRPC call can carry leaves Tron out before any dial.
+func TestATronKeyHeaderNoCallCanCarryLeavesTronOutBeforeAnyDial(t *testing.T) {
+	for header, refused := range map[string]bool{"": false, "x token": true} {
+		chain := &tronChain{}
+		environment := map[string]string{"TRON_WALLET_MNEMONIC": tronCompositionMnemonic}
+		if header != "" {
+			environment["TRON_API_KEY_HEADER"] = header
+		}
+		if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
+			Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),
+		}); err != nil {
+			t.Fatalf("process Tron configuration: %v", err)
+		}
+		enabled, err := chain.Init(Deps{Context: context.Background(), Mode: config.ModeTestnet})
+		t.Cleanup(func() { _ = chain.Close() })
+		if !refused {
+			if !enabled || err != nil || chain.cfg.NodeAPIKeyHeader != "TRON-PRO-API-KEY" {
+				t.Fatalf("unset: Init = (%v, %v), header %q, want TronGrid's TRON-PRO-API-KEY", enabled, err,
+					chain.cfg.NodeAPIKeyHeader)
+			}
+			continue
+		}
+		if enabled || err == nil || !strings.Contains(err.Error(), "TRON_API_KEY_HEADER") || chain.grpcClient != nil {
+			t.Fatalf("Init = (%v, %v), dialed %v: want Tron left out before any dial, naming TRON_API_KEY_HEADER",
+				enabled, err, chain.grpcClient != nil)
+		}
+	}
+}
+
 func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
-	// The shipped defaults: TronGrid's public endpoint with TLS off.
+	// TronGrid's plaintext port.
 	err := tronTransportGate(config.ModeMainnet, "grpc.trongrid.io:50051", false, "")
 	if err == nil {
 		t.Fatal("mainnet accepted plaintext gRPC to a public endpoint")

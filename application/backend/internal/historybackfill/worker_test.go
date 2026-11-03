@@ -935,7 +935,7 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 	})
 
 	t.Run("during adapter", func(t *testing.T) {
-		// A cancelled attempt is still charged, or the job retries forever.
+		// A shutdown's cancellation is recorded as a retry that spends no attempt: it is not the job's fault.
 		store := &fakeStore{}
 		started := make(chan struct{})
 		adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
@@ -968,16 +968,78 @@ func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 			t.Fatalf("during-adapter cancellation error = %v", err)
 		}
 		if retries.Load() != 1 {
-			t.Fatalf("cancellation consumed %d attempts, want exactly 1", retries.Load())
+			t.Fatalf("cancellation recorded %d retries, want exactly 1", retries.Load())
 		}
-		if recorded.Code != "history_backfill_cancelled" || !recorded.Retryable {
-			t.Fatalf("cancellation evidence = %#v", recorded)
+		if recorded.Code != "history_backfill_cancelled" || !recorded.Retryable || !recorded.BackPressure {
+			t.Fatalf("cancellation evidence = %#v, want a retry that spends no attempt", recorded)
 		}
 		for _, call := range store.snapshotCalls() {
 			switch call {
 			case "commit", "yield", "complete", "fail", "exhaust":
 				t.Fatalf("cancellation took the %q transition", call)
 			}
+		}
+	})
+
+	t.Run("during heartbeat", func(t *testing.T) {
+		// A shutdown that cuts a heartbeat short is no more the job's fault than one that cuts a read.
+		inHeartbeat := make(chan struct{})
+		var once sync.Once
+		store := &fakeStore{heartbeatFn: func(ctx context.Context, _ Job, _ time.Duration) error {
+			once.Do(func() { close(inHeartbeat) })
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+		adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
+			<-ctx.Done()
+			return Page{}, ctx.Err()
+		}}
+		config := testConfig()
+		config.HeartbeatPeriod = 2 * time.Millisecond
+		worker := newTestWorker(t, store, config, adapter)
+		job := claimedJob(worker.Owner(), key)
+		store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+		var recorded SafeError
+		store.retryFn = func(_ context.Context, _ Job, failure SafeError, _ time.Duration) error {
+			recorded = failure
+			return nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		result := make(chan error, 1)
+		go func() {
+			_, err := worker.RunOnce(ctx)
+			result <- err
+		}()
+		<-inHeartbeat
+		cancel()
+		<-result
+		if recorded.Code != "history_backfill_heartbeat_failed" || !recorded.BackPressure {
+			t.Fatalf("a heartbeat the shutdown cut short recorded %#v, want a retry that spends no attempt", recorded)
+		}
+	})
+
+	t.Run("task deadline passed during adapter", func(t *testing.T) {
+		// An adapter that outlives its attempt until the task's own deadline is a hang, not a shutdown: it spends.
+		store := &fakeStore{}
+		taskCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		defer cancel()
+		adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
+			<-taskCtx.Done()
+			return Page{}, taskCtx.Err()
+		}}
+		worker := newTestWorker(t, store, testConfig(), adapter)
+		job := claimedJob(worker.Owner(), key)
+		store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
+		var recorded SafeError
+		store.retryFn = func(_ context.Context, _ Job, failure SafeError, _ time.Duration) error {
+			recorded = failure
+			return nil
+		}
+		if _, err := worker.RunOnce(taskCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("task-deadline RunOnce error = %v", err)
+		}
+		if recorded.Code != "history_backfill_cancelled" || recorded.BackPressure {
+			t.Fatalf("task-deadline evidence = %#v, want a retry that spends an attempt", recorded)
 		}
 	})
 
@@ -1309,7 +1371,7 @@ func TestAHeartbeatFailureStillConsumesItsAttempt(t *testing.T) {
 			"query bumps delivery_count and gates on attempt_count, so a cycle that "+
 			"moves neither is retried forever", retries.Load())
 	}
-	if !recorded.Retryable {
-		t.Fatalf("heartbeat failure recorded %#v, want a retryable outcome", recorded)
+	if !recorded.Retryable || recorded.BackPressure {
+		t.Fatalf("heartbeat failure recorded %#v, want a retryable outcome that spends its attempt", recorded)
 	}
 }

@@ -52,7 +52,7 @@ func tronNode(t *testing.T, stalled *atomic.Bool) string {
 
 func headReader(t *testing.T, address string) func(context.Context) error {
 	t.Helper()
-	client, err := NewTronClient(address, 0, false, "")
+	client, err := NewTronClient(address, 0, false, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestATronChannelRotatedByItsNodeFailsNoCallAndLeavesNoClientConnOpen(t *tes
 	api_tronpb.RegisterWalletServer(server, slowNode{})
 	go func() { _ = server.Serve(counted) }()
 	t.Cleanup(server.Stop)
-	client, err := NewTronClient(listener.Addr().String(), 0, false, "")
+	client, err := NewTronClient(listener.Addr().String(), 0, false, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestAReplacedTronClientConnServesTheCallStillOpenOnIt(t *testing.T) {
 	api_tronpb.RegisterWalletServer(server, node)
 	go func() { _ = server.Serve(counted) }()
 	t.Cleanup(server.Stop)
-	client, err := NewTronClient(listener.Addr().String(), 0, false, "")
+	client, err := NewTronClient(listener.Addr().String(), 0, false, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -62,7 +62,7 @@ func serveTronNode(t *testing.T, node api_tronpb.WalletServer) *TronSweepNode {
 	api_tronpb.RegisterWalletServer(server, node)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
-	client, err := trongrpc.NewTronClient(listener.Addr().String(), 100, false, "")
+	client, err := trongrpc.NewTronClient(listener.Addr().String(), 100, false, "", "")
 	if err != nil {
 		t.Fatalf("dial the Tron node: %v", err)
 	}

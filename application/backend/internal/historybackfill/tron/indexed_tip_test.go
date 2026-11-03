@@ -19,6 +19,7 @@ import (
 // A Tronscan index that moves one step per call, so what a page holds depends on when it was read.
 type laggingIndex struct {
 	blocks   []int64 // this wallet's token rows, newest first
+	trx      []int64 // this wallet's transaction rows, newest first
 	indexed  []int64 // the index's tip at each successive call; the last one holds
 	calls    int
 	tipReads int
@@ -36,26 +37,33 @@ func (l *laggingIndex) IndexedThrough(context.Context) (int64, error) {
 	return l.tick(), nil
 }
 
-func (l *laggingIndex) BlocksForAddress(context.Context, string, int, int) (DiscoveryPage, error) {
-	return DiscoveryPage{Exhausted: true}, nil
+// Tronscan counts the transaction rows it has indexed; the TRC-20 total is its ceiling sentinel.
+func (l *laggingIndex) BlocksForAddress(_ context.Context, _ string, _ int64, offset, limit int) (DiscoveryPage, error) {
+	page, indexed := l.visible(l.trx, offset, limit)
+	page.Total = indexed
+	return page, nil
 }
 
 func (l *laggingIndex) BlocksForToken(
-	_ context.Context, _, _ string, offset, limit int,
+	_ context.Context, _, _ string, _ int64, offset, limit int,
 ) (DiscoveryPage, error) {
+	page, _ := l.visible(l.blocks, offset, limit)
+	page.Total = tronscanCountCeiling
+	return page, nil
+}
+
+func (l *laggingIndex) visible(blocks []int64, offset, limit int) (DiscoveryPage, int64) {
 	l.pages++
 	tip := l.tick()
 	var visible []int64
-	for _, block := range l.blocks {
+	for _, block := range blocks {
 		if block <= tip {
 			visible = append(visible, block)
 		}
 	}
 	rows := visible[min(offset, len(visible)):min(offset+limit, len(visible))]
-	return DiscoveryPage{
-		Blocks: append([]int64(nil), rows...), Rows: len(rows),
-		Total: tronscanCountCeiling, Exhausted: len(rows) < limit,
-	}, nil
+	return DiscoveryPage{Blocks: append([]int64(nil), rows...), Rows: len(rows), Exhausted: len(rows) < limit},
+		int64(len(visible))
 }
 
 var tokenWalkStart = json.RawMessage(`{"v":1,"phase":"trc20","asset":0,"offset":0}`)
@@ -127,29 +135,35 @@ func TestAPageReadBeforeTronscanReachedTheBoundaryNeverCompletesTheWalk(t *testi
 	}
 }
 
-// Nothing precedes a floor and live has scanned the wallet since, so a lagging tip must not hold it.
-func TestAWalletWithAFloorDoesNotWaitForTronscansTip(t *testing.T) {
+// A reused seed's address has history below its floor, so a floored walk waits for Tronscan's tip like any other.
+func TestAWalletWithAFloorWaitsForTronscansTip(t *testing.T) {
 	const boundary = 1000
-	index := &laggingIndex{blocks: []int64{990, 800}, indexed: []int64{1}}
-	adapter, blockchainID := newPagedTestAdapter(t, index,
-		&stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}, []string{usdtContract})
+	index := &laggingIndex{blocks: []int64{990, 800}, indexed: []int64{1, 1, 1, boundary}}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}}
+	adapter, blockchainID := newPagedTestAdapter(t, index, blocks, []string{usdtContract})
 	ctx := context.Background()
 	floor := int64(boundary)
 	job := testJob(t, blockchainID, boundary, nil)
 	job.HistoryFloorPosition = &floor
 
-	page, err := adapter.FetchPage(ctx, job)
-	if err != nil || page.Done {
-		t.Fatalf("TRX phase: page %+v err %v", page, err)
+	refusals := 0
+	for call := 0; call < 10; call++ {
+		page, err := adapter.FetchPage(ctx, job)
+		if err != nil {
+			requireIndexBehindRefusal(t, page, err)
+			refusals++
+			continue
+		}
+		if page.Done {
+			if refusals == 0 || !slices.Equal(blocks.requested, []uint64{800, 990}) {
+				t.Fatalf("the walk completed after %d refusal(s) having read blocks %v, want it to wait for "+
+					"Tronscan's tip and then read 800 and 990, which it indexed late", refusals, blocks.requested)
+			}
+			return
+		}
+		job.OpaqueCursor = page.OpaqueCursor
 	}
-	job.OpaqueCursor = page.OpaqueCursor
-	page, err = adapter.FetchPage(ctx, job)
-	if err != nil || !page.Done {
-		t.Fatalf("token phase: page %+v err %v, want a floored wallet to complete", page, err)
-	}
-	if index.tipReads != 0 {
-		t.Fatalf("read Tronscan's tip %d time(s) for a wallet with a floor", index.tipReads)
-	}
+	t.Fatalf("the walk never completed; blocks read %v", blocks.requested)
 }
 
 // The treasury has no floor: its walk waits, spending no attempt, while Tronscan is behind H, then imports what it missed.
@@ -224,8 +238,8 @@ func TestTheTreasuryWalkWaitsForTronscanToIndexItsBoundary(t *testing.T) {
 	}
 }
 
-// Allocation records a floor, so a lagging tip does not hold a fresh deposit wallet's history.
-func TestAFlooredDepositWalletDoesNotWaitForTronscansTip(t *testing.T) {
+// Allocation records a floor, yet a reused seed's address received money in the seconds Tronscan had not indexed.
+func TestAFlooredDepositWalletImportsWhatTronscanIndexedLate(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
 	depositWalletID := seedQueuedTronWallet(t, db, networkID, assetID)
@@ -237,21 +251,40 @@ func TestAFlooredDepositWalletDoesNotWaitForTronscansTip(t *testing.T) {
 		t.Fatalf("history floor = %v (err %v), want 1000; without it this test proves nothing", floor, err)
 	}
 
-	behind := int64(1)
-	discovery := &stubDiscovery{trx: map[int][]int64{}, tip: &behind}
-	worker := newTronConvergenceWorker(t, db, networkID, assetID, discovery,
-		&stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{}})
-	for cycle := 0; cycle < 4; cycle++ {
+	// A prior life's 5 TRX at block 990, below H = 1000, which Tronscan indexes only on its fourth answer.
+	index := &laggingIndex{trx: []int64{990}, indexed: []int64{989, 989, 989, 1000}}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
+		990: blockEnvelope(transferAt(990, repeat("99", 32), repeat("e9", 32), otherAddress, walletAddress, "5000000"),
+			time.Now().UTC().Add(-time.Hour)),
+	}}
+	loader, err := NewSQLAssetLoader(db)
+	if err != nil {
+		t.Fatalf("compose the asset loader: %v", err)
+	}
+	config := historybackfill.DefaultConfig()
+	config.RetryBaseDelay, config.RetryMaximumDelay = time.Millisecond, time.Millisecond
+	worker := newTronWorker(t, db, networkID, assetID, index, blocks, loader, config)
+	var deposit models.DepositWallet
+	for cycle := 0; cycle < 50; cycle++ {
 		if _, err := worker.RunOnce(context.Background()); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}
+		if err := db.First(&deposit, "id = ?", depositWalletID).Error; err != nil {
+			t.Fatalf("read the deposit wallet: %v", err)
+		}
+		if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	var deposit models.DepositWallet
-	if err := db.First(&deposit, "id = ?", depositWalletID).Error; err != nil {
-		t.Fatalf("read the deposit wallet: %v", err)
+	var attempts int
+	if err := db.Raw(`SELECT attempt_count FROM history_backfill_jobs WHERE deposit_wallet_id = ?`,
+		depositWalletID).Scan(&attempts).Error; err != nil {
+		t.Fatalf("read the job: %v", err)
 	}
-	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted || discovery.tipReads != 0 {
-		t.Fatalf("history_sync_status = %q after %d tip read(s), want completed without reading the tip",
-			deposit.HistorySyncStatus, discovery.tipReads)
+	if credited := countTronCanonicalRows(t, db, networkID).credited; deposit.HistorySyncStatus !=
+		models.DepositHistorySyncStatusCompleted || credited != 5 || attempts != 0 {
+		t.Fatalf("history %q, credit %v TRX, %d attempt(s) spent: want completed with the 5 TRX at block 990, "+
+			"waiting for Tronscan's tip without spending an attempt", deposit.HistorySyncStatus, credited, attempts)
 	}
 }

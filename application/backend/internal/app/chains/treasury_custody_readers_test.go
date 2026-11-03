@@ -499,23 +499,24 @@ func TestTheComposedTronReaderRecordsTheStakeApart(t *testing.T) {
 type tronSolidityKeySpy struct {
 	api.UnimplementedWalletSolidityServer
 	mu   sync.Mutex
-	keys []string
+	seen []metadata.MD
 }
 
 func (s *tronSolidityKeySpy) GetNowBlock2(ctx context.Context, _ *api.EmptyMessage) (*api.BlockExtention, error) {
 	incoming, _ := metadata.FromIncomingContext(ctx)
 	s.mu.Lock()
-	s.keys = append(s.keys, strings.Join(incoming.Get("tron-pro-api-key"), ","))
+	s.seen = append(s.seen, incoming)
 	s.mu.Unlock()
 	id := make([]byte, 32)
 	id[31] = 0x5d
 	return &api.BlockExtention{Blockid: id, BlockHeader: &core.BlockHeader{RawData: &core.BlockHeaderRaw{Number: 7}}}, nil
 }
 
-func (s *tronSolidityKeySpy) last() string {
+// What the last call carried under header.
+func (s *tronSolidityKeySpy) last(header string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.keys[len(s.keys)-1]
+	return strings.Join(s.seen[len(s.seen)-1].Get(header), ",")
 }
 
 // As the wallet's connection: the API key on every call, TLS when switched on, and TRON_RPS as the ceiling.
@@ -534,24 +535,33 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 	defer cancel()
 	// The chain's own wallet client, dialed and tested apart; never called here.
 	wallet := api.NewWalletClient(nil)
-	if _, err := treasuryreaders.DialTronSolidity(address, 0, false, "", nil); err == nil {
+	if _, err := treasuryreaders.DialTronSolidity(address, 0, false, "", "", nil); err == nil {
 		t.Fatal("a reader with no wallet to read the balance history from was dialed")
 	}
 
-	for _, key := range []string{"key-123", ""} {
-		node, err := treasuryreaders.DialTronSolidity(address, 0, false, key, wallet)
+	// TRON_API_KEY_HEADER names where the key goes; gRPC sends header names lowercased.
+	for _, tc := range []struct{ header, key, sentAs string }{
+		{"", "key-123", "tron-pro-api-key"},
+		{"TRON-PRO-API-KEY", "key-456", "tron-pro-api-key"},
+		{"x-token", "key-789", "x-token"},
+		{"", "", "tron-pro-api-key"},
+	} {
+		node, err := treasuryreaders.DialTronSolidity(address, 0, false, tc.header, tc.key, wallet)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := node.SolidifiedHead(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if sent := spy.last(); sent != key {
-			t.Fatalf("the call carried key %q, want %q", sent, key)
+		if sent := spy.last(tc.sentAs); sent != tc.key {
+			t.Fatalf("header %q: the call carried key %q as %s, want %q", tc.header, sent, tc.sentAs, tc.key)
+		}
+		if tc.sentAs != "tron-pro-api-key" && spy.last("tron-pro-api-key") != "" {
+			t.Fatalf("header %q: the key also went out as TRON-PRO-API-KEY", tc.header)
 		}
 	}
 
-	secure, err := treasuryreaders.DialTronSolidity(address, 0, true, "", wallet)
+	secure, err := treasuryreaders.DialTronSolidity(address, 0, true, "", "", wallet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +569,7 @@ func TestTheTronSolidityConnectionDialsAsTheWalletDoes(t *testing.T) {
 		t.Fatalf("a TLS client against a plaintext server = %v, want the handshake refused", err)
 	}
 
-	limited, err := treasuryreaders.DialTronSolidity(address, 0.5, false, "", wallet)
+	limited, err := treasuryreaders.DialTronSolidity(address, 0.5, false, "", "", wallet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +594,7 @@ func TestATronSolidityConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *te
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	proxy := testutil.NewBlackhole(t, listener.Addr().String())
-	node, err := treasuryreaders.DialTronSolidity(proxy.Addr, 0, false, "", api.NewWalletClient(nil))
+	node, err := treasuryreaders.DialTronSolidity(proxy.Addr, 0, false, "", "", api.NewWalletClient(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,26 +604,60 @@ func TestATronSolidityConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *te
 	})
 }
 
-// The node's own host on java-tron's solidity port, unless configured; TronGrid's mainnet host on 50052, whatever port.
+// Under TLS the node's own address, where TronGrid serves both services (443); in plaintext java-tron's 50061, TronGrid
+// mainnet's 50052, whatever port; a configured address wins.
 func TestTheTronReaderReadsTheNodesSolidityPort(t *testing.T) {
+	on, off := true, false
 	for _, tc := range []struct {
 		mode                 config.Mode
+		tls                  *bool
 		node, solidity, want string
 	}{
-		{config.ModeTestnet, "", "", "grpc.nile.trongrid.io:50061"},
-		{config.ModeMainnet, "", "", "grpc.trongrid.io:50052"},
-		{config.ModeMainnet, "10.0.3.9:50051", "", "10.0.3.9:50061"},
-		{config.ModeTestnet, "[::1]:50051", "", "[::1]:50061"},
-		{config.ModeTestnet, "tron-node", "", "tron-node:50061"},
-		{config.ModeMainnet, "10.0.3.9:50051", "10.0.3.10:50071", "10.0.3.10:50071"},
-		{config.ModeMainnet, "grpc.trongrid.io:50051", "", "grpc.trongrid.io:50052"},
-		{config.ModeMainnet, "GRPC.TronGrid.io:443", "", "GRPC.TronGrid.io:50052"},
-		{config.ModeMainnet, "grpc.trongrid.io", "", "grpc.trongrid.io:50052"},
-		{config.ModeTestnet, "grpc.nile.trongrid.io:50051", "", "grpc.nile.trongrid.io:50061"},
+		{config.ModeTestnet, nil, "", "", "grpc.nile.trongrid.io:50061"},
+		{config.ModeMainnet, nil, "", "", "grpc.trongrid.io:443"},
+		{config.ModeMainnet, nil, "10.0.3.9:50051", "", "10.0.3.9:50061"},
+		{config.ModeTestnet, nil, "[::1]:50051", "", "[::1]:50061"},
+		{config.ModeTestnet, nil, "tron-node", "", "tron-node:50061"},
+		{config.ModeMainnet, nil, "10.0.3.9:50051", "10.0.3.10:50071", "10.0.3.10:50071"},
+		{config.ModeMainnet, &on, "grpc.trongrid.io:443", "", "grpc.trongrid.io:443"},
+		{config.ModeMainnet, &on, "10.0.3.9:443", "", "10.0.3.9:443"},
+		{config.ModeTestnet, &on, "tron.example.net:443", "", "tron.example.net:443"},
+		{config.ModeMainnet, &off, "grpc.trongrid.io:50051", "", "grpc.trongrid.io:50052"},
+		{config.ModeMainnet, &off, "GRPC.TronGrid.io:443", "", "GRPC.TronGrid.io:50052"},
+		{config.ModeMainnet, &off, "grpc.trongrid.io", "", "grpc.trongrid.io:50052"},
+		{config.ModeTestnet, &off, "grpc.nile.trongrid.io:50051", "", "grpc.nile.trongrid.io:50061"},
 	} {
-		chain := &tronChain{cfg: tronConfig{Mode: tc.mode, NodeAddress: tc.node, SolidityNodeAddress: tc.solidity}}
+		chain := &tronChain{cfg: tronConfig{
+			Mode: tc.mode, NodeTLS: tc.tls, NodeAddress: tc.node, SolidityNodeAddress: tc.solidity,
+		}}
 		if got := chain.solidityNodeAddress(); got != tc.want {
-			t.Fatalf("%s, node %q, solidity %q: reads %q, want %q", tc.mode, tc.node, tc.solidity, got, tc.want)
+			t.Fatalf("%s, TLS %v, node %q, solidity %q: reads %q, want %q",
+				tc.mode, tc.tls != nil && *tc.tls, tc.node, tc.solidity, got, tc.want)
+		}
+	}
+}
+
+// Unset, TLS goes where mainnet refuses plaintext, so the defaults compose; anywhere else unset stays plaintext.
+func TestTronNodeTLSFollowsTheEndpointUnlessSet(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		mode config.Mode
+		tls  *bool
+		node string
+		want bool
+	}{
+		{config.ModeMainnet, nil, "", true},
+		{config.ModeMainnet, nil, "tron.example.net:443", true},
+		{config.ModeMainnet, nil, "10.0.3.9:50051", false},
+		{config.ModeMainnet, nil, "localhost:50051", false},
+		{config.ModeTestnet, nil, "", false},
+		{config.ModeTestnet, nil, "tron.example.net:443", false},
+		{config.ModeMainnet, &off, "grpc.trongrid.io:443", false},
+		{config.ModeTestnet, &on, "10.0.3.9:50051", true},
+	} {
+		chain := &tronChain{cfg: tronConfig{Mode: tc.mode, NodeTLS: tc.tls, NodeAddress: tc.node}}
+		if got := chain.nodeTLS(); got != tc.want {
+			t.Fatalf("%s, TRON_NODE_TLS %v, node %q: TLS %v, want %v", tc.mode, tc.tls, tc.node, got, tc.want)
 		}
 	}
 }

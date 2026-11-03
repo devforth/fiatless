@@ -75,9 +75,10 @@ func TestATronscanThatDoesNotServeThePathSpendsAttemptsAndEndsNamed(t *testing.T
 				depositWalletID).Scan(&job).Error; err != nil {
 				t.Fatal(err)
 			}
+			// A walk reads Tronscan's tip first.
 			if job.Status != "dead" || !strings.Contains(job.LastError, "history_tron_tronscan_misconfigured") ||
 				!strings.Contains(job.LastError, "TRONSCAN_BASE_URL") ||
-				!strings.Contains(job.LastError, fmt.Sprintf("HTTP %d for /api/transaction", code)) {
+				!strings.Contains(job.LastError, fmt.Sprintf("HTTP %d for /api/block", code)) {
 				t.Fatalf("the job ended %+v, want dead with a last_error naming the setting, the status and the path", job)
 			}
 		})
@@ -95,7 +96,7 @@ func TestTronscanStatusIsNamedWithoutTheBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = discovery.BlocksForAddress(context.Background(), walletAddress, 0, 50)
+	_, err = discovery.BlocksForAddress(context.Background(), walletAddress, 0, 0, 50)
 	safe := &historybackfill.SafeError{}
 	if !errors.As(err, &safe) || safe.Code != "history_tron_tronscan_misconfigured" || safe.BackPressure ||
 		!safe.Retryable || !strings.HasPrefix(safe.Diagnostic, tronscanNamed+"; Tronscan answered HTTP 404 for /api/transaction") {

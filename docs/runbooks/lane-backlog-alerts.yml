@@ -170,7 +170,8 @@ groups:
 
       - alert: HistoryBackfillJobsDead
         # 'dead' is terminal: the job exhausted its attempts and nothing will
-        # retry it.
+        # retry it. One a newer generation replaced (history-resume) is not
+        # counted, so this clears once the wallet is enrolled again.
         expr: fiatless_history_backfill_jobs{status="dead"} > 0
         for: 15m
         labels:

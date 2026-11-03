@@ -39,6 +39,40 @@ func (s *stubTronscan) ListTRC20Transfers(
 	return s.trc20, nil
 }
 
+// A window reaches Tronscan as end_timestamp; the page names its oldest block time and how many rows share it.
+func TestDiscoveryAsksAWindowAndNamesItsOldestBlock(t *testing.T) {
+	var asked []string
+	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path+" start="+r.URL.Query().Get("start_timestamp")+
+			" end="+r.URL.Query().Get("end_timestamp"))
+		if strings.HasSuffix(r.URL.Path, "/api/transaction") {
+			_, _ = w.Write([]byte(`{"total":7,"data":[{"block":12,"timestamp":36000},` +
+				`{"block":11,"timestamp":33000},{"block":11,"timestamp":33000}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"total":10000,"token_transfers":[{"block":22,"block_ts":66000},` +
+			`{"block":21,"block_ts":63000}]}`))
+	}))
+	defer index.Close()
+	discovery, err := NewTronscanDiscovery(tronscan.NewClient(index.URL, "", 0, nil), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	trx, err := discovery.BlocksForAddress(ctx, walletAddress, 36000, 0, 50)
+	if err != nil || trx.Oldest != 33000 || trx.OldestRows != 2 || trx.Rows != 3 {
+		t.Fatalf("TRX page %+v err %v, want oldest 33000 shared by 2 of 3 rows", trx, err)
+	}
+	token, err := discovery.BlocksForToken(ctx, walletAddress, usdtContract, 0, 0, 50)
+	if err != nil || token.Oldest != 63000 || token.OldestRows != 1 {
+		t.Fatalf("TRC-20 page %+v err %v, want oldest 63000 on 1 row", token, err)
+	}
+	if want := []string{"/api/transaction start= end=36000", "/api/token_trc20/transfers start= end="}; strings.Join(
+		asked, "|") != strings.Join(want, "|") {
+		t.Fatalf("asked %q, want %q", asked, want)
+	}
+}
+
 func TestDiscoveryReportsTronscansNewestBlockAsItsTip(t *testing.T) {
 	discovery, err := NewTronscanDiscovery(&stubTronscan{latest: 71248949}, "")
 	if err != nil {
@@ -72,10 +106,10 @@ func TestDiscoveryReportsRowsAndTotalUnjudged(t *testing.T) {
 		call   func() (DiscoveryPage, error)
 	}{
 		{name: "trx", blocks: []int64{11, 12}, call: func() (DiscoveryPage, error) {
-			return discovery.BlocksForAddress(context.Background(), "TAddr", 0, 5)
+			return discovery.BlocksForAddress(context.Background(), "TAddr", 0, 0, 5)
 		}},
 		{name: "trc20", blocks: []int64{21, 22}, call: func() (DiscoveryPage, error) {
-			return discovery.BlocksForToken(context.Background(), "TAddr", "TContract", 0, 5)
+			return discovery.BlocksForToken(context.Background(), "TAddr", "TContract", 0, 0, 5)
 		}},
 	} {
 		t.Run(walk.name, func(t *testing.T) {
@@ -231,9 +265,9 @@ func TestEveryTronscanFailureIsBackPressureNamingTheHost(t *testing.T) {
 			ctx := context.Background()
 			for read, call := range map[string]func() error{
 				"/api/block":       func() error { _, err := discovery.IndexedThrough(ctx); return err },
-				"/api/transaction": func() error { _, err := discovery.BlocksForAddress(ctx, walletAddress, 0, 50); return err },
+				"/api/transaction": func() error { _, err := discovery.BlocksForAddress(ctx, walletAddress, 0, 0, 50); return err },
 				"/api/token_trc20/transfers": func() error {
-					_, err := discovery.BlocksForToken(ctx, walletAddress, usdtContract, 0, 50)
+					_, err := discovery.BlocksForToken(ctx, walletAddress, usdtContract, 0, 0, 50)
 					return err
 				},
 			} {
@@ -258,7 +292,7 @@ func TestEveryTronscanFailureIsBackPressureNamingTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = discovery.BlocksForAddress(cancelled, walletAddress, 0, 50)
+	_, err = discovery.BlocksForAddress(cancelled, walletAddress, 0, 0, 50)
 	var safe *historybackfill.SafeError
 	if err == nil || errors.As(err, &safe) {
 		t.Fatalf("a read our own cancellation cut is %v, want it left to the worker as a cancellation", err)

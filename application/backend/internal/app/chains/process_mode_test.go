@@ -89,7 +89,7 @@ func assertChainMode(t *testing.T, chain Chain, mode config.Mode) {
 		if chain.cfg.Mode != mode {
 			t.Fatalf("Tron mode = %q, want %q", chain.cfg.Mode, mode)
 		}
-		if mode == config.ModeMainnet && (chain.network() != models.TronMainnet || chain.nodeAddress() != "grpc.trongrid.io:50051" || chain.tronscanBaseURL() != "https://apilist.tronscanapi.com") {
+		if mode == config.ModeMainnet && (chain.network() != models.TronMainnet || chain.nodeAddress() != "grpc.trongrid.io:443" || chain.tronscanBaseURL() != "https://apilist.tronscanapi.com") {
 			t.Fatalf("Tron mainnet defaults = %q/%q/%q", chain.network(), chain.nodeAddress(), chain.tronscanBaseURL())
 		}
 		if mode == config.ModeTestnet && (chain.network() != models.TronTestnetNile || chain.nodeAddress() != "grpc.nile.trongrid.io:50051" || chain.tronscanBaseURL() != "https://nileapi.tronscan.org") {

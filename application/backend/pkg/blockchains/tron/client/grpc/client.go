@@ -18,7 +18,8 @@ import (
 
 const callTimeout = 30 * time.Second
 
-const apiKeyHeader = "TRON-PRO-API-KEY"
+// TronGrid's key header; another provider names its own (TRON_API_KEY_HEADER).
+const DefaultAPIKeyHeader = "TRON-PRO-API-KEY"
 
 func (c *TronClient) GetRawClient() api_tronpb.WalletClient {
 	return c.client
@@ -29,8 +30,8 @@ type TronClient struct {
 	conn   *grpcclient.Conn
 }
 
-// Plaintext unless useTLS (public TronGrid :50051 is plaintext); the API key is never logged.
-func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*TronClient, error) {
+// Plaintext unless useTLS (TronGrid's TLS is :443; its :50051 is plaintext); the API key is never logged.
+func NewTronClient(address string, rps float64, useTLS bool, keyHeader, apiKey string) (*TronClient, error) {
 	rateLimiter := grpcclient.NewRateLimitedInterceptor(rps)
 
 	creds := insecure.NewCredentials()
@@ -41,7 +42,7 @@ func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*Tr
 	// grpc.WithUnaryInterceptor allows only one, so the two are chained.
 	interceptors := make([]grpc.UnaryClientInterceptor, 0, 2)
 	if apiKey != "" {
-		interceptors = append(interceptors, apiKeyInterceptor(apiKey))
+		interceptors = append(interceptors, APIKeyInterceptor(keyHeader, apiKey))
 	}
 	interceptors = append(interceptors, rateLimiter.UnaryClientInterceptor())
 
@@ -54,9 +55,13 @@ func NewTronClient(address string, rps float64, useTLS bool, apiKey string) (*Tr
 	return &TronClient{client: client, conn: conn}, nil
 }
 
-func apiKeyInterceptor(apiKey string) grpc.UnaryClientInterceptor {
+// An empty header sends the key as DefaultAPIKeyHeader.
+func APIKeyInterceptor(header, apiKey string) grpc.UnaryClientInterceptor {
+	if header == "" {
+		header = DefaultAPIKeyHeader
+	}
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		ctx = metadata.AppendToOutgoingContext(ctx, apiKeyHeader, apiKey)
+		ctx = metadata.AppendToOutgoingContext(ctx, header, apiKey)
 		return invoker(ctx, method, req, reply, cc, opts...)
 	}
 }

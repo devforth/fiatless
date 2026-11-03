@@ -182,12 +182,16 @@ func (stubActivationHook) WalletActivated(
 }
 
 func TestTronSweepHistoryGate(t *testing.T) {
-	if err := tronSweepHistoryGate(nil); err == nil {
+	if err := tronSweepHistoryGate(nil, ""); err == nil {
 		t.Fatal("a missing history lane was accepted; the sweep would run and consolidate nothing")
 	} else if !strings.Contains(err.Error(), "TRONSCAN_BASE_URL") {
 		t.Fatalf("refused with %q, which does not name the setting to change", err)
 	}
-	if err := tronSweepHistoryGate(stubActivationHook{}); err != nil {
+	const gap = "Tron wallet history is not composed: Tronscan at TRONSCAN_BASE_URL serves another network"
+	if err := tronSweepHistoryGate(nil, gap); err == nil || err.Error() != "TRON_SWEEP_ENABLED=true but "+gap {
+		t.Fatalf("a history lane left out by name was refused with %v, want the reason it was left out", err)
+	}
+	if err := tronSweepHistoryGate(stubActivationHook{}, ""); err != nil {
 		t.Fatalf("a composed history lane was refused: %v", err)
 	}
 }

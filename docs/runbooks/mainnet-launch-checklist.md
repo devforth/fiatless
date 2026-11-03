@@ -46,7 +46,18 @@ token.
   solidified block. Without it custody runs on a fallback and the custody
   task names `tron_trx_custody_fallback` once per start.
 - **TLS.** A public mainnet endpoint without `TRON_NODE_TLS=true` is refused
-  at startup; `TRON_API_KEY` is sent on every call.
+  at startup; `TRON_API_KEY` is sent on every call. TronGrid serves mainnet
+  gRPC over TLS on `grpc.trongrid.io:443`, the Wallet and WalletSolidity
+  services together (checked 2026-11-03): set `TRON_NODE_ADDRESS` to it and
+  leave `TRON_SOLIDITY_NODE_ADDRESS` empty, which under TLS reads the node's
+  own address. Its ports 50051 and 50052 are plaintext. Keyless, TronGrid
+  allows 3 requests a second.
+- **The key's header.** The key goes out in `TRON_API_KEY_HEADER`, TronGrid's
+  `TRON-PRO-API-KEY` unless set; a provider that reads another header (for
+  example `x-token`) needs it set. A name a gRPC call cannot carry leaves Tron
+  out at startup, naming the setting. Under TLS, set
+  `TRON_SOLIDITY_NODE_ADDRESS` if your provider serves WalletSolidity anywhere
+  but the node's own address.
 - **`TRON_CANONICAL_MAX_REORG_DEPTH`** stays at most 64. Tron's confirmation
   depth is approved in section 3.
 
@@ -272,8 +283,14 @@ Tronscan API and no wait mends it: each such read is
 `history_tron_tronscan_misconfigured`, spends an attempt and fails its cycle as
 an `ERROR` line, and after `TRON_HISTORY_MAXIMUM_ATTEMPTS` (10) reads, about 20
 minutes, the wallet's history fails, naming the setting, the status and the
-path. The `api` reads `TRONSCAN_API_KEY` and `TRONSCAN_BASE_URL` only when it
-starts, so correct a wrong key or URL and recreate the `api` with `docker
+path. A restart or deploy during a read spends no attempt either. At startup
+the `api` asks the Tronscan at `TRONSCAN_BASE_URL` for its genesis block: one
+serving another network (Nile's on mainnet) leaves Tron history out, since its
+walks would complete against the wrong chain, and `/readyz`'s `chains` check
+names it; with sweeping on, Tron is left out with it. Any other answer is
+waited out by the history jobs, by name. The `api` reads `TRONSCAN_API_KEY`
+and `TRONSCAN_BASE_URL` only when it starts, so correct a wrong key or URL and
+recreate the `api` with `docker
 compose --env-file /path/to/operator.env -f compose.yml up -d api` (a
 `restart` keeps the old environment), then run `fiatless history-resume` for
 each wallet `fiatless history` lists as failed. `fiatless history` counts the
@@ -479,6 +496,9 @@ Before you take traffic, all of these must hold:
   on.
 - The console's Ethereum and BSC pages offer neither **Count…** nor **Start
   counting…** beside a treasury asset.
+- `fiatless history` shows Tron with `RETRYING` 0 and `FAILED` 0 once the
+  treasury's first walk has run: a `TRONSCAN_BASE_URL` that never answers
+  waits there, named in the job's `last_error`, instead of failing.
 
 ## 8. Upgrades
 

@@ -51,7 +51,7 @@ func (e grpcExchange) key() string { return e.Method + " " + e.Request }
 // The product's Tron client, on the recorded full node.
 func Tron(t testing.TB) *trongrpc.TronClient {
 	t.Helper()
-	node, err := trongrpc.NewTronClient(serveTron(t, "wallet"), 1000, false, "")
+	node, err := trongrpc.NewTronClient(serveTron(t, "wallet"), 1000, false, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

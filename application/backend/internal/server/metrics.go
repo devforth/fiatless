@@ -141,9 +141,15 @@ var metricsStateQueries = []stateCountQuery{
 	},
 	{
 		metric: "fiatless_history_backfill_jobs",
-		help:   "Wallet history backfill jobs by status.",
+		help:   "Wallet history backfill jobs by status; a dead job a newer generation replaced is not counted.",
 		label:  "status",
-		sql:    `SELECT status, count(*) FROM history_backfill_jobs GROUP BY status`,
+		// history-resume leaves the dead generation dead, so the alert clears only through this.
+		sql: `SELECT job.status, count(*) FROM history_backfill_jobs AS job
+		       WHERE job.status <> 'dead' OR NOT EXISTS (
+		             SELECT 1 FROM history_backfill_jobs AS newer
+		              WHERE newer.wallet_id = job.wallet_id AND newer.provider = job.provider
+		                AND newer.stream = job.stream AND newer.generation > job.generation)
+		       GROUP BY job.status`,
 	},
 	{
 		metric: "fiatless_wallet_history_sync",

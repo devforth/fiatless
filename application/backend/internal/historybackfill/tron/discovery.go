@@ -52,9 +52,9 @@ func (d *TronscanDiscovery) failed(ctx context.Context, err error) error {
 	return failure
 }
 
-// Unbounded timestamp window: two blocks can share a millisecond, so the boundary is applied on block number.
+// The boundary is applied on block number; end, a block time, only bounds a window past Tronscan's offset ceiling.
 func (d *TronscanDiscovery) BlocksForAddress(
-	ctx context.Context, address string, offset, limit int,
+	ctx context.Context, address string, end int64, offset, limit int,
 ) (DiscoveryPage, error) {
 	if d == nil || d.client == nil {
 		return DiscoveryPage{}, errors.New("Tron history discovery is not composed")
@@ -63,16 +63,16 @@ func (d *TronscanDiscovery) BlocksForAddress(
 		return DiscoveryPage{}, errors.New("Tron history discovery requires an address")
 	}
 	// /api/transaction, not /api/transfer/trx: the latter has no row count and omits non-transfer contracts.
-	page, err := d.client.ListTransactions(ctx, address, 0, 0, offset, limit)
+	page, err := d.client.ListTransactions(ctx, address, 0, end, offset, limit)
 	if err != nil {
 		return DiscoveryPage{}, d.failed(ctx, err)
 	}
-	return discoveryPage(blocksOf(page.Rows, func(t tronscan.TransactionRow) int64 { return t.Block }),
-		len(page.Rows), page.Total, limit), nil
+	return discoveryPage(page.Rows, func(t tronscan.TransactionRow) (int64, int64) { return t.Block, t.Timestamp },
+		page.Total, limit), nil
 }
 
 func (d *TronscanDiscovery) BlocksForToken(
-	ctx context.Context, address, contract string, offset, limit int,
+	ctx context.Context, address, contract string, end int64, offset, limit int,
 ) (DiscoveryPage, error) {
 	if d == nil || d.client == nil {
 		return DiscoveryPage{}, errors.New("Tron history discovery is not composed")
@@ -80,12 +80,12 @@ func (d *TronscanDiscovery) BlocksForToken(
 	if strings.TrimSpace(address) == "" || strings.TrimSpace(contract) == "" {
 		return DiscoveryPage{}, errors.New("Tron token discovery requires an address and a contract")
 	}
-	page, err := d.client.ListTRC20Transfers(ctx, address, contract, 0, 0, offset, limit)
+	page, err := d.client.ListTRC20Transfers(ctx, address, contract, 0, end, offset, limit)
 	if err != nil {
 		return DiscoveryPage{}, d.failed(ctx, err)
 	}
-	return discoveryPage(blocksOf(page.Transfers, func(t tronscan.TRC20Transfer) int64 { return t.Block }),
-		len(page.Transfers), page.Total, limit), nil
+	return discoveryPage(page.Transfers, func(t tronscan.TRC20Transfer) (int64, int64) { return t.Block, t.BlockTS },
+		page.Total, limit), nil
 }
 
 // Tronscan indexes a block's transactions and TRC-20 transfers with the block itself.
@@ -100,21 +100,24 @@ func (d *TronscanDiscovery) IndexedThrough(ctx context.Context) (int64, error) {
 	return tip, nil
 }
 
-func blocksOf[T any](rows []T, block func(T) int64) []int64 {
-	positions := make([]int64, 0, len(rows))
-	for _, row := range rows {
-		if height := block(row); height > 0 {
-			positions = append(positions, height)
+// Rows come newest first, so the last one is the oldest; a block's rows share its time.
+func discoveryPage[T any](rows []T, row func(T) (block, at int64), total int64, limit int) DiscoveryPage {
+	page := DiscoveryPage{Blocks: make([]int64, 0, len(rows)), Rows: len(rows), Total: total,
+		Exhausted: exhausted(len(rows), limit)}
+	for _, each := range rows {
+		if height, _ := row(each); height > 0 {
+			page.Blocks = append(page.Blocks, height)
 		}
 	}
-	return positions
-}
-
-func discoveryPage(blocks []int64, rows int, total int64, limit int) DiscoveryPage {
-	return DiscoveryPage{
-		Blocks: blocks, Rows: rows, Total: total,
-		Exhausted: exhausted(rows, limit),
+	if len(rows) > 0 {
+		_, page.Oldest = row(rows[len(rows)-1])
+		for _, each := range rows {
+			if _, at := row(each); at == page.Oldest {
+				page.OldestRows++
+			}
+		}
 	}
+	return page
 }
 
 // Judged on a short page, not on Tronscan's Total, which can move under a walk.

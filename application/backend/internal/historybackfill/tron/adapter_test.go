@@ -48,7 +48,7 @@ func (s *stubDiscovery) IndexedThrough(context.Context) (int64, error) {
 }
 
 func (s *stubDiscovery) BlocksForAddress(
-	_ context.Context, _ string, offset, limit int,
+	_ context.Context, _ string, _ int64, offset, limit int,
 ) (DiscoveryPage, error) {
 	s.trxCalls++
 	if s.err != nil {
@@ -57,17 +57,35 @@ func (s *stubDiscovery) BlocksForAddress(
 		}
 		return DiscoveryPage{}, s.err
 	}
-	return stubPage(s.trx[offset], limit, reportedTotal(s.trx, s.trxTotal)), nil
+	return stubPage(rowsFrom(s.trx, offset, limit), limit, reportedTotal(s.trx, s.trxTotal)), nil
+}
+
+// Pages are keyed by the row offset they start at; a read from any offset gets the rows from there on.
+func rowsFrom(pages map[int][]int64, offset, limit int) []int64 {
+	var rows []int64
+	for position := offset; position < offset+limit; position++ {
+		found := false
+		for start, page := range pages {
+			if position >= start && position < start+len(page) {
+				rows, found = append(rows, page[position-start]), true
+				break
+			}
+		}
+		if !found {
+			break
+		}
+	}
+	return rows
 }
 
 func (s *stubDiscovery) BlocksForToken(
-	_ context.Context, _, contract string, offset, limit int,
+	_ context.Context, _, contract string, _ int64, offset, limit int,
 ) (DiscoveryPage, error) {
 	if s.err != nil {
 		return DiscoveryPage{}, s.err
 	}
 	pages := s.token[contract]
-	return stubPage(pages[offset], limit, reportedTotal(pages, s.tokenTotal)), nil
+	return stubPage(rowsFrom(pages, offset, limit), limit, reportedTotal(pages, s.tokenTotal)), nil
 }
 
 // Copies the rows: the adapter filters the returned slice in place.
@@ -369,14 +387,18 @@ func TestAMultiPageWalkIsMeasuredFromItsOffset(t *testing.T) {
 	if first.Done {
 		t.Fatal("a full page ended the walk")
 	}
-	final, err := adapter.FetchPage(
-		context.Background(), testJob(t, blockchainID, 1000, first.OpaqueCursor))
-	if err != nil {
-		t.Fatalf("a complete three-row walk was refused: %v", err)
+	cursor := first.OpaqueCursor
+	for page := 0; page < 4; page++ {
+		next, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, cursor))
+		if err != nil {
+			t.Fatalf("a complete three-row walk was refused: %v", err)
+		}
+		if next.Done {
+			return
+		}
+		cursor = next.OpaqueCursor
 	}
-	if !final.Done {
-		t.Fatal("the walk did not terminate after reading every row Tronscan reported")
-	}
+	t.Fatal("the walk did not terminate after reading every row Tronscan reported")
 }
 
 func transferObservation(from, to, valueSun string) chaintron.Observation {
@@ -391,24 +413,30 @@ func transferObservation(from, to, valueSun string) chaintron.Observation {
 	}
 }
 
-// start is a ROW offset, so a full page moves it by the page size.
+// start is a ROW offset, so a full page moves it by the page size, less the rows it re-reads.
 func TestAdvanceCursorFullPageAdvancesByPageSize(t *testing.T) {
-	next, done := advanceCursor(cursor{Phase: phaseTRX, Offset: 100}, 3, 50, false)
-	if done {
-		t.Fatal("a non-exhausted page must not finish the backfill")
+	full := DiscoveryPage{Rows: 50}
+	next, done, err := advanceCursor(cursor{Phase: phaseTRX, Offset: 100}, full, 3, 50)
+	if done || err != nil {
+		t.Fatalf("a non-exhausted page must not finish the backfill: done=%v err=%v", done, err)
 	}
-	if next.Offset != 150 {
-		t.Fatalf("full page advanced offset 100 -> %d, want 150 (row offset moves by page size)", next.Offset)
+	if next.Offset != 145 {
+		t.Fatalf("full page advanced offset 100 -> %d, want 145 (the page size less %d re-read rows)",
+			next.Offset, pageOverlap)
+	}
+	if one, _, _ := advanceCursor(cursor{Phase: phaseTRX, Offset: 7}, DiscoveryPage{Rows: 1}, 0, 1); one.Offset != 8 {
+		t.Fatalf("a one-row page advanced offset 7 -> %d, want 8: re-reading its only row would never advance", one.Offset)
 	}
 	if next.Phase != phaseTRX || next.AssetIndex != 0 {
 		t.Fatalf("a full page must not change phase: got %+v", next)
 	}
 
-	next, done = advanceCursor(cursor{Phase: phaseTRX, Offset: 150}, 1, 50, true)
-	if done || next.Phase != phaseTRC20 || next.AssetIndex != 0 || next.Offset != 0 {
-		t.Fatalf("TRX exhaustion should enter TRC20 at offset 0: got %+v done=%v", next, done)
+	short := DiscoveryPage{Rows: 3, Exhausted: true}
+	next, done, _ = advanceCursor(cursor{Phase: phaseTRX, Offset: 150, End: 7, Base: 9, Count: 11}, short, 1, 50)
+	if done || next != (cursor{Phase: phaseTRC20}) {
+		t.Fatalf("TRX exhaustion should enter TRC20 at offset 0 with no window: got %+v done=%v", next, done)
 	}
-	next, done = advanceCursor(cursor{Phase: phaseTRC20, AssetIndex: 0, Offset: 150}, 1, 50, true)
+	next, done, _ = advanceCursor(cursor{Phase: phaseTRC20, AssetIndex: 0, Offset: 150}, short, 1, 50)
 	if !done {
 		t.Fatalf("exhausting the last contract should finish: got %+v", next)
 	}

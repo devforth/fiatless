@@ -37,7 +37,7 @@ var tronFreshAddress = tronBase58(
 	append([]byte{0x41}, crypto.Keccak256([]byte("fiatless pilot corpus: a fresh address"))[12:]...))
 
 func dialLiveTron() (*trongrpc.TronClient, error) {
-	return trongrpc.NewTronClient(tronEndpoints["wallet"], 1/tronRecordPause.Seconds(), false, "")
+	return trongrpc.NewTronClient(tronEndpoints["wallet"], 1/tronRecordPause.Seconds(), false, "", "")
 }
 
 func retried[T any](call func() (T, error)) (T, error) {

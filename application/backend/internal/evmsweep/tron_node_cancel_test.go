@@ -40,7 +40,7 @@ func TestTronSweepNodeCancellationReachesTheNode(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
-	client, err := trongrpc.NewTronClient(listener.Addr().String(), 100, false, "")
+	client, err := trongrpc.NewTronClient(listener.Addr().String(), 100, false, "", "")
 	if err != nil {
 		t.Fatalf("dial the Tron node: %v", err)
 	}

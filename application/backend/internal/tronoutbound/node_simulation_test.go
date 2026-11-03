@@ -46,7 +46,7 @@ func serveWallet(t *testing.T, wallet api.WalletServer) *NodeRPC {
 	api.RegisterWalletServer(server, wallet)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
-	client, err := trongrpc.NewTronClient(listener.Addr().String(), 100, false, "")
+	client, err := trongrpc.NewTronClient(listener.Addr().String(), 100, false, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

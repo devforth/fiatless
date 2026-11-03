@@ -10,6 +10,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	tronaddress "fiatless/pkg/blockchains/tron/address"
+	trongrpc "fiatless/pkg/blockchains/tron/client/grpc"
 	"fiatless/pkg/chainhash"
 	"fiatless/pkg/grpcclient"
 	api "fiatless/pkg/proto/tron/api"
@@ -18,7 +19,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 )
 
 // The node's WalletSolidity service, which java-tron serves on a port of its own, and the full node's wallet, the
@@ -31,7 +31,7 @@ type TronSolidity struct {
 
 // As the wallet client: plaintext unless useTLS, the API key on every call, TRON_RPS as the ceiling.
 func DialTronSolidity(
-	address string, rps float64, useTLS bool, apiKey string, wallet api.WalletClient,
+	address string, rps float64, useTLS bool, keyHeader, apiKey string, wallet api.WalletClient,
 ) (*TronSolidity, error) {
 	if wallet == nil {
 		return nil, errors.New("the Tron custody reader needs the full node's wallet")
@@ -42,11 +42,7 @@ func DialTronSolidity(
 	}
 	interceptors := []grpc.UnaryClientInterceptor{grpcclient.NewRateLimitedInterceptor(rps).UnaryClientInterceptor()}
 	if apiKey != "" {
-		interceptors = append(interceptors, func(ctx context.Context, method string, req, reply any,
-			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-			return invoker(metadata.AppendToOutgoingContext(ctx, "TRON-PRO-API-KEY", apiKey), method, req, reply, cc,
-				opts...)
-		})
+		interceptors = append(interceptors, trongrpc.APIKeyInterceptor(keyHeader, apiKey))
 	}
 	conn, err := grpcclient.NewClient(address, grpc.WithTransportCredentials(creds),
 		grpc.WithChainUnaryInterceptor(interceptors...))

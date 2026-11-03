@@ -22,13 +22,13 @@ import (
 type emptyDiscovery struct{}
 
 func (emptyDiscovery) BlocksForAddress(
-	context.Context, string, int, int,
+	context.Context, string, int64, int, int,
 ) (historytron.DiscoveryPage, error) {
 	return historytron.DiscoveryPage{Exhausted: true}, nil
 }
 
 func (emptyDiscovery) BlocksForToken(
-	context.Context, string, string, int, int,
+	context.Context, string, string, int64, int, int,
 ) (historytron.DiscoveryPage, error) {
 	return historytron.DiscoveryPage{Exhausted: true}, nil
 }

@@ -30,11 +30,13 @@ func TestATronscanOutageLongerThanTheBudgetSpendsNoAttempt(t *testing.T) {
 	const naming, refusing, answering = 0, 1, 2
 	var phase atomic.Int32
 	var refused atomic.Int64
-	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		switch phase.Load() {
-		case naming:
+	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case phase.Load() != refusing && r.URL.Path == "/api/block":
+			_, _ = w.Write([]byte(`{"data":[{"number":1000}]}`))
+		case phase.Load() == naming:
 			_, _ = w.Write([]byte(`{"total":1,"rangeTotal":1,"data":[{"block":900}]}`))
-		case refusing:
+		case phase.Load() == refusing:
 			refused.Add(1)
 			http.Error(w, `{"Error":"request rate exceeded"}`, http.StatusTooManyRequests)
 		default:
@@ -119,7 +121,7 @@ func TestATronscanOutageLongerThanTheBudgetSpendsNoAttempt(t *testing.T) {
 	}
 	job := readJob()
 	if want := "history backfill failed with code history_tron_provider_unavailable: " + tronscanNamed +
-		"; Tronscan answered HTTP 429 for /api/transaction"; job.LastError != want {
+		"; Tronscan answered HTTP 429 for /api/block"; job.LastError != want {
 		t.Fatalf("the job's last error is %q, want %q: fiatless history must name Tronscan's host", job.LastError, want)
 	}
 	if strings.Contains(job.LastError, "key-secret") {

@@ -43,12 +43,15 @@ type DiscoveryPage struct {
 	Rows      int
 	Total     int64
 	Exhausted bool
+	// The last row's block time in ms (0 when it has none) and the rows on the page sharing it: one block's rows.
+	Oldest     int64
+	OldestRows int
 }
 
-// The boundary is applied on block height, never through Tronscan's timestamp filter.
+// The boundary is applied on block height. end bounds block time, inclusive, in ms (0: none); Total ignores it.
 type Discovery interface {
-	BlocksForAddress(ctx context.Context, address string, offset, limit int) (DiscoveryPage, error)
-	BlocksForToken(ctx context.Context, address, contract string, offset, limit int) (DiscoveryPage, error)
+	BlocksForAddress(ctx context.Context, address string, end int64, offset, limit int) (DiscoveryPage, error)
+	BlocksForToken(ctx context.Context, address, contract string, end int64, offset, limit int) (DiscoveryPage, error)
 	// IndexedThrough is the newest block Tronscan has indexed.
 	IndexedThrough(ctx context.Context) (int64, error)
 }
@@ -130,6 +133,11 @@ type cursor struct {
 	Phase      string `json:"phase"`
 	AssetIndex int    `json:"asset"`
 	Offset     int    `json:"offset"`
+	// Past Tronscan's offset ceiling a walk goes on in a window of block times up to End, inclusive. Base counts
+	// the rows read above that window, and Count is the TRX total when the first window opened.
+	End   int64 `json:"end,omitempty"`
+	Base  int64 `json:"base,omitempty"`
+	Count int64 `json:"count,omitempty"`
 }
 
 func parseCursor(raw json.RawMessage) (cursor, error) {
@@ -150,7 +158,7 @@ func parseCursor(raw json.RawMessage) (cursor, error) {
 	if state.Phase != phaseTRX && state.Phase != phaseTRC20 {
 		return cursor{}, fmt.Errorf("unknown Tron history cursor phase %q", state.Phase)
 	}
-	if state.AssetIndex < 0 || state.Offset < 0 {
+	if state.AssetIndex < 0 || state.Offset < 0 || state.End < 0 || state.Base < 0 || state.Count < 0 {
 		return cursor{}, errors.New("Tron history cursor positions cannot be negative")
 	}
 	return state, nil
@@ -182,6 +190,10 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_invalid", err)
 	}
+	// A cursor from before walks went on in windows can sit where Tronscan serves no full page: walk it again.
+	if state.Offset+a.config.PageSize > tronscanCountCeiling {
+		state.Offset = 0
+	}
 	// A job frozen after an in-process listing would lose the new token's transfers to an older decoder.
 	if job.AllowlistRevision > a.revision {
 		failure := historybackfill.BackPressure("history_tron_decoder_behind_revision", fmt.Errorf(
@@ -204,8 +216,8 @@ func (a *Adapter) fetchPage(
 	contracts := append([]string(nil), snapshot.Contracts...)
 	sort.Strings(contracts)
 
-	// A floor needs no proof: nothing precedes it and live has scanned the wallet since.
-	if job.HistoryFloorPosition == nil && state.Offset == 0 {
+	// A floor too: a reused seed's address has history below it.
+	if state.Offset == 0 {
 		if err := a.verifyIndexedThrough(ctx, boundary.Position); err != nil {
 			return historybackfill.Page{}, err
 		}
@@ -228,12 +240,15 @@ func (a *Adapter) fetchPage(
 		}
 	}
 
+	next, done, err := advanceCursor(state, discovered, len(contracts), a.config.PageSize)
+	if err != nil {
+		return historybackfill.Page{}, err
+	}
 	transactions, read, err := a.importBlocks(ctx, job, kept)
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
 
-	next, done := advanceCursor(state, len(contracts), a.config.PageSize, discovered.Exhausted)
 	encoded, err := json.Marshal(next)
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_encoding_failed", err)
@@ -258,7 +273,7 @@ func (a *Adapter) discover(
 	switch state.Phase {
 	case phaseTRX:
 		page, err := a.discovery.BlocksForAddress(
-			ctx, address, state.Offset, a.config.PageSize)
+			ctx, address, state.End, state.Offset, a.config.PageSize)
 		return page, err
 	case phaseTRC20:
 		if state.AssetIndex >= len(contracts) {
@@ -266,7 +281,7 @@ func (a *Adapter) discover(
 			return DiscoveryPage{Exhausted: true}, nil
 		}
 		page, err := a.discovery.BlocksForToken(
-			ctx, address, contracts[state.AssetIndex], state.Offset, a.config.PageSize)
+			ctx, address, contracts[state.AssetIndex], state.End, state.Offset, a.config.PageSize)
 		return page, err
 	default:
 		return DiscoveryPage{Exhausted: true}, historybackfill.PermanentFailure("history_tron_cursor_invalid",
@@ -301,49 +316,69 @@ const tronscanCountCeiling = 10000
 
 func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
 	// `start` is a ROW offset, so coverage is counted in rows, not kept blocks.
-	consumed := int64(state.Offset) + int64(page.Rows)
-	if page.Total < 0 || (consumed > 0 && page.Total == 0) {
+	consumed := state.Base + int64(state.Offset) + int64(page.Rows)
+	total := page.Total
+	if state.Count > 0 {
+		// Rows arriving since the first window opened sit above every window, so its total is the one to meet.
+		total = state.Count
+	}
+	if total < 0 || (consumed > 0 && total == 0) {
 		return historybackfill.PermanentFailure("history_tron_coverage_unproven",
 			fmt.Errorf(
 				"Tronscan ended the %s walk after %d row(s) but reported a total of %d; "+
 					"without a row count this walk cannot be told apart from a truncated one",
-				state.Phase, consumed, page.Total))
+				state.Phase, consumed, total))
 	}
-	// The TRC-20 sentinel cannot contradict a short page below it; a walk reaching the ceiling is
-	// refused, since the offset pager offers nothing past it.
+	// The TRC-20 sentinel cannot contradict a short page; the ceiling itself is walked past in windows.
 	if state.Phase == phaseTRC20 && page.Total >= tronscanCountCeiling {
-		if consumed >= tronscanCountCeiling {
-			return historybackfill.PermanentFailure("history_tron_coverage_incomplete",
-				fmt.Errorf(
-					"the %s walk reached Tronscan's %d-row ceiling at row %d; "+
-						"the remaining history is not offered by offset, so this wallet has not been read",
-					state.Phase, tronscanCountCeiling, consumed))
-		}
 		return nil
 	}
-	if consumed < page.Total {
+	if consumed < total {
 		return historybackfill.PermanentFailure("history_tron_coverage_incomplete",
 			fmt.Errorf(
-				"Tronscan reports %d row(s) for this %s walk but ended it at row %d; "+
-					"the remaining history was never offered, so this wallet has not been read",
-				page.Total, state.Phase, consumed))
+				"Tronscan reports %d row(s) for this %s walk but ended it at row %d; the remaining history was "+
+					"never offered, so this wallet has not been read; run fiatless history-resume for it once "+
+					"Tronscan serves its whole list",
+				total, state.Phase, consumed))
 	}
 	return nil
 }
 
-func advanceCursor(state cursor, contracts, pageSize int, exhausted bool) (cursor, bool) {
-	if !exhausted {
-		// Offset is Tronscan's ROW offset (its `start` parameter).
-		state.Offset += pageSize
-		return state, false
+// Rows Tronscan drops above a page's edge between two reads move older rows up past it; the next page re-reads
+// this many rows, so up to as many drops hide nothing.
+const pageOverlap = 5
+
+func advanceCursor(state cursor, page DiscoveryPage, contracts, pageSize int) (cursor, bool, error) {
+	// Offset is Tronscan's ROW offset (its `start` parameter); no page may reach past the ceiling.
+	next := state.Offset + pageSize - min(pageOverlap, pageSize-1)
+	if !page.Exhausted && next+pageSize <= tronscanCountCeiling {
+		state.Offset = next
+		return state, false, nil
 	}
+	if !page.Exhausted {
+		// No offset reaches past the ceiling: go on in a window ending at the oldest block read, which repeats it.
+		if page.Oldest <= 0 || (state.End > 0 && page.Oldest >= state.End) {
+			return state, false, historybackfill.PermanentFailure("history_tron_coverage_incomplete",
+				fmt.Errorf("the %s walk reached Tronscan's %d-row ceiling at row %d and its rows give no older "+
+					"block time to go on from, so this wallet has not been read; for the treasury, count its "+
+					"funding in the console, while a deposit wallet stays out of sweeping",
+					state.Phase, tronscanCountCeiling, state.Base+int64(state.Offset+page.Rows)))
+		}
+		if state.Phase == phaseTRX && state.Count == 0 {
+			state.Count = page.Total
+		}
+		state.Base += int64(state.Offset + page.Rows - page.OldestRows)
+		state.End, state.Offset = page.Oldest, 0
+		return state, false, nil
+	}
+	state.End, state.Base, state.Count = 0, 0, 0
 	if state.Phase == phaseTRX {
 		state.Phase, state.AssetIndex, state.Offset = phaseTRC20, 0, 0
-		return state, contracts == 0
+		return state, contracts == 0, nil
 	}
 	state.AssetIndex++
 	state.Offset = 0
-	return state, state.AssetIndex >= contracts
+	return state, state.AssetIndex >= contracts, nil
 }
 
 func (a *Adapter) importBlocks(

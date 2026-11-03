@@ -123,7 +123,9 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 			Code:          "history_backfill_heartbeat_failed",
 			PublicMessage: "Wallet history synchronization was interrupted and will be retried.",
 			Retryable:     true,
-			Cause:         heartbeatErr,
+			// A shutdown that cut the heartbeat short spends nothing, as one that cuts a read.
+			BackPressure: errors.Is(ctx.Err(), context.Canceled),
+			Cause:        heartbeatErr,
 		}))
 	}
 	// A failed read ends the cycle even when its outcome, back-pressure, is no error.
@@ -299,7 +301,9 @@ func (w *Worker) callFailure(parentCtx, attemptCtx context.Context, job Job, ada
 				Code:          "history_backfill_cancelled",
 				PublicMessage: "Wallet history synchronization was interrupted and will be retried.",
 				Retryable:     true,
-				Cause:         parentCtx.Err(),
+				// A shutdown is not the job's fault; a task timeout that outran the attempt's still spends.
+				BackPressure: errors.Is(parentCtx.Err(), context.Canceled),
+				Cause:        parentCtx.Err(),
 			}
 		}
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), w.config.ShutdownBudget)

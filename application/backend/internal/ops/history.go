@@ -90,6 +90,10 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 		           SELECT 1 FROM history_backfill_jobs job
 		           WHERE job.wallet_id = subject.wallet_id
 		             AND job.job_protocol = 1 AND job.status = 'dead'
+		             AND NOT EXISTS (
+		                 SELECT 1 FROM history_backfill_jobs newer
+		                 WHERE newer.wallet_id = job.wallet_id AND newer.provider = job.provider
+		                   AND newer.stream = job.stream AND newer.generation > job.generation)
 		       )) AS dead
 		FROM subject
 		JOIN blockchains AS blockchain ON blockchain.id = subject.blockchain_id
