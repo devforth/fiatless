@@ -110,7 +110,7 @@ var runtimeWithheld = map[string]map[string]string{
 			"and signed bytes, by column grant",
 		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; resolve-arrival inserts it and " +
 			"nothing edits it",
-		// Migration 107: the recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
+		// Migration 106: the recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
 		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
 		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",

@@ -151,7 +151,7 @@ The service or tool restores a database. What Fiatless needs around it:
    point. Two cases hold nothing by themselves, so there `recovery-begin` is
    the only guard: a database that does not say which cluster it is (the api
    logs `the database does not say which cluster it is` at every start), and
-   a recovery point from before migration 107.
+   a recovery point from before migration 106.
 5. **The scanners catch up.** Start the api with its lanes on, as before the
    restore: the recovery holds them, and the EVM payout lane must run to check
    each treasury's nonce. Each network's scanner resumes from its
