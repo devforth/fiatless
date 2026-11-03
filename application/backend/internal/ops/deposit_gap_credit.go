@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	"fiatless/internal/depositrecon"
 	"fiatless/internal/ledger"
@@ -98,9 +97,8 @@ func CreditDepositGap(
 		return DepositGapCredit{}, false, fmt.Errorf(
 			"%w: incident, console audit event and operator are required", ErrInvalidDepositGapCredit)
 	}
-	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return DepositGapCredit{}, false, fmt.Errorf("%w: reason must be 1 to 200 printable characters",
-			ErrInvalidDepositGapCredit)
+	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+		return DepositGapCredit{}, false, fmt.Errorf("%w: %s", ErrInvalidDepositGapCredit, refusal)
 	}
 	if txHash != "" && !depositGapTxHash.MatchString(txHash) {
 		return DepositGapCredit{}, false, fmt.Errorf("%w: tx_hash is not a transaction hash",

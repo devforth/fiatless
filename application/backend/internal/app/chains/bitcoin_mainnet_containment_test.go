@@ -111,6 +111,43 @@ func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
 	}
 }
 
+// Empty, wallet history would ask Blockstream's public Esplora about every deposit address this install owns.
+func TestMainnetBitcoinRefusesAnEmptyHistoryIndex(t *testing.T) {
+	for name, lanes := range map[string]map[string]string{
+		"empty": {"BITCOIN_HISTORY_INDEX_URL": ""}, "blank": {"BITCOIN_HISTORY_INDEX_URL": "  "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			seedBuiltinBindingNetworks(t, db)
+			node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
+			chain := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL, lanes)
+			seedBitcoinSignerBinding(t, db, chain)
+
+			err := chain.Provision(context.Background())
+			for _, want := range []string{"BITCOIN_HISTORY_INDEX_URL", "Blockstream", "restart"} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("mainnet Bitcoin with no history index = %v, want a refusal naming %q", err, want)
+				}
+			}
+			if chain.bundle != nil || chain.esplora != nil || len(chain.Tasks()) != 0 {
+				t.Fatal("a refused mainnet chain composed part of the runtime")
+			}
+			if calls := node.calls(); len(calls) != 0 {
+				t.Fatalf("a refused mainnet chain called the node: %v", calls)
+			}
+		})
+	}
+	// Testnet keeps its fallback.
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
+	if err := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL,
+		map[string]string{"BITCOIN_HISTORY_INDEX_URL": ""}).Provision(
+		context.Background()); err != nil {
+		t.Fatalf("testnet Bitcoin with no history index was refused: %v", err)
+	}
+}
+
 func TestMainnetBitcoinDepositOnlyProvisions(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
@@ -220,6 +257,8 @@ func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string
 		"BITCOIN_WALLET_MNEMONIC":   mainnetTestMnemonic,
 		"BITCOIN_NODE_URL":          nodeURL,
 		"BITCOIN_CANONICAL_ENABLED": "true",
+		// Mainnet refuses an empty one; a closed local port, never a public index.
+		"BITCOIN_HISTORY_INDEX_URL": "http://127.0.0.1:1",
 	}
 	for key, value := range lanes {
 		env[key] = value

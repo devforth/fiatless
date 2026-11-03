@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
@@ -93,9 +92,8 @@ func FailConsumedPayout(
 		return FailedConsumedPayout{}, fmt.Errorf("%w: withdrawal, console audit event and operator are required",
 			ErrInvalidConsumedPayout)
 	}
-	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return FailedConsumedPayout{}, fmt.Errorf("%w: reason must be 1 to 200 printable characters",
-			ErrInvalidConsumedPayout)
+	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+		return FailedConsumedPayout{}, fmt.Errorf("%w: %s", ErrInvalidConsumedPayout, refusal)
 	}
 	if !request.ConsumerIsNotThisPayout {
 		return FailedConsumedPayout{}, fmt.Errorf("%w: a person must attest the consumer is not this payout",

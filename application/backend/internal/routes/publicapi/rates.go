@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"unicode"
 
+	"fiatless/internal/ops"
 	"fiatless/internal/rates"
 	"fiatless/internal/routes"
 )
@@ -111,7 +111,7 @@ func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) err
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "enabled is required", nil)
 	}
 	reason := strings.TrimSpace(payload.Reason)
-	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
+	if !ops.PrintableText(reason) {
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest,
 			"reason must be 1 to 200 printable characters", nil)
 	}

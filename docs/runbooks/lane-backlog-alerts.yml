@@ -12,7 +12,9 @@
 # internal/server/alerts_test.go refuses a rule whose metric this build does
 # not export, whose label value no CHECK constraint admits, or whose runbook
 # section does not exist — because an alert that can never fire is worse than
-# no alert: it reports that someone is watching.
+# no alert: it reports that someone is watching. lane-backlog-alerts.test.yml
+# holds promtool unit tests for the rules that depend on time
+# (promtool test rules lane-backlog-alerts.test.yml).
 #
 # The scrape is authenticated (scope admin:metrics) and cached for 5s server
 # side, so a 15-30s scrape interval costs the database nothing.
@@ -31,6 +33,26 @@ groups:
         annotations:
           summary: "The Fiatless scrape has stopped answering; every other alert here is now blind."
           runbook: docs/runbooks/lane-backlog-alerts.md#fiatlessscrapefailing
+
+      - alert: FiatlessTargetDown
+        # FiatlessScrapeFailing fires only once no replica answers; this names each one that stopped. Any job that
+        # served fiatless_up in the last day is a Fiatless target, whatever the scrape config calls it.
+        expr: up == 0 and on (job, instance) max_over_time(fiatless_up[1d])
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Prometheus cannot scrape the Fiatless replica {{ $labels.instance }}."
+          runbook: docs/runbooks/lane-backlog-alerts.md#fiatlesstargetdown
+
+      - alert: Watchdog
+        # Always firing. Route it to a dead man's switch outside this stack: when it stops arriving, no alert can.
+        expr: vector(1)
+        labels:
+          severity: watchdog
+        annotations:
+          summary: "The alerting pipeline is alive; this alert always fires."
+          runbook: docs/runbooks/lane-backlog-alerts.md#watchdog
 
       - alert: ReplicaNotReady
         # /readyz answers starting or degraded; starting lasts one first cycle, so five minutes is not a rollout.
@@ -271,6 +293,30 @@ groups:
           summary: "The treasury paid a payout the gateway had failed; the project's ledger still holds that money."
           runbook: docs/runbooks/lane-backlog-alerts.md#failedpayoutlanded
 
+      - alert: TreasuryOutflowNotByTheGateway
+        # Money left the treasury in a transaction the gateway did not make, or a coin a payout reserved was spent
+        # elsewhere: its key signed outside the gateway. On Tron nothing else signals it.
+        expr: max by (kind) (fiatless_treasury_incidents_unacknowledged{kind=~"outside_outflow|reserved_input_spent"}) > 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "Money left a treasury in a transaction the gateway did not make ({{ $labels.kind }})."
+          runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+
+      - alert: TreasuryIncidentsUnacknowledged
+        # Every other kind but the failed payout that landed, which pages above: settled as the chain charged, and
+        # waiting for an operator to acknowledge it.
+        expr: >-
+          max by (kind) (fiatless_treasury_incidents_unacknowledged{
+            kind!~"outside_outflow|reserved_input_spent|failed_payout_landed"}) > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A treasury incident ({{ $labels.kind }}) waits for an operator to acknowledge it."
+          runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+
       - alert: LaneItemSetAside
         # One payout, sweep wallet, reconciliation case or history job failed the same way five times in a row.
         # Its lane moved on without it; nothing retries it until an operator returns it, or fails a payout for good.
@@ -425,10 +471,14 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#outboxnotdraining
 
       - alert: WebhookDeliveriesFailing
-        expr: fiatless_webhook_deliveries{status="failed"} > 0
-        for: 30m
+        # New failures only: a failed delivery stays failed after its replay, so the count never falls. It clears an
+        # hour after the last new one; the right side reads 0 for a series an hour has not seen yet.
+        expr: >-
+          fiatless_webhook_deliveries{status="failed"}
+            > (fiatless_webhook_deliveries{status="failed"} offset 1h or fiatless_webhook_deliveries{status="failed"} * 0)
+        for: 5m
         labels:
           severity: ticket
         annotations:
-          summary: "Webhook deliveries have exhausted their attempts."
+          summary: "Webhook deliveries exhausted their attempts in the last hour."
           runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesfailing

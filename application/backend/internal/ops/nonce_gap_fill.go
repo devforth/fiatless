@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -57,9 +56,8 @@ func RequestNonceGapFill(ctx context.Context, db *gorm.DB, request NonceGapFillR
 	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" {
 		return RequestedNonceGapFill{}, fmt.Errorf("%w: a withdrawal and an operator are required", ErrInvalidNonceGapFill)
 	}
-	if reason == "" || len(reason) > 500 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return RequestedNonceGapFill{}, fmt.Errorf("%w: reason must be 1 to 500 printable characters",
-			ErrInvalidNonceGapFill)
+	if refusal := auditTextRefusal(operator, reason, 500); refusal != "" {
+		return RequestedNonceGapFill{}, fmt.Errorf("%w: %s", ErrInvalidNonceGapFill, refusal)
 	}
 	nonce := strconv.FormatUint(request.Nonce, 10)
 	requested := RequestedNonceGapFill{WithdrawalID: request.WithdrawalID, Nonce: nonce}

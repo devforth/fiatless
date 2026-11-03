@@ -76,6 +76,7 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 	seenAlerts := map[string]struct{}{}
 	usedMetrics := map[string]struct{}{}
 	rulesChecked := 0
+	watchdog, replicaDown := false, false
 
 	for _, group := range rules.Groups {
 		for _, rule := range group.Rules {
@@ -88,17 +89,22 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 			}
 			seenAlerts[rule.Alert] = struct{}{}
 
-			if severity := rule.Labels["severity"]; severity != "page" && severity != "ticket" {
+			// The alerting path's own heartbeat names no metric, and only a dead man's switch receives it.
+			severity, heartbeat := rule.Labels["severity"], rule.Alert == "Watchdog"
+			if heartbeat {
+				watchdog = rule.Expr == "vector(1)" && severity == "watchdog"
+			} else if severity != "page" && severity != "ticket" {
 				t.Errorf("%s: severity = %q, want page or ticket; an alert nobody routes is not an alert",
 					rule.Alert, severity)
 			}
+			replicaDown = replicaDown || (strings.HasPrefix(rule.Expr, "up == 0") && severity == "page")
 			if strings.TrimSpace(rule.Annotations["summary"]) == "" {
 				t.Errorf("%s: no summary; the person woken by it must be told what broke", rule.Alert)
 			}
 			assertRunbookResolves(t, rule.Alert, rule.Annotations["runbook"])
 
 			metrics := metricReference.FindAllString(rule.Expr, -1)
-			if len(metrics) == 0 {
+			if len(metrics) == 0 && !heartbeat {
 				t.Errorf("%s: expression names no fiatless metric: %q", rule.Alert, rule.Expr)
 			}
 			for _, metric := range metrics {
@@ -118,6 +124,13 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 	if rulesChecked == 0 {
 		t.Fatal("no alert rules were checked; this test would pass vacuously")
 	}
+	if !watchdog {
+		t.Error("no Watchdog firing vector(1) as severity watchdog: nothing shows the alerting path itself stopped")
+	}
+	if !replicaDown {
+		t.Error("no page on up == 0: a replica Prometheus cannot scrape goes unseen while another one answers")
+	}
+	assertEveryTreasuryIncidentKindIsAlerted(t, db, rules)
 	runbook, err := os.ReadFile(filepath.Join(runbookDir, "lane-backlog-alerts.md"))
 	if err != nil {
 		t.Fatalf("read runbook: %v", err)
@@ -130,6 +143,46 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 	for domain, metric := range requiredAlertDomains {
 		if _, ok := usedMetrics[metric]; !ok {
 			t.Errorf("no alert covers %s (expected a rule on %s)", domain, metric)
+		}
+	}
+}
+
+// A kind no rule matches pages nobody: on Tron an outside outflow has no other signal.
+func assertEveryTreasuryIncidentKindIsAlerted(t *testing.T, db *gorm.DB, rules alertRuleFile) {
+	t.Helper()
+	var definition string
+	if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint
+		WHERE conrelid = 'public.treasury_incidents'::regclass AND conname = 'ck_treasury_incidents_kind'`).
+		Scan(&definition).Error; err != nil {
+		t.Fatalf("read the treasury incident kinds: %v", err)
+	}
+	kinds := regexp.MustCompile(`'([a-z_]+)'::text`).FindAllStringSubmatch(definition, -1)
+	if len(kinds) < 5 {
+		t.Fatalf("read %d kinds from %q; the check would be vacuous", len(kinds), definition)
+	}
+	selector := regexp.MustCompile(
+		`fiatless_treasury_incidents_unacknowledged\{\s*kind\s*(=|!=|=~|!~)\s*"([^"]*)"\s*\}`)
+	for _, kind := range kinds {
+		alerted := false
+		for _, group := range rules.Groups {
+			for _, rule := range group.Rules {
+				for _, match := range selector.FindAllStringSubmatch(rule.Expr, -1) {
+					// PromQL anchors a label regex at both ends.
+					matched := regexp.MustCompile(`^(?:` + match[2] + `)$`).MatchString(kind[1])
+					switch match[1] {
+					case "=":
+						matched = kind[1] == match[2]
+					case "!=":
+						matched = kind[1] != match[2]
+					case "!~":
+						matched = !matched
+					}
+					alerted = alerted || matched
+				}
+			}
+		}
+		if !alerted {
+			t.Errorf("no alert rule fires on a treasury incident of kind %s", kind[1])
 		}
 	}
 }

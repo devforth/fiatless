@@ -129,7 +129,7 @@ test("a start is a Count of 0: a reason is required and nothing is typed back, o
   assert.deepEqual(parseCountSubmission(countBody(NETWORK, waiting(), "Start counting", ""), "mainnet"), { ok: true, value: { ...start, reason: "Start counting" } });
 });
 
-test("a reason follows the backend's rule: 1 to 200 bytes on one line", () => {
+test("a reason follows the backend's rule: 1 to 200 readable characters on one line", () => {
   assert.deepEqual(checkCountReason("  Faucet top-up  "), { ok: true, value: "Faucet top-up" });
   for (const blank of ["", "   ", undefined, null, 7]) assert.equal(checkCountReason(blank).ok, false, String(blank));
   assert.deepEqual(checkCountReason("   "), { ok: false, error: "A reason is required" });
@@ -137,9 +137,15 @@ test("a reason follows the backend's rule: 1 to 200 bytes on one line", () => {
   assert.equal(checkCountReason("tab\there").ok, false);
   assert.equal(checkCountReason("a".repeat(200)).ok, true);
   assert.equal(checkCountReason("a".repeat(201)).ok, false);
-  // Bytes, as Go's len counts them: 100 Cyrillic letters fit, 101 do not.
-  assert.equal(checkCountReason("я".repeat(100)).ok, true);
-  assert.match((checkCountReason("я".repeat(101)) as { error: string }).error, /at most 200 bytes/);
+  // Characters, as the backend counts them: 200 Cyrillic letters fit, 201 do not.
+  assert.equal(checkCountReason("я".repeat(200)).ok, true);
+  assert.match((checkCountReason("я".repeat(201)) as { error: string }).error, /at most 200 characters/);
+  // A line or paragraph separator, and what a reader sees as nothing, as the backend refuses them.
+  assert.deepEqual(checkCountReason("one\u2028two"), { ok: false, error: "Keep the reason on one line" });
+  assert.deepEqual(checkCountReason("one\u2029two"), { ok: false, error: "Keep the reason on one line" });
+  for (const unreadable of ["\u2800", "\u3164", "\ufe0f", "pay\u200bout", "x\u0378y"]) {
+    assert.match((checkCountReason(unreadable) as { error: string }).error, /visible characters/, JSON.stringify(unreadable));
+  }
 });
 
 test("typing the amount back must give the gap itself", () => {

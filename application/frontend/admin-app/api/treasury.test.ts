@@ -145,7 +145,7 @@ test("a malformed Count reaches neither the audit trail nor the backend", async 
     { ...valid, expected_gap: "-0.5" },
     { ...valid, reason: "" },
     { ...valid, reason: "line\nbreak" },
-    { ...valid, reason: "я".repeat(101) },
+    { ...valid, reason: "я".repeat(201) },
     {},
   ]) {
     const reply = await h.call(COUNT, counting(body));

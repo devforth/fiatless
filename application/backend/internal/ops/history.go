@@ -155,6 +155,10 @@ func ResumeWalletHistory(
 	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("resume wallet history requires both an operator and a reason")
 	}
+	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
+		return result, errors.New("resume wallet history: " + refusal)
+	}
 
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {

@@ -136,7 +136,7 @@ test("a request without the attestation, a reason or a payout id reaches neither
     [PAYOUT, { ...valid, reason: "" }],
     [PAYOUT, { ...valid, reason: "   " }],
     [PAYOUT, { ...valid, reason: "line\nbreak" }],
-    [PAYOUT, { ...valid, reason: "я".repeat(101) }],
+    [PAYOUT, { ...valid, reason: "я".repeat(201) }],
     [PAYOUT, null],
     [`{${PAYOUT}}`, valid],
     [`${PAYOUT}/../../treasury/counts`, valid],

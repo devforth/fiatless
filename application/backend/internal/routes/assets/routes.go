@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
 
 	"fiatless/internal/apiauth"
 	"fiatless/internal/apperr"
@@ -431,7 +430,7 @@ func blockchainPath(r *http.Request) (uuid.UUID, error) {
 
 func printable(value, field string) (string, error) {
 	text := strings.TrimSpace(value)
-	if text == "" || len(text) > 200 || strings.IndexFunc(text, unicode.IsControl) != -1 {
+	if !ops.PrintableText(text) {
 		return "", apperr.E(apperr.Invalid, field+" must be 1 to 200 printable characters", nil)
 	}
 	return text, nil

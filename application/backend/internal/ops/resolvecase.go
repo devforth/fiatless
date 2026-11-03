@@ -62,6 +62,10 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("resolve case requires both an operator and a reason")
 	}
+	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+		return result, errors.New("resolve case: " + refusal)
+	}
 
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {

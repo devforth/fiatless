@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -81,8 +80,8 @@ func CountTreasury(
 			ErrInvalidCount)
 	}
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
-	if operator == "" || reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return TreasuryCount{}, fmt.Errorf("%w: reason must be 1 to 200 printable characters", ErrInvalidCount)
+	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+		return TreasuryCount{}, fmt.Errorf("%w: %s", ErrInvalidCount, refusal)
 	}
 	expected, err := ledger.ParseExactAmount(strings.TrimSpace(request.ExpectedGap))
 	if err != nil || expected.Coefficient().Sign() < 0 {

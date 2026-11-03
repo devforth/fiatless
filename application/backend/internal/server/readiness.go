@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -37,6 +38,23 @@ const (
 
 // A floor, so one slow query does not flap a short-cycle task.
 const minimumHeartbeatBudget = 60 * time.Second
+
+// What a refusal quotes of the database driver, of a URL (a key can ride in it) or of user info; the log line that
+// recorded the refusal keeps all of it.
+var (
+	driverConnectText   = regexp.MustCompile("(?s)failed to connect to `.*")
+	driverStatementText = regexp.MustCompile(`(?s)(?:ERROR|FATAL|PANIC): .*?\(SQLSTATE ([0-9A-Z]{5})\)`)
+	quotedURL           = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
+	quotedUserInfo      = regexp.MustCompile(`[^\s"'<>/@]+@`)
+)
+
+// Only the refusal's own words reach the unauthenticated body.
+func publicText(text string) string {
+	text = driverConnectText.ReplaceAllString(text, "the database connection failed (its text is in the api log)")
+	text = driverStatementText.ReplaceAllString(text, "database error $1 (its text is in the api log)")
+	text = quotedURL.ReplaceAllString(text, "<a URL, in the api log>")
+	return quotedUserInfo.ReplaceAllString(text, "<user info, in the api log>@")
+}
 
 const consecutiveFailureBudget = 3
 
@@ -423,7 +441,9 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 	}
 	var skipped []string
 	for _, reporter := range p.sweepSkips {
-		skipped = append(skipped, reporter.SkippedSweeps()...)
+		for _, skip := range reporter.SkippedSweeps() {
+			skipped = append(skipped, publicText(skip))
+		}
 	}
 	if len(skipped) > 0 {
 		detail += "; sweeping nothing on these networks until you fix each and restart: " + strings.Join(skipped, "; ")
@@ -451,7 +471,7 @@ func (p *readinessProbe) checkChains(ctx context.Context) readinessCheckResult {
 	if len(waiting.Failures) > 0 {
 		reasons := make([]string, 0, len(waiting.Failures))
 		for _, failure := range waiting.Failures {
-			reasons = append(reasons, fmt.Sprintf("%s: %v", failure.Chain, failure.Err))
+			reasons = append(reasons, failure.Chain+": "+publicText(fmt.Sprint(failure.Err)))
 		}
 		sort.Strings(reasons)
 		detail := "configured but not composed, so nothing is watching them"

@@ -119,9 +119,9 @@ below in your own sign-off record. At minimum:
 
 - set `MODE=mainnet` and `EVM_CANONICAL_ENABLED=true` for a mainnet activation;
 - record `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`; sweeping prices its
-  transfers with the payout policies, so it needs outbound on: sweeping without
-  it leaves the whole EVM chain out, deposits included, and `/readyz` names it
-  (`no network could compose its lane`). Where outbound
+  transfers with the payout policies, so it needs outbound on: without it every
+  network skips its sweep lane, deposits still run, nothing is swept, and
+  `/readyz`'s `money_lanes` names each network with the setting. Where outbound
   runs, provide strict `EVM_OUTBOUND_POLICIES_JSON` with exactly one approved entry for every
   configured EVM chain ID. A network without a valid entry is left out alone,
   and an entry for a chain that is not configured is ignored with a warning.

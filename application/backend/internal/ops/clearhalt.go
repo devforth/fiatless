@@ -44,6 +44,10 @@ func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (Clea
 	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("clear halt requires both an operator and a reason")
 	}
+	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
+		return result, errors.New("clear halt: " + refusal)
+	}
 
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {

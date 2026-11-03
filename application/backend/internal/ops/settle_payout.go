@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"fiatless/internal/quarantine"
 
@@ -48,9 +47,8 @@ func RuleSettlement(ctx context.Context, db *gorm.DB, request RuleSettlementRequ
 		return RuledSettlement{}, fmt.Errorf(
 			"%w: a withdrawal, an operator and an outcome of delivered or failed are required", ErrInvalidSettlementRuling)
 	}
-	if reason == "" || len(reason) > 500 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return RuledSettlement{}, fmt.Errorf("%w: reason must be 1 to 500 printable characters",
-			ErrInvalidSettlementRuling)
+	if refusal := auditTextRefusal(operator, reason, 500); refusal != "" {
+		return RuledSettlement{}, fmt.Errorf("%w: %s", ErrInvalidSettlementRuling, refusal)
 	}
 	ruled := RuledSettlement{WithdrawalID: request.WithdrawalID, Outcome: request.Outcome}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

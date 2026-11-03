@@ -643,20 +643,9 @@ func (c *evmChain) buildSweepWorker(
 		c.sweepAssetKeys[blockchainID] = policies.EIP155AssetKeys(chainID)
 	}
 
+	// No lane rather than one that sweeps nothing and reports success; deposits and payouts run, each skip is named.
 	if len(networks) == 0 {
-		chainIDs := make([]int64, 0, len(skipped))
-		for chainID := range skipped {
-			chainIDs = append(chainIDs, chainID)
-		}
-		sort.Slice(chainIDs, func(i, j int) bool { return chainIDs[i] < chainIDs[j] })
-		reasons := make([]string, 0, len(chainIDs))
-		for _, chainID := range chainIDs {
-			reasons = append(reasons, fmt.Sprintf("chain %d: %s", chainID, skipped[chainID]))
-		}
-		return nil, nil, fmt.Errorf(
-			"EVM sweeping is enabled but no network could compose its lane, so it "+
-				"would consolidate nothing and report success: %s",
-			strings.Join(reasons, "; "))
+		return nil, nil, nil
 	}
 
 	executions, err := evmsweep.NewExecutionStore(

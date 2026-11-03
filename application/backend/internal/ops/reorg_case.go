@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"fiatless/internal/models"
 	"fiatless/internal/outbound"
@@ -64,9 +63,8 @@ func SupersedeReorgCase(
 	if db == nil || request.CaseID == uuid.Nil || operator == "" {
 		return SupersededReorgCase{}, fmt.Errorf("%w: a case and an operator are required", ErrInvalidReorgCaseRequest)
 	}
-	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return SupersededReorgCase{}, fmt.Errorf("%w: reason must be 1 to 200 printable characters",
-			ErrInvalidReorgCaseRequest)
+	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+		return SupersededReorgCase{}, fmt.Errorf("%w: %s", ErrInvalidReorgCaseRequest, refusal)
 	}
 	var superseded SupersededReorgCase
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

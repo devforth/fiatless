@@ -78,6 +78,10 @@ func ApproveXRPLIssuer(
 	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return errors.New("approve XRPL issuer requires both an operator and a reason")
 	}
+	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
+		return errors.New("approve XRPL issuer: " + refusal)
+	}
 	probe, err := assets.NewXRPLIssued("USD", request.Issuer)
 	if err != nil {
 		return fmt.Errorf("approve XRPL issuer: %w", err)
@@ -142,6 +146,10 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 	}
 	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return empty, errors.New("admit asset requires both an operator and a reason")
+	}
+	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
+		return empty, errors.New("admit asset: " + refusal)
 	}
 	asset, binding, err := canonicalAssetFor(request)
 	if err != nil {
@@ -286,6 +294,14 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		strings.TrimSpace(request.VerificationSource) == "" {
 		return result, errors.New("enable asset requires an operator, a reason and a verification source")
 	}
+	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
+	request.VerificationSource = strings.TrimSpace(request.VerificationSource)
+	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
+		return result, errors.New("enable asset: " + refusal)
+	}
+	if !printableText(request.VerificationSource) {
+		return result, errors.New("enable asset: the verification source must be 1 to 200 printable characters")
+	}
 	if !request.Deposit && !request.Withdraw {
 		return result, errors.New("enable asset requires at least one capability")
 	}
@@ -423,6 +439,9 @@ func enableCapability(
 			"enable asset %s requires a chain asset id, an operator and a reason", capability)
 	}
 	if err := terminalReason(reason); err != nil {
+		return EnableCapabilityResult{}, fmt.Errorf("%w; nothing changed", err)
+	}
+	if _, err := terminalOperator(operator); err != nil {
 		return EnableCapabilityResult{}, fmt.Errorf("%w; nothing changed", err)
 	}
 	result := EnableCapabilityResult{ChainAssetID: request.ChainAssetID}

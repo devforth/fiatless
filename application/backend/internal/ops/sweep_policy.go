@@ -45,10 +45,32 @@ var (
 		ErrInvalidSweepPolicy)
 )
 
-// Characters, not bytes, and none a control or format character such as a bidi override or a zero-width space.
-func printableText(text string) bool {
-	return text != "" && utf8.RuneCountInString(text) <= 200 &&
-		strings.IndexFunc(text, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf) }) == -1
+// Characters, not bytes: letters, marks, numbers, punctuation, symbols and spaces only (no control or format
+// character, no line or paragraph separator, nothing unassigned), and at least one a reader can see.
+func printableText(text string) bool { return printableWithin(text, 200) }
+
+// The console's doors refuse by the same rule before anything reaches ops.
+func PrintableText(text string) bool { return printableText(text) }
+
+func printableWithin(text string, limit int) bool {
+	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= limit &&
+		!strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsGraphic(r) }) &&
+		strings.ContainsFunc(text, func(r rune) bool {
+			// The blanks the passphrase rule names render as nothing, though they are letters or symbols.
+			return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) && r != '\u2800' &&
+				!unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+		})
+}
+
+// Every door's operator and reason end on an audit row; "" when both may.
+func auditTextRefusal(operator, reason string, limit int) string {
+	if !printableText(operator) {
+		return "operator must be 1 to 200 printable characters"
+	}
+	if !printableWithin(reason, limit) {
+		return fmt.Sprintf("reason must be 1 to %d printable characters", limit)
+	}
+	return ""
 }
 
 // A terminal's argv need not be UTF-8, which Postgres would refuse only by its byte.
@@ -106,6 +128,9 @@ func SetSweepPolicy(
 	}
 	if err := sweepReasonRefusal(reason); err != nil {
 		return SweepPolicy{}, err
+	}
+	if !printableText(operator) {
+		return SweepPolicy{}, fmt.Errorf("%w: operator must be 1 to 200 printable characters", ErrInvalidSweepPolicy)
 	}
 
 	var result SweepPolicy
@@ -260,6 +285,9 @@ func RemoveSweepPolicy(
 	}
 	if err := sweepReasonRefusal(reason); err != nil {
 		return uuid.Nil, err
+	}
+	if !printableText(operator) {
+		return uuid.Nil, fmt.Errorf("%w: operator must be 1 to 200 printable characters", ErrInvalidSweepPolicy)
 	}
 
 	var auditID uuid.UUID

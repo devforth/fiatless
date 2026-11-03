@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"fiatless/internal/depositrecon"
 	"fiatless/internal/ledger"
@@ -82,9 +81,8 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		return ResolvedArrival{}, false, fmt.Errorf(
 			"%w: an incident, an operator and accept or dismiss are required", ErrInvalidUnrequestedArrival)
 	}
-	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return ResolvedArrival{}, false, fmt.Errorf("%w: reason must be 1 to 200 printable characters",
-			ErrInvalidUnrequestedArrival)
+	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+		return ResolvedArrival{}, false, fmt.Errorf("%w: %s", ErrInvalidUnrequestedArrival, refusal)
 	}
 	expected, err := ledger.ParseExactAmount(strings.TrimSpace(request.ExpectedAmount))
 	if err != nil || expected.Coefficient().Sign() <= 0 {

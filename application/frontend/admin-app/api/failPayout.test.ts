@@ -132,7 +132,7 @@ test("a request without a reason or a payout id reaches neither the audit trail 
     [PAYOUT, { reason: "" }],
     [PAYOUT, { reason: "   " }],
     [PAYOUT, { reason: "line\nbreak" }],
-    [PAYOUT, { reason: "я".repeat(101) }],
+    [PAYOUT, { reason: "я".repeat(201) }],
     [PAYOUT, { reason: 42 }],
     [PAYOUT, null],
     [`{${PAYOUT}}`, valid],

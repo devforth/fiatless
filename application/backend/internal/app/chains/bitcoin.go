@@ -49,7 +49,7 @@ type bitcoinConfig struct {
 
 	Outbound bitcoinoutbound.TaskConfig
 
-	// Empty means Blockstream's public mainnet Esplora; point it at an Esplora indexing the scanner's node.
+	// Empty means Blockstream's public mainnet Esplora, which mainnet refuses; point it at an Esplora over the node.
 	HistoryIndexURL string  `env:"BITCOIN_HISTORY_INDEX_URL"`
 	HistoryIndexRPS float64 `env:"BITCOIN_HISTORY_INDEX_RPS, default=2"`
 
@@ -230,6 +230,11 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	}
 	if err := refuseMainnetBitcoinOutbound(c.cfg); err != nil {
 		return err
+	}
+	if c.cfg.Mode == config.ModeMainnet && strings.TrimSpace(c.cfg.HistoryIndexURL) == "" {
+		return errors.New("mainnet Bitcoin requires BITCOIN_HISTORY_INDEX_URL: left empty, wallet history would ask " +
+			"Blockstream's public Esplora about every deposit address this install owns. Set it to an " +
+			"Esplora-compatible endpoint you run over your own node, then restart")
 	}
 	node, err := bitcoinsync.NewNodeClient(bitcoinsync.NodeConfig{
 		Endpoint: c.cfg.NodeUrl,

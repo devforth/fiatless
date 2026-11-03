@@ -141,15 +141,25 @@ export function lastCountText(asset: TreasuryAsset, formatDate: (value: unknown)
   return `Last count: ${sized(last.amount, asset.symbol).text} by ${last.by}, ${formatDate(last.at)}`;
 }
 
-const COUNT_REASON_BYTES = 200;
+const COUNT_REASON_LIMIT = 200;
 
-// The backend's rule: trimmed, 1 to 200 bytes, no control characters.
+/**
+ * The backend's text rule (ops' printableText): letters, marks, numbers, punctuation, symbols and spaces only, so no
+ * control or format character, no line or paragraph separator and nothing unassigned, and at least one a reader sees.
+ */
+export function readableText(text: string): boolean {
+  return !/[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]/u.test(text) &&
+    /[\p{L}\p{N}\p{P}\p{S}]/u.test(text.replace(/[\u2800\p{Default_Ignorable_Code_Point}]/gu, ""));
+}
+
+// The backend's rule: trimmed, 1 to 200 characters, readable.
 export function checkCountReason(value: unknown): Validation<string> {
   const reason = typeof value === "string" ? value.trim() : "";
   if (reason === "") return { ok: false, error: "A reason is required" };
-  if (/\p{Cc}/u.test(reason)) return { ok: false, error: "Keep the reason on one line" };
-  if (new TextEncoder().encode(reason).length > COUNT_REASON_BYTES) {
-    return { ok: false, error: `The reason is too long: at most ${COUNT_REASON_BYTES} bytes, and a non-English letter takes two or more` };
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason)) return { ok: false, error: "Keep the reason on one line" };
+  if (!readableText(reason)) return { ok: false, error: "Write the reason in visible characters: no invisible or unassigned ones" };
+  if ([...reason].length > COUNT_REASON_LIMIT) {
+    return { ok: false, error: `The reason is too long: at most ${COUNT_REASON_LIMIT} characters` };
   }
   return { ok: true, value: reason };
 }

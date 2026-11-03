@@ -163,6 +163,8 @@ test("the reason is required, trimmed, and one printable line of at most 200 cha
     undefined, null, 42, "", "   ", "two\nlines", "a\ttab", "x".repeat(201), "я".repeat(201),
     // A bidi override, a zero-width space, a lone surrogate (not UTF-8): the backend's rule refuses each.
     "paid \u202etuo\u202c", "\u200bok\u200b", "half \ud83d a pair",
+    // A line or paragraph separator, an unassigned code point, and reasons a reader sees as blank.
+    "first\u2028second", "first\u2029second", "x\u0378y", "\u2800", "\u3164", "\ufe0f",
   ];
   for (const reason of refused) {
     const reply = await h.call(ACK, acknowledging(reason));

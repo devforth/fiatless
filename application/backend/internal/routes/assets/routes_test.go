@@ -703,3 +703,15 @@ func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		}
 	})
 }
+
+// The audit rule ops keeps, refused here first so it never reaches ops as a server error.
+func TestTheConsoleDoorsRefuseWhatTheAuditRuleRefuses(t *testing.T) {
+	for _, text := range []string{"first\u2028second", "first\u2029second", "\u2800", "\u3164", "a\u200bb", "x\u0378y"} {
+		if _, err := printable(text, "reason"); err == nil || !strings.Contains(err.Error(), "printable characters") {
+			t.Errorf("the console's door took %q", text)
+		}
+	}
+	if got, err := printable("  merchant requested USDT  ", "reason"); err != nil || got != "merchant requested USDT" {
+		t.Fatalf("printable = %q, %v", got, err)
+	}
+}

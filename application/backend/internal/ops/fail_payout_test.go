@@ -290,7 +290,7 @@ func TestThePayoutDoorValidatesItsRequest(t *testing.T) {
 		"no payout":         {FailPayoutRequest{Operator: "alice", Reason: "r"}, ErrInvalidFailPayout},
 		"no operator":       {FailPayoutRequest{WithdrawalID: payout, Operator: " ", Reason: "r"}, ErrInvalidFailPayout},
 		"no reason":         {FailPayoutRequest{WithdrawalID: payout, Operator: "alice", Reason: "  "}, ErrInvalidFailPayout},
-		"a long reason":     {FailPayoutRequest{WithdrawalID: payout, Operator: "alice", Reason: strings.Repeat("я", 101)}, ErrInvalidFailPayout},
+		"a long reason":     {FailPayoutRequest{WithdrawalID: payout, Operator: "alice", Reason: strings.Repeat("я", 201)}, ErrInvalidFailPayout},
 		"a two-line reason": {FailPayoutRequest{WithdrawalID: payout, Operator: "alice", Reason: "one\ntwo"}, ErrInvalidFailPayout},
 		"an unknown payout": {FailPayoutRequest{WithdrawalID: uuid.New(), Operator: "alice", Reason: "r"}, ErrFailPayoutNotFound},
 	} {

@@ -66,14 +66,19 @@ is below it.
 The endpoint is unauthenticated, so every other check carries only facts the
 process composed itself — check names, counts, lane names — and never echoes a
 database or provider error string, because those contain the node endpoint and
-a node endpoint usually contains an API key. `chains` is the exception: it
-prints each refusal as recorded, and a refusal from a node that could not be
-reached can include that node's URL. `money_lanes` also prints, after
-`sweeping nothing on these networks until you fix each and restart:`, why the
-EVM sweep lane left out each network it names there, as the lane logged it at
-`ERROR` (`EVM sweep lane skipped a network`); the check stays `ok`, and the
-network keeps its deposits and payouts. The reason for a lane failure is in
-`task_health.last_error` (query below) and in the process log.
+a node endpoint usually contains an API key. `chains` prints each refusal in its
+own words, but what it quotes of a URL or of user info, and the database
+driver's text, read `<a URL, in the api log>`, `<user info, in the api log>`,
+`database error <SQLSTATE> (its text is in the api log)` or `the database
+connection failed (its text is in the api log)`: the full text is on the
+`ERROR` line that recorded the refusal (`chain did not compose`, `EVM network
+left out`). `money_lanes` also prints, after `sweeping nothing on these
+networks until you fix each and restart:`, why the EVM sweep lane left out each
+network it names there, withheld the same way, as the lane logged it at `ERROR`
+(`EVM sweep lane skipped a network`); the check stays `ok`, and the network
+keeps its deposits and payouts, even when every EVM network is skipped. The
+reason for a lane failure is in `task_health.last_error` (query below) and in
+the process log.
 
 **2. Ask the database what the lanes did.**
 
@@ -154,6 +159,31 @@ serving a partial one. A missing series would otherwise read as a zero backlog.
    table` here means the runtime role is missing a `SELECT` grant, which takes
    down the entire scrape; a pre-v1 migration fixed one such case
    (`evm_sweep_reconciliation_cases`).
+
+### FiatlessTargetDown
+
+Prometheus could not scrape one replica for five minutes (`up == 0`) while
+it served `fiatless_up` some time in the last day, so the rule needs no job
+name. **FiatlessScrapeFailing** fires only once no replica answers; this one
+names the replica that stopped, while the others may still answer.
+
+1. `GET /livez` on that replica. No answer: the process or its host is down,
+   or it restarts in a loop (exit code 75 is a deliberate restart, see the
+   production runbook).
+2. It answers: the scrape itself fails. A `503 # metrics unavailable` is
+   **FiatlessScrapeFailing**'s step 3; a `401` or `403` means the scrape's key
+   lost the `admin:metrics` scope; a timeout means the replica answers slower
+   than the scrape's timeout.
+
+A target that has not served `fiatless_up` for a day drops out of this rule;
+**FiatlessScrapeFailing** still covers the last replica.
+
+### Watchdog
+
+Always firing, on purpose. Route it to a dead man's switch outside this
+monitoring stack (a service that pages when the alert stops arriving), never to
+a person: when Prometheus, its rule evaluation or the alert delivery path stops,
+no other alert here can reach anyone, and only its silence says so.
 
 ### ReplicaNotReady
 
@@ -1358,6 +1388,36 @@ There is no in-app debit for this: escalate it to the owner, settle the amount
 with the merchant, then acknowledge the incident from the console with what was
 done.
 
+### TreasuryIncidentsUnacknowledged
+
+Two rules point here. **TreasuryOutflowNotByTheGateway** pages: money left a
+treasury in a transaction the gateway did not make (`outside_outflow`), or a
+coin a Bitcoin payout had reserved was spent elsewhere
+(`reserved_input_spent`). Either means the treasury's key signed outside the
+gateway: a transfer of your own, a nonce gap fill's fee (see
+**PayoutNotOnChain**), or someone else holding the key. On Tron
+nothing else signals it. **TreasuryIncidentsUnacknowledged** is a ticket for
+every other kind but `failed_payout_landed` (which has its own page): a fee
+the chain charged past its hold (`fee_hold_overrun`), or a token that delivered
+less than the treasury paid (`transfer_shortfall`). Those payouts and sweep
+legs already settled at what the chain shows.
+
+```sql
+SELECT incident.kind, network.name, network.network, landed.tx_hash, incident.amount, incident.detected_at
+  FROM treasury_incidents AS incident
+  JOIN blockchains AS network ON network.id = incident.blockchain_id
+  JOIN chain_transactions AS landed ON landed.id = incident.chain_transaction_id
+ WHERE incident.acknowledged_at IS NULL
+ ORDER BY incident.detected_at;
+```
+
+Read each transaction on an explorer. A movement you cannot account for is a
+key compromise until shown otherwise: stop payouts and sweeps on that network
+and move what the treasury still holds. Then acknowledge each incident from the
+console (Home, **Needs attention**; permission
+`custom:treasury_incidents.acknowledge`) with what you found; the alert clears
+once none of its kinds is open.
+
 ### LaneItemSetAside
 
 One lane item failed the same way five times in a row, so its lane set it aside
@@ -2286,9 +2346,11 @@ will never clear on its own. Only testnet runs that way, and its start log says
 
 ### WebhookDeliveriesFailing
 
-Deliveries that exhausted their attempts. Usually the receiver, not us. Confirm
-with one endpoint before treating it as an outage; a single broken integrator
-must not be read as a delivery-lane failure.
+Deliveries exhausted their attempts in the last hour. Usually the receiver, not
+us. Confirm with one endpoint before treating it as an outage; a single broken
+integrator must not be read as a delivery-lane failure. A failed delivery stays
+`failed` after its replay, so the rule counts new failures: it clears an hour
+after the last one, whether or not you replayed it.
 
 Replay is supported and is a first-class operation: a replayed delivery is a
 new generation of the same event, not an edit of the old one.

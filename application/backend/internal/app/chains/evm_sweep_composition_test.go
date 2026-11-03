@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/chainsync/evm/provisioning"
 	chainprovisioning "fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
+	"fiatless/internal/constants"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/evmsweep"
 	"fiatless/internal/models"
@@ -300,18 +301,16 @@ func TestEVMSweepRefusesASweepEnabledAssetNoPolicyNames(t *testing.T) {
 			"unpoliced token); the fixture no longer reproduces the case", admitted)
 	}
 
-	worker, _, err := chain.buildSweepWorker(
+	worker, sweeping, err := chain.buildSweepWorker(
 		context.Background(), evmSweepCompositionFeePolicies())
-	if err == nil {
-		t.Fatal("a sweep-enabled asset with no policy composed a lane, so the API " +
-			"would advertise consolidation the planner cannot perform")
+	if err != nil || worker != nil || len(sweeping) != 0 {
+		t.Fatalf("a sweep-enabled asset with no policy composed a lane (%v, %v), so the API "+
+			"would advertise consolidation the planner cannot perform", worker != nil, err)
 	}
-	if worker != nil {
-		t.Fatal("a refused composition returned a worker")
-	}
+	skipped := chain.SkippedSweeps()
 	for _, want := range []string{assetKey, "no sweep policy", "operator console"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("refusal %q does not say %q, so an operator cannot act on it", err, want)
+		if len(skipped) != 1 || !strings.Contains(skipped[0], want) {
+			t.Fatalf("the skip %q does not say %q, so an operator cannot act on it", skipped, want)
 		}
 	}
 }
@@ -392,12 +391,12 @@ func TestAnUnpolicedAssetLeavesOnlyItsNetworkOutOfTheSweepLane(t *testing.T) {
 func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	chain, _, _ := evmSweepCompositionFixture(t, config.ModeTestnet)
 
-	_, _, err := chain.buildSweepWorker(context.Background(), nil)
-	if err == nil {
-		t.Fatal("a sweep lane composed with no fee policy")
+	worker, _, err := chain.buildSweepWorker(context.Background(), nil)
+	if err != nil || worker != nil {
+		t.Fatalf("a sweep lane with no fee policy = %v, %v; want none, and no refusal", worker != nil, err)
 	}
-	if !strings.Contains(err.Error(), "EVM_OUTBOUND_POLICIES_JSON") {
-		t.Fatalf("refused with %q, which does not name the setting to change", err)
+	if skipped := chain.SkippedSweeps(); len(skipped) != 1 || !strings.Contains(skipped[0], "EVM_OUTBOUND_POLICIES_JSON") {
+		t.Fatalf("skipped %q, which does not name the setting to change", skipped)
 	}
 }
 
@@ -463,8 +462,56 @@ func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 	}
 
 	delete(chain.canonicalRPC, evmSweepCompositionChainID)
-	if _, _, err := chain.buildSweepWorker(
-		t.Context(), evmSweepCompositionFeePolicies()); err == nil {
-		t.Fatal("a sweep worker with no networks was composed instead of refused")
+	delete(chain.canonicalRPC, evmSweepCompositionChainID)
+	worker, sweeping, err = chain.buildSweepWorker(t.Context(), evmSweepCompositionFeePolicies())
+	if err != nil || worker != nil || len(sweeping) != 0 {
+		t.Fatalf("no network composing its lane = worker %v, networks %v, %v; want no sweep lane and no refusal",
+			worker != nil, sweeping, err)
+	}
+	if skipped := chain.SkippedSweeps(); len(skipped) != 2 {
+		t.Fatalf("skipped sweeps = %q, want both networks and why", skipped)
+	}
+}
+
+// Sweeping prices its transfers with the payout policies: with payouts off every network skips its lane, and the
+// chain still takes deposits, naming each skip where readiness shows them.
+func TestAnEVMChainWhoseEveryNetworkSkipsSweepingStillTakesDeposits(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
+		"BSC_WALLET_MNEMONIC": dynamicTestMnemonic,
+		"BSC_NODE_URL":        evmCompositionNodeFor(t, evmBSCTestnetChainID),
+		"BSC_RPS":             "50",
+		"EVM_SWEEP_ENABLED":   "true",
+	})
+	if err != nil {
+		t.Fatalf("every network skipping its sweep lane left the EVM chain out: %v", err)
+	}
+	if chain.sweepWorker != nil || len(chain.sweepNetworkIDs) != 0 {
+		t.Fatal("a sweep lane composed with no network to sweep")
+	}
+	names := taskNames(chain)
+	requireNoTask(t, names, "sweep")
+	for _, networkID := range []uuid.UUID{
+		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia), constants.GetBSCBlockchainID(models.BSCTestnet),
+	} {
+		requireTask(t, names, "canonical-evm-live-"+networkID.String())
+	}
+	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
+		t.Fatalf("the schedule without a sweep lane failed its own coverage check: %v", err)
+	}
+	skipped := chain.SkippedSweeps()
+	if len(skipped) != 2 {
+		t.Fatalf("skipped sweeps = %q, want both networks", skipped)
+	}
+	for _, skip := range skipped {
+		if !strings.Contains(skip, "EVM_OUTBOUND_POLICIES_JSON") {
+			t.Fatalf("the skip %q does not name the setting to change", skip)
+		}
+	}
+	for _, capability := range chain.PublicAssetCapabilities() {
+		if !capability.DepositEnabled || capability.SweepEnabled {
+			t.Fatalf("capability %+v, want deposits on and no consolidation advertised", capability)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
 import { actorOf, guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { readableText } from "../custom/treasuryCount.js";
 import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
 
 // Symbol via the linked movement, keyed by its transaction: the console role cannot read chain_assets.
@@ -45,12 +46,13 @@ const ACKNOWLEDGE_SQL = `
 const REASON_LIMIT = 200;
 
 /**
- * The backend's reason rule (ops' sweep policy doors): trimmed, 1 to 200 characters (code points, not UTF-16 units),
- * none a control or format character such as a bidi override, and no lone surrogate, which is not UTF-8; else null.
+ * The backend's reason rule (ops' printableText): trimmed, 1 to 200 characters (code points, not UTF-16 units), each a
+ * letter, mark, number, punctuation, symbol or space (no control or format character such as a bidi override, no line
+ * or paragraph separator, nothing unassigned, no lone surrogate), and at least one a reader can see; else null.
  */
 export function acknowledgementReason(value: unknown): string | null {
   const reason = typeof value === "string" ? value.trim() : "";
-  return reason !== "" && [...reason].length <= REASON_LIMIT && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(reason) ? reason : null;
+  return reason !== "" && [...reason].length <= REASON_LIMIT && readableText(reason) ? reason : null;
 }
 
 function treasuryIncidentAudit(

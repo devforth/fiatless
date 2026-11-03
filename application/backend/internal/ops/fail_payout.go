@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 
 	"fiatless/internal/quarantine"
 
@@ -86,8 +85,8 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" {
 		return FailedPayout{}, fmt.Errorf("%w: a withdrawal and an operator are required", ErrInvalidFailPayout)
 	}
-	if reason == "" || len(reason) > 200 || strings.IndexFunc(reason, unicode.IsControl) != -1 {
-		return FailedPayout{}, fmt.Errorf("%w: reason must be 1 to 200 printable characters", ErrInvalidFailPayout)
+	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+		return FailedPayout{}, fmt.Errorf("%w: %s", ErrInvalidFailPayout, refusal)
 	}
 	var failed FailedPayout
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
