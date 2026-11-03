@@ -36,6 +36,8 @@ type AccountNonceAt struct {
 type treasuryNonce struct {
 	pending uint64
 	spent   *AccountNonceAt
+	// The confirmed block showed the cursor's nonce free, not the fail-open path.
+	checked bool
 }
 
 type treasuryNonceState struct {
@@ -174,11 +176,21 @@ func (s *Store) recordNonceDrift(ctx context.Context, state treasuryNonceState, 
 	})
 }
 
-func (s *Store) clearNonceDrift(ctx context.Context, state treasuryNonceState) error {
+func (s *Store) clearNonceDrift(ctx context.Context, state treasuryNonceState, checked bool) error {
 	if err := s.db.WithContext(ctx).Exec(`
 		DELETE FROM evm_treasury_nonce_drifts WHERE blockchain_id = ? AND address = ?`,
 		state.BlockchainID, state.Treasury).Error; err != nil {
 		return fmt.Errorf("clear the EVM treasury nonce drift: %w", err)
+	}
+	if !checked {
+		return nil
+	}
+	// recovery-accept's proof that no transaction of the old database is still on its way, or unread.
+	if err := s.db.WithContext(ctx).Exec(`
+		INSERT INTO recovery_nonce_readings (hold_id, blockchain_id)
+		SELECT id, ? FROM recovery_holds WHERE accepted_at IS NULL
+		ON CONFLICT (hold_id, blockchain_id) DO NOTHING`, state.BlockchainID).Error; err != nil {
+		return fmt.Errorf("record the EVM treasury nonce reading for the open recovery: %w", err)
 	}
 	return nil
 }
@@ -219,7 +231,7 @@ func (w *Worker) readTreasuryNonces(ctx context.Context, reading treasuryReading
 			continue
 		}
 		nonces[state.BlockchainID] = nonce
-		failed = append(failed, w.store.clearNonceDrift(ctx, state))
+		failed = append(failed, w.store.clearNonceDrift(ctx, state, nonce.checked || nonce.spent != nil))
 	}
 	return nonces, errors.Join(failed...)
 }
@@ -372,6 +384,7 @@ func (w *Worker) heldAtCursor(
 			"blockchain_id", state.BlockchainID)
 	}
 	if account <= cursor {
+		nonce.checked = true
 		return nonce, false
 	}
 	warnStalePendingNonce(state.BlockchainID, nonce.pending, account, *state.BlockPosition)

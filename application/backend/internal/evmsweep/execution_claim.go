@@ -302,6 +302,7 @@ func findPreparationCandidate(
 		   AND reservation.status = 'active'
 		   AND reservation.plan_generation > 0
 		   AND `+quarantine.Filter("item.deposit_wallet_id", "item.chain_asset_id", quarantine.SweepItem)+`
+		   AND `+sqlfrag.NoRecoveryHold+`
 		   -- lockPlanningCheckpoint's gate: a network the claim would refuse never heads every network's queue.
 		   AND EXISTS (
 		       SELECT 1

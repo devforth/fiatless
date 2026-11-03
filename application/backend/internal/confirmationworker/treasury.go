@@ -6,6 +6,7 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/dbclock"
+	"fiatless/internal/sqlfrag"
 	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
@@ -129,6 +130,7 @@ func lateTreasuryClaim(blockchainID uuid.UUID) claim {
 	return claim{
 		sql: fmt.Sprintf(claimSelect, fmt.Sprintf(`
 			state = 'confirmed'
+			AND `+sqlfrag.NoRecoveryHold+`
 			AND EXISTS (SELECT 1 FROM treasury_funding_gates open WHERE open.blockchain_id = ?)
 			AND id IN (SELECT outside.chain_transaction_id FROM (%s) AS outside)`,
 			treasuryEffectsQuery("transaction.blockchain_id = ?", treasuryGateOpen+`
@@ -139,10 +141,12 @@ func lateTreasuryClaim(blockchainID uuid.UUID) claim {
 }
 
 // Cheap, so a transaction that cannot touch an open treasury never plans the branch (~25 ms per plan).
+// A recovery holds the branch: a transfer the restored database never signed may be a payout recovery-match-payout
+// settles; the late claim posts the rest once the recovery is accepted.
 func treasuryMayPost(tx *gorm.DB, transactionID uuid.UUID) (bool, error) {
 	var touched bool
 	if err := tx.Raw(`
-		SELECT EXISTS (
+		SELECT `+sqlfrag.NoRecoveryHold+` AND EXISTS (
 			SELECT 1
 			  FROM chain_events event
 			  JOIN chain_effects effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
@@ -268,6 +272,7 @@ const treasuryGateCandidatesSQL = `
 	  LEFT JOIN treasury_funding_refusals refusal
 	    ON refusal.blockchain_id = status.blockchain_id AND refusal.chain_asset_id = status.chain_asset_id
 	 WHERE status.blockchain_id = ?
+	   AND ` + sqlfrag.NoRecoveryHold + `
 	   AND (status.reason = 'catching_up'
 	        OR (status.reason = 'over_the_cap' AND refusal.refused_at <= clock_timestamp() - interval '1 hour'))
 	 ORDER BY status.chain_asset_id`

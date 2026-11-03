@@ -197,7 +197,8 @@ func (f tronUnrequested) writePage(t *testing.T, customer string, page int, tran
 		ID: uuid.New(), DepositWalletID: f.customers[customer], BlockchainID: f.blockchainID,
 		Address: f.addresses[customer], Provider: "history:tronscan", Stream: "history:tronscan:native",
 		Generation: 1, AllowlistRevision: 1,
-		FrozenUpperBoundary: historybackfill.Boundary(`{"position": 200, "block_hash": "` + strings.Repeat("dd", 32) + `"}`),
+		FrozenUpperBoundary: historybackfill.Boundary(`{"position": 200, "block_hash": "` + strings.Repeat("dd", 32) +
+			`", "checkpoint_stream": "` + chaintron.Stream + `"}`),
 	}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := runtime.Transaction(func(tx *gorm.DB) error {

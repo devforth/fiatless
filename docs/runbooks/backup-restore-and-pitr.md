@@ -97,7 +97,7 @@ The service or tool restores a database. What Fiatless needs around it:
    `admin` replica, so nothing writes the old database past the recovery point
    you choose, and restore into a new instance, never over the primary. Keep
    the old instance while it still reads: what it recorded after the recovery
-   point is what step 5 reconciles.
+   point is what step 6 reconciles.
 2. **Roles first, for a dump (B4).** A point-in-time restore brings the roles
    back with their passwords. For a dump, run `bootstrap-db-roles.sh` against
    the new instance first, as a superuser, with the passwords your secret store
@@ -135,7 +135,26 @@ The service or tool restores a database. What Fiatless needs around it:
    step 4), or start the image that ran at the recovery point. `migration
    stream is dirty` means the point fell inside a migrate job: restore to a
    point before the job started or after it finished.
-4. **The scanners catch up.** Each network's scanner resumes from its
+4. **Declare the restore before the api starts.** With the image's own
+   environment, and the time the restore tool restored to:
+
+   ```sh
+   fiatless recovery-begin -recovery-point 2026-10-27T09:30:00Z \
+     -operator alice -reason "PITR to 09:30 after the primary was lost"
+   ```
+
+   Until `recovery-accept` no payout, sweep or new deposit address goes out;
+   scanning, crediting and the API run. The api opens a recovery by itself
+   when it starts on a database that is not the cluster it recorded at its
+   last start (a point-in-time restore's new timeline, a dump's new cluster,
+   a failover), reaching back to that start; declaring it names the real
+   point. Two cases hold nothing by themselves, so there `recovery-begin` is
+   the only guard: a database that does not say which cluster it is (the api
+   logs `the database does not say which cluster it is` at every start), and
+   a recovery point from before migration 107.
+5. **The scanners catch up.** Start the api with its lanes on, as before the
+   restore: the recovery holds them, and the EVM payout lane must run to check
+   each treasury's nonce. Each network's scanner resumes from its
    checkpoint at the recovery point and reads every block since, so deposits
    made after the point are credited again as their blocks are read, if the
    node still serves those blocks: a pruned node may not, and `/readyz`'s
@@ -144,9 +163,10 @@ The service or tool restores a database. What Fiatless needs around it:
    a network's settings runs no scanner for it; `/readyz` then answers
    `degraded` and names it
    ([A network nothing runs](production-deploy-and-rollback.md#a-network-nothing-runs)).
-5. **What happened after the recovery point.** With a recovery point at the
-   last second there is nothing to do. Otherwise read the next section before
-   the api serves merchants again.
+   While the recovery is open `/readyz` stays `ready` and `money_lanes` names
+   it.
+6. **Reconcile, then accept**, as
+   [Recovering after a restore](#recovering-after-a-restore) says.
 
 ### What a recovery point loses
 
@@ -156,26 +176,87 @@ database:
 - **Payouts.** A payout sent after the point is queued again in the restored
   database, or unknown to it, and its lane would pay it a second time: on Tron
   as a new transaction, on Ethereum and BSC at the next nonce, once the payout
-  lane has adopted the used one as an outside send (`TreasuryNonceDrift` fires
-  while it waits for that). Start the recovered api with payouts and sweeps
-  off (`TRON_OUTBOUND_ENABLED`, `TRON_SWEEP_ENABLED`, `EVM_OUTBOUND_ENABLED`
-  and `EVM_SWEEP_ENABLED` false, and `EVM_OUTBOUND_POLICIES_JSON` unset, since
-  its policies require EVM outbound), match every treasury transaction after
-  the recovery point against the restored withdrawals, and turn them back on
-  only when every one is accounted for. No door marks a queued payout as paid
-  by a transaction the database never recorded.
+  lane has adopted the used one as an outside send. The recovery holds every
+  payout until each treasury transfer the restored database did not know is
+  matched to the payout it paid, or recorded as an incident.
 - **Deposit addresses.** Each network derives deposit addresses from its seed
   in index order, so an address handed out after the point is handed out
   again, to whoever asks next, and what the first customer pays there is
-  credited to the second (a reused address posts its whole history). Until
-  then its deposits are not watched. Find every address issued after the
-  point, from the old instance or the merchants' records, before the api
-  serves merchants again.
+  credited to the second (a reused address posts its whole history). The
+  recovery hands out no new address until each network's floor is set at the
+  highest index handed out before the failure. The addresses issued after the
+  point stay unwatched: what is paid there is in custody, since the seed holds
+  it, but credited to no one. Find whose they were from the old instance or
+  the merchants' records.
 - **Webhooks.** Merchants receive events again for the work redone after the
   point. Tell them a recovery happened, and from which time.
 
 This is why money state needs point-in-time recovery to the last second (B1),
 not a dump.
+
+### Recovering after a restore
+
+`fiatless recovery-status` shows the open recovery, what the restored database
+did not know and the command for each step. Every door below records an
+`audit_events` row and takes `-operator <you> -reason "<what you checked>"`.
+
+1. **Each treasury transfer the restored database did not know**, once its
+   network confirms it, is one of two things:
+   - **The payment of a restored payout.** Status prints
+     `recovery-match-payout -withdrawal <uuid> -tx <hash>` for every queued
+     payout the transfer pays exactly (asset, amount and destination, from the
+     treasury). The payout settles on that transfer as its lane would have
+     (holds, postings, `withdrawal.confirmed` to the merchant) and is never
+     sent again. EVM networks and Tron only. Another family's payout, or a
+     transfer the ledger already posted (a recovery declared after the api
+     read it), keeps the recovery open for an engineer: do not fail such a
+     payout, since `fail-payout` tells the merchant nothing was sent.
+   - **Anything else**: a payout requested after the point, a top-up, a send
+     by hand. `recovery-record-outflow -chain <uuid> -tx <hash>` records it as
+     a treasury incident. When it pays a restored payout exactly and you
+     checked that it paid another, add `-pays-no-restored-payout`.
+2. **The payouts not yet sent here.** Status lists the restored payouts the
+   lanes pay once the recovery is accepted. Check each against the old
+   instance or the merchant; `fail-payout` fails one that must not go out (an
+   hour after its request). No lane fails one as unsent while the recovery is
+   open, so one whose last attempt was paid after the point is still matched.
+3. **A deposit index floor on every network**:
+   `recovery-index-floor -chain <uuid> -index <n>`, where `n` is the highest
+   index handed out before the failure: the old instance's
+   `wallet_meta.last_index`, the highest `index` among the api's
+   `deposit address issued` log lines for that `blockchain_id`, or your
+   merchants' records. The next address is handed out above it; a floor at
+   the restored index says nothing was handed out after the point.
+4. **`recovery-accept`.** It refuses, naming what is left, until every scanner
+   has read the blocks of the first 5 minutes after the recovery opened, past
+   every payout's validity window (Tron's 60 seconds; Solana's and XRPL's are
+   about as short); every listed transfer is decided; every network has a
+   floor; and, on each EVM network with a payout not yet sent (one whose
+   every attempt is spent included, since it fails as unsent after the
+   accept), the EVM payout lane has checked the treasury's nonce with no
+   transaction of the old database pending. An EVM send never expires, so
+   only that check shows none is still coming. The lane adopts the nonces the
+   old database used once a block below the followed reorg depth shows them
+   taken, so no nonce cursor needs repair by hand; a transaction stuck in the
+   mempool keeps the recovery open (`TreasuryNonceDrift`) until it lands or
+   is replaced. A Bitcoin send never expires either and nothing checks it:
+   where Bitcoin payouts run (off mainnet), look at the treasury's mempool
+   before accepting. A Tron sweep's gas top-up stays valid for 30 minutes, so
+   one the old database signed can still land after an early accept: a
+   counted treasury posts it as an outside outflow and raises an incident. A
+   scanner that cannot catch up keeps the recovery open: fix its node.
+5. **Tell your merchants** a recovery happened and from which time: they
+   receive some events again, and a payout they requested after the point is
+   not in this database. One the treasury paid is recorded as an incident
+   here, so they must not request it again.
+
+`RecoveryHoldOpen` pages while a recovery is open. A failover to a promoted
+standby opens one too, since its timeline changes, and so does a move to
+another server; a major-version upgrade can, where it builds a new cluster.
+Where nothing was lost (a synchronous standby, a move, an upgrade) each floor
+is the network's current index, and the recovery is accepted once the
+scanners are past the window. Check once that a plain restart of your
+database opens none: `recovery-status` must say no recovery is open.
 
 ### Accepting a recovery
 
@@ -198,7 +279,8 @@ nothing. Accept a recovery only when:
 
 3. deposit reconciliation raises no gap (`DepositGapsOpen`), and each
    treasury's custody figure on the console matches the chain;
-4. every payout and address after the recovery point is accounted for (above);
+4. `recovery-accept` succeeded (above), and `recovery-status` says no
+   recovery is open;
 5. `/readyz` answers `ready`.
 
 Measure the RTO to the last of these, not to the first `/readyz`.

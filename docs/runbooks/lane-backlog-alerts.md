@@ -118,6 +118,7 @@ metric named on this page is one this build actually exports.
 | Scanner progress | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_position)` | Should rise monotonically; flat means stalled. |
 | Scanner lag | `max by (network_id, stream) (fiatless_chain_sync_lag_blocks)` and `max by (network_id, stream) (fiatless_chain_sync_lag_seconds)` | Blocks behind the node's head, and the age of the newest block scanned while behind; 0 at the head. |
 | Halted scanners | `fiatless_chain_sync_checkpoints_halted` | Any non-zero value is human work. |
+| Recovery hold | `fiatless_recovery_hold_open` | 1 while a point-in-time recovery holds payouts, sweeps and new addresses; human work. |
 | Wallet history | `sum by (status) (fiatless_wallet_history_sync)` | Anything outside `completed` never consolidates. |
 | History jobs | `sum by (status) (fiatless_history_backfill_jobs)` | Per-wallet download backlog. |
 | Withdrawals | `sum by (status) (fiatless_withdrawals)` | Outbound funnel; watch `queued`. |

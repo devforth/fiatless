@@ -43,6 +43,7 @@ var requiredAlertDomains = map[string]string{
 	"failed landings":  "fiatless_treasury_incidents_unacknowledged",
 	"unrequested":      "fiatless_unrequested_arrivals_open",
 	"sweep fee funds":  "fiatless_sweeps_waiting_for_native_funds",
+	"recovery hold":    "fiatless_recovery_hold_open",
 }
 
 type alertRuleFile struct {

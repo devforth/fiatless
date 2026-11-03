@@ -151,7 +151,8 @@ func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) (
 		 WHERE withdrawal.blockchain_id IN ?
 		   AND withdrawal.status = 'queued'
 		   AND withdrawal.next_attempt_at <= clock_timestamp()
-		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		   -- A recovery reads behind a spent one too: its last attempt may be the transaction still coming.
+		   AND (withdrawal.attempt_count < withdrawal.max_attempts OR (SELECT public.recovery_hold_open()))
 		   AND asset.standard IN ('native', 'evm_erc20')
 		 ORDER BY withdrawal.blockchain_id, token, asset.id
 	`, networkIDs).Scan(&assets).Error; err != nil {

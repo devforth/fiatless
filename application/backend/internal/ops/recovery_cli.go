@@ -1,0 +1,328 @@
+package ops
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+func runRecoveryBegin(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("recovery-begin", flag.ContinueOnError)
+	set.SetOutput(output)
+	point := set.String("recovery-point", "", "the point restored to, RFC 3339")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "which restore, and why")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*point))
+	if err != nil {
+		return fmt.Errorf("-recovery-point must be an RFC 3339 time such as 2026-10-27T09:30:00Z: %w", err)
+	}
+	begun, err := BeginRecovery(ctx, db, BeginRecoveryRequest{RecoveryPoint: at, Operator: *operator, Reason: *reason})
+	if err != nil {
+		return err
+	}
+	verb := "opened"
+	if begun.Widened {
+		verb = "widened"
+	}
+	fmt.Fprintf(output, `%s recovery %s, reaching back to %s
+  audit event: %s
+
+Payouts, sweeps and new deposit addresses wait until recovery-accept. Start the
+api, let every scanner catch up, then follow recovery-status.
+`, verb, begun.Hold.ID, stamp(begun.Hold.RestoredThrough), begun.AuditEventID)
+	return nil
+}
+
+func runRecoveryMatchPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("recovery-match-payout", flag.ContinueOnError)
+	set.SetOutput(output)
+	withdrawal := set.String("withdrawal", "", "the restored queued payout")
+	txHash := set.String("tx", "", "the transfer that paid it")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what you checked")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*withdrawal)
+	if err != nil {
+		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
+	}
+	matched, err := MatchRecoveredPayout(ctx, db, MatchRecoveredPayoutRequest{
+		WithdrawalID: id, TxHash: *txHash, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `settled payout %s on transaction %s (chain %s)
+  audit event: %s
+
+The payout is confirmed with the principal and the fee the chain shows, and the
+merchant receives its events again. No lane sends it.
+`, matched.WithdrawalID, matched.TxHash, matched.BlockchainID, matched.AuditEventID)
+	return nil
+}
+
+func runRecoveryRecordOutflow(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("recovery-record-outflow", flag.ContinueOnError)
+	set.SetOutput(output)
+	chain := set.String("chain", "", "blockchain id")
+	txHash := set.String("tx", "", "the transfer")
+	attested := set.Bool("pays-no-restored-payout", false,
+		"you checked it paid none of the restored payouts it pays exactly")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what it was")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	blockchainID, err := uuid.Parse(*chain)
+	if err != nil {
+		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+	}
+	recorded, err := RecordRecoveredOutflow(ctx, db, RecordRecoveredOutflowRequest{
+		BlockchainID: blockchainID, TxHash: *txHash, PaysNoRestoredPayout: *attested,
+		Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `recorded transaction %s as a treasury incident (it moved %s)
+  audit event: %s
+
+The ledger counts it as the treasury's own movement once the recovery is
+accepted, where the network's treasury is counted; acknowledge the incident on
+the console.
+`, recorded.TxHash, strings.Join(recorded.Moved, ", "), recorded.AuditEventID)
+	return nil
+}
+
+func runRecoveryIndexFloor(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("recovery-index-floor", flag.ContinueOnError)
+	set.SetOutput(output)
+	chain := set.String("chain", "", "blockchain id")
+	index := set.Int64("index", -1, "the highest index handed out before the failure")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "where the number comes from")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	blockchainID, err := uuid.Parse(*chain)
+	if err != nil {
+		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+	}
+	floor, err := SetRecoveryIndexFloor(ctx, db, SetRecoveryIndexFloorRequest{
+		BlockchainID: blockchainID, Index: *index, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `the next deposit address on chain %s is handed out above index %d
+  (the restored database had handed out up to %d)
+  audit event: %s
+`, floor.BlockchainID, floor.IndexFloor, floor.RestoredLastIndex, floor.AuditEventID)
+	return nil
+}
+
+func runRecoveryAccept(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("recovery-accept", flag.ContinueOnError)
+	set.SetOutput(output)
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what you checked")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	hold, auditID, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: *operator, Reason: *reason})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `accepted recovery %s
+  audit event: %s
+
+Payouts, sweeps and deposit addresses resume on each lane's next tick. Tell your
+merchants a recovery happened and from which time: they receive some events
+again, and a payout they requested after the point is not in this database.
+`, hold.ID, auditID)
+	return nil
+}
+
+// recovery-status: what the open recovery waits for, with the command for each step.
+func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error {
+	if db == nil {
+		return ErrInvalidRecovery
+	}
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		hold, err := openHold(tx, "")
+		if err != nil {
+			return err
+		}
+		if hold == nil {
+			var held bool
+			if err := tx.Raw(`SELECT public.recovery_hold_open()`).Scan(&held).Error; err != nil {
+				return fmt.Errorf("read the recovery hold: %w", err)
+			}
+			if held {
+				fmt.Fprintln(out, "No recovery is open, but the database is not the cluster this deployment recorded "+
+					"(a restore or a failover), so payouts, sweeps and new deposit addresses wait.\n"+
+					"Restart the api to open a recovery, or run recovery-begin -recovery-point <the restore's point>.")
+				return nil
+			}
+			fmt.Fprintln(out, "No recovery is open; payouts, sweeps and deposit addresses run.")
+			return nil
+		}
+		fmt.Fprintf(out, "Recovery %s is open since %s (%s): %s\n  opened by %s; the restored database had read "+
+			"through %s\nPayouts, sweeps and new deposit addresses wait until recovery-accept.\n",
+			hold.ID, stamp(hold.OpenedAt), hold.Cause, hold.OpenReason, hold.OpenedBy, stamp(hold.RestoredThrough))
+		if err := printOutflows(tx, *hold, out); err != nil {
+			return err
+		}
+		if err := printRestoredPayouts(tx, out); err != nil {
+			return err
+		}
+		if err := printIndexFloors(tx, *hold, out); err != nil {
+			return err
+		}
+		blockers, err := recoveryBlockers(tx, *hold)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "\nBefore recovery-accept:")
+		if len(blockers) == 0 {
+			fmt.Fprintln(out, `  nothing: recovery-accept -operator <you> -reason "<what you checked>"`)
+		}
+		for _, blocker := range blockers {
+			fmt.Fprintln(out, "  - "+blocker)
+		}
+		return nil
+	})
+}
+
+func stamp(at time.Time) string { return at.UTC().Format(time.RFC3339) }
+
+func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
+	var outflows []recoveryOutflow
+	if err := tx.Raw(`SELECT * FROM (`+unknownOutflowsSQL+`) AS outflow
+		 ORDER BY outflow.decision <> '', outflow.blockchain_id, outflow.inclusion_position, outflow.tx_hash`,
+		hold.ID).Scan(&outflows).Error; err != nil {
+		return fmt.Errorf("read the unknown transfers: %w", err)
+	}
+	fmt.Fprintln(out, "\nTreasury transfers the restored database did not know:")
+	if len(outflows) == 0 {
+		fmt.Fprintln(out, "  none read yet")
+	}
+	for _, outflow := range outflows {
+		moved, err := treasuryLoss(tx, outflow.TransactionID)
+		if err != nil {
+			return err
+		}
+		block := "unconfirmed"
+		if outflow.Position != nil {
+			block = fmt.Sprintf("block %d", *outflow.Position)
+		}
+		fmt.Fprintf(out, "  network %s  %s  %s %s  moved %s to %s\n", outflow.BlockchainID, outflow.TxHash,
+			outflow.State, block, strings.Join(moved, ", "), outflow.Recipient)
+		switch {
+		case outflow.Decision == "payout" && outflow.WithdrawalID != nil:
+			fmt.Fprintf(out, "      decided by %s: paid restored payout %s\n", outflow.DecidedBy, *outflow.WithdrawalID)
+			continue
+		case outflow.Decision != "":
+			fmt.Fprintf(out, "      decided by %s: recorded as a treasury incident\n", outflow.DecidedBy)
+			continue
+		case outflow.State != "confirmed":
+			fmt.Fprintln(out, "      decide it once its network confirms it")
+			continue
+		}
+		paid, err := payoutsPaidBy(tx, outflow)
+		if err != nil {
+			return err
+		}
+		for _, id := range paid {
+			fmt.Fprintf(out, "      pays restored payout %s exactly: recovery-match-payout -withdrawal %s -tx %s "+
+				"-operator <you> -reason \"<what you checked>\"\n", id, id, outflow.TxHash)
+		}
+		attest := ""
+		if len(paid) > 0 {
+			attest = " -pays-no-restored-payout"
+		}
+		fmt.Fprintf(out, "      if it paid no restored payout: recovery-record-outflow -chain %s -tx %s%s "+
+			"-operator <you> -reason \"<what it was>\"\n", outflow.BlockchainID, outflow.TxHash, attest)
+	}
+	return nil
+}
+
+// The restored database pays these once the recovery is accepted, unless a transfer matched them.
+func printRestoredPayouts(tx *gorm.DB, out io.Writer) error {
+	var payouts []struct {
+		ID          uuid.UUID `gorm:"column:id"`
+		Network     string    `gorm:"column:network"`
+		Status      string    `gorm:"column:status"`
+		Amount      string    `gorm:"column:amount"`
+		Destination string    `gorm:"column:destination_address"`
+	}
+	if err := tx.Raw(`
+		SELECT withdrawal.id, blockchain.name AS network, withdrawal.status,
+		       trim_scale(withdrawal.amount)::text || ' ' || coin.code AS amount, withdrawal.destination_address
+		  FROM withdrawals AS withdrawal
+		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
+		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
+		  JOIN coins AS coin ON coin.id = asset.coin_id
+		 WHERE withdrawal.status IN ('queued', 'signing')
+		 ORDER BY blockchain.name, withdrawal.created_at, withdrawal.id`).Scan(&payouts).Error; err != nil {
+		return fmt.Errorf("read the restored payouts: %w", err)
+	}
+	fmt.Fprintln(out, "\nPayouts not yet sent here (paid after recovery-accept unless matched; check each against "+
+		"the old database or your merchants):")
+	if len(payouts) == 0 {
+		fmt.Fprintln(out, "  none")
+	}
+	for _, payout := range payouts {
+		fmt.Fprintf(out, "  %s  %s  %s  %s to %s\n", payout.Network, payout.ID, payout.Status, payout.Amount,
+			payout.Destination)
+	}
+	return nil
+}
+
+func printIndexFloors(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
+	var networks []struct {
+		ID       uuid.UUID `gorm:"column:blockchain_id"`
+		Name     string    `gorm:"column:name"`
+		Issued   int64     `gorm:"column:issued"`
+		Restored *int64    `gorm:"column:restored_last_index"`
+		Floor    *int64    `gorm:"column:index_floor"`
+		SetBy    string    `gorm:"column:set_by"`
+	}
+	if err := tx.Raw(`
+		SELECT meta.blockchain_id, blockchain.name, max(meta.last_index) AS issued,
+		       floor.restored_last_index, floor.index_floor, COALESCE(audit.actor_id, '') AS set_by
+		  FROM wallet_meta AS meta
+		  JOIN blockchains AS blockchain ON blockchain.id = meta.blockchain_id
+		  LEFT JOIN recovery_index_floors AS floor
+		    ON floor.hold_id = ? AND floor.blockchain_id = meta.blockchain_id
+		  LEFT JOIN audit_events AS audit ON audit.id = floor.audit_event_id
+		 GROUP BY meta.blockchain_id, blockchain.name, floor.restored_last_index, floor.index_floor, audit.actor_id
+		 ORDER BY blockchain.name`, hold.ID).Scan(&networks).Error; err != nil {
+		return fmt.Errorf("read the deposit indexes: %w", err)
+	}
+	fmt.Fprintln(out, "\nDeposit address indexes (the next address is handed out above the floor):")
+	if len(networks) == 0 {
+		fmt.Fprintln(out, "  no network hands out deposit addresses")
+	}
+	for _, network := range networks {
+		if network.Floor != nil && network.Restored != nil {
+			fmt.Fprintf(out, "  %s: floor %d set by %s (the restored database had handed out up to %d)\n",
+				network.Name, *network.Floor, network.SetBy, *network.Restored)
+			continue
+		}
+		fmt.Fprintf(out, "  %s: handed out up to %d here, no floor yet: recovery-index-floor -chain %s -index "+
+			"<the highest index handed out before the failure> -operator <you> -reason \"<where that number "+
+			"comes from>\"\n", network.Name, network.Issued, network.ID)
+	}
+	return nil
+}

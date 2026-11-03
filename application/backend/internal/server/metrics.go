@@ -269,6 +269,16 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		help: "Scanner streams frozen by a halt; each one needs docs/runbooks/halted-chain-recovery.md.",
 	})
 
+	var recovery float64
+	if err := c.db.WithContext(ctx).Raw(`SELECT public.recovery_hold_open()::int`).Scan(&recovery).Error; err != nil {
+		return nil, fmt.Errorf("read the recovery hold: %w", err)
+	}
+	samples = append(samples, metricsSample{
+		name: "fiatless_recovery_hold_open", kind: "gauge", value: recovery,
+		help: "1 while a point-in-time recovery holds every payout, sweep and new deposit address until an " +
+			"operator accepts it (fiatless recovery-status); nothing clears it by itself.",
+	})
+
 	checkpoints, err := c.collectCheckpointAges(ctx)
 	if err != nil {
 		return nil, err

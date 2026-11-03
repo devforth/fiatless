@@ -130,6 +130,7 @@ func (s *Store) Claim(
 			          AND `+sqlfrag.HealthyCheckpoint+`
 			   )
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
+			   AND `+sqlfrag.NoRecoveryHold+`
 			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
 			   AND NOT `+AccountFrozen+options.CandidateFilter+`
 			 ORDER BY candidate.created_at, candidate.id

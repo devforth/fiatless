@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
 	"fiatless/internal/wallets/walletmgr"
@@ -106,6 +107,8 @@ func (m *Manager[W]) CreateWalletWithID(ctx context.Context, id uuid.UUID) (W, e
 		}
 		return zero, fmt.Errorf("persist reserved wallet: %w", err)
 	}
+	// Kept outside the database: after a restore, the highest index here is recovery-index-floor's number.
+	applog.L().Info("deposit address issued", "blockchain_id", m.d.BlockchainID, "index", index, "wallet_id", id)
 	return wallet, nil
 }
 

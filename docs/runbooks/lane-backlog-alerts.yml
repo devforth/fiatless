@@ -179,6 +179,19 @@ groups:
           summary: "Wallet history backfill jobs have exhausted their attempts."
           runbook: docs/runbooks/lane-backlog-alerts.md#historybackfilljobsdead
 
+  - name: fiatless-recovery
+    rules:
+      - alert: RecoveryHoldOpen
+        # A restore, a restored dump, a failover or a move to another server changed the database, or an operator
+        # declared a restore. Nothing clears it by itself.
+        expr: fiatless_recovery_hold_open > 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "A point-in-time recovery holds every payout, sweep and new deposit address until an operator accepts it."
+          runbook: docs/runbooks/backup-restore-and-pitr.md#recovering-after-a-restore
+
   - name: fiatless-outbound
     rules:
       - alert: WithdrawalsNotLeavingTheQueue

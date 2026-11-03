@@ -256,7 +256,8 @@ func (s *Store) claim(
 					SELECT 1 FROM withdrawals AS candidate
 					 WHERE candidate.id = withdrawal.id AND `+outbound.AccountFrozen+`
 				   )
-				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+filter+`
+				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
+				   AND `+sqlfrag.NoRecoveryHold+filter+`
 				 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED
 				 FOR KEY SHARE OF checkpoint

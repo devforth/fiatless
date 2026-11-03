@@ -17,6 +17,9 @@ const HealthyCheckpoint = `checkpoint.version > 0
 	AND checkpoint.halt_reason IS NULL
 	AND checkpoint.last_error IS NULL`
 
+// Every claim of new money work: a point-in-time recovery holds it, unspent (the gate before the trigger's refusal).
+const NoRecoveryHold = `NOT (SELECT public.recovery_hold_open())`
+
 // customer_payments' rule for a credit in asset, verbatim: one of the network's wallets signed it, pays in it with no
 // signer (Bitcoin), or ends its live (non-orphaned) events with less of asset. eip155's lower() arms use
 // idx_wallets_lower_address.

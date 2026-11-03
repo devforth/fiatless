@@ -110,6 +110,11 @@ var runtimeWithheld = map[string]map[string]string{
 			"and signed bytes, by column grant",
 		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; resolve-arrival inserts it and " +
 			"nothing edits it",
+		// Migration 107: the recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
+		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
+		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
+		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",
+		"recovery_nonce_readings":    "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -149,6 +154,8 @@ func deleteWithheld() map[string]string {
 		"xrpl_supported_issuers", "xrpl_sweep_account_reserves",
 		"xrpl_sweep_transaction_intents", "xrpl_transaction_intents", "xrpl_trust_lines",
 		"withdrawal_settlement_rulings",
+		"database_identities", "recovery_holds", "recovery_index_floors", "recovery_outflow_decisions",
+		"recovery_nonce_readings",
 	} {
 		withheld[table] = evidence
 	}

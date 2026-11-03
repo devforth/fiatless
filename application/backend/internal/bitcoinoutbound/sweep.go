@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/sqlfrag"
 )
 
 // Withdrawals spend only the treasury, so without this sweep every payout reports insufficient funds.
@@ -193,6 +194,7 @@ func (s *Store) ClaimSweep(
 			                  LIMIT 1), FALSE) AS free
 			        FROM bitcoin_sweep_runs AS candidate
 			       WHERE candidate.blockchain_id IN ?
+			         AND `+sqlfrag.NoRecoveryHold+`
 			         AND (
 			             (candidate.status = 'queued' AND
 			              candidate.attempt_count < candidate.max_attempts AND

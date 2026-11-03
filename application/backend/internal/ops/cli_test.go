@@ -24,6 +24,12 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		"approve-xrpl-issuer",
 		"history",
 		"history-resume",
+		"recovery-begin",
+		"recovery-status",
+		"recovery-match-payout",
+		"recovery-record-outflow",
+		"recovery-index-floor",
+		"recovery-accept",
 	} {
 		if !strings.Contains(Usage, command) {
 			t.Errorf("%q is not in the usage text, so an operator cannot discover it", command)
@@ -56,6 +62,11 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		"remove-sweep-policy",
 		"approve-xrpl-issuer",
 		"history-resume",
+		"recovery-begin",
+		"recovery-match-payout",
+		"recovery-record-outflow",
+		"recovery-index-floor",
+		"recovery-accept",
 	} {
 		var out strings.Builder
 		_ = Run(context.Background(), nil, nil, &out, []string{command, "-h"})

@@ -20,6 +20,7 @@ import (
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/db"
+	"fiatless/internal/ops"
 	"fiatless/internal/rates"
 	"fiatless/internal/repositories"
 	"fiatless/internal/tasks"
@@ -89,6 +90,11 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	tasks.UseHeartbeats(database)
 	if err := initDatabaseVariables(ctx, repos); err != nil {
 		return nil, err
+	}
+	// Before any lane: a restored or failed-over database holds new money work (the gates check it again).
+	if _, err := ops.GuardDatabaseIdentity(ctx, database); err != nil {
+		applog.L().Error("the database identity check failed, so this start opened no recovery by itself; "+
+			"the claims still compare the identity: run fiatless recovery-status", "error", err)
 	}
 
 	scheduler, err := gocron.NewScheduler()

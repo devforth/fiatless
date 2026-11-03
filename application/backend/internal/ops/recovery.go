@@ -1,0 +1,957 @@
+package ops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"fiatless/internal/applog"
+	"fiatless/internal/outbound"
+	"fiatless/internal/quarantine"
+	"fiatless/internal/sqlfrag"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// A point-in-time restore forgets the payouts sent and the deposit addresses handed out after its point; the chain
+// keeps them. While a recovery is open (migration 107) no payout or sweep is claimed and no address handed out.
+
+const (
+	RecoveryCauseDeclared        = "declared"
+	RecoveryCauseIdentityChanged = "database_identity_changed"
+)
+
+// Why a recovery door refused: Code is stable, Message names the cause and the next step.
+type RecoveryRefusal struct {
+	Code    string
+	Message string
+}
+
+func (r *RecoveryRefusal) Error() string { return r.Code + ": " + r.Message }
+
+const (
+	RecoveryNotOpen            = "no_recovery_open"
+	RecoveryAlreadyOpen        = "recovery_already_open"
+	RecoveryTransferNotFound   = "transfer_not_found"
+	RecoveryTransferNotUnknown = "transfer_not_unknown"
+	RecoveryTransferPending    = "transfer_not_confirmed"
+	RecoveryTransferPosted     = "transfer_already_posted"
+	RecoveryTransferPaysPayout = "transfer_pays_a_restored_payout"
+	RecoveryPayoutNotQueued    = "payout_not_queued"
+	RecoveryPayoutFamily       = "payout_family_not_matched_here"
+	RecoveryPayoutNotPaid      = "transfer_does_not_pay_the_payout"
+	RecoveryNoDepositAddresses = "network_hands_out_no_addresses"
+	RecoveryFloorBelow         = "floor_below_what_was_issued"
+	RecoveryNotSettled         = "recovery_not_settled"
+)
+
+var ErrInvalidRecovery = errors.New("invalid recovery request")
+
+type RecoveryHold struct {
+	ID              uuid.UUID `gorm:"column:id"`
+	Cause           string    `gorm:"column:cause"`
+	RestoredThrough time.Time `gorm:"column:restored_through"`
+	OpenedBy        string    `gorm:"column:opened_by"`
+	OpenReason      string    `gorm:"column:open_reason"`
+	OpenedAt        time.Time `gorm:"column:opened_at"`
+	AuditEventID    uuid.UUID `gorm:"column:open_audit_event_id"`
+}
+
+// Serializes the hold's doors: begin, accept and the startup guard alone; match, record and floor shared.
+const recoveryLock = `hashtextextended('fiatless:recovery', 0)`
+
+const openHoldSQL = `
+	SELECT id, cause, restored_through, opened_by, open_reason, opened_at, open_audit_event_id
+	  FROM recovery_holds WHERE accepted_at IS NULL`
+
+func openHold(tx *gorm.DB, lock string) (*RecoveryHold, error) {
+	var holds []RecoveryHold
+	if err := tx.Raw(openHoldSQL + lock).Scan(&holds).Error; err != nil {
+		return nil, fmt.Errorf("read the open recovery: %w", err)
+	}
+	if len(holds) == 0 {
+		return nil, nil
+	}
+	return &holds[0], nil
+}
+
+type databaseIdentity struct {
+	SystemIdentifier *string `gorm:"column:system_identifier"`
+	Timeline         *int64  `gorm:"column:timeline"`
+	// The api start that last recorded it: at or before any point the database is restored to.
+	RecordedAt time.Time `gorm:"column:recorded_at"`
+}
+
+func (i databaseIdentity) String() string {
+	if i.SystemIdentifier == nil || i.Timeline == nil {
+		return "unreadable"
+	}
+	return fmt.Sprintf("cluster %s timeline %d", *i.SystemIdentifier, *i.Timeline)
+}
+
+func currentIdentity(tx *gorm.DB) (databaseIdentity, error) {
+	var current databaseIdentity
+	if err := tx.Raw(`SELECT system_identifier, timeline FROM public.database_identity_now()`).
+		Scan(&current).Error; err != nil {
+		return current, fmt.Errorf("read the database identity: %w", err)
+	}
+	return current, nil
+}
+
+// Records the cluster now serving; an unreadable one leaves the record as it was.
+func recordIdentity(tx *gorm.DB, current databaseIdentity) error {
+	if current.SystemIdentifier == nil || current.Timeline == nil {
+		return nil
+	}
+	if err := tx.Exec(`
+		INSERT INTO database_identities (system_identifier, timeline) VALUES (?, ?)
+		ON CONFLICT (singleton) DO UPDATE
+		   SET system_identifier = EXCLUDED.system_identifier, timeline = EXCLUDED.timeline,
+		       recorded_at = clock_timestamp()`, *current.SystemIdentifier, *current.Timeline).Error; err != nil {
+		return fmt.Errorf("record the database identity: %w", err)
+	}
+	return nil
+}
+
+// Opens the hold reaching back to through, or returns the one open.
+func openRecoveryHold(
+	tx *gorm.DB, cause string, through time.Time, actorType, actor, reason string, metadata map[string]any,
+) (RecoveryHold, error) {
+	if existing, err := openHold(tx, " FOR UPDATE"); err != nil || existing != nil {
+		if existing == nil {
+			return RecoveryHold{}, err
+		}
+		return *existing, nil
+	}
+	id := uuid.New()
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata["reason"], metadata["restored_through"] = reason, through.UTC().Format(time.RFC3339Nano)
+	auditID, err := recordAuditTx(tx, auditEntry{
+		ActorType: actorType, Operator: actor, Action: "recovery.opened",
+		TargetType: "recovery_hold", TargetID: id.String(), After: map[string]any{"cause": cause}, Metadata: metadata,
+	})
+	if err != nil {
+		return RecoveryHold{}, err
+	}
+	var hold RecoveryHold
+	if err := tx.Raw(`
+		INSERT INTO recovery_holds (id, cause, restored_through, opened_by, open_reason, open_audit_event_id)
+		VALUES (?, ?, ?, ?, ?, ?)
+		RETURNING id, cause, restored_through, opened_by, open_reason, opened_at, open_audit_event_id`,
+		id, cause, through, actor, reason, auditID).Scan(&hold).Error; err != nil {
+		return RecoveryHold{}, fmt.Errorf("open the recovery: %w", err)
+	}
+	return hold, nil
+}
+
+// At api startup, before any lane: records the cluster's identity, and opens a recovery when it changed since it was
+// recorded (a point-in-time restore, a restored dump, a failover). Returns the hold that is open, if any.
+func GuardDatabaseIdentity(ctx context.Context, db *gorm.DB) (*RecoveryHold, error) {
+	var held *RecoveryHold
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(` + recoveryLock + `)`).Error; err != nil {
+			return fmt.Errorf("serialize the database identity check: %w", err)
+		}
+		current, err := currentIdentity(tx)
+		if err != nil {
+			return err
+		}
+		var recorded []databaseIdentity
+		if err := tx.Raw(`SELECT system_identifier, timeline, recorded_at FROM database_identities`).
+			Scan(&recorded).Error; err != nil {
+			return fmt.Errorf("read the recorded database identity: %w", err)
+		}
+		if current.SystemIdentifier == nil {
+			applog.L().Warn("the database does not say which cluster it is (pg_control_system or the WAL position " +
+				"is unreadable), so a point-in-time restore will not hold payouts by itself: after any restore, run " +
+				"fiatless recovery-begin before the api serves")
+		} else if len(recorded) == 1 && current.String() != recorded[0].String() {
+			// Back to the start that recorded the old cluster: a restored row, so at or before the recovery point.
+			reason := fmt.Sprintf("the database changed from %s to %s: a restore or a failover", recorded[0], current)
+			hold, err := openRecoveryHold(tx, RecoveryCauseIdentityChanged, recorded[0].RecordedAt, "system",
+				"fiatless:startup", reason, map[string]any{"recorded": recorded[0].String(), "current": current.String()})
+			if err != nil {
+				return err
+			}
+			held = &hold
+		}
+		if held == nil {
+			if held, err = openHold(tx, ""); err != nil {
+				return err
+			}
+		}
+		return recordIdentity(tx, current)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if held != nil {
+		applog.L().Error("a point-in-time recovery holds every payout, sweep and new deposit address until an "+
+			"operator accepts it: run fiatless recovery-status", "recovery_id", held.ID, "cause", held.Cause,
+			"restored_through", held.RestoredThrough.UTC().Format(time.RFC3339))
+	}
+	return held, nil
+}
+
+type BeginRecoveryRequest struct {
+	// The point the database was restored to, as the restore tool states it.
+	RecoveryPoint time.Time
+	Operator      string
+	Reason        string
+}
+
+type BegunRecovery struct {
+	Hold RecoveryHold
+	// An open hold's reach moved back to the declared point.
+	Widened      bool
+	AuditEventID uuid.UUID
+}
+
+// recovery-begin: declares a restore. An open hold only widens, back to an earlier declared point.
+func BeginRecovery(ctx context.Context, db *gorm.DB, request BeginRecoveryRequest) (BegunRecovery, error) {
+	if db == nil || request.RecoveryPoint.IsZero() {
+		return BegunRecovery{}, fmt.Errorf("%w: -recovery-point is required", ErrInvalidRecovery)
+	}
+	operator, err := terminalOperator(request.Operator)
+	if err != nil {
+		return BegunRecovery{}, err
+	}
+	if err := terminalReason(request.Reason); err != nil {
+		return BegunRecovery{}, err
+	}
+	var begun BegunRecovery
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(` + recoveryLock + `)`).Error; err != nil {
+			return fmt.Errorf("serialize the recovery: %w", err)
+		}
+		var future bool
+		if err := tx.Raw(`SELECT ?::timestamptz > clock_timestamp()`, request.RecoveryPoint).Scan(&future).Error; err != nil {
+			return fmt.Errorf("read the database clock: %w", err)
+		}
+		if future {
+			return fmt.Errorf("%w: -recovery-point is in the future by the database's clock", ErrInvalidRecovery)
+		}
+		existing, err := openHold(tx, " FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if !request.RecoveryPoint.Before(existing.RestoredThrough) {
+				return &RecoveryRefusal{Code: RecoveryAlreadyOpen, Message: fmt.Sprintf(
+					"recovery %s is open since %s and already reaches back to %s; run fiatless recovery-status",
+					existing.ID, existing.OpenedAt.UTC().Format(time.RFC3339),
+					existing.RestoredThrough.UTC().Format(time.RFC3339))}
+			}
+			begun.AuditEventID, err = recordAuditTx(tx, auditEntry{
+				Operator: operator, Action: "recovery.widened", TargetType: "recovery_hold",
+				TargetID: existing.ID.String(),
+				Before:   map[string]any{"restored_through": existing.RestoredThrough.UTC().Format(time.RFC3339Nano)},
+				After:    map[string]any{"restored_through": request.RecoveryPoint.UTC().Format(time.RFC3339Nano)},
+				Metadata: map[string]any{"reason": request.Reason},
+			})
+			if err != nil {
+				return err
+			}
+			if err := tx.Exec(`UPDATE recovery_holds SET restored_through = ? WHERE id = ? AND accepted_at IS NULL`,
+				request.RecoveryPoint, existing.ID).Error; err != nil {
+				return fmt.Errorf("widen the recovery: %w", err)
+			}
+			existing.RestoredThrough = request.RecoveryPoint
+			begun.Hold, begun.Widened = *existing, true
+		} else {
+			hold, err := openRecoveryHold(tx, RecoveryCauseDeclared, request.RecoveryPoint, "admin_user", operator,
+				request.Reason, nil)
+			if err != nil {
+				return err
+			}
+			begun.Hold, begun.AuditEventID = hold, hold.AuditEventID
+		}
+		current, err := currentIdentity(tx)
+		if err != nil {
+			return err
+		}
+		return recordIdentity(tx, current)
+	})
+	if err != nil {
+		return BegunRecovery{}, err
+	}
+	return begun, nil
+}
+
+// The treasury's debits the restored database did not know: rows read since a margin before what it had read, named
+// by no intent, sweep link, gap fill or payout link of ours. The margin may show older ones; nothing newer hides.
+const unknownOutflowsSQL = `
+	SELECT transaction.id AS transaction_id, transaction.blockchain_id, transaction.tx_hash, transaction.state,
+	       transaction.inclusion_position, COALESCE(transaction.recipient_address, '') AS recipient,
+	       COALESCE(decision.decision, '') AS decision, decision.withdrawal_id,
+	       COALESCE(decided.actor_id, '') AS decided_by
+	  FROM recovery_holds AS hold
+	  JOIN chain_transactions AS transaction
+	    ON transaction.created_at > hold.restored_through - interval '5 minutes'
+	  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = transaction.blockchain_id
+	  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = transaction.blockchain_id
+	  LEFT JOIN recovery_outflow_decisions AS decision ON decision.chain_transaction_id = transaction.id
+	  LEFT JOIN audit_events AS decided ON decided.id = decision.audit_event_id
+	 WHERE hold.id = ?
+	   AND transaction.state <> 'reverted'
+	   AND EXISTS (
+	       SELECT 1
+	         FROM chain_events AS event
+	         JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+	        WHERE event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+	          AND event.status <> 'orphaned' AND effect.amount < 0
+	          AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
+	                   THEN lower(effect.address) = lower(signer.main_address)
+	                   ELSE effect.address = signer.main_address END)
+	   AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
+	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
+	   AND NOT EXISTS (SELECT 1 FROM bitcoin_transaction_intents AS intent
+	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
+	   AND NOT EXISTS (SELECT 1 FROM evm_sweep_signed_transaction_intents AS intent
+	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
+	   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS intent
+	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
+	   AND NOT EXISTS (SELECT 1 FROM evm_nonce_gap_fills AS fill
+	                    WHERE fill.blockchain_id = transaction.blockchain_id AND fill.tx_hash = transaction.tx_hash)
+	   AND NOT EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = transaction.id)
+	   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_transaction_links AS link
+	                    WHERE link.chain_transaction_id = transaction.id)
+	   AND (decision.chain_transaction_id IS NOT NULL OR NOT EXISTS (
+	       SELECT 1 FROM withdrawals AS linked WHERE linked.chain_transaction_id = transaction.id))`
+
+type recoveryOutflow struct {
+	TransactionID uuid.UUID  `gorm:"column:transaction_id"`
+	BlockchainID  uuid.UUID  `gorm:"column:blockchain_id"`
+	TxHash        string     `gorm:"column:tx_hash"`
+	State         string     `gorm:"column:state"`
+	Position      *int64     `gorm:"column:inclusion_position"`
+	Recipient     string     `gorm:"column:recipient"`
+	Decision      string     `gorm:"column:decision"`
+	WithdrawalID  *uuid.UUID `gorm:"column:withdrawal_id"`
+	DecidedBy     string     `gorm:"column:decided_by"`
+}
+
+// The undecided unknown transfer with this hash on this network, or a refusal naming why it is not one.
+func findUnknownOutflow(tx *gorm.DB, hold RecoveryHold, blockchainID uuid.UUID, txHash string) (recoveryOutflow, error) {
+	var found []recoveryOutflow
+	if err := tx.Raw(`SELECT * FROM (`+unknownOutflowsSQL+`) AS outflow
+		 WHERE outflow.blockchain_id = ? AND outflow.tx_hash IN (?, lower(?))`,
+		hold.ID, blockchainID, txHash, txHash).Scan(&found).Error; err != nil {
+		return recoveryOutflow{}, fmt.Errorf("find the transfer: %w", err)
+	}
+	if len(found) == 1 && found[0].Decision == "" {
+		if found[0].State != "confirmed" {
+			return recoveryOutflow{}, &RecoveryRefusal{Code: RecoveryTransferPending, Message: fmt.Sprintf(
+				"transaction %s is %s; decide it once its network confirms it (recovery-status shows it)",
+				found[0].TxHash, found[0].State)}
+		}
+		return found[0], nil
+	}
+	if len(found) == 1 {
+		return recoveryOutflow{}, &RecoveryRefusal{Code: RecoveryTransferNotUnknown, Message: fmt.Sprintf(
+			"transaction %s was already decided as %s by %s", found[0].TxHash, found[0].Decision, found[0].DecidedBy)}
+	}
+	var read int64
+	if err := tx.Raw(`SELECT count(*) FROM chain_transactions WHERE blockchain_id = ? AND tx_hash IN (?, lower(?))`,
+		blockchainID, txHash, txHash).Scan(&read).Error; err != nil {
+		return recoveryOutflow{}, fmt.Errorf("find the transaction: %w", err)
+	}
+	if read == 0 {
+		return recoveryOutflow{}, &RecoveryRefusal{Code: RecoveryTransferNotFound, Message: fmt.Sprintf(
+			"the scanner has not read transaction %s on network %s: check the hash and the network, or wait for "+
+				"the scanner to catch up", txHash, blockchainID)}
+	}
+	return recoveryOutflow{}, &RecoveryRefusal{Code: RecoveryTransferNotUnknown, Message: fmt.Sprintf(
+		"transaction %s is not a treasury transfer the restored database did not know: a record of ours names it, "+
+			"it moved nothing from the treasury, or it was read before the recovery point", txHash)}
+}
+
+// What the treasury lost in the transaction, per asset, as "-2.5 trx".
+func treasuryLoss(tx *gorm.DB, transactionID uuid.UUID) ([]string, error) {
+	var moved []string
+	if err := tx.Raw(`
+		SELECT trim_scale(sum(effect.amount))::text || ' ' || coin.code
+		  FROM chain_transactions AS transaction
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = transaction.blockchain_id
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = transaction.blockchain_id
+		  JOIN chain_events AS event
+		    ON event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+		  JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		  JOIN chain_assets AS asset ON asset.id = effect.chain_asset_id
+		  JOIN coins AS coin ON coin.id = asset.coin_id
+		 WHERE transaction.id = ? AND event.status <> 'orphaned'
+		   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
+		            THEN lower(effect.address) = lower(signer.main_address)
+		            ELSE effect.address = signer.main_address END
+		 GROUP BY coin.code
+		HAVING sum(effect.amount) < 0
+		 ORDER BY coin.code`, transactionID).Scan(&moved).Error; err != nil {
+		return nil, fmt.Errorf("read what the treasury lost: %w", err)
+	}
+	return moved, nil
+}
+
+// Restored payouts not yet final that the transfer pays exactly: its asset, amount and destination, from the treasury.
+func payoutsPaidBy(tx *gorm.DB, transfer recoveryOutflow) ([]uuid.UUID, error) {
+	var paid []uuid.UUID
+	if err := tx.Raw(`
+		SELECT withdrawal.id FROM withdrawals AS withdrawal
+		 WHERE withdrawal.blockchain_id = ? AND withdrawal.status IN ('queued', 'signing', 'broadcast', 'confirming')
+		   AND public.withdrawal_transfer_movement(withdrawal.id, ?) = 'paid'
+		 ORDER BY withdrawal.created_at, withdrawal.id`, transfer.BlockchainID, transfer.TransactionID).
+		Scan(&paid).Error; err != nil {
+		return nil, fmt.Errorf("find the payouts the transfer pays: %w", err)
+	}
+	return paid, nil
+}
+
+func holdForDoor(tx *gorm.DB) (RecoveryHold, error) {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(` + recoveryLock + `)`).Error; err != nil {
+		return RecoveryHold{}, fmt.Errorf("serialize the recovery: %w", err)
+	}
+	hold, err := openHold(tx, " FOR SHARE")
+	if err != nil {
+		return RecoveryHold{}, err
+	}
+	if hold == nil {
+		return RecoveryHold{}, &RecoveryRefusal{Code: RecoveryNotOpen, Message: "no recovery is open; " +
+			"after a restore, recovery-begin opens one (the api opens one by itself when the database changed)"}
+	}
+	return *hold, nil
+}
+
+type MatchRecoveredPayoutRequest struct {
+	WithdrawalID uuid.UUID
+	TxHash       string
+	Operator     string
+	Reason       string
+}
+
+type MatchedPayout struct {
+	WithdrawalID  uuid.UUID
+	BlockchainID  uuid.UUID
+	TransactionID uuid.UUID
+	TxHash        string
+	AuditEventID  uuid.UUID
+}
+
+// recovery-match-payout: a restored queued payout the chain shows paid by a transfer the restored database never
+// recorded settles on that transfer, as its lane would have, and is never claimed again. EVM and Tron only.
+func MatchRecoveredPayout(
+	ctx context.Context, db *gorm.DB, request MatchRecoveredPayoutRequest,
+) (MatchedPayout, error) {
+	txHash := strings.TrimSpace(request.TxHash)
+	if db == nil || request.WithdrawalID == uuid.Nil || txHash == "" {
+		return MatchedPayout{}, fmt.Errorf("%w: -withdrawal and -tx are required", ErrInvalidRecovery)
+	}
+	operator, err := terminalOperator(request.Operator)
+	if err != nil {
+		return MatchedPayout{}, err
+	}
+	if err := terminalReason(request.Reason); err != nil {
+		return MatchedPayout{}, err
+	}
+	var matched MatchedPayout
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		hold, err := holdForDoor(tx)
+		if err != nil {
+			return err
+		}
+		var payout struct {
+			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+			Status       string    `gorm:"column:status"`
+			Namespace    string    `gorm:"column:namespace"`
+		}
+		found := tx.Raw(`
+			SELECT withdrawal.blockchain_id, withdrawal.chain_asset_id, withdrawal.status,
+			       COALESCE(runtime.namespace, '') AS namespace
+			  FROM withdrawals AS withdrawal
+			  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = withdrawal.blockchain_id
+			 WHERE withdrawal.id = ?
+			   FOR UPDATE OF withdrawal`, request.WithdrawalID).Scan(&payout)
+		if found.Error != nil {
+			return fmt.Errorf("lock the payout: %w", found.Error)
+		}
+		switch {
+		case found.RowsAffected != 1:
+			return fmt.Errorf("%w: no withdrawal %s", ErrInvalidRecovery, request.WithdrawalID)
+		case payout.Namespace != "eip155" && payout.Namespace != "tron":
+			// fail-payout would tell the merchant nothing was sent and return the amount the chain shows paid.
+			return &RecoveryRefusal{Code: RecoveryPayoutFamily, Message: "this door settles EVM and Tron payouts " +
+				"only (the other families pay out off mainnet alone), and no other door settles one on a " +
+				"transfer: do not fail it, which would tell the merchant nothing was sent; the recovery stays open " +
+				"until an engineer settles it by hand"}
+		case payout.Status != "queued":
+			return &RecoveryRefusal{Code: RecoveryPayoutNotQueued, Message: fmt.Sprintf(
+				"the payout is %s; only a queued one is matched: a signing one returns to queued once its lease "+
+					"runs out, and one that signed a transaction settles on it from the chain, or returns to queued "+
+					"once the chain proves it absent", payout.Status)}
+		}
+		transfer, err := findUnknownOutflow(tx, hold, payout.BlockchainID, txHash)
+		if err != nil {
+			return err
+		}
+		var movement string
+		var posted bool
+		if err := tx.Raw(`
+			SELECT COALESCE(public.withdrawal_transfer_movement(?, ?), 'no verdict'),
+			       EXISTS (SELECT 1 FROM chain_events AS event
+			                 JOIN chain_effects AS effect
+			                   ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+			                 JOIN project_asset_postings AS posting ON posting.chain_effect_id = effect.id
+			                WHERE event.chain_transaction_id = ?)`,
+			request.WithdrawalID, transfer.TransactionID, transfer.TransactionID).
+			Row().Scan(&movement, &posted); err != nil {
+			return fmt.Errorf("read what the transfer moved: %w", err)
+		}
+		if movement != "paid" {
+			return &RecoveryRefusal{Code: RecoveryPayoutNotPaid, Message: fmt.Sprintf(
+				"transaction %s does not pay this payout's asset, amount and destination from the treasury "+
+					"(the chain shows %s)", transfer.TxHash, movement)}
+		}
+		if posted {
+			return &RecoveryRefusal{Code: RecoveryTransferPosted, Message: fmt.Sprintf(
+				"the ledger already posted transaction %s as the treasury's own movement (the recovery was declared "+
+					"after the api read it), so settling the payout on it would post the money twice, and failing "+
+					"it would tell the merchant nothing was sent: the recovery stays open until an engineer reverses "+
+					"that posting, then match it", transfer.TxHash)}
+		}
+		auditID, err := recordAuditTx(tx, auditEntry{
+			Operator: operator, Action: "withdrawal.recovery_matched", TargetType: "withdrawal",
+			TargetID: request.WithdrawalID.String(), Before: map[string]any{"status": payout.Status},
+			After: map[string]any{"status": "confirmed", "tx_hash": transfer.TxHash},
+			Metadata: map[string]any{
+				"reason": request.Reason, "recovery_id": hold.ID.String(),
+				"blockchain_id":        payout.BlockchainID.String(),
+				"chain_transaction_id": transfer.TransactionID.String(),
+			},
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			INSERT INTO recovery_outflow_decisions (
+				chain_transaction_id, blockchain_id, hold_id, decision, withdrawal_id, audit_event_id
+			) VALUES (?, ?, ?, 'payout', ?, ?)`, transfer.TransactionID, payout.BlockchainID, hold.ID,
+			request.WithdrawalID, auditID).Error; err != nil {
+			return fmt.Errorf("record the decision: %w", err)
+		}
+		// The fence admits this claim alone, beside its decision; nothing is signed. A last attempt claimed before the
+		// point and paid after it left every attempt spent: this claim takes one more.
+		var claimed struct {
+			Fence     int64     `gorm:"column:lease_fencing_token"`
+			Attempts  int64     `gorm:"column:attempt_count"`
+			ExpiresAt time.Time `gorm:"column:lease_expires_at"`
+		}
+		claim := tx.Raw(`
+			UPDATE withdrawals
+			   SET status = 'signing', next_attempt_at = NULL,
+			       lease_owner = ?, lease_acquired_at = clock_timestamp(),
+			       lease_expires_at = clock_timestamp() + interval '5 minutes',
+			       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+			       max_attempts = GREATEST(max_attempts, attempt_count + 1),
+			       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ? AND status = 'queued'
+			RETURNING lease_fencing_token, attempt_count, lease_expires_at`, operator, request.WithdrawalID).
+			Scan(&claimed)
+		if claim.Error != nil {
+			return fmt.Errorf("claim the payout: %w", claim.Error)
+		}
+		if claim.RowsAffected != 1 {
+			return outbound.ErrStateConflict
+		}
+		if err := outbound.SettleRecovered(tx, outbound.Lease{
+			WithdrawalID: request.WithdrawalID, BlockchainID: payout.BlockchainID, ChainAssetID: payout.ChainAssetID,
+			Owner: operator, FencingToken: claimed.Fence, AttemptCount: claimed.Attempts,
+			ExpiresAt: claimed.ExpiresAt,
+		}, transfer.TransactionID); err != nil {
+			return fmt.Errorf("settle the payout on transaction %s: %w", transfer.TxHash, err)
+		}
+		if err := quarantine.End(tx, quarantine.Payout, request.WithdrawalID); err != nil {
+			return err
+		}
+		matched = MatchedPayout{
+			WithdrawalID: request.WithdrawalID, BlockchainID: payout.BlockchainID,
+			TransactionID: transfer.TransactionID, TxHash: transfer.TxHash, AuditEventID: auditID,
+		}
+		return nil
+	})
+	if err != nil {
+		return MatchedPayout{}, err
+	}
+	return matched, nil
+}
+
+type RecordRecoveredOutflowRequest struct {
+	BlockchainID uuid.UUID
+	TxHash       string
+	// The person's word that it paid none of the restored payouts it pays exactly (a later request with the same
+	// destination and amount, say).
+	PaysNoRestoredPayout bool
+	Operator             string
+	Reason               string
+}
+
+type RecordedOutflow struct {
+	TransactionID uuid.UUID
+	TxHash        string
+	Moved         []string
+	AuditEventID  uuid.UUID
+}
+
+// recovery-record-outflow: a treasury transfer the restored database did not know that settles no restored payout (a
+// payout requested after the point, a gas top-up, a send by hand) is recorded as a treasury incident.
+func RecordRecoveredOutflow(
+	ctx context.Context, db *gorm.DB, request RecordRecoveredOutflowRequest,
+) (RecordedOutflow, error) {
+	txHash := strings.TrimSpace(request.TxHash)
+	if db == nil || request.BlockchainID == uuid.Nil || txHash == "" {
+		return RecordedOutflow{}, fmt.Errorf("%w: -chain and -tx are required", ErrInvalidRecovery)
+	}
+	operator, err := terminalOperator(request.Operator)
+	if err != nil {
+		return RecordedOutflow{}, err
+	}
+	if err := terminalReason(request.Reason); err != nil {
+		return RecordedOutflow{}, err
+	}
+	var recorded RecordedOutflow
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		hold, err := holdForDoor(tx)
+		if err != nil {
+			return err
+		}
+		transfer, err := findUnknownOutflow(tx, hold, request.BlockchainID, txHash)
+		if err != nil {
+			return err
+		}
+		paid, err := payoutsPaidBy(tx, transfer)
+		if err != nil {
+			return err
+		}
+		if len(paid) > 0 && !request.PaysNoRestoredPayout {
+			named := make([]string, 0, len(paid))
+			for _, id := range paid {
+				named = append(named, id.String())
+			}
+			return &RecoveryRefusal{Code: RecoveryTransferPaysPayout, Message: fmt.Sprintf(
+				"transaction %s pays restored payout %s exactly: match it with recovery-match-payout, or, if you "+
+					"checked that it paid none of them, repeat with -pays-no-restored-payout",
+				transfer.TxHash, strings.Join(named, ", "))}
+		}
+		if recorded.Moved, err = treasuryLoss(tx, transfer.TransactionID); err != nil {
+			return err
+		}
+		auditID, err := recordAuditTx(tx, auditEntry{
+			Operator: operator, Action: "treasury.recovery_outflow_recorded", TargetType: "chain_transaction",
+			TargetID: transfer.TransactionID.String(), After: map[string]any{"decision": "incident"},
+			Metadata: map[string]any{
+				"reason": request.Reason, "recovery_id": hold.ID.String(), "tx_hash": transfer.TxHash,
+				"blockchain_id": request.BlockchainID.String(), "moved": recorded.Moved,
+				"pays_no_restored_payout": request.PaysNoRestoredPayout,
+			},
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			INSERT INTO recovery_outflow_decisions (
+				chain_transaction_id, blockchain_id, hold_id, decision, audit_event_id
+			) VALUES (?, ?, ?, 'incident', ?)`, transfer.TransactionID, request.BlockchainID, hold.ID, auditID).
+			Error; err != nil {
+			return fmt.Errorf("record the decision: %w", err)
+		}
+		// Per asset the treasury lost; the treasury branch raises the same row once the recovery is accepted.
+		if err := tx.Exec(`
+			INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+			SELECT transaction.blockchain_id, transaction.id, treasury.id, effect.chain_asset_id, sum(effect.amount),
+			       'outside_outflow'
+			  FROM chain_transactions AS transaction
+			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = transaction.blockchain_id
+			  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = transaction.blockchain_id
+			  JOIN wallet_meta AS meta ON meta.blockchain_id = transaction.blockchain_id
+			  JOIN wallets AS treasury
+			    ON treasury.meta_id = meta.id AND treasury.index = 0
+			   AND lower(treasury.address) = lower(signer.main_address)
+			  JOIN chain_events AS event
+			    ON event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+			  JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+			 WHERE transaction.id = ? AND event.status <> 'orphaned'
+			   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
+			            THEN lower(effect.address) = lower(signer.main_address)
+			            ELSE effect.address = signer.main_address END
+			 GROUP BY transaction.blockchain_id, transaction.id, treasury.id, effect.chain_asset_id
+			HAVING sum(effect.amount) < 0
+			ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`, transfer.TransactionID).
+			Error; err != nil {
+			return fmt.Errorf("record the treasury incident: %w", err)
+		}
+		recorded.TransactionID, recorded.TxHash, recorded.AuditEventID = transfer.TransactionID, transfer.TxHash, auditID
+		return nil
+	})
+	if err != nil {
+		return RecordedOutflow{}, err
+	}
+	return recorded, nil
+}
+
+type SetRecoveryIndexFloorRequest struct {
+	BlockchainID uuid.UUID
+	// The highest deposit index handed out before the failure, from the old database, the logs or the merchants.
+	Index    int64
+	Operator string
+	Reason   string
+}
+
+type RecoveryIndexFloor struct {
+	BlockchainID      uuid.UUID
+	RestoredLastIndex int64
+	IndexFloor        int64
+	AuditEventID      uuid.UUID
+}
+
+// recovery-index-floor: the next deposit address on the network is handed out above the floor, never again below it.
+func SetRecoveryIndexFloor(
+	ctx context.Context, db *gorm.DB, request SetRecoveryIndexFloorRequest,
+) (RecoveryIndexFloor, error) {
+	// The index column is a signed int; a non-hardened derivation index stays below 2^31 too.
+	if db == nil || request.BlockchainID == uuid.Nil || request.Index < 0 || request.Index > math.MaxInt32 {
+		return RecoveryIndexFloor{}, fmt.Errorf("%w: -chain and an -index from 0 to %d are required",
+			ErrInvalidRecovery, math.MaxInt32)
+	}
+	operator, err := terminalOperator(request.Operator)
+	if err != nil {
+		return RecoveryIndexFloor{}, err
+	}
+	if err := terminalReason(request.Reason); err != nil {
+		return RecoveryIndexFloor{}, err
+	}
+	floor := RecoveryIndexFloor{BlockchainID: request.BlockchainID, IndexFloor: request.Index}
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		hold, err := holdForDoor(tx)
+		if err != nil {
+			return err
+		}
+		var issued []int64
+		if err := tx.Raw(`SELECT last_index FROM wallet_meta WHERE blockchain_id = ? ORDER BY id FOR UPDATE`,
+			request.BlockchainID).Scan(&issued).Error; err != nil {
+			return fmt.Errorf("lock the network's deposit index: %w", err)
+		}
+		if len(issued) == 0 {
+			return &RecoveryRefusal{Code: RecoveryNoDepositAddresses, Message: fmt.Sprintf(
+				"network %s hands out no deposit addresses here: nothing to raise", request.BlockchainID)}
+		}
+		var restored []int64
+		if err := tx.Raw(`SELECT restored_last_index FROM recovery_index_floors
+			WHERE hold_id = ? AND blockchain_id = ? FOR UPDATE`, hold.ID, request.BlockchainID).
+			Scan(&restored).Error; err != nil {
+			return fmt.Errorf("read the network's floor: %w", err)
+		}
+		// An earlier floor already raised last_index, so it is the bound either way.
+		current := slices.Max(issued)
+		floor.RestoredLastIndex = current
+		if len(restored) == 1 {
+			floor.RestoredLastIndex = restored[0]
+		}
+		if request.Index < current {
+			return &RecoveryRefusal{Code: RecoveryFloorBelow, Message: fmt.Sprintf(
+				"index %d is below what this network has handed out or a floor already set; set -index %d or "+
+					"higher (that index says nothing was handed out after the point)", request.Index, current)}
+		}
+		if floor.AuditEventID, err = recordAuditTx(tx, auditEntry{
+			Operator: operator, Action: "deposit_index.recovery_floor", TargetType: "blockchain",
+			TargetID: request.BlockchainID.String(), Before: map[string]any{"last_index": current},
+			After:    map[string]any{"last_index": request.Index},
+			Metadata: map[string]any{"reason": request.Reason, "recovery_id": hold.ID.String()},
+		}); err != nil {
+			return err
+		}
+		if err := tx.Exec(`UPDATE wallet_meta SET last_index = GREATEST(last_index, ?) WHERE blockchain_id = ?`,
+			request.Index, request.BlockchainID).Error; err != nil {
+			return fmt.Errorf("raise the deposit index: %w", err)
+		}
+		return tx.Exec(`
+			INSERT INTO recovery_index_floors (hold_id, blockchain_id, restored_last_index, index_floor, audit_event_id)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (hold_id, blockchain_id) DO UPDATE
+			   SET index_floor = EXCLUDED.index_floor, audit_event_id = EXCLUDED.audit_event_id,
+			       set_at = clock_timestamp()`,
+			hold.ID, request.BlockchainID, floor.RestoredLastIndex, request.Index, floor.AuditEventID).Error
+	})
+	if err != nil {
+		return RecoveryIndexFloor{}, err
+	}
+	return floor, nil
+}
+
+// Past every payout's validity window (Tron's 60 s, Solana's ~90 s): one signed before the restore has landed by then or
+// never will. An EVM send never expires: the payout lane's checked nonce answers for it.
+const recoveryReadMargin = "5 minutes"
+
+// What still keeps the hold open, one line each, empty when it may be accepted.
+func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
+	var blockers []string
+	var scanners []string
+	// A scan after the opening is not enough: a healthy scanner may still be the confirmation count behind its node.
+	if err := tx.Raw(`
+		SELECT blockchain.name || ' (' || checkpoint.stream || ')'
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN blockchains AS blockchain ON blockchain.id = checkpoint.blockchain_id
+		  JOIN chains AS family ON family.id = blockchain.chain_id AND family.is_active
+		  LEFT JOIN chain_blocks AS tip
+		    ON tip.id = checkpoint.last_block_id AND tip.blockchain_id = checkpoint.blockchain_id
+		 WHERE checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+		   AND NOT COALESCE((`+sqlfrag.HealthyCheckpoint+`
+		       AND tip.block_time >= ?::timestamptz + interval '`+recoveryReadMargin+`'), false)
+		 ORDER BY 1`, hold.OpenedAt).Scan(&scanners).Error; err != nil {
+		return nil, fmt.Errorf("read the scanners: %w", err)
+	}
+	for _, scanner := range scanners {
+		blockers = append(blockers, "the scanner of "+scanner+" has not yet read the blocks of the first "+
+			recoveryReadMargin+" after the recovery opened, so a transfer sent before the restore may not be listed "+
+			"yet: wait, or fix what halts it")
+	}
+	var undecided []struct {
+		Name  string `gorm:"column:name"`
+		Count int64  `gorm:"column:count"`
+	}
+	if err := tx.Raw(`
+		SELECT blockchain.name, count(*) AS count
+		  FROM (`+unknownOutflowsSQL+`) AS outflow
+		  JOIN blockchains AS blockchain ON blockchain.id = outflow.blockchain_id
+		 WHERE outflow.decision = ''
+		 GROUP BY blockchain.name ORDER BY blockchain.name`, hold.ID).Scan(&undecided).Error; err != nil {
+		return nil, fmt.Errorf("read the undecided transfers: %w", err)
+	}
+	for _, network := range undecided {
+		blockers = append(blockers, fmt.Sprintf("%d treasury transfer(s) on %s the restored database did not know "+
+			"are undecided: match each to the payout it paid (recovery-match-payout) or record it "+
+			"(recovery-record-outflow)", network.Count, network.Name))
+	}
+	var floors []string
+	if err := tx.Raw(`
+		SELECT DISTINCT blockchain.name
+		  FROM wallet_meta AS meta
+		  JOIN blockchains AS blockchain ON blockchain.id = meta.blockchain_id
+		 WHERE NOT EXISTS (SELECT 1 FROM recovery_index_floors AS floor
+		                    WHERE floor.hold_id = ? AND floor.blockchain_id = meta.blockchain_id)
+		 ORDER BY 1`, hold.ID).Scan(&floors).Error; err != nil {
+		return nil, fmt.Errorf("read the deposit index floors: %w", err)
+	}
+	for _, network := range floors {
+		blockers = append(blockers, "no deposit index floor is set on "+network+": recovery-index-floor with the "+
+			"highest index handed out before the failure")
+	}
+	var drifts []string
+	if err := tx.Raw(`
+		SELECT blockchain.name || ': pending ' || drift.pending_nonce || ', next ' || drift.next_nonce
+		  FROM evm_treasury_nonce_drifts AS drift
+		  JOIN blockchains AS blockchain ON blockchain.id = drift.blockchain_id
+		 WHERE drift.observed_at > ?
+		 ORDER BY 1`, hold.OpenedAt).Scan(&drifts).Error; err != nil {
+		return nil, fmt.Errorf("read the EVM treasury nonces: %w", err)
+	}
+	for _, drift := range drifts {
+		blockers = append(blockers, "an EVM treasury transaction is still pending or not yet buried ("+drift+
+			"): wait until it lands and is listed")
+	}
+	// An EVM send never expires: only the payout lane's checked nonce shows none of the old database's still coming.
+	// A payout with every attempt spent too: the reaper fails it as unsent once the recovery is accepted.
+	var unread []string
+	if err := tx.Raw(`
+		SELECT blockchain.name
+		  FROM blockchains AS blockchain
+		  JOIN chain_runtime_identities AS runtime
+		    ON runtime.blockchain_id = blockchain.id AND runtime.namespace = 'eip155'
+		 WHERE EXISTS (
+		       SELECT 1 FROM withdrawals AS payout
+		        WHERE payout.blockchain_id = blockchain.id
+		          AND (payout.status = 'queued' OR (payout.status = 'signing' AND NOT EXISTS (
+		               SELECT 1 FROM signed_transaction_intents AS intent WHERE intent.withdrawal_id = payout.id))))
+		   AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+		                    WHERE reading.hold_id = ? AND reading.blockchain_id = blockchain.id)
+		 ORDER BY 1`, hold.ID).Scan(&unread).Error; err != nil {
+		return nil, fmt.Errorf("read the EVM treasury nonce readings: %w", err)
+	}
+	for _, network := range unread {
+		blockers = append(blockers, "the EVM payout lane has not yet checked the treasury nonce on "+network+
+			" since the recovery opened, and a payout there is not yet sent: it checks it while one is queued, "+
+			"with EVM_OUTBOUND_ENABLED on and its node answering; a transaction still in the mempool keeps it "+
+			"waiting (TreasuryNonceDrift)")
+	}
+	return blockers, nil
+}
+
+type AcceptRecoveryRequest struct {
+	Operator string
+	Reason   string
+}
+
+// recovery-accept: closes the hold once every scanner has read past its first minutes, every unknown treasury transfer
+// is decided, every network's deposit index floor is set and the EVM payout lane has checked each treasury nonce.
+func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequest) (RecoveryHold, uuid.UUID, error) {
+	operator, err := terminalOperator(request.Operator)
+	if err != nil {
+		return RecoveryHold{}, uuid.Nil, err
+	}
+	if err := terminalReason(request.Reason); err != nil {
+		return RecoveryHold{}, uuid.Nil, err
+	}
+	if db == nil {
+		return RecoveryHold{}, uuid.Nil, ErrInvalidRecovery
+	}
+	var (
+		accepted RecoveryHold
+		auditID  uuid.UUID
+	)
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(` + recoveryLock + `)`).Error; err != nil {
+			return fmt.Errorf("serialize the recovery: %w", err)
+		}
+		hold, err := openHold(tx, " FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		if hold == nil {
+			return &RecoveryRefusal{Code: RecoveryNotOpen, Message: "no recovery is open"}
+		}
+		blockers, err := recoveryBlockers(tx, *hold)
+		if err != nil {
+			return err
+		}
+		if len(blockers) > 0 {
+			return &RecoveryRefusal{Code: RecoveryNotSettled, Message: "the recovery stays open:\n  - " +
+				strings.Join(blockers, "\n  - ")}
+		}
+		if auditID, err = recordAuditTx(tx, auditEntry{
+			Operator: operator, Action: "recovery.accepted", TargetType: "recovery_hold", TargetID: hold.ID.String(),
+			Before: map[string]any{"cause": hold.Cause}, Metadata: map[string]any{"reason": request.Reason},
+		}); err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			UPDATE recovery_holds
+			   SET accepted_by = ?, accept_reason = ?, accept_audit_event_id = ?, accepted_at = clock_timestamp()
+			 WHERE id = ? AND accepted_at IS NULL`, operator, request.Reason, auditID, hold.ID).Error; err != nil {
+			return fmt.Errorf("accept the recovery: %w", err)
+		}
+		current, err := currentIdentity(tx)
+		if err != nil {
+			return err
+		}
+		accepted = *hold
+		return recordIdentity(tx, current)
+	})
+	if err != nil {
+		return RecoveryHold{}, uuid.Nil, err
+	}
+	return accepted, auditID, nil
+}

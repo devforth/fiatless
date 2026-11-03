@@ -10,6 +10,8 @@ import (
 )
 
 type auditEntry struct {
+	// admin_user when empty; the api's own startup records as system.
+	ActorType  string
 	Operator   string
 	Action     string
 	TargetType string
@@ -42,14 +44,18 @@ func recordAuditTx(tx *gorm.DB, entry auditEntry) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("encode audit metadata: %w", err)
 	}
 
+	actorType := entry.ActorType
+	if actorType == "" {
+		actorType = "admin_user"
+	}
 	id := uuid.New()
 	// Database clock: a drifting app clock would reorder the audit trail.
 	result := tx.Exec(`
 		INSERT INTO audit_events (
 			id, actor_type, actor_id, action, target_type, target_id,
 			before_state, after_state, metadata, occurred_at
-		) VALUES (?, 'admin_user', ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, clock_timestamp())
-	`, id, entry.Operator, entry.Action, entry.TargetType, entry.TargetID,
+		) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, clock_timestamp())
+	`, id, actorType, entry.Operator, entry.Action, entry.TargetType, entry.TargetID,
 		before, after, string(encodedMetadata))
 	if result.Error != nil {
 		return uuid.Nil, fmt.Errorf("record audit event: %w", result.Error)

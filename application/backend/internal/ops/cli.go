@@ -189,6 +189,67 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why sweeping stops
 
+Recovery after a point-in-time restore. A restore forgets the payouts sent and
+the deposit addresses handed out after its point; the chain does not.
+
+  recovery-begin
+               Declare a restore before the api serves: payouts, sweeps and
+               new deposit addresses wait until recovery-accept. The api opens
+               one by itself when the database's cluster changed; an earlier
+               point than an open recovery reaches back to widens it.
+               -recovery-point <time>
+                                    the point restored to, RFC 3339
+               -operator <name>     who is accountable
+               -reason <text>       which restore, and why
+
+  recovery-status
+               Show the open recovery: the treasury transfers the restored
+               database did not know, the payouts it would send again, the
+               deposit index floors, and what keeps it open.
+
+  recovery-match-payout
+               Settle a restored queued payout on the transfer that paid it
+               after the point: it holds, posts and confirms as its lane would
+               have, and is never sent again. EVM networks and Tron; refused
+               unless the transfer pays its asset, amount and destination from
+               the treasury.
+               -withdrawal <uuid>   the restored queued payout
+               -tx <hash>           the transfer that paid it
+               -operator <name>     who is accountable
+               -reason <text>       what you checked
+
+  recovery-record-outflow
+               Record a transfer the restored database did not know that paid
+               no restored payout (a payout requested after the point, a gas
+               top-up, a send by hand) as a treasury incident.
+               -chain <uuid>        blockchain id
+               -tx <hash>           the transfer
+               -pays-no-restored-payout
+                                    you checked it paid none of the restored
+                                    payouts it pays exactly
+               -operator <name>     who is accountable
+               -reason <text>       what it was
+
+  recovery-index-floor
+               Hand out the network's next deposit address above this index,
+               so no address issued after the point is issued again.
+               -chain <uuid>        blockchain id
+               -index <n>           the highest index handed out before the
+                                    failure: the old database, the logs'
+                                    "deposit address issued" lines, or your
+                                    merchants' records
+               -operator <name>     who is accountable
+               -reason <text>       where the number comes from
+
+  recovery-accept
+               Close the recovery once every scanner has read the blocks of
+               the first 5 minutes after it opened, every unknown transfer is
+               decided, every network has a floor, and the EVM payout lane has
+               checked the treasury nonce of each EVM network with a payout
+               not yet sent, with no transaction of the old database pending.
+               -operator <name>     who is accountable
+               -reason <text>       what you checked
+
 With no command, fiatless runs the server.
 
 Credentials come from API_AUTH_KEYS_JSON and nowhere else; changing or
@@ -243,6 +304,18 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runHistoryStatus(ctx, db, output)
 	case "history-resume":
 		return runHistoryResume(ctx, db, output, args[1:])
+	case "recovery-begin":
+		return runRecoveryBegin(ctx, db, output, args[1:])
+	case "recovery-status":
+		return PrintRecoveryStatus(ctx, db, output)
+	case "recovery-match-payout":
+		return runRecoveryMatchPayout(ctx, db, output, args[1:])
+	case "recovery-record-outflow":
+		return runRecoveryRecordOutflow(ctx, db, output, args[1:])
+	case "recovery-index-floor":
+		return runRecoveryIndexFloor(ctx, db, output, args[1:])
+	case "recovery-accept":
+		return runRecoveryAccept(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])

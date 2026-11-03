@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"fiatless/internal/sqlfrag"
 	"fiatless/internal/tasks"
 )
 
@@ -54,6 +55,8 @@ func (s *Store) FailExhausted(
 		        AND candidate.status = 'queued'
 		        AND candidate.attempt_count >= candidate.max_attempts
 		        AND candidate.next_attempt_at <= clock_timestamp()
+		        -- During a recovery it may have paid after the restore's point: recovery-match-payout decides first.
+		        AND `+sqlfrag.NoRecoveryHold+`
 		        AND NOT EXISTS (
 		                SELECT 1
 		                  FROM signed_transaction_intents AS intent

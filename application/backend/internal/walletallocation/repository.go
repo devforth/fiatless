@@ -10,6 +10,7 @@ import (
 
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -73,6 +74,7 @@ func walletCandidateCTE(attempts string) string {
 			FROM deposit_wallets AS wallet
 			WHERE wallet.blockchain_id IN ?
 			  AND wallet.attempt_count ` + attempts + ` wallet.max_attempts
+			  AND ` + sqlfrag.NoRecoveryHold + `
 			  AND (
 				(wallet.status = 'queued' AND wallet.next_attempt_at <= ?)
 				OR

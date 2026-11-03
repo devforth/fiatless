@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-co-op/gocron/v2"
@@ -89,8 +90,9 @@ type readinessProbe struct {
 	// Failed chains are absent from a.Chains, which looks like never configured; carried here so it is not silent.
 	leftOut func() app.Waiting
 	// Asked on every request: a node's missing trace method can be learned at run time.
-	gaps       []chains.CoverageGapReporter
-	sweepSkips []chains.SweepSkipReporter
+	gaps           []chains.CoverageGapReporter
+	sweepSkips     []chains.SweepSkipReporter
+	recoveryLogged atomic.Bool
 }
 
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
@@ -387,6 +389,26 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		}
 		detail += "; waiting on a node that cannot serve their next block: " + strings.Join(named, ", ") +
 			" — see docs/runbooks/canonical-evm-runtime-provisioning.md"
+	}
+	// Ready, as a halt is: a recovery holds new money work until an operator accepts it, named here.
+	var recovery struct {
+		Held  bool   `gorm:"column:held"`
+		Cause string `gorm:"column:cause"`
+	}
+	if err := p.db.WithContext(ctx).Raw(`
+		SELECT public.recovery_hold_open() AS held,
+		       COALESCE((SELECT cause FROM recovery_holds WHERE accepted_at IS NULL), 'database_identity_changed') AS cause
+	`).Scan(&recovery).Error; err != nil {
+		return logAndFail("money_lanes", "the recovery hold is unreadable", err)
+	}
+	if recovery.Held {
+		detail += "; a point-in-time recovery (" + recovery.Cause + ") holds every payout, sweep and new deposit " +
+			"address until an operator accepts it: run fiatless recovery-status"
+	}
+	// Logged once per hold: a restore in place or a failover holds the lanes with no restart to say so.
+	if p.recoveryLogged.Swap(recovery.Held) != recovery.Held && recovery.Held {
+		applog.L().Error("a point-in-time recovery holds every payout, sweep and new deposit address until an "+
+			"operator accepts it: run fiatless recovery-status", "cause", recovery.Cause)
 	}
 	var skipped []string
 	for _, reporter := range p.sweepSkips {

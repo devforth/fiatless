@@ -37,6 +37,8 @@ type expiredUnsignedClaimCandidate struct {
 	HasNonceAllocation  bool `gorm:"column:has_nonce_allocation"`
 	HasBroadcastAttempt bool `gorm:"column:has_broadcast_attempt"`
 	HasReservation      bool `gorm:"column:has_reservation"`
+	// A point-in-time recovery is open: the last attempt may have paid after the restore's point.
+	RecoveryHeld bool `gorm:"column:recovery_held"`
 }
 
 func (candidate expiredUnsignedClaimCandidate) hasExecutionEvidence() bool {
@@ -77,7 +79,8 @@ func (s *Store) recoverExpiredUnsignedClaim(
 
 		status := "queued"
 		reasonCode := unsignedClaimExpiredCode
-		if candidate.AttemptCount >= candidate.MaxAttempts {
+		// Requeued while held, so recovery-match-payout can settle it; the reaper fails it once the recovery is accepted.
+		if candidate.AttemptCount >= candidate.MaxAttempts && !candidate.RecoveryHeld {
 			status = "failed"
 			reasonCode = unsignedClaimExhaustedCode
 		}
@@ -114,6 +117,7 @@ func lockExpiredUnsignedClaim(
 		       withdrawal.attempt_count,
 		       withdrawal.max_attempts,
 		       db_time.now AS database_now,
+		       public.recovery_hold_open() AS recovery_held,
 		       EXISTS (
 		           SELECT 1 FROM signed_transaction_intents AS intent
 		            WHERE intent.withdrawal_id = withdrawal.id
