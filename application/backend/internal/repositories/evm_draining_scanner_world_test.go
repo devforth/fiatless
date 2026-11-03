@@ -378,7 +378,12 @@ func (w *drainWorld) SendRawTransaction(_ context.Context, wire []byte) (common.
 		}
 	}
 	if transaction.Nonce() != w.nonces[sender] {
-		err := fmt.Errorf("nonce %d from %s, want %d", transaction.Nonce(), sender, w.nonces[sender])
+		// As geth words it.
+		order := "too low"
+		if transaction.Nonce() > w.nonces[sender] {
+			order = "too high"
+		}
+		err := fmt.Errorf("nonce %s: address %s, tx: %d state: %d", order, sender, transaction.Nonce(), w.nonces[sender])
 		w.refused = append(w.refused, err)
 		return common.Hash{}, &drainRPCError{message: err.Error()}
 	}

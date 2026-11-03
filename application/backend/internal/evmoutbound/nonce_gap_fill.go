@@ -87,6 +87,8 @@ func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, r
 		          AND block.status = 'canonical'
 		        WHERE proof.blockchain_id = fill.blockchain_id AND proof.address = fill.address
 		          AND proof.nonce = fill.nonce AND proof.followed_reorg_depth > 0
+		          AND NOT EXISTS (
+		              SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
 		        ORDER BY proof.block_position
 		        LIMIT 1) AS proof ON TRUE
 		 WHERE fill.blockchain_id IN ? AND fill.status IN (?, ?)

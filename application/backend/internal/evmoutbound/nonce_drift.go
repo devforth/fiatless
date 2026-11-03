@@ -7,10 +7,12 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 
 	"fiatless/internal/applog"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -104,6 +106,7 @@ func RecordedNonceProof(
 		   AND block.status = 'canonical'
 		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce >= ?::numeric
 		   AND proof.followed_reorg_depth > 0 AND proof.block_position <= ?
+		   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
 		 ORDER BY proof.account_nonce DESC, proof.block_position
 		 LIMIT 1`, int64(reorgDepth), blockchainID, strings.ToLower(address), strconv.FormatUint(pending, 10),
 		position).Scan(&recorded).Error; err != nil {
@@ -138,6 +141,7 @@ func KeptAnswerPast(db *gorm.DB, blockchainID uuid.UUID, address string, nonce u
 		   AND block.position = proof.block_position AND block.block_hash = proof.block_hash
 		   AND block.status = 'canonical'
 		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce > ?::numeric
+		   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
 		 ORDER BY proof.account_nonce DESC, proof.block_position
 		 LIMIT 1`, blockchainID, strings.ToLower(address), strconv.FormatUint(nonce, 10)).Scan(&kept).Error; err != nil {
 		return nil, fmt.Errorf("read the kept EVM nonce answers: %w", err)
@@ -151,6 +155,52 @@ func KeptAnswerPast(db *gorm.DB, blockchainID uuid.UUID, address string, nonce u
 	}
 	return &AccountNonceAt{BlockID: kept[0].BlockID, BlockPosition: kept[0].BlockPosition, BlockHash: kept[0].BlockHash,
 		Nonce: account}, nil
+}
+
+// A checked answer at a confirmed block retires the answers kept above it at older blocks: nonces only grow.
+func RetireContradictedAnswers(
+	db *gorm.DB, blockchainID uuid.UUID, address string, answer AccountNonceAt, provider, observer string,
+) error {
+	result := db.Exec(`
+		INSERT INTO evm_nonce_proof_retirements (
+			proof_id, blockchain_id, block_id, block_position, block_hash, account_nonce, provider, retired_by)
+		SELECT proof.id, proof.blockchain_id, newer.id, newer.position, newer.block_hash, ?::numeric, ?, ?
+		  FROM evm_nonce_consumption_proofs AS proof
+		  JOIN chain_blocks AS kept
+		    ON kept.id = proof.block_id AND kept.blockchain_id = proof.blockchain_id
+		   AND kept.position = proof.block_position AND kept.block_hash = proof.block_hash
+		   AND kept.status = 'canonical'
+		  JOIN chain_blocks AS newer
+		    ON newer.id = ? AND newer.blockchain_id = proof.blockchain_id AND newer.position = ?
+		   AND newer.block_hash = ? AND newer.status = 'canonical'
+		   AND newer.position <= evm_confirmed_position(proof.blockchain_id)
+		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce > ?::numeric
+		   AND proof.block_position < newer.position
+		   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
+		   -- Each transaction the address sent that landed by the newer block took a nonce: an answer below them is none.
+		   AND ?::numeric >= (
+		       SELECT count(*)
+		         FROM chain_transactions AS sent
+		         JOIN chain_blocks AS block
+		           ON block.id = sent.inclusion_block_id AND block.blockchain_id = sent.blockchain_id
+		          AND block.status = 'canonical' AND block.position <= newer.position
+		        WHERE sent.blockchain_id = proof.blockchain_id AND sent.sender_address = proof.address)
+		ON CONFLICT (proof_id) DO NOTHING`,
+		strconv.FormatUint(answer.Nonce, 10), provider, observer, answer.BlockID, answer.BlockPosition,
+		answer.BlockHash, blockchainID, strings.ToLower(address), strconv.FormatUint(answer.Nonce, 10),
+		strconv.FormatUint(answer.Nonce, 10))
+	if result.Error != nil {
+		return fmt.Errorf("retire the EVM nonce answers a newer one contradicts: %w", result.Error)
+	}
+	if result.RowsAffected > 0 {
+		applog.L().Warn("a lower EVM nonce answer at a newer confirmed block retired the answers kept above it",
+			"blockchain_id", blockchainID, "address", strings.ToLower(address), "account_nonce", answer.Nonce,
+			"block_position", answer.BlockPosition, "retired", result.RowsAffected,
+			"cause", "nonces only grow, so the provider answered too high at the earlier block, or answers too low now",
+			"next_step", "none if payouts and gas top-ups go out at the next nonce; if a send is then refused as "+
+				"nonce too low, fix or replace the node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)")
+	}
+	return nil
 }
 
 // Names the out-of-band nonce for the alert and every payout it holds back.
@@ -251,6 +301,9 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		return treasuryNonce{}, false, &nodeRequestError{"read the EVM treasury pending nonce", err}
 	}
 	nonce := treasuryNonce{pending: pending}
+	if err := w.supersedeKeptAnswers(readContext, network, treasury, state, max(pending, cursor)); err != nil {
+		return nonce, true, err
+	}
 	if pending <= cursor {
 		db := w.store.db.WithContext(ctx)
 		// An answer kept earlier showing the cursor's nonce taken holds whatever the node answers now, unread included.
@@ -327,6 +380,25 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	}, account, network.Provider, w.owner)
 }
 
+// Once the confirmed block is newer than a kept answer above both counts, a lower answer read there retires it.
+func (w *Worker) supersedeKeptAnswers(
+	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState, above uint64,
+) error {
+	db := w.store.db.WithContext(ctx)
+	kept, err := KeptAnswerPast(db, state.BlockchainID, state.Treasury, above)
+	if err != nil || kept == nil || state.BlockID == nil || state.BlockPosition == nil ||
+		*state.BlockPosition <= kept.BlockPosition {
+		return err
+	}
+	account, err := w.nonceAtConfirmedBlock(ctx, network, treasury, state)
+	if err != nil || account >= kept.Nonce {
+		return nil
+	}
+	return RetireContradictedAnswers(db, state.BlockchainID, state.Treasury, AccountNonceAt{
+		BlockID: *state.BlockID, BlockPosition: *state.BlockPosition, BlockHash: *state.BlockHash, Nonce: account,
+	}, network.Provider, w.owner)
+}
+
 // An answer below the gateway's own transactions there is none: a node without the block may answer 0 (ethrex does).
 func (w *Worker) nonceAtConfirmedBlock(
 	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState,
@@ -395,4 +467,61 @@ func warnStalePendingNonce(blockchainID uuid.UUID, pending, account uint64, posi
 	applog.L().Warn("a stale EVM treasury pending nonce, one the chain has already taken, holds its payouts back; "+
 		"if it persists, fix or replace the node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
 		"blockchain_id", blockchainID, "pending_nonce", pending, "account_nonce", account, "block_position", position)
+}
+
+// Sends a node refused as "nonce too low", warned once per sending address until one of its sends is accepted.
+type NonceTooLowEpisodes struct{ open sync.Map }
+
+// The node's answer err to the signed bytes wire; a refusal names nothing the node said, which can carry its URL.
+func (e *NonceTooLowEpisodes) Observe(blockchainID uuid.UUID, wire []byte, err error) {
+	if e == nil || err != nil && !nonceTooLow(err) {
+		return
+	}
+	var signed types.Transaction
+	if signed.UnmarshalBinary(wire) != nil || signed.ChainId() == nil {
+		return
+	}
+	sender, senderErr := types.Sender(types.LatestSignerForChainID(signed.ChainId()), &signed)
+	if senderErr != nil {
+		return
+	}
+	address := strings.ToLower(sender.Hex())
+	key := blockchainID.String() + "/" + address
+	if err == nil {
+		if _, open := e.open.LoadAndDelete(key); open {
+			applog.L().Info("the node accepts EVM transactions from the address again after refusing one as nonce too low",
+				"blockchain_id", blockchainID, "address", address, "nonce", signed.Nonce())
+		}
+		return
+	}
+	if _, open := e.open.LoadOrStore(key, true); open {
+		return
+	}
+	applog.L().Warn("the node refused an EVM transaction as nonce too low: another transaction from the address took "+
+		"its nonce, so nothing was sent", "blockchain_id", blockchainID, "address", address, "nonce", signed.Nonce(),
+		"tx_hash", strings.ToLower(signed.Hash().Hex()),
+		"cause", "a transaction the gateway did not sign, behind a stale pending count or a confirmed-block read "+
+			"that went unread",
+		"next_step", "none if a later send from the address is accepted; if not, compare the address's nonce on an "+
+			"explorer with the node's and fix or replace the provider (TreasuryNonceDrift, or DepositsNotSwept for a "+
+			"deposit address, in docs/runbooks/lane-backlog-alerts.md)")
+}
+
+// Every send of the lane goes through it, so every refusal is observed.
+type observedNode struct {
+	NodeRPC
+	episodes     *NonceTooLowEpisodes
+	blockchainID uuid.UUID
+}
+
+func (n observedNode) SendRawTransaction(ctx context.Context, wire []byte) (common.Hash, error) {
+	hash, err := n.NodeRPC.SendRawTransaction(ctx, wire)
+	n.episodes.Observe(n.blockchainID, wire, err)
+	return hash, err
+}
+
+// geth, Erigon and reth answer "nonce too low", Besu NONCE_TOO_LOW, Nethermind OldNonce.
+func nonceTooLow(err error) bool {
+	said := strings.NewReplacer(" ", "", "_", "", "-", "").Replace(strings.ToLower(err.Error()))
+	return strings.Contains(said, "noncetoolow") || strings.Contains(said, "oldnonce")
 }

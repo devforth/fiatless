@@ -875,22 +875,25 @@ func TestAnAnswerBelowTheGatewaysOwnLandedNoncesIsNoAnswer(t *testing.T) {
 	if strings.Count(logs.String(), "the EVM treasury nonce at the confirmed block reads again") != 1 {
 		t.Fatalf("logged %s; want the answer at the gateway's own nonces read as an answer again", logs.String())
 	}
-	// Only the gateway's own transactions in canonical blocks at or below the block read count.
-	below := func(position int64, answer uint64) bool {
+	// Only the gateway's own transactions in canonical blocks at or below the block read count; -1 is an answer.
+	own := func(position int64, answer uint64) int64 {
 		t.Helper()
 		err := CheckOwnNonces(fixture.db, fixture.blockchainID, fixture.signerAddress, position, answer)
-		var own *BelowOwnNoncesError
-		if err != nil && !errors.As(err, &own) {
+		var below *BelowOwnNoncesError
+		if err == nil {
+			return -1
+		}
+		if !errors.As(err, &below) {
 			t.Fatal(err)
 		}
-		return err != nil
+		return int64(below.Own)
 	}
-	if below(proofTip-1, 0) || !below(proofTip, 0) || below(proofTip, 1) {
+	if own(proofTip-1, 0) != 0 || own(proofTip-1, 1) != -1 || own(proofTip, 0) != 1 || own(proofTip, 1) != -1 {
 		t.Fatalf("the own nonces counted below the landing block, or not at it")
 	}
 	testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE blockchain_id = ? AND position = ?`,
 		fixture.blockchainID, proofTip)
-	if below(proofTip+1, 0) {
+	if own(proofTip+1, 0) != 0 {
 		t.Fatalf("a payout whose block a rewind orphaned still counted as taken")
 	}
 }

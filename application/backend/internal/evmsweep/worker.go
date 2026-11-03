@@ -56,6 +56,19 @@ type SweepWorkerNode interface {
 	CallContext(ctx context.Context, result any, method string, args ...any) error
 }
 
+// Every send of the lane goes through it, so every nonce-too-low refusal is observed.
+type observedSweepNode struct {
+	SweepWorkerNode
+	episodes     *evmoutbound.NonceTooLowEpisodes
+	blockchainID uuid.UUID
+}
+
+func (n observedSweepNode) SendRawTransaction(ctx context.Context, wire []byte) (common.Hash, error) {
+	hash, err := n.SweepWorkerNode.SendRawTransaction(ctx, wire)
+	n.episodes.Observe(n.blockchainID, wire, err)
+	return hash, err
+}
+
 // Mandatory: without the front half the worker claims work nothing creates, which looks like an idle lane.
 type SweepPlanningViews struct {
 	NativeObservation NativeObservationNetwork
@@ -441,6 +454,7 @@ func NewSweepWorker(
 
 	bound := make(map[uuid.UUID]SweepWorkerNetwork, len(networks))
 	networkIDs := make([]uuid.UUID, 0, len(networks))
+	episodes := new(evmoutbound.NonceTooLowEpisodes)
 	for _, network := range networks {
 		if network.blockchainID == uuid.Nil || network.chainID <= 0 ||
 			!validObservationProvider(network.providerID) ||
@@ -452,6 +466,8 @@ func NewSweepWorker(
 		if _, duplicate := bound[network.blockchainID]; duplicate {
 			return nil, ErrInvalidSweepWorker
 		}
+		network.node = observedSweepNode{SweepWorkerNode: network.node, episodes: episodes,
+			blockchainID: network.blockchainID}
 		bound[network.blockchainID] = network
 		networkIDs = append(networkIDs, network.blockchainID)
 	}

@@ -274,7 +274,8 @@ groups:
         # sunk there), and while the node cannot answer that read; a pending count the confirmed block shows stale holds
         # them too. The series is that pending count, except on the cursor path (a count at or below the gateway's next
         # nonce): there it is the account nonce the confirmed block shows above the next nonce, which holds the payouts
-        # and the sweeps' gas top-ups, and a failed read there holds nothing.
+        # and the sweeps' gas top-ups, and a failed read there holds nothing unless an answer kept earlier shows that
+        # nonce taken. A lower answer at a newer confirmed block retires a kept one, so a fixed provider ends the hold.
         expr: fiatless_evm_treasury_nonce_drift >= 0
         for: 10m
         labels:

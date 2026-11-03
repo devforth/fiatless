@@ -177,6 +177,7 @@ func FailConsumedPayout(
 			 WHERE proof.blockchain_id = ? AND proof.address = lower(?) AND proof.nonce = ?::numeric
 			   AND proof.followed_reorg_depth > 0
 			   AND proof.block_position <= evm_nonce_proof_position(proof.blockchain_id, proof.followed_reorg_depth)
+			   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
 			   AND evm_payout_nonce_consumed_elsewhere(proof.blockchain_id, proof.address, proof.nonce, ?)
 			 ORDER BY proof.block_position DESC
 			 LIMIT 1`, withdrawal.BlockchainID, allocation.Address, allocation.Nonce, allocation.TxHash).

@@ -45,18 +45,23 @@ func NonceAtCanonicalBlock(
 type BelowOwnNoncesError struct{ Answer, Own uint64 }
 
 func (e *BelowOwnNoncesError) Error() string {
+	if e.Own == 0 {
+		return "the node answered nonce 0 at the block, where the gateway's next nonce is above 0 and none of its own " +
+			"transactions has landed yet, so it cannot be told from a block the node does not hold"
+	}
 	return fmt.Sprintf("the node answered nonce %d at the block, below the %d the gateway's own transactions there "+
 		"had already taken, so it does not hold that block", e.Answer, e.Own)
 }
 
 // Refuses an answer at a block below what the gateway's own transactions from address, landed in canonical blocks at or
-// below its position, had taken: on a correct node the account's nonce there is at least that.
+// below its position, had taken: on a correct node the account's nonce there is at least that. A 0 counts only while the
+// gateway's next nonce is 0 too.
 func CheckOwnNonces(db *gorm.DB, blockchainID uuid.UUID, address string, position int64, answer uint64) error {
-	var own string
+	var own, next string
 	if err := db.Raw(`
-		SELECT COALESCE(max(own.nonce) + 1, 0)::text
+		SELECT COALESCE(max(own.nonce) + 1, 0)::text, COALESCE(max(state.next_nonce), 0)::text
 		  FROM evm_account_nonce_states AS state
-		 CROSS JOIN LATERAL (
+		  LEFT JOIN LATERAL (
 		       (SELECT allocation.nonce
 		          FROM evm_nonce_allocations AS allocation
 		         WHERE allocation.nonce_state_id = state.id
@@ -85,16 +90,17 @@ func CheckOwnNonces(db *gorm.DB, blockchainID uuid.UUID, address string, positio
 		           AND block.status = 'canonical' AND block.position <= ?
 		         WHERE allocation.nonce_state_id = state.id
 		         ORDER BY allocation.nonce DESC
-		         LIMIT 1)) AS own
+		         LIMIT 1)) AS own ON TRUE
 		 WHERE state.blockchain_id = ? AND state.address = ?`,
-		position, position, blockchainID, strings.ToLower(address)).Row().Scan(&own); err != nil {
+		position, position, blockchainID, strings.ToLower(address)).Row().Scan(&own, &next); err != nil {
 		return fmt.Errorf("read the gateway's own EVM nonces: %w", err)
 	}
 	taken, err := strconv.ParseUint(own, 10, 64)
-	if err != nil {
+	cursor, cursorErr := strconv.ParseUint(next, 10, 64)
+	if err != nil || cursorErr != nil {
 		return errors.New("invalid count of the gateway's own EVM nonces")
 	}
-	if answer < taken {
+	if answer < taken || answer == 0 && cursor > 0 {
 		return &BelowOwnNoncesError{Answer: answer, Own: taken}
 	}
 	return nil

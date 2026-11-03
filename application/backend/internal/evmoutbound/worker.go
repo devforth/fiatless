@@ -112,12 +112,14 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 	}
 	bound := make(map[uuid.UUID]Network, len(networks))
 	networkIDs := make([]uuid.UUID, 0, len(networks))
+	episodes := new(NonceTooLowEpisodes)
 	for id, network := range networks {
 		if id == uuid.Nil || network.Node == nil || network.Signer == nil ||
 			!providerIDPattern.MatchString(network.Provider) || network.Policy.Validate() != nil {
 			return nil, errors.New("invalid EVM withdrawal worker network binding")
 		}
 		network.Policy = network.Policy.clone()
+		network.Node = observedNode{NodeRPC: network.Node, episodes: episodes, blockchainID: id}
 		bound[id] = network
 		networkIDs = append(networkIDs, id)
 	}

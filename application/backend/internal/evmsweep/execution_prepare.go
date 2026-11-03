@@ -69,6 +69,15 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 	if !live {
 		return nil, ErrExecutionLeaseLost
 	}
+	if lease.Kind == "gas_top_up" && observation.ConfirmedNonce != nil {
+		// A lower answer at this newer block retires the kept ones above it, as the payout lane's read does.
+		if err := evmoutbound.RetireContradictedAnswers(s.db.WithContext(ctx), lease.BlockchainID,
+			lease.SourceAddress, evmoutbound.AccountNonceAt{BlockID: observation.ReferenceBlockID,
+				BlockPosition: observation.ReferenceBlockPosition, BlockHash: observation.ReferenceBlockHash,
+				Nonce: *observation.ConfirmedNonce}, observation.ProviderID, lease.Owner); err != nil {
+			return nil, normalizeExecutionError(err)
+		}
+	}
 	signedAlready, err := s.hasSignedIntent(ctx, lease)
 	if err != nil {
 		return nil, normalizeExecutionError(err)

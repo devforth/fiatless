@@ -1280,6 +1280,41 @@ pending nonce, one the chain has already taken, holds its payouts back" with
 `blockchain_id`, both nonces and the `block_position` of that answer. They go
 out at the fresh count. If the series stays up, fix or replace the provider.
 
+A kept answer stops counting once a lower one is read at a newer confirmed
+block: nonces only grow, so the provider answered too high at the earlier block.
+While a kept answer holds the payouts, each cycle on which the confirmed block
+is newer than the kept answer's block reads the nonce there; an answer below
+the kept one (an answer below the gateway's own landed nonces, or a 0 while its
+next nonce is above 0, is no answer) retires every answer kept above it at an
+older block into `evm_nonce_proof_retirements`, unless it is below the number of
+transactions the treasury sent that the scanner recorded by that block: each of
+those took a nonce. The lane logs "a lower EVM nonce
+answer at a newer confirmed block retired the answers kept above it" with
+`blockchain_id`, `address`, `account_nonce`, `block_position`, `retired`, the
+`cause` and the `next_step`. A sweep's top-up read retires such an answer the
+same way, with no payout waiting. Nothing reads a retired answer again: not
+the payout or top-up holds, preparation's lock check, the consumed-nonce door,
+the schema's release of an allocation or a gap fill. Nothing is deleted: the
+retirement names the block, the answer and the provider that retired the kept
+answer. So fixing or replacing a provider that answered too high ends the hold
+on the first payout cycle or top-up claim once the confirmed block has moved
+past the kept answer's block. The replacement must answer
+`eth_getTransactionCount` at a block hash (EIP-1898); while that read fails or
+answers no lower, the hold stays. A provider that answers too low, yet not
+below those recorded transactions, retires a true answer the same way (history
+the treasury made before the scanner followed it is not recorded): the payouts
+then sign at the next nonce and the node refuses them (below).
+
+```sql
+SELECT proof.block_position, proof.nonce, proof.account_nonce, proof.provider,
+       retired.block_position AS retired_at, retired.account_nonce AS retired_by
+  FROM evm_nonce_consumption_proofs AS proof
+  LEFT JOIN evm_nonce_proof_retirements AS retired ON retired.proof_id = proof.id
+ WHERE proof.blockchain_id = '<network id>'
+ ORDER BY proof.block_position DESC
+ LIMIT 20;
+```
+
 Behind a stale count, two cases still sign at a nonce the chain has taken: the
 transaction that took it mined after the confirmed block, which no read before
 the send sees, or a count at or below the gateway's next nonce while the read
@@ -1293,7 +1328,20 @@ block went unread, so payouts sign at the gateway's next nonce without that
 check until it reads again" once per network and outage, with `blockchain_id`,
 `next_nonce` and the `error` that says why, and "the EVM treasury nonce at the
 confirmed block reads again" once it does. If that outage persists, fix or
-replace the provider. The node refuses such a send ("nonce too low"). The
+replace the provider. An answer below the nonces the gateway's own
+transactions in blocks up to that one had already taken counts as unread too,
+and so does a 0 while the gateway's next nonce is above 0 and none of its own
+transactions has landed at or below that block: a node may answer 0 for a
+block it does not hold instead of refusing, `requireCanonical` notwithstanding
+(ethrex does). On a new treasury, a payout signed before the first has
+confirmed logs it once. The node refuses
+such a send ("nonce too low"). Each lane logs the first refusal, from the
+payout, top-up or deposit-address sends alike, as "the node refused an EVM
+transaction as nonce too low: another transaction from the address took its
+nonce, so nothing was sent" with `blockchain_id`, `address`, `nonce`,
+`tx_hash`, the `cause` and the `next_step`, once per address until a send from
+it is accepted ("the node accepts EVM transactions from the address again after
+refusing one as nonce too low"), not once per resend. The
 payout stays `signing` with an `ambiguous_broadcast` case, and nothing else is
 signed for it; once the proof that another transaction took its nonce has sunk
 below the depth, fail it through the consumed-nonce door (see
@@ -1325,7 +1373,8 @@ and a payout on that network has to. With a count at or below the next nonce,
 an answer there above the nonce the top-up would sign at holds it unsigned and
 records the drift as above, the series at that answer and `next_nonce` at that
 nonce, and keeps the answer in `evm_nonce_consumption_proofs`: while it stays
-canonical it holds later top-ups and payouts at that nonce the same way, the
+canonical, and until a lower answer at a newer confirmed block retires it
+(above), it holds later top-ups and payouts at that nonce the same way, the
 read at the confirmed block unread included. The lane logs "a stale EVM treasury
 pending nonce, one the chain has already taken, holds its sweep gas top-ups
 back" with `blockchain_id`, both nonces, `next_nonce` and the `block_position`
@@ -1333,9 +1382,10 @@ of the answer. Either hold spends the claim,
 and a second miss ends the plan as `plan_expired_unsigned`, so the next session
 plans the wallet again; nothing is signed, sent or charged meanwhile. The read
 at the confirmed block counts as unread if it fails or answers below the nonces
-the gateway's own transactions in blocks up to that one had already taken (some
-nodes answer 0 for a block they do not hold instead of refusing; the payout
-lane's read there counts such an answer as unread too). Unread, a count above
+the gateway's own transactions in blocks up to that one had already taken, or
+answers 0 while the gateway's next nonce is above 0 (some nodes answer 0 for a
+block they do not hold instead of refusing; the payout lane's read there counts
+such an answer as unread too). Unread, a count above
 the next nonce waits as above, and with a count at or below it the top-up is
 signed as before unless a kept answer shows that nonce taken, logged once per
 network and outage as "the EVM treasury
