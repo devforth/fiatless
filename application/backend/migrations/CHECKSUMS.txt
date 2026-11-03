@@ -27,12 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 108 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 107 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
-# on a database already past a version never runs it; 107 is free until round 19's
-# merge renumbers 108), so the
-# NEXT repair starts at version 109.
+# on a database already past a version never runs it), so the
+# NEXT repair starts at version 108.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -96,8 +95,8 @@ ff05d9a806604c449395b4803a0497d03d1a9e407251ff2ea99fd546b8b07edd  105_a_payment_
 c51c4180d03bc6963f65ffcdc9a2a29a34ae0402ff82d8d0943d4e9799dc894a  105_a_payment_written_during_a_decision_names_its_wallet.up.sql
 d37a4e7bf3c122145bf4f782abbc49962f51af692560d402ababcda304f736df  106_a_restored_database_holds_new_money_work_until_an_operator_accepts.down.sql
 601e054d8211a9af83a9dd5867a478217ccc3356c8e465c24aae65489f57f5cc  106_a_restored_database_holds_new_money_work_until_an_operator_accepts.up.sql
-0dd3591303d3f14b872c9ddb865837694e7d67bbffc8c4aa347d7997b1407114  108_a_settled_tron_payout_that_can_land_no_more_ends_failed.down.sql
-095f4bfc548f477c86175fe8278a5a22567bef642b6a9e055d7935d197b74885  108_a_settled_tron_payout_that_can_land_no_more_ends_failed.up.sql
+0dd3591303d3f14b872c9ddb865837694e7d67bbffc8c4aa347d7997b1407114  107_a_settled_tron_payout_that_can_land_no_more_ends_failed.down.sql
+095f4bfc548f477c86175fe8278a5a22567bef642b6a9e055d7935d197b74885  107_a_settled_tron_payout_that_can_land_no_more_ends_failed.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql
