@@ -519,7 +519,12 @@ An image older than the schema keeps running but answers `/readyz` 503.
 
 Fiatless ships no backup tooling, and a dump alone loses everything since it
 was taken: payouts made after it would be paid again, and deposit addresses
-issued after it handed out again. Before the pilot, run the database as a
+issued after it handed out again. A restored database holds payouts, sweeps
+and new addresses until an operator has matched every such transfer and set
+every network's index floor
+([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore)),
+so the older the dump, the more of that work, and the addresses issued after it
+stay unwatched until re-created by hand. Before the pilot, run the database as a
 managed service with point-in-time recovery, or with pgBackRest, WAL-G or
 Barman archiving its WAL; a scheduled dump is only an archive copy beside it.
 Recreate the roles with `bootstrap-db-roles.sh` when you restore a dump, and

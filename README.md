@@ -57,10 +57,9 @@ is kept. Set `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD`
 together to own that credential yourself instead; a mainnet deployment must,
 because it never mints one.
 
-The stack provisions four fixed PostgreSQL roles before applying migrations:
+The stack provisions three fixed PostgreSQL roles before applying migrations:
 `fiatless_schema_owner` runs migrations, `fiatless_runtime` serves the API,
-`fiatless_admin` serves AdminForth, and the dormant `fiatless_sweep_writer`
-capability is `NOLOGIN`. The PostgreSQL bootstrap credential is not passed to
+and `fiatless_admin` serves AdminForth. The PostgreSQL bootstrap credential is not passed to
 the API or AdminForth services. Local role-password overrides must use only
 RFC 3986 unreserved characters because Compose interpolates them into database
 URLs.

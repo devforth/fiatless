@@ -2193,7 +2193,7 @@ the wallet, already posted or a linked sweep leg's, and credited gaps): when
 that is above the chain while every recorded effect agrees with it, a spend at
 the address names no wallet the ledger debits, such as one a key outside
 Fiatless signed from our own leftover, or one written beside an accept before
-migration 109. `ledger_balance` is then what the ledger counts.
+migration 105. `ledger_balance` is then what the ledger counts.
 
 Compare the address's recorded transactions with an explorer:
 
