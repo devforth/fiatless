@@ -303,6 +303,14 @@ Rolling back to an image from before migration 101, stop every replica of the
 newer release before an older one starts (see the migration-101 note under
 Deploy); the command above does so for the reference composition's one `api`.
 
+Do not roll back to an image from before migration 106 while a recovery is
+open, or after the database's cluster changed (a restore, a failover, a move):
+that image has no recovery commands, and migration 106's trigger refuses every
+payout, sweep and deposit-address claim it makes (SQLSTATE 55000), which its
+lanes count as failures. Roll forward, or run the recovery commands with this
+release's image
+([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore)).
+
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its
 start log reports as created in the Roles editor (see Deploy).
