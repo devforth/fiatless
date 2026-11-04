@@ -117,7 +117,8 @@ func (a *Adapter) importCandidates(
 			continue
 		}
 		eventTime := evidence.BlockTime
-		transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime, stream)
+		// Keyed by block: a re-inclusion elsewhere, at another fee, is a new observation, as the scanner records it.
+		transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime, stream+":block:"+decoded.BlockHash)
 		if err != nil {
 			return nil, nil, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
 		}
