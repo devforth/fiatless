@@ -27,12 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 115 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 109 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
-# on a database already past a version never runs it; 109 to 114 are free until round
-# 19b's merge renumbers 115), so the
-# NEXT repair starts at version 116.
+# on a database already past a version never runs it), so the
+# NEXT repair starts at version 110.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -100,10 +99,10 @@ d37a4e7bf3c122145bf4f782abbc49962f51af692560d402ababcda304f736df  106_a_restored
 095f4bfc548f477c86175fe8278a5a22567bef642b6a9e055d7935d197b74885  107_a_settled_tron_payout_that_can_land_no_more_ends_failed.up.sql
 a50e0f50a9a0886a9034f995fecaafd356de83d46aa39ec4fae5cbc4a69166bc  108_a_kept_nonce_answer_stops_counting_once_retired.down.sql
 2728cc2ed334c9cce5d1812ac55d4df1066191e6fc1668a0bedad021b38d967a  108_a_kept_nonce_answer_stops_counting_once_retired.up.sql
+6d4138ab0f054405e5fb19c454a0f9a001facc255bff4efb7f8499bbd96dbb32  109_an_own_spend_is_tested_once_per_payment_not_per_transfer.down.sql
+9cfbb9e4845c916b9ae5a7c68f4eca2262278960cbaa3b3abb5f55dd0c475ce7  109_an_own_spend_is_tested_once_per_payment_not_per_transfer.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
-6d4138ab0f054405e5fb19c454a0f9a001facc255bff4efb7f8499bbd96dbb32  115_an_own_spend_is_tested_once_per_payment_not_per_transfer.down.sql
-9cfbb9e4845c916b9ae5a7c68f4eca2262278960cbaa3b3abb5f55dd0c475ce7  115_an_own_spend_is_tested_once_per_payment_not_per_transfer.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql
 4a583c7e951fc2514127e6dd20df83992f068ae2c096e36eac5fb0031775205c  11_operator_console_reads_wallet_asset_balances.up.sql
 ef72b63e538fbe1bc29caf2766611acf1e95084a873d5fc3d286c90840ddf1a9  12_wallet_balances_report_chain_time_and_transactions.down.sql
