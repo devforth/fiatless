@@ -31,11 +31,19 @@ import (
 
 var ErrNoTransaction = errors.New("no chain transaction requires confirmation work")
 
+// The transaction was claimed; its write outlasted the run and the lease after it, so the database, not the node, was slow.
+var ErrWriteInterrupted = errors.New("confirmation write outlasted its lease")
+
+// How long a claimed transaction's write may outlast the run: a payment split into thousands of transfers posts in
+// seconds, not inside a 4 s EVM run.
+const defaultWriteLease = 15 * time.Second
+
 type Processor struct {
 	db       *gorm.DB
 	workerID string
 	// The deepest reorg the network's scanner follows: a Bitcoin custody reading sits below it.
 	reorgDepth uint64
+	writeLease time.Duration
 }
 
 // Zero leaves a Bitcoin custody reading to the confirmation policy's count alone.
@@ -46,17 +54,21 @@ func NewProcessor(db *gorm.DB, workerID string) (*Processor, error) {
 	if db == nil || workerID == "" || len(workerID) > 255 {
 		return nil, errors.New("confirmation processor requires a database and canonical worker ID")
 	}
-	return &Processor{db: db, workerID: workerID}, nil
+	return &Processor{db: db, workerID: workerID, writeLease: defaultWriteLease}, nil
 }
 
 // The late-link search runs only when cursor work finds nothing, in its own transaction: it reads the whole chain's history.
+// Claims end with the run (ctx); a claimed transaction's write runs on write, which outlasts it by the write lease.
 func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip ...uuid.UUID) error {
 	if p == nil || p.db == nil || blockchainID == uuid.Nil || strings.TrimSpace(checkpointStream) == "" {
 		return errors.New("invalid confirmation processing request")
 	}
+	write, cancelWrite := p.writeContext(ctx)
+	defer cancelWrite()
 	var claimed uuid.UUID
-	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		checkpoint, err := loadCheckpoint(tx, blockchainID, checkpointStream)
+	err := p.transaction(write, func(tx *gorm.DB) error {
+		run := tx.WithContext(ctx)
+		checkpoint, err := loadCheckpoint(run, blockchainID, checkpointStream)
 		if err != nil {
 			return err
 		}
@@ -64,7 +76,7 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
-		transaction, err := claimTransaction(tx, skip, cursorClaims(blockchainID, checkpoint, continuousPosition)...)
+		transaction, err := claimTransaction(run, skip, cursorClaims(blockchainID, checkpoint, continuousPosition)...)
 		if err != nil {
 			return err
 		}
@@ -74,17 +86,17 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 			return err
 		}
 		if transaction.State == models.ChainTransactionStateReverted {
-			return p.ReverseReorgTx(ctx, tx, transaction.ID, now)
+			return p.ReverseReorgTx(write, tx, transaction.ID, now)
 		}
-		return p.advanceTx(ctx, tx, &transaction, checkpoint, continuousPosition, now)
+		return p.advanceTx(write, tx, &transaction, checkpoint, continuousPosition, now)
 	})
 	if !errors.Is(err, ErrNoTransaction) {
-		return decisionError(claimed, err)
+		return p.decisionError(claimed, write, err)
 	}
-	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = p.transaction(write, func(tx *gorm.DB) error {
 		// The treasury's claim last: reading its history cannot delay a late link or a late token admission.
-		transaction, err := claimTransaction(tx, skip, lateLinkClaim(blockchainID), lateEventClaim(blockchainID),
-			latePayoutClaim(blockchainID), lateTreasuryClaim(blockchainID))
+		transaction, err := claimTransaction(tx.WithContext(ctx), skip, lateLinkClaim(blockchainID),
+			lateEventClaim(blockchainID), latePayoutClaim(blockchainID), lateTreasuryClaim(blockchainID))
 		if err != nil {
 			return err
 		}
@@ -96,10 +108,10 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err := promoteLateEvents(tx, &transaction, now); err != nil {
 			return err
 		}
-		return p.materializeConfirmedEffects(ctx, tx, &transaction, now)
+		return p.materializeConfirmedEffects(write, tx, &transaction, now)
 	})
 	if !errors.Is(err, ErrNoTransaction) {
-		return decisionError(claimed, err)
+		return p.decisionError(claimed, write, err)
 	}
 	// Last, so a catch-up never delays confirmations or late claims.
 	opened, err := p.openTreasuryGate(ctx, blockchainID)
@@ -188,11 +200,41 @@ func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now ti
 }
 
 // Once a transaction is claimed, any failure is its own, a refusal at COMMIT included, so the drain parks it.
-func decisionError(claimed uuid.UUID, err error) error {
+func (p *Processor) decisionError(claimed uuid.UUID, write context.Context, err error) error {
 	if err == nil || claimed == uuid.Nil {
 		return err
 	}
+	if errors.Is(write.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("%w: it was claimed, but its write did not finish inside the run and the %s lease after it "+
+			"(database load or lock waits, not the node); the next run writes it again: %w",
+			ErrWriteInterrupted, p.writeLease, err)
+	}
 	return &TransactionError{TransactionID: claimed, Err: err}
+}
+
+// The lane reads one transaction or one treasury's history at a time: JIT would compile for longer than that runs.
+func (p *Processor) transaction(ctx context.Context, work func(tx *gorm.DB) error) error {
+	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL jit = off").Error; err != nil {
+			return fmt.Errorf("plan the confirmation without JIT: %w", err)
+		}
+		return work(tx)
+	})
+}
+
+// Lifts only the run's deadline, by the write lease: a shutdown still stops the write.
+func (p *Processor) writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	write, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(p.writeLease))
+	stop := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			cancel()
+		}
+	})
+	return write, func() { stop(); cancel() }
 }
 
 // One statement per predicate so idx_chain_transactions_state bounds each; an OR would scan the whole chain.
@@ -650,28 +692,27 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		}
 		effects = append(effects, outside...)
 	}
-	reapplicationAudits := make(map[uuid.UUID]uuid.UUID)
-	for _, effect := range effects {
-		root, leaf, err := p.postEffect(tx, effect, now)
+	posted, err := p.postEffects(tx, effects, now)
+	if err != nil {
+		return err
+	}
+	// A posting a reorg reversed applies again, under one audit for the transaction.
+	var reversed []models.ProjectAssetPosting
+	for _, effect := range posted {
+		if effect.leaf.Direction != effect.root.Direction {
+			reversed = append(reversed, effect.leaf)
+		}
+	}
+	if len(reversed) > 0 {
+		auditID, err := appendChainEffectCycleAudit(
+			tx, p.workerID, transaction.ID, transaction.TxHash,
+			transaction.InclusionBlockHash, "ledger.chain_effects.reapplied",
+			"canonical_chain_reinclusion", now,
+		)
 		if err != nil {
 			return err
 		}
-		if leaf.Direction == root.Direction {
-			continue
-		}
-		auditID, ok := reapplicationAudits[transaction.ID]
-		if !ok {
-			auditID, err = appendChainEffectCycleAudit(
-				tx, p.workerID, transaction.ID, transaction.TxHash,
-				transaction.InclusionBlockHash, "ledger.chain_effects.reapplied",
-				"canonical_chain_reinclusion", now,
-			)
-			if err != nil {
-				return err
-			}
-			reapplicationAudits[transaction.ID] = auditID
-		}
-		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
+		if err := appendExactPostingReversals(tx, p.workerID, reversed, auditID, now); err != nil {
 			return fmt.Errorf("reapply confirmed chain effect: %w", err)
 		}
 	}
@@ -691,56 +732,93 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
 }
 
-// An effect posts at most once (uq_project_asset_postings_effect); returns its posting chain's root and leaf.
-func (p *Processor) postEffect(
-	tx *gorm.DB, effect confirmedEffectRow, now time.Time,
-) (models.ProjectAssetPosting, models.ProjectAssetPosting, error) {
-	var none models.ProjectAssetPosting
-	account, err := ensureProjectAccount(tx, effect, now)
-	if err != nil {
-		return none, none, err
-	}
-	amount := strings.TrimPrefix(effect.Amount, "-")
-	direction := models.ProjectAssetPostingDirectionCredit
-	if strings.HasPrefix(effect.Amount, "-") {
-		direction = models.ProjectAssetPostingDirectionDebit
-	}
-	role := models.ProjectAssetPostingRoleChainEffect
-	if effect.Kind == models.ChainEffectKindFee {
-		role = models.ProjectAssetPostingRoleNetworkFee
-	}
-	exactAmount, err := ledger.ParseExactAmount(amount)
-	if err != nil {
-		return none, none, fmt.Errorf("load confirmed effect posting amount: %w", err)
-	}
-	if exactAmount.IsZero() {
-		return none, none, errors.New("confirmed chain effect has a zero posting amount")
-	}
-	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
-		BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
-		Direction: direction, Amount: exactAmount, RawAmount: amount,
-		Role: role, SourceType: models.ProjectAssetPostingSourceChainEffect,
-		ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
-		EffectiveAt: effect.EffectiveAt.UTC(), CreatedAt: now,
-	}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&posting).Error; err != nil {
-		return none, none, fmt.Errorf("insert confirmed effect posting: %w", err)
-	}
+type postedEffect struct{ root, leaf models.ProjectAssetPosting }
 
-	var root models.ProjectAssetPosting
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("chain_effect_id = ?", effect.EffectID).First(&root).Error; err != nil {
-		return none, none, fmt.Errorf("lock confirmed effect posting root: %w", err)
+// An effect posts at most once (uq_project_asset_postings_effect). The statements do not grow with the effects;
+// returns each distinct effect's posting root and the leaf of its reversal chain, in the effects' order.
+func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now time.Time) ([]postedEffect, error) {
+	accounts := make(map[uuid.UUID]models.ProjectAssetAccount)
+	kept := make([]confirmedEffectRow, 0, len(effects))
+	postings := make([]models.ProjectAssetPosting, 0, len(effects))
+	ids := make([]uuid.UUID, 0, len(effects))
+	seen := make(map[uuid.UUID]bool, len(effects))
+	for _, effect := range effects {
+		if seen[effect.EffectID] {
+			continue
+		}
+		seen[effect.EffectID] = true
+		account, ok := accounts[effect.ChainAssetID]
+		if !ok {
+			var err error
+			if account, err = ensureProjectAccount(tx, effect, now); err != nil {
+				return nil, err
+			}
+			accounts[effect.ChainAssetID] = account
+		}
+		amount := strings.TrimPrefix(effect.Amount, "-")
+		direction := models.ProjectAssetPostingDirectionCredit
+		if strings.HasPrefix(effect.Amount, "-") {
+			direction = models.ProjectAssetPostingDirectionDebit
+		}
+		role := models.ProjectAssetPostingRoleChainEffect
+		if effect.Kind == models.ChainEffectKindFee {
+			role = models.ProjectAssetPostingRoleNetworkFee
+		}
+		exactAmount, err := ledger.ParseExactAmount(amount)
+		if err != nil {
+			return nil, fmt.Errorf("load confirmed effect posting amount: %w", err)
+		}
+		if exactAmount.IsZero() {
+			return nil, errors.New("confirmed chain effect has a zero posting amount")
+		}
+		kept = append(kept, effect)
+		ids = append(ids, effect.EffectID)
+		postings = append(postings, models.ProjectAssetPosting{
+			ID: uuid.New(), ProjectAssetAccountID: account.ID,
+			BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
+			Direction: direction, Amount: exactAmount, RawAmount: amount,
+			Role: role, SourceType: models.ProjectAssetPostingSourceChainEffect,
+			ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
+			EffectiveAt: effect.EffectiveAt.UTC(), CreatedAt: now,
+		})
 	}
-	if err := validateChainEffectPostingRoot(root, account, effect, direction, role, exactAmount); err != nil {
-		return none, none, err
+	if len(postings) == 0 {
+		return nil, nil
 	}
-	leaf, err := lockPostingChainLeaf(tx, root)
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).
+		CreateInBatches(&postings, postingChunk).Error; err != nil {
+		return nil, fmt.Errorf("insert confirmed effect posting: %w", err)
+	}
+	roots := make(map[uuid.UUID]models.ProjectAssetPosting, len(postings))
+	locked := make([]models.ProjectAssetPosting, 0, len(postings))
+	for chunk := range slices.Chunk(ids, postingChunk) {
+		var found []models.ProjectAssetPosting
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("chain_effect_id IN ?", chunk).Order("id").Find(&found).Error; err != nil {
+			return nil, fmt.Errorf("lock confirmed effect posting root: %w", err)
+		}
+		for _, root := range found {
+			roots[*root.ChainEffectID] = root
+		}
+		locked = append(locked, found...)
+	}
+	leaves, err := lockPostingChainLeaves(tx, locked)
 	if err != nil {
-		return none, none, err
+		return nil, err
 	}
-	return root, leaf, nil
+	posted := make([]postedEffect, len(postings))
+	for index, posting := range postings {
+		root, ok := roots[kept[index].EffectID]
+		if !ok {
+			return nil, fmt.Errorf("lock confirmed effect posting root: effect %s has none", kept[index].EffectID)
+		}
+		if err := validateChainEffectPostingRoot(root, accounts[kept[index].ChainAssetID], kept[index],
+			posting.Direction, posting.Role, posting.Amount); err != nil {
+			return nil, err
+		}
+		posted[index] = postedEffect{root: root, leaf: leaves[root.ID]}
+	}
+	return posted, nil
 }
 
 func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time) (models.ProjectAssetAccount, error) {
@@ -793,27 +871,30 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 	`, transactionID).Scan(&originals).Error; err != nil {
 		return fmt.Errorf("load reorg postings: %w", err)
 	}
-	audits := make(map[uuid.UUID]uuid.UUID)
-	for _, original := range originals {
-		leaf, err := lockPostingChainLeaf(tx, original.ProjectAssetPosting)
+	roots := make([]models.ProjectAssetPosting, len(originals))
+	for index, original := range originals {
+		roots[index] = original.ProjectAssetPosting
+	}
+	leaves, err := lockPostingChainLeaves(tx, roots)
+	if err != nil {
+		return err
+	}
+	// A posting stands where its chain's leaf points the root's way; one already reversed is left.
+	var standing []models.ProjectAssetPosting
+	for _, root := range roots {
+		if leaf := leaves[root.ID]; leaf.Direction == root.Direction {
+			standing = append(standing, leaf)
+		}
+	}
+	if len(standing) > 0 {
+		auditID, err := appendChainEffectCycleAudit(
+			tx, p.workerID, transactionID, originals[0].TxHash, nil,
+			"ledger.chain_effects.reversed", "canonical_chain_reorg", now,
+		)
 		if err != nil {
 			return err
 		}
-		if leaf.Direction != original.Direction {
-			continue
-		}
-		auditID, ok := audits[transactionID]
-		if !ok {
-			auditID, err = appendChainEffectCycleAudit(
-				tx, p.workerID, transactionID, original.TxHash, nil,
-				"ledger.chain_effects.reversed", "canonical_chain_reorg", now,
-			)
-			if err != nil {
-				return err
-			}
-			audits[transactionID] = auditID
-		}
-		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
+		if err := appendExactPostingReversals(tx, p.workerID, standing, auditID, now); err != nil {
 			return fmt.Errorf("insert reorg reversal posting: %w", err)
 		}
 	}
@@ -987,20 +1068,29 @@ func statusOutboxStatement(
 	for index := range arguments {
 		arguments[index] = transactionID
 	}
-	// Only the deposit-wallet branch owns an effect that names a wallet.
+	// Only the deposit-wallet branch owns an effect that names a wallet. Whether the payment's own wallet sent an asset is
+	// asked once per asset, not once per customer or effect.
 	if err := tx.Raw(fmt.Sprintf(`
-		SELECT deposit.id AS wallet_id, deposit.external_id, owned.chain_asset_id,
-		       SUM(owned.amount::numeric)::text AS amount
-		  FROM (%s) AS owned
-		  JOIN chain_effects AS effect ON effect.id = owned.effect_id
-		  JOIN deposit_wallets AS deposit
-		    ON deposit.wallet_id = effect.wallet_id AND deposit.blockchain_id = effect.blockchain_id
-		  JOIN chain_transactions AS payment ON payment.id = owned.chain_transaction_id
-		 WHERE owned.kind <> 'fee' AND NOT %s
-		 GROUP BY deposit.id, deposit.external_id, owned.chain_asset_id
-		HAVING SUM(owned.amount::numeric) > 0
-		 ORDER BY deposit.id, owned.chain_asset_id
-	`, inner, sqlfrag.SentByOwnWallet("payment", "owned.chain_asset_id")), arguments...).Scan(&rows).Error; err != nil {
+		WITH credited AS MATERIALIZED (
+		     SELECT deposit.id AS wallet_id, deposit.external_id, owned.chain_asset_id, owned.chain_transaction_id,
+		            SUM(owned.amount::numeric) AS amount
+		       FROM (%s) AS owned
+		       JOIN chain_effects AS effect ON effect.id = owned.effect_id
+		       JOIN deposit_wallets AS deposit
+		         ON deposit.wallet_id = effect.wallet_id AND deposit.blockchain_id = effect.blockchain_id
+		      WHERE owned.kind <> 'fee'
+		      GROUP BY deposit.id, deposit.external_id, owned.chain_asset_id, owned.chain_transaction_id
+		     HAVING SUM(owned.amount::numeric) > 0
+		), unsent AS MATERIALIZED (
+		     SELECT paid.chain_asset_id, paid.chain_transaction_id
+		       FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM credited) AS paid
+		       JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
+		      WHERE NOT %s
+		)
+		SELECT credited.wallet_id, credited.external_id, credited.chain_asset_id, credited.amount::text AS amount
+		  FROM credited JOIN unsent USING (chain_asset_id, chain_transaction_id)
+		 ORDER BY credited.wallet_id, credited.chain_asset_id
+	`, inner, sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id")), arguments...).Scan(&rows).Error; err != nil {
 		return nil, nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var wallets []statusOutboxWallet

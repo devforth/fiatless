@@ -475,20 +475,11 @@ func validOutboundCanonicalSettlementRootShape(
 }
 
 func lockPostingChainLeaf(tx *gorm.DB, root models.ProjectAssetPosting) (models.ProjectAssetPosting, error) {
-	leaf := root
-	for depth := 0; depth < 64; depth++ {
-		var child models.ProjectAssetPosting
-		result := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("reverses_posting_id = ?", leaf.ID).First(&child)
-		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
-			return leaf, nil
-		}
-		if result.Error != nil {
-			return models.ProjectAssetPosting{}, fmt.Errorf("load outbound settlement reversal chain: %w", result.Error)
-		}
-		leaf = child
+	leaves, err := lockPostingChainLeaves(tx, []models.ProjectAssetPosting{root})
+	if err != nil {
+		return models.ProjectAssetPosting{}, err
 	}
-	return models.ProjectAssetPosting{}, errors.New("outbound settlement reversal chain exceeds safety depth")
+	return leaves[root.ID], nil
 }
 
 func withdrawalPrincipalAmounts(

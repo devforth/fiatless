@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -70,17 +72,63 @@ func appendExactPostingReversal(
 	auditID uuid.UUID,
 	now time.Time,
 ) error {
-	direction := models.ProjectAssetPostingDirectionCredit
-	if leaf.Direction == models.ProjectAssetPostingDirectionCredit {
-		direction = models.ProjectAssetPostingDirectionDebit
+	return appendExactPostingReversals(tx, workerID, []models.ProjectAssetPosting{leaf}, auditID, now)
+}
+
+// Rows per multi-row statement: a dust payment's postings go in a few statements, not one per effect.
+const postingChunk = 1000
+
+func appendExactPostingReversals(
+	tx *gorm.DB,
+	workerID string,
+	leaves []models.ProjectAssetPosting,
+	auditID uuid.UUID,
+	now time.Time,
+) error {
+	reversals := make([]models.ProjectAssetPosting, len(leaves))
+	for index, leaf := range leaves {
+		direction := models.ProjectAssetPostingDirectionCredit
+		if leaf.Direction == models.ProjectAssetPostingDirectionCredit {
+			direction = models.ProjectAssetPostingDirectionDebit
+		}
+		reversals[index] = models.ProjectAssetPosting{
+			ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
+			BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
+			Direction: direction, Amount: leaf.Amount, RawAmount: leaf.Amount.String(),
+			Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
+			AuditEventID: &auditID, ReversesPostingID: &leaves[index].ID,
+			CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
+		}
 	}
-	reversal := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
-		BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
-		Direction: direction, Amount: leaf.Amount, RawAmount: leaf.Amount.String(),
-		Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
-		AuditEventID: &auditID, ReversesPostingID: &leaf.ID,
-		CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
+	return tx.Omit(clause.Associations).CreateInBatches(&reversals, postingChunk).Error
+}
+
+// Each posting's reversal chain locked to its leaf, one statement per depth; keyed by the posting's id.
+func lockPostingChainLeaves(
+	tx *gorm.DB, roots []models.ProjectAssetPosting,
+) (map[uuid.UUID]models.ProjectAssetPosting, error) {
+	leaves := make(map[uuid.UUID]models.ProjectAssetPosting, len(roots))
+	rootOf := make(map[uuid.UUID]uuid.UUID, len(roots))
+	for _, root := range roots {
+		leaves[root.ID], rootOf[root.ID] = root, root.ID
 	}
-	return tx.Omit(clause.Associations).Create(&reversal).Error
+	for depth := 0; len(rootOf) > 0; depth++ {
+		if depth == 64 {
+			return nil, errors.New("outbound settlement reversal chain exceeds safety depth")
+		}
+		next := make(map[uuid.UUID]uuid.UUID)
+		for chunk := range slices.Chunk(slices.Collect(maps.Keys(rootOf)), postingChunk) {
+			var children []models.ProjectAssetPosting
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("reverses_posting_id IN ?", chunk).Order("id").Find(&children).Error; err != nil {
+				return nil, fmt.Errorf("load outbound settlement reversal chain: %w", err)
+			}
+			for _, child := range children {
+				root := rootOf[*child.ReversesPostingID]
+				leaves[root], next[child.ID] = child, root
+			}
+		}
+		rootOf = next
+	}
+	return leaves, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -125,6 +126,40 @@ func TestDrainParksAFailedTransactionAndKeepsGoing(t *testing.T) {
 	result, err = Drain(context.Background(), runner, uuid.New(), "live", 2)
 	if !errors.Is(err, failure) || result.Disposition != DrainLimitReached || runner.calls != 2 {
 		t.Fatalf("budgeted failures: result=%+v calls=%d err=%v", result, runner.calls, err)
+	}
+}
+
+// A write may outlast its run: a run that confirmed something did its work however its time ran out.
+func TestDrainCountsARunThatConfirmedAndRanOutOfTimeAsDone(t *testing.T) {
+	stuck := &TransactionError{TransactionID: uuid.New(), Err: errors.New("project asset account is closed")}
+	for _, test := range []struct {
+		name   string
+		errors []error
+		late   int
+		want   error
+	}{
+		{name: "a write finished after the deadline", errors: []error{nil}, late: 0},
+		{name: "the next claim cut by the deadline", errors: []error{nil, context.DeadlineExceeded}, late: 1},
+		{name: "the deadline before anything was confirmed", errors: []error{context.DeadlineExceeded}, late: 0,
+			want: context.DeadlineExceeded},
+		{name: "a parked failure, then the deadline", errors: []error{stuck, nil}, late: 1, want: stuck},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			runner := &scriptedRunner{errors: test.errors, onCall: func(call int) {
+				if call == test.late {
+					<-ctx.Done()
+				}
+			}}
+			result, err := Drain(ctx, runner, uuid.New(), "live", 10)
+			if test.want == nil && (err != nil || result.Disposition != DrainOutOfTime) {
+				t.Fatalf("result=%+v err=%v, want the run done and out of time", result, err)
+			}
+			if test.want != nil && !errors.Is(err, test.want) {
+				t.Fatalf("result=%+v err=%v, want %v", result, err, test.want)
+			}
+		})
 	}
 }
 

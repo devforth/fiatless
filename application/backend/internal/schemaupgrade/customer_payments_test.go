@@ -236,6 +236,7 @@ func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 func TestEachDownRestoresTheViewBeforeItVerbatim(t *testing.T) {
 	for view, least := range map[string]int{
 		customerPaymentsView: 3, walletTransactionsView: 2, "VIEW public.wallet_asset_balances AS": 5,
+		unrequestedArrivalsView: 2,
 	} {
 		definitions := viewDefinitions(t, view, least)
 		for index := 1; index < len(definitions); index++ {

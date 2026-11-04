@@ -80,13 +80,13 @@ func (p *Processor) rederiveOutboundNetworkFee(
 		(len(roots) == 1 && effects[0].ChainAssetID != roots[0].ChainAssetID) {
 		return errors.New("the re-inclusion's fee effect differs from its recorded fee")
 	}
-	root, leaf, err := p.postEffect(tx, effects[0], now)
+	posted, err := p.postEffects(tx, effects, now)
 	if err != nil {
 		return err
 	}
-	if leaf.Direction == root.Direction {
+	if posted[0].leaf.Direction == posted[0].root.Direction {
 		return nil
 	}
 	// Posted by an earlier cycle and reversed by the reorg since: re-apply it.
-	return appendExactPostingReversal(tx, p.workerID, leaf, auditID, now)
+	return appendExactPostingReversal(tx, p.workerID, posted[0].leaf, auditID, now)
 }

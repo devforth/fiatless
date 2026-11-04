@@ -31,6 +31,7 @@ type DrainDisposition string
 const (
 	DrainCaughtUp     DrainDisposition = "caught_up"
 	DrainLimitReached DrainDisposition = "limit_reached"
+	DrainOutOfTime    DrainDisposition = "out_of_time"
 )
 
 type DrainResult struct {
@@ -55,7 +56,7 @@ func Drain(
 	var failures error
 	for result.Processed+len(parked) < maxTransactions {
 		if err := ctx.Err(); err != nil {
-			return result, errors.Join(failures, err)
+			return outOfTime(ctx, result, failures, err)
 		}
 
 		err := runner.ProcessNext(ctx, blockchainID, checkpointStream, parked...)
@@ -70,11 +71,20 @@ func Drain(
 				result.Disposition = DrainCaughtUp
 				return result, failures
 			}
-			return result, errors.Join(failures, err)
+			return outOfTime(ctx, result, failures, err)
 		}
 		result.Processed++
 	}
 
 	result.Disposition = DrainLimitReached
+	return result, failures
+}
+
+// A run that confirmed something and then ran out of time, its last claim cut included, did its work.
+func outOfTime(ctx context.Context, result DrainResult, failures, err error) (DrainResult, error) {
+	if result.Processed == 0 || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return result, errors.Join(failures, err)
+	}
+	result.Disposition = DrainOutOfTime
 	return result, failures
 }

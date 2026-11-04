@@ -114,7 +114,12 @@ func runPast(
 // The live scanner on an eip155 network as the BSC live task runs it: an 8 s run that starts no step after 3 s.
 func bscScanner(t *testing.T, f evmCustomers, node scan.Source[chainevm.Observation]) (*scan.Scanner[chainevm.Observation], func() (scan.DrainResult, error)) {
 	t.Helper()
-	runtime := runtimeConnection(t, f.db)
+	return bscScannerOn(t, runtimeConnection(t, f.db), f, node)
+}
+
+// The same on a connection of the caller's, which also projects its reorgs.
+func bscScannerOn(t *testing.T, runtime *gorm.DB, f evmCustomers, node scan.Source[chainevm.Observation]) (*scan.Scanner[chainevm.Observation], func() (scan.DrainResult, error)) {
+	t.Helper()
 	decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: f.native, Decimals: 18},
 		map[string]chainevm.Asset{f.contract: {ChainAssetID: f.token, Decimals: 6}})
 	if err != nil {
@@ -224,51 +229,7 @@ func TestADustTransactionReincludedAfterAReorgCommitsInsideTheBSCRun(t *testing.
 
 // A full BSC block of ordinary traffic: 2000 transfers between outsiders and 600 deposits to our customers.
 func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
-	f := seedEVMCustomersOn(t, "97")
-	var meta uuid.UUID
-	if err := f.db.Raw(`SELECT id FROM wallet_meta WHERE blockchain_id = ?`, f.blockchainID).Row().Scan(&meta); err != nil {
-		t.Fatal(err)
-	}
-	customers := make([]string, 600)
-	for index := range customers {
-		customers[index] = common.HexToAddress(fmt.Sprintf("0xc5%038x", index+1)).Hex()
-	}
-	mustExec(t, f.db, `
-		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
-		    SELECT gen_random_uuid(), address, ?, 1000 + ordinality::int, 'm/44''/60''/0''/0/' || (1000 + ordinality),
-		           now(), now()
-		      FROM unnest(?::text[]) WITH ORDINALITY AS address
-		    RETURNING id, address)
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT made.id, ?, made.id, 'full-' || made.address, 'evm_hex', 'evm_hex', made.address, 'active', NULL, now(),
-		       'full-block-test'
-		  FROM made`, meta, "{"+strings.Join(customers, ",")+"}", f.blockchainID)
-	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT deposit.id, deposit.blockchain_id, asset, 1
-		  FROM deposit_wallets AS deposit CROSS JOIN unnest(?::uuid[]) AS asset
-		 WHERE deposit.external_id LIKE 'full-%'`, "{"+f.native.String()+","+f.token.String()+"}")
-	mustExec(t, f.db, `ANALYZE`)
-
-	var traffic []chainevm.Observation
-	for index := 0; index < 2600; index++ {
-		observation := chainevm.Observation{TxHash: fmt.Sprintf("0x%064x", 0xf0000+index), TransactionIndex: uint64(index),
-			From: fmt.Sprintf("0x%040x", 0x5000+index%300), ValueAtomic: "0", FeeAtomic: "21000000000000", Input: "0x",
-			Succeeded: true}
-		switch {
-		case index < 2000:
-			observation.To, observation.ValueAtomic = new(fmt.Sprintf("0x%040x", 0x9000+index)), "1000000000000000"
-		case index < 2400:
-			observation.To = new(f.contract)
-			observation.Logs = []chainevm.LogObservation{
-				erc20TransferLog(uint64(index), f.contract, observation.From, customers[index-2000], 5_000_000)}
-		default:
-			observation.To, observation.ValueAtomic = new(strings.ToLower(customers[index-2000])), "20000000000000000"
-		}
-		traffic = append(traffic, observation)
-	}
+	f, traffic := honestFullBlock(t)
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12}, payload: traffic,
 		stamp: stampEVM, prefix: "0x", started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
 	scanner, _ := bscScanner(t, f, node)
@@ -304,19 +265,83 @@ func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
 	}
 }
 
+// n customer addresses, 0x<prefix>..01 on, each asking for ether and the token.
+func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int) []string {
+	t.Helper()
+	var meta uuid.UUID
+	if err := f.db.Raw(`SELECT id FROM wallet_meta WHERE blockchain_id = ?`, f.blockchainID).Row().Scan(&meta); err != nil {
+		t.Fatal(err)
+	}
+	customers := make([]string, n)
+	for index := range customers {
+		customers[index] = common.HexToAddress(fmt.Sprintf("0x%s%038x", prefix, index+1)).Hex()
+	}
+	mustExec(t, f.db, `
+		WITH made AS (
+		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		    SELECT gen_random_uuid(), address, ?, 1000 + ordinality::int, 'm/44''/60''/0''/0/' || (1000 + ordinality),
+		           now(), now()
+		      FROM unnest(?::text[]) WITH ORDINALITY AS address
+		    RETURNING id, address)
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
+		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
+		SELECT made.id, ?, made.id, 'full-' || made.address, 'evm_hex', 'evm_hex', made.address, 'active', NULL, now(),
+		       'full-block-test'
+		  FROM made`, meta, "{"+strings.Join(customers, ",")+"}", f.blockchainID)
+	mustExec(t, f.db, `
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
+		SELECT deposit.id, deposit.blockchain_id, asset, 1
+		  FROM deposit_wallets AS deposit CROSS JOIN unnest(?::uuid[]) AS asset
+		 WHERE deposit.external_id LIKE 'full-%'`, "{"+f.native.String()+","+f.token.String()+"}")
+	return customers
+}
+
+// The block's traffic and its 600 customers, each asking for ether and the token; statistics are taken before it.
+func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
+	t.Helper()
+	f := seedEVMCustomersOn(t, "97")
+	customers := seedCustomers(t, f, "c5", 600)
+	mustExec(t, f.db, `ANALYZE`)
+
+	var traffic []chainevm.Observation
+	for index := 0; index < 2600; index++ {
+		observation := chainevm.Observation{TxHash: fmt.Sprintf("0x%064x", 0xf0000+index), TransactionIndex: uint64(index),
+			From: fmt.Sprintf("0x%040x", 0x5000+index%300), ValueAtomic: "0", FeeAtomic: "21000000000000", Input: "0x",
+			Succeeded: true}
+		switch {
+		case index < 2000:
+			observation.To, observation.ValueAtomic = new(fmt.Sprintf("0x%040x", 0x9000+index)), "1000000000000000"
+		case index < 2400:
+			observation.To = new(f.contract)
+			observation.Logs = []chainevm.LogObservation{
+				erc20TransferLog(uint64(index), f.contract, observation.From, customers[index-2000], 5_000_000)}
+		default:
+			observation.To, observation.ValueAtomic = new(strings.ToLower(customers[index-2000])), "20000000000000000"
+		}
+		traffic = append(traffic, observation)
+	}
+	return f, traffic
+}
+
 // One TRC-20 multi-send paying the Tron treasury 40000 times, through Tron's 60 s live run and 90 s lease.
 func TestATRC20MultiSendToTheTronTreasuryCommitsInsideTheTronRun(t *testing.T) {
 	f := seedTronUnrequested(t)
 	_, treasuryTopic := tronAddress(t, 0x70)
-	logs := make([]chaintron.LogObservation, 0, dustCount(40000))
-	for index := 0; index < dustCount(40000); index++ {
+	writeTronMultiSend(t, f, treasuryTopic, dustCount(40000))
+}
+
+// One TRC-20 multi-send paying topic's address n times, written by the live scanner as Tron's runs make it; its hash.
+func writeTronMultiSend(t *testing.T, f tronUnrequested, topic string, n int) string {
+	t.Helper()
+	logs := make([]chaintron.LogObservation, 0, n)
+	for index := 0; index < n; index++ {
 		logs = append(logs, chaintron.LogObservation{ContractAddress: f.contract, LogIndex: uint64(index),
-			Data: fmt.Sprintf("0x%064x", 1), Topics: []string{chaintron.TRC20TransferTopic, f.strangerTopic, treasuryTopic}})
+			Data: fmt.Sprintf("0x%064x", 1), Topics: []string{chaintron.TRC20TransferTopic, f.strangerTopic, topic}})
 	}
-	contract := f.contract
+	contract, hash := f.contract, fmt.Sprintf("%064x", 0xd057)
 	node := &forkingNode[chaintron.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
 		payload: []chaintron.Observation{{ContractType: chaintron.ContractTypeTriggerSmart, From: f.stranger,
-			To: &contract, ValueSun: "0", FeeSun: "0", Succeeded: true, Logs: logs, TxHash: fmt.Sprintf("%064x", 0xd057)}},
+			To: &contract, ValueSun: "0", FeeSun: "0", Succeeded: true, Logs: logs, TxHash: hash}},
 		stamp: func(observation chaintron.Observation, hash string, position uint64) chaintron.Observation {
 			observation.BlockHash, observation.BlockNumber = hash, position
 			return observation
@@ -348,4 +373,5 @@ func TestATRC20MultiSendToTheTronTreasuryCommitsInsideTheTronRun(t *testing.T) {
 		defer cancel()
 		return scan.Drain(ctx, scanner, 60)
 	}, 0)
+	return hash
 }

@@ -10,15 +10,22 @@ import (
 	"fiatless/internal/sqlfrag"
 )
 
-const unrequestedArrivalsVersion = "95_an_asset_a_customer_address_did_not_request_waits_for_an_operator"
+const (
+	unrequestedArrivalsVersion = "95_an_asset_a_customer_address_did_not_request_waits_for_an_operator"
+	unrequestedArrivalsView    = "VIEW public.unrequested_arrivals AS"
+)
 
 // The worker, the door and the upgrade count by customer_payments' rule: a change to the fragment needs a migration.
+// The newest view tests it last in the payment's grouped arrivals, once per payment and asset.
 func TestUnrequestedArrivalsApplySentByOwnWalletVerbatim(t *testing.T) {
-	view := strings.Join(strings.Fields(migrationFunction(t, unrequestedArrivalsVersion+".up.sql",
-		"VIEW public.unrequested_arrivals AS", ";\n")), " ")
-	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment", "effect.chain_asset_id")), " ") + ";"
-	if !strings.HasSuffix(view, rule) {
-		t.Errorf("unrequested_arrivals does not end with sqlfrag.SentByOwnWallet:\nview: %s\nrule: %s", view, rule)
+	definitions := viewDefinitions(t, unrequestedArrivalsView, 2)
+	newest := definitions[len(definitions)-1]
+	view := strings.Join(strings.Fields(migrationFunction(t, newest, unrequestedArrivalsView, ";\n")), " ")
+	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id")), " ") +
+		" ) AS unrequested"
+	if !strings.Contains(view, rule) {
+		t.Errorf("%s: unrequested_arrivals does not end its grouped arrivals with sqlfrag.SentByOwnWallet:\nview: %s\n"+
+			"rule: %s", newest, view, rule)
 	}
 }
 

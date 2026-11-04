@@ -188,7 +188,7 @@ func TestAnAcceptWeighsWhatTheLedgerAlreadyCountsAtTheAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := processor.postEffect(f.db, debit, time.Now().UTC()); err != nil {
+	if _, err := processor.postEffects(f.db, []confirmedEffectRow{debit}, time.Now().UTC()); err != nil {
 		t.Fatalf("post T1's debit as the treasury branch does: %v", err)
 	}
 

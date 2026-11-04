@@ -274,12 +274,13 @@ func (f *treasuryFixture) postAsOurs(t *testing.T, transactionID uuid.UUID) {
 		if err != nil {
 			return err
 		}
-		for _, effect := range effects {
-			root, leaf, err := f.processor.postEffect(tx, effect, now)
-			if err != nil {
-				return err
-			}
-			if leaf.Direction == root.Direction {
+		posted, err := f.processor.postEffects(tx, effects, now)
+		if err != nil {
+			return err
+		}
+		for _, effect := range posted {
+			leaf := effect.leaf
+			if leaf.Direction == effect.root.Direction {
 				continue
 			}
 			auditID, err := appendChainEffectCycleAudit(tx, "treasury-funding-test", transactionID, "tracker", nil,

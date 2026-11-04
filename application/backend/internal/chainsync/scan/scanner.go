@@ -665,14 +665,29 @@ func (s *Scanner[O]) handleReorg(
 	if haltReason != "" {
 		return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, haltReason, errors.New(haltReason))
 	}
+	// Taking back a large posted payment may outlast the run, as a block's write may: it gets the renewed lease.
+	writeCtx, cancelWrite, err := s.writeContext(ctx, lease)
+	if err != nil {
+		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "reorg_rewind_failed", err)
+	}
+	defer cancelWrite()
 	// A rewind signals a fatal halt by error, not by outcome.
-	if err := s.rewind(ctx, lease, heads, ancestor, depth); err != nil {
+	if err := s.rewind(writeCtx, lease, heads, ancestor, depth); err != nil {
+		// Cut by its lease or a shutdown, it rolled back whole: the next run rewinds again, never a halt.
+		if writeCtx.Err() != nil {
+			if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
+				err = fmt.Errorf("%w: the rewind to block %d did not finish inside the scanner's %s lease "+
+					"(database load or lock waits, not the node); the next run rewinds again: %w",
+					ErrWriteInterrupted, ancestor.Position, s.config.LeaseDuration, err)
+			}
+			return Result{}, s.fail(writeCtx, lease, "reorg_rewind_failed", err)
+		}
 		var fatal *fatalReorgError
 		// Losing a lock race with a concurrent case resolution is retried by the next step, never a halt.
 		if errors.As(err, &fatal) && !lostLockRace(err) {
 			return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, fatal.reason, fatal)
 		}
-		return Result{}, s.fail(ctx, lease, "reorg_rewind_failed", err)
+		return Result{}, s.fail(writeCtx, lease, "reorg_rewind_failed", err)
 	}
 	return Result{Outcome: OutcomeRewound, Position: &ancestor.Position, NextPosition: ancestor.Position + 1, ReorgDepth: depth}, nil
 }

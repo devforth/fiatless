@@ -385,10 +385,8 @@ func (p *Processor) openTreasuryGateIn(tx *gorm.DB, blockchainID uuid.UUID) (boo
 		if err != nil {
 			return false, err
 		}
-		for _, effect := range backlog {
-			if _, _, err := p.postEffect(tx, effect, now); err != nil {
-				return false, err
-			}
+		if _, err := p.postEffects(tx, backlog, now); err != nil {
+			return false, err
 		}
 		return true, nil
 	}

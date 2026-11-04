@@ -1027,7 +1027,10 @@ run's 8 s: the scanner renews its lease for the write and gives it the lease,
 15 s, less the 2 s it keeps to hand the lease back. A write cut there rolls
 back whole; the next run reads the block and writes it again, and nothing is
 skipped or half-written. The same applies to every family's scanner with its
-own lease (Tron: 90 s).
+own lease (Tron: 90 s), and to a rewind that takes back a payment posted in
+thousands of transfers: its error says `the rewind to block <N> did not finish
+inside the scanner's 15s lease`, it is never a halt, and the next run rewinds
+again.
 
 A block's events, effects and observations go in a few statements whatever
 their number, so even a block an outsider fills with dust to an address we
@@ -1057,6 +1060,26 @@ is waiting for the database:
 Do not re-provision the network or move `next_position`: that skips the block
 and every deposit in it. If neither applies and the error persists, keep the
 block number from the error for the engineers: no setting raises the lease.
+
+### A confirmation slower to write than its run
+
+`canonical-evm-confirmation-<blockchain UUID>` (or another family's
+confirmation task) fails and its `task_health.last_error` names a chain
+transaction and says `confirmation write outlasted its lease: it was claimed,
+but its write did not finish inside the run and the 15s lease after it
+(database load or lock waits, not the node)`. Confirming one transaction (its
+postings, the customers its event names, its incidents) is one database
+transaction, which may outlast the run (4 s on EVM) by 15 s. A write cut there
+rolls back whole and the next run writes it again: nothing is posted twice or
+half-posted. Until it fits, the transactions behind it wait.
+
+A payment split into thousands of transfers posts in a few statements. On a
+loaded test database (2026-11-04), 9000 transfers to one customer confirmed in
+about 3 s, 3000 transfers each to a different customer in about 1.5 s, 9000 to
+the treasury with its funding gate open in about 3 s, and 9000 of a token the
+address did not ask for (one incident) in under a second. A write that still
+runs out is waiting for the database: follow steps 1 and 2 above. No setting
+raises the lease.
 
 ## 6. Dry-run on a disposable database and testnet
 
