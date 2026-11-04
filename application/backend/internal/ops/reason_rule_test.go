@@ -3,8 +3,10 @@ package ops
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -160,6 +162,36 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			_, err := FailConsumedPayout(ctx, db, FailConsumedPayoutRequest{WithdrawalID: id, Reason: reason,
 				ConsumerIsNotThisPayout: true, ConsoleAuditEventID: id, Operator: operator})
 			return err
+		},
+		// A point the database's clock has not reached is refused after the rule, so no recovery opens.
+		"recovery-begin": func(operator, reason string) error {
+			_, err := BeginRecovery(ctx, db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(24 * time.Hour),
+				Operator: operator, Reason: reason})
+			return err
+		},
+		"recovery-match-payout": func(operator, reason string) error {
+			_, err := MatchRecoveredPayout(ctx, db, MatchRecoveredPayoutRequest{WithdrawalID: id, TxHash: "0x01",
+				Operator: operator, Reason: reason})
+			return err
+		},
+		"recovery-record-outflow": func(operator, reason string) error {
+			_, err := RecordRecoveredOutflow(ctx, db, RecordRecoveredOutflowRequest{BlockchainID: id, TxHash: "0x01",
+				Operator: operator, Reason: reason})
+			return err
+		},
+		"recovery-index-floor": func(operator, reason string) error {
+			_, err := SetRecoveryIndexFloor(ctx, db, SetRecoveryIndexFloorRequest{BlockchainID: id, Index: 1,
+				Operator: operator, Reason: reason})
+			return err
+		},
+		"recovery-accept": func(operator, reason string) error {
+			_, _, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: operator, Reason: reason})
+			return err
+		},
+		// Its rule sits in the terminal's runner, its only way in.
+		"reanchor": func(operator, reason string) error {
+			return Run(ctx, db, nil, io.Discard, []string{"reanchor", "-chain", id.String(), "-anchor", "1",
+				"-archive", "https://archive.invalid", "-operator", operator, "-reason", reason})
 		},
 	}
 	refused := func(err error) bool { return err != nil && strings.Contains(err.Error(), "printable characters") }
