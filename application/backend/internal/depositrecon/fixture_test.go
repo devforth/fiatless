@@ -186,6 +186,18 @@ func (f *fixture) movementIn(
 	t *testing.T, db *gorm.DB, position int64, asset uuid.UUID, address, amount string, confirmed bool,
 ) uuid.UUID {
 	t.Helper()
+	txID, eventID := f.transactionIn(t, db, position, confirmed)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_effects (
+			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
+		) VALUES (?, ?, ?, 'fixture:0', 0, ?, ?, ?::numeric, ?, 'balance_delta')`,
+		uuid.New(), f.network, eventID, asset, strings.ToLower(address), amount, amount)
+	return txID
+}
+
+// A transaction in the block at position and its one event, with no effect yet.
+func (f *fixture) transactionIn(t *testing.T, db *gorm.DB, position int64, confirmed bool) (uuid.UUID, uuid.UUID) {
+	t.Helper()
 	f.movements++
 	hash := fmt.Sprintf("0x%062x%02d", position, f.movements)
 	txID, eventID := uuid.New(), uuid.New()
@@ -214,12 +226,7 @@ func (f *fixture) movementIn(
 		) SELECT ?, ?, id, position, block_hash, ?, ?, ?, 'recon_fixture_transfer', 'node', ?, ?, 1, now()
 		    FROM chain_blocks WHERE blockchain_id = ? AND position = ? AND status = 'canonical'`,
 		eventID, f.network, txID, "fixture:"+hash, hash, status, finality, f.network, position)
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_effects (
-			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
-		) VALUES (?, ?, ?, 'fixture:0', 0, ?, ?, ?::numeric, ?, 'balance_delta')`,
-		uuid.New(), f.network, eventID, asset, strings.ToLower(address), amount, amount)
-	return txID
+	return txID, eventID
 }
 
 // As the live scanner writes a movement it has not confirmed yet: the event canonical, the transaction detected.

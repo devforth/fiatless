@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
+	"fiatless/internal/depositrecon"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -101,15 +102,17 @@ func confirmWithin(t *testing.T, run func() (DrainResult, error), runs int, done
 
 // A payment split into thousands of transfers posts in one write that may outlast the 4 s EVM run by its lease, and the
 // deposit to another customer in the next block posts behind it. Of a token the address did not ask for, it posts
-// nothing and its incident holds the whole amount. Split among thousands of customers, it posts each transfer once.
+// nothing and its incident holds the whole amount. Split among thousands of customers, it posts each transfer once;
+// among 10,000 who did not ask for it, it is written in the run that reads it and raises each its own incident.
 func TestADustPaymentAndTheDepositBehindItPostInsideTheEVMRuns(t *testing.T) {
-	for _, to := range []string{"customer", "treasury", "unrequested", "customers"} {
+	for _, to := range []string{"customer", "treasury", "unrequested", "customers", "unrequested customers"} {
 		t.Run(to, func(t *testing.T) {
 			f := seedEVMCustomersOn(t, "97")
 			n := dustCount(9000)
 			target := f.customerA
 			var unrequested uuid.UUID
 			var dust chainevm.Observation
+			scannerRuns := 6
 			switch to {
 			case "treasury":
 				target = f.treasury
@@ -119,7 +122,12 @@ func TestADustPaymentAndTheDepositBehindItPostInsideTheEVMRuns(t *testing.T) {
 				target, unrequested = seedEtherOnlyCustomer(t, f)
 			case "customers":
 				n = dustCount(3000)
-				dust = dustTo(f, seedCustomers(t, f, "c6", n))
+				dust = dustTo(f, seedCustomers(t, f, "c6", n, f.native, f.token))
+			case "unrequested customers":
+				n, scannerRuns = dustCount(10000), 1
+				dust = dustTo(f, seedCustomers(t, f, "c7", n, f.native))
+				// Production's autovacuum keeps statistics on the customers; the payment itself is fresh.
+				mustExec(t, f.db, `ANALYZE`)
 			}
 			if dust.Logs == nil {
 				dust = dustPayment(f, target, n)
@@ -132,7 +140,7 @@ func TestADustPaymentAndTheDepositBehindItPostInsideTheEVMRuns(t *testing.T) {
 				started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
 			_, run := bscScanner(t, f, node)
 			node.move("a", 12)
-			runPast(t, f.db, f.blockchainID, chainevm.Stream, 12, 6, run, bscLeaseWait)
+			runPast(t, f.db, f.blockchainID, chainevm.Stream, 12, scannerRuns, run, bscLeaseWait)
 			node.carry(13, 15, deposit)
 			runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
 			if to == "treasury" {
@@ -158,6 +166,22 @@ func TestADustPaymentAndTheDepositBehindItPostInsideTheEVMRuns(t *testing.T) {
 				}
 				if held != 1 {
 					t.Fatalf("%d open incidents hold the %d unrequested transfers, want one holding them all", held, n)
+				}
+			}
+			if to == "unrequested customers" {
+				posted = 0
+				raised := unitIncidents(t, f.db, f.blockchainID, f.token)
+				if raised.Open != int64(n) || raised.Unit != int64(n) || raised.Closed != 0 {
+					t.Fatalf("incidents %+v, want %d open, each holding its 1 unit", raised, n)
+				}
+				// The raise pass counts as the confirmation did: nothing is stale, so nothing moves.
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if err := depositrecon.RaiseArrivals(ctx, runtimeConnection(t, f.db), f.blockchainID); err != nil {
+					t.Fatalf("the raise pass after the payment: %v", err)
+				}
+				if after := unitIncidents(t, f.db, f.blockchainID, f.token); after != raised {
+					t.Fatalf("the raise pass moved the incidents from %+v to %+v", raised, after)
 				}
 			}
 			if got := postedFor(t, f.db, f.blockchainID, dust.TxHash); got.Roots != posted || got.Effects != posted {
@@ -212,7 +236,7 @@ func TestAnHonestFullBlockConfirmsWellInsideTheEVMRuns(t *testing.T) {
 func TestATRC20MultiSendToACustomerPostsInsideTheTronConfirmationRuns(t *testing.T) {
 	f := seedTronUnrequested(t)
 	n := dustCount(40000)
-	hash := writeTronMultiSend(t, f, f.topics["t1"], n)
+	hash := writeTronMultiSend(t, f, slices.Repeat([]string{f.topics["t1"]}, n))
 	processor, err := NewProcessor(runtimeConnection(t, f.db), "tron-confirmation")
 	if err != nil {
 		t.Fatal(err)
@@ -493,4 +517,24 @@ func TestAnEffectNamedTwicePostsOnce(t *testing.T) {
 		t.Fatalf("an effect named twice: returned %d, %d postings, %v; want it posted and returned once",
 			len(posted), roots, err)
 	}
+}
+
+// The asset's incidents on the network: open, open at exactly 1 unit, closed, and when one last moved.
+type incidentTally struct {
+	Open, Unit, Closed int64
+	Moved              string
+}
+
+func unitIncidents(t *testing.T, db *gorm.DB, blockchainID, asset uuid.UUID) incidentTally {
+	t.Helper()
+	var tally incidentTally
+	if err := db.Raw(`
+		SELECT count(*) FILTER (WHERE status = 'open') AS open,
+		       count(*) FILTER (WHERE status = 'open' AND amount = 0.000001) AS unit,
+		       count(*) FILTER (WHERE status <> 'open') AS closed, max(last_seen_at)::text AS moved
+		  FROM unrequested_arrival_incidents WHERE blockchain_id = ? AND chain_asset_id = ?`, blockchainID, asset).
+		Scan(&tally).Error; err != nil {
+		t.Fatal(err)
+	}
+	return tally
 }

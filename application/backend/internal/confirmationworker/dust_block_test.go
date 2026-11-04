@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -265,8 +266,8 @@ func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
 	}
 }
 
-// n customer addresses, 0x<prefix>..01 on, each asking for ether and the token.
-func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int) []string {
+// n customer addresses, 0x<prefix>..01 on, each asking for the assets.
+func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ...uuid.UUID) []string {
 	t.Helper()
 	var meta uuid.UUID
 	if err := f.db.Raw(`SELECT id FROM wallet_meta WHERE blockchain_id = ?`, f.blockchainID).Row().Scan(&meta); err != nil {
@@ -288,11 +289,15 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int) []string 
 		SELECT made.id, ?, made.id, 'full-' || made.address, 'evm_hex', 'evm_hex', made.address, 'active', NULL, now(),
 		       'full-block-test'
 		  FROM made`, meta, "{"+strings.Join(customers, ",")+"}", f.blockchainID)
+	requested := make([]string, len(assets))
+	for index, asset := range assets {
+		requested[index] = asset.String()
+	}
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
 		SELECT deposit.id, deposit.blockchain_id, asset, 1
 		  FROM deposit_wallets AS deposit CROSS JOIN unnest(?::uuid[]) AS asset
-		 WHERE deposit.external_id LIKE 'full-%'`, "{"+f.native.String()+","+f.token.String()+"}")
+		 WHERE deposit.external_id LIKE 'full-%'`, "{"+strings.Join(requested, ",")+"}")
 	return customers
 }
 
@@ -300,7 +305,7 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int) []string 
 func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
 	t.Helper()
 	f := seedEVMCustomersOn(t, "97")
-	customers := seedCustomers(t, f, "c5", 600)
+	customers := seedCustomers(t, f, "c5", 600, f.native, f.token)
 	mustExec(t, f.db, `ANALYZE`)
 
 	var traffic []chainevm.Observation
@@ -327,14 +332,14 @@ func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
 func TestATRC20MultiSendToTheTronTreasuryCommitsInsideTheTronRun(t *testing.T) {
 	f := seedTronUnrequested(t)
 	_, treasuryTopic := tronAddress(t, 0x70)
-	writeTronMultiSend(t, f, treasuryTopic, dustCount(40000))
+	writeTronMultiSend(t, f, slices.Repeat([]string{treasuryTopic}, dustCount(40000)))
 }
 
-// One TRC-20 multi-send paying topic's address n times, written by the live scanner as Tron's runs make it; its hash.
-func writeTronMultiSend(t *testing.T, f tronUnrequested, topic string, n int) string {
+// One TRC-20 multi-send paying each topic's address 1 unit, written by the live scanner as Tron's runs make it; its hash.
+func writeTronMultiSend(t *testing.T, f tronUnrequested, topics []string) string {
 	t.Helper()
-	logs := make([]chaintron.LogObservation, 0, n)
-	for index := 0; index < n; index++ {
+	logs := make([]chaintron.LogObservation, 0, len(topics))
+	for index, topic := range topics {
 		logs = append(logs, chaintron.LogObservation{ContractAddress: f.contract, LogIndex: uint64(index),
 			Data: fmt.Sprintf("0x%064x", 1), Topics: []string{chaintron.TRC20TransferTopic, f.strangerTopic, topic}})
 	}

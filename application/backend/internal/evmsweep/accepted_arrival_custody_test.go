@@ -41,7 +41,7 @@ func TestAnAcceptCountsALinkedTopUpTheLedgerHasNotPostedYet(t *testing.T) {
 	var err error
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := runtime.Transaction(func(tx *gorm.DB) error {
-			return depositrecon.FollowArrivals(tx, f.depositID, f.nativeAsset)
+			return depositrecon.FollowArrivals(tx, depositrecon.Pair{DepositWalletID: f.depositID, ChainAssetID: f.nativeAsset})
 		}); err != nil {
 			t.Fatalf("raise the arrival: %v", err)
 		}

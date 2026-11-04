@@ -42,7 +42,7 @@ func TestAnAcceptedArrivalIsSweptFromTheNextSession(t *testing.T) {
 	var incident uuid.UUID
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := runtime.Transaction(func(tx *gorm.DB) error {
-			return depositrecon.FollowArrivals(tx, depositID, f.tokenAsset)
+			return depositrecon.FollowArrivals(tx, depositrecon.Pair{DepositWalletID: depositID, ChainAssetID: f.tokenAsset})
 		}); err != nil {
 			t.Fatalf("raise the arrival: %v", err)
 		}

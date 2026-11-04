@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"fiatless/internal/ledger"
+	"fiatless/internal/sqlfrag"
 	"fiatless/internal/tasks"
 	"fiatless/pkg/httpclient"
 
@@ -269,9 +271,15 @@ func LockWallet(tx *gorm.DB, depositWalletID uuid.UUID) error {
 
 // LockArrivals serialises a wallet's unrequested-arrival incidents between the worker, the pass and the door.
 func LockArrivals(tx *gorm.DB, depositWalletID uuid.UUID) error {
-	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:unrequested_arrival:' || ?::text, 0))`,
-		depositWalletID).Error; err != nil {
-		return fmt.Errorf("take the deposit wallet's unrequested arrival lock: %w", err)
+	return lockArrivals(tx, "{"+depositWalletID.String()+"}")
+}
+
+// Each wallet's LockArrivals, in one order for every caller.
+func lockArrivals(tx *gorm.DB, depositWalletIDs string) error {
+	if err := tx.Exec(`
+		SELECT pg_advisory_xact_lock(hashtextextended('fiatless:unrequested_arrival:' || wallet.id::text, 0))
+		  FROM (SELECT DISTINCT unnest(?::uuid[]) AS id ORDER BY 1) AS wallet`, depositWalletIDs).Error; err != nil {
+		return fmt.Errorf("take the deposit wallets' unrequested arrival locks: %w", err)
 	}
 	return nil
 }
@@ -286,13 +294,58 @@ const ArrivalCounts = `
 	  FROM unrequested_arrivals AS arrival
 	 WHERE arrival.deposit_wallet_id = incident.deposit_wallet_id AND arrival.chain_asset_id = incident.chain_asset_id`
 
-// The pair's open incident holds what is undecided there and resolves once nothing is, as when a reorg took it.
-const followArrivalsSQL = `
-	WITH incident AS (SELECT deposit.id AS deposit_wallet_id, ?::uuid AS chain_asset_id, deposit.blockchain_id
-	                    FROM deposit_wallets AS deposit WHERE deposit.id = ?),
-	counted AS (
-	    SELECT incident.*, counts.arrived - counts.dismissed AS undecided
-	      FROM incident CROSS JOIN LATERAL (` + ArrivalCounts + `) AS counts
+// An active deposit wallet as unrequested_arrivals matches it: its id, network and address as effects store it.
+const arrivalHolder = `deposit.id AS deposit_wallet_id, deposit.blockchain_id,
+	           CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
+	      FROM deposit_wallets AS deposit
+	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id`
+
+// unrequested_arrivals' rows at CTE holder (credit, arrival), its own-spend test asked once per payment and asset
+// (unrequested). Materialized steps reach a fresh payment's events by key, whatever the statistics expect.
+func arrivalsAtHolders(sameAsset string) string {
+	return `credit AS MATERIALIZED (
+	    SELECT holder.deposit_wallet_id, effect.id, effect.event_id, effect.blockchain_id, effect.chain_asset_id,
+	           effect.amount
+	      FROM holder
+	      JOIN chain_effects AS effect
+	        ON effect.blockchain_id = holder.blockchain_id AND effect.address = holder.stored` + sameAsset + `
+	     WHERE effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
+	), arrival AS MATERIALIZED (
+	    SELECT credit.deposit_wallet_id, credit.chain_asset_id, payment.id AS chain_transaction_id,
+	           credit.id AS chain_effect_id, credit.amount
+	      FROM credit
+	      JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
+	      JOIN chain_transactions AS payment
+	        ON payment.id = event.chain_transaction_id AND payment.blockchain_id = event.blockchain_id
+	     WHERE event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	       AND payment.state = 'confirmed'
+	), unrequested AS MATERIALIZED (
+	    SELECT paid.chain_asset_id, paid.chain_transaction_id
+	      FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM arrival) AS paid
+	      JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
+	     WHERE NOT ` + sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id") + `
+	)`
+}
+
+// Each pair's open incident holds what is undecided there and resolves once nothing is, as when a reorg took it.
+var followArrivalsSQL = `
+	WITH pair AS MATERIALIZED (
+	    SELECT DISTINCT deposit.id AS deposit_wallet_id, wanted.chain_asset_id, deposit.blockchain_id
+	      FROM unnest(?::uuid[], ?::uuid[]) AS wanted (deposit_wallet_id, chain_asset_id)
+	      JOIN deposit_wallets AS deposit ON deposit.id = wanted.deposit_wallet_id
+	), holder AS MATERIALIZED (
+	    SELECT pair.chain_asset_id, ` + arrivalHolder + `
+	      JOIN pair ON pair.deposit_wallet_id = deposit.id
+	     WHERE deposit.status = 'active'
+	), ` + arrivalsAtHolders(" AND effect.chain_asset_id = holder.chain_asset_id") + `, counted AS (
+	    SELECT pair.deposit_wallet_id, pair.chain_asset_id, pair.blockchain_id,
+	           COALESCE(sum(arrival.amount), 0) - COALESCE(sum(arrival.amount) FILTER (WHERE EXISTS (
+	               SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+	                WHERE dismissal.chain_effect_id = arrival.chain_effect_id)), 0) AS undecided
+	      FROM pair
+	      LEFT JOIN (arrival JOIN unrequested USING (chain_asset_id, chain_transaction_id))
+	        ON arrival.deposit_wallet_id = pair.deposit_wallet_id AND arrival.chain_asset_id = pair.chain_asset_id
+	     GROUP BY pair.deposit_wallet_id, pair.chain_asset_id, pair.blockchain_id
 	), resolved AS (
 	    UPDATE unrequested_arrival_incidents AS incumbent
 	       SET status = 'resolved', closed_at = clock_timestamp()
@@ -305,24 +358,36 @@ const followArrivalsSQL = `
 	ON CONFLICT (deposit_wallet_id, chain_asset_id) WHERE status = 'open' DO UPDATE
 	   SET amount = EXCLUDED.amount, last_seen_at = clock_timestamp()`
 
-// FollowArrivals raises, follows or resolves one wallet's incident for an asset, counted under the wallet's lock.
-func FollowArrivals(tx *gorm.DB, depositWalletID, chainAssetID uuid.UUID) error {
-	if err := LockArrivals(tx, depositWalletID); err != nil {
+// FollowArrivals raises, follows or resolves each pair's incident, counted under its wallet's lock as
+// unrequested_arrivals and ArrivalCounts count it, in one statement for all of them.
+func FollowArrivals(tx *gorm.DB, pairs ...Pair) error {
+	if len(pairs) == 0 {
+		return nil
+	}
+	wallets, assets := make([]string, len(pairs)), make([]string, len(pairs))
+	for index, pair := range pairs {
+		wallets[index], assets[index] = pair.DepositWalletID.String(), pair.ChainAssetID.String()
+	}
+	walletArray := "{" + strings.Join(wallets, ",") + "}"
+	if err := lockArrivals(tx, walletArray); err != nil {
 		return err
 	}
-	if err := tx.Exec(followArrivalsSQL, chainAssetID, depositWalletID).Error; err != nil {
-		return fmt.Errorf("follow the unrequested arrival of wallet %s: %w", depositWalletID, err)
+	if err := tx.Exec(followArrivalsSQL, walletArray, "{"+strings.Join(assets, ",")+"}").Error; err != nil {
+		return fmt.Errorf("follow the unrequested arrivals of %d wallets and assets (wallet %s first): %w",
+			len(pairs), pairs[0].DepositWalletID, err)
 	}
 	return nil
 }
 
 // Wallets and assets whose open incident is missing (active assets only) or counts something else.
-const staleArrivalsSQL = `
-	WITH undecided AS (
+var staleArrivalsSQL = `
+	WITH holder AS MATERIALIZED (
+	    SELECT ` + arrivalHolder + `
+	     WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
+	), ` + arrivalsAtHolders("") + `, undecided AS (
 	    SELECT arrival.deposit_wallet_id, arrival.chain_asset_id, sum(arrival.amount) AS amount
-	      FROM unrequested_arrivals AS arrival
-	     WHERE arrival.blockchain_id = ?
-	       AND NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+	      FROM arrival JOIN unrequested USING (chain_asset_id, chain_transaction_id)
+	     WHERE NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
 	                        WHERE dismissal.chain_effect_id = arrival.chain_effect_id)
 	     GROUP BY arrival.deposit_wallet_id, arrival.chain_asset_id
 	), incumbent AS (
@@ -337,10 +402,13 @@ const staleArrivalsSQL = `
 	            ELSE undecided.amount IS DISTINCT FROM incumbent.amount END
 	 ORDER BY deposit_wallet_id, chain_asset_id`
 
+// Pairs a raise follows in one transaction, so a payment to thousands of addresses holds a bounded set of locks.
+const raiseChunk = 1000
+
 // RaiseArrivals opens every missing incident on the network and follows every stale one, whatever changed them.
 // Limit: each cycle scans every unattributed credit at the network's deposit addresses, which gas top-ups grow.
 func RaiseArrivals(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
-	var pairs []pair
+	var pairs []Pair
 	if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// JIT would compile this plan for longer than it runs.
 		if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
@@ -351,9 +419,12 @@ func RaiseArrivals(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error 
 		return fmt.Errorf("list the unrequested arrivals to raise: %w", err)
 	}
 	var failed []error
-	for _, p := range pairs {
+	for chunk := range slices.Chunk(pairs, raiseChunk) {
 		if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			return FollowArrivals(tx, p.DepositWalletID, p.ChainAssetID)
+			if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
+				return err
+			}
+			return FollowArrivals(tx, chunk...)
 		}); err != nil {
 			failed = append(failed, err)
 		}
@@ -361,14 +432,15 @@ func RaiseArrivals(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error 
 	return errors.Join(failed...)
 }
 
-type pair struct {
+// A deposit wallet and an asset.
+type Pair struct {
 	DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
 	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
 }
 
 // One pair failing compares every other. A pair the scanner has not reached costs nothing while it waits.
 func compare(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
-	var pairs []pair
+	var pairs []Pair
 	if err := db.WithContext(ctx).Raw(`
 		SELECT deposit_wallet_id, chain_asset_id FROM deposit_balance_readings
 		 WHERE blockchain_id = ? AND compared_at IS NULL AND earlier_balance IS NOT NULL
@@ -523,7 +595,7 @@ type pairState struct {
 	Counted   string  `gorm:"column:counted"`
 }
 
-func comparePair(tx *gorm.DB, p pair) error {
+func comparePair(tx *gorm.DB, p Pair) error {
 	if err := LockWallet(tx, p.DepositWalletID); err != nil {
 		return err
 	}
@@ -574,7 +646,7 @@ func comparePair(tx *gorm.DB, p pair) error {
 
 // Agreement resolves the open incident; a difference opens one of its kind or follows it, and a change of side
 // resolves the other kind first.
-func raise(tx *gorm.DB, p pair, position int64, blockHash *string, chain, counted ledger.ExactAmount) error {
+func raise(tx *gorm.DB, p Pair, position int64, blockHash *string, chain, counted ledger.ExactAmount) error {
 	delta, err := chain.Sub(counted)
 	if err != nil {
 		return err
