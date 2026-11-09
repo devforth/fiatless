@@ -269,9 +269,13 @@ func LockWallet(tx *gorm.DB, depositWalletID uuid.UUID) error {
 	return nil
 }
 
-// LockArrivals serialises a wallet's unrequested-arrival incidents between the worker, the pass and the door.
-func LockArrivals(tx *gorm.DB, depositWalletID uuid.UUID) error {
-	return lockArrivals(tx, "{"+depositWalletID.String()+"}")
+// LockArrivals serialises wallets' unrequested-arrival incidents between the worker, the pass and the doors.
+func LockArrivals(tx *gorm.DB, depositWalletIDs ...uuid.UUID) error {
+	ids := make([]string, len(depositWalletIDs))
+	for index, id := range depositWalletIDs {
+		ids[index] = id.String()
+	}
+	return lockArrivals(tx, "{"+strings.Join(ids, ",")+"}")
 }
 
 // Each wallet's LockArrivals, in one order for every caller. Past raiseChunk advisory locks in one transaction, the
@@ -313,14 +317,14 @@ const ArrivalCounts = `
 	 WHERE arrival.deposit_wallet_id = incident.deposit_wallet_id AND arrival.chain_asset_id = incident.chain_asset_id`
 
 // An active deposit wallet as unrequested_arrivals matches it: its id, network and address as effects store it.
-const arrivalHolder = `deposit.id AS deposit_wallet_id, deposit.blockchain_id,
+const ArrivalHolder = `deposit.id AS deposit_wallet_id, deposit.blockchain_id,
 	           CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
 	      FROM deposit_wallets AS deposit
 	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id`
 
 // unrequested_arrivals' rows at CTE holder (credit, arrival), its own-spend test asked once per payment and asset
 // (unrequested). Materialized steps reach a fresh payment's events by key, whatever the statistics expect.
-func arrivalsAtHolders(sameAsset string) string {
+func ArrivalsAtHolders(sameAsset string) string {
 	return `credit AS MATERIALIZED (
 	    SELECT holder.deposit_wallet_id, effect.id, effect.event_id, effect.blockchain_id, effect.chain_asset_id,
 	           effect.amount
@@ -352,10 +356,10 @@ var followArrivalsSQL = `
 	      FROM unnest(?::uuid[], ?::uuid[]) AS wanted (deposit_wallet_id, chain_asset_id)
 	      JOIN deposit_wallets AS deposit ON deposit.id = wanted.deposit_wallet_id
 	), holder AS MATERIALIZED (
-	    SELECT pair.chain_asset_id, ` + arrivalHolder + `
+	    SELECT pair.chain_asset_id, ` + ArrivalHolder + `
 	      JOIN pair ON pair.deposit_wallet_id = deposit.id
 	     WHERE deposit.status = 'active'
-	), ` + arrivalsAtHolders(" AND effect.chain_asset_id = holder.chain_asset_id") + `, counted AS (
+	), ` + ArrivalsAtHolders(" AND effect.chain_asset_id = holder.chain_asset_id") + `, counted AS (
 	    SELECT pair.deposit_wallet_id, pair.chain_asset_id, pair.blockchain_id,
 	           COALESCE(sum(arrival.amount), 0) - COALESCE(sum(arrival.amount) FILTER (WHERE EXISTS (
 	               SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
@@ -400,9 +404,9 @@ func FollowArrivals(tx *gorm.DB, pairs ...Pair) error {
 // Wallets and assets whose open incident is missing (active assets only) or counts something else.
 var staleArrivalsSQL = `
 	WITH holder AS MATERIALIZED (
-	    SELECT ` + arrivalHolder + `
+	    SELECT ` + ArrivalHolder + `
 	     WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
-	), ` + arrivalsAtHolders("") + `, undecided AS (
+	), ` + ArrivalsAtHolders("") + `, undecided AS (
 	    SELECT arrival.deposit_wallet_id, arrival.chain_asset_id, sum(arrival.amount) AS amount
 	      FROM arrival JOIN unrequested USING (chain_asset_id, chain_transaction_id)
 	     WHERE NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal

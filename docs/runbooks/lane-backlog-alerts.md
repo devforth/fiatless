@@ -2453,12 +2453,22 @@ review with Accept and Dismiss to a role holding
 `custom:unrequested_arrivals.decide`; no seeded role but `security_admin` holds
 it. The audit row is `unrequested_arrival.payment_accepted` or
 `.payment_dismissed` on the transaction, and every incident it decided points
-at it. Accepting takes two PostgreSQL locks per address and dismissing one; a
-call that needs more than the lock table holds is refused with
-`arrivals_exceed_lock_table`, naming the count. The lock table holds about
+at it. Accepting takes one PostgreSQL lock for the asset and one per address,
+dismissing one per address; past 1,000 addresses either call locks the
+incidents table instead, as a confirmation does, and every network's
+confirmations wait for it to commit. The lock table holds about
 `max_locks_per_transaction` times `max_connections` locks, shared by every
-session: raise `max_locks_per_transaction` (it takes a PostgreSQL restart) and
-decide again, or decide each incident with `resolve-arrival`.
+session; a call that finds it full is refused with
+`arrivals_exceed_lock_table` and changes nothing. Find who holds the locks and
+raise `max_locks_per_transaction` (it takes a PostgreSQL restart) as runbook
+5A's
+[A lane failing with out of shared memory](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory)
+shows, then decide again, or decide each incident with `resolve-arrival`.
+Run `ANALYZE;` before reviewing a payment to thousands of addresses:
+statistics older than the payment make both calls compare every address it
+paid with every incident's. On a test database (2026-11-09), a payment to
+16,000 addresses took 22 s to review and 35 s to dismiss that way, and the
+dismissal held the incidents table meanwhile; after `ANALYZE;`, 0.4 and 1.2 s.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each

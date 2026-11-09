@@ -10,7 +10,6 @@ import (
 
 	"fiatless/internal/depositrecon"
 	"fiatless/internal/ledger"
-	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,7 +18,7 @@ import (
 
 const (
 	paymentArrivalsConsoleAction = "admin_console.unrequested_arrivals.decide"
-	// Why the payment door refused: one decision of every incident needs more locks than the database holds.
+	// Why the payment door refused: the database's lock table, which every session shares, was full.
 	ArrivalsExceedLockTable = "arrivals_exceed_lock_table"
 )
 
@@ -142,7 +141,7 @@ func ResolvePaymentArrivals(
 		TransactionID: request.TransactionID, ChainAssetID: request.ChainAssetID,
 		ConsoleAuditEventID: request.ConsoleAuditEventID,
 	}
-	decided, locks := false, 0
+	decided := false
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		person := operator
 		if request.ConsoleAuditEventID != uuid.Nil {
@@ -164,9 +163,7 @@ func ResolvePaymentArrivals(
 			wallets[index] = incident.DepositWalletID
 		}
 		// resolve-arrival's locks at every address, in its order; the wallets' in id order, as the worker takes them.
-		locks = len(wallets)
 		if request.Outcome == ArrivalAccept {
-			locks *= 2
 			if err := tx.Exec(`
 				SELECT pg_advisory_xact_lock(naming.key)
 				  FROM (SELECT DISTINCT unrequested_arrival_naming_key(wanted.id, ?::uuid) AS key
@@ -193,11 +190,9 @@ func ResolvePaymentArrivals(
 				return fmt.Errorf("hold the transactions that paid the addresses: %w", err)
 			}
 		}
-		// shortcut: one lock call per wallet; at merge, MANYADDR's batch lock takes them in one statement.
-		for _, wallet := range wallets {
-			if err := depositrecon.LockArrivals(tx, wallet); err != nil {
-				return err
-			}
+		// One statement for every wallet; past 1,000 keys it locks the incidents table instead, as a follow does.
+		if err := depositrecon.LockArrivals(tx, wallets...); err != nil {
+			return err
 		}
 		// Read again under the locks: a set that changed meanwhile is refused below, on what the decision covers.
 		_, incidents, err = paymentArrivals(tx, request.TransactionID, request.ChainAssetID)
@@ -296,9 +291,9 @@ func ResolvePaymentArrivals(
 	var databaseError *pgconn.PgError
 	if errors.As(err, &databaseError) && databaseError.Code == "53200" {
 		return ResolvedPaymentArrivals{}, false, &UnrequestedArrivalRefusal{Code: ArrivalsExceedLockTable,
-			Message: fmt.Sprintf("deciding these incidents at once takes %d locks, more than the database's lock "+
-				"table holds: raise max_locks_per_transaction (the UnrequestedArrivalsOpen runbook), or decide each "+
-				"with resolve-arrival; nothing changed", locks)}
+			Message: fmt.Sprintf("deciding these %d incidents ran out of the database's lock table, which every "+
+				"session shares: find who holds the locks and raise max_locks_per_transaction (runbook 5A, out of "+
+				"shared memory), or decide each with resolve-arrival; nothing changed", request.ExpectedIncidents)}
 	}
 	if err != nil {
 		return ResolvedPaymentArrivals{}, false, err
@@ -435,42 +430,17 @@ const paymentCandidatesSQL = `
 	 ORDER BY incident.deposit_wallet_id`
 
 // unrequested_arrivals' rows of one asset at the wallets, with whether a dismissal covers each: the view's rule, its
-// own-spend test asked once per payment, not once per row. Binds the wallets and the asset.
-// shortcut: the shape of MANYADDR's depositrecon.arrivalsAtHolders; at merge, build this on those fragments.
+// own-spend test asked once per payment, not once per row, as the worker's follow counts. Binds the wallets and the
+// asset.
 var heldArrivalsSQL = `
 	WITH holder AS MATERIALIZED (
-	    SELECT deposit.id AS deposit_wallet_id, deposit.blockchain_id,
-	           CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
-	      FROM deposit_wallets AS deposit
-	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
+	    SELECT ` + depositrecon.ArrivalHolder + `
 	     WHERE deposit.id = ANY (?::uuid[]) AND deposit.status = 'active'
-	), credit AS MATERIALIZED (
-	    SELECT holder.deposit_wallet_id, effect.id, effect.event_id, effect.blockchain_id, effect.chain_asset_id,
-	           effect.amount
-	      FROM holder
-	      JOIN chain_effects AS effect
-	        ON effect.blockchain_id = holder.blockchain_id AND effect.address = holder.stored
-	       AND effect.chain_asset_id = ?
-	     WHERE effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
-	), arrival AS MATERIALIZED (
-	    SELECT credit.deposit_wallet_id, credit.chain_asset_id, payment.id AS chain_transaction_id,
-	           credit.id AS chain_effect_id, credit.amount
-	      FROM credit
-	      JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
-	      JOIN chain_transactions AS payment
-	        ON payment.id = event.chain_transaction_id AND payment.blockchain_id = event.blockchain_id
-	     WHERE event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-	       AND payment.state = 'confirmed'
-	), unrequested AS MATERIALIZED (
-	    SELECT paid.chain_transaction_id
-	      FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM arrival) AS paid
-	      JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
-	     WHERE NOT ` + sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id") + `
-	)
+	), ` + depositrecon.ArrivalsAtHolders(" AND effect.chain_asset_id = ?") + `
 	SELECT arrival.deposit_wallet_id, arrival.chain_transaction_id, arrival.chain_effect_id, arrival.amount,
 	       EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
 	                WHERE dismissal.chain_effect_id = arrival.chain_effect_id) AS dismissed
-	  FROM arrival JOIN unrequested USING (chain_transaction_id)
+	  FROM arrival JOIN unrequested USING (chain_asset_id, chain_transaction_id)
 	 ORDER BY arrival.deposit_wallet_id, arrival.chain_effect_id`
 
 // resolve-arrival's refusal of an asset whose deposits are off, when any of the addresses did not request it.

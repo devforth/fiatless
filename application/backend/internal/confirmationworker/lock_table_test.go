@@ -18,6 +18,7 @@ import (
 	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -140,12 +141,12 @@ func TestAWriteToCustomersNoAnalyzeHasSeenReadsAFewRowsEach(t *testing.T) {
 	}
 }
 
-// A TRC-20 multi-send to 16,000 customers: more naming keys and wallet keys than PostgreSQL's lock table holds for one
-// transaction at its defaults (about 14,900 at max_locks_per_transaction 64 and max_connections 100). It is written
-// inside a Tron run, its confirmation raises each customer an incident, and a reorg resolves them all, never a halt.
-func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReorged(t *testing.T) {
-	f := seedTronUnrequested(t)
-	n := dustCount(16000)
+// A TRC-20 multi-send of 1 unit to each of n new customers, written by the live Tron scanner in its runs and
+// confirmed, each customer raised an incident. Returns the node, the scanner's run and the payment's hash.
+func (f tronUnrequested) multiSendConfirmed(
+	t *testing.T, n int,
+) (*forkingNode[chaintron.Observation], func() (scan.DrainResult, error), string) {
+	t.Helper()
 	topics := seedTronCustomers(t, f, n)
 	contract, hash := f.contract, fmt.Sprintf("%064x", 0xd057)
 	payment := f.multiSend(topics)
@@ -197,10 +198,50 @@ func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReor
 	if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != int64(n) || raised.Unit != int64(n) {
 		t.Fatalf("incidents %+v, want %d open, each holding its 1 unit", raised, n)
 	}
+	return node, run, hash
+}
+
+// A TRC-20 multi-send to 16,000 customers: more naming keys and wallet keys than PostgreSQL's lock table holds for one
+// transaction at its defaults (about 14,900 at max_locks_per_transaction 64 and max_connections 100). It is written
+// inside a Tron run, its confirmation raises each customer an incident, and a reorg resolves them all, never a halt.
+func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReorged(t *testing.T) {
+	f := seedTronUnrequested(t)
+	n := dustCount(16000)
+	node, run, _ := f.multiSendConfirmed(t, n)
 	node.move("b", 16)
 	runPast(t, f.db, f.blockchainID, chaintron.Stream, 15, 2, run, 0)
 	if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != 0 || raised.Closed != int64(n) {
 		t.Fatalf("after the reorg, incidents %+v, want all %d resolved", raised, n)
+	}
+}
+
+// The payment door deciding one payment to 16,000 customers at once: past 1,000 wallet keys it locks the incidents
+// table as a follow does, so it fits PostgreSQL's default lock table where a key per wallet ran it out (53200).
+func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *testing.T) {
+	f := seedTronUnrequested(t)
+	n := dustCount(16000)
+	_, _, hash := f.multiSendConfirmed(t, n)
+	var payment uuid.UUID
+	if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`, f.blockchainID,
+		hash).Row().Scan(&payment); err != nil {
+		t.Fatalf("find the payment: %v", err)
+	}
+	door := runtimeConnection(t, f.db)
+	reviewed, err := ops.ReviewPaymentArrivals(context.Background(), door, payment)
+	if err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n {
+		t.Fatalf("review = %+v, %v; want one asset holding %d incidents", reviewed, err, n)
+	}
+	started := time.Now()
+	resolved, decided, err := ops.ResolvePaymentArrivals(context.Background(), door, ops.ResolvePaymentArrivalsRequest{
+		TransactionID: payment, ChainAssetID: f.token, Outcome: ops.ArrivalDismiss,
+		ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
+		Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
+	if err != nil || !decided || resolved.Incidents != n {
+		t.Fatalf("one dismissal of %d incidents = %+v, %v, %v", n, resolved, decided, err)
+	}
+	t.Logf("%d incidents dismissed in one call in %s", n, time.Since(started))
+	if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != 0 || raised.Closed != int64(n) {
+		t.Fatalf("incidents %+v, want all %d closed", raised, n)
 	}
 }
 
