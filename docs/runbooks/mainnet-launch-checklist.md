@@ -524,7 +524,10 @@ and new addresses until an operator has matched every such transfer and set
 every network's index floor
 ([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore)),
 so the older the dump, the more of that work, and the addresses issued after it
-stay unwatched until re-created by hand. Before the pilot, run the database as a
+stay unwatched until re-created by hand. Declare every restore with
+`recovery-begin` before the api starts: a disk or volume snapshot, a storage
+clone or a copy of the data directory keeps the cluster's identity and holds
+nothing by itself. Before the pilot, run the database as a
 managed service with point-in-time recovery, or with pgBackRest, WAL-G or
 Barman archiving its WAL; a scheduled dump is only an archive copy beside it.
 Recreate the roles with `bootstrap-db-roles.sh` when you restore a dump, and
