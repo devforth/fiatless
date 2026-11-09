@@ -198,8 +198,8 @@ Only the stream is wrong, `112` and dirty: set it back to `111` as
 [A refused rollback](#a-refused-rollback) shows (`force 111`) and run the job
 again.
 
-Upgrading from a release before migration 115
-(`115_a_coinbase_coin_waits_until_it_matures`) in a rolling update, an old
+Upgrading from a release before migration 116
+(`116_a_coinbase_coin_waits_until_it_matures`) in a rolling update, an old
 `api` replica still running after the migration records every Bitcoin coin it
 ingests as not paid by a coinbase. A consolidation or payout may then try such
 a coin before the node spends it, and the node refuses that send until the coin

@@ -79,15 +79,15 @@ func TestACoinbaseCoinIsReservedOnlyOnceItIsAHundredBlocksDeep(t *testing.T) {
 	})
 }
 
-// Coins ingested before migration 115 are marked by its backfill from their creator, as the ingester marks new ones.
+// Coins ingested before migration 116 are marked by its backfill from their creator, as the ingester marks new ones.
 func TestTheMigrationMarksTheCoinsAlreadyHeldFromTheirCreator(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "115_a_coinbase_coin_waits_until_it_matures.up.sql"))
+	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "116_a_coinbase_coin_waits_until_it_matures.up.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	backfill := regexp.MustCompile(`(?s)UPDATE public\.bitcoin_utxos AS coin.*?;`).Find(body)
 	if backfill == nil {
-		t.Fatal("migration 115 carries no backfill of bitcoin_utxos.coinbase")
+		t.Fatal("migration 116 carries no backfill of bitcoin_utxos.coinbase")
 	}
 	f := newIngestFixture(t)
 	f.transaction(t, "cb", "coinbase", map[string]string{"out:0": ownedAddress + "|0.006"})
