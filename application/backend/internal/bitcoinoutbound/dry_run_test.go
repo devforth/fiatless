@@ -127,18 +127,11 @@ func TestTheNodesDryRunDecidesEveryBitcoinPayoutBeforeItIsSigned(t *testing.T) {
 	}
 }
 
-// The scanner at next, at its node's head.
-func (f *outboundFixture) scannerAt(t *testing.T, next int) {
-	t.Helper()
-	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = ?, observed_position = ? WHERE blockchain_id = ?`,
-		next, next-1, f.blockchainID)
-}
-
 // A coin the node calls missing waits six blocks from its first such answer, however old; then it is gone.
 func TestABitcoinCoinTheNodeStillCallsMissingSixBlocksAfterItFirstDidIsGone(t *testing.T) {
 	const refused = "failed/1/" + treasurycustody.NodeRefusesTransfer + "/" + treasurycustody.NodeRefusesTransfer + "/0/0/0"
 	const waits = "queued/0/-/rpc_estimate_failed/0/0/0"
-	for blocks, want := range map[int]string{5: waits, 6: refused} {
+	for blocks, want := range map[int64]string{5: waits, 6: refused} {
 		t.Run(fmt.Sprintf("%d blocks after", blocks), func(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
@@ -168,7 +161,7 @@ func TestABitcoinCoinTheNodeStillCallsMissingSixBlocksAfterItFirstDidIsGone(t *t
 func TestAnOldMissingAnswerStartsTheWaitAgain(t *testing.T) {
 	const refused = "failed/1/" + treasurycustody.NodeRefusesTransfer + "/" + treasurycustody.NodeRefusesTransfer + "/0/0/0"
 	const waits = "queued/0/-/rpc_estimate_failed/0/0/0"
-	for age, want := range map[int]string{11: refused, 12: waits} {
+	for age, want := range map[int64]string{11: refused, 12: waits} {
 		t.Run(fmt.Sprintf("%d blocks old", age), func(t *testing.T) {
 			f := newOutboundFixture(t)
 			coin := f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)

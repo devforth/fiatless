@@ -54,6 +54,7 @@ func (n *maturityNode) TestMempoolAccept(_ context.Context, raw []byte) (string,
 	return "", nil
 }
 
+// The scanner at next, at its node's head.
 func (f *outboundFixture) scannerAt(t *testing.T, next int64) {
 	t.Helper()
 	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = ?, observed_position = ? WHERE blockchain_id = ?`,
