@@ -13,7 +13,7 @@ Payouts draw on one balance per asset, shared by the whole install. Read it with
 | `available` | `confirmed` minus `held`, less the treasury's reserve on native XRP and SOL, or `"0"` while `spendable` is `false` |
 | `spendable` | `false` while payouts cannot draw on it, such as before the first payment confirms, or while a reorg undoes a payout |
 
-`available` counts payments not yet swept into the treasury.
+`available` counts payments not yet swept into the treasury. On native XRP it also leaves out the base reserve that each deposit address paid in XRP keeps, since no sweep can move it.
 
 ## Send a payout
 
@@ -61,7 +61,7 @@ While a payout is `queued`, `getWithdrawal` names what holds it in `waiting_reas
 | `treasury_underfunded` | Your balance covers the payout, but the treasury cannot fund it yet. | The treasury can fund it. |
 | `treasury_busy` | On EVM the treasury sends one transaction at a time, and an earlier payout or a sweep's gas top-up is in flight. | That transaction confirms. |
 | `treasury_nonce_drift` | On EVM the treasury sent a transaction this gateway did not sign, or the network's node reports the treasury's transactions out of date. | That transaction is final, up to about 26 minutes on Ethereum, or the node reports them correctly again. |
-| `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or on EVM the network fee is above the gateway's ceiling. | The network is usable again. |
+| `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or the network fee is above the gateway's ceiling on EVM, or above the fee it pays on XRPL. | The network is usable again. |
 | `reorg_in_progress` | A reorg is being resolved on the network, and `spendable` is `false`. | The reorg is resolved. |
 | `set_aside` | The payout failed the same way several times and waits for an operator. | The operator returns it to the line, or fails it with `failed_by_operator`. |
 | `retry_scheduled` | An attempt ended without paying. | The next attempt starts, shortly. When no attempt is left, the payout ends with `withdrawal.attempts_exhausted`. |

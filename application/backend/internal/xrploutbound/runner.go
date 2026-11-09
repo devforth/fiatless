@@ -8,6 +8,7 @@ import (
 	"fiatless/internal/treasurycustody"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,6 +39,8 @@ type Worker struct {
 	node   Node
 	signer Signer
 	config WorkerConfig
+	// Logged once per wait, not once per cycle.
+	waitingOnFeeFloor atomic.Bool
 }
 
 var ErrInvalidWorker = errors.New("invalid XRPL outbound worker")
@@ -69,7 +72,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 	// Before the claim, so the gate reads this cycle's balances; signing reuses them.
-	account, err := observeReserve(ctx, w.store, w.node, w.signer.Address(), w.config.NetworkIDs)
+	account, reserve, err := observeReserve(ctx, w.store, w.node, w.signer.Address(), w.config.NetworkIDs)
 	// Never funded, it holds nothing: a payout waits for funds, unless the ledger cannot cover it anyway.
 	unfunded := errors.Is(err, ErrAccountNotFound)
 	if err != nil && !unfunded {
@@ -86,7 +89,29 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		// One currency's line or issuer that cannot be read holds back no other payout.
 		unread = w.observeTreasuryLines(ctx, read)
 	}
+	// Under it a payment is queued or refused, and each window it misses would spend an attempt.
+	if reserve.FeeFloorDrops > uint64(w.config.FeeDrops) {
+		return errors.Join(unread, w.waitOutFeeFloor(ctx, reserve.FeeFloorDrops))
+	}
+	if w.waitingOnFeeFloor.Swap(false) {
+		applog.L().Info("the XRPL node's fee floor is back under XRPL_OUTBOUND_FEE_DROPS: payouts go out",
+			"network_ids", w.config.NetworkIDs)
+	}
 	return errors.Join(unread, w.processFundable(ctx, account, unfunded))
+}
+
+// Unclaimed, so no attempt is spent; each due payout names why it waits.
+func (w *Worker) waitOutFeeFloor(ctx context.Context, floor uint64) error {
+	if err := w.store.markFeeFloor(ctx, w.config.NetworkIDs); err != nil {
+		return err
+	}
+	if !w.waitingOnFeeFloor.Swap(true) {
+		applog.L().Warn("the XRPL node's fee floor is above XRPL_OUTBOUND_FEE_DROPS: payouts wait, unclaimed and "+
+			"uncharged", "network_ids", w.config.NetworkIDs, "fee_drops", w.config.FeeDrops, "floor_drops", floor,
+			"next_step", "they go out once the network's load falls; to send meanwhile, raise XRPL_OUTBOUND_FEE_DROPS "+
+				"to at least the floor and restart (WithdrawalsNotLeavingTheQueue in docs/runbooks/lane-backlog-alerts.md)")
+	}
+	return nil
 }
 
 func (w *Worker) processFundable(ctx context.Context, account AccountState, unfunded bool) error {

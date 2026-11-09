@@ -343,16 +343,16 @@ func (n *moneyNetwork) unobservedCheckpoint(t *testing.T) moneyCheckpoint {
 // A sweep item of the native asset in its own session, created and last touched at the given ages.
 func (n *moneyNetwork) sweepItem(
 	t *testing.T, wallet moneyWallet, status, skipReason string, createdAgo, updatedAgo time.Duration,
-) {
+) uuid.UUID {
 	t.Helper()
-	n.sweepItemOf(t, wallet, n.assetID, status, skipReason, createdAgo, updatedAgo)
+	return n.sweepItemOf(t, wallet, n.assetID, status, skipReason, createdAgo, updatedAgo)
 }
 
 func (n *moneyNetwork) sweepItemOf(
 	t *testing.T, wallet moneyWallet, assetID uuid.UUID, status, skipReason string, createdAgo, updatedAgo time.Duration,
-) {
+) uuid.UUID {
 	t.Helper()
-	sessionID := uuid.New()
+	sessionID, itemID := uuid.New(), uuid.New()
 	// Planned and completed: only one open session per asset may exist.
 	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_sessions", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -377,8 +377,29 @@ func (n *moneyNetwork) sweepItemOf(
 				derivation_path, status, skip_reason_code, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, 'm/44h/0h/0h/0/1', ?, ?,
 			          now() - make_interval(secs => ?), now() - make_interval(secs => ?))`,
-			uuid.New(), sessionID, n.blockchainID, assetID, wallet.depositID, wallet.address, status, reason,
+			itemID, sessionID, n.blockchainID, assetID, wallet.depositID, wallet.address, status, reason,
 			createdAgo.Seconds(), updatedAgo.Seconds())
+	})
+	return itemID
+}
+
+// The leg a settlement parks when the chain includes the sweep and fails it. Its plan and hold would take a whole
+// sweep to seed and the gauge reads neither, so this test's own database drops the two keys to them.
+func (n *moneyNetwork) failedSweepLeg(t *testing.T, itemID uuid.UUID) {
+	t.Helper()
+	testutil.WithTriggersDisabled(t, n.db, "evm_sweep_leg_executions", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			ALTER TABLE evm_sweep_leg_executions DROP CONSTRAINT fk_evm_sweep_leg_executions_fee,
+			      DROP CONSTRAINT fk_evm_sweep_leg_executions_native_plan`)
+		testutil.MustExec(t, tx, `
+			INSERT INTO evm_sweep_leg_executions (
+				id, evm_sweep_item_id, session_id, blockchain_id, chain_asset_id, fee_reservation_id, native_plan_id,
+				plan_generation, leg_ordinal, kind, source_address, destination_address, status, attempt_count,
+				attention_reason_code, attention_requested_at, created_by
+			)
+			SELECT ?, item.id, item.session_id, item.blockchain_id, item.chain_asset_id, ?, ?, 1, 0, 'native_transfer',
+			       item.source_address, ?, 'operator_attention', 1, 'protocol_execution_failed', now(), 'money-test'
+			  FROM evm_sweep_items AS item WHERE item.id = ?`, uuid.New(), uuid.New(), uuid.New(), moneyTreasury, itemID)
 	})
 }
 

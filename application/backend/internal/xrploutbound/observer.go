@@ -54,7 +54,7 @@ func (o *ReserveObserver) Refresh(ctx context.Context) error {
 	if err != nil || !needed {
 		return err
 	}
-	_, err = observeReserve(ctx, o.store, o.node, o.treasury, o.networkIDs)
+	_, _, err = observeReserve(ctx, o.store, o.node, o.treasury, o.networkIDs)
 	if errors.Is(err, ErrAccountNotFound) {
 		return nil
 	}
@@ -77,14 +77,14 @@ func (o *ReserveObserver) Task() tasks.Task {
 // Read at the validated ledger; the gate, the fence, /api/v1/balances and the funding gate all read it.
 func observeReserve(
 	ctx context.Context, store *Store, node ReserveReader, treasury string, networkIDs []uuid.UUID,
-) (AccountState, error) {
+) (AccountState, NetworkReserve, error) {
 	account, err := node.AccountState(ctx, treasury)
 	if err != nil {
-		return AccountState{}, err
+		return AccountState{}, NetworkReserve{}, err
 	}
 	reserve, err := node.NetworkReserve(ctx)
 	if err != nil {
-		return AccountState{}, fmt.Errorf("read the XRPL network reserve: %w", err)
+		return AccountState{}, NetworkReserve{}, fmt.Errorf("read the XRPL network reserve: %w", err)
 	}
 	for _, networkID := range networkIDs {
 		if err := store.RecordReserve(ctx, ReserveObservation{
@@ -93,15 +93,15 @@ func observeReserve(
 			BaseDrops: reserve.BaseDrops, IncrementDrops: reserve.IncrementDrops,
 			ObservedLedger: account.ValidatedLedger,
 		}); err != nil {
-			return AccountState{}, err
+			return AccountState{}, NetworkReserve{}, err
 		}
 		// Custody is the whole balance, the reserve included.
 		if err := treasuryreaders.RecordNative(ctx, store.db, networkID,
 			int64(account.ValidatedLedger), big.NewInt(account.BalanceDrops)); err != nil {
-			return AccountState{}, fmt.Errorf("record the XRPL treasury's custody: %w", err)
+			return AccountState{}, NetworkReserve{}, fmt.Errorf("record the XRPL treasury's custody: %w", err)
 		}
 	}
-	return account, nil
+	return account, reserve, nil
 }
 
 // An issued currency's custody is the treasury's own line, which the gate reads too; an issuer holds none of its own.

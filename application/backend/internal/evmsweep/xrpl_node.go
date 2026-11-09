@@ -35,6 +35,7 @@ type XRPLAccountReading struct {
 	// Observed, never configured: they are amendable, and a stale low value spends into the reserve.
 	ReserveBaseDrops      int64
 	ReserveIncrementDrops int64
+	Flags                 uint32
 }
 
 // Must match the database's generated reserve_drops column.
@@ -167,6 +168,7 @@ func (node *XRPLSweepNode) AccountAtValidatedLedger(
 		OwnerCount:            state.OwnerCount,
 		ReserveBaseDrops:      reserve.BaseDrops,
 		ReserveIncrementDrops: reserve.IncrementDrops,
+		Flags:                 state.Flags,
 	}
 	if err := reading.valid(); err != nil {
 		return XRPLAccountReading{}, err

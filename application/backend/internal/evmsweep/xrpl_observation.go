@@ -33,6 +33,8 @@ type XRPLObservedAccount struct {
 	Sequence        uint32
 	ValidatedLedger uint32
 	Replayed        bool
+	// The network's, from the same read: the least a payment to an account that does not exist yet must carry.
+	BaseReserveDrops int64
 }
 
 // On replay the persisted reserve wins, safe only while it falls; a grown reserve waits a round.
@@ -111,11 +113,12 @@ func (s *Store) ObserveXRPLNativeBalance(
 			return err
 		}
 		observed = XRPLObservedAccount{
-			Observation:     persisted,
-			ReserveDrops:    reserveDrops,
-			Sequence:        reading.Sequence,
-			ValidatedLedger: reading.ValidatedLedger,
-			Replayed:        wasReplay,
+			Observation:      persisted,
+			ReserveDrops:     reserveDrops,
+			Sequence:         reading.Sequence,
+			ValidatedLedger:  reading.ValidatedLedger,
+			Replayed:         wasReplay,
+			BaseReserveDrops: reading.ReserveBaseDrops,
 		}
 		return nil
 	})

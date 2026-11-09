@@ -214,8 +214,11 @@ func allocateAccountSequence(
 		                 WHERE signed.id = other.signed_transaction_intent_id))
 		)
 		SELECT COALESCE(
+		    -- The newest signing is the live one: a sequence it re-signed below may sit beside a dead, higher one.
 		    (SELECT mine.account_sequence
 		       FROM xrpl_transaction_intents AS mine
+		       JOIN signed_transaction_intents AS generation
+		         ON generation.id = mine.signed_transaction_intent_id
 		      WHERE mine.withdrawal_id = @withdrawal
 		        AND mine.blockchain_id = @blockchain
 		        AND NOT EXISTS (
@@ -229,7 +232,7 @@ func allocateAccountSequence(
 		               AND signed.blockchain_id = @blockchain
 		               AND signed.protocol = 'xrpl')
 		        AND NOT xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
-		      ORDER BY mine.account_sequence DESC
+		      ORDER BY generation.signing_generation DESC
 		      LIMIT 1),
 		    (SELECT min(candidate.sequence)
 		       FROM (SELECT @node AS sequence

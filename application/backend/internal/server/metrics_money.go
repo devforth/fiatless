@@ -13,7 +13,8 @@ import (
 // Bounds the scan: a deposit unswept for longer than this drops out of the gauge and stops paging.
 const unsweptCreditWindow = "7 days"
 
-// A credit is handled once a sweep enrolled after it confirmed settled, or found the wallet below its policy.
+// A credit is handled once a sweep enrolled after it confirmed settled, unless the chain failed it, or found the wallet
+// below its policy.
 const unsweptDepositsQuery = `
 SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
        extract(epoch FROM clock_timestamp() - min(chain_tx.confirmed_at)) AS seconds
@@ -27,7 +28,10 @@ SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS 
       SELECT max(item.created_at) AS at
         FROM evm_sweep_items AS item
        WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
-         AND (item.status = 'settled' OR item.skip_reason_code IN ('zero_balance', 'below_threshold'))) AS verdict
+         AND (item.status = 'settled' AND NOT EXISTS (
+                  SELECT 1 FROM evm_sweep_leg_executions AS failed
+                   WHERE failed.evm_sweep_item_id = item.id AND failed.attention_reason_code = 'protocol_execution_failed')
+              OR item.skip_reason_code IN ('zero_balance', 'below_threshold'))) AS verdict
  -- now(), not clock_timestamp(): a volatile bound cannot be an index condition.
  WHERE credit.created_at > now() - interval '` + unsweptCreditWindow + `'
    AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0

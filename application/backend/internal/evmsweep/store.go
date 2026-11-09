@@ -721,22 +721,33 @@ func (s *Store) AdvancePlanningPage(
 				   AND requested.created_at <= ?
 				   -- A balance skip holds the wallet back until its confirmed balance can have moved: a new effect,
 				   -- a confirmation or a reorg. Else every minute's session re-skips every wallet. The quiet period
-				   -- bounds how long a node's wrong zero can hide a funded wallet.
+				   -- bounds how long a node's wrong zero can hide a funded wallet. A treasury that cannot receive
+				   -- holds it back the same way, and so does a sweep the chain failed, until a move after it settled.
 				   AND NOT EXISTS (
 				       SELECT 1
 				         FROM evm_sweep_items AS previous
+				        CROSS JOIN LATERAL (
+				            SELECT CASE WHEN previous.status = 'settled' THEN previous.updated_at
+				                        ELSE previous.created_at END AS at
+				        ) AS verdict
 				        WHERE previous.deposit_wallet_id = deposit.id
 				          AND previous.chain_asset_id = ?
-				          AND previous.skip_reason_code IN ('zero_balance', 'below_threshold')
+				          AND (previous.skip_reason_code IN ('zero_balance', 'below_threshold',
+				                   '` + xrplTreasuryUnfunded + `', '` + xrplTreasuryNeedsTag + `', '` + xrplTreasuryNeedsAuth + `')
+				               OR previous.status = 'settled' AND EXISTS (
+				                   SELECT 1
+				                     FROM evm_sweep_leg_executions AS failed
+				                    WHERE failed.evm_sweep_item_id = previous.id
+				                      AND failed.attention_reason_code = '` + sweepExecutionFailedReason + `'))
 				          AND previous.created_at > clock_timestamp() - ?::interval
 				          AND NOT EXISTS (
 				              SELECT 1
 				                FROM chain_effects AS effect
 				               WHERE effect.wallet_id = deposit.wallet_id
 				                 AND effect.chain_asset_id = previous.chain_asset_id
-				                 AND effect.created_at > previous.created_at
+				                 AND effect.created_at > verdict.at
 				          )
-				          AND (moved.moved_at IS NULL OR moved.moved_at <= previous.created_at)
+				          AND (moved.moved_at IS NULL OR moved.moved_at <= verdict.at)
 				   )
 				   AND ` + quarantine.Filter("deposit.id", "requested.chain_asset_id",
 			quarantine.SweepPlanning, quarantine.SweepItem)

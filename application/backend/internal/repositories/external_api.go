@@ -674,7 +674,29 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			         WHEN 'solana' THEN 0.00089088
 			         WHEN 'xrpl' THEN (
 			             SELECT (reserve.reserve_base_drops +
-			                     reserve.owner_count * reserve.reserve_increment_drops) * 0.000001
+			                     reserve.owner_count * reserve.reserve_increment_drops +
+			                     -- Each deposit account the ledger credited keeps the base reserve, which no sweep
+			                     -- moves; it owns no objects, so nothing more.
+			                     reserve.reserve_base_drops * (
+			                         SELECT count(*)
+			                           FROM deposit_wallets AS deposit
+			                          WHERE deposit.blockchain_id = runtime.blockchain_id
+			                            AND EXISTS (
+			                                SELECT 1
+			                                  FROM chain_effects AS credit
+			                                  JOIN chain_assets AS xrp
+			                                    ON xrp.id = credit.chain_asset_id AND xrp.standard = 'native'
+			                                  JOIN chain_events AS event
+			                                    ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
+			                                  JOIN chain_transactions AS chain_tx
+			                                    ON chain_tx.id = event.chain_transaction_id
+			                                   AND chain_tx.blockchain_id = event.blockchain_id
+			                                 WHERE credit.wallet_id = deposit.wallet_id
+			                                   AND credit.blockchain_id = deposit.blockchain_id
+			                                   AND credit.kind = 'balance_delta' AND credit.amount > 0
+			                                   AND event.status = 'canonical'
+			                                   AND event.finality IN ('confirmed', 'finalized')
+			                                   AND chain_tx.state = 'confirmed'))) * 0.000001
 			               FROM chain_signer_bindings AS treasury
 			               JOIN xrpl_account_reserves AS reserve
 			                 ON reserve.blockchain_id = treasury.blockchain_id

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"fiatless/internal/models"
 	"fiatless/internal/xrploutbound"
@@ -28,6 +29,8 @@ type XRPLSweepWorker struct {
 	observation XRPLObservationNetwork
 	planning    XRPLPlanningNetwork
 	broadcaster XRPLSweepBroadcaster
+	// Per network, the treasury refusal last warned of.
+	refusals *sync.Map
 }
 
 func NewXRPLSweepWorker(
@@ -54,7 +57,7 @@ func NewXRPLSweepWorker(
 		return nil, ErrInvalidSweepWorker
 	}
 	worker := &XRPLSweepWorker{
-		observation: observation, planning: planning, broadcaster: broadcaster,
+		observation: observation, planning: planning, broadcaster: broadcaster, refusals: new(sync.Map),
 	}
 	inner, err := newChainSweepWorker(
 		store, executions, XRPLProfile, observation.blockchainID, worker, config,
@@ -100,6 +103,17 @@ func (w *XRPLSweepWorker) reserve(
 
 	planningContext, cancelPlanning := context.WithTimeout(ctx, w.nodeTimeout)
 	defer cancelPlanning()
+	// A plan that fails here fails the same way below, where the reservation names its error.
+	plan, _, err := w.store.PlanXRPLNativeLeg(planningContext, candidate.ItemID, observed.Observation.ID, w.planning)
+	if err == nil && plan.Outcome == models.EVMSweepNativePlanOutcomeTransfer {
+		refused, err := w.treasuryRefuses(planningContext, plan, observed.BaseReserveDrops)
+		if err != nil {
+			return err
+		}
+		if refused {
+			return ErrNoReservablePlan
+		}
+	}
 	_, _, err = w.store.ReserveLatestXRPLNativePlan(planningContext, ReservePlanRequest{
 		ItemID:           candidate.ItemID,
 		ObservationID:    observed.Observation.ID,

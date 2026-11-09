@@ -2214,7 +2214,9 @@ components:
             What payouts can use: `confirmed` minus `held`. For native XRP and
             SOL it also leaves out what the treasury must keep: the XRPL
             treasury's observed account reserve, or Solana's 890,880-lamport
-            rent-exempt minimum. `0` while `spendable` is `false`.
+            rent-exempt minimum. On XRP it also leaves out the base reserve
+            that each deposit address paid in XRP keeps, since no sweep can
+            move it. `0` while `spendable` is `false`.
         spendable:
           type: boolean
           description: >-
@@ -2571,8 +2573,8 @@ components:
         them correctly again.
         `network_unavailable`: the gateway cannot use the network now. Its
         scanner is behind its node or stopped, its node did not answer or will
-        not take the payout yet, or on EVM the network fee is above the
-        gateway's ceiling.
+        not take the payout yet, or the network fee is above the gateway's
+        ceiling on EVM, or above the fee it pays on XRPL.
         `reorg_in_progress`: a reorg is being resolved on the network, and
         `spendable` is `false` meanwhile.
         `set_aside`: the payout failed the same way several times and waits for

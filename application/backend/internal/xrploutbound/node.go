@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,6 +54,8 @@ type AccountState struct {
 	// Reserve inputs: an account may only spend down to base + owner_count * increment.
 	BalanceDrops int64
 	OwnerCount   int64
+	// The AccountRoot's lsf flags, such as whether a payment to it needs a tag or a preauthorization.
+	Flags uint32
 }
 
 func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountState, error) {
@@ -63,6 +66,7 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 				// Drops, as a string on the wire.
 				Balance    string `json:"Balance"`
 				OwnerCount int64  `json:"OwnerCount"`
+				Flags      uint32 `json:"Flags"`
 			} `json:"account_data"`
 			LedgerCurrentIndex uint32 `json:"ledger_current_index"`
 			LedgerIndex        uint32 `json:"ledger_index"`
@@ -104,6 +108,7 @@ func (n *NodeRPC) AccountState(ctx context.Context, address string) (AccountStat
 	return AccountState{
 		Sequence: reply.Result.AccountData.Sequence, ValidatedLedger: ledger,
 		BalanceDrops: balance, OwnerCount: reply.Result.AccountData.OwnerCount,
+		Flags: reply.Result.AccountData.Flags,
 	}, nil
 }
 
@@ -129,6 +134,9 @@ func (n *NodeRPC) ValidatedLedger(ctx context.Context) (uint32, error) {
 type NetworkReserve struct {
 	BaseDrops      int64
 	IncrementDrops int64
+	// What a payment must pay to be applied now: the base fee times the load the node enforces, fee escalation
+	// included; 0 when the node reports no load.
+	FeeFloorDrops uint64
 }
 
 // server_state, not server_info: it reports drops as integers, not XRP as a float.
@@ -136,9 +144,12 @@ func (n *NodeRPC) NetworkReserve(ctx context.Context) (NetworkReserve, error) {
 	var reply struct {
 		Result struct {
 			State struct {
+				LoadBase        uint64 `json:"load_base"`
+				LoadFactor      uint64 `json:"load_factor"`
 				ValidatedLedger struct {
-					ReserveBase      int64 `json:"reserve_base"`
-					ReserveIncrement int64 `json:"reserve_inc"`
+					BaseFee          uint64 `json:"base_fee"`
+					ReserveBase      int64  `json:"reserve_base"`
+					ReserveIncrement int64  `json:"reserve_inc"`
 				} `json:"validated_ledger"`
 			} `json:"state"`
 		} `json:"result"`
@@ -146,14 +157,28 @@ func (n *NodeRPC) NetworkReserve(ctx context.Context) (NetworkReserve, error) {
 	if err := n.call(ctx, "server_state", map[string]any{}, &reply); err != nil {
 		return NetworkReserve{}, err
 	}
-	ledger := reply.Result.State.ValidatedLedger
+	state := reply.Result.State
+	ledger := state.ValidatedLedger
 	if ledger.ReserveBase <= 0 || ledger.ReserveIncrement <= 0 {
 		return NetworkReserve{}, errors.New(
 			"XRPL server_state reported no validated-ledger reserve parameters")
 	}
 	return NetworkReserve{
 		BaseDrops: ledger.ReserveBase, IncrementDrops: ledger.ReserveIncrement,
+		FeeFloorDrops: feeFloorDrops(ledger.BaseFee, state.LoadFactor, state.LoadBase),
 	}, nil
+}
+
+// Rounded up, and saturated: a load too large to scale is a floor no fee meets.
+func feeFloorDrops(baseFee, loadFactor, loadBase uint64) uint64 {
+	switch {
+	case baseFee == 0 || loadFactor == 0 || loadBase == 0:
+		return 0
+	case loadFactor > math.MaxUint64/baseFee:
+		return math.MaxUint64
+	}
+	scaled := baseFee * loadFactor
+	return scaled/loadBase + min(scaled%loadBase, 1)
 }
 
 type TrustLine struct {

@@ -56,6 +56,14 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		})
 	}
 
+	t.Run("a sweep that settled because the chain failed it does not handle it", func(t *testing.T) {
+		db, n := policed(t)
+		wallet := n.depositWallet(t)
+		n.deposit(t, wallet, 3*time.Hour)
+		n.failedSweepLeg(t, n.sweepItem(t, wallet, "settled", "", 2*time.Hour, 2*time.Hour))
+		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
+	})
+
 	t.Run("a verdict from before the deposit confirmed does not handle it", func(t *testing.T) {
 		db, n := policed(t)
 		wallet := n.depositWallet(t)

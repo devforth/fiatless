@@ -692,7 +692,16 @@ Withdrawals are accepted but not claimed. Customer-visible.
    gone, not unseen: that payout fails as `node_refuses_the_transfer` (item 9),
    and the coin stays in `bitcoin_utxos`, so report it as a defect. Fix the provider; a price past the ceiling
    waits until the fee falls or the ceiling is raised (on XRPL,
-   `XRPL_OUTBOUND_FEE_DROPS` while the network's fee stays above it). What the
+   `XRPL_OUTBOUND_FEE_DROPS` while the network's fee stays above it). An XRPL
+   payout is not even claimed while the node's fee floor is above
+   `XRPL_OUTBOUND_FEE_DROPS` (its `server_state`: the base fee times the load
+   the node enforces, fee escalation included), since a payment under it is
+   queued or refused and each window it missed would spend an attempt. It
+   waits as `fee_below_node_floor`, spending no attempt; the log says once, at
+   WARN, "the XRPL node's fee floor is above XRPL_OUTBOUND_FEE_DROPS: payouts
+   wait, unclaimed and uncharged" with `fee_drops`, `floor_drops` and
+   `next_step`, and at INFO once it is back under. To send meanwhile, raise
+   `XRPL_OUTBOUND_FEE_DROPS` to at least `floor_drops` and restart. What the
    node answers about the payout itself still spends the attempt: an unusable
    destination token account, an XRPL destination with no account
    (`trust_line_account_not_found`), an EVM transfer the node refuses to run
@@ -1561,7 +1570,8 @@ cycle, `resolve-case`, the consumed-nonce door, and `fail-payout`.
 
 A confirmed deposit of an asset with a sweep policy has waited six hours, and
 no sweep enrolled since it confirmed has settled the wallet or found it below
-its policy. `fiatless_deposit_unswept_seconds{network_id, asset_id}` is the age
+its policy. A sweep the chain included and failed settles without moving
+anything, so it does not count. `fiatless_deposit_unswept_seconds{network_id, asset_id}` is the age
 of the oldest such deposit since its transaction confirmed. The money is in
 custody, but payouts spend the treasury only, so deposits that never reach it
 starve them later.
@@ -1592,7 +1602,11 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
        SELECT 1 FROM evm_sweep_items AS item
         WHERE item.deposit_wallet_id = deposit.id AND item.chain_asset_id = credit.chain_asset_id
           AND item.created_at > chain_tx.confirmed_at
-          AND (item.status = 'settled' OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
+          AND (item.status = 'settled' AND NOT EXISTS (
+                   SELECT 1 FROM evm_sweep_leg_executions AS failed
+                    WHERE failed.evm_sweep_item_id = item.id
+                      AND failed.attention_reason_code = 'protocol_execution_failed')
+               OR item.skip_reason_code IN ('zero_balance', 'below_threshold')))
  ORDER BY chain_tx.confirmed_at;
 ```
 
@@ -1763,9 +1777,36 @@ Causes, cheapest first:
    under **TreasuryNonceDrift**, is an outcome of its claim, not a failure: the
    `-sweep-broadcast` task records the cycle as succeeded however many legs
    wait, so `/readyz` stays ready while they do.
+11. On XRPL, the newest item is skipped as `treasury_account_unfunded`,
+   `treasury_requires_destination_tag` or
+   `treasury_requires_deposit_authorization`. Before it holds any fee, each
+   reservation reads the treasury on the validated ledger, because a
+   consolidation the treasury cannot receive is included as a failure with its
+   fee burned: the treasury account does not exist yet and the amount is below
+   the base reserve, the least that creates an account
+   (`tecNO_DST_INSUF_XRP`); the treasury sets RequireDest, and a consolidation
+   carries no tag (`tecDST_TAG_NEEDED`); or it sets DepositAuth, which refuses
+   a deposit address it did not preauthorize (`tecNO_PERMISSION`), and the lane
+   holds every one rather than ask which it did. Such an item is
+   skipped instead, holding nothing and spending no attempt, and its wallet is
+   left out like a wallet below its policy: until a new deposit moves it, or
+   for an hour. The log says once, at WARN, "the XRPL treasury cannot receive
+   consolidations: each waits, uncharged and named …" with the network,
+   `treasury`, `cause` and `next_step`, and "the XRPL treasury receives
+   consolidations again" at INFO. For `treasury_account_unfunded`, send the
+   treasury at least the base reserve (1 XRP on mainnet) from outside; a
+   consolidation of at least that much is sent and creates it. Otherwise clear
+   the flag on the treasury: an AccountSet with `ClearFlag` 1 for RequireDest,
+   9 for DepositAuth. The held wallets are swept within the hour. A newest
+   item `settled` whose leg is parked (`operator_attention`) as
+   `protocol_execution_failed` was included and failed by the chain, its fee
+   burned, on any network: its wallet is left out the same way, so the lane
+   tries it at most once an hour until a new deposit arrives. Look the leg's
+   transaction up on a block explorer for the chain's result code and settle
+   its cause.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
-wallet or finds it below its policy.
+wallet, and the chain does not fail it, or finds it below its policy.
 
 ### SweepsWaitingForNativeFunds
 

@@ -107,6 +107,9 @@ type stubXRPLNode struct {
 	referenceErr error
 	readingErr   error
 	askedFor     []string
+	// By address, in place of reading: another account's answer, such as the treasury's.
+	accountErrs  map[string]error
+	accountFlags map[string]uint32
 }
 
 func (s *stubXRPLNode) NetworkReference(context.Context) (string, error) {
@@ -123,7 +126,12 @@ func (s *stubXRPLNode) AccountAtValidatedLedger(
 	if s.readingErr != nil {
 		return XRPLAccountReading{}, s.readingErr
 	}
-	return s.reading, nil
+	if err := s.accountErrs[address]; err != nil {
+		return XRPLAccountReading{}, err
+	}
+	reading := s.reading
+	reading.Flags = s.accountFlags[address]
+	return reading, nil
 }
 
 var _ XRPLSweepRPC = (*stubXRPLNode)(nil)

@@ -2,7 +2,9 @@ package repositories_test
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/ledger"
@@ -105,9 +107,8 @@ func observeReserve(t *testing.T, db *gorm.DB, networkID uuid.UUID, address stri
 	}
 }
 
-// The treasury's account reserve is XRP no payout can ever take; unobserved, it could be all of it.
-func TestAvailableXRPLeavesOutTheTreasurysAccountReserve(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
+func seedXRPLFloorNetwork(t *testing.T, db *gorm.DB) outboundAssetFixture {
+	t.Helper()
 	fixture := seedTreasuryFloorNetwork(t, db, "xrpl", "1", 6)
 	if err := db.Exec(`
 		INSERT INTO chain_signer_bindings (
@@ -117,6 +118,100 @@ func TestAvailableXRPLeavesOutTheTreasurysAccountReserve(t *testing.T) {
 		fixture.BlockchainID, floorTreasuryAddress).Error; err != nil {
 		t.Fatalf("bind the treasury: %v", err)
 	}
+	return fixture
+}
+
+// A deposit account at address and, unless state is "", one payment of 100 XRP into it at its own ledger, its
+// transaction "confirmed" or still "detected" (not yet confirmed); "debited" pays 100 XRP out of it instead.
+func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixture, address, state string) {
+	t.Helper()
+	walletID, depositID := uuid.New(), uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
+		uuid.New(), floorTreasuryAddress, fixture.BlockchainID)
+	testutil.MustExec(t, db, `
+		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		SELECT ?, ?, meta.id, count(wallet.id) + 1, 'm/44h/144h/0h/0/' || (count(wallet.id) + 1), now(), now()
+		  FROM wallet_meta AS meta LEFT JOIN wallets AS wallet ON wallet.meta_id = meta.id
+		 WHERE meta.blockchain_id = ? GROUP BY meta.id`, walletID, address, fixture.BlockchainID)
+	testutil.MustExec(t, db, `
+		INSERT INTO deposit_wallets (
+			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
+			status, history_sync_status, history_sync_completed_at, max_attempts, next_attempt_at, requested_by,
+			completed_at, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 'xrpl_classic', 'xrpl_classic', ?, 'active', 'completed', now(), 10, NULL, 'test',
+			now(), now(), now())`, depositID, fixture.BlockchainID, walletID, "floor-"+address, address)
+	if state == "" {
+		return
+	}
+	finality, confirmations, drops := "provisional", 0, "100000000"
+	if state == "debited" {
+		state, drops = "confirmed", "-100000000"
+	}
+	if state == "confirmed" {
+		finality, confirmations = "finalized", 1
+	}
+	var policyID uuid.UUID
+	if err := db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
+		fixture.BlockchainID).Row().Scan(&policyID); err != nil {
+		t.Fatalf("load the confirmation policy: %v", err)
+	}
+	blockID, txID, eventID := uuid.New(), uuid.New(), uuid.New()
+	blockHash, txHash := "0x"+strings.Repeat(blockID.String()[:2], 32), "0x"+strings.Repeat(txID.String()[:2], 32)
+	position := time.Now().UnixNano() % 1_000_000_000
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality,
+			created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical', ?, now(), now())`,
+		blockID, fixture.BlockchainID, position, blockHash, "0x"+strings.Repeat("cd", 32), finality)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
+			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
+			confirmation_calculated_at, scanner_stale, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'count', 1, ?::int, 1 - ?::int, 100 * ?::int,
+			CASE WHEN ?::int = 1 THEN now() END, now(), false, now(), now())`,
+		txID, fixture.BlockchainID, txHash, blockID, position, blockHash, state, policyID,
+		confirmations, confirmations, confirmations, confirmations)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_events (
+			id, blockchain_id, block_id, block_position, block_hash, event_key, tx_id, event_kind, source, status,
+			finality, allowlist_revision, event_time, created_at, updated_at, chain_transaction_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 'transfer', 'node', 'canonical', ?, 1, now(), now(), now(), ?)`,
+		eventID, fixture.BlockchainID, blockID, position, blockHash, "xrpl:"+txHash+":0", txHash, finality, txID)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_effects (
+			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, wallet_id, address, amount,
+			raw_amount, kind, created_at
+		) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?::numeric / 1000000, ?, 'balance_delta', now())`,
+		uuid.New(), fixture.BlockchainID, eventID, "receiver:"+address, fixture.NativeAssetID, walletID, address,
+		drops, drops)
+}
+
+// Every sweep leaves its deposit account's base reserve, so a payout of what counted it would wait for good.
+func TestAvailableXRPLeavesOutEachCreditedDepositAccountsReserve(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedXRPLFloorNetwork(t, db)
+	fixture.credit(t, db, fixture.NativeAssetID, "100")
+	observeTreasuryReserve(t, db, fixture.BlockchainID, 1)
+	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.NativeAssetID], "100", "88", true)
+
+	seedXRPLDepositAccount(t, db, fixture, "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe", "confirmed")
+	seedXRPLDepositAccount(t, db, fixture, "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn", "confirmed")
+	// Allocated and never paid: no account on the ledger, so no reserve.
+	seedXRPLDepositAccount(t, db, fixture, "r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59", "")
+	// Paid but not yet confirmed: confirmed does not count its 100 XRP, so available keeps out none of it.
+	seedXRPLDepositAccount(t, db, fixture, "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", "detected")
+	// Funded before the history the node serves, as on testnet, then paid out: none of its reserve is in confirmed.
+	seedXRPLDepositAccount(t, db, fixture, "rLNaPoKeeBjZe2qs6x52yVPZpZ8td4dc6w", "debited")
+	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.NativeAssetID], "100", "68", true)
+}
+
+// The treasury's account reserve is XRP no payout can ever take; unobserved, it could be all of it.
+func TestAvailableXRPLeavesOutTheTreasurysAccountReserve(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedXRPLFloorNetwork(t, db)
 	fixture.credit(t, db, fixture.NativeAssetID, "100")
 
 	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.NativeAssetID], "100", "0", false)
