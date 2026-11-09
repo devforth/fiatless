@@ -518,6 +518,53 @@ SELECT id, blockchain_id, kind, metadata ->> 'settlement_refused_at' AS refused_
  WHERE status = 'broadcast' AND metadata ? 'settlement_refused_at';
 ```
 
+A `bitcoin-utxo-ingest-<network>` lane whose `last_error` starts `bitcoin UTXO
+ingestion run was cut by its deadline`: see the next section.
+
+### A Bitcoin UTXO ingestion run cut by its deadline
+
+`bitcoin-utxo-ingest-<network>` fails and its `task_health.last_error` starts
+`bitcoin UTXO ingestion run was cut by its deadline before it committed,
+positions <A> to <B>`. This lane turns the network's confirmed transactions
+into the coins payouts and consolidations spend, and marks spent the coins
+they spend. A run is one database transaction with 60 s. A run cut there wrote
+nothing, and the next one takes the same window again: nothing is skipped or
+written twice. Until a run commits, later blocks wait: their change
+and consolidated coins cannot be spent yet, and payouts whose coins they spent
+do not settle.
+
+A run takes at most 100 blocks, and stops before the block that would take it
+past 20,000 inputs and outputs; a block holding more is taken alone. So a
+window an outsider fills with dust to addresses we track commits over several
+runs. On a test database a run of a block paying 26,000 outputs to a tracked
+address, on a gateway with 30,000 deposit addresses, wrote in about 2 s. A run
+that still runs out is waiting for the database:
+
+1. `before it chose its window` instead of positions: the run waited for the
+   lane's cursor, which another replica's run holds. It clears by itself once
+   that run commits.
+2. Look for a transaction holding rows the run needs (an open `psql` session,
+   a migration, a stuck job). A payout holds its coins for up to 20 s while
+   the node checks it; a run waits that out.
+
+   ```sql
+   SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS open_for,
+          left(query, 120) AS query
+     FROM pg_stat_activity
+    WHERE datname = current_database() AND xact_start < now() - interval '10 seconds'
+    ORDER BY xact_start;
+   ```
+
+   End the one that should not be there with `SELECT pg_cancel_backend(<pid>)`,
+   then `pg_terminate_backend(<pid>)` if it stays.
+3. Otherwise the database is overloaded (CPU or I/O); relieve it. The lane
+   resumes by itself at its next run once one fits.
+
+Do not move `bitcoin_utxo_ingestion_cursors` by hand: the coins of the blocks
+skipped would never exist and their spends never apply. If none of this applies
+and the error persists, keep the positions from the error for the engineers: no
+setting raises the run's time or lowers its bound.
+
 ### LaneRunWedged
 
 A cycle has been open far past its own timeout. Either the process that claimed
@@ -669,6 +716,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    unclaimed, spending no attempt. A treasury below that, or one that never
    held SOL, holds the network's sweeps too (**DepositsNotSwept**, item 12):
    send the treasury SOL and press **Count** for it on the console's Home page.
+   On Bitcoin a coin a coinbase paid (a miner or pool paying the treasury)
+   funds nothing, and is not in "Ready to pay out", until it is 100 blocks
+   deep at the scanner's tip: the node refuses to spend it sooner. A payout
+   only it would fund waits as `treasury_funds_insufficient` and spends no
+   attempt.
 3. Are they exhausted rather than queued? A withdrawal that spent every attempt
    is closed by the chain-neutral exhaustion lane; if that lane is down,
    nothing owns those rows. A Tron payout whose worker died mid-send is signed
@@ -692,7 +744,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
    `telCAN_NOT_QUEUE` when the node cannot apply it at once), and Bitcoin's fee
    floor, a full mempool, a replacement that pays too little, an unconfirmed
    chain or conflict that must clear, a coin the node has not seen yet
-   (`missing-inputs`), a node still starting, or any error of the node's own
+   (`missing-inputs`), a coinbase coin it still counts young (a lane node
+   behind the scanner's: `premature-spend-of-coinbase`), a node still
+   starting, or any error of the node's own
    (internal, database) rather than about the bytes or the request. A Bitcoin
    payout waits about ten minutes, the others about one. A coin the node still
    calls missing six blocks after it confirmed on the chain the lane reads is
@@ -2008,6 +2062,10 @@ The lane ends a stuck run by itself, so read why it has not yet:
   worth no more than its own input fee at the run's rate, so dust never blocks
   a sweep; the rest wait for the next run. Only deposit wallets whose history
   sync `completed` are consolidated (see **WalletHistoryNeverCompletes**).
+- A coin a coinbase paid (a pool paying a depositor in its blocks) is left out
+  of every run until it is 100 blocks deep at the scanner's tip, about 17
+  hours: the node refuses to spend it sooner. The first run after that takes
+  it; nothing needs doing.
 - One run is in flight per network, and the next opens up to 15 minutes after
   it settles at `BITCOIN_CANONICAL_CONFIRMATIONS`. At 6 confirmations that is
   about 200 coins every 70 to 120 minutes, some 2,400 to 4,100 deposits a day.

@@ -89,6 +89,9 @@ func TestTheNodesDryRunDecidesEveryBitcoinPayoutBeforeItIsSigned(t *testing.T) {
 			want: waits},
 		{name: "a conflict in the mempool", reason: "txn-mempool-conflict", want: waits},
 		{name: "a coin the node has not seen", reason: "missing-inputs", want: waits},
+		// A lane node behind the scanner's still counts a coinbase coin young.
+		{name: "a coinbase coin still maturing", reason: "bad-txns-premature-spend-of-coinbase, tried to spend coinbase at depth 99",
+			want: waits},
 		{name: "a node still starting", err: &chainbitcoin.RPCError{Code: -28, Message: "Loading block index…"},
 			want: waits},
 		{name: "no answer", err: errors.New("call testmempoolaccept: context deadline exceeded"), want: waits},

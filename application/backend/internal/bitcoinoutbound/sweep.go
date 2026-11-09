@@ -125,7 +125,7 @@ func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
 		   AND deposit.status = 'active'
 		   AND deposit.history_sync_status = 'completed'
 		 WHERE coin.blockchain_id = ?
-		   AND coin.status = 'available'
+		   AND coin.status = 'available' AND `+bitcoinutxo.MatureCoin+`
 		   AND coin.address <> ?
 		 LIMIT 1
 	`, network.BlockchainID, network.TreasuryAddress).Scan(&found).Error; err != nil {

@@ -74,6 +74,11 @@ func (f *ingestFixture) transaction(
 		confirmedAt, revertedAt                any
 		blockRef, positionRef, hashRef         any
 	)
+	// The decoder records a fee for every transaction but a coinbase, which "coinbase" writes confirmed.
+	fee, rawFee := any("0.00001"), any("1000")
+	if state == "coinbase" {
+		state, fee, rawFee = "confirmed", nil, nil
+	}
 	blockRef, positionRef, hashRef = blockID, position, blockHash
 	switch state {
 	case "confirmed":
@@ -95,15 +100,15 @@ func (f *ingestFixture) transaction(
 			effective_policy_version, confirmation_mode,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent,
-			confirmed_at, reverted_at,
+			confirmed_at, reverted_at, fee, raw_fee,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'count', ?, ?, ?, ?,
 			CASE WHEN ?::text IS NULL THEN NULL ELSE now() END,
 			CASE WHEN ?::text IS NULL THEN NULL ELSE now() END,
-			now(), false, now(), now())`,
+			?::numeric, ?, now(), false, now(), now())`,
 		txID, f.blockchainID, txHash, blockRef, positionRef, hashRef, state,
 		policyHead.PolicyID, required, current, remaining, progress,
-		confirmedAt, revertedAt)
+		confirmedAt, revertedAt, fee, rawFee)
 
 	var assetID uuid.UUID
 	if err := f.db.Raw(`

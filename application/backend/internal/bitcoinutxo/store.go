@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
+
+	chainbitcoin "fiatless/internal/chainsync/bitcoin"
 )
 
 type Purpose string
@@ -21,6 +23,12 @@ const (
 
 // Largest-first window: locking every coin would make each reservation contend on all of them.
 const candidateWindow = 500
+
+// Every selection of `coin`: Core spends a coinbase output only 100 blocks deep, and the scanner's tip is the yardstick.
+const MatureCoin = `(NOT coin.coinbase OR EXISTS (
+	SELECT 1 FROM chain_sync_checkpoints AS tip
+	 WHERE tip.blockchain_id = coin.blockchain_id AND tip.stream = '` + chainbitcoin.Stream + `'
+	   AND tip.next_position >= coin.observed_position + 100))`
 
 var (
 	ErrReservationNotFound       = errors.New("bitcoin reservation: not found")
@@ -167,7 +175,7 @@ func lockAvailableCoins(
 		    ON creator.id = coin.chain_transaction_id
 		   AND creator.blockchain_id = coin.blockchain_id
 		   AND creator.state <> 'reverted'
-		 WHERE coin.blockchain_id = ? AND coin.status = 'available'`
+		 WHERE coin.blockchain_id = ? AND coin.status = 'available' AND ` + MatureCoin
 	arguments := []any{blockchainID}
 	if depositWalletsOnly {
 		// EXISTS, not an IN list: deposit wallets grow with every address ever handed out.

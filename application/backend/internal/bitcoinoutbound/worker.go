@@ -205,9 +205,9 @@ func (reason nodeRefused) Error() string {
 	return "the Bitcoin node refuses the payout: " + string(reason)
 }
 
-// The node takes these later: its fee floor, a full mempool, a chain or conflict to clear.
+// The node takes these later: its fee floor, a full mempool, a chain or conflict to clear, a coinbase still maturing.
 var notNowReasons = []string{"fee not met", "insufficient fee", "mempool full", "too-long-mempool-chain",
-	"txn-mempool-conflict"}
+	"txn-mempool-conflict", "premature-spend-of-coinbase"}
 
 // testmempoolaccept's answer for a coin it has not seen (sendrawtransaction says bad-txns-inputs-missingorspent).
 const missingInputs = "missing-inputs"

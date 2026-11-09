@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/repositories"
 
 	"github.com/google/uuid"
@@ -247,7 +248,7 @@ const bitcoinCoinsSQL = `
 	   AND creator.state <> 'reverted'
 	  JOIN chain_signer_bindings AS custody
 	    ON custody.blockchain_id = coin.blockchain_id AND custody.main_address = coin.address
-	 WHERE coin.blockchain_id = ? AND coin.status = 'available'
+	 WHERE coin.blockchain_id = ? AND coin.status = 'available' AND ` + bitcoinutxo.MatureCoin + `
 	 ORDER BY coin.amount_sat DESC, coin.id
 	 LIMIT ?`
 

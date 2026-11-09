@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/outbound"
 	"fiatless/internal/treasurycustody"
 	"fiatless/pkg/blockchains/bitcoin/txsize"
@@ -43,11 +44,12 @@ func (g feeGate) heldBack() string {
 	                ON custody.blockchain_id = coin.blockchain_id
 	               AND custody.main_address = coin.address
 	             WHERE coin.blockchain_id = candidate.blockchain_id
-	               AND coin.status = 'available'
+	               AND coin.status = 'available' AND %s
 	            WINDOW taken AS (ORDER BY coin.amount_sat DESC, coin.id)) AS prefix
 	     WHERE prefix.inputs <= %d
 	       AND prefix.funded >= candidate.amount * 100000000 + %d * (%d + prefix.inputs * %d))
-	AND %s)`, maxSelectedInputs, g.rate, fixedVBytes, g.inputVBytes, outbound.LedgerCovers(nil))
+	AND %s)`, bitcoinutxo.MatureCoin, maxSelectedInputs, g.rate, fixedVBytes, g.inputVBytes,
+		outbound.LedgerCovers(nil))
 }
 
 // A gate, not a spend: the claim spends an attempt, so a payout the treasury cannot fund must wait unclaimed.

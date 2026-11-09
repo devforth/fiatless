@@ -198,6 +198,20 @@ Only the stream is wrong, `112` and dirty: set it back to `111` as
 [A refused rollback](#a-refused-rollback) shows (`force 111`) and run the job
 again.
 
+Upgrading from a release before migration 115
+(`115_a_coinbase_coin_waits_until_it_matures`) in a rolling update, an old
+`api` replica still running after the migration records every Bitcoin coin it
+ingests as not paid by a coinbase. A consolidation or payout may then try such
+a coin before the node spends it, and the node refuses that send until the coin
+is 100 blocks deep. Once only the new release runs, an operator with database
+access marks them; run again, it changes nothing:
+
+```sql
+UPDATE bitcoin_utxos AS coin SET coinbase = true
+  FROM chain_transactions AS creator
+ WHERE creator.id = coin.chain_transaction_id AND creator.fee IS NULL AND NOT coin.coinbase;
+```
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check

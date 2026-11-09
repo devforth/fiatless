@@ -301,7 +301,7 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	// Mirrors spendCoin's UPDATE, so the fences below are tested against production's shape.
+	// Mirrors spendCoins' UPDATE, so the fences below are tested against production's shape.
 	testutil.MustExec(t, f.db, `
 		UPDATE bitcoin_utxos
 		   SET status = 'spent',
