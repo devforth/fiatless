@@ -1031,7 +1031,7 @@ lock per asset it pays an address that did not request it, whatever the number
 of addresses, and a confirmation, a rewind or the incident pass takes at most
 1,000 wallet locks, then locks `unrequested_arrival_incidents` instead (every
 network's incidents then wait for it to commit: about a second for a payment to
-16,000 addresses on a test database, 2026-11-09). Before migration 121 a
+16,000 addresses on a test database, 2026-11-09). Before migration 112 a
 payment to about 15,000 such addresses, or 7,500 while a confirmation of an
 earlier one ran, filled the table. So find who holds the locks:
 

@@ -21,7 +21,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const namingKeyMigration = "121_a_write_to_many_addresses_holds_one_naming_lock_per_asset.up.sql"
+const namingKeyMigration = "112_a_write_to_many_addresses_holds_one_naming_lock_per_asset.up.sql"
 
 // The advisory locks the transaction holds.
 func advisoryLocks(t *testing.T, tx *gorm.DB) int64 {
