@@ -78,11 +78,16 @@ func treasuryEffectsQuery(scope, extra string) string {
 		       AND event.finality IN ('confirmed', 'finalized')
 		       AND effect.wallet_id IS NULL
 		       AND effect.kind IN ('balance_delta', 'fee')
-		       AND (effect.address = moved.treasury_address OR EXISTS (
-		            SELECT 1 FROM wallets ours
-		             WHERE ours.meta_id = moved.meta_id
-		               AND CASE WHEN moved.namespace = 'eip155' THEN lower(ours.address) ELSE ours.address END
-		                   = effect.address))
+		       -- One indexed probe per effect: a CASE around ours.address scanned every wallet once per effect.
+		       AND (effect.address = moved.treasury_address
+		            OR EXISTS (
+		                SELECT 1 FROM wallets ours
+		                 WHERE moved.namespace IS DISTINCT FROM 'eip155'
+		                   AND ours.meta_id = moved.meta_id AND ours.address = effect.address)
+		            OR EXISTS (
+		                SELECT 1 FROM wallets ours
+		                 WHERE moved.namespace = 'eip155'
+		                   AND lower(ours.address) = effect.address AND ours.meta_id = moved.meta_id))
 		       -- The pin: a Count credited the treasury's side at or below its position, never our other address's.
 		       AND (EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id)
 		            OR effect.address <> moved.treasury_address

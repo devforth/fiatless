@@ -1077,7 +1077,10 @@ A payment split into thousands of transfers posts in a few statements. On a
 loaded test database (2026-11-04), 9000 transfers to one customer confirmed in
 about 3 s, 3000 transfers each to a different customer in about 1.5 s, 9000 to
 the treasury with its funding gate open in about 3 s, and 9000 of a token the
-address did not ask for (one incident) in under a second. A write that still
+address did not ask for (one incident) in under a second. An outsider's payment
+of 1 unit to the counted treasury beside 5000 transfers between its own
+addresses, on a network with 5000 customer addresses, confirmed with the
+deposit behind it in under a second (2026-11-09). A write that still
 runs out is waiting for the database: follow steps 1 and 2 above. No setting
 raises the lease.
 
