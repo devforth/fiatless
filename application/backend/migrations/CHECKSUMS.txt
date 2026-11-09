@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 114 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 115 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 115.
+# NEXT repair starts at version 116.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -111,10 +111,10 @@ e2deb8ecb246e9c42d892fa79007ca3df94a5b55cc7d645ec49687caf34bbe5a  113_a_payout_r
 986ab6319fda41abb466d5afce3eb9192686a2b7bb67edb525a1404b5d6488f1  113_a_payout_resigns_at_its_live_sequence_below_a_dead_one.up.sql
 1feb43a99c64dc0b0e996aff27f15df4a59798ef984830c3cbd62da991915c72  114_rent_posts_only_on_the_transaction_that_paid_it.down.sql
 bd3d2be35a67775d69ef2a5d1f6aa5b9dcda3036142267be3fe013594e4cc893  114_rent_posts_only_on_the_transaction_that_paid_it.up.sql
+23e2045385ec009e98f3b473ee3bbfd0faec61037812dfefe59673b6ca0da041  115_a_payout_reference_outlives_its_idempotency_key.down.sql
+74f67372ed5762d260b1b097005c93299f7a171769ac90a16e9f9a4a6c040f75  115_a_payout_reference_outlives_its_idempotency_key.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
-23e2045385ec009e98f3b473ee3bbfd0faec61037812dfefe59673b6ca0da041  114_a_payout_reference_outlives_its_idempotency_key.down.sql
-74f67372ed5762d260b1b097005c93299f7a171769ac90a16e9f9a4a6c040f75  114_a_payout_reference_outlives_its_idempotency_key.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql
 4a583c7e951fc2514127e6dd20df83992f068ae2c096e36eac5fb0031775205c  11_operator_console_reads_wallet_asset_balances.up.sql
 ef72b63e538fbe1bc29caf2766611acf1e95084a873d5fc3d286c90840ddf1a9  12_wallet_balances_report_chain_time_and_transactions.down.sql
