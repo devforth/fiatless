@@ -17,7 +17,7 @@ Payouts draw on one balance per asset, shared by the whole install. Read it with
 
 ## Send a payout
 
-Send `source: "treasury"`, an `asset_id`, a decimal-string `amount`, a `destination` and a `fee_policy`. Every payout leaves from the treasury. A payout into one of your customers' addresses is not reported as a payment to them.
+Send `source: "treasury"`, an `asset_id`, a decimal-string `amount`, a `destination` and a `fee_policy`, and your own reference for the payout as `external_id`. Every payout leaves from the treasury. A payout into one of your customers' addresses is not reported as a payment to them.
 
 | Network | `destination` |
 |---|---|
@@ -30,6 +30,17 @@ Send `source: "treasury"`, an `asset_id`, a decimal-string `amount`, a `destinat
 ::: danger
 A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before you send.
 :::
+
+## Retry a payout safely
+
+The install keeps an `Idempotency-Key` for {{ facts.idempotency_ttl_h }} h: a retry with the same key after that queues a second payout. A payout's `external_id` is kept for good and unique across the install, so send each retry with the payout's `external_id`.
+
+| You send | You get |
+|---|---|
+| The same `external_id` and body, at any age and with any key | The first response, with `Idempotent-Replayed: true`. Nothing new is queued. |
+| The same `external_id` with another asset, amount, destination or `fee_policy` | `409` with `resource_conflict`. Nothing is queued. |
+
+`getWithdrawal` and every `withdrawal.*` event carry the `external_id`; a payout created without one shows `null` and its events leave it out.
 
 ## When money is short
 
@@ -49,7 +60,7 @@ Where networks differ:
 - On Tron and EVM, a token payout the token refuses, as under its issuer's blacklist or pause, does not wait either. It fails at once, unsigned and paying no fee, and its `failure_code` names the refusal.
 
 ::: warning
-A waiting payout cannot be cancelled, so a second payout sent as a retry can pay twice.
+A waiting payout cannot be cancelled, so a second payout sent as a retry can pay twice. Retry with the same `external_id`.
 :::
 
 ## Why a payout waits

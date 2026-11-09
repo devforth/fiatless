@@ -243,7 +243,7 @@ curl -sS "$FIATLESS_URL/api/v1/withdrawals" \
   --json @- <<JSON
 {"source": "treasury", "asset_id": "$ASSET_ID", "amount": "0.1",
  "destination": {"address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"},
- "fee_policy": "normal"}
+ "fee_policy": "normal", "external_id": "payout-8842"}
 JSON
 ```
 
@@ -263,6 +263,7 @@ JSON
     "memo": null
   },
   "fee_policy": "normal",
+  "external_id": "payout-8842",
   "status": "queued",
   "waiting_reason": null,
   "last_settled_status": "queued",
@@ -281,5 +282,7 @@ JSON
 ::: danger
 A payout cannot be cancelled. Check the `destination` before you send.
 :::
+
+Retry with the same `external_id`: a repeat answers with this payout, however late, and never queues a second one.
 
 **Done when** `withdrawal.confirmed` arrives, or `getWithdrawal` shows `status: "confirmed"`.

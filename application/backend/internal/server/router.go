@@ -72,6 +72,8 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewFailPayoutHandler(appDatabase(a)).Register(router)
 	// And crediting a deposit no decoder understood.
 	publicapi.NewDepositGapHandler(appDatabase(a)).Register(router)
+	// And deciding what one payment left at many customer addresses.
+	publicapi.NewPaymentArrivalsHandler(appDatabase(a)).Register(router)
 
 	// Operator doors mutate configuration or move treasury money: testnet only.
 	if a.Config.Mode != config.ModeMainnet {

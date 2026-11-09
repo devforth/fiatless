@@ -171,6 +171,7 @@ type withdrawalResponse struct {
 	Amount             ledger.ExactAmount              `json:"amount"`
 	Destination        withdrawalDestinationResponse   `json:"destination"`
 	FeePolicy          string                          `json:"fee_policy"`
+	ExternalID         *string                         `json:"external_id"`
 	Status             string                          `json:"status"`
 	LastSettledStatus  models.WithdrawalStatus         `json:"last_settled_status"`
 	WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
@@ -203,6 +204,8 @@ type createWithdrawalRequest struct {
 	Amount      string                       `json:"amount"`
 	Destination withdrawalDestinationRequest `json:"destination"`
 	FeePolicy   string                       `json:"fee_policy"`
+	// omitempty: a request without one hashes as it did before the field existed, so its key still replays.
+	ExternalID *string `json:"external_id,omitempty"`
 }
 
 func toNetworkResponse(record repositories.ExternalNetworkRecord) networkResponse {
@@ -380,6 +383,7 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 			Memo:    record.DestinationMemo,
 		},
 		FeePolicy:          record.FeePolicy,
+		ExternalID:         record.ExternalID,
 		Status:             effectiveStatus,
 		LastSettledStatus:  lastSettledStatus,
 		WaitingReason:      record.WaitingReason,

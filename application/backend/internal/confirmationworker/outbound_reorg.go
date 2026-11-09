@@ -482,21 +482,29 @@ func lockPostingChainLeaf(tx *gorm.DB, root models.ProjectAssetPosting) (models.
 	return leaves[root.ID], nil
 }
 
+// The payout's amounts, and its external_id when it has one, as every payout event carries them.
 func withdrawalPrincipalAmounts(
-	tx *gorm.DB, withdrawalID, chainAssetID uuid.UUID,
-) ([]map[string]string, error) {
-	var amount string
-	result := tx.Raw("SELECT raw_amount FROM withdrawals WHERE id = ?", withdrawalID).Scan(&amount)
+	tx *gorm.DB, withdrawalID, chainAssetID uuid.UUID, payload map[string]any,
+) error {
+	var row struct {
+		Amount     string  `gorm:"column:raw_amount"`
+		ExternalID *string `gorm:"column:external_id"`
+	}
+	result := tx.Raw("SELECT raw_amount, external_id FROM withdrawals WHERE id = ?", withdrawalID).Scan(&row)
 	if result.Error != nil {
-		return nil, fmt.Errorf("load withdrawal amount for outbox: %w", result.Error)
+		return fmt.Errorf("load withdrawal amount for outbox: %w", result.Error)
 	}
-	if result.RowsAffected != 1 || strings.TrimSpace(amount) == "" {
-		return nil, errors.New("withdrawal outbox event has no exact amount")
+	if result.RowsAffected != 1 || strings.TrimSpace(row.Amount) == "" {
+		return errors.New("withdrawal outbox event has no exact amount")
 	}
-	return []map[string]string{{
+	payload["amounts"] = []map[string]string{{
 		"asset_id": chainAssetID.String(),
-		"amount":   amount,
-	}}, nil
+		"amount":   row.Amount,
+	}}
+	if row.ExternalID != nil {
+		payload["external_id"] = *row.ExternalID
+	}
+	return nil
 }
 
 func appendOutboundCanonicalReorgEvent(
@@ -506,11 +514,7 @@ func appendOutboundCanonicalReorgEvent(
 	effectiveStatus string,
 	now time.Time,
 ) error {
-	amounts, err := withdrawalPrincipalAmounts(tx, reorgCase.WithdrawalID, reorgCase.ChainAssetID)
-	if err != nil {
-		return err
-	}
-	payload, _ := json.Marshal(map[string]any{
+	data := map[string]any{
 		"withdrawal_id":  reorgCase.WithdrawalID.String(),
 		"network_id":     reorgCase.BlockchainID.String(),
 		"transaction_id": reorgCase.ChainTransactionID.String(),
@@ -518,8 +522,11 @@ func appendOutboundCanonicalReorgEvent(
 		"last_settled_status":         string(reorgCase.FormerWithdrawalStatus),
 		"generation":                  reorgCase.Generation,
 		"former_inclusion_block_hash": reorgCase.FormerInclusionBlockHash,
-		"amounts":                     amounts,
-	})
+	}
+	if err := withdrawalPrincipalAmounts(tx, reorgCase.WithdrawalID, reorgCase.ChainAssetID, data); err != nil {
+		return err
+	}
+	payload, _ := json.Marshal(data)
 	keyEvent := strings.TrimPrefix(eventType, "withdrawal.")
 	record := models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
@@ -718,19 +725,18 @@ func appendOutboundCanonicalResolutionEvent(
 	blockHash string,
 	now time.Time,
 ) error {
-	amounts, err := withdrawalPrincipalAmounts(tx, reorgCase.WithdrawalID, reorgCase.ChainAssetID)
-	if err != nil {
-		return err
-	}
-	payload, _ := json.Marshal(map[string]any{
+	data := map[string]any{
 		"withdrawal_id":  reorgCase.WithdrawalID.String(),
 		"network_id":     reorgCase.BlockchainID.String(),
 		"transaction_id": reorgCase.ChainTransactionID.String(),
 		"tx_hash":        reorgCase.TxHash, "status": string(reorgCase.FormerWithdrawalStatus),
 		"last_settled_status": string(reorgCase.FormerWithdrawalStatus),
 		"generation":          reorgCase.Generation, "inclusion_block_hash": blockHash,
-		"amounts": amounts,
-	})
+	}
+	if err := withdrawalPrincipalAmounts(tx, reorgCase.WithdrawalID, reorgCase.ChainAssetID, data); err != nil {
+		return err
+	}
+	payload, _ := json.Marshal(data)
 	keyEvent := strings.TrimPrefix(eventType, "withdrawal.")
 	record := models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +

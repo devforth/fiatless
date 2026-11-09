@@ -307,17 +307,22 @@ func lockArrivalNaming(tx *gorm.DB, depositWalletID, assetID uuid.UUID) error {
 }
 
 // The asset's live movements at the address, any lane's and any state's. Binds the floor, network, asset and address.
-const addressMovements = `
+var addressMovements = movementsAt("?::bigint", "?")
+
+// addressMovements with the floor and address read from SQL, as from a row per address; binds network and asset.
+func movementsAt(floor, address string) string {
+	return `
 	SELECT effect.id, effect.amount, effect.wallet_id, effect.address, payment.id AS chain_transaction_id,
-	       payment.blockchain_id, payment.tx_hash, event.block_position < ?::bigint AS earlier,
+	       payment.blockchain_id, payment.tx_hash, event.block_position < ` + floor + ` AS earlier,
 	       event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
 	           AND payment.state = 'confirmed' AS settled
 	  FROM chain_effects AS effect
 	  JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
 	  JOIN chain_transactions AS payment
 	    ON payment.id = event.chain_transaction_id AND payment.blockchain_id = event.blockchain_id
-	 WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
+	 WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ` + address + `
 	   AND effect.kind IN ('balance_delta', 'fee') AND event.status <> 'orphaned' AND payment.state <> 'reverted'`
+}
 
 // Names the view's arrivals and everything the address did below its floor, as a requested asset's history posts.
 func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDecision, error) {
@@ -370,7 +375,10 @@ func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDe
 }
 
 // The asset at the address: held confirmed, counted by the ledger, uncounted spends pending.
-const custodySQL = `
+var custodySQL = custodyOf(addressMovements)
+
+func custodyOf(movements string) string {
+	return `
 	SELECT held::text, counted::text, leaving::text, counted > held AS over_held, counted > held + leaving AS over,
 	       earlier_pending, COALESCE(earlier_pending_tx, '') AS earlier_pending_tx
 	  FROM (SELECT trim_scale(COALESCE(sum(amount) FILTER (WHERE settled), 0)) AS held,
@@ -381,25 +389,34 @@ const custodySQL = `
 	               min(tx_hash) FILTER (WHERE earlier AND NOT settled) AS earlier_pending_tx
 	          FROM (SELECT movement.amount, movement.settled, movement.earlier, movement.tx_hash,
 	                       ` + depositrecon.LedgerCounts + ` AS counted
-	                  FROM (` + addressMovements + `) AS movement) AS classified) AS figure`
+	                  FROM (` + movements + `) AS movement) AS classified) AS figure`
+}
+
+type custodyFigure struct {
+	Held             string `gorm:"column:held"`
+	Counted          string `gorm:"column:counted"`
+	Leaving          string `gorm:"column:leaving"`
+	OverHeld         bool   `gorm:"column:over_held"`
+	Over             bool   `gorm:"column:over"`
+	EarlierPending   bool   `gorm:"column:earlier_pending"`
+	EarlierPendingTx string `gorm:"column:earlier_pending_tx"`
+}
 
 // An acceptance never makes the ledger count more of the asset at the address than the address holds.
 func refuseAboveCustody(
 	tx *gorm.DB, target arrivalTarget, decision arrivalDecision,
 ) (*UnrequestedArrivalRefusal, error) {
-	var custody struct {
-		Held             string `gorm:"column:held"`
-		Counted          string `gorm:"column:counted"`
-		Leaving          string `gorm:"column:leaving"`
-		OverHeld         bool   `gorm:"column:over_held"`
-		Over             bool   `gorm:"column:over"`
-		EarlierPending   bool   `gorm:"column:earlier_pending"`
-		EarlierPendingTx string `gorm:"column:earlier_pending_tx"`
-	}
+	var custody custodyFigure
 	if err := tx.Raw(custodySQL, target.Floor, target.NetworkID, target.ChainAssetID, target.Stored).
 		Scan(&custody).Error; err != nil {
 		return nil, fmt.Errorf("read what the address holds: %w", err)
 	}
+	return custodyRefusal(target, decision, custody)
+}
+
+func custodyRefusal(
+	target arrivalTarget, decision arrivalDecision, custody custodyFigure,
+) (*UnrequestedArrivalRefusal, error) {
 	credit, err := ledger.ParseExactAmount(decision.Amount)
 	if err != nil {
 		return nil, fmt.Errorf("read what the acceptance credits: %w", err)

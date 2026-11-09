@@ -18,6 +18,7 @@
         <div><dt>Destination</dt><dd class="break-all font-mono">{{ allowedField('destination_address') ? record.destination_address || '—' : 'Withheld' }}</dd></div>
         <div v-if="usesTag"><dt>Tag</dt><dd class="font-mono">{{ allowedField('destination_tag') ? record.destination_tag ?? '—' : 'Withheld' }}</dd></div>
         <div><dt>Network</dt><dd><LedgerChain :record="record" /></dd></div>
+        <div v-if="record.external_id"><dt>Reference</dt><dd class="break-all font-mono">{{ record.external_id }}</dd></div>
         <div><dt>Created</dt><dd>{{ date(record.created_at) }}</dd></div>
         <div v-if="record.completed_at"><dt>Completed</dt><dd>{{ date(record.completed_at) }}</dd></div>
       </dl>

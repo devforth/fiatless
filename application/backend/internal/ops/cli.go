@@ -100,6 +100,30 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       what was checked, and why
 
+  payment-arrivals
+               Show what one payment left undecided at customer addresses, per
+               asset: the open incidents holding an undecided arrival of it,
+               what is undecided at those addresses, any payment's, and the
+               review resolve-payment-arrivals takes back.
+               -transaction <uuid>  the payment's chain_transactions row
+
+  resolve-payment-arrivals
+               Decide every open incident payment-arrivals lists for one asset
+               in one call, as resolve-arrival decides each: all of them or
+               none. An incident that also holds another payment's arrivals
+               (shared) decides those too. Refused, changing nothing, once what
+               is undecided there is not what you reviewed, or wherever
+               resolve-arrival would refuse; the refusal names the first
+               customer refused.
+               -transaction <uuid>  the payment's chain_transactions row
+               -asset <uuid>        chain asset id
+               -incidents <n>       the incidents you reviewed
+               -amount <amount>     the amount you reviewed
+               -review <hex>        the review you looked at
+               -as <decision>       accept | dismiss
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and why
+
   admit-asset  Publish an allowlist revision containing a token. The token is
                admitted INERT: decodable, but nothing may move it yet. It
                reads the contract through the network's configured node and
@@ -307,6 +331,10 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runFillNonceGap(ctx, db, output, args[1:])
 	case "resolve-arrival":
 		return runResolveArrival(ctx, db, output, args[1:])
+	case "payment-arrivals":
+		return runPaymentArrivals(ctx, db, output, args[1:])
+	case "resolve-payment-arrivals":
+		return runResolvePaymentArrivals(ctx, db, output, args[1:])
 	case "admit-asset":
 		return runAdmitAsset(ctx, db, readers, output, args[1:])
 	case "enable-asset":
@@ -639,6 +667,89 @@ merchant transaction.confirmed for each payment; the next sweep session takes it
 %s
 `, resolved.Status, resolved.IncidentID, resolved.NetworkID, resolved.ExternalID, resolved.DepositWalletID,
 		resolved.ChainAssetID, resolved.Amount, resolved.AuditEventID, next)
+	return nil
+}
+
+func runPaymentArrivals(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("payment-arrivals", flag.ContinueOnError)
+	set.SetOutput(output)
+	transaction := set.String("transaction", "", "the payment's chain_transactions row")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*transaction)
+	if err != nil {
+		return fmt.Errorf("-transaction must be a chain transaction uuid: %w", err)
+	}
+	reviewed, err := ReviewPaymentArrivals(ctx, db, id)
+	if err != nil {
+		return err
+	}
+	if len(reviewed) == 0 {
+		fmt.Fprintf(output, "transaction %s left nothing undecided at a customer address\n", id)
+	}
+	for _, arrivals := range reviewed {
+		fmt.Fprintf(output, `transaction %s (%s, chain %s), asset %s (%s)
+  incidents:   %d
+  amount:      %s
+  review:      %s
+  shared:      %d incident(s) also hold %s of other payments, decided with it
+
+`, arrivals.TransactionID, arrivals.TxHash, arrivals.NetworkID, arrivals.ChainAssetID, arrivals.Symbol,
+			arrivals.Incidents, arrivals.Amount, arrivals.Review, arrivals.Shared, arrivals.SharedAmount)
+	}
+	return nil
+}
+
+func runResolvePaymentArrivals(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("resolve-payment-arrivals", flag.ContinueOnError)
+	set.SetOutput(output)
+	transaction := set.String("transaction", "", "the payment's chain_transactions row")
+	asset := set.String("asset", "", "chain asset id")
+	incidents := set.Int("incidents", 0, "the incidents you reviewed")
+	amount := set.String("amount", "", "the amount you reviewed")
+	review := set.String("review", "", "the review you looked at")
+	decision := set.String("as", "", "accept | dismiss")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what was checked, and why")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*transaction)
+	if err != nil {
+		return fmt.Errorf("-transaction must be a chain transaction uuid: %w", err)
+	}
+	assetID, err := uuid.Parse(*asset)
+	if err != nil {
+		return fmt.Errorf("-asset must be a chain asset uuid: %w", err)
+	}
+	resolved, decided, err := ResolvePaymentArrivals(ctx, db, ResolvePaymentArrivalsRequest{
+		TransactionID: id, ChainAssetID: assetID, Outcome: *decision, ExpectedIncidents: *incidents,
+		ExpectedAmount: *amount, Review: *review, Operator: *operator, Reason: *reason,
+	})
+	if err != nil {
+		return err
+	}
+	if !decided {
+		fmt.Fprintf(output, "the arrivals of transaction %s were already %s by %s; nothing changed (audit event %s)\n",
+			resolved.TransactionID, resolved.Status, resolved.DecidedBy, resolved.AuditEventID)
+		return nil
+	}
+	next := `Nothing was credited. The money stays at the addresses, and these arrivals cannot
+be accepted later: only accepting a later arrival of this asset at an address credits it.`
+	if resolved.Status == "accepted" {
+		next = fmt.Sprintf(`The asset is now requested at each address and %d transaction(s) name its customer.
+The confirmation worker posts what arrived to each customer and sends the
+merchant transaction.confirmed for each payment; the next sweep session takes it.`, resolved.Transactions)
+	}
+	fmt.Fprintf(output, `%s %d incident(s) of transaction %s (chain %s)
+  asset:       %s
+  amount:      %s
+  audit event: %s
+
+%s
+`, resolved.Status, resolved.Incidents, resolved.TransactionID, resolved.NetworkID, resolved.ChainAssetID,
+		resolved.Amount, resolved.AuditEventID, next)
 	return nil
 }
 

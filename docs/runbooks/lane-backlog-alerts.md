@@ -2416,6 +2416,50 @@ the amount and review undecided now, and changes nothing: the incident stays
 open. Look again, ask again if the difference matters, and run it with the new
 amount and review.
 
+One payment to many customer addresses (an airdrop, a multi-send) opens one
+incident per address. Decide them with one call per payment and asset instead:
+
+```sql
+-- The payments behind the open incidents, the widest first.
+SELECT event.chain_transaction_id, effect.chain_asset_id, count(DISTINCT incident.id) AS incidents
+  FROM unrequested_arrival_incidents AS incident
+  JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
+  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
+  JOIN chain_effects AS effect
+    ON effect.blockchain_id = deposit.blockchain_id AND effect.chain_asset_id = incident.chain_asset_id
+   AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END
+   AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
+  JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+ WHERE incident.status = 'open'
+ GROUP BY 1, 2
+ ORDER BY 3 DESC;
+```
+
+```
+fiatless payment-arrivals -transaction <chain transaction id>
+fiatless resolve-payment-arrivals -transaction <id> -asset <asset id> -incidents <n> -amount <amount> -review <review> -as accept -operator <name> -reason <text>
+```
+
+`payment-arrivals` prints, per asset, the open incidents holding an undecided
+arrival of the payment, what is undecided at those addresses, and its review.
+`resolve-payment-arrivals` takes them back and decides every one of those
+incidents as `resolve-arrival` would, all of them or none: any refusal below at
+any address refuses the whole call, names the first customer refused and how
+many are, and changes nothing. An incident there that also holds another
+payment's arrivals (`shared` counts them) is decided whole, those arrivals
+included. A repeat returns the first decision. In the console, the payment's
+on-chain record (Canonical Transactions, the transaction's page) shows the same
+review with Accept and Dismiss to a role holding
+`custom:unrequested_arrivals.decide`; no seeded role but `security_admin` holds
+it. The audit row is `unrequested_arrival.payment_accepted` or
+`.payment_dismissed` on the transaction, and every incident it decided points
+at it. Accepting takes two PostgreSQL locks per address and dismissing one; a
+call that needs more than the lock table holds is refused with
+`arrivals_exceed_lock_table`, naming the count. The lock table holds about
+`max_locks_per_transaction` times `max_connections` locks, shared by every
+session: raise `max_locks_per_transaction` (it takes a PostgreSQL restart) and
+decide again, or decide each incident with `resolve-arrival`.
+
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each
 payment the second query above lists and on the address's life before its

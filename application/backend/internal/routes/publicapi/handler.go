@@ -438,6 +438,7 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 		DestinationMemo:    request.Destination.Memo,
 		FeePolicy:          request.FeePolicy,
 		RequestedBy:        principal.KeyID(),
+		ExternalID:         request.ExternalID,
 	})
 	if err != nil {
 		return err
@@ -525,6 +526,11 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 	case "slow", "normal", "fast":
 	default:
 		return ledger.ExactAmount{}, invalidField("fee_policy", nil)
+	}
+	if request.ExternalID != nil {
+		if err := validatePlainValue(*request.ExternalID, 255); err != nil {
+			return ledger.ExactAmount{}, invalidField("external_id", err)
+		}
 	}
 	return amount, nil
 }

@@ -64,6 +64,8 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail-consumed-nonce", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/credit", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodGet, "/api/v1/admin/transactions/{id}/unrequested-arrivals", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/transactions/{id}/unrequested-arrivals", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
 	{http.MethodPost, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
 	{http.MethodGet, "/api/v1/sweeps/sessions", []apiauth.Scope{apiauth.ScopeAdminSweep}},
@@ -101,6 +103,9 @@ var publicErrorContractRoutes = map[routePolicyKey]struct{}{
 	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail-consumed-nonce"}: {},
 	{http.MethodPost, "/api/v1/admin/withdrawals/{id}/fail"}:                {},
 	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/credit"}:             {},
+
+	{http.MethodGet, "/api/v1/admin/transactions/{id}/unrequested-arrivals"}:  {},
+	{http.MethodPost, "/api/v1/admin/transactions/{id}/unrequested-arrivals"}: {},
 }
 
 func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicyKey][]apiauth.Scope {

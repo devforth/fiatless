@@ -76,6 +76,10 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"creditDepositGap": {request: creditDepositGapRequest{}, responses: map[string]any{
 		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": depositGapConflict{},
 	}},
+	"reviewPaymentArrivals": {responses: map[string]any{"200": paymentArrivalsResponse{}}},
+	"resolvePaymentArrivals": {request: resolvePaymentArrivalsRequest{}, responses: map[string]any{
+		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": paymentArrivalsConflict{},
+	}},
 }
 
 func TestOpenAPISchemasMatchGoTypes(t *testing.T) {
@@ -95,7 +99,7 @@ func TestOpenAPISchemaCheckFailsOnAWrongTable(t *testing.T) {
 			table["getWallet"] = openAPIBodies{responses: map[string]any{"200": withdrawalResponse{}}}
 		}, []string{
 			"GET /wallets/{id} 200.amount: Go sends it, the spec does not document it",
-			"GET /wallets/{id} 200.external_id: the spec documents it, Go has no such field",
+			"GET /wallets/{id} 200.asset_ids: the spec documents it, Go has no such field",
 		}},
 		{"a documented operation without a row", func(table map[string]openAPIBodies) {
 			delete(table, "listNetworks")
@@ -154,6 +158,8 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 		"failConsumedNoncePayout": NewConsumedPayoutHandler(nil).Fail,
 		"failPayout":              NewFailPayoutHandler(nil).Fail,
 		"creditDepositGap":        NewDepositGapHandler(nil).Credit,
+		"reviewPaymentArrivals":   NewPaymentArrivalsHandler(nil).Review,
+		"resolvePaymentArrivals":  NewPaymentArrivalsHandler(nil).Resolve,
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/", nil)
 		request.SetPathValue("id", "not-a-uuid")

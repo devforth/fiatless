@@ -231,6 +231,7 @@ type Withdrawal struct {
 	FailureMessage     *string
 	FailureRetryable   *bool
 	RequestedBy        string
+	ExternalID         *string
 	BroadcastAt        *time.Time
 	CompletedAt        *time.Time
 	CreatedAt          time.Time

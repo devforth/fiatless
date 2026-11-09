@@ -198,6 +198,7 @@ JSON
     "memo": null
   },
   "fee_policy": "normal",
+  "external_id": null,
   "status": "queued",
   "last_settled_status": "queued",
   "waiting_reason": null,
@@ -231,6 +232,7 @@ curl -sS "$FIATLESS_URL/api/v1/withdrawals/$WITHDRAWAL_ID" \
     "memo": null
   },
   "fee_policy": "normal",
+  "external_id": null,
   "status": "queued",
   "last_settled_status": "queued",
   "waiting_reason": "network_unavailable",

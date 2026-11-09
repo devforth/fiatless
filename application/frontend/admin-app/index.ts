@@ -41,6 +41,7 @@ import { initTreasuryApi } from "./api/treasury.js";
 import { initConsumedPayoutApi } from "./api/consumedPayout.js";
 import { initFailPayoutApi } from "./api/failPayout.js";
 import { initDepositGapsApi } from "./api/depositGaps.js";
+import { initPaymentArrivalsApi } from "./api/paymentArrivals.js";
 import { initQuarantineApi } from "./api/quarantine.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
@@ -368,6 +369,7 @@ async function startAdminApp(): Promise<void> {
   initConsumedPayoutApi(app, admin);
   initFailPayoutApi(app, admin);
   initDepositGapsApi(app, admin, appMode);
+  initPaymentArrivalsApi(app, admin);
   initQuarantineApi(app, admin);
 
   const port = 3500;

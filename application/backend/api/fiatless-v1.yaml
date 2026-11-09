@@ -618,6 +618,15 @@ paths:
         requested more than an hour ago, may be failed by an operator with
         `failed_by_operator`. Nothing was sent, and the amount and fee are
         available again.
+
+        Send `external_id`, your own reference for the payout, to make a retry
+        safe at any age: the install keeps a key for 24 hours only, and a key
+        reused after that queues a second payout. Every payout keeps its
+        `external_id` for good, so a repeat with the same `external_id` and
+        body returns the first response, with `Idempotent-Replayed`, however
+        late it comes and whatever its key. With another asset, amount,
+        destination or `fee_policy` it answers `409` with
+        `resource_conflict`, and nothing is queued.
       x-required-scopes: [withdrawals:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -656,6 +665,7 @@ paths:
                       memo: null
                     amount: '125.5'
                     fee_policy: normal
+                    external_id: payout-48291
                     status: queued
                     last_settled_status: queued
                     waiting_reason: null
@@ -1382,6 +1392,129 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/transactions/{id}/unrequested-arrivals:
+    get:
+      operationId: reviewPaymentArrivals
+      tags: [Treasury]
+      summary: Review a payment's arrivals
+      description: |
+        For the operator console. What one payment left undecided at customer
+        addresses, per asset those addresses did not request: the open
+        incidents holding an undecided arrival of it, what is undecided at
+        those addresses, any payment's, and the `review` of exactly those
+        arrivals. `shared` counts the incidents that also hold another
+        payment's undecided arrivals and `shared_amount` sums them: deciding
+        this payment decides those too. An asset with nothing open is left out.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      responses:
+        '200':
+          description: The payment's open arrivals, per asset.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentArrivalsReview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: resolvePaymentArrivals
+      tags: [Treasury]
+      summary: Decide a payment's arrivals
+      description: |
+        For the operator console. Decides every open incident the review lists
+        for one asset, in one call and all of them or none, as `fiatless
+        resolve-arrival` decides each: `accept` credits what is undecided at
+        each address to its customer as a payment, `dismiss` credits nothing.
+
+        Send back the asset's `incidents`, `amount` and `review` as the review
+        showed them, the `decision`, a `reason`, and the id of the audit event
+        the console recorded for the person, a few minutes ago at most, for
+        this transaction, asset, decision, incidents, amount, review and
+        reason. Once the payment's arrivals are decided, the same decision
+        returns the first one with `200` and writes nothing. The call is
+        refused with `409`, deciding nothing: `arrival_changed` when what is
+        undecided there is not what was reviewed, `arrival_not_open` when
+        nothing of the payment is open, `asset_not_depositable`,
+        `arrival_not_in_custody` and `arrival_history_incomplete` as
+        `resolve-arrival` refuses at one address, naming the first customer
+        refused, and `arrivals_exceed_lock_table` when the database cannot
+        hold the locks of every address at once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolvePaymentArrivalsRequest'
+      responses:
+        '200':
+          description: The arrivals were already decided; this is that decision.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolvedPaymentArrivals'
+        '201':
+          description: The decision.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolvedPaymentArrivals'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The decision was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentArrivalsConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     BearerAuth:
@@ -1413,7 +1546,8 @@ components:
         Your key for this call, unique across every create call. The same key
         with the same call and body returns the first response. With another
         call or body it answers `409` with `idempotency_key_conflict`. The
-        install keeps a key for 24 hours; after that it is free again.
+        install keeps a key for 24 hours; after that it is free again. A
+        payout's `external_id` makes its retries safe beyond that.
       schema:
         type: string
         minLength: 1
@@ -1460,7 +1594,9 @@ components:
         maxLength: 128
         pattern: '^[A-Za-z0-9._-]+$'
     IdempotentReplayed:
-      description: '`true` when the response is the stored first response to this key.'
+      description: >-
+        `true` when the response is the first response to this key, or to this
+        payout's `external_id`.
       required: false
       schema:
         type: boolean
@@ -1525,7 +1661,8 @@ components:
     Conflict:
       description: |
         The key was used for another request, or the resource's state refuses
-        the call. The codes are `idempotency_key_conflict` and
+        the call, as for a payout `external_id` already used with another
+        body. The codes are `idempotency_key_conflict` and
         `resource_conflict`.
       headers:
         X-Request-ID:
@@ -2457,6 +2594,14 @@ components:
           $ref: '#/components/schemas/PositiveExactAmountString'
         fee_policy:
           $ref: '#/components/schemas/FeePolicy'
+        external_id:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 255
+          description: |
+            Your reference for the payout, unique across the install for good.
+            A repeat with the same `external_id` and body returns the first
+            response at any age; with another body it answers `409`.
 
     WithdrawalSource:
       type: string
@@ -2600,6 +2745,7 @@ components:
         - amount
         - destination
         - fee_policy
+        - external_id
         - status
         - last_settled_status
         - waiting_reason
@@ -2629,6 +2775,9 @@ components:
           $ref: '#/components/schemas/ExactAmountString'
         fee_policy:
           $ref: '#/components/schemas/FeePolicy'
+        external_id:
+          type: [string, 'null']
+          description: Your reference for the payout, as you sent it; null without one.
         status:
           $ref: '#/components/schemas/WithdrawalStatus'
         last_settled_status:
@@ -2858,7 +3007,7 @@ components:
         invalid_request: A field, query parameter or cursor is malformed or unknown; fix the request.
         unsupported_media_type: The body was not sent as JSON; send it with `Content-Type` set to `application/json`.
         resource_not_found: Nothing has this id; check it.
-        resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`.
+        resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`, or a payout `external_id` used with another body.
         idempotency_key_required: The call has no `Idempotency-Key`; send one.
         idempotency_key_conflict: The key was used for another call or body; use a new key.
         asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
@@ -3738,6 +3887,175 @@ components:
             code:
               type: string
               enum: [gap_not_open, gap_changed, ledger_above_chain, reading_orphaned, account_frozen]
+            message:
+              type: string
+              minLength: 1
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    PaymentArrivalsReview:
+      type: object
+      additionalProperties: false
+      required: [arrivals]
+      properties:
+        arrivals:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentArrivals'
+
+    PaymentArrivals:
+      type: object
+      additionalProperties: false
+      required:
+        - transaction_id
+        - network_id
+        - tx_hash
+        - chain_asset_id
+        - symbol
+        - incidents
+        - amount
+        - review
+        - shared
+        - shared_amount
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        tx_hash:
+          type: string
+        chain_asset_id:
+          type: string
+          format: uuid
+        symbol:
+          type: string
+        incidents:
+          type: integer
+          minimum: 1
+          description: The open incidents holding an undecided arrival of the payment in the asset.
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What is undecided at those addresses, any payment's.
+        review:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+          description: A digest of exactly the arrivals undecided there; a decision must still find them.
+        shared:
+          type: integer
+          minimum: 0
+          description: The incidents that also hold another payment's undecided arrivals.
+        shared_amount:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What those other payments left there, decided with this one.
+
+    ResolvePaymentArrivalsRequest:
+      type: object
+      additionalProperties: false
+      required: [chain_asset_id, decision, incidents, amount, review, reason, console_audit_event_id]
+      properties:
+        chain_asset_id:
+          type: string
+          format: uuid
+        decision:
+          type: string
+          enum: [accept, dismiss]
+        incidents:
+          type: integer
+          minimum: 1
+          description: The asset's incidents as the review showed them.
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The asset's amount as the review showed it.
+        review:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    ResolvedPaymentArrivals:
+      type: object
+      additionalProperties: false
+      required:
+        - transaction_id
+        - network_id
+        - chain_asset_id
+        - status
+        - incidents
+        - amount
+        - decided_by
+        - reason
+        - audit_event_id
+        - console_audit_event_id
+        - transactions
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        chain_asset_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [accepted, dismissed]
+        incidents:
+          type: integer
+          minimum: 1
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+          description: What the decisions credited or covered, together.
+        decided_by:
+          type: string
+          description: The person the console's audit event names.
+        reason:
+          type: string
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        transactions:
+          type: integer
+          minimum: 0
+          description: The transactions whose effects now name a customer's wallet; 0 for a dismissal.
+
+    PaymentArrivalsConflict:
+      type: object
+      additionalProperties: false
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - arrival_not_open
+                - asset_not_depositable
+                - arrival_changed
+                - arrival_not_in_custody
+                - arrival_history_incomplete
+                - arrivals_exceed_lock_table
             message:
               type: string
               minLength: 1

@@ -74,6 +74,8 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/admin/withdrawals/" + id + "/fail-consumed-nonce", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/withdrawals/" + id + "/fail", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/" + id + "/credit", status: 401, want: public401},
+		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
+		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/blockchains/evm/available", status: 401, want: legacy401},
 		{method: "POST", path: "/api/v1/blockchains", status: 401, want: legacy401},
 		{method: "GET", path: "/api/v1/blockchains/" + id + "/tokens/describe?contract=x", status: 401, want: legacy401},
@@ -127,6 +129,10 @@ func TestRouteTable(t *testing.T) {
 			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/" + id + "/credit", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/not-a-uuid/credit", secret: allScopes, status: 400,
+			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
+		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", secret: readOnly, status: 403, want: public403, echoesID: true},
+		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", secret: readOnly, status: 403, want: public403, echoesID: true},
+		{method: "GET", path: "/api/v1/admin/transactions/not-a-uuid/unrequested-arrivals", secret: allScopes, status: 400,
 			want: `{"error":{"code":"invalid_request","message":"invalid request field: id"},"request_id":"route-table"}`, echoesID: true},
 
 		// Fixture handlers have no repositories: a request that decodes panics, and the recovered 500 proves the order.

@@ -1048,6 +1048,10 @@ components:
           type: string
           format: uuid
           description: The payout, the same as aggregate_id.
+        external_id:
+          type: string
+          minLength: 1
+          description: Your reference for the payout, when createWithdrawal sent one; in every event of that payout.
         network_id:
           type: string
           format: uuid

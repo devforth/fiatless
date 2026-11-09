@@ -36,8 +36,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 41 {
-		t.Fatalf("policy count = %d, want 41", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 43 {
+		t.Fatalf("policy count = %d, want 43", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {

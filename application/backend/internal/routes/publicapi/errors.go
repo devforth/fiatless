@@ -108,6 +108,9 @@ func mapError(err error) *codedError {
 		return apiError(http.StatusNotFound, errorCodeNotFound, "resource not found", err)
 	case errors.Is(err, repositories.ErrIdempotencyConflict):
 		return apiError(http.StatusConflict, errorCodeIdempotencyConflict, "idempotency key was already used for a different request", err)
+	case errors.Is(err, repositories.ErrWithdrawalExternalIDConflict):
+		return apiError(http.StatusConflict, errorCodeConflict,
+			"external_id was already used for a payout with another asset, amount, destination or fee_policy", err)
 	case errors.Is(err, repositories.ErrExternalAPIConflict):
 		return apiError(http.StatusConflict, errorCodeConflict, "resource conflict", err)
 	case errors.Is(err, repositories.ErrAmountPrecision):

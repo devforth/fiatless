@@ -27,7 +27,7 @@ The install loads its keys when it starts. A new or removed key takes effect onl
 | No key | `400` with `idempotency_key_required` |
 
 ::: warning
-After {{ facts.idempotency_ttl_h }} h a key is forgotten, and a retried `createWithdrawal` creates a second payout.
+After {{ facts.idempotency_ttl_h }} h a key is forgotten, and a retried `createWithdrawal` creates a second payout unless it repeats the payout's `external_id`: see [Retry a payout safely](/payouts#retry-a-payout-safely).
 :::
 
 `registerWebhookEndpoint` takes no key: the same URL returns the same endpoint.

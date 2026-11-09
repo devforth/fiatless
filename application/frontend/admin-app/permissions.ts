@@ -105,6 +105,13 @@ export const DOORS: readonly Door[] = [
     description: "Credits a customer with money their address holds on chain that no decoded deposit accounts for, and tells the merchant.",
     risk: "high",
   },
+  {
+    door: "unrequested_arrivals.decide",
+    label: "Decide a payment's unrequested arrivals",
+    description:
+      "Accepts for each customer, or dismisses, what one payment left at customer addresses in an asset they did not request.",
+    risk: "high",
+  },
   { door: "sessions.manage", label: "Revoke other users' sessions", description: "See where other accounts are signed in, and sign them out.", risk: "high" },
   {
     door: "twofa.reset",

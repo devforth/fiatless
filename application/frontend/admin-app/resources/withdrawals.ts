@@ -117,6 +117,8 @@ export default {
       components: { list: "@@/WithdrawalValue.vue" },
       ...sensitiveColumn("withdrawals", "destination_address"),
     },
+    // The merchant's own reference, so a payout is found by it.
+    { name: "external_id", label: "Reference", type: AdminForthDataTypes.STRING },
     {
       name: "status",
       label: "Status",

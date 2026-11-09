@@ -35,6 +35,9 @@ var (
 	ErrAmountPrecision       = errors.New("amount precision is unsupported by asset")
 	// An active asset whose withdraw capability is off, by its row or its network's payout lane.
 	ErrWithdrawalsOff = fmt.Errorf("%w: withdrawals of this asset are off", ErrAssetUnavailable)
+	// A payout already holds this external_id with another asset, amount, destination or fee policy.
+	ErrWithdrawalExternalIDConflict = fmt.Errorf("%w: external_id was already used for another payout",
+		ErrExternalAPIConflict)
 )
 
 const maxExternalAPIPageSize = 1000
@@ -331,6 +334,7 @@ type WithdrawalRecord struct {
 	DestinationMemo    *string
 	FeePolicy          string
 	RequestedBy        string
+	ExternalID         *string
 	Status             models.WithdrawalStatus
 	EffectiveStatus    string
 	LastSettledStatus  models.WithdrawalStatus
@@ -387,6 +391,8 @@ type CreateWithdrawalParams struct {
 	DestinationMemo    *string
 	FeePolicy          string
 	RequestedBy        string
+	// The merchant's reference, unique for good; nil for none.
+	ExternalID *string
 }
 
 func (s *SQLExternalAPIStore) ListNetworks(ctx context.Context, query NetworkListQuery) ([]ExternalNetworkRecord, error) {
@@ -1113,6 +1119,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.destination_memo,
 			withdrawal.fee_policy,
 			withdrawal.requested_by,
+			withdrawal.external_id,
 			withdrawal.status,
 			withdrawal.status AS last_settled_status,
 			CASE WHEN EXISTS (
@@ -1348,10 +1355,17 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 		}
 		params.DestinationMemo = &memo
 	}
+	if params.ExternalID != nil && (*params.ExternalID == "" || strings.TrimSpace(*params.ExternalID) != *params.ExternalID ||
+		len(*params.ExternalID) > 255) {
+		return StoredCommandResponse{}, fmt.Errorf("%w: invalid external_id", ErrExternalAPIInvalid)
+	}
 
 	response, err := s.createQueuedWithdrawal(ctx, claim, params)
 	if isConstraint(err, "uq_idempotency_keys_key") {
 		return s.replayIdempotency(ctx, claim)
+	}
+	if isConstraint(err, "uq_withdrawals_external_id") {
+		return s.replayWithdrawalReference(ctx, params)
 	}
 	return response, classifyExternalWriteError(err)
 }
@@ -1360,6 +1374,13 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 	var response StoredCommandResponse
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
+			return err
+		} else if found {
+			response = replay
+			return nil
+		}
+		// Before the asset's checks, as a key's replay: a payout stays retrievable after its asset is turned off.
+		if replay, found, err := loadWithdrawalReference(tx, params); err != nil {
 			return err
 		} else if found {
 			response = replay
@@ -1407,6 +1428,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			MaxAttempts:        10,
 			NextAttemptAt:      &now,
 			RequestedBy:        params.RequestedBy,
+			ExternalID:         params.ExternalID,
 			CreatedAt:          now,
 			UpdatedAt:          now,
 		}
@@ -1414,29 +1436,90 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 
-		body, err := marshalWithdrawalRecord(WithdrawalRecord{
-			ID:                 resourceID,
-			NetworkID:          asset.NetworkID,
-			AssetID:            params.AssetID,
-			Amount:             params.Amount,
-			RawAmount:          canonicalAmount,
-			Source:             "treasury",
-			DestinationAddress: params.DestinationAddress,
-			DestinationType:    params.DestinationType,
-			DestinationTag:     params.DestinationTag,
-			DestinationMemo:    params.DestinationMemo,
-			FeePolicy:          params.FeePolicy,
-			RequestedBy:        params.RequestedBy,
-			Status:             models.WithdrawalStatusQueued,
-			CreatedAt:          now,
-			UpdatedAt:          now,
-		})
+		response, err = queuedWithdrawalResponse(withdrawal)
 		if err != nil {
 			return err
 		}
-		response = newStoredResponse(resourceID, "/api/v1/withdrawals/"+resourceID.String(), body)
 		// No event here: the withdrawals outbox trigger emits `withdrawal.queued` in this transaction.
 		return completeClaim(tx, claim.Key, "withdrawal", response)
+	})
+	return response, err
+}
+
+// The 202 a payout's create answered: its creation re-told from the row it wrote.
+func queuedWithdrawalResponse(withdrawal models.Withdrawal) (StoredCommandResponse, error) {
+	createdAt := withdrawal.CreatedAt.UTC()
+	body, err := marshalWithdrawalRecord(WithdrawalRecord{
+		ID:                 withdrawal.ID,
+		NetworkID:          withdrawal.BlockchainID,
+		AssetID:            withdrawal.ChainAssetID,
+		Amount:             withdrawal.Amount,
+		RawAmount:          withdrawal.RawAmount,
+		Source:             withdrawal.Source,
+		DestinationAddress: withdrawal.DestinationAddress,
+		DestinationType:    string(withdrawal.DestinationType),
+		DestinationTag:     withdrawal.DestinationTag,
+		DestinationMemo:    withdrawal.DestinationMemo,
+		FeePolicy:          string(withdrawal.FeePolicy),
+		RequestedBy:        withdrawal.RequestedBy,
+		ExternalID:         withdrawal.ExternalID,
+		Status:             models.WithdrawalStatusQueued,
+		CreatedAt:          createdAt,
+		UpdatedAt:          createdAt,
+	})
+	if err != nil {
+		return StoredCommandResponse{}, err
+	}
+	return newStoredResponse(withdrawal.ID, "/api/v1/withdrawals/"+withdrawal.ID.String(), body), nil
+}
+
+// The payout an external_id names, at any age: the same request gets its first response, another is refused.
+func loadWithdrawalReference(tx *gorm.DB, params CreateWithdrawalParams) (StoredCommandResponse, bool, error) {
+	if params.ExternalID == nil {
+		return StoredCommandResponse{}, false, nil
+	}
+	var withdrawal models.Withdrawal
+	if err := tx.Where("external_id = ?", *params.ExternalID).Take(&withdrawal).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return StoredCommandResponse{}, false, nil
+		}
+		return StoredCommandResponse{}, false, err
+	}
+	if withdrawal.ChainAssetID != params.AssetID || withdrawal.RawAmount != params.Amount.String() ||
+		string(withdrawal.DestinationType) != params.DestinationType ||
+		withdrawal.DestinationAddress != params.DestinationAddress ||
+		!equalPointers(withdrawal.DestinationTag, params.DestinationTag) ||
+		!equalPointers(withdrawal.DestinationMemo, params.DestinationMemo) ||
+		string(withdrawal.FeePolicy) != params.FeePolicy {
+		return StoredCommandResponse{}, true, ErrWithdrawalExternalIDConflict
+	}
+	response, err := queuedWithdrawalResponse(withdrawal)
+	if err != nil {
+		return StoredCommandResponse{}, true, err
+	}
+	response.Replayed = true
+	return response, true, nil
+}
+
+func equalPointers[T comparable](a, b *T) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// A concurrent create took the external_id first; it committed, so its payout answers.
+func (s *SQLExternalAPIStore) replayWithdrawalReference(
+	ctx context.Context, params CreateWithdrawalParams,
+) (StoredCommandResponse, error) {
+	var response StoredCommandResponse
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		loaded, found, err := loadWithdrawalReference(tx, params)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New("external_id race resolved without a persisted payout")
+		}
+		response = loaded
+		return nil
 	})
 	return response, err
 }
@@ -1868,6 +1951,7 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 			Memo    *string `json:"memo"`
 		} `json:"destination"`
 		FeePolicy          string                          `json:"fee_policy"`
+		ExternalID         *string                         `json:"external_id"`
 		Status             string                          `json:"status"`
 		LastSettledStatus  models.WithdrawalStatus         `json:"last_settled_status"`
 		WaitingReason      *models.WithdrawalWaitingReason `json:"waiting_reason"`
@@ -1890,7 +1974,8 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 			Address: record.DestinationAddress, Type: record.DestinationType,
 			Tag: record.DestinationTag, Memo: record.DestinationMemo,
 		},
-		FeePolicy: record.FeePolicy, Status: effectiveStatus, LastSettledStatus: lastSettledStatus,
+		FeePolicy: record.FeePolicy, ExternalID: record.ExternalID, Status: effectiveStatus,
+		LastSettledStatus:  lastSettledStatus,
 		WaitingReason:      record.WaitingReason,
 		ChainTransactionID: record.ChainTransactionID, TxHash: record.TxHash,
 		Failure: record.Failure, Transaction: record.Transaction, CompletedAt: record.CompletedAt,

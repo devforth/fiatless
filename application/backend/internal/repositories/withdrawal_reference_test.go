@@ -1,0 +1,258 @@
+package repositories_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"fiatless/internal/ledger"
+	"fiatless/internal/repositories"
+	"fiatless/internal/testutil"
+)
+
+const otherSignetAddress = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7"
+
+func referencedPayout(asset uuid.UUID, reference string) repositories.CreateWithdrawalParams {
+	return repositories.CreateWithdrawalParams{
+		AssetID: asset, Amount: testutil.MustParseExactAmount("1.5"),
+		DestinationAddress: externalBitcoinSignetP2WPKH, DestinationType: "address",
+		FeePolicy: "normal", RequestedBy: "reference-test", ExternalID: &reference,
+	}
+}
+
+func expireKey(t *testing.T, db *gorm.DB, key string) {
+	t.Helper()
+	testutil.MustExec(t, db, `UPDATE idempotency_keys SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
+	                           WHERE idempotency_key = ?`, key)
+}
+
+func countRows(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
+	t.Helper()
+	var count int64
+	if err := db.Raw(query, args...).Scan(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+// The legacy comparison's hole: a key kept for 24 hours alone pays a late retry twice; the reference never does.
+func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := newExternalStore(t, db, fixture.NetworkID)
+	ctx := context.Background()
+
+	key := "payout-" + uuid.NewString()
+	first, err := store.CreateQueuedWithdrawal(ctx, externalClaim(key), referencedPayout(fixture.AssetID, "order-77"))
+	if err != nil || first.Replayed {
+		t.Fatalf("create the payout: %+v, %v", first, err)
+	}
+	expireKey(t, db, key)
+
+	for name, claim := range map[string]repositories.IdempotencyClaim{
+		"its expired key": externalClaim(key), "a new key": externalClaim("payout-" + uuid.NewString()),
+	} {
+		retry, err := store.CreateQueuedWithdrawal(ctx, claim, referencedPayout(fixture.AssetID, "order-77"))
+		if err != nil {
+			t.Fatalf("a retry with %s: %v", name, err)
+		}
+		if !retry.Replayed || retry.ResourceID != first.ResourceID || !bytes.Equal(retry.Body, first.Body) ||
+			retry.StatusCode != first.StatusCode || retry.Headers["Location"] != first.Headers["Location"] {
+			t.Fatalf("a retry with %s answered %s (replayed %v), want the first response %s", name, retry.Body,
+				retry.Replayed, first.Body)
+		}
+	}
+	if !strings.Contains(string(first.Body), `"external_id":"order-77"`) {
+		t.Fatalf("the first response %s does not show the reference", first.Body)
+	}
+
+	// The asset's checks come after: a payout stays answerable once its asset's payouts are off.
+	testutil.MustExec(t, db, `UPDATE chain_asset_states SET withdraw_enabled = false WHERE chain_asset_id = ?`,
+		fixture.AssetID)
+	if retry, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()),
+		referencedPayout(fixture.AssetID, "order-77")); err != nil || retry.ResourceID != first.ResourceID {
+		t.Fatalf("a retry once payouts are off = %+v, %v; want the first payout", retry, err)
+	}
+	testutil.MustExec(t, db, `UPDATE chain_asset_states SET withdraw_enabled = true WHERE chain_asset_id = ?`,
+		fixture.AssetID)
+
+	tag, memo, wrongAsset := int64(5), "memo", uuid.New()
+	for name, change := range map[string]func(*repositories.CreateWithdrawalParams){
+		"asset":       func(p *repositories.CreateWithdrawalParams) { p.AssetID = wrongAsset },
+		"amount":      func(p *repositories.CreateWithdrawalParams) { p.Amount = testutil.MustParseExactAmount("1.6") },
+		"destination": func(p *repositories.CreateWithdrawalParams) { p.DestinationAddress = otherSignetAddress },
+		"type":        func(p *repositories.CreateWithdrawalParams) { p.DestinationType = "wallet_owner" },
+		"tag":         func(p *repositories.CreateWithdrawalParams) { p.DestinationTag = &tag },
+		"memo":        func(p *repositories.CreateWithdrawalParams) { p.DestinationMemo = &memo },
+		"fee policy":  func(p *repositories.CreateWithdrawalParams) { p.FeePolicy = "fast" },
+	} {
+		params := referencedPayout(fixture.AssetID, "order-77")
+		change(&params)
+		_, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), params)
+		if !errors.Is(err, repositories.ErrWithdrawalExternalIDConflict) {
+			t.Errorf("the reference with another %s = %v, want ErrWithdrawalExternalIDConflict", name, err)
+		}
+	}
+	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 1 {
+		t.Fatalf("%d payouts, want the first alone", payouts)
+	}
+
+	// The key's own behaviour is unchanged: past its 24 hours, a retry without a reference queues again.
+	bare := referencedPayout(fixture.AssetID, "")
+	bare.ExternalID = nil
+	bareKey := "payout-" + uuid.NewString()
+	if _, err := store.CreateQueuedWithdrawal(ctx, externalClaim(bareKey), bare); err != nil {
+		t.Fatal(err)
+	}
+	expireKey(t, db, bareKey)
+	if again, err := store.CreateQueuedWithdrawal(ctx, externalClaim(bareKey), bare); err != nil || again.Replayed {
+		t.Fatalf("a bare retry past its key's window = %+v, %v; want a second payout", again, err)
+	}
+
+	// The merchant reads it back, and every event of the payout names it.
+	record, err := store.GetWithdrawal(ctx, first.ResourceID)
+	if err != nil || record.ExternalID == nil || *record.ExternalID != "order-77" {
+		t.Fatalf("getWithdrawal = %+v, %v", record, err)
+	}
+	if events := countRows(t, db, `SELECT count(*) FROM outbox_events WHERE aggregate_id = ?
+	                                AND event_type = 'withdrawal.queued' AND payload ->> 'external_id' = 'order-77'`,
+		first.ResourceID.String()); events != 1 {
+		t.Fatalf("withdrawal.queued events naming the reference = %d, want 1", events)
+	}
+	if named := countRows(t, db, `SELECT count(*) FROM outbox_events
+	                               WHERE aggregate_type = 'withdrawal' AND jsonb_exists(payload, 'external_id')`); named != 1 {
+		t.Fatalf("%d payout events name a reference, want only the referenced payout's", named)
+	}
+}
+
+// The store keeps the API's rule for a reference whoever calls it: nothing blank, padded or longer than 255.
+func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := newExternalStore(t, db, fixture.NetworkID)
+	for _, reference := range []string{"", " order-1", "order-1\t", strings.Repeat("r", 256)} {
+		_, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("payout-"+uuid.NewString()),
+			referencedPayout(fixture.AssetID, reference))
+		if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
+			t.Errorf("reference %q = %v, want ErrExternalAPIInvalid", reference, err)
+		}
+	}
+	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 0 {
+		t.Fatalf("%d payouts were queued with a malformed reference", payouts)
+	}
+}
+
+// Two creates of one reference with different keys: the one holding the row wins, the other answers with it.
+func TestTwoCreatesOfOneReferenceQueueOnePayout(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	ctx := context.Background()
+
+	holder := db.Begin()
+	t.Cleanup(func() { holder.Rollback() })
+	first, err := newExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
+		externalClaim("payout-"+uuid.NewString()), referencedPayout(fixture.AssetID, "order-88"))
+	if err != nil {
+		t.Fatalf("the held create: %v", err)
+	}
+
+	store := newExternalStore(t, db, fixture.NetworkID)
+	type answer struct {
+		response repositories.StoredCommandResponse
+		err      error
+	}
+	same, other := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		response, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()),
+			referencedPayout(fixture.AssetID, "order-88"))
+		same <- answer{response, err}
+	}()
+	go func() {
+		params := referencedPayout(fixture.AssetID, "order-88")
+		params.FeePolicy = "fast"
+		response, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), params)
+		other <- answer{response, err}
+	}()
+	waitForTwoBlockedSessions(t, db)
+	if err := holder.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if got := <-same; got.err != nil || !got.response.Replayed || got.response.ResourceID != first.ResourceID ||
+		!bytes.Equal(got.response.Body, first.Body) {
+		t.Fatalf("the losing create of the same payout = %+v, %v; want the winner's first response", got.response,
+			got.err)
+	}
+	if got := <-other; !errors.Is(got.err, repositories.ErrWithdrawalExternalIDConflict) {
+		t.Fatalf("the losing create of another payout = %v, want ErrWithdrawalExternalIDConflict", got.err)
+	}
+	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 1 {
+		t.Fatalf("%d payouts, want one", payouts)
+	}
+}
+
+func waitForTwoBlockedSessions(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	for range 1000 {
+		if countRows(t, db, `SELECT count(*) FROM pg_locks AS lock JOIN pg_stat_activity AS session
+		                      ON session.pid = lock.pid
+		                     WHERE NOT lock.granted AND session.datname = current_database()`) >= 2 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the creates never waited behind the held reference")
+}
+
+// The column holds what the API takes, unique and fixed once written, for the role that writes it.
+func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := newExternalStore(t, db, fixture.NetworkID)
+	created, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("payout-"+uuid.NewString()),
+		referencedPayout(fixture.AssetID, "order-99"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		for name, write := range map[string]struct{ statement, refusal string }{
+			"a second payout of the reference": {`
+				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, source, amount,
+				    raw_amount, destination_type, destination_address, fee_policy, status, next_attempt_at,
+				    requested_by, external_id)
+				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+				       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
+				       'order-99'
+				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "uq_withdrawals_external_id"},
+			"a changed reference": {`UPDATE withdrawals SET external_id = 'order-100'
+			                         WHERE id = '` + created.ResourceID.String() + `'`,
+				"withdrawal command identity is immutable"},
+			"a dropped reference": {`UPDATE withdrawals SET external_id = NULL
+			                         WHERE id = '` + created.ResourceID.String() + `'`,
+				"withdrawal command identity is immutable"},
+			"a blank reference": {`
+				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, source, amount,
+				    raw_amount, destination_type, destination_address, fee_policy, status, next_attempt_at,
+				    requested_by, external_id)
+				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+				       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, ' '
+				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "withdrawals_external_id_check"},
+		} {
+			err := runtime.Exec(write.statement).Error
+			if err == nil || !strings.Contains(err.Error(), write.refusal) {
+				t.Errorf("%s = %v, want %s", name, err, write.refusal)
+			}
+		}
+		// A write that leaves the reference as it is stays free.
+		if err := runtime.Exec(`UPDATE withdrawals SET external_id = 'order-99' WHERE id = ?`,
+			created.ResourceID).Error; err != nil {
+			t.Fatalf("an unchanged reference: %v", err)
+		}
+	})
+}

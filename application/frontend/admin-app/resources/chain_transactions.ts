@@ -27,7 +27,8 @@ export default {
       delete: false,
     },
     defaultSort: { columnName: "confirmation_calculated_at", direction: "desc" },
-    pageInjections: { show: { bottom: ["@@/BitcoinTransactionFlow.vue"] } },
+    // PaymentArrivals renders only for a role holding its door, and only while the payment left something undecided.
+    pageInjections: { show: { bottom: ["@@/BitcoinTransactionFlow.vue", "@@/PaymentArrivals.vue"] } },
     showFieldGroups: [
       { groupName: "Transaction", columns: ["blockchain_id", "tx_hash", "state", "sender_address", "recipient_address", "fee", "confirmed_at", "reverted_at"] },
       { groupName: "Confirmation", columns: ["current_confirmation_count", "confirmation_mode", "scanner_stale", "scanner_lag", "inclusion_position", "inclusion_block_hash", "processed_position", "required_position", "effective_policy_id", "effective_policy_version", "confirmation_calculated_at"] },
