@@ -47,8 +47,6 @@ type PreparedSweep struct {
 	TreasurySat  int64
 	FeeSat       int64
 	signedBytes  []byte
-	// A crash cut the first send short, so a refusal of the resend proves nothing about it.
-	interrupted bool
 }
 
 // A rebroadcast resends these exact bytes.
@@ -125,6 +123,7 @@ func requireSweepableCoins(tx *gorm.DB, network SweepNetwork) error {
 		    ON deposit.wallet_id = wallet.id
 		   AND deposit.blockchain_id = coin.blockchain_id
 		   AND deposit.status = 'active'
+		   AND deposit.history_sync_status = 'completed'
 		 WHERE coin.blockchain_id = ?
 		   AND coin.status = 'available'
 		   AND coin.address <> ?

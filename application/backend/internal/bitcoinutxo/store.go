@@ -179,6 +179,7 @@ func lockAvailableCoins(
 		           ON deposit.wallet_id = wallet.id
 		          AND deposit.blockchain_id = coin.blockchain_id
 		          AND deposit.status = 'active'
+		          AND deposit.history_sync_status = 'completed'
 		        WHERE wallet.address = coin.address
 		   )`
 	}

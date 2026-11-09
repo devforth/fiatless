@@ -611,13 +611,14 @@ func TestTheReleaseGuardAdmitsOnlyAConsolidationThatCannotLand(t *testing.T) {
 	})
 }
 
-// The interrupted send may have gone out, so a refusal of the resend proves nothing about the bytes.
+// The interrupted send may have gone out, so a refusal of the resend is the resend's alone.
 func TestARecoveredSendIsNeverRecordedAsRefused(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
 	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
 	ctx := context.Background()
-	worker := fixture.sweepWorker(t, &scriptedNode{outcome: SendAccepted}, &stubFees{rate: 10})
+	worker := fixture.sweepWorker(t,
+		&scriptedNode{outcome: SendRejected, err: errors.New("mempool min fee not met")}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {
 		t.Fatalf("open a sweep: %v", err)
 	}
@@ -633,11 +634,13 @@ func TestARecoveredSendIsNeverRecordedAsRefused(t *testing.T) {
 	}
 	fixture.lapseSweepLease(t, run.ID)
 
-	if _, err := fixture.store.RecoverStrandedSweepSend(ctx, []uuid.UUID{fixture.blockchainID},
-		func(context.Context, []byte) (SendOutcome, string, error) {
-			return SendRejected, "", errors.New("mempool min fee not met")
-		}); err != nil {
-		t.Fatalf("recover the interrupted send: %v", err)
+	if err := worker.SweepNext(ctx, fixture.sweepSettings()); !errors.Is(err, ErrSweepNotSent) {
+		t.Fatalf("the resend returned %v, want the node's refusal", err)
+	}
+	if got := fixture.scalar(t, `
+		SELECT string_agg(status, ',' ORDER BY started_at, id) FROM bitcoin_sweep_broadcast_attempts
+		 WHERE run_id = ?`, run.ID); got != "ambiguous,rejected" {
+		t.Fatalf("attempts = %s, want the interrupted one ambiguous and the refused resend its own", got)
 	}
 	if got := fixture.scalar(t, `SELECT status FROM bitcoin_sweep_broadcast_attempts WHERE id = ?`,
 		prepared.AttemptID); got != "ambiguous" {

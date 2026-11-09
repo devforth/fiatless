@@ -158,9 +158,9 @@ func unsettled(
 		         AND NOT EXISTS (
 		             SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
 		      UNION ALL
-		      SELECT run.status = 'failed', landed.id
+		      -- A Bitcoin run that gave up still links its version once the ingester records the spend.
+		      SELECT FALSE, landed.id
 		        FROM bitcoin_sweep_intents AS intent
-		        JOIN bitcoin_sweep_runs AS run ON run.id = intent.run_id
 		        JOIN chain_transactions AS landed
 		          ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
 		       WHERE intent.blockchain_id = ? AND landed.state <> 'reverted' AND landed.inclusion_position <= ?

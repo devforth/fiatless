@@ -427,20 +427,27 @@ func (f *outboundFixture) landConsolidation(t *testing.T) (*Worker, SweepSetting
 		f.blockchainID).Row().Scan(&txid, &treasurySat, &feeSat); err != nil {
 		t.Fatal(err)
 	}
-	consolidation := f.landSpend(t, txid, coins, []treasuryOutput{{address: f.treasury, sats: treasurySat}})
+	return worker, settings, f.landVersion(t, txid, coins, treasurySat), feeSat
+}
+
+// A version in a block as the live scanner stores it, with the scanner past it.
+func (f *outboundFixture) landVersion(
+	t *testing.T, txid string, coins []consolidationCoin, treasurySat int64,
+) uuid.UUID {
+	t.Helper()
+	landed := f.landSpend(t, txid, coins, []treasuryOutput{{address: f.treasury, sats: treasurySat}})
 	mustExec(t, f.db, `
 		UPDATE chain_effects effect SET wallet_id = wallet.id
 		  FROM wallets wallet, chain_events event
 		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ?
-		   AND wallet.address = effect.address AND wallet."index" > 0`, consolidation)
+		   AND wallet.address = effect.address AND wallet."index" > 0`, landed)
 	mustExec(t, f.db, `
 		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
-		VALUES (?, ?, 'deposit', now())`, consolidation, f.blockchainID)
-	// The scanner, back from downtime, has processed everything below 100: past the consolidation and the count.
+		VALUES (?, ?, 'deposit', now())`, landed, f.blockchainID)
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99 WHERE blockchain_id = ?`,
 		f.blockchainID)
-	return worker, settings, consolidation, feeSat
+	return landed
 }
 
 // The cursor's confirmation, as the runtime role.

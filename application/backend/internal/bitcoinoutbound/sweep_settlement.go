@@ -1,9 +1,7 @@
 package bitcoinoutbound
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -44,7 +42,16 @@ func (s *Store) LinkSweepTransaction(
 			   AND transaction.tx_hash = intent.txid
 			 WHERE run.blockchain_id IN ?
 			   -- A run mid-resend or awaiting adoption links too: the credit posts only if the link came first.
-			   AND run.status IN ('signing', 'broadcast')
+			   AND (run.status IN ('signing', 'broadcast')
+			        -- A retired run's version that landed anyway, once its spend is ingested and no live run signed it.
+			        OR (run.status = 'failed'
+			            AND EXISTS (
+			                SELECT 1 FROM bitcoin_utxos AS coin
+			                 WHERE coin.blockchain_id = run.blockchain_id AND coin.spent_by_txid = intent.txid)
+			            AND NOT EXISTS (
+			                SELECT 1 FROM bitcoin_sweep_intents AS twin
+			                  JOIN bitcoin_sweep_runs AS live ON live.id = twin.run_id AND live.status <> 'failed'
+			                 WHERE twin.blockchain_id = intent.blockchain_id AND twin.txid = intent.txid)))
 			   AND transaction.state IN ('detected', 'confirming', 'confirmed')
 			   AND NOT EXISTS (
 			       SELECT 1 FROM bitcoin_sweep_transaction_links AS existing
@@ -151,9 +158,14 @@ func (s *Store) SettleSweep(
 			   -- The credit cannot be admitted without the link, so retiring the
 			   -- run before it exists would close the only thing still reporting
 			   -- the sweep as unfinished.
+			   -- And the linked version is what spent them: a reorged version's link outlives a malleated twin.
 			   AND EXISTS (
 			       SELECT 1 FROM bitcoin_sweep_transaction_links AS link
 			        WHERE link.run_id = run.id AND link.is_treasury
+			          AND EXISTS (
+			              SELECT 1 FROM bitcoin_utxos AS coin
+			               WHERE coin.spent_by_reservation_id = run.reservation_id
+			                 AND coin.spent_by_txid = link.tx_hash)
 			   )
 			 ORDER BY run.created_at
 			 LIMIT 1
@@ -202,9 +214,6 @@ func (s *Store) SendSweep(
 	switch outcome {
 	case SendAccepted, SendRejected, SendAmbiguous:
 	default:
-		outcome = SendAmbiguous
-	}
-	if outcome == SendRejected && prepared.interrupted {
 		outcome = SendAmbiguous
 	}
 	if outcome == SendAccepted && strings.TrimSpace(providerReference) == "" {
@@ -276,55 +285,25 @@ func recordSweepOutcome(
 	return nil
 }
 
-// Re-sends, never re-signs: a confirmed tx refuses a new intent, and resent bytes are acknowledged.
-func (s *Store) RecoverStrandedSweepSend(
-	ctx context.Context,
-	networkIDs []uuid.UUID,
-	send func(context.Context, []byte) (SendOutcome, string, error),
-) (SendOutcome, error) {
-	if s == nil || s.db == nil || ctx == nil || send == nil || len(networkIDs) == 0 {
-		return "", ErrInvalidStore
+// Closed unknown before anything goes out again, so a late refusal can never sit over an acceptance.
+func (s *Store) CloseStrandedSweepSends(ctx context.Context, networkIDs []uuid.UUID) (int64, error) {
+	if s == nil || s.db == nil || ctx == nil || len(networkIDs) == 0 {
+		return 0, ErrInvalidStore
 	}
-	var stranded struct {
-		RunID        uuid.UUID `gorm:"column:run_id"`
-		AttemptID    uuid.UUID `gorm:"column:attempt_id"`
-		AttemptToken uuid.UUID `gorm:"column:attempt_token"`
-		TxID         string    `gorm:"column:txid"`
-		Wire         []byte    `gorm:"column:signed_transaction_bytes"`
-		Digest       []byte    `gorm:"column:signed_transaction_sha256"`
-	}
-	result := s.db.WithContext(ctx).Raw(`
-		SELECT run.id AS run_id, attempt.id AS attempt_id, attempt.attempt_token,
-		       intent.txid, intent.signed_transaction_bytes,
-		       intent.signed_transaction_sha256
+	result := s.db.WithContext(ctx).Exec(`
+		UPDATE bitcoin_sweep_broadcast_attempts AS attempt
+		   SET status = 'ambiguous', safe_error_code = 'send_outcome_unknown',
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 		  FROM bitcoin_sweep_runs AS run
-		  JOIN bitcoin_sweep_broadcast_attempts AS attempt
-		    ON attempt.run_id = run.id AND attempt.status = 'started'
-		  JOIN bitcoin_sweep_intents AS intent
-		    ON intent.id = attempt.sweep_intent_id
-		 WHERE run.blockchain_id IN ?
+		 WHERE attempt.run_id = run.id AND attempt.status = 'started'
+		   AND run.blockchain_id IN ?
 		   AND run.status = 'signing'
 		   AND run.lease_expires_at <= clock_timestamp()
-		 ORDER BY run.lease_expires_at, run.id
-		 LIMIT 1
-	`, networkIDs).Scan(&stranded)
+	`, networkIDs)
 	if result.Error != nil {
-		return "", fmt.Errorf("load a stranded Bitcoin consolidation send: %w", result.Error)
+		return 0, fmt.Errorf("close the stranded Bitcoin consolidation sends: %w", result.Error)
 	}
-	if result.RowsAffected == 0 {
-		return "", ErrNoSweepWork
-	}
-	// The one path that reads the bytes back out of the database; check the digest.
-	if digest := sha256.Sum256(stranded.Wire); !bytes.Equal(digest[:], stranded.Digest) {
-		return "", fmt.Errorf(
-			"%w: stored Bitcoin consolidation %s does not match its recorded digest",
-			ErrSweepConflict, stranded.RunID)
-	}
-	return s.SendSweep(ctx, PreparedSweep{
-		RunID: stranded.RunID, AttemptID: stranded.AttemptID,
-		AttemptToken: stranded.AttemptToken, TxID: stranded.TxID,
-		signedBytes: stranded.Wire, interrupted: true,
-	}, send)
+	return result.RowsAffected, nil
 }
 
 var ErrNoSweepLanded = errors.New("no Bitcoin consolidation has a landed transaction to adopt")

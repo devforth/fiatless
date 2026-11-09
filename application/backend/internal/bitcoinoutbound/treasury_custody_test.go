@@ -70,8 +70,7 @@ func (f *outboundFixture) custodyReason(t *testing.T) string {
 	return evaluation.Reason
 }
 
-// A landed consolidation posts once its lane links it: until then a Count waits, and a run that gave up on it
-// names itself, because nothing would ever post its credit.
+// A landed consolidation posts once its lane links it, also when its run gave up; until then a Count waits.
 func TestALandedConsolidationBlocksTheCountAndNamesItself(t *testing.T) {
 	t.Run("unlinked, then linked and unposted", func(t *testing.T) {
 		fixture := newOutboundFixture(t)
@@ -88,14 +87,22 @@ func TestALandedConsolidationBlocksTheCountAndNamesItself(t *testing.T) {
 	})
 	t.Run("its run gave up", func(t *testing.T) {
 		fixture := newOutboundFixture(t)
-		fixture.landedConsolidation(t)
+		worker := fixture.landedConsolidation(t)
 		mustExec(t, fixture.db, `
 			UPDATE bitcoin_sweep_runs
 			   SET status = 'failed', failure_code = 'lane_gave_up', updated_at = clock_timestamp()
 			 WHERE blockchain_id = ?`, fixture.blockchainID)
-		if got := fixture.custodyReason(t); got != treasurycustody.ReasonSweepInReconciliation {
-			t.Fatalf("reason = %q with the run failed and its transaction landed, want %q",
-				got, treasurycustody.ReasonSweepInReconciliation)
+		if got := fixture.custodyReason(t); got != treasurycustody.ReasonSweepUnlinked {
+			t.Fatalf("reason = %q with the run failed and its transaction landed, want %q: the lane still links it",
+				got, treasurycustody.ReasonSweepUnlinked)
+		}
+		fixture.consumeSweepReservation(t,
+			fixture.scalar(t, `SELECT txid FROM bitcoin_sweep_intents WHERE blockchain_id = ?`, fixture.blockchainID))
+		if err := worker.LinkSweeps(context.Background(), fixture.sweepSettings()); err != nil {
+			t.Fatalf("link the sweep: %v", err)
+		}
+		if got := fixture.custodyReason(t); got != treasurycustody.ReasonMovementUnposted {
+			t.Fatalf("reason = %q with the credit linked and unposted, want %q", got, treasurycustody.ReasonMovementUnposted)
 		}
 	})
 }

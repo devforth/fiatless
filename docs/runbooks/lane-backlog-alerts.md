@@ -1917,11 +1917,34 @@ The lane ends a stuck run by itself, so read why it has not yet:
   another transaction spent gives them back at once (`coins_spent_elsewhere`).
   The next run takes them again. One unanswered send is enough to keep the
   coins held: those bytes may be in a mempool.
+- A send still waiting on the node when its worker's 2-minute lease ends is
+  recorded as unanswered (`send_outcome_unknown`) before anything goes out
+  again, and the log says "a Bitcoin consolidation send outlived its worker's
+  lease". The next claim sends the same bytes as an attempt of its own and
+  charges none of the run's attempts; whatever the slow worker hears back is
+  dropped. As above, that run keeps its coins until a version lands or a coin
+  is spent elsewhere.
+- A run settles only on the version that spent its coins. If a reorg replaces
+  its version with a twin (the same spend under another txid, possible with
+  legacy `p2pkh` addresses), it retires as `coins_spent_elsewhere`; the twin's
+  treasury output posts through the treasury funding gate, or a Count credits
+  it while the gate is shut.
+- A version of a run that already failed can still land, for example one a
+  release before this one gave up on. Once the ingester records its spend the
+  lane links it and the treasury credit posts; the run stays `failed`. Until
+  then a treasury Count waits on `sweep_unlinked`.
 - A run out of attempts that holds no coins is retired as `attempts_exhausted`
   when the next run opens.
 - One run takes at most 200 coins, largest first, and leaves out any coin
   worth no more than its own input fee at the run's rate, so dust never blocks
-  a sweep; the rest wait for the next run.
+  a sweep; the rest wait for the next run. Only deposit wallets whose history
+  sync `completed` are consolidated (see **WalletHistoryNeverCompletes**).
+- One run is in flight per network, and the next opens up to 15 minutes after
+  it settles at `BITCOIN_CANONICAL_CONFIRMATIONS`. At 6 confirmations that is
+  about 200 coins every 70 to 120 minutes, some 2,400 to 4,100 deposits a day.
+  Busier deposit traffic piles up on deposit addresses while payouts drain the
+  treasury; the count of `available` coins off the treasury address in
+  `bitcoin_utxos` shows the backlog.
 
 ```sql
 SELECT run.id, run.status, run.attempt_count, run.max_attempts, run.failure_code,

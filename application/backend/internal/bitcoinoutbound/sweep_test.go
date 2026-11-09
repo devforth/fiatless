@@ -296,7 +296,8 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 	`, fixture.blockchainID)
 	mustExec(t, fixture.db, `
 		UPDATE bitcoin_utxos
-		   SET status = 'spent', reserved_by_reservation_id = NULL,
+		   SET status = 'spent', spent_by_reservation_id = reserved_by_reservation_id,
+		       reserved_by_reservation_id = NULL,
 		       spent_by_txid = ?, spent_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE reserved_by_reservation_id = ?::uuid`, sweepTxID, reservationID)
@@ -518,6 +519,32 @@ func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
 	})
 	if !errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) {
 		t.Fatalf("got %v, want ErrNothingToConsolidate — the treasury coin must be invisible", err)
+	}
+}
+
+// As on every other family: a deposit wallet is consolidated only once its history completed.
+func TestOnlyWalletsWhoseHistoryCompletedAreConsolidated(t *testing.T) {
+	fixture := newOutboundFixture(t)
+	ctx, settings := context.Background(), fixture.sweepSettings()
+	_, pending := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 600_000)
+	mustExec(t, fixture.db, `
+		UPDATE deposit_wallets SET history_sync_status = 'pending', history_sync_completed_at = NULL
+		 WHERE address = ?`, pending)
+	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), settings); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if got := fixture.scalar(t, `SELECT count(*)::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?`,
+		fixture.blockchainID); got != "0" {
+		t.Fatalf("%s runs opened over a wallet whose history is pending, want none", got)
+	}
+
+	_, completed := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 400_000)
+	fixture.sweepCycles(t, worker, 1)
+	if got := fixture.scalar(t, `
+		SELECT string_agg(address, ',') FROM bitcoin_utxos WHERE blockchain_id = ? AND status = 'reserved'`,
+		fixture.blockchainID); got != completed {
+		t.Fatalf("the run holds coins at %s, want only the completed wallet %s", got, completed)
 	}
 }
 

@@ -105,13 +105,12 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		applog.L().Error("bitcoin consolidation adoption failed; continuing",
 			"error", err)
 	}
-	if _, err := w.store.RecoverStrandedSweepSend(
-		ctx, w.config.NetworkIDs, w.node.SendRaw,
-	); err == nil {
-		return nil
-	} else if !errors.Is(err, ErrNoSweepWork) {
-		applog.L().Error("bitcoin consolidation stranded-send recovery failed; continuing",
+	if closed, err := w.store.CloseStrandedSweepSends(ctx, w.config.NetworkIDs); err != nil {
+		applog.L().Error("bitcoin consolidation stranded-send close failed; continuing",
 			"error", err)
+	} else if closed > 0 {
+		applog.L().Warn("a Bitcoin consolidation send outlived its worker's lease; its outcome is recorded "+
+			"unknown and its bytes go out again under a new claim", "attempts", closed)
 	}
 	if _, err := w.store.RetireUnlandableSweep(
 		ctx, w.config.NetworkIDs, w.config.Owner,
@@ -170,6 +169,12 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 // The outcome is written whatever it is: only a recorded send can be re-sent.
 func (w *Worker) sendSweep(ctx context.Context, prepared PreparedSweep) error {
 	outcome, err := w.store.SendSweep(ctx, prepared, w.node.SendRaw)
+	if errors.Is(err, ErrSweepConflict) {
+		// Only a replica past this worker's lease closes the attempt or moves the run.
+		applog.L().Warn("a Bitcoin consolidation send answered after its worker's lease; another replica "+
+			"already took the run over, so this answer is dropped", "run", prepared.RunID, "txid", prepared.TxID)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

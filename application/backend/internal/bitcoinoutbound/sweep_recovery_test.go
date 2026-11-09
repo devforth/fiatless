@@ -52,9 +52,11 @@ func (f *outboundFixture) consumeSweepReservation(t *testing.T, txID string) {
 	reservationID := f.scalar(t, `
 		SELECT reservation_id::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
 	`, f.blockchainID)
+	// As the ingester does: the spend carries its reservation.
 	mustExec(t, f.db, `
 		UPDATE bitcoin_utxos
-		   SET status = 'spent', reserved_by_reservation_id = NULL,
+		   SET status = 'spent', spent_by_reservation_id = reserved_by_reservation_id,
+		       reserved_by_reservation_id = NULL,
 		       spent_by_txid = ?, spent_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE reserved_by_reservation_id = ?::uuid`, txID, reservationID)
@@ -274,9 +276,9 @@ func TestACrashedConsolidationResendsItsExactBytes(t *testing.T) {
 		t.Fatalf("run status = %q after recovery, want broadcast", got)
 	}
 	if got := fixture.scalar(t, `
-		SELECT status FROM bitcoin_sweep_broadcast_attempts WHERE id = ?
-	`, prepared.AttemptID); got != "accepted" {
-		t.Fatalf("the recovered attempt is %q, want accepted", got)
+		SELECT string_agg(status, ',' ORDER BY started_at, id) FROM bitcoin_sweep_broadcast_attempts
+		 WHERE run_id = ?`, run.ID); got != "ambiguous,accepted" {
+		t.Fatalf("attempts = %q, want the stranded send closed unknown and the resend its own accepted attempt", got)
 	}
 }
 
