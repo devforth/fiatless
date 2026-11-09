@@ -263,7 +263,7 @@ func TestAPaymentToAnAddressTwoCustomersHoldIsRefused(t *testing.T) {
 }
 
 // A reorg moves the payment to block 101, whose decoding names one event differently: that event is retired and
-// written anew, as one at a time, while the two that agree move with the transaction.
+// written anew, while the two that agree move with the transaction.
 func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 	f := seedBulkFixture(t)
 	hash := "0x" + strings.Repeat("a6", 32)
@@ -384,5 +384,25 @@ func TestAStoredObservationAgreesOnlyWithADigestItsBlockConvergesWith(t *testing
 	if refreshed, err := refreshedObservation(batch, write, at("0x"+strings.Repeat("b2", 32), otherFee), &stored,
 		&incoming); err == nil {
 		t.Errorf("refreshing an observation charging another fee under the same key: refreshed %v", refreshed)
+	}
+}
+
+// A retired event's key ends in "#superseded:<id>": no incoming event may name one.
+func TestAnIncomingEventKeyNamingARetiredEventIsRefused(t *testing.T) {
+	blockID, hash := uuid.New(), "0x"+strings.Repeat("a8", 32)
+	batch := func(key string) Batch {
+		return Batch{BlockchainID: uuid.New(), AllowlistRevision: 1, Source: models.ChainEventSourceNode,
+			Provider: "bulk-test", Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
+			Transactions: []Transaction{{TxHash: hash,
+				Block:  BlockReference{ID: &blockID, Position: 100, Hash: "0x" + strings.Repeat("b1", 32)},
+				Events: []Event{{EventKey: key, TxID: hash, EventKind: "transfer", ObservationKey: "bulk:" + key}}}}}
+	}
+	writer := &Writer{}
+	if _, err := writer.prepare(batch("evm:" + hash + ":log:1")); err != nil {
+		t.Fatalf("an ordinary key: %v", err)
+	}
+	_, err := writer.prepare(batch("evm:" + hash + ":log:1#superseded:" + uuid.NewString()))
+	if !errors.Is(err, ErrInvalidBatch) || !strings.Contains(err.Error(), "suffix of a retired event") {
+		t.Fatalf("a key naming a retired event: %v, want it refused as one", err)
 	}
 }

@@ -1037,9 +1037,16 @@ their number, so even a block an outsider fills with dust to an address we
 track writes inside that. On a heavily loaded test database (2026-10-28), one
 transaction paying the treasury 9000 times wrote in 3-5 s and 20000 times
 (about what a 70M-gas BSC block can hold) in 7-11 s; moved by a reorg to
-another block, they wrote again in 4.5 and 5.5 s. A full block of ordinary
-traffic with 600 deposits wrote in under a second. A write that still runs out
-is waiting for the database:
+another block at the same log indexes, they wrote again in 4.5 and 5.5 s. A
+reorg that puts the transaction after another one shifts every log index, and
+an ERC-20 event's key carries its log index. Alike transfers (the treasury's
+9000) still keep their events. In a multi-send to many addresses each key then
+names another transfer: the old events are retired, keeping their reversed
+postings, and the new ones are written with the rest in the same few
+statements. On 2026-11-09, at a load of about 50, 9000 transfers to different
+addresses re-included that way wrote in 11 s, inside the lease, against 5 s at
+unchanged indexes. A full block of ordinary traffic with 600 deposits wrote in
+under a second. A write that still runs out is waiting for the database:
 
 1. Look for a transaction holding rows the write needs (an open `psql`
    session, a migration, a stuck job):
@@ -1083,6 +1090,12 @@ addresses, on a network with 5000 customer addresses, confirmed with the
 deposit behind it in under a second (2026-11-09). A write that still
 runs out is waiting for the database: follow steps 1 and 2 above. No setting
 raises the lease.
+
+Statistics older than such a payment can also plan its confirmation badly. In
+a test whose statistics predated the payment, re-confirming 4000 transfers to
+2000 customers after a reorg took 30-35 s, every run cut; after `ANALYZE;` it
+took 8 s, inside the lease. Autovacuum takes statistics within minutes; running
+`ANALYZE;` yourself lets the next run fit.
 
 ## 6. Dry-run on a disposable database and testnet
 

@@ -297,6 +297,10 @@ func (w *Writer) prepare(batch Batch) (preparedBatch, error) {
 			if _, duplicate := seenEvents[event.EventKey]; duplicate {
 				return preparedBatch{}, fmt.Errorf("%w: duplicate event key %q", ErrInvalidBatch, event.EventKey)
 			}
+			// A retired event's key could otherwise be taken back by the batch that retires it.
+			if strings.Contains(event.EventKey, supersededKey) {
+				return preparedBatch{}, fmt.Errorf("%w: event key %q holds the suffix of a retired event", ErrInvalidBatch, event.EventKey)
+			}
 			seenEvents[event.EventKey] = struct{}{}
 			if event.EventTime != nil {
 				utc := event.EventTime.UTC().Truncate(time.Microsecond)
@@ -547,9 +551,11 @@ type eventWrite struct {
 	// Stored, and agreeing with its stored copy: reconciled with the others, not on its own.
 	matched bool
 	effects []models.ChainEffect
+	// The orphaned event under this key that the incoming one replaces.
+	supersedes uuid.UUID
 }
 
-// New and agreeing stored events go in bulk; one that differs from its stored copy goes one at a time.
+// New, agreeing and superseding events go in bulk; one that conflicts with its stored copy goes one at a time.
 func (w *Writer) ensureEvents(
 	ctx context.Context, tx *gorm.DB, batch preparedBatch, stored []models.ChainTransaction, now time.Time,
 	result *Result,
@@ -581,6 +587,9 @@ func (w *Writer) ensureEvents(
 	}
 	observed, err := matchStoredEvents(tx, batch, stored, writes)
 	if err != nil {
+		return err
+	}
+	if err := supersedeOrphanedEvents(tx, writes, now); err != nil {
 		return err
 	}
 	for _, write := range writes {
@@ -800,11 +809,69 @@ func matchStoredEvents(
 		if !eventHeaderMatches(&incumbent, &stored[write.transaction], write.incoming) ||
 			!effectsMatch(effects[incumbent.ID], write.incoming) ||
 			!observationsAgree(batch, write, observations[incumbent.ID], &stored[write.transaction], transaction) {
+			if supersedes(batch, &incumbent, &stored[write.transaction], observations[incumbent.ID], transaction) {
+				write.supersedes = incumbent.ID
+			}
 			continue
 		}
 		write.record, write.effects, write.matched = incumbent, effects[incumbent.ID], true
 	}
 	return observations, nil
+}
+
+// A node batch replaces an orphaned event of the same transaction that was never observed at the incoming block.
+func supersedes(
+	batch preparedBatch, incumbent *models.ChainEvent, storedTransaction *models.ChainTransaction,
+	observations []models.ChainEventObservation, incomingTransaction *Transaction,
+) bool {
+	if batch.Source != models.ChainEventSourceNode || incumbent.Status != models.ChainEventStatusOrphaned ||
+		incumbent.ChainTransactionID == nil || *incumbent.ChainTransactionID != storedTransaction.ID {
+		return false
+	}
+	// Once observed at this block, the event is this inclusion's own: it must agree, never be replaced.
+	for _, observation := range observations {
+		if observation.BlockHash == incomingTransaction.Block.Hash {
+			return false
+		}
+	}
+	return true
+}
+
+// A retired event's key: its own key, this suffix and its id.
+const supersededKey = "#superseded:"
+
+// A re-inclusion re-derives what its block decided (a fee, a transfer); the orphans keep their postings, retired.
+func supersedeOrphanedEvents(tx *gorm.DB, writes []eventWrite, now time.Time) error {
+	var retired []uuid.UUID
+	var records []models.ChainEvent
+	var replacing []*eventWrite
+	for index := range writes {
+		if write := &writes[index]; write.supersedes != uuid.Nil {
+			retired = append(retired, write.supersedes)
+			records = append(records, write.record)
+			replacing = append(replacing, write)
+		}
+	}
+	for chunk := range slices.Chunk(retired, insertChunk) {
+		retire := tx.Model(&models.ChainEvent{}).Where("id IN ? AND status = ?", chunk, models.ChainEventStatusOrphaned).
+			Updates(map[string]any{"event_key": gorm.Expr("event_key || ?::text || id::text", supersededKey), "updated_at": now})
+		if retire.Error != nil {
+			return fmt.Errorf("retire superseded events: %w", retire.Error)
+		}
+		if retire.RowsAffected != int64(len(chunk)) {
+			return fmt.Errorf("retire superseded events: %d of %d changed concurrently",
+				int64(len(chunk))-retire.RowsAffected, len(chunk))
+		}
+	}
+	written, err := insertFresh(tx, records, func(record *models.ChainEvent) uuid.UUID { return record.ID },
+		"blockchain_id", "event_key")
+	if err != nil {
+		return fmt.Errorf("insert superseding chain events: %w", err)
+	}
+	for index, write := range replacing {
+		write.written = written[index]
+	}
+	return nil
 }
 
 // Every observation of the event at this block has a digest the incoming one converges with.
@@ -1386,13 +1453,6 @@ func (w *Writer) ensureEvent(
 			return eventWriteResult{}, nil, compareErr
 		}
 		if !matches {
-			superseded, err := supersedeOrphanedEvent(tx, batch, &record, chainTransaction, incomingTransaction, now)
-			if err != nil {
-				return eventWriteResult{}, nil, err
-			}
-			if superseded {
-				return w.ensureEvent(ctx, tx, batch, chainTransaction, incomingTransaction, incoming, now)
-			}
 			return eventWriteResult{}, &ContentConflictError{
 				BlockchainID: batch.BlockchainID, EventKey: incoming.EventKey,
 				IncumbentSource: incumbentSource, ObservedSource: batch.Source,
@@ -1476,39 +1536,6 @@ func reanchorUpdates(
 		"event_time":     eventTime,
 		"updated_at":     now,
 	}
-}
-
-// A re-inclusion re-derives what its block decided (a fee, a transfer); the orphaned event keeps its postings, retired.
-func supersedeOrphanedEvent(
-	tx *gorm.DB,
-	batch preparedBatch,
-	stored *models.ChainEvent,
-	transaction *models.ChainTransaction,
-	incoming *Transaction,
-	now time.Time,
-) (bool, error) {
-	if batch.Source != models.ChainEventSourceNode || stored.Status != models.ChainEventStatusOrphaned ||
-		stored.ChainTransactionID == nil || *stored.ChainTransactionID != transaction.ID {
-		return false, nil
-	}
-	// Once observed at this block, the event is this inclusion's own: it must agree, never be replaced.
-	var observedHere bool
-	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM chain_event_observations WHERE chain_event_id = ? AND block_hash = ?)`,
-		stored.ID, incoming.Block.Hash).Scan(&observedHere).Error; err != nil {
-		return false, fmt.Errorf("check observations of event %q: %w", stored.EventKey, err)
-	}
-	if observedHere {
-		return false, nil
-	}
-	retire := tx.Model(&models.ChainEvent{}).Where("id = ? AND status = ?", stored.ID, models.ChainEventStatusOrphaned).
-		Updates(map[string]any{"event_key": stored.EventKey + "#superseded:" + stored.ID.String(), "updated_at": now})
-	if retire.Error != nil {
-		return false, fmt.Errorf("retire superseded event %q: %w", stored.EventKey, retire.Error)
-	}
-	if retire.RowsAffected != 1 {
-		return false, fmt.Errorf("retire superseded event %q: event changed concurrently", stored.EventKey)
-	}
-	return true, nil
 }
 
 type ownershipRow struct {

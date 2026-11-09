@@ -266,7 +266,7 @@ func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
 	}
 }
 
-// n customer addresses, 0x<prefix>..01 on, each asking for the assets.
+// n customer addresses, 0x<prefix>..01 on, each asking for the assets; another prefix seeds another set.
 func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ...uuid.UUID) []string {
 	t.Helper()
 	var meta uuid.UUID
@@ -277,18 +277,20 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ..
 	for index := range customers {
 		customers[index] = common.HexToAddress(fmt.Sprintf("0x%s%038x", prefix, index+1)).Hex()
 	}
+	addresses := "{" + strings.Join(customers, ",") + "}"
 	mustExec(t, f.db, `
 		WITH made AS (
 		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
-		    SELECT gen_random_uuid(), address, ?, 1000 + ordinality::int, 'm/44''/60''/0''/0/' || (1000 + ordinality),
+		    SELECT gen_random_uuid(), address, ?, base + ordinality::int, 'm/44''/60''/0''/0/' || (base + ordinality),
 		           now(), now()
-		      FROM unnest(?::text[]) WITH ORDINALITY AS address
+		      FROM unnest(?::text[]) WITH ORDINALITY AS address,
+		           (SELECT GREATEST(max("index"), 1000) AS base FROM wallets WHERE meta_id = ?) AS seeded
 		    RETURNING id, address)
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
 		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
 		SELECT made.id, ?, made.id, 'full-' || made.address, 'evm_hex', 'evm_hex', made.address, 'active', NULL, now(),
 		       'full-block-test'
-		  FROM made`, meta, "{"+strings.Join(customers, ",")+"}", f.blockchainID)
+		  FROM made`, meta, addresses, meta, f.blockchainID)
 	requested := make([]string, len(assets))
 	for index, asset := range assets {
 		requested[index] = asset.String()
@@ -297,7 +299,7 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ..
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
 		SELECT deposit.id, deposit.blockchain_id, asset, 1
 		  FROM deposit_wallets AS deposit CROSS JOIN unnest(?::uuid[]) AS asset
-		 WHERE deposit.external_id LIKE 'full-%'`, "{"+strings.Join(requested, ",")+"}")
+		 WHERE deposit.address = ANY(?::text[])`, "{"+strings.Join(requested, ",")+"}", addresses)
 	return customers
 }
 
