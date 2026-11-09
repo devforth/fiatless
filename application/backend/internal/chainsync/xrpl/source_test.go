@@ -1,9 +1,13 @@
 package xrpl
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -249,6 +253,34 @@ func TestNewSourceRequiresEndpointAndClient(t *testing.T) {
 	}
 	if _, err := NewSource(SourceConfig{URL: "http://node.invalid:51234"}); err == nil {
 		t.Fatal("source accepted a nil HTTP client")
+	}
+}
+
+// A cut body used to decode as "unexpected EOF", a malformed node; one past the ceiling is named instead.
+func TestAnAnswerPastTheCeilingIsNamedNotReadAsMalformed(t *testing.T) {
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"result":{"status":"success","validated":true,"padding":%q}}`,
+			strings.Repeat("x", 4096))
+	}))
+	t.Cleanup(node.Close)
+	source, err := NewSource(SourceConfig{URL: node.URL, Client: node.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.maxResponseBytes != 256<<20 {
+		t.Fatalf("the ceiling is %d bytes, want 256 MiB", source.maxResponseBytes)
+	}
+	if _, err := source.Block(context.Background(), 101); err == nil || errors.Is(err, errResponseTooLarge) {
+		t.Fatalf("premise: an answer inside the ceiling is read and refused for what it says, got %v", err)
+	}
+
+	source.maxResponseBytes = 1024
+	_, err = source.Block(context.Background(), 101)
+	var named *scan.ReadFailure
+	if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge || !errors.Is(err, errResponseTooLarge) ||
+		!strings.Contains(err.Error(), "XRPL_NODE_URL") {
+		t.Fatalf("an answer past the ceiling = %v, want the named wait", err)
 	}
 }
 

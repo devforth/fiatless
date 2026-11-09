@@ -21,6 +21,8 @@ import (
 	"fiatless/internal/applog"
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
+	chainsolana "fiatless/internal/chainsync/solana"
+	chainxrpl "fiatless/internal/chainsync/xrpl"
 	"fiatless/internal/tasks"
 )
 
@@ -114,11 +116,16 @@ type readinessProbe struct {
 	recoveryLogged atomic.Bool
 }
 
+// Solana's and XRPL's node waits, told in lane-backlog-alerts.md rather than the EVM runbook.
+var scannerBehindHeadWaits = []string{
+	chainsolana.NodeHistoryUnavailable, chainsolana.NodeResponseTooLarge, chainxrpl.NodeResponseTooLarge,
+}
+
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
-var nodeWaitReasons = []string{
+var nodeWaitReasons = append([]string{
 	chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod, chainevm.NodeTraceRefused, chainevm.NodeSlowerThanRun,
 	chainevm.NodeHistoryUnavailable,
-}
+}, scannerBehindHeadWaits...)
 
 func newReadinessProbe(a *app.App) readinessCheck {
 	probe := &readinessProbe{}
@@ -406,13 +413,25 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 	}
 	if len(waiting) > 0 {
 		named := make([]string, 0, len(waiting))
-		slow := false
+		slow, evm, other := false, false, false
 		for _, lane := range waiting {
 			named = append(named, fmt.Sprintf("%s (%s)", lane.Name, lane.Reason))
 			slow = slow || lane.Reason == chainevm.NodeSlowerThanRun
+			if slices.Contains(scannerBehindHeadWaits, lane.Reason) {
+				other = true
+			} else {
+				evm = true
+			}
+		}
+		var runbooks []string
+		if evm {
+			runbooks = append(runbooks, "docs/runbooks/canonical-evm-runtime-provisioning.md")
+		}
+		if other {
+			runbooks = append(runbooks, "docs/runbooks/lane-backlog-alerts.md (ScannerBehindHead)")
 		}
 		detail += "; waiting on a node that cannot serve their next block: " + strings.Join(named, ", ") +
-			" — see docs/runbooks/canonical-evm-runtime-provisioning.md"
+			" — see " + strings.Join(runbooks, " and ")
 		if slow {
 			detail += fmt.Sprintf("; %s: no block finished inside the live scanner's %s run, so its node must "+
 				"answer a block, its receipts and its trace together well inside that, on BSC each well under %s "+

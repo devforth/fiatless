@@ -29,9 +29,11 @@
 #   SN3  getBlocks accepts a 64-slot span
 #        A Solana slot may hold no block, ever. The only way to prove a slot is
 #        empty rather than unreached is to make the node name a block it
-#        produced LATER, and that window must exceed the longest run of
-#        consecutive skips. See skipConfirmLookahead in
-#        internal/chainsync/solana/source.go.
+#        produced LATER whose parent is below the slot, and that window must
+#        exceed the longest run of consecutive skips. A node pruned past the
+#        slot lists later blocks too; their parent gives it away, and the
+#        scanner waits on it as solana_node_history_unavailable. See
+#        skipConfirmLookahead in internal/chainsync/solana/source.go.
 #
 #   SN4  getBlocks accepts a 256-slot span
 #        The head read walks back to the newest slot that actually holds a

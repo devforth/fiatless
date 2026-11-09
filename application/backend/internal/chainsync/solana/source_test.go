@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
+
+	"fiatless/internal/chainsync/scan"
+	solanaclient "fiatless/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
@@ -20,6 +24,10 @@ type fakeRPC struct {
 	listErr  error
 	// Like the node: a transaction read declaring less than this is refused; header reads are exempt.
 	newestTransactionVersion uint64
+	// Like a pruned or snapshot-restarted Agave node: its block store starts here.
+	firstAvailable uint64
+	// Answered instead of the nearest produced slot below.
+	parentSlot map[uint64]uint64
 }
 
 func (f *fakeRPC) GetSlot(context.Context, solanarpc.CommitmentType) (uint64, error) {
@@ -38,7 +46,7 @@ func (f *fakeRPC) GetBlocks(
 	}
 	slots := solanarpc.BlocksResult{}
 	for slot := range f.blocks {
-		if slot >= start && slot <= last {
+		if slot >= start && slot >= f.firstAvailable && slot <= last {
 			slots = append(slots, slot)
 		}
 	}
@@ -52,10 +60,25 @@ func (f *fakeRPC) GetBlockWithOpts(
 	if err, failed := f.fetchErr[slot]; failed {
 		return nil, err
 	}
+	if slot < f.firstAvailable {
+		return nil, &jsonrpc.RPCError{Code: -32001, Message: fmt.Sprintf(
+			"Block %d cleaned up, does not exist on node. First available block: %d", slot, f.firstAvailable)}
+	}
 	block, produced := f.blocks[slot]
 	if !produced {
 		return nil, solanarpc.ErrNotConfirmed
 	}
+	served := *block
+	served.ParentSlot = 0
+	for candidate := range f.blocks {
+		if candidate < slot && candidate > served.ParentSlot {
+			served.ParentSlot = candidate
+		}
+	}
+	if parent, overridden := f.parentSlot[slot]; overridden {
+		served.ParentSlot = parent
+	}
+	block = &served
 	if opts != nil && opts.TransactionDetails != solanarpc.TransactionDetailsNone &&
 		(opts.MaxSupportedTransactionVersion == nil ||
 			*opts.MaxSupportedTransactionVersion < f.newestTransactionVersion) {
@@ -94,13 +117,16 @@ func TestSkippedSlotIsNotANodeFailure(t *testing.T) {
 			100: testBlock(0x10, 0x0f),
 			102: testBlock(0x12, 0x10),
 		},
-		fetchErr: map[uint64]error{102: unreachable},
 	}
 	source := testSource(t, rpc)
 	ctx := context.Background()
 
 	if _, err := source.Header(ctx, 101); !errors.Is(err, ErrSlotSkipped) {
 		t.Fatalf("empty slot error = %v, want ErrSlotSkipped", err)
+	}
+	rpc.fetchErr = map[uint64]error{102: unreachable}
+	if _, err := source.Header(ctx, 101); errors.Is(err, ErrSlotSkipped) || !errors.Is(err, unreachable) {
+		t.Fatalf("an empty slot proven without its next block = %v, want the read of that block's failure", err)
 	}
 	err := func() error {
 		_, err := source.Header(ctx, 102)
@@ -132,6 +158,59 @@ func TestALaggingBackendIsNotAnEmptySlot(t *testing.T) {
 	}
 	if !errors.Is(err, behind) {
 		t.Fatalf("error = %v, want the retryable node error", err)
+	}
+}
+
+// Agave lists getBlocks from its first available block, so a node pruned past a slot that holds a
+// block lists the later ones exactly as if the slot were empty; only the next block's parent tells.
+func TestASlotIsSkippedOnlyWhenTheNextBlocksParentIsBelowIt(t *testing.T) {
+	rpc := &fakeRPC{
+		slot: 110,
+		blocks: map[uint64]*solanarpc.GetBlockResult{
+			100: testBlock(0x10, 0x0f), 103: testBlock(0x13, 0x10),
+			106: testBlock(0x16, 0x13), 107: testBlock(0x17, 0x16), 108: testBlock(0x18, 0x17),
+		},
+	}
+	source := testSource(t, rpc)
+	ctx := context.Background()
+	for _, slot := range []uint64{101, 102, 104, 105} {
+		if _, err := source.Header(ctx, slot); !errors.Is(err, ErrSlotSkipped) {
+			t.Fatalf("slot %d, empty below a block whose parent precedes it: %v, want ErrSlotSkipped", slot, err)
+		}
+	}
+
+	rpc.firstAvailable = 108
+	for _, slot := range []uint64{104, 106, 107} {
+		_, err := source.Header(ctx, slot)
+		var named *scan.ReadFailure
+		if errors.Is(err, ErrSlotSkipped) || !errors.As(err, &named) || named.Reason != NodeHistoryUnavailable ||
+			!strings.Contains(err.Error(), "SOLANA_NODE_URL") || !strings.Contains(err.Error(), "cleaned up") {
+			t.Fatalf("slot %d on a node pruned to 108 = %v, want the named wait with the node's answer", slot, err)
+		}
+	}
+
+	rpc.firstAvailable = 0
+	rpc.parentSlot = map[uint64]uint64{103: 0}
+	if _, err := source.Header(ctx, 101); errors.Is(err, ErrSlotSkipped) {
+		t.Fatal("a next block reporting no parent slot proved an empty slot")
+	}
+}
+
+// The client refuses a body past its ceiling as ErrResponseTooLarge; the source names it at once.
+func TestAnAnswerTooLargeToReadIsNamedNotSkipped(t *testing.T) {
+	refused := fmt.Errorf("rpc call getBlock(): %w", solanaclient.ErrResponseTooLarge)
+	rpc := &fakeRPC{
+		slot: 102,
+		blocks: map[uint64]*solanarpc.GetBlockResult{
+			100: testBlock(0x10, 0x0f), 101: testBlock(0x11, 0x10), 102: testBlock(0x12, 0x11),
+		},
+		fetchErr: map[uint64]error{101: refused},
+	}
+	_, err := testSource(t, rpc).Block(context.Background(), 101)
+	var named *scan.ReadFailure
+	if errors.Is(err, ErrSlotSkipped) || !errors.As(err, &named) || named.Reason != NodeResponseTooLarge ||
+		!strings.Contains(err.Error(), "SOLANA_NODE_URL") {
+		t.Fatalf("an answer too large to read = %v, want the named wait", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/scan"
+	solanaclient "fiatless/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/vote"
@@ -20,6 +21,13 @@ import (
 // Wraps the scanner's only skip sentinel; blockAt proves it with a second RPC.
 var ErrSlotSkipped = fmt.Errorf(
 	"%w: solana slot contains no block", scan.ErrNoBlockAtPosition)
+
+// The scanner's named waits on a node that cannot serve the slot it must read; each retries that slot.
+const (
+	// The node, or one backend of a pool, lists past blocks it does not hold: pruned, or restarted from a snapshot.
+	NodeHistoryUnavailable = "solana_node_history_unavailable"
+	NodeResponseTooLarge   = "solana_node_response_too_large"
+)
 
 // getBlock refuses the whole block if any transaction exceeds this, freezing the chain there.
 var maxSupportedTransactionVersion = solanarpc.MaxSupportedTransactionVersion1
@@ -228,21 +236,22 @@ func (s *RPCSource) newestSlotWithBlock(ctx context.Context, tip uint64) (uint64
 // Must exceed the longest run of consecutive skips (64 at finalized is a cluster halt); not a knob.
 const skipConfirmLookahead uint64 = 64
 
-// Providers rewrite getBlock's error codes, so getBlocks decides. An empty list is not enough:
-// a lagging backend looks like an empty slot, so a skip needs a later block named.
+// Providers rewrite getBlock's error codes, so getBlocks names the next block, and that block's parent
+// proves the slot empty: a lagging, pruned or snapshot-restarted backend lists past slots it lacks.
 func (s *RPCSource) blockAt(
 	ctx context.Context,
 	position uint64,
 	details solanarpc.TransactionDetailsType,
 ) (*solanarpc.GetBlockResult, error) {
-	block, err := s.rpc.GetBlockWithOpts(ctx, position, &solanarpc.GetBlockOpts{
-		Encoding:                       solanago.EncodingBase64,
-		Commitment:                     s.commitment,
-		TransactionDetails:             details,
-		MaxSupportedTransactionVersion: &maxSupportedTransactionVersion,
-	})
+	block, err := s.getBlock(ctx, position, details)
 	if err == nil && block != nil {
 		return block, nil
+	}
+	if errors.Is(err, solanaclient.ErrResponseTooLarge) {
+		return nil, &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: fmt.Errorf(
+			"read Solana slot %d: the answer is far larger than any block the cluster has produced, so the node or "+
+				"a proxy in front of it is likely broken; point SOLANA_NODE_URL at another node, and report it if a "+
+				"healthy node answers the same: %w", position, err)}
 	}
 	if err == nil {
 		err = solanarpc.ErrNotConfirmed
@@ -255,18 +264,50 @@ func (s *RPCSource) blockAt(
 		return nil, errors.Join(fetchErr,
 			fmt.Errorf("confirm whether Solana slot %d was skipped: %w", position, listErr))
 	}
+	next := uint64(0)
 	for _, slot := range slots {
 		if slot == position {
 			// The node produced a block here and could not serve it.
 			return nil, fetchErr
 		}
+		if slot > position && (next == 0 || slot < next) {
+			next = slot
+		}
 	}
-	if len(slots) == 0 {
+	if next == 0 {
 		return nil, errors.Join(fetchErr, fmt.Errorf(
 			"Solana node listed no block in slots [%d,%d], so it cannot confirm slot %d is empty",
 			position, end, position))
 	}
+	later, err := s.getBlock(ctx, next, solanarpc.TransactionDetailsNone)
+	if err == nil && later == nil {
+		err = solanarpc.ErrNotConfirmed
+	}
+	if err != nil {
+		return nil, errors.Join(fetchErr, fmt.Errorf(
+			"read Solana slot %d to confirm slot %d is empty: %w", next, position, err))
+	}
+	// A missing parentSlot decodes as 0 and proves nothing.
+	if later.ParentSlot >= position || later.ParentSlot == 0 {
+		return nil, &scan.ReadFailure{Reason: NodeHistoryUnavailable, Err: errors.Join(fetchErr, fmt.Errorf(
+			"Solana node lists slot %d as the next block after slot %d, but block %d names slot %d as its "+
+				"parent: the node does not hold every block from slot %d on (it was pruned, or restarted from a "+
+				"snapshot), so the scanner waits on slot %d; if this lasts, point SOLANA_NODE_URL at a node that "+
+				"keeps them (docs/runbooks/lane-backlog-alerts.md, ScannerBehindHead)",
+			next, position, next, later.ParentSlot, position, position))}
+	}
 	return nil, fmt.Errorf("%w: slot %d", ErrSlotSkipped, position)
+}
+
+func (s *RPCSource) getBlock(
+	ctx context.Context, slot uint64, details solanarpc.TransactionDetailsType,
+) (*solanarpc.GetBlockResult, error) {
+	return s.rpc.GetBlockWithOpts(ctx, slot, &solanarpc.GetBlockOpts{
+		Encoding:                       solanago.EncodingBase64,
+		Commitment:                     s.commitment,
+		TransactionDetails:             details,
+		MaxSupportedTransactionVersion: &maxSupportedTransactionVersion,
+	})
 }
 
 func blockHeaderOf(position uint64, block *solanarpc.GetBlockResult) (scan.BlockHeader, error) {

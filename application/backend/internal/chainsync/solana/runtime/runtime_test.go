@@ -94,7 +94,15 @@ func (f *fakeRPC) GetBlockWithOpts(
 	if !produced {
 		return nil, solanarpc.ErrNotConfirmed
 	}
-	return block, nil
+	// The node names the nearest produced slot below as the parent.
+	served := *block
+	served.ParentSlot = 0
+	for candidate := range f.blocks {
+		if candidate < slot && candidate > served.ParentSlot {
+			served.ParentSlot = candidate
+		}
+	}
+	return &served, nil
 }
 
 func testHash(seed byte) solanago.Hash {

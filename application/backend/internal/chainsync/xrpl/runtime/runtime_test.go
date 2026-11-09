@@ -192,8 +192,11 @@ func (f *fakeRippled) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 	transactions := make([]json.RawMessage, 0, len(ledger.transactions))
+	// Like rippled, a header read carries no transactions.
 	for _, transaction := range ledger.transactions {
-		transactions = append(transactions, json.RawMessage(transaction))
+		if envelope.Params[0]["transactions"] == true {
+			transactions = append(transactions, json.RawMessage(transaction))
+		}
 	}
 	_ = json.NewEncoder(writer).Encode(map[string]any{"result": map[string]any{
 		"validated":    true,

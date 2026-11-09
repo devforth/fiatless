@@ -16,7 +16,13 @@ import (
 	"fiatless/internal/chainsync/scan"
 )
 
-const maxLedgerResponseBytes = 32 << 20
+// Far above any validated ledger's JSON; one past it is a broken node or proxy.
+const maxLedgerResponseBytes = 256 << 20
+
+// The scanner's named wait on a node whose answer is larger than this source reads.
+const NodeResponseTooLarge = "xrpl_node_response_too_large"
+
+var errResponseTooLarge = errors.New("XRPL node response exceeded the size this source reads")
 
 // close_time counts from the Ripple epoch, 2000-01-01T00:00:00Z.
 const rippleEpochOffset = 946684800
@@ -27,6 +33,8 @@ type Source struct {
 	url    string
 	client *http.Client
 	clock  func() time.Time
+	// maxLedgerResponseBytes; a test lowers it.
+	maxResponseBytes int64
 }
 
 var _ scan.Source[Observation] = (*Source)(nil)
@@ -49,7 +57,10 @@ func NewSource(config SourceConfig) (*Source, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Source{url: strings.TrimSpace(config.URL), client: config.Client, clock: clock}, nil
+	return &Source{
+		url: strings.TrimSpace(config.URL), client: config.Client, clock: clock,
+		maxResponseBytes: maxLedgerResponseBytes,
+	}, nil
 }
 
 // A validated ledger is final at once, so it is all three heads; never the closed ledger.
@@ -170,8 +181,14 @@ func (s *Source) call(ctx context.Context, method string, params map[string]any,
 	var envelope struct {
 		Result json.RawMessage `json:"result"`
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxLedgerResponseBytes)).
-		Decode(&envelope); err != nil {
+	bounded := &boundedReader{reader: response.Body, remaining: s.maxResponseBytes}
+	if err := json.NewDecoder(bounded).Decode(&envelope); err != nil {
+		if errors.Is(err, errResponseTooLarge) {
+			return &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: fmt.Errorf(
+				"XRPL node answered %s with more than %d MiB, far more than any validated ledger has held: the "+
+					"node or a proxy in front of it is likely broken; point XRPL_NODE_URL at another node, and "+
+					"report it if a healthy node answers the same: %w", method, s.maxResponseBytes>>20, err)}
+		}
 		return fmt.Errorf("decode XRPL %s response: %w", method, err)
 	}
 	// rippled reports failures inside a 200; the status alone would read lgrNotFound as an empty ledger.
@@ -188,6 +205,24 @@ func (s *Source) call(ctx context.Context, method string, params map[string]any,
 			method, status.Error, status.ErrorMessage)
 	}
 	return json.Unmarshal(envelope.Result, out)
+}
+
+// Refuse, never truncate: a cut body decodes as malformed JSON and hides the reason.
+type boundedReader struct {
+	reader    io.Reader
+	remaining int64
+}
+
+func (b *boundedReader) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		return 0, errResponseTooLarge
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	read, err := b.reader.Read(p)
+	b.remaining -= int64(read)
+	return read, err
 }
 
 type serverInfoResult struct {

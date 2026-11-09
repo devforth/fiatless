@@ -238,9 +238,11 @@ SELECT task_name, state, consecutive_failures,
    written for a cut step, except an EVM run cut before its first block:
    `evm_node_slower_than_run` is a node too slow to read the next block inside
    the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
-   `evm_node_history_unavailable` or `evm_node_slower_than_run` is a node that
-   cannot serve the next block (**ScannerBehindHead**). Fix or replace the
-   node; the stream resumes at the block it stopped on.
+   `evm_node_history_unavailable`, `evm_node_slower_than_run`,
+   `solana_node_history_unavailable`, `solana_node_response_too_large` or
+   `xrpl_node_response_too_large` is a node that cannot serve the next block
+   (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
+   block it stopped on.
    **LaneFailingEveryCycle** pages for the same lane.
 3. If the lane's heartbeat is old or its row is missing, no replica runs it:
    check `/readyz` (its `chains` check names a network left out at startup, or
@@ -303,6 +305,25 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    waits on that block and never skips it; see "A scanner waiting on its node"
    in [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
    and its `fiatless reanchor` section when no reachable node serves the gap.
+   On Solana, `'solana_node_history_unavailable'`: the node, or one backend
+   behind a pooled URL, does not hold the next slot. A slot counts as empty only
+   when the next block the node lists names a parent below it; a node pruned past
+   the slot, or restarted from a snapshot above it, lists later blocks as if the
+   slot were empty, and their parents give it away. `task_health.last_error`
+   names the slot, the block the node listed and that block's parent. A pool
+   often answers from a backend that holds the slot at the next cycle, and the
+   stream then moves on by itself. If it lasts, point `SOLANA_NODE_URL` at a node
+   whose `getFirstAvailableBlock` is at or below `next_position`: an RPC with
+   long-term (BigTable) storage, or your own node with a ledger that reaches back
+   that far, and restart. Do not move `next_position` by hand. A reorg walk
+   that meets such a node waits the same way, as `'read_reorg_ancestor_failed'`,
+   its `task_health.last_error` naming the slot and `SOLANA_NODE_URL`.
+   `'solana_node_response_too_large'` and `'xrpl_node_response_too_large'`: the
+   node answered the next block with more than 256 MiB, far more than any block
+   or validated ledger has held, so the node or a proxy in front of it is likely
+   broken.
+   Point `SOLANA_NODE_URL` or `XRPL_NODE_URL` at another node and restart; if a
+   healthy node answers the same block that large, report it.
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
    Raise it within the provider's limit and restart; section 5A of the same

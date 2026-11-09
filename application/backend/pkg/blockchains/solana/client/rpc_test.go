@@ -355,3 +355,63 @@ func TestADeadlineDuringTheBackoffEndsTheRetry(t *testing.T) {
 		t.Fatalf("made %d attempts; the deadline should have stopped it after the first", got)
 	}
 }
+
+// A finalized getBlock answer of about 40 MiB: transactions each carrying the 10 KB of logs Agave keeps.
+func largeBlockNode(t *testing.T, transactions int) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var served atomic.Int64
+	logLine := strings.Repeat("L", 10_000)
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body bytes.Buffer
+		body.WriteString(`{"jsonrpc":"2.0","id":1,"result":{"blockhash":"9zt5Vw2rQ3PQ7DoTJFxMv4wcDdvfxpWt3Z9dyBnZ3XPd",` +
+			`"previousBlockhash":"3sPCM8mM9xz1hXo1MHwHaRi9mrgD3Yr5LmHrpFwEDKfw","parentSlot":99,` +
+			`"blockHeight":90,"blockTime":1700000000,"transactions":[`)
+		for index := range transactions {
+			if index > 0 {
+				body.WriteByte(',')
+			}
+			fmt.Fprintf(&body, `{"transaction":["AQ==","base64"],"meta":{"err":null,"fee":5000,`+
+				`"preBalances":[10,0],"postBalances":[5,5],"logMessages":[%q]}}`, logLine)
+		}
+		body.WriteString(`]}}`)
+		served.Store(int64(body.Len()))
+		_, _ = w.Write(body.Bytes())
+	}))
+	t.Cleanup(node.Close)
+	return node, &served
+}
+
+// The decoder reports a refused body as malformed JSON; the call names the ceiling instead.
+func TestAnAnswerPastTheCeilingIsNamedAsSuch(t *testing.T) {
+	t.Parallel()
+	node, served := largeBlockNode(t, 128)
+	_, err := newRPC(node.URL, 0, 1<<20).GetBlockWithOpts(context.Background(), 100, &solana_rpc.GetBlockOpts{
+		Commitment: solana_rpc.CommitmentFinalized, TransactionDetails: solana_rpc.TransactionDetailsFull,
+	})
+	if served.Load() <= 1<<20 {
+		t.Fatalf("premise: the block answer is %d bytes, not above the 1 MiB ceiling", served.Load())
+	}
+	if !errors.Is(err, ErrResponseTooLarge) || !strings.Contains(err.Error(), "getBlock answered with more than 1 MiB") {
+		t.Fatalf("an answer past the ceiling = %v, want ErrResponseTooLarge naming the call and the ceiling", err)
+	}
+}
+
+func TestABlockLargerThanThirtyTwoMiBIsRead(t *testing.T) {
+	t.Parallel()
+	const transactions = 4096
+	node, served := largeBlockNode(t, transactions)
+	block, err := NewRPC(node.URL, 0).GetBlockWithOpts(context.Background(), 100, &solana_rpc.GetBlockOpts{
+		Commitment: solana_rpc.CommitmentFinalized, TransactionDetails: solana_rpc.TransactionDetailsFull,
+	})
+	if served.Load() <= 32<<20 {
+		t.Fatalf("premise: the block answer is %d bytes, not above 32 MiB", served.Load())
+	}
+	if err != nil {
+		t.Fatalf("a %d-byte block answer was refused: %v", served.Load(), err)
+	}
+	if len(block.Transactions) != transactions || block.ParentSlot != 99 {
+		t.Fatalf("read %d transactions with parent slot %d, want %d and 99",
+			len(block.Transactions), block.ParentSlot, transactions)
+	}
+}

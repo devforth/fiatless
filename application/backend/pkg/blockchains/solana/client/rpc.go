@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fiatless/pkg/httpclient"
@@ -18,16 +19,23 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// solana-go reads bodies with no ceiling; a full-slot getBlock is a few megabytes.
-const MaximumResponseBytes = 32 << 20
+// solana-go reads bodies with no ceiling. A full getBlock can pass 32 MiB within the cluster's
+// compute limits; one past this is a broken node or proxy.
+const MaximumResponseBytes = 256 << 20
 
 const requestTimeout = 5 * time.Minute
 
+var ErrResponseTooLarge = errors.New("Solana node response exceeded the size this client reads")
+
 // The rate limit is per client, and each lane composes its own.
 func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
+	return newRPC(endpoint, requestsPerSecond, MaximumResponseBytes)
+}
+
+func newRPC(endpoint string, requestsPerSecond float64, maximumBytes int64) *solana_rpc.Client {
 	httpClient := &http.Client{
 		Timeout:   requestTimeout,
-		Transport: &boundedTransport{next: httpclient.DefaultTransport},
+		Transport: &boundedTransport{next: httpclient.DefaultTransport, maximumBytes: maximumBytes},
 	}
 	client := jsonrpc.NewClientWithOpts(endpoint, &jsonrpc.RPCClientOpts{HTTPClient: httpClient})
 	guarded := &guardedRPC{client: client}
@@ -38,26 +46,39 @@ func NewRPC(endpoint string, requestsPerSecond float64) *solana_rpc.Client {
 }
 
 // Refuse, never truncate: a truncated JSON body would look like a malformed node.
-type boundedTransport struct{ next http.RoundTripper }
+type boundedTransport struct {
+	next         http.RoundTripper
+	maximumBytes int64
+}
+
+// The call's own record of a refused body: solana-go's decoder reports the refusal as malformed JSON.
+type refusalKey struct{}
 
 func (t *boundedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	response, err := t.next.RoundTrip(request)
 	if err != nil || response == nil || response.Body == nil {
 		return response, err
 	}
-	response.Body = &boundedBody{inner: response.Body, remaining: MaximumResponseBytes}
+	refused, _ := request.Context().Value(refusalKey{}).(*atomic.Int64)
+	response.Body = &boundedBody{
+		inner: response.Body, remaining: t.maximumBytes, maximumBytes: t.maximumBytes, refused: refused,
+	}
 	return response, nil
 }
 
 type boundedBody struct {
-	inner     io.ReadCloser
-	remaining int64
+	inner        io.ReadCloser
+	remaining    int64
+	maximumBytes int64
+	refused      *atomic.Int64
 }
 
 func (b *boundedBody) Read(p []byte) (int, error) {
 	if b.remaining <= 0 {
-		return 0, fmt.Errorf(
-			"Solana node response exceeded %d bytes", MaximumResponseBytes)
+		if b.refused != nil {
+			b.refused.Store(b.maximumBytes)
+		}
+		return 0, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, b.maximumBytes)
 	}
 	if int64(len(p)) > b.remaining {
 		p = p[:b.remaining]
@@ -195,7 +216,13 @@ func (r *guardedRPC) CallForInto(
 	ctx context.Context, out any, method string, params []any,
 ) error {
 	return redact(r.attempt(ctx, func() error {
-		return r.client.CallForInto(ctx, &out, method, params)
+		refused := new(atomic.Int64)
+		err := r.client.CallForInto(context.WithValue(ctx, refusalKey{}, refused), &out, method, params)
+		if limit := refused.Load(); limit > 0 {
+			return errors.Join(fmt.Errorf("%w: %s answered with more than %d MiB", ErrResponseTooLarge,
+				method, limit>>20), err)
+		}
+		return err
 	}))
 }
 

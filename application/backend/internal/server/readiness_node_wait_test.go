@@ -41,7 +41,8 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 	// Spelled out: the runbook and an operator's alert rules match these names.
 	for _, reason := range []string{
 		"evm_node_state_unavailable", "evm_node_no_trace_method", "evm_node_trace_refused", "evm_node_slower_than_run",
-		"evm_node_history_unavailable",
+		"evm_node_history_unavailable", "solana_node_history_unavailable", "solana_node_response_too_large",
+		"xrpl_node_response_too_large",
 	} {
 		t.Run("a scanner waiting as "+reason+" is named without withholding traffic", func(t *testing.T) {
 			ownerDB := testutil.NewPostgresDB(t)
@@ -57,9 +58,13 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 				t.Fatalf("one chain waiting on its node took the API out of rotation: %d %+v", code, report)
 			}
 			detail := checkDetail(report, "money_lanes")
+			runbook, other := "canonical-evm-runtime-provisioning.md", "lane-backlog-alerts.md (ScannerBehindHead)"
+			if !strings.HasPrefix(reason, "evm_") {
+				runbook, other = other, runbook
+			}
 			if !strings.Contains(detail, "metrics scrape test ("+reason+")") ||
-				!strings.Contains(detail, "canonical-evm-runtime-provisioning.md") {
-				t.Fatalf("money_lanes did not name the waiting chain, its reason and runbook: %q", detail)
+				!strings.Contains(detail, runbook) || strings.Contains(detail, other) {
+				t.Fatalf("money_lanes did not name the waiting chain, its reason and its runbook alone: %q", detail)
 			}
 			// The run's budget and the latency its node must keep, beside a slow node alone.
 			budget := "evm_node_slower_than_run: no block finished inside the live scanner's 8s run, so its node " +
