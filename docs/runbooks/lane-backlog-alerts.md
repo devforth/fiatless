@@ -2374,6 +2374,19 @@ comparison), `gap_not_open`, `ledger_above_chain`, `reading_orphaned` (wait for
 a new reading) and `account_frozen` (a reorg froze the asset's account: resolve
 that case first).
 
+It also refuses with `unnamed_spend_at_address` when a confirmed spend at the
+address at or below the gap's block names no wallet, so the ledger never
+debited it: the gap is the chain less every recorded movement, and crediting
+it would make the ledger count that money as still held. The refusal names the
+transaction. Do not credit the gap. No lane of ours made that spend, so a key
+outside this install signs for the address (a reused seed's other holder):
+treat it as **LedgerAboveChain** does. The gap stays open, a ticket, until an
+engineer posts the adjustment that matches what the address holds. A payment
+that names no wallet (an unrequested arrival) never offsets such a spend, since
+a reorg can take it. Before the address's history floor its earlier life nets
+instead: the door refuses only when, in movements that name no wallet, that
+life spent more than it received, and names the shortfall.
+
 Crediting money of an asset the wallet did not request (the native coin at a
 token-only address) also requests the asset for the address, as accepting an
 arrival does: later payments of it there are the customer's like any requested
@@ -2525,7 +2538,10 @@ looked, even while the command waited for it, a reorg took one, or one left and
 another of the same amount arrived), it refuses with `arrival_changed`, names
 the amount and review undecided now, and changes nothing: the incident stays
 open. Look again, ask again if the difference matters, and run it with the new
-amount and review.
+amount and review. It refuses the same way, without figures, when a payment
+reached the address while the command waited and a write or a confirmation of
+it is still running: the door never waits for one there, so neither it nor the
+scanner is cut as a deadlock victim. Run it again.
 
 One payment to many customer addresses (an airdrop, a multi-send) opens one
 incident per address. Decide them with one call per payment and asset instead:

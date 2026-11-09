@@ -24,6 +24,8 @@ const (
 	DepositGapAlarm         = "ledger_above_chain"
 	DepositGapOrphaned      = "reading_orphaned"
 	DepositGapAccountFrozen = "account_frozen"
+	// A spend at the address names no wallet: the credit would count it as held.
+	DepositGapUncountedSpend = "unnamed_spend_at_address"
 )
 
 const (
@@ -164,8 +166,10 @@ func CreditDepositGap(
 		}
 		// A movement recorded since the comparison, as a history walk adds, is in the ledger or about to be.
 		var now struct {
-			Ledger  string `gorm:"column:ledger"`
-			Settled bool   `gorm:"column:settled"`
+			Ledger               string  `gorm:"column:ledger"`
+			UncountedSpend       *string `gorm:"column:uncounted_spend"`
+			UncountedBeforeFloor string  `gorm:"column:uncounted_before_floor"`
+			Settled              bool    `gorm:"column:settled"`
 		}
 		if err := tx.Raw(depositrecon.LedgerAtGapSQL, request.IncidentID).Scan(&now).Error; err != nil {
 			return fmt.Errorf("read the ledger at the deposit gap: %w", err)
@@ -182,6 +186,25 @@ func CreditDepositGap(
 			return &DepositGapRefusal{Code: DepositGapChanged, Message: fmt.Sprintf(
 				"the ledger counts %s at the gap's block now, not %s; wait for the next comparison", counted,
 				gap.LedgerBalance)}
+		}
+		// The gap is the chain less every recorded movement: a spend the ledger never debited would count as held.
+		if now.UncountedSpend != nil {
+			return &DepositGapRefusal{Code: DepositGapUncountedSpend, Message: fmt.Sprintf(
+				"transaction %s spent from the address and names no wallet, so the ledger never debited it: a key "+
+					"outside this install signs for the address, and crediting the gap would count money that left "+
+					"it; do not credit the gap: see LedgerAboveChain in docs/runbooks/lane-backlog-alerts.md",
+				*now.UncountedSpend)}
+		}
+		// Below the floor the address's earlier life nets: only what it never received can be short.
+		beforeFloor, err := ledger.ParseExactAmount(now.UncountedBeforeFloor)
+		if err != nil {
+			return fmt.Errorf("read the address's life before its floor: %w", err)
+		}
+		if beforeFloor.Coefficient().Sign() < 0 {
+			return &DepositGapRefusal{Code: DepositGapUncountedSpend, Message: fmt.Sprintf(
+				"before this install allocated the address, its movements that name no wallet spent %s more than "+
+					"they brought in, so crediting the gap would count that money as held; do not credit the gap: see "+
+					"LedgerAboveChain in docs/runbooks/lane-backlog-alerts.md", beforeFloor.Abs())}
 		}
 		person, err := depositGapConsoleActor(tx, request, expected, reason, txHash)
 		if err != nil {

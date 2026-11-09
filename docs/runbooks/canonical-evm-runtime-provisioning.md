@@ -967,7 +967,9 @@ proves that nothing of this deployment moved in them:
   recorded before the gap.
 
 You need an archive endpoint for the network (state at any block through
-EIP-1898 block hashes, `eth_getLogs` over the gap; https on mainnet), and the
+EIP-1898 block hashes, `eth_getLogs` over the gap; https on mainnet) on another
+host than the configured node: the same host under another scheme, port, path
+or key is refused, so the proof never rests on the node that wedged. The
 configured node must report a finalized block. Take the newest finalized block
 as the anchor, so the configured node still keeps the next one:
 

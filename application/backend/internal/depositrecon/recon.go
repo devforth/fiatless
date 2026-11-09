@@ -501,7 +501,7 @@ const LedgerCounts = `(movement.wallet_id IS NOT NULL
 // reading.
 const confirmedMovementsAt = `
 	SELECT effect.id, effect.amount, effect.wallet_id, effect.address, transaction.id AS chain_transaction_id,
-	       transaction.blockchain_id
+	       transaction.blockchain_id, event.block_position < holder.history_floor_position AS before_floor
 	  FROM deposit_wallets AS holder
 	  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = holder.blockchain_id
 	  JOIN chain_effects AS effect
@@ -553,9 +553,17 @@ const settledAt = `NOT EXISTS (
 	               AND event.block_hash = transaction.inclusion_block_hash)))`
 
 // The ledger at a gap's position as a comparison would read it now, and whether one could compare there now. The
-// credit door refuses a gap the ledger moved under or is about to.
+// credit door refuses a gap the ledger moved under or is about to, and one the ledger does not debit a spend of: one
+// since the address's history floor, or below it what the ledger does not count netting below zero.
 const LedgerAtGapSQL = `
-	SELECT ` + ledgerAt + `::text AS ledger, owner.stored IS NOT NULL AND ` + settledAt + ` AS settled
+	SELECT ` + ledgerAt + `::text AS ledger,
+	       (SELECT min(spend.tx_hash) FROM chain_transactions AS spend WHERE spend.id IN (
+	            SELECT movement.chain_transaction_id FROM (` + confirmedMovementsAt + `) AS movement
+	             WHERE movement.amount < 0 AND movement.before_floor IS NOT TRUE AND NOT ` + LedgerCounts + `))
+	           AS uncounted_spend,
+	       COALESCE((SELECT sum(movement.amount) FROM (` + confirmedMovementsAt + `) AS movement
+	                  WHERE movement.before_floor AND NOT ` + LedgerCounts + `), 0)::text AS uncounted_before_floor,
+	       owner.stored IS NOT NULL AND ` + settledAt + ` AS settled
 	  FROM (SELECT gap.deposit_wallet_id, gap.chain_asset_id, gap.blockchain_id, gap.position AS to_position
 	          FROM deposit_gap_incidents AS gap WHERE gap.id = ?) AS reading
 	  LEFT JOIN LATERAL (` + ownerOf + `) AS owner ON true`

@@ -334,7 +334,8 @@ func TestReorgFenceWaitsPastCleanupAndExpiredLeaseUsingImmutableAnchor(t *testin
 	fixture := newScannerFixture(t, 8, nil)
 	config := fixture.config
 	config.Owner = "short-reorg-fence-scanner"
-	config.LeaseDuration = 60 * time.Millisecond
+	// Seconds: the lease must still stand when the fence's statement starts, on a loaded host too.
+	config.LeaseDuration = 2 * time.Second
 	config.CleanupTimeout = 10 * time.Millisecond
 	scanner, err := NewScanner(fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
 	if err != nil {
@@ -364,11 +365,36 @@ func TestReorgFenceWaitsPastCleanupAndExpiredLeaseUsingImmutableAnchor(t *testin
 
 	fenceDone := make(chan error, 1)
 	go func() { fenceDone <- scanner.markReorgPending(t.Context(), lease) }()
+	for waiting, deadline := false, time.Now().Add(30*time.Second); !waiting; {
+		select {
+		case err := <-fenceDone:
+			close(releaseLock)
+			t.Fatalf("reorg fence ended before pre-authorized lock release: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+		if err := fixture.db.Raw(`SELECT count(*) > 0 FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock'`).Row().Scan(&waiting); err != nil || !waiting && time.Now().After(deadline) {
+			close(releaseLock)
+			t.Fatalf("premise: the reorg fence never waited for the reader's lock: %v", err)
+		}
+	}
+	// Past the lease and the cleanup timeout, on the database's clock.
+	var expired bool
+	if err := fixture.db.Exec(`SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM lease_expires_at - clock_timestamp()) + 0.05,
+		0)::double precision) FROM chain_sync_checkpoints WHERE id = ?`, lease.ID).Error; err != nil {
+		close(releaseLock)
+		t.Fatal(err)
+	}
+	if err := fixture.db.Raw(`SELECT lease_expires_at < clock_timestamp() FROM chain_sync_checkpoints WHERE id = ?`,
+		lease.ID).Row().Scan(&expired); err != nil || !expired {
+		close(releaseLock)
+		t.Fatalf("wait out the scanner lease: expired %v, %v", expired, err)
+	}
 	select {
 	case err := <-fenceDone:
 		close(releaseLock)
 		t.Fatalf("reorg fence ended before pre-authorized lock release: %v", err)
-	case <-time.After(120 * time.Millisecond):
+	default:
 	}
 	close(releaseLock)
 	if err := <-lockDone; err != nil {

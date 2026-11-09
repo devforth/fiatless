@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -140,6 +142,24 @@ func TestSelectCanonicalTerminalVerifier(t *testing.T) {
 			t.Fatal("node_state composed without the ledger it compares the node against")
 		}
 	})
+}
+
+// R19B DOC-6: the reference tells a mainnet operator what provider_boundary_block meets, in the order the code meets
+// it (the key refusal below, then the unprovable history): adding a key is no fix.
+func TestTheReferenceNamesWhatProviderBoundaryBlockMeetsOnMainnetInOrder(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "production", "production.env.reference"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	end := max(strings.Index(text, "\nEVM_CANONICAL_TERMINAL_VERIFIER="), 0)
+	block := text[strings.LastIndex(text[:end], "\n\n")+1 : end]
+	key := strings.Index(block, "'requires an Etherscan API key'")
+	unprovable := strings.Index(block, "history_evm_terminal_coverage_unprovable")
+	if end == 0 || key < 0 || unprovable < key || !strings.Contains(block[unprovable:], "Set\n# node_state instead") {
+		t.Fatalf("the EVM_CANONICAL_TERMINAL_VERIFIER comment does not name the key refusal, then the unprovable "+
+			"history, then node_state:\n%s", block)
+	}
 }
 
 // Only node_state drops the key; a verifier that asks Etherscan still refuses to compose without one.

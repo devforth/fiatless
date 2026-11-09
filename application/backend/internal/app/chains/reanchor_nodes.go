@@ -3,6 +3,8 @@ package chains
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -16,6 +18,20 @@ import (
 
 // The door reads one call at a time; this keeps a keyless archive endpoint from refusing it.
 const archiveRPS = 10
+
+// The host alone: another scheme, port, path or key on a provider's host is the same node. Names are compared, not
+// resolved, so two names of one machine (localhost, 127.0.0.1) pass.
+func endpointHost(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Hostname() == "" {
+		return strings.TrimSpace(raw)
+	}
+	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	return host
+}
 
 // For reanchor: the configured node a server in this mode reads, and the archive endpoint the operator names,
 // both proven to serve the network's chain ID. Ethereum and BSC only, as for the token readers.
@@ -37,9 +53,10 @@ func ReanchorNodes(mode config.Mode) func(context.Context, uuid.UUID, string) (
 			return nil, nil, fmt.Errorf("read %s configuration: %w", chain.Name(), err)
 		}
 		setting, nodeURL, _, _ := chain.builtinNode(blockchainID)
-		if strings.TrimSpace(nodeURL) == strings.TrimSpace(archiveURL) {
-			return nil, nil, fmt.Errorf("-archive is %s, the node the scanner reads: give a second endpoint, an "+
-				"archive node, so the anchor and the proof do not rest on one node", setting)
+		if endpointHost(nodeURL) == endpointHost(archiveURL) {
+			return nil, nil, fmt.Errorf("-archive is on the host of %s, the node the scanner reads: give a second "+
+				"endpoint on another host, an archive node, so the anchor and the proof do not rest on one node",
+				setting)
 		}
 		ctx, cancel := context.WithTimeout(ctx, tokenReaderOpenTimeout)
 		defer cancel()

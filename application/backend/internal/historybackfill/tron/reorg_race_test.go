@@ -46,6 +46,8 @@ type raceForkNode struct {
 	deposit map[string]map[uint64]bool
 	fee     map[string]map[uint64]string
 	at      time.Time
+	// Runs once, before the next header read: the reorg's ancestor walk.
+	beforeHeader func()
 }
 
 func newRaceForkNode() *raceForkNode {
@@ -103,6 +105,13 @@ func (n *raceForkNode) Heads(context.Context) (scan.Heads, error) {
 }
 
 func (n *raceForkNode) Header(_ context.Context, position uint64) (scan.BlockHeader, error) {
+	n.mu.Lock()
+	hook := n.beforeHeader
+	n.beforeHeader = nil
+	n.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if position > n.tip {

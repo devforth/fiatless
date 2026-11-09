@@ -1334,9 +1334,11 @@ paths:
         its block changed or is still changing, as while the wallet's history
         is walked or a movement at or below the block confirms (`gap_changed`),
         the ledger counts more than the chain holds
-        (`ledger_above_chain`), the block the gap was read at left the chain
-        (`reading_orphaned`), or a reorg froze the asset's ledger account
-        (`account_frozen`).
+        (`ledger_above_chain`), a spend at the address names no wallet, so
+        the credit would count money the address no longer holds
+        (`unnamed_spend_at_address`), the block the gap was read at left the
+        chain (`reading_orphaned`), or a reorg froze the asset's ledger
+        account (`account_frozen`).
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -3893,7 +3895,7 @@ components:
           properties:
             code:
               type: string
-              enum: [gap_not_open, gap_changed, ledger_above_chain, reading_orphaned, account_frozen]
+              enum: [gap_not_open, gap_changed, ledger_above_chain, unnamed_spend_at_address, reading_orphaned, account_frozen]
             message:
               type: string
               minLength: 1

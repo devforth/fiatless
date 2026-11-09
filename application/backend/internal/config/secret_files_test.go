@@ -8,7 +8,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // The api and the console read a _FILE twin for every name the release contract treats as a secret or an endpoint.
@@ -111,6 +113,11 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 	if err := os.Chmod(unreadable, 0); err != nil {
 		t.Fatal(err)
 	}
+	// R19B SC-3: a FIFO left startup neither serving nor exiting; a device or a huge file read without end.
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, value, file, want string
 	}{
@@ -118,8 +125,12 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 			want: "DATABASE_PASSWORD and DATABASE_PASSWORD_FILE are both set"},
 		{name: "missing", file: filepath.Join(dir, "absent"),
 			want: "DATABASE_PASSWORD_FILE names a file the api cannot read (no such file or directory)"},
-		{name: "a directory", file: dir,
-			want: "DATABASE_PASSWORD_FILE names a file the api cannot read (is a directory)"},
+		{name: "a directory", file: dir, want: "DATABASE_PASSWORD_FILE names a directory: mount the file that holds " +
+			"DATABASE_PASSWORD's value (a regular file of at most 64 KiB) at that path, or set DATABASE_PASSWORD instead"},
+		{name: "a named pipe", file: fifo, want: "DATABASE_PASSWORD_FILE names a named pipe: mount the file"},
+		{name: "a device", file: os.DevNull, want: "DATABASE_PASSWORD_FILE names a device: mount the file"},
+		{name: "larger than 64 KiB", file: writeSecretFile(t, dir, "large", strings.Repeat("A", 64<<10+1)),
+			want: "DATABASE_PASSWORD_FILE names a file larger than 64 KiB: mount the file"},
 		{name: "unreadable", file: unreadable,
 			want: "DATABASE_PASSWORD_FILE names a file the api cannot read (permission denied)"},
 		{name: "empty", file: writeSecretFile(t, dir, "empty", "\n\n"),
@@ -131,10 +142,26 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 			}
 			t.Setenv("DATABASE_PASSWORD", tc.value)
 			t.Setenv("DATABASE_PASSWORD_FILE", tc.file)
-			_, err := LoadConfig()
+			loaded := make(chan error, 1)
+			go func() {
+				_, err := LoadConfig()
+				loaded <- err
+			}()
+			var err error
+			select {
+			case err = <-loaded:
+			case <-time.After(10 * time.Second):
+				t.Fatal("startup never returned: it waits on the file")
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
 				t.Fatalf("%v, want %q without the path or the value", err, tc.want)
 			}
 		})
+	}
+	// Exactly 64 KiB is a file it reads (both registered for restore: the load sets one and unsets the other).
+	t.Setenv("DATABASE_PASSWORD", "")
+	t.Setenv("DATABASE_PASSWORD_FILE", writeSecretFile(t, dir, "largest", strings.Repeat("A", 64<<10)))
+	if _, err := LoadConfig(); err != nil && strings.Contains(err.Error(), "DATABASE_PASSWORD_FILE") {
+		t.Fatalf("a 64 KiB secret file: %v", err)
 	}
 }

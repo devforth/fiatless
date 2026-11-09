@@ -871,7 +871,8 @@ func (s *Scanner[O]) rewind(
 		if confirmedReverted != 0 && s.config.ReorgProjector == nil {
 			return &fatalReorgError{reason: "confirmed_reorg_projector_unavailable"}
 		}
-		reorgTime, err := dbclock.Transaction(tx)
+		// Read after the locks: a confirmation committed while this rewind waited is earlier than its revert.
+		reorgTime, err := dbclock.Wall(tx)
 		if err != nil {
 			return fmt.Errorf("read reorg database time: %w", err)
 		}

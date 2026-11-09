@@ -337,6 +337,60 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 	})
 }
 
+// R19B-M11: a spend of 2 at the address names no wallet and the chain holds 1, so the gap reads 3; its credit made the
+// ledger count 3 there. The door refuses by name. Below the address's history floor its earlier life nets, and a
+// receipt naming no wallet (an arrival a reorg can take) never offsets a spend.
+func TestADepositGapCreditBesideASpendNoWalletNamesIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		movement []string
+		floor    bool
+		want     string
+	}{
+		{"a spend", []string{"-2"}, false, "transaction 0x"},
+		{"a spend beside a receipt of as much", []string{"2", "-2"}, false, "transaction 0x"},
+		{"an earlier life spending more than it received", []string{"1", "-2"}, true,
+			"before this install allocated the address, its movements that name no wallet spent 1 more"},
+		{"an earlier life that netted", []string{"2", "-2"}, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := seedGapOver(t, "0")
+			if tc.floor {
+				testutil.MustExec(t, f.db, `UPDATE deposit_wallets SET history_floor_position = 5 WHERE id = ?`,
+					f.deposit)
+			}
+			ledgerAt := 0
+			for _, amount := range tc.movement {
+				f.confirmedDeposit(t, 4, amount)
+				var value int
+				fmt.Sscan(amount, &value)
+				ledgerAt += value
+			}
+			testutil.MustExec(t, f.db, `
+				UPDATE deposit_gap_incidents SET chain_balance = ?::numeric + 3, ledger_balance = ?, delta = 3
+				 WHERE id = ?`, ledgerAt, ledgerAt, f.incident)
+			credit, credited, err := f.credit(t, f.request(t, f.incident, "3", ""))
+			if tc.want == "" {
+				if err != nil || !credited || credit.Delta != "3" {
+					t.Fatalf("credit = %+v, %v, %v; want the 3 credited", credit, credited, err)
+				}
+				return
+			}
+			var refusal *DepositGapRefusal
+			if credited || !errors.As(err, &refusal) || refusal.Code != DepositGapUncountedSpend ||
+				!strings.Contains(refusal.Message, tc.want) || !strings.Contains(refusal.Message, "LedgerAboveChain") {
+				t.Fatalf("credit = %v (credited %v), want the %s refusal naming %q", err, credited,
+					DepositGapUncountedSpend, tc.want)
+			}
+			if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE chain_asset_id = ?`, f.native) +
+				f.count(t, `SELECT count(*) FROM deposit_gap_incidents WHERE id = ? AND status <> 'open'`,
+					f.incident); got != 0 {
+				t.Fatalf("a refused credit posted or closed %d rows", got)
+			}
+		})
+	}
+}
+
 // sqlstate and message: a refused write passes on a typo otherwise.
 func refusedAs(err error, state, message string) bool {
 	return err != nil && strings.Contains(err.Error(), "(SQLSTATE "+state+")") && strings.Contains(err.Error(), message)

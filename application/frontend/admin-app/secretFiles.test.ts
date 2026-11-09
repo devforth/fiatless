@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
@@ -54,12 +55,19 @@ test("a secret file that cannot be used is named, never its path or value", (t) 
   const dir = directory(t);
   const unreadable = file(dir, "unreadable", "hunter2");
   chmodSync(unreadable, 0);
+  // R19B SC-3: reading a FIFO blocks startup for good; a device or a huge file reads without end.
+  const fifo = path.join(dir, "fifo");
+  execFileSync("mkfifo", [fifo]);
   const cases: [Record<string, string>, RegExp][] = [
     [{ ADMINFORTH_SECRET: "hunter2", ADMINFORTH_SECRET_FILE: file(dir, "secret", "hunter2") },
       /^ADMINFORTH_SECRET and ADMINFORTH_SECRET_FILE are both set/],
     [{ ADMINFORTH_SECRET_FILE: path.join(dir, "absent") },
       /^ADMINFORTH_SECRET_FILE names a file the console cannot read \(ENOENT\)/],
-    [{ ADMINFORTH_SECRET_FILE: dir }, /^ADMINFORTH_SECRET_FILE names a file the console cannot read \(EISDIR\)/],
+    [{ ADMINFORTH_SECRET_FILE: dir }, /^ADMINFORTH_SECRET_FILE names a directory: mount the file that holds ADMINFORTH_SECRET's value \(a regular file of at most 64 KiB\) at that path, or set ADMINFORTH_SECRET instead/],
+    [{ ADMINFORTH_SECRET_FILE: fifo }, /^ADMINFORTH_SECRET_FILE names a named pipe: mount the file/],
+    [{ ADMINFORTH_SECRET_FILE: devNull }, /^ADMINFORTH_SECRET_FILE names a device: mount the file/],
+    [{ ADMINFORTH_SECRET_FILE: file(dir, "large", "A".repeat(64 * 1024 + 1)) },
+      /^ADMINFORTH_SECRET_FILE names a file larger than 64 KiB: mount the file/],
     [{ ADMINFORTH_SECRET_FILE: file(dir, "empty", "\n") }, /^ADMINFORTH_SECRET_FILE names an empty file/],
   ];
   if (process.getuid?.() !== 0) {
@@ -74,4 +82,8 @@ test("a secret file that cannot be used is named, never its path or value", (t) 
       return true;
     });
   }
+  // Exactly 64 KiB is a file it reads.
+  const largest = { ADMINFORTH_SECRET_FILE: file(dir, "largest", "A".repeat(64 * 1024)) } as Record<string, string>;
+  readSecretFiles(largest);
+  assert.equal(largest.ADMINFORTH_SECRET?.length, 64 * 1024);
 });

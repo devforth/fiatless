@@ -76,7 +76,9 @@ func TestAScannerWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t 
 	var out strings.Builder
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		err = ops.Run(ctx, runtime, nil, &out, []string{"reanchor", "-chain", network.String(),
-			"-anchor", strconv.FormatUint(anchor, 10), "-archive", chain.ArchiveURL(),
+			// Another host name than the configured node's 127.0.0.1: the door refuses that host.
+			"-anchor", strconv.FormatUint(anchor, 10), "-archive", strings.Replace(chain.ArchiveURL(), "127.0.0.1",
+				"localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "receipts pruned past the outage"})
 	})
 	if err != nil {
@@ -101,19 +103,27 @@ func TestReanchorNodesRefuseWhatTheScannerWouldNotRead(t *testing.T) {
 			t.Fatalf("error = %v, want the networks the door reads named", err)
 		}
 	})
-	t.Run("the configured node as the archive", func(t *testing.T) {
-		configured := testutil.NewFakeEVMChain(t, evmSepoliaChainID, 5).PrunedURL()
-		t.Setenv("ETHEREUM_NODE_URL", configured)
-		_, _, err := ReanchorNodes(config.ModeTestnet)(context.Background(), sepolia, configured)
-		if err == nil || !strings.Contains(err.Error(), "-archive is ETHEREUM_NODE_URL, the node the scanner reads") ||
-			strings.Contains(err.Error(), configured) {
-			t.Fatalf("error = %v, want a second endpoint required without the URL", err)
+	// R19B RA-2: the same URL with a trailing slash re-anchored on the configured node alone.
+	t.Run("the configured node's host as the archive", func(t *testing.T) {
+		fake := testutil.NewFakeEVMChain(t, evmSepoliaChainID, 5).PrunedURL()
+		named := strings.Replace(fake, "127.0.0.1", "LocalHost.", 1)
+		for _, pair := range [][2]string{{fake, fake}, {fake, fake + "/"}, {fake, fake + "/v1/secret-key?x=1"},
+			{fake, strings.Replace(fake, "http:", "https:", 1)}, {named, "http://localhost:1/v2/secret-key"},
+			{"http://[::1]:8545", "http://[0:0:0:0:0:0:0:1]:9545/secret-key"}} {
+			t.Setenv("ETHEREUM_NODE_URL", pair[0])
+			_, _, err := ReanchorNodes(config.ModeTestnet)(context.Background(), sepolia, pair[1])
+			if err == nil || !strings.Contains(err.Error(),
+				"-archive is on the host of ETHEREUM_NODE_URL, the node the scanner reads") ||
+				strings.Contains(err.Error(), pair[0]) || strings.Contains(err.Error(), "secret-key") {
+				t.Fatalf("node %s, archive %s: error = %v, want another host required without the URL", pair[0],
+					pair[1], err)
+			}
 		}
 	})
 	t.Run("an archive of another chain", func(t *testing.T) {
 		t.Setenv("ETHEREUM_NODE_URL", testutil.NewFakeEVMChain(t, evmSepoliaChainID, 5).PrunedURL())
 		_, _, err := ReanchorNodes(config.ModeTestnet)(context.Background(), sepolia,
-			testutil.NewFakeEVMChain(t, 97, 5).ArchiveURL())
+			strings.Replace(testutil.NewFakeEVMChain(t, 97, 5).ArchiveURL(), "127.0.0.1", "localhost", 1))
 		if err == nil || !strings.Contains(err.Error(), "verify the -archive endpoint: EVM RPC chain ID 97 differs") {
 			t.Fatalf("error = %v, want the archive's chain refused", err)
 		}

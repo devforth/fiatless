@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/ledger"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -123,24 +124,24 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 		}
 		// Held before the wallet's lock, as the confirmation worker holds its transaction: neither waits on the other.
 		if request.Outcome == ArrivalAccept {
-			// First: a write of the asset at the address in flight commits before the counts read it.
+			// Before the naming lock, as a write locks a payment before it inserts at the address: neither waits on
+			// the other.
+			if err := holdPayments(tx, incident, ""); err != nil {
+				return err
+			}
+			// Then: a write of the asset at the address in flight commits before the counts read it.
 			if err := lockArrivalNaming(tx, incident.DepositWalletID, incident.ChainAssetID); err != nil {
 				return err
 			}
-			var held []uuid.UUID
-			if err := tx.Raw(`
-				SELECT payment.id FROM chain_transactions AS payment
-				 WHERE payment.id IN (
-				       SELECT event.chain_transaction_id
-				         FROM chain_effects AS effect
-				         JOIN chain_events AS event
-				           ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-				        WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
-				          AND effect.wallet_id IS NULL)
-				 ORDER BY payment.id
-				   FOR KEY SHARE OF payment`, incident.NetworkID, incident.ChainAssetID, incident.Stored).
-				Scan(&held).Error; err != nil {
-				return fmt.Errorf("hold the transactions that paid the address: %w", err)
+			// And what arrived meanwhile, never waiting under the naming lock: its writer may wait for that lock.
+			if err := holdPayments(tx, incident, "NOWAIT"); err != nil {
+				var busy *pgconn.PgError
+				if errors.As(err, &busy) && busy.Code == "55P03" {
+					return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: "a payment arrived at the " +
+						"address while the decision waited, and a write or a confirmation of it is still running; " +
+						"nothing was decided: look again and run the decision again"}
+				}
+				return err
 			}
 		}
 		if err := depositrecon.LockArrivals(tx, incident.DepositWalletID); err != nil {
@@ -294,6 +295,26 @@ type arrivalDecision struct {
 	// The arrivals alone, before netting.
 	Arrived      string `gorm:"column:arrived"`
 	Transactions int    `gorm:"column:transactions"`
+}
+
+// The transactions that paid the address the asset, held FOR KEY SHARE (with wait, e.g. NOWAIT).
+func holdPayments(tx *gorm.DB, target arrivalTarget, wait string) error {
+	var held []uuid.UUID
+	if err := tx.Raw(`
+		SELECT payment.id FROM chain_transactions AS payment
+		 WHERE payment.id IN (
+		       SELECT event.chain_transaction_id
+		         FROM chain_effects AS effect
+		         JOIN chain_events AS event
+		           ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		        WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
+		          AND effect.wallet_id IS NULL)
+		 ORDER BY payment.id
+		   FOR KEY SHARE OF payment `+wait, target.NetworkID, target.ChainAssetID, target.Stored).
+		Scan(&held).Error; err != nil {
+		return fmt.Errorf("hold the transactions that paid the address: %w", err)
+	}
+	return nil
 }
 
 // Held by a decision that requests an asset at an address until it commits; an effect of it inserted meanwhile waits,

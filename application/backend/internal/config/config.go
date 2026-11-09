@@ -7,10 +7,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"fiatless/internal/apiauth"
@@ -219,7 +221,7 @@ func readSecretFiles() error {
 			return fmt.Errorf("%s and %s are both set: keep one; the file keeps the value out of the container's "+
 				"environment", name, key)
 		}
-		raw, err := os.ReadFile(path)
+		raw, refused, err := readSecretFile(path)
 		if err != nil {
 			var file *fs.PathError
 			if errors.As(err, &file) {
@@ -227,6 +229,10 @@ func readSecretFiles() error {
 			}
 			return fmt.Errorf("%s names a file the api cannot read (%v): mount it into the api container at that "+
 				"path, readable by the api's user, or set %s instead", key, err, name)
+		}
+		if refused != "" {
+			return fmt.Errorf("%s names %s: mount the file that holds %s's value (a regular file of at most 64 KiB) "+
+				"at that path, or set %s instead", key, refused, name, name)
 		}
 		// A file written with echo ends in a line break the setting never had.
 		value := strings.TrimRight(string(raw), "\r\n")
@@ -241,6 +247,36 @@ func readSecretFiles() error {
 		}
 	}
 	return nil
+}
+
+const maxSecretFileSize = 64 << 10
+
+// Opened without waiting (a FIFO waits for a writer) and read only as a regular file of at most 64 KiB: a FIFO or a
+// device would hang startup or read without end. refused names what the path is instead.
+func readSecretFile(path string) (raw []byte, refused string, err error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	switch mode := info.Mode(); {
+	case mode.IsDir():
+		return nil, "a directory", nil
+	case mode&fs.ModeNamedPipe != 0:
+		return nil, "a named pipe", nil
+	case mode&fs.ModeDevice != 0:
+		return nil, "a device", nil
+	case !mode.IsRegular():
+		return nil, "a socket or another special file", nil
+	}
+	if raw, err = io.ReadAll(io.LimitReader(file, maxSecretFileSize+1)); err == nil && len(raw) > maxSecretFileSize {
+		return nil, "a file larger than 64 KiB", nil
+	}
+	return raw, "", err
 }
 
 func LoadConfig() (*Config, error) {
