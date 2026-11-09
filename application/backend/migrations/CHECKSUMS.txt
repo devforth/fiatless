@@ -27,11 +27,12 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 111 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 121 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
-# on a database already past a version never runs it), so the
-# NEXT repair starts at version 112.
+# on a database already past a version never runs it; 112 to 120 are free until round 22's
+# merge renumbers 121), so the
+# NEXT repair starts at version 122.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -105,6 +106,8 @@ a50e0f50a9a0886a9034f995fecaafd356de83d46aa39ec4fae5cbc4a69166bc  108_a_kept_non
 2bd803d35338e71e8e76699b6bd23d92b0e005094cee9d757a82e6692e2c56e8  110_effects_are_named_once_per_write_not_once_per_effect.up.sql
 ce2811bce855ddf52df152435a0045977538b28cb5418b1a79c27ceb7b734b3a  111_the_wallet_views_read_each_effect_once_not_once_per_wallet.down.sql
 7dd7a41df1749031af4cd7602ee02f5f6ae3e66a0ff0b1d74bce6592d5ca62f5  111_the_wallet_views_read_each_effect_once_not_once_per_wallet.up.sql
+00a2028191ede2a7246422a3332c9fbabfcce1f630c417e0cf949a0f5525f50c  121_a_write_to_many_addresses_holds_one_naming_lock_per_asset.down.sql
+1808d00706ebd9d8b4de705247d7fd1648d3828e22ce039a901fa8866cbdda48  121_a_write_to_many_addresses_holds_one_naming_lock_per_asset.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql

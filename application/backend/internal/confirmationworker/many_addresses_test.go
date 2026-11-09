@@ -18,6 +18,15 @@ import (
 // n more Tron customer addresses, each asking for TRX only; their TVM topics.
 func seedTronCustomers(t *testing.T, f tronUnrequested, n int) []string {
 	t.Helper()
+	topics := seedTronCustomersUnanalyzed(t, f, n)
+	// Production's autovacuum keeps statistics on the customers; what is written next is fresh.
+	mustExec(t, f.db, `ANALYZE`)
+	return topics
+}
+
+// The same before any ANALYZE has seen them, as right after a bulk provisioning.
+func seedTronCustomersUnanalyzed(t *testing.T, f tronUnrequested, n int) []string {
+	t.Helper()
 	addresses, topics := make([]string, n), make([]string, n)
 	for index := range addresses {
 		raw := make([]byte, 20)
@@ -48,8 +57,6 @@ func seedTronCustomers(t *testing.T, f tronUnrequested, n int) []string {
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
 		SELECT id, blockchain_id, ?, 1 FROM deposit_wallets WHERE external_id LIKE 'many-%'`, f.native)
-	// Production's autovacuum keeps statistics on the customers; what is written next is fresh.
-	mustExec(t, f.db, `ANALYZE`)
 	return topics
 }
 

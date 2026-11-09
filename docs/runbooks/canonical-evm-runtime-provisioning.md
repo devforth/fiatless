@@ -1015,6 +1015,42 @@ there, and before this release that stopped Sepolia at block 11867098 with
 `transaction chain ID 0 differs from configured 11155111`. After upgrading the
 scanner reads such a block at its next cycle; nothing needs doing.
 
+### A lane failing with `out of shared memory`
+
+A task's `task_health.last_error`, or any line of the api log, says `out of
+shared memory (SQLSTATE 53200)` (the database server's own log adds a hint to
+increase `max_locks_per_transaction`). PostgreSQL keeps every session's locks
+in one shared table, sized at server start by `max_locks_per_transaction`
+(default 64) times `max_connections` and the server's other processes: at the
+defaults one transaction can hold about 14,900 before it fails. While the table
+is full, every session that needs a lock fails, on every network; each lane
+retries at its next run and nothing is half-written.
+
+Fiatless keeps its own share small. A block or history write takes one naming
+lock per asset it pays an address that did not request it, whatever the number
+of addresses, and a confirmation, a rewind or the incident pass takes at most
+1,000 wallet locks, then locks `unrequested_arrival_incidents` instead (every
+network's incidents then wait for it to commit: about a second for a payment to
+16,000 addresses on a test database, 2026-11-09). Before migration 121 a
+payment to about 15,000 such addresses, or 7,500 while a confirmation of an
+earlier one ran, filled the table. So find who holds the locks:
+
+```sql
+SELECT lock.pid, count(*) AS locks, session.usename, session.state,
+       now() - session.xact_start AS open_for, left(session.query, 80) AS query
+  FROM pg_locks AS lock
+  JOIN pg_stat_activity AS session ON session.pid = lock.pid
+ GROUP BY lock.pid, session.usename, session.state, session.xact_start, session.query
+ ORDER BY locks DESC
+ LIMIT 10;
+```
+
+End a session that should not be there with `SELECT pg_cancel_backend(<pid>)`.
+If the holders are the deployment's own lanes, raise `max_locks_per_transaction`
+(256 holds four times as many) and restart the database server; on a managed
+service set it in the parameter group. A standby needs the same or a higher
+value than its primary, or it refuses queries.
+
 ### A block slower to write than to read
 
 `canonical-evm-live-<blockchain UUID>` fails and its `task_health.last_error`

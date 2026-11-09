@@ -515,7 +515,7 @@ migration stream dirty until it is forced back
 ([production-deploy-and-rollback.md](production-deploy-and-rollback.md#a-refused-rollback)).
 An image older than the schema keeps running but answers `/readyz` 503.
 
-## 9. Backups with point-in-time recovery
+## 9. The database: point-in-time recovery, statistics, locks
 
 Fiatless ships no backup tooling, and a dump alone loses everything since it
 was taken: payouts made after it would be paid again, and deposit addresses
@@ -531,6 +531,23 @@ Recreate the roles with `bootstrap-db-roles.sh` when you restore a dump, and
 test a restore on a schedule. See
 [backup-restore-and-pitr.md](backup-restore-and-pitr.md) for the requirements,
 the options and what a restore of Fiatless needs.
+
+Keep autovacuum on: the write, confirmation and incident paths plan on its
+statistics. After provisioning thousands of deposit addresses at once, run
+`ANALYZE wallets, wallet_meta, deposit_wallets` as the schema owner; until
+autovacuum or that ANALYZE runs, a block paying 16,000 of them took 13 s to
+write on a test database (2026-11-09).
+
+PostgreSQL's default `max_locks_per_transaction` (64) holds what Fiatless
+takes: a write takes one naming lock per asset it pays addresses that did not
+request it, and a confirmation at most 1,000 wallet locks before it locks the
+incidents table instead. If a lane or the api log says `out of shared memory`
+(SQLSTATE 53200), the lock table is full and every session needing a lock
+fails, on every network: follow
+[runbook 5A](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory).
+Raising the setting (for example to 256) takes a server restart, or the
+parameter group on a managed service, and a standby needs the same or a higher
+value than its primary.
 
 ## 10. Owner decisions still open
 

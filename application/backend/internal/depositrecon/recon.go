@@ -274,8 +274,26 @@ func LockArrivals(tx *gorm.DB, depositWalletID uuid.UUID) error {
 	return lockArrivals(tx, "{"+depositWalletID.String()+"}")
 }
 
-// Each wallet's LockArrivals, in one order for every caller.
+// Each wallet's LockArrivals, in one order for every caller. Past raiseChunk advisory locks in one transaction, the
+// incidents table instead: every follow writes it and every decision locks its incident before it counts, so the
+// table excludes them as the wallets' keys do, an older release's included.
 func lockArrivals(tx *gorm.DB, depositWalletIDs string) error {
+	var whole bool
+	if err := tx.Raw(`
+		SELECT COALESCE(bool_or(locktype = 'relation'), false)
+		       OR cardinality(?::uuid[]) + count(*) FILTER (WHERE locktype = 'advisory') > ?
+		  FROM pg_locks
+		 WHERE pid = pg_backend_pid() AND (locktype = 'advisory'
+		       OR relation = 'unrequested_arrival_incidents'::regclass AND mode = 'ExclusiveLock')`,
+		depositWalletIDs, raiseChunk).Row().Scan(&whole); err != nil {
+		return fmt.Errorf("count the transaction's locks: %w", err)
+	}
+	if whole {
+		if err := tx.Exec(`LOCK TABLE unrequested_arrival_incidents IN EXCLUSIVE MODE`).Error; err != nil {
+			return fmt.Errorf("lock the unrequested arrival incidents: %w", err)
+		}
+		return nil
+	}
 	if err := tx.Exec(`
 		SELECT pg_advisory_xact_lock(hashtextextended('fiatless:unrequested_arrival:' || wallet.id::text, 0))
 		  FROM (SELECT DISTINCT unnest(?::uuid[]) AS id ORDER BY 1) AS wallet`, depositWalletIDs).Error; err != nil {
@@ -402,7 +420,7 @@ var staleArrivalsSQL = `
 	            ELSE undecided.amount IS DISTINCT FROM incumbent.amount END
 	 ORDER BY deposit_wallet_id, chain_asset_id`
 
-// Pairs a raise follows in one transaction, so a payment to thousands of addresses holds a bounded set of locks.
+// Pairs a raise follows in one transaction, and the wallet keys any transaction takes before it locks the table.
 const raiseChunk = 1000
 
 // RaiseArrivals opens every missing incident on the network and follows every stale one, whatever changed them.

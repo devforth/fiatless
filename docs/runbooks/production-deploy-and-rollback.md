@@ -94,6 +94,12 @@ In summary:
   on many managed services, put the CA bundle in each secrets directory and name
   it: `DATABASE_SSLROOTCERT` for the api, `sslrootcert=` in the console's and
   the migration job's URLs. Without it `verify-full` refuses the database.
+  Keep autovacuum on: the write, confirmation and incident paths plan on its
+  statistics, so after provisioning thousands of deposit addresses at once run
+  `ANALYZE wallets, wallet_meta, deposit_wallets`. PostgreSQL's default lock
+  table (`max_locks_per_transaction` 64) holds what Fiatless takes; a lane
+  failing with `out of shared memory` (SQLSTATE 53200) is
+  [in runbook 5A](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory).
 - **A schema-owner DSN** for the migration job, with `sslmode=verify-full`.
   `docker inspect` shows the job's command, so write it with no password and
   keep the password in a `pgpass` file in the migrate secrets directory, as
@@ -178,6 +184,19 @@ the network then credits and sends nothing until the halt is cleared. Once only
 one of the two releases runs, clear it as
 [halted-chain-recovery.md](halted-chain-recovery.md) describes; the next step
 rewinds again.
+
+Migration 121 (`121_a_write_to_many_addresses_holds_one_naming_lock_per_asset`)
+changes, inside the database, the key a payment's write and an operator's
+decision lock while the decision requests an asset at an address. Every image
+reads the key from the database, so replicas of the release before it and of
+this one lock alike and may overlap. The job first waits for the writes and the
+unrequested-arrival and deposit-gap decisions in flight, which hold the old key,
+and holds new ones until it commits: a scanner or a decision may wait a few
+seconds. Should the job lose such a wait as a deadlock's victim (`deadlock
+detected`, SQLSTATE 40P01), nothing of it applied: it runs in one transaction.
+Only the stream is wrong, `121` and dirty: set it back to `110` as
+[A refused rollback](#a-refused-rollback) shows (`force 110`) and run the job
+again.
 
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
@@ -312,6 +331,12 @@ payout, sweep and deposit-address claim it makes (SQLSTATE 55000), which its
 lanes count as failures. Roll forward, or run the recovery commands with this
 release's image
 ([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore)).
+
+An image from before migration 121 reads the per-asset naming key from the
+database, as this one does, but its confirmation lane locks each wallet a
+payment pays: a payment to more than about 14,000 customer addresses then fills
+PostgreSQL's lock table again
+([out of shared memory](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory)).
 
 An `admin` image older than the role placeholder fence fills a planted role on
 its next start. Before rolling the console back past it, resolve every role its
