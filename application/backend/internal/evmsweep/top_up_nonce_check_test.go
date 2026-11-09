@@ -81,9 +81,10 @@ func TestEachLegReadsItsNonceAtTheConfirmedBlock(t *testing.T) {
 	}
 }
 
-// A top-up carries the followed reorg depth its adoption of an outside nonce needs; a deposit wallet's leg adopts none.
-// A depth the database cannot hold is refused when the lane is built.
-func TestATopUpCarriesTheReorgDepthItsAdoptionNeeds(t *testing.T) {
+// Every leg carries the followed reorg depth its adoption of a nonce the gateway did not allocate needs: a top-up's
+// treasury nonce, a deposit address's count after a restore. A depth the database cannot hold is refused when the lane
+// is built.
+func TestEveryLegCarriesTheReorgDepthItsAdoptionNeeds(t *testing.T) {
 	for _, kind := range []string{"gas_top_up", "native_transfer", "token_transfer"} {
 		t.Run(kind, func(t *testing.T) {
 			fixture := newSweepWorkerFixture(t)
@@ -92,12 +93,8 @@ func TestATopUpCarriesTheReorgDepthItsAdoptionNeeds(t *testing.T) {
 			if err := fixture.worker.ProcessNext(t.Context()); err != nil {
 				t.Fatalf("ProcessNext() error = %v", err)
 			}
-			want := uint64(0)
-			if kind == "gas_top_up" {
-				want = 20
-			}
-			if depth := fixture.store.preparedObservation.ReorgDepth; depth != want {
-				t.Fatalf("a %s leg was prepared with reorg depth %d, want %d", kind, depth, want)
+			if depth := fixture.store.preparedObservation.ReorgDepth; depth != 20 {
+				t.Fatalf("a %s leg was prepared with reorg depth %d, want 20", kind, depth)
 			}
 		})
 	}

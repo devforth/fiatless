@@ -212,6 +212,9 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
 		VALUES (?, ?, 1, 0)`, network, "0x"+strings.Repeat("b", 40))
 	requireWaiting("an outside treasury nonce", "treasury_nonce_drift")
+	// Left open: a reorg and a set-aside still outrank it.
+	testutil.OpenRecoveryHold(t, owner)
+	requireWaiting("an open recovery", "network_unavailable")
 	testutil.MustExec(t, owner, `
 		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
 		VALUES (gen_random_uuid(), ?, ?, 'frozen', 'canonical_chain_reorg')

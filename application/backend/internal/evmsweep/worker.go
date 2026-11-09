@@ -404,8 +404,8 @@ type SweepWorkerConfig struct {
 	BroadcastTimeout   time.Duration
 	RetryDelay         time.Duration
 	PlanningPageSize   int
-	// The deepest reorg the networks' scanner follows (the runtime's MaxReorgDepth); 0 adopts no treasury nonce the
-	// gateway did not allocate, which then waits for a payout to adopt it.
+	// The deepest reorg the networks' scanner follows (the runtime's MaxReorgDepth); 0 adopts no nonce the gateway did
+	// not allocate: a treasury's then waits for a payout to adopt it.
 	ReorgDepth uint64
 }
 
@@ -599,11 +599,12 @@ func (w *SweepWorker) prepare(
 	}
 	observationContext, cancelObservation := context.WithTimeout(ctx, w.observationTimeout)
 	observation, err := observeSweepPendingNonce(observationContext, network, lease, authority)
+	observation.ReorgDepth = w.reorgDepth
 	if err == nil && lease.Kind == "gas_top_up" {
 		observation.ConfirmedNonce = w.treasuryNonceAtReference(observationContext, network, authority)
-		observation.ReorgDepth = w.reorgDepth
 	} else if err == nil {
-		// A deposit address's first leg signs only where this equals its count; unread, it waits.
+		// A deposit address's first leg signs, and a later one adopts a count above its cursor, only where this equals
+		// its count; unread, it waits.
 		if nonce, readErr := evmoutbound.NonceAtCanonicalBlock(observationContext, network.node,
 			common.HexToAddress(authority.SourceAddress), common.HexToHash(authority.ReferenceBlockHash)); readErr == nil {
 			observation.ConfirmedNonce = &nonce

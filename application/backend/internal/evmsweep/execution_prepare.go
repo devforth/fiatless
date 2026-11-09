@@ -69,7 +69,7 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 	if !live {
 		return nil, ErrExecutionLeaseLost
 	}
-	if lease.Kind == "gas_top_up" && observation.ConfirmedNonce != nil {
+	if observation.ConfirmedNonce != nil {
 		// A lower answer at this newer block retires the kept ones above it, as the payout lane's read does.
 		if err := evmoutbound.RetireContradictedAnswers(s.db.WithContext(ctx), lease.BlockchainID,
 			lease.SourceAddress, evmoutbound.AccountNonceAt{BlockID: observation.ReferenceBlockID,
@@ -294,7 +294,7 @@ func (s *ExecutionStore) PrepareSignedAttempt(
 	}
 	var ahead nonceAheadOfCursor
 	if errors.As(err, &ahead) {
-		return nil, holdNonceAheadOfCursor(lease, observation, ahead)
+		return nil, s.holdNonceAheadOfCursor(ctx, lease, observation, ahead)
 	}
 	if err != nil {
 		return nil, normalizeExecutionError(err)
@@ -386,8 +386,11 @@ func (s *ExecutionStore) holdUnprovenNonce(
 	return joinHold(s.recordNonceDrift(ctx, lease, held.pending, held.next), kept)
 }
 
-// A deposit address's leg above its cursor: as its first leg's hold, named, with no treasury drift row.
-func holdNonceAheadOfCursor(lease PreparationLease, observation PendingNonceObservation, ahead nonceAheadOfCursor) error {
+// A deposit address's leg above its cursor: named, with no treasury drift row, and the reference's answer kept as the
+// proof that adopts the count once its block has sunk.
+func (s *ExecutionStore) holdNonceAheadOfCursor(
+	ctx context.Context, lease PreparationLease, observation PendingNonceObservation, ahead nonceAheadOfCursor,
+) error {
 	confirmed := "unread"
 	if observation.ConfirmedNonce != nil {
 		confirmed = strconv.FormatUint(*observation.ConfirmedNonce, 10)
@@ -396,12 +399,24 @@ func holdNonceAheadOfCursor(lease PreparationLease, observation PendingNonceObse
 		"blockchain_id", lease.BlockchainID, "address", lease.SourceAddress,
 		"pending_nonce", observation.PendingNonce, "next_nonce", ahead.next, "account_nonce", confirmed,
 		"block_position", observation.ReferenceBlockPosition,
-		"cause", "a transaction from the address the gateway did not sign, pending or mined, or a wrong count from "+
-			"the node",
-		"next_step", "none if it clears; if it persists, look the address up on an explorer: a transaction you did "+
-			"not send is an incident, since the deposit key signed it; otherwise fix or replace the node provider "+
-			"(DepositsNotSwept in docs/runbooks/lane-backlog-alerts.md)")
-	return ErrExecutionNonceDrift
+		"cause", "a transaction from the address this database did not sign (one the database a restore replaced "+
+			"sent after its point, or one you did not send), pending or mined, or a wrong count from the node",
+		"next_step", "none if it clears: the sweep adopts the count once the address's nonce at the confirmed block "+
+			"shows it, that block has sunk below EVM_MAX_REORG_DEPTH and the scanner holds that many sends from the "+
+			"address; if it persists, look the address up on an explorer: a transaction you did not send is an "+
+			"incident, since the deposit key signed it; otherwise fix or replace the node provider (DepositsNotSwept "+
+			"in docs/runbooks/lane-backlog-alerts.md)")
+	if ahead.recorded || observation.ReorgDepth == 0 || observation.ConfirmedNonce == nil ||
+		*observation.ConfirmedNonce < observation.PendingNonce {
+		return ErrExecutionNonceDrift
+	}
+	return joinHold(ErrExecutionNonceDrift, evmoutbound.RecordNonceConsumption(s.db.WithContext(ctx),
+		evmoutbound.ConsumedNonceCheck{
+			BlockchainID: lease.BlockchainID, Address: lease.SourceAddress,
+			Nonce:   strconv.FormatUint(observation.PendingNonce-1, 10),
+			BlockID: observation.ReferenceBlockID, BlockPosition: observation.ReferenceBlockPosition,
+			BlockHash: observation.ReferenceBlockHash, ReorgDepth: observation.ReorgDepth,
+		}, *observation.ConfirmedNonce, observation.ProviderID, lease.Owner))
 }
 
 func (s *ExecutionStore) recordNonceDrift(ctx context.Context, lease PreparationLease, pending, next uint64) error {
@@ -1207,39 +1222,68 @@ func (unprovenNonce) Error() string {
 }
 func (unprovenNonce) Unwrap() error { return ErrExecutionNonceDrift }
 
-// A deposit address's later leg whose pending count is above the cursor.
-type nonceAheadOfCursor struct{ next uint64 }
+// A deposit address's later leg whose pending count is above the cursor and not proven spent.
+type nonceAheadOfCursor struct {
+	next     uint64
+	recorded bool
+}
 
 func (nonceAheadOfCursor) Error() string {
 	return "the EVM sweep address's pending nonce is above the gateway's next one"
 }
 func (nonceAheadOfCursor) Unwrap() error { return ErrExecutionNonceDrift }
 
-// The payout lane's rule for a count above the cursor (evmoutbound.ProveOutOfBandNonceSpent): adopted on an answer equal
+// The payout lane's rule for a count above the cursor (evmoutbound.ProveOutOfBandNonceSpent): proven by an answer equal
 // to it at a canonical block at or below the reference, sunk below the followed reorg depth, while the reference shows
-// the count too. Unproven, the top-up waits and the hold keeps the reference's answer as the proof.
-func adoptSpentTreasuryNonce(
-	tx *gorm.DB, execution preparationExecutionRow, observation PendingNonceObservation, cursor uint64,
-) error {
-	held := unprovenNonce{pending: observation.PendingNonce, next: cursor}
+// the count too; for a deposit address, also by the scanner holding that many sends from it at or below that block.
+// The proof found is returned proven or not: the hold keeps the reference's answer when there is none.
+func proveSpentNonce(
+	tx *gorm.DB, execution preparationExecutionRow, observation PendingNonceObservation, deposit bool,
+) (*evmoutbound.AccountNonceAt, bool, error) {
 	if observation.ConfirmedNonce == nil {
-		return held
+		return nil, false, nil
 	}
 	spent, sunk, err := evmoutbound.RecordedNonceProof(tx, execution.BlockchainID, execution.SourceAddress,
 		observation.PendingNonce, observation.ReorgDepth, observation.ReferenceBlockPosition)
-	if err != nil {
-		return err
+	if err != nil || !sunk || *observation.ConfirmedNonce != observation.PendingNonce {
+		return spent, false, err
 	}
-	held.recorded = spent != nil
-	if !sunk || *observation.ConfirmedNonce != observation.PendingNonce {
-		return held
+	if deposit {
+		var stored int64
+		if err := tx.Raw(`
+			SELECT count(*)
+			  FROM chain_transactions AS sent
+			  JOIN chain_blocks AS block
+			    ON block.id = sent.inclusion_block_id AND block.blockchain_id = sent.blockchain_id
+			   AND block.status = 'canonical' AND block.position <= ?
+			 WHERE sent.blockchain_id = ? AND sent.sender_address = ?`,
+			spent.BlockPosition, execution.BlockchainID, execution.SourceAddress).Scan(&stored).Error; err != nil {
+			return spent, false, fmt.Errorf("count the EVM deposit address's stored sends: %w", err)
+		}
+		if stored < 0 || uint64(stored) != observation.PendingNonce {
+			return spent, false, nil
+		}
 	}
 	if err := evmoutbound.ProveOutOfBandNonceSpent(tx, execution.BlockchainID, execution.SourceAddress,
 		observation.PendingNonce, spent, observation.ProviderID, *execution.LeaseOwner); err != nil {
 		if errors.Is(err, evmoutbound.ErrNonceDrift) {
-			return held
+			return spent, false, nil
 		}
+		return spent, false, err
+	}
+	return spent, true, nil
+}
+
+// Unproven, the top-up waits under the treasury's drift.
+func adoptSpentTreasuryNonce(
+	tx *gorm.DB, execution preparationExecutionRow, observation PendingNonceObservation, cursor uint64,
+) error {
+	spent, proven, err := proveSpentNonce(tx, execution, observation, false)
+	if err != nil {
 		return err
+	}
+	if !proven {
+		return unprovenNonce{pending: observation.PendingNonce, next: cursor, recorded: spent != nil}
 	}
 	// Adopted: the drift that named it is over.
 	if err := tx.Exec(`
@@ -1250,8 +1294,43 @@ func adoptSpentTreasuryNonce(
 	return nil
 }
 
-// Monotonic cursor. A pending nonce above it is an out-of-band spend or a bad provider: fail closed until a top-up
-// proves it spent, since advancing would strand the address (the schema never lowers next_nonce).
+// A deposit address's sends the cursor does not count (after a restore, the legs the old database sent past its point),
+// adopted on the same proof under an audit row; unproven, the leg waits.
+func adoptSpentDepositNonce(
+	tx *gorm.DB, execution preparationExecutionRow, observation PendingNonceObservation, stateID uuid.UUID,
+	cursor uint64,
+) error {
+	spent, proven, err := proveSpentNonce(tx, execution, observation, true)
+	if err != nil {
+		return err
+	}
+	if !proven {
+		return nonceAheadOfCursor{next: cursor, recorded: spent != nil}
+	}
+	metadata, err := json.Marshal(map[string]any{
+		"blockchain_id": execution.BlockchainID.String(), "address": execution.SourceAddress,
+		"account_nonce": spent.Nonce, "proof_block_position": spent.BlockPosition, "proof_block_hash": spent.BlockHash,
+		"followed_reorg_depth": spent.ReorgDepth, "provider": observation.ProviderID,
+	})
+	if err != nil {
+		return fmt.Errorf("encode the EVM deposit nonce adoption's audit: %w", err)
+	}
+	if err := tx.Exec(`
+		INSERT INTO audit_events (
+			id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, metadata, occurred_at
+		) VALUES (?, ?, ?, 'evm_sweep.deposit_nonce_adopted', 'evm_account_nonce_state', ?,
+		          jsonb_build_object('next_nonce', ?::numeric), jsonb_build_object('next_nonce', ?::numeric),
+		          ?::jsonb, clock_timestamp())`,
+		uuid.New(), models.AuditActorTypeWorker, *execution.LeaseOwner, stateID.String(),
+		strconv.FormatUint(cursor, 10), strconv.FormatUint(observation.PendingNonce, 10), string(metadata),
+	).Error; err != nil {
+		return fmt.Errorf("audit the adopted EVM deposit nonce: %w", err)
+	}
+	return nil
+}
+
+// Monotonic cursor. A pending nonce above it is an out-of-band spend or a bad provider: fail closed until it is proven
+// spent, since advancing would strand the address (the schema never lowers next_nonce).
 func upsertPreparationNonceState(
 	tx *gorm.DB,
 	execution preparationExecutionRow,
@@ -1311,7 +1390,9 @@ func upsertPreparationNonceState(
 		}
 		next = observation.PendingNonce
 	case observation.PendingNonce > next:
-		return uuid.Nil, nonceAheadOfCursor{next: next}
+		if err := adoptSpentDepositNonce(tx, execution, observation, current.ID, next); err != nil {
+			return uuid.Nil, err
+		}
 	}
 
 	pendingNonce := strconv.FormatUint(observation.PendingNonce, 10)

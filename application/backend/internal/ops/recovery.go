@@ -48,6 +48,7 @@ const (
 	RecoveryNoDepositAddresses = "network_hands_out_no_addresses"
 	RecoveryFloorBelow         = "floor_below_what_was_issued"
 	RecoveryNotSettled         = "recovery_not_settled"
+	RecoveryTreasuryUnrecorded = "treasury_wallet_not_recorded"
 )
 
 var ErrInvalidRecovery = errors.New("invalid recovery request")
@@ -693,6 +694,19 @@ func RecordRecoveredOutflow(
 			ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`, transfer.TransactionID).
 			Error; err != nil {
 			return fmt.Errorf("record the treasury incident: %w", err)
+		}
+		var raised bool
+		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM treasury_incidents
+			WHERE chain_transaction_id = ? AND kind = 'outside_outflow')`, transfer.TransactionID).
+			Scan(&raised).Error; err != nil {
+			return fmt.Errorf("read the treasury incident: %w", err)
+		}
+		if !raised && len(recorded.Moved) > 0 {
+			return &RecoveryRefusal{Code: RecoveryTreasuryUnrecorded, Message: fmt.Sprintf(
+				"no wallets row at index 0 holds network %s's treasury address, the signer binding's main address, "+
+					"so transaction %s cannot be recorded as its incident, and nothing was: start the api with the "+
+					"network configured, which records its main wallet, then repeat", request.BlockchainID,
+				transfer.TxHash)}
 		}
 		recorded.TransactionID, recorded.TxHash, recorded.AuditEventID = transfer.TransactionID, transfer.TxHash, auditID
 		return nil

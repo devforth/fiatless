@@ -66,6 +66,8 @@ While a payout is `queued`, `getWithdrawal` names what holds it in `waiting_reas
 | `set_aside` | The payout failed the same way several times and waits for an operator. | The operator returns it to the line, or fails it with `failed_by_operator`. |
 | `retry_scheduled` | An attempt ended without paying. | The next attempt starts, shortly. When no attempt is left, the payout ends with `withdrawal.attempts_exhausted`. |
 
+While the operator recovers the gateway's database after a restore, a queued payout waits as `network_unavailable` until the recovery ends. Do not send it again meanwhile.
+
 ## Follow a payout
 
 <StatusRail family="withdrawal" current="queued" />

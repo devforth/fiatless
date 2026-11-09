@@ -4,7 +4,7 @@ Call `createWallet` with a `network_id`, the customer's `external_id` and the `a
 
 <StatusRail family="wallet" current="queued" />
 
-`createWallet` answers `202` with `status: "queued"` and `address: null`. The install then allocates the address, retrying on its own before it gives up.
+`createWallet` answers `202` with `status: "queued"` and `address: null`. The install then allocates the address, retrying on its own before it gives up. While the operator recovers the install's database after a restore, no address is allocated: the request waits in `queued`, spending no retry, until the recovery ends.
 
 `wallet.activated` carries no address, so call `getWallet` when it arrives. Polling `getWallet` until `status` is final works too.
 

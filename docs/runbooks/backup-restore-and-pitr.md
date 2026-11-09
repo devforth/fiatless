@@ -135,8 +135,8 @@ The service or tool restores a database. What Fiatless needs around it:
    step 4), or start the image that ran at the recovery point. `migration
    stream is dirty` means the point fell inside a migrate job: restore to a
    point before the job started or after it finished.
-4. **Declare the restore before the api starts.** With the image's own
-   environment, and the time the restore tool restored to:
+4. **Declare the restore before the api starts, after every restore.** With
+   the image's own environment, and the time the restore tool restored to:
 
    ```sh
    fiatless recovery-begin -recovery-point 2026-10-27T09:30:00Z \
@@ -145,13 +145,18 @@ The service or tool restores a database. What Fiatless needs around it:
 
    Until `recovery-accept` no payout, sweep or new deposit address goes out;
    scanning, crediting and the API run. The api opens a recovery by itself
-   when it starts on a database that is not the cluster it recorded at its
-   last start (a point-in-time restore's new timeline, a dump's new cluster,
-   a failover), reaching back to that start; declaring it names the real
-   point. Two cases hold nothing by themselves, so there `recovery-begin` is
-   the only guard: a database that does not say which cluster it is (the api
-   logs `the database does not say which cluster it is` at every start), and
-   a recovery point from before migration 106.
+   only when it starts on a database that is not the cluster it recorded at
+   its last start (a point-in-time restore's new timeline, a dump's new
+   cluster, a failover), reaching back to that start; declaring it names the
+   real point. Other restores hold nothing by themselves, so `recovery-begin`
+   is mandatory after every restore: a restore from a snapshot of the
+   database's disk or volume, a storage clone, or a copy of the stopped data
+   directory started on another instance keeps both the cluster's system
+   identifier and its timeline (measured on PostgreSQL 18; a managed
+   service's snapshot restore is not checked here); a database that does not
+   say which cluster it is holds nothing either (the api logs `the database
+   does not say which cluster it is` at every start); nor does a recovery
+   point from before migration 106.
 5. **The scanners catch up.** Start the api with its lanes on, as before the
    restore: the recovery holds them, and the EVM payout lane must run to check
    each treasury's nonce. Each network's scanner resumes from its
@@ -214,7 +219,10 @@ did not know and the command for each step. Every door below records an
    - **Anything else**: a payout requested after the point, a top-up, a send
      by hand. `recovery-record-outflow -chain <uuid> -tx <hash>` records it as
      a treasury incident. When it pays a restored payout exactly and you
-     checked that it paid another, add `-pays-no-restored-payout`.
+     checked that it paid another, add `-pays-no-restored-payout`. It
+     refuses `treasury_wallet_not_recorded`, recording nothing, while no
+     `wallets` row at index 0 holds the network's treasury address: start
+     the api with that network configured, which records it, then repeat.
 2. **The payouts not yet sent here.** Status lists the restored payouts the
    lanes pay once the recovery is accepted. Check each against the old
    instance or the merchant; `fail-payout` fails one that must not go out (an
@@ -237,9 +245,14 @@ did not know and the command for each step. Every door below records an
    transaction of the old database pending. An EVM send never expires, so
    only that check shows none is still coming. The lane adopts the nonces the
    old database used once a block below the followed reorg depth shows them
-   taken, so no nonce cursor needs repair by hand; a transaction stuck in the
-   mempool keeps the recovery open (`TreasuryNonceDrift`) until it lands or
-   is replaced. A Bitcoin send never expires either and nothing checks it:
+   taken, and each EVM deposit address's next sweep does the same for a sweep
+   the old database sent after the point, once the scanner holds that sweep
+   too, so no nonce cursor needs repair by hand. A treasury transaction stuck
+   in the mempool keeps the recovery open (`TreasuryNonceDrift`) until it
+   lands or is replaced; one sent from a deposit address holds only that
+   address's sweeps until it lands (**DepositsNotSwept**, item 10, in
+   [lane-backlog-alerts.md](lane-backlog-alerts.md#depositsnotswept)). A
+   Bitcoin send never expires either and nothing checks it:
    where Bitcoin payouts run (off mainnet), look at the treasury's mempool
    before accepting. A Tron sweep's gas top-up stays valid for 30 minutes, so
    one the old database signed can still land after an early accept: a
@@ -252,7 +265,11 @@ did not know and the command for each step. Every door below records an
 
 `RecoveryHoldOpen` pages while a recovery is open. A failover to a promoted
 standby opens one too, since its timeline changes, and so does a move to
-another server; a major-version upgrade can, where it builds a new cluster.
+another server by dump and restore; a major-version upgrade can, where it
+builds a new cluster. A move that copies the data directory, or a snapshot
+of its disk, opens none, since the cluster keeps its identity: where the copy
+is older than the database's last write it is a restore, so run
+`recovery-begin` (step 4 above).
 Where nothing was lost (a synchronous standby, a move, an upgrade) each floor
 is the network's current index, and the recovery is accepted once the
 scanners are past the window. Check once that a plain restart of your

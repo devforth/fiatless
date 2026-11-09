@@ -613,6 +613,33 @@ func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
 	}
 }
 
+// PD-6: with no wallets row holding the treasury no incident can be raised, so recovery-record-outflow refuses by name
+// and records nothing, its decision and audit row included: the transfer stays undecided and keeps the recovery open.
+func TestRecordingAnOutflowNoTreasuryWalletRowNamesIsRefused(t *testing.T) {
+	f := newRecoveryFixture(t)
+	ctx := context.Background()
+	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "2.5", 1100000, 0)
+	testutil.MustExec(t, f.db, `DELETE FROM wallets WHERE index = 0
+		AND meta_id IN (SELECT id FROM wallet_meta WHERE blockchain_id = ?)`, f.network)
+	_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecordedOutflow, error) {
+		return RecordRecoveredOutflow(ctx, runtime, RecordRecoveredOutflowRequest{
+			BlockchainID: f.network, TxHash: otherHash, Operator: "alice", Reason: "a send by hand"})
+	})
+	refusal := requireRecoveryRefusal(t, err, RecoveryTreasuryUnrecorded)
+	if !strings.Contains(refusal.Message, otherHash) || !strings.Contains(refusal.Message, f.network.String()) {
+		t.Fatalf("the refusal names neither the transaction nor the network: %s", refusal.Message)
+	}
+	if got := f.scalar(t, `
+		SELECT (SELECT count(*) FROM recovery_outflow_decisions WHERE chain_transaction_id = ?) || '/' ||
+		       (SELECT count(*) FROM audit_events WHERE action = 'treasury.recovery_outflow_recorded')`, sent); got != "0/0" {
+		t.Fatalf("decisions/audit rows = %s, want nothing recorded", got)
+	}
+}
+
 // A free transfer (Tron's staked bandwidth) charged no fee: the principal alone posts.
 func TestAFreeTransferSettlesThePrincipalAlone(t *testing.T) {
 	f := newRecoveryFixture(t)

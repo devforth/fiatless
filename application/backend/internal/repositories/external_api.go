@@ -1046,6 +1046,8 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'set_aside'
 	WHEN EXISTS (SELECT 1 FROM withdrawals AS candidate WHERE candidate.id = withdrawal.id AND ` + outbound.AccountFrozen + `)
 	THEN 'reorg_in_progress'
+	-- An operator recovering the database after a restore: no network sends until recovery-accept.
+	WHEN (SELECT public.recovery_hold_open()) THEN 'network_unavailable'
 	WHEN NOT EXISTS (
 	    SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 	     WHERE checkpoint.blockchain_id = withdrawal.blockchain_id

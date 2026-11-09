@@ -179,8 +179,8 @@ type PendingNonceObservation struct {
 	HeadBaseFeeAtomic *big.Int
 	// The signing address's nonce at the reference block, the confirmed one; nil when unread.
 	ConfirmedNonce *uint64
-	// The deepest reorg the scanner follows: a top-up adopts a treasury nonce the gateway did not allocate only on a
-	// proof sunk below it; 0 adopts none.
+	// The deepest reorg the scanner follows: a leg adopts a nonce the gateway did not allocate only on a proof sunk below
+	// it; 0 adopts none.
 	ReorgDepth uint64
 }
 

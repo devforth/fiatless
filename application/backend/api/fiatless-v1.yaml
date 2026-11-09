@@ -2581,6 +2581,8 @@ components:
         `retry_scheduled`: an attempt ended without paying, and the payout is
         tried again shortly. Each such attempt counts, and when none is left it
         ends with `withdrawal.attempts_exhausted`.
+        While the operator recovers the gateway's database after a restore,
+        a queued payout waits as `network_unavailable` until it ends.
 
     Withdrawal:
       type: object

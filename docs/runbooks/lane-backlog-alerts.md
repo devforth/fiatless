@@ -1751,7 +1751,13 @@ Causes, cheapest first:
    the next nonce the gateway allocates to it: the log says "an EVM deposit
    address's pending nonce is above the gateway's next one, so its sweep
    waits" with the `address`, `pending_nonce`, `next_nonce`, `account_nonce`,
-   `cause` and `next_step`. Look the address up on a block explorer: a
+   `cause` and `next_step`. It clears by itself once the count is proven: the
+   leg keeps its read at the confirmed block, and once that block has sunk
+   below `EVM_MAX_REORG_DEPTH` while the node's count there still equals the
+   pending one and the scanner holds as many sends from the address, the
+   sweep adopts the count, records an `evm_sweep.deposit_nonce_adopted` audit
+   event and signs above it; after a restore that is a sweep the replaced
+   database sent after its point. Look the address up on a block explorer: a
    transaction you did not send is an incident, since the deposit key signed
    it; otherwise fix or replace the provider. A held leg, here, in item 9 and
    under **TreasuryNonceDrift**, is an outcome of its claim, not a failure: the

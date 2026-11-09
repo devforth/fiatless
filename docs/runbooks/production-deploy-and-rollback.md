@@ -144,7 +144,9 @@ docker compose --env-file /path/to/operator.env -f compose.yml config >/dev/null
 # 3. Note the recovery point BEFORE the schema changes: the time now, inside
 #    your point-in-time recovery window, or an on-demand snapshot from your
 #    database service. It is the state to recover to if step 4 goes wrong
-#    (see the backup runbook).
+#    (see the backup runbook). Whichever you restore, declare it with
+#    recovery-begin before the api starts: a snapshot keeps the cluster's
+#    identity, so the api opens no recovery for it by itself.
 
 # 4. Apply the schema change as a job and read its output.
 docker compose --env-file /path/to/operator.env -f compose.yml up migrate
