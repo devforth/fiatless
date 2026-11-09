@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
@@ -29,6 +30,8 @@ type SolanaSweepWorker struct {
 	observation SolanaObservationNetwork
 	planning    SolanaPlanningNetwork
 	broadcaster SolanaSweepBroadcaster
+	// Assets whose sweeps wait on the fee payer, warned once until it can pay.
+	feePayerShortAssets *sync.Map
 }
 
 func NewSolanaSweepWorker(
@@ -55,7 +58,7 @@ func NewSolanaSweepWorker(
 		return nil, ErrInvalidSweepWorker
 	}
 	worker := &SolanaSweepWorker{
-		observation: observation, planning: planning, broadcaster: broadcaster,
+		observation: observation, planning: planning, broadcaster: broadcaster, feePayerShortAssets: new(sync.Map),
 	}
 	inner, err := newChainSweepWorker(
 		store, executions, SolanaProfile, observation.blockchainID, worker, config,
@@ -84,6 +87,9 @@ func (w *SolanaSweepWorker) Standards() []models.AssetStandard { return solanaSw
 func (w *SolanaSweepWorker) reserve(
 	ctx context.Context, candidate sweepReservationCandidate,
 ) error {
+	if short, err := w.feePayerShort(ctx, candidate); err != nil || short {
+		return err
+	}
 	observationID, err := w.observeForStandard(ctx, candidate)
 	if err != nil {
 		return err

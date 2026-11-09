@@ -77,7 +77,7 @@ func (p *Processor) settleChangedOutcome(
 	return announceChangedOutcome(tx, reorgCase, status, now)
 }
 
-// What a failure released and no root charges yet: the principal always, the rent where the intent opened an account.
+// What a failure released and no root charges yet: the principal always, the rent where the re-inclusion paid it.
 func chargeReleasedHolds(
 	tx *gorm.DB, workerID string, reorgCase models.OutboundCanonicalReorgCase,
 	charged map[models.ProjectAssetPostingRole]bool, now time.Time,
@@ -94,11 +94,12 @@ func chargeReleasedHolds(
 		  FROM withdrawal_reservations AS hold
 		  JOIN signed_transaction_intents AS intent ON intent.id = ?
 		 WHERE hold.withdrawal_id = ? AND hold.generation = intent.signing_generation
-		   AND hold.purpose IN ('principal', 'account_rent')
+		   AND (hold.purpose = 'principal' OR hold.purpose = 'account_rent'
+		        AND public.withdrawal_rent_charged(hold.withdrawal_id, ?) > 0)
 		   AND hold.status = 'released' AND hold.release_reason_code = ?
 		 ORDER BY hold.purpose
 		 FOR UPDATE OF hold`, reorgCase.SignedTransactionIntentID, reorgCase.WithdrawalID,
-		outbound.ProtocolExecutionFailed).Scan(&holds).Error; err != nil {
+		reorgCase.ChainTransactionID, outbound.ProtocolExecutionFailed).Scan(&holds).Error; err != nil {
 		return fmt.Errorf("lock the holds the failure released: %w", err)
 	}
 	for _, hold := range holds {

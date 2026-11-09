@@ -661,7 +661,14 @@ Withdrawals are accepted but not claimed. Customer-visible.
    withdrawal one.
 2. Is the treasury funded? Withdrawals spend the treasury only, so a stalled
    consolidation lane starves them — see
-   **ConsolidationSessionsNotDraining**.
+   **ConsolidationSessionsNotDraining**. A Solana payout that waits with
+   `last_error` `treasury_rent_exempt_minimum_insufficient` needs the
+   treasury's SOL to cover the payout and its fee and still keep its
+   rent-exempt minimum (0.00089088 SOL) and one consolidation's fee (two
+   signatures), since the treasury pays the fee of every sweep. It waits
+   unclaimed, spending no attempt. A treasury below that, or one that never
+   held SOL, holds the network's sweeps too (**DepositsNotSwept**, item 12):
+   send the treasury SOL and press **Count** for it on the console's Home page.
 3. Are they exhausted rather than queued? A withdrawal that spent every attempt
    is closed by the chain-neutral exhaustion lane; if that lane is down,
    nothing owns those rows. A Tron payout whose worker died mid-send is signed
@@ -1804,6 +1811,27 @@ Causes, cheapest first:
    tries it at most once an hour until a new deposit arrives. Look the leg's
    transaction up on a block explorer for the chain's result code and settle
    its cause.
+12. On Solana, the newest item is `queued` and never tried, and the log says
+   once, at WARN, "the Solana treasury cannot pay a consolidation's fee above
+   its rent-exempt minimum: the asset's sweeps wait, unsigned and uncharged"
+   with the network, asset, treasury, `lamports`, `rent_exempt_minimum`,
+   `held_for_sweeps`, `fee`, `shortfall`, `cause` and `next_step`. The treasury
+   signs every consolidation as its fee payer, and the cluster refuses a fee
+   payer the fee would leave below its rent-exempt minimum (0.00089088 SOL), so
+   a treasury that never held SOL, or one payouts, fees or a transfer drained
+   to that floor, could sweep nothing. The first sweep of a token also pays the
+   treasury's token account rent (0.00203928 SOL). Nothing is planned, held,
+   signed or charged meanwhile, and the reserve task records its cycle as
+   succeeded. Send the treasury at least the `shortfall` in SOL and press
+   **Count** for it on the console's Home page so the project's ledger can hold
+   the fees; the sweeps resume by themselves and the log says "its sweeps
+   resume" at INFO. Payouts leave the floor and one consolidation's fee, twice
+   `SOLANA_OUTBOUND_FEE_LAMPORTS` (keep `SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE`
+   no higher). Token sweeps bring no SOL back, though, and a SOL sweep smaller
+   than its fee brings back less than it costs, so their fees lower the
+   treasury until a SOL sweep or SOL you send refills it. The waiting items
+   still take turns of the reserve task, so with many of them the network's
+   other sweeps slow down or wait as well; funding the treasury clears both.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet, and the chain does not fail it, or finds it below its policy.

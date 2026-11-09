@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/solanaoutbound"
 )
 
 const (
@@ -321,6 +323,14 @@ func ValidateEnteredPolicy(
 	}
 	if err := policy.validateAsset(standard, decimals); err != nil {
 		return "", "", err
+	}
+	if namespace == SolanaProfile.Namespace && standard == models.AssetStandardNative {
+		floor, err := ledger.ExactAmountFromAtomic(big.NewInt(solanaoutbound.RentExemptMinimumLamports), 9)
+		if err != nil || !retain.IsZero() && retain.Cmp(floor) < 0 {
+			return "", "", fmt.Errorf("retain amount must be 0 or at least %s SOL, the rent-exempt minimum: the "+
+				"cluster refuses a sweep that leaves a deposit wallet holding less, so the wallet would never be swept",
+				floor)
+		}
 	}
 	return policy.MinimumSweepAmount, policy.RetainAmount, nil
 }

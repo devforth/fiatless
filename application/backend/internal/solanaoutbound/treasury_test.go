@@ -21,6 +21,8 @@ const treasuryRentExemptLamports = 890_880
 const (
 	payoutLamports = 2_500_000_000
 	testFee        = 5000
+	// What a payout leaves on the treasury: the rent floor and the next consolidation's two-signature fee.
+	treasuryKeeps = treasuryRentExemptLamports + 2*testFee
 )
 
 var fundedTreasury = TreasuryBalance{
@@ -146,7 +148,7 @@ func (f *fixture) waitsThenPays(t *testing.T, node *treasuryNode) {
 func TestASOLPayoutBelowTheRentExemptMinimumWaitsWithoutSpendingAnAttempt(t *testing.T) {
 	f := newFixture(t)
 	treasury := fundedTreasury
-	treasury.Lamports = payoutLamports + testFee + treasuryRentExemptLamports - 1
+	treasury.Lamports = payoutLamports + testFee + treasuryKeeps - 1
 	f.waitsThenPays(t, &treasuryNode{treasury: treasury})
 }
 
@@ -154,7 +156,7 @@ func TestASOLPayoutBelowTheRentExemptMinimumWaitsWithoutSpendingAnAttempt(t *tes
 func TestATokenPayoutWaitsUntilTheTreasuryCanPayTheFeeAndTheAccountRent(t *testing.T) {
 	f := newSPLFixture(t)
 	treasury := fundedTreasury
-	treasury.Lamports = uint64(testFee+treasuryRentExemptLamports+destinationRentLamports) - 1
+	treasury.Lamports = uint64(testFee+treasuryKeeps+destinationRentLamports) - 1
 	// Exactly the 2.5 tokens at 6 decimals: only the SOL is short.
 	f.waitsThenPays(t, &treasuryNode{treasury: treasury, rent: destinationRentLamports, tokens: 2_500_000})
 }
@@ -165,7 +167,7 @@ func TestAnotherPayoutsHoldsComeOffTheTreasuryHeadroom(t *testing.T) {
 	first := f.withdrawalID
 	second := f.seedWithdrawal(t, f.assetID, 1, destinationPubkey)
 	treasury := fundedTreasury
-	treasury.Lamports = 2*(payoutLamports+testFee) + treasuryRentExemptLamports - 1
+	treasury.Lamports = 2*(payoutLamports+testFee) + treasuryKeeps - 1
 	node := &treasuryNode{treasury: treasury}
 	f.asRuntime(t, node, func(store *Store, worker *Worker) {
 		for cycle := 0; cycle < 2; cycle++ {
@@ -344,18 +346,20 @@ func TestAConsolidationFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
 	f.holdSweepFee(t, uuid.New(), 1_000_000_000, "active")
 
 	treasury := fundedTreasury
-	treasury.Lamports = uint64(payoutLamports + testFee + treasuryRentExemptLamports + sweepFee - 1)
+	treasury.Lamports = uint64(payoutLamports + testFee + treasuryKeeps + sweepFee - 1)
 	f.waitsThenPays(t, &treasuryNode{treasury: treasury})
 }
 
-// The overview's payable holds back what this gate does: the fee, the rent floor, and a token account's rent.
+// The overview's payable holds back what this gate does: the fee, the rent floor with a consolidation's fee, and a
+// token account's rent.
 func TestThePayoutCeilingIsTheConfiguredFeeAndTheRentFloor(t *testing.T) {
 	networkID := uuid.New()
 	ceilings := (&Worker{config: WorkerConfig{NetworkIDs: []uuid.UUID{networkID}, FeeLamports: testFee}}).PayoutCeilings()
 	ceiling, ok := ceilings[networkID]
 	if !ok || len(ceilings) != 1 || ceiling.Fee.String() != "5000" || ceiling.TokenFee.String() != "2044280" ||
-		ceiling.LedgerFee.String() != "5000" || ceiling.Floor.String() != "890880" {
-		t.Fatalf("ceilings = %+v, want the fee, the fee plus a token account's rent, and the rent floor", ceilings)
+		ceiling.LedgerFee.String() != "5000" || ceiling.Floor.String() != "900880" {
+		t.Fatalf("ceilings = %+v, want the fee, the fee plus a token account's rent, and the rent floor with a "+
+			"consolidation's fee", ceilings)
 	}
 	if (*Worker)(nil).PayoutCeilings() != nil {
 		t.Fatal("a network without the lane has a ceiling")

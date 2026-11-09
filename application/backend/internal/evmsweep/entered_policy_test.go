@@ -8,7 +8,7 @@ import (
 )
 
 func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T) {
-	six, eighteen := 6, 18
+	six, nine, eighteen := 6, 9, 18
 
 	for _, test := range []struct {
 		name      string
@@ -84,6 +84,33 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 			name:      "text that is not an amount",
 			namespace: "tron", standard: models.AssetStandardNative, decimals: &six,
 			minimum: "one", retain: "0", wantErr: "positive",
+		},
+		{
+			// The cluster refuses every sweep that leaves the wallet rent-paying.
+			name:      "a Solana native retain below the rent-exempt minimum",
+			namespace: "solana", standard: models.AssetStandardNative, decimals: &nine,
+			minimum: "0.000000001", retain: "0.0005", wantErr: "at least 0.00089088 SOL, the rent-exempt minimum",
+		},
+		{
+			name:      "a Solana native retain a lamport below the rent-exempt minimum",
+			namespace: "solana", standard: models.AssetStandardNative, decimals: &nine,
+			minimum: "0.000000001", retain: "0.000890879", wantErr: "rent-exempt minimum",
+		},
+		{
+			name:      "a Solana native retain at the rent-exempt minimum",
+			namespace: "solana", standard: models.AssetStandardNative, decimals: &nine,
+			minimum: "0.000000001", retain: "0.00089088", wantMinimum: "0.000000001", wantRetain: "0.00089088",
+		},
+		{
+			name:      "a Solana native retain of nothing",
+			namespace: "solana", standard: models.AssetStandardNative, decimals: &nine,
+			minimum: "0.000000001", retain: "0", wantMinimum: "0.000000001", wantRetain: "0",
+		},
+		{
+			// A token account's rent is not the token's amount.
+			name:      "an SPL retain below the SOL rent-exempt minimum",
+			namespace: "solana", standard: models.AssetStandardSolanaSPL, decimals: &six,
+			minimum: "1", retain: "0.0005", wantMinimum: "1", wantRetain: "0.0005",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

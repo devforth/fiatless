@@ -30,6 +30,8 @@ type SolanaSweepRPC interface {
 	LamportBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
 	SPLBalanceAtHead(ctx context.Context, owner, mint string) (*big.Int, error)
 	TokenAccountRentLamports(ctx context.Context, owner, mint string) (int64, error)
+	// The fee payer's lamports and its rent-exempt minimum.
+	Treasury(ctx context.Context, address string) (solanaoutbound.TreasuryBalance, error)
 	BlockhashWindow(ctx context.Context) (solanaoutbound.BlockhashWindow, error)
 	// Block height, not slot: the only unit a blockhash horizon compares against.
 	BlockHeight(ctx context.Context) (uint64, error)
@@ -143,6 +145,16 @@ func (node *SolanaSweepNode) TokenAccountRentLamports(
 ) (int64, error) {
 	rent, err := node.outbound.DestinationAccountRent(ctx, owner, mint)
 	return rent, solanaAccountReadError(err)
+}
+
+func (node *SolanaSweepNode) Treasury(
+	ctx context.Context, address string,
+) (solanaoutbound.TreasuryBalance, error) {
+	balance, err := node.outbound.Treasury(ctx, address)
+	if err != nil {
+		return solanaoutbound.TreasuryBalance{}, &SolanaSweepRPCError{cause: err}
+	}
+	return balance, nil
 }
 
 // An account the node read and refused (frozen, foreign) is the item's fault; any other failure is the node's.

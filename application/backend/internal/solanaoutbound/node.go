@@ -66,7 +66,8 @@ type BlockhashWindow struct {
 	Blockhash string
 	// Past this height no validator accepts the transaction; read in the same call as Blockhash.
 	LastValidBlockHeight uint64
-	CurrentHeight        uint64
+	// The blockhash's own height, from the same answer: a second read could reach a backend a block behind.
+	CurrentHeight uint64
 }
 
 type NodeRPC struct {
@@ -93,21 +94,15 @@ func (n *NodeRPC) Window(ctx context.Context) (BlockhashWindow, error) {
 	if latest == nil || latest.Value == nil {
 		return BlockhashWindow{}, errors.New("Solana node returned no blockhash")
 	}
-	if latest.Value.LastValidBlockHeight == 0 {
+	// The node answers its own block height plus 150 for the newest blockhash.
+	if latest.Value.LastValidBlockHeight <= maxBlockhashWindow {
 		return BlockhashWindow{}, errors.New(
 			"Solana node returned a blockhash with no expiry height")
-	}
-	height, err := n.rpc.GetBlockHeight(ctx, n.commitment)
-	if err != nil {
-		return BlockhashWindow{}, err
-	}
-	if height == 0 {
-		return BlockhashWindow{}, errors.New("Solana node reported block height zero")
 	}
 	return BlockhashWindow{
 		Blockhash:            latest.Value.Blockhash.String(),
 		LastValidBlockHeight: latest.Value.LastValidBlockHeight,
-		CurrentHeight:        height,
+		CurrentHeight:        latest.Value.LastValidBlockHeight - maxBlockhashWindow,
 	}, nil
 }
 

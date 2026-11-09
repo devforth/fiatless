@@ -144,7 +144,7 @@ func TestASOLPayoutTheLedgerCannotCoverFailsAtOnceBelowTheRentFloor(t *testing.T
 			f := newFixture(t)
 			f.adjust(t, f.assetID, "debit", debit)
 			treasury := fundedTreasury
-			treasury.Lamports = payoutLamports + testFee + treasuryRentExemptLamports - 1
+			treasury.Lamports = payoutLamports + testFee + treasuryKeeps - 1
 			node := &treasuryNode{treasury: treasury}
 			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 				for cycle := 0; cycle < 2; cycle++ {
@@ -169,7 +169,7 @@ func TestASOLLedgerHoldingExactlyThePayoutAndItsFeeWaitsForTheTreasury(t *testin
 	// 100 SOL less 97.499995: 2.5 and the 5000-lamport fee, nothing more.
 	f.adjust(t, f.assetID, "debit", "97.499995")
 	treasury := fundedTreasury
-	treasury.Lamports = payoutLamports + testFee + treasuryRentExemptLamports - 1
+	treasury.Lamports = payoutLamports + testFee + treasuryKeeps - 1
 	f.waitsThenPays(t, &treasuryNode{treasury: treasury})
 }
 
@@ -182,7 +182,7 @@ func TestASOLPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.
 		WHERE id = ?`, f.withdrawalID)
 	small := f.seedWithdrawalOf(t, f.assetID, 1, destinationPubkey, "1", "address")
 	treasury := fundedTreasury
-	treasury.Lamports = 1_000_000_000 + testFee + treasuryRentExemptLamports - 1
+	treasury.Lamports = 1_000_000_000 + testFee + treasuryKeeps - 1
 	f.asRuntime(t, &treasuryNode{treasury: treasury}, func(_ *Store, worker *Worker) {
 		if err := worker.ProcessNext(context.Background()); err != nil {
 			t.Fatalf("a held-back cycle: %v", err)

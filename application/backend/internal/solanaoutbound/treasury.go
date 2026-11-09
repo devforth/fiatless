@@ -26,11 +26,14 @@ const (
 	fundsHeldBackCode    = "treasury_funds_insufficient"
 )
 
+// The treasury signs every consolidation as fee payer, two signatures, so a payout leaves the next one's fee too.
+func keptForConsolidation(feeLamports int64) int64 { return 2 * feeLamports }
+
 // Why the treasury cannot fund a payout, NULL if it can: its SOL above the floor, then its tokens of the mint.
 func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 	return fmt.Sprintf(`(
 	SELECT CASE
-	         WHEN %d::numeric - %d - %d
+	         WHEN %d::numeric - %d - %d - %d
 	              - CASE WHEN asset.standard = 'native' THEN 1000000000 * candidate.amount ELSE %d END
 	              - 1000000000 * COALESCE((
 	                    SELECT sum(hold.amount)
@@ -61,7 +64,7 @@ func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 	       END
 	  FROM chain_assets AS asset
 	 WHERE asset.id = candidate.chain_asset_id)`,
-		treasury.Lamports, treasury.RentExemptLamports, feeLamports,
+		treasury.Lamports, treasury.RentExemptLamports, keptForConsolidation(feeLamports), feeLamports,
 		treasury.TokenAccountRentLamports, tokenAtomic(treasury.Tokens))
 }
 
@@ -116,8 +119,9 @@ func checkTreasuryFloor(
 	case *reason == fundsHeldBackCode:
 		return fmt.Errorf("%w: its balance net of other payouts is short of this one", ErrTreasuryTokensShort)
 	default:
-		return fmt.Errorf("%w: %d lamports cannot fund this payout above the %d-lamport minimum",
-			ErrTreasuryRentFloor, treasury.Lamports, treasury.RentExemptLamports)
+		return fmt.Errorf("%w: %d lamports cannot fund this payout and keep a consolidation's %d-lamport fee "+
+			"above the %d-lamport minimum", ErrTreasuryRentFloor, treasury.Lamports,
+			keptForConsolidation(feeLamports), treasury.RentExemptLamports)
 	}
 }
 
@@ -176,9 +180,12 @@ func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID) ([]due
 	return assets, nil
 }
 
+// A data-less account's rent-exempt minimum, at the value the network has always charged.
+const RentExemptMinimumLamports = 890_880
+
 // The rent-exempt minimums the gate reads from the node, at the values the network has always charged.
 var (
-	rentExemptLamports       = big.NewInt(890_880)
+	rentExemptLamports       = big.NewInt(RentExemptMinimumLamports)
 	tokenAccountRentLamports = big.NewInt(2_039_280)
 )
 
@@ -190,7 +197,7 @@ func (w *Worker) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeiling {
 	fee := big.NewInt(w.config.FeeLamports)
 	ceiling := treasurycustody.PayoutCeiling{
 		Fee: fee, TokenFee: new(big.Int).Add(fee, tokenAccountRentLamports), LedgerFee: fee,
-		Floor: rentExemptLamports,
+		Floor: new(big.Int).Add(rentExemptLamports, big.NewInt(keptForConsolidation(w.config.FeeLamports))),
 	}
 	ceilings := make(map[uuid.UUID]treasurycustody.PayoutCeiling, len(w.config.NetworkIDs))
 	for _, networkID := range w.config.NetworkIDs {

@@ -21,6 +21,9 @@ const ProtocolExecutionFailed = "protocol_execution_failed"
 // A zero fee (ordinary on Tron) releases the fee hold: the ledger refuses a zero posting.
 const FeeNotCharged = "fee_not_charged"
 
+// A Solana payout whose CreateIdempotent found the token account already open paid no rent: its hold is released.
+const RentNotCharged = "rent_not_charged"
+
 var ErrSettlementRefused = errors.New("settlement refused")
 
 // Stamped on a payout whose settlement was refused, as last_error.
@@ -339,23 +342,38 @@ func (s *Store) settleHolds(
 	for _, hold := range holds {
 		amountText := hold.Amount
 		role := models.ProjectAssetPostingRolePrincipal
+		releaseCode := ""
+		if !candidate.Succeeded && hold.Purpose != "network_fee" {
+			releaseCode = ProtocolExecutionFailed
+		}
 		switch hold.Purpose {
 		case "network_fee":
 			role = models.ProjectAssetPostingRoleNetworkFee
 			amountText = candidate.FeeText
 		case "account_rent":
-			// The held amount: rent is not part of chain_transactions.fee.
+			// The held amount, posted only where the landed transaction paid it.
 			role = models.ProjectAssetPostingRoleRent
+			if releaseCode != "" {
+				break
+			}
+			var charged string
+			if err := tx.Raw(`SELECT public.withdrawal_rent_charged(?, ?)::text`,
+				candidate.WithdrawalID, candidate.TransactionID).Row().Scan(&charged); err != nil {
+				return fmt.Errorf("read the rent the %s payout's transaction paid: %w", s.lane.Name, err)
+			}
+			if paid, err := ledger.ParseExactAmount(charged); err == nil && paid.IsZero() {
+				releaseCode = RentNotCharged
+			}
 		}
-		if !candidate.Succeeded && hold.Purpose != "network_fee" {
+		if releaseCode != "" {
 			released := tx.Exec(`
 				UPDATE withdrawal_reservations
 				   SET status = 'released', release_reason_code = ?, released_by = ?,
 				       terminal_at = ?, updated_at = ?
 				 WHERE id = ? AND status = 'active' AND purpose = ?
-			`, ProtocolExecutionFailed, owner, now, now, hold.ID, hold.Purpose)
+			`, releaseCode, owner, now, now, hold.ID, hold.Purpose)
 			if released.Error != nil {
-				return fmt.Errorf("release the failed %s %s hold: %w", s.lane.Name, hold.Purpose, released.Error)
+				return fmt.Errorf("release the %s %s hold: %w", s.lane.Name, hold.Purpose, released.Error)
 			}
 			if released.RowsAffected != 1 {
 				return ErrStateConflict

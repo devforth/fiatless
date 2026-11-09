@@ -284,7 +284,9 @@ func TestAChangeOfOutcomeRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
 }
 
 // Re-confirms the orphaned payout where it fared the other way, as the scanner and the confirmation lane would.
-func reincludeWithTheOtherOutcome(t *testing.T, orphan laneOrphan) {
+func reincludeWithTheOtherOutcome(
+	t *testing.T, orphan laneOrphan, recordTransfer func(t *testing.T, db *gorm.DB, txID uuid.UUID),
+) {
 	t.Helper()
 	testutil.WithPostgresRole(t, orphan.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		processor, err := NewProcessor(runtime, "reorg-flip")
@@ -321,7 +323,7 @@ func reincludeWithTheOtherOutcome(t *testing.T, orphan laneOrphan) {
 				return err
 			}
 			if succeeded {
-				testutil.RecordPayoutTransfer(t, tx, orphan.transactionID)
+				recordTransfer(t, tx, orphan.transactionID)
 			}
 			if err := tx.Exec(`
 				UPDATE chain_transactions
@@ -365,7 +367,7 @@ func TestAGenericLanePayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/settled succeeded=%t", lane.name, succeeded), func(t *testing.T) {
 				orphan := lane.settle(t, succeeded)
 				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
-				reincludeWithTheOtherOutcome(t, orphan)
+				reincludeWithTheOtherOutcome(t, orphan, testutil.RecordPayoutTransfer)
 
 				wantStatus, wantRoles := "confirmed/- cases=1/1 frozen=0 confirmed=1 failed=1", lane.confirmed
 				if succeeded {
@@ -383,6 +385,23 @@ func TestAGenericLanePayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A failed Solana token payout re-included as a success whose CreateIdempotent found the account open paid no rent.
+func TestASolanaReinclusionThatPaidNoRentPostsNone(t *testing.T) {
+	orphan := settleSolanaLane(t, true, false, destinationRentLamports)
+	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+	reincludeWithTheOtherOutcome(t, orphan, testutil.RecordPayoutTransferToAnOpenAccount)
+	if got := flippedPayout(t, orphan.db, orphan.withdrawalID); got != "confirmed/- cases=1/1 frozen=0 confirmed=1 failed=1" {
+		t.Fatalf("the re-included payout is %q, want it confirmed", got)
+	}
+	if got := settledByRole(t, orphan.db, orphan.withdrawalID); got != "network_fee=0.000005 principal=2.5" {
+		t.Fatalf("the settlement charges %q, want the principal and fee and no rent", got)
+	}
+	if got := landedHolds(t, orphan.db, orphan.withdrawalID); got !=
+		"account_rent:released network_fee:consumed principal:consumed" {
+		t.Fatalf("the payout's holds are %q, want the rent left released", got)
 	}
 }
 

@@ -477,7 +477,9 @@ func lockERC20PlanItem(
 		       native_asset.id AS native_chain_asset_id,
 		       `+profile.custodyAddressColumns()+`,
 		       item.derivation_path, token_asset.asset_key AS token_asset_key,
-		       token_asset.identity->>'contract_address' AS token_contract_address,
+		       -- An EVM or Tron token names its contract; a Solana token its mint.
+		       COALESCE(token_asset.identity->>'contract_address', token_asset.identity->>'mint')
+		           AS token_contract_address,
 		       token_asset.decimals AS token_decimals,
 		       native_asset.decimals AS native_decimals,
 		       runtime.namespace, runtime.reference,
@@ -508,7 +510,7 @@ func lockERC20PlanItem(
 		   AND token_asset.standard = ?
 		   AND token_asset.amount_model = 'atomic_integer'
 		   AND token_asset.decimals BETWEEN 0 AND 255
-		   AND token_asset.identity->>'contract_address' IS NOT NULL
+		   AND COALESCE(token_asset.identity->>'contract_address', token_asset.identity->>'mint') IS NOT NULL
 		   AND native_asset.amount_model = 'atomic_integer'
 		   AND native_asset.decimals BETWEEN 0 AND 255
 		 `+lock, itemID, session.SessionID,

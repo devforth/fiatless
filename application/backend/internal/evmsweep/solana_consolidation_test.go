@@ -128,6 +128,15 @@ func (s *stubSolanaNode) TokenAccountRentLamports(
 	return s.rent[owner+"|"+mint], nil
 }
 
+func (s *stubSolanaNode) Treasury(
+	ctx context.Context, address string,
+) (solanaoutbound.TreasuryBalance, error) {
+	lamports, err := s.LamportBalanceAtHead(ctx, address)
+	return solanaoutbound.TreasuryBalance{
+		Lamports: lamports.Uint64(), RentExemptLamports: solanaoutbound.RentExemptMinimumLamports,
+	}, err
+}
+
 func (s *stubSolanaNode) BlockhashWindow(
 	context.Context,
 ) (solanaoutbound.BlockhashWindow, error) {
@@ -845,7 +854,9 @@ func newSolanaSweepFixtureWithPolicies(
 			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals,
 			identity, registered_revision, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 'solana_spl', 'atomic_integer', 6,
-			jsonb_build_object('contract_address', ?::text), 1, now(), now())`,
+			-- The identity a listing writes (assets.NewSolanaFungible): a mint, no contract_address.
+			jsonb_build_object('token_program_id', 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'mint', ?::text),
+			1, now(), now())`,
 		tokenAsset, blockchainID, core.coinID,
 		SolanaProfile.tokenAssetKey(solanaSweepFixtureMint), solanaSweepFixtureMint)
 	testutil.MustExec(t, db, `
@@ -891,6 +902,8 @@ func newSolanaSweepFixtureWithPolicies(
 		reference: solanaSweepFixtureReference,
 		lamports: map[string]*big.Int{
 			deposit.address: big.NewInt(20_000_000_000),
+			// The fee payer of every consolidation.
+			treasury.address: big.NewInt(1_000_000_000),
 		},
 		splBalance: map[string]*big.Int{
 			deposit.address + "|" + solanaSweepFixtureMint: big.NewInt(25_000_000),

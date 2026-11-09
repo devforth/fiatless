@@ -161,8 +161,8 @@ func TestASolanaAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testin
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/501h/0h', now(), now())`, uuid.New(), sourcePubkey, metaID)
 	f.custody(t, f.nativeAssetID, "50")
-	if got := f.payableOf(t, f.nativeAssetID); got != "49.99910412" {
-		t.Fatalf("premise: SOL payable %s, want the 50 less the floor and a fee", got)
+	if got := f.payableOf(t, f.nativeAssetID); got != "49.99909412" {
+		t.Fatalf("premise: SOL payable %s, want the 50 less the floor, a consolidation's fee and a fee", got)
 	}
 
 	node := &treasuryNode{treasury: fundedTreasury, dryRun: txError(t, `{"InsufficientFundsForRent":{"account_index":1}}`)}
@@ -198,8 +198,9 @@ func TestASolanaAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testin
 	if got := f.dryRunOutcome(t, f.withdrawalID, node); got != "broadcast/1/-/1/2" {
 		t.Fatalf("the next payout is %s, want sent", got)
 	}
-	if got := f.payableOf(t, f.nativeAssetID); got != "44.99909412" {
-		t.Fatalf("SOL payable %s once a payout passed, want the 50 less two 2.500005 in flight, the floor and a fee", got)
+	if got := f.payableOf(t, f.nativeAssetID); got != "44.99908412" {
+		t.Fatalf("SOL payable %s once a payout passed, want the 50 less two 2.500005 in flight, the floor, a "+
+			"consolidation's fee and a fee", got)
 	}
 }
 

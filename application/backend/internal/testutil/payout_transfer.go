@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,23 +25,32 @@ type payoutTransfer struct {
 	Treasury     string    `gorm:"column:treasury"`
 	Destination  string    `gorm:"column:destination"`
 	Amount       string    `gorm:"column:amount"`
+	Rent         int64     `gorm:"column:rent"`
 }
 
 // RecordPayoutTransfer writes the family decoder's record of the payout landed as txID: the treasury's debit and the
-// destination's credit of its amount. Bitcoin's debit is the caller's spent coins; an XRPL issuer's side has no line.
+// destination's credit of its amount, and on Solana the rent of a token account its intent opened. Bitcoin's debit is
+// the caller's spent coins; an XRPL issuer's side has no line.
 func RecordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID) {
 	t.Helper()
-	recordPayoutTransfer(t, db, txID, "")
+	recordPayoutTransfer(t, db, txID, "", true)
 }
 
 // RecordShortPayoutTransfer is a token that skims in transit: the treasury pays the whole amount and the destination is
 // credited only credited, nothing at all when it is "0".
 func RecordShortPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited string) {
 	t.Helper()
-	recordPayoutTransfer(t, db, txID, credited)
+	recordPayoutTransfer(t, db, txID, credited, true)
 }
 
-func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited string) {
+// RecordPayoutTransferToAnOpenAccount is a Solana token payout whose CreateIdempotent found the account already open:
+// the treasury paid no rent.
+func RecordPayoutTransferToAnOpenAccount(t *testing.T, db *gorm.DB, txID uuid.UUID) {
+	t.Helper()
+	recordPayoutTransfer(t, db, txID, "", false)
+}
+
+func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited string, rentPaid bool) {
 	t.Helper()
 	var payout payoutTransfer
 	result := db.Raw(`
@@ -53,7 +63,11 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 		       COALESCE(asset.identity ->> 'currency', '') AS currency,
 		       COALESCE(asset.identity ->> 'issuer', '') AS issuer,
 		       signer.main_address AS treasury, withdrawal.destination_address AS destination,
-		       trim_scale(withdrawal.amount)::text AS amount
+		       trim_scale(withdrawal.amount)::text AS amount,
+		       COALESCE((SELECT funded.rent_lamports
+		                   FROM solana_transaction_intents AS funded
+		                   JOIN signed_transaction_intents AS intent ON intent.id = funded.signed_transaction_intent_id
+		                  WHERE funded.withdrawal_id = withdrawal.id AND intent.tx_hash = landed.tx_hash), 0) AS rent
 		  FROM chain_transactions AS landed
 		  JOIN withdrawals AS withdrawal ON withdrawal.blockchain_id = landed.blockchain_id
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
@@ -143,4 +157,28 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 			moved.key, moved.address, moved.amount, moved.amount, moved.amount, payout.AssetID,
 			payout.BlockchainID, key, moved.amount)
 	}
+	if payout.Namespace != "solana" || payout.Rent == 0 || !rentPaid {
+		return
+	}
+	// The decoder's lamport delta of the fee payer, fee added back: the rent of the account the payout opened.
+	rentKey := "solana:" + payout.TxHash + ":lamports"
+	MustExec(t, db, `
+		INSERT INTO chain_events (
+			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
+			event_key, tx_id, event_kind, source, status, finality, allowlist_revision,
+			event_time, created_at, updated_at
+		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, ?, ?, 'solana_native_transfer', 'node', 'canonical', 'finalized', ?,
+			now(), now(), now())`,
+		payout.BlockchainID, payout.BlockID, payout.Position, payout.BlockHash, txID,
+		rentKey, payout.TxHash, payout.Revision)
+	MustExec(t, db, `
+		INSERT INTO chain_effects (
+			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
+			address, amount, raw_amount, kind
+		) SELECT gen_random_uuid(), event.blockchain_id, event.id, 'acct:0', 0, native.id, ?,
+		         trim_scale(?::numeric / power(10::numeric, native.decimals)), ?, 'balance_delta'
+		    FROM chain_events AS event
+		    JOIN chain_assets AS native ON native.blockchain_id = event.blockchain_id AND native.asset_key = 'native'
+		   WHERE event.blockchain_id = ? AND event.event_key = ?`,
+		payout.Treasury, -payout.Rent, strconv.FormatInt(-payout.Rent, 10), payout.BlockchainID, rentKey)
 }

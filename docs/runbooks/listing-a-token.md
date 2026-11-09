@@ -310,7 +310,9 @@ Every refusal carries a stable `reason` and a sentence saying what to do.
 
 An enabled asset is not swept until it has a sweep policy, set on the network's
 page in the console (Blockchains → the network → Sweeping): the minimum a
-deposit wallet must hold, and the amount left behind. The native asset's
+deposit wallet must hold, and the amount left behind. On Solana the native
+amount left behind is 0 or at least 0.00089088 SOL, the rent-exempt minimum:
+the cluster refuses a sweep that leaves a wallet holding less. The native asset's
 policy comes first, because it pays the token transfer's fee, and it cannot be
 removed while a token policy on the network remains. Quarantine removes an
 asset's policy.
