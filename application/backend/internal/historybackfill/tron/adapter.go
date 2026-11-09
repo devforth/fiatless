@@ -403,6 +403,11 @@ func (a *Adapter) importBlocks(
 		seenBlock[position] = struct{}{}
 
 		envelope, err := a.blocks.Block(ctx, uint64(position))
+		var unreadable *scan.ReadFailure
+		if errors.As(err, &unreadable) && unreadable.Reason == chaintron.ContractUnreadable {
+			// Waits as the live scanner does: spent attempts would leave the job failed after the operator's pass.
+			return nil, nil, historybackfill.BackPressure("history_tron_contract_unreadable", err)
+		}
 		if err != nil {
 			return nil, nil, err
 		}

@@ -4,11 +4,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"math/big"
 	"testing"
 	"time"
 
+	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"fiatless/pkg/proto/tron/core"
+
 	"github.com/ethereum/go-ethereum/crypto"
+	"google.golang.org/protobuf/proto"
 )
 
 const persistedWireTestDestination = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
@@ -169,6 +174,87 @@ func TestPersistedVerificationRefusesEveryCorruption(t *testing.T) {
 	for _, address := range []string{"", "0xab", "not-an-address"} {
 		if _, err := VerifyPersistedSignedTransaction(base, address, 9_876_543); err == nil {
 			t.Fatalf("expected source %q was accepted", address)
+		}
+	}
+}
+
+// A persisted body is read as java-tron will execute it: a field repeated behind a tag past 32 bits is the last.
+func TestPersistedBodiesAreReadAsJavaTronWillExecuteThem(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := NewKeySigner(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := tronaddress.NewTronAddressFromBase58("TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selector, err := hex.DecodeString(trc20TransferSelector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// transfer(other, 7) as TRC-20 calldata.
+	data := append(append(append(selector, make([]byte, 12)...), other.Bytes()[1:]...), big.NewInt(7).FillBytes(make([]byte, 32))...)
+	token := persistedWireTestDestination
+
+	for name, test := range map[string]struct {
+		contract *string
+		feeLimit int64
+		tail     []byte
+	}{
+		// 98 80 80 80 10 is amount, field 3, to protobuf-java.
+		"a native amount": {nil, 0, []byte{0x98, 0x80, 0x80, 0x80, 0x10, 0x07}},
+		// a2 80 80 80 10 is data, field 4.
+		"TRC-20 calldata": {&token, 15_000_000, append([]byte{0xa2, 0x80, 0x80, 0x80, 0x10, byte(len(data))}, data...)},
+	} {
+		timestamp := time.Now().UTC().Truncate(time.Millisecond)
+		signed, err := BuildSignedTransaction(signer, Request{
+			RefBlockNumber: 9_876_543, RefBlockID: make([]byte, 32),
+			Timestamp: timestamp, Expiration: timestamp.Add(30 * time.Minute), Contract: test.contract,
+			FeeLimitSun: test.feeLimit,
+			From:        signer.Address(), To: persistedWireTestDestination, AmountSun: big.NewInt(1_500_000),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var transaction core.Transaction
+		if err := proto.Unmarshal(signed.WireBytes(), &transaction); err != nil {
+			t.Fatal(err)
+		}
+		parameter := transaction.RawData.Contract[0].Parameter
+		parameter.Value = append(parameter.Value, test.tail...)
+		raw, err := proto.Marshal(transaction.RawData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(raw)
+		signature, err := signer.Sign(digest[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		transaction.Signature = [][]byte{signature}
+		wire, err := proto.Marshal(&transaction)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := persistedWireTestDestination
+		if test.contract != nil {
+			want = other.String()
+		}
+		identity := maps.Clone(signed.ProtocolIdentity())
+		identity["amount_atomic"], identity["to"] = "7", want
+
+		verified, err := VerifyPersistedSignedTransaction(PersistedSignedTransactionEvidence{
+			WireBytes: wire, TxHash: tronHash(digest[:]), SHA256: sha256.Sum256(wire), ProtocolIdentity: identity,
+		}, signer.Address(), 9_876_543)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := verified.Parameters(); got.AmountSun != "7" || got.DestinationAddress != want {
+			t.Fatalf("%s: %s to %s, want the 7 to %s java-tron executes", name, got.AmountSun, got.DestinationAddress, want)
 		}
 	}
 }

@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/pkg/blockchains/tron/javaproto"
 	"fiatless/pkg/chainhash"
 	api "fiatless/pkg/proto/tron/api"
 	core "fiatless/pkg/proto/tron/core"
 
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
@@ -26,13 +26,19 @@ type RPC interface {
 	GetTransactionInfoByBlockNum(context.Context, int64) ([]*core.TransactionInfo, error)
 }
 
+// The reason a scanner records for a block holding a contract java-tron's parser would refuse.
+const ContractUnreadable = "tron_contract_unreadable"
+
 type RPCSource struct {
-	rpc   RPC
-	clock func() time.Time
+	rpc            RPC
+	clock          func() time.Time
+	passUnreadable map[string]string
 }
 
 type RPCSourceConfig struct {
 	Clock func() time.Time
+	// Transaction id to block hash: unreadable contracts an operator proved touch no tracked address.
+	PassUnreadable map[string]string
 }
 
 func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
@@ -43,7 +49,25 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &RPCSource{rpc: rpc, clock: clock}, nil
+	return &RPCSource{rpc: rpc, clock: clock, passUnreadable: config.PassUnreadable}, nil
+}
+
+// ParsePassUnreadable reads "<transaction id>@<block hash>" entries, comma-separated.
+func ParsePassUnreadable(value string) (map[string]string, error) {
+	passed := map[string]string{}
+	for _, entry := range strings.Split(value, ",") {
+		if entry = strings.TrimSpace(entry); entry == "" {
+			continue
+		}
+		txID, blockHash, found := strings.Cut(entry, "@")
+		normalizedTx, txErr := chainhash.Transaction(chainhash.Tron, txID)
+		normalizedBlock, blockErr := chainhash.Block(chainhash.Tron, blockHash)
+		if !found || txErr != nil || blockErr != nil {
+			return nil, fmt.Errorf("%q is not <transaction id>@<block hash>", entry)
+		}
+		passed[normalizedTx] = normalizedBlock
+	}
+	return passed, nil
 }
 
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
@@ -105,6 +129,14 @@ func (s *RPCSource) Block(
 				"Tron block %d has an unreasonable transaction count", position)
 		}
 		observation, include, err := observationOf(header, uint64(index), transaction, byTxID)
+		if errors.Is(err, javaproto.ErrRefused) {
+			// Passed only while still unreadable, and only in the block the operator's proof named.
+			if s.passUnreadable[hex.EncodeToString(transaction.GetTxid())] == header.Hash {
+				continue
+			}
+			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: ContractUnreadable,
+				Err: fmt.Errorf("Tron block %d %s: %w", header.Position, header.Hash, err)}
+		}
 		if err != nil {
 			return scan.BlockEnvelope[Observation]{}, err
 		}
@@ -215,7 +247,7 @@ func observationOf(
 	switch contract.Type {
 	case core.Transaction_Contract_TransferContract:
 		var transfer core.TransferContract
-		if err := proto.Unmarshal(contract.Parameter.GetValue(), &transfer); err != nil {
+		if err := javaproto.Unmarshal(contract.Parameter.GetValue(), &transfer); err != nil {
 			return Observation{}, false, fmt.Errorf(
 				"decode Tron transfer contract %s: %w", txID, err)
 		}
@@ -237,7 +269,7 @@ func observationOf(
 
 	case core.Transaction_Contract_TriggerSmartContract:
 		var trigger core.TriggerSmartContract
-		if err := proto.Unmarshal(contract.Parameter.GetValue(), &trigger); err != nil {
+		if err := javaproto.Unmarshal(contract.Parameter.GetValue(), &trigger); err != nil {
 			return Observation{}, false, fmt.Errorf(
 				"decode Tron trigger contract %s: %w", txID, err)
 		}
@@ -261,7 +293,7 @@ func observationOf(
 	case core.Transaction_Contract_CreateSmartContract:
 		// A deployment is a TVM call too: call_value funds the new contract, its constructor pays onward.
 		var create core.CreateSmartContract
-		if err := proto.Unmarshal(contract.Parameter.GetValue(), &create); err != nil {
+		if err := javaproto.Unmarshal(contract.Parameter.GetValue(), &create); err != nil {
 			return Observation{}, false, fmt.Errorf(
 				"decode Tron create contract %s: %w", txID, err)
 		}
@@ -365,7 +397,7 @@ func ownerAddressOf(contract *core.Transaction_Contract) (string, error) {
 		return "", fmt.Errorf("resolve contract type %s: %w", name, err)
 	}
 	message := messageType.New().Interface()
-	if err := proto.Unmarshal(contract.Parameter.GetValue(), message); err != nil {
+	if err := javaproto.Unmarshal(contract.Parameter.GetValue(), message); err != nil {
 		return "", fmt.Errorf("decode %s body: %w", name, err)
 	}
 	field := message.ProtoReflect().Descriptor().Fields().ByName("owner_address")
@@ -394,13 +426,13 @@ func stakeAmountsOf(
 	switch contract.Type {
 	case core.Transaction_Contract_FreezeBalanceContract:
 		var freeze core.FreezeBalanceContract
-		if err := proto.Unmarshal(contract.Parameter.GetValue(), &freeze); err != nil {
+		if err := javaproto.Unmarshal(contract.Parameter.GetValue(), &freeze); err != nil {
 			return 0, 0, fmt.Errorf("decode freeze contract: %w", err)
 		}
 		staked = freeze.FrozenBalance
 	case core.Transaction_Contract_FreezeBalanceV2Contract:
 		var freeze core.FreezeBalanceV2Contract
-		if err := proto.Unmarshal(contract.Parameter.GetValue(), &freeze); err != nil {
+		if err := javaproto.Unmarshal(contract.Parameter.GetValue(), &freeze); err != nil {
 			return 0, 0, fmt.Errorf("decode freeze v2 contract: %w", err)
 		}
 		staked = freeze.FrozenBalance

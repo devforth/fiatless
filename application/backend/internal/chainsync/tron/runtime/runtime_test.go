@@ -286,6 +286,9 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		{"a rewind deeper than the absence proofs trust", func(c *tronruntime.Config) {
 			c.MaxReorgDepth = chaintron.AbsenceProofDepth + 1
 		}, "the depth the absence proofs trust"},
+		{"a pass that names no block", func(c *tronruntime.Config) {
+			c.PassUnreadable = fmt.Sprintf("%064x", 0x31)
+		}, "TRON_CANONICAL_PASS_UNREADABLE"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("tron-runtime-test")

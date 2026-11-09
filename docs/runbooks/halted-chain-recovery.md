@@ -103,6 +103,76 @@ SELECT actor_id, occurred_at, before_state, metadata
  ORDER BY occurred_at DESC;
 ```
 
+## A Tron contract the scanner cannot read
+
+The Tron scanner reads every contract body the way java-tron's own parser does
+(protobuf-java 3.25.8, the version java-tron pins). A body that parser refuses
+cannot be in a block java-tron executed, so a block that holds one means this
+release reads Tron differently from the node. That is a defect to report, not
+traffic to skip, and the scanner does not guess. It does not set `halted_at`;
+it fails the block every cycle (**LaneFailingEveryCycle** in
+[lane-backlog-alerts.md](lane-backlog-alerts.md)), the checkpoint's
+`last_error` reads `tron_contract_unreadable`, and `task_health.last_error`
+names the block number, its hash and the transaction:
+
+```
+tron_contract_unreadable: Tron block 72441760 0000000004515fa0…: decode Tron transfer contract 9c78f385…: protobuf-java refuses this encoding: …
+```
+
+Every Tron money lane waits behind that block: later deposits go unseen, and
+payouts and sweeps stay fenced by the stale checkpoint. A history job that
+reaches the block waits too, as `history_tron_contract_unreadable`, spending
+no attempt.
+
+The door is to prove, from the node's own view and never from this decoder's,
+that the transaction moves nothing of this deployment's, then let the scanner
+skip exactly that transaction:
+
+1. Ask the node what the transaction was and what executing it did. TronGrid
+   answers all three; a node of your own needs
+   `storage.balance.history.lookup = true` for the third.
+
+   ```sh
+   curl -s -X POST <node HTTP API>/wallet/gettransactionbyid -d '{"value":"<transaction id>","visible":true}'
+   curl -s -X POST <node HTTP API>/wallet/gettransactioninfobyid -d '{"value":"<transaction id>"}'
+   curl -s -X POST <node HTTP API>/wallet/getblockbalance -d '{"hash":"<block hash>","number":<block number>,"visible":true}'
+   ```
+
+   The first gives the contract's fields as java-tron decoded them
+   (`raw_data.contract[0].parameter.value`), the second its fee, logs and
+   internal transactions, the third every balance it changed (the
+   `transaction_balance_trace` entry whose `transaction_identifier` is the
+   transaction).
+2. List every address in them: the contract's owner and any recipient,
+   receiver or contract address; each log's contract and the addresses in its
+   topics and data; each internal transaction's caller and recipient; each
+   balance-trace operation's address.
+3. Compare the list with the addresses the scanner tracks on that network
+   (`blockchain_id` is the checkpoint's):
+
+   ```sql
+   SELECT wallet.address FROM wallets AS wallet
+     JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
+    WHERE meta.blockchain_id = '<blockchain_id>'
+   UNION SELECT main_wallet FROM wallet_meta WHERE blockchain_id = '<blockchain_id>'
+   UNION SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = '<blockchain_id>';
+   ```
+
+   Any match stops here: the transaction moves this deployment's money, so it
+   must be read, not skipped. Report it and wait for a release that reads it.
+4. No match: record the three answers and the query's result in the incident,
+   set `TRON_CANONICAL_PASS_UNREADABLE=<transaction id>@<block hash>`
+   (comma-separate several) and restart the api. A malformed entry leaves Tron
+   out at startup, with the reason in the log, while the other chains run.
+
+The scanner then skips that transaction alone, only in that block and only
+while it stays unreadable: the block's other transactions are read as usual,
+a release that can read it decodes it again, and a reorg that moves it to
+another block stops the scanner for a new proof. Within a scan interval
+`last_error` clears and `last_successful_scan_at` advances. Only an unreadable
+body can be passed; any other refusal of a Tron block is a different finding.
+Remove the entry once a release reads the transaction.
+
 ## What is deliberately not offered
 
 There is no API route and no admin-console button for this. Clearing a halt is

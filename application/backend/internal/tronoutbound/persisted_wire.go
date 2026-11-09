@@ -12,6 +12,7 @@ import (
 	"time"
 
 	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"fiatless/pkg/blockchains/tron/javaproto"
 	"fiatless/pkg/proto/tron/core"
 
 	"google.golang.org/protobuf/proto"
@@ -127,7 +128,7 @@ func decodeTronTransactionBody(
 	switch contract.Type {
 	case core.Transaction_Contract_TransferContract:
 		var body core.TransferContract
-		if err := proto.Unmarshal(contract.Parameter.Value, &body); err != nil {
+		if err := javaproto.Unmarshal(contract.Parameter.Value, &body); err != nil {
 			return Parameters{}, nil, err
 		}
 		owner, err := base58Of(body.OwnerAddress)
@@ -161,7 +162,7 @@ func decodeTronTransactionBody(
 
 	case core.Transaction_Contract_TriggerSmartContract:
 		var body core.TriggerSmartContract
-		if err := proto.Unmarshal(contract.Parameter.Value, &body); err != nil {
+		if err := javaproto.Unmarshal(contract.Parameter.Value, &body); err != nil {
 			return Parameters{}, nil, err
 		}
 		owner, err := base58Of(body.OwnerAddress)
