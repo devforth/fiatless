@@ -123,11 +123,13 @@ func TestOnlyImmatureCoinbaseCoinsOpenNoConsolidation(t *testing.T) {
 // A treasury coin a coinbase created neither funds a payout nor reads as payable until it is 100 blocks deep.
 func TestATreasuryCoinbaseCoinPaysOutOnlyOnceItMatures(t *testing.T) {
 	for name, testCase := range map[string]struct {
-		next     int64
-		want     string
-		payable0 bool
+		next      int64
+		want      string
+		payable0  bool
+		unclaimed bool
 	}{
-		"99 blocks deep":  {next: 104, want: "queued/0/-/treasury_funds_insufficient/0/0/0", payable0: true},
+		"99 blocks deep": {next: 104, want: "queued/0/-/treasury_funds_insufficient/0/0/0", payable0: true,
+			unclaimed: true},
 		"100 blocks deep": {next: 105, want: "broadcast/1/-/-/2/1/1"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -171,6 +173,11 @@ func TestATreasuryCoinbaseCoinPaysOutOnlyOnceItMatures(t *testing.T) {
 			})
 			if got := f.outcome(t); got != testCase.want {
 				t.Fatalf("outcome = %s, want %s", got, testCase.want)
+			}
+			// The gate holds it back: a claim refunded after selection refused the coin would read the same above.
+			claims := f.scalar(t, `SELECT lease_fencing_token::text FROM withdrawals WHERE id = ?`, f.withdrawalID)
+			if testCase.unclaimed && claims != "0" {
+				t.Fatalf("the payout was claimed %s times, want none while its only coin is immature", claims)
 			}
 		})
 	}
