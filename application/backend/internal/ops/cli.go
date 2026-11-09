@@ -71,6 +71,21 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why it can never be paid
 
+  fail-spent-payout
+               Fail a Bitcoin payout, queued, broadcast or left signing by a
+               claim whose lease lapsed, one of whose coins a confirmed
+               transaction that is none of its versions spent, so none of
+               them can land (bitcoin_signed_coins_spent_elsewhere).
+               Check on chain first that the transaction did not pay this
+               payout's destination. Both holds and its coins still reserved go
+               back, its cases close, and the merchant gets withdrawal.failed
+               with coins_spent_elsewhere. Refused without such a transaction.
+               -withdrawal <uuid>   the Bitcoin withdrawal
+               -spender-is-not-this-payout
+                                    you checked that transaction did not pay it
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and what it showed
+
   fill-nonce-gap
                Fill an empty treasury nonce below an EVM payout that waits on
                its own with a zero-value transfer to the treasury. The payout
@@ -327,6 +342,8 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runSettlePayout(ctx, db, output, args[1:])
 	case "fail-payout":
 		return runFailPayout(ctx, db, output, args[1:])
+	case "fail-spent-payout":
+		return runFailSpentPayout(ctx, db, output, args[1:])
 	case "fill-nonce-gap":
 		return runFillNonceGap(ctx, db, output, args[1:])
 	case "resolve-arrival":
@@ -584,6 +601,38 @@ Nothing was sent. The merchant gets withdrawal.failed; the amount and fee are
 available again.
 `, failed.WithdrawalID, failed.NetworkID, failed.FailureCode,
 		failed.QueuedSince.Format("2006-01-02T15:04:05Z"), failed.SetAside, failed.ReleasedHolds, failed.AuditEventID)
+	return nil
+}
+
+func runFailSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("fail-spent-payout", flag.ContinueOnError)
+	set.SetOutput(output)
+	withdrawal := set.String("withdrawal", "", "the Bitcoin withdrawal's id")
+	attested := set.Bool("spender-is-not-this-payout", false, "you checked that transaction did not pay it")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what was checked, and what it showed")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*withdrawal)
+	if err != nil {
+		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
+	}
+	failed, err := FailSpentPayout(ctx, db, FailSpentPayoutRequest{
+		WithdrawalID: id, SpenderIsNotThisPayout: *attested, Operator: *operator, Reason: *reason})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `failed payout %s (chain %s) as %s
+  spent by:       %s
+  released holds: %d
+  released coins: %d
+  audit event:    %s
+
+None of its versions can land. The merchant gets withdrawal.failed; the amount
+and fee are available again, and its unspent coins are back in the treasury.
+`, failed.WithdrawalID, failed.NetworkID, failed.FailureCode, failed.SpentBy, failed.ReleasedHolds,
+		failed.ReleasedCoins, failed.AuditEventID)
 	return nil
 }
 

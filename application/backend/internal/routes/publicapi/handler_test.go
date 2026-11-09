@@ -780,6 +780,7 @@ func TestPublicAPIErrorMapping(t *testing.T) {
 		{name: "invalid", err: repositories.ErrExternalAPIInvalid, wantStatus: 400, wantCode: "invalid_request"},
 		{name: "asset unavailable", err: repositories.ErrAssetUnavailable, wantStatus: 422, wantCode: "asset_unavailable"},
 		{name: "amount precision", err: repositories.ErrAmountPrecision, wantStatus: 422, wantCode: "invalid_amount_precision"},
+		{name: "below dust", err: repositories.ErrAmountBelowDust, wantStatus: 422, wantCode: "amount_below_dust_limit"},
 		{name: "internal", err: errors.New("database secret must not leak"), wantStatus: 500, wantCode: "internal_error"},
 	}
 	for _, test := range tests {

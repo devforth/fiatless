@@ -25,6 +25,7 @@ const (
 	errorCodeIdempotencyConflict    errorCode = "idempotency_key_conflict"
 	errorCodeAssetUnavailable       errorCode = "asset_unavailable"
 	errorCodeInvalidAmountPrecision errorCode = "invalid_amount_precision"
+	errorCodeAmountBelowDustLimit   errorCode = "amount_below_dust_limit"
 	errorCodeWebhooksUnavailable    errorCode = "webhooks_unavailable"
 	// Written by the server's authorization middleware, before any handler runs.
 	errorCodePermissionDenied errorCode = "permission_denied"
@@ -115,6 +116,9 @@ func mapError(err error) *codedError {
 		return apiError(http.StatusConflict, errorCodeConflict, "resource conflict", err)
 	case errors.Is(err, repositories.ErrAmountPrecision):
 		return apiError(http.StatusUnprocessableEntity, errorCodeInvalidAmountPrecision, "amount precision is not supported by the asset", err)
+	case errors.Is(err, repositories.ErrAmountBelowDust):
+		return apiError(http.StatusUnprocessableEntity, errorCodeAmountBelowDustLimit,
+			"amount is below the dust limit of the destination's address type", err)
 	case errors.Is(err, repositories.ErrWithdrawalsOff):
 		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "withdrawals of this asset are off", err)
 	case errors.Is(err, repositories.ErrAssetUnavailable):

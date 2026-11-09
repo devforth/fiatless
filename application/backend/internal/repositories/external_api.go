@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 	"fiatless/internal/withdrawaldestination"
+	"fiatless/pkg/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,6 +35,8 @@ var (
 	ErrIdempotencyInProgress = errors.New("idempotency request is still processing")
 	ErrAssetUnavailable      = errors.New("asset capability is unavailable")
 	ErrAmountPrecision       = errors.New("amount precision is unsupported by asset")
+	// A Bitcoin payout below its destination script's dust limit: no node relays such an output.
+	ErrAmountBelowDust = errors.New("amount is below the destination's dust limit")
 	// An active asset whose withdraw capability is off, by its row or its network's payout lane.
 	ErrWithdrawalsOff = fmt.Errorf("%w: withdrawals of this asset are off", ErrAssetUnavailable)
 	// A payout already holds this external_id with another asset, amount, destination or fee policy.
@@ -1397,6 +1401,9 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		if err != nil {
 			return err
 		}
+		if err := validateAboveDust(params.Amount, asset.Decimals, validatedDestination.ScriptPubKey); err != nil {
+			return err
+		}
 		params.DestinationAddress = validatedDestination.CanonicalAddress
 		params.DestinationTag = validatedDestination.Tag
 		params.DestinationMemo = validatedDestination.Memo
@@ -1744,6 +1751,21 @@ func validateWithdrawalDestination(asset withdrawalAsset, params CreateWithdrawa
 		return withdrawaldestination.Result{}, fmt.Errorf("%w: invalid withdrawal destination: %v", ErrExternalAPIInvalid, err)
 	}
 	return validated, nil
+}
+
+// Only a Bitcoin destination carries a script; the amount's precision is checked already.
+func validateAboveDust(amount ledger.ExactAmount, decimals *int, script []byte) error {
+	if script == nil || decimals == nil {
+		return nil
+	}
+	atomic, err := amount.AtomicUnits(uint32(*decimals))
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrAmountPrecision, err)
+	}
+	if limit := txsize.DustLimit(script); atomic.Cmp(big.NewInt(limit)) < 0 {
+		return fmt.Errorf("%w: %s sat, and this address type needs at least %d", ErrAmountBelowDust, atomic, limit)
+	}
+	return nil
 }
 
 func validateAssetAmount(amount ledger.ExactAmount, model ledger.AmountModel, decimals *int) error {
@@ -2153,7 +2175,7 @@ func isConstraint(err error, constraint string) bool {
 func classifyExternalWriteError(err error) error {
 	if err == nil || errors.Is(err, ErrExternalAPINotFound) || errors.Is(err, ErrExternalAPIInvalid) ||
 		errors.Is(err, ErrIdempotencyConflict) || errors.Is(err, ErrIdempotencyInProgress) ||
-		errors.Is(err, ErrAssetUnavailable) || errors.Is(err, ErrAmountPrecision) {
+		errors.Is(err, ErrAssetUnavailable) || errors.Is(err, ErrAmountPrecision) || errors.Is(err, ErrAmountBelowDust) {
 		return err
 	}
 	var pgErr *pgconn.PgError

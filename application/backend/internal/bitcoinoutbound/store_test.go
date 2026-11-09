@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/testutil"
+	"fiatless/internal/withdrawalreaper"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -495,6 +496,35 @@ func TestACrashBeforeSigningIsRequeued(t *testing.T) {
 	}
 }
 
+// A claim on the last attempt that dies before signing goes back to the queue, where the reaper ends it, even with
+// nothing else to claim.
+func TestAStrandedLastAttemptIsRequeuedWithNothingElseToClaim(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	if _, err := f.store.Claim(context.Background(), "worker-that-dies",
+		[]uuid.UUID{f.blockchainID}, 2*time.Second); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count, updated_at = clock_timestamp() WHERE id = ?`,
+		f.withdrawalID)
+	f.awaitLapsedLease(t)
+	if _, err := f.store.Claim(context.Background(), "worker-2",
+		[]uuid.UUID{f.blockchainID}, 5*time.Minute); !errors.Is(err, ErrNoWork) {
+		t.Fatalf("claim = %v, want nothing to claim", err)
+	}
+	reaper, err := withdrawalreaper.NewStore(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reaper.FailExhausted(context.Background(), []uuid.UUID{f.blockchainID}, 50); err != nil {
+		t.Fatalf("reap: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count || '/' || COALESCE(failure_code, '-')
+		 FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "failed/1/attempts_exhausted" {
+		t.Fatalf("the stranded last attempt is %s, want failed/1/attempts_exhausted", got)
+	}
+}
+
 // Both states on purpose: requeue and resend check expiry with separate predicates.
 func TestALiveSigningLeaseIsNotStolen(t *testing.T) {
 	for name, signed := range map[string]bool{
@@ -626,16 +656,14 @@ func (f *outboundFixture) worker(t *testing.T, node Node, fees FeeSource) *Worke
 func TestAFailedSigningReleasesTheClaim(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-	// Past the gate, refused by selection: 100 sat is below a taproot output's dust limit.
-	mustExec(t, f.db, `
-		UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour' WHERE id = ?`,
-		f.withdrawalID)
-	f.withdrawalID = f.seedWithdrawal(t, "0.000001")
+	// Past the gate, refused by signing: this key is not the network's bound signer.
+	other, _ := taprootAddress(t, testKey(2))
+	f.signer = testSigner(t, testKey(2), other)
 	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 
 	err := worker.ProcessNext(context.Background())
-	if !errors.Is(err, bitcoinutxo.ErrDustPayment) {
-		t.Fatalf("ProcessNext = %v, want the selector's refusal", err)
+	if !errors.Is(err, ErrNotAdmitted) {
+		t.Fatalf("ProcessNext = %v, want the signer's refusal", err)
 	}
 	if got := f.scalar(t, `
 		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`,
@@ -653,6 +681,13 @@ func TestAFailedSigningReleasesTheClaim(t *testing.T) {
 
 // Runs the real ingester: writing bitcoin_utxos directly would skip the pointer handoff settlement depends on.
 func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints []string) {
+	t.Helper()
+	f.recordSpend(t, spendHash, outpoints)
+	f.ingest(t)
+}
+
+// The scanner holds the confirmed spend; the UTXO ingester has not applied it yet.
+func (f *outboundFixture) recordSpend(t *testing.T, spendHash string, outpoints []string) {
 	t.Helper()
 	// One block per spend: a single-spend fixture let a chain-wide join pass for a per-reservation one.
 	f.spends++
@@ -722,7 +757,10 @@ func (f *outboundFixture) observeSpend(t *testing.T, spendHash string, outpoints
 			testutil.RecordPayoutTransfer(t, f.db, txID)
 		}
 	}
+}
 
+func (f *outboundFixture) ingest(t *testing.T) {
+	t.Helper()
 	ingester, err := bitcoinutxo.NewIngester(
 		f.db, f.blockchainID, &chaincfg.SigNetParams, bitcoinutxo.IngestConfig{})
 	if err != nil {

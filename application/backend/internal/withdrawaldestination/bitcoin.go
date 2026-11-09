@@ -5,23 +5,24 @@ import (
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
+	"github.com/btcsuite/btcd/txscript/v2"
 
 	"fiatless/pkg/blockchains/kernel"
 )
 
-func validateBitcoin(input string, network kernel.BitcoinNetwork) (string, AddressType, error) {
+func validateBitcoin(input string, network kernel.BitcoinNetwork) (string, AddressType, []byte, error) {
 	params := bitcoinParams(network)
 	decoded, err := btcaddress.DecodeAddress(input, params)
 	if err != nil {
 		// Probe the other network only to report a wrong-network address; never accept it.
 		alternate := alternateBitcoinParams(network)
 		if other, otherErr := btcaddress.DecodeAddress(input, alternate); otherErr == nil && other.IsForNet(alternate) {
-			return "", "", fmt.Errorf("%w: bitcoin %s", ErrWrongNetwork, network)
+			return "", "", nil, fmt.Errorf("%w: bitcoin %s", ErrWrongNetwork, network)
 		}
-		return "", "", fmt.Errorf("%w: bitcoin: %v", ErrInvalidAddress, err)
+		return "", "", nil, fmt.Errorf("%w: bitcoin: %v", ErrInvalidAddress, err)
 	}
 	if !decoded.IsForNet(params) {
-		return "", "", fmt.Errorf("%w: bitcoin %s", ErrWrongNetwork, network)
+		return "", "", nil, fmt.Errorf("%w: bitcoin %s", ErrWrongNetwork, network)
 	}
 
 	var kind AddressType
@@ -35,10 +36,13 @@ func validateBitcoin(input string, network kernel.BitcoinNetwork) (string, Addre
 	case *btcaddress.AddressTaproot:
 		kind = AddressTypeBitcoinP2TR
 	default:
-		return "", "", fmt.Errorf("%w: bitcoin %T", ErrUnsupportedType, decoded)
+		return "", "", nil, fmt.Errorf("%w: bitcoin %T", ErrUnsupportedType, decoded)
 	}
-
-	return decoded.EncodeAddress(), kind, nil
+	script, err := txscript.PayToAddrScript(decoded)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("%w: bitcoin: %v", ErrInvalidAddress, err)
+	}
+	return decoded.EncodeAddress(), kind, script, nil
 }
 
 func bitcoinParams(network kernel.BitcoinNetwork) *chaincfg.Params {

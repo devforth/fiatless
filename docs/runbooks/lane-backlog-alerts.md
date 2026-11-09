@@ -725,7 +725,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    is closed by the chain-neutral exhaustion lane; if that lane is down,
    nothing owns those rows. A Tron payout whose worker died mid-send is signed
    again once its send is proven absent, spending one attempt for that send;
-   the attempt no worker recorded reads `send_outcome_unrecorded`.
+   the attempt no worker recorded reads `send_outcome_unrecorded`. A Bitcoin
+   payout whose worker died before it sent anything goes back to the queue at
+   the lane's next cycle (`signing_lease_expired`), its last attempt too: then
+   the exhaustion lane closes it, or, if it signed a version before, the lane
+   parks it as an operator case.
 4. On EVM, is the treasury's address lane held (`active_evm_address_lanes`)?
    Payouts are serial per network. A consolidation holds the treasury only
    while it spends from it: a two-leg ERC-20 plan gives it back once its gas
@@ -748,10 +752,13 @@ Withdrawals are accepted but not claimed. Customer-visible.
    behind the scanner's: `premature-spend-of-coinbase`), a node still
    starting, or any error of the node's own
    (internal, database) rather than about the bytes or the request. A Bitcoin
-   payout waits about ten minutes, the others about one. A coin the node still
-   calls missing six blocks after it confirmed on the chain the lane reads is
-   gone, not unseen: that payout fails as `node_refuses_the_transfer` (item 9),
-   and the coin stays in `bitcoin_utxos`, so report it as a defect. Fix the provider; a price past the ceiling
+   payout waits about ten minutes, the others about one. A coin the scanner saw
+   another transaction spend waits until the UTXO ingester marks it spent, after
+   the confirmation count, and the payout then takes other coins. A coin the
+   node still calls missing six blocks after its first such answer (one twelve
+   blocks old starts the wait again), with no spend the scanner saw, is gone,
+   not unseen: that payout fails as `node_refuses_the_transfer` (item 9), and
+   the coin stays in `bitcoin_utxos`, so report it as a defect. Fix the provider; a price past the ceiling
    waits until the fee falls or the ceiling is raised (on XRPL,
    `XRPL_OUTBOUND_FEE_DROPS` while the network's fee stays above it). An XRPL
    payout is not even claimed while the node's fee floor is above
@@ -773,13 +780,13 @@ Withdrawals are accepted but not claimed. Customer-visible.
    Back-pressure that arrives after the claim, before the payout is signed,
    spends no attempt either: on every network the scanner falling as many
    blocks behind as the confirmation count or opening its reorg fence
-   (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), and on EVM
-   and Tron a reorg case freezing an account the payout draws on
+   (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), and on EVM,
+   Tron and Bitcoin a reorg case freezing an account the payout draws on
    (`project_account_frozen`, see **OutboundReorgCasesOpen**). The payout goes
-   out at the next claim once the scanner is back inside the count. On Tron,
-   another replica's payout taking the treasury funds this claim's gate counted
-   (`treasury_funds_insufficient`) spends none either: the payout waits as one
-   the treasury cannot fund.
+   out at the next claim once the scanner is back inside the count. On Tron and
+   Bitcoin, another replica's payout taking the treasury funds or coins this
+   claim's gate counted (`treasury_funds_insufficient`) spends none either: the
+   payout waits as one the treasury cannot fund.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
    its balance? A payout waits for funds only while the line is short or
    missing. One from a line its issuer or this deployment froze, one the
@@ -882,7 +889,10 @@ Withdrawals are accepted but not claimed. Customer-visible.
    needs no custody reading) until a payout of it passes the dry run. When the
    answer is about this payout (a new account it would leave below rent, a
    destination tag the destination requires, a dust output), send the next
-   payout; otherwise settle the cause first. A dry run that finds the treasury
+   payout; otherwise settle the cause first. A Bitcoin payout below its
+   destination's dust limit never reaches the node: the API refuses it with
+   `amount_below_dust_limit`, and one queued before that rule fails on its first
+   claim with that code, unsigned, leaving "Ready to pay out" as it was. A dry run that finds the treasury
    short (Solana's lamports or token account, XRPL's XRP) waits for funds as a
    raced gate does, spending the attempt. A node without the method or one that
    withholds it (rippled before 2.4, an HTTP 403 from a proxy or from Bitcoin
@@ -1007,7 +1017,10 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, withdrawal.tx
   (`bitcoin-cli sendrawtransaction <raw> 0`; the query is under
   **OutboundReconciliationNeedsAnOperator**): every version spends the same
   coins, so at most one confirms, and the lane settles whichever lands. One
-  out of attempts is parked there as an operator case.
+  out of attempts is parked there as an operator case. A node that answers
+  `bad-txns-inputs-missingorspent` lost a coin of the payout to another
+  transaction: once the UTXO ingester records that spend, the payout is parked
+  as `bitcoin_signed_coins_spent_elsewhere`, and its door is there too.
 
 Nothing is released or re-signed by the alert; it clears once a version lands.
 
@@ -1057,8 +1070,8 @@ On Bitcoin, `attention_reason_code` is `bitcoin_signed_attempts_exhausted`,
 when the payout's attempts ran out (each version it signs spends one unless the
 node refuses it on its fee floor or while it starts, and so does each send the
 node refuses over its bytes), or
-`bitcoin_signed_coins_spent_elsewhere`, when a transaction that is not the
-payout's spent one of its coins; treat the second as an incident. A Bitcoin
+`bitcoin_signed_coins_spent_elsewhere`, when a confirmed transaction that is not
+the payout's spent one of its coins; treat the second as an incident. A Bitcoin
 transaction never expires, so neither releases anything: the payout keeps its
 holds and coins, and the lane adopts any version of it that lands and settles
 it as usual. Once you have established why the node refused the bytes and that
@@ -1066,6 +1079,25 @@ it now takes them, send the dearest version yourself with
 `bitcoin-cli sendrawtransaction <raw> 0`. Every version spends the same coins,
 so at most one can confirm, and the lane adopts it once the scanner records it;
 then resolve the case as below.
+
+A payout parked as `bitcoin_signed_coins_spent_elsewhere` can never land: every
+version spends the coin that went to the other transaction, whose hash is the
+coin's `bitcoin_utxos.spent_by_txid`. Check on chain that this transaction did
+not pay the payout's destination, then fail the payout:
+
+```
+fiatless fail-spent-payout -withdrawal <id> -spender-is-not-this-payout -operator <name> -reason "<what you checked>"
+```
+
+It fails as `coins_spent_elsewhere`: both holds go back to the project, any of
+its coins no transaction spent go back to the treasury, its cases close, a
+reorg case too, and the merchant gets `withdrawal.failed`, all audited under
+your name. The door refuses a payout with no signed version, or one that is
+neither queued, broadcast nor left `signing` by a claim whose lease lapsed
+(`payout_not_awaiting_its_coins`, as while a live claim holds it), and one with
+no confirmed spend of its coins that is none of its versions and does not pay
+its destination the amount (`coins_not_proven_spent_elsewhere`): the spend
+counts once the UTXO ingester records it.
 
 ```sql
 SELECT version.txid, version.fee_rate_sat_per_vbyte,

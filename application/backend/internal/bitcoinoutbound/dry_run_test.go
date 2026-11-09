@@ -127,27 +127,108 @@ func TestTheNodesDryRunDecidesEveryBitcoinPayoutBeforeItIsSigned(t *testing.T) {
 	}
 }
 
-// A coin the node has not seen waits until it has been confirmed six blocks; then it is gone and the payout fails.
-func TestABitcoinCoinTheNodeHasNotSeenWaitsSixBlocksAfterItConfirmed(t *testing.T) {
+// The scanner at next, at its node's head.
+func (f *outboundFixture) scannerAt(t *testing.T, next int) {
+	t.Helper()
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = ?, observed_position = ? WHERE blockchain_id = ?`,
+		next, next-1, f.blockchainID)
+}
+
+// A coin the node calls missing waits six blocks from its first such answer, however old; then it is gone.
+func TestABitcoinCoinTheNodeStillCallsMissingSixBlocksAfterItFirstDidIsGone(t *testing.T) {
 	const refused = "failed/1/" + treasurycustody.NodeRefusesTransfer + "/" + treasurycustody.NodeRefusesTransfer + "/0/0/0"
 	const waits = "queued/0/-/rpc_estimate_failed/0/0/0"
-	// The fixture's coin is mined at 5 and confirms there, at a count of 1.
 	for blocks, want := range map[int]string{5: waits, 6: refused} {
 		t.Run(fmt.Sprintf("%d blocks after", blocks), func(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-			mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = ?, observed_position = ?
-				 WHERE blockchain_id = ?`, 6+blocks, 5+blocks, f.blockchainID)
+			// The coin confirmed at 5, seven blocks before the node first calls it missing.
+			f.scannerAt(t, 12)
 			node := &dryRunNode{reason: "missing-inputs"}
 			var cycleErr error
 			f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
+				// The deferral reports the answer; the row is what must say it waits.
+				_ = worker.ProcessNext(context.Background())
+				if got := f.outcome(t); got != waits {
+					t.Fatalf("at the first answer the payout is %s, want %s", got, waits)
+				}
+				f.scannerAt(t, 12+blocks)
+				f.due(t)
 				cycleErr = worker.ProcessNext(context.Background())
 			})
-			if got := f.outcome(t); got != want || len(node.dryRuns) != 1 || len(node.sends) != 0 {
+			if got := f.outcome(t); got != want || len(node.dryRuns) != 2 || len(node.sends) != 0 {
 				t.Fatalf("payout %s after %d dry run(s) and %d send(s) (the cycle answered %v), want %s",
 					got, len(node.dryRuns), len(node.sends), cycleErr, want)
 			}
 		})
+	}
+}
+
+// A missing answer twice the wait old is an earlier episode, so the wait starts again rather than calling it gone.
+func TestAnOldMissingAnswerStartsTheWaitAgain(t *testing.T) {
+	const refused = "failed/1/" + treasurycustody.NodeRefusesTransfer + "/" + treasurycustody.NodeRefusesTransfer + "/0/0/0"
+	const waits = "queued/0/-/rpc_estimate_failed/0/0/0"
+	for age, want := range map[int]string{11: refused, 12: waits} {
+		t.Run(fmt.Sprintf("%d blocks old", age), func(t *testing.T) {
+			f := newOutboundFixture(t)
+			coin := f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			mustExec(t, f.db, `UPDATE bitcoin_utxos SET node_missing_since_position = 12 WHERE id = ?`, coin)
+			f.scannerAt(t, 12+age)
+			f.asRuntime(t, &dryRunNode{reason: "missing-inputs"}, &stubFees{rate: 10}, func(worker *Worker) {
+				_ = worker.ProcessNext(context.Background())
+			})
+			if got := f.outcome(t); got != want {
+				t.Fatalf("payout %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// A treasury coin spent outside, mined but not ingested: every payout that selects it waits for the UTXO ingester,
+// however long the scanner has held the spend, and the ingested spend lets them pay from another coin.
+func TestACoinSpentOutsideMakesPayoutsWaitForTheIngester(t *testing.T) {
+	f := newOutboundFixture(t)
+	spent := "0x" + nonPalindromicTxID
+	f.fund(t, spent, 0, 900_000) // the largest, so every payout selects it first
+	f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 800_000)
+	second := f.seedWithdrawal(t, "0.005")
+	f.scannerAt(t, 12)
+	node := &dryRunNode{reason: "missing-inputs"}
+	both := func() string {
+		return f.scalar(t, `
+			SELECT string_agg(status || '/' || attempt_count || '/' || COALESCE(failure_code, '-'), ', '
+			                  ORDER BY created_at, id)
+			  FROM withdrawals WHERE id IN (?, ?)`, f.withdrawalID, second)
+	}
+	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
+		for cycle := 0; cycle < 2; cycle++ {
+			_ = worker.ProcessNext(context.Background())
+		}
+		if got := both(); got != "queued/0/-, queued/0/-" || f.refused(t) {
+			t.Fatalf("before the scanner holds the spend: %s (asset refused %v), want both waiting", got, f.refused(t))
+		}
+		// The scanner holds the spend and is eight blocks past the first answer; the ingester has not run.
+		f.recordSpend(t, "0x"+strings.Repeat("9e", 32), []string{spent + ":0"})
+		f.scannerAt(t, 20)
+		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id IN (?, ?)`,
+			f.withdrawalID, second)
+		for cycle := 0; cycle < 2; cycle++ {
+			_ = worker.ProcessNext(context.Background())
+		}
+		if got := both(); got != "queued/0/-, queued/0/-" || f.refused(t) {
+			t.Fatalf("while the spend waits for the ingester: %s (asset refused %v), want both waiting", got,
+				f.refused(t))
+		}
+		f.ingest(t)
+		node.reason = ""
+		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id IN (?, ?)`,
+			f.withdrawalID, second)
+		_ = worker.ProcessNext(context.Background())
+	})
+	// The other coin pays the first; its change is not spendable yet, so the second waits for the treasury.
+	if got := both(); got != "broadcast/1/-, queued/0/-" || len(node.sends) != 1 {
+		t.Fatalf("once the spend is ingested: %s after %d send(s), want broadcast/1/-, queued/0/- after one",
+			got, len(node.sends))
 	}
 }
 

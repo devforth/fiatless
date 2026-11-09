@@ -258,10 +258,12 @@ func attachCoins(
 	for _, coin := range coins {
 		ids = append(ids, coin.ID)
 	}
+	// A stale "missing since" would call the coin gone at once the next time a node misses it.
 	result := tx.Exec(`
 		UPDATE bitcoin_utxos
 		   SET status = 'reserved',
 		       reserved_by_reservation_id = ?,
+		       node_missing_since_position = NULL,
 		       updated_at = clock_timestamp()
 		 WHERE id IN ? AND blockchain_id = ? AND status = 'available'
 	`, reservationID, ids, blockchainID)

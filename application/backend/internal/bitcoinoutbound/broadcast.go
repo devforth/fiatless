@@ -266,6 +266,13 @@ const (
 	CodeAccountFrozen             = safeErrorCode(outbound.AccountFrozenCode)
 )
 
+// A payout below its destination's dust limit; the API refuses one at creation.
+const (
+	CodeAmountBelowDustLimit = "amount_below_dust_limit"
+	amountBelowDustMessage   = "the amount is below the dust limit of the destination's address type, so no node " +
+		"would relay it; nothing was signed"
+)
+
 // Claim matches only `queued`, so a signing that produced nothing must release or the row strands.
 func (s *Store) ReleaseClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code safeErrorCode,

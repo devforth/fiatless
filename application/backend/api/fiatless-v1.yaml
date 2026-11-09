@@ -605,7 +605,9 @@ paths:
 
         On Solana, XRPL and Bitcoin the network's node runs each payout before
         it is signed. One the node would refuse fails at once with
-        `node_refuses_the_transfer`, unsigned and paying no fee.
+        `node_refuses_the_transfer`, unsigned and paying no fee. A Bitcoin
+        payout below its destination's dust limit is refused here with `422`
+        and `amount_below_dust_limit`, since no node relays such an output.
 
         On Tron and EVM each token payout is simulated before it is signed.
         One the token refuses, as under its issuer's blacklist or pause, fails
@@ -617,7 +619,9 @@ paths:
         A queued payout that can never be paid, one its lane set aside or one
         requested more than an hour ago, may be failed by an operator with
         `failed_by_operator`. Nothing was sent, and the amount and fee are
-        available again.
+        available again. So may a Bitcoin payout one of whose coins another
+        transaction spent, which none of its signed versions can then pay,
+        with `coins_spent_elsewhere`.
 
         Send `external_id`, your own reference for the payout, to make a retry
         safe at any age: the install keeps a key for 24 hours only, and a key
@@ -1673,9 +1677,10 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     ChainRuleRejected:
       description: |
-        The asset cannot be used for this call, or the amount has more
-        precision than the asset. The codes are `asset_unavailable` and
-        `invalid_amount_precision`.
+        The asset cannot be used for this call, the amount has more
+        precision than the asset, or a Bitcoin payout is below its
+        destination's dust limit. The codes are `asset_unavailable`,
+        `invalid_amount_precision` and `amount_below_dust_limit`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -2998,6 +3003,7 @@ components:
         - idempotency_key_conflict
         - asset_unavailable
         - invalid_amount_precision
+        - amount_below_dust_limit
         - permission_denied
         - rates_unavailable
         - webhooks_unavailable
@@ -3012,6 +3018,7 @@ components:
         idempotency_key_conflict: The key was used for another call or body; use a new key.
         asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
         invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
+        amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2TR.
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
         webhooks_unavailable: The install has no webhook signing key; ask the operator to set one.

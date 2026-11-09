@@ -42,7 +42,8 @@ func (s *Store) ParkUnresolvableSigning(
 			           SELECT 1 FROM bitcoin_utxo_reservations AS coins
 			            WHERE coins.withdrawal_id = withdrawal.id
 			              AND coins.status = 'active'
-			       ) AS coins_gone
+			       ) OR public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id) IS NOT NULL
+			         AS coins_gone
 			  FROM withdrawals AS withdrawal
 			  JOIN chain_runtime_identities AS runtime
 			    ON runtime.blockchain_id = withdrawal.blockchain_id
@@ -98,6 +99,8 @@ func (s *Store) ParkUnresolvableSigning(
 			            WHERE coins.withdrawal_id = withdrawal.id
 			              AND coins.status = 'active'
 			       )
+			       -- ... or one of them is, while the rest stay held.
+			       OR public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id) IS NOT NULL
 			   )
 			 ORDER BY withdrawal.created_at, withdrawal.id
 			 LIMIT 1

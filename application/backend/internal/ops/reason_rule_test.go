@@ -87,6 +87,11 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			_, err := FailPayout(ctx, db, FailPayoutRequest{WithdrawalID: id, Operator: operator, Reason: reason})
 			return err
 		},
+		"fail-spent-payout": func(operator, reason string) error {
+			_, err := FailSpentPayout(ctx, db, FailSpentPayoutRequest{WithdrawalID: id, SpenderIsNotThisPayout: true,
+				Operator: operator, Reason: reason})
+			return err
+		},
 		"fill-nonce-gap": func(operator, reason string) error {
 			_, err := RequestNonceGapFill(ctx, db, NonceGapFillRequest{WithdrawalID: id, Nonce: 1,
 				Operator: operator, Reason: reason})

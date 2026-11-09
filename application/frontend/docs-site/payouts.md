@@ -31,6 +31,8 @@ Send `source: "treasury"`, an `asset_id`, a decimal-string `amount`, a `destinat
 A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before you send.
 :::
 
+A Bitcoin payout below its destination's dust limit, which no node relays, gets `422` with `amount_below_dust_limit`. Send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH and 330 to P2TR.
+
 ## Retry a payout safely
 
 The install keeps an `Idempotency-Key` for {{ facts.idempotency_ttl_h }} h: a retry with the same key after that queues a second payout. A payout's `external_id` is kept for good and unique across the install, so send each retry with the payout's `external_id`.
@@ -100,6 +102,6 @@ Store each event once by its `id`. Events can arrive twice, late and out of orde
 The `status` of the last event you applied is the payout's status as that event left it. Some moves send no event, so `getWithdrawal` can show another:
 
 - A retry returns the payout to `queued` with no event, except the EVM signing retry above, and a status the payout reaches again sends none.
-- A reorg case that ends because the send is proven absent, or because an operator closed it, sends no event of its own. The payout shows its own status again, and a settled one keeps the status it settled with, except a confirmed Tron payout whose transaction the reorg removed and that can no longer land: the operator's step fails it. When the same step fails the payout, its failure event is sent as usual: `withdrawal.attempts_exhausted` when the send is proven absent with every attempt spent, and `withdrawal.failed` when an operator fails a payout whose nonce another transaction took, or that confirmed Tron payout (`failed_by_operator`; nothing reached the destination).
+- A reorg case that ends because the send is proven absent, or because an operator closed it, sends no event of its own. The payout shows its own status again, and a settled one keeps the status it settled with, except a confirmed Tron payout whose transaction the reorg removed and that can no longer land: the operator's step fails it. When the same step fails the payout, its failure event is sent as usual: `withdrawal.attempts_exhausted` when the send is proven absent with every attempt spent, and `withdrawal.failed` when an operator fails a payout whose nonce another transaction took, a Bitcoin payout whose coin another transaction spent (`coins_spent_elsewhere`), or that confirmed Tron payout (`failed_by_operator`; nothing reached the destination).
 
 So once `getWithdrawal` shows `confirmed` or `failed`, the payout's newest event says the same, unless that event is `withdrawal.reorg_detected`. While the last event you applied is `withdrawal.reorg_detected`, read `getWithdrawal`.

@@ -117,14 +117,16 @@ func (s *Store) claim(
 	leaseDuration time.Duration,
 	candidateFilter string,
 ) (*Execution, error) {
-	if s == nil || s.lane == nil {
+	if s == nil || s.lane == nil || ctx == nil {
 		return nil, ErrInvalidStore
+	}
+	// Committed on its own: inside the claim it rolled back with a claim that found nothing, so a stranded last attempt
+	// stayed signing for good.
+	if err := requeueStrandedSigning(s.db.WithContext(ctx), networkIDs); err != nil {
+		return nil, err
 	}
 	var execution Execution
 	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{
-		Before: func(tx *gorm.DB) error {
-			return requeueStrandedSigning(tx, networkIDs)
-		},
 		CandidateFilter: candidateFilter,
 	}, func(tx *gorm.DB, lease Lease) error {
 		loaded, err := loadExecution(tx, lease)

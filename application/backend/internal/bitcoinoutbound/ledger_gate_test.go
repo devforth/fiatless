@@ -233,19 +233,19 @@ func TestABitcoinPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *t
 	}
 }
 
-// A freeze after the claim is released, not failed: the claim's attempt is gone, the next one waits for the thaw.
-func TestABitcoinPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
+// A freeze after the claim is back-pressure: the claim goes back refunded, and the next one waits for the thaw.
+func TestABitcoinPayoutFrozenAfterItsClaimIsDeferredAndWaits(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
 	stop := freezeOnClaim(t, f.db)
 	node := &stubNode{outcome: SendAccepted}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
-		// The release reports the freeze; the row is what must say it waits.
+		// The deferral reports the freeze; the row is what must say it waits.
 		_ = worker.ProcessNext(context.Background())
 		stop()
-		for _, when := range []string{"released", "while frozen"} {
-			if got := f.outcome(t); got != "queued/1/-/project_account_frozen/0/0/0" {
-				t.Fatalf("%s = %s, want queued/1/-/project_account_frozen/0/0/0", when, got)
+		for _, when := range []string{"deferred", "while frozen"} {
+			if got := f.outcome(t); got != "queued/0/-/project_account_frozen/0/0/0" {
+				t.Fatalf("%s = %s, want queued/0/-/project_account_frozen/0/0/0", when, got)
 			}
 			f.due(t)
 			f.cycles(t, worker, 1)
@@ -255,8 +255,8 @@ func TestABitcoinPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 		f.cycles(t, worker, 1)
 	})
 	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast/2" {
-		t.Fatalf("once thawed = %s, want broadcast/2", got)
+		f.withdrawalID); got != "broadcast/1" {
+		t.Fatalf("once thawed = %s, want broadcast/1", got)
 	}
 	if node.calls != 1 {
 		t.Fatalf("sent %d times, want once, after the thaw", node.calls)

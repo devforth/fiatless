@@ -64,6 +64,8 @@ type Result struct {
 	AddressType      AddressType
 	Tag              *int64
 	Memo             *string
+	// Bitcoin only: the output script, whose dust limit bounds the amount.
+	ScriptPubKey []byte
 }
 
 type family uint8
@@ -103,10 +105,11 @@ func Validate(config Config) (Result, error) {
 	var (
 		canonical string
 		kind      AddressType
+		script    []byte
 	)
 	switch chainFamily {
 	case familyBitcoin:
-		canonical, kind, err = validateBitcoin(config.Address, models.BitcoinNetwork(config.Network))
+		canonical, kind, script, err = validateBitcoin(config.Address, models.BitcoinNetwork(config.Network))
 	case familyEVM:
 		canonical, err = validateEVM(config.Address)
 		kind = AddressTypeEVMHex
@@ -126,7 +129,7 @@ func Validate(config Config) (Result, error) {
 		return Result{}, err
 	}
 
-	result := Result{CanonicalAddress: canonical, AddressType: kind}
+	result := Result{CanonicalAddress: canonical, AddressType: kind, ScriptPubKey: script}
 	if config.Tag != nil {
 		tag := *config.Tag
 		result.Tag = &tag

@@ -158,6 +158,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			// A precondition, not a delivery: fail now rather than retry to the same answer.
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for withdrawal")
+		case errors.Is(err, bitcoinutxo.ErrDustPayment):
+			// The destination's script sets the dust limit, so no later claim can pay it.
+			return w.store.FailUnsignedClaim(ctx, execution.Lease, CodeAmountBelowDustLimit, amountBelowDustMessage)
 		case errors.As(err, &refused):
 			code, message, markErr := treasurycustody.NodeRefusal(ctx, w.store.db, execution.Lease.WithdrawalID,
 				execution.Lease.BlockchainID, execution.Lease.ChainAssetID, "testmempoolaccept answered "+string(refused))
@@ -169,19 +172,16 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
 				ctx, execution.Lease, w.config.RetryDelay, outbound.CheckpointUnavailableCode))
 		}
-		code := CodeSigningFailed
+		// Contention, not a delivery: the next gate sees what took the coins or froze the account.
 		switch {
 		case errors.Is(err, bitcoinutxo.ErrInsufficientFunds):
-			code = CodeTreasuryFundsInsufficient
+			return w.store.lane.DeferUnsignedClaim(
+				ctx, execution.Lease, w.config.RetryDelay, string(CodeTreasuryFundsInsufficient))
 		case errors.Is(err, outbound.ErrAccountFrozen):
-			code = CodeAccountFrozen
+			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
+				ctx, execution.Lease, w.config.RetryDelay, string(CodeAccountFrozen)))
 		}
-		releaseErr := w.release(ctx, execution.Lease, code)
-		// Insufficient funds is a wait, not a fault, but the claim is still released.
-		if errors.Is(err, bitcoinutxo.ErrInsufficientFunds) {
-			return releaseErr
-		}
-		return errors.Join(err, releaseErr)
+		return errors.Join(err, w.release(ctx, execution.Lease, CodeSigningFailed))
 	}
 
 	_, err = w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.SendRaw)
@@ -212,7 +212,7 @@ var notNowReasons = []string{"fee not met", "insufficient fee", "mempool full", 
 // testmempoolaccept's answer for a coin it has not seen (sendrawtransaction says bad-txns-inputs-missingorspent).
 const missingInputs = "missing-inputs"
 
-// A coin the node still calls missing this many blocks after it confirmed is gone, not unseen.
+// A coin the node still calls missing this many blocks after it first did is gone, not unseen.
 const unseenCoinBlocks = 6
 
 // Waits like errNotNow; the claim then reads, outside the signing transaction, whether the coins are gone.
@@ -227,17 +227,43 @@ func (u unseenCoins) Error() string {
 
 func (u unseenCoins) Unwrap() error { return errNotNow }
 
+// Gone six blocks after the node first called them missing, unless the scanner holds a spend the UTXO ingester will apply.
 func (s *Store) coinsGone(ctx context.Context, coins []uuid.UUID) (bool, error) {
+	if err := s.db.WithContext(ctx).Exec(`
+		UPDATE bitcoin_utxos AS coin
+		   SET node_missing_since_position = GREATEST(checkpoint.next_position, checkpoint.observed_position + 1),
+		       updated_at = clock_timestamp()
+		  FROM chain_sync_checkpoints AS checkpoint
+		 WHERE checkpoint.blockchain_id = coin.blockchain_id AND checkpoint.stream = ?
+		   AND coin.id IN ? AND coin.status = 'available'
+		   -- An answer twice the wait old is an earlier episode: the coin may have come back since.
+		   AND (coin.node_missing_since_position IS NULL
+		        OR checkpoint.next_position - coin.node_missing_since_position >= 2 * ?)`,
+		chainbitcoin.Stream, coins, unseenCoinBlocks).Error; err != nil {
+		return false, fmt.Errorf("record when the node first called the Bitcoin payout's coins missing: %w", err)
+	}
 	var gone bool
 	if err := s.db.WithContext(ctx).Raw(`
-		SELECT COALESCE(bool_and(
-		           checkpoint.next_position - coin.observed_position - creator.required_confirmation_count >= ?), FALSE)
+		SELECT COALESCE(bool_and(COALESCE(
+		           checkpoint.next_position - coin.node_missing_since_position >= ? AND NOT EXISTS (
+		               SELECT 1
+		                 FROM chain_effects AS spend
+		                 JOIN chain_events AS event
+		                   ON event.id = spend.event_id AND event.blockchain_id = spend.blockchain_id
+		                  AND event.status = 'canonical'
+		                 JOIN chain_transactions AS spender
+		                   ON spender.blockchain_id = event.blockchain_id AND spender.tx_hash = event.tx_id
+		                  AND spender.state <> 'reverted'
+		                WHERE spend.blockchain_id = coin.blockchain_id
+		                  AND spend.chain_asset_id = native.id AND spend.address = coin.address
+		                  AND spend.effect_key = 'in:' || coin.txid || ':' || coin.vout),
+		           FALSE)), FALSE)
 		  FROM bitcoin_utxos AS coin
-		  JOIN chain_transactions AS creator ON creator.id = coin.chain_transaction_id
+		  JOIN chain_assets AS native ON native.blockchain_id = coin.blockchain_id AND native.standard = 'native'
 		  JOIN chain_sync_checkpoints AS checkpoint
 		    ON checkpoint.blockchain_id = coin.blockchain_id AND checkpoint.stream = ?
 		 WHERE coin.id IN ?`, unseenCoinBlocks, chainbitcoin.Stream, coins).Row().Scan(&gone); err != nil {
-		return false, fmt.Errorf("read how long the Bitcoin payout's coins have been confirmed: %w", err)
+		return false, fmt.Errorf("read how long the node has called the Bitcoin payout's coins missing: %w", err)
 	}
 	return gone, nil
 }
