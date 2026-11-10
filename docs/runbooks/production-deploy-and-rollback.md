@@ -240,9 +240,11 @@ with code 75, and the restart composes it with the others. A node that answers
 only now and then can cause one such restart per answer, each named in the log.
 A cause that never clears by itself — a wrong URL, a node on another network, a
 missing key — keeps the replica `degraded`, pages through `ReplicaNotReady` and
-never restarts the process: fix it and restart. A fix to the api's own
-environment always needs that restart, since every attempt reads the
-environment the process started with.
+never restarts the process: fix it and recreate the `api` with `docker compose
+--env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`. A
+fix to the api's own environment always needs a new container, since every
+attempt reads the environment the process started with and a `restart` keeps
+it.
 
 Read the `admin` start log too. Each start creates a missing seeded role
 (`merchant`, `observer`, `operator`) with its seed grants and fills version 19's
@@ -276,7 +278,9 @@ serves those blocks.
 
 Do one of the following for each named network.
 
-1. **Configure it.** Restore the network's settings and restart. The check
+1. **Configure it.** Restore the network's settings and recreate the `api`
+   (`docker compose --env-file /path/to/operator.env -f compose.yml up -d
+   api`; a `restart` keeps the old environment). The check
    clears once the process runs the network. If the network still cannot
    compose, the check instead names it as left out, with the reason.
 2. **Retire it** if the deployment no longer runs this network on purpose.

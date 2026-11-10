@@ -1010,7 +1010,10 @@ components:
             anyone else sends pays no customer in an asset it takes, on balance, from one of the install's own
             addresses, such as a token issuer's transfer out of the treasury. A repeated transaction.confirmed
             lists every customer again, so set each credit and never add to it. transaction.reverted names every
-            customer the confirmations it takes back named. Absent when the transaction paid no customer.
+            customer the confirmations it takes back named. Absent when the transaction paid no customer. Each
+            customer paid in one asset adds about 200 bytes to the event with a 36-character external_id, and up to
+            about 1.7 KB with one of 255 characters; only the chain limits how many one transaction pays, so accept
+            bodies as large as your largest payment's event.
         inclusion_block_hash:
           type: string
           minLength: 1

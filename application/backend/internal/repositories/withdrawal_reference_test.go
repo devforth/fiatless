@@ -131,12 +131,77 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	}
 }
 
+// round 22b REF-1: the payout is stored with its canonical destination, the lower-case bech32 a retry may not send.
+func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := newExternalStore(t, db, fixture.NetworkID)
+	ctx := context.Background()
+	upper := referencedPayout(fixture.AssetID, "order-upper")
+	upper.DestinationAddress = strings.ToUpper(externalBitcoinSignetP2WPKH)
+	first, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), upper)
+	if err != nil || !strings.Contains(string(first.Body), externalBitcoinSignetP2WPKH) {
+		t.Fatalf("an upper-case bech32 payout = %s, %v; want it queued to the lower-case address", first.Body, err)
+	}
+	for name, destination := range map[string]string{
+		"as first sent": upper.DestinationAddress, "canonical": externalBitcoinSignetP2WPKH,
+	} {
+		retry := referencedPayout(fixture.AssetID, "order-upper")
+		retry.DestinationAddress = destination
+		replay, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), retry)
+		if err != nil || !replay.Replayed || replay.ResourceID != first.ResourceID || !bytes.Equal(replay.Body, first.Body) {
+			t.Fatalf("a retry spelling the destination %s = %+v, %v; want the first response", name, replay, err)
+		}
+	}
+	// Another payable address, spelled as validly: a P2TR one.
+	other := referencedPayout(fixture.AssetID, "order-upper")
+	other.DestinationAddress = strings.ToUpper("tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c")
+	if _, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), other); !errors.Is(err,
+		repositories.ErrWithdrawalExternalIDConflict) {
+		t.Fatalf("the reference with another destination in upper case = %v, want ErrWithdrawalExternalIDConflict", err)
+	}
+	if payouts := countRows(t, db, `SELECT count(*) FROM withdrawals`); payouts != 1 {
+		t.Fatalf("%d payouts, want the first alone", payouts)
+	}
+}
+
+// round 22b REF-2: 255 characters of any width, as the spec's maxLength and varchar(255) count them.
+func TestAReferenceOf255CharactersIsKept(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := newExternalStore(t, db, fixture.NetworkID)
+	ctx := context.Background()
+	for _, reference := range []string{strings.Repeat("é", 255), strings.Repeat("\U0001F4B8", 255)} {
+		created, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()),
+			referencedPayout(fixture.AssetID, reference))
+		if err != nil {
+			t.Fatalf("a payout reference of 255 characters (%d bytes): %v", len(reference), err)
+		}
+		if record, err := store.GetWithdrawal(ctx, created.ResourceID); err != nil || record.ExternalID == nil ||
+			*record.ExternalID != reference {
+			t.Fatalf("the reference read back as %v, %v", record.ExternalID, err)
+		}
+		wallet, err := store.CreateQueuedDepositWallet(ctx, externalClaim("wallet-"+uuid.NewString()),
+			repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: reference,
+				AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "reference-test"})
+		if err != nil || wallet.StatusCode != 202 {
+			t.Fatalf("a customer reference of 255 characters (%d bytes) = %+v, %v", len(reference), wallet, err)
+		}
+	}
+	_, err := store.CreateQueuedDepositWallet(ctx, externalClaim("wallet-"+uuid.NewString()),
+		repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: strings.Repeat("é", 256),
+			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "reference-test"})
+	if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
+		t.Fatalf("a customer reference of 256 characters = %v, want ErrExternalAPIInvalid", err)
+	}
+}
+
 // The store keeps the API's rule for a reference whoever calls it: nothing blank, padded or longer than 255.
 func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	store := newExternalStore(t, db, fixture.NetworkID)
-	for _, reference := range []string{"", " order-1", "order-1\t", strings.Repeat("r", 256)} {
+	for _, reference := range []string{"", " order-1", "order-1\t", strings.Repeat("r", 256), strings.Repeat("é", 256)} {
 		_, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("payout-"+uuid.NewString()),
 			referencedPayout(fixture.AssetID, reference))
 		if !errors.Is(err, repositories.ErrExternalAPIInvalid) {

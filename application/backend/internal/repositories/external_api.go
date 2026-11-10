@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
@@ -1193,8 +1194,12 @@ func (s *SQLExternalAPIStore) GetWithdrawalDestinationDescriptor(ctx context.Con
 	if assetID == uuid.Nil {
 		return WithdrawalDestinationDescriptor{}, fmt.Errorf("%w: asset id is required", ErrExternalAPIInvalid)
 	}
+	return withdrawalDestinationDescriptor(s.db.WithContext(ctx), assetID)
+}
+
+func withdrawalDestinationDescriptor(db *gorm.DB, assetID uuid.UUID) (WithdrawalDestinationDescriptor, error) {
 	var descriptor WithdrawalDestinationDescriptor
-	result := s.db.WithContext(ctx).Table("chain_assets AS asset").
+	result := db.Table("chain_assets AS asset").
 		Select("chain.code AS chain_code, blockchain.network, asset.standard AS asset_standard").
 		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
@@ -1219,7 +1224,8 @@ func (s *SQLExternalAPIStore) CreateQueuedDepositWallet(ctx context.Context, cla
 	if params.NetworkID == uuid.Nil || params.ExternalID == "" || params.RequestedBy == "" {
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet fields are required", ErrExternalAPIInvalid)
 	}
-	if len(params.ExternalID) > 255 || len(params.AddressType) > 32 || len(params.RequestedBy) > 255 {
+	// Characters, as varchar(255) and the spec's maxLength count them.
+	if utf8.RuneCountInString(params.ExternalID) > 255 || len(params.AddressType) > 32 || len(params.RequestedBy) > 255 {
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet field exceeds maximum length", ErrExternalAPIInvalid)
 	}
 	assetIDs, err := uniqueUUIDs(params.AssetIDs)
@@ -1360,7 +1366,7 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 		params.DestinationMemo = &memo
 	}
 	if params.ExternalID != nil && (*params.ExternalID == "" || strings.TrimSpace(*params.ExternalID) != *params.ExternalID ||
-		len(*params.ExternalID) > 255) {
+		utf8.RuneCountInString(*params.ExternalID) > 255) {
 		return StoredCommandResponse{}, fmt.Errorf("%w: invalid external_id", ErrExternalAPIInvalid)
 	}
 
@@ -1492,9 +1498,22 @@ func loadWithdrawalReference(tx *gorm.DB, params CreateWithdrawalParams) (Stored
 		}
 		return StoredCommandResponse{}, false, err
 	}
+	sameDestination := withdrawal.DestinationAddress == params.DestinationAddress
+	// Stored canonical: a retry may spell it as first sent, such as an upper-case bech32.
+	if !sameDestination && withdrawal.ChainAssetID == params.AssetID {
+		descriptor, err := withdrawalDestinationDescriptor(tx, params.AssetID)
+		if err != nil {
+			return StoredCommandResponse{}, true, err
+		}
+		canonical, err := withdrawaldestination.Validate(withdrawaldestination.Config{
+			ChainCode: descriptor.ChainCode, Network: descriptor.Network, AssetStandard: descriptor.AssetStandard,
+			DestinationType: models.WithdrawalDestinationType(params.DestinationType),
+			Address:         params.DestinationAddress, Tag: params.DestinationTag, Memo: params.DestinationMemo,
+		})
+		sameDestination = err == nil && canonical.CanonicalAddress == withdrawal.DestinationAddress
+	}
 	if withdrawal.ChainAssetID != params.AssetID || withdrawal.RawAmount != params.Amount.String() ||
-		string(withdrawal.DestinationType) != params.DestinationType ||
-		withdrawal.DestinationAddress != params.DestinationAddress ||
+		string(withdrawal.DestinationType) != params.DestinationType || !sameDestination ||
 		!equalPointers(withdrawal.DestinationTag, params.DestinationTag) ||
 		!equalPointers(withdrawal.DestinationMemo, params.DestinationMemo) ||
 		string(withdrawal.FeePolicy) != params.FeePolicy {

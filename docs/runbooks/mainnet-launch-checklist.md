@@ -488,7 +488,8 @@ Before you take traffic, all of these must hold:
 - Its `money_lanes` check begins `enabled: EVM (Ethereum/BSC), Tron` and
   names no network after `sweeping nothing on these networks`: a network whose
   sweep lane could not start is named there with why, while the check stays
-  `ok`; fix each and restart. A first start that composed nothing also answers
+  `ok`; fix each and restart, recreating the `api` with `up -d api` where the
+  fix changed a setting. A first start that composed nothing also answers
   `ready`, saying `no chain is enabled` there: that is not acceptance.
 - `GET /api/v1/networks` lists Tron, Ethereum and Binance Smart Chain, each
   `MAINNET` and each with the `required_confirmation_count` section 3

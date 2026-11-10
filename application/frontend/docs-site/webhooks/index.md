@@ -38,6 +38,12 @@ Store the event, then answer `2xx` within {{ facts.webhook_timeout_s }} s. Do sl
 
 Delivery is at least once, and order is not guaranteed. Deduplicate on `id`, and read the customer address, payment or payout for its current state.
 
+## Size
+
+A payment's `transaction.confirmed` and `transaction.reverted` list in `data.wallets` every customer the payment paid, so they grow with it. Each customer paid in one asset adds about 200 bytes with a 36-character `external_id`, and up to about 1.7 KB with an `external_id` of 255 characters, since `<`, `>` and `&` arrive escaped in six bytes each; each further asset adds its amount. A payment to 16,000 customers is about 3 MB.
+
+Only the chain limits how many customers one payment pays: thousands for a token multi-send, about 32,000 for a Bitcoin transaction as large as a block. Accept request bodies as large as your largest payment's event. A smaller limit, such as nginx's default 1 MB, refuses every attempt at a payment to about 5,000 customers, and the event is dead-lettered.
+
 ## Order events
 
 Order the events of one customer address, payment or payout by `occurred_at`, never by arrival. A payment's events go by `canonicality_generation` first: [Payments](/payments#handle-an-event) has the whole rule. A payout's go by `occurred_at` alone: see [Payouts](/payouts#handle-an-event).

@@ -71,7 +71,7 @@ refusal; it cannot supply any of it.
    log names it: `EVM outbound policy skipped`. A value that is not a JSON
    array at all, such as one with a trailing comma, keeps every EVM network's
    deposits and turns EVM payouts and sweeping off (`EVM payouts and sweeping
-   are off` in `/readyz`) until it is fixed and the backend restarted.
+   are off` in `/readyz`) until it is fixed and the `api` recreated.
 10. Fewer than 32 staged EVM networks. A restart admits none past 32, so Save
     refuses a 33rd with `Dynamic EVM network limit reached`.
 
@@ -122,7 +122,10 @@ provisioned. The backend starts with every other
 network and chain, `/readyz` answers `degraded` naming the network and why,
 and the next restart tries it again.
 
-Restart every replica. Once one replica has provisioned the network, a replica
+Restart every replica. Where you changed a setting, such as an
+`EVM_OUTBOUND_POLICIES_JSON` entry, recreate it instead with `docker compose
+--env-file /path/to/operator.env -f compose.yml up -d api`: a `restart` keeps
+the old environment. Once one replica has provisioned the network, a replica
 still running from before names it on `/readyz` as `scanned before but not run
 here` until it restarts too.
 
@@ -130,7 +133,8 @@ here` until it restarts too.
 
 - `GET /readyz` on the backend answers `ready`. A `degraded` answer whose
   `chains` check names `network eip155:<chain id>` gives the reason the chain
-  was left out; fix it and restart.
+  was left out; fix it and restart, recreating the `api` as above if the fix
+  changed a setting.
 - **Chain Sync** in the sidebar shows a checkpoint whose `blockchain_id` is
   the uuid from the Save message, with `scanner_stale = false` and a
   `next_position` that advances.

@@ -251,6 +251,23 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why the gap may be skipped
 
+  tron-unreadable-check
+               Check, before you pass it with TRON_CANONICAL_PASS_UNREADABLE,
+               that a transaction the Tron scanner cannot read
+               (tron_contract_unreadable) names no address this deployment
+               tracks. It reads the transaction, its execution and its block's
+               balance trace from a java-tron node's HTTP API, finds every
+               address there, Base58 or hex (topics, ABI data, 41-prefixed
+               values), and prints them. Refused, naming why, when one is
+               tracked or the node lacks an answer: mainnet TronGrid keeps no
+               balance trace. Read-only: it records nothing.
+               -tx <id>             the transaction the scanner names
+               -block <hash>        the block the scanner names
+               -node <url>          a java-tron HTTP API of this network whose
+                                    storage.balance.history.lookup was true
+                                    when it processed the block; https on
+                                    mainnet unless the address is private
+
 Recovery after a point-in-time restore. A restore forgets the payouts sent and
 the deposit addresses handed out after its point; the chain does not.
 
@@ -386,6 +403,8 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runRecoveryAccept(ctx, db, output, args[1:])
 	case "reanchor":
 		return runReanchor(ctx, db, output, args[1:])
+	case "tron-unreadable-check":
+		return runTronUnreadableCheck(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])

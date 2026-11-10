@@ -171,6 +171,22 @@ func TestWebhookEndpointAPIRejectsUnusableDestinations(t *testing.T) {
 	}
 }
 
+// The spec's maxLength 255 and varchar(255) count characters: 255 two-byte letters are a description, 256 are not.
+func TestAWebhookDescriptionIsCountedInCharacters(t *testing.T) {
+	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)
+	for index, c := range []struct {
+		description string
+		want        int
+	}{{strings.Repeat("é", 255), http.StatusCreated}, {strings.Repeat("é", 256), http.StatusBadRequest}} {
+		status, body := webhookAPICall(t, router, http.MethodPost, "/api/v1/webhook-endpoints",
+			fmt.Sprintf(`{"url":"https://merchant.example.com/hooks/%d","description":%q}`, index, c.description))
+		if status != c.want {
+			t.Errorf("a description of %d characters answered %d, want %d: %#v", len([]rune(c.description)), status,
+				c.want, body)
+		}
+	}
+}
+
 func TestWebhookEndpointAPIRefusesWhenUnconfigured(t *testing.T) {
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), "")
 

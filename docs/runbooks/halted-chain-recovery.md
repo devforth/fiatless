@@ -126,44 +126,61 @@ no attempt.
 
 The door is to prove, from the node's own view and never from this decoder's,
 that the transaction moves nothing of this deployment's, then let the scanner
-skip exactly that transaction:
+skip exactly that transaction. Do not compare the node's answers with the
+wallets by eye: they name a TRC-20 payment's recipient only in hex, in a log
+topic and in the call's ABI data, while the wallets store Base58, so such a
+payment to a customer never matches and would be skipped uncredited.
 
-1. Ask the node what the transaction was and what executing it did. TronGrid
-   answers all three; a node of your own needs
-   `storage.balance.history.lookup = true` for the third.
+1. Run the check inside the deployment, as `clear-halt` is run, against the
+   HTTP API of a java-tron node of this network (port 8090 on a node of your
+   own; on mainnet `https://`, or plain `http` only to a loopback or private
+   address):
+
+   ```sh
+   fiatless tron-unreadable-check -tx <transaction id> -block <block hash> \
+     -node <node HTTP API>
+   ```
+
+   It asks the node `gettransactionbyid` and `gettransactioninfobyid` with
+   `"visible": true`, and `getblockbalance` for the block: the contract's
+   fields as java-tron decoded them, the transaction's fee, logs and internal
+   transactions, and every TRX balance it changed. It finds every address in
+   them, Base58 or hex (a topic's or ABI word's last 20 bytes, a `41…` value,
+   20 bytes packed anywhere), compares each with the addresses the scanner
+   tracks on the network, and prints each with where it was found. It names
+   no node URL, only its host.
+
+   The balance trace is the only complete record of the TRX a contract call
+   moved, so the check needs it. Nile's TronGrid (`https://nile.trongrid.io`)
+   answers all three. Mainnet's (`https://api.trongrid.io`) answered every
+   `getblockbalance` probed with "This block does not exist": on mainnet use a
+   java-tron node of your own whose
+   `storage.balance.history.lookup` was `true` when it processed the block.
+   The node records traces only for blocks it processes with the setting on,
+   so start one from a database snapshot taken before the block, with the
+   setting on, and let it sync past it.
+2. It refuses, and nothing may be passed, when:
+   - a tracked address appears: the transaction moves this deployment's money,
+     so it must be read, not skipped. Report it and wait for a release that
+     reads it;
+   - the node lacks an answer, serves another network, or holds the
+     transaction in another block than the one the scanner names: point
+     `-node` at a node that gives all three for that block.
+3. No tracked address: record its output and the node's three answers in the
+   incident:
 
    ```sh
    curl -s -X POST <node HTTP API>/wallet/gettransactionbyid -d '{"value":"<transaction id>","visible":true}'
-   curl -s -X POST <node HTTP API>/wallet/gettransactioninfobyid -d '{"value":"<transaction id>"}'
+   curl -s -X POST <node HTTP API>/wallet/gettransactioninfobyid -d '{"value":"<transaction id>","visible":true}'
    curl -s -X POST <node HTTP API>/wallet/getblockbalance -d '{"hash":"<block hash>","number":<block number>,"visible":true}'
    ```
 
-   The first gives the contract's fields as java-tron decoded them
-   (`raw_data.contract[0].parameter.value`), the second its fee, logs and
-   internal transactions, the third every balance it changed (the
-   `transaction_balance_trace` entry whose `transaction_identifier` is the
-   transaction).
-2. List every address in them: the contract's owner and any recipient,
-   receiver or contract address; each log's contract and the addresses in its
-   topics and data; each internal transaction's caller and recipient; each
-   balance-trace operation's address.
-3. Compare the list with the addresses the scanner tracks on that network
-   (`blockchain_id` is the checkpoint's):
-
-   ```sql
-   SELECT wallet.address FROM wallets AS wallet
-     JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
-    WHERE meta.blockchain_id = '<blockchain_id>'
-   UNION SELECT main_wallet FROM wallet_meta WHERE blockchain_id = '<blockchain_id>'
-   UNION SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = '<blockchain_id>';
-   ```
-
-   Any match stops here: the transaction moves this deployment's money, so it
-   must be read, not skipped. Report it and wait for a release that reads it.
-4. No match: record the three answers and the query's result in the incident,
-   set `TRON_CANONICAL_PASS_UNREADABLE=<transaction id>@<block hash>`
-   (comma-separate several) and restart the api. A malformed entry leaves Tron
-   out at startup, with the reason in the log, while the other chains run.
+   Then set `TRON_CANONICAL_PASS_UNREADABLE=<transaction id>@<block hash>`
+   (comma-separate several) and recreate the api with `docker compose
+   --env-file /path/to/operator.env -f compose.yml up -d api` (a `restart`
+   keeps the old environment, so the scanner never sees the entry). A
+   malformed entry leaves Tron out at startup, with the reason in the log,
+   while the other chains run.
 
 The scanner then skips that transaction alone, only in that block and only
 while it stays unreadable: the block's other transactions are read as usual,

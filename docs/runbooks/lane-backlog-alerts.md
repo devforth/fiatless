@@ -39,15 +39,19 @@ the next composition attempt: what was left out is composed again in the
 background, and once it composes the process exits with code 75 so the
 restart policy starts it with every chain (see the production runbook). A
 cause that never clears by itself keeps the replica `degraded`: fix it and
-restart. Until then an orchestrator that routes on readiness keeps it out of
-rotation.
+recreate the `api` with `docker compose --env-file /path/to/operator.env -f
+compose.yml up -d --force-recreate api` (a `restart` keeps the old
+environment, so a corrected setting would not apply). Until then an
+orchestrator that routes on readiness keeps it out of rotation.
 
 Bitcoin is left out while `BITCOIN_CANONICAL_MAX_REORG_DEPTH` reaches the
 count the network's confirmation policy stores: a reorg that deep takes back
 a confirmed coin, which may be reserved or spent by then. The refusal names
 both numbers. `BITCOIN_CANONICAL_CONFIRMATIONS` only seeds a new network's
 policy, so raising it with the depth changes nothing. Either lower the depth
-below the stored count and restart, or, off mainnet, raise the count above the
+below the stored count and recreate the `api` (`docker compose --env-file
+/path/to/operator.env -f compose.yml up -d api`; a `restart` keeps the old
+environment), or, off mainnet, raise the count above the
 depth on the console's Confirmation Policies page (which refuses a Bitcoin
 count at or below the depth): the next composition attempt then composes
 Bitcoin. On mainnet the stored count has no door; keep the depth below it. A
@@ -197,8 +201,9 @@ is not a rollout.
    **Before anything else**.
 2. A `chains` failure names a network left out at startup, or a network the
    database scanned before that this replica does not run (`scanned before but
-   not run here`). It stays until you act: fix the cause and restart, or
-   retire a network the deployment no longer runs
+   not run here`). It stays until you act: fix the cause and recreate the `api`
+   as **Before anything else** says, or retire a network the deployment no
+   longer runs
    ([production-deploy-and-rollback.md](production-deploy-and-rollback.md#a-network-nothing-runs)).
 3. A `tasks` failure clears by itself once the lane is healthy again; its
    reason is in `task_health.last_error`.
@@ -315,19 +320,22 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    stream then moves on by itself. If it lasts, point `SOLANA_NODE_URL` at a node
    whose `getFirstAvailableBlock` is at or below `next_position`: an RPC with
    long-term (BigTable) storage, or your own node with a ledger that reaches back
-   that far, and restart. Do not move `next_position` by hand. A reorg walk
+   that far, and recreate the `api` (`docker compose --env-file
+   /path/to/operator.env -f compose.yml up -d api`; a `restart` keeps the old
+   environment). Do not move `next_position` by hand. A reorg walk
    that meets such a node waits the same way, as `'read_reorg_ancestor_failed'`,
    its `task_health.last_error` naming the slot and `SOLANA_NODE_URL`.
    `'solana_node_response_too_large'` and `'xrpl_node_response_too_large'`: the
    node answered the next block with more than 256 MiB, far more than any block
    or validated ledger has held, so the node or a proxy in front of it is likely
    broken.
-   Point `SOLANA_NODE_URL` or `XRPL_NODE_URL` at another node and restart; if a
-   healthy node answers the same block that large, report it.
+   Point `SOLANA_NODE_URL` or `XRPL_NODE_URL` at another node and recreate the
+   `api` as above; if a healthy node answers the same block that large, report
+   it.
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
-   Raise it within the provider's limit and restart; section 5A of the same
-   runbook gives the rate each network needs.
+   Raise it within the provider's limit and recreate the `api` as above;
+   section 5A of the same runbook gives the rate each network needs.
 3. A long restart or outage leaves a backlog the stream drains by itself;
    `lag_blocks` falls while it does.
 
@@ -824,7 +832,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
    WARN, "the XRPL node's fee floor is above XRPL_OUTBOUND_FEE_DROPS: payouts
    wait, unclaimed and uncharged" with `fee_drops`, `floor_drops` and
    `next_step`, and at INFO once it is back under. To send meanwhile, raise
-   `XRPL_OUTBOUND_FEE_DROPS` to at least `floor_drops` and restart. What the
+   `XRPL_OUTBOUND_FEE_DROPS` to at least `floor_drops` and recreate the `api`
+   (`docker compose --env-file /path/to/operator.env -f compose.yml up -d api`;
+   a `restart` keeps the old environment). What the
    node answers about the payout itself still spends the attempt: an unusable
    destination token account (one whose address only holds SOL someone sent it
    is not: the payout opens it, paying what its rent still lacks), an XRPL
@@ -926,7 +936,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
    dearer one it will not take is never recorded, the dearest version it was
    given going out again instead. So an estimate that keeps rising under the
    node's floor runs nothing out. To push one the estimate never re-prices,
-   raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the payout's rate and restart; one
+   raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the payout's rate and recreate the
+   `api` (`docker compose --env-file /path/to/operator.env -f compose.yml up -d
+   api`; a `restart` keeps the old environment); one
    whose coins or balance cannot pay more waits for the node's floor to fall.
    Anything else the node refuses about the bytes of a recorded version spends
    the attempt, and a payout out of attempts is parked (see
@@ -2128,7 +2140,9 @@ The lane ends a stuck run by itself, so read why it has not yet:
   refused it, the same coins are signed again when the node's estimate is
   above every rate the run was signed at. To push one the estimate never
   re-prices, raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the run's rate and
-  restart; the policy applies to payouts too.
+  recreate the `api` (`docker compose --env-file /path/to/operator.env -f
+  compose.yml up -d api`; a `restart` keeps the old environment); the policy
+  applies to payouts too.
 - A run whose every send the node refused gives its coins back once its
   attempts run out (`failure_code = 'every_send_refused'`), and one with a coin
   another transaction spent gives them back at once (`coins_spent_elsewhere`).

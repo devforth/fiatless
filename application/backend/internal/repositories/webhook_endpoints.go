@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fiatless/internal/models"
 
@@ -62,7 +63,7 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		return WebhookEndpointRecord{}, false, err
 	}
 	description := strings.TrimSpace(params.Description)
-	if len(description) > 255 {
+	if utf8.RuneCountInString(description) > 255 {
 		return WebhookEndpointRecord{}, false, fmt.Errorf(
 			"%w: description must be at most 255 characters", ErrExternalAPIInvalid)
 	}

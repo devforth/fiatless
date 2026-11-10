@@ -626,8 +626,9 @@ func invalidField(field string, cause error) error {
 	return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request field: "+field, cause)
 }
 
+// maxLength counts characters, as the spec's maxLength and a varchar column do.
 func validatePlainValue(value string, maxLength int) error {
-	if value == "" || value != strings.TrimSpace(value) || len(value) > maxLength {
+	if value == "" || value != strings.TrimSpace(value) || utf8.RuneCountInString(value) > maxLength {
 		return errors.New("value is missing, padded, or too long")
 	}
 	for _, character := range value {

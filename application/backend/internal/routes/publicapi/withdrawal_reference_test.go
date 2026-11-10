@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -13,6 +15,31 @@ import (
 
 	"github.com/google/uuid"
 )
+
+// A customer's reference, as listWallets filters by it too: 255 characters of any width, never 256.
+func TestACustomerReferenceIsCountedInCharacters(t *testing.T) {
+	networkID, assetID := uuid.New(), uuid.New()
+	store := &fakePublicAPIStore{stored: queuedStoredResponse(uuid.New(), false)}
+	handler := newTestHandler(store)
+	for index, c := range []struct {
+		reference string
+		want      int
+	}{{strings.Repeat("é", 255), http.StatusAccepted}, {strings.Repeat("\U0001F4B8", 255), http.StatusAccepted},
+		{strings.Repeat("é", 256), http.StatusBadRequest}} {
+		request := jsonRequest(http.MethodPost, "/api/v1/wallets",
+			fmt.Sprintf(`{"network_id":%q,"external_id":%q,"asset_ids":[%q]}`, networkID, c.reference, assetID), true)
+		request.Header.Set("Idempotency-Key", fmt.Sprintf("wallet-characters-%d", index))
+		if code := execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, request)).Code; code != c.want {
+			t.Errorf("createWallet with %d characters (%d bytes) answered %d, want %d",
+				len([]rune(c.reference)), len(c.reference), code, c.want)
+		}
+		list := httptest.NewRequest(http.MethodGet, "/api/v1/wallets?external_id="+url.QueryEscape(c.reference), nil)
+		if code := execute(t, handler.ListWallets, withPublicAPIPrincipal(t, list)).Code; code != map[int]int{
+			http.StatusAccepted: http.StatusOK, http.StatusBadRequest: http.StatusBadRequest}[c.want] {
+			t.Errorf("listWallets by %d characters answered %d", len([]rune(c.reference)), code)
+		}
+	}
+}
 
 // A payout without external_id hashes as it did before the field existed: a key's replay survives the upgrade.
 func TestAPayoutReferenceIsValidatedAndHashedOnlyWhenSent(t *testing.T) {
@@ -63,6 +90,17 @@ func TestAPayoutReferenceIsValidatedAndHashedOnlyWhenSent(t *testing.T) {
 	}
 	if len(store.withdrawalParams) != 3 {
 		t.Fatalf("a refused reference reached the store: %d calls", len(store.withdrawalParams))
+	}
+
+	// round 22b REF-2: the spec's maxLength counts characters, so 128 two-byte letters were refused as 256.
+	for index, reference := range []string{strings.Repeat("é", 255), strings.Repeat("\U0001F4B8", 255)} {
+		key := fmt.Sprintf("reference-characters-%d", index)
+		if code := send(key, `,"external_id":"`+reference+`"`); code != http.StatusAccepted {
+			t.Errorf("a reference of 255 characters (%d bytes) answered %d, want 202", len(reference), code)
+		}
+	}
+	if code := send("reference-characters-256", `,"external_id":"`+strings.Repeat("é", 256)+`"`); code != http.StatusBadRequest {
+		t.Errorf("a reference of 256 characters answered %d, want 400", code)
 	}
 
 	store.err = repositories.ErrWithdrawalExternalIDConflict
