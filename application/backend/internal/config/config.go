@@ -315,7 +315,8 @@ func refuseReferencePlaceholders(environ []string) error {
 	}
 	slices.Sort(held)
 	return fmt.Errorf("mainnet refuses a setting that still holds production.env.reference's %s placeholder: %s; "+
-		"set each to your own value, or empty the settings of a network you do not run, and start the api again "+
+		"set each to your own value, or empty the settings of a network you do not run, and recreate the api with "+
+		"the new environment "+
 		"(docs/runbooks/mainnet-launch-checklist.md, section 3)", referencePlaceholder, strings.Join(held, ", "))
 }
 

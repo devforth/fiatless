@@ -155,7 +155,7 @@ func TestBindTreasuryRefusesToReplaceAStoredBinding(t *testing.T) {
 	_, err := bindAtTheCLI(t, db, derivesFor(bsc, bscTreasury, "BSC_WALLET_MNEMONIC and BSC_WALLET_PASSPHRASE"),
 		bsc, evmTreasury)
 	if err == nil || !strings.Contains(err.Error(), `is already bound to "`+otherSeedsEVM+`"`) ||
-		!strings.Contains(err.Error(), "start the api with the seed and passphrase that derive it") ||
+		!strings.Contains(err.Error(), "recreate the api with the seed and passphrase that derive it") ||
 		errors.Is(err, provisioning.ErrSignerAddressMistyped) {
 		t.Fatalf("bind over another seed's binding = %v", err)
 	}

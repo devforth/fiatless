@@ -1,13 +1,16 @@
 package xrploutbound
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +69,10 @@ func TestAPayoutUnderTheNodesFeeFloorWaitsUnclaimed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("build the worker: %v", err)
 			}
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(previous)
 			ctx := context.Background()
 			for window := 1; window <= 3; window++ {
 				if err := worker.ProcessNext(ctx); err != nil {
@@ -81,6 +88,10 @@ func TestAPayoutUnderTheNodesFeeFloorWaitsUnclaimed(t *testing.T) {
 				len(node.submitted) != 0 {
 				t.Fatalf("under the floor the payout is %s after %v, want queued/0/%s and no submit",
 					got, node.submitted, feeFloorHeldBackCode)
+			}
+			if !strings.Contains(logs.String(), "raise XRPL_OUTBOUND_FEE_DROPS to at least the floor and recreate "+
+				"the api with the new environment") {
+				t.Fatalf("the wait does not name its next step:\n%s", logs.String())
 			}
 
 			// The load falls: the payout goes out on its first attempt.

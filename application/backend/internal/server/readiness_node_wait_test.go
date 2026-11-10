@@ -123,7 +123,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 			t.Fatalf("a skipped sweep lane took the API out of rotation: %d %+v", code, report)
 		}
 		if detail := checkDetail(report, "money_lanes"); !strings.Contains(detail,
-			"sweeping nothing on these networks until you fix each and restart: "+skip) {
+			"sweeping nothing on these networks until you fix each and recreate the api: "+skip) {
 			t.Fatalf("money_lanes did not name the skipped network and why: %q", detail)
 		}
 	})

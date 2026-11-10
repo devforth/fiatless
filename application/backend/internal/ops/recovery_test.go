@@ -630,8 +630,9 @@ func TestRecordingAnOutflowNoTreasuryWalletRowNamesIsRefused(t *testing.T) {
 			BlockchainID: f.network, TxHash: otherHash, Operator: "alice", Reason: "a send by hand"})
 	})
 	refusal := requireRecoveryRefusal(t, err, RecoveryTreasuryUnrecorded)
-	if !strings.Contains(refusal.Message, otherHash) || !strings.Contains(refusal.Message, f.network.String()) {
-		t.Fatalf("the refusal names neither the transaction nor the network: %s", refusal.Message)
+	if !strings.Contains(refusal.Message, otherHash) || !strings.Contains(refusal.Message, f.network.String()) ||
+		!strings.Contains(refusal.Message, "recreate the api with the network configured") {
+		t.Fatalf("the refusal names neither the transaction, the network nor the next step: %s", refusal.Message)
 	}
 	if got := f.scalar(t, `
 		SELECT (SELECT count(*) FROM recovery_outflow_decisions WHERE chain_transaction_id = ?) || '/' ||

@@ -127,7 +127,8 @@ func TestAnUnreadableTronNodeIsNamedByItsSettings(t *testing.T) {
 			err := chain.Provision(context.Background())
 			const named = "the node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS) could not be read: read Tron genesis block: "
 			if err == nil || !strings.HasPrefix(err.Error(), named) || !strings.Contains(err.Error(), scenario.want) ||
-				!strings.Contains(err.Error(), "Tron nile node") || strings.Contains(err.Error(), "node-secret") {
+				!strings.Contains(err.Error(), "Tron nile node") || strings.Contains(err.Error(), "node-secret") ||
+				!strings.Contains(err.Error(), "then recreate the api with the new environment") {
 				t.Fatalf("Provision = %v, want it to start %q, name %q and the network, and quote no user info",
 					err, named, scenario.want)
 			}
@@ -333,7 +334,7 @@ func TestATronSecretMistakeIsNamedAndWritesNoSecondCustodyRoot(t *testing.T) {
 				for _, want := range []string{
 					`main address "` + bound.MainAddress + `" != configured "` + derived.MainAddress + `"`,
 					"TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE",
-					"start with the seed and passphrase that derive the stored one",
+					"recreate the api with the seed and passphrase that derive the stored one",
 					"docs/runbooks/mainnet-launch-checklist.md section 4",
 				} {
 					if err == nil || !strings.Contains(err.Error(), want) {
@@ -390,7 +391,8 @@ func TestTronRefusesANodeOnAnotherNetwork(t *testing.T) {
 	chain, err := provisionTronChain(t, db, node, nil)
 	if !errors.Is(err, tronruntime.ErrNetworkMismatch) || !strings.HasPrefix(err.Error(), "the node at "+
 		"TRON_NODE_ADDRESS is on another network: Tron node serves a different network: node genesis identifies "+
-		tronruntime.ShastaReference+", this runtime serves "+tronruntime.NileReference+"; point TRON_NODE_ADDRESS") {
+		tronruntime.ShastaReference+", this runtime serves "+tronruntime.NileReference+"; point TRON_NODE_ADDRESS") ||
+		!strings.HasSuffix(err.Error(), "node and recreate the api with the new environment") {
 		t.Fatalf("provisioning against another network's node = %v, want %v naming TRON_NODE_ADDRESS",
 			err, tronruntime.ErrNetworkMismatch)
 	}

@@ -87,8 +87,12 @@ func (w *SolanaSweepWorker) Standards() []models.AssetStandard { return solanaSw
 func (w *SolanaSweepWorker) reserve(
 	ctx context.Context, candidate sweepReservationCandidate,
 ) error {
-	if short, err := w.feePayerShort(ctx, candidate); err != nil || short {
+	short, err := w.feePayerShort(ctx, candidate)
+	if err != nil {
 		return err
+	}
+	if short {
+		return errAssetSitsThePassOut
 	}
 	observationID, err := w.observeForStandard(ctx, candidate)
 	if err != nil {

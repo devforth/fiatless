@@ -240,6 +240,9 @@ func (s *Store) ReleaseClaim(
 	if code == "" {
 		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
+	// Detached: a cycle its deadline cut must not leave the claim to wait out its lease.
+	ctx, cancel := RecordContext(ctx)
+	defer cancel()
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		return s.releaseClaim(tx, lease, retryDelay, code, 0)
 	})
@@ -269,6 +272,8 @@ func (s *Store) releaseUnsigned(
 	if code == "" {
 		return fmt.Errorf("%w: a safe error code is required", ErrInvalidStore)
 	}
+	ctx, cancel := RecordContext(ctx)
+	defer cancel()
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		var intents int64
 		if err := tx.Raw(`
@@ -306,6 +311,8 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 	if code == "" || message == "" || len(message) > 500 {
 		return fmt.Errorf("%w: a safe failure code and message are required", ErrInvalidStore)
 	}
+	ctx, cancel := RecordContext(ctx)
+	defer cancel()
 	return s.transaction(ctx, func(tx *gorm.DB) error {
 		var intents int64
 		if err := tx.Raw(`

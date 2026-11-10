@@ -137,7 +137,10 @@ func (w *chainSweepWorker) ReserveNext(ctx context.Context) error {
 	return w.reserveNext(ctx, nil)
 }
 
-// waiting: the tokens this pass leaves out, uncharged (on Tron, every one its probe did not accept).
+// The asset's sweeps wait, uncharged; the pass moves past it and the next asks it again.
+var errAssetSitsThePassOut = errors.New("the asset's sweeps wait this pass")
+
+// waiting: the assets this pass leaves out, uncharged (on Tron, every token its probe did not accept).
 func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
@@ -147,6 +150,10 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 		return err
 	}
 	err = w.lane.reserve(ctx, candidate)
+	if errors.Is(err, errAssetSitsThePassOut) {
+		// Left in the window, a held asset's items crowd out every other one.
+		return w.reserveNext(ctx, append(waiting, candidate.ChainAssetID))
+	}
 	if errors.Is(err, ErrNoReservablePlan) {
 		// The plan said do not sweep, and the item is already durably skipped.
 		return nil

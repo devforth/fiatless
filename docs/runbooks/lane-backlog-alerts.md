@@ -77,8 +77,9 @@ driver's text, read `<a URL, in the api log>`, `<user info, in the api log>`,
 connection failed (its text is in the api log)`: the full text is on the
 `ERROR` line that recorded the refusal (`chain did not compose`, `EVM network
 left out`). `money_lanes` also prints, after `sweeping nothing on these
-networks until you fix each and restart:`, why the EVM sweep lane left out each
-network it names there, withheld the same way, as the lane logged it at `ERROR`
+networks until you fix each and recreate the api:`, why the EVM sweep lane
+left out each network it names there, withheld the same way, as the lane
+logged it at `ERROR`
 (`EVM sweep lane skipped a network`); the check stays `ok`, and the network
 keeps its deposits and payouts, even when every EVM network is skipped. The
 reason for a lane failure is in `task_health.last_error` (query below) and in
@@ -2097,9 +2098,9 @@ Causes, cheapest first:
    `SOLANA_OUTBOUND_FEE_LAMPORTS` (keep `SOLANA_SWEEP_LAMPORTS_PER_SIGNATURE`
    no higher). Token sweeps bring no SOL back, though, and a SOL sweep smaller
    than its fee brings back less than it costs, so their fees lower the
-   treasury until a SOL sweep or SOL you send refills it. The waiting items
-   still take turns of the reserve task, so with many of them the network's
-   other sweeps slow down or wait as well; funding the treasury clears both.
+   treasury until a SOL sweep or SOL you send refills it. An asset whose
+   sweeps wait sits out each pass of the reserve task, which goes on to the
+   network's other sweeps, and is asked again on the next pass.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet, and the chain does not fail it, or finds it below its policy.

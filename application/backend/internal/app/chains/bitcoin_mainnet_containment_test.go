@@ -124,7 +124,8 @@ func TestMainnetBitcoinRefusesAnEmptyHistoryIndex(t *testing.T) {
 			seedBitcoinSignerBinding(t, db, chain)
 
 			err := chain.Provision(context.Background())
-			for _, want := range []string{"BITCOIN_HISTORY_INDEX_URL", "Blockstream", "restart"} {
+			for _, want := range []string{"BITCOIN_HISTORY_INDEX_URL", "Blockstream",
+				"recreate the api with the new environment"} {
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Fatalf("mainnet Bitcoin with no history index = %v, want a refusal naming %q", err, want)
 				}

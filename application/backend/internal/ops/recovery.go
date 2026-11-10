@@ -704,7 +704,7 @@ func RecordRecoveredOutflow(
 		if !raised && len(recorded.Moved) > 0 {
 			return &RecoveryRefusal{Code: RecoveryTreasuryUnrecorded, Message: fmt.Sprintf(
 				"no wallets row at index 0 holds network %s's treasury address, the signer binding's main address, "+
-					"so transaction %s cannot be recorded as its incident, and nothing was: start the api with the "+
+					"so transaction %s cannot be recorded as its incident, and nothing was: recreate the api with the "+
 					"network configured, which records its main wallet, then repeat", request.BlockchainID,
 				transfer.TxHash)}
 		}

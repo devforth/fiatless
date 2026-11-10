@@ -1,6 +1,7 @@
 package tron
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -69,15 +70,19 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 // ParsePassUnreadable reads "<transaction id>@<block hash>" entries, comma-separated.
 func ParsePassUnreadable(value string) (map[string]string, error) {
 	passed := map[string]string{}
+	position := 0
 	for _, entry := range strings.Split(value, ",") {
 		if entry = strings.TrimSpace(entry); entry == "" {
 			continue
 		}
+		position++
 		txID, blockHash, found := strings.Cut(entry, "@")
 		normalizedTx, txErr := chainhash.Transaction(chainhash.Tron, txID)
 		normalizedBlock, blockErr := chainhash.Block(chainhash.Tron, blockHash)
 		if !found || txErr != nil || blockErr != nil {
-			return nil, fmt.Errorf("%q is not <transaction id>@<block hash>", entry)
+			// By position, never quoted: /readyz shows it unauthenticated, and a value pasted by mistake may be a key.
+			return nil, fmt.Errorf("entry %d is not <transaction id>@<block hash> (%v): correct it and recreate the "+
+				"api with the new environment", position, cmp.Or(txErr, blockErr))
 		}
 		passed[normalizedTx] = normalizedBlock
 	}

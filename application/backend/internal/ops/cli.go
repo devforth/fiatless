@@ -348,8 +348,9 @@ the deposit addresses handed out after its point; the chain does not.
 With no command, fiatless runs the server.
 
 Credentials come from API_AUTH_KEYS_JSON and nowhere else; changing or
-withdrawing one means editing that variable and restarting. The API limits no
-request rate of its own: put any limit in front of it.
+withdrawing one means editing that variable and recreating the api with the
+new environment. The API limits no request rate of its own: put any limit in
+front of it.
 `
 
 // Opens a reader of a network's token contracts over its configured node; release closes the connection.

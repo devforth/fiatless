@@ -15,6 +15,11 @@ type BroadcastPolicy int
 // Bounds the outcome record once the cycle's own context is gone.
 const recordTimeout = 5 * time.Second
 
+// A write that must land after a stop or a deadline cut the cycle, as an outcome record or a claim's release does.
+func RecordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+}
+
 const (
 	// No nonce: a retry is a second includable tx, so only the chain's absence proof frees the row (Solana, Tron).
 	HoldInSigning BroadcastPolicy = iota
@@ -43,7 +48,7 @@ func (s *Store) Broadcast(
 	}
 
 	// Detached: a stop or a deadline that cut the send must not leave the attempt open.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	recordCtx, cancel := RecordContext(ctx)
 	defer cancel()
 	err := s.transaction(recordCtx, func(tx *gorm.DB) error {
 		safeCode := ""

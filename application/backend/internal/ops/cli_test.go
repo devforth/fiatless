@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+// A restart keeps the old environment, so a changed credential never reaches the api.
+func TestTheUsageSaysACredentialChangeRecreatesTheAPI(t *testing.T) {
+	if usage := strings.Join(strings.Fields(Usage), " "); !strings.Contains(usage,
+		"editing that variable and recreating the api with the new environment") {
+		t.Fatal("the usage text does not say a credential change needs the api recreated")
+	}
+}
+
 func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 	for _, command := range []string{
 		"clear-halt",

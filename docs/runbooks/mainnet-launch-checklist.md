@@ -362,15 +362,15 @@ setting.
    row is immutable: no command or statement edits or deletes it. At every
    start, the first and every later one, a seed or passphrase that derives
    another treasury leaves the network out, naming the two settings it read
-   and each field that differs, stored against derived: start with the seed
-   and passphrase that derive the stored one. A seed that is not a valid
-   phrase (a misspelled or missing word), or not spelled as section 2 says,
-   is refused before anything is derived, naming its setting: restore the
-   reviewed seed and recreate the `api` with `up -d`. Neither refusal shows a
-   word of the seed. A stored address that fails its own checksum, typed by
-   hand, is refused as mistyped when bound, because no seed derives it:
-   before the deployment takes any deposit, recreate the launch database and
-   bind with the command; never edit the row
+   and each field that differs, stored against derived: recreate the `api`
+   with the seed and passphrase that derive the stored one. A seed that is
+   not a valid phrase (a misspelled or missing word), or not spelled as
+   section 2 says, is refused before anything is derived, naming its
+   setting: restore the reviewed seed and recreate the `api` with `up -d`.
+   Neither refusal shows a word of the seed. A stored address that fails its
+   own checksum, typed by hand, is refused as mistyped when bound, because no
+   seed derives it: before the deployment takes any deposit, recreate the
+   launch database and bind with the command; never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
 3. **Restart** the `api`:
 
@@ -488,9 +488,10 @@ Before you take traffic, all of these must hold:
 - Its `money_lanes` check begins `enabled: EVM (Ethereum/BSC), Tron` and
   names no network after `sweeping nothing on these networks`: a network whose
   sweep lane could not start is named there with why, while the check stays
-  `ok`; fix each and restart, recreating the `api` with `up -d api` where the
-  fix changed a setting. A first start that composed nothing also answers
-  `ready`, saying `no chain is enabled` there: that is not acceptance.
+  `ok`; fix each and recreate the `api`, with `up -d api` where the fix
+  changed a setting and `up -d --force-recreate api` where it did not. A
+  first start that composed nothing also answers `ready`, saying `no chain
+  is enabled` there: that is not acceptance.
 - `GET /api/v1/networks` lists Tron, Ethereum and Binance Smart Chain, each
   `MAINNET` and each with the `required_confirmation_count` section 3
   approved.

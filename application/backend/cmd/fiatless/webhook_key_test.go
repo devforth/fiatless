@@ -36,5 +36,8 @@ func TestATestnetProcessSaysAtStartupWhetherItDeliversWebhooks(t *testing.T) {
 		if strings.Contains(output, off) != run.want {
 			t.Fatalf("%s: startup says webhooks are off = %t, want %t:\n%s", name, !run.want, run.want, output)
 		}
+		if run.want && !strings.Contains(output, "the api is recreated with the new environment") {
+			t.Fatalf("%s: the warning does not say the api must be recreated:\n%s", name, output)
+		}
 	}
 }

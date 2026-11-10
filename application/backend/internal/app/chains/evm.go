@@ -923,7 +923,8 @@ func (c *evmChain) testnetConfirmations() (int64, error) {
 	}
 	if depth < 1 || depth > maxConfirmationCount {
 		return 0, fmt.Errorf("EVM_CANONICAL_CONFIRMATIONS=%s is outside 1..%d: write the block count testnet seeds "+
-			"each EVM network's policy at (12 unless set) and restart", c.cfg.CanonicalConfirmations, maxConfirmationCount)
+			"each EVM network's policy at (12 unless set) and recreate the api with the new environment",
+			c.cfg.CanonicalConfirmations, maxConfirmationCount)
 	}
 	return depth, nil
 }
@@ -941,7 +942,8 @@ func (c *evmChain) approvedConfirmations(chainID int64) (string, int64, error) {
 	if written == "" {
 		return setting, 0, fmt.Errorf(
 			"mainnet seeds %s's immutable confirmation policy only at a depth an operator approved: set %s to "+
-				"the block count to require, at least %d (%s), and restart; see docs/runbooks/mainnet-launch-checklist.md",
+				"the block count to require, at least %d (%s), and recreate the api with the new environment; see "+
+				"docs/runbooks/mainnet-launch-checklist.md",
 			name, setting, floor, finality)
 	}
 	approved, err := decimalSetting(setting, written)
@@ -950,11 +952,12 @@ func (c *evmChain) approvedConfirmations(chainID int64) (string, int64, error) {
 	}
 	if approved < floor {
 		return setting, 0, fmt.Errorf("%s=%s is below %d: %s, so mainnet may not call a shallower block confirmed; "+
-			"approve at least %d and restart", setting, written, floor, finality, floor)
+			"approve at least %d and recreate the api with the new environment", setting, written, floor, finality, floor)
 	}
 	if approved > maxConfirmationCount {
 		return setting, 0, fmt.Errorf("%s=%s is above %d, the most the console accepts for a confirmation count: "+
-			"approve a block count from %d to %d and restart", setting, written, maxConfirmationCount, floor,
+			"approve a block count from %d to %d and recreate the api with the new environment", setting, written,
+			maxConfirmationCount, floor,
 			maxConfirmationCount)
 	}
 	return setting, approved, nil
@@ -967,7 +970,8 @@ var plainDecimal = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
 func decimalSetting(setting, written string) (int64, error) {
 	if !plainDecimal.MatchString(written) {
 		return 0, fmt.Errorf("%s=%q is not a plain decimal number: write the block count in decimal digits, "+
-			"with no leading zero, plus sign, prefix or space, and restart", setting, written)
+			"with no leading zero, plus sign, prefix or space, and recreate the api with the new environment",
+			setting, written)
 	}
 	value, _ := strconv.ParseInt(written, 10, 64)
 	return value, nil
@@ -1127,7 +1131,7 @@ func selectCanonicalTerminalVerifier(
 	case "":
 		return nil, errors.New("EVM_CANONICAL_TERMINAL_VERIFIER is empty: a wallet's history is marked complete only " +
 			"by a verifier an operator chose; set EVM_CANONICAL_TERMINAL_VERIFIER=node_state, as " +
-			"production.env.reference does, and restart")
+			"production.env.reference does, and recreate the api with the new environment")
 	case historyevm.TerminalVerifierNodeState:
 		// Reads the wallet's own state from this network's node, so it certifies on mainnet too.
 		return historyevm.NewNodeStateVerifier(db, node)
@@ -1144,7 +1148,8 @@ func selectCanonicalTerminalVerifier(
 		return historyevm.NewProviderBoundaryBlockVerifier(client)
 	default:
 		return nil, fmt.Errorf("EVM_CANONICAL_TERMINAL_VERIFIER=%q is no verifier: set "+
-			"EVM_CANONICAL_TERMINAL_VERIFIER=node_state, or provider_boundary_block off mainnet, and restart", kind)
+			"EVM_CANONICAL_TERMINAL_VERIFIER=node_state, or provider_boundary_block off mainnet, and recreate the api "+
+			"with the new environment", kind)
 	}
 }
 
@@ -1219,7 +1224,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	if err != nil {
 		// The restricted client never formats the URL, so the cause is safe to name.
 		return fmt.Errorf("the node at %s failed its chain id check: %w; point %s at a reachable node of chain %d "+
-			"and restart", spec.nodeSetting, err, spec.nodeSetting, spec.chainID)
+			"and recreate the api with the new environment", spec.nodeSetting, err, spec.nodeSetting, spec.chainID)
 	}
 	client := ethereum.NewEthereum(rpcClient, spec.chainID)
 
@@ -1238,7 +1243,8 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		if bound != "" {
 			reviewed = fmt.Sprintf("the reviewed seed, whose index-0 address is the bound treasury %q,", bound)
 		}
-		return fmt.Errorf("derive %s main wallet: %w: %s is not a valid seed phrase; restore %s and restart; "+
+		return fmt.Errorf("derive %s main wallet: %w: %s is not a valid seed phrase; restore %s and recreate the api "+
+			"with the new environment; "+
 			"see docs/runbooks/mainnet-launch-checklist.md section 2", spec.name, err, spec.seed.setting, reviewed)
 	}
 	if err := admitBuiltinEVMSignerBinding(
@@ -1274,7 +1280,7 @@ func evmNodeTransportGate(mode config.Mode, setting, raw string) error {
 	}
 	return fmt.Errorf("mainnet %s must be an https:// URL: plain http is allowed only to a literal loopback or "+
 		"private address, since over a public network it would carry the provider key in the clear and let any "+
-		"hop alter what is credited; set the node's https:// URL and restart", setting)
+		"hop alter what is credited; set the node's https:// URL and recreate the api with the new environment", setting)
 }
 
 func (c *evmChain) ethNetwork() models.EthereumNetwork {

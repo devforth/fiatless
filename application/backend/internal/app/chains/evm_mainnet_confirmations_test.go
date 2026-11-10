@@ -101,7 +101,8 @@ func TestMainnetSeedsABuiltinEVMNetworkAtItsApprovedDepth(t *testing.T) {
 				want, refused := scenario.refused[networkID]
 				failure := leftOutFailure(chain, networkID)
 				switch {
-				case refused && (failure == nil || !strings.Contains(failure.Error(), want)):
+				case refused && (failure == nil || !strings.Contains(failure.Error(), want) ||
+					!strings.Contains(failure.Error(), "recreate the api with the new environment")):
 					t.Fatalf("network %s left out with %v, want a refusal saying %q", networkID, failure, want)
 				case refused:
 					if depth, seeded := storedConfirmationDepth(t, owner, networkID); seeded {
@@ -192,10 +193,13 @@ func TestAChangedApprovalIsNamedWhileTheStoredPolicyGoverns(t *testing.T) {
 
 	// The runbook's rotation to finalized_tag: no count to differ from.
 	rotated := chainprovisioning.ConfirmationPolicyID(ethereum, 2)
+	// One clock read: two are taken in column order, activated_at first, and its CHECK refuses one a tick earlier.
 	if err := owner.Exec(`
+		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, target_phase,
 		       created_by, change_reason, activated_at, created_at)
-		VALUES (?, ?, 2, 'finalized_tag', 'finalized', 'test', 'reviewed rotation', clock_timestamp(), clock_timestamp())`,
+		SELECT ?, ?, 2, 'finalized_tag', 'finalized', 'test', 'reviewed rotation', db_time.now, db_time.now
+		  FROM db_time`,
 		rotated, ethereum).Error; err != nil {
 		t.Fatalf("write the finalized_tag policy: %v", err)
 	}
@@ -249,7 +253,8 @@ func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
 			switch {
 			case refused == "" && (err != nil || strconv.FormatInt(depth, 10) != written):
 				t.Fatalf("Provision = %v with policy %d (seeded %v), want Sepolia at %s", err, depth, seeded, written)
-			case refused != "" && (err == nil || !strings.Contains(err.Error(), refused) || seeded):
+			case refused != "" && (err == nil || !strings.Contains(err.Error(), refused) || seeded ||
+				!strings.Contains(err.Error(), "recreate the api with the new environment")):
 				t.Fatalf("Provision = %v with policy %d (seeded %v), want a refusal saying %q and nothing seeded",
 					err, depth, seeded, refused)
 			}

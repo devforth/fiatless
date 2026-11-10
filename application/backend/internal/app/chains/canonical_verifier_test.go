@@ -200,7 +200,8 @@ func TestATerminalVerifierLeftEmptyIsNamedBeforeAnyIndexerKey(t *testing.T) {
 		}
 		failures := chain.NetworkFailures()
 		if len(failures) != 1 || !strings.Contains(failures[0].Error(), want) ||
-			!strings.Contains(failures[0].Error(), "set EVM_CANONICAL_TERMINAL_VERIFIER=node_state") {
+			!strings.Contains(failures[0].Error(), "set EVM_CANONICAL_TERMINAL_VERIFIER=node_state") ||
+			!strings.Contains(failures[0].Error(), "recreate the api with the new environment") {
 			t.Fatalf("verifier %q left the network out for %v, want %q and the next step", verifier, failures, want)
 		}
 	}

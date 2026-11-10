@@ -109,7 +109,8 @@ func (w *Worker) waitOutFeeFloor(ctx context.Context, floor uint64) error {
 		applog.L().Warn("the XRPL node's fee floor is above XRPL_OUTBOUND_FEE_DROPS: payouts wait, unclaimed and "+
 			"uncharged", "network_ids", w.config.NetworkIDs, "fee_drops", w.config.FeeDrops, "floor_drops", floor,
 			"next_step", "they go out once the network's load falls; to send meanwhile, raise XRPL_OUTBOUND_FEE_DROPS "+
-				"to at least the floor and restart (WithdrawalsNotLeavingTheQueue in docs/runbooks/lane-backlog-alerts.md)")
+				"to at least the floor and recreate the api with the new environment (WithdrawalsNotLeavingTheQueue in "+
+				"docs/runbooks/lane-backlog-alerts.md)")
 	}
 	return nil
 }

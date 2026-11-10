@@ -38,7 +38,8 @@ func TestReadinessNamesANetworkTheDatabaseScannedThatNothingHereWatches(t *testi
 		router, scheduler := readinessFixture(t, runtimeDB)
 
 		want := fmt.Sprintf("failed: %sRestored one TESTNET (%s), Restored two TESTNET (%s); configure each and "+
-			"restart, or retire it -- see docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs",
+			"recreate the api with the new environment, or retire it -- see "+
+			"docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs",
 			unwatchedSentence, first, second)
 		detail := requireOnlyChainsFailed(t, router)
 		if detail != want {

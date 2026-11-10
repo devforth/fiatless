@@ -131,8 +131,9 @@ func TestMainnetRefusesASettingThatStillHoldsTheReferencePlaceholder(t *testing.
 	t.Setenv("MODE", string(ModeMainnet))
 	_, err := LoadConfig()
 	if err == nil || !strings.Contains(err.Error(), "BSC_NODE_URL, TRONSCAN_BASE_URL") ||
-		!strings.Contains(err.Error(), "REPLACE-WITH-OPERATOR") || strings.Contains(err.Error(), "path-secret") {
-		t.Fatalf("mainnet with two placeholders: %v, want both settings named and no value", err)
+		!strings.Contains(err.Error(), "REPLACE-WITH-OPERATOR") || strings.Contains(err.Error(), "path-secret") ||
+		!strings.Contains(err.Error(), "recreate the api with the new environment") {
+		t.Fatalf("mainnet with two placeholders: %v, want both settings named, no value and the recreate step", err)
 	}
 	t.Setenv("TRONSCAN_BASE_URL", "https://apilist.tronscanapi.com")
 	t.Setenv("BSC_NODE_URL", "")

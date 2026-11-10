@@ -265,7 +265,7 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 	}{
 		"another passphrase": {app.LeakCheckSeed, app.LeakCheckPassphrase + "-typo", map[uuid.UUID]string{
 			ethereum:    "differs from configured custody identity",
-			tronNetwork: "start with the seed and passphrase that derive the stored one",
+			tronNetwork: "recreate the api with the seed and passphrase that derive the stored one",
 		}, true},
 		"a misspelled word": {mistyped, app.LeakCheckPassphrase, map[uuid.UUID]string{
 			ethereum: "ETHEREUM_WALLET_MNEMONIC" + seedRule, tronNetwork: "TRON_WALLET_MNEMONIC" + seedRule,

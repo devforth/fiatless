@@ -76,7 +76,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if !cfg.Webhooks.Enabled() {
 		applog.L().Warn("webhook delivery is off: WEBHOOK_SIGNING_KEY is empty, so no webhook is sent and " +
 			"registering an endpoint answers 503 webhooks_unavailable; events wait in outbox_events until " +
-			"the key is set and the process restarts")
+			"the key is set and the api is recreated with the new environment")
 	}
 
 	database, err := db.Connect(ctx, cfg.Database.ConnectionString())

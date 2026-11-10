@@ -61,7 +61,7 @@ func TestATronscanOfAnotherNetworkLeavesTronHistoryOutByName(t *testing.T) {
 			}
 			if !strings.Contains(gaps, "Tronscan at TRONSCAN_BASE_URL serves another network") ||
 				!strings.Contains(gaps, "ends 2b6653dc") || !strings.Contains(gaps, "ends cd8690dc") ||
-				!strings.Contains(gaps, "restart") {
+				!strings.Contains(gaps, "recreate the api with the new environment") {
 				t.Fatalf("/readyz names %q, want the setting, both genesis blocks and the next step", gaps)
 			}
 			for _, secret := range []string{"127.0.0.1", "path-secret", "key-secret"} {

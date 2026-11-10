@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/outbound"
 	"fiatless/internal/sqlfrag"
 )
 
@@ -528,6 +529,9 @@ func (s *Store) ReleaseSweepClaim(
 	if release == SweepWaited {
 		attempts = "GREATEST(attempt_count - 1, 0)"
 	}
+	// Detached: a cycle its deadline cut must not leave the run to wait out its lease.
+	ctx, cancel := outbound.RecordContext(ctx)
+	defer cancel()
 	result := s.db.WithContext(ctx).Exec(`
 		UPDATE bitcoin_sweep_runs
 		   SET status = 'queued',

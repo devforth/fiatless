@@ -469,7 +469,8 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		}
 	}
 	if len(skipped) > 0 {
-		detail += "; sweeping nothing on these networks until you fix each and restart: " + strings.Join(skipped, "; ")
+		detail += "; sweeping nothing on these networks until you fix each and recreate the api: " +
+			strings.Join(skipped, "; ")
 	}
 	return readinessCheckResult{Name: "money_lanes", Status: checkOK, Detail: detail}
 }
@@ -506,7 +507,8 @@ func (p *readinessProbe) checkChains(ctx context.Context) readinessCheckResult {
 	}
 	if len(unwatched) > 0 {
 		parts = append(parts, "scanned before but not run here, so their deposits are not being watched -- "+
-			strings.Join(unwatched, ", ")+"; configure each and restart, or retire it -- see "+
+			strings.Join(unwatched, ", ")+"; configure each and recreate the api with the new environment, or retire "+
+			"it -- see "+
 			"docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs")
 	}
 	if len(gaps) > 0 {

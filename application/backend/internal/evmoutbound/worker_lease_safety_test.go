@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,6 +55,7 @@ func TestWorkerDoesNotSendAfterPostPrepareLeaseLossAndRoutesEvidence(t *testing.
 		holdDuration: leaseDuration + 200*time.Millisecond,
 		done:         make(chan error, 1),
 	}
+	renewAfterTheQueuedLock(t, fixture.db, func() chan struct{} { return locker.locked })
 	worker, err := NewWorkerWithConfig(fixture.store, WorkerConfig{
 		Owner: "post-prepare-lease-worker", LeaseDuration: leaseDuration,
 		ObservationTimeout: 250 * time.Millisecond,
@@ -124,6 +126,7 @@ func TestWorkerDoesNotSendAfterScannerFenceQueuesDuringPreparation(t *testing.T)
 		db:                fixture.db, blockchainID: fixture.blockchainID,
 		done: make(chan error, 1),
 	}
+	renewAfterTheQueuedLock(t, fixture.db, func() chan struct{} { return fencer.locked })
 	worker := nativeWorker(t, fixture, node)
 	network := worker.networks[fixture.blockchainID]
 	network.Signer = fencer
@@ -209,6 +212,8 @@ type queuedLeaseLockerSigner struct {
 	withdrawalID uuid.UUID
 	holdDuration time.Duration
 	done         chan error
+	// Set while signing; closed once the locker holds the row.
+	locked chan struct{}
 }
 
 type queuedCheckpointFencerSigner struct {
@@ -218,6 +223,21 @@ type queuedCheckpointFencerSigner struct {
 	done         chan error
 	// Another write that queues behind the preparation instead of the checkpoint fence.
 	write func(*gorm.DB) error
+	// Set while signing; closed once the fence or the write holds its row.
+	locked chan struct{}
+}
+
+// Once the preparation commits, the worker's next statement, its renewal, can overtake the session queued behind
+// it; it waits until that session holds its lock, as each scenario means.
+func renewAfterTheQueuedLock(t *testing.T, db *gorm.DB, locked func() chan struct{}) {
+	t.Helper()
+	if err := db.Callback().Row().Before("gorm:row").Register("test:renew-after-the-queued-lock", func(tx *gorm.DB) {
+		if held := locked(); held != nil && strings.Contains(tx.Statement.SQL.String(), "SET lease_expires_at = GREATEST(") {
+			<-held
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (signer *queuedCheckpointFencerSigner) SignTransaction(
@@ -229,7 +249,11 @@ func (signer *queuedCheckpointFencerSigner) SignTransaction(
 		return nil, err
 	}
 	backendPID := make(chan int, 1)
+	locked := make(chan struct{})
+	signer.locked = locked
+	held := sync.OnceFunc(func() { close(locked) })
 	go func() {
+		defer held()
 		signer.done <- signer.db.Transaction(func(fencer *gorm.DB) error {
 			var pid int
 			if err := fencer.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil {
@@ -237,13 +261,16 @@ func (signer *queuedCheckpointFencerSigner) SignTransaction(
 			}
 			backendPID <- pid
 			if signer.write != nil {
-				return signer.write(fencer)
+				err := signer.write(fencer)
+				held()
+				return err
 			}
 			// As the scanner fences: the row locked FOR UPDATE, then marked.
 			if err := fencer.Exec(`SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ? FOR UPDATE`,
 				signer.blockchainID, "live:evm:canonical:v1").Error; err != nil {
 				return err
 			}
+			held()
 			result := fencer.Model(&models.ChainSyncCheckpoint{}).
 				Where("blockchain_id = ? AND stream = ?", signer.blockchainID, "live:evm:canonical:v1").
 				Updates(map[string]any{
@@ -288,7 +315,11 @@ func (signer *queuedLeaseLockerSigner) SignTransaction(
 		return nil, err
 	}
 	backendPID := make(chan int, 1)
+	locked := make(chan struct{})
+	signer.locked = locked
+	held := sync.OnceFunc(func() { close(locked) })
 	go func() {
+		defer held()
 		signer.done <- signer.db.Transaction(func(locker *gorm.DB) error {
 			var pid int
 			if err := locker.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil {
@@ -300,6 +331,7 @@ func (signer *queuedLeaseLockerSigner) SignTransaction(
 			`, signer.withdrawalID).Error; err != nil {
 				return err
 			}
+			held()
 			if err := locker.Exec("SELECT pg_sleep(?)", signer.holdDuration.Seconds()).Error; err != nil {
 				return err
 			}

@@ -50,7 +50,8 @@ func TestTronKeyHeaderMustBeOneAGRPCCallCarries(t *testing.T) {
 	} {
 		err := tronKeyHeaderGate(refused)
 		if err == nil || !strings.HasPrefix(err.Error(), "TRON_API_KEY_HEADER is not a header name") ||
-			!strings.Contains(err.Error(), "restart") || strings.Contains(err.Error(), "9f2c") {
+			!strings.Contains(err.Error(), "recreate the api with the new environment") ||
+			strings.Contains(err.Error(), "9f2c") {
 			t.Fatalf("TRON_API_KEY_HEADER=%q gave %v, want a refusal naming the setting and the next step only", refused, err)
 		}
 	}
@@ -140,7 +141,8 @@ func TestMainnetTronscanMustBeHTTPSUnlessLocal(t *testing.T) {
 		"apilist.tronscanapi.com", "ftp://127.0.0.1/", "https://",
 	} {
 		err := tronscanTransportGate(config.ModeMainnet, refused)
-		if err == nil || !strings.Contains(err.Error(), "mainnet TRONSCAN_BASE_URL must be an https:// URL") {
+		if err == nil || !strings.Contains(err.Error(), "mainnet TRONSCAN_BASE_URL must be an https:// URL") ||
+			!strings.Contains(err.Error(), "recreate the api with the new environment") {
 			t.Fatalf("mainnet TRONSCAN_BASE_URL=%s gave %v, want a refusal naming the setting", refused, err)
 		}
 	}
@@ -271,6 +273,10 @@ func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), scenario.refused) {
 				t.Fatalf("Provision = %v, want a refusal saying %q", err, scenario.refused)
+			}
+			if strings.Contains(scenario.refused, " is outside ") &&
+				!strings.Contains(err.Error(), "recreate the api with the new environment") {
+				t.Fatalf("Provision = %v, want the depth refusal to say to recreate the api", err)
 			}
 			if seeded {
 				t.Fatalf("refused, yet the policy was seeded at %d", depth)

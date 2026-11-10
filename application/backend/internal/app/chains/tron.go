@@ -177,7 +177,8 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	// The shared runtime's own bounds, refused here by name.
 	if required < 1 || required > tronMaxConfirmations {
 		return fmt.Errorf("TRON_CANONICAL_CONFIRMATIONS=%s is outside 1..%d, the depths the canonical Tron runtime "+
-			"accepts: write the block count to require (25 unless set) and restart", c.cfg.CanonicalConfirmations,
+			"accepts: write the block count to require (25 unless set) and recreate the api with the new environment",
+			c.cfg.CanonicalConfirmations,
 			tronMaxConfirmations)
 	}
 	if err := requireApprovedTronConfirmations(c.cfg.Mode, required, c.cfg.CanonicalConfirmationsApproved); err != nil {
@@ -215,18 +216,19 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err := bundle.Provision(ctx); err != nil {
 		if errors.Is(err, provisioning.ErrSignerBindingMismatch) {
 			return fmt.Errorf("provision canonical Tron runtime from TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE: "+
-				"%w; start with the seed and passphrase that derive the stored one; see "+
+				"%w; recreate the api with the seed and passphrase that derive the stored one; see "+
 				"docs/runbooks/mainnet-launch-checklist.md section 4", err)
 		}
 		if errors.Is(err, tronruntime.ErrNetworkMismatch) {
 			return fmt.Errorf("the node at TRON_NODE_ADDRESS is on another network: %w; point TRON_NODE_ADDRESS at "+
-				"a Tron %s node and restart", err, strings.ToLower(string(c.network())))
+				"a Tron %s node and recreate the api with the new environment", err, strings.ToLower(string(c.network())))
 		}
 		// Every gRPC error here is that node's, its genesis read first.
 		if _, fromNode := status.FromError(err); fromNode {
 			return fmt.Errorf("the node at TRON_NODE_ADDRESS (TLS per TRON_NODE_TLS) could not be read: %w; check that "+
 				"TRON_NODE_ADDRESS reaches a Tron %s node and that TRON_NODE_TLS, now %t, matches whether it speaks TLS, "+
-				"then restart", withoutUserInfo(err, c.nodeAddress()), strings.ToLower(string(c.network())), c.nodeTLS())
+				"then recreate the api with the new environment", withoutUserInfo(err, c.nodeAddress()),
+				strings.ToLower(string(c.network())), c.nodeTLS())
 		}
 		return fmt.Errorf("provision canonical Tron runtime: %w", err)
 	}
@@ -590,7 +592,8 @@ func (c *tronChain) tronscanNetworkGap(ctx context.Context, client *tronscan.Cli
 	}
 	return fmt.Sprintf("Tron wallet history is not composed: Tronscan at TRONSCAN_BASE_URL serves another network "+
 		"(its genesis block ends %s, this %s network's ends %s), so no Tron deposit wallet's history completes and "+
-		"none is swept; set TRONSCAN_BASE_URL to this network's Tronscan API and restart",
+		"none is swept; set TRONSCAN_BASE_URL to this network's Tronscan API and recreate the api with the new "+
+		"environment",
 		hash[56:], strings.ToLower(string(c.network())), want)
 }
 
@@ -777,7 +780,8 @@ func tronKeyHeaderGate(header string) error {
 	}
 	return errors.New("TRON_API_KEY_HEADER is not a header name a gRPC call can carry: use only letters, digits, " +
 		"'-', '_' and '.', and no grpc- prefix, -bin suffix, content-type, user-agent or te; set the header your Tron " +
-		"node provider reads its key from (TRON-PRO-API-KEY for TronGrid, the default) and restart")
+		"node provider reads its key from (TRON-PRO-API-KEY for TronGrid, the default) and recreate the api with the " +
+		"new environment")
 }
 
 // The EVM node rule: Tronscan receives TRONSCAN_API_KEY with every request. Names the setting, never the URL.
@@ -789,7 +793,7 @@ func tronscanTransportGate(mode config.Mode, raw string) error {
 	}
 	return errors.New("mainnet TRONSCAN_BASE_URL must be an https:// URL: plain http is allowed only to a literal " +
 		"loopback or private address, since over a public network it would carry TRONSCAN_API_KEY in the clear and " +
-		"let any hop hide a wallet's history; set Tronscan's https:// URL and restart")
+		"let any hop hide a wallet's history; set Tronscan's https:// URL and recreate the api with the new environment")
 }
 
 // A gRPC error quotes its target, user info included; an address without any keeps the error chain.

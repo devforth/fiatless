@@ -118,8 +118,9 @@ func TestMainnetRefusesAPlaintextBuiltinEVMNodeOnAPublicHost(t *testing.T) {
 		network.configure(chain)
 		err := network.add(chain, Deps{Context: context.Background(), DynamicEVMAdmissionTimeout: time.Second})
 		want := "mainnet " + network.setting + " must be an https:// URL"
-		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "path-secret") {
-			t.Fatalf("the server's start: %v, want %q", err, want)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "path-secret") ||
+			!strings.Contains(err.Error(), "recreate the api with the new environment") {
+			t.Fatalf("the server's start: %v, want %q and the recreate step", err, want)
 		}
 
 		t.Setenv(network.setting, public)
@@ -165,7 +166,7 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 			},
 			refusal: "network eip155:11155111: the node at ETHEREUM_NODE_URL failed its chain id check: EVM RPC " +
 				"chain ID 1 differs from configured 11155111; point ETHEREUM_NODE_URL at a reachable node of chain " +
-				"11155111 and restart",
+				"11155111 and recreate the api with the new environment",
 		},
 		{
 			name: "bsc", blockchainID: constants.GetBSCBlockchainID(models.BSCTestnet),
@@ -175,7 +176,8 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 				chain.cfg.BSCRPS = 1
 			},
 			refusal: "network eip155:97: the node at BSC_NODE_URL failed its chain id check: EVM RPC chain ID 1 " +
-				"differs from configured 97; point BSC_NODE_URL at a reachable node of chain 97 and restart",
+				"differs from configured 97; point BSC_NODE_URL at a reachable node of chain 97 and recreate the api " +
+				"with the new environment",
 		},
 	}
 	for _, test := range tests {
@@ -461,7 +463,8 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 		"another passphrase": {mainnetTestMnemonic, "another-passphrase", []string{
 			`main address "` + bound + `" != derived "` + derived + `"`,
 			"from ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE",
-			"start with the seed and passphrase that derive it", "docs/runbooks/mainnet-launch-checklist.md section 4",
+			"recreate the api with the seed and passphrase that derive it",
+			"docs/runbooks/mainnet-launch-checklist.md section 4",
 		}},
 		"a misspelled word": {misspelled, reviewed, []string{
 			"ETHEREUM_WALLET_MNEMONIC is not a BIP39 seed phrase", "check the value in your secret manager",
@@ -687,7 +690,7 @@ func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.
 	for _, want := range []string{
 		`derived under main address "0x9999999999999999999999999999999999999999"`,
 		`signer profile "evm-hot-b" derives "0x4444444444444444444444444444444444444444"`,
-		"start with the seed and passphrase that derive the stored one",
+		"recreate the api with the seed and passphrase that derive the stored one",
 		"docs/runbooks/mainnet-launch-checklist.md section 4",
 	} {
 		if !strings.Contains(err.Error(), want) {

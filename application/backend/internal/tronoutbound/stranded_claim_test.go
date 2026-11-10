@@ -110,8 +110,9 @@ func (n stoppingNode) NowBlock(ctx context.Context) (*api.BlockExtention, error)
 	return nil, ctx.Err()
 }
 
-// A graceful stop cancels the claim's release with the cycle, so the claim outlives the process.
-func TestAClaimCutByAGracefulStopIsRequeuedAfterTheRestart(t *testing.T) {
+// A graceful stop does not cancel the claim's release with the cycle: the claim waits out no lease, and its attempt
+// is refunded.
+func TestAClaimCutByAGracefulStopIsDeferredAtOnce(t *testing.T) {
 	f := newAdoptionFixture(t)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -129,20 +130,16 @@ func TestAClaimCutByAGracefulStopIsRequeuedAfterTheRestart(t *testing.T) {
 		t.Fatalf("the stopped cycle = %v, want it cancelled", err)
 	}
 	if got, want := f.text(t, withdrawalState, f.withdrawalID),
-		"signing tron-worker-being-stopped - attempts=1 fence=1 lease=held not-ready"; got != want {
+		"queued - reference_block_unavailable attempts=0 fence=1 lease=none ready"; got != want {
 		t.Fatalf("a claim cut by the stop = %q, want %q", got, want)
 	}
-	f.waitForClock(t, f.leaseExpiry(t, f.withdrawalID))
 	node := &treasuryNode{trx: plentySun, tokens: plentySun}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		if err := worker.RecoverExpired(context.Background()); err != nil {
-			t.Fatalf("recover after the restart: %v", err)
-		}
 		f.cycle(t, worker, 1)
 	})
 	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast/2" || node.sent != 1 {
-		t.Fatalf("the payout after the restart is %s after %d sends, want broadcast/2 after 1", got, node.sent)
+		f.withdrawalID); got != "broadcast/1" || node.sent != 1 {
+		t.Fatalf("the payout after the restart is %s after %d sends, want broadcast/1 after 1", got, node.sent)
 	}
 }
 

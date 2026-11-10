@@ -51,8 +51,8 @@ const (
 	mistypedTronTreasury = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjV7"
 )
 
-// No seed derives an address that fails its own checksum, so the drift text's "start with the seed that derives
-// the stored one" would send the operator after a seed that does not exist.
+// No seed derives an address that fails its own checksum, so the drift text's "recreate the api with the seed that
+// derives the stored one" would send the operator after a seed that does not exist.
 func TestAStoredTronTreasuryThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	now := time.Now().UTC()

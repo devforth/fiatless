@@ -234,7 +234,7 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 	if c.cfg.Mode == config.ModeMainnet && strings.TrimSpace(c.cfg.HistoryIndexURL) == "" {
 		return errors.New("mainnet Bitcoin requires BITCOIN_HISTORY_INDEX_URL: left empty, wallet history would ask " +
 			"Blockstream's public Esplora about every deposit address this install owns. Set it to an " +
-			"Esplora-compatible endpoint you run over your own node, then restart")
+			"Esplora-compatible endpoint you run over your own node, then recreate the api with the new environment")
 	}
 	node, err := bitcoinsync.NewNodeClient(bitcoinsync.NodeConfig{
 		Endpoint: c.cfg.NodeUrl,

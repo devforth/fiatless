@@ -243,8 +243,8 @@ func admitDynamicSignerBindings(
 						return provisioning.MistypedBinding(item.runtime.blockchainID, err)
 					}
 					return fmt.Errorf("EVM blockchain %s signer binding differs from configured custody identity (%s): "+
-						"the stored binding is where this network's funds are and is never edited, so start with the "+
-						"seed and passphrase that derive it; see docs/runbooks/mainnet-launch-checklist.md section 4 "+
+						"the stored binding is where this network's funds are and is never edited, so recreate the api "+
+						"with the seed and passphrase that derive it; see docs/runbooks/mainnet-launch-checklist.md section 4 "+
 						"(a dynamic network: canonical-evm-runtime-provisioning.md section 2A)",
 						item.runtime.blockchainID, strings.Join(drift, "; "))
 				}
@@ -318,8 +318,8 @@ func validateWalletNamespace(tx *gorm.DB, item preparedDynamicEVM) error {
 	}
 	if len(metas) > 1 || (len(metas) == 1 && metas[0].MainWallet != mainAddress) {
 		return fmt.Errorf("EVM blockchain %s has a conflicting wallet custody namespace: its wallets were derived "+
-			"under main address %q, and signer profile %q derives %q; start with the seed and passphrase that derive "+
-			"the stored one; see docs/runbooks/mainnet-launch-checklist.md section 4 (a dynamic network: "+
+			"under main address %q, and signer profile %q derives %q; recreate the api with the seed and passphrase "+
+			"that derive the stored one; see docs/runbooks/mainnet-launch-checklist.md section 4 (a dynamic network: "+
 			"canonical-evm-runtime-provisioning.md section 2A)",
 			blockchainID, metas[0].MainWallet, item.runtime.signer.id, mainAddress)
 	}

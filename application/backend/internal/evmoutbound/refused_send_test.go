@@ -315,6 +315,7 @@ func TestAFirstSendRefusedForAFreezeNamesIt(t *testing.T) {
 				WHERE blockchain_id = ? AND chain_asset_id = ?`, fixture.blockchainID, fixture.nativeAssetID).Error
 		},
 	}
+	renewAfterTheQueuedLock(t, fixture.db, func() chan struct{} { return freezer.locked })
 	worker := nativeWorker(t, fixture, node)
 	network := worker.networks[fixture.blockchainID]
 	network.Signer = freezer

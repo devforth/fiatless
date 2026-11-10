@@ -13,10 +13,39 @@ import (
 
 	"fiatless/internal/app"
 	"fiatless/internal/app/chains"
+	chainsolana "fiatless/internal/chainsync/solana"
+	chaintron "fiatless/internal/chainsync/tron"
 	"fiatless/internal/repositories"
 	"fiatless/internal/routes"
 	"fiatless/internal/testutil"
 )
+
+// A refused pass entry is named by its position: quoted, the user-info rule read its transaction id as user info, and
+// a key pasted there by mistake reached this unauthenticated body.
+func TestReadinessNamesARefusedPassEntryByItsPositionAndQuotesNone(t *testing.T) {
+	const (
+		tx   = "9c78f385a8e3d6e80624089a3e57851f3db6fde3b587e810a4e7842a0f70a140"
+		hash = "0000000004515fa042ddbc45e4a8ab7950cd7f34f9f36010db9acd50135121bb"
+		key  = "5f1e0a9c3b7d2e4f6a8c0b1d3e5f7a9c2b4d6e8f0a1c3e5b7d9f1a3c5e7b9d0f"
+	)
+	_, tronErr := chaintron.ParsePassUnreadable(tx + "@" + hash + ", " + tx + "@" + hash[:62])
+	_, solanaErr := chainsolana.ParsePassUnreadable(key)
+	if tronErr == nil || solanaErr == nil {
+		t.Fatalf("the entries were taken: %v, %v", tronErr, solanaErr)
+	}
+	for text, want := range map[string]string{
+		publicText(fmt.Sprint(fmt.Errorf("compose canonical Tron runtime: TRON_CANONICAL_PASS_UNREADABLE: %w",
+			tronErr))): "TRON_CANONICAL_PASS_UNREADABLE: entry 2 is not <transaction id>@<block hash>",
+		publicText(fmt.Sprint(fmt.Errorf("SOLANA_CANONICAL_PASS_UNREADABLE: %w", solanaErr))): "SOLANA_CANONICAL_" +
+			"PASS_UNREADABLE: entry 1 is not <signature>@<block hash>",
+	} {
+		if !strings.Contains(text, want) || !strings.Contains(text, "recreate the api with the new environment") ||
+			strings.Contains(text, "<user info") || strings.Contains(text, tx) || strings.Contains(text, key) ||
+			strings.Contains(text, hash[:62]) {
+			t.Errorf("/readyz says %q, want %q and the next step, quoting nothing of the entry", text, want)
+		}
+	}
+}
 
 // /readyz is unauthenticated: a refusal keeps its own words and loses what it quotes of a URL, of user info or of the
 // database driver. The log line that recorded the failure keeps the whole text.

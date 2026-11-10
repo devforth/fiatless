@@ -2,6 +2,7 @@ package solana
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -121,15 +122,19 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 // ParsePassUnreadable reads "<signature>@<block hash>" entries, comma-separated, base58 or 0x-hex.
 func ParsePassUnreadable(value string) (map[string]string, error) {
 	passed := map[string]string{}
+	position := 0
 	for _, entry := range strings.Split(value, ",") {
 		if entry = strings.TrimSpace(entry); entry == "" {
 			continue
 		}
+		position++
 		signature, blockHash, _ := strings.Cut(entry, "@")
 		normalizedSignature, signatureErr := NormalizeSignature(signature)
 		normalizedBlock, blockErr := normalizeHash("block hash", blockHash, blockhashBytes)
 		if signatureErr != nil || blockErr != nil {
-			return nil, fmt.Errorf("%q is not <signature>@<block hash>", entry)
+			// By position, never quoted: /readyz shows it unauthenticated, and a value pasted by mistake may be a key.
+			return nil, fmt.Errorf("entry %d is not <signature>@<block hash> (%v): correct it and recreate the api "+
+				"with the new environment", position, cmp.Or(signatureErr, blockErr))
 		}
 		passed[normalizedSignature] = normalizedBlock
 	}

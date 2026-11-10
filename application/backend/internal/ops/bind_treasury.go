@@ -138,7 +138,7 @@ func alreadyBound(
 		return provisioning.MistypedBinding(blockchainID, err)
 	}
 	return fmt.Errorf("%s (%s) is already bound to %q at %s under signer profile %q, and the row is immutable: "+
-		"start the api with the seed and passphrase that derive it; nothing was bound",
+		"recreate the api with the seed and passphrase that derive it; nothing was bound",
 		network, blockchainID, stored.MainAddress, stored.MainDerivationPath, stored.SignerProfile)
 }
 

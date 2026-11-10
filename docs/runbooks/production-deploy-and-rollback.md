@@ -277,7 +277,7 @@ process neither runs that network nor reports it as left out. The `chains`
 check names each such network with its `blockchains.id`:
 
 ```
-scanned before but not run here, so their deposits are not being watched -- Bitcoin SIGNET (3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3); configure each and restart, or retire it -- see docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs
+scanned before but not run here, so their deposits are not being watched -- Bitcoin SIGNET (3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3); configure each and recreate the api with the new environment, or retire it -- see docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs
 ```
 
 A network that ran here once leaves a checkpoint. If its settings are later

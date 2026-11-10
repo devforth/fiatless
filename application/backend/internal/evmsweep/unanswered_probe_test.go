@@ -29,7 +29,7 @@ func TestAnUnansweredTreasuryProbeIsNamedOncePerEpisode(t *testing.T) {
 	logged := logs.String()
 	// An answer may be a refusal: its line claims nothing about the sweeps.
 	if warned, answered := strings.Count(logged, "went unanswered"), strings.Count(logged, "answers again"); warned != 2 ||
-		answered != 1 || strings.Contains(logged, "429") || strings.Contains(logged, "go on") {
+		answered != 1 || strings.Contains(logged, "Too Many Requests") || strings.Contains(logged, "go on") {
 		t.Fatalf("named the wait %d times and its end %d times, want 2 and 1, with no node text and no claim that "+
 			"the sweeps go on:\n%s", warned, answered, logged)
 	}
