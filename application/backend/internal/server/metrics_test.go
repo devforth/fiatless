@@ -1,11 +1,33 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"fiatless/internal/routes"
 )
+
+// FiatlessScrapeFailing's runbook reads the cause from the log ("collect <metric>: ..."): the 503 body names nothing.
+func TestAFailedScrapeLogsWhy(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+	router := routes.NewRouter()
+	registerMetricsRoute(router, newMetricsCollector(nil, nil, nil))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil))
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(logs.String(), "the metrics scrape failed") ||
+		!strings.Contains(logs.String(), "metrics collector has no database") {
+		t.Fatalf("a failed scrape answered %d and logged %q, want 503 and its cause", response.Code, logs.String())
+	}
+}
 
 func TestRenderPrometheusTextGroupsSeriesAndEscapesLabels(t *testing.T) {
 	rendered := renderPrometheusText([]metricsSample{
