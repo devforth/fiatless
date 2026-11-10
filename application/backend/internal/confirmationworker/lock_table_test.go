@@ -487,6 +487,8 @@ func effectAndEventReads(t *testing.T, tx *gorm.DB) (int64, int64) {
 // once, not the token's history once per payment; each credit's event and payment by key, not every credit against
 // every payment; and the naming reads each address's movements by index, not the token's whole history.
 func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t *testing.T) {
+	// 1.8 million rows: a server of its own, never a shared server's memory.
+	testutil.StartOwnPostgres(t)
 	f := seedTronUnrequested(t)
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",

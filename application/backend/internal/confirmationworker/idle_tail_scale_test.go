@@ -25,6 +25,8 @@ import (
 // fiatless_runtime. A chunk of two small payments reads only their own rows on both (the treasury branch once read
 // every movement at the treasury for a chunk of one).
 func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
+	// 1.3 million rows: a server of its own, never a shared server's memory.
+	testutil.StartOwnPostgres(t)
 	const treasurySends, customerSends = 32, 2
 	transfers := dustCount(9000)
 	f := seedTreasuryNetwork(t, evmTreasury)
