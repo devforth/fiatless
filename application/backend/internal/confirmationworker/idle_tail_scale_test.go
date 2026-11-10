@@ -136,8 +136,15 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 		// only the small payments' own rows too.
 		var fetched int64
 		rolledBack := errors.New("rolled back")
+		const readsSQL = `SELECT COALESCE(sum(seq_tup_read + idx_tup_fetch), 0) FROM pg_stat_xact_user_tables
+			WHERE relname IN ('chain_effects', 'chain_events')`
 		err := runtimeDB.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
+				return err
+			}
+			// The counters also hold this backend's earlier reads not yet flushed to the shared stats, so count from here.
+			var baseline int64
+			if err := tx.Raw(readsSQL).Row().Scan(&baseline); err != nil {
 				return err
 			}
 			for _, id := range small {
@@ -153,10 +160,10 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 					return err
 				}
 			}
-			if err := tx.Raw(`SELECT COALESCE(sum(seq_tup_read + idx_tup_fetch), 0) FROM pg_stat_xact_user_tables
-				WHERE relname IN ('chain_effects', 'chain_events')`).Row().Scan(&fetched); err != nil {
+			if err := tx.Raw(readsSQL).Row().Scan(&fetched); err != nil {
 				return err
 			}
+			fetched -= baseline
 			return rolledBack
 		})
 		if !errors.Is(err, rolledBack) || fetched > most {

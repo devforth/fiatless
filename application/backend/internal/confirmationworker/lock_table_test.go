@@ -464,7 +464,8 @@ func (f tronUnrequested) tokenHistory(t *testing.T, like uuid.UUID, count int) {
 		  FROM generate_series(1, ?) AS i`, f.blockchainID, event, f.token, f.stranger, count)
 }
 
-// What the transaction has read of the effects and events so far.
+// What the transaction has read of the effects and events so far, plus the backend's earlier reads not yet flushed to
+// the shared stats: measure from a baseline taken in the same transaction.
 func effectAndEventReads(t *testing.T, tx *gorm.DB) (int64, int64) {
 	t.Helper()
 	var effects, events int64
@@ -530,11 +531,13 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 		if err := tx.Exec(`SET LOCAL plan_cache_mode = force_generic_plan`).Error; err != nil {
 			return err
 		}
+		effectsBefore, eventsBefore := effectAndEventReads(t, tx)
 		started := time.Now()
 		if err := depositrecon.FollowArrivals(tx, pairs...); err != nil {
 			return err
 		}
 		effects, events := effectAndEventReads(t, tx)
+		effects, events = effects-effectsBefore, events-eventsBefore
 		t.Logf("a follow of %d addresses took %s, reading %d effects and %d events", len(pairs), time.Since(started),
 			effects, events)
 		if events > 3*arrivals {
@@ -551,16 +554,19 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 	if err := door.Transaction(func(tx *gorm.DB) error {
 		review, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		effectsBefore, eventsBefore := effectAndEventReads(t, tx)
 		started := time.Now()
 		var err error
 		if reviewed, err = ops.ReviewPaymentArrivals(review, tx, payment); err != nil {
 			return err
 		}
 		effects, events := effectAndEventReads(t, tx)
+		effects, events = effects-effectsBefore, events-eventsBefore
 		t.Logf("%d incidents of %d payments reviewed in %s, reading %d effects and %d events", n, payments,
 			time.Since(started), effects, events)
-		// Measured 3.2 effects and 2.1 events per arrival at 10,000 addresses and 6.2 and 4.1 at 1,666 (under -race);
-		// asking the token's history once per payment read over 100.
+		// Measured 3.2 effects and 2.1 events per arrival at 10,000 addresses and at 1,666 (under -race; 6.2 and 4.1
+		// before the baseline, the follow's unflushed reads added); asking the token's history once per payment read
+		// over 100.
 		if effects > 8*arrivals || events > 6*arrivals {
 			t.Errorf("the review read %d effects and %d events for %d arrivals, want at most %d and %d", effects,
 				events, arrivals, 8*arrivals, 6*arrivals)
