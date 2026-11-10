@@ -267,11 +267,11 @@ func TestTheUnreadableCheckListsATokenPaymentsPartiesInBase58(t *testing.T) {
 		listed[seen.Address] = seen.Where
 	}
 	for address, where := range map[string]string{
-		nileUSDTSender:                     "gettransactionbyid.raw_data.contract[0].parameter.value.owner_address",
+		nileUSDTSender:                       "gettransactionbyid.raw_data.contract[0].parameter.value.owner_address",
 		"TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf": "gettransactionbyid.raw_data.contract[0].parameter.value.contract_address",
-		tronBase58(t, nileUSDTRecipient):   "gettransactionbyid.raw_data.contract[0].parameter.value.data word 0",
-		tronBase58(t, internal):            "gettransactioninfobyid.internal_transactions[0].transferTo_address",
-		tronBase58(t, "41"+logContract):    "gettransactioninfobyid.log[1].address",
+		tronBase58(t, nileUSDTRecipient):     "gettransactionbyid.raw_data.contract[0].parameter.value.data word 0",
+		tronBase58(t, internal):              "gettransactioninfobyid.internal_transactions[0].transferTo_address",
+		tronBase58(t, "41"+logContract):      "gettransactioninfobyid.log[1].address",
 	} {
 		if listed[address] != where {
 			t.Errorf("%s listed at %q, want %q (all: %v)", address, listed[address], where, listed)
