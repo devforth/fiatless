@@ -387,7 +387,7 @@ func waitForLockWaiter(t *testing.T, db *gorm.DB) {
 		var waiting int64
 		if err := db.Raw(`
 			SELECT count(*) FROM pg_stat_activity
-			 WHERE wait_event_type = 'Lock' AND state = 'active'
+			 WHERE wait_event_type = 'Lock' AND state = 'active' AND datname = current_database()
 		`).Scan(&waiting).Error; err != nil {
 			t.Fatal(err)
 		}

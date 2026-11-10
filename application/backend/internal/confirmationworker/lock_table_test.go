@@ -228,6 +228,8 @@ func (f tronUnrequested) multiSendConfirmedIn(
 // transaction at its defaults (about 14,900 at max_locks_per_transaction 64 and max_connections 100). It is written
 // inside a Tron run, its confirmation raises each customer an incident, and a reorg resolves them all, never a halt.
 func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReorged(t *testing.T) {
+	// The default lock table, which a server shared by several suites does not have.
+	testutil.StartOwnPostgres(t)
 	f := seedTronUnrequested(t)
 	n := dustCount(16000)
 	node, run, _ := f.multiSendConfirmed(t, n, 1)
@@ -262,6 +264,7 @@ func runbookQuery(t *testing.T, marker string) string {
 // keys it locks the incidents table as a follow does, so it fits PostgreSQL's default lock table (53200). The runbook's
 // queries that find the payment and list the oldest incidents fit the door's budgets on the same statistics.
 func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *testing.T) {
+	testutil.StartOwnPostgres(t)
 	for _, c := range []struct {
 		outcome             string
 		payments, addresses int

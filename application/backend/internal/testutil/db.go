@@ -3,11 +3,15 @@ package testutil
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -50,22 +54,71 @@ const (
 	PostgresAdminRole   = "fiatless_admin"
 	adminDBName         = "fiatless"
 	templateDBName      = "fiatless_template"
+	// A running server's superuser DSN (scripts/test-postgres.sh env): StartSharedPostgres then starts no container.
+	postgresDSNEnv = "FIATLESS_TEST_POSTGRES_DSN"
 )
 
 type sharedState struct {
-	container *tcpostgres.PostgresContainer
-	admin     *gorm.DB
-	dsnFor    func(dbName, user, password string) string
+	admin                    *gorm.DB
+	dsnFor                   func(dbName, user, password string) string
+	superuser, superPassword string
+	template, dbPrefix       string
 }
 
 var (
 	sharedMu sync.RWMutex
 	shared   *sharedState
 	dbSeq    atomic.Uint64
+	startSeq atomic.Uint64
 )
 
 // Call once from TestMain before any NewPostgresDB; run the returned cleanup after.
 func StartSharedPostgres() (func(), error) {
+	start := startPostgresContainer
+	if dsn := strings.TrimSpace(os.Getenv(postgresDSNEnv)); dsn != "" {
+		start = func() (*sharedState, func(), error) { return useRunningPostgres(dsn) }
+	}
+	s, stop, err := start()
+	if err != nil {
+		return nil, err
+	}
+	sharedMu.Lock()
+	shared = s
+	sharedMu.Unlock()
+	return func() {
+		sharedMu.Lock()
+		if shared == s {
+			shared = nil
+		}
+		sharedMu.Unlock()
+		stop()
+	}, nil
+}
+
+// For a test that needs a server to itself: on a shared server it gets a container for its duration; otherwise
+// its package's own container serves it. Not from a parallel test: the switch is package-wide.
+func StartOwnPostgres(t *testing.T) {
+	t.Helper()
+	if strings.TrimSpace(os.Getenv(postgresDSNEnv)) == "" {
+		return
+	}
+	s, stop, err := startPostgresContainer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedMu.Lock()
+	previous := shared
+	shared = s
+	sharedMu.Unlock()
+	t.Cleanup(func() {
+		sharedMu.Lock()
+		shared = previous
+		sharedMu.Unlock()
+		stop()
+	})
+}
+
+func startPostgresContainer() (*sharedState, func(), error) {
 	ctx := context.Background()
 
 	container, err := tcpostgres.Run(ctx,
@@ -83,7 +136,7 @@ func StartSharedPostgres() (func(), error) {
 		),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("start postgres test container: %w", err)
+		return nil, nil, fmt.Errorf("start postgres test container: %w", err)
 	}
 
 	terminate := func() { _ = container.Terminate(context.Background()) }
@@ -91,75 +144,123 @@ func StartSharedPostgres() (func(), error) {
 	host, err := container.Host(ctx)
 	if err != nil {
 		terminate()
-		return nil, fmt.Errorf("get container host: %w", err)
+		return nil, nil, fmt.Errorf("get container host: %w", err)
 	}
 	port, err := container.MappedPort(ctx, "5432/tcp")
 	if err != nil {
 		terminate()
-		return nil, fmt.Errorf("get container port: %w", err)
+		return nil, nil, fmt.Errorf("get container port: %w", err)
 	}
-	dsnFor := func(dbName, user, password string) string {
-		return fmt.Sprintf(
-			"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable TimeZone=UTC",
-			host, port.Port(), user, password, dbName,
-		)
-	}
-
-	admin, err := gorm.Open(postgres.Open(dsnFor(adminDBName, testDBUser, testDBPassword)), gormConfig())
-	if err != nil {
+	s := newSharedState(host, port.Port(), testDBUser, testDBPassword, templateDBName, "test_")
+	if err := s.prepare(adminDBName); err != nil {
 		terminate()
-		return nil, fmt.Errorf("connect admin db: %w", err)
+		return nil, nil, err
 	}
-	for _, statement := range []string{
-		"CREATE ROLE " + PostgresSchemaOwner + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
-		"CREATE ROLE " + PostgresRuntimeRole + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
-		"CREATE ROLE " + PostgresAdminRole + " LOGIN PASSWORD '" + testRolePassword + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS",
-	} {
-		if err := admin.Exec(statement).Error; err != nil {
-			terminate()
-			return nil, fmt.Errorf("create postgres test role: %w", err)
+	return s, func() { closeGorm(s.admin); terminate() }, nil
+}
+
+// Suites from several worktrees share the server, so every name carries this binary's package and pid.
+func useRunningPostgres(dsn string) (*sharedState, func(), error) {
+	config, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse %s: %w", postgresDSNEnv, err)
+	}
+	prefix := fmt.Sprintf("t_%s_%d_%d_",
+		identifier(strings.TrimSuffix(filepath.Base(os.Args[0]), ".test")), os.Getpid(), startSeq.Add(1))
+	s := newSharedState(config.Host, fmt.Sprint(config.Port), config.User, config.Password, prefix+"template", prefix)
+	stop := func() {
+		if s.admin != nil {
+			s.dropDatabases()
+			closeGorm(s.admin)
+		}
+	}
+	if err := s.prepare(config.Database); err != nil {
+		stop()
+		return nil, nil, err
+	}
+	return s, stop, nil
+}
+
+func newSharedState(host, port, superuser, superPassword, template, dbPrefix string) *sharedState {
+	return &sharedState{
+		dsnFor: func(dbName, user, password string) string {
+			return fmt.Sprintf(
+				"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable TimeZone=UTC",
+				host, port, dsnValue(user), dsnValue(password), dsnValue(dbName),
+			)
+		},
+		superuser: superuser, superPassword: superPassword, template: template, dbPrefix: dbPrefix,
+	}
+}
+
+// Opens the admin connection, makes the roles and builds the migrated template.
+func (s *sharedState) prepare(adminDB string) error {
+	admin, err := gorm.Open(postgres.Open(s.dsnFor(adminDB, s.superuser, s.superPassword)), gormConfig())
+	if err != nil {
+		return fmt.Errorf("connect admin db: %w", err)
+	}
+	s.admin = admin
+	for _, role := range []string{PostgresSchemaOwner, PostgresRuntimeRole, PostgresAdminRole} {
+		// Roles are cluster-wide: a suite sharing the server may have made them already, or be making them now.
+		if err := admin.Exec("DO $$ BEGIN CREATE ROLE " + role + " LOGIN PASSWORD '" + testRolePassword +
+			"' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;" +
+			" EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$").Error; err != nil {
+			return fmt.Errorf("create postgres test role: %w", err)
 		}
 	}
 
 	// Build the template, then close the connection: a template database may have no open sessions.
-	if err := admin.Exec("CREATE DATABASE " + templateDBName + " OWNER " + PostgresSchemaOwner).Error; err != nil {
-		terminate()
-		return nil, fmt.Errorf("create template db: %w", err)
+	if err := admin.Exec("CREATE DATABASE " + s.template + " OWNER " + PostgresSchemaOwner).Error; err != nil {
+		return fmt.Errorf("create template db: %w", err)
 	}
 	templateDB, err := gorm.Open(
-		postgres.Open(dsnFor(templateDBName, PostgresSchemaOwner, testRolePassword)),
+		postgres.Open(s.dsnFor(s.template, PostgresSchemaOwner, testRolePassword)),
 		gormConfig(),
 	)
 	if err != nil {
-		terminate()
-		return nil, fmt.Errorf("connect template db: %w", err)
+		return fmt.Errorf("connect template db: %w", err)
 	}
+	defer closeGorm(templateDB)
 	if err := templateDB.Exec("ALTER SCHEMA public OWNER TO " + PostgresSchemaOwner).Error; err != nil {
-		closeGorm(templateDB)
-		terminate()
-		return nil, fmt.Errorf("assign template public schema owner: %w", err)
+		return fmt.Errorf("assign template public schema owner: %w", err)
 	}
 	if err := applyMigrations(templateDB); err != nil {
-		closeGorm(templateDB)
-		terminate()
-		return nil, fmt.Errorf("migrate template db: %w", err)
+		return fmt.Errorf("migrate template db: %w", err)
 	}
-	closeGorm(templateDB)
+	return nil
+}
 
-	sharedMu.Lock()
-	shared = &sharedState{container: container, admin: admin, dsnFor: dsnFor}
-	sharedMu.Unlock()
-
-	cleanup := func() {
-		sharedMu.Lock()
-		defer sharedMu.Unlock()
-		if shared != nil {
-			closeGorm(shared.admin)
-			shared = nil
+// The template and every test database this state made, by their shared prefix.
+func (s *sharedState) dropDatabases() {
+	var names []string
+	if err := s.admin.Raw("SELECT datname FROM pg_database WHERE starts_with(datname, ?)", s.dbPrefix).
+		Scan(&names).Error; err != nil {
+		fmt.Fprintf(os.Stderr, "list test databases %s*: %v\n", s.dbPrefix, err)
+	}
+	for _, name := range names {
+		if err := s.admin.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)").Error; err != nil {
+			fmt.Fprintf(os.Stderr, "drop test database %s: %v\n", name, err)
 		}
-		terminate()
 	}
-	return cleanup, nil
+}
+
+// Quoted only where a keyword/value DSN needs it: an empty value (a DSN without a password or dbname), a space, a quote.
+func dsnValue(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\r\v\f'\\") {
+		return value
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
+}
+
+// Lower-case letters, digits and underscores, and short: a database name needs no quoting and fits 63 bytes.
+func identifier(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if 'a' <= r && r <= 'z' || '0' <= r && r <= '9' {
+			return r
+		}
+		return '_'
+	}, strings.ToLower(name))
+	return name[:min(len(name), 20)]
 }
 
 func NewPostgresDB(t *testing.T) *gorm.DB {
@@ -172,10 +273,10 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 		t.Fatal("shared postgres not started; call testutil.StartSharedPostgres() in TestMain")
 	}
 
-	name := fmt.Sprintf("test_%d", dbSeq.Add(1))
+	name := fmt.Sprintf("%s%d", s.dbPrefix, dbSeq.Add(1))
 	if err := s.admin.Exec(fmt.Sprintf(
 		// FILE_COPY: the default WAL_LOG strategy writes the whole template into the WAL for every test.
-		"CREATE DATABASE %s TEMPLATE %s OWNER %s STRATEGY FILE_COPY", name, templateDBName, PostgresSchemaOwner,
+		"CREATE DATABASE %s TEMPLATE %s OWNER %s STRATEGY FILE_COPY", name, s.template, PostgresSchemaOwner,
 	)).Error; err != nil {
 		t.Fatalf("create test db %s: %v", name, err)
 	}
@@ -266,7 +367,7 @@ func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)
 		t.Fatal("shared postgres not started; call testutil.StartSharedPostgres() in TestMain")
 	}
 	adminDB, err := gorm.Open(
-		postgres.Open(s.dsnFor(databaseName, testDBUser, testDBPassword)),
+		postgres.Open(s.dsnFor(databaseName, s.superuser, s.superPassword)),
 		gormConfig(),
 	)
 	if err != nil {
