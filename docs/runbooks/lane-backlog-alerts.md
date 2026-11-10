@@ -2574,9 +2574,13 @@ incidents as `resolve-arrival` would, all of them or none: any refusal below at
 any address refuses the whole call, names the first customer refused and how
 many are, and changes nothing. An incident there that also holds another
 payment's arrivals (`shared` counts them) is decided whole, those arrivals
-included. A repeat returns the first decision. In the console, the payment's
-on-chain record (Canonical Transactions, the transaction's page) shows the same
-review with Accept and Dismiss to a role holding
+included. A repeat returns the first decision. An accept refuses
+`arrival_changed` without figures, as `resolve-arrival` does, when a payment
+reached one of the addresses while it waited and a write or a confirmation of
+it is still running: it never waits for one there. Run it again. In the
+console, the payment's on-chain record (Canonical Transactions, the
+transaction's page) shows the same review with Accept and Dismiss to a role
+holding
 `custom:unrequested_arrivals.decide`; no seeded role but `security_admin` holds
 it. The audit row is `unrequested_arrival.payment_accepted` or
 `.payment_dismissed` on the transaction, and every incident it decided points

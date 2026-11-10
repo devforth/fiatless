@@ -257,3 +257,91 @@ func TestAPaymentArrivingWhileAnAcceptWaitsMakesNoDeadlockVictim(t *testing.T) {
 		})
 	}
 }
+
+// The payment door's naming lock, every address's key of the asset.
+func paymentNamingLock(sql string) bool {
+	return strings.Contains(sql, "pg_advisory_xact_lock(naming.key)")
+}
+
+// The payment's 10 the operator reviewed at t1, accepted through the payment door as acceptTen accepts it.
+func (f tronUnrequested) acceptPaymentTen(t *testing.T, paid uuid.UUID, pauses ...*doorPause) <-chan acceptOutcome {
+	t.Helper()
+	seen, err := ops.ReviewPaymentArrivals(t.Context(), runtimeConnection(t, f.db), paid)
+	if err != nil || len(seen) != 1 || seen[0].Incidents != 1 || seen[0].Amount != "10" {
+		t.Fatalf("the review = %+v, %v; want t1's 10", seen, err)
+	}
+	door := runtimeConnection(t, f.db).Session(&gorm.Session{Logger: &doorWatch{Interface: logger.Discard,
+		pauses: pauses}})
+	done := make(chan acceptOutcome, 1)
+	go func() {
+		_, decided, err := ops.ResolvePaymentArrivals(context.Background(), door, ops.ResolvePaymentArrivalsRequest{
+			TransactionID: paid, ChainAssetID: seen[0].ChainAssetID, Outcome: ops.ArrivalAccept, ExpectedIncidents: 1,
+			ExpectedAmount: "10", Review: seen[0].Review, Operator: "operator:alice", Reason: "TRX for USDT"})
+		done <- acceptOutcome{decided: decided, err: err}
+	}()
+	return done
+}
+
+// R19B-M6 against the payment door: it holds the payments before its naming lock and what arrived meanwhile with
+// NOWAIT, so a write re-importing a payment that arrived while it waited is never a deadlock victim, nor is the door.
+func TestAPaymentArrivingWhileThePaymentDoorWaitsMakesNoDeadlockVictim(t *testing.T) {
+	for _, writeWaitsFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the write waits first %v", writeWaitsFirst), func(t *testing.T) {
+			f := seedTronUnrequested(t)
+			paid := f.confirm(t, 100, f.stranger, trxTransfer(f.addresses["t1"], "10000000"))
+			held := runtimeConnection(t, f.db).Begin()
+			t.Cleanup(func() { held.Rollback() })
+			first, named := pauseAfter(t, firstHold), pauseAfter(t, paymentNamingLock)
+			pauses := []*doorPause{first}
+			if writeWaitsFirst {
+				pauses = append(pauses, named)
+			}
+			done := f.acceptPaymentTen(t, paid, pauses...)
+			reach(t, first, done)
+			// Holding the payments, the door holds no naming lock yet: the next write at the address does not wait.
+			if naming := f.scalarText(t, `
+				SELECT count(*)::text FROM pg_locks
+				 WHERE locktype = 'advisory' AND granted
+				   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`); naming != "0" {
+				t.Fatalf("the door holds %s advisory locks while it waits for the payments, want none: a write paying "+
+					"one of the addresses would wait for its naming lock", naming)
+			}
+			f.write(t, 101, f.stranger, trxTransfer(f.addresses["t1"], "2000000"))
+			if err := f.writeIn(held, f.reobserve(t, 101, f.stranger, trxTransfer(f.addresses["t1"], "2000000"))); err != nil {
+				t.Fatalf("re-import the payment that arrived: %v", err)
+			}
+			first.release()
+			payment := f.observe(t, 102, f.stranger, trxTransfer(f.addresses["t1"], "3000000"))
+			if writeWaitsFirst {
+				reach(t, named, done)
+				paidAgain := make(chan error, 1)
+				go func() { paidAgain <- f.payAgainIn(held, payment) }()
+				waitForBlockedSession(t, f.db)
+				named.release()
+				if err := <-paidAgain; err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// The door refuses, or (waiting under its naming lock) blocks: either way the write goes on.
+				for met, deadline := false, time.Now().Add(20*time.Second); !met; {
+					if met = blockedSessions(t, f.db) > 0 || len(done) > 0; !met && time.Now().After(deadline) {
+						t.Fatal("the door neither returned nor waited")
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				if err := f.payAgainIn(held, payment); err != nil {
+					t.Fatal(err)
+				}
+			}
+			outcome := outcomeOf(t, done)
+			requireArrivalRefusal(t, outcome.err, ops.ArrivalChanged)
+			if !strings.Contains(outcome.err.Error(), "a payment arrived at one of the addresses while the decision "+
+				"waited") || !strings.Contains(outcome.err.Error(), "run the decision again") {
+				t.Fatalf("the refusal %q names neither the payment nor the next step", outcome.err)
+			}
+			if got := f.incidents(t); len(got) != 1 || got[0] != "customer-t1 trx 10 open" {
+				t.Fatalf("incidents = %q, want the 10 still open", got)
+			}
+		})
+	}
+}

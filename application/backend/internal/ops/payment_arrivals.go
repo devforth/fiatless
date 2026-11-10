@@ -164,6 +164,9 @@ func ResolvePaymentArrivals(
 		}
 		// resolve-arrival's locks at every address, in its order; the wallets' in id order, as the worker takes them.
 		if request.Outcome == ArrivalAccept {
+			if err := holdPaymentsAt(tx, request.ChainAssetID, wallets, ""); err != nil {
+				return err
+			}
 			if err := tx.Exec(`
 				SELECT pg_advisory_xact_lock(naming.key)
 				  FROM (SELECT DISTINCT unrequested_arrival_naming_key(wanted.id, ?::uuid) AS key
@@ -171,23 +174,8 @@ func ResolvePaymentArrivals(
 				         ORDER BY 1) AS naming`, request.ChainAssetID, uuidArray(wallets)).Error; err != nil {
 				return fmt.Errorf("wait for the addresses' writes of the asset: %w", err)
 			}
-			var held []uuid.UUID
-			if err := tx.Raw(`
-				SELECT payment.id FROM chain_transactions AS payment
-				 WHERE payment.id IN (
-				       SELECT event.chain_transaction_id
-				         FROM deposit_wallets AS deposit
-				         JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
-				         JOIN chain_effects AS effect
-				           ON effect.blockchain_id = deposit.blockchain_id AND effect.chain_asset_id = ?
-				          AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address)
-				                                    ELSE deposit.address END
-				         JOIN chain_events AS event
-				           ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-				        WHERE deposit.id = ANY (?::uuid[]) AND effect.wallet_id IS NULL)
-				 ORDER BY payment.id
-				   FOR KEY SHARE OF payment`, request.ChainAssetID, uuidArray(wallets)).Scan(&held).Error; err != nil {
-				return fmt.Errorf("hold the transactions that paid the addresses: %w", err)
+			if err := holdPaymentsAt(tx, request.ChainAssetID, wallets, "NOWAIT"); err != nil {
+				return arrivedWhileWaiting(err, "one of the addresses")
 			}
 		}
 		// One statement for every wallet; past 1,000 keys it locks the incidents table instead, as a follow does.
@@ -299,6 +287,29 @@ func ResolvePaymentArrivals(
 		return ResolvedPaymentArrivals{}, false, err
 	}
 	return resolved, decided, nil
+}
+
+// holdPayments at every wallet's address: blocking before the naming lock, NOWAIT under it.
+func holdPaymentsAt(tx *gorm.DB, assetID uuid.UUID, wallets []uuid.UUID, wait string) error {
+	var held []uuid.UUID
+	if err := tx.Raw(`
+		SELECT payment.id FROM chain_transactions AS payment
+		 WHERE payment.id IN (
+		       SELECT event.chain_transaction_id
+		         FROM deposit_wallets AS deposit
+		         JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
+		         JOIN chain_effects AS effect
+		           ON effect.blockchain_id = deposit.blockchain_id AND effect.chain_asset_id = ?
+		          AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address)
+		                                    ELSE deposit.address END
+		         JOIN chain_events AS event
+		           ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		        WHERE deposit.id = ANY (?::uuid[]) AND effect.wallet_id IS NULL)
+		 ORDER BY payment.id
+		   FOR KEY SHARE OF payment `+wait, assetID, uuidArray(wallets)).Scan(&held).Error; err != nil {
+		return fmt.Errorf("hold the transactions that paid the addresses: %w", err)
+	}
+	return nil
 }
 
 // An open incident holding an undecided arrival of the payment, with every arrival at its address in the asset.

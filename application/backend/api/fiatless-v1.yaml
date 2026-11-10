@@ -1456,7 +1456,9 @@ paths:
         reason. Once the payment's arrivals are decided, the same decision
         returns the first one with `200` and writes nothing. The call is
         refused with `409`, deciding nothing: `arrival_changed` when what is
-        undecided there is not what was reviewed, `arrival_not_open` when
+        undecided there is not what was reviewed, or when a payment reached one
+        of the addresses while an accept waited and is still being written or
+        confirmed (run it again), `arrival_not_open` when
         nothing of the payment is open, `asset_not_depositable`,
         `arrival_not_in_custody` and `arrival_history_incomplete` as
         `resolve-arrival` refuses at one address, naming the first customer

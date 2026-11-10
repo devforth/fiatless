@@ -135,13 +135,7 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			}
 			// And what arrived meanwhile, never waiting under the naming lock: its writer may wait for that lock.
 			if err := holdPayments(tx, incident, "NOWAIT"); err != nil {
-				var busy *pgconn.PgError
-				if errors.As(err, &busy) && busy.Code == "55P03" {
-					return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: "a payment arrived at the " +
-						"address while the decision waited, and a write or a confirmation of it is still running; " +
-						"nothing was decided: look again and run the decision again"}
-				}
-				return err
+				return arrivedWhileWaiting(err, "the address")
 			}
 		}
 		if err := depositrecon.LockArrivals(tx, incident.DepositWalletID); err != nil {
@@ -315,6 +309,17 @@ func holdPayments(tx *gorm.DB, target arrivalTarget, wait string) error {
 		return fmt.Errorf("hold the transactions that paid the address: %w", err)
 	}
 	return nil
+}
+
+// A NOWAIT hold that met a payment still held by its write or confirmation: refused by name, nothing decided.
+func arrivedWhileWaiting(err error, where string) error {
+	var busy *pgconn.PgError
+	if errors.As(err, &busy) && busy.Code == "55P03" {
+		return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: "a payment arrived at " + where +
+			" while the decision waited, and a write or a confirmation of it is still running; nothing was decided: " +
+			"look again and run the decision again"}
+	}
+	return err
 }
 
 // Held by a decision that requests an asset at an address until it commits; an effect of it inserted meanwhile waits,
