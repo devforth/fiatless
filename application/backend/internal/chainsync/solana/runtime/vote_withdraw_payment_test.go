@@ -33,10 +33,6 @@ func voteWithdraw(
 	var signature solanago.Signature
 	signature[0], signature[63] = signatureSeed, signatureSeed
 	transaction.Signatures = []solanago.Signature{signature}
-	raw, err := transaction.MarshalBinary()
-	if err != nil {
-		t.Fatalf("encode the vote withdrawal: %v", err)
-	}
 	pre := make([]uint64, len(transaction.Message.AccountKeys))
 	post := make([]uint64, len(transaction.Message.AccountKeys))
 	for index, key := range transaction.Message.AccountKeys {
@@ -52,7 +48,7 @@ func voteWithdraw(
 		}
 	}
 	return solanarpc.TransactionWithMeta{
-		Transaction: solanarpc.DataBytesOrJSONFromBytes(raw),
+		Transaction: nodeRendering(t, transaction),
 		Meta:        &solanarpc.TransactionMeta{Fee: fee, PreBalances: pre, PostBalances: post},
 	}
 }

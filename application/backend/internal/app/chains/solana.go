@@ -221,8 +221,13 @@ func (c *solanaChain) historySources() (historysolana.Discovery, historysolana.B
 	if err != nil {
 		return nil, nil, fmt.Errorf("compose Solana history discovery: %w", err)
 	}
-	// The zero config reads at `finalized`; a `confirmed` read could import a transaction the cluster later drops.
-	blocks, err := chainsolana.NewRPCSource(rpcClient, chainsolana.RPCSourceConfig{})
+	// The live scanner's pass too, or a history walk would wait forever on the transaction it skips.
+	passUnreadable, err := chainsolana.ParsePassUnreadable(c.cfg.Canonical.PassUnreadable)
+	if err != nil {
+		return nil, nil, fmt.Errorf("SOLANA_CANONICAL_PASS_UNREADABLE: %w", err)
+	}
+	// Reads at `finalized`; a `confirmed` read could import a transaction the cluster later drops.
+	blocks, err := chainsolana.NewRPCSource(rpcClient, chainsolana.RPCSourceConfig{PassUnreadable: passUnreadable})
 	if err != nil {
 		return nil, nil, fmt.Errorf("compose Solana history block source: %w", err)
 	}

@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Times out full reads of the slots it names, so a drain can stop right after committing a skip.
+// Times out block reads, not header reads, of the slots it names, so a drain can stop right after committing a skip.
 type timeoutRPC struct {
 	*fakeRPC
 	timeouts map[uint64]bool
@@ -25,7 +25,7 @@ type timeoutRPC struct {
 func (f *timeoutRPC) GetBlockWithOpts(
 	ctx context.Context, slot uint64, opts *solanarpc.GetBlockOpts,
 ) (*solanarpc.GetBlockResult, error) {
-	if f.timeouts[slot] && opts != nil && opts.TransactionDetails == solanarpc.TransactionDetailsFull {
+	if f.timeouts[slot] && opts != nil && opts.TransactionDetails != solanarpc.TransactionDetailsNone {
 		return nil, errors.New("context deadline exceeded")
 	}
 	return f.fakeRPC.GetBlockWithOpts(ctx, slot, opts)

@@ -2,19 +2,18 @@ package solana
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
-	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/scan"
 	solanaclient "fiatless/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
-	"github.com/gagliardetto/solana-go/programs/vote"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
@@ -27,6 +26,8 @@ const (
 	// The node, or one backend of a pool, lists past blocks it does not hold: pruned, or restarted from a snapshot.
 	NodeHistoryUnavailable = "solana_node_history_unavailable"
 	NodeResponseTooLarge   = "solana_node_response_too_large"
+	// A transaction the node rendered in a shape this release cannot read; it does not clear by itself.
+	TransactionUnreadable = "solana_transaction_unreadable"
 )
 
 // getBlock refuses the whole block if any transaction exceeds this, freezing the chain there.
@@ -57,10 +58,11 @@ var (
 )
 
 type RPCSource struct {
-	rpc          RPC
-	clock        func() time.Time
-	commitment   solanarpc.CommitmentType
-	headLookback uint64
+	rpc            RPC
+	clock          func() time.Time
+	commitment     solanarpc.CommitmentType
+	headLookback   uint64
+	passUnreadable map[string]string
 }
 
 type RPCSourceConfig struct {
@@ -68,6 +70,8 @@ type RPCSourceConfig struct {
 	// Commitment defaults to finalized; `processed` is not legal for getBlock.
 	Commitment   solanarpc.CommitmentType
 	HeadLookback uint64
+	// Signature to block hash, both 0x-hex: unreadable transactions an operator proved touch no tracked address.
+	PassUnreadable map[string]string
 }
 
 func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
@@ -75,10 +79,11 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		return nil, errors.New("Solana RPC is required")
 	}
 	source := &RPCSource{
-		rpc:          rpc,
-		clock:        config.Clock,
-		commitment:   config.Commitment,
-		headLookback: config.HeadLookback,
+		rpc:            rpc,
+		clock:          config.Clock,
+		commitment:     config.Commitment,
+		headLookback:   config.HeadLookback,
+		passUnreadable: config.PassUnreadable,
 	}
 	if source.clock == nil {
 		source.clock = time.Now
@@ -93,6 +98,24 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		source.headLookback = defaultHeadLookback
 	}
 	return source, nil
+}
+
+// ParsePassUnreadable reads "<signature>@<block hash>" entries, comma-separated, base58 or 0x-hex.
+func ParsePassUnreadable(value string) (map[string]string, error) {
+	passed := map[string]string{}
+	for _, entry := range strings.Split(value, ",") {
+		if entry = strings.TrimSpace(entry); entry == "" {
+			continue
+		}
+		signature, blockHash, _ := strings.Cut(entry, "@")
+		normalizedSignature, signatureErr := NormalizeSignature(signature)
+		normalizedBlock, blockErr := normalizeHash("block hash", blockHash, blockhashBytes)
+		if signatureErr != nil || blockErr != nil {
+			return nil, fmt.Errorf("%q is not <signature>@<block hash>", entry)
+		}
+		passed[normalizedSignature] = normalizedBlock
+	}
+	return passed, nil
 }
 
 // getSlot's slot is often empty and a head needs a hash, so walk back to the newest block.
@@ -132,7 +155,8 @@ func (s *RPCSource) Block(
 	ctx context.Context,
 	position uint64,
 ) (scan.BlockEnvelope[Observation], error) {
-	block, err := s.blockAt(ctx, position, solanarpc.TransactionDetailsFull)
+	// Not full: full carries every inner instruction's data, which a sender sizes and solana-go decodes in quadratic time.
+	block, err := s.blockAt(ctx, position, solanarpc.TransactionDetailsAccounts)
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, err
 	}
@@ -146,62 +170,78 @@ func (s *RPCSource) Block(
 		ParentHash: header.ParentHash, BlockTime: header.BlockTime, Metadata: header.Metadata,
 		Observations: make([]Observation, 0, len(block.Transactions)),
 	}
-	votes := 0
 	for index, transaction := range block.Transactions {
 		if index > math.MaxInt32 {
 			return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
 				"Solana slot %d has an unreasonable transaction count", position)
 		}
-		vote, err := isSimpleVoteTransaction(transaction)
+		signature, keys, err := renderedTransaction(transaction)
 		if err != nil {
-			return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
-				"Solana slot %d transaction %d: %w", position, index, err)
+			// Passed only while still unreadable, and only in the block the operator's proof named.
+			passKey, _ := NormalizeSignature(signature)
+			if passed, ok := s.passUnreadable[passKey]; ok && passed == header.Hash {
+				continue
+			}
+			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: TransactionUnreadable,
+				Err: fmt.Errorf("Solana slot %d block %s transaction %d %s: %w (docs/runbooks/halted-chain-recovery.md, "+
+					"A Solana transaction the scanner cannot read)", position, block.Blockhash, index,
+					signatureOrNone(signature), err)}
 		}
-		if vote {
-			votes++
-			continue
-		}
-		observation, err := observationOf(header, uint64(index), transaction)
+		observation, err := observationOf(header, uint64(index), signature, keys, transaction.Meta)
 		if err != nil {
 			return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
 				"Solana slot %d transaction %d: %w", position, index, err)
 		}
 		envelope.Observations = append(envelope.Observations, observation)
 	}
-	if votes > 0 {
-		applog.L().Debug("dropped Solana consensus votes",
-			"slot", position, "votes", votes, "kept", len(envelope.Observations))
-	}
 	return envelope, nil
 }
 
-// Agave's is_simple_vote_transaction ignores the kind, so it would drop a Withdraw paying a deposit.
-var consensusVoteKinds = map[uint32]bool{
-	vote.Instruction_Vote: true, vote.Instruction_VoteSwitch: true,
-	vote.Instruction_UpdateVoteState: true, vote.Instruction_UpdateVoteStateSwitch: true,
-	vote.Instruction_CompactUpdateVoteState: true, vote.Instruction_CompactUpdateVoteStateSwitch: true,
-	vote.Instruction_TowerSync: true, vote.Instruction_TowerSyncSwitch: true,
+// transactionDetails accounts: the validator's own parse, every key in the order its balances use, lookups included.
+type accountsRendering struct {
+	Signatures  []string `json:"signatures"`
+	AccountKeys []struct {
+		Pubkey string `json:"pubkey"`
+	} `json:"accountKeys"`
 }
 
-// Exactly one consensus-vote instruction; more could hide a transfer.
-func isSimpleVoteTransaction(transaction solanarpc.TransactionWithMeta) (bool, error) {
-	decoded, err := transaction.GetTransaction()
+// The first signature ("" when unreadable) and the keys, base58; an error is a transaction this release cannot read.
+func renderedTransaction(transaction solanarpc.TransactionWithMeta) (string, []string, error) {
+	if transaction.Transaction == nil || transaction.Transaction.GetRawJSON() == nil {
+		return "", nil, errors.New("the node served no transaction rendered as json accounts")
+	}
+	raw := transaction.Transaction.GetRawJSON()
+	var rendered accountsRendering
+	if err := json.Unmarshal(raw, &rendered); err != nil {
+		return "", nil, fmt.Errorf("the transaction is not the node's json accounts rendering: %w", err)
+	}
+	if len(rendered.Signatures) == 0 {
+		return "", nil, errors.New("the transaction carries no signature")
+	}
+	parsedSignature, err := solanago.SignatureFromBase58(rendered.Signatures[0])
 	if err != nil {
-		return false, fmt.Errorf("decode transaction: %w", err)
+		return "", nil, fmt.Errorf("first signature %.88q: %w", rendered.Signatures[0], err)
 	}
-	if decoded == nil || len(decoded.Message.Instructions) != 1 {
-		return false, nil
+	signature := parsedSignature.String()
+	if len(rendered.AccountKeys) == 0 {
+		return signature, nil, errors.New("the transaction names no account")
 	}
-	instruction := decoded.Message.Instructions[0]
-	program, err := decoded.Message.Program(instruction.ProgramIDIndex)
-	if err != nil {
-		// An unresolvable program is not evidence of a vote.
-		return false, nil
+	keys := make([]string, 0, len(rendered.AccountKeys))
+	for index, key := range rendered.AccountKeys {
+		parsed, err := solanago.PublicKeyFromBase58(key.Pubkey)
+		if err != nil {
+			return signature, nil, fmt.Errorf("account key %d %.44q: %w", index, key.Pubkey, err)
+		}
+		keys = append(keys, parsed.String())
 	}
-	if !program.Equals(solanago.VoteProgramID) || len(instruction.Data) < 4 {
-		return false, nil
+	return signature, keys, nil
+}
+
+func signatureOrNone(signature string) string {
+	if signature == "" {
+		return "(no readable signature)"
 	}
-	return consensusVoteKinds[binary.LittleEndian.Uint32(instruction.Data)], nil
+	return signature
 }
 
 func (s *RPCSource) newestSlotWithBlock(ctx context.Context, tip uint64) (uint64, error) {
@@ -302,8 +342,9 @@ func (s *RPCSource) blockAt(
 func (s *RPCSource) getBlock(
 	ctx context.Context, slot uint64, details solanarpc.TransactionDetailsType,
 ) (*solanarpc.GetBlockResult, error) {
+	// json: the validator's own parse; a wire encoding needs a decoder of ours to agree with Agave's forever.
 	return s.rpc.GetBlockWithOpts(ctx, slot, &solanarpc.GetBlockOpts{
-		Encoding:                       solanago.EncodingBase64,
+		Encoding:                       solanago.EncodingJSON,
 		Commitment:                     s.commitment,
 		TransactionDetails:             details,
 		MaxSupportedTransactionVersion: &maxSupportedTransactionVersion,
@@ -340,53 +381,28 @@ func blockHeaderOf(position uint64, block *solanarpc.GetBlockResult) (scan.Block
 func observationOf(
 	header scan.BlockHeader,
 	index uint64,
-	transaction solanarpc.TransactionWithMeta,
+	signature string,
+	keys []string,
+	meta *solanarpc.TransactionMeta,
 ) (Observation, error) {
-	if transaction.Meta == nil {
+	if meta == nil {
 		return Observation{}, errors.New(
 			"transaction has no metadata; its fee and balance changes are unknowable")
 	}
-	decoded, err := transaction.GetTransaction()
-	if err != nil {
-		return Observation{}, fmt.Errorf("decode transaction: %w", err)
-	}
-	if len(decoded.Signatures) == 0 {
-		return Observation{}, errors.New("transaction carries no signature")
-	}
-
 	return Observation{
 		// The first signature is the transaction's id on Solana.
-		Signature:         decoded.Signatures[0].String(),
+		Signature:         signature,
 		BlockHash:         header.Hash,
 		Slot:              header.Position,
 		TransactionIndex:  index,
-		AccountKeys:       accountKeySpace(decoded, transaction.Meta),
-		PreBalances:       transaction.Meta.PreBalances,
-		PostBalances:      transaction.Meta.PostBalances,
-		FeeLamports:       transaction.Meta.Fee,
-		Succeeded:         transaction.Meta.Err == nil,
-		PreTokenBalances:  tokenBalancesOf(transaction.Meta.PreTokenBalances),
-		PostTokenBalances: tokenBalancesOf(transaction.Meta.PostTokenBalances),
+		AccountKeys:       keys,
+		PreBalances:       meta.PreBalances,
+		PostBalances:      meta.PostBalances,
+		FeeLamports:       meta.Fee,
+		Succeeded:         meta.Err == nil,
+		PreTokenBalances:  tokenBalancesOf(meta.PreTokenBalances),
+		PostTokenBalances: tokenBalancesOf(meta.PostTokenBalances),
 	}, nil
-}
-
-func accountKeySpace(
-	transaction *solanago.Transaction,
-	meta *solanarpc.TransactionMeta,
-) []string {
-	keys := make([]string, 0,
-		len(transaction.Message.AccountKeys)+
-			len(meta.LoadedAddresses.Writable)+len(meta.LoadedAddresses.ReadOnly))
-	for _, key := range transaction.Message.AccountKeys {
-		keys = append(keys, key.String())
-	}
-	for _, key := range meta.LoadedAddresses.Writable {
-		keys = append(keys, key.String())
-	}
-	for _, key := range meta.LoadedAddresses.ReadOnly {
-		keys = append(keys, key.String())
-	}
-	return keys
 }
 
 // A missing uiTokenAmount becomes "", not zero: refused for allowlisted mints, ignored otherwise.

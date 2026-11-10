@@ -40,6 +40,8 @@ type Config struct {
 	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=1"`
 	// Small: at finalized any fork is already an incident that needs a human.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
+	// docs/runbooks/halted-chain-recovery.md: "<signature>@<block hash>" entries an operator proved harmless.
+	PassUnreadable string `env:"SOLANA_CANONICAL_PASS_UNREADABLE"`
 
 	// Past it the wallet is marked failed and never becomes sweepable.
 	HistoryMaximumAttempts int `env:"SOLANA_HISTORY_MAXIMUM_ATTEMPTS, default=10"`
@@ -109,8 +111,12 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 				"query requires; mainnet Solana history always demands a provable floor, " +
 				"see G1 in docs/V1-DEFINITION-OF-DONE.md")
 	}
-	// Zero config reads at finalized; not a knob, since RequiredConfirmations=1 is only honest there.
-	source, err := solana.NewRPCSource(rpc, solana.RPCSourceConfig{})
+	passUnreadable, err := solana.ParsePassUnreadable(config.PassUnreadable)
+	if err != nil {
+		return nil, fmt.Errorf("SOLANA_CANONICAL_PASS_UNREADABLE: %w", err)
+	}
+	// Reads at finalized; not a knob, since RequiredConfirmations=1 is only honest there.
+	source, err := solana.NewRPCSource(rpc, solana.RPCSourceConfig{PassUnreadable: passUnreadable})
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana source: %w", err)
 	}

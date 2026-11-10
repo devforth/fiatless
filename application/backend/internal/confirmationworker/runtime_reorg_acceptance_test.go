@@ -876,10 +876,6 @@ func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, de
 		t.Fatalf("build the re-mined Solana transaction: %v", err)
 	}
 	transaction.Signatures = []solanago.Signature{solanaSignature(t, orphaned.TxHash)}
-	raw, err := transaction.MarshalBinary()
-	if err != nil {
-		t.Fatalf("encode the re-mined Solana transaction: %v", err)
-	}
 	keys := transaction.Message.AccountKeys
 	index := func(key solanago.PublicKey) uint16 {
 		for position, candidate := range keys {
@@ -923,10 +919,21 @@ func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, de
 	}
 	meta.PreBalances, meta.PostBalances = balances, post
 
-	n.reappearAt = n.head + 1
-	n.reappearance = &solanarpc.TransactionWithMeta{
-		Transaction: solanarpc.DataBytesOrJSONFromBytes(raw), Meta: meta,
+	// The node's json accounts rendering: the signatures and every key in balance order.
+	rendered := make([]map[string]any, 0, len(keys))
+	for _, key := range keys {
+		rendered = append(rendered, map[string]any{"pubkey": key.String(), "source": "transaction"})
 	}
+	encoded, err := json.Marshal(map[string]any{"signatures": transaction.Signatures, "accountKeys": rendered})
+	if err != nil {
+		t.Fatalf("render the re-mined Solana transaction: %v", err)
+	}
+	var raw solanarpc.DataBytesOrJSON
+	if err := raw.UnmarshalJSON(encoded); err != nil {
+		t.Fatalf("wrap the re-mined Solana transaction: %v", err)
+	}
+	n.reappearAt = n.head + 1
+	n.reappearance = &solanarpc.TransactionWithMeta{Transaction: &raw, Meta: meta}
 	n.head = n.reappearAt + depth
 }
 

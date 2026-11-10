@@ -41,11 +41,13 @@
 #        defaultHeadLookback in the same file. THIS is the check a paid
 #        provider's free tier failed, capped at 5.
 #
-#   SN5  getBlock accepts maxSupportedTransactionVersion 1
-#        A node refuses the WHOLE block, not the offending transaction, when the
-#        caller declares a lower version than any transaction in it. Devnet has
-#        carried v1 since September 2026, so a node or client pinned lower
-#        freezes the chain at its first such slot.
+#   SN5  getBlock answers as the scanner asks: encoding json, transactionDetails
+#        accounts, maxSupportedTransactionVersion 1
+#        The scanner reads the validator's own parse of each transaction, never
+#        a wire encoding. A node refuses the WHOLE block, not the offending
+#        transaction, when the caller declares a lower version than any
+#        transaction in it, and it checks that only on a read with
+#        transactions. Devnet has carried v1 since September 2026.
 #
 #   SN6  getSignaturesForAddress answers
 #        The history lane walks an address's signature index rather than blocks.
@@ -144,8 +146,8 @@ for span in 64 256; do
 done
 
 # SN5
-b=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"base64\",\"commitment\":\"finalized\",\"transactionDetails\":\"none\",\"maxSupportedTransactionVersion\":1}]}")
-judge "SN5 getBlock at maxSupportedTransactionVersion 1" "$b"
+b=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"json\",\"commitment\":\"finalized\",\"transactionDetails\":\"accounts\",\"maxSupportedTransactionVersion\":1,\"rewards\":false}]}")
+judge "SN5 getBlock as json accounts at maxSupportedTransactionVersion 1" "$b"
 
 # SN6
 g=$(call '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["So11111111111111111111111111111111111111112",{"limit":1}]}')

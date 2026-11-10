@@ -379,6 +379,11 @@ func (a *Adapter) importSlots(
 		seenSlot[slot] = struct{}{}
 
 		envelope, err := a.blocks.Block(ctx, uint64(slot))
+		var unreadable *scan.ReadFailure
+		if errors.As(err, &unreadable) && unreadable.Reason == chainsolana.TransactionUnreadable {
+			// Waits as the live scanner does: spent attempts would leave the job failed after the operator's pass.
+			return nil, historybackfill.BackPressure("history_solana_transaction_unreadable", err)
+		}
 		if err != nil {
 			return nil, err
 		}

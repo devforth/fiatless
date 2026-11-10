@@ -396,7 +396,9 @@ credential fault rather than a backlog. Fix the dependency; the count resets to
 zero after two clean cycles in a row and the alert clears itself. A Tron live
 lane failing with `tron_contract_unreadable` is no dependency fault: follow
 "A Tron contract the scanner cannot read" in
-[halted-chain-recovery.md](halted-chain-recovery.md).
+[halted-chain-recovery.md](halted-chain-recovery.md). A Solana live lane failing
+with `solana_transaction_unreadable` may be one, a node that mangles its
+answers: follow "A Solana transaction the scanner cannot read" there.
 
 The count is the same with any number of replicas. A scanner's live lane runs
 on every replica, and the run that finds another replica holding the stream's

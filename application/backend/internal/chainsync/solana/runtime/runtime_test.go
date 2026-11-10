@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -137,14 +138,10 @@ func transfer(
 	var signature solanago.Signature
 	signature[0], signature[63] = signatureSeed, signatureSeed
 	transaction.Signatures = []solanago.Signature{signature}
-	raw, err := transaction.MarshalBinary()
-	if err != nil {
-		t.Fatalf("encode Solana transfer: %v", err)
-	}
 
 	const senderStart = 10_000_000_000
 	return solanarpc.TransactionWithMeta{
-		Transaction: solanarpc.DataBytesOrJSONFromBytes(raw),
+		Transaction: nodeRendering(t, transaction),
 		Meta: &solanarpc.TransactionMeta{
 			Fee: fee,
 			// Three accounts: payer, payee, system program.
@@ -152,6 +149,24 @@ func transfer(
 			PostBalances: []uint64{senderStart - lamports - fee, lamports, 1},
 		},
 	}
+}
+
+// The node's json accounts rendering: the signatures and every key in balance order.
+func nodeRendering(t *testing.T, transaction *solanago.Transaction) *solanarpc.DataBytesOrJSON {
+	t.Helper()
+	keys := make([]map[string]any, 0, len(transaction.Message.AccountKeys))
+	for _, key := range transaction.Message.AccountKeys {
+		keys = append(keys, map[string]any{"pubkey": key.String(), "source": "transaction"})
+	}
+	encoded, err := json.Marshal(map[string]any{"signatures": transaction.Signatures, "accountKeys": keys})
+	if err != nil {
+		t.Fatalf("render the Solana transaction: %v", err)
+	}
+	var raw solanarpc.DataBytesOrJSON
+	if err := raw.UnmarshalJSON(encoded); err != nil {
+		t.Fatalf("wrap the Solana transaction: %v", err)
+	}
+	return &raw
 }
 
 func signatureHash(seed byte) string {
@@ -423,6 +438,9 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		{"no lease owner", func(c *solanaruntime.Config) { c.Owner = "" }, "lease owner"},
 		{"no confirmations", func(c *solanaruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *solanaruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
+		{"a pass that names no block", func(c *solanaruntime.Config) {
+			c.PassUnreadable = signatureHash(0x31)
+		}, "SOLANA_CANONICAL_PASS_UNREADABLE"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("solana-runtime-test")

@@ -3,6 +3,7 @@ package solana
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -67,6 +68,12 @@ func (f *fakeRPC) GetBlockWithOpts(
 	block, produced := f.blocks[slot]
 	if !produced {
 		return nil, solanarpc.ErrNotConfirmed
+	}
+	// Transactions are served only in the validator's own rendering, the one the source must ask for.
+	if opts != nil && opts.TransactionDetails != solanarpc.TransactionDetailsNone &&
+		(opts.Encoding != solanago.EncodingJSON || opts.TransactionDetails != solanarpc.TransactionDetailsAccounts) {
+		return nil, fmt.Errorf("the fake node renders transactions only as json accounts, asked %q %q",
+			opts.Encoding, opts.TransactionDetails)
 	}
 	served := *block
 	served.ParentSlot = 0
@@ -290,33 +297,42 @@ func TestABlockCarriesTheClusterBlockHeight(t *testing.T) {
 	}
 }
 
-func TestABlockWithAVersionOneTransactionIsRead(t *testing.T) {
-	payer, recipient := votePayer(), solanago.MustPublicKeyFromBase58(
-		"BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi")
-	message := solanago.Message{
-		AccountKeys: []solanago.PublicKey{payer, recipient, solanago.SystemProgramID},
-		Header:      solanago.MessageHeader{NumRequiredSignatures: 1, NumReadonlyUnsignedAccounts: 1},
-		Instructions: []solanago.CompiledInstruction{{
-			ProgramIDIndex: 2, Accounts: []uint16{0, 1}, Data: []byte{2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0},
-		}},
-		TransactionConfig: solanago.TransactionConfig{}.WithPriorityFee(1),
+// The node's json accounts rendering: the signatures, then every key in the order its balances use.
+func renderedAccounts(
+	t *testing.T, signature solanago.Signature, keys ...solanago.PublicKey,
+) *solanarpc.DataBytesOrJSON {
+	t.Helper()
+	rendered := map[string]any{"signatures": []string{signature.String()}}
+	accounts := []map[string]any{}
+	for index, key := range keys {
+		accounts = append(accounts, map[string]any{
+			"pubkey": key.String(), "signer": index == 0, "writable": index == 0, "source": "transaction",
+		})
 	}
-	if _, err := message.SetVersion(solanago.MessageVersionV1); err != nil {
-		t.Fatalf("build a v1 message: %v", err)
-	}
-	transaction := solanago.Transaction{Signatures: []solanago.Signature{{7}}, Message: message}
-	wire, err := transaction.MarshalBinary()
-	if err != nil {
-		t.Fatalf("encode the v1 transaction: %v", err)
-	}
-	// v1 puts the prefixed message first and the signatures after it.
-	if wire[0] != 0x81 {
-		t.Fatalf("the test transaction is not version 1 on the wire: prefix %#x", wire[0])
-	}
+	rendered["accountKeys"] = accounts
+	return rawTransaction(t, rendered)
+}
 
+func rawTransaction(t *testing.T, rendered any) *solanarpc.DataBytesOrJSON {
+	t.Helper()
+	encoded, err := json.Marshal(rendered)
+	if err != nil {
+		t.Fatalf("render the transaction: %v", err)
+	}
+	var raw solanarpc.DataBytesOrJSON
+	if err := raw.UnmarshalJSON(encoded); err != nil {
+		t.Fatalf("wrap the transaction: %v", err)
+	}
+	return &raw
+}
+
+func TestABlockWithAVersionOneTransactionIsRead(t *testing.T) {
+	payer := solanago.MustPublicKeyFromBase58("9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM")
+	recipient := solanago.MustPublicKeyFromBase58("BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi")
 	block := testBlock(0x21, 0x20)
 	block.Transactions = []solanarpc.TransactionWithMeta{{
-		Transaction: solanarpc.DataBytesOrJSONFromBytes(wire),
+		Transaction: renderedAccounts(t, solanago.Signature{7}, payer, recipient, solanago.SystemProgramID),
+		Version:     1,
 		Meta: &solanarpc.TransactionMeta{
 			Fee:          5000,
 			PreBalances:  []uint64{1_000_000_000, 0, 1},
@@ -336,7 +352,7 @@ func TestABlockWithAVersionOneTransactionIsRead(t *testing.T) {
 		t.Fatalf("observations = %d, want the one transfer", len(envelope.Observations))
 	}
 	got := envelope.Observations[0]
-	if got.Signature != transaction.Signatures[0].String() ||
+	if got.Signature != (solanago.Signature{7}).String() ||
 		len(got.AccountKeys) != 3 || got.AccountKeys[1] != recipient.String() ||
 		got.PostBalances[1]-got.PreBalances[1] != 1 || got.FeeLamports != 5000 {
 		t.Fatalf("observation = %+v, want the v1 transfer's accounts and balances", got)
