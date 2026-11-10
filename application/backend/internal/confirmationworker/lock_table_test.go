@@ -215,33 +215,62 @@ func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReor
 	}
 }
 
-// The payment door deciding one payment to 16,000 customers at once: past 1,000 wallet keys it locks the incidents
-// table as a follow does, so it fits PostgreSQL's default lock table where a key per wallet ran it out (53200).
+// What the payment door may take for one payment: the console waits 30 s for a review and 60 s for a decision, and past
+// 1,000 wallets a decision holds the incidents table, which every network's follows wait for.
+const paymentReviewBudget, paymentDecisionBudget = 3 * time.Second, 10 * time.Second
+
+// The payment door deciding one payment to 16,000 customers at once, on statistics older than the payment: it reads
+// each address by index whatever they say (they once planned every address against every incident: a 22 s review, a
+// 35 s dismissal), and past 1,000 wallet keys it locks the incidents table as a follow does, so it fits PostgreSQL's
+// default lock table where a key per wallet ran it out (53200).
 func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *testing.T) {
-	f := seedTronUnrequested(t)
-	n := dustCount(16000)
-	_, _, hash := f.multiSendConfirmed(t, n)
-	var payment uuid.UUID
-	if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`, f.blockchainID,
-		hash).Row().Scan(&payment); err != nil {
-		t.Fatalf("find the payment: %v", err)
-	}
-	door := runtimeConnection(t, f.db)
-	reviewed, err := ops.ReviewPaymentArrivals(context.Background(), door, payment)
-	if err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n {
-		t.Fatalf("review = %+v, %v; want one asset holding %d incidents", reviewed, err, n)
-	}
-	started := time.Now()
-	resolved, decided, err := ops.ResolvePaymentArrivals(context.Background(), door, ops.ResolvePaymentArrivalsRequest{
-		TransactionID: payment, ChainAssetID: f.token, Outcome: ops.ArrivalDismiss,
-		ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
-		Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
-	if err != nil || !decided || resolved.Incidents != n {
-		t.Fatalf("one dismissal of %d incidents = %+v, %v, %v", n, resolved, decided, err)
-	}
-	t.Logf("%d incidents dismissed in one call in %s", n, time.Since(started))
-	if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != 0 || raised.Closed != int64(n) {
-		t.Fatalf("incidents %+v, want all %d closed", raised, n)
+	for _, outcome := range []string{ops.ArrivalDismiss, ops.ArrivalAccept} {
+		t.Run(outcome, func(t *testing.T) {
+			f := seedTronUnrequested(t)
+			// Analyzed with the customers (seedTronCustomers), never after the payment.
+			for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
+				"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
+				"unrequested_arrival_dismissals"} {
+				mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+			}
+			n := dustCount(16000)
+			_, _, hash := f.multiSendConfirmed(t, n)
+			var payment uuid.UUID
+			if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
+				f.blockchainID, hash).Row().Scan(&payment); err != nil {
+				t.Fatalf("find the payment: %v", err)
+			}
+			if outcome == ops.ArrivalAccept {
+				mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed',
+				                    history_sync_completed_at = now() WHERE external_id LIKE 'many-%'`)
+			}
+			door := runtimeConnection(t, f.db)
+			// Each call inside its budget, or cancelled at it.
+			review, cancel := context.WithTimeout(context.Background(), paymentReviewBudget)
+			defer cancel()
+			started := time.Now()
+			reviewed, err := ops.ReviewPaymentArrivals(review, door, payment)
+			if err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n {
+				t.Fatalf("review within %s = %+v, %v; want one asset holding %d incidents", paymentReviewBudget,
+					reviewed, err, n)
+			}
+			t.Logf("%d incidents reviewed in %s", n, time.Since(started))
+			decision, cancel := context.WithTimeout(context.Background(), paymentDecisionBudget)
+			defer cancel()
+			started = time.Now()
+			resolved, decided, err := ops.ResolvePaymentArrivals(decision, door, ops.ResolvePaymentArrivalsRequest{
+				TransactionID: payment, ChainAssetID: f.token, Outcome: outcome,
+				ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
+				Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
+			if err != nil || !decided || resolved.Incidents != n {
+				t.Fatalf("one %s of %d incidents within %s = %+v, %v, %v", outcome, n, paymentDecisionBudget, resolved,
+					decided, err)
+			}
+			t.Logf("%d incidents decided (%s) in one call in %s", n, outcome, time.Since(started))
+			if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != 0 || raised.Closed != int64(n) {
+				t.Fatalf("incidents %+v, want all %d closed", raised, n)
+			}
+		})
 	}
 }
 

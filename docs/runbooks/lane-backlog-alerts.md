@@ -2595,11 +2595,12 @@ raise `max_locks_per_transaction` (it takes a PostgreSQL restart) as runbook
 5A's
 [A lane failing with out of shared memory](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory)
 shows, then decide again, or decide each incident with `resolve-arrival`.
-Run `ANALYZE;` before reviewing a payment to thousands of addresses:
-statistics older than the payment make both calls compare every address it
-paid with every incident's. On a test database (2026-11-09), a payment to
-16,000 addresses took 22 s to review and 35 s to dismiss that way, and the
-dismissal held the incidents table meanwhile; after `ANALYZE;`, 0.4 and 1.2 s.
+Both calls read each address a payment paid by index (migration 118),
+whatever the statistics say, so no `ANALYZE;` is needed first. On a test
+database (2026-11-10), with statistics older than a payment to 16,000
+addresses, the review took 0.3 s, a dismissal 1.2 s and an accept 2.0 s, most
+of each decision spent holding the incidents table; before this release the
+same payment took 22 s to review and 35 s to dismiss.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each

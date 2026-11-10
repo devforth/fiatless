@@ -78,13 +78,16 @@ func ReviewPaymentArrivals(ctx context.Context, db *gorm.DB, transactionID uuid.
 	var reviewed []PaymentArrivals
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var assets []uuid.UUID
+		// Each event's effects by key; OFFSET 0 keeps stale statistics from planning every event against every effect.
 		found := tx.Raw(`
 			SELECT DISTINCT effect.chain_asset_id
 			  FROM chain_transactions AS payment
 			  LEFT JOIN chain_events AS event ON event.chain_transaction_id = payment.id
-			  LEFT JOIN chain_effects AS effect
-			    ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-			   AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
+			  LEFT JOIN LATERAL (
+			        SELECT effect.chain_asset_id FROM chain_effects AS effect
+			         WHERE effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+			           AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
+			        OFFSET 0) AS effect ON true
 			 WHERE payment.id = ?`, transactionID).Scan(&assets)
 		if found.Error != nil {
 			return fmt.Errorf("list the assets the payment paid: %w", found.Error)
@@ -420,24 +423,39 @@ func paymentArrivals(tx *gorm.DB, transactionID, assetID uuid.UUID) (PaymentArri
 	return summary, incidents, nil
 }
 
-// The open incidents of the asset at the addresses the payment credited it unnamed, by deposit wallet. Binds the
-// payment and the asset twice.
+// The open incidents of the asset at the addresses the payment credited it unnamed, by deposit wallet. Each step reads
+// by key or index (an arm per address spelling, as the naming trigger reads wallets); the laterals and OFFSET 0 keep
+// stale statistics from reordering them. Binds the payment and the asset twice.
 const paymentCandidatesSQL = `
 	WITH paid AS MATERIALIZED (
 	    SELECT DISTINCT effect.blockchain_id, effect.address
 	      FROM chain_events AS event
-	      JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+	     CROSS JOIN LATERAL (
+	            SELECT effect.blockchain_id, effect.address, effect.chain_asset_id, effect.wallet_id, effect.kind,
+	                   effect.amount
+	              FROM chain_effects AS effect
+	             WHERE effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+	            OFFSET 0) AS effect
 	     WHERE event.chain_transaction_id = ? AND effect.chain_asset_id = ?
 	       AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
 	)
 	SELECT incident.id, incident.deposit_wallet_id
 	  FROM paid
-	  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = paid.blockchain_id
-	  JOIN deposit_wallets AS deposit
-	    ON deposit.blockchain_id = paid.blockchain_id
-	   AND paid.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END
-	  JOIN unrequested_arrival_incidents AS incident
-	    ON incident.deposit_wallet_id = deposit.id AND incident.chain_asset_id = ? AND incident.status = 'open'
+	 CROSS JOIN LATERAL (
+	        SELECT deposit.id FROM deposit_wallets AS deposit
+	         WHERE deposit.address = paid.address AND deposit.blockchain_id = paid.blockchain_id
+	           AND EXISTS (SELECT 1 FROM chain_runtime_identities AS runtime
+	                        WHERE runtime.blockchain_id = paid.blockchain_id AND runtime.namespace <> 'eip155')
+	        UNION ALL
+	        SELECT deposit.id FROM deposit_wallets AS deposit
+	         WHERE lower(deposit.address) = paid.address AND deposit.blockchain_id = paid.blockchain_id
+	           AND EXISTS (SELECT 1 FROM chain_runtime_identities AS runtime
+	                        WHERE runtime.blockchain_id = paid.blockchain_id AND runtime.namespace = 'eip155')
+	       ) AS deposit
+	 CROSS JOIN LATERAL (
+	        SELECT incident.id, incident.deposit_wallet_id FROM unrequested_arrival_incidents AS incident
+	         WHERE incident.deposit_wallet_id = deposit.id AND incident.chain_asset_id = ? AND incident.status = 'open'
+	        OFFSET 0) AS incident
 	 ORDER BY incident.deposit_wallet_id`
 
 // unrequested_arrivals' rows of one asset at the wallets, with whether a dismissal covers each: the view's rule, its

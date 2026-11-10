@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 117 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 118 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 118.
+# NEXT repair starts at version 119.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -117,6 +117,8 @@ bd3d2be35a67775d69ef2a5d1f6aa5b9dcda3036142267be3fe013594e4cc893  114_rent_posts
 51a04e546c20c330bcec7df5594ec607403c6a0ab7ca073c0935b67f7ccabdb2  116_a_coinbase_coin_waits_until_it_matures.up.sql
 01793e5efcf095494eeae9ff877aeaa3ac7925f985b4892786f61dc822682f44  117_a_bitcoin_coin_spent_elsewhere_is_waited_for_or_ends_its_payout.down.sql
 df936013214b9b8426625fa432ff9f27d88acfa89d0fc1ca12c983cc954e53f2  117_a_bitcoin_coin_spent_elsewhere_is_waited_for_or_ends_its_payout.up.sql
+88db5a9b270f56a013a1001e5a26cf9fba4370ce39d6833852ab9074667e3cc4  118_a_paid_address_finds_its_deposit_wallet_by_index.down.sql
+ffc0c908a371d74ffe899fd9b42b15e0dc9aa7ca2d538cf2ff77e17d0aad535c  118_a_paid_address_finds_its_deposit_wallet_by_index.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql
