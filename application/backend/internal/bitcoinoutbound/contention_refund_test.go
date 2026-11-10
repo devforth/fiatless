@@ -108,7 +108,10 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 		go func() { defer wg.Done(); errB = replicaB.ProcessNext(ctx) }()
 		// B claimed the payout and waits on the project account row A's signing holds.
 		f.waitFor(t, "replica B's claim", `SELECT status FROM withdrawals WHERE id = ?`, "signing", payout)
-		f.waitFor(t, "replica B's lock wait", `SELECT (count(*) > 0)::text FROM pg_locks WHERE NOT granted`, "true")
+		// This database's waits only: a suite sharing the server has its own.
+		f.waitFor(t, "replica B's lock wait", `
+			SELECT (count(*) > 0)::text FROM pg_locks AS lock JOIN pg_stat_activity AS session ON session.pid = lock.pid
+			 WHERE NOT lock.granted AND session.datname = current_database()`, "true")
 		close(node.release)
 		wg.Wait()
 		if errA != nil || errB != nil {
