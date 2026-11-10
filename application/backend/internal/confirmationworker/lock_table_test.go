@@ -384,26 +384,30 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 	if len(confirmed) != 1 || len(confirmed[0].Wallets) != n {
 		t.Fatalf("transaction.confirmed = %d events, want one naming the %d customers", len(confirmed), n)
 	}
-	// Idle, the late-link claim reads the owned history once, not once per confirmed transaction.
-	var read int64
-	if err := runtimeConnection(t, f.db).Transaction(func(tx *gorm.DB) error {
-		claim := lateLinkClaim(f.blockchainID)
-		var claimed []uuid.UUID
-		if err := tx.Raw(claim.sql, append(claim.args, "{}")...).Scan(&claimed).Error; err != nil {
-			return err
+	// Idle, the late work reads only its queue: the five payments queued again, as a later link queues them, are read
+	// inside an EVM run's 4 s on the same statistics, and nothing posts twice.
+	drained := func() bool {
+		var queued int64
+		if err := f.db.Raw(`SELECT count(*) FROM late_work_transactions WHERE blockchain_id = ?`, f.blockchainID).
+			Row().Scan(&queued); err != nil {
+			t.Fatalf("count the late work queue: %v", err)
 		}
-		if len(claimed) != 0 {
-			t.Errorf("the late-link claim took %v with every credit posted", claimed)
-		}
-		return tx.Raw(`SELECT COALESCE(sum(seq_tup_read + idx_tup_fetch), 0) FROM pg_stat_xact_user_tables
-		                WHERE relname = 'chain_effects'`).Row().Scan(&read)
-	}); err != nil {
-		t.Fatalf("the late-link claim: %v", err)
+		return queued == 0
 	}
-	t.Logf("the idle late-link claim read %d effect rows", read)
-	if effects := int64(2 * n * payments); read > 2*effects {
-		t.Fatalf("the idle late-link claim read %d effect rows, want at most %d: twice the %d effects there", read,
-			2*effects, effects)
+	idle := func(budget time.Duration) func() (DrainResult, error) {
+		return func() (DrainResult, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), budget)
+			defer cancel()
+			return Drain(ctx, confirmation, f.blockchainID, chaintron.Stream, 200)
+		}
+	}
+	confirmWithin(t, idle(60*time.Second), 2, drained)
+	mustExec(t, f.db, `INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id)
+	                    SELECT id, blockchain_id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash IN ?
+	                    ON CONFLICT DO NOTHING`, f.blockchainID, hashes)
+	confirmWithin(t, idle(4*time.Second), 1, drained)
+	if got, want := posted(), fmt.Sprintf("%d credits of %d", n*payments, n*payments); got != want {
+		t.Fatalf("after the idle tail re-read the payments: %s, want %s", got, want)
 	}
 }
 

@@ -112,20 +112,21 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	}
 }
 
-// Materialisation's read of the transaction selects what the late-link claim's arms select there, and want.
+// Materialisation's read of the transaction selects what the late work's lateral read of it selects, and want.
 func requireOwnedArmsAgree(t *testing.T, db *gorm.DB, transactionID uuid.UUID, want []uuid.UUID) {
 	t.Helper()
-	var mirror, arms []uuid.UUID
-	if err := db.Raw(`SELECT effect_id FROM (`+ownedTransactionEffectsSQL+`) AS owned ORDER BY effect_id`,
-		transactionID).Scan(&mirror).Error; err != nil {
+	var materialised, late []uuid.UUID
+	if err := db.Raw(`SELECT effect_id FROM (`+ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")+
+		`) AS owned ORDER BY effect_id`, transactionID).Scan(&materialised).Error; err != nil {
 		t.Fatalf("read the transaction's owned effects: %v", err)
 	}
-	if err := db.Raw(`SELECT effect_id FROM (`+ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")+
-		`) AS owned ORDER BY effect_id`, transactionID, transactionID, transactionID).Scan(&arms).Error; err != nil {
-		t.Fatalf("read the arms' owned effects: %v", err)
+	if err := db.Raw(`SELECT owned.effect_id FROM (SELECT ?::uuid AS id) AS picked CROSS JOIN LATERAL (`+
+		ownedConfirmedEffectsQuery("event.chain_transaction_id = picked.id")+`) AS owned ORDER BY owned.effect_id`,
+		transactionID).Scan(&late).Error; err != nil {
+		t.Fatalf("read the late work's owned effects: %v", err)
 	}
-	if !slices.Equal(mirror, arms) || !slices.Equal(mirror, want) {
-		t.Fatalf("the transaction's owned effects read %v, the arms %v; want %v", mirror, arms, want)
+	if !slices.Equal(materialised, late) || !slices.Equal(materialised, want) {
+		t.Fatalf("materialisation reads %v, the late work %v; want %v", materialised, late, want)
 	}
 }
 
