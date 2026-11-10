@@ -245,15 +245,12 @@ func askTronNode(ctx context.Context, node *url.URL, method string, body map[str
 			return nil, err
 		}
 		defer response.Body.Close()
-		raw, err := io.ReadAll(io.LimitReader(response.Body, tronAnswerLimit+1))
+		raw, err := httpclient.ReadBody(response.Body, tronAnswerLimit)
 		if err != nil {
 			return nil, err
 		}
 		if response.StatusCode/100 != 2 {
 			return nil, tronHTTPStatus(response.StatusCode)
-		}
-		if len(raw) > tronAnswerLimit {
-			return nil, fmt.Errorf("an answer over %d MiB", tronAnswerLimit>>20)
 		}
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
