@@ -570,7 +570,8 @@ const paymentTargetsSQL = `
 	 WHERE deposit.id = ANY (?::uuid[])`
 
 // acceptArrival at every address in one statement: names each one's arrivals and its life below its floor. Binds the
-// wallets, the arrivals and their wallets, then the network and the asset.
+// wallets, the arrivals and their wallets, then the network and the asset. The floor arm reads each address by index
+// (OFFSET 0): flattened, stale statistics hash-joined the asset's whole history against every address.
 var namePaymentArrivalsSQL = `
 	WITH target AS MATERIALIZED (` + paymentTargetsSQL + `),
 	chosen AS (
@@ -580,7 +581,8 @@ var namePaymentArrivalsSQL = `
 	              JOIN target USING (deposit_wallet_id)
 	            UNION ALL
 	            SELECT movement.id, target.deposit_wallet_id, target.wallet_id, false
-	              FROM target CROSS JOIN LATERAL (` + movementsAt("target.floor", "target.stored") + `) AS movement
+	              FROM target CROSS JOIN LATERAL (` + movementsAt("target.floor", "target.stored") + `
+	                   OFFSET 0) AS movement
 	             WHERE movement.wallet_id IS NULL AND movement.earlier) AS candidate
 	     GROUP BY chain_effect_id, deposit_wallet_id, wallet_id
 	), named AS (

@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/sqlfrag"
 )
 
@@ -12,6 +15,80 @@ import (
 
 // Bounds the scan: a deposit unswept for longer than this drops out of the gauge and stops paging.
 const unsweptCreditWindow = "7 days"
+
+// The unswept read grows with the window's deposits and coins, so it runs beside the scrape on a budget of its own: a
+// scrape serves the newest read, starts the next once it is unsweptRefresh old, and fails as an unreadable gauge does
+// once no read has finished for unsweptStale.
+const (
+	unsweptRefresh = 30 * time.Second
+	unsweptBudget  = 2 * time.Minute
+	unsweptStale   = 10 * time.Minute
+)
+
+type unsweptRow struct {
+	NetworkID string  `gorm:"column:network_id"`
+	AssetID   string  `gorm:"column:asset_id"`
+	Seconds   float64 `gorm:"column:seconds"`
+}
+
+type unsweptReads struct {
+	mu   sync.Mutex
+	rows []unsweptRow
+	// When rows were read; zero before the first read finishes.
+	at time.Time
+	// Open while a read runs.
+	running chan struct{}
+	err     error
+}
+
+// The newest read, aged to now. The first waits for its read, up to the scrape's deadline.
+func (c *metricsCollector) unsweptDeposits(ctx context.Context) ([]unsweptRow, error) {
+	reads := &c.unswept
+	reads.mu.Lock()
+	if reads.running == nil && c.now().Sub(reads.at) >= unsweptRefresh {
+		reads.running = make(chan struct{})
+		go c.readUnswept(reads.running)
+	}
+	running, first := reads.running, reads.at.IsZero()
+	reads.mu.Unlock()
+	if first && running != nil {
+		select {
+		case <-running:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("collect unswept deposits: the first read has not finished: %w", ctx.Err())
+		}
+	}
+	reads.mu.Lock()
+	defer reads.mu.Unlock()
+	age := c.now().Sub(reads.at)
+	if reads.at.IsZero() || age > unsweptStale {
+		return nil, fmt.Errorf("collect unswept deposits: no read has finished in %s: %v", unsweptStale, reads.err)
+	}
+	rows := make([]unsweptRow, len(reads.rows))
+	for index, row := range reads.rows {
+		row.Seconds += age.Seconds()
+		rows[index] = row
+	}
+	return rows, nil
+}
+
+func (c *metricsCollector) readUnswept(running chan struct{}) {
+	defer close(running)
+	ctx, cancel := context.WithTimeout(context.Background(), unsweptBudget)
+	defer cancel()
+	var rows []unsweptRow
+	err := c.db.WithContext(ctx).Raw(fmt.Sprintf(unsweptDepositsQuery, metricsMaxSeries)).Scan(&rows).Error
+	if err != nil {
+		applog.L().Error("the unswept deposits read failed; scrapes serve the previous read until it is stale",
+			"stale_after", unsweptStale.String(), "error", err)
+	}
+	c.unswept.mu.Lock()
+	defer c.unswept.mu.Unlock()
+	if err == nil {
+		c.unswept.rows, c.unswept.at = rows, c.now()
+	}
+	c.unswept.err, c.unswept.running = err, nil
+}
 
 // A credit is handled once a sweep enrolled after it confirmed settled, unless the chain failed it, or found the wallet
 // below its policy. Bitcoin, which has no sweep policies, follows as its own arm.
@@ -130,14 +207,9 @@ SELECT '%s' AS lane, network.id::text AS network_id,
 }()
 
 func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metricsSample, error) {
-	var unswept []struct {
-		NetworkID string  `gorm:"column:network_id"`
-		AssetID   string  `gorm:"column:asset_id"`
-		Seconds   float64 `gorm:"column:seconds"`
-	}
-	if err := c.db.WithContext(ctx).Raw(fmt.Sprintf(unsweptDepositsQuery, metricsMaxSeries)).
-		Scan(&unswept).Error; err != nil {
-		return nil, fmt.Errorf("collect unswept deposits: %w", err)
+	unswept, err := c.unsweptDeposits(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var unlanded []struct {
 		NetworkID string  `gorm:"column:network_id"`

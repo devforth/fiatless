@@ -2,6 +2,8 @@ package confirmationworker
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -149,6 +151,14 @@ func (f tronUnrequested) multiSendConfirmed(
 	t *testing.T, n, payments int,
 ) (*forkingNode[chaintron.Observation], func() (scan.DrainResult, error), []string) {
 	t.Helper()
+	return f.multiSendConfirmedIn(t, n, payments, 1)
+}
+
+// multiSendConfirmed with up to runs confirmation runs.
+func (f tronUnrequested) multiSendConfirmedIn(
+	t *testing.T, n, payments, runs int,
+) (*forkingNode[chaintron.Observation], func() (scan.DrainResult, error), []string) {
+	t.Helper()
 	topics := seedTronCustomers(t, f, n)
 	contract := f.contract
 	var payload []chaintron.Observation
@@ -201,7 +211,7 @@ func (f tronUnrequested) multiSendConfirmed(
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		return Drain(ctx, confirmation, f.blockchainID, chaintron.Stream, 200)
-	}, 1, func() bool {
+	}, runs, func() bool {
 		return !slices.ContainsFunc(hashes, func(hash string) bool {
 			return postedFor(t, f.db, f.blockchainID, hash).State != "confirmed"
 		})
@@ -422,6 +432,202 @@ func TestTenPaymentsToTheSameTenThousandAddressesConfirmInOneRun(t *testing.T) {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	f.multiSendConfirmed(t, dustCount(10000), 10)
+}
+
+// count effects of the token at a stranger's address in a confirmed transaction of its own: the token's history at
+// addresses that are not ours, as a popular token's grows.
+func (f tronUnrequested) tokenHistory(t *testing.T, like uuid.UUID, count int) {
+	t.Helper()
+	history, event := uuid.New(), uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
+			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
+			confirmed_at, confirmation_calculated_at, scanner_stale, sender_address, succeeded, created_at, updated_at)
+		SELECT ?, blockchain_id, ?, inclusion_block_id, inclusion_position, inclusion_block_hash, 'confirmed',
+		       effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+		       current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
+		       confirmed_at, confirmation_calculated_at, false, sender_address, succeeded, created_at, updated_at
+		  FROM chain_transactions WHERE id = ?`, history, fmt.Sprintf("%064x", 0x4157), like)
+	mustExec(t, f.db, `
+		INSERT INTO chain_events (
+			id, blockchain_id, chain_transaction_id, block_id, block_position, block_hash, event_key, tx_id, event_kind,
+			source, status, finality, allowlist_revision, event_time)
+		SELECT ?, blockchain_id, ?, block_id, block_position, block_hash, 'history:' || ?::text, 'history:' || ?::text,
+		       event_kind, source, status, finality, allowlist_revision, event_time
+		  FROM chain_events WHERE chain_transaction_id = ? LIMIT 1`, event, history, event, event, like)
+	mustExec(t, f.db, `
+		INSERT INTO chain_effects (
+			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind)
+		SELECT gen_random_uuid(), ?, ?, 'history:' || i, i, ?, ?, 0.000001, '1', 'balance_delta'
+		  FROM generate_series(1, ?) AS i`, f.blockchainID, event, f.token, f.stranger, count)
+}
+
+// What the transaction has read of the effects and events so far.
+func effectAndEventReads(t *testing.T, tx *gorm.DB) (int64, int64) {
+	t.Helper()
+	var effects, events int64
+	if err := tx.Raw(`
+		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_effects'), 0),
+		       COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_events'), 0)
+		  FROM pg_stat_xact_user_tables`).Row().Scan(&effects, &events); err != nil {
+		t.Fatalf("count the transaction's reads: %v", err)
+	}
+	return effects, events
+}
+
+// Twenty payments to the same 10,000 customers, on statistics older than them, beside a popular token's history at
+// addresses that are not ours: the runbook's listing, a follow of every address, the console's review (30 s) and its
+// accept (60 s) hold, and each reads only the addresses and the payments: each payment's own spends from its events
+// once, not the token's history once per payment; each credit's event and payment by key, not every credit against
+// every payment; and the naming reads each address's movements by index, not the token's whole history.
+func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t *testing.T) {
+	f := seedTronUnrequested(t)
+	// Analyzed with the customers (seedTronCustomers), never after the payments.
+	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
+		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
+		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transactions",
+		"chain_runtime_identities"} {
+		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	n, payments := dustCount(10000), 20
+	// Ten confirm in one run (pinned above); twenty may take two.
+	_, _, hashes := f.multiSendConfirmedIn(t, n, payments, 2)
+	var payment uuid.UUID
+	if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
+		f.blockchainID, hashes[0]).Row().Scan(&payment); err != nil {
+		t.Fatalf("find the payment: %v", err)
+	}
+	history := 5 * n * payments
+	f.tokenHistory(t, payment, history)
+	arrivals := int64(n * payments)
+
+	// Each row's review reads every payment at its address whole; twenty of them get the console's decision wait.
+	listed, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	started := time.Now()
+	var oldest []struct {
+		Review string `gorm:"column:review"`
+	}
+	if err := f.db.WithContext(listed).Raw(runbookQuery(t, "-- The 20 oldest open incidents")).
+		Scan(&oldest).Error; err != nil || len(oldest) != min(20, n) {
+		t.Fatalf("the runbook's oldest incidents = %d rows, %v", len(oldest), err)
+	}
+	t.Logf("the runbook listed the 20 oldest incidents in %s", time.Since(started))
+
+	door := runtimeConnection(t, f.db)
+	// A follow of every address, as each confirmation runs it, recounts all the arrivals there: each credit's event and
+	// payment by key, not every credit against every payment. Planned generic, as a cached statement may be once its
+	// arrays' sizes stop counting.
+	var pairs []depositrecon.Pair
+	if err := f.db.Raw(`SELECT deposit_wallet_id, chain_asset_id FROM unrequested_arrival_incidents
+	                     WHERE chain_asset_id = ? AND status = 'open'`, f.token).Scan(&pairs).Error; err != nil {
+		t.Fatal(err)
+	}
+	errRolledBack := errors.New("rolled back")
+	if err := door.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SET LOCAL plan_cache_mode = force_generic_plan`).Error; err != nil {
+			return err
+		}
+		started := time.Now()
+		if err := depositrecon.FollowArrivals(tx, pairs...); err != nil {
+			return err
+		}
+		effects, events := effectAndEventReads(t, tx)
+		t.Logf("a follow of %d addresses took %s, reading %d effects and %d events", len(pairs), time.Since(started),
+			effects, events)
+		if events > 3*arrivals {
+			t.Errorf("the follow read %d events for %d arrivals, want at most %d", events, arrivals, 3*arrivals)
+		}
+		return errRolledBack
+	}); !errors.Is(err, errRolledBack) {
+		t.Fatalf("follow every address: %v", err)
+	}
+
+	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
+	                    WHERE external_id LIKE 'many-%'`)
+	var reviewed []ops.PaymentArrivals
+	if err := door.Transaction(func(tx *gorm.DB) error {
+		review, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		started := time.Now()
+		var err error
+		if reviewed, err = ops.ReviewPaymentArrivals(review, tx, payment); err != nil {
+			return err
+		}
+		effects, events := effectAndEventReads(t, tx)
+		t.Logf("%d incidents of %d payments reviewed in %s, reading %d effects and %d events", n, payments,
+			time.Since(started), effects, events)
+		// Measured 3.2 effects and 2.1 events per arrival at 10,000 addresses and 6.2 and 4.1 at 1,666 (under -race);
+		// asking the token's history once per payment read over 100.
+		if effects > 8*arrivals || events > 6*arrivals {
+			t.Errorf("the review read %d effects and %d events for %d arrivals, want at most %d and %d", effects,
+				events, arrivals, 8*arrivals, 6*arrivals)
+		}
+		return nil
+	}); err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n || reviewed[0].Shared != n {
+		t.Fatalf("review = %+v, %v; want %d incidents, each sharing the other payments", reviewed, err, n)
+	}
+	// The naming statement as the door sends it, kept to be planned again below.
+	var naming struct {
+		sql  string
+		vars []any
+	}
+	capture := func(db *gorm.DB) {
+		if text := db.Statement.SQL.String(); strings.Contains(text, "SET wallet_id = chosen.wallet_id") {
+			naming.sql, naming.vars = text, slices.Clone(db.Statement.Vars)
+		}
+	}
+	if err := door.Callback().Row().After("gorm:row").Register("capture-naming", capture); err != nil {
+		t.Fatal(err)
+	}
+	decision, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	started = time.Now()
+	resolved, decided, err := ops.ResolvePaymentArrivals(decision, door, ops.ResolvePaymentArrivalsRequest{
+		TransactionID: payment, ChainAssetID: f.token, Outcome: ops.ArrivalAccept,
+		ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
+		Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
+	if err != nil || !decided || resolved.Incidents != n || resolved.Transactions != payments {
+		t.Fatalf("the accept = %+v, %v, %v; want %d incidents across %d payments", resolved, decided, err, n,
+			payments)
+	}
+	t.Logf("%d incidents of %d payments accepted in %s", n, payments, time.Since(started))
+	// Planned with the same arguments: the token's index is read by each address, never by the token alone.
+	if naming.sql == "" {
+		t.Fatal("the accept sent no naming statement")
+	}
+	plain, err := f.db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan string
+	if err := plain.QueryRow("EXPLAIN (FORMAT JSON) "+naming.sql, naming.vars...).Scan(&plan); err != nil {
+		t.Fatalf("plan the naming statement: %v", err)
+	}
+	var nodes []map[string]any
+	if err := json.Unmarshal([]byte(plan), &nodes); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	var walk func(node map[string]any)
+	walk = func(node map[string]any) {
+		if node["Index Name"] == "idx_chain_effects_asset_address" {
+			reads++
+			if cond, _ := node["Index Cond"].(string); !strings.Contains(cond, "address = ") {
+				t.Errorf("the naming reads the token's index by %q, its whole history:\n%s", cond, plan)
+			}
+		}
+		children, _ := node["Plans"].([]any)
+		for _, child := range children {
+			walk(child.(map[string]any))
+		}
+	}
+	walk(nodes[0]["Plan"].(map[string]any))
+	if reads == 0 {
+		t.Fatalf("the naming plan reads no address's movements; the check would pass vacuously:\n%s", plan)
+	}
 }
 
 // A dismissal holding its incident when a follow past the chunk starts: the follow waits for it on the incidents table,

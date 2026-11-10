@@ -1,6 +1,7 @@
 package repositories_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -93,6 +94,71 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	}
 	if listed[depositTx] != "100.5" || listed[withdrawalTx] != "-25.25" || listed[selfTx] != "0" {
 		t.Fatalf("listed amounts = %#v", listed)
+	}
+}
+
+// Attacker-sized: one stranger's transaction pays 10,000 customers, on statistics from before them. Whether the
+// payment's own wallet sent it is asked once per asset, not once per customer: each asking reads the whole payment,
+// which took minutes per call once per customer.
+func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds 10,000 customers")
+	}
+	db := testutil.NewPostgresDB(t)
+	fixture := seedOutboundAssetFixture(t, db)
+	store := newExternalStore(t, db, fixture.BlockchainID)
+	policyID, policyVersion := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
+	first := seedActiveDepositWallet(t, db, fixture.BlockchainID, "0x1111111111111111111111111111111111111111")
+	testutil.MustExec(t, db, `ANALYZE`)
+	for _, table := range []string{"wallets", "deposit_wallets", "chain_events", "chain_effects", "chain_transactions"} {
+		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	const customers = 10000
+	testutil.MustExec(t, db, `
+		WITH made AS (
+		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		    SELECT gen_random_uuid(), '0x' || lpad(to_hex(i), 40, '0'), meta_id, 1000 + i, 'm/44''/60''/0''/0/' || i,
+		           now(), now()
+		      FROM wallets, generate_series(1, ?) AS i WHERE id = ?
+		    RETURNING id, address)
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
+		    actual_address_type, address, status, next_attempt_at, history_sync_status, history_sync_completed_at,
+		    max_attempts, requested_by, completed_at, created_at, updated_at)
+		SELECT gen_random_uuid(), ?, made.id, 'airdrop-' || made.address, 'evm_hex', 'evm_hex', made.address, 'active',
+		       NULL, 'completed', now(), 10, 'external-amounts-test', now(), now(), now()
+		  FROM made`, customers, first, fixture.BlockchainID)
+	airdrop := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xairdrop")
+	seedTransactionRole(t, db, fixture.BlockchainID, airdrop, "deposit")
+	testutil.MustExec(t, db, `UPDATE chain_transactions SET sender_address = ? WHERE id = ?`,
+		"0x3333333333333333333333333333333333333333", airdrop)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_events (id, blockchain_id, chain_transaction_id, event_key, tx_id, event_kind, source, status,
+		    finality, allowlist_revision, event_time, metadata, created_at, updated_at)
+		SELECT md5('airdrop:' || i)::uuid, ?, ?, 'airdrop:' || i, '0xairdrop', 'transfer', 'indexer', 'canonical',
+		       'confirmed', 1, now(), '{}', now(), now()
+		  FROM generate_series(1, ?) AS i`, fixture.BlockchainID, airdrop, customers)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, wallet_id,
+		    address, amount, raw_amount, kind, metadata, created_at)
+		SELECT gen_random_uuid(), ?, md5('airdrop:' || i)::uuid, 'airdrop:' || i || ':' || side.index, side.index, ?,
+		       CASE WHEN side.index = 1 THEN wallet.id END,
+		       CASE WHEN side.index = 1 THEN wallet.address ELSE '0x3333333333333333333333333333333333333333' END,
+		       side.amount, side.amount::text, 'balance_delta', '{}', now()
+		  FROM generate_series(1, ?) AS i
+		  JOIN wallets AS wallet ON wallet.address = '0x' || lpad(to_hex(i), 40, '0')
+		 CROSS JOIN (VALUES (0, -1), (1, 1)) AS side (index, amount)`,
+		fixture.BlockchainID, fixture.TokenAssetID, customers)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	started := time.Now()
+	record, err := store.GetTransaction(ctx, airdrop)
+	if err != nil {
+		t.Fatalf("get the airdrop after %s: %v", time.Since(started), err)
+	}
+	t.Logf("the merchant API read the airdrop's %d customers in %s", len(record.Wallets), time.Since(started))
+	if len(record.Wallets) != customers {
+		t.Fatalf("the airdrop names %d customers, want %d", len(record.Wallets), customers)
 	}
 }
 

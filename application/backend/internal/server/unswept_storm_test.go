@@ -1,14 +1,82 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"fiatless/internal/testutil"
 )
+
+// The unswept read, whose cost grows with the window, runs beside the scrape: while the next one waits (here behind a
+// lock on the credits), a scrape serves the newest read aged to now inside its budget, fails as an unreadable gauge
+// does once that read is unsweptStale old, and serves the next read once it finishes.
+func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
+	cleanup, err := testutil.StartSharedPostgres()
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	defer cleanup()
+
+	db, n := evmMoneyNetwork(t)
+	n.sweepPolicy(t)
+	n.deposit(t, n.depositWallet(t), time.Hour)
+	collector := newMetricsCollector(openRuntimeDatabase(t, db), nil, nil)
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	collector.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	advance := func(by time.Duration) { clock.Add(int64(by)) }
+	render := func() (string, error) {
+		collector.mu.Lock()
+		collector.expires = time.Time{}
+		collector.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), metricsTimeout)
+		defer cancel()
+		return collector.render(ctx)
+	}
+
+	rendered, err := render()
+	if err != nil {
+		t.Fatalf("the first scrape: %v", err)
+	}
+	requireGauge(t, rendered, unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+
+	blocker := db.Begin()
+	defer blocker.Rollback()
+	if err := blocker.Exec(`LOCK TABLE chain_effects IN ACCESS EXCLUSIVE MODE`).Error; err != nil {
+		t.Fatal(err)
+	}
+	advance(unsweptRefresh)
+	started := time.Now()
+	if rendered, err = render(); err != nil {
+		t.Fatalf("a scrape while the next read waits: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("the scrape took %s: it waited for the read", elapsed)
+	}
+	requireGauge(t, rendered, unsweptSeries(n), (time.Hour + unsweptRefresh).Seconds(), ageSlack)
+	collector.unswept.mu.Lock()
+	running := collector.unswept.running
+	collector.unswept.mu.Unlock()
+	if running == nil {
+		t.Fatal("premise: no next read was started")
+	}
+
+	advance(unsweptStale)
+	if _, err := render(); err == nil || !strings.Contains(err.Error(), "no read has finished") {
+		t.Fatalf("a scrape past the stale read = %v, want it refused", err)
+	}
+	blocker.Rollback()
+	<-running
+	if rendered, err = render(); err != nil {
+		t.Fatalf("a scrape after the next read: %v", err)
+	}
+	requireGauge(t, rendered, unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+}
 
 // Attacker-sized: 20,000 dust credits on a swept asset, each in a transaction of its own, read on the statistics from
 // before them. Each credit's transaction is found by its key, never among every confirmed transaction of the network.

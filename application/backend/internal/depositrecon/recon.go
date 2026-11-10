@@ -324,7 +324,8 @@ const ArrivalHolder = `deposit.id AS deposit_wallet_id, deposit.blockchain_id,
 
 // unrequested_arrivals' rows at CTE holder (credit, arrival), its own-spend test asked once per payment and asset
 // (unrequested). Materialized steps reach a fresh payment's events by key, and with sameAsset each holder's credits by
-// index, whatever the statistics expect; without it no index reads an address alone, so they are joined.
+// index, whatever the statistics expect; without it no index reads an address alone, so they are joined. Each
+// credit's event and payment by key: a generic plan joined every credit to every payment first.
 func ArrivalsAtHolders(sameAsset string) string {
 	credit := `holder
 	      JOIN chain_effects AS effect
@@ -347,11 +348,17 @@ func ArrivalsAtHolders(sameAsset string) string {
 	    SELECT credit.deposit_wallet_id, credit.chain_asset_id, payment.id AS chain_transaction_id,
 	           credit.id AS chain_effect_id, credit.amount
 	      FROM credit
-	      JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
-	      JOIN chain_transactions AS payment
-	        ON payment.id = event.chain_transaction_id AND payment.blockchain_id = event.blockchain_id
-	     WHERE event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-	       AND payment.state = 'confirmed'
+	     CROSS JOIN LATERAL (
+	            SELECT event.chain_transaction_id, event.blockchain_id, event.status, event.finality
+	              FROM chain_events AS event WHERE event.id = credit.event_id
+	            OFFSET 0) AS event
+	     CROSS JOIN LATERAL (
+	            SELECT payment.id, payment.blockchain_id, payment.state
+	              FROM chain_transactions AS payment WHERE payment.id = event.chain_transaction_id
+	            OFFSET 0) AS payment
+	     WHERE event.blockchain_id = credit.blockchain_id AND event.status = 'canonical'
+	       AND event.finality IN ('confirmed', 'finalized')
+	       AND payment.blockchain_id = event.blockchain_id AND payment.state = 'confirmed'
 	), unrequested AS MATERIALIZED (
 	    SELECT paid.chain_asset_id, paid.chain_transaction_id
 	      FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM arrival) AS paid

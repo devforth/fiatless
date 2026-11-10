@@ -41,6 +41,8 @@ type metricsCollector struct {
 	rendered string
 	expires  time.Time
 	now      func() time.Time
+
+	unswept unsweptReads
 }
 
 func newMetricsCollector(db *gorm.DB, scheduler gocron.Scheduler, ready readinessCheck) *metricsCollector {

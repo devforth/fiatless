@@ -5,6 +5,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/treasurycustody"
+
+	"github.com/google/uuid"
 )
 
 // count coins of sats at address, each paid by a transaction of its own an hour ago.
@@ -41,7 +46,8 @@ func (f *outboundFixture) freezeYoungStatistics(t *testing.T) {
 }
 
 // Attacker-sized: 156,000 dust coins, each from a transaction of its own, at a deposit address or at the treasury.
-// Whatever plan the young network's statistics choose, a cycle claims and reserves well inside its lease.
+// Whatever plan the young network's statistics choose, a cycle claims and reserves well inside its lease, holds back
+// every payout the coins cannot fund, and the treasury overview prices the coins, all inside the same budget.
 func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
 	if testing.Short() {
 		t.Skip("seeds 156,000 coins")
@@ -68,6 +74,70 @@ func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
 			SELECT run.status || '/' || intent.input_count FROM bitcoin_sweep_runs AS run
 			  JOIN bitcoin_sweep_intents AS intent ON intent.run_id = run.id`); got != "broadcast/200" {
 			t.Fatalf("the run is %s, want broadcast/200", got)
+		}
+	})
+
+	t.Run("fifty payouts the treasury's dust cannot fund wait, its coins read once per cycle", func(t *testing.T) {
+		f := newOutboundFixture(t)
+		for range 49 {
+			f.seedWithdrawal(t, "0.005")
+		}
+		// The treasury's real coin pays none of them, and its dust only costs (580 sat a coin at 10 sat/vB). On statistics
+		// that saw only the real coin, a gate read once per payout passed the budget.
+		f.fund(t, "0x"+nonPalindromicTxID, 0, 100_000)
+		f.freezeYoungStatistics(t)
+		f.dustStorm(t, f.treasury, 156_000, 330)
+		worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		defer cancel()
+		started := time.Now()
+		if err := worker.ProcessNext(ctx); err != nil {
+			t.Fatalf("the payouts' cycle after %s: %v", time.Since(started), err)
+		}
+		t.Logf("50 payouts were held back past 156,000 dust coins in %s", time.Since(started))
+		if got := f.scalar(t, `
+			SELECT count(*) FILTER (WHERE status = 'queued' AND last_error = ?) || '/' || count(*) FROM withdrawals
+			 WHERE blockchain_id = ?`, string(CodeTreasuryFundsInsufficient), f.blockchainID); got != "50/50" {
+			t.Fatalf("held back with the treasury's code / payouts = %s, want 50/50", got)
+		}
+	})
+
+	t.Run("the treasury overview prices the coins past the treasury's dust", func(t *testing.T) {
+		f := newOutboundFixture(t)
+		f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+		metaID := uuid.New()
+		mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
+			metaID, f.treasury, f.blockchainID)
+		mustExec(t, f.db, `
+			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			VALUES (?, ?, ?, 0, 'm/86h/1h/0h/0/0', now(), now())`, uuid.New(), f.treasury, metaID)
+		f.freezeYoungStatistics(t)
+		f.dustStorm(t, f.treasury, 156_000, 330)
+		fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{
+			ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 10,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		defer cancel()
+		started := time.Now()
+		networks, err := treasurycustody.Overview(ctx, f.db, f.worker(t, &stubNode{}, fees).PayoutCeilings())
+		if err != nil {
+			t.Fatalf("the treasury overview after %s: %v", time.Since(started), err)
+		}
+		t.Logf("the treasury overview priced 156,000 dust coins in %s", time.Since(started))
+		payable := ""
+		for _, network := range networks {
+			for _, asset := range network.Assets {
+				if asset.AssetID == f.assetID {
+					payable = asset.Payable
+				}
+			}
+		}
+		// The 900,000 sat coin pays; the dust only costs.
+		if payable == "" || payable == "0" {
+			t.Fatalf("ready to pay out = %q, want the real coin's figure", payable)
 		}
 	})
 

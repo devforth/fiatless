@@ -26,31 +26,36 @@ type feeGate struct {
 }
 
 // A never-signed payout the ledger covers but the coins, largest first as selection takes them, cannot with its fee.
+// The most each treasury pays (its best prefix of at most maxSelectedInputs coins, less that prefix's fee) is read
+// once per statement: correlated, it read every treasury coin once per held payout.
 func (g feeGate) heldBack() string {
 	return fmt.Sprintf(`(
 	NOT EXISTS (
 	    SELECT 1 FROM bitcoin_transaction_intents AS signed
 	     WHERE signed.withdrawal_id = candidate.id
 	       AND signed.blockchain_id = candidate.blockchain_id)
-	AND NOT EXISTS (
-	    SELECT 1
-	      FROM (SELECT sum(coin.amount_sat) OVER taken AS funded, row_number() OVER taken AS inputs
-	              FROM bitcoin_utxos AS coin
-	              -- Fenced, by key alone, as bitcoinutxo's selection reads a coin's creator.
-	              CROSS JOIN LATERAL (
-	                  SELECT creator.blockchain_id, creator.state FROM chain_transactions AS creator
-	                   WHERE creator.id = coin.chain_transaction_id
-	                  OFFSET 0) AS creator
-	              JOIN chain_signer_bindings AS custody
-	                ON custody.blockchain_id = coin.blockchain_id
-	               AND custody.main_address = coin.address
-	             WHERE coin.blockchain_id = candidate.blockchain_id
-	               AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted'
-	               AND coin.status = 'available' AND %s
-	            WINDOW taken AS (ORDER BY coin.amount_sat DESC, coin.id)) AS prefix
-	     WHERE prefix.inputs <= %d
-	       AND prefix.funded >= candidate.amount * 100000000 + %d * (%d + prefix.inputs * %d))
-	AND %s)`, bitcoinutxo.MatureCoin, maxSelectedInputs, g.rate, fixedVBytes, g.inputVBytes,
+	AND candidate.amount * 100000000 > COALESCE(((
+	    SELECT jsonb_object_agg(funding.blockchain_id::text, funding.most)
+	      FROM (SELECT custody.blockchain_id, max(prefix.funded - %d * (%d + prefix.inputs * %d)) AS most
+	              FROM chain_signer_bindings AS custody
+	             CROSS JOIN LATERAL (
+	                   SELECT sum(top.amount_sat) OVER taken AS funded, row_number() OVER taken AS inputs
+	                     FROM (SELECT coin.amount_sat, coin.id
+	                             FROM bitcoin_utxos AS coin
+	                             -- Fenced, by key alone, as bitcoinutxo's selection reads a coin's creator.
+	                             CROSS JOIN LATERAL (
+	                                 SELECT creator.blockchain_id, creator.state FROM chain_transactions AS creator
+	                                  WHERE creator.id = coin.chain_transaction_id
+	                                 OFFSET 0) AS creator
+	                            WHERE coin.blockchain_id = custody.blockchain_id
+	                              AND coin.address = custody.main_address
+	                              AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted'
+	                              AND coin.status = 'available' AND %s
+	                            ORDER BY coin.amount_sat DESC, coin.id
+	                            LIMIT %d) AS top
+	                   WINDOW taken AS (ORDER BY top.amount_sat DESC, top.id)) AS prefix
+	             GROUP BY custody.blockchain_id) AS funding) ->> candidate.blockchain_id::text)::numeric, -1)
+	AND %s)`, g.rate, fixedVBytes, g.inputVBytes, bitcoinutxo.MatureCoin, maxSelectedInputs,
 		outbound.LedgerCovers(nil))
 }
 

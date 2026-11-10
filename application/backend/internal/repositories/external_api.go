@@ -901,21 +901,28 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	for _, record := range records {
 		transactionIDs = append(transactionIDs, record.ID)
 	}
-	// Only the first arm names a customer address.
+	// Only the first arm names a customer address. It reads the transactions' events, then each one's effects and each
+	// effect's deposit wallet by key (OFFSET 0): stale statistics read every event of an airdrop once per deposit wallet.
 	movement := `
 		WITH project_movement AS (
 			SELECT event.chain_transaction_id AS chain_transaction_id,
 			       effect.chain_asset_id AS chain_asset_id,
 			       effect.amount AS amount,
 			       wallet.id AS deposit_wallet_id
-			  FROM chain_effects effect
-			  JOIN chain_events event
-			    ON event.id = effect.event_id
-			   AND event.blockchain_id = effect.blockchain_id
-			  JOIN deposit_wallets wallet
-			    ON wallet.wallet_id = effect.wallet_id
-			   AND wallet.blockchain_id = effect.blockchain_id
+			  FROM chain_events event
+			 CROSS JOIN LATERAL (
+			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind
+			         FROM chain_effects effect
+			        WHERE effect.event_id = event.id
+			       OFFSET 0) AS effect
+			 CROSS JOIN LATERAL (
+			       SELECT wallet.id, wallet.blockchain_id, wallet.status
+			         FROM deposit_wallets wallet
+			        WHERE wallet.wallet_id = effect.wallet_id
+			       OFFSET 0) AS wallet
 			 WHERE event.chain_transaction_id IN ?
+			   AND effect.blockchain_id = event.blockchain_id
+			   AND wallet.blockchain_id = effect.blockchain_id
 			   AND wallet.status = 'active'
 			   AND event.status <> 'orphaned'
 			   AND effect.kind <> 'fee'
@@ -997,17 +1004,25 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		WalletID   uuid.UUID `gorm:"column:wallet_id"`
 		ExternalID string    `gorm:"column:external_id"`
 	}
-	// Customer payments, by transaction.confirmed's rule: positive and not sqlfrag.SentByOwnWallet.
-	if err := s.db.WithContext(ctx).Raw(movement+`
-		SELECT movement.chain_transaction_id, wallet.id AS wallet_id, wallet.external_id,
-		       movement.chain_asset_id, SUM(movement.amount) AS amount
-		  FROM project_movement AS movement
-		  JOIN deposit_wallets AS wallet ON wallet.id = movement.deposit_wallet_id
-		  JOIN chain_transactions AS payment ON payment.id = movement.chain_transaction_id
-		 WHERE NOT `+sqlfrag.SentByOwnWallet("payment", "movement.chain_asset_id")+`
-		 GROUP BY movement.chain_transaction_id, wallet.id, wallet.external_id, movement.chain_asset_id
-		HAVING SUM(movement.amount) > 0
-		 ORDER BY movement.chain_transaction_id, wallet.id, movement.chain_asset_id
+	// Customer payments, by transaction.confirmed's rule: positive and not sqlfrag.SentByOwnWallet, asked once per payment
+	// and asset, not once per customer: each asking reads the whole payment.
+	if err := s.db.WithContext(ctx).Raw(movement+`, credited AS MATERIALIZED (
+		     SELECT movement.chain_transaction_id, wallet.id AS wallet_id, wallet.external_id,
+		            movement.chain_asset_id, SUM(movement.amount) AS amount
+		       FROM project_movement AS movement
+		       JOIN deposit_wallets AS wallet ON wallet.id = movement.deposit_wallet_id
+		      GROUP BY movement.chain_transaction_id, wallet.id, wallet.external_id, movement.chain_asset_id
+		     HAVING SUM(movement.amount) > 0
+		), unsent AS MATERIALIZED (
+		     SELECT paid.chain_asset_id, paid.chain_transaction_id
+		       FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM credited) AS paid
+		       JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
+		      WHERE NOT `+sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id")+`
+		)
+		SELECT credited.chain_transaction_id, credited.wallet_id, credited.external_id, credited.chain_asset_id,
+		       credited.amount
+		  FROM credited JOIN unsent USING (chain_asset_id, chain_transaction_id)
+		 ORDER BY credited.chain_transaction_id, credited.wallet_id, credited.chain_asset_id
 	`, arguments...).Scan(&walletRows).Error; err != nil {
 		return fmt.Errorf("load external transaction wallets: %w", err)
 	}

@@ -162,7 +162,10 @@ serving a partial one. A missing series would otherwise read as a zero backlog.
 3. Check the process logs for `collect <metric>: ...`. A `permission denied for
    table` here means the runtime role is missing a `SELECT` grant, which takes
    down the entire scrape; a pre-v1 migration fixed one such case
-   (`evm_sweep_reconciliation_cases`).
+   (`evm_sweep_reconciliation_cases`). `collect unswept deposits: no read has
+   finished in 10m0s` means the deposit read beside the scrape keeps failing:
+   the earlier `the unswept deposits read failed` lines name why (see
+   **DepositsNotSwept**).
 
 ### FiatlessTargetDown
 
@@ -1809,6 +1812,15 @@ starve them later.
 The gauge reads deposits from the last 7 days only: an older one drops out, so
 an alert that clears after a week with no new deposit is not resolved.
 
+The scrape does not wait for that read, which grows with the week's deposits:
+each replica reads them beside the scrape, at most every 30 seconds and for at
+most 2 minutes, and a scrape serves the newest read with its ages carried
+forward. Only a replica's first scrape waits for its first read. Once no read
+has finished for 10 minutes, every scrape of that replica fails, so
+**FiatlessScrapeFailing** or **FiatlessTargetDown** pages, and the replica's log
+names why: `the unswept deposits read failed`, with the database's error (a
+read cut at its 2 minutes by a deposit storm, or a refused query).
+
 Bitcoin has no sweep policies. There a deposit is a coin, owed once the
 network's consolidation lane has opened a run, while it is `available` at a
 deposit address, from its transaction's confirmation. A run begun after the
@@ -2772,6 +2784,15 @@ and the next Tron confirmation run posted all 50,000 credits in 18 s. Each
 further payment at the same addresses adds to every figure. Before this
 release an accept beside a second payment took minutes, and the confirmation
 runs never posted the five payments' credits: each was cut at its lease.
+Whether our own wallet sent a payment is read from that payment's own
+transfers, whatever the token's history at other addresses (migration 123):
+twenty payments to the same 10,000 addresses, beside a million of the token's
+transfers elsewhere, took 4.5 to 6.4 s to review and 24 to 42 s to accept on a
+loaded host (the console waits 60 s), most of it naming the 200,000 arrivals;
+the 20-oldest listing above took 21 to 31 s. Twenty payments to the same
+addresses confirm in one or two Tron runs. An accept's time grows with the
+arrivals it names, about 200,000 here; decide more than that with the CLI,
+which has no wait.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each

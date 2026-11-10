@@ -239,16 +239,19 @@ func takenAbove(position string) string {
 	                     WHERE posted.position > ` + position + `), 0))`
 }
 
-// The coins the Bitcoin gate would select, largest first.
+// The coins the Bitcoin gate would select, largest first. Each creator by key alone (OFFSET 0), as the selection reads
+// it: a young network's statistics read every transaction of the network once per coin.
 const bitcoinCoinsSQL = `
 	SELECT coin.amount_sat
 	  FROM bitcoin_utxos AS coin
-	  JOIN chain_transactions AS creator
-	    ON creator.id = coin.chain_transaction_id AND creator.blockchain_id = coin.blockchain_id
-	   AND creator.state <> 'reverted'
+	 CROSS JOIN LATERAL (
+	       SELECT creator.blockchain_id, creator.state FROM chain_transactions AS creator
+	        WHERE creator.id = coin.chain_transaction_id
+	       OFFSET 0) AS creator
 	  JOIN chain_signer_bindings AS custody
 	    ON custody.blockchain_id = coin.blockchain_id AND custody.main_address = coin.address
-	 WHERE coin.blockchain_id = ? AND coin.status = 'available' AND ` + bitcoinutxo.MatureCoin + `
+	 WHERE coin.blockchain_id = ? AND coin.status = 'available'
+	   AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted' AND ` + bitcoinutxo.MatureCoin + `
 	 ORDER BY coin.amount_sat DESC, coin.id
 	 LIMIT ?`
 

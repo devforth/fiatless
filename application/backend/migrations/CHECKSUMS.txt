@@ -27,11 +27,12 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 121 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 121 and 123 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
-# on a database already past a version never runs it), so the
-# NEXT repair starts at version 122.
+# on a database already past a version never runs it; 122 is left to round 24's other
+# lane, whose merge renumbers), so the
+# NEXT repair starts at version 124.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -125,6 +126,8 @@ d038018d3dc750db682a16375e67223a763a3242416b44066ad8ef9814d672cc  120_the_idle_t
 eaea56b0f738be0e164f0684ada6e39e9891e45385f89cb17105861ffdc210a2  120_the_idle_tail_reads_only_what_changed.up.sql
 44fb02ab0476990bd9a0a33268064e407e816e2f04a6072a1ee4a703e0536ec8  121_a_bitcoin_payout_another_transaction_paid_ends_confirmed.down.sql
 f324cd5f51555a9cc6c40719d28e1c246f84cff7e8bd965f2b7c06355e562e30  121_a_bitcoin_payout_another_transaction_paid_ends_confirmed.up.sql
+896bdf4518ca64dd35c8f19108c035300d5a1ac83325bc16f457422b857057b4  123_the_own_spend_test_reads_the_payment_by_key.down.sql
+0969c566770744ffa863f8dc24a197045d0056585881890b0d9b085ebf1af09a  123_the_own_spend_test_reads_the_payment_by_key.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql
