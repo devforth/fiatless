@@ -156,7 +156,7 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 	})
 	source.setHeads(1, anchorHash)
 
-	scanner, err := scan.NewScanner[tron.Observation](db, source, decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[tron.Observation](db, scan.Envelopes[tron.Observation](source), decoder, writer, scan.Config{
 		Stream:       tron.Stream,
 		BlockchainID: blockchainID, AllowlistRevision: 1,
 		Owner: "tron-scanner", Provider: "tron-grpc",

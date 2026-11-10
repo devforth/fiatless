@@ -112,18 +112,17 @@ type stubBlocks struct {
 }
 
 func (s *stubBlocks) Block(
-	_ context.Context, position uint64,
-) (scan.BlockEnvelope[chainbitcoin.Observation], error) {
+	_ context.Context, position uint64, visit func(chainbitcoin.Observation) error,
+) (scan.BlockHeader, error) {
 	s.requested = append(s.requested, position)
 	if s.err != nil {
-		return scan.BlockEnvelope[chainbitcoin.Observation]{}, s.err
+		return scan.BlockHeader{}, s.err
 	}
 	envelope, ok := s.blocks[position]
 	if !ok {
-		return scan.BlockEnvelope[chainbitcoin.Observation]{},
-			fmt.Errorf("no block at %d", position)
+		return scan.BlockHeader{}, fmt.Errorf("no block at %d", position)
 	}
-	return envelope, nil
+	return envelope.Replay(visit)
 }
 
 func blockWith(

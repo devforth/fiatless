@@ -120,7 +120,7 @@ func rewindThroughTheCanonicalScanner(t *testing.T, orphan laneOrphan) {
 		blockTime:  time.Now().UTC(),
 	}
 	scanner, err := scan.NewScanner[rewindObservation](
-		orphan.db, source, rewindDecoder{}, writer, scan.Config{
+		orphan.db, scan.Envelopes[rewindObservation](source), rewindDecoder{}, writer, scan.Config{
 			Stream: stream, BlockchainID: inclusion.BlockchainID,
 			AllowlistRevision: latestAllowlistRevision(t, orphan.db, inclusion.BlockchainID),
 			Owner:             "scanner-rewind", Provider: "rewind-test",

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
+	"fiatless/internal/chainsync/solana/solanatest"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
@@ -497,6 +498,12 @@ func (n *solanaForkNode) GetBlocks(
 		}
 	}
 	return slots, nil
+}
+
+func (n *solanaForkNode) RPCCallWithCallback(
+	ctx context.Context, method string, params []any, callback func(*http.Request, *http.Response) error,
+) error {
+	return solanatest.Serve(ctx, method, params, callback, n.GetBlockWithOpts)
 }
 
 func (n *solanaForkNode) GetBlockWithOpts(

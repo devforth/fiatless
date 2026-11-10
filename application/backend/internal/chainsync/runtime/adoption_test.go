@@ -187,7 +187,7 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 	bundle, err := chainruntime.New(db, chainruntime.Spec[stubObservation]{
 		Name: "stub", Label: "Stub", Namespace: stubNamespace,
 		References: []string{stubReference}, NativeDecimals: 6,
-		Stream: stubStream, Provider: stubProvider, Source: source,
+		Stream: stubStream, Provider: stubProvider, Source: scan.Envelopes[stubObservation](source),
 		VerifyIdentity: func(context.Context) error { return nil },
 		LoadAssets:     loadAssets,
 	}, chainruntime.Network{

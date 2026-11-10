@@ -14,9 +14,9 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
-	solanaaddress "fiatless/pkg/blockchains/solana/address"
 
-	"github.com/btcsuite/btcd/address/v2/base58"
+	solanago "github.com/gagliardetto/solana-go"
+	"github.com/gagliardetto/solana-go/base58"
 	"github.com/google/uuid"
 )
 
@@ -472,7 +472,8 @@ func NormalizeAddress(value string) (string, error) {
 	if trimmed == "" {
 		return "", errors.New("address is required")
 	}
-	parsed, err := solanaaddress.NewSolanaAddressFromBase58(trimmed)
+	// solana-go's base58: a block names thousands of keys, and btcd's big-integer one is ten times slower.
+	parsed, err := solanago.PublicKeyFromBase58(trimmed)
 	if err != nil {
 		return "", err
 	}
@@ -506,9 +507,8 @@ func decodeHash(value string, byteLength int) ([]byte, error) {
 	if strings.HasPrefix(value, "0x") {
 		return nil, fmt.Errorf("0x-prefixed value is not %d hexadecimal bytes", byteLength)
 	}
-	// btcd's Decode reports an out-of-alphabet string as an empty result.
-	raw := base58.Decode(value)
-	if len(raw) == 0 {
+	raw, err := base58.Decode(value)
+	if err != nil || len(raw) == 0 {
 		return nil, fmt.Errorf("value is neither %d-byte hex nor base58", byteLength)
 	}
 	if len(raw) != byteLength {

@@ -11,6 +11,7 @@ import (
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -24,6 +25,9 @@ func (unreadNode) BlockCount(context.Context) (uint64, error)        { return 0,
 func (unreadNode) BlockHash(context.Context, uint64) (string, error) { return "", errUnread }
 func (unreadNode) Block(context.Context, string, int) (json.RawMessage, error) {
 	return nil, errUnread
+}
+func (unreadNode) StreamBlock(context.Context, string, func(*httpclient.JSONStream) error) error {
+	return errUnread
 }
 func (unreadNode) ChainInfo(context.Context) (chainbitcoin.ChainInfo, error) {
 	return chainbitcoin.ChainInfo{}, errUnread

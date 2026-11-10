@@ -66,7 +66,7 @@ type Discovery interface {
 }
 
 type BlockSource interface {
-	Block(ctx context.Context, position uint64) (scan.BlockEnvelope[chainbitcoin.Observation], error)
+	Block(ctx context.Context, position uint64, visit func(chainbitcoin.Observation) error) (scan.BlockHeader, error)
 }
 
 // ImportedBlock exists because bitcoin_utxos rows must name a block and a history batch carries none.
@@ -351,44 +351,46 @@ func (a *Adapter) importHeights(
 		}
 		seen[height] = struct{}{}
 
-		envelope, err := a.blocks.Block(ctx, uint64(height))
-		if err != nil {
-			return nil, nil, err
-		}
-		eventTime := envelope.BlockTime
-		kept := 0
-		for _, observation := range envelope.Observations {
+		// Only this wallet's transactions are kept while the block streams by.
+		var kept []scan.DecodedTransaction
+		header, err := a.blocks.Block(ctx, uint64(height), func(observation chainbitcoin.Observation) error {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
 				// A stranger's malformed transaction is skipped; one naming this wallet fails the job.
 				if !observationNames(observation, job.Address) {
-					continue
+					return nil
 				}
-				return nil, nil, historybackfill.PermanentFailure("history_bitcoin_malformed_observation", decodeErr)
+				return historybackfill.PermanentFailure("history_bitcoin_malformed_observation", decodeErr)
 			}
-			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
-				continue
+			if len(decoded.Events) > 0 && historybackfill.TouchesAddress(decoded, job.Address) {
+				kept = append(kept, decoded)
 			}
+			return nil
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		eventTime := header.BlockTime
+		for _, decoded := range kept {
 			transaction, canonicalErr := scan.CanonicalTransaction(
-				decoded, nil, &eventTime, ProviderEsplora+":block:"+envelope.Hash)
+				decoded, nil, &eventTime, ProviderEsplora+":block:"+header.Hash)
 			if canonicalErr != nil {
 				return nil, nil, historybackfill.PermanentFailure("history_bitcoin_batch_invalid", canonicalErr)
 			}
 			transactions = append(transactions, transaction)
-			kept++
 		}
-		if kept == 0 {
+		if len(kept) == 0 {
 			// The index named a block this wallet is not in.
 			continue
 		}
-		if envelope.Hash == "" || envelope.ParentHash == "" || envelope.BlockTime.IsZero() {
+		if header.Hash == "" || header.ParentHash == "" || header.BlockTime.IsZero() {
 			// chain_blocks accepts NULLs, but the live scanner would later reject a partial row.
 			return nil, nil, historybackfill.PermanentFailure("history_bitcoin_malformed_observation",
 				fmt.Errorf("node block %d carries an incomplete identity", height))
 		}
 		blocks = append(blocks, ImportedBlock{
-			Position: height, Hash: envelope.Hash,
-			ParentHash: envelope.ParentHash, BlockTime: envelope.BlockTime.UTC(),
+			Position: height, Hash: header.Hash,
+			ParentHash: header.ParentHash, BlockTime: header.BlockTime.UTC(),
 		})
 	}
 	return transactions, blocks, nil

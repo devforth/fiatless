@@ -82,7 +82,7 @@ func tronCanonicalScanner(
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[tron.Observation](f.db, chain, decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[tron.Observation](f.db, scan.Envelopes[tron.Observation](chain), decoder, writer, scan.Config{
 		Stream: tron.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1,
 		Owner: "tron-canonical-scanner", Provider: "tron-test", LeaseDuration: time.Minute, MaxReorgDepth: 16,
 		ReorgProjector: projector, AddressMode: canonical.AddressExact,

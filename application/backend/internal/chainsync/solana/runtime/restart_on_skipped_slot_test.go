@@ -3,10 +3,12 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
+	"fiatless/internal/chainsync/solana/solanatest"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -29,6 +31,12 @@ func (f *timeoutRPC) GetBlockWithOpts(
 		return nil, errors.New("context deadline exceeded")
 	}
 	return f.fakeRPC.GetBlockWithOpts(ctx, slot, opts)
+}
+
+func (f *timeoutRPC) RPCCallWithCallback(
+	ctx context.Context, method string, params []any, callback func(*http.Request, *http.Response) error,
+) error {
+	return solanatest.Serve(ctx, method, params, callback, f.GetBlockWithOpts)
 }
 
 type skippedSlotCheckpoint struct {

@@ -1,6 +1,7 @@
 package xrpl
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -184,7 +185,8 @@ func TestObservationsOfRefusesIncompleteLedgers(t *testing.T) {
 	}
 }
 
-func TestObservationsOfSortsByTransactionIndex(t *testing.T) {
+// Streamed in the node's SHAMap order; each keeps its TransactionIndex, by which the writer orders them.
+func TestObservationsKeepTheirTransactionIndexInTheNodesOrder(t *testing.T) {
 	header := testBlockHeader()
 	entry := func(hash string, index int) json.RawMessage {
 		meta := fmt.Sprintf(
@@ -199,14 +201,35 @@ func TestObservationsOfSortsByTransactionIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse ledger: %v", err)
 	}
-	if len(observations) != 3 {
-		t.Fatalf("observations = %d", len(observations))
+	var indexes []uint64
+	for _, observation := range observations {
+		indexes = append(indexes, observation.TransactionIndex)
 	}
-	for index, observation := range observations {
-		if index > 0 && observations[index-1].TransactionIndex >= observation.TransactionIndex {
-			t.Fatalf("observations are not ordered: %#v", observations)
-		}
+	if !reflect.DeepEqual(indexes, []uint64{7, 2, 5}) {
+		t.Fatalf("transaction indexes = %v, want the node's order 7, 2, 5", indexes)
 	}
+}
+
+// The answer a validated rippled ledger holding entries would be, read as the scanner reads it.
+func observationsOf(header scan.BlockHeader, entries []json.RawMessage) ([]Observation, error) {
+	source := &Source{maxResponseBytes: maxLedgerResponseBytes, maxTransactionBytes: maxTransactionBytes,
+		maxTransactions: maxLedgerTransactions}
+	var observations []Observation
+	_, err := source.readLedger(bytes.NewReader(ledgerAnswer(header, entries)), header.Position,
+		func(observation Observation) error {
+			observations = append(observations, observation)
+			return nil
+		})
+	return observations, err
+}
+
+func ledgerAnswer(header scan.BlockHeader, entries []json.RawMessage) []byte {
+	transactions, _ := json.Marshal(entries)
+	return []byte(fmt.Sprintf(`{"result":{"ledger":{"close_time":%d,"closed":true,"ledger_hash":%q,`+
+		`"ledger_index":"%d","parent_hash":%q,"transactions":%s},"ledger_hash":%q,"ledger_index":%d,`+
+		`"status":"success","validated":true}}`,
+		header.BlockTime.Unix()-rippleEpochOffset, header.Hash, header.Position, header.ParentHash, transactions,
+		header.Hash, header.Position))
 }
 
 func TestHeaderOfNormalizesIdentityAndTime(t *testing.T) {
@@ -269,20 +292,26 @@ func TestAnAnswerPastTheCeilingIsNamedNotReadAsMalformed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if source.maxResponseBytes != 256<<20 {
-		t.Fatalf("the ceiling is %d bytes, want 256 MiB", source.maxResponseBytes)
+	if source.maxResponseBytes != 256<<20 || source.maxTransactionBytes != 64<<20 {
+		t.Fatalf("the ceilings are %d and %d bytes, want 256 and 64 MiB", source.maxResponseBytes, source.maxTransactionBytes)
 	}
-	if _, err := source.Block(context.Background(), 101); err == nil || errors.Is(err, errResponseTooLarge) {
+	visit := func(Observation) error { return nil }
+	if _, err := source.Block(context.Background(), 101, visit); err == nil || errors.Is(err, errResponseTooLarge) {
 		t.Fatalf("premise: an answer inside the ceiling is read and refused for what it says, got %v", err)
 	}
 
-	source.maxResponseBytes = 1024
-	_, err = source.Block(context.Background(), 101)
-	var named *scan.ReadFailure
-	// The shared refusal: wallet history reads ledgers through this source and names it the same way.
-	if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge || !errors.Is(err, httpclient.ErrResponseTooLarge) ||
-		!strings.Contains(err.Error(), "XRPL_NODE_URL") {
-		t.Fatalf("an answer past the ceiling = %v, want the named wait", err)
+	// A ledger is streamed, so its ceiling is per value; a header read is held whole.
+	source.maxTransactionBytes = 1024
+	_, blockErr := source.Block(context.Background(), 101, visit)
+	source.maxTransactionBytes, source.maxResponseBytes = maxTransactionBytes, 1024
+	_, headerErr := source.Header(context.Background(), 101)
+	for name, err := range map[string]error{"ledger": blockErr, "header": headerErr} {
+		var named *scan.ReadFailure
+		// The shared refusal: wallet history reads ledgers through this source and names it the same way.
+		if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge || !errors.Is(err, httpclient.ErrResponseTooLarge) ||
+			!strings.Contains(err.Error(), "XRPL_NODE_URL") {
+			t.Fatalf("%s: an answer past the ceiling = %v, want the named wait", name, err)
+		}
 	}
 }
 

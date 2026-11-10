@@ -64,7 +64,7 @@ type Discovery interface {
 }
 
 type LedgerSource interface {
-	Block(ctx context.Context, position uint64) (scan.BlockEnvelope[chainxrpl.Observation], error)
+	Block(ctx context.Context, position uint64, visit func(chainxrpl.Observation) error) (scan.BlockHeader, error)
 }
 
 type Config struct {
@@ -282,25 +282,29 @@ func (a *Adapter) importLedgers(
 		}
 		seen[position] = struct{}{}
 
-		envelope, err := a.ledgers.Block(ctx, uint64(position))
-		if err != nil {
-			return nil, err
-		}
-		eventTime := envelope.BlockTime
-		for _, observation := range envelope.Observations {
+		// Only this wallet's transactions are kept while the ledger streams by.
+		var kept []scan.DecodedTransaction
+		header, err := a.ledgers.Block(ctx, uint64(position), func(observation chainxrpl.Observation) error {
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
 				// A stranger's malformed transaction is skipped; one naming this wallet fails the job.
 				if !observationNames(observation, job.Address) {
-					continue
+					return nil
 				}
-				return nil, historybackfill.PermanentFailure("history_xrpl_malformed_observation", decodeErr)
+				return historybackfill.PermanentFailure("history_xrpl_malformed_observation", decodeErr)
 			}
-			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
-				continue
+			if len(decoded.Events) > 0 && historybackfill.TouchesAddress(decoded, job.Address) {
+				kept = append(kept, decoded)
 			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		eventTime := header.BlockTime
+		for _, decoded := range kept {
 			transaction, canonicalErr := scan.CanonicalTransaction(
-				decoded, nil, &eventTime, ProviderRippled+":ledger:"+envelope.Hash)
+				decoded, nil, &eventTime, ProviderRippled+":ledger:"+header.Hash)
 			if canonicalErr != nil {
 				return nil, historybackfill.PermanentFailure("history_xrpl_batch_invalid", canonicalErr)
 			}

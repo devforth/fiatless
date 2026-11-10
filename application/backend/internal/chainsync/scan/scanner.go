@@ -67,11 +67,13 @@ func readFailureCode(err error) string {
 	return "read_block_failed"
 }
 
-// Every Block call must return complete receipts or fail without an envelope.
+// Block hands each observation to visit as it is read, then returns the header; it never holds the
+// whole block. A failed read may have visited part of it, so callers keep nothing on error. visit's
+// error ends the read, and errors.Is finds it in what Block returns.
 type Source[O any] interface {
 	Heads(context.Context) (Heads, error)
 	Header(context.Context, uint64) (BlockHeader, error)
-	Block(context.Context, uint64) (BlockEnvelope[O], error)
+	Block(ctx context.Context, position uint64, visit func(O) error) (BlockHeader, error)
 }
 
 // Immutable and pinned to one revision; adoption swaps the whole decoder.
@@ -106,6 +108,11 @@ type Config struct {
 	AddressMode canonical.AddressMode
 	// A step below the last observed head may reuse those heads this long; zero reads the node every step.
 	HeadsReuse time.Duration
+	// Blocks read and decoded ahead of the next step; zero reads each block in its own step.
+	PrefetchDepth int
+	// A block's read may outlast the run, as its write does, inside the lease its step claimed: a block as
+	// large as the protocol allows is then read. EVM leaves it off, to name a node slower than its run.
+	ReadWithinLease bool
 }
 
 type Outcome string
@@ -144,6 +151,8 @@ type Scanner[O any] struct {
 	headsMu sync.Mutex
 	heads   Heads
 	headsAt time.Time
+
+	prefetch *prefetcher
 }
 
 func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer Writer, config Config) (*Scanner[O], error) {
@@ -162,13 +171,84 @@ func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer
 		config.Provider == "" || len(config.Provider) > 100 || config.LeaseDuration < time.Millisecond ||
 		config.CleanupTimeout < time.Millisecond || config.CleanupTimeout >= config.LeaseDuration ||
 		config.MaxReorgDepth == 0 || config.HeadsReuse < 0 || config.HeadsReuse > MaximumHeadsReuse ||
+		config.PrefetchDepth < 0 || config.PrefetchDepth > MaximumPrefetchDepth ||
 		(config.AddressMode != canonical.AddressExact && config.AddressMode != canonical.AddressCaseInsensitive) {
 		return nil, ErrInvalidConfiguration
 	}
-	return &Scanner[O]{
+	scanner := &Scanner[O]{
 		db: db, source: source, writer: writer, config: config,
 		decoder: decoder, revision: config.AllowlistRevision,
-	}, nil
+	}
+	if config.PrefetchDepth > 0 {
+		scanner.prefetch = newPrefetcher(scanner.decodeBlock, config.PrefetchDepth)
+	}
+	return scanner, nil
+}
+
+// Under ReadWithinLease the rest of the step may run until the lease claimed at claimed ends, short of
+// cleanup; a shutdown still stops it, and a run that ends later keeps its own deadline.
+func (s *Scanner[O]) readContext(ctx context.Context, claimed time.Time) (context.Context, context.CancelFunc) {
+	bound := claimed.Add(s.config.LeaseDuration - s.config.CleanupTimeout)
+	if deadline, limited := ctx.Deadline(); !s.config.ReadWithinLease || !limited || !deadline.Before(bound) {
+		return ctx, func() {}
+	}
+	readCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), bound)
+	stop := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			cancel()
+		}
+	})
+	return readCtx, func() { stop(); cancel() }
+}
+
+func (s *Scanner[O]) readBlock(ctx context.Context, position uint64, heads Heads) (decodedBlock, error) {
+	if s.prefetch == nil {
+		return s.decodeBlock(ctx, position, 0)
+	}
+	s.prefetch.setHead(heads.Observed.Position)
+	return s.prefetch.get(ctx, position, s.Revision())
+}
+
+// Decodes each observation as the source reads it and keeps what carries events; past budget (zero:
+// none) it stops. A refused transaction stops the decoding, not the read, which still names the block.
+func (s *Scanner[O]) decodeBlock(ctx context.Context, position uint64, budget int) (decodedBlock, error) {
+	s.mu.RLock()
+	decoder, revision := s.decoder, s.revision
+	s.mu.RUnlock()
+	block := decodedBlock{revision: revision}
+	index, weight := 0, 0
+	header, err := s.source.Block(ctx, position, func(observation O) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		index++
+		if block.decodeErr != nil {
+			return nil
+		}
+		decoded, err := decoder.Decode(observation)
+		if err != nil {
+			block.decodeErr = fmt.Errorf("transaction %d: %w", index-1, err)
+			return nil
+		}
+		if len(decoded.Events) == 0 {
+			return nil
+		}
+		weight++
+		for _, event := range decoded.Events {
+			weight += len(event.Effects)
+		}
+		if budget > 0 && weight > budget {
+			return errOverPrefetchBudget
+		}
+		block.transactions = append(block.transactions, decoded)
+		return nil
+	})
+	if err != nil {
+		// A failed or abandoned read keeps nothing: a prefetch holds its result until a step asks.
+		return decodedBlock{}, err
+	}
+	block.header = header
+	return block, nil
 }
 
 // Without a reloader, revision drift fails every tick until a restart.
@@ -227,6 +307,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	claimed := time.Now()
 	lease, err := s.claim(ctx)
 	if err != nil {
 		return Result{}, err
@@ -261,7 +342,9 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	}
 
 	position := lease.NextPosition
-	envelope, err := s.source.Block(ctx, uint64(position))
+	ctx, cancelRead := s.readContext(ctx, claimed)
+	defer cancelRead()
+	block, err := s.readBlock(ctx, uint64(position), heads)
 	if errors.Is(err, ErrNoBlockAtPosition) {
 		// No block row and last_block_hash untouched: the next real block's parent is the last real block.
 		return s.commitSkippedPosition(ctx, lease, heads, position)
@@ -269,40 +352,35 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, s.fail(ctx, lease, readFailureCode(err), err)
 	}
-	if envelope.Position != uint64(position) {
+	header := block.header
+	if header.Position != uint64(position) {
 		return Result{}, s.halt(ctx, lease, heads, "node_block_position_mismatch", errors.New("node block position differs from checkpoint"))
 	}
-	if lease.LastBlockHash == nil || envelope.ParentHash != *lease.LastBlockHash {
-		return s.handleReorg(ctx, lease, heads, envelope.ParentHash)
+	if lease.LastBlockHash == nil || header.ParentHash != *lease.LastBlockHash {
+		return s.handleReorg(ctx, lease, heads, header.ParentHash)
 	}
-	if uint64(position) == heads.Observed.Position && envelope.Hash != heads.Observed.Hash {
+	if uint64(position) == heads.Observed.Position && header.Hash != heads.Observed.Hash {
 		// An RPC pool answers Heads and Block a block apart: a stale tip, not a fork. Retry.
 		return Result{}, s.fail(ctx, lease, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
 	}
+	if block.decodeErr != nil {
+		return Result{}, s.fail(ctx, lease, "decode_failed", block.decodeErr)
+	}
 
 	blockID := uuid.New()
-	transactions := make([]canonical.Transaction, 0, len(envelope.Observations))
-	decoder := s.currentDecoder()
-	for index, observation := range envelope.Observations {
-		if err := ctx.Err(); err != nil {
-			return Result{}, s.fail(ctx, lease, "decode_cancelled", err)
-		}
-		decoded, decodeErr := decoder.Decode(observation)
-		if decodeErr != nil {
-			return Result{}, s.fail(ctx, lease, "decode_failed", fmt.Errorf("transaction %d: %w", index, decodeErr))
-		}
-		if len(decoded.Events) == 0 {
-			continue
-		}
-		eventTime := envelope.BlockTime
+	transactions := make([]canonical.Transaction, 0, len(block.transactions))
+	for _, decoded := range block.transactions {
+		eventTime := header.BlockTime
 		transaction, canonicalErr := CanonicalTransaction(
-			decoded, &blockID, &eventTime, s.config.Provider+":block:"+envelope.Hash,
+			decoded, &blockID, &eventTime, s.config.Provider+":block:"+header.Hash,
 		)
 		if canonicalErr != nil {
 			return Result{}, s.fail(ctx, lease, "canonical_mapping_failed", canonicalErr)
 		}
 		transactions = append(transactions, transaction)
 	}
+	// Free before the write: at a block's maximum the decoded copy is as large as the canonical one.
+	block.transactions = nil
 
 	// The block is read: its write may outlast the run, inside the lease renewed for it.
 	writeCtx, cancelWrite, err := s.writeContext(ctx, lease)
@@ -310,7 +388,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "commit_failed", err)
 	}
 	defer cancelWrite()
-	result, conflict, err := s.commitBlock(writeCtx, lease, heads, envelope, blockID, transactions)
+	result, conflict, err := s.commitBlock(writeCtx, lease, heads, header, blockID, transactions)
 	if conflict != nil {
 		cleanupCtx, cancel := s.cleanupContext(ctx)
 		defer cancel()
@@ -513,12 +591,12 @@ func (s *Scanner[O]) commitBlock(
 	ctx context.Context,
 	lease models.ChainSyncCheckpoint,
 	heads Heads,
-	envelope BlockEnvelope[O],
+	header BlockHeader,
 	blockID uuid.UUID,
 	transactions []canonical.Transaction,
 ) (Result, *canonical.ContentConflictError, error) {
-	position, _ := persistentPosition(envelope.Position)
-	finality := finalityAt(heads, envelope.Position)
+	position, _ := persistentPosition(header.Position)
+	finality := finalityAt(heads, header.Position)
 	var writeResult canonical.Result
 	var conflict *canonical.ContentConflictError
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -532,7 +610,7 @@ func (s *Scanner[O]) commitBlock(
 			return err
 		}
 		transactions = keepTracked(transactions, tracked)
-		block, err := ensureCanonicalBlock(tx, s.config.BlockchainID, s.config.Stream, envelope.Header(), finality, false)
+		block, err := ensureCanonicalBlock(tx, s.config.BlockchainID, s.config.Stream, header, finality, false)
 		if err != nil {
 			return err
 		}
@@ -542,7 +620,7 @@ func (s *Scanner[O]) commitBlock(
 			}
 		}
 		observationMeta, marshalErr := json.Marshal(map[string]any{
-			"stream": s.config.Stream, "block_position": position, "block_hash": envelope.Hash,
+			"stream": s.config.Stream, "block_position": position, "block_hash": header.Hash,
 		})
 		if marshalErr != nil {
 			return marshalErr
@@ -563,7 +641,7 @@ func (s *Scanner[O]) commitBlock(
 		}
 		next := position + 1
 		lag := int64(heads.Observed.Position) - position
-		return updateCheckpointSuccess(tx, lease, heads, next, block.ID, envelope.Hash, lag)
+		return updateCheckpointSuccess(tx, lease, heads, next, block.ID, header.Hash, lag)
 	})
 	if conflict != nil {
 		return Result{}, conflict, conflict

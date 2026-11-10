@@ -82,13 +82,13 @@ type stubBlocks struct {
 }
 
 func (s *stubBlocks) Block(
-	_ context.Context, position uint64,
-) (scan.BlockEnvelope[chainsolana.Observation], error) {
+	_ context.Context, position uint64, visit func(chainsolana.Observation) error,
+) (scan.BlockHeader, error) {
 	s.requested = append(s.requested, position)
 	if s.err != nil {
-		return scan.BlockEnvelope[chainsolana.Observation]{}, s.err
+		return scan.BlockHeader{}, s.err
 	}
-	return s.blocks[position], nil
+	return s.blocks[position].Replay(visit)
 }
 
 type stubAssets struct {

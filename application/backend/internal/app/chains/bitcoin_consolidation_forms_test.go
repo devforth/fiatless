@@ -11,10 +11,12 @@ import (
 
 	"fiatless/internal/bitcoinoutbound"
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	"fiatless/internal/chainsync/bitcoin/bitcointest"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/httpclient"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -476,6 +478,13 @@ func (n *bitcoinSweepChainNode) Block(
 			"3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy")), nil
 	}
 	return nil, fmt.Errorf("block not found: %s", hash)
+}
+
+func (n *bitcoinSweepChainNode) StreamBlock(
+	ctx context.Context, hash string, read func(*httpclient.JSONStream) error,
+) error {
+	raw, err := n.Block(ctx, hash, 3)
+	return bitcointest.Stream(raw, err, read)
 }
 
 func (n *bitcoinSweepChainNode) ChainInfo(

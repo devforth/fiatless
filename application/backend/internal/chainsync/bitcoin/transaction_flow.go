@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"fiatless/pkg/httpclient"
 )
 
 type TransactionFlow struct {
@@ -73,30 +75,41 @@ func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash stri
 	}
 
 	// Older nodes lack getrawtransaction verbosity 2; the verbosity-3 block also fills missing prevouts.
-	raw, err = c.Block(ctx, strings.TrimPrefix(blockHash, "0x"), blockVerbosity)
+	// Read a transaction at a time: only the one asked for is kept.
+	var returnedHash string
+	var found *rpcTransaction
+	err = c.StreamBlock(ctx, strings.TrimPrefix(blockHash, "0x"), func(stream *httpclient.JSONStream) error {
+		return stream.Fields(func(key string) error {
+			switch key {
+			case "hash":
+				return stream.Decode(&returnedHash)
+			case "tx":
+				return stream.Array(func() error {
+					transaction, err := readTransaction(stream, true)
+					if err == nil && found == nil &&
+						strings.TrimPrefix(strings.ToLower(transaction.TxID), "0x") == strings.TrimPrefix(txHash, "0x") {
+						found = &transaction
+					}
+					return err
+				})
+			}
+			return stream.Skip()
+		})
+	})
 	if err != nil {
 		if partial != nil {
 			return *partial, nil
 		}
 		return TransactionFlow{}, err
 	}
-	var block struct {
-		Hash string           `json:"hash"`
-		Tx   []rpcTransaction `json:"tx"`
-	}
-	if err := json.Unmarshal(raw, &block); err != nil {
-		return TransactionFlow{}, fmt.Errorf("decode Bitcoin transaction block: %w", err)
-	}
-	actualBlock, err := normalizeHash("returned block hash", block.Hash)
+	actualBlock, err := normalizeHash("returned block hash", returnedHash)
 	if err != nil || actualBlock != blockHash {
 		return TransactionFlow{}, errors.New("Bitcoin node returned a different inclusion block")
 	}
-	for _, transaction := range block.Tx {
-		if strings.TrimPrefix(strings.ToLower(transaction.TxID), "0x") == strings.TrimPrefix(txHash, "0x") {
-			return transactionFlowOf(transaction, txHash)
-		}
+	if found == nil {
+		return TransactionFlow{}, errors.New("Bitcoin transaction is absent from its inclusion block")
 	}
-	return TransactionFlow{}, errors.New("Bitcoin transaction is absent from its inclusion block")
+	return transactionFlowOf(*found, txHash)
 }
 
 func completePrevouts(flow TransactionFlow) bool {

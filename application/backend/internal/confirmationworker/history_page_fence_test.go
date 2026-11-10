@@ -149,7 +149,7 @@ func (f evmCustomers) rewindBlock100(t *testing.T, blockID uuid.UUID, hash strin
 	}
 	source := rewindSource{forkedHash: "0x" + strings.Repeat("f0", 32), position: 100, parentHash: parent,
 		blockTime: time.Now().UTC()}
-	scanner, err := scan.NewScanner[rewindObservation](f.db, source, rewindDecoder{}, writer, scan.Config{
+	scanner, err := scan.NewScanner[rewindObservation](f.db, scan.Envelopes[rewindObservation](source), rewindDecoder{}, writer, scan.Config{
 		Stream: chainevm.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1,
 		Owner: "history-fence-rewind", Provider: "rewind-test", LeaseDuration: time.Minute, MaxReorgDepth: 8,
 		ReorgProjector: processor, AddressMode: canonical.AddressCaseInsensitive,

@@ -11,10 +11,12 @@ import (
 	"testing"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	"fiatless/internal/chainsync/bitcoin/bitcointest"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
@@ -152,6 +154,11 @@ func (n *fakeNode) Block(_ context.Context, hash string, _ int) (json.RawMessage
 		}
 	}
 	return nil, fmt.Errorf("block not found: %s", hash)
+}
+
+func (n *fakeNode) StreamBlock(ctx context.Context, hash string, read func(*httpclient.JSONStream) error) error {
+	raw, err := n.Block(ctx, hash, 3)
+	return bitcointest.Stream(raw, err, read)
 }
 
 func (n *fakeNode) ChainInfo(context.Context) (chainbitcoin.ChainInfo, error) {

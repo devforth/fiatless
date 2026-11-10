@@ -54,10 +54,21 @@ type boundedTransport struct {
 // The call's own record of a refused body: solana-go's decoder reports the refusal as malformed JSON.
 type refusalKey struct{}
 
+type streamedKey struct{}
+
+// Streamed marks a call whose answer is read an element at a time, each under the reader's own limit,
+// so no ceiling applies to the whole answer.
+func Streamed(ctx context.Context) context.Context {
+	return context.WithValue(ctx, streamedKey{}, true)
+}
+
 func (t *boundedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	response, err := t.next.RoundTrip(request)
 	if err != nil || response == nil || response.Body == nil {
 		return response, err
+	}
+	if streamed, _ := request.Context().Value(streamedKey{}).(bool); streamed {
+		return response, nil
 	}
 	refused, _ := request.Context().Value(refusalKey{}).(*atomic.Int64)
 	response.Body = &boundedBody{
@@ -233,16 +244,15 @@ func (r *guardedRPC) CallForInto(
 	}))
 }
 
-// Never retried: the callback may already have consumed the body, and running it twice is worse.
+// Retried only on a 429, which a callback must return before it reads the answer, so nothing runs twice.
 func (r *guardedRPC) CallWithCallback(
 	ctx context.Context, method string, params []any,
 	callback func(*http.Request, *http.Response) error,
 ) error {
-	if err := r.wait(ctx); err != nil {
-		return err
-	}
-	return redact(withRefusal(ctx, method, func(ctx context.Context) error {
-		return r.client.CallWithCallback(ctx, method, params, callback)
+	return redact(r.attempt(ctx, func() error {
+		return withRefusal(ctx, method, func(ctx context.Context) error {
+			return r.client.CallWithCallback(ctx, method, params, callback)
+		})
 	}))
 }
 

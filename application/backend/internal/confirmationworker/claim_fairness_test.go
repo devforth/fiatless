@@ -57,7 +57,7 @@ func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 	const owner = "fairness-scanner"
 	scanner, err := scan.NewScanner[struct{}](
 		fixture.db,
-		noWorkSource{head: scan.Head{Position: uint64(head.NextPosition - 1), Hash: head.LastBlockHash}},
+		scan.Envelopes[struct{}](noWorkSource{head: scan.Head{Position: uint64(head.NextPosition - 1), Hash: head.LastBlockHash}}),
 		noDecoder{}, noWriter{},
 		scan.Config{
 			Stream: lateLinkStream, BlockchainID: fixture.blockchainID, AllowlistRevision: 1,

@@ -113,13 +113,13 @@ func runPast(
 }
 
 // The live scanner on an eip155 network as the BSC live task runs it: an 8 s run that starts no step after 3 s.
-func bscScanner(t *testing.T, f evmCustomers, node scan.Source[chainevm.Observation]) (*scan.Scanner[chainevm.Observation], func() (scan.DrainResult, error)) {
+func bscScanner(t *testing.T, f evmCustomers, node scan.EnvelopeSource[chainevm.Observation]) (*scan.Scanner[chainevm.Observation], func() (scan.DrainResult, error)) {
 	t.Helper()
 	return bscScannerOn(t, runtimeConnection(t, f.db), f, node)
 }
 
 // The same on a connection of the caller's, which also projects its reorgs.
-func bscScannerOn(t *testing.T, runtime *gorm.DB, f evmCustomers, node scan.Source[chainevm.Observation]) (*scan.Scanner[chainevm.Observation], func() (scan.DrainResult, error)) {
+func bscScannerOn(t *testing.T, runtime *gorm.DB, f evmCustomers, node scan.EnvelopeSource[chainevm.Observation]) (*scan.Scanner[chainevm.Observation], func() (scan.DrainResult, error)) {
 	t.Helper()
 	decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: f.native, Decimals: 18},
 		map[string]chainevm.Asset{f.contract: {ChainAssetID: f.token, Decimals: 6}})
@@ -134,7 +134,7 @@ func bscScannerOn(t *testing.T, runtime *gorm.DB, f evmCustomers, node scan.Sour
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](runtime, node, decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[chainevm.Observation](runtime, scan.Envelopes[chainevm.Observation](node), decoder, writer, scan.Config{
 		Stream: chainevm.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "bsc-live",
 		Provider: "bsc-node", LeaseDuration: runtimeconfig.DefaultScannerLeaseDuration,
 		CleanupTimeout: runtimeconfig.DefaultScannerCleanupTimeout, MaxReorgDepth: 64, ReorgProjector: processor,
@@ -364,7 +364,7 @@ func writeTronMultiSend(t *testing.T, f tronUnrequested, topics []string) string
 		t.Fatal(err)
 	}
 	const lease = 90 * time.Second
-	scanner, err := scan.NewScanner[chaintron.Observation](runtime, node, f.decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[chaintron.Observation](runtime, scan.Envelopes[chaintron.Observation](node), f.decoder, writer, scan.Config{
 		Stream: chaintron.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "tron-live",
 		Provider: "tron-grpc", LeaseDuration: lease, MaxReorgDepth: 64, ReorgProjector: processor,
 	})

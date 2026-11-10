@@ -60,7 +60,7 @@ type Discovery interface {
 }
 
 type BlockSource interface {
-	Block(ctx context.Context, position uint64) (scan.BlockEnvelope[chainsolana.Observation], error)
+	Block(ctx context.Context, position uint64, visit func(chainsolana.Observation) error) (scan.BlockHeader, error)
 }
 
 type AssetSnapshot struct {
@@ -378,7 +378,22 @@ func (a *Adapter) importSlots(
 		}
 		seenSlot[slot] = struct{}{}
 
-		envelope, err := a.blocks.Block(ctx, uint64(slot))
+		// Only this wallet's transactions are kept while the block streams by.
+		var kept []scan.DecodedTransaction
+		header, err := a.blocks.Block(ctx, uint64(slot), func(observation chainsolana.Observation) error {
+			decoded, decodeErr := a.decoder.Decode(observation)
+			if decodeErr != nil {
+				// A stranger's malformed transaction is skipped; one naming a watched account fails the job.
+				if !observationNames(observation, watched) {
+					return nil
+				}
+				return historybackfill.PermanentFailure("history_solana_malformed_observation", decodeErr)
+			}
+			if len(decoded.Events) > 0 && historybackfill.TouchesAddress(decoded, job.Address) {
+				kept = append(kept, decoded)
+			}
+			return nil
+		})
 		var unreadable *scan.ReadFailure
 		if errors.As(err, &unreadable) && unreadable.Reason == chainsolana.TransactionUnreadable {
 			// Waits as the live scanner does: spent attempts would leave the job failed after the operator's pass.
@@ -387,21 +402,10 @@ func (a *Adapter) importSlots(
 		if err != nil {
 			return nil, err
 		}
-		eventTime := envelope.BlockTime
-		for _, observation := range envelope.Observations {
-			decoded, decodeErr := a.decoder.Decode(observation)
-			if decodeErr != nil {
-				// A stranger's malformed transaction is skipped; one naming a watched account fails the job.
-				if !observationNames(observation, watched) {
-					continue
-				}
-				return nil, historybackfill.PermanentFailure("history_solana_malformed_observation", decodeErr)
-			}
-			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
-				continue
-			}
+		eventTime := header.BlockTime
+		for _, decoded := range kept {
 			transaction, canonicalErr := scan.CanonicalTransaction(
-				decoded, nil, &eventTime, ProviderSolanaRPC+":block:"+envelope.Hash)
+				decoded, nil, &eventTime, ProviderSolanaRPC+":block:"+header.Hash)
 			if canonicalErr != nil {
 				return nil, historybackfill.PermanentFailure("history_solana_batch_invalid", canonicalErr)
 			}

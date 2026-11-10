@@ -1,0 +1,174 @@
+package solana
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"runtime"
+	"runtime/metrics"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"fiatless/internal/chainsync/scan"
+	solanaclient "fiatless/pkg/blockchains/solana/client"
+
+	solanago "github.com/gagliardetto/solana-go"
+	"github.com/google/uuid"
+)
+
+const (
+	// Agave's MAX_BLOCK_UNITS (SIMD-0256) over the cheapest transaction that loads 96 accounts: one signature
+	// (720), the fee payer's write lock (300), two compute-budget instructions (300) and one loaded page (8).
+	protocolMaxTransactions = 60_000_000 / 1_340
+	// v1's account lock limit: every account but the payer and the compute-budget program a USDC token account.
+	maxAccounts = 96
+	// The live Solana run, and the most of its 90 s lease a block's read may take (scan.Config.ReadWithinLease).
+	solanaRun       = 45 * time.Second
+	solanaReadBound = 90*time.Second - 5*time.Second
+)
+
+func testKey(seed string, index int) solanago.PublicKey {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d", seed, index)))
+	return solanago.PublicKeyFromBytes(sum[:])
+}
+
+// One transaction as Agave renders it in accounts: every token account's balance, before and after, unchanged.
+func amplifiedTransaction() string {
+	var b strings.Builder
+	balances := strings.TrimSuffix(strings.Repeat("2039280,", maxAccounts), ",")
+	b.WriteString(`{"meta":{"err":null,"fee":5000,"postBalances":[` + balances + `],"postTokenBalances":[`)
+	tokenBalances := func() {
+		for index := 2; index < maxAccounts; index++ {
+			if index > 2 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"accountIndex":%d,"mint":%q,"owner":%q,"programId":%q,"uiTokenAmount":`+
+				`{"amount":"36699995","decimals":6,"uiAmount":36.699995,"uiAmountString":"36.699995"}}`,
+				index, usdcMint, testKey("owner", index), solanago.TokenProgramID)
+		}
+	}
+	tokenBalances()
+	// The payer's balance falls by the fee alone, so the fee is all the decoder emits.
+	b.WriteString(`],"preBalances":[2044280,` + strings.TrimSuffix(strings.Repeat("2039280,", maxAccounts-1), ",") +
+		`],"preTokenBalances":[`)
+	tokenBalances()
+	b.WriteString(`],"status":{"Ok":null},"computeUnitsConsumed":300},"transaction":{"accountKeys":[`)
+	for index := 0; index < maxAccounts; index++ {
+		if index > 0 {
+			b.WriteByte(',')
+		}
+		source := "lookupTable"
+		if index < 2 {
+			source = "transaction"
+		}
+		fmt.Fprintf(&b, `{"pubkey":%q,"signer":%t,"source":%q,"writable":%t}`,
+			testKey("account", index), index == 0, source, index == 0)
+	}
+	signature := solanago.SignatureFromBytes(append(testKey("signature", 0).Bytes(), testKey("signature", 1).Bytes()...))
+	b.WriteString(`],"signatures":["` + signature.String() + `"]},"version":1}`)
+	return b.String()
+}
+
+// A node that renders a block of count amplified transactions without holding it.
+func amplifiedNode(t *testing.T, count int) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	transaction := []byte(amplifiedTransaction())
+	served := new(atomic.Int64)
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		write := func(part []byte) {
+			written, _ := w.Write(part)
+			served.Add(int64(written))
+		}
+		write([]byte(`{"jsonrpc":"2.0","result":{"previousBlockhash":"` + solanago.Hash(testKey("parent", 0)).String() +
+			`","blockhash":"` + solanago.Hash(testKey("block", 0)).String() + `","parentSlot":99,"transactions":[`))
+		for index := 0; index < count; index++ {
+			if index > 0 {
+				write([]byte{','})
+			}
+			write(transaction)
+		}
+		write([]byte(`],"blockTime":1700000000,"blockHeight":90},"id":1}`))
+	}))
+	t.Cleanup(node.Close)
+	return node, served
+}
+
+// What the scanner keeps of a block: decoded transactions that carry events.
+func readAsTheScannerDoes(t *testing.T, source *RPCSource, slot uint64) ([]scan.DecodedTransaction, uint64, error) {
+	t.Helper()
+	decoder, err := NewDecoder(Asset{ChainAssetID: uuid.New(), Decimals: 9},
+		map[string]Asset{usdcMint: {ChainAssetID: uuid.New(), Decimals: 6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// solana-go's JSON library builds its tables on first use, once per process: not the block's.
+	var warm solanago.Hash
+	if err := json.Unmarshal([]byte(`"`+warm.String()+`"`), &warm); err != nil {
+		t.Fatal(err)
+	}
+	// The live heap at each collection: what is held, not garbage awaiting the next.
+	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	runtime.GC()
+	metrics.Read(live)
+	base, peak := live[0].Value.Uint64(), live[0].Value.Uint64()
+	var kept []scan.DecodedTransaction
+	_, err = source.Block(context.Background(), slot, func(observation Observation) error {
+		decoded, err := decoder.Decode(observation)
+		if err != nil {
+			return err
+		}
+		if len(decoded.Events) > 0 {
+			kept = append(kept, decoded)
+		}
+		if len(kept)%500 == 0 {
+			metrics.Read(live)
+			peak = max(peak, live[0].Value.Uint64())
+		}
+		return nil
+	})
+	return kept, peak - min(peak, base), err
+}
+
+// Round 23's residual S1: Agave renders every token account a transaction names, so a block of the cheapest
+// transactions loading 96 accounts each runs to gigabytes; read a transaction at a time it is read whole, in
+// memory that grows with what the scanner keeps, never with the answer. FIATLESS_SOLANA_PROTOCOL_MAX=1 reads
+// the protocol's maximum; by default a sixteenth of it, projected.
+func TestABlockAtTheProtocolsMaximumIsReadInsideTheRun(t *testing.T) {
+	if raceDetector {
+		t.Skip("the race detector slows decoding several times over; the bound is measured without it")
+	}
+	count := protocolMaxTransactions / 16
+	if os.Getenv("FIATLESS_SOLANA_PROTOCOL_MAX") == "1" {
+		count = protocolMaxTransactions
+	}
+	node, served := amplifiedNode(t, count)
+	source := testSource(t, solanaclient.NewRPC(node.URL, 0))
+	started := time.Now()
+	kept, grown, err := readAsTheScannerDoes(t, source, 100)
+	elapsed := time.Since(started)
+	if err != nil || len(kept) != count {
+		t.Fatalf("read %d of %d transactions: %v", len(kept), count, err)
+	}
+	projected := elapsed * time.Duration(protocolMaxTransactions) / time.Duration(count)
+	t.Logf("%d transactions, %d MiB answered: read and decoded in %s, live heap grew %d MiB; the protocol's %d "+
+		"transactions (%d MiB) project to %s against the %s run and the %s a read may take",
+		count, served.Load()>>20, elapsed.Round(time.Millisecond), grown>>20, protocolMaxTransactions,
+		served.Load()*int64(protocolMaxTransactions)/int64(count)>>20, projected.Round(time.Millisecond), solanaRun,
+		solanaReadBound)
+	// What is kept is a fee event per transaction, about 4 KB; the answer is about 67 KB per transaction.
+	if limit := uint64(count)*6<<10 + 8<<20; grown > limit {
+		t.Errorf("the live heap grew %d MiB, past %d MiB: the answer, not what is kept, is held", grown>>20, limit>>20)
+	}
+	if projected > solanaReadBound*3/4 {
+		t.Errorf("the protocol's maximum projects to %s, past three quarters of the %s a read may take", projected,
+			solanaReadBound)
+	}
+}

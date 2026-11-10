@@ -10,23 +10,41 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/pkg/httpclient"
 
 	"github.com/shopspring/decimal"
 )
 
-// Block returns raw JSON: amounts must never pass through float64.
+// Raw JSON throughout: amounts must never pass through float64.
 type RPC interface {
 	BlockCount(context.Context) (uint64, error)
 	BlockHash(context.Context, uint64) (string, error)
+	// Headers: verbosity 1, small.
 	Block(ctx context.Context, hash string, verbosity int) (json.RawMessage, error)
+	// getblock at verbosity 3, handed over just inside its result object and read as it arrives.
+	StreamBlock(ctx context.Context, hash string, read func(*httpclient.JSONStream) error) error
 }
 
 // Core omits prevout silently without undo data; needs Core >= 25, unpruned past the scan range.
 var ErrPrevoutUnavailable = errors.New("Bitcoin node did not return input prevouts")
 
+// The scanner's named wait on a node whose answer no valid block could produce.
+const NodeResponseTooLarge = "bitcoin_node_response_too_large"
+
 const blockVerbosity = 3
 
 const headerVerbosity = 1
+
+// One input or output rendered: a 10,000-byte script, a witness of up to the block's 4 MB, in hex and asm.
+const maxElementBytes = 64 << 20
+
+// A block's 1 MB of non-witness bytes holds at most ~16,600 of the smallest transactions.
+const maxBlockTransactions = 100_000
+
+// A block's 4M weight units hold at most ~111,000 of the smallest outputs, 36 units each, and fewer inputs.
+const maxTransactionElements = 200_000
+
+var errTooManyElements = fmt.Errorf("a transaction of more than %d inputs and outputs", maxTransactionElements)
 
 type RPCSource struct {
 	rpc   RPC
@@ -85,47 +103,117 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	return headerOf(position, header)
 }
 
-// All or nothing: an unresolved input is a debit the ledger would never see.
+// All or nothing: an unresolved input is a debit the ledger would never see. Each input and output is
+// read as it arrives, so a block of any size is read; Core writes the header before the transactions.
 func (s *RPCSource) Block(
 	ctx context.Context,
 	position uint64,
-) (scan.BlockEnvelope[Observation], error) {
+	visit func(Observation) error,
+) (scan.BlockHeader, error) {
 	nodeHash, err := s.blockHash(ctx, position)
 	if err != nil {
-		return scan.BlockEnvelope[Observation]{}, err
+		return scan.BlockHeader{}, err
 	}
-	raw, err := s.rpc.Block(ctx, nodeHash, blockVerbosity)
-	if err != nil {
-		return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
-			"read Bitcoin block %d: %w", position, err)
-	}
-	var block rpcBlock
-	if err := json.Unmarshal(raw, &block); err != nil {
-		return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
-			"decode Bitcoin block %d: %w", position, err)
-	}
-	header, err := headerOf(position, block.rpcHeader)
-	if err != nil {
-		return scan.BlockEnvelope[Observation]{}, err
-	}
-	if len(block.Tx) == 0 {
-		return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
-			"Bitcoin block %d returned no transactions", position)
-	}
-
-	envelope := scan.BlockEnvelope[Observation]{
-		Position: header.Position, Hash: header.Hash,
-		ParentHash: header.ParentHash, BlockTime: header.BlockTime,
-		Observations: make([]Observation, 0, len(block.Tx)),
-	}
-	for index, transaction := range block.Tx {
-		observation, err := observationOf(header, uint64(index), transaction)
-		if err != nil {
-			return scan.BlockEnvelope[Observation]{}, err
+	var header *scan.BlockHeader
+	err = s.rpc.StreamBlock(ctx, nodeHash, func(stream *httpclient.JSONStream) error {
+		var raw rpcHeader
+		count := 0
+		err := stream.Fields(func(key string) error {
+			switch key {
+			case "hash":
+				return stream.Decode(&raw.Hash)
+			case "height":
+				return stream.Decode(&raw.Height)
+			case "time":
+				return stream.Decode(&raw.Time)
+			case "previousblockhash":
+				return stream.Decode(&raw.PreviousBlockHash)
+			case "tx":
+				read, err := headerOf(position, raw)
+				if err != nil {
+					return err
+				}
+				header = &read
+				return stream.Array(func() error {
+					if count == maxBlockTransactions {
+						return tooLarge(position, fmt.Errorf("more than %d transactions", maxBlockTransactions))
+					}
+					count++
+					transaction, err := readTransaction(stream, false)
+					if err != nil {
+						return err
+					}
+					observation, err := observationOf(read, uint64(count-1), transaction)
+					if err != nil {
+						return err
+					}
+					return visit(observation)
+				})
+			}
+			return stream.Skip()
+		})
+		if errors.Is(err, httpclient.ErrElementTooLarge) || errors.Is(err, errTooManyElements) {
+			return tooLarge(position, fmt.Errorf("%w, %d transactions in", err, count))
 		}
-		envelope.Observations = append(envelope.Observations, observation)
+		if err == nil && count == 0 {
+			err = fmt.Errorf("Bitcoin block %d returned no transactions", position)
+		}
+		return err
+	})
+	if err != nil {
+		return scan.BlockHeader{}, fmt.Errorf("read Bitcoin block %d: %w", position, err)
 	}
-	return envelope, nil
+	return *header, nil
+}
+
+func tooLarge(position uint64, err error) error {
+	return &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: fmt.Errorf(
+		"Bitcoin block %d: the answer holds %w, more than any valid block does, so the node or a proxy in front "+
+			"of it is broken; point BITCOIN_NODE_URL at another node, and report it if a healthy node answers the "+
+			"same", position, err)}
+}
+
+// One transaction, an input and an output at a time: prevouts can render a transaction in gigabytes.
+// Without keepScripts the scripts go as they are read, as the scanner keeps addresses and values only.
+func readTransaction(stream *httpclient.JSONStream, keepScripts bool) (rpcTransaction, error) {
+	if err := stream.Open('{'); err != nil {
+		return rpcTransaction{}, err
+	}
+	var transaction rpcTransaction
+	err := stream.Fields(func(key string) error {
+		switch key {
+		case "txid":
+			return stream.Decode(&transaction.TxID)
+		case "vin", "vout":
+			return stream.Array(func() error {
+				if len(transaction.Vin)+len(transaction.Vout) == maxTransactionElements {
+					return errTooManyElements
+				}
+				if key == "vin" {
+					var vin rpcVin
+					if err := stream.Decode(&vin); err != nil {
+						return err
+					}
+					if vin.Prevout != nil && !keepScripts {
+						vin.Prevout.ScriptPubKey.Hex = ""
+					}
+					transaction.Vin = append(transaction.Vin, vin)
+					return nil
+				}
+				var vout rpcVout
+				if err := stream.Decode(&vout); err != nil {
+					return err
+				}
+				if !keepScripts {
+					vout.ScriptPubKey.Hex = ""
+				}
+				transaction.Vout = append(transaction.Vout, vout)
+				return nil
+			})
+		}
+		return stream.Skip()
+	})
+	return transaction, err
 }
 
 func (s *RPCSource) blockHash(ctx context.Context, position uint64) (string, error) {
@@ -149,11 +237,6 @@ type rpcHeader struct {
 	Height            *uint64 `json:"height"`
 	Time              *int64  `json:"time"`
 	PreviousBlockHash string  `json:"previousblockhash"`
-}
-
-type rpcBlock struct {
-	rpcHeader
-	Tx []rpcTransaction `json:"tx"`
 }
 
 type rpcTransaction struct {

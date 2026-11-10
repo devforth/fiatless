@@ -96,7 +96,7 @@ func (f *drainFixture) canonicalScanner(t *testing.T) *scan.Scanner[chainevm.Obs
 
 func (f *drainFixture) canonicalScannerOver(t *testing.T, source *drainSource) *scan.Scanner[chainevm.Observation] {
 	t.Helper()
-	scanner, err := scan.NewScanner[chainevm.Observation](f.db, source,
+	scanner, err := scan.NewScanner[chainevm.Observation](f.db, scan.Envelopes[chainevm.Observation](source),
 		f.scanner.decoder, f.scanner.writer, scan.Config{
 			Stream: chainevm.Stream, BlockchainID: f.asset.BlockchainID, AllowlistRevision: drainRevision,
 			Owner: "drain-canonical-scanner", Provider: "drain", LeaseDuration: time.Minute, MaxReorgDepth: 64,

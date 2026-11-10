@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/chainsync/scan/scantest"
 	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	"fiatless/internal/config"
@@ -56,7 +57,7 @@ func TestTheSolanaHistorySourceTakesTheLiveScannersPass(t *testing.T) {
 		if err != nil {
 			return scan.BlockEnvelope[chainsolana.Observation]{}, err
 		}
-		return blocks.Block(context.Background(), 100)
+		return scantest.Collect[chainsolana.Observation](context.Background(), blocks, 100)
 	}
 
 	var named *scan.ReadFailure

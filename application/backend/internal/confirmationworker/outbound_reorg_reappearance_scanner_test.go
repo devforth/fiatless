@@ -140,7 +140,7 @@ func reappearThroughTheCanonicalScanner(
 		blockTime:  time.Now().UTC(),
 	}
 	scanner, err := scan.NewScanner[reappearObservation](
-		orphan.db, source, reappearDecoder{}, writer, scan.Config{
+		orphan.db, scan.Envelopes[reappearObservation](source), reappearDecoder{}, writer, scan.Config{
 			Stream: stream, BlockchainID: blockchainID,
 			AllowlistRevision: latestAllowlistRevision(t, orphan.db, blockchainID), Owner: "reappearance-scanner",
 			Provider: "reappearance-test", LeaseDuration: time.Minute,

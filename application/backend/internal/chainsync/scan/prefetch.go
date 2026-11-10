@@ -2,19 +2,39 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"fiatless/pkg/httpclient"
 )
 
-// Changes when blocks are fetched, never what is served. A rewind flushes everything; a block
-// prefetched just before a reorg can deepen it by at most depth blocks, never hide it.
-type PrefetchSource[O any] struct {
-	inner Source[O]
+// Each prefetched block is a rate-limited request, and a block fetched before a reorg deepens it.
+const MaximumPrefetchDepth = 64
+
+// Transactions plus effects one prefetched block may hold, some 32 MB decoded; a larger block is read by its
+// own step, so depth blocks of an attacker's largest never sit in memory together.
+const prefetchBudget = 1 << 14
+
+var errOverPrefetchBudget = errors.New("block holds more than a prefetch keeps")
+
+// A block read and decoded: only what carries events is kept, never its observations.
+type decodedBlock struct {
+	header       BlockHeader
+	transactions []DecodedTransaction
+	// The first transaction the decoder refused; reported once the block's identity was checked.
+	decodeErr error
+	revision  int64
+}
+
+// Keeps the next depth blocks read and decoded ahead of the scanner. It changes when blocks are read,
+// never what is served: a rewind flushes everything, a block decoded under another revision is read
+// again, and a block prefetched just before a reorg can deepen it by at most depth blocks, never hide it.
+type prefetcher struct {
+	read  func(ctx context.Context, position uint64, budget int) (decodedBlock, error)
 	depth int
 
 	mu       sync.Mutex
-	inFlight map[uint64]*prefetchResult[O]
+	inFlight map[uint64]*prefetchResult
 	last     uint64
 	served   bool
 	head     uint64
@@ -23,37 +43,27 @@ type PrefetchSource[O any] struct {
 	generation context.Context
 }
 
-type prefetchResult[O any] struct {
-	block  BlockEnvelope[O]
+type prefetchResult struct {
+	block  decodedBlock
 	err    error
 	done   chan struct{}
 	cancel context.CancelFunc
 }
 
-// depth <= 0 disables the prefetch.
-func NewPrefetchSource[O any](inner Source[O], depth int) *PrefetchSource[O] {
-	return &PrefetchSource[O]{inner: inner, depth: depth, inFlight: map[uint64]*prefetchResult[O]{}}
+func newPrefetcher(
+	read func(ctx context.Context, position uint64, budget int) (decodedBlock, error), depth int,
+) *prefetcher {
+	return &prefetcher{read: read, depth: depth, inFlight: map[uint64]*prefetchResult{}}
 }
 
-func (p *PrefetchSource[O]) Heads(ctx context.Context) (Heads, error) {
-	heads, err := p.inner.Heads(ctx)
-	if err == nil {
-		p.mu.Lock()
-		p.head = heads.Observed.Position
-		p.mu.Unlock()
-	}
-	return heads, err
+// Nothing past the observed head is fetched: at lag 0 those blocks do not exist yet.
+func (p *prefetcher) setHead(head uint64) {
+	p.mu.Lock()
+	p.head = head
+	p.mu.Unlock()
 }
 
-// Never prefetched: headers are read only while walking back through a reorg.
-func (p *PrefetchSource[O]) Header(ctx context.Context, position uint64) (BlockHeader, error) {
-	return p.inner.Header(ctx, position)
-}
-
-func (p *PrefetchSource[O]) Block(ctx context.Context, position uint64) (BlockEnvelope[O], error) {
-	if p.depth <= 0 {
-		return p.inner.Block(ctx, position)
-	}
+func (p *prefetcher) get(ctx context.Context, position uint64, revision int64) (decodedBlock, error) {
 	p.mu.Lock()
 	if p.served && position <= p.last {
 		p.flushLocked()
@@ -61,7 +71,7 @@ func (p *PrefetchSource[O]) Block(ctx context.Context, position uint64) (BlockEn
 	pending := p.inFlight[position]
 	p.mu.Unlock()
 
-	var block BlockEnvelope[O]
+	var block decodedBlock
 	var err error
 	if pending != nil {
 		select {
@@ -75,25 +85,26 @@ func (p *PrefetchSource[O]) Block(ctx context.Context, position uint64) (BlockEn
 			}
 			p.mu.Unlock()
 			pending.cancel()
-			return BlockEnvelope[O]{}, ctx.Err()
+			return decodedBlock{}, ctx.Err()
 		}
 	}
-	if pending == nil || err != nil {
-		block, err = p.inner.Block(ctx, position)
+	// A failed prefetch, one past the budget, or one decoded before an adoption is read afresh.
+	if pending == nil || err != nil || block.revision != revision {
+		block, err = p.read(ctx, position, 0)
 	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.inFlight, position)
 	if err != nil {
-		return BlockEnvelope[O]{}, err
+		return decodedBlock{}, err
 	}
 	p.last, p.served = position, true
 	p.scheduleLocked(ctx, position)
 	return block, nil
 }
 
-func (p *PrefetchSource[O]) scheduleLocked(ctx context.Context, served uint64) {
+func (p *prefetcher) scheduleLocked(ctx context.Context, served uint64) {
 	for position, stale := range p.inFlight {
 		if position <= served {
 			stale.cancel()
@@ -113,21 +124,21 @@ func (p *PrefetchSource[O]) scheduleLocked(ctx context.Context, served uint64) {
 			continue
 		}
 		fetch, cancel := context.WithCancel(p.generation)
-		result := &prefetchResult[O]{done: make(chan struct{}), cancel: cancel}
+		result := &prefetchResult{done: make(chan struct{}), cancel: cancel}
 		p.inFlight[position] = result
 		go func(position uint64) {
 			defer cancel()
-			result.block, result.err = p.inner.Block(fetch, position)
+			result.block, result.err = p.read(fetch, position, prefetchBudget)
 			close(result.done)
 		}(position)
 	}
 }
 
-func (p *PrefetchSource[O]) flushLocked() {
+func (p *prefetcher) flushLocked() {
 	if p.cancel != nil {
 		p.cancel()
 	}
 	p.generation, p.cancel = nil, nil
-	p.inFlight = map[uint64]*prefetchResult[O]{}
+	p.inFlight = map[uint64]*prefetchResult{}
 	p.served = false
 }

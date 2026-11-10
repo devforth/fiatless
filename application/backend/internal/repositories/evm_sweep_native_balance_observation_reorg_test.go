@@ -131,7 +131,7 @@ func TestEVMSweepNativeBalanceObservationRejectsCanonicalReorgDuringRPCGap(t *te
 			},
 		},
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](fixture.db, source, decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[chainevm.Observation](fixture.db, scan.Envelopes[chainevm.Observation](source), decoder, writer, scan.Config{
 		Stream:       chainevm.Stream,
 		BlockchainID: fixture.asset.BlockchainID, AllowlistRevision: 1,
 		Owner: "native-observation-reorg-scanner", Provider: "test-rpc",

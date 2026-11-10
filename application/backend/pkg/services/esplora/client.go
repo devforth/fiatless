@@ -22,8 +22,9 @@ var (
 	ErrNotFound    = errors.New("esplora: not found")
 )
 
-// A page is 25 whole transactions, witnesses and their scripts' asm in hex: 25 standard inscriptions pass 32 MiB.
-const MaxResponseBytes = 256 << 20
+// The longest value one row may hold: a 4 MB tapscript's asm runs to some 52 MB; a page of 25 such rows is
+// read a row at a time, keeping txid and status.
+const MaxValueBytes = 256 << 20
 
 // Esplora's fixed /txs/chain page (electrs' CHAIN_TXS_PER_PAGE); a short page ends the walk.
 const PageSize = 25
@@ -31,6 +32,8 @@ const PageSize = 25
 type Client struct {
 	baseURL string
 	http    *http.Client
+	// MaxValueBytes; a test lowers it.
+	maxValueBytes int64
 }
 
 // baseURL "" means the public mainnet endpoint; rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
@@ -44,6 +47,7 @@ func NewClient(baseURL string, rps float64, base http.RoundTripper) *Client {
 			Timeout:   30 * time.Second,
 			Transport: httpclient.NewRateLimitedTransport(rps, base),
 		},
+		maxValueBytes: MaxValueBytes,
 	}
 }
 
@@ -73,15 +77,54 @@ func (c *Client) ListAddressTransactions(
 	if trimmed := strings.TrimSpace(lastSeenTxID); trimmed != "" {
 		path += "/" + url.PathEscape(strings.TrimPrefix(trimmed, "0x"))
 	}
-	body, err := c.get(ctx, path)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
+		return nil, fmt.Errorf("esplora %s: build request: %w", path, err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("esplora %s: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if err := statusError(path, resp); err != nil {
 		return nil, err
 	}
-	rows, err := httpclient.DecodeRows[Transaction](body, PageSize)
+	rows, err := readRows(httpclient.NewJSONStream(resp.Body, c.maxValueBytes))
 	if err != nil {
 		return nil, fmt.Errorf("esplora %s: malformed response: %w", path, err)
 	}
 	return rows, nil
+}
+
+// Counted as they arrive: past PageSize nothing more is read, and of each row only txid and status are kept.
+func readRows(stream *httpclient.JSONStream) ([]Transaction, error) {
+	if err := stream.Open('['); err != nil {
+		return nil, err
+	}
+	var rows []Transaction
+	err := stream.Elements(func() error {
+		if len(rows) == PageSize {
+			return fmt.Errorf("%w: more than %d", httpclient.ErrTooManyRows, PageSize)
+		}
+		var row Transaction
+		if err := stream.Open('{'); err != nil {
+			return err
+		}
+		if err := stream.Fields(func(key string) error {
+			switch key {
+			case "txid":
+				return stream.Decode(&row.TxID)
+			case "status":
+				return stream.Decode(&row.Status)
+			}
+			return stream.Skip()
+		}); err != nil {
+			return err
+		}
+		rows = append(rows, row)
+		return nil
+	})
+	return rows, err
 }
 
 // The backfill's safety bound: an index lagging the node would look like an address with no recent activity.
@@ -111,26 +154,6 @@ func (c *Client) TipHeight(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("esplora tip height: negative height %d", height)
 	}
 	return height, nil
-}
-
-func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
-	if err != nil {
-		return nil, fmt.Errorf("esplora %s: build request: %w", path, err)
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("esplora %s: %w", path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if err := statusError(path, resp); err != nil {
-		return nil, err
-	}
-	body, err := httpclient.ReadBody(resp.Body, MaxResponseBytes)
-	if err != nil {
-		return nil, fmt.Errorf("esplora %s: read response: %w", path, err)
-	}
-	return body, nil
 }
 
 // Rate limiting is distinguished so the engine backs off instead of reading a throttled window as "no history".

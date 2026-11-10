@@ -298,7 +298,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		},
 		blocks: make(map[uint64]scan.BlockEnvelope[chainevm.Observation]),
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](db, source, decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[chainevm.Observation](db, scan.Envelopes[chainevm.Observation](source), decoder, writer, scan.Config{
 		Stream:            chainevm.Stream,
 		BlockchainID:      network.blockchainID,
 		AllowlistRevision: 1,

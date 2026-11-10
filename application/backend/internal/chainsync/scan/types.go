@@ -2,6 +2,7 @@
 package scan
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,38 @@ func (e BlockEnvelope[O]) Header() BlockHeader {
 		Position: e.Position, Hash: e.Hash,
 		ParentHash: e.ParentHash, BlockTime: e.BlockTime, Metadata: e.Metadata,
 	}
+}
+
+// Replay is Source.Block for a block already in memory.
+func (e BlockEnvelope[O]) Replay(visit func(O) error) (BlockHeader, error) {
+	for _, observation := range e.Observations {
+		if err := visit(observation); err != nil {
+			return BlockHeader{}, err
+		}
+	}
+	return e.Header(), nil
+}
+
+// A source whose client hands over whole blocks: go-ethereum's typed calls, Tron's protobuf messages.
+type EnvelopeSource[O any] interface {
+	Heads(context.Context) (Heads, error)
+	Header(context.Context, uint64) (BlockHeader, error)
+	Block(context.Context, uint64) (BlockEnvelope[O], error)
+}
+
+// Envelopes serves an EnvelopeSource as a Source.
+func Envelopes[O any](source EnvelopeSource[O]) Source[O] {
+	return envelopes[O]{source}
+}
+
+type envelopes[O any] struct{ EnvelopeSource[O] }
+
+func (e envelopes[O]) Block(ctx context.Context, position uint64, visit func(O) error) (BlockHeader, error) {
+	envelope, err := e.EnvelopeSource.Block(ctx, position)
+	if err != nil {
+		return BlockHeader{}, err
+	}
+	return envelope.Replay(visit)
 }
 
 type DecodedTransaction struct {

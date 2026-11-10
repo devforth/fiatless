@@ -173,18 +173,16 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var source scan.Source[O] = b.spec.Source
-	if b.config.LivePrefetchDepth > 0 {
-		source = scan.NewPrefetchSource[O](source, b.config.LivePrefetchDepth)
-	}
-	scanner, err := scan.NewScanner[O](b.db, source, assets.Decoder, b.writer, scan.Config{
+	scanner, err := scan.NewScanner[O](b.db, b.spec.Source, assets.Decoder, b.writer, scan.Config{
 		Stream:       b.spec.Stream,
 		BlockchainID: b.network.BlockchainID, AllowlistRevision: assets.Revision,
 		Owner: b.config.Owner, Provider: b.spec.Provider,
 		LeaseDuration: b.config.ScannerLeaseDuration,
 		MaxReorgDepth: b.config.MaxReorgDepth,
 		// The confirmation worker owns reorg posting reversal.
-		ReorgProjector: b.processor,
+		ReorgProjector:  b.processor,
+		PrefetchDepth:   b.config.LivePrefetchDepth,
+		ReadWithinLease: true,
 	})
 	if err != nil {
 		return fmt.Errorf("compose canonical %s scanner: %w", b.spec.Label, err)

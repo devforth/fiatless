@@ -82,30 +82,31 @@ func (s *fakeSource) Header(_ context.Context, position uint64) (BlockHeader, er
 	}, nil
 }
 
-func (s *fakeSource) Block(ctx context.Context, position uint64) (BlockEnvelope[testObservation], error) {
+func (s *fakeSource) Block(ctx context.Context, position uint64, visit func(testObservation) error) (BlockHeader, error) {
 	s.mu.RLock()
 	hook := s.blockHook
 	s.mu.RUnlock()
 	if hook != nil {
 		if err := hook(ctx, position); err != nil {
-			return BlockEnvelope[testObservation]{}, err
+			return BlockHeader{}, err
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.blockCalls[position]++
 	if s.background == nil {
 		s.background = map[uint64]bool{}
 	}
 	s.background[position] = httpclient.IsBackground(ctx)
-	if err := s.blockErrors[position]; err != nil {
-		return BlockEnvelope[testObservation]{}, err
-	}
+	err := s.blockErrors[position]
 	block, ok := s.blocks[position]
-	if !ok {
-		return BlockEnvelope[testObservation]{}, errors.New("missing block")
+	s.mu.Unlock()
+	if err != nil {
+		return BlockHeader{}, err
 	}
-	return block, nil
+	if !ok {
+		return BlockHeader{}, errors.New("missing block")
+	}
+	return block.Replay(visit)
 }
 
 func (s *fakeSource) setHeads(position uint64, hash string) {
@@ -140,12 +141,11 @@ type scannerFixture struct {
 
 func newScannerFixture(t *testing.T, maxReorgDepth uint64, projector ReorgProjector) scannerFixture {
 	t.Helper()
-	return newScannerFixtureWith(t, maxReorgDepth, projector, nil)
+	return newScannerFixtureWith(t, maxReorgDepth, projector, 0)
 }
 
 func newScannerFixtureWith(
-	t *testing.T, maxReorgDepth uint64, projector ReorgProjector,
-	wrap func(Source[testObservation]) Source[testObservation],
+	t *testing.T, maxReorgDepth uint64, projector ReorgProjector, prefetchDepth int,
 ) scannerFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -233,13 +233,9 @@ func newScannerFixtureWith(
 		Stream: testStream, BlockchainID: blockchainID, AllowlistRevision: 1,
 		Owner: "scanner-a", Provider: "test-rpc", LeaseDuration: time.Minute,
 		MaxReorgDepth: maxReorgDepth, ReorgProjector: projector,
-		AddressMode: canonical.AddressCaseInsensitive,
+		AddressMode: canonical.AddressCaseInsensitive, PrefetchDepth: prefetchDepth,
 	}
-	var scanned Source[testObservation] = source
-	if wrap != nil {
-		scanned = wrap(source)
-	}
-	scanner, err := NewScanner(db, scanned, decoder, writer, config)
+	scanner, err := NewScanner[testObservation](db, source, decoder, writer, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,11 +583,8 @@ func TestShallowReorgOrphansNodeAndHistoryThenResurrects(t *testing.T) {
 	runShallowReorg(t, newScannerFixture(t, 8, nil))
 }
 
-func TestShallowReorgThroughThePrefetchSource(t *testing.T) {
-	runShallowReorg(t, newScannerFixtureWith(t, 8, nil,
-		func(source Source[testObservation]) Source[testObservation] {
-			return NewPrefetchSource[testObservation](source, 3)
-		}))
+func TestShallowReorgThroughThePrefetch(t *testing.T) {
+	runShallowReorg(t, newScannerFixtureWith(t, 8, nil, 3))
 }
 
 func runShallowReorg(t *testing.T, fixture scannerFixture) {

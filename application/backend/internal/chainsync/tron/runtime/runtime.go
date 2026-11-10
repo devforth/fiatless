@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	chainruntime "fiatless/internal/chainsync/runtime"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/chainsync/tron"
 	"fiatless/internal/chainsync/tron/runtimeassets"
 	"fiatless/internal/historybackfill"
@@ -103,7 +104,7 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 		Name: "tron", Label: "Tron", Namespace: Namespace,
 		References:     []string{MainnetReference, NileReference, ShastaReference},
 		NativeDecimals: NativeDecimals, Stream: tron.Stream, Provider: provider,
-		Source: source,
+		Source: scan.Envelopes[tron.Observation](source),
 		VerifyIdentity: func(ctx context.Context) error {
 			return VerifyGenesis(ctx, rpc, network.Reference)
 		},

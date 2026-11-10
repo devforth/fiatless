@@ -447,3 +447,52 @@ func TestABlockLargerThanThirtyTwoMiBIsRead(t *testing.T) {
 			len(block.Transactions), block.ParentSlot, transactions)
 	}
 }
+
+// A streamed read bounds each element itself, so no ceiling applies to its whole answer; any other keeps it.
+func TestAStreamedAnswerIsNotHeldToTheCeiling(t *testing.T) {
+	t.Parallel()
+	node, served := largeBlockNode(t, 128)
+	read := func(ctx context.Context) (int64, error) {
+		var length int64
+		err := newRPC(node.URL, 0, 1<<20).RPCCallWithCallback(ctx, "getBlock", []any{100},
+			func(_ *http.Request, response *http.Response) error {
+				var err error
+				length, err = io.Copy(io.Discard, response.Body)
+				return err
+			})
+		return length, err
+	}
+	if length, err := read(Streamed(context.Background())); err != nil || length != served.Load() || length <= 1<<20 {
+		t.Fatalf("a streamed %d-byte answer read %d bytes: %v", served.Load(), length, err)
+	}
+	if _, err := read(context.Background()); !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("the same answer unstreamed = %v, want the ceiling", err)
+	}
+}
+
+// A callback that answers a 429 before reading anything is retried, as every other call is.
+func TestACallbackRefusedWithA429IsRetried(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":7}`))
+	}))
+	t.Cleanup(node.Close)
+	var body string
+	err := NewRPC(node.URL, 0).RPCCallWithCallback(context.Background(), "getBlock", []any{100},
+		func(_ *http.Request, response *http.Response) error {
+			if response.StatusCode == http.StatusTooManyRequests {
+				return jsonrpc.NewHTTPError(response.StatusCode, errors.New("refused"))
+			}
+			read, err := io.ReadAll(response.Body)
+			body = string(read)
+			return err
+		})
+	if err != nil || calls.Load() != 2 || !strings.Contains(body, `"result":7`) {
+		t.Fatalf("a 429 then an answer = %q after %d calls, %v; want one retry", body, calls.Load(), err)
+	}
+}

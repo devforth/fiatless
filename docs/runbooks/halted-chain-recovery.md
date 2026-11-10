@@ -196,8 +196,9 @@ The Solana scanner decodes no transaction itself. It asks the node for the
 validator's own parse of each one (`getBlock` in encoding `json` with
 `transactionDetails` `accounts`): its signatures, and every account key in the
 order its balances use, lookup-table keys included. A transaction the node
-renders without a readable first signature, or with an account key that is no
-32-byte base58 address, cannot be credited to anyone. The scanner does not
+renders without a readable first signature, with an account key or a token
+balance's mint or owner that is no 32-byte base58 address, or with metadata
+of another shape, cannot be credited to anyone. The scanner does not
 guess and does not set `halted_at`; it fails the block every cycle
 (**LaneFailingEveryCycle** in [lane-backlog-alerts.md](lane-backlog-alerts.md)),
 the checkpoint's `last_error` reads `solana_transaction_unreadable`, and

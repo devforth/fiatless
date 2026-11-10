@@ -235,15 +235,11 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s decoder: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
-		var source scan.Source[chainevm.Observation] = network.source
 		prefetchDepth := network.configured.PrefetchDepth
 		if prefetchDepth == 0 {
 			prefetchDepth = resolved.Schedule.LivePrefetchDepth
 		}
-		if prefetchDepth > 0 {
-			source = scan.NewPrefetchSource[chainevm.Observation](source, prefetchDepth)
-		}
-		scanner, err := scan.NewScanner[chainevm.Observation](db, source, decoder, writer, scan.Config{
+		scanner, err := scan.NewScanner[chainevm.Observation](db, scan.Envelopes[chainevm.Observation](network.source), decoder, writer, scan.Config{
 			Stream:            chainevm.Stream,
 			BlockchainID:      network.configured.BlockchainID,
 			AllowlistRevision: network.snapshot.Assets.Revision,
@@ -255,7 +251,8 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			ReorgProjector:    processor,
 			AddressMode:       canonical.AddressCaseInsensitive,
 			// Behind the head, a head read per block cost a quarter of the node budget and a round trip per step.
-			HeadsReuse: chainevm.DefaultHeadsMemoWindow,
+			HeadsReuse:    chainevm.DefaultHeadsMemoWindow,
+			PrefetchDepth: prefetchDepth,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s scanner: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)

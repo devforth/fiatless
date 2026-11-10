@@ -175,7 +175,7 @@ func (f tronUnrequested) multiSendConfirmed(
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chaintron.Observation](runtime, node, f.decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[chaintron.Observation](runtime, scan.Envelopes[chaintron.Observation](node), f.decoder, writer, scan.Config{
 		Stream: chaintron.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "tron-live",
 		Provider: "tron-grpc", LeaseDuration: 90 * time.Second, MaxReorgDepth: 64, ReorgProjector: processor,
 	})

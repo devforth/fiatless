@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
+	"fiatless/internal/chainsync/solana/solanatest"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
@@ -86,6 +88,12 @@ func (f *fakeRPC) GetBlocks(
 	}
 	sort.Slice(slots, func(i, j int) bool { return slots[i] < slots[j] })
 	return slots, nil
+}
+
+func (f *fakeRPC) RPCCallWithCallback(
+	ctx context.Context, method string, params []any, callback func(*http.Request, *http.Response) error,
+) error {
+	return solanatest.Serve(ctx, method, params, callback, f.GetBlockWithOpts)
 }
 
 func (f *fakeRPC) GetBlockWithOpts(

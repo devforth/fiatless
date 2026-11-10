@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/bitcoinoutbound"
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/chainsync/bitcoin/bitcointest"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/confirmationworker"
@@ -19,6 +20,7 @@ import (
 	"fiatless/internal/testutil"
 	btcaddress "fiatless/pkg/blockchains/bitcoin/address"
 	"fiatless/pkg/blockchains/kernel"
+	"fiatless/pkg/httpclient"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"
@@ -117,6 +119,11 @@ func (n *versionsNode) branchOf(position uint64) uint64 {
 func (n *versionsNode) put(branch, position uint64, tx string) {
 	key := fmt.Sprintf("%d:%d", branch, position)
 	n.extra[key] = append(n.extra[key], tx)
+}
+
+func (n *versionsNode) StreamBlock(ctx context.Context, hash string, read func(*httpclient.JSONStream) error) error {
+	raw, err := n.Block(ctx, hash, 3)
+	return bitcointest.Stream(raw, err, read)
 }
 
 func (n *versionsNode) Block(_ context.Context, hash string, _ int) (json.RawMessage, error) {

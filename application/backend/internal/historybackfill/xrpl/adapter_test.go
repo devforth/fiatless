@@ -94,13 +94,13 @@ type stubLedgers struct {
 }
 
 func (s *stubLedgers) Block(
-	_ context.Context, position uint64,
-) (scan.BlockEnvelope[chainxrpl.Observation], error) {
+	_ context.Context, position uint64, visit func(chainxrpl.Observation) error,
+) (scan.BlockHeader, error) {
 	s.requested = append(s.requested, position)
 	if s.err != nil {
-		return scan.BlockEnvelope[chainxrpl.Observation]{}, s.err
+		return scan.BlockHeader{}, s.err
 	}
-	return s.ledgers[position], nil
+	return s.ledgers[position].Replay(visit)
 }
 
 func boundaryJSON(t *testing.T, position int64) historybackfill.Boundary {

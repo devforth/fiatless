@@ -263,7 +263,7 @@ func newRaceLane(t *testing.T, confirmations int64) *raceLane {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chaintron.Observation](runtime, node, decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[chaintron.Observation](runtime, scan.Envelopes[chaintron.Observation](node), decoder, writer, scan.Config{
 		Stream: chaintron.Stream, BlockchainID: networkID, AllowlistRevision: 1,
 		Owner: "history-race-scanner", Provider: "tron-node", LeaseDuration: time.Minute,
 		MaxReorgDepth: 5, ReorgProjector: processor, AddressMode: canonical.AddressExact,

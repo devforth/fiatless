@@ -244,11 +244,13 @@ SELECT task_name, state, consecutive_failures,
    `evm_node_slower_than_run` is a node too slow to read the next block inside
    the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
    `evm_node_history_unavailable`, `evm_node_slower_than_run`,
-   `solana_node_history_unavailable`, `solana_node_response_too_large`,
-   `tron_node_response_too_large` or
+   `bitcoin_node_response_too_large`, `solana_node_history_unavailable`,
+   `solana_node_response_too_large`, `tron_node_response_too_large` or
    `xrpl_node_response_too_large` is a node that cannot serve the next block
    (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
-   block it stopped on.
+   block it stopped on. On Bitcoin, Solana, Tron and XRPL a block's read may
+   outlast the run, up to the scanner's lease less 5 s, so a block as large as
+   the protocol allows is read; a step cut there is a node too slow for it.
    **LaneFailingEveryCycle** pages for the same lane.
 3. If the lane's heartbeat is old or its row is missing, no replica runs it:
    check `/readyz` (its `chains` check names a network left out at startup, or
@@ -326,14 +328,18 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    environment). Do not move `next_position` by hand. A reorg walk
    that meets such a node waits the same way, as `'read_reorg_ancestor_failed'`,
    its `task_health.last_error` naming the slot and `SOLANA_NODE_URL`.
-   `'solana_node_response_too_large'`, `'tron_node_response_too_large'` and
-   `'xrpl_node_response_too_large'`: the node answered the next block (on Tron,
-   the block or its transaction info) with more than 256 MiB, far more than any
-   block or validated ledger has held, so the node or a proxy in front of it is
-   likely broken.
-   Point `SOLANA_NODE_URL`, `TRON_NODE_ADDRESS` or `XRPL_NODE_URL` at another
-   node and recreate the `api` as above; if a healthy node answers the same
-   block that large, report it.
+   `'bitcoin_node_response_too_large'`, `'solana_node_response_too_large'`,
+   `'tron_node_response_too_large'` and `'xrpl_node_response_too_large'`: the
+   node answered the next block with something no valid block holds, so the
+   node or a proxy in front of it is likely broken. Bitcoin, Solana and XRPL
+   blocks are read a transaction at a time, and a block of any size the
+   protocol allows is read: the refusal is one transaction (on Bitcoin one
+   input or output) larger than any valid one, more transactions than a block
+   can hold, or on Bitcoin one transaction of more inputs and outputs than a
+   block can hold. On Tron it is a block or its transaction info past 256 MiB.
+   Point `BITCOIN_NODE_URL`, `SOLANA_NODE_URL`, `TRON_NODE_ADDRESS` or
+   `XRPL_NODE_URL` at another node and recreate the `api` as above; if a
+   healthy node answers the same, report it.
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
    Raise it within the provider's limit and recreate the `api` as above;
@@ -700,17 +706,18 @@ reader takes, or an index page listing more rows than it was asked for,
 refused by name rather than cut into malformed JSON. The same read would be
 refused again, so the wallet fails at once instead of spending its attempts.
 XRPL's discovery has already asked `account_tx` again at half the limit, down
-to 1, and read that last answer up to 256 MiB. The other ceilings (256 MiB for
-an Esplora page, a Tronscan transaction page and a node's block, ledger or
-transaction info, 512 MiB for a Bitcoin node) are far above any answer about
-standard transactions, so the node, the index or a proxy in front of it is
-broken: point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`,
-`SOLANA_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL` or
-`XRPL_NODE_URL`, whichever the code's family reads, at another one, recreate
-the `api`, then run `fiatless history-resume` for the wallet. Two valid answers
-are exceptions. An Esplora page of 25 non-standard transactions, each near the
-4 MB block limit and paid to a miner to include, can pass 256 MiB: no setting
-reads past it, so report it. An Etherscan page is refused past 32 MiB, and its
+to 1, and read that last answer up to 256 MiB. An Esplora page, and a Bitcoin,
+Solana or XRPL node's block or ledger, are read a transaction at a time, so
+only a value no valid answer holds is refused (past 256 MiB in an Esplora row,
+64 MiB in an XRPL transaction or a Bitcoin input or output, 1 MiB in a Solana
+transaction); a Tronscan transaction page and a Tron node's block or
+transaction info are refused past 256 MiB, far above any answer about standard
+transactions. So the node, the index or a proxy in front of it is broken:
+point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL`,
+`TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL` or `XRPL_NODE_URL`, whichever the
+code's family reads, at another one, recreate the `api`, then run
+`fiatless history-resume` for the wallet. One valid answer is an exception.
+An Etherscan page is refused past 32 MiB, and its
 rows carry their call data: on EVM the code means
 `EVM_CANONICAL_TERMINAL_VERIFIER` is `provider_boundary_block`, so set it to
 `node_state`, which asks no indexer, recreate the `api`, and resume the wallet.

@@ -92,6 +92,52 @@ func (c *NodeClient) Block(
 	return c.call(ctx, "getblock", hash, verbosity)
 }
 
+// Core answers result before error; a block's result is read as it arrives, never whole.
+func (c *NodeClient) StreamBlock(ctx context.Context, hash string, read func(*httpclient.JSONStream) error) error {
+	response, err := c.post(ctx, "getblock", hash, blockVerbosity)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		// Core returns JSON-RPC errors with HTTP 500: read the small body as call does.
+		_, err := c.decodeAnswer("getblock", response)
+		return err
+	}
+	stream := httpclient.NewJSONStream(response.Body, maxElementBytes)
+	var refusal *RPCError
+	served := false
+	if err := stream.Open('{'); err != nil {
+		return fmt.Errorf("read getblock response: %w", err)
+	}
+	err = stream.Fields(func(key string) error {
+		switch key {
+		case "result":
+			token, err := stream.Token()
+			if err != nil || token == nil {
+				return err
+			}
+			if token != json.Delim('{') {
+				return fmt.Errorf("getblock answered %v, not a block", token)
+			}
+			served = true
+			return read(stream)
+		case "error":
+			return stream.Decode(&refusal)
+		}
+		return stream.Skip()
+	})
+	switch {
+	case err != nil:
+		return fmt.Errorf("read getblock response: %w", err)
+	case refusal != nil:
+		return fmt.Errorf("call getblock: %w", refusal)
+	case !served:
+		return errors.New("call getblock: node returned no result")
+	}
+	return nil
+}
+
 func (c *NodeClient) ChainInfo(ctx context.Context) (ChainInfo, error) {
 	rawNetwork, err := c.call(ctx, "getnetworkinfo")
 	if err != nil {
@@ -151,6 +197,15 @@ func (c *NodeClient) Call(
 func (c *NodeClient) call(
 	ctx context.Context, method string, params ...any,
 ) (json.RawMessage, error) {
+	response, err := c.post(ctx, method, params...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	return c.decodeAnswer(method, response)
+}
+
+func (c *NodeClient) post(ctx context.Context, method string, params ...any) (*http.Response, error) {
 	if params == nil {
 		params = []any{}
 	}
@@ -173,8 +228,10 @@ func (c *NodeClient) call(
 	if err != nil {
 		return nil, fmt.Errorf("call %s: %w", method, err)
 	}
-	defer func() { _ = response.Body.Close() }()
+	return response, nil
+}
 
+func (c *NodeClient) decodeAnswer(method string, response *http.Response) (json.RawMessage, error) {
 	payload, err := httpclient.ReadBody(response.Body, maxNodeResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read %s response: %w", method, err)

@@ -165,7 +165,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err != nil {
 		t.Fatalf("construct outbound lifecycle canonical writer: %v", err)
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](fixture.db, source, decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner[chainevm.Observation](fixture.db, scan.Envelopes[chainevm.Observation](source), decoder, writer, scan.Config{
 		Stream:       chainevm.Stream,
 		BlockchainID: fixture.blockchainID, AllowlistRevision: outboundLifecycleRevision,
 		Owner: "outbound-lifecycle-scanner", Provider: "test:node-rpc",
