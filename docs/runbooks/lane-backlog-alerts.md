@@ -2785,7 +2785,7 @@ further payment at the same addresses adds to every figure. Before this
 release an accept beside a second payment took minutes, and the confirmation
 runs never posted the five payments' credits: each was cut at its lease.
 Whether our own wallet sent a payment is read from that payment's own
-transfers, whatever the token's history at other addresses (migration 123):
+transfers, whatever the token's history at other addresses (migration 122):
 twenty payments to the same 10,000 addresses, beside a million of the token's
 transfers elsewhere, took 4.5 to 6.4 s to review and 24 to 42 s to accept on a
 loaded host (the console waits 60 s), most of it naming the 200,000 arrivals;
