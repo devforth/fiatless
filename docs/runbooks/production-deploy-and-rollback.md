@@ -212,8 +212,8 @@ UPDATE bitcoin_utxos AS coin SET coinbase = true
  WHERE creator.id = coin.chain_transaction_id AND creator.fee IS NULL AND NOT coin.coinbase;
 ```
 
-Upgrading from a release before migration 122
-(`122_a_bitcoin_payout_another_transaction_paid_ends_confirmed`) with Bitcoin
+Upgrading from a release before migration 121
+(`121_a_bitcoin_payout_another_transaction_paid_ends_confirmed`) with Bitcoin
 payouts or consolidation on, stop every old `api` replica before the first new
 one starts, and the same rolling back to such a release. An old replica sends
 again a payout's send that outlived its worker's lease under that send's own
