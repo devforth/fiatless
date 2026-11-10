@@ -86,6 +86,22 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
+  settle-spent-payout
+               Confirm a Bitcoin payout, queued, broadcast or left signing by a
+               claim whose lease lapsed, on the confirmed transaction that is
+               none of its versions, spent one of its coins and paid its
+               destination the amount: a version altered in flight, or the
+               payout made by hand. Check on chain first that it is this
+               payout. The ledger counts that transaction's treasury movement
+               once, so both holds go back instead of posting again; its coins
+               no transaction spent go back, its cases close, and the merchant
+               gets withdrawal.confirmed. Refused without such a transaction.
+               -withdrawal <uuid>   the Bitcoin withdrawal
+               -spender-is-this-payout
+                                    you checked that transaction paid it
+               -operator <name>     who is accountable
+               -reason <text>       what was checked, and what it showed
+
   fill-nonce-gap
                Fill an empty treasury nonce below an EVM payout that waits on
                its own with a zero-value transfer to the treasury. The payout
@@ -361,6 +377,8 @@ func Run(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Write
 		return runFailPayout(ctx, db, output, args[1:])
 	case "fail-spent-payout":
 		return runFailSpentPayout(ctx, db, output, args[1:])
+	case "settle-spent-payout":
+		return runSettleSpentPayout(ctx, db, output, args[1:])
 	case "fill-nonce-gap":
 		return runFillNonceGap(ctx, db, output, args[1:])
 	case "resolve-arrival":
@@ -652,6 +670,38 @@ None of its versions can land. The merchant gets withdrawal.failed; the amount
 and fee are available again, and its unspent coins are back in the treasury.
 `, failed.WithdrawalID, failed.NetworkID, failed.FailureCode, failed.SpentBy, failed.ReleasedHolds,
 		failed.ReleasedCoins, failed.AuditEventID)
+	return nil
+}
+
+func runSettleSpentPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("settle-spent-payout", flag.ContinueOnError)
+	set.SetOutput(output)
+	withdrawal := set.String("withdrawal", "", "the Bitcoin withdrawal's id")
+	attested := set.Bool("spender-is-this-payout", false, "you checked that transaction paid it")
+	operator := set.String("operator", "", "who is accountable")
+	reason := set.String("reason", "", "what was checked, and what it showed")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	id, err := uuid.Parse(*withdrawal)
+	if err != nil {
+		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
+	}
+	settled, err := SettleSpentPayout(ctx, db, SettleSpentPayoutRequest{
+		WithdrawalID: id, SpenderIsThisPayout: *attested, Operator: *operator, Reason: *reason})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(output, `confirmed payout %s (chain %s) on %s
+  posted effects: %d
+  released holds: %d
+  released coins: %d
+  audit event:    %s
+
+The merchant gets withdrawal.confirmed. The ledger counts that transaction's
+treasury movement once, so the holds went back instead of posting again.
+`, settled.WithdrawalID, settled.NetworkID, settled.PaidBy, settled.PostedEffects, settled.ReleasedHolds,
+		settled.ReleasedCoins, settled.AuditEventID)
 	return nil
 }
 

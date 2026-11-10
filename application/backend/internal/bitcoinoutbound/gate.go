@@ -36,14 +36,16 @@ func (g feeGate) heldBack() string {
 	    SELECT 1
 	      FROM (SELECT sum(coin.amount_sat) OVER taken AS funded, row_number() OVER taken AS inputs
 	              FROM bitcoin_utxos AS coin
-	              JOIN chain_transactions AS creator
-	                ON creator.id = coin.chain_transaction_id
-	               AND creator.blockchain_id = coin.blockchain_id
-	               AND creator.state <> 'reverted'
+	              -- Fenced, by key alone, as bitcoinutxo's selection reads a coin's creator.
+	              CROSS JOIN LATERAL (
+	                  SELECT creator.blockchain_id, creator.state FROM chain_transactions AS creator
+	                   WHERE creator.id = coin.chain_transaction_id
+	                  OFFSET 0) AS creator
 	              JOIN chain_signer_bindings AS custody
 	                ON custody.blockchain_id = coin.blockchain_id
 	               AND custody.main_address = coin.address
 	             WHERE coin.blockchain_id = candidate.blockchain_id
+	               AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted'
 	               AND coin.status = 'available' AND %s
 	            WINDOW taken AS (ORDER BY coin.amount_sat DESC, coin.id)) AS prefix
 	     WHERE prefix.inputs <= %d

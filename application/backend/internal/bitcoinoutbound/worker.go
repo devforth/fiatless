@@ -92,13 +92,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		applog.L().Error("bitcoin landed-transaction adoption failed; continuing",
 			"error", err)
 	}
-	if _, err := w.store.RecoverStrandedSend(
-		ctx, w.config.NetworkIDs, w.config.RetryDelay, w.node.SendRaw,
-	); err == nil {
-		return nil
-	} else if !errors.Is(err, ErrNoWork) {
-		applog.L().Error("bitcoin stranded-send recovery failed; continuing to claim",
-			"error", err)
+	if closed, err := w.store.CloseStrandedSends(ctx, w.config.NetworkIDs); err != nil {
+		applog.L().Error("bitcoin stranded-send close failed; continuing to claim", "error", err)
+	} else if closed > 0 {
+		applog.L().Warn("a Bitcoin payout send outlived its worker's lease; its outcome is recorded unknown and "+
+			"its bytes go out again under a new claim", "attempts", closed)
 	}
 
 	// Fence before the claim so a dead withdrawal stops burning attempts; fencing completes no work, so no early return.
@@ -184,7 +182,17 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return errors.Join(err, w.release(ctx, execution.Lease, CodeSigningFailed))
 	}
 
-	_, err = w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.SendRaw)
+	return w.send(ctx, prepared)
+}
+
+// Only a replica past this worker's lease closes the attempt or moves the payout, so a conflict is its to record.
+func (w *Worker) send(ctx context.Context, prepared PreparedTransaction) error {
+	_, err := w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.SendRaw)
+	if errors.Is(err, ErrStateConflict) {
+		applog.L().Warn("a Bitcoin payout send answered after its worker's lease; another replica already took the "+
+			"payout over, so this answer is dropped", "withdrawal", prepared.WithdrawalID, "txid", prepared.TxID)
+		return nil
+	}
 	return err
 }
 

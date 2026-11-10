@@ -20,6 +20,34 @@ const HealthyCheckpoint = `checkpoint.version > 0
 // Every claim of new money work: a point-in-time recovery holds it, unspent (the gate before the trigger's refusal).
 const NoRecoveryHold = `NOT (SELECT public.recovery_hold_open())`
 
+// Bitcoin's deposits are coins, owed a consolidation while available at a deposit address, on a network whose lane
+// opened a run. A run begun after one arrived that signed under the 200-input limit left it out on purpose (not
+// worth its fee, history pending, a coinbase maturing); a full run did not. Ages from confirmation, last 7 days.
+const BitcoinUnsweptDeposits = `
+SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
+       extract(epoch FROM clock_timestamp() - min(creator.confirmed_at)) AS seconds
+  FROM (SELECT run.blockchain_id, native.id AS asset_id, max(run.created_at) FILTER (WHERE roomy.yes) AS room_at
+          FROM bitcoin_sweep_runs AS run
+          JOIN chain_assets AS native ON native.blockchain_id = run.blockchain_id AND native.standard = 'native'
+         CROSS JOIN LATERAL (
+             SELECT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS version
+                             WHERE version.run_id = run.id AND version.input_count < 200) AS yes) AS roomy
+         GROUP BY run.blockchain_id, native.id) AS lane
+  JOIN bitcoin_utxos AS coin ON coin.blockchain_id = lane.blockchain_id
+  -- Fenced, by key alone: a join on the network, or a state test the confirmed index answers, let stale statistics
+  -- read every confirmed transaction once per coin.
+  CROSS JOIN LATERAL (
+      SELECT creator.confirmed_at, creator.state FROM chain_transactions AS creator
+       WHERE creator.id = coin.chain_transaction_id
+      OFFSET 0) AS creator
+ WHERE coin.status = 'available' AND creator.state = 'confirmed'
+   AND coin.created_at > now() - interval '7 days'
+   AND (lane.room_at IS NULL OR coin.created_at > lane.room_at)
+   AND EXISTS (
+       SELECT 1 FROM deposit_wallets AS deposit
+        WHERE deposit.address = coin.address AND deposit.blockchain_id = coin.blockchain_id)
+ GROUP BY lane.blockchain_id, lane.asset_id`
+
 // customer_payments' rule for a credit in asset, verbatim: one of the network's wallets signed it, pays in it with no
 // signer (Bitcoin), or ends its live (non-orphaned) events with less of asset. eip155's lower() arms use
 // idx_wallets_lower_address.

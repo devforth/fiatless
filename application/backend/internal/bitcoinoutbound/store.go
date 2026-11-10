@@ -141,38 +141,52 @@ func (s *Store) claim(
 	return &execution, nil
 }
 
-// Only for signings that signed nothing: a `started` attempt's bytes may be out (RecoverStrandedSend).
+// Only once no send is open: a `started` attempt's bytes may be out until CloseStrandedSends closes it.
 // Needed because protect_withdrawal_lease_fence refuses a `signing` row to a second owner.
 func requeueStrandedSigning(tx *gorm.DB, networkIDs []uuid.UUID) error {
 	result := tx.Exec(`
+		WITH picked AS (
+		    SELECT candidate.id,
+		           -- A re-send closed unanswered is refunded, as Broadcast refunds one the node did not answer.
+		           EXISTS (
+		               SELECT 1 FROM outbound_broadcast_attempts AS sent
+		                WHERE sent.withdrawal_id = candidate.id
+		                  AND sent.withdrawal_fencing_token = candidate.lease_fencing_token
+		                  AND sent.safe_error_code = ?)
+		           AND NOT EXISTS (
+		               SELECT 1 FROM signed_transaction_intents AS intent
+		                WHERE intent.withdrawal_id = candidate.id
+		                  AND intent.withdrawal_fencing_token = candidate.lease_fencing_token) AS unanswered
+		      FROM withdrawals AS candidate
+		      JOIN chain_runtime_identities AS runtime
+		        ON runtime.blockchain_id = candidate.blockchain_id
+		       AND runtime.namespace = 'bip122'
+		       AND runtime.activated_at <= clock_timestamp()
+		     WHERE candidate.blockchain_id IN ?
+		       AND candidate.status = 'signing'
+		       AND candidate.lease_expires_at <= clock_timestamp()
+		       AND NOT EXISTS (
+		           SELECT 1
+		             FROM outbound_broadcast_attempts AS attempt
+		            WHERE attempt.withdrawal_id = candidate.id
+		              AND attempt.blockchain_id = candidate.blockchain_id
+		              AND attempt.status = 'started'
+		       )
+		     ORDER BY candidate.lease_expires_at, candidate.id
+		     LIMIT 1
+		       FOR UPDATE OF candidate SKIP LOCKED
+		)
 		UPDATE withdrawals AS stranded
 		   SET status = 'queued',
 		       next_attempt_at = clock_timestamp(),
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_error = 'signing_lease_expired', last_error_at = clock_timestamp(),
+		       attempt_count = stranded.attempt_count - CASE WHEN picked.unanswered THEN 1 ELSE 0 END,
+		       last_error = CASE WHEN picked.unanswered THEN ? ELSE 'signing_lease_expired' END,
+		       last_error_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
-		 WHERE stranded.id = (
-		       SELECT candidate.id
-		         FROM withdrawals AS candidate
-		         JOIN chain_runtime_identities AS runtime
-		           ON runtime.blockchain_id = candidate.blockchain_id
-		          AND runtime.namespace = 'bip122'
-		          AND runtime.activated_at <= clock_timestamp()
-		        WHERE candidate.blockchain_id IN ?
-		          AND candidate.status = 'signing'
-		          AND candidate.lease_expires_at <= clock_timestamp()
-		          AND NOT EXISTS (
-		              SELECT 1
-		                FROM outbound_broadcast_attempts AS attempt
-		               WHERE attempt.withdrawal_id = candidate.id
-		                 AND attempt.blockchain_id = candidate.blockchain_id
-		                 AND attempt.status = 'started'
-		          )
-		        ORDER BY candidate.lease_expires_at, candidate.id
-		        FOR UPDATE SKIP LOCKED
-		        LIMIT 1
-		 )
-	`, networkIDs)
+		  FROM picked
+		 WHERE stranded.id = picked.id
+	`, codeSendOutcomeUnknown, networkIDs, codeSendOutcomeUnknown)
 	if result.Error != nil {
 		return fmt.Errorf("requeue a stranded Bitcoin signing: %w", result.Error)
 	}

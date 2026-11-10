@@ -574,8 +574,10 @@ address, on a gateway with 30,000 deposit addresses, wrote in about 2 s. A run
 that still runs out is waiting for the database:
 
 1. `before it chose its window` instead of positions: the run waited for the
-   lane's cursor, which another replica's run holds. It clears by itself once
-   that run commits.
+   lane's cursor and no run has committed for 5 minutes, so something other
+   than a run of ours holds it (step 2). A run that waits while another
+   replica's run holds the cursor and the lane moves records a heartbeat, not
+   a failure.
 2. Look for a transaction holding rows the run needs (an open `psql` session,
    a migration, a stuck job). A payout holds its coins for up to 20 s while
    the node checks it; a run waits that out.
@@ -931,7 +933,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    or relay minimum, or a replacement that pays too little) spends no attempt,
    whether its claim signed a dearer version or sent an earlier one, and
    neither does a re-send the node does not answer (`send_outcome_unknown`);
-   each waits about ten minutes. Every new version first runs past the node's
+   each waits about ten minutes. A send still waiting on the node when its
+   claim's 2-minute lease ends is recorded unanswered before anything goes out
+   again (the log says "a Bitcoin payout send outlived its worker's lease"),
+   and the next claim sends its bytes under an attempt of its own; whatever the
+   slow worker hears back is dropped. Every new version first runs past the node's
    mempool (item 9): a first version under its floor waits unsigned, and a
    dearer one it will not take is never recorded, the dearest version it was
    given going out again instead. So an estimate that keeps rising under the
@@ -1151,8 +1157,32 @@ then resolve the case as below.
 
 A payout parked as `bitcoin_signed_coins_spent_elsewhere` can never land: every
 version spends the coin that went to the other transaction, whose hash is the
-coin's `bitcoin_utxos.spent_by_txid`. Check on chain that this transaction did
-not pay the payout's destination, then fail the payout:
+coin's `bitcoin_utxos.spent_by_txid`. Check on chain whether this transaction
+paid the payout's destination its amount. If it did, it is this payout: a
+version a third party altered in flight (possible only from a legacy `p2pkh`
+treasury), or the payout made by hand with the treasury key. Confirm the payout
+on it:
+
+```
+fiatless settle-spent-payout -withdrawal <id> -spender-is-this-payout -operator <name> -reason "<what you checked>"
+```
+
+The payout ends `confirmed` on that transaction and the merchant gets
+`withdrawal.confirmed` (one that was queued gets `withdrawal.broadcast` first).
+The ledger counts that transaction's treasury movement once: the treasury
+funding branch posted it already where it runs, a Count counted it if one read
+the treasury at or above its block, and otherwise the door posts it as the
+branch would. So both holds go back instead of posting the amount and fee
+again, and the transaction's link to the payout keeps the branch from posting
+it later. Any of its coins no transaction spent go back to the treasury, its
+cases close, a reorg case too, all audited under your name. Acknowledge the
+`reserved_input_spent` incident the branch raised for it
+(**TreasuryIncidentsUnacknowledged**). Until you act, the payout's holds and
+that debit both count against what the project can pay out. The door refuses
+a payout no such transaction paid (`spender_not_proven_paid`), and one a live
+claim holds or that never signed (`payout_not_awaiting_its_coins`).
+
+If the transaction did not pay the destination, fail the payout:
 
 ```
 fiatless fail-spent-payout -withdrawal <id> -spender-is-not-this-payout -operator <name> -reason "<what you checked>"
@@ -1166,7 +1196,8 @@ neither queued, broadcast nor left `signing` by a claim whose lease lapsed
 (`payout_not_awaiting_its_coins`, as while a live claim holds it), and one with
 no confirmed spend of its coins that is none of its versions and does not pay
 its destination the amount (`coins_not_proven_spent_elsewhere`): the spend
-counts once the UTXO ingester records it.
+counts once the UTXO ingester records it. It also refuses one such a spend
+paid (`spender_paid_this_payout`): a paid payout is confirmed, never failed.
 
 ```sql
 SELECT version.txid, version.fee_rate_sat_per_vbyte,
@@ -1739,9 +1770,37 @@ custody, but payouts spend the treasury only, so deposits that never reach it
 starve them later.
 
 The gauge reads deposits from the last 7 days only: an older one drops out, so
-an alert that clears after a week with no new deposit is not resolved. Bitcoin
-has no sweep policies and is not counted; its consolidation pages as
-**BitcoinConsolidationStalled**.
+an alert that clears after a week with no new deposit is not resolved.
+
+Bitcoin has no sweep policies. There a deposit is a coin, owed once the
+network's consolidation lane has opened a run, while it is `available` at a
+deposit address, from its transaction's confirmation. A run begun after the
+coin arrived that signed fewer than its 200-input limit left it out on purpose:
+not worth its own input fee at the run's rate, a wallet whose history has not
+completed, or a coinbase still maturing. A full run vouches for nothing, so
+deposits arriving faster than consolidation drains them (about 2,400 to 4,100
+a day at 6 confirmations, see **BitcoinConsolidationStalled**) page here, as
+does a lane that was switched off or stopped signing. The coins it counts,
+oldest first:
+
+```sql
+-- The Bitcoin deposit coins no consolidation took
+SELECT coin.txid, coin.vout, coin.address, coin.amount_sat, creator.confirmed_at, coin.created_at AS ingested_at
+  FROM bitcoin_utxos AS coin
+ CROSS JOIN LATERAL (
+     SELECT confirmed_at, state FROM chain_transactions WHERE id = coin.chain_transaction_id OFFSET 0) AS creator
+ WHERE coin.blockchain_id = '<network id>' AND coin.status = 'available' AND creator.state = 'confirmed'
+   AND coin.created_at > now() - interval '7 days'
+   AND EXISTS (SELECT 1 FROM deposit_wallets AS deposit
+                WHERE deposit.address = coin.address AND deposit.blockchain_id = coin.blockchain_id)
+ ORDER BY creator.confirmed_at
+ LIMIT 50;
+```
+
+Read the newest runs with the query under **BitcoinConsolidationStalled**: runs
+that each take 200 coins mean the backlog outgrows the lane; none recently
+means `BITCOIN_SWEEP_ENABLED` is off or the lane fails (`task_health` for
+`canonical-bitcoin-sweep-*`).
 
 ```sql
 SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_status,
@@ -2179,7 +2238,8 @@ The lane ends a stuck run by itself, so read why it has not yet:
   about 200 coins every 70 to 120 minutes, some 2,400 to 4,100 deposits a day.
   Busier deposit traffic piles up on deposit addresses while payouts drain the
   treasury; the count of `available` coins off the treasury address in
-  `bitcoin_utxos` shows the backlog.
+  `bitcoin_utxos` shows the backlog, and **DepositsNotSwept** pages once a
+  deposit has waited 6 hours.
 
 ```sql
 SELECT run.id, run.status, run.attempt_count, run.max_attempts, run.failure_code,

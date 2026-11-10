@@ -212,6 +212,18 @@ UPDATE bitcoin_utxos AS coin SET coinbase = true
  WHERE creator.id = coin.chain_transaction_id AND creator.fee IS NULL AND NOT coin.coinbase;
 ```
 
+Upgrading from a release before migration 122
+(`122_a_bitcoin_payout_another_transaction_paid_ends_confirmed`) with Bitcoin
+payouts or consolidation on, stop every old `api` replica before the first new
+one starts, and the same rolling back to such a release. An old replica sends
+again a payout's send that outlived its worker's lease under that send's own
+attempt (a release before migration 113 does so for a consolidation's send
+too), so a slow worker's refusal can be recorded over bytes a node took, and a
+consolidation whose every send then reads refused gives back coins a version of
+it can still spend. The reference composition runs one `api`, which step 5
+stops before it starts the new one; a rolling update of several replicas
+overlaps them.
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check

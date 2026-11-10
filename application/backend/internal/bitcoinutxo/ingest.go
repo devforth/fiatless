@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
+
+	"fiatless/internal/tasks"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -87,6 +90,9 @@ func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 			if result.ToPosition > 0 {
 				window = fmt.Sprintf("positions %d to %d", result.FromPosition,
 					max(result.FromPosition, result.ToPosition-1))
+			} else if i.cursorMovedRecently(ctx) {
+				// The lane moves under another run: a heartbeat, not a failed cycle.
+				return IngestResult{}, fmt.Errorf("%w: another run holds the Bitcoin UTXO cursor", tasks.ErrContended)
 			}
 			return IngestResult{}, fmt.Errorf("%w, %s (see %q in docs/runbooks/lane-backlog-alerts.md): %w",
 				ErrRunCut, window, runCutSection, err)
@@ -97,6 +103,21 @@ func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 }
 
 const runCutSection = "A Bitcoin UTXO ingestion run cut by its deadline"
+
+// Past this with no committed run, whatever holds the cursor is no run of ours, and a cut fails the cycle again.
+const cursorHeldGrace = 5 * time.Minute
+
+// Read on its own clock: the run's context has expired.
+func (i *Ingester) cursorMovedRecently(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var moved bool
+	err := i.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(last_run_at > clock_timestamp() - make_interval(secs => ?), FALSE)
+		  FROM bitcoin_utxo_ingestion_cursors WHERE blockchain_id = ?
+	`, cursorHeldGrace.Seconds(), i.blockchainID).Row().Scan(&moved)
+	return err == nil && moved
+}
 
 // Returns the window with an error too, so a cut run can name it.
 func (i *Ingester) advance(tx *gorm.DB, next int64) (IngestResult, error) {

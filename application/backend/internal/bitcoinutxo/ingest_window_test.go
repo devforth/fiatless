@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -235,19 +236,32 @@ func TestACutRunNamesItsWindowAndTheNextRunCommitsIt(t *testing.T) {
 		t.Fatalf("the runbook has no section %q (%v)", runCutSection, readErr)
 	}
 
-	// Another replica's run holds the cursor: this one is cut before it chose a window.
-	held = f.db.Begin()
-	testutil.MustExec(t, held, `SELECT 1 FROM bitcoin_utxo_ingestion_cursors WHERE blockchain_id = ? FOR UPDATE`,
-		f.blockchainID)
-	ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
-	_, err = ingester.RunOnce(ctx)
-	cancel()
-	held.Rollback()
-	if !errors.Is(err, ErrRunCut) || !strings.Contains(err.Error(), "before it chose its window") {
-		t.Fatalf("a run cut waiting for the cursor answered %v, want it cut before it chose its window", err)
-	}
-	if next := f.cursorNext(t); next != spentAt {
-		t.Fatalf("the cut run moved the cursor to %d, want it left at %d", next, spentAt)
+	// Another replica's run holds the cursor while the lane moves: a heartbeat, not a failed cycle. Once no run has
+	// committed for the grace, whatever holds it is no run of ours, and the cut fails the cycle again.
+	for _, tc := range []struct {
+		name      string
+		committed string
+		contended bool
+	}{
+		{"a run committed a moment ago", "clock_timestamp()", true},
+		{"no run committed within the grace", "clock_timestamp() - interval '6 minutes'", false},
+	} {
+		testutil.MustExec(t, f.db, `UPDATE bitcoin_utxo_ingestion_cursors SET last_run_at = `+tc.committed+`
+			 WHERE blockchain_id = ?`, f.blockchainID)
+		held = f.db.Begin()
+		testutil.MustExec(t, held, `SELECT 1 FROM bitcoin_utxo_ingestion_cursors WHERE blockchain_id = ? FOR UPDATE`,
+			f.blockchainID)
+		ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+		_, err = ingester.RunOnce(ctx)
+		cancel()
+		held.Rollback()
+		if contended := errors.Is(err, tasks.ErrContended); contended != tc.contended || errors.Is(err, ErrRunCut) ==
+			tc.contended || !tc.contended && !strings.Contains(err.Error(), "before it chose its window") {
+			t.Fatalf("%s: a run cut waiting for the cursor answered %v, want contended %t", tc.name, err, tc.contended)
+		}
+		if next := f.cursorNext(t); next != spentAt {
+			t.Fatalf("%s: the cut run moved the cursor to %d, want it left at %d", tc.name, next, spentAt)
+		}
 	}
 
 	result, err := ingester.RunOnce(context.Background())

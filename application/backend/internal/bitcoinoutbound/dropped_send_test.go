@@ -89,12 +89,8 @@ func TestAnAcceptedBitcoinSendThatNeverLandsCannotBeRequeuedUntilTheSchemaAdmits
 	if _, err := f.store.Claim(ctx, "worker-2", networks, 5*time.Minute); !errors.Is(err, ErrNoWork) {
 		t.Fatalf("claim of a broadcast row = %v, want ErrNoWork", err)
 	}
-	if _, err := f.store.RecoverStrandedSend(ctx, networks, 0,
-		func(context.Context, []byte) (SendOutcome, string, error) {
-			t.Error("a broadcast row was re-sent as a stranded send")
-			return SendAccepted, "", nil
-		}); !errors.Is(err, ErrNoWork) {
-		t.Fatalf("stranded-send recovery = %v, want ErrNoWork", err)
+	if closed, err := f.store.CloseStrandedSends(ctx, networks); err != nil || closed != 0 {
+		t.Fatalf("a broadcast row's send was closed as stranded: %d, %v", closed, err)
 	}
 	if _, err := f.store.AdoptLandedTransaction(ctx, networks); !errors.Is(err, ErrNothingLanded) {
 		t.Fatalf("adoption = %v, want ErrNothingLanded", err)

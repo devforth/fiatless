@@ -459,10 +459,12 @@ func TestACrashAfterSendingIsRecovered(t *testing.T) {
 		f.withdrawalID); got != prepared.TxID {
 		t.Fatalf("withdrawal records %s, want the signed %s", got, prepared.TxID)
 	}
+	// The stranded send is closed unknown; its bytes go out again under an attempt of their own.
 	if got := f.scalar(t, `
-		SELECT status FROM outbound_broadcast_attempts WHERE id = ?
-	`, prepared.BroadcastAttemptID); got != "accepted" {
-		t.Fatalf("the stranded attempt is %s, want accepted", got)
+		SELECT string_agg(status, ',' ORDER BY started_at) FROM outbound_broadcast_attempts
+		 WHERE signed_transaction_intent_id = ?
+	`, prepared.SignedTransactionIntentID); got != "ambiguous,accepted" {
+		t.Fatalf("the stranded send and its re-send are %s, want ambiguous,accepted", got)
 	}
 }
 
@@ -543,13 +545,9 @@ func TestALiveSigningLeaseIsNotStolen(t *testing.T) {
 				}
 			}
 
-			if _, err := f.store.RecoverStrandedSend(context.Background(),
-				[]uuid.UUID{f.blockchainID}, time.Minute,
-				func(context.Context, []byte) (SendOutcome, string, error) {
-					t.Error("a live send was re-sent underneath its own worker")
-					return SendAccepted, "", nil
-				}); !errors.Is(err, ErrNoWork) {
-				t.Fatalf("a live send was recovered: %v", err)
+			if closed, err := f.store.CloseStrandedSends(context.Background(),
+				[]uuid.UUID{f.blockchainID}); err != nil || closed != 0 {
+				t.Fatalf("a live send was closed underneath its own worker: %d, %v", closed, err)
 			}
 			if _, err := f.store.Claim(context.Background(), "worker-2",
 				[]uuid.UUID{f.blockchainID}, 5*time.Minute); !errors.Is(err, ErrNoWork) {
@@ -1021,9 +1019,11 @@ func TestRecoveryCompletesWhenTheNodeAlreadyHasTheTransaction(t *testing.T) {
 		f.withdrawalID); got != "broadcast" {
 		t.Fatalf("withdrawal is %s, want broadcast — the recovery rolled back", got)
 	}
-	if got := f.scalar(t, `
-		SELECT provider_reference FROM outbound_broadcast_attempts WHERE id = ?
-	`, prepared.BroadcastAttemptID); got != prepared.TxID {
-		t.Fatalf("attempt reference = %q, want the sent transaction's id %s", got, prepared.TxID)
+	// The stranded send is closed unknown; the node's acknowledgement lands on the re-send's own attempt.
+	if got, want := f.scalar(t, `
+		SELECT string_agg(status || ':' || COALESCE(provider_reference, '-'), ',' ORDER BY started_at)
+		  FROM outbound_broadcast_attempts WHERE signed_transaction_intent_id = ?
+	`, prepared.SignedTransactionIntentID), "ambiguous:-,accepted:"+prepared.TxID; got != want {
+		t.Fatalf("the stranded send and its re-send are %s, want %s", got, want)
 	}
 }

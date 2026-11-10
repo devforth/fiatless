@@ -39,7 +39,7 @@ func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
 	}
 }
 
-// No recovery loop: Broadcast requeues, and ProcessNext re-sends a crash between send and outcome.
+// No recovery loop: Broadcast requeues, and ProcessNext closes a send a crash stranded and the next claim re-sends it.
 func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	if w == nil {
 		return nil

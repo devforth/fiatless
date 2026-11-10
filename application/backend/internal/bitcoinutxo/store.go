@@ -171,11 +171,13 @@ func lockAvailableCoins(
 		SELECT coin.id, coin.txid, coin.vout, coin.address,
 		       coin.script_pubkey, coin.amount_sat
 		  FROM bitcoin_utxos AS coin
-		  JOIN chain_transactions AS creator
-		    ON creator.id = coin.chain_transaction_id
-		   AND creator.blockchain_id = coin.blockchain_id
-		   AND creator.state <> 'reverted'
-		 WHERE coin.blockchain_id = ? AND coin.status = 'available' AND ` + MatureCoin
+		  -- Fenced, by key alone: stale statistics otherwise read every transaction of the network once per coin.
+		  CROSS JOIN LATERAL (
+		      SELECT creator.blockchain_id, creator.state FROM chain_transactions AS creator
+		       WHERE creator.id = coin.chain_transaction_id
+		      OFFSET 0) AS creator
+		 WHERE coin.blockchain_id = ? AND coin.status = 'available'
+		   AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted' AND ` + MatureCoin
 	arguments := []any{blockchainID}
 	if depositWalletsOnly {
 		// EXISTS, not an IN list: deposit wallets grow with every address ever handed out.

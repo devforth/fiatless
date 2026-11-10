@@ -14,7 +14,7 @@ import (
 const unsweptCreditWindow = "7 days"
 
 // A credit is handled once a sweep enrolled after it confirmed settled, unless the chain failed it, or found the wallet
-// below its policy.
+// below its policy. Bitcoin, which has no sweep policies, follows as its own arm.
 const unsweptDepositsQuery = `
 SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
        extract(epoch FROM clock_timestamp() - min(chain_tx.confirmed_at)) AS seconds
@@ -22,8 +22,11 @@ SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS 
   JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
   JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
   JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
-  JOIN chain_transactions AS chain_tx
-    ON chain_tx.id = event.chain_transaction_id AND chain_tx.blockchain_id = event.blockchain_id
+  -- Fenced, by key alone: stale statistics otherwise read every confirmed transaction of the network once per credit.
+  CROSS JOIN LATERAL (
+      SELECT chain_tx.blockchain_id, chain_tx.confirmed_at, chain_tx.state FROM chain_transactions AS chain_tx
+       WHERE chain_tx.id = event.chain_transaction_id
+      OFFSET 0) AS chain_tx
   CROSS JOIN LATERAL (
       SELECT max(item.created_at) AS at
         FROM evm_sweep_items AS item
@@ -36,9 +39,10 @@ SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS 
  WHERE credit.created_at > now() - interval '` + unsweptCreditWindow + `'
    AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
    AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-   AND chain_tx.state = 'confirmed'
+   AND chain_tx.blockchain_id = event.blockchain_id AND chain_tx.state = 'confirmed'
    AND (verdict.at IS NULL OR verdict.at <= chain_tx.confirmed_at)
  GROUP BY policy.blockchain_id, policy.chain_asset_id
+UNION ALL` + sqlfrag.BitcoinUnsweptDeposits + `
  LIMIT %d`
 
 // On chain means in a block; any transaction the payout signed counts, as Bitcoin versions spend the same coins.
@@ -192,7 +196,8 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 		samples = append(samples, metricsSample{
 			name: "fiatless_deposit_unswept_seconds", kind: "gauge",
 			help: "Seconds since the oldest confirmed deposit of a swept asset that no sweep has settled or found " +
-				"below its policy; only deposits from the last " + unsweptCreditWindow + " are read.",
+				"below its policy, or on Bitcoin a deposit coin no consolidation took; only deposits from the last " +
+				unsweptCreditWindow + " are read.",
 			labels: map[string]string{"network_id": row.NetworkID, "asset_id": row.AssetID},
 			value:  row.Seconds,
 		})

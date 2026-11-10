@@ -209,7 +209,7 @@ func TestTheSpentCoinsDoorRefusesWithoutAForeignConfirmedSpend(t *testing.T) {
 				f.recordSpend(t, foreignSpend, f.spentOutpoints(t, reservation))
 			}},
 		// A version altered in flight keeps its outputs: paying the destination the amount, it is this payout.
-		{name: "the spend pays the destination the amount", attested: true, code: ops.SpentCoinsNotProven,
+		{name: "the spend pays the destination the amount", attested: true, code: ops.SpentPayoutPaid,
 			spend: func(t *testing.T, f *outboundFixture, reservation uuid.UUID) {
 				outpoints := f.spentOutpoints(t, reservation)
 				f.recordSpend(t, foreignSpend, outpoints)

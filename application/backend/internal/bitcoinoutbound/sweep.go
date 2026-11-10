@@ -344,6 +344,15 @@ func (s *Store) signSweep(
 }
 
 func openSweepAttempt(tx *gorm.DB, run SweepRun, policy SweepPolicy, prepared *PreparedSweep) error {
+	// A lapsed claim's send that committed after the stranded close is closed unknown here, under this claim's fence.
+	if err := tx.Exec(`
+		UPDATE bitcoin_sweep_broadcast_attempts
+		   SET status = 'ambiguous', safe_error_code = 'send_outcome_unknown',
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE run_id = ? AND status = 'started' AND run_fencing_token < ?
+	`, run.ID, run.FencingToken).Error; err != nil {
+		return fmt.Errorf("close the lapsed claims' Bitcoin sweep sends: %w", err)
+	}
 	prepared.AttemptID, prepared.AttemptToken = uuid.New(), uuid.New()
 	if err := tx.Exec(`
 		INSERT INTO bitcoin_sweep_broadcast_attempts (
