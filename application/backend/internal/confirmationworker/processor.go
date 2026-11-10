@@ -284,17 +284,18 @@ func cursorClaims(blockchainID uuid.UUID, checkpoint checkpointSnapshot, continu
 
 // Links can arrive after confirmation, and nothing else revisits a confirmed transaction.
 // O(history) per caught-up cycle; if that costs too much, use a trigger-invalidated watermark, never a time bound.
+// The ARRAY reads the history once: stale statistics once read it again for every confirmed transaction.
 func lateLinkClaim(blockchainID uuid.UUID) claim {
 	return claim{
 		sql: fmt.Sprintf(claimSelect, fmt.Sprintf(`
-			state = 'confirmed' AND id IN (
-				SELECT owned.chain_transaction_id
+			state = 'confirmed' AND id = ANY (ARRAY(
+				SELECT DISTINCT owned.chain_transaction_id
 				  FROM (%s) AS owned
 				 WHERE NOT EXISTS (
 					SELECT 1 FROM project_asset_postings posting
 					WHERE posting.chain_effect_id = owned.effect_id
 				 )
-			)`, ownedConfirmedEffectsQuery("event.blockchain_id = ?"))),
+			))`, ownedConfirmedEffectsQuery("event.blockchain_id = ?"))),
 		args: []any{blockchainID, blockchainID, blockchainID, blockchainID},
 	}
 }
@@ -526,8 +527,8 @@ func ownedTransactionAmounts(
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       string    `gorm:"column:amount"`
 	}
-	// The UNION names the transaction once per branch, and the payout arm once more.
-	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
+	// The owned effects name the transaction, and the payout arm once more.
+	inner := ownedTransactionEffectsSQL
 	arguments := make([]any, 0, strings.Count(inner, "?")+1)
 	for range strings.Count(inner, "?") + 1 {
 		arguments = append(arguments, transactionID)
@@ -572,8 +573,8 @@ func ownedTransactionAmounts(
 	return amounts, nil
 }
 
-// Materialisation and the late-link claim must share this text, or the claim loops or misses effects.
-// The UNION branches must stay disjoint: a duplicate row is a duplicate posting.
+// Materialisation (ownedTransactionEffectsSQL, arm for arm) and the late-link claim must select the same effects, or
+// the claim loops or misses effects. The UNION branches must stay disjoint: a duplicate row is a duplicate posting.
 func ownedConfirmedEffectsQuery(scope string) string {
 	return fmt.Sprintf(`
 		SELECT effect.id AS effect_id,
@@ -667,6 +668,58 @@ func ownedConfirmedEffectsQuery(scope string) string {
 	`, scope)
 }
 
+// ownedConfirmedEffectsQuery's rows of one transaction, arm for arm: its events first, then each effect and owner by key
+// in fenced laterals, so stale statistics cannot drive every deposit wallet against the network's events. Binds it once.
+const ownedTransactionEffectsSQL = `
+	WITH event AS MATERIALIZED (
+	    SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.event_time
+	      FROM chain_events AS event
+	     WHERE event.chain_transaction_id = ? AND event.status = 'canonical'
+	       AND event.finality IN ('confirmed', 'finalized')
+	), effect AS MATERIALIZED (
+	    SELECT effect.*, event.chain_transaction_id, COALESCE(event.event_time, clock_timestamp()) AS effective_at
+	      FROM event
+	     CROSS JOIN LATERAL (
+	            SELECT 1 FROM project_chain_transactions AS visibility
+	             WHERE visibility.chain_transaction_id = event.chain_transaction_id
+	               AND visibility.blockchain_id = event.blockchain_id
+	            OFFSET 0) AS visibility
+	     CROSS JOIN LATERAL (
+	            SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.kind,
+	                   effect.effect_index, effect.wallet_id, effect.address
+	              FROM chain_effects AS effect
+	             WHERE effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+	            OFFSET 0) AS effect
+	)
+	SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text AS amount,
+	       effect.kind, effect.effective_at, effect.effect_index, effect.chain_transaction_id
+	  FROM effect
+	 CROSS JOIN LATERAL (
+	        SELECT 1 FROM deposit_wallets AS deposit
+	         WHERE deposit.wallet_id = effect.wallet_id AND deposit.blockchain_id = effect.blockchain_id
+	           AND deposit.status = 'active'
+	        OFFSET 0) AS deposit
+	 WHERE effect.wallet_id IS NOT NULL
+	UNION ALL
+	SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text, effect.kind,
+	       effect.effective_at, effect.effect_index, effect.chain_transaction_id
+	  FROM effect
+	 CROSS JOIN LATERAL (
+	        SELECT link.source_address, link.destination_address FROM evm_sweep_transaction_links AS link
+	         WHERE link.chain_transaction_id = effect.chain_transaction_id AND link.blockchain_id = effect.blockchain_id
+	        OFFSET 0) AS link
+	 WHERE effect.wallet_id IS NULL AND btrim(effect.address) IN (link.source_address, link.destination_address)
+	UNION ALL
+	SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text, effect.kind,
+	       effect.effective_at, effect.effect_index, effect.chain_transaction_id
+	  FROM effect
+	 CROSS JOIN LATERAL (
+	        SELECT bitcoin_link.address FROM bitcoin_sweep_transaction_links AS bitcoin_link
+	         WHERE bitcoin_link.chain_transaction_id = effect.chain_transaction_id
+	           AND bitcoin_link.blockchain_id = effect.blockchain_id AND bitcoin_link.is_treasury
+	        OFFSET 0) AS bitcoin_link
+	 WHERE effect.wallet_id IS NULL AND btrim(effect.address) = bitcoin_link.address`
+
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	var effects []confirmedEffectRow
 	if err := tx.WithContext(ctx).Raw(fmt.Sprintf(`
@@ -674,7 +727,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		       amount, kind, effective_at, effect_index
 		  FROM (%s) AS owned
 		 ORDER BY effect_index, effect_id
-	`, ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")), transaction.ID, transaction.ID, transaction.ID).Scan(&effects).Error; err != nil {
+	`, ownedTransactionEffectsSQL), transaction.ID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("load confirmed controlled effects: %w", err)
 	}
 	treasury, err := treasuryMayPost(tx, transaction.ID)
@@ -1063,7 +1116,7 @@ func statusOutboxStatement(
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       string    `gorm:"column:amount"`
 	}
-	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
+	inner := ownedTransactionEffectsSQL
 	arguments := make([]any, strings.Count(inner, "?"))
 	for index := range arguments {
 		arguments[index] = transactionID

@@ -292,24 +292,28 @@ func ResolvePaymentArrivals(
 	return resolved, decided, nil
 }
 
-// holdPayments at every wallet's address: blocking before the naming lock, NOWAIT under it.
+// holdPayments at every wallet's address: blocking before the naming lock, NOWAIT under it. Each address's effects by
+// index in a fenced lateral: stale statistics once probed every effect of the asset with the whole wallet array.
 func holdPaymentsAt(tx *gorm.DB, assetID uuid.UUID, wallets []uuid.UUID, wait string) error {
 	var held []uuid.UUID
 	if err := tx.Raw(`
 		SELECT payment.id FROM chain_transactions AS payment
 		 WHERE payment.id IN (
 		       SELECT event.chain_transaction_id
-		         FROM deposit_wallets AS deposit
+		         FROM unnest(?::uuid[]) AS wanted (id)
+		         JOIN deposit_wallets AS deposit ON deposit.id = wanted.id
 		         JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
-		         JOIN chain_effects AS effect
-		           ON effect.blockchain_id = deposit.blockchain_id AND effect.chain_asset_id = ?
-		          AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address)
-		                                    ELSE deposit.address END
+		        CROSS JOIN LATERAL (
+		              SELECT effect.event_id, effect.blockchain_id FROM chain_effects AS effect
+		               WHERE effect.blockchain_id = deposit.blockchain_id AND effect.chain_asset_id = ?
+		                 AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address)
+		                                           ELSE deposit.address END
+		                 AND effect.wallet_id IS NULL
+		              OFFSET 0) AS effect
 		         JOIN chain_events AS event
-		           ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		        WHERE deposit.id = ANY (?::uuid[]) AND effect.wallet_id IS NULL)
+		           ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id)
 		 ORDER BY payment.id
-		   FOR KEY SHARE OF payment `+wait, assetID, uuidArray(wallets)).Scan(&held).Error; err != nil {
+		   FOR KEY SHARE OF payment `+wait, uuidArray(wallets), assetID).Scan(&held).Error; err != nil {
 		return fmt.Errorf("hold the transactions that paid the addresses: %w", err)
 	}
 	return nil

@@ -323,15 +323,26 @@ const ArrivalHolder = `deposit.id AS deposit_wallet_id, deposit.blockchain_id,
 	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id`
 
 // unrequested_arrivals' rows at CTE holder (credit, arrival), its own-spend test asked once per payment and asset
-// (unrequested). Materialized steps reach a fresh payment's events by key, whatever the statistics expect.
+// (unrequested). Materialized steps reach a fresh payment's events by key, and with sameAsset each holder's credits by
+// index, whatever the statistics expect; without it no index reads an address alone, so they are joined.
 func ArrivalsAtHolders(sameAsset string) string {
+	credit := `holder
+	      JOIN chain_effects AS effect
+	        ON effect.blockchain_id = holder.blockchain_id AND effect.address = holder.stored
+	     WHERE effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0`
+	if sameAsset != "" {
+		credit = `holder
+	     CROSS JOIN LATERAL (
+	            SELECT effect.id, effect.event_id, effect.blockchain_id, effect.chain_asset_id, effect.amount
+	              FROM chain_effects AS effect
+	             WHERE effect.blockchain_id = holder.blockchain_id AND effect.address = holder.stored` + sameAsset + `
+	               AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
+	            OFFSET 0) AS effect`
+	}
 	return `credit AS MATERIALIZED (
 	    SELECT holder.deposit_wallet_id, effect.id, effect.event_id, effect.blockchain_id, effect.chain_asset_id,
 	           effect.amount
-	      FROM holder
-	      JOIN chain_effects AS effect
-	        ON effect.blockchain_id = holder.blockchain_id AND effect.address = holder.stored` + sameAsset + `
-	     WHERE effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
+	      FROM ` + credit + `
 	), arrival AS MATERIALIZED (
 	    SELECT credit.deposit_wallet_id, credit.chain_asset_id, payment.id AS chain_transaction_id,
 	           credit.id AS chain_effect_id, credit.amount

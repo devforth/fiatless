@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,19 +142,25 @@ func TestAWriteToCustomersNoAnalyzeHasSeenReadsAFewRowsEach(t *testing.T) {
 	}
 }
 
-// A TRC-20 multi-send of 1 unit to each of n new customers, written by the live Tron scanner in its runs and
-// confirmed, each customer raised an incident. Returns the node, the scanner's run and the payment's hash.
+// payments TRC-20 multi-sends, each of 1 unit to each of the same n new customers, written by the live Tron scanner in
+// its runs and confirmed in one Tron confirmation run, each customer raised an incident. Returns the node, the scanner's
+// run and the payments' hashes.
 func (f tronUnrequested) multiSendConfirmed(
-	t *testing.T, n int,
-) (*forkingNode[chaintron.Observation], func() (scan.DrainResult, error), string) {
+	t *testing.T, n, payments int,
+) (*forkingNode[chaintron.Observation], func() (scan.DrainResult, error), []string) {
 	t.Helper()
 	topics := seedTronCustomers(t, f, n)
-	contract, hash := f.contract, fmt.Sprintf("%064x", 0xd057)
-	payment := f.multiSend(topics)
-	payment.From, payment.FeeSun, payment.Succeeded, payment.TxHash = f.stranger, "0", true, hash
-	payment.To = &contract
+	contract := f.contract
+	var payload []chaintron.Observation
+	var hashes []string
+	for index := range payments {
+		payment, hash := f.multiSend(topics), fmt.Sprintf("%064x", 0xd057+index)
+		payment.From, payment.FeeSun, payment.Succeeded, payment.TxHash = f.stranger, "0", true, hash
+		payment.To, payment.TransactionIndex = &contract, uint64(index)
+		payload, hashes = append(payload, payment), append(hashes, hash)
+	}
 	node := &forkingNode[chaintron.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
-		payload: []chaintron.Observation{payment},
+		payload: payload,
 		stamp: func(observation chaintron.Observation, hash string, position uint64) chaintron.Observation {
 			observation.BlockHash, observation.BlockNumber = hash, position
 			return observation
@@ -194,11 +201,17 @@ func (f tronUnrequested) multiSendConfirmed(
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		return Drain(ctx, confirmation, f.blockchainID, chaintron.Stream, 200)
-	}, 1, func() bool { return postedFor(t, f.db, f.blockchainID, hash).State == "confirmed" })
-	if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != int64(n) || raised.Unit != int64(n) {
-		t.Fatalf("incidents %+v, want %d open, each holding its 1 unit", raised, n)
+	}, 1, func() bool {
+		return !slices.ContainsFunc(hashes, func(hash string) bool {
+			return postedFor(t, f.db, f.blockchainID, hash).State != "confirmed"
+		})
+	})
+	if holding := f.scalarText(t, `SELECT count(*)::text FROM unrequested_arrival_incidents
+	                                 WHERE chain_asset_id = ? AND status = 'open' AND amount = ? * 0.000001`,
+		f.token, payments); holding != fmt.Sprint(n) {
+		t.Fatalf("%s incidents hold %d units, want all %d", holding, payments, n)
 	}
-	return node, run, hash
+	return node, run, hashes
 }
 
 // A TRC-20 multi-send to 16,000 customers: more naming keys and wallet keys than PostgreSQL's lock table holds for one
@@ -207,7 +220,7 @@ func (f tronUnrequested) multiSendConfirmed(
 func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReorged(t *testing.T) {
 	f := seedTronUnrequested(t)
 	n := dustCount(16000)
-	node, run, _ := f.multiSendConfirmed(t, n)
+	node, run, _ := f.multiSendConfirmed(t, n, 1)
 	node.move("b", 16)
 	runPast(t, f.db, f.blockchainID, chaintron.Stream, 15, 2, run, 0)
 	if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != 0 || raised.Closed != int64(n) {
@@ -219,28 +232,68 @@ func TestAMultiSendToMoreAddressesThanTheLockTableHoldsIsWrittenConfirmedAndReor
 // 1,000 wallets a decision holds the incidents table, which every network's follows wait for.
 const paymentReviewBudget, paymentDecisionBudget = 3 * time.Second, 10 * time.Second
 
-// The payment door deciding one payment to 16,000 customers at once, on statistics older than the payment: it reads
-// each address by index whatever they say (they once planned every address against every incident: a 22 s review, a
-// 35 s dismissal), and past 1,000 wallet keys it locks the incidents table as a follow does, so it fits PostgreSQL's
-// default lock table where a key per wallet ran it out (53200).
+// The runbook's query that starts at marker, through its semicolon.
+func runbookQuery(t *testing.T, marker string) string {
+	t.Helper()
+	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(runbook), marker)
+	query, _, found := strings.Cut(string(runbook)[max(start, 0):], ";\n")
+	if start < 0 || !found {
+		t.Fatalf("the runbook has no query starting %q", marker)
+	}
+	return query
+}
+
+// The payment door deciding one payment to 16,000 customers, or one of two payments to 10,000, on statistics older than
+// the payments: it reads each address and the payments that paid it by index whatever they say, and past 1,000 wallet
+// keys it locks the incidents table as a follow does, so it fits PostgreSQL's default lock table (53200). The runbook's
+// queries that find the payment and list the oldest incidents fit the door's budgets on the same statistics.
 func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *testing.T) {
-	for _, outcome := range []string{ops.ArrivalDismiss, ops.ArrivalAccept} {
-		t.Run(outcome, func(t *testing.T) {
+	for _, c := range []struct {
+		outcome             string
+		payments, addresses int
+	}{{ops.ArrivalDismiss, 1, 16000}, {ops.ArrivalAccept, 1, 16000}, {ops.ArrivalAccept, 2, 10000}} {
+		t.Run(fmt.Sprintf("%s of %d payments to %d addresses", c.outcome, c.payments, c.addresses), func(t *testing.T) {
 			f := seedTronUnrequested(t)
 			// Analyzed with the customers (seedTronCustomers), never after the payment.
 			for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
 				"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-				"unrequested_arrival_dismissals"} {
+				"unrequested_arrival_dismissals", "chain_runtime_identities"} {
 				mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 			}
-			n := dustCount(16000)
-			_, _, hash := f.multiSendConfirmed(t, n)
+			n := dustCount(c.addresses)
+			_, _, hashes := f.multiSendConfirmed(t, n, c.payments)
 			var payment uuid.UUID
 			if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
-				f.blockchainID, hash).Row().Scan(&payment); err != nil {
+				f.blockchainID, hashes[0]).Row().Scan(&payment); err != nil {
 				t.Fatalf("find the payment: %v", err)
 			}
-			if outcome == ops.ArrivalAccept {
+			found, cancel := context.WithTimeout(context.Background(), paymentReviewBudget)
+			defer cancel()
+			type paid struct {
+				Incidents int `gorm:"column:incidents"`
+			}
+			var behind []paid
+			if err := f.db.WithContext(found).Raw(runbookQuery(t, "-- The payments behind the open incidents")).
+				Scan(&behind).Error; err != nil || len(behind) != c.payments ||
+				slices.ContainsFunc(behind, func(payment paid) bool { return payment.Incidents != n }) {
+				t.Fatalf("the runbook's payments within %s = %+v, %v; want %d, each behind %d incidents",
+					paymentReviewBudget, behind, err, c.payments, n)
+			}
+			// Each row's review reads every payment at its address whole, so the listing gets a decision's budget.
+			listed, cancel := context.WithTimeout(context.Background(), paymentDecisionBudget)
+			defer cancel()
+			var oldest []struct {
+				Review string `gorm:"column:review"`
+			}
+			if err := f.db.WithContext(listed).Raw(runbookQuery(t, "-- The 20 oldest open incidents")).
+				Scan(&oldest).Error; err != nil || len(oldest) != min(20, n) {
+				t.Fatalf("the runbook's oldest incidents within %s = %d rows, %v", paymentDecisionBudget, len(oldest), err)
+			}
+			if c.outcome == ops.ArrivalAccept {
 				mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed',
 				                    history_sync_completed_at = now() WHERE external_id LIKE 'many-%'`)
 			}
@@ -259,19 +312,112 @@ func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *test
 			defer cancel()
 			started = time.Now()
 			resolved, decided, err := ops.ResolvePaymentArrivals(decision, door, ops.ResolvePaymentArrivalsRequest{
-				TransactionID: payment, ChainAssetID: f.token, Outcome: outcome,
+				TransactionID: payment, ChainAssetID: f.token, Outcome: c.outcome,
 				ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
 				Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
-			if err != nil || !decided || resolved.Incidents != n {
-				t.Fatalf("one %s of %d incidents within %s = %+v, %v, %v", outcome, n, paymentDecisionBudget, resolved,
+			if err != nil || !decided || resolved.Incidents != n ||
+				(c.outcome == ops.ArrivalAccept && resolved.Transactions != c.payments) {
+				t.Fatalf("one %s of %d incidents within %s = %+v, %v, %v", c.outcome, n, paymentDecisionBudget, resolved,
 					decided, err)
 			}
-			t.Logf("%d incidents decided (%s) in one call in %s", n, outcome, time.Since(started))
+			t.Logf("%d incidents decided (%s) in one call in %s", n, c.outcome, time.Since(started))
 			if raised := unitIncidents(t, f.db, f.blockchainID, f.token); raised.Open != 0 || raised.Closed != int64(n) {
 				t.Fatalf("incidents %+v, want all %d closed", raised, n)
 			}
 		})
 	}
+}
+
+// Five payments to the same 10,000 customers, accepted at once on statistics older than the payments: one Tron run
+// posts every credit once, reading each transaction's events first, not every deposit wallet against the network's.
+func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testing.T) {
+	f := seedTronUnrequested(t)
+	// Analyzed with the customers (seedTronCustomers), never after the payments.
+	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
+		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
+		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transactions",
+		"chain_runtime_identities"} {
+		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	n, payments := dustCount(10000), 5
+	_, _, hashes := f.multiSendConfirmed(t, n, payments)
+	var payment uuid.UUID
+	if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
+		f.blockchainID, hashes[0]).Row().Scan(&payment); err != nil {
+		t.Fatalf("find the payment: %v", err)
+	}
+	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
+	                    WHERE external_id LIKE 'many-%'`)
+	door := runtimeConnection(t, f.db)
+	// What the console waits; the door's own budgets are pinned above.
+	review, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	reviewed, err := ops.ReviewPaymentArrivals(review, door, payment)
+	if err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n || reviewed[0].Shared != n {
+		t.Fatalf("review = %+v, %v; want %d incidents, each sharing the other payments", reviewed, err, n)
+	}
+	decision, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	resolved, decided, err := ops.ResolvePaymentArrivals(decision, door, ops.ResolvePaymentArrivalsRequest{
+		TransactionID: payment, ChainAssetID: f.token, Outcome: ops.ArrivalAccept,
+		ExpectedIncidents: reviewed[0].Incidents, ExpectedAmount: reviewed[0].Amount, Review: reviewed[0].Review,
+		Operator: "operator:alice", Reason: "an airdrop nobody asked for"})
+	if err != nil || !decided || resolved.Incidents != n || resolved.Transactions != payments {
+		t.Fatalf("the accept = %+v, %v, %v; want %d incidents across %d payments", resolved, decided, err, n,
+			payments)
+	}
+	confirmation, err := NewProcessor(runtimeConnection(t, f.db), "tron-confirmation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted := func() string {
+		return f.scalarText(t, `SELECT count(*) || ' credits of ' || count(DISTINCT posting.chain_effect_id)
+		                          FROM project_asset_postings AS posting WHERE posting.chain_asset_id = ?`, f.token)
+	}
+	// As Tron's runtime runs them: 60 s, 200 transactions; a run cut at its lease is an error.
+	confirmWithin(t, func() (DrainResult, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		return Drain(ctx, confirmation, f.blockchainID, chaintron.Stream, 200)
+	}, 1, func() bool { return posted() == fmt.Sprintf("%d credits of %d", n*payments, n*payments) })
+	confirmed := transactionEvents(t, lateLinkFixture{db: f.db, transactionID: payment}, "transaction.confirmed")
+	if len(confirmed) != 1 || len(confirmed[0].Wallets) != n {
+		t.Fatalf("transaction.confirmed = %d events, want one naming the %d customers", len(confirmed), n)
+	}
+	// Idle, the late-link claim reads the owned history once, not once per confirmed transaction.
+	var read int64
+	if err := runtimeConnection(t, f.db).Transaction(func(tx *gorm.DB) error {
+		claim := lateLinkClaim(f.blockchainID)
+		var claimed []uuid.UUID
+		if err := tx.Raw(claim.sql, append(claim.args, "{}")...).Scan(&claimed).Error; err != nil {
+			return err
+		}
+		if len(claimed) != 0 {
+			t.Errorf("the late-link claim took %v with every credit posted", claimed)
+		}
+		return tx.Raw(`SELECT COALESCE(sum(seq_tup_read + idx_tup_fetch), 0) FROM pg_stat_xact_user_tables
+		                WHERE relname = 'chain_effects'`).Row().Scan(&read)
+	}); err != nil {
+		t.Fatalf("the late-link claim: %v", err)
+	}
+	t.Logf("the idle late-link claim read %d effect rows", read)
+	if effects := int64(2 * n * payments); read > 2*effects {
+		t.Fatalf("the idle late-link claim read %d effect rows, want at most %d: twice the %d effects there", read,
+			2*effects, effects)
+	}
+}
+
+// Ten payments to the same 10,000 customers confirm in one Tron run on statistics older than the payments: each follow
+// reads every address's credits by index, not every credit against every address.
+func TestTenPaymentsToTheSameTenThousandAddressesConfirmInOneRun(t *testing.T) {
+	f := seedTronUnrequested(t)
+	// Analyzed with the customers (seedTronCustomers), never after the payments.
+	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
+		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
+		"unrequested_arrival_dismissals", "chain_runtime_identities"} {
+		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	f.multiSendConfirmed(t, dustCount(10000), 10)
 }
 
 // A dismissal holding its incident when a follow past the chunk starts: the follow waits for it on the incidents table,

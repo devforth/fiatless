@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,8 +50,10 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	if count := chainEffectPostings(t, fixture); count != 0 {
 		t.Fatalf("chain-effect postings before the link = %d, want 0", count)
 	}
+	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, nil)
 
 	linkTransactionToProject(t, fixture)
+	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, []uuid.UUID{fixture.ownedEffectID})
 
 	if err := processor.ProcessNext(
 		t.Context(), fixture.blockchainID, lateLinkStream,
@@ -106,6 +109,23 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 		fixture.assetID, fixture.ownedEffectID).Error
 	if err == nil || !strings.Contains(err.Error(), "uq_project_asset_postings_effect") {
 		t.Fatalf("duplicate effect posting = %v, want uq_project_asset_postings_effect", err)
+	}
+}
+
+// Materialisation's read of the transaction selects what the late-link claim's arms select there, and want.
+func requireOwnedArmsAgree(t *testing.T, db *gorm.DB, transactionID uuid.UUID, want []uuid.UUID) {
+	t.Helper()
+	var mirror, arms []uuid.UUID
+	if err := db.Raw(`SELECT effect_id FROM (`+ownedTransactionEffectsSQL+`) AS owned ORDER BY effect_id`,
+		transactionID).Scan(&mirror).Error; err != nil {
+		t.Fatalf("read the transaction's owned effects: %v", err)
+	}
+	if err := db.Raw(`SELECT effect_id FROM (`+ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")+
+		`) AS owned ORDER BY effect_id`, transactionID, transactionID, transactionID).Scan(&arms).Error; err != nil {
+		t.Fatalf("read the arms' owned effects: %v", err)
+	}
+	if !slices.Equal(mirror, arms) || !slices.Equal(mirror, want) {
+		t.Fatalf("the transaction's owned effects read %v, the arms %v; want %v", mirror, arms, want)
 	}
 }
 

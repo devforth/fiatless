@@ -2510,6 +2510,7 @@ raises nothing until it is. A failing cycle names the error in `task_health`
 'deposit-reconciliation-%'`).
 
 ```sql
+-- The 20 oldest open incidents; OFFSET 20 shows the next ones.
 SELECT incident.id, deposit.external_id, incident.deposit_wallet_id, incident.chain_asset_id,
        trim_scale(incident.amount) AS amount,
        unrequested_arrival_review(incident.deposit_wallet_id, incident.chain_asset_id) AS review,
@@ -2517,7 +2518,8 @@ SELECT incident.id, deposit.external_id, incident.deposit_wallet_id, incident.ch
   FROM unrequested_arrival_incidents AS incident
   JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
  WHERE incident.status = 'open'
- ORDER BY incident.detected_at;
+ ORDER BY incident.detected_at, incident.id
+ LIMIT 20;
 
 SELECT arrival.tx_hash, arrival.block_position, arrival.amount,
        dismissal.chain_effect_id IS NOT NULL AS dismissed
@@ -2536,7 +2538,10 @@ SELECT trim_scale(balance.confirmed_amount) AS held, deposit.history_floor_posit
 
 Ask the merchant, then decide with the door, passing the incident's `amount`
 and `review` from the first query: the review digests exactly the payments
-undecided there, the second query's rows not `dismissed`.
+undecided there, the second query's rows not `dismissed`. Each review reads
+every payment at its address whole, so one wide payment (an airdrop) makes
+each row cost as much as the payment has transfers: decide those per payment,
+as below.
 
 ```
 fiatless resolve-arrival -incident <id> -amount <amount> -review <review> -as accept -operator <name> -reason <text>
@@ -2558,16 +2563,25 @@ One payment to many customer addresses (an airdrop, a multi-send) opens one
 incident per address. Decide them with one call per payment and asset instead:
 
 ```sql
--- The payments behind the open incidents, the widest first.
+-- The payments behind the open incidents, the widest first. Each incident's
+-- effects and their events are read by index (the OFFSET 0 subqueries), whatever
+-- the statistics say.
 SELECT event.chain_transaction_id, effect.chain_asset_id, count(DISTINCT incident.id) AS incidents
   FROM unrequested_arrival_incidents AS incident
   JOIN deposit_wallets AS deposit ON deposit.id = incident.deposit_wallet_id
-  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
-  JOIN chain_effects AS effect
-    ON effect.blockchain_id = deposit.blockchain_id AND effect.chain_asset_id = incident.chain_asset_id
-   AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END
-   AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
-  JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+ CROSS JOIN LATERAL (
+       SELECT CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS address
+         FROM chain_runtime_identities AS runtime WHERE runtime.blockchain_id = deposit.blockchain_id) AS spelled
+ CROSS JOIN LATERAL (
+       SELECT effect.event_id, effect.blockchain_id, effect.chain_asset_id FROM chain_effects AS effect
+        WHERE effect.chain_asset_id = incident.chain_asset_id AND effect.address = spelled.address
+          AND effect.blockchain_id = deposit.blockchain_id AND effect.wallet_id IS NULL
+          AND effect.kind = 'balance_delta' AND effect.amount > 0
+       OFFSET 0) AS effect
+ CROSS JOIN LATERAL (
+       SELECT event.chain_transaction_id FROM chain_events AS event
+        WHERE event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+       OFFSET 0) AS event
  WHERE incident.status = 'open'
  GROUP BY 1, 2
  ORDER BY 3 DESC;
@@ -2606,12 +2620,17 @@ raise `max_locks_per_transaction` (it takes a PostgreSQL restart) as runbook
 5A's
 [A lane failing with out of shared memory](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory)
 shows, then decide again, or decide each incident with `resolve-arrival`.
-Both calls read each address a payment paid by index (migration 118),
-whatever the statistics say, so no `ANALYZE;` is needed first. On a test
-database (2026-11-10), with statistics older than a payment to 16,000
-addresses, the review took 0.3 s, a dismissal 1.2 s and an accept 2.0 s, most
-of each decision spent holding the incidents table; before this release the
-same payment took 22 s to review and 35 s to dismiss.
+Both calls read each address a payment paid, and every payment at those
+addresses, by index (migration 118 and this release), whatever the statistics
+say, and so do the confirmation runs that count the arrivals and post an
+accepted payment: no `ANALYZE;` is needed first. On a test database
+(2026-11-10), with statistics older than the payments, a payment to 16,000
+addresses took 0.5 s to review, 1.6 s to dismiss and 3.5 s to accept; five
+payments to the same 10,000 addresses took 1.4 s to review and 6 s to accept,
+and the next Tron confirmation run posted all 50,000 credits in 18 s. Each
+further payment at the same addresses adds to every figure. Before this
+release an accept beside a second payment took minutes, and the confirmation
+runs never posted the five payments' credits: each was cut at its lease.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each
