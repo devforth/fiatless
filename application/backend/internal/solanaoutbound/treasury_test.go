@@ -35,6 +35,8 @@ type treasuryNode struct {
 	treasury TreasuryBalance
 	readErr  error
 	rent     int64
+	// Missing at no rent: an outsider funded the account's address to the minimum.
+	missing bool
 	// The treasury's balance of every mint, atomic.
 	tokens uint64
 	reads  int
@@ -81,8 +83,8 @@ func (n *treasuryNode) Send(context.Context, string) (SendOutcome, string, error
 	return SendAccepted, "sig", nil
 }
 
-func (n *treasuryNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
-	return n.rent, n.rentErr
+func (n *treasuryNode) DestinationAccountRent(context.Context, string, string) (int64, bool, error) {
+	return n.rent, n.rent > 0 || n.missing, n.rentErr
 }
 
 // Runs the lane as the role it has in production; the fixture was seeded as the owner.

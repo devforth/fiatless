@@ -169,15 +169,23 @@ func accountAt(program solana.PublicKey, data []byte) *solanarpc.Account {
 	}
 }
 
+// Lamports anyone sent to the address before it was opened.
+func fundedAddress(lamports uint64, data []byte) *solanarpc.Account {
+	account := accountAt(solana.SystemProgramID, data)
+	account.Lamports = lamports
+	return account
+}
+
 func TestTheDestinationAccountPreflightReadsWhatIsActuallyThere(t *testing.T) {
 	owner := solana.NewWallet().PublicKey()
 	mint := solana.NewWallet().PublicKey()
 	stranger := solana.NewWallet().PublicKey()
 
 	for name, testCase := range map[string]struct {
-		rpc  *fakeRPC
-		rent int64
-		want string
+		rpc     *fakeRPC
+		rent    int64
+		missing bool
+		want    string
 	}{
 		"the right account, ready to receive": {
 			rpc: &fakeRPC{account: accountAt(solana.TokenProgramID,
@@ -186,7 +194,20 @@ func TestTheDestinationAccountPreflightReadsWhatIsActuallyThere(t *testing.T) {
 		},
 		"absent, so it must be funded": {
 			rpc:  &fakeRPC{notFound: true, rent: 2_039_280},
-			rent: 2_039_280,
+			rent: 2_039_280, missing: true,
+		},
+		// Round 22b: CreateIdempotent tops up what an outsider sent and opens it, so the payer owes the rest.
+		"its address funded below the minimum": {
+			rpc:  &fakeRPC{account: fundedAddress(890_880, nil), rent: 2_039_280},
+			rent: 1_148_400, missing: true,
+		},
+		"its address funded past the minimum, opened for nothing": {
+			rpc:  &fakeRPC{account: fundedAddress(5_000_000, nil), rent: 2_039_280},
+			rent: 0, missing: true,
+		},
+		"a System account holding data, which the ATA program cannot allocate": {
+			rpc:  &fakeRPC{account: fundedAddress(890_880, make([]byte, 8)), rent: 2_039_280},
+			want: "not the SPL Token program",
 		},
 		"owned by Token-2022, whose transfer rules v1 does not implement": {
 			rpc: &fakeRPC{account: accountAt(
@@ -224,14 +245,14 @@ func TestTheDestinationAccountPreflightReadsWhatIsActuallyThere(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rent, err := node.DestinationAccountRent(
+			rent, missing, err := node.DestinationAccountRent(
 				context.Background(), owner.String(), mint.String())
 			if testCase.want == "" {
 				if err != nil {
 					t.Fatalf("preflight refused a usable destination: %v", err)
 				}
-				if rent != testCase.rent {
-					t.Fatalf("rent = %d, want %d", rent, testCase.rent)
+				if rent != testCase.rent || missing != testCase.missing {
+					t.Fatalf("rent = %d, missing %t; want %d, %t", rent, missing, testCase.rent, testCase.missing)
 				}
 				return
 			}
@@ -240,8 +261,8 @@ func TestTheDestinationAccountPreflightReadsWhatIsActuallyThere(t *testing.T) {
 				t.Fatalf("preflight = %v, want an unusable-destination error containing %q",
 					err, testCase.want)
 			}
-			if rent != 0 {
-				t.Fatalf("a refused destination priced rent at %d", rent)
+			if rent != 0 || missing {
+				t.Fatalf("a refused destination priced rent at %d (missing %t)", rent, missing)
 			}
 		})
 	}

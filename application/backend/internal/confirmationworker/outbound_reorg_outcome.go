@@ -77,7 +77,7 @@ func (p *Processor) settleChangedOutcome(
 	return announceChangedOutcome(tx, reorgCase, status, now)
 }
 
-// What a failure released and no root charges yet: the principal always, the rent where the re-inclusion paid it.
+// What a failure released and no root charges yet: the principal always, the rent as far as the re-inclusion paid it.
 func chargeReleasedHolds(
 	tx *gorm.DB, workerID string, reorgCase models.OutboundCanonicalReorgCase,
 	charged map[models.ProjectAssetPostingRole]bool, now time.Time,
@@ -104,14 +104,19 @@ func chargeReleasedHolds(
 	}
 	for _, hold := range holds {
 		role := models.ProjectAssetPostingRolePrincipal
+		amount, err := ledger.ParseExactAmount(hold.Amount)
+		var code *string
 		if hold.Purpose == string(models.WithdrawalReservationPurposeAccountRent) {
 			role = models.ProjectAssetPostingRoleRent
+			amount, code, err = outbound.ChargedRent(tx, reorgCase.WithdrawalID, reorgCase.ChainTransactionID, hold.Amount)
 		}
 		if charged[role] {
 			return fmt.Errorf("the payout's %s is both charged and released", role)
 		}
-		amount, err := ledger.ParseExactAmount(hold.Amount)
-		if err != nil || amount.IsZero() {
+		if err != nil {
+			return fmt.Errorf("charge the re-included payout's %s: %w", role, err)
+		}
+		if amount.IsZero() {
 			return fmt.Errorf("invalid released %s hold amount %q", hold.Purpose, hold.Amount)
 		}
 		posting := models.ProjectAssetPosting{
@@ -126,9 +131,9 @@ func chargeReleasedHolds(
 		}
 		consumed := tx.Exec(`
 			UPDATE withdrawal_reservations
-			   SET status = 'consumed', settlement_posting_id = ?, release_reason_code = NULL, released_by = NULL,
+			   SET status = 'consumed', settlement_posting_id = ?, release_reason_code = ?, released_by = NULL,
 			       terminal_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'released'`, posting.ID, now, now, hold.ID)
+			 WHERE id = ? AND status = 'released'`, posting.ID, code, now, now, hold.ID)
 		if consumed.Error != nil {
 			return fmt.Errorf("consume the released %s hold: %w", hold.Purpose, consumed.Error)
 		}

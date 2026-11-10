@@ -495,9 +495,13 @@ amounts disagree (a sender that is not ours, or a fee past its hold that no
 wallet of ours paid), which is a defect to fix, not to wait out. A fee past its
 hold is not refused on its own, on any chain: the payout or leg settles at the
 fee the chain charged, beside a `fee_hold_overrun` treasury incident at the
-wallet that paid. Once the fix is deployed, the next retry settles the item;
-nothing is released by hand. A payout refused five times in a row is no longer
-retried: it is set aside (**LaneItemSetAside**), this alert clears, and after
+wallet that paid. A Solana token payout's account rent below its hold is not
+refused either: it posts what the transaction paid, none where the destination's
+token account was already open (the hold released as `rent_not_charged`), and
+part where someone had sent SOL to the account's address first (the hold
+consumed as `rent_partially_charged`, the rest of it released). Once the fix is
+deployed, the next retry settles the item; nothing is released by hand. A payout refused five times in a row is no
+longer retried: it is set aside (**LaneItemSetAside**), this alert clears, and after
 the fix you press **Retry** for it; a ruling below returns it by itself.
 
 A payout settles on its transfer, on every chain: the canonical chain must show
@@ -792,7 +796,9 @@ Withdrawals are accepted but not claimed. Customer-visible.
    `next_step`, and at INFO once it is back under. To send meanwhile, raise
    `XRPL_OUTBOUND_FEE_DROPS` to at least `floor_drops` and restart. What the
    node answers about the payout itself still spends the attempt: an unusable
-   destination token account, an XRPL destination with no account
+   destination token account (one whose address only holds SOL someone sent it
+   is not: the payout opens it, paying what its rent still lacks), an XRPL
+   destination with no account
    (`trust_line_account_not_found`), an EVM transfer the node refuses to run
    other than by a token's revert, or whose gas passes the gas ceiling
    (`rpc_estimate_refused`). Any JSON-RPC error
@@ -1922,14 +1928,19 @@ Causes, cheapest first:
    once, at WARN, "the Solana treasury cannot pay a consolidation's fee above
    its rent-exempt minimum: the asset's sweeps wait, unsigned and uncharged"
    with the network, asset, treasury, `lamports`, `rent_exempt_minimum`,
-   `held_for_sweeps`, `fee`, `shortfall`, `cause` and `next_step`. The treasury
-   signs every consolidation as its fee payer, and the cluster refuses a fee
-   payer the fee would leave below its rent-exempt minimum (0.00089088 SOL), so
-   a treasury that never held SOL, or one payouts, fees or a transfer drained
-   to that floor, could sweep nothing. The first sweep of a token also pays the
-   treasury's token account rent (0.00203928 SOL). Nothing is planned, held,
-   signed or charged meanwhile, and the reserve task records its cycle as
-   succeeded. Send the treasury at least the `shortfall` in SOL and press
+   `held_for_sweeps_and_payouts`, `fee`, `shortfall`, `cause` and `next_step`.
+   The treasury signs every consolidation as its fee payer, and the cluster
+   refuses a fee payer the fee would leave below its rent-exempt minimum
+   (0.00089088 SOL), so a treasury that never held SOL, or one payouts, fees or
+   a transfer drained to that floor, could sweep nothing. The SOL that payouts
+   in flight hold counts as spent, as other sweeps' fees do. The first sweep of
+   a token also pays the treasury's token account rent (0.00203928 SOL, less
+   what its address already holds if someone sent it SOL). To spare the
+   treasury that rent, open the account from any wallet you control, which pays
+   it and needs nothing from the treasury:
+   `spl-token create-account <mint> --owner <treasury address> --fee-payer <your keypair>`.
+   Nothing is planned, held, signed or charged meanwhile, and the reserve task
+   records its cycle as succeeded. Send the treasury at least the `shortfall` in SOL and press
    **Count** for it on the console's Home page so the project's ledger can hold
    the fees; the sweeps resume by themselves and the log says "its sweeps
    resume" at INFO. Payouts leave the floor and one consolidation's fee, twice

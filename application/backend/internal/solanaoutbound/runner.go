@@ -25,7 +25,7 @@ type Node interface {
 	BlockHeight(ctx context.Context) (uint64, error)
 	BlockHeightAt(ctx context.Context, slot uint64) (uint64, error)
 	Send(ctx context.Context, encoded string) (SendOutcome, string, error)
-	DestinationAccountRent(ctx context.Context, owner, mint string) (int64, error)
+	DestinationAccountRent(ctx context.Context, owner, mint string) (rent int64, missing bool, err error)
 	// The dry run of an unsigned transaction: nil if it would succeed, else Solana's TransactionError.
 	Simulate(ctx context.Context, transaction []byte) (any, error)
 }
@@ -88,11 +88,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return err
 	}
 
+	request := SigningRequest{FeeLamports: w.config.FeeLamports, ProviderID: w.config.ProviderID, Treasury: &treasury}
 	// Asked before the blockhash: the lookup is slow and the blockhash is perishable.
-	var rent int64
 	if execution.Mint != "" {
-		rent, err = w.node.DestinationAccountRent(
-			ctx, execution.DestinationAddress, execution.Mint)
+		request.DestinationAccountRentLamports, request.CreateDestinationAccount, err =
+			w.node.DestinationAccountRent(ctx, execution.DestinationAddress, execution.Mint)
 		if err != nil {
 			read := fmt.Errorf("read the Solana destination token account: %w", err)
 			// Unusable is an answer and spends the attempt; unknown is back-pressure and does not.
@@ -102,24 +102,18 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return errors.Join(read, w.deferClaim(ctx, execution.Lease, "destination_token_account_unknown"))
 		}
 	}
-	if passed, err := w.dryRun(ctx, *execution, rent); !passed {
+	if passed, err := w.dryRun(ctx, *execution, request); !passed {
 		return err
 	}
 
-	window, err := w.node.Window(ctx)
+	request.Window, err = w.node.Window(ctx)
 	if err != nil {
 		return errors.Join(
 			fmt.Errorf("read a Solana blockhash window: %w", err),
 			w.deferClaim(ctx, execution.Lease, "blockhash_unavailable"))
 	}
 
-	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer,
-		SigningRequest{
-			Window: window, FeeLamports: w.config.FeeLamports,
-			ProviderID:                     w.config.ProviderID,
-			DestinationAccountRentLamports: rent,
-			Treasury:                       &treasury,
-		})
+	prepared, err := w.store.PrepareSignedTransaction(ctx, execution.Lease, w.signer, request)
 	if err != nil {
 		if outbound.IsInsufficientBalance(err) {
 			// A precondition, not a delivery: fail now rather than retry to the same answer.
@@ -145,10 +139,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 }
 
 // A transfer the node would include and fail burns its fee for nothing, so it fails unsigned instead.
-func (w *Worker) dryRun(ctx context.Context, execution Execution, rent int64) (bool, error) {
+func (w *Worker) dryRun(ctx context.Context, execution Execution, request SigningRequest) (bool, error) {
 	// Any blockhash: the node runs it under a fresh one.
-	plan, err := transferPlan(execution, BlockhashWindow{Blockhash: solana.Hash{}.String()},
-		SigningRequest{DestinationAccountRentLamports: rent})
+	plan, err := transferPlan(execution, BlockhashWindow{Blockhash: solana.Hash{}.String()}, request)
 	var wire []byte
 	if err == nil {
 		wire, err = UnsignedTransfer(plan)

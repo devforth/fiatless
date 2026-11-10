@@ -103,15 +103,15 @@ func (node *SolanaSweepNode) LamportBalanceAtHead(
 	return new(big.Int).SetUint64(balance.Value), nil
 }
 
-// rent > 0 means no account (a true zero); an error means one this lane must not touch.
+// A missing account, or an address only funded with lamports, is a true zero; an error is one this lane must not touch.
 func (node *SolanaSweepNode) SPLBalanceAtHead(
 	ctx context.Context, owner, mint string,
 ) (*big.Int, error) {
-	rent, err := node.outbound.DestinationAccountRent(ctx, owner, mint)
+	_, missing, err := node.outbound.DestinationAccountRent(ctx, owner, mint)
 	if err != nil {
 		return nil, solanaAccountReadError(err)
 	}
-	if rent > 0 {
+	if missing {
 		return new(big.Int), nil
 	}
 	derived, err := solanaoutbound.AssociatedTokenAccount(owner, mint)
@@ -143,7 +143,7 @@ func (node *SolanaSweepNode) SPLBalanceAtHead(
 func (node *SolanaSweepNode) TokenAccountRentLamports(
 	ctx context.Context, owner, mint string,
 ) (int64, error) {
-	rent, err := node.outbound.DestinationAccountRent(ctx, owner, mint)
+	rent, _, err := node.outbound.DestinationAccountRent(ctx, owner, mint)
 	return rent, solanaAccountReadError(err)
 }
 

@@ -137,27 +137,40 @@ func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error
 // The destination token account exists but cannot receive; retrying cannot fix it.
 var ErrDestinationAccountUnusable = errors.New("Solana destination token account is unusable")
 
-// Zero only when the account exists and is usable; a node error is never flattened into zero.
+// missing: CreateIdempotent must open the account, charging the payer rent (zero when the address already holds the
+// minimum). Not missing: it exists and can receive. A node error is never flattened into either.
 func (n *NodeRPC) DestinationAccountRent(
 	ctx context.Context, owner, mint string,
-) (int64, error) {
+) (rent int64, missing bool, err error) {
 	address, err := AssociatedTokenAccount(owner, mint)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	info, err := n.rpc.GetAccountInfoWithOpts(ctx, solana.MustPublicKeyFromBase58(address),
 		&solanarpc.GetAccountInfoOpts{Commitment: n.commitment})
+	var funded uint64
 	switch {
+	case err == nil && info != nil && info.Value != nil && prefunded(info.Value):
+		funded = info.Value.Lamports
 	case err == nil && info != nil && info.Value != nil:
 		if _, err := checkTokenAccount(info.Value, owner, mint); err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return 0, nil
+		return 0, false, nil
 	case err != nil && !errors.Is(err, solanarpc.ErrNotFound):
-		return 0, fmt.Errorf("read the Solana destination token account: %w", err)
+		return 0, false, fmt.Errorf("read the Solana destination token account: %w", err)
 	}
-	rent, err := n.rentExempt(ctx, tokenAccountSize)
-	return int64(rent), err
+	minimum, err := n.rentExempt(ctx, tokenAccountSize)
+	if err != nil {
+		return 0, false, err
+	}
+	// The ATA program transfers only the shortfall: create_pda_account tops up what the address already holds.
+	return int64(minimum - min(funded, minimum)), true, nil
+}
+
+// Lamports sent to an address nobody opened yet: the System program owns it and it holds no data.
+func prefunded(account *solanarpc.Account) bool {
+	return account.Owner == solana.SystemProgramID && account.Data != nil && len(account.Data.GetBinary()) == 0
 }
 
 // What the owner's associated account for mint can pay, atomic; one it cannot pay from, or none, holds nothing.

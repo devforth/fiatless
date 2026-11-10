@@ -49,11 +49,11 @@ func (n *fakeNode) Simulate(context.Context, []byte) (any, error) {
 	return nil, errors.New("recovery must not run a payout")
 }
 
-func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
+func (n *fakeNode) DestinationAccountRent(context.Context, string, string) (int64, bool, error) {
 	if n.rentErr != nil {
-		return 0, n.rentErr
+		return 0, false, n.rentErr
 	}
-	return 0, errors.New("recovery must not price a token account")
+	return 0, false, errors.New("recovery must not price a token account")
 }
 
 // The horizon is how far ingestion has read, not the cluster head.

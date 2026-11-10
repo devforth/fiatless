@@ -24,6 +24,32 @@ const FeeNotCharged = "fee_not_charged"
 // A Solana payout whose CreateIdempotent found the token account already open paid no rent: its hold is released.
 const RentNotCharged = "rent_not_charged"
 
+// Its address held lamports an outsider sent, so CreateIdempotent charged only the rest: the consumed hold names it.
+const RentPartlyCharged = "rent_partially_charged"
+
+// The rent a landed payout posts: what its transaction charged (zero releases the hold), with the code its consumed
+// hold carries where that is less than held. A charge past the hold posts as charged, and the schema refuses it.
+func ChargedRent(tx *gorm.DB, withdrawalID, transactionID uuid.UUID, held string) (ledger.ExactAmount, *string, error) {
+	var text string
+	if err := tx.Raw(`SELECT public.withdrawal_rent_charged(?, ?)::text`,
+		withdrawalID, transactionID).Row().Scan(&text); err != nil {
+		return ledger.ExactAmount{}, nil, fmt.Errorf("read the rent the payout's transaction paid: %w", err)
+	}
+	charged, err := ledger.ParseExactAmount(text)
+	if err != nil || charged.Coefficient().Sign() < 0 {
+		return ledger.ExactAmount{}, nil, fmt.Errorf("the payout's transaction charged its signer rent of %q", text)
+	}
+	hold, err := ledger.ParseExactAmount(held)
+	if err != nil {
+		return ledger.ExactAmount{}, nil, fmt.Errorf("invalid rent hold amount %q", held)
+	}
+	if !charged.IsZero() && charged.Cmp(hold) < 0 {
+		code := RentPartlyCharged
+		return charged, &code, nil
+	}
+	return charged, nil, nil
+}
+
 var ErrSettlementRefused = errors.New("settlement refused")
 
 // Stamped on a payout whose settlement was refused, as last_error.
@@ -310,7 +336,7 @@ func (s *Store) finishWithdrawal(
 	return nil
 }
 
-// Principal posts at the held amount, fee at the scanned one; a failed tx posts only the fee.
+// Principal posts at the held amount, fee at the scanned one, rent as charged; a failed tx posts only the fee.
 func (s *Store) settleHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {
@@ -343,6 +369,7 @@ func (s *Store) settleHolds(
 		amountText := hold.Amount
 		role := models.ProjectAssetPostingRolePrincipal
 		releaseCode := ""
+		var consumedCode *string
 		if !candidate.Succeeded && hold.Purpose != "network_fee" {
 			releaseCode = ProtocolExecutionFailed
 		}
@@ -351,19 +378,19 @@ func (s *Store) settleHolds(
 			role = models.ProjectAssetPostingRoleNetworkFee
 			amountText = candidate.FeeText
 		case "account_rent":
-			// The held amount, posted only where the landed transaction paid it.
+			// Posted as the landed transaction charged it, never as held.
 			role = models.ProjectAssetPostingRoleRent
 			if releaseCode != "" {
 				break
 			}
-			var charged string
-			if err := tx.Raw(`SELECT public.withdrawal_rent_charged(?, ?)::text`,
-				candidate.WithdrawalID, candidate.TransactionID).Row().Scan(&charged); err != nil {
-				return fmt.Errorf("read the rent the %s payout's transaction paid: %w", s.lane.Name, err)
+			charged, code, err := ChargedRent(tx, candidate.WithdrawalID, candidate.TransactionID, hold.Amount)
+			if err != nil {
+				return fmt.Errorf("settle the %s payout's rent: %w", s.lane.Name, err)
 			}
-			if paid, err := ledger.ParseExactAmount(charged); err == nil && paid.IsZero() {
+			if charged.IsZero() {
 				releaseCode = RentNotCharged
 			}
+			amountText, consumedCode = charged.String(), code
 		}
 		if releaseCode != "" {
 			released := tx.Exec(`
@@ -419,10 +446,10 @@ func (s *Store) settleHolds(
 		}
 		consumed := tx.Exec(`
 			UPDATE withdrawal_reservations
-			   SET status = 'consumed', settlement_posting_id = ?,
+			   SET status = 'consumed', settlement_posting_id = ?, release_reason_code = ?,
 			       terminal_at = ?, updated_at = ?
 			 WHERE id = ? AND status = 'active'
-		`, postingID, now, now, hold.ID)
+		`, postingID, consumedCode, now, now, hold.ID)
 		if consumed.Error != nil {
 			return fmt.Errorf("consume the %s %s hold: %w", s.lane.Name, hold.Purpose, consumed.Error)
 		}

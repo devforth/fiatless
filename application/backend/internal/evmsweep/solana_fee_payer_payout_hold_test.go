@@ -1,0 +1,62 @@
+package evmsweep
+
+import (
+	"fmt"
+	"math/big"
+	"strings"
+	"testing"
+
+	"fiatless/internal/models"
+	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Round 22b SOLANA-AF0: a SOL payout in flight holds lamports the treasury pays it from; the fee payer gate counts
+// them as the payout gate counts the sweeps' holds, or a consolidation signs against lamports already spoken for.
+func TestASolanaSweepWaitsForTheSOLPayoutsInFlightHold(t *testing.T) {
+	f := newSolanaSweepFixture(t, models.AssetStandardNative, true)
+	f.node.lamports[f.deposit.address] = big.NewInt(10_000_000_000)
+	cluster := &agaveCluster{lamports: map[string]uint64{f.deposit.address: 10_000_000_000}}
+	const spare, payout = uint64(1_000_000), uint64(2_000_000)
+	f.fundTreasury(cluster, solanaRentFloor+solanaConsolidationFee+spare)
+
+	withdrawalID, holdID := uuid.New(), uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount,
+			destination_type, destination_address, fee_policy, status, requested_by
+		) VALUES (?, ?, ?, 1, 'treasury', 0.002, '0.002', 'address', ?, 'normal', 'queued', 'fee-payer-test')`,
+		withdrawalID, f.blockchainID, f.nativeAsset, newSolanaSweepKey(t).address)
+	// The lane's insert guard wants a live signing lease; the hold is what matters here.
+	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawal_reservations (
+				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation,
+				amount, raw_amount, status, withdrawal_fencing_token, reservation_token, reserved_by,
+				created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, 'principal', 1, 0.002, '0.002', 'active', 1, gen_random_uuid(),
+				'fee-payer-test', now(), now())`,
+			holdID, withdrawalID, f.accountID, f.blockchainID, f.nativeAsset)
+	})
+
+	logs := captureSolanaLaneLog(t)
+	f.asRuntimeLane(t, cluster, func() {
+		f.lanePass(t)
+		f.requireSweepUntouched(t, "while a payout holds the lamports above the fee", cluster)
+		if shortfall := fmt.Sprintf("shortfall=%d", payout-spare); !strings.Contains(logs.String(), shortfall) {
+			t.Fatalf("the wait does not name the %s the payout holds:\n%s", shortfall, logs.String())
+		}
+	})
+	testutil.MustExec(t, f.db, `
+		UPDATE withdrawal_reservations
+		   SET status = 'released', release_reason_code = 'payout_failed', released_by = 'fee-payer-test',
+		       terminal_at = now(), updated_at = now()
+		 WHERE id = ?`, holdID)
+	f.asRuntimeLane(t, cluster, func() { f.lanePass(t) })
+	if cluster.sent != 1 || len(cluster.refused) != 0 || cluster.lamports[f.deposit.address] != 0 {
+		t.Fatalf("once the payout's hold is gone: %d sends, refusals %q, deposit %d lamports; want the 10 SOL swept",
+			cluster.sent, cluster.refused, cluster.lamports[f.deposit.address])
+	}
+}

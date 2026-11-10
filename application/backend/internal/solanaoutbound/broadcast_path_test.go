@@ -26,9 +26,9 @@ func (n *broadcastNode) TokenBalance(context.Context, string, string) (uint64, e
 	return 1_000_000_000, nil
 }
 
-func (n *broadcastNode) DestinationAccountRent(context.Context, string, string) (int64, error) {
+func (n *broadcastNode) DestinationAccountRent(context.Context, string, string) (int64, bool, error) {
 	n.trace = append(n.trace, "rent")
-	return n.rent, nil
+	return n.rent, n.rent > 0, nil
 }
 
 func (n *broadcastNode) Window(context.Context) (BlockhashWindow, error) {
