@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,6 +16,9 @@ import (
 )
 
 const DefaultBaseURL = "https://api.etherscan.io/v2/api"
+
+// A txlist row carries its call data, which no ceiling bounds: past this a page is refused by name.
+const maxResponseBytes = 32 << 20
 
 var (
 	ErrRateLimited      = errors.New("etherscan: rate limited")
@@ -115,7 +117,7 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 		return nil, fmt.Errorf("etherscan %s: HTTP %s", action, resp.Status)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	body, err := httpclient.ReadBody(resp.Body, maxResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("etherscan %s: read response: %w", action, err)
 	}

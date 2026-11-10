@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"sync"
@@ -76,7 +75,7 @@ func (p *ChainIDNetworkProvider) GetAvailableChains(ctx context.Context) ([]EVMC
 		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogResponseBytes))
+	bodyBytes, err := httpclient.ReadBody(resp.Body, maxCatalogResponseBytes)
 	if err != nil {
 		return nil, err
 	}

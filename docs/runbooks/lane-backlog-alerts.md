@@ -244,7 +244,8 @@ SELECT task_name, state, consecutive_failures,
    `evm_node_slower_than_run` is a node too slow to read the next block inside
    the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
    `evm_node_history_unavailable`, `evm_node_slower_than_run`,
-   `solana_node_history_unavailable`, `solana_node_response_too_large` or
+   `solana_node_history_unavailable`, `solana_node_response_too_large`,
+   `tron_node_response_too_large` or
    `xrpl_node_response_too_large` is a node that cannot serve the next block
    (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
    block it stopped on.
@@ -325,13 +326,14 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    environment). Do not move `next_position` by hand. A reorg walk
    that meets such a node waits the same way, as `'read_reorg_ancestor_failed'`,
    its `task_health.last_error` naming the slot and `SOLANA_NODE_URL`.
-   `'solana_node_response_too_large'` and `'xrpl_node_response_too_large'`: the
-   node answered the next block with more than 256 MiB, far more than any block
-   or validated ledger has held, so the node or a proxy in front of it is likely
-   broken.
-   Point `SOLANA_NODE_URL` or `XRPL_NODE_URL` at another node and recreate the
-   `api` as above; if a healthy node answers the same block that large, report
-   it.
+   `'solana_node_response_too_large'`, `'tron_node_response_too_large'` and
+   `'xrpl_node_response_too_large'`: the node answered the next block (on Tron,
+   the block or its transaction info) with more than 256 MiB, far more than any
+   block or validated ledger has held, so the node or a proxy in front of it is
+   likely broken.
+   Point `SOLANA_NODE_URL`, `TRON_NODE_ADDRESS` or `XRPL_NODE_URL` at another
+   node and recreate the `api` as above; if a healthy node answers the same
+   block that large, report it.
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
    Raise it within the provider's limit and recreate the `api` as above;
@@ -689,6 +691,28 @@ the cause, then `fiatless history-resume -wallet <deposit wallet id>` requeues
 it. A token admitted since the wallet was created is not a cause: the wallet
 is enrolled and resumed as usual (see `listing-a-token.md`).
 
+`history_bitcoin_response_too_large`, `history_evm_response_too_large`,
+`history_solana_response_too_large`, `history_tron_response_too_large` and
+`history_xrpl_response_too_large` are an answer larger than the history
+reader takes, or an index page listing more rows than it was asked for,
+refused by name rather than cut into malformed JSON. The same read would be
+refused again, so the wallet fails at once instead of spending its attempts.
+XRPL's discovery has already asked `account_tx` again at half the limit, down
+to 1, and read that last answer up to 256 MiB. The other ceilings (256 MiB for
+an Esplora page, a Tronscan transaction page and a node's block, ledger or
+transaction info, 512 MiB for a Bitcoin node) are far above any answer about
+standard transactions, so the node, the index or a proxy in front of it is
+broken: point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`,
+`SOLANA_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL` or
+`XRPL_NODE_URL`, whichever the code's family reads, at another one, recreate
+the `api`, then run `fiatless history-resume` for the wallet. Two valid answers
+are exceptions. An Esplora page of 25 non-standard transactions, each near the
+4 MB block limit and paid to a miner to include, can pass 256 MiB: no setting
+reads past it, so report it. An Etherscan page is refused past 32 MiB, and its
+rows carry their call data: on EVM the code means
+`EVM_CANONICAL_TERMINAL_VERIFIER` is `provider_boundary_block`, so set it to
+`node_state`, which asks no indexer, recreate the `api`, and resume the wallet.
+
 A `running` wallet whose job is in `retry` (`fiatless history` counts it under
 `RETRYING`) names its last failed read in the job's `last_error`:
 
@@ -856,6 +880,10 @@ Withdrawals are accepted but not claimed. Customer-visible.
    Bitcoin, another replica's payout taking the treasury funds or coins this
    claim's gate counted (`treasury_funds_insufficient`) spends none either: the
    payout waits as one the treasury cannot fund.
+   An XRPL node that answers a payout's or a sweep's command with more than
+   4 MiB (`last_error` reads `answered with more than 4 MiB`) is broken, or a
+   proxy in front of it is: no answer to those commands comes near that. Point
+   `XRPL_NODE_URL` at another node and recreate the `api`.
 6. On XRPL, is the treasury's trust line of the currency refused for more than
    its balance? A payout waits for funds only while the line is short or
    missing. One from a line its issuer or this deployment froze, one the

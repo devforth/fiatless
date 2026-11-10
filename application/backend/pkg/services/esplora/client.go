@@ -3,10 +3,8 @@ package esplora
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,6 +21,12 @@ var (
 	ErrRateLimited = errors.New("esplora: rate limited")
 	ErrNotFound    = errors.New("esplora: not found")
 )
+
+// A page is 25 whole transactions, witnesses and their scripts' asm in hex: 25 standard inscriptions pass 32 MiB.
+const MaxResponseBytes = 256 << 20
+
+// Esplora's fixed /txs/chain page (electrs' CHAIN_TXS_PER_PAGE); a short page ends the walk.
+const PageSize = 25
 
 type Client struct {
 	baseURL string
@@ -50,33 +54,10 @@ type Status struct {
 	BlockTime   int64  `json:"block_time"`
 }
 
-// Prevout is the spent output, where the input's address and value live; without it a debit has no owner.
-type Vin struct {
-	TxID       string `json:"txid"`
-	Vout       uint32 `json:"vout"`
-	Prevout    *Vout  `json:"prevout"`
-	IsCoinbase bool   `json:"is_coinbase"`
-	Sequence   uint64 `json:"sequence"`
-}
-
-type Vout struct {
-	ScriptPubKey        string `json:"scriptpubkey"`
-	ScriptPubKeyAddress string `json:"scriptpubkey_address"`
-	ScriptPubKeyType    string `json:"scriptpubkey_type"`
-	Value               int64  `json:"value"`
-}
-
-// Values are int64 satoshis on the wire, never decimal BTC.
+// Only where the transaction sits: the node supplies its contents, and an unread vin or vout allocates nothing.
 type Transaction struct {
-	TxID     string `json:"txid"`
-	Version  int    `json:"version"`
-	Locktime uint32 `json:"locktime"`
-	Vin      []Vin  `json:"vin"`
-	Vout     []Vout `json:"vout"`
-	Size     int    `json:"size"`
-	Weight   int    `json:"weight"`
-	Fee      int64  `json:"fee"`
-	Status   Status `json:"status"`
+	TxID   string `json:"txid"`
+	Status Status `json:"status"`
 }
 
 // Pages by last_seen_txid (a block can hold more than a page), 25 rows newest first; a short page ends it.
@@ -92,11 +73,15 @@ func (c *Client) ListAddressTransactions(
 	if trimmed := strings.TrimSpace(lastSeenTxID); trimmed != "" {
 		path += "/" + url.PathEscape(strings.TrimPrefix(trimmed, "0x"))
 	}
-	var out []Transaction
-	if err := c.get(ctx, path, &out); err != nil {
+	body, err := c.get(ctx, path)
+	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	rows, err := httpclient.DecodeRows[Transaction](body, PageSize)
+	if err != nil {
+		return nil, fmt.Errorf("esplora %s: malformed response: %w", path, err)
+	}
+	return rows, nil
 }
 
 // The backfill's safety bound: an index lagging the node would look like an address with no recent activity.
@@ -114,7 +99,7 @@ func (c *Client) TipHeight(ctx context.Context) (int64, error) {
 	if err := statusError("/blocks/tip/height", resp); err != nil {
 		return 0, err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+	body, err := httpclient.ReadBody(resp.Body, 1<<10)
 	if err != nil {
 		return 0, fmt.Errorf("esplora tip height: read response: %w", err)
 	}
@@ -128,27 +113,24 @@ func (c *Client) TipHeight(ctx context.Context) (int64, error) {
 	return height, nil
 }
 
-func (c *Client) get(ctx context.Context, path string, out any) error {
+func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
-		return fmt.Errorf("esplora %s: build request: %w", path, err)
+		return nil, fmt.Errorf("esplora %s: build request: %w", path, err)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("esplora %s: %w", path, err)
+		return nil, fmt.Errorf("esplora %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := statusError(path, resp); err != nil {
-		return err
+		return nil, err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	body, err := httpclient.ReadBody(resp.Body, MaxResponseBytes)
 	if err != nil {
-		return fmt.Errorf("esplora %s: read response: %w", path, err)
+		return nil, fmt.Errorf("esplora %s: read response: %w", path, err)
 	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("esplora %s: malformed response: %w", path, err)
-	}
-	return nil
+	return body, nil
 }
 
 // Rate limiting is distinguished so the engine backs off instead of reading a throttled window as "no history".

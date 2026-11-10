@@ -3,19 +3,20 @@ package xrploutbound
 
 import (
 	"fiatless/internal/outbound"
+	"fiatless/pkg/httpclient"
 
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 )
 
+// Every command this lane sends is answered in kilobytes: one account, one peer's lines, one transaction.
 const maxResponseBytes = 4 << 20
 
 // rippled's actNotFound: for the treasury, an account never funded, which holds no XRP at all.
@@ -393,7 +394,12 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 		return fmt.Errorf("call XRPL %s: %w", method, err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	payload, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	payload, err := httpclient.ReadBody(response.Body, maxResponseBytes)
+	if errors.Is(err, httpclient.ErrResponseTooLarge) {
+		return fmt.Errorf("XRPL %s answered with more than %d MiB, far more than any answer to it holds: the node or "+
+			"a proxy in front of it is likely broken; point XRPL_NODE_URL at another node: %w",
+			method, maxResponseBytes>>20, err)
+	}
 	if err != nil {
 		return fmt.Errorf("read XRPL %s response: %w", method, err)
 	}

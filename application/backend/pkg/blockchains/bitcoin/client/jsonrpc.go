@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fiatless/pkg/httpclient"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -101,7 +100,7 @@ func (c *BitcoinClient) Call(method string, params interface{}) (*BitcoinRPCResp
 		return nil, fmt.Errorf("HTTP error: %s", resp.Status)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRPCResponseBytes))
+	body, err := httpclient.ReadBody(resp.Body, maxRPCResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}

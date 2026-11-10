@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/pkg/blockchains/tron/javaproto"
 	"fiatless/pkg/chainhash"
+	"fiatless/pkg/grpcclient"
 	api "fiatless/pkg/proto/tron/api"
 	core "fiatless/pkg/proto/tron/core"
 
@@ -28,6 +29,19 @@ type RPC interface {
 
 // The reason a scanner records for a block holding a contract java-tron's parser would refuse.
 const ContractUnreadable = "tron_contract_unreadable"
+
+// The scanner's named wait on a node that answers a block past the client's receive limit.
+const NodeResponseTooLarge = "tron_node_response_too_large"
+
+func namedIfTooLarge(err error) error {
+	if !grpcclient.ResponseTooLarge(err) {
+		return err
+	}
+	return &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: fmt.Errorf(
+		"%w: more than %d MiB, more than any Tron block and its transaction info have held, so the node or a proxy "+
+			"in front of it is likely broken; point TRON_NODE_ADDRESS at another node, and report it if a healthy "+
+			"node answers the same", err, grpcclient.MaxResponseBytes>>20)}
+}
 
 type RPCSource struct {
 	rpc            RPC
@@ -106,8 +120,8 @@ func (s *RPCSource) Block(
 
 	infos, err := s.rpc.GetTransactionInfoByBlockNum(ctx, int64(position))
 	if err != nil {
-		return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
-			"read Tron transaction info for block %d: %w", position, err)
+		return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(fmt.Errorf(
+			"read Tron transaction info for block %d: %w", position, err))
 	}
 	byTxID := make(map[string]*core.TransactionInfo, len(infos))
 	for _, info := range infos {
@@ -153,7 +167,7 @@ func (s *RPCSource) blockAt(ctx context.Context, position uint64) (*api.BlockExt
 	}
 	block, err := s.rpc.GetBlockByNum(ctx, int64(position))
 	if err != nil {
-		return nil, fmt.Errorf("read Tron block %d: %w", position, err)
+		return nil, namedIfTooLarge(fmt.Errorf("read Tron block %d: %w", position, err))
 	}
 	if block == nil {
 		return nil, fmt.Errorf("Tron block %d is unavailable", position)

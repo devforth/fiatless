@@ -14,6 +14,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/historybackfill"
+	"fiatless/pkg/httpclient"
 	"fiatless/pkg/services/etherscan"
 
 	"github.com/google/uuid"
@@ -26,6 +27,8 @@ var sentinels = []historybackfill.Sentinel{
 	{Err: etherscan.ErrProxyResultNotFound, Code: "history_evm_identity_unproven"},
 	{Err: chainevm.ErrInvalidObservation, Code: "history_evm_malformed_observation"},
 	{Err: chainevm.ErrInvalidConfiguration, Code: "history_evm_malformed_observation"},
+	// Rows carry their call data, so the same page is refused again on every attempt.
+	{Err: httpclient.ErrResponseTooLarge, Code: "history_evm_response_too_large"},
 }
 
 const (

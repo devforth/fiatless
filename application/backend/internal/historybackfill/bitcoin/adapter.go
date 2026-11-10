@@ -16,6 +16,7 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/historybackfill"
+	"fiatless/pkg/httpclient"
 	"fiatless/pkg/services/esplora"
 )
 
@@ -27,6 +28,9 @@ var sentinels = []historybackfill.Sentinel{
 	{Err: chainbitcoin.ErrPrevoutUnavailable, Code: "history_bitcoin_prevouts_unavailable"},
 	{Err: esplora.ErrRateLimited, Code: "history_bitcoin_provider_unavailable", Retryable: true},
 	{Err: esplora.ErrNotFound, Code: "history_bitcoin_provider_rejected"},
+	// The same read is refused again on every attempt, from the index or the node.
+	{Err: httpclient.ErrResponseTooLarge, Code: "history_bitcoin_response_too_large"},
+	{Err: httpclient.ErrTooManyRows, Code: "history_bitcoin_response_too_large"},
 }
 
 const (

@@ -22,6 +22,7 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	chainsolana "fiatless/internal/chainsync/solana"
+	chaintron "fiatless/internal/chainsync/tron"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	"fiatless/internal/tasks"
 )
@@ -116,9 +117,10 @@ type readinessProbe struct {
 	recoveryLogged atomic.Bool
 }
 
-// Solana's and XRPL's node waits, told in lane-backlog-alerts.md rather than the EVM runbook.
+// Solana's, Tron's and XRPL's node waits, told in lane-backlog-alerts.md rather than the EVM runbook.
 var scannerBehindHeadWaits = []string{
-	chainsolana.NodeHistoryUnavailable, chainsolana.NodeResponseTooLarge, chainxrpl.NodeResponseTooLarge,
+	chainsolana.NodeHistoryUnavailable, chainsolana.NodeResponseTooLarge, chaintron.NodeResponseTooLarge,
+	chainxrpl.NodeResponseTooLarge,
 }
 
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.

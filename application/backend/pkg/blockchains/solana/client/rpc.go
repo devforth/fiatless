@@ -212,17 +212,24 @@ func (r *guardedRPC) wait(ctx context.Context) error {
 	return nil
 }
 
+// Every call path keeps this record: solana-go's decoder, and a callback's, reports the refusal as malformed JSON.
+func withRefusal(ctx context.Context, method string, call func(context.Context) error) error {
+	refused := new(atomic.Int64)
+	err := call(context.WithValue(ctx, refusalKey{}, refused))
+	if limit := refused.Load(); limit > 0 {
+		return errors.Join(fmt.Errorf("%w: %s answered with more than %d MiB", ErrResponseTooLarge,
+			method, limit>>20), err)
+	}
+	return err
+}
+
 func (r *guardedRPC) CallForInto(
 	ctx context.Context, out any, method string, params []any,
 ) error {
 	return redact(r.attempt(ctx, func() error {
-		refused := new(atomic.Int64)
-		err := r.client.CallForInto(context.WithValue(ctx, refusalKey{}, refused), &out, method, params)
-		if limit := refused.Load(); limit > 0 {
-			return errors.Join(fmt.Errorf("%w: %s answered with more than %d MiB", ErrResponseTooLarge,
-				method, limit>>20), err)
-		}
-		return err
+		return withRefusal(ctx, method, func(ctx context.Context) error {
+			return r.client.CallForInto(ctx, &out, method, params)
+		})
 	}))
 }
 
@@ -234,7 +241,9 @@ func (r *guardedRPC) CallWithCallback(
 	if err := r.wait(ctx); err != nil {
 		return err
 	}
-	return redact(r.client.CallWithCallback(ctx, method, params, callback))
+	return redact(withRefusal(ctx, method, func(ctx context.Context) error {
+		return r.client.CallWithCallback(ctx, method, params, callback)
+	}))
 }
 
 func (r *guardedRPC) CallBatch(
@@ -242,9 +251,11 @@ func (r *guardedRPC) CallBatch(
 ) (jsonrpc.RPCResponses, error) {
 	var responses jsonrpc.RPCResponses
 	err := r.attempt(ctx, func() error {
-		var callErr error
-		responses, callErr = r.client.CallBatch(ctx, requests)
-		return callErr
+		return withRefusal(ctx, "a batch", func(ctx context.Context) error {
+			var callErr error
+			responses, callErr = r.client.CallBatch(ctx, requests)
+			return callErr
+		})
 	})
 	return responses, redact(err)
 }

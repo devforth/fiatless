@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"fiatless/pkg/httpclient"
 )
 
 const erc20TransferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -203,7 +204,7 @@ func (c *Client) get(ctx context.Context, action string, q url.Values) ([]byte, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &HTTPStatusError{Action: action, StatusCode: resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	body, err := httpclient.ReadBody(resp.Body, maxResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("etherscan %s: read response: %w", action, err)
 	}

@@ -361,9 +361,15 @@ func largeBlockNode(t *testing.T, transactions int) (*httptest.Server, *atomic.I
 	t.Helper()
 	var served atomic.Int64
 	logLine := strings.Repeat("L", 10_000)
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		asked, _ := io.ReadAll(request.Body)
+		// A batch is answered as one: an array of answers.
+		batch := bytes.HasPrefix(bytes.TrimSpace(asked), []byte("["))
 		var body bytes.Buffer
+		if batch {
+			body.WriteByte('[')
+		}
 		body.WriteString(`{"jsonrpc":"2.0","id":1,"result":{"blockhash":"9zt5Vw2rQ3PQ7DoTJFxMv4wcDdvfxpWt3Z9dyBnZ3XPd",` +
 			`"previousBlockhash":"3sPCM8mM9xz1hXo1MHwHaRi9mrgD3Yr5LmHrpFwEDKfw","parentSlot":99,` +
 			`"blockHeight":90,"blockTime":1700000000,"transactions":[`)
@@ -375,6 +381,9 @@ func largeBlockNode(t *testing.T, transactions int) (*httptest.Server, *atomic.I
 				`"preBalances":[10,0],"postBalances":[5,5],"logMessages":[%q]}}`, logLine)
 		}
 		body.WriteString(`]}}`)
+		if batch {
+			body.WriteByte(']')
+		}
 		served.Store(int64(body.Len()))
 		_, _ = w.Write(body.Bytes())
 	}))
@@ -394,6 +403,29 @@ func TestAnAnswerPastTheCeilingIsNamedAsSuch(t *testing.T) {
 	}
 	if !errors.Is(err, ErrResponseTooLarge) || !strings.Contains(err.Error(), "getBlock answered with more than 1 MiB") {
 		t.Fatalf("an answer past the ceiling = %v, want ErrResponseTooLarge naming the call and the ceiling", err)
+	}
+}
+
+// The batch and callback paths keep the same record: their decoders, like solana-go's, lose a refusal's cause.
+func TestABatchOrCallbackAnswerPastTheCeilingIsNamedAsSuch(t *testing.T) {
+	t.Parallel()
+	node, served := largeBlockNode(t, 128)
+	client := newRPC(node.URL, 0, 1<<20)
+	_, batchErr := client.RPCCallBatch(context.Background(), jsonrpc.RPCRequests{jsonrpc.NewRequest("getBlock", 100)})
+	callbackErr := client.RPCCallWithCallback(context.Background(), "getBlock", []any{100},
+		func(_ *http.Request, response *http.Response) error {
+			if _, err := io.ReadAll(response.Body); err != nil {
+				return errors.New("could not decode body to rpc response")
+			}
+			return nil
+		})
+	if served.Load() <= 1<<20 {
+		t.Fatalf("premise: the block answer is %d bytes, not above the 1 MiB ceiling", served.Load())
+	}
+	for name, err := range map[string]error{"batch": batchErr, "callback": callbackErr} {
+		if !errors.Is(err, ErrResponseTooLarge) || !strings.Contains(err.Error(), "answered with more than 1 MiB") {
+			t.Errorf("%s: an answer past the ceiling = %v, want ErrResponseTooLarge naming the ceiling", name, err)
+		}
 	}
 }
 

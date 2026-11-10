@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"fiatless/pkg/httpclient"
 )
 
 type captureNode struct {
@@ -128,9 +130,9 @@ func TestDiscoveryRefusesAnUnboundedCeiling(t *testing.T) {
 	}
 }
 
-// Well formed and merely enormous: a truncated body fails to decode whether or not the read is capped.
+// Well formed and merely enormous: refused by name at every limit, never cut into malformed JSON.
 func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
-	padding := strings.Repeat("a", maximumResponseBytes)
+	padding := strings.Repeat("a", 1<<20)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
@@ -144,8 +146,9 @@ func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose discovery: %v", err)
 	}
+	discovery.pageBytes, discovery.lastPageBytes = 256<<10, 512<<10
 	if _, err := discovery.LedgersForAccount(
-		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); err == nil {
-		t.Fatal("a body larger than the cap decoded successfully; the read is unbounded")
+		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); !errors.Is(err, httpclient.ErrResponseTooLarge) {
+		t.Fatalf("a body past every bound gave %v, want the named refusal; the read is unbounded or cut", err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
+	"fiatless/pkg/httpclient"
 )
 
 // One transaction in rippled's two API layouts: v1 inline with metaData, v2 tx_json with meta.
@@ -278,7 +279,8 @@ func TestAnAnswerPastTheCeilingIsNamedNotReadAsMalformed(t *testing.T) {
 	source.maxResponseBytes = 1024
 	_, err = source.Block(context.Background(), 101)
 	var named *scan.ReadFailure
-	if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge || !errors.Is(err, errResponseTooLarge) ||
+	// The shared refusal: wallet history reads ledgers through this source and names it the same way.
+	if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge || !errors.Is(err, httpclient.ErrResponseTooLarge) ||
 		!strings.Contains(err.Error(), "XRPL_NODE_URL") {
 		t.Fatalf("an answer past the ceiling = %v, want the named wait", err)
 	}

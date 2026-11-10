@@ -408,6 +408,10 @@ func (a *Adapter) importBlocks(
 			// Waits as the live scanner does: spent attempts would leave the job failed after the operator's pass.
 			return nil, nil, historybackfill.BackPressure("history_tron_contract_unreadable", err)
 		}
+		if errors.As(err, &unreadable) && unreadable.Reason == chaintron.NodeResponseTooLarge {
+			// The same block is read again on every attempt, so none would pass.
+			return nil, nil, historybackfill.PermanentFailure("history_tron_response_too_large", err)
+		}
 		if err != nil {
 			return nil, nil, err
 		}

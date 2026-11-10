@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/pkg/httpclient"
 )
 
 // Far above any validated ledger's JSON; one past it is a broken node or proxy.
@@ -22,7 +23,8 @@ const maxLedgerResponseBytes = 256 << 20
 // The scanner's named wait on a node whose answer is larger than this source reads.
 const NodeResponseTooLarge = "xrpl_node_response_too_large"
 
-var errResponseTooLarge = errors.New("XRPL node response exceeded the size this source reads")
+// Shared, so wallet history names a ledger too large to read as it names an account_tx page.
+var errResponseTooLarge = httpclient.ErrResponseTooLarge
 
 // close_time counts from the Ripple epoch, 2000-01-01T00:00:00Z.
 const rippleEpochOffset = 946684800

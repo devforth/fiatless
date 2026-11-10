@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"fiatless/internal/historybackfill"
+	"fiatless/pkg/httpclient"
 	"fiatless/pkg/services/tronscan"
 )
 
@@ -35,6 +36,14 @@ func NewTronscanDiscovery(client TronscanClient, unavailable string) (*TronscanD
 func (d *TronscanDiscovery) failed(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return historybackfill.Classify(ctx, "history_tron", err, sentinels...)
+	}
+	if errors.Is(err, httpclient.ErrResponseTooLarge) || errors.Is(err, httpclient.ErrTooManyRows) {
+		// The same page is asked again on every read, so no wait mends it.
+		return &historybackfill.SafeError{Code: "history_tron_response_too_large", Cause: err,
+			PublicMessage: "Wallet history synchronization cannot verify this provider response.",
+			Diagnostic: fmt.Sprintf("Tronscan at TRONSCAN_BASE_URL answered a page past %d MiB or longer than "+
+				"asked, more than any page of transactions holds: point it at Tronscan's API, then run fiatless "+
+				"history-resume for this wallet", tronscan.MaxResponseBytes>>20)}
 	}
 	failure := historybackfill.BackPressure("history_tron_provider_unavailable", err)
 	failure.Diagnostic = d.unavailable

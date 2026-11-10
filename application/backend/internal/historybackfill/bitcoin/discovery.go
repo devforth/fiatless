@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,8 +15,8 @@ import (
 	"fiatless/pkg/services/esplora"
 )
 
-// Esplora's fixed /txs/chain page size; a shorter page means the walk is done.
-const esploraPageSize = 25
+// A shorter page means the walk is done.
+const esploraPageSize = esplora.PageSize
 
 const addressStatsTimeout = 30 * time.Second
 
@@ -117,7 +116,7 @@ func (d *EsploraDiscovery) addressStats(ctx context.Context, address string) (ad
 			Err:  fmt.Errorf("esplora address stats: http %d", response.StatusCode),
 		}
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	body, err := httpclient.ReadBody(response.Body, 1<<20)
 	if err != nil {
 		return addressStats{}, fmt.Errorf("esplora address stats: read response: %w", err)
 	}
@@ -187,7 +186,7 @@ func (d *EsploraDiscovery) BlockHashAt(ctx context.Context, height int64) (strin
 		}
 	}
 	// The endpoint answers with the bare hash as text.
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<10))
+	body, err := httpclient.ReadBody(response.Body, 4<<10)
 	if err != nil {
 		return "", fmt.Errorf("esplora block hash: read response: %w", err)
 	}

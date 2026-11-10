@@ -17,6 +17,7 @@ import (
 	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/solanaoutbound"
+	solanaclient "fiatless/pkg/blockchains/solana/client"
 )
 
 // A skipped slot is retryable: another backend behind the same URL may still hold it.
@@ -24,6 +25,8 @@ var sentinels = []historybackfill.Sentinel{
 	{Err: chainsolana.ErrInvalidObservation, Code: "history_solana_malformed_observation"},
 	{Err: chainsolana.ErrInvalidConfiguration, Code: "history_solana_malformed_observation"},
 	{Err: chainsolana.ErrSlotSkipped, Code: "history_solana_slot_unavailable", Retryable: true},
+	// The same slot or signature page is refused again on every attempt.
+	{Err: solanaclient.ErrResponseTooLarge, Code: "history_solana_response_too_large"},
 }
 
 const (

@@ -6,17 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
 	"fiatless/internal/historybackfill"
+	"fiatless/pkg/httpclient"
 )
 
 // Ledger indexes only: decoding account_tx's tx_json here would be a second derivation of the same money.
 type NodeDiscovery struct {
 	url    string
 	client *http.Client
+	// maximumPageBytes and maximumLastPageBytes; a test lowers them.
+	pageBytes, lastPageBytes int64
 }
 
 // A nil client is refused, not defaulted: the client carries the deployment's rate limit.
@@ -27,12 +29,18 @@ func NewNodeDiscovery(nodeURL string, client *http.Client) (*NodeDiscovery, erro
 	if client == nil {
 		return nil, errors.New("XRPL history discovery requires a rate-limited HTTP client")
 	}
-	return &NodeDiscovery{url: strings.TrimSpace(nodeURL), client: client}, nil
+	return &NodeDiscovery{url: strings.TrimSpace(nodeURL), client: client,
+		pageBytes: maximumPageBytes, lastPageBytes: maximumLastPageBytes}, nil
 }
 
 var ErrAccountRejected = errors.New("XRPL node rejected the account_tx request")
 
-const maximumResponseBytes = 32 << 20
+const (
+	// A page past this is asked again at half the limit.
+	maximumPageBytes = 32 << 20
+	// At limit 1, which a non-admin rippled still serves as 10 transactions of up to 5200 metadata entries each.
+	maximumLastPageBytes = 256 << 20
+)
 
 type accountTxResult struct {
 	Transactions []accountTxEntry `json:"transactions"`
@@ -84,6 +92,28 @@ func (d *NodeDiscovery) LedgersForAccount(
 		return DiscoveryPage{}, fmt.Errorf(
 			"XRPL history discovery ceiling %d is not a ledger index", maxLedger)
 	}
+	for {
+		bound := d.pageBytes
+		if limit == 1 {
+			bound = d.lastPageBytes
+		}
+		page, err := d.ledgersForAccount(ctx, account, minLedger, maxLedger, marker, limit, bound)
+		if limit == 1 || !errors.Is(err, httpclient.ErrResponseTooLarge) {
+			return page, err
+		}
+		// A marker is a position, so the same page at half the limit resumes where this one would have.
+		limit /= 2
+	}
+}
+
+func (d *NodeDiscovery) ledgersForAccount(
+	ctx context.Context,
+	account string,
+	minLedger, maxLedger int64,
+	marker json.RawMessage,
+	limit int,
+	bound int64,
+) (DiscoveryPage, error) {
 	params := map[string]any{
 		"account":          account,
 		"ledger_index_min": minLedger,
@@ -98,7 +128,11 @@ func (d *NodeDiscovery) LedgersForAccount(
 	}
 
 	var result accountTxResult
-	if err := d.call(ctx, "account_tx", params, &result); err != nil {
+	if err := d.call(ctx, "account_tx", params, bound, &result); err != nil {
+		if errors.Is(err, httpclient.ErrResponseTooLarge) {
+			return DiscoveryPage{}, fmt.Errorf("XRPL node answered account_tx for %s at limit %d with more than %d "+
+				"MiB: %w", account, limit, bound>>20, err)
+		}
 		return DiscoveryPage{}, err
 	}
 	if result.Error != "" || result.Status == "error" {
@@ -126,7 +160,7 @@ func (d *NodeDiscovery) LedgersForAccount(
 	return page, nil
 }
 
-func (d *NodeDiscovery) call(ctx context.Context, method string, params map[string]any, out any) error {
+func (d *NodeDiscovery) call(ctx context.Context, method string, params map[string]any, bound int64, out any) error {
 	body, err := json.Marshal(map[string]any{
 		"method": method,
 		"params": []any{params},
@@ -155,8 +189,11 @@ func (d *NodeDiscovery) call(ctx context.Context, method string, params map[stri
 	envelope := struct {
 		Result json.RawMessage `json:"result"`
 	}{}
-	if err := json.NewDecoder(io.LimitReader(response.Body, maximumResponseBytes)).
-		Decode(&envelope); err != nil {
+	payload, err := httpclient.ReadBody(response.Body, bound)
+	if err != nil {
+		return fmt.Errorf("read XRPL %s response: %w", method, err)
+	}
+	if err := json.NewDecoder(bytes.NewReader(payload)).Decode(&envelope); err != nil {
 		return fmt.Errorf("decode XRPL %s response: %w", method, err)
 	}
 	if len(envelope.Result) == 0 {

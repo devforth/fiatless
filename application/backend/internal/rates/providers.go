@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"fiatless/pkg/httpclient"
 )
 
 type httpRateProvider struct {
@@ -326,12 +327,12 @@ func (p *httpRateProvider) getJSON(ctx context.Context, endpoint string, target 
 		return time.Time{}, &ProviderError{Code: code, RetryAfter: providerRetryAfter(response.Header.Get("Retry-After"), time.Now())}
 	}
 	const maxResponseBytes = 1 << 20
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	body, err := httpclient.ReadBody(response.Body, maxResponseBytes)
 	received := time.Now().UTC()
-	if err != nil {
+	if err != nil && !errors.Is(err, httpclient.ErrResponseTooLarge) {
 		return time.Time{}, &ProviderError{Code: "unavailable"}
 	}
-	if len(body) > maxResponseBytes || json.Unmarshal(body, target) != nil {
+	if err != nil || json.Unmarshal(body, target) != nil {
 		return time.Time{}, &ProviderError{Code: "invalid_response"}
 	}
 	return received, nil

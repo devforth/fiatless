@@ -1,11 +1,11 @@
 package tronscan
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,6 +18,13 @@ import (
 const DefaultBaseURL = "https://apilist.tronscanapi.com"
 
 const apiKeyHeader = "TRON-PRO-API-KEY"
+
+// An /api/transaction row can carry its transaction's call data and memo, up to 500 KB a transaction, so a page
+// can pass 32 MiB. Every other answer is kilobytes and keeps 32 MiB: a large body of empty rows decodes to gigabytes.
+const (
+	MaxResponseBytes = 256 << 20
+	maxOtherBytes    = 32 << 20
+)
 
 var ErrRateLimited = errors.New("tronscan: rate limited")
 
@@ -223,19 +230,30 @@ func (c *Client) ListTransactions(ctx context.Context, address string, startTS, 
 		q.Set("end_timestamp", strconv.FormatInt(endTS, 10))
 	}
 	var envelope struct {
-		Total      *int64            `json:"total"`
-		RangeTotal int64             `json:"rangeTotal"`
-		Data       *[]TransactionRow `json:"data"`
+		Total      *int64          `json:"total"`
+		RangeTotal int64           `json:"rangeTotal"`
+		Data       json.RawMessage `json:"data"`
 	}
-	if err := c.get(ctx, "/api/transaction", q, &envelope); err != nil {
+	if err := c.get(ctx, transactionsPath, q, &envelope); err != nil {
 		return TransactionPage{}, err
 	}
-	total, rows, err := listed("/api/transaction", envelope.Total, envelope.RangeTotal, envelope.Data)
+	// Counted as they decode: a page is never longer than the limit asked.
+	var data *[]TransactionRow
+	if raw := bytes.TrimSpace(envelope.Data); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		rows, err := httpclient.DecodeRows[TransactionRow](raw, max(limit, 1))
+		if err != nil {
+			return TransactionPage{}, fmt.Errorf("tronscan %s: malformed response: %w", transactionsPath, err)
+		}
+		data = &rows
+	}
+	total, rows, err := listed(transactionsPath, envelope.Total, envelope.RangeTotal, data)
 	if err != nil {
 		return TransactionPage{}, err
 	}
 	return TransactionPage{Total: total, Rows: rows}, nil
 }
+
+const transactionsPath = "/api/transaction"
 
 // LatestBlock is the newest block Tronscan has indexed.
 func (c *Client) LatestBlock(ctx context.Context) (int64, error) {
@@ -334,7 +352,11 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 	if resp.StatusCode != http.StatusOK {
 		return &StatusError{Path: path, Code: resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	limit := int64(maxOtherBytes)
+	if path == transactionsPath {
+		limit = MaxResponseBytes
+	}
+	body, err := httpclient.ReadBody(resp.Body, limit)
 	if err != nil {
 		return fmt.Errorf("tronscan %s: read response: %w", path, err)
 	}

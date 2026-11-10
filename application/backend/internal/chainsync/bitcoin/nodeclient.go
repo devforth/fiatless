@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -176,12 +175,9 @@ func (c *NodeClient) call(
 	}
 	defer func() { _ = response.Body.Close() }()
 
-	payload, err := io.ReadAll(io.LimitReader(response.Body, maxNodeResponseBytes))
+	payload, err := httpclient.ReadBody(response.Body, maxNodeResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read %s response: %w", method, err)
-	}
-	if len(payload) == maxNodeResponseBytes {
-		return nil, fmt.Errorf("%s response exceeds %d bytes", method, maxNodeResponseBytes)
 	}
 
 	// Parse the body before the status: Core returns JSON-RPC errors with HTTP 500.
