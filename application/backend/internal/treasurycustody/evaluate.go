@@ -49,7 +49,7 @@ type target struct {
 }
 
 // Where a treasury movement can still wait, never the treasury's history: the confirmation worker's late work queue
-// (migration 121) holds every transaction still confirming, and every confirmed one with a link, a late event or an
+// (migration 120) holds every transaction still confirming, and every confirmed one with a link, a late event or an
 // outside movement nobody posted.
 const waitingTransactions = `
 	SELECT work.chain_transaction_id AS id FROM late_work_transactions AS work WHERE work.blockchain_id = ?`

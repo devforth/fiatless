@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 119 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 120 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 120.
+# NEXT repair starts at version 121.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -121,12 +121,12 @@ df936013214b9b8426625fa432ff9f27d88acfa89d0fc1ca12c983cc954e53f2  117_a_bitcoin_
 ffc0c908a371d74ffe899fd9b42b15e0dc9aa7ca2d538cf2ff77e17d0aad535c  118_a_paid_address_finds_its_deposit_wallet_by_index.up.sql
 8644fcf0d5e0f8fb77296316557e3c7378deb502561e57b2785e68cea96352da  119_rent_posts_what_the_landed_transaction_charged.down.sql
 989491390fd8163c01a3ee8e1526708f62ddc08c6c4b16a533e55030e5fd974b  119_rent_posts_what_the_landed_transaction_charged.up.sql
+d038018d3dc750db682a16375e67223a763a3242416b44066ad8ef9814d672cc  120_the_idle_tail_reads_only_what_changed.down.sql
+eaea56b0f738be0e164f0684ada6e39e9891e45385f89cb17105861ffdc210a2  120_the_idle_tail_reads_only_what_changed.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql
 4a583c7e951fc2514127e6dd20df83992f068ae2c096e36eac5fb0031775205c  11_operator_console_reads_wallet_asset_balances.up.sql
-d038018d3dc750db682a16375e67223a763a3242416b44066ad8ef9814d672cc  121_the_idle_tail_reads_only_what_changed.down.sql
-eaea56b0f738be0e164f0684ada6e39e9891e45385f89cb17105861ffdc210a2  121_the_idle_tail_reads_only_what_changed.up.sql
 ef72b63e538fbe1bc29caf2766611acf1e95084a873d5fc3d286c90840ddf1a9  12_wallet_balances_report_chain_time_and_transactions.down.sql
 5b0924381da0b5c5f6ba4142f87c8769d628dcce007d1a1006c28385b1ddafd2  12_wallet_balances_report_chain_time_and_transactions.up.sql
 09939d356630dfd316fbfb82603bce4cd712cb70de408500b1ecfcb19bcdd054  13_market_rates_with_shared_polling.down.sql

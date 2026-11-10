@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Every change that can give a confirmed transaction late work queues it in the writing transaction (migration 121):
+// Every change that can give a confirmed transaction late work queues it in the writing transaction (migration 120):
 // the late claims read only the queue, so a change that queued nothing would leave its money unposted for good. Each
 // case reads the transaction once with nothing late (and drops it), then makes the one change.
 func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) {
@@ -148,17 +148,17 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 	}
 }
 
-// Migration 121 queues what may hold late work on the day it applies, or that work would never be read: a confirmed
+// Migration 120 queues what may hold late work on the day it applies, or that work would never be read: a confirmed
 // transaction with an owned effect nobody posted is queued; one whose own effects are all posted is not.
 func TestTheMigrationQueuesTheLateWorkItFinds(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "121_the_idle_tail_reads_only_what_changed.up.sql"))
+	raw, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "120_the_idle_tail_reads_only_what_changed.up.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, backfill, found := strings.Cut(string(raw), "-- Every transaction that may hold late work now")
 	backfill, _, cut := strings.Cut(backfill, "\nGRANT ")
 	if !found || !cut || !strings.Contains(backfill, "INSERT INTO public.late_work_transactions") {
-		t.Fatalf("migration 121's backfill not found:\n%s", backfill)
+		t.Fatalf("migration 120's backfill not found:\n%s", backfill)
 	}
 	backfill = backfill[strings.Index(backfill, "INSERT INTO"):]
 
