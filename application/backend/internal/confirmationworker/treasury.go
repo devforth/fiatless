@@ -14,7 +14,7 @@ import (
 )
 
 // Treasury funding: the ledger posts the treasury movements no lane of ours made. It posts through
-// materialisation and its own late claim only, never through the webhook amounts, which merchants receive.
+// materialisation and the late work only, never through the webhook amounts, which merchants receive.
 
 // The catch-up's one transaction must fit the confirmation drain's timeout: 5,000 effects took 6.8 s locally.
 // ponytail: a backlog over the limit never opens; post it in chunks behind a reservation fence if one does.
@@ -25,18 +25,10 @@ var treasuryCatchUpLimit = 5000
 // at the treasury, and the debits at another address of ours where the ledger already tracked the asset by that block
 // (an untracked balance was never credited; a credit there can leave in a transaction that skips the treasury, which
 // is never read); a posted effect stays selected, so a reorg re-applies it. A spent coin our lanes reserved changes
-// only the incident's kind. scope filters transaction; extra filters effect.
+// only the incident's kind. scope filters transaction; extra filters effect. This shape reads a scope over the network
+// (the catch-up) from the treasury's movements.
 func treasuryEffectsQuery(scope, extra string) string {
-	return fmt.Sprintf(`
-		WITH candidate AS (
-		    SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id, effect.address,
-		           effect.amount::text AS amount, effect.kind,
-		           COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		           effect.effect_index, moved.id AS chain_transaction_id,
-		           moved.inclusion_position, moved.treasury_wallet_id,
-		           effect.address = moved.treasury_address AS at_treasury,
-		           EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id) AS posted
-		      FROM (
+	return treasuryBranch(fmt.Sprintf(`
 		          SELECT DISTINCT transaction.id, transaction.blockchain_id, transaction.inclusion_position,
 		                 treasury.meta_id, treasury.address AS treasury_address,
 		                 treasury.wallet_id AS treasury_wallet_id, treasury.namespace
@@ -50,12 +42,43 @@ func treasuryEffectsQuery(scope, extra string) string {
 		            JOIN chain_transactions transaction
 		              ON transaction.id = mover_event.chain_transaction_id
 		             AND transaction.blockchain_id = mover_event.blockchain_id
-		           WHERE %[1]s
+		           WHERE %s
 		             AND mover_event.status = 'canonical'
 		             AND mover_event.finality IN ('confirmed', 'finalized')
 		             AND mover.wallet_id IS NULL
 		             AND mover.kind IN ('balance_delta', 'fee')
-		             AND NOT EXISTS (
+		             AND %s`, scope, treasuryNotOurs), extra)
+}
+
+// The branch over the transactions a scope names (a confirmation, the late work, the custody check): each is read
+// first, then its own events and effects, so stale statistics never drive the treasury's history instead (a late work
+// chunk of one transaction once read every movement at the treasury).
+func treasuryEffectsOfTransactions(scope, extra string) string {
+	return treasuryBranch(fmt.Sprintf(`
+		          SELECT transaction.id, transaction.blockchain_id, transaction.inclusion_position,
+		                 treasury.meta_id, treasury.address AS treasury_address,
+		                 treasury.wallet_id AS treasury_wallet_id, treasury.namespace
+		            FROM (SELECT transaction.* FROM chain_transactions transaction WHERE %s OFFSET 0) transaction
+		            JOIN treasury_funding_networks treasury ON treasury.blockchain_id = transaction.blockchain_id
+		           WHERE EXISTS (
+		                 SELECT 1
+		                   FROM (SELECT mover_event.id FROM chain_events mover_event
+		                          WHERE mover_event.chain_transaction_id = transaction.id
+		                            AND mover_event.status = 'canonical'
+		                            AND mover_event.finality IN ('confirmed', 'finalized')
+		                         OFFSET 0) mover_event
+		                  CROSS JOIN LATERAL (
+		                         SELECT mover.address, mover.wallet_id, mover.kind FROM chain_effects mover
+		                          WHERE mover.event_id = mover_event.id
+		                         OFFSET 0) mover
+		                  WHERE mover.address = treasury.address AND mover.wallet_id IS NULL
+		                    AND mover.kind IN ('balance_delta', 'fee'))
+		             AND %s
+		          OFFSET 0`, scope, treasuryNotOurs), extra)
+}
+
+// No lane of ours signed, settled or linked the transaction.
+const treasuryNotOurs = `NOT EXISTS (
 		                 SELECT 1 FROM signed_transaction_intents intent
 		                  WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
 		             AND NOT EXISTS (
@@ -69,14 +92,31 @@ func treasuryEffectsQuery(scope, extra string) string {
 		             AND NOT EXISTS (
 		                 SELECT 1 FROM evm_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
 		             AND NOT EXISTS (
-		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)
+		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)`
+
+// The branch's effects of the moved transactions; moved selects them with the treasury's columns.
+func treasuryBranch(moved, extra string) string {
+	return fmt.Sprintf(`
+		WITH candidate AS (
+		    SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id, effect.address,
+		           effect.amount::text AS amount, effect.kind,
+		           COALESCE(event.event_time, clock_timestamp()) AS effective_at,
+		           effect.effect_index, moved.id AS chain_transaction_id,
+		           moved.inclusion_position, moved.treasury_wallet_id,
+		           effect.address = moved.treasury_address AS at_treasury,
+		           EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id) AS posted
+		      FROM (%[1]s
 		      ) moved
-		      JOIN chain_events event
-		        ON event.chain_transaction_id = moved.id AND event.blockchain_id = moved.blockchain_id
-		      JOIN chain_effects effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-		     WHERE event.status = 'canonical'
-		       AND event.finality IN ('confirmed', 'finalized')
-		       AND effect.wallet_id IS NULL
+		      -- Each moved transaction's events, then their effects, by key and fenced: no filter below (the gate's asset,
+		      -- an address) can drive the network's history instead, as stale statistics once did.
+		     CROSS JOIN LATERAL (
+		            SELECT event.id, event.event_time FROM chain_events event
+		             WHERE event.chain_transaction_id = moved.id
+		               AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+		            OFFSET 0) event
+		     CROSS JOIN LATERAL (
+		            SELECT effect.* FROM chain_effects effect WHERE effect.event_id = event.id OFFSET 0) effect
+		     WHERE effect.wallet_id IS NULL
 		       AND effect.kind IN ('balance_delta', 'fee')
 		       -- One indexed probe per effect: a CASE around ours.address scanned every wallet once per effect.
 		       AND (effect.address = moved.treasury_address
@@ -121,29 +161,13 @@ func treasuryEffectsQuery(scope, extra string) string {
 		    ON tracking.chain_asset_id = candidate.chain_asset_id AND tracking.address = candidate.address
 		 WHERE candidate.at_treasury OR candidate.posted
 		    OR (candidate.amount::numeric < 0 AND tracking.since <= candidate.inclusion_position)`,
-		scope, extra)
+		moved, extra)
 }
 
 // An open gate is the asset's coverage certificate: its effects post whatever the treasury's walk does next.
 const treasuryGateOpen = `AND EXISTS (
 		       SELECT 1 FROM treasury_funding_gates gate
 		        WHERE gate.blockchain_id = effect.blockchain_id AND gate.chain_asset_id = effect.chain_asset_id)`
-
-// Materialisation and this claim share treasuryEffectsQuery. A claim of its own leaves the owned claim as it was,
-// and its uncorrelated gate test runs once: a network with no open gate (every EVM one) reads no history.
-func lateTreasuryClaim(blockchainID uuid.UUID) claim {
-	return claim{
-		sql: fmt.Sprintf(claimSelect, fmt.Sprintf(`
-			state = 'confirmed'
-			AND `+sqlfrag.NoRecoveryHold+`
-			AND EXISTS (SELECT 1 FROM treasury_funding_gates open WHERE open.blockchain_id = ?)
-			AND id IN (SELECT outside.chain_transaction_id FROM (%s) AS outside)`,
-			treasuryEffectsQuery("transaction.blockchain_id = ?", treasuryGateOpen+`
-			   AND NOT EXISTS (
-			       SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id)`))),
-		args: []any{blockchainID, blockchainID, blockchainID},
-	}
-}
 
 // Cheap, so a transaction that cannot touch an open treasury never plans the branch (~25 ms per plan).
 // A recovery holds the branch: a transfer the restored database never signed may be a payout recovery-match-payout
@@ -170,7 +194,7 @@ func treasuryEffects(tx *gorm.DB, transactionID uuid.UUID) ([]confirmedEffectRow
 	if err := tx.Raw(fmt.Sprintf(`
 		SELECT effect_id, blockchain_id, chain_asset_id, amount, kind, effective_at, effect_index
 		  FROM (%s) AS outside
-		 ORDER BY effect_index, effect_id`, treasuryEffectsQuery("transaction.id = ?", treasuryGateOpen)),
+		 ORDER BY effect_index, effect_id`, treasuryEffectsOfTransactions("transaction.id = ?", treasuryGateOpen)),
 		transactionID).Scan(&effects).Error; err != nil {
 		return nil, fmt.Errorf("load the treasury's outside effects: %w", err)
 	}
@@ -212,7 +236,7 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 		          outside.chain_asset_id, reserved.spent
 		HAVING reserved.spent OR bool_or(outside.amount::numeric < 0)
 		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`,
-		treasuryEffectsQuery("transaction.id = ?", treasuryGateOpen))
+		treasuryEffectsOfTransactions("transaction.id = ?", treasuryGateOpen))
 	if err := tx.Exec(query, transactionID, transactionID).Error; err != nil {
 		return fmt.Errorf("raise treasury incidents: %w", err)
 	}
@@ -402,6 +426,6 @@ func (p *Processor) openTreasuryGateIn(tx *gorm.DB, blockchainID uuid.UUID) (boo
 func PostingPaths() treasurycustody.Paths {
 	return treasurycustody.Paths{
 		Owned:  ownedConfirmedEffectsQuery,
-		Branch: func(scope string) string { return treasuryEffectsQuery(scope, treasuryGateOpen) },
+		Branch: func(scope string) string { return treasuryEffectsOfTransactions(scope, treasuryGateOpen) },
 	}
 }

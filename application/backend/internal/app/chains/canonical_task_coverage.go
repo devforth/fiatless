@@ -42,6 +42,7 @@ func canonicalScannerTasks(chain, networkID string) []string {
 		"canonical-" + chain + "-live-" + networkID,
 		"canonical-" + chain + "-confirmation-" + networkID,
 		"canonical-" + chain + "-watchdog-" + networkID,
+		"canonical-" + chain + "-custody-evaluation-" + networkID,
 	}
 }
 

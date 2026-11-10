@@ -479,6 +479,7 @@ func (f *treasuryFixture) readXRPLTreasury(t *testing.T, drops int64, ledger int
 		f.blockchainID, f.network.treasury, drops, ledger)
 }
 
+// Then the custody task's evaluation, as production runs it beside the drain.
 func (f *treasuryFixture) drain(t *testing.T) DrainResult {
 	t.Helper()
 	result, err := Drain(t.Context(), f.processor, f.blockchainID, f.stream, 200)
@@ -488,7 +489,15 @@ func (f *treasuryFixture) drain(t *testing.T) DrainResult {
 	if result.Disposition != DrainCaughtUp {
 		t.Fatalf("drain = %+v, want caught up", result)
 	}
+	f.evaluateCustody(t)
 	return result
+}
+
+func (f *treasuryFixture) evaluateCustody(t *testing.T) {
+	t.Helper()
+	if err := f.processor.EvaluateCustody(t.Context(), f.blockchainID); err != nil {
+		t.Fatalf("evaluate the custody: %v", err)
+	}
 }
 
 // Postings the branch or any chain-effect arm made for this transaction's effects.
@@ -610,4 +619,5 @@ func (f *treasuryFixture) requireIdle(t *testing.T) {
 	if err := f.processor.ProcessNext(t.Context(), f.blockchainID, f.stream); !errors.Is(err, ErrNoTransaction) {
 		t.Fatalf("an idle pass = %v, want ErrNoTransaction", err)
 	}
+	f.evaluateCustody(t)
 }

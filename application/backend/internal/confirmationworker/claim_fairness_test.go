@@ -85,7 +85,8 @@ func TestScannerClaimsTheCheckpointWhileADecisionIsInFlight(t *testing.T) {
 	}
 }
 
-// Exact, not timed: the union's Append node must execute once per claim, not once per confirmed row.
+// Exact, not timed: the first idle pass reads each queued row once and drops it, the next read an empty queue, and a
+// chunk runs the ownership union once per transaction it read, never once per confirmed row.
 func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) {
 	const rows = 8_000
 
@@ -110,16 +111,26 @@ func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) 
 	}
 	t.Logf("claim with nothing to do over %d confirmed rows: %s (best of 3)", rows, best)
 
-	late := lateLinkClaim(fixture.blockchainID)
+	var queued int64
+	if err := fixture.db.Raw(`SELECT count(*) FROM late_work_transactions WHERE blockchain_id = ?`,
+		fixture.blockchainID).Row().Scan(&queued); err != nil || queued != 0 {
+		t.Fatalf("late work queue after the idle passes = %d (%v), want every row read once and dropped", queued, err)
+	}
+
+	mustExec(t, fixture.db, `
+		INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id)
+		SELECT id, blockchain_id FROM chain_transactions WHERE blockchain_id = ?`, fixture.blockchainID)
+	const chunk = 64
 	var plan string
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+late.sql, append(late.args, skipArray(nil))...).Scan(&plan).Error
+		return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL,
+			fixture.blockchainID, skipArray(nil), chunk, fixture.blockchainID).Scan(&plan).Error
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if loops := maxAppendLoops(t, plan); loops != 1 {
-		t.Fatalf("the ownership union executed %d times in one late-link claim over %d confirmed rows, "+
-			"want once: it is correlated to the row again\n%s", loops, rows, plan)
+	if loops := maxAppendLoops(t, plan); loops != chunk {
+		t.Fatalf("the ownership union executed %d times in a chunk of %d over %d queued confirmed rows, "+
+			"want once per transaction read\n%s", loops, chunk, rows, plan)
 	}
 }
 

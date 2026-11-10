@@ -1,0 +1,303 @@
+package confirmationworker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"fiatless/internal/dbclock"
+	"fiatless/internal/models"
+	"fiatless/internal/treasurycustody"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Late work: a link, a naming, a late event or a gate can give a confirmed transaction something to post, and nothing
+// else revisits it. Each writing transaction queues what it touched (migration 121), so the late claims read the queue,
+// oldest first, never the network's history.
+
+const (
+	// A chunk is sized to finish in about this long, whatever its transactions hold.
+	lateWorkTarget = 500 * time.Millisecond
+	// A chunk of several read for longer is halved and read again; one transaction alone may use the write lease.
+	lateWorkCut = 4 * lateWorkTarget
+	// No chunk starts with less of the run left; one started finishes under the write lease.
+	lateWorkReserve = time.Second
+	lateWorkMaximum = 512
+	// Addresses whose tracking changed, read per statement: one payment to thousands of customers queues each.
+	trackedAddressChunk = 1024
+)
+
+// The rest of the queue waits for the next run, which clears by itself: the run is nearly over, or a Count or a
+// catch-up holds the count lock.
+var errLateWorkDeferred = errors.New("late work deferred to the next run")
+
+// A chunk read past lateWorkCut: halved, and read again in the same run.
+var errLateWorkCut = errors.New("late work chunk cut")
+
+type lateWorkRow struct {
+	ID       uuid.UUID `gorm:"column:id"`
+	Link     bool      `gorm:"column:link"`
+	Event    bool      `gorm:"column:event"`
+	Treasury bool      `gorm:"column:treasury"`
+	Hold     bool      `gorm:"column:hold"`
+}
+
+// Each queued transaction's late work, by the claims' own predicates: an owned effect nobody posted (the owned arms
+// materialisation shares), an observed event at its inclusion block, an outside treasury movement nobody posted (the
+// branch materialisation shares). The first two read each transaction alone, stopping at the first hit; the branch
+// reads the chunk at once, transaction first, so an address's tracking is looked up once, not once per transaction.
+// The branch's posting check is a probe by key: OFFSET 0 keeps it one where fresh statistics hashed every posting.
+// The treasury's is read whatever a recovery says, so held work stays queued; hold says whether one is open now.
+var lateWorkSQL = fmt.Sprintf(`
+	WITH picked AS MATERIALIZED (
+	    SELECT work.chain_transaction_id AS id, work.queued_at, late.state = 'confirmed' AS confirmed
+	      FROM late_work_transactions AS work
+	      JOIN chain_transactions AS late
+	        ON late.id = work.chain_transaction_id AND late.blockchain_id = work.blockchain_id
+	     WHERE work.blockchain_id = ? AND late.state IN ('confirmed', 'reverted')
+	       AND NOT (work.chain_transaction_id = ANY (?::uuid[]))
+	       AND (NOT work.held OR NOT (SELECT public.recovery_hold_open()))
+	     ORDER BY work.queued_at, work.chain_transaction_id
+	     LIMIT ?
+	       FOR UPDATE OF work SKIP LOCKED),
+	outside AS MATERIALIZED (
+	    -- Gated above the branch: with no gate open, no plan reads any of it.
+	    SELECT DISTINCT outside.chain_transaction_id AS id FROM (%[2]s) AS outside
+	     WHERE EXISTS (SELECT 1 FROM treasury_funding_gates AS open WHERE open.blockchain_id = ?))
+	SELECT picked.id, link.found IS NOT NULL AS link, late_event.found IS NOT NULL AS event,
+	       picked.id IN (SELECT outside.id FROM outside) AS treasury,
+	       (SELECT public.recovery_hold_open()) AS hold
+	  FROM picked
+	  LEFT JOIN LATERAL (
+	      SELECT true AS found
+	        FROM (%[1]s) AS owned
+	       WHERE picked.confirmed
+	         AND NOT EXISTS (
+	             SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = owned.effect_id)
+	       LIMIT 1) AS link ON true
+	  LEFT JOIN LATERAL (
+	      SELECT true AS found
+	        FROM chain_transactions AS late
+	        JOIN chain_events AS event
+	          ON event.chain_transaction_id = late.id
+	         AND event.block_position = late.inclusion_position AND event.block_hash = late.inclusion_block_hash
+	       WHERE picked.confirmed AND late.id = picked.id AND event.status = 'observed'
+	       LIMIT 1) AS late_event ON true
+	 ORDER BY picked.queued_at, picked.id`,
+	ownedConfirmedEffectsQuery("event.chain_transaction_id = picked.id"),
+	// An array, not IN: an index lookup per transaction, never a join against the chunk.
+	treasuryEffectsOfTransactions(`transaction.id = ANY (ARRAY(SELECT picked.id FROM picked WHERE picked.confirmed))`,
+		treasuryGateOpen+`
+	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`))
+
+// Claims the oldest queued transaction with late work, dropping those before it with none and setting aside treasury
+// work a recovery holds. ErrNoTransaction once nothing queued is claimable; errLateWorkDeferred with the run nearly
+// over. A chunk started inside the run finishes under the write lease, as a claimed transaction's write does.
+func (p *Processor) lateWork(
+	ctx, write context.Context, blockchainID uuid.UUID, skip []uuid.UUID,
+) (uuid.UUID, error) {
+	nearlyOver := func() bool {
+		deadline, ok := ctx.Deadline()
+		return ok && time.Until(deadline) < lateWorkReserve
+	}
+	// First, so the transactions they queue are read in this pass.
+	for {
+		if nearlyOver() {
+			return uuid.Nil, errLateWorkDeferred
+		}
+		read, err := p.queueTrackedAddresses(write, blockchainID)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if read < trackedAddressChunk {
+			break
+		}
+	}
+	passed := slices.Clone(skip)
+	for {
+		if nearlyOver() {
+			return uuid.Nil, errLateWorkDeferred
+		}
+		claimed, picked, err := p.lateWorkChunk(write, blockchainID, &passed)
+		if errors.Is(err, errLateWorkCut) {
+			continue
+		}
+		if err != nil || claimed != uuid.Nil {
+			return claimed, err
+		}
+		if picked == 0 {
+			return uuid.Nil, ErrNoTransaction
+		}
+	}
+}
+
+func (p *Processor) lateWorkChunk(
+	write context.Context, blockchainID uuid.UUID, passed *[]uuid.UUID,
+) (claimed uuid.UUID, picked int, err error) {
+	size := p.lateChunk.Load()
+	err = p.transaction(write, func(tx *gorm.DB) error {
+		// Shared, as materialisation takes it, so a Count's pin or a catch-up's gate is never read half-written; while
+		// one holds it the queue waits for the next run instead of this one.
+		locked, err := treasurycustody.TryLockShared(tx, blockchainID)
+		if err != nil {
+			return err
+		}
+		if !locked {
+			return errLateWorkDeferred
+		}
+		read, cancel := write, context.CancelFunc(func() {})
+		if size > 1 {
+			read, cancel = context.WithTimeout(write, lateWorkCut)
+		}
+		defer cancel()
+		started := time.Now()
+		var rows []lateWorkRow
+		if err := tx.WithContext(read).Raw(lateWorkSQL, blockchainID, skipArray(*passed), size, blockchainID).
+			Scan(&rows).Error; err != nil {
+			// Never a failure, or a chunk too big for the lease would fail every run at the same size.
+			if read.Err() != nil && write.Err() == nil {
+				p.lateChunk.Store(max(size/2, 1))
+				return errLateWorkCut
+			}
+			return fmt.Errorf("read the late work queue: %w", err)
+		}
+		p.adaptLateChunk(size, len(rows), time.Since(started))
+		picked = len(rows)
+		var done, held, work []uuid.UUID
+		for _, row := range rows {
+			switch {
+			case row.Link || row.Event || (row.Treasury && !row.Hold):
+				work = append(work, row.ID)
+			case row.Treasury:
+				held = append(held, row.ID)
+			default:
+				done = append(done, row.ID)
+			}
+		}
+		if err := tx.Exec(`DELETE FROM late_work_transactions WHERE chain_transaction_id = ANY (?::uuid[])`,
+			skipArray(done)).Error; err != nil {
+			return fmt.Errorf("drop the transactions with no late work: %w", err)
+		}
+		if err := tx.Exec(`UPDATE late_work_transactions SET held = true WHERE chain_transaction_id = ANY (?::uuid[])`,
+			skipArray(held)).Error; err != nil {
+			return fmt.Errorf("set aside the treasury work a recovery holds: %w", err)
+		}
+		for _, id := range work {
+			var transaction models.ChainTransaction
+			result := tx.Raw(`
+				SELECT * FROM chain_transactions WHERE id = ? AND state = 'confirmed' FOR UPDATE SKIP LOCKED`, id).
+				Scan(&transaction)
+			if result.Error != nil {
+				return fmt.Errorf("claim chain transaction confirmation: %w", result.Error)
+			}
+			// Another worker holds it, or it is no longer confirmed: it stays queued for the next pass.
+			if result.RowsAffected != 1 {
+				*passed = append(*passed, id)
+				continue
+			}
+			claimed = id
+			now, err := dbclock.Wall(tx)
+			if err != nil {
+				return err
+			}
+			if err := promoteLateEvents(tx, &transaction, now); err != nil {
+				return err
+			}
+			return p.materializeConfirmedEffects(write, tx, &transaction, now)
+		}
+		return nil
+	})
+	return claimed, picked, err
+}
+
+// Halves a chunk that took over the target, doubles a full one that took under a quarter of it.
+func (p *Processor) adaptLateChunk(size int64, rows int, took time.Duration) {
+	switch {
+	case took > lateWorkTarget && size > 1:
+		p.lateChunk.Store(max(size/2, 1))
+	case took < lateWorkTarget/4 && int64(rows) == size && size < lateWorkMaximum:
+		p.lateChunk.Store(min(size*2, lateWorkMaximum))
+	}
+}
+
+// A posting at an address of ours can track its asset there from an earlier block, so the treasury branch now posts
+// that address's debits in transactions it confirmed before: each such transaction is queued again. Returns the
+// addresses read.
+func (p *Processor) queueTrackedAddresses(ctx context.Context, blockchainID uuid.UUID) (int, error) {
+	var tracked []struct {
+		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
+		Address      string    `gorm:"column:address"`
+		Generation   uuid.UUID `gorm:"column:generation"`
+	}
+	db := p.db.WithContext(ctx)
+	if err := db.Raw(`
+		SELECT chain_asset_id, address, generation FROM late_work_addresses WHERE blockchain_id = ? LIMIT ?`,
+		blockchainID, trackedAddressChunk).Scan(&tracked).Error; err != nil {
+		return 0, fmt.Errorf("read the addresses whose tracking changed: %w", err)
+	}
+	if len(tracked) == 0 {
+		return 0, nil
+	}
+	assets, addresses, generations := make([]string, 0, len(tracked)), make([]string, 0, len(tracked)),
+		make([]string, 0, len(tracked))
+	for _, row := range tracked {
+		assets = append(assets, row.ChainAssetID.String())
+		addresses = append(addresses, row.Address)
+		generations = append(generations, row.Generation.String())
+	}
+	assetArray, addressArray := "{"+strings.Join(assets, ",")+"}", textArray(addresses)
+	// Committed before the drop: a posting holds its address row while it waits for a queued transaction's.
+	if err := db.Exec(`
+		INSERT INTO late_work_transactions AS work (chain_transaction_id, blockchain_id)
+		SELECT DISTINCT event.chain_transaction_id, event.blockchain_id
+		  FROM unnest(?::uuid[], ?::text[]) AS tracked(chain_asset_id, address)
+		 CROSS JOIN LATERAL (
+		     SELECT debit.id, debit.event_id
+		       FROM chain_effects AS debit
+		      WHERE debit.chain_asset_id = tracked.chain_asset_id AND debit.address = tracked.address
+		        AND debit.blockchain_id = ? AND debit.wallet_id IS NULL AND debit.amount < 0
+		     OFFSET 0) AS debit
+		  JOIN chain_events AS event ON event.id = debit.event_id AND event.blockchain_id = ?
+		  JOIN chain_transactions AS moved
+		    ON moved.id = event.chain_transaction_id AND moved.blockchain_id = event.blockchain_id
+		   AND moved.state = 'confirmed'
+		 WHERE NOT EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = debit.id)
+		 ORDER BY 1
+		ON CONFLICT (chain_transaction_id) DO UPDATE SET held = false WHERE work.held`,
+		assetArray, addressArray, blockchainID, blockchainID).Error; err != nil {
+		return 0, fmt.Errorf("queue the debits at addresses whose tracking changed: %w", err)
+	}
+	// Only the rows read: one changed since names a newer posting, which the next cycle reads.
+	if err := db.Exec(`
+		WITH seen AS (
+		    SELECT tracked.chain_asset_id, tracked.address
+		      FROM late_work_addresses AS tracked
+		      JOIN unnest(?::uuid[], ?::text[], ?::uuid[]) AS read(chain_asset_id, address, generation)
+		        ON read.chain_asset_id = tracked.chain_asset_id AND read.address = tracked.address
+		       AND read.generation = tracked.generation
+		     WHERE tracked.blockchain_id = ?
+		     ORDER BY tracked.chain_asset_id, tracked.address
+		       FOR UPDATE OF tracked)
+		DELETE FROM late_work_addresses AS tracked
+		 USING seen
+		 WHERE tracked.blockchain_id = ? AND tracked.chain_asset_id = seen.chain_asset_id
+		   AND tracked.address = seen.address`,
+		assetArray, addressArray, "{"+strings.Join(generations, ",")+"}", blockchainID, blockchainID).Error; err != nil {
+		return 0, fmt.Errorf("drop the addresses read: %w", err)
+	}
+	return len(tracked), nil
+}
+
+// A text[] literal: every element quoted, so an address with a comma or a quote stays one element.
+func textArray(values []string) string {
+	quoted := make([]string, 0, len(values))
+	for _, value := range values {
+		quoted = append(quoted, `"`+strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value)+`"`)
+	}
+	return "{" + strings.Join(quoted, ",") + "}"
+}

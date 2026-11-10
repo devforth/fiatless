@@ -26,7 +26,7 @@ func TestCoverageAcceptsTheExactSet(t *testing.T) {
 		"Bitcoin", named(expected...), expected); err != nil {
 		t.Fatalf("the exact set was rejected: %v", err)
 	}
-	shuffled := []string{expected[2], expected[0], expected[1]}
+	shuffled := []string{expected[3], expected[2], expected[0], expected[1]}
 	if err := validateCanonicalTaskCoverage(
 		"Bitcoin", named(shuffled...), expected); err != nil {
 		t.Fatalf("a reordered set was rejected: %v", err)
@@ -58,7 +58,7 @@ func TestCoverageRejectsAnExtraTask(t *testing.T) {
 
 func TestCoverageRejectsASubstitution(t *testing.T) {
 	expected := canonicalScannerTasks("xrpl", "net-1")
-	swapped := named(expected[0], expected[1], "canonical-xrpl-watchdog-net-2")
+	swapped := named(expected[0], expected[1], expected[3], "canonical-xrpl-watchdog-net-2")
 	err := validateCanonicalTaskCoverage("XRPL", swapped, expected)
 	if err == nil {
 		t.Fatal("a task for another network was accepted")
@@ -70,7 +70,7 @@ func TestCoverageRejectsASubstitution(t *testing.T) {
 
 func TestCoverageRejectsADuplicate(t *testing.T) {
 	expected := canonicalScannerTasks("tron", "net-1")
-	doubled := named(expected[0], expected[0], expected[1])
+	doubled := named(expected[0], expected[0], expected[1], expected[2])
 	err := validateCanonicalTaskCoverage("Tron", doubled, expected)
 	if err == nil {
 		t.Fatal("a duplicated task was accepted")

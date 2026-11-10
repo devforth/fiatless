@@ -9,18 +9,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"fiatless/internal/applog"
 	"fiatless/internal/confirmations"
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/tasks"
 	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
@@ -44,6 +44,8 @@ type Processor struct {
 	// The deepest reorg the network's scanner follows: a Bitcoin custody reading sits below it.
 	reorgDepth uint64
 	writeLease time.Duration
+	// Queued transactions read per late work chunk (late_work.go).
+	lateChunk atomic.Int64
 }
 
 // Zero leaves a Bitcoin custody reading to the confirmation policy's count alone.
@@ -54,10 +56,12 @@ func NewProcessor(db *gorm.DB, workerID string) (*Processor, error) {
 	if db == nil || workerID == "" || len(workerID) > 255 {
 		return nil, errors.New("confirmation processor requires a database and canonical worker ID")
 	}
-	return &Processor{db: db, workerID: workerID, writeLease: defaultWriteLease}, nil
+	processor := &Processor{db: db, workerID: workerID, writeLease: defaultWriteLease}
+	processor.lateChunk.Store(64)
+	return processor, nil
 }
 
-// The late-link search runs only when cursor work finds nothing, in its own transaction: it reads the whole chain's history.
+// The late claims run only when cursor work finds nothing; they read the queue of what changed (late_work.go).
 // Claims end with the run (ctx); a claimed transaction's write runs on write, which outlasts it by the write lease.
 func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip ...uuid.UUID) error {
 	if p == nil || p.db == nil || blockchainID == uuid.Nil || strings.TrimSpace(checkpointStream) == "" {
@@ -93,10 +97,9 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	if !errors.Is(err, ErrNoTransaction) {
 		return p.decisionError(claimed, write, err)
 	}
+	// Before the queue, which may use up the run: it reads only the payouts' own intents.
 	err = p.transaction(write, func(tx *gorm.DB) error {
-		// The treasury's claim last: reading its history cannot delay a late link or a late token admission.
-		transaction, err := claimTransaction(tx.WithContext(ctx), skip, lateLinkClaim(blockchainID),
-			lateEventClaim(blockchainID), latePayoutClaim(blockchainID), lateTreasuryClaim(blockchainID))
+		transaction, err := claimTransaction(tx.WithContext(ctx), skip, latePayoutClaim(blockchainID))
 		if err != nil {
 			return err
 		}
@@ -113,6 +116,13 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	if !errors.Is(err, ErrNoTransaction) {
 		return p.decisionError(claimed, write, err)
 	}
+	claimed, err = p.lateWork(ctx, write, blockchainID, skip)
+	if errors.Is(err, errLateWorkDeferred) {
+		return ErrNoTransaction
+	}
+	if !errors.Is(err, ErrNoTransaction) {
+		return p.decisionError(claimed, write, err)
+	}
 	// Last, so a catch-up never delays confirmations or late claims.
 	opened, err := p.openTreasuryGate(ctx, blockchainID)
 	if err != nil {
@@ -121,28 +131,24 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 	if opened {
 		return nil
 	}
-	// Bookkeeping for Home and the Count, which evaluates again: it never fails the money lane, and idle stays idle.
-	if err := treasurycustody.EvaluateDue(ctx, p.db, blockchainID, PostingPaths(), p.reorgDepth); err != nil {
-		applog.L().Error("treasury custody evaluation failed",
-			slog.String("blockchain_id", blockchainID.String()), slog.Any("err", err))
-	}
 	return ErrNoTransaction
 }
 
-// Finds confirmed txs that gained a provisional event at their inclusion block (late token admissions).
-// Any owner: treasury effects have no wallet row. Promotion is not attribution; only owned effects post.
-func lateEventClaim(blockchainID uuid.UUID) claim {
-	return claim{
-		sql: fmt.Sprintf(claimSelect, `
-			state = 'confirmed' AND EXISTS (
-				SELECT 1
-				  FROM chain_events event
-				 WHERE event.chain_transaction_id = chain_transactions.id
-				   AND event.status = 'observed'
-				   AND event.block_position = chain_transactions.inclusion_position
-				   AND event.block_hash = chain_transactions.inclusion_block_hash
-			)`),
-		args: []any{blockchainID},
+// Home's custody against the ledger, and the Count's evaluation of it: its own task, as its reads grow with the
+// treasury's postings, so a cut shows in that task's health and never in the money lane's.
+func (p *Processor) EvaluateCustody(ctx context.Context, blockchainID uuid.UUID) error {
+	return treasurycustody.EvaluateDue(ctx, p.db, blockchainID, PostingPaths(), p.reorgDepth)
+}
+
+// A reading is evaluated again after half a minute, so each run has that long. Optional: a missed evaluation moves no
+// money, while its failures still reach task_health and the alerts.
+const CustodyEvaluationInterval = 30 * time.Second
+
+func CustodyTask(name string, processor *Processor, blockchainID uuid.UUID) tasks.Task {
+	cycle := CustodyEvaluationInterval
+	return tasks.Task{
+		Name: name, Timeout: cycle, CycleDelay: &cycle, Optional: true,
+		Do: func(ctx context.Context) error { return processor.EvaluateCustody(ctx, blockchainID) },
 	}
 }
 
@@ -279,24 +285,6 @@ func cursorClaims(blockchainID uuid.UUID, checkpoint checkpointSnapshot, continu
 				)`),
 			args: []any{blockchainID},
 		},
-	}
-}
-
-// Links can arrive after confirmation, and nothing else revisits a confirmed transaction.
-// O(history) per caught-up cycle; if that costs too much, use a trigger-invalidated watermark, never a time bound.
-// The ARRAY reads the history once: stale statistics once read it again for every confirmed transaction.
-func lateLinkClaim(blockchainID uuid.UUID) claim {
-	return claim{
-		sql: fmt.Sprintf(claimSelect, fmt.Sprintf(`
-			state = 'confirmed' AND id = ANY (ARRAY(
-				SELECT DISTINCT owned.chain_transaction_id
-				  FROM (%s) AS owned
-				 WHERE NOT EXISTS (
-					SELECT 1 FROM project_asset_postings posting
-					WHERE posting.chain_effect_id = owned.effect_id
-				 )
-			))`, ownedConfirmedEffectsQuery("event.blockchain_id = ?"))),
-		args: []any{blockchainID, blockchainID, blockchainID, blockchainID},
 	}
 }
 
@@ -528,7 +516,7 @@ func ownedTransactionAmounts(
 		Amount       string    `gorm:"column:amount"`
 	}
 	// The owned effects name the transaction, and the payout arm once more.
-	inner := ownedTransactionEffectsSQL
+	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
 	arguments := make([]any, 0, strings.Count(inner, "?")+1)
 	for range strings.Count(inner, "?") + 1 {
 		arguments = append(arguments, transactionID)
@@ -573,50 +561,60 @@ func ownedTransactionAmounts(
 	return amounts, nil
 }
 
-// Materialisation (ownedTransactionEffectsSQL, arm for arm) and the late-link claim must select the same effects, or
-// the claim loops or misses effects. The UNION branches must stay disjoint: a duplicate row is a duplicate posting.
+// Materialisation, the late work and the custody check share this text, or the late work loops or misses effects.
+// The UNION branches must stay disjoint: a duplicate row is a duplicate posting. The scope, on event, names the
+// transaction: its events are read first, then each effect and its owner by key in fenced laterals, so stale statistics
+// cannot drive every deposit wallet against the transaction's events.
 func ownedConfirmedEffectsQuery(scope string) string {
 	return fmt.Sprintf(`
+		WITH event AS MATERIALIZED (
+		    SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.event_time, event.block_position
+		      FROM chain_events event
+		     WHERE %[1]s
+		       AND event.status = 'canonical'
+		       AND event.finality IN ('confirmed', 'finalized')
+		), effect AS MATERIALIZED (
+		    SELECT effect.*, event.chain_transaction_id, event.block_position,
+		           COALESCE(event.event_time, clock_timestamp()) AS effective_at
+		      FROM event
+		     CROSS JOIN LATERAL (
+		            SELECT 1 FROM project_chain_transactions visibility
+		             WHERE visibility.chain_transaction_id = event.chain_transaction_id
+		               AND visibility.blockchain_id = event.blockchain_id
+		            OFFSET 0) AS visibility
+		     CROSS JOIN LATERAL (
+		            SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.kind,
+		                   effect.effect_index, effect.wallet_id, effect.address
+		              FROM chain_effects effect
+		             WHERE effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		            OFFSET 0) AS effect
+		)
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
-		       effect.kind,
-		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		       effect.effect_index, event.chain_transaction_id
-		FROM chain_effects effect
-		JOIN chain_events event
-		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		JOIN deposit_wallets deposit
-		  ON deposit.wallet_id = effect.wallet_id
-		 AND deposit.blockchain_id = effect.blockchain_id
-		 AND deposit.status = 'active'
-		JOIN project_chain_transactions visibility
-		  ON visibility.chain_transaction_id = event.chain_transaction_id
-		 AND visibility.blockchain_id = event.blockchain_id
-		WHERE %[1]s
-		  AND event.status = 'canonical'
-		  AND event.finality IN ('confirmed', 'finalized')
-		  AND effect.wallet_id IS NOT NULL
+		       effect.kind, effect.effective_at,
+		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
+		FROM effect
+		CROSS JOIN LATERAL (
+		       SELECT 1 FROM deposit_wallets deposit
+		        WHERE deposit.wallet_id = effect.wallet_id
+		          AND deposit.blockchain_id = effect.blockchain_id
+		          AND deposit.status = 'active'
+		       OFFSET 0) AS deposit
+		WHERE effect.wallet_id IS NOT NULL
 		UNION ALL
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
-		       effect.kind,
-		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		       effect.effect_index, event.chain_transaction_id
-		FROM chain_effects effect
-		JOIN chain_events event
-		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		JOIN evm_sweep_transaction_links link
-		  ON link.chain_transaction_id = event.chain_transaction_id
-		 AND link.blockchain_id = event.blockchain_id
-		JOIN project_chain_transactions visibility
-		  ON visibility.chain_transaction_id = event.chain_transaction_id
-		 AND visibility.blockchain_id = event.blockchain_id
-		WHERE %[1]s
-		  AND event.status = 'canonical'
-		  AND event.finality IN ('confirmed', 'finalized')
-		  AND effect.wallet_id IS NULL
+		       effect.kind, effect.effective_at,
+		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
+		FROM effect
+		CROSS JOIN LATERAL (
+		       SELECT link.source_address, link.destination_address FROM evm_sweep_transaction_links link
+		        WHERE link.chain_transaction_id = effect.chain_transaction_id
+		          AND link.blockchain_id = effect.blockchain_id
+		       OFFSET 0) AS link
+		WHERE effect.wallet_id IS NULL
 		  -- No lower(): case folding is the ingest layer's decision, not
 		  -- this predicate's. An EVM network ingests with
 		  -- AddressCaseInsensitive so these are already lowercase, and the
@@ -644,81 +642,22 @@ func ownedConfirmedEffectsQuery(scope string) string {
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
-		       effect.kind,
-		       COALESCE(event.event_time, clock_timestamp()) AS effective_at,
-		       effect.effect_index, event.chain_transaction_id
-		FROM chain_effects effect
-		JOIN chain_events event
-		  ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		JOIN bitcoin_sweep_transaction_links bitcoin_link
-		  ON bitcoin_link.chain_transaction_id = event.chain_transaction_id
-		 AND bitcoin_link.blockchain_id = effect.blockchain_id
-		 AND bitcoin_link.is_treasury
-		JOIN project_chain_transactions visibility
-		  ON visibility.chain_transaction_id = event.chain_transaction_id
-		 AND visibility.blockchain_id = event.blockchain_id
-		WHERE %[1]s
-		  AND event.status = 'canonical'
-		  AND event.finality IN ('confirmed', 'finalized')
-		  AND effect.wallet_id IS NULL
+		       effect.kind, effect.effective_at,
+		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
+		FROM effect
+		CROSS JOIN LATERAL (
+		       SELECT bitcoin_link.address FROM bitcoin_sweep_transaction_links bitcoin_link
+		        WHERE bitcoin_link.chain_transaction_id = effect.chain_transaction_id
+		          AND bitcoin_link.blockchain_id = effect.blockchain_id
+		          AND bitcoin_link.is_treasury
+		       OFFSET 0) AS bitcoin_link
+		WHERE effect.wallet_id IS NULL
 		  -- No lower(), for the reason given above and more sharply here:
 		  -- Bitcoin addresses are bech32 or base58check, both case
 		  -- significant, and neither survives folding.
 		  AND btrim(effect.address) = bitcoin_link.address
 	`, scope)
 }
-
-// ownedConfirmedEffectsQuery's rows of one transaction, arm for arm: its events first, then each effect and owner by key
-// in fenced laterals, so stale statistics cannot drive every deposit wallet against the network's events. Binds it once.
-const ownedTransactionEffectsSQL = `
-	WITH event AS MATERIALIZED (
-	    SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.event_time
-	      FROM chain_events AS event
-	     WHERE event.chain_transaction_id = ? AND event.status = 'canonical'
-	       AND event.finality IN ('confirmed', 'finalized')
-	), effect AS MATERIALIZED (
-	    SELECT effect.*, event.chain_transaction_id, COALESCE(event.event_time, clock_timestamp()) AS effective_at
-	      FROM event
-	     CROSS JOIN LATERAL (
-	            SELECT 1 FROM project_chain_transactions AS visibility
-	             WHERE visibility.chain_transaction_id = event.chain_transaction_id
-	               AND visibility.blockchain_id = event.blockchain_id
-	            OFFSET 0) AS visibility
-	     CROSS JOIN LATERAL (
-	            SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.kind,
-	                   effect.effect_index, effect.wallet_id, effect.address
-	              FROM chain_effects AS effect
-	             WHERE effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-	            OFFSET 0) AS effect
-	)
-	SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text AS amount,
-	       effect.kind, effect.effective_at, effect.effect_index, effect.chain_transaction_id
-	  FROM effect
-	 CROSS JOIN LATERAL (
-	        SELECT 1 FROM deposit_wallets AS deposit
-	         WHERE deposit.wallet_id = effect.wallet_id AND deposit.blockchain_id = effect.blockchain_id
-	           AND deposit.status = 'active'
-	        OFFSET 0) AS deposit
-	 WHERE effect.wallet_id IS NOT NULL
-	UNION ALL
-	SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text, effect.kind,
-	       effect.effective_at, effect.effect_index, effect.chain_transaction_id
-	  FROM effect
-	 CROSS JOIN LATERAL (
-	        SELECT link.source_address, link.destination_address FROM evm_sweep_transaction_links AS link
-	         WHERE link.chain_transaction_id = effect.chain_transaction_id AND link.blockchain_id = effect.blockchain_id
-	        OFFSET 0) AS link
-	 WHERE effect.wallet_id IS NULL AND btrim(effect.address) IN (link.source_address, link.destination_address)
-	UNION ALL
-	SELECT effect.id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text, effect.kind,
-	       effect.effective_at, effect.effect_index, effect.chain_transaction_id
-	  FROM effect
-	 CROSS JOIN LATERAL (
-	        SELECT bitcoin_link.address FROM bitcoin_sweep_transaction_links AS bitcoin_link
-	         WHERE bitcoin_link.chain_transaction_id = effect.chain_transaction_id
-	           AND bitcoin_link.blockchain_id = effect.blockchain_id AND bitcoin_link.is_treasury
-	        OFFSET 0) AS bitcoin_link
-	 WHERE effect.wallet_id IS NULL AND btrim(effect.address) = bitcoin_link.address`
 
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	var effects []confirmedEffectRow
@@ -727,7 +666,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		       amount, kind, effective_at, effect_index
 		  FROM (%s) AS owned
 		 ORDER BY effect_index, effect_id
-	`, ownedTransactionEffectsSQL), transaction.ID).Scan(&effects).Error; err != nil {
+	`, ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")), transaction.ID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("load confirmed controlled effects: %w", err)
 	}
 	treasury, err := treasuryMayPost(tx, transaction.ID)
@@ -1116,7 +1055,7 @@ func statusOutboxStatement(
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       string    `gorm:"column:amount"`
 	}
-	inner := ownedTransactionEffectsSQL
+	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
 	arguments := make([]any, strings.Count(inner, "?"))
 	for index := range arguments {
 		arguments[index] = transactionID

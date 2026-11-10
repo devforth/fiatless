@@ -154,6 +154,16 @@ func LockShared(tx *gorm.DB, blockchainID uuid.UUID) error {
 	return nil
 }
 
+// The late work's: while a Count or a catch-up holds it, the idle tail leaves the queue for its next run.
+func TryLockShared(tx *gorm.DB, blockchainID uuid.UUID) (bool, error) {
+	var locked bool
+	if err := tx.Raw(`SELECT pg_try_advisory_xact_lock_shared(`+countLockKey+`)`, blockchainID).
+		Row().Scan(&locked); err != nil {
+		return false, fmt.Errorf("try the treasury count lock shared: %w", err)
+	}
+	return locked, nil
+}
+
 // A Count and a catch-up hold it exclusively.
 func LockExclusive(tx *gorm.DB, blockchainID uuid.UUID) error {
 	if err := tx.Exec(`SELECT pg_advisory_xact_lock(`+countLockKey+`)`, blockchainID).Error; err != nil {

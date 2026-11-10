@@ -233,8 +233,8 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 	if err := bundle.Provision(context.Background()); err != nil {
 		t.Fatalf("provision Solana runtime: %v", err)
 	}
-	if !bundle.Ready() || len(bundle.Tasks()) != 3 {
-		t.Fatalf("provisioned Solana runtime tasks = %d, want live, confirmation and watchdog",
+	if !bundle.Ready() || len(bundle.Tasks()) != 4 {
+		t.Fatalf("provisioned Solana runtime tasks = %d, want live, confirmation, watchdog and custody evaluation",
 			len(bundle.Tasks()))
 	}
 

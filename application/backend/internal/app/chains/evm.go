@@ -355,11 +355,12 @@ func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
 func validateCanonicalEVMTasks(
 	networkIDs []uuid.UUID, outbound bool, sweepTasks []string, provided []tasks.Task,
 ) error {
-	expected := make(map[string]struct{}, len(networkIDs)*5+12)
+	expected := make(map[string]struct{}, len(networkIDs)*6+12)
 	for _, networkID := range networkIDs {
 		expected["canonical-evm-live-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-confirmation-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-watchdog-"+networkID.String()] = struct{}{}
+		expected["canonical-evm-custody-evaluation-"+networkID.String()] = struct{}{}
 		expected[treasuryreaders.EVMTaskName(networkID)] = struct{}{}
 		expected[depositrecon.TaskName(networkID)] = struct{}{}
 	}

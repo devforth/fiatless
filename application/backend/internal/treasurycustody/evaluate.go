@@ -28,7 +28,8 @@ const (
 
 // The confirmation worker's posting arms, as SQL with the scope ANDed into each arm's WHERE.
 type Paths struct {
-	// Rows carry effect_id; the arms alias chain_effects effect and chain_events event.
+	// Rows carry effect_id, chain_asset_id, address and block_position; the arms alias chain_effects effect and
+	// chain_events event.
 	Owned func(scope string) string
 	// Rows carry effect_id, chain_asset_id, inclusion_position and at_treasury; the scope aliases transaction.
 	Branch func(scope string) string
@@ -46,6 +47,12 @@ type target struct {
 	Treasury string `gorm:"column:treasury"`
 	Native   bool   `gorm:"column:native"`
 }
+
+// Where a treasury movement can still wait, never the treasury's history: the confirmation worker's late work queue
+// (migration 121) holds every transaction still confirming, and every confirmed one with a link, a late event or an
+// outside movement nobody posted.
+const waitingTransactions = `
+	SELECT work.chain_transaction_id AS id FROM late_work_transactions AS work WHERE work.blockchain_id = ?`
 
 // Effects store EVM addresses lowercase; the main wallet is EIP-55.
 const treasuryAddress = `CASE WHEN runtime.namespace = 'eip155' THEN lower(meta.main_wallet) ELSE meta.main_wallet END`
@@ -193,15 +200,19 @@ func unsettled(
 	if err := tx.Raw(`
 		SELECT EXISTS (
 		    SELECT 1
-		      FROM chain_effects AS effect
-		      JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		      JOIN chain_transactions AS transaction
-		        ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
-		     WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
-		       AND event.status = 'observed' AND event.block_position <= ?
-		       AND (transaction.state IN ('detected', 'confirming')
-		            OR (transaction.state = 'confirmed' AND event.block_position = transaction.inclusion_position
-		                AND event.block_hash = transaction.inclusion_block_hash)))`,
+		      FROM (`+waitingTransactions+`) AS waiting
+		     CROSS JOIN LATERAL (
+		         SELECT effect.chain_asset_id, effect.address, event.block_position
+		           FROM chain_events AS event
+		           JOIN chain_transactions AS transaction
+		             ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
+		           JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		          WHERE event.chain_transaction_id = waiting.id AND event.status = 'observed'
+		            AND (transaction.state IN ('detected', 'confirming')
+		                 OR (transaction.state = 'confirmed' AND event.block_position = transaction.inclusion_position
+		                     AND event.block_hash = transaction.inclusion_block_hash))
+		         OFFSET 0) AS movement
+		     WHERE movement.chain_asset_id = ? AND movement.address = ? AND movement.block_position <= ?)`,
 		blockchainID, assetID, t.Treasury, position).Row().Scan(&unconfirmed); err != nil {
 		return "", fmt.Errorf("check the treasury's unconfirmed movements: %w", err)
 	}
@@ -214,31 +225,34 @@ func unsettled(
 		return ReasonSweepUnlinked, nil
 	}
 
-	owned := paths.Owned(`event.blockchain_id = ? AND effect.chain_asset_id = ? AND event.block_position <= ?
-		  AND effect.address = ?`)
-	placeholders := strings.Count(owned, "?")
-	if placeholders == 0 || placeholders%4 != 0 {
-		return "", errors.New("the owned arms bind something besides their scope")
+	// The owned arms read each waiting transaction alone and the branch all of them at once (an address's tracking
+	// once), each fenced so the treasury's filters never pick its history's index instead.
+	owned := paths.Owned("event.chain_transaction_id = waiting.id")
+	outside := paths.Branch("transaction.id = ANY (ARRAY(SELECT waiting.id FROM waiting))")
+	if strings.Contains(owned+outside, "?") {
+		return "", errors.New("the posting arms bind something besides their scope")
 	}
-	arguments := make([]any, 0, placeholders+3)
-	for range placeholders / 4 {
-		arguments = append(arguments, blockchainID, assetID, position, t.Treasury)
-	}
-	arguments = append(arguments, blockchainID, assetID, position)
 	var unposted bool
 	if err := tx.Raw(fmt.Sprintf(`
+		WITH waiting AS MATERIALIZED (`+waitingTransactions+`)
 		SELECT EXISTS (
-		           SELECT 1 FROM (%s) AS owned
+		           SELECT 1
+		             FROM waiting
+		            CROSS JOIN LATERAL (
+		                SELECT owned.effect_id
+		                  FROM (SELECT * FROM (%s) AS arms OFFSET 0) AS owned
+		                 WHERE owned.chain_asset_id = ? AND owned.address = ? AND owned.block_position <= ?
+		            ) AS movement
 		            WHERE NOT EXISTS (
-		                SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = owned.effect_id))
+		                SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = movement.effect_id))
 		    OR EXISTS (
-		           SELECT 1 FROM (%s) AS outside
+		           SELECT 1
+		             FROM (SELECT * FROM (%s) AS arms OFFSET 0) AS outside
 		            WHERE outside.at_treasury AND outside.chain_asset_id = ? AND outside.inclusion_position <= ?
 		              AND NOT EXISTS (
-		                  SELECT 1 FROM project_asset_postings AS posting
-		                   WHERE posting.chain_effect_id = outside.effect_id))`,
-		owned, paths.Branch("transaction.blockchain_id = ?")),
-		arguments...).Row().Scan(&unposted); err != nil {
+		                  SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = outside.effect_id))`,
+		owned, outside),
+		blockchainID, assetID, t.Treasury, position, assetID, position).Row().Scan(&unposted); err != nil {
 		return "", fmt.Errorf("check the treasury's unposted movements: %w", err)
 	}
 	if unposted {
@@ -307,9 +321,9 @@ type pendingReading struct {
 	Balance      string    `gorm:"column:treasury_balance"`
 }
 
-// The confirmation worker's idle tail: Bitcoin's reading from its recorded effects, then every reading not
-// evaluated in the last half minute. An evaluation lands only on the reading it read. reorgDepth is the deepest
-// reorg the network's scanner follows.
+// Each network's custody task: Bitcoin's reading from its recorded effects, then every reading not evaluated in the
+// last half minute. An evaluation lands only on the reading it read. reorgDepth is the deepest reorg the network's
+// scanner follows.
 func EvaluateDue(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, paths Paths, reorgDepth uint64) error {
 	if err := recordBitcoinCustody(ctx, db, blockchainID, reorgDepth); err != nil {
 		return err

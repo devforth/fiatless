@@ -1143,13 +1143,16 @@ func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
 			mustExec(t, f.db, `ANALYZE`)
 			f.requireIdle(t)
 
-			for name, claimed := range map[string]claim{
-				"late link": lateLinkClaim(f.blockchainID), "late treasury": lateTreasuryClaim(f.blockchainID),
-			} {
+			// Every move queued again, as a burst of changes would: one chunk reads them all.
+			mustExec(t, f.db, `
+				INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id)
+				SELECT id, blockchain_id FROM chain_transactions WHERE blockchain_id = ?`, f.blockchainID)
+			{
+				name := "late work"
 				var plan string
 				if err := f.db.Transaction(func(tx *gorm.DB) error {
-					return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+claimed.sql, append(claimed.args, skipArray(nil))...).
-						Scan(&plan).Error
+					return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL,
+						f.blockchainID, skipArray(nil), rows, f.blockchainID).Scan(&plan).Error
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -1183,8 +1186,8 @@ func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
 	}
 }
 
-// Every EVM network, and every other one before its catch-up, runs the claim each idle cycle: it must not
-// read the treasury's history there at all, whichever plan the statistics of the day produce.
+// Every EVM network, and every other one before its catch-up, has no open gate: its late work never runs the
+// treasury branch (the only reader of wallet_meta there), whichever plan the statistics of the day produce.
 func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 	f := seedTreasuryNetwork(t, tronTreasury)
 	for position := int64(1); position <= 3; position++ {
@@ -1193,7 +1196,6 @@ func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 		}})
 	}
 	f.completeHistory(t, 1, f.assetID)
-	claimed := lateTreasuryClaim(f.blockchainID)
 	// Hash joins build the treasury's side before asking about gates; the planner's default here does not.
 	for _, planner := range []string{"SET LOCAL enable_nestloop = on", "SET LOCAL enable_nestloop = off"} {
 		var plan string
@@ -1201,8 +1203,8 @@ func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 			if err := tx.Exec(planner).Error; err != nil {
 				return err
 			}
-			return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+claimed.sql, append(claimed.args, skipArray(nil))...).
-				Scan(&plan).Error
+			return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL,
+				f.blockchainID, skipArray(nil), 64, f.blockchainID).Scan(&plan).Error
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1212,10 +1214,11 @@ func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 		if err := json.Unmarshal([]byte(plan), &explained); err != nil || len(explained) != 1 {
 			t.Fatalf("decode EXPLAIN output: %v\n%s", err, plan)
 		}
-		read := 0.0
+		read, branch := 0.0, false
 		var walk func(node map[string]any)
 		walk = func(node map[string]any) {
-			if node["Relation Name"] == "chain_effects" {
+			if node["Relation Name"] == "wallet_meta" {
+				branch = true
 				read += node["Actual Loops"].(float64)
 			}
 			children, _ := node["Plans"].([]any)
@@ -1226,9 +1229,11 @@ func TestTheTreasuryClaimReadsNothingOnANetworkWithNoOpenGate(t *testing.T) {
 			}
 		}
 		walk(explained[0].Plan)
+		if !branch {
+			t.Fatalf("%s: the plan reads no wallet_meta, so the treasury branch is not in it\n%s", planner, plan)
+		}
 		if read != 0 {
-			t.Fatalf("%s: the claim scanned chain_effects %.0f times with no gate open, want never\n%s",
-				planner, read, plan)
+			t.Fatalf("%s: the treasury branch ran %.0f times with no gate open, want never\n%s", planner, read, plan)
 		}
 	}
 }

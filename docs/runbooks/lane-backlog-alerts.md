@@ -590,6 +590,36 @@ skipped would never exist and their spends never apply. If none of this applies
 and the error persists, keep the positions from the error for the engineers: no
 setting raises the run's time or lowers its bound.
 
+### A custody evaluation run cut by its deadline
+
+`canonical-<family>-custody-evaluation-<network>` fails and its
+`task_health.last_error` ends `context deadline exceeded`. This lane compares
+each treasury reading of the network with what the ledger counts at the
+reading's block, for Home's treasury figures. It runs every 30 s with 30 s for
+the run, apart from the confirmation lane, so a slow evaluation never cuts a
+confirmation run. It is optional: it never takes a replica out of `/readyz`,
+and its failures still reach `task_health` and **LaneFailingEveryCycle**.
+
+While its runs are cut, Home shows the asset's treasury as still being
+evaluated. No money waits on it: confirmations, payouts and sweeps never read
+it, and **Count** on Home evaluates its reading itself before it credits
+anything. What grows with history here is the ledger's sum of the treasury's
+postings (on Bitcoin also the sum of the treasury's recorded effects); on a
+loaded test database, 306,000 posted effects evaluated in 3 to 7 s. A run that
+runs out is waiting for the database:
+
+1. Look for a transaction holding rows the run needs (the query in the section
+   above) and end the one that should not be there.
+2. Statistics that predate most of the history slow the sums: run
+   `ANALYZE project_asset_postings, chain_effects, chain_events;` (autovacuum
+   normally keeps them).
+3. Otherwise the database is overloaded; relieve it. The lane passes again at
+   its next run that fits.
+
+If it still runs out, the treasury's history has outgrown the run: count the
+treasury with **Count** on Home, which needs nothing from this lane, and keep
+the error for the engineers. No setting raises the run's time.
+
 ### LaneRunWedged
 
 A cycle has been open far past its own timeout. Either the process that claimed

@@ -292,6 +292,7 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 				return err
 			},
 		},
+		confirmationworker.CustodyTask(prefix+"custody-evaluation-"+networkID.String(), b.processor, networkID),
 	}
 }
 

@@ -180,9 +180,10 @@ below, leaves that chain out and names it in `/readyz`; the other chains still
 schedule. A task-provider panic, an invalid name, function, timeout or cycle,
 or a duplicate name across the whole plan still stops the process before the
 first task is registered. The EVM plan is one `canonical-evm-live-`,
-`canonical-evm-confirmation-`, `canonical-evm-watchdog-` and
-`canonical-evm-treasury-custody-` task per admitted network, each suffixed with
-its blockchain UUID, plus one global `canonical-evm-history-backfill`. Enabling
+`canonical-evm-confirmation-`, `canonical-evm-watchdog-`,
+`canonical-evm-custody-evaluation-` and `canonical-evm-treasury-custody-` task
+per admitted network, each suffixed with its blockchain UUID, plus one global
+`canonical-evm-history-backfill`. Enabling
 outbound adds the four global `canonical-evm-withdrawal-broadcast`,
 `-settlement`, `-recovery` and `-reconciliation` tasks, and a composed sweep
 lane adds its own `canonical-evm-sweep-*` tasks. An application with no
@@ -1134,6 +1135,23 @@ a test whose statistics predated the payment, re-confirming 4000 transfers to
 2000 customers after a reorg took 30-35 s, every run cut; after `ANALYZE;` it
 took 8 s, inside the lease. Autovacuum takes statistics within minutes; running
 `ANALYZE;` yourself lets the next run fit.
+
+With nothing to confirm, the lane reads its late work: what a write after
+confirmation gave a transaction to post (a sweep link, a naming, a late event,
+a treasury gate, a posting at another address of ours). Each such write queues
+its transaction in `late_work_transactions`, and the lane reads only that
+queue, oldest first, in chunks sized to take about half a second; the network's
+history is never read. A chunk read for longer than 2 s is halved and read
+again in the same run, down to one transaction; a chunk started inside the run
+finishes under the same 15 s lease, and the rest waits for the next run. Only a
+single transaction whose read outlasts the lease names `read the late work
+queue` in `last_error`: the same database waits as above.
+On a lane that is caught up the queue empties within a few runs; rows older
+than that mean the reads do not fit:
+
+```sql
+SELECT blockchain_id, count(*), min(queued_at) FROM late_work_transactions GROUP BY blockchain_id;
+```
 
 ## 6. Dry-run on a disposable database and testnet
 
