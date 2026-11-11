@@ -224,6 +224,20 @@ it can still spend. The reference composition runs one `api`, which step 5
 stops before it starts the new one; a rolling update of several replicas
 overlaps them.
 
+Migration 123 (`123_the_late_work_queue_checks_its_transaction_by_key`)
+replaces the late work queue's foreign key, and dropping a foreign key locks
+the table it references too. The job takes `chain_transactions` and
+`late_work_transactions` exclusively, both at once or neither, retrying for up
+to 30 seconds while the running `api` uses them, and holds them until it
+commits, under half a second with 100,000 transactions queued: scanners,
+confirmations and the console wait that long. A job that
+found them in use for the whole 30 seconds says so (SQLSTATE 55P03) and applied
+nothing: it runs in one transaction. Only the stream is wrong, `123` and dirty:
+stop the `api` (`docker compose --env-file /path/to/operator.env -f
+compose.yml stop api`), set the stream back to `122` as
+[A refused rollback](#a-refused-rollback) shows (`force 122`), run step 4
+again, then step 5.
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check
@@ -455,7 +469,9 @@ the dirty flag to "unblock" the deploy: it exists because the database is in a
 state no version describes. Read the job output, decide whether the partial
 change is safe, repair forward with a new migration, and keep the applications
 on their previous digests until it is resolved. A down its guard refused is
-the exception ([A refused rollback](#a-refused-rollback)).
+the exception ([A refused rollback](#a-refused-rollback)), and so is migration
+123 refusing because its tables stayed in use (SQLSTATE 55P03, see
+[Deploy](#deploy)): both applied nothing.
 
 ## Verifying the contract
 

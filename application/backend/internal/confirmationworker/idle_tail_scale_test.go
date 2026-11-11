@@ -108,32 +108,40 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 		t.Helper()
 		mustExec(t, f.db, `INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id)
 			SELECT id, blockchain_id FROM chain_transactions WHERE id IN ? ON CONFLICT DO NOTHING`, small)
-		var plan []byte
+		// The chunk's lock, then its read of what it locked.
+		var plans [2][]byte
 		if err := runtimeDB.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
 				return err
 			}
-			return tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkSQL, f.blockchainID, skipArray(nil),
-				len(small), f.blockchainID).Row().Scan(&plan)
+			if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkLockSQL, f.blockchainID,
+				skipArray(nil), len(small)).Row().Scan(&plans[0]); err != nil {
+				return err
+			}
+			return tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkSQL, f.blockchainID,
+				lockedLateWork(t, tx, f.blockchainID, len(small)), f.blockchainID).Row().Scan(&plans[1])
 		}); err != nil {
 			t.Fatalf("%s: read the small payments' late work: %v", phase, err)
 		}
-		var explained []struct {
-			Plan struct {
-				Hit  int64 `json:"Shared Hit Blocks"`
-				Read int64 `json:"Shared Read Blocks"`
-			} `json:"Plan"`
-		}
-		if err := json.Unmarshal(plan, &explained); err != nil || len(explained) != 1 {
-			t.Fatalf("%s: decode the plan: %v", phase, err)
+		var buffers int64
+		for _, plan := range plans {
+			var explained []struct {
+				Plan struct {
+					Hit  int64 `json:"Shared Hit Blocks"`
+					Read int64 `json:"Shared Read Blocks"`
+				} `json:"Plan"`
+			}
+			if err := json.Unmarshal(plan, &explained); err != nil || len(explained) != 1 {
+				t.Fatalf("%s: decode the plan: %v", phase, err)
+			}
+			buffers += explained[0].Plan.Hit + explained[0].Plan.Read
 		}
 		const most = 5000
-		if buffers := explained[0].Plan.Hit + explained[0].Plan.Read; buffers > most {
-			t.Fatalf("%s: a chunk of the two small payments read %d buffers, want at most %d whatever the history\n%s",
-				phase, buffers, most, plan)
+		if buffers > most {
+			t.Fatalf("%s: a chunk of the two small payments read %d buffers, want at most %d whatever the history\n%s\n%s",
+				phase, buffers, most, plans[0], plans[1])
 		}
-		t.Logf("%s: a chunk of the two small payments read %d buffers", phase,
-			explained[0].Plan.Hit+explained[0].Plan.Read)
+		t.Logf("%s: a chunk of the two small payments read %d buffers", phase, buffers)
 		// The reads materialisation shares with it (the owned arms, the branch and its incidents; rolled back) read
 		// only the small payments' own rows too.
 		var fetched int64

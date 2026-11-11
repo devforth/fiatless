@@ -123,14 +123,21 @@ func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) 
 	const chunk = 64
 	var plan string
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL,
-			fixture.blockchainID, skipArray(nil), chunk, fixture.blockchainID).Scan(&plan).Error
+		return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, fixture.blockchainID,
+			lockedLateWork(t, tx, fixture.blockchainID, chunk), fixture.blockchainID).Scan(&plan).Error
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if loops := maxAppendLoops(t, plan); loops != chunk {
+	loops, scans := maxAppendLoops(t, plan)
+	if loops != chunk {
 		t.Fatalf("the ownership union executed %d times in a chunk of %d over %d queued confirmed rows, "+
 			"want once per transaction read\n%s", loops, chunk, rows, plan)
+	}
+	// The shared owned-effects text's fence: inlined, its read was free to start from every deposit wallet.
+	if scans["event"] != chunk || scans["effect"] != chunk {
+		t.Fatalf("the owned arms scanned their event CTE %d and effect CTE %d times in a chunk of %d, want each "+
+			"transaction's events, then their effects, materialised once per transaction read\n%s",
+			scans["event"], scans["effect"], chunk, plan)
 	}
 }
 
@@ -274,7 +281,8 @@ func TestAFailureBeforeAnyClaimStopsTheDrain(t *testing.T) {
 	}
 }
 
-func maxAppendLoops(t *testing.T, plan string) int {
+// The most times an Append ran, and the most times each CTE was scanned.
+func maxAppendLoops(t *testing.T, plan string) (int, map[string]int) {
 	t.Helper()
 	var explained []struct {
 		Plan map[string]any `json:"Plan"`
@@ -282,14 +290,16 @@ func maxAppendLoops(t *testing.T, plan string) int {
 	if err := json.Unmarshal([]byte(plan), &explained); err != nil || len(explained) != 1 {
 		t.Fatalf("decode EXPLAIN output: %v\n%s", err, plan)
 	}
-	loops, seen := 0, false
+	loops, seen, scans := 0, false, map[string]int{}
 	var walk func(node map[string]any)
 	walk = func(node map[string]any) {
+		actual, _ := node["Actual Loops"].(float64)
 		if node["Node Type"] == "Append" {
 			seen = true
-			if actual, _ := node["Actual Loops"].(float64); int(actual) > loops {
-				loops = int(actual)
-			}
+			loops = max(loops, int(actual))
+		}
+		if name, ok := node["CTE Name"].(string); ok && node["Node Type"] == "CTE Scan" {
+			scans[name] = max(scans[name], int(actual))
 		}
 		children, _ := node["Plans"].([]any)
 		for _, child := range children {
@@ -302,7 +312,7 @@ func maxAppendLoops(t *testing.T, plan string) int {
 	if !seen {
 		t.Fatalf("the plan has no Append node, so the ownership union is not in it\n%s", plan)
 	}
-	return loops
+	return loops, scans
 }
 
 func seedConfirmedHistory(t *testing.T, fixture lateLinkFixture, rows int) {

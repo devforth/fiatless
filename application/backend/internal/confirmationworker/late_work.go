@@ -47,24 +47,36 @@ type lateWorkRow struct {
 	Hold     bool      `gorm:"column:hold"`
 }
 
-// Each queued transaction's late work, by the claims' own predicates: an owned effect nobody posted (the owned arms
+// A queued row and its transaction, looked up by key alone: joined on the network too, statistics from a young network
+// planned a scan of the network's transactions per queued row.
+const lateWorkByKeySQL = `
+	  FROM late_work_transactions AS work
+	 CROSS JOIN LATERAL (
+	     SELECT late.blockchain_id, late.state FROM chain_transactions AS late
+	      WHERE late.id = work.chain_transaction_id OFFSET 0) AS late
+	 WHERE late.blockchain_id = work.blockchain_id AND late.state IN ('confirmed', 'reverted')`
+
+// The chunk, locked before any of its late work is read. A writer's queueing only locks a row it finds, so a read in
+// this statement, whose snapshot predates its locks, would drop a change committed before its row was locked.
+const lateWorkLockSQL = `
+	SELECT work.chain_transaction_id AS id` + lateWorkByKeySQL + `
+	   AND work.blockchain_id = ? AND NOT (work.chain_transaction_id = ANY (?::uuid[]))
+	   AND (NOT work.held OR NOT (SELECT public.recovery_hold_open()))
+	 ORDER BY work.queued_at, work.chain_transaction_id
+	 LIMIT ?
+	   FOR UPDATE OF work SKIP LOCKED`
+
+// Each locked transaction's late work, by the claims' own predicates: an owned effect nobody posted (the owned arms
 // materialisation shares), an observed event at its inclusion block, an outside treasury movement nobody posted (the
 // branch materialisation shares). The first two read each transaction alone, stopping at the first hit; the branch
 // reads the chunk at once, transaction first, so an address's tracking is looked up once, not once per transaction.
 // The branch's posting check is a probe by key: OFFSET 0 keeps it one where fresh statistics hashed every posting.
 // The treasury's is read whatever a recovery says, so held work stays queued; hold says whether one is open now.
+// A transaction no longer confirmed or reverted is not read, so it stays queued.
 var lateWorkSQL = fmt.Sprintf(`
 	WITH picked AS MATERIALIZED (
-	    SELECT work.chain_transaction_id AS id, work.queued_at, late.state = 'confirmed' AS confirmed
-	      FROM late_work_transactions AS work
-	      JOIN chain_transactions AS late
-	        ON late.id = work.chain_transaction_id AND late.blockchain_id = work.blockchain_id
-	     WHERE work.blockchain_id = ? AND late.state IN ('confirmed', 'reverted')
-	       AND NOT (work.chain_transaction_id = ANY (?::uuid[]))
-	       AND (NOT work.held OR NOT (SELECT public.recovery_hold_open()))
-	     ORDER BY work.queued_at, work.chain_transaction_id
-	     LIMIT ?
-	       FOR UPDATE OF work SKIP LOCKED),
+	    SELECT work.chain_transaction_id AS id, work.queued_at, late.state = 'confirmed' AS confirmed%[3]s
+	       AND work.blockchain_id = ? AND work.chain_transaction_id = ANY (?::uuid[])),
 	outside AS MATERIALIZED (
 	    -- Gated above the branch: with no gate open, no plan reads any of it.
 	    SELECT DISTINCT outside.chain_transaction_id AS id FROM (%[2]s) AS outside
@@ -93,7 +105,8 @@ var lateWorkSQL = fmt.Sprintf(`
 	// An array, not IN: an index lookup per transaction, never a join against the chunk.
 	treasuryEffectsOfTransactions(`transaction.id = ANY (ARRAY(SELECT picked.id FROM picked WHERE picked.confirmed))`,
 		treasuryGateOpen+`
-	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`))
+	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`),
+	lateWorkByKeySQL)
 
 // Claims the oldest queued transaction with late work, dropping those before it with none and setting aside treasury
 // work a recovery holds. ErrNoTransaction once nothing queued is claimable; errLateWorkDeferred with the run nearly
@@ -156,9 +169,13 @@ func (p *Processor) lateWorkChunk(
 		}
 		defer cancel()
 		started := time.Now()
+		var chunk []uuid.UUID
 		var rows []lateWorkRow
-		if err := tx.WithContext(read).Raw(lateWorkSQL, blockchainID, skipArray(*passed), size, blockchainID).
-			Scan(&rows).Error; err != nil {
+		err = tx.WithContext(read).Raw(lateWorkLockSQL, blockchainID, skipArray(*passed), size).Scan(&chunk).Error
+		if err == nil && len(chunk) > 0 {
+			err = tx.WithContext(read).Raw(lateWorkSQL, blockchainID, skipArray(chunk), blockchainID).Scan(&rows).Error
+		}
+		if err != nil {
 			// Never a failure, or a chunk too big for the lease would fail every run at the same size.
 			if read.Err() != nil && write.Err() == nil {
 				p.lateChunk.Store(max(size/2, 1))
@@ -166,8 +183,8 @@ func (p *Processor) lateWorkChunk(
 			}
 			return fmt.Errorf("read the late work queue: %w", err)
 		}
-		p.adaptLateChunk(size, len(rows), time.Since(started))
-		picked = len(rows)
+		p.adaptLateChunk(size, len(chunk), time.Since(started))
+		picked = len(chunk)
 		var done, held, work []uuid.UUID
 		for _, row := range rows {
 			switch {
@@ -251,7 +268,8 @@ func (p *Processor) queueTrackedAddresses(ctx context.Context, blockchainID uuid
 		generations = append(generations, row.Generation.String())
 	}
 	assetArray, addressArray := "{"+strings.Join(assets, ",")+"}", textArray(addresses)
-	// Committed before the drop: a posting holds its address row while it waits for a queued transaction's.
+	// Committed before the drop: a posting holds its address row while it waits for a queued transaction's. Each debit's
+	// event and transaction by key alone, as the idle tail reads its own.
 	if err := db.Exec(`
 		INSERT INTO late_work_transactions AS work (chain_transaction_id, blockchain_id)
 		SELECT DISTINCT event.chain_transaction_id, event.blockchain_id
@@ -262,11 +280,14 @@ func (p *Processor) queueTrackedAddresses(ctx context.Context, blockchainID uuid
 		      WHERE debit.chain_asset_id = tracked.chain_asset_id AND debit.address = tracked.address
 		        AND debit.blockchain_id = ? AND debit.wallet_id IS NULL AND debit.amount < 0
 		     OFFSET 0) AS debit
-		  JOIN chain_events AS event ON event.id = debit.event_id AND event.blockchain_id = ?
-		  JOIN chain_transactions AS moved
-		    ON moved.id = event.chain_transaction_id AND moved.blockchain_id = event.blockchain_id
-		   AND moved.state = 'confirmed'
-		 WHERE NOT EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = debit.id)
+		 CROSS JOIN LATERAL (
+		     SELECT event.chain_transaction_id, event.blockchain_id FROM chain_events AS event
+		      WHERE event.id = debit.event_id OFFSET 0) AS event
+		 CROSS JOIN LATERAL (
+		     SELECT moved.blockchain_id, moved.state FROM chain_transactions AS moved
+		      WHERE moved.id = event.chain_transaction_id OFFSET 0) AS moved
+		 WHERE event.blockchain_id = ? AND moved.blockchain_id = event.blockchain_id AND moved.state = 'confirmed'
+		   AND NOT EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = debit.id)
 		 ORDER BY 1
 		ON CONFLICT (chain_transaction_id) DO UPDATE SET held = false WHERE work.held`,
 		assetArray, addressArray, blockchainID, blockchainID).Error; err != nil {

@@ -248,6 +248,16 @@ func effectPosted(t *testing.T, db *gorm.DB, effect uuid.UUID) bool {
 	return posted
 }
 
+// Locks a chunk of size as lateWorkChunk does, returning lateWorkSQL's argument for it.
+func lockedLateWork(t *testing.T, tx *gorm.DB, blockchainID uuid.UUID, size int) string {
+	t.Helper()
+	var chunk []uuid.UUID
+	if err := tx.Raw(lateWorkLockSQL, blockchainID, skipArray(nil), size).Scan(&chunk).Error; err != nil {
+		t.Fatalf("lock a late work chunk: %v", err)
+	}
+	return skipArray(chunk)
+}
+
 func lateWorkQueued(t *testing.T, db *gorm.DB, transaction uuid.UUID) bool {
 	t.Helper()
 	var queued bool
@@ -259,18 +269,56 @@ func lateWorkQueued(t *testing.T, db *gorm.DB, transaction uuid.UUID) bool {
 }
 
 // The queue's own protocol: the idle tail drops a row only while it holds it, so a writer that queues the same
-// transaction meanwhile waits, then queues it again. A writer that skipped a held row would lose its change. Both
-// queueing functions: a naming's, and the one events, visibility and links share.
+// transaction meanwhile waits, then queues it again. A writer that skipped a held row (ON CONFLICT DO NOTHING does)
+// would lose its change. Every queueing: a naming's, the one events, visibility and links share, a gate's and the
+// tracked-address pass's.
 func TestAChangeQueuedWhileTheIdleTailDropsTheRowQueuesItAgain(t *testing.T) {
-	for _, writer := range []struct{ name, statement string }{
-		{"a naming", `UPDATE chain_effects SET wallet_id = wallet_id WHERE id = ?`},
-		{"a visibility row", `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+	statement := func(query string) func(*testing.T, lateLinkFixture) func() error {
+		return func(_ *testing.T, f lateLinkFixture) func() error {
+			return func() error { return f.db.Exec(query, f.ownedEffectID).Error }
+		}
+	}
+	for _, writer := range []struct {
+		name string
+		// Sets the change up; the write it returns queues the transaction.
+		write func(*testing.T, lateLinkFixture) func() error
+	}{
+		{"a naming", statement(`UPDATE chain_effects SET wallet_id = wallet_id WHERE id = ?`)},
+		{"a visibility row", statement(`
+			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 			SELECT id, blockchain_id, 'deposit' FROM chain_transactions
 			 WHERE id = (SELECT event.chain_transaction_id FROM chain_effects effect
-			               JOIN chain_events event ON event.id = effect.event_id WHERE effect.id = ?)`},
+			               JOIN chain_events event ON event.id = effect.event_id WHERE effect.id = ?)`)},
+		{"a gate", func(t *testing.T, f lateLinkFixture) func() error {
+			f.sweepTreasuryCredit(t)
+			return func() error {
+				return f.db.Exec(`INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)
+					VALUES (?, ?, 1)`, f.blockchainID, f.assetID).Error
+			}
+		}},
+		{"the tracked-address pass", func(t *testing.T, f lateLinkFixture) func() error {
+			// A debit nobody posted at an address whose tracking changed.
+			mustExec(t, f.db, `
+				INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
+					wallet_id, address, amount, raw_amount, kind)
+				SELECT gen_random_uuid(), blockchain_id, event_id, 'tracked:debit', 3, ?, NULL, 'tracked-mover',
+				       -0.000001, '-1', 'balance_delta'
+				  FROM chain_effects WHERE id = ?`, f.assetID, f.ownedEffectID)
+			mustExec(t, f.db, `INSERT INTO late_work_addresses (blockchain_id, chain_asset_id, address)
+				VALUES (?, ?, 'tracked-mover')`, f.blockchainID, f.assetID)
+			processor, err := NewProcessor(f.db, "late-work-tracked")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return func() error {
+				_, err := processor.queueTrackedAddresses(context.Background(), f.blockchainID)
+				return err
+			}
+		}},
 	} {
 		t.Run(writer.name, func(t *testing.T) {
 			f := seedConfirmedTransactionWithoutVisibility(t)
+			write := writer.write(t, f)
 			if !lateWorkQueued(t, f.db, f.transactionID) {
 				t.Fatal("the seeded transaction is not queued")
 			}
@@ -291,7 +339,7 @@ func TestAChangeQueuedWhileTheIdleTailDropsTheRowQueuesItAgain(t *testing.T) {
 			}()
 			<-picked
 			written := make(chan error, 1)
-			go func() { written <- f.db.Exec(writer.statement, f.ownedEffectID).Error }()
+			go func() { written <- write() }()
 			select {
 			case err := <-written:
 				close(release)
