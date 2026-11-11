@@ -53,9 +53,14 @@ SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
 // idx_wallets_lower_address. The transaction's events by key, each one's effects by key alone (OFFSET 0: the asset
 // filtered outside, or stale statistics read the asset's whole history per payment), and a wallet only per spender.
 func SentByOwnWallet(transaction, asset string) string {
+	return SentByOwnWalletAmong(transaction, asset, "chain_events")
+}
+
+// SentByOwnWallet over events, a CTE of the transaction's events: an EXISTS on stale statistics scanned the table.
+func SentByOwnWalletAmong(transaction, asset, events string) string {
 	return `(` + ownWallet(transaction, transaction+`.sender_address`) + `
 		OR (` + transaction + `.sender_address IS NULL AND EXISTS (
-			SELECT 1 FROM chain_events AS spent_event
+			SELECT 1 FROM ` + events + ` AS spent_event
 			 CROSS JOIN LATERAL (
 			       SELECT spent.address, spent.amount, spent.blockchain_id FROM chain_effects AS spent
 			        WHERE spent.event_id = spent_event.id
@@ -65,7 +70,7 @@ func SentByOwnWallet(transaction, asset string) string {
 			   AND ` + ownWallet(transaction, `spent.address`) + `))
 		OR EXISTS (
 			SELECT 1 FROM (
-			       SELECT spent.address FROM chain_events AS spent_event
+			       SELECT spent.address FROM ` + events + ` AS spent_event
 			        CROSS JOIN LATERAL (
 			              SELECT spent.address, spent.amount, spent.blockchain_id, spent.chain_asset_id
 			                FROM chain_effects AS spent

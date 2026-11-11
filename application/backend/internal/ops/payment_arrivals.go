@@ -467,14 +467,14 @@ const paymentCandidatesSQL = `
 // asset.
 var heldArrivalsSQL = `
 	WITH holder AS MATERIALIZED (
-	    SELECT ` + depositrecon.ArrivalHolder + `
+	    SELECT NULL::uuid AS incident_id, ` + depositrecon.ArrivalHolder + `
 	     WHERE deposit.id = ANY (?::uuid[]) AND deposit.status = 'active'
 	), ` + depositrecon.ArrivalsAtHolders(" AND effect.chain_asset_id = ?") + `
-	SELECT arrival.deposit_wallet_id, arrival.chain_transaction_id, arrival.chain_effect_id, arrival.amount,
+	SELECT unsent.deposit_wallet_id, unsent.chain_transaction_id, unsent.chain_effect_id, unsent.amount,
 	       EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
-	                WHERE dismissal.chain_effect_id = arrival.chain_effect_id) AS dismissed
-	  FROM arrival JOIN unrequested USING (chain_asset_id, chain_transaction_id)
-	 ORDER BY arrival.deposit_wallet_id, arrival.chain_effect_id`
+	                WHERE dismissal.chain_effect_id = unsent.chain_effect_id) AS dismissed
+	  FROM unsent
+	 ORDER BY unsent.deposit_wallet_id, unsent.chain_effect_id`
 
 // resolve-arrival's refusal of an asset whose deposits are off, when any of the addresses did not request it.
 func refuseUndepositable(tx *gorm.DB, seen PaymentArrivals, targets map[uuid.UUID]paymentTarget) error {

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,6 +39,37 @@ var ErrWriteInterrupted = errors.New("confirmation write outlasted its lease")
 // seconds, not inside a 4 s EVM run.
 const defaultWriteLease = 15 * time.Second
 
+// A cut write waits behind younger work for 1, 2, 4, 8, then 16 minutes, or until nothing younger is claimable.
+const (
+	firstDeferral = time.Minute
+	lastDeferral  = 16 * time.Minute
+)
+
+type deferral struct {
+	until time.Time
+	wait  time.Duration
+}
+
+// The pending transaction a network's cursor claim took last, and the checkpoint reading it took it at.
+type claimCursor struct {
+	createdAt time.Time
+	id        uuid.UUID
+	at        claimReading
+}
+
+// A cursor claim's inputs (pendingClaim's arguments).
+type claimReading struct {
+	position int64
+	stale    bool
+	lag      *int64
+	observed time.Time
+}
+
+func (r claimReading) same(other claimReading) bool {
+	return r.position == other.position && r.stale == other.stale && r.observed.Equal(other.observed) &&
+		(r.lag == nil) == (other.lag == nil) && (r.lag == nil || *r.lag == *other.lag)
+}
+
 type Processor struct {
 	db       *gorm.DB
 	workerID string
@@ -46,6 +78,9 @@ type Processor struct {
 	writeLease time.Duration
 	// Queued transactions read per late work chunk (late_work.go).
 	lateChunk atomic.Int64
+	mu        sync.Mutex
+	deferred  map[uuid.UUID]deferral
+	cursors   map[uuid.UUID]claimCursor
 }
 
 // Zero leaves a Bitcoin custody reading to the confirmation policy's count alone.
@@ -61,12 +96,79 @@ func NewProcessor(db *gorm.DB, workerID string) (*Processor, error) {
 	return processor, nil
 }
 
+// The transactions to pass over now; one whose deferral ended a long while ago is forgotten.
+func (p *Processor) passedOver(now time.Time) []uuid.UUID {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var ids []uuid.UUID
+	for id, deferred := range p.deferred {
+		if now.Before(deferred.until) {
+			ids = append(ids, id)
+		} else if now.Sub(deferred.until) > lastDeferral {
+			delete(p.deferred, id)
+		}
+	}
+	return ids
+}
+
+// Passes the transaction over for twice its last wait, from firstDeferral to lastDeferral; returns until when.
+func (p *Processor) deferWrite(id uuid.UUID, now time.Time) time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deferred == nil {
+		p.deferred = map[uuid.UUID]deferral{}
+	}
+	deferred := p.deferred[id]
+	deferred.wait = min(max(2*deferred.wait, firstDeferral), lastDeferral)
+	deferred.until = now.Add(deferred.wait)
+	p.deferred[id] = deferred
+	return deferred.until
+}
+
+// The network's cursor at this reading; none at another, so claims start from the oldest again.
+func (p *Processor) cursor(blockchainID uuid.UUID, at claimReading) *claimCursor {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if cursor, ok := p.cursors[blockchainID]; ok && cursor.at.same(at) {
+		return &cursor
+	}
+	return nil
+}
+
+// The next cursor claim continues after a pending transaction claimed now, and starts from the oldest once none is.
+func (p *Processor) moveCursor(blockchainID uuid.UUID, at claimReading, transaction models.ChainTransaction, err error) {
+	pending := err == nil && (transaction.State == models.ChainTransactionStateDetected ||
+		transaction.State == models.ChainTransactionStateConfirming)
+	if err != nil && !errors.Is(err, ErrNoTransaction) {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !pending {
+		delete(p.cursors, blockchainID)
+		return
+	}
+	if p.cursors == nil {
+		p.cursors = map[uuid.UUID]claimCursor{}
+	}
+	p.cursors[blockchainID] = claimCursor{createdAt: transaction.CreatedAt, id: transaction.ID, at: at}
+}
+
 // The late claims run only when cursor work finds nothing; they read the queue of what changed (late_work.go).
 // Claims end with the run (ctx); a claimed transaction's write runs on write, which outlasts it by the write lease.
 func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip ...uuid.UUID) error {
 	if p == nil || p.db == nil || blockchainID == uuid.Nil || strings.TrimSpace(checkpointStream) == "" {
 		return errors.New("invalid confirmation processing request")
 	}
+	passed := p.passedOver(time.Now())
+	err := p.processNext(ctx, blockchainID, checkpointStream, slices.Concat(skip, passed))
+	if len(passed) > 0 && errors.Is(err, ErrNoTransaction) {
+		return p.processNext(ctx, blockchainID, checkpointStream, skip)
+	}
+	return err
+}
+
+func (p *Processor) processNext(ctx context.Context, blockchainID uuid.UUID, checkpointStream string, skip []uuid.UUID) error {
 	write, cancelWrite := p.writeContext(ctx)
 	defer cancelWrite()
 	var claimed uuid.UUID
@@ -80,7 +182,10 @@ func (p *Processor) ProcessNext(ctx context.Context, blockchainID uuid.UUID, che
 		if err != nil {
 			return err
 		}
-		transaction, err := claimTransaction(run, skip, cursorClaims(blockchainID, checkpoint, continuousPosition)...)
+		at := readingOf(checkpoint, continuousPosition)
+		transaction, err := claimTransaction(run, skip,
+			cursorClaims(blockchainID, checkpoint, continuousPosition, p.cursor(blockchainID, at))...)
+		p.moveCursor(blockchainID, at, transaction, err)
 		if err != nil {
 			return err
 		}
@@ -207,13 +312,21 @@ func promoteLateEvents(tx *gorm.DB, transaction *models.ChainTransaction, now ti
 
 // Once a transaction is claimed, any failure is its own, a refusal at COMMIT included, so the drain parks it.
 func (p *Processor) decisionError(claimed uuid.UUID, write context.Context, err error) error {
-	if err == nil || claimed == uuid.Nil {
+	if claimed == uuid.Nil {
 		return err
 	}
+	if err == nil {
+		p.mu.Lock()
+		delete(p.deferred, claimed)
+		p.mu.Unlock()
+		return nil
+	}
 	if errors.Is(write.Err(), context.DeadlineExceeded) {
+		until := p.deferWrite(claimed, time.Now())
 		err = fmt.Errorf("%w: it was claimed, but its write did not finish inside the run and the %s lease after it "+
-			"(database load or lock waits, not the node); the next run writes it again: %w",
-			ErrWriteInterrupted, p.writeLease, err)
+			"(database load or lock waits, not the node); younger transactions confirm first, and it is written "+
+			"again once none waits, at the latest from %s UTC: %w", ErrWriteInterrupted, p.writeLease,
+			until.UTC().Format(time.TimeOnly), err)
 	}
 	return &TransactionError{TransactionID: claimed, Err: err}
 }
@@ -258,19 +371,35 @@ const claimSelect = `
 	 LIMIT 1
 	 FOR UPDATE SKIP LOCKED`
 
-func cursorClaims(blockchainID uuid.UUID, checkpoint checkpointSnapshot, continuousPosition int64) []claim {
-	return []claim{
-		{
-			sql: fmt.Sprintf(claimSelect, `
+const pendingClaim = `
 				state IN ('detected', 'confirming') AND (
 					processed_position IS DISTINCT FROM ? OR
 					scanner_stale IS DISTINCT FROM ? OR
 					scanner_lag IS DISTINCT FROM ? OR
 					confirmation_calculated_at < ?
-				)`),
-			args: []any{blockchainID, continuousPosition, checkpoint.ScannerStale, checkpoint.ScannerLag, checkpoint.NodeHeadsObservedAt},
-		},
-		{
+				)`
+
+func readingOf(checkpoint checkpointSnapshot, continuousPosition int64) claimReading {
+	return claimReading{position: continuousPosition, stale: checkpoint.ScannerStale, lag: checkpoint.ScannerLag,
+		observed: checkpoint.NodeHeadsObservedAt}
+}
+
+// Pending ones after the last claimed at this reading, then the oldest: an open snapshot keeps dead rows before it.
+func cursorClaims(
+	blockchainID uuid.UUID, checkpoint checkpointSnapshot, continuousPosition int64, after *claimCursor,
+) []claim {
+	pending := []any{blockchainID, continuousPosition, checkpoint.ScannerStale, checkpoint.ScannerLag,
+		checkpoint.NodeHeadsObservedAt}
+	var claims []claim
+	if after != nil {
+		claims = append(claims, claim{
+			sql:  fmt.Sprintf(claimSelect, pendingClaim+` AND (created_at, id) > (?, ?)`),
+			args: append(slices.Clone(pending), after.createdAt, after.id),
+		})
+	}
+	return append(claims,
+		claim{sql: fmt.Sprintf(claimSelect, pendingClaim), args: pending},
+		claim{
 			sql: fmt.Sprintf(claimSelect, `
 				state = 'reverted' AND EXISTS (
 					SELECT 1
@@ -284,8 +413,7 @@ func cursorClaims(blockchainID uuid.UUID, checkpoint checkpointSnapshot, continu
 					  )
 				)`),
 			args: []any{blockchainID},
-		},
-	}
+		})
 }
 
 // GORM expands an empty slice to (NULL), which filters out every row, so render a uuid[] literal.
@@ -839,6 +967,10 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 	if p == nil || tx == nil || transactionID == uuid.Nil {
 		return errors.New("invalid reorg reversal request")
 	}
+	// The scanner's transaction leaves JIT on, and stale statistics price these plans past its thresholds.
+	if err := tx.WithContext(ctx).Exec("SET LOCAL jit = off").Error; err != nil {
+		return fmt.Errorf("project the reorg without JIT: %w", err)
+	}
 	if err := p.projectOutboundCanonicalReorg(ctx, tx, transactionID, now); err != nil {
 		return err
 	}
@@ -1056,14 +1188,17 @@ func statusOutboxStatement(
 		Amount       string    `gorm:"column:amount"`
 	}
 	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
-	arguments := make([]any, strings.Count(inner, "?"))
+	arguments := make([]any, strings.Count(inner, "?")+1)
 	for index := range arguments {
 		arguments[index] = transactionID
 	}
 	// Only the deposit-wallet branch owns an effect that names a wallet. Whether the payment's own wallet sent an asset is
-	// asked once per asset, not once per customer or effect.
+	// asked once per asset, not once per customer or effect, among the payment's own events.
 	if err := tx.Raw(fmt.Sprintf(`
-		WITH credited AS MATERIALIZED (
+		WITH payment_event AS MATERIALIZED (
+		     SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+		       FROM chain_events AS event WHERE event.chain_transaction_id = ?
+		), credited AS MATERIALIZED (
 		     SELECT deposit.id AS wallet_id, deposit.external_id, owned.chain_asset_id, owned.chain_transaction_id,
 		            SUM(owned.amount::numeric) AS amount
 		       FROM (%s) AS owned
@@ -1082,7 +1217,8 @@ func statusOutboxStatement(
 		SELECT credited.wallet_id, credited.external_id, credited.chain_asset_id, credited.amount::text AS amount
 		  FROM credited JOIN unsent USING (chain_asset_id, chain_transaction_id)
 		 ORDER BY credited.wallet_id, credited.chain_asset_id
-	`, inner, sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id")), arguments...).Scan(&rows).Error; err != nil {
+	`, inner, sqlfrag.SentByOwnWalletAmong("payment", "paid.chain_asset_id", "payment_event")), arguments...).
+		Scan(&rows).Error; err != nil {
 		return nil, nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var wallets []statusOutboxWallet

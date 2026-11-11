@@ -1121,8 +1121,13 @@ but its write did not finish inside the run and the 15s lease after it
 (database load or lock waits, not the node)`. Confirming one transaction (its
 postings, the customers its event names, its incidents) is one database
 transaction, which may outlast the run (4 s on EVM) by 15 s. A write cut there
-rolls back whole and the next run writes it again: nothing is posted twice or
-half-posted. Until it fits, the transactions behind it wait.
+rolls back whole: nothing is posted twice or half-posted. The transactions
+behind it do not wait for it. The lane confirms them first and writes the cut
+one again whenever none of them is left, and at the latest after a minute,
+then 2, 4, 8 and at most 16 while its writes keep running out; the error says
+from when. It is never dropped. One that is cut on every run fails the task
+each time nothing younger is waiting, which pages **LaneFailingEveryCycle**,
+and `task_health.last_error` names it.
 
 A payment split into thousands of transfers posts in a few statements. On a
 loaded test database (2026-11-04), 9000 transfers to one customer confirmed in
@@ -1131,9 +1136,12 @@ the treasury with its funding gate open in about 3 s, and 9000 of a token the
 address did not ask for (one incident) in under a second. An outsider's payment
 of 1 unit to the counted treasury beside 5000 transfers between its own
 addresses, on a network with 5000 customer addresses, confirmed with the
-deposit behind it in under a second (2026-11-09). A write that still
-runs out is waiting for the database: follow steps 1 and 2 above. No setting
-raises the lease.
+deposit behind it in under a second (2026-11-09). A confirmation reads only its
+own payment, never what arrived earlier at the same addresses: after 100,000
+earlier payments of 1 wei to one address, the next one and a deposit behind it
+confirmed in one 1.4 s run, on statistics older than all of them (2026-11-11).
+A write that still runs out is waiting for the database: follow steps 1 and 2
+above. No setting raises the lease.
 
 Statistics older than such a payment can also plan its confirmation badly. In
 a test whose statistics predated the payment, re-confirming 4000 transfers to

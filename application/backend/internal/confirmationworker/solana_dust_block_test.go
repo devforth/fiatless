@@ -2,6 +2,9 @@ package confirmationworker
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -10,6 +13,9 @@ import (
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Agave's 60M CU of the cheapest transfer to a tracked address: one signature (720), the payer's and the
@@ -25,10 +31,44 @@ const (
 	solanaDustRecipientsCount = 2
 )
 
+// The buffers the lane's next cursor claim reads, rolled back.
+func nextClaimBuffers(t *testing.T, runtime *gorm.DB, processor *Processor, blockchainID uuid.UUID, stream string) float64 {
+	t.Helper()
+	var plan string
+	rolledBack := errors.New("rolled back")
+	if err := runtime.Transaction(func(tx *gorm.DB) error {
+		checkpoint, err := loadCheckpoint(tx, blockchainID, stream)
+		if err != nil {
+			return err
+		}
+		position, err := checkpoint.continuousPosition()
+		if err != nil {
+			return err
+		}
+		claim := cursorClaims(blockchainID, checkpoint, position,
+			processor.cursor(blockchainID, readingOf(checkpoint, position)))[0]
+		if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+claim.sql, append(claim.args, "{}")...).Row().
+			Scan(&plan); err != nil {
+			return err
+		}
+		return rolledBack
+	}); !errors.Is(err, rolledBack) {
+		t.Fatalf("explain the next claim: %v", err)
+	}
+	var root []map[string]any
+	if err := json.Unmarshal([]byte(plan), &root); err != nil {
+		t.Fatal(err)
+	}
+	top := root[0]["Plan"].(map[string]any)
+	hit, _ := top["Shared Hit Blocks"].(float64)
+	read, _ := top["Shared Read Blocks"].(float64)
+	return hit + read
+}
+
 // A block filled with 1-lamport transfers to customers, the next stage after the read: every transaction is
 // tracked, so the writer stores them all in one commit, and the confirmation lane confirms them run after run.
-// Statistics are absent, as on a fresh deployment. FIATLESS_SOLANA_PROTOCOL_MAX=1 writes the block's every
-// transfer; by default an eighth.
+// Statistics are absent and a long reader holds a snapshot open throughout, as a backup does.
+// FIATLESS_SOLANA_PROTOCOL_MAX=1 writes the block's every transfer; by default an eighth.
 func TestASolanaBlockOfDustToCustomersCommitsAndConfirmsInsideItsLanes(t *testing.T) {
 	transfers := dustCount(solanaDustTransfers / 8)
 	if os.Getenv("FIATLESS_SOLANA_PROTOCOL_MAX") == "1" {
@@ -88,6 +128,9 @@ func TestASolanaBlockOfDustToCustomersCommitsAndConfirmsInsideItsLanes(t *testin
 	}, 0)
 	writeTook := time.Since(written)
 
+	holder := f.db.Begin(&sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	mustExec(t, holder, `SELECT count(*) FROM chain_blocks`)
+	defer holder.Rollback()
 	confirmed, runs, slowest := 0, 0, time.Duration(0)
 	for confirmed < transfers {
 		runs++
@@ -101,6 +144,11 @@ func TestASolanaBlockOfDustToCustomersCommitsAndConfirmsInsideItsLanes(t *testin
 				transfers, err)
 		}
 		confirmed += result.Processed
+		if buffers := nextClaimBuffers(t, runtime, processor, f.blockchainID, chainsolana.Stream); confirmed <
+			transfers && buffers > 100 {
+			t.Fatalf("after %d confirmed the next claim read %.0f buffers, want a handful: it walks what confirmed",
+				confirmed, buffers)
+		}
 	}
 	var stored struct{ Transactions, Confirmed int64 }
 	if err := f.db.Raw(`

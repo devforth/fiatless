@@ -2661,7 +2661,16 @@ reorg while the asset was quarantined, or anything that changed while the
 backend was down (the first cycle after a start). An asset that is not active
 raises nothing until it is. A failing cycle names the error in `task_health`
 (`SELECT left(last_error, 400) FROM task_health WHERE task_name LIKE
-'deposit-reconciliation-%'`).
+'deposit-reconciliation-%'`). This pass reads every arrival at the network's
+customer addresses each cycle (10-14 s per 100,000 on statistics older than
+them on a loaded test host, 2026-11-11) and stops at half the cycle, so the
+balance reads still run;
+a pass cut there fails the cycle with `the unrequested-arrival pass did not
+finish inside half the cycle`, while the confirmation worker keeps each
+incident current as payments confirm. If every cycle is cut, run `ANALYZE;`
+(statistics older than the arrivals slow it about twofold); if it is still
+cut, the network holds more arrivals than one pass reads in half a minute
+(several hundred thousand): keep the error for the engineers.
 
 ```sql
 -- The 20 oldest open incidents; OFFSET 20 shows the next ones.

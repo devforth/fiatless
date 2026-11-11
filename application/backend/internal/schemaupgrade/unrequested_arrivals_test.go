@@ -16,16 +16,29 @@ const (
 )
 
 // The worker, the door and the upgrade count by customer_payments' rule: a change to the fragment needs a migration.
-// The newest view tests it last in the payment's grouped arrivals, once per payment and asset.
+// The newest view tests it on each payment's first arrival of the asset, among that payment's own events.
 func TestUnrequestedArrivalsApplySentByOwnWalletVerbatim(t *testing.T) {
 	definitions := viewDefinitions(t, unrequestedArrivalsView, 2)
 	newest := definitions[len(definitions)-1]
 	view := strings.Join(strings.Fields(migrationFunction(t, newest, unrequestedArrivalsView, ";\n")), " ")
-	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id")), " ") +
-		" ) AS unrequested"
+	rule := "SELECT " + strings.Join(strings.Fields(
+		sqlfrag.SentByOwnWalletAmong("payment", "arrival.chain_asset_id", "spent_event")), " ") +
+		" FROM public.chain_transactions AS payment WHERE payment.id = arrival.chain_transaction_id) END AS sent"
 	if !strings.Contains(view, rule) {
-		t.Errorf("%s: unrequested_arrivals does not end its grouped arrivals with sqlfrag.SentByOwnWallet:\nview: %s\n"+
+		t.Errorf("%s: unrequested_arrivals does not test each payment with sqlfrag.SentByOwnWallet:\nview: %s\n"+
 			"rule: %s", newest, view, rule)
+	}
+}
+
+// prove-reversible cannot see this: its up-one re-applies version 124 before the dump.
+func TestVersion124sDownRestoresVersion122sArrivalsViewVerbatim(t *testing.T) {
+	installed := migrationFunction(t, "122_the_own_spend_test_reads_the_payment_by_key.up.sql", unrequestedArrivalsView,
+		";\n")
+	restored := migrationFunction(t, "124_a_follow_adds_one_payment_and_the_claim_reads_the_oldest_by_index.down.sql",
+		unrequestedArrivalsView, ";\n")
+	if installed != restored {
+		t.Errorf("version 124's down does not restore unrequested_arrivals verbatim.\nversion 122 installed:\n%s\n\n"+
+			"version 124's down restores:\n%s", installed, restored)
 	}
 }
 
@@ -86,6 +99,7 @@ func TestUpgradingRaisesWhatAlreadyArrivedUnrequested(t *testing.T) {
 	mustExec(t, f.db, `UPDATE chain_effects SET chain_asset_id = ? WHERE event_id = ?`, inactive, token.eventID)
 
 	mustExec(t, f.db, `DROP TABLE public.unrequested_arrival_dismissals;
+		DROP TABLE public.unrequested_arrival_payments;
 		DROP TABLE public.unrequested_arrival_incidents;
 		DROP FUNCTION public.guard_unrequested_arrival_incident();
 		DROP VIEW public.unrequested_arrivals`)

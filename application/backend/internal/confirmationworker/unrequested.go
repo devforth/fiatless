@@ -9,14 +9,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// The customer addresses and active assets the transaction pays without naming a wallet, in lock order. Addresses are
-// matched once each, each spelling through its own index.
+// The customer addresses and active assets the transaction pays without naming a wallet, in lock order: its events,
+// then their effects by key; each address once, each spelling through its own index.
 const unrequestedPairsSQL = `
-	WITH paid AS MATERIALIZED (
+	WITH event AS MATERIALIZED (
+	    SELECT event.id, event.blockchain_id FROM chain_events AS event WHERE event.chain_transaction_id = ?
+	), paid AS MATERIALIZED (
 	    SELECT DISTINCT effect.blockchain_id, effect.address, effect.chain_asset_id
-	      FROM chain_events AS event
-	      JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-	     WHERE event.chain_transaction_id = ?
+	      FROM event
+	     CROSS JOIN LATERAL (
+	            SELECT effect.blockchain_id, effect.address, effect.chain_asset_id, effect.wallet_id, effect.kind,
+	                   effect.amount
+	              FROM chain_effects AS effect WHERE effect.event_id = event.id
+	            OFFSET 0) AS effect
+	     WHERE effect.blockchain_id = event.blockchain_id
 	       AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
 	), holder AS (
 	    SELECT paid.blockchain_id, paid.chain_asset_id, wallet.id AS wallet_id
@@ -41,11 +47,11 @@ const unrequestedPairsSQL = `
 	   AND state.state = 'active'
 	 ORDER BY 1, 2`
 
-// Raises, follows or resolves the incident of each customer address and asset the transaction paid unrequested.
+// Follows the incident of each customer address and asset the transaction paid unrequested, by its own share.
 func followUnrequestedArrivals(tx *gorm.DB, transactionID uuid.UUID) error {
 	var pairs []depositrecon.Pair
 	if err := tx.Raw(unrequestedPairsSQL, transactionID).Scan(&pairs).Error; err != nil {
 		return fmt.Errorf("find the transaction's unrequested arrivals: %w", err)
 	}
-	return depositrecon.FollowArrivals(tx, pairs...)
+	return depositrecon.FollowPayment(tx, transactionID, pairs...)
 }

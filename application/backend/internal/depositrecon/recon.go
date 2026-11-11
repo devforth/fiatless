@@ -3,6 +3,7 @@
 package depositrecon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,14 +79,25 @@ func Task(db *gorm.DB, networkID uuid.UUID, read Reader) tasks.Task {
 	}
 }
 
+const raiseCutSection = "UnrequestedArrivalsOpen"
+
 // Raises every unrequested arrival left without an incident, then reads the wallets due, records each reading against
 // the one before it, and compares every pair the scanner covers.
 func Run(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reader) error {
 	if db == nil || networkID == uuid.Nil || read == nil {
 		return errors.New("deposit reconciliation needs a database, a network and a reader")
 	}
-	// First, so a failing read never holds it back.
-	raised := RaiseArrivals(ctx, db, networkID)
+	// First, so a failing read never holds it back; within half the cycle, so a slow pass never stops the readings.
+	raising, stop := ctx, context.CancelFunc(func() {})
+	if deadline, ok := ctx.Deadline(); ok {
+		raising, stop = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/2))
+	}
+	raised := RaiseArrivals(raising, db, networkID)
+	if raised != nil && errors.Is(raising.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		raised = fmt.Errorf("the unrequested-arrival pass did not finish inside half the cycle and the balance reads "+
+			"ran without it (see %q in docs/runbooks/lane-backlog-alerts.md): %w", raiseCutSection, raised)
+	}
+	stop()
 	if err := reconcile(ctx, db, networkID, read); err != nil || raised != nil {
 		return errors.Join(raised, err)
 	}
@@ -322,10 +334,8 @@ const ArrivalHolder = `deposit.id AS deposit_wallet_id, deposit.blockchain_id,
 	      FROM deposit_wallets AS deposit
 	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id`
 
-// unrequested_arrivals' rows at CTE holder (credit, arrival), its own-spend test asked once per payment and asset
-// (unrequested). Materialized steps reach a fresh payment's events by key, and with sameAsset each holder's credits by
-// index, whatever the statistics expect; without it no index reads an address alone, so they are joined. Each
-// credit's event and payment by key: a generic plan joined every credit to every payment first.
+// unrequested_arrivals' rows at CTE holder (credit, arrival, unsent), each read by key and never joined back, the
+// own-spend test once per payment and asset; sameAsset reads each holder's credits by index, else they are joined.
 func ArrivalsAtHolders(sameAsset string) string {
 	credit := `holder
 	      JOIN chain_effects AS effect
@@ -341,12 +351,12 @@ func ArrivalsAtHolders(sameAsset string) string {
 	            OFFSET 0) AS effect`
 	}
 	return `credit AS MATERIALIZED (
-	    SELECT holder.deposit_wallet_id, effect.id, effect.event_id, effect.blockchain_id, effect.chain_asset_id,
-	           effect.amount
+	    SELECT holder.deposit_wallet_id, holder.incident_id, effect.id, effect.event_id, effect.blockchain_id,
+	           effect.chain_asset_id, effect.amount
 	      FROM ` + credit + `
 	), arrival AS MATERIALIZED (
-	    SELECT credit.deposit_wallet_id, credit.chain_asset_id, payment.id AS chain_transaction_id,
-	           credit.id AS chain_effect_id, credit.amount
+	    SELECT credit.deposit_wallet_id, credit.incident_id, credit.blockchain_id, credit.chain_asset_id,
+	           payment.id AS chain_transaction_id, credit.id AS chain_effect_id, credit.amount
 	      FROM credit
 	     CROSS JOIN LATERAL (
 	            SELECT event.chain_transaction_id, event.blockchain_id, event.status, event.finality
@@ -359,87 +369,293 @@ func ArrivalsAtHolders(sameAsset string) string {
 	     WHERE event.blockchain_id = credit.blockchain_id AND event.status = 'canonical'
 	       AND event.finality IN ('confirmed', 'finalized')
 	       AND payment.blockchain_id = event.blockchain_id AND payment.state = 'confirmed'
-	), unrequested AS MATERIALIZED (
-	    SELECT paid.chain_asset_id, paid.chain_transaction_id
-	      FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM arrival) AS paid
-	      JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
-	     WHERE NOT ` + sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id") + `
+	), unsent AS MATERIALIZED (
+	    SELECT tested.deposit_wallet_id, tested.incident_id, tested.blockchain_id, tested.chain_asset_id,
+	           tested.chain_transaction_id, tested.chain_effect_id, tested.amount
+	      FROM (SELECT ordered.*, bool_or(ordered.sent) OVER (
+	                   PARTITION BY ordered.chain_asset_id, ordered.chain_transaction_id) AS ours
+	              FROM (SELECT numbered.*, CASE WHEN numbered.first THEN (
+	                           WITH spent_event AS MATERIALIZED (
+	                                SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+	                                  FROM chain_events AS event
+	                                 WHERE event.chain_transaction_id = numbered.chain_transaction_id)
+	                           SELECT ` + sqlfrag.SentByOwnWalletAmong("payment", "numbered.chain_asset_id", "spent_event") + `
+	                             FROM chain_transactions AS payment WHERE payment.id = numbered.chain_transaction_id)
+	                           END AS sent
+	                      FROM (SELECT arrival.*, row_number() OVER (
+	                                   PARTITION BY arrival.chain_asset_id, arrival.chain_transaction_id) = 1 AS first
+	                              FROM arrival) AS numbered) AS ordered) AS tested
+	     WHERE NOT tested.ours
 	)`
 }
 
-// Each pair's open incident holds what is undecided there and resolves once nothing is, as when a reorg took it.
+// Each pair's open incident holds what is undecided there, with each payment's share, and resolves once nothing is;
+// sums and shares are grouped by each arrival's incident id, never joined. Binds the wallets and the assets.
 var followArrivalsSQL = `
-	WITH pair AS MATERIALIZED (
-	    SELECT DISTINCT deposit.id AS deposit_wallet_id, wanted.chain_asset_id, deposit.blockchain_id
-	      FROM unnest(?::uuid[], ?::uuid[]) AS wanted (deposit_wallet_id, chain_asset_id)
-	      JOIN deposit_wallets AS deposit ON deposit.id = wanted.deposit_wallet_id
+	WITH target AS MATERIALIZED (
+	    SELECT pair.deposit_wallet_id, pair.chain_asset_id, pair.blockchain_id, incident.id IS NOT NULL AS open,
+	           COALESCE(incident.id, gen_random_uuid()) AS incident_id
+	      FROM (SELECT DISTINCT deposit.id AS deposit_wallet_id, wanted.chain_asset_id, deposit.blockchain_id
+	              FROM unnest(?::uuid[], ?::uuid[]) AS wanted (deposit_wallet_id, chain_asset_id)
+	              JOIN deposit_wallets AS deposit ON deposit.id = wanted.deposit_wallet_id) AS pair
+	      LEFT JOIN LATERAL (
+	            SELECT incident.id FROM unrequested_arrival_incidents AS incident
+	             WHERE incident.deposit_wallet_id = pair.deposit_wallet_id
+	               AND incident.chain_asset_id = pair.chain_asset_id AND incident.status = 'open'
+	            OFFSET 0) AS incident ON true
 	), holder AS MATERIALIZED (
-	    SELECT pair.chain_asset_id, ` + ArrivalHolder + `
-	      JOIN pair ON pair.deposit_wallet_id = deposit.id
+	    SELECT target.chain_asset_id, target.incident_id, ` + ArrivalHolder + `
+	      JOIN target ON target.deposit_wallet_id = deposit.id
 	     WHERE deposit.status = 'active'
-	), ` + ArrivalsAtHolders(" AND effect.chain_asset_id = holder.chain_asset_id") + `, counted AS (
-	    SELECT pair.deposit_wallet_id, pair.chain_asset_id, pair.blockchain_id,
-	           COALESCE(sum(arrival.amount), 0) - COALESCE(sum(arrival.amount) FILTER (WHERE EXISTS (
-	               SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
-	                WHERE dismissal.chain_effect_id = arrival.chain_effect_id)), 0) AS undecided
-	      FROM pair
-	      LEFT JOIN (arrival JOIN unrequested USING (chain_asset_id, chain_transaction_id))
-	        ON arrival.deposit_wallet_id = pair.deposit_wallet_id AND arrival.chain_asset_id = pair.chain_asset_id
-	     GROUP BY pair.deposit_wallet_id, pair.chain_asset_id, pair.blockchain_id
+	), ` + ArrivalsAtHolders(" AND effect.chain_asset_id = holder.chain_asset_id") + `, paid AS MATERIALIZED (
+	    SELECT unsent.incident_id, unsent.deposit_wallet_id, unsent.chain_asset_id, unsent.blockchain_id,
+	           unsent.chain_transaction_id, sum(unsent.amount) AS amount
+	      FROM unsent
+	     WHERE NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+	                        WHERE dismissal.chain_effect_id = unsent.chain_effect_id)
+	     GROUP BY unsent.incident_id, unsent.deposit_wallet_id, unsent.chain_asset_id, unsent.blockchain_id,
+	              unsent.chain_transaction_id
+	), counted AS MATERIALIZED (
+	    SELECT each.incident_id, each.deposit_wallet_id, each.chain_asset_id, each.blockchain_id,
+	           bool_or(each.open) AS open, sum(each.amount) AS undecided
+	      FROM (SELECT incident_id, deposit_wallet_id, chain_asset_id, blockchain_id, open, 0::numeric AS amount
+	              FROM target
+	            UNION ALL
+	            SELECT incident_id, deposit_wallet_id, chain_asset_id, blockchain_id, NULL, amount FROM paid) AS each
+	     GROUP BY each.incident_id, each.deposit_wallet_id, each.chain_asset_id, each.blockchain_id
 	), resolved AS (
-	    UPDATE unrequested_arrival_incidents AS incumbent
-	       SET status = 'resolved', closed_at = clock_timestamp()
-	      FROM counted
-	     WHERE incumbent.deposit_wallet_id = counted.deposit_wallet_id
-	       AND incumbent.chain_asset_id = counted.chain_asset_id AND incumbent.status = 'open' AND counted.undecided <= 0
+	    UPDATE unrequested_arrival_incidents AS incident SET status = 'resolved', closed_at = clock_timestamp()
+	      FROM counted WHERE incident.id = counted.incident_id AND counted.open AND counted.undecided <= 0
+	), followed AS (
+	    UPDATE unrequested_arrival_incidents AS incident
+	       SET amount = counted.undecided, last_seen_at = clock_timestamp()
+	      FROM counted WHERE incident.id = counted.incident_id AND counted.open AND counted.undecided > 0
+	), opened AS (
+	    INSERT INTO unrequested_arrival_incidents (id, blockchain_id, deposit_wallet_id, chain_asset_id, amount)
+	    SELECT incident_id, blockchain_id, deposit_wallet_id, chain_asset_id, undecided FROM counted
+	     WHERE NOT open AND undecided > 0
+	), share AS MATERIALIZED (
+	    SELECT each.incident_id, each.chain_transaction_id, sum(each.now) AS now, sum(each.was) AS was
+	      FROM (SELECT incident_id, chain_transaction_id, amount AS now, 0::numeric AS was FROM paid
+	            UNION ALL
+	            SELECT counted.incident_id, recorded.chain_transaction_id, 0, recorded.amount
+	              FROM counted
+	             CROSS JOIN LATERAL (
+	                    SELECT recorded.chain_transaction_id, recorded.amount FROM unrequested_arrival_payments AS recorded
+	                     WHERE recorded.incident_id = counted.incident_id
+	                    OFFSET 0) AS recorded
+	             WHERE counted.open) AS each
+	     GROUP BY each.incident_id, each.chain_transaction_id
+	), forgotten AS (
+	    DELETE FROM unrequested_arrival_payments AS recorded USING share
+	     WHERE recorded.incident_id = share.incident_id AND recorded.chain_transaction_id = share.chain_transaction_id
+	       AND share.now = 0
 	)
-	INSERT INTO unrequested_arrival_incidents (blockchain_id, deposit_wallet_id, chain_asset_id, amount)
-	SELECT blockchain_id, deposit_wallet_id, chain_asset_id, undecided FROM counted WHERE undecided > 0
-	ON CONFLICT (deposit_wallet_id, chain_asset_id) WHERE status = 'open' DO UPDATE
-	   SET amount = EXCLUDED.amount, last_seen_at = clock_timestamp()`
+	INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount)
+	SELECT incident_id, chain_transaction_id, now FROM share WHERE now > 0 AND now <> was
+	ON CONFLICT (incident_id, chain_transaction_id) DO UPDATE SET amount = EXCLUDED.amount`
 
-// FollowArrivals raises, follows or resolves each pair's incident, counted under its wallet's lock as
-// unrequested_arrivals and ArrivalCounts count it, in one statement for all of them.
+// FollowArrivals raises, follows or resolves each pair's incident, counted in full under its wallet's lock as
+// unrequested_arrivals and ArrivalCounts count it, with what each payment adds there.
 func FollowArrivals(tx *gorm.DB, pairs ...Pair) error {
 	if len(pairs) == 0 {
 		return nil
 	}
-	wallets, assets := make([]string, len(pairs)), make([]string, len(pairs))
-	for index, pair := range pairs {
-		wallets[index], assets[index] = pair.DepositWalletID.String(), pair.ChainAssetID.String()
-	}
-	walletArray := "{" + strings.Join(wallets, ",") + "}"
-	if err := lockArrivals(tx, walletArray); err != nil {
+	wallets, _ := pairArrays(pairs)
+	if err := lockArrivals(tx, wallets); err != nil {
 		return err
 	}
-	if err := tx.Exec(followArrivalsSQL, walletArray, "{"+strings.Join(assets, ",")+"}").Error; err != nil {
+	return followArrivals(tx, pairs)
+}
+
+func followArrivals(tx *gorm.DB, pairs []Pair) error {
+	wallets, assets := pairArrays(pairs)
+	if err := tx.Exec(followArrivalsSQL, wallets, assets).Error; err != nil {
 		return fmt.Errorf("follow the unrequested arrivals of %d wallets and assets (wallet %s first): %w",
 			len(pairs), pairs[0].DepositWalletID, err)
 	}
 	return nil
 }
 
-// Wallets and assets whose open incident is missing (active assets only) or counts something else.
+func pairArrays(pairs []Pair) (string, string) {
+	wallets, assets := make([]string, len(pairs)), make([]string, len(pairs))
+	for index, pair := range pairs {
+		wallets[index], assets[index] = pair.DepositWalletID.String(), pair.ChainAssetID.String()
+	}
+	return "{" + strings.Join(wallets, ",") + "}", "{" + strings.Join(assets, ",") + "}"
+}
+
+// The pairs' open incidents that record no payment's share: opened before version 124 counted them.
+const unsharedIncidentsSQL = `
+	SELECT incident.deposit_wallet_id, incident.chain_asset_id
+	  FROM unnest(?::uuid[], ?::uuid[]) AS wanted (deposit_wallet_id, chain_asset_id)
+	 CROSS JOIN LATERAL (
+	        SELECT incident.id, incident.deposit_wallet_id, incident.chain_asset_id
+	          FROM unrequested_arrival_incidents AS incident
+	         WHERE incident.deposit_wallet_id = wanted.deposit_wallet_id
+	           AND incident.chain_asset_id = wanted.chain_asset_id AND incident.status = 'open'
+	        OFFSET 0) AS incident
+	 WHERE NOT EXISTS (SELECT 1 FROM unrequested_arrival_payments AS counted WHERE counted.incident_id = incident.id)`
+
+// One payment's undecided share at each customer address and asset, from its own events and effects alone. Binds the
+// payment three times.
+var paymentSharesSQL = `
+	WITH event AS MATERIALIZED (
+	    SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status, event.finality
+	      FROM chain_events AS event WHERE event.chain_transaction_id = ?
+	), paid AS MATERIALIZED (
+	    SELECT effect.blockchain_id, effect.address, effect.chain_asset_id, sum(effect.amount) AS amount
+	      FROM chain_transactions AS payment
+	      JOIN event ON event.chain_transaction_id = payment.id
+	     CROSS JOIN LATERAL (
+	            SELECT effect.id, effect.blockchain_id, effect.address, effect.chain_asset_id, effect.amount,
+	                   effect.wallet_id, effect.kind
+	              FROM chain_effects AS effect WHERE effect.event_id = event.id
+	            OFFSET 0) AS effect
+	     WHERE payment.id = ? AND payment.state = 'confirmed'
+	       AND event.blockchain_id = payment.blockchain_id AND event.status = 'canonical'
+	       AND event.finality IN ('confirmed', 'finalized') AND effect.blockchain_id = event.blockchain_id
+	       AND effect.wallet_id IS NULL AND effect.kind = 'balance_delta' AND effect.amount > 0
+	       AND NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+	                        WHERE dismissal.chain_effect_id = effect.id)
+	     GROUP BY effect.blockchain_id, effect.address, effect.chain_asset_id
+	), sent AS MATERIALIZED (
+	    SELECT asset.chain_asset_id
+	      FROM (SELECT DISTINCT chain_asset_id FROM paid) AS asset
+	      JOIN chain_transactions AS payment ON payment.id = ?
+	     WHERE ` + sqlfrag.SentByOwnWalletAmong("payment", "asset.chain_asset_id", "event") + `
+	)
+	SELECT deposit.id AS deposit_wallet_id, paid.chain_asset_id, sum(paid.amount)::text AS amount
+	  FROM paid
+	 CROSS JOIN LATERAL (
+	        SELECT deposit.id FROM deposit_wallets AS deposit
+	         WHERE deposit.address = paid.address AND deposit.blockchain_id = paid.blockchain_id
+	           AND deposit.status = 'active'
+	           AND EXISTS (SELECT 1 FROM chain_runtime_identities AS runtime
+	                        WHERE runtime.blockchain_id = paid.blockchain_id AND runtime.namespace <> 'eip155')
+	        UNION ALL
+	        SELECT deposit.id FROM deposit_wallets AS deposit
+	         WHERE lower(deposit.address) = paid.address AND deposit.blockchain_id = paid.blockchain_id
+	           AND deposit.status = 'active'
+	           AND EXISTS (SELECT 1 FROM chain_runtime_identities AS runtime
+	                        WHERE runtime.blockchain_id = paid.blockchain_id AND runtime.namespace = 'eip155')
+	       ) AS deposit
+	 WHERE NOT EXISTS (SELECT 1 FROM sent WHERE sent.chain_asset_id = paid.chain_asset_id)
+	 GROUP BY deposit.id, paid.chain_asset_id`
+
+// Moves each pair's open incident by the payment's share now less its recorded share: resolves at zero, opens on a
+// first arrival. Binds the payment, the wallets, the assets and the shares.
+const followPaymentSQL = `
+	WITH paying AS (SELECT ?::uuid AS id
+	), share AS MATERIALIZED (
+	    SELECT wanted.deposit_wallet_id, wanted.chain_asset_id, wanted.amount AS now, deposit.blockchain_id
+	      FROM unnest(?::uuid[], ?::uuid[], ?::numeric[]) AS wanted (deposit_wallet_id, chain_asset_id, amount)
+	      JOIN deposit_wallets AS deposit ON deposit.id = wanted.deposit_wallet_id
+	), change AS MATERIALIZED (
+	    SELECT share.deposit_wallet_id, share.chain_asset_id, share.blockchain_id, share.now,
+	           incident.id IS NOT NULL AS open, COALESCE(incident.id, gen_random_uuid()) AS incident_id,
+	           COALESCE(counted.amount, 0) AS was,
+	           COALESCE(incident.amount, 0) + share.now - COALESCE(counted.amount, 0) AS after
+	      FROM share
+	      LEFT JOIN LATERAL (
+	            SELECT incident.id, incident.amount FROM unrequested_arrival_incidents AS incident
+	             WHERE incident.deposit_wallet_id = share.deposit_wallet_id
+	               AND incident.chain_asset_id = share.chain_asset_id AND incident.status = 'open'
+	            OFFSET 0) AS incident ON true
+	      LEFT JOIN LATERAL (
+	            SELECT counted.amount FROM unrequested_arrival_payments AS counted, paying
+	             WHERE counted.incident_id = incident.id AND counted.chain_transaction_id = paying.id
+	            OFFSET 0) AS counted ON true
+	), resolved AS (
+	    UPDATE unrequested_arrival_incidents AS incident SET status = 'resolved', closed_at = clock_timestamp()
+	      FROM change WHERE incident.id = change.incident_id AND change.open AND change.after <= 0
+	), followed AS (
+	    UPDATE unrequested_arrival_incidents AS incident SET amount = change.after, last_seen_at = clock_timestamp()
+	      FROM change
+	     WHERE incident.id = change.incident_id AND change.open AND change.after > 0 AND change.now <> change.was
+	), opened AS (
+	    INSERT INTO unrequested_arrival_incidents (id, blockchain_id, deposit_wallet_id, chain_asset_id, amount)
+	    SELECT incident_id, blockchain_id, deposit_wallet_id, chain_asset_id, now FROM change WHERE NOT open AND now > 0
+	), forgotten AS (
+	    DELETE FROM unrequested_arrival_payments AS counted USING change, paying
+	     WHERE counted.incident_id = change.incident_id AND counted.chain_transaction_id = paying.id
+	       AND change.open AND (change.now = 0 OR change.after <= 0)
+	)
+	INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount)
+	SELECT change.incident_id, paying.id, change.now FROM change, paying
+	 WHERE change.now > 0 AND (NOT change.open OR change.after > 0 AND change.now <> change.was)
+	ON CONFLICT (incident_id, chain_transaction_id) DO UPDATE SET amount = EXCLUDED.amount`
+
+// FollowPayment moves each pair's incident by the payment's own share, never recounting the address; an incident from
+// before version 124 records no share and is counted in full once.
+func FollowPayment(tx *gorm.DB, transactionID uuid.UUID, pairs ...Pair) error {
+	if len(pairs) == 0 {
+		return nil
+	}
+	wallets, assets := pairArrays(pairs)
+	if err := lockArrivals(tx, wallets); err != nil {
+		return err
+	}
+	var unshared []Pair
+	if err := tx.Raw(unsharedIncidentsSQL, wallets, assets).Scan(&unshared).Error; err != nil {
+		return fmt.Errorf("find the incidents that record no payment's share: %w", err)
+	}
+	if len(unshared) > 0 {
+		if err := followArrivals(tx, unshared); err != nil {
+			return err
+		}
+	}
+	var shares []struct {
+		DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
+		ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+		Amount          string    `gorm:"column:amount"`
+	}
+	// Read under the locks: a dismissal committed before them is not counted.
+	if err := tx.Raw(paymentSharesSQL, transactionID, transactionID, transactionID).Scan(&shares).Error; err != nil {
+		return fmt.Errorf("read what payment %s adds at its addresses: %w", transactionID, err)
+	}
+	now := make(map[Pair]string, len(shares))
+	for _, share := range shares {
+		now[Pair{DepositWalletID: share.DepositWalletID, ChainAssetID: share.ChainAssetID}] = share.Amount
+	}
+	amounts := make([]string, len(pairs))
+	for index, pair := range pairs {
+		amounts[index] = cmp.Or(now[pair], "0")
+	}
+	if err := tx.Exec(followPaymentSQL, transactionID, wallets, assets,
+		"{"+strings.Join(amounts, ",")+"}").Error; err != nil {
+		return fmt.Errorf("follow payment %s at %d wallets and assets (wallet %s first): %w", transactionID,
+			len(pairs), pairs[0].DepositWalletID, err)
+	}
+	return nil
+}
+
+// Wallets and assets whose open incident is missing (active assets only), counts something else, or records
+// shares that do not add up to it (none, before version 124).
 var staleArrivalsSQL = `
 	WITH holder AS MATERIALIZED (
-	    SELECT ` + ArrivalHolder + `
+	    SELECT NULL::uuid AS incident_id, ` + ArrivalHolder + `
 	     WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
 	), ` + ArrivalsAtHolders("") + `, undecided AS (
-	    SELECT arrival.deposit_wallet_id, arrival.chain_asset_id, sum(arrival.amount) AS amount
-	      FROM arrival JOIN unrequested USING (chain_asset_id, chain_transaction_id)
+	    SELECT unsent.deposit_wallet_id, unsent.chain_asset_id, sum(unsent.amount) AS amount
+	      FROM unsent
 	     WHERE NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
-	                        WHERE dismissal.chain_effect_id = arrival.chain_effect_id)
-	     GROUP BY arrival.deposit_wallet_id, arrival.chain_asset_id
+	                        WHERE dismissal.chain_effect_id = unsent.chain_effect_id)
+	     GROUP BY unsent.deposit_wallet_id, unsent.chain_asset_id
 	), incumbent AS (
-	    SELECT deposit_wallet_id, chain_asset_id, amount FROM unrequested_arrival_incidents
-	     WHERE blockchain_id = ? AND status = 'open'
+	    SELECT incident.deposit_wallet_id, incident.chain_asset_id, incident.amount,
+	           (SELECT sum(counted.amount) FROM unrequested_arrival_payments AS counted
+	             WHERE counted.incident_id = incident.id) AS shares
+	      FROM unrequested_arrival_incidents AS incident
+	     WHERE incident.blockchain_id = ? AND incident.status = 'open'
 	)
 	SELECT deposit_wallet_id, chain_asset_id
 	  FROM undecided FULL JOIN incumbent USING (deposit_wallet_id, chain_asset_id)
 	 WHERE CASE WHEN incumbent.amount IS NULL
 	            THEN EXISTS (SELECT 1 FROM chain_asset_states AS state
 	                          WHERE state.chain_asset_id = undecided.chain_asset_id AND state.state = 'active')
-	            ELSE undecided.amount IS DISTINCT FROM incumbent.amount END
+	            ELSE undecided.amount IS DISTINCT FROM incumbent.amount
+	                 OR incumbent.shares IS DISTINCT FROM incumbent.amount END
 	 ORDER BY deposit_wallet_id, chain_asset_id`
 
 // Pairs a raise follows in one transaction, and the wallet keys any transaction takes before it locks the table.

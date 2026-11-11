@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 123 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 124 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 124.
+# NEXT repair starts at version 125.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -129,6 +129,8 @@ f324cd5f51555a9cc6c40719d28e1c246f84cff7e8bd965f2b7c06355e562e30  121_a_bitcoin_
 0969c566770744ffa863f8dc24a197045d0056585881890b0d9b085ebf1af09a  122_the_own_spend_test_reads_the_payment_by_key.up.sql
 b4b015c87ab707fca561115dd6053ba9dfd7eec9083fdd0215210f334d54f9f7  123_the_late_work_queue_checks_its_transaction_by_key.down.sql
 fc1e73c3c1a7a0a81f04f82914b7fd8dd0947b366a81871441ddaa740c245e32  123_the_late_work_queue_checks_its_transaction_by_key.up.sql
+c42995a7a3c0a9353abc825b431a6e4de992755b77431b77bdacb86415e96daf  124_a_follow_adds_one_payment_and_the_claim_reads_the_oldest_by_index.down.sql
+a12688d0f1089175a0caa4febb2197855899238ca26e80dfe1d2dc55081595a3  124_a_follow_adds_one_payment_and_the_claim_reads_the_oldest_by_index.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql
