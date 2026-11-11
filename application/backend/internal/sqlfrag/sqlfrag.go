@@ -100,11 +100,15 @@ func OwnSpendAmong(transaction, asset, events string) string {
 }
 
 // Stores SentByOwnWallet's verdict on each asset the transactions filter picks (alias payment) move. The assets come
-// as an array, which the planner counts as a few: a default estimate of hundreds read every wallet to hash them.
+// as an array, which the planner counts as a few: a default estimate of hundreds read every wallet to hash them. The
+// payment's events come from a CTE: on stale statistics the test's EXISTS read every event of the network.
 func JudgeOwnSpends(filter string) string {
 	return `WITH judged AS (
     SELECT payment.id AS chain_transaction_id, moved.chain_asset_id,
-           ` + SentByOwnWallet("payment", "moved.chain_asset_id") + ` AS own
+           (WITH spent_event AS MATERIALIZED (
+                 SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+                   FROM chain_events AS event WHERE event.chain_transaction_id = payment.id)
+            SELECT ` + SentByOwnWalletAmong("payment", "moved.chain_asset_id", "spent_event") + `) AS own
       FROM chain_transactions AS payment
      CROSS JOIN LATERAL unnest(ARRAY(
            SELECT DISTINCT effect.chain_asset_id
