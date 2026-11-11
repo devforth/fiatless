@@ -10,7 +10,7 @@ BEGIN
 END;
 $guard$;
 
--- Back to version 122. The lock and the evidence guard are the previous head's.
+-- Back to version 123. The lock and the evidence guard are the previous head's.
 LOCK TABLE public.evm_sweep_sessions IN ACCESS EXCLUSIVE MODE;
 LOCK TABLE public.evm_sweep_items,
            public.evm_sweep_fee_reservations,
