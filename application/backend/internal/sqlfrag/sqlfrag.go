@@ -147,9 +147,8 @@ func ownWallet(transaction, address string) string {
 // Per network, what the native project account can still hold (posted less active holds); filter is on account.
 func NativeHoldable(filter string) string {
 	return `SELECT account.blockchain_id,
-	       (COALESCE((SELECT sum(CASE WHEN posting.direction = 'credit' THEN posting.amount ELSE -posting.amount END)
-	                    FROM project_asset_postings AS posting
-	                   WHERE posting.project_asset_account_id = account.id), 0)
+	       (COALESCE((SELECT balance.posted FROM project_asset_account_balances AS balance
+	                   WHERE balance.project_asset_account_id = account.id), 0)
 	      - COALESCE((SELECT sum(hold.amount) FROM active_project_asset_holds AS hold
 	                   WHERE hold.project_asset_account_id = account.id), 0))
 	       * power(10::numeric, asset.decimals) AS atomic

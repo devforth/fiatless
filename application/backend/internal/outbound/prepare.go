@@ -314,11 +314,12 @@ func LedgerCovers(feeAtomic *big.Int) string {
 }
 
 // Mirrors validate_new_withdrawal_reservation: posted to the active account minus its holds but the payout's own.
+// The posted total by key (migration 125): summed here, every queued payout read the asset's every posting.
 func ledgerAvailable(asset string) string {
 	return `(COALESCE((
-	    SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
+	    SELECT sum(balance.posted)
 	      FROM project_asset_accounts AS account
-	      JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
+	      JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
 	     WHERE account.chain_asset_id = ` + asset + ` AND account.status = 'active'), 0)
 	  - COALESCE((
 	    SELECT sum(hold.amount)

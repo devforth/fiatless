@@ -46,15 +46,23 @@ func Record(ctx context.Context, db *gorm.DB, reading treasurycustody.Reading) e
 		        WHERE pin.blockchain_id = custody.blockchain_id AND pin.chain_asset_id = custody.chain_asset_id
 		          AND pin.position >= custody.position)
 		   AND NOT EXISTS (
+		       -- The blocks since the held reading (idx_chain_events_position), not our addresses' whole history.
 		       SELECT 1
-		         FROM wallets AS ours
-		         JOIN chain_effects AS effect
-		           ON effect.blockchain_id = custody.blockchain_id AND effect.chain_asset_id = custody.chain_asset_id
-		          AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(ours.address)
-		                                    ELSE ours.address END
-		         JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		        WHERE ours.meta_id = meta.id
-		          AND event.block_position > custody.position AND event.block_position <= ?)`,
+		         FROM (SELECT event.id, event.blockchain_id FROM chain_events AS event
+		                WHERE event.blockchain_id = custody.blockchain_id
+		                  AND event.block_position > custody.position AND event.block_position <= ?
+		               OFFSET 0) AS event
+		        CROSS JOIN LATERAL (
+		              SELECT effect.blockchain_id, effect.chain_asset_id, effect.address FROM chain_effects AS effect
+		               WHERE effect.event_id = event.id
+		              OFFSET 0) AS effect
+		        WHERE effect.blockchain_id = event.blockchain_id AND effect.chain_asset_id = custody.chain_asset_id
+		          -- Each address by key (OFFSET 0 keeps the probe from hashing every address of ours).
+		          AND (EXISTS (SELECT 1 FROM wallets AS ours
+		                        WHERE ours.meta_id = meta.id AND ours.address = effect.address OFFSET 0)
+		               OR runtime.namespace = 'eip155' AND EXISTS (
+		                   SELECT 1 FROM wallets AS ours
+		                    WHERE ours.meta_id = meta.id AND lower(ours.address) = effect.address OFFSET 0)))`,
 		reading.BlockchainID, reading.ChainAssetID, reading.Source, reading.Position, reading.TreasuryBalance,
 		treasurycustody.ReasonReadingOrphaned, reading.Position).Scan(&held).Error; err != nil {
 		return fmt.Errorf("read the treasury's held custody: %w", err)

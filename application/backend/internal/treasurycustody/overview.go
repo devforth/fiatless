@@ -168,9 +168,9 @@ var overviewSQL = `
 	       latest.position AS last_position, latest.created_at AS last_at, latest.created_by AS last_by,
 	       latest.gap::text AS last_amount,
 	       (COALESCE((
-	           SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
+	           SELECT sum(balance.posted)
 	             FROM project_asset_accounts AS account
-	             JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
+	             JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
 	            WHERE account.chain_asset_id = asset.id AND account.status = 'active'), 0)
 	        - COALESCE((
 	           SELECT sum(hold.amount)
@@ -240,20 +240,25 @@ func takenAbove(position string) string {
 }
 
 // The coins the Bitcoin gate would select, largest first. Each creator by key alone (OFFSET 0), as the selection reads
-// it: a young network's statistics read every transaction of the network once per coin.
+// it: a young network's statistics read every transaction of the network once per coin. The treasury's address first,
+// so the coins come in idx_bitcoin_utxos_address's order: joined after, every coin of the network was read and sorted.
 const bitcoinCoinsSQL = `
 	SELECT coin.amount_sat
-	  FROM bitcoin_utxos AS coin
+	  FROM (SELECT custody.blockchain_id, custody.main_address FROM chain_signer_bindings AS custody
+	         WHERE custody.blockchain_id = ?) AS custody
 	 CROSS JOIN LATERAL (
-	       SELECT creator.blockchain_id, creator.state FROM chain_transactions AS creator
-	        WHERE creator.id = coin.chain_transaction_id
-	       OFFSET 0) AS creator
-	  JOIN chain_signer_bindings AS custody
-	    ON custody.blockchain_id = coin.blockchain_id AND custody.main_address = coin.address
-	 WHERE coin.blockchain_id = ? AND coin.status = 'available'
-	   AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted' AND ` + bitcoinutxo.MatureCoin + `
-	 ORDER BY coin.amount_sat DESC, coin.id
-	 LIMIT ?`
+	       SELECT coin.amount_sat, coin.id
+	         FROM bitcoin_utxos AS coin
+	        CROSS JOIN LATERAL (
+	              SELECT creator.blockchain_id, creator.state FROM chain_transactions AS creator
+	               WHERE creator.id = coin.chain_transaction_id
+	              OFFSET 0) AS creator
+	        WHERE coin.blockchain_id = custody.blockchain_id AND coin.address = custody.main_address
+	          AND coin.status = 'available'
+	          AND creator.blockchain_id = coin.blockchain_id AND creator.state <> 'reverted' AND ` + bitcoinutxo.MatureCoin + `
+	        ORDER BY coin.amount_sat DESC, coin.id
+	        LIMIT ?) AS coin
+	 ORDER BY coin.amount_sat DESC, coin.id`
 
 // Every treasury's custody against the ledger. A network without a ceiling pays nothing.
 func Overview(

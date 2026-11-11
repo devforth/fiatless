@@ -654,14 +654,10 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			 WHERE account.blockchain_id = ?
 		),
 		posting_totals AS (
-			SELECT posting.project_asset_account_id,
-			       SUM(CASE
-			             WHEN posting.direction = 'credit' THEN posting.amount
-			             ELSE -posting.amount
-			           END) AS confirmed
-			  FROM project_asset_postings posting
-			 WHERE posting.blockchain_id = ?
-			 GROUP BY posting.project_asset_account_id
+			SELECT balance.project_asset_account_id, balance.posted AS confirmed
+			  FROM project_asset_account_balances balance
+			  JOIN project_asset_accounts posted_account ON posted_account.id = balance.project_asset_account_id
+			 WHERE posted_account.blockchain_id = ?
 		),
 		active_hold_totals AS (
 			SELECT hold.project_asset_account_id,

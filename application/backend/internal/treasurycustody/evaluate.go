@@ -54,6 +54,24 @@ type target struct {
 const waitingTransactions = `
 	SELECT work.chain_transaction_id AS id FROM late_work_transactions AS work WHERE work.blockchain_id = ?`
 
+// The waiting transactions' unconfirmed movements, each one's events by key alone (OFFSET 0).
+const unconfirmedMovements = `
+	SELECT movement.chain_asset_id, movement.address, movement.block_position
+	  FROM (` + waitingTransactions + `) AS waiting
+	 CROSS JOIN LATERAL (
+	     SELECT effect.chain_asset_id, effect.address, event.block_position
+	       FROM (SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.block_position,
+	                    event.block_hash, event.status
+	               FROM chain_events AS event WHERE event.chain_transaction_id = waiting.id OFFSET 0) AS event
+	       JOIN chain_transactions AS transaction
+	         ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
+	       JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+	      WHERE event.status = 'observed'
+	        AND (transaction.state IN ('detected', 'confirming')
+	             OR (transaction.state = 'confirmed' AND event.block_position = transaction.inclusion_position
+	                 AND event.block_hash = transaction.inclusion_block_hash))
+	     OFFSET 0) AS movement`
+
 // Effects store EVM addresses lowercase; the main wallet is EIP-55.
 const treasuryAddress = `CASE WHEN runtime.namespace = 'eip155' THEN lower(meta.main_wallet) ELSE meta.main_wallet END`
 
@@ -199,19 +217,7 @@ func unsettled(
 	var unconfirmed bool
 	if err := tx.Raw(`
 		SELECT EXISTS (
-		    SELECT 1
-		      FROM (`+waitingTransactions+`) AS waiting
-		     CROSS JOIN LATERAL (
-		         SELECT effect.chain_asset_id, effect.address, event.block_position
-		           FROM chain_events AS event
-		           JOIN chain_transactions AS transaction
-		             ON transaction.id = event.chain_transaction_id AND transaction.blockchain_id = event.blockchain_id
-		           JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-		          WHERE event.chain_transaction_id = waiting.id AND event.status = 'observed'
-		            AND (transaction.state IN ('detected', 'confirming')
-		                 OR (transaction.state = 'confirmed' AND event.block_position = transaction.inclusion_position
-		                     AND event.block_hash = transaction.inclusion_block_hash))
-		         OFFSET 0) AS movement
+		    SELECT 1 FROM (`+unconfirmedMovements+`) AS movement
 		     WHERE movement.chain_asset_id = ? AND movement.address = ? AND movement.block_position <= ?)`,
 		blockchainID, assetID, t.Treasury, position).Row().Scan(&unconfirmed); err != nil {
 		return "", fmt.Errorf("check the treasury's unconfirmed movements: %w", err)
@@ -263,25 +269,35 @@ func unsettled(
 
 // The treasury's postings, each at its root's position (effect block, payout inclusion, count); reversals follow
 // their root. Payouts and counts are the treasury's; a credited deposit gap is its deposit wallet's, as its sweep
-// shows. The arguments are SQL expressions.
+// shows. The arguments are SQL expressions, each read twice. Two arms by index, never the asset's every posting: the
+// treasury's effects (a posting's asset is its effect's), then idx_project_asset_postings_treasury_roots.
 func treasuryPostings(network, asset, treasury string) string {
 	return fmt.Sprintf(`
 		WITH RECURSIVE roots AS (
+		    SELECT root.id, event.block_position AS position
+		      FROM chain_effects AS effect
+		      CROSS JOIN LATERAL (
+		            SELECT root.id, root.blockchain_id, root.chain_asset_id, root.source_type, root.reverses_posting_id
+		              FROM project_asset_postings AS root WHERE root.chain_effect_id = effect.id
+		            OFFSET 0) AS root
+		      LEFT JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		     WHERE effect.chain_asset_id = %[2]s AND effect.address = %[3]s
+		       AND root.blockchain_id = %[1]s AND root.chain_asset_id = %[2]s AND root.reverses_posting_id IS NULL
+		       AND root.source_type = 'chain_effect'
+		       AND NOT EXISTS (SELECT 1 FROM deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
+		    UNION ALL
 		    SELECT root.id,
 		           CASE root.source_type
-		               WHEN 'chain_effect' THEN event.block_position
 		               WHEN 'withdrawal_settlement' THEN landed.inclusion_position
 		               WHEN 'operator_adjustment' THEN count.position
-		           END AS position
+		           END
 		      FROM project_asset_postings AS root
-		      LEFT JOIN chain_effects AS effect ON effect.id = root.chain_effect_id
-		      LEFT JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
 		      LEFT JOIN withdrawals AS withdrawal ON withdrawal.id = root.withdrawal_id
 		      LEFT JOIN chain_transactions AS landed
 		        ON landed.id = withdrawal.chain_transaction_id AND landed.blockchain_id = withdrawal.blockchain_id
 		      LEFT JOIN treasury_counts AS count ON count.posting_id = root.id
 		     WHERE root.blockchain_id = %[1]s AND root.chain_asset_id = %[2]s AND root.reverses_posting_id IS NULL
-		       AND (root.source_type <> 'chain_effect' OR effect.address = %[3]s)
+		       AND root.source_type <> 'chain_effect'
 		       AND NOT EXISTS (SELECT 1 FROM deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
 		), chain AS (
 		    SELECT roots.position, posting.id, posting.direction, posting.amount
@@ -301,7 +317,8 @@ func treasuryCounted(
 	var counted string
 	if err := tx.Raw(`
 		SELECT trim_scale(COALESCE(sum(posted.amount), 0))::text
-		  FROM (`+treasuryPostings("?", "?", "?")+`) AS posted
+		  FROM (SELECT ?::uuid AS network, ?::uuid AS asset, ?::text AS treasury) AS target
+		 CROSS JOIN LATERAL (`+treasuryPostings("target.network", "target.asset", "target.treasury")+`) AS posted
 		 -- A root with no position (an adjustment no Count made) counts at every position: never credited twice.
 		 WHERE COALESCE(posted.position, -1) <= ?`,
 		blockchainID, assetID, treasury, position).Row().Scan(&counted); err != nil {
@@ -399,20 +416,10 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		            WHERE fresh.blockchain_id = meta.blockchain_id AND fresh.chain_asset_id = native.id
 		              AND fresh.read_at > clock_timestamp() - interval '30 seconds')
 		), settled AS (
+		    -- Below the waiting movements, as the evaluation reads them: not the treasury's every effect.
 		    SELECT treasury.*, LEAST(treasury.covered, COALESCE((
-		               SELECT min(event.block_position) - 1
-		                 FROM chain_effects AS effect
-		                 JOIN chain_events AS event
-		                   ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		                 JOIN chain_transactions AS transaction
-		                   ON transaction.id = event.chain_transaction_id
-		                  AND transaction.blockchain_id = event.blockchain_id
-		                WHERE effect.chain_asset_id = treasury.asset_id AND effect.address = treasury.address
-		                  AND event.status = 'observed'
-		                  AND (transaction.state IN ('detected', 'confirming')
-		                       OR (transaction.state = 'confirmed'
-		                           AND event.block_position = transaction.inclusion_position
-		                           AND event.block_hash = transaction.inclusion_block_hash))),
+		               SELECT min(movement.block_position) - 1 FROM (`+unconfirmedMovements+`) AS movement
+		                WHERE movement.chain_asset_id = treasury.asset_id AND movement.address = treasury.address),
 		               treasury.covered)) AS position
 		      FROM treasury
 		)
@@ -430,7 +437,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		  JOIN chain_blocks AS block
 		    ON block.blockchain_id = settled.blockchain_id AND block.position = settled.position
 		   AND block.status = 'canonical'
-		 WHERE settled.position >= 0`, int64(reorgDepth)+1, blockchainID).Scan(&rows).Error; err != nil {
+		 WHERE settled.position >= 0`, int64(reorgDepth)+1, blockchainID, blockchainID).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("read the Bitcoin treasury's recorded custody: %w", err)
 	}
 	for _, row := range rows {

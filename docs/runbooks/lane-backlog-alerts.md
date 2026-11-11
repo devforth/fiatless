@@ -1046,6 +1046,49 @@ Withdrawals are accepted but not claimed. Customer-visible.
     treasury nonce pending that the gateway never allocated, and the network's
     payouts wait for it, unclaimed and spending nothing: see
     **TreasuryNonceDrift**.
+12. Does a payout the ledger covers fail `insufficient_balance`? The payout
+    gates, a payout's check before it is signed, the sweeps' fee gate and the
+    treasury page read each ledger account's posted total from
+    `project_asset_account_balances`, which the statement that posts keeps;
+    the reservation itself still sums the postings. This check lists every
+    account whose total differs from its postings, and lists none unless
+    something wrote past the schema's triggers:
+
+    ```sql
+    -- Ledger accounts whose posted total is not the sum of their postings
+    SELECT account.id, account.blockchain_id, account.chain_asset_id,
+           COALESCE(balance.posted, 0) AS posted_total, COALESCE(posted.total, 0) AS postings
+      FROM project_asset_accounts AS account
+      LEFT JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
+     CROSS JOIN LATERAL (
+           SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END) AS total
+             FROM project_asset_postings AS posting
+            WHERE posting.project_asset_account_id = account.id) AS posted
+     WHERE COALESCE(balance.posted, 0) <> COALESCE(posted.total, 0);
+    ```
+
+    A row is a defect: save the output and report it. Then set each total
+    back to its postings as the schema owner (the role migrations run as),
+    which holds every posting write until it commits (nothing else writes a
+    total):
+
+    ```sql
+    BEGIN;
+    LOCK TABLE public.project_asset_postings IN SHARE ROW EXCLUSIVE MODE;
+    ALTER TABLE public.project_asset_account_balances DISABLE TRIGGER project_asset_account_balances_follow_postings;
+    INSERT INTO public.project_asset_account_balances AS balance (project_asset_account_id, posted)
+    SELECT account.id, COALESCE((
+               SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
+                 FROM public.project_asset_postings AS posting
+                WHERE posting.project_asset_account_id = account.id), 0)
+      FROM public.project_asset_accounts AS account
+        ON CONFLICT (project_asset_account_id) DO UPDATE SET posted = EXCLUDED.posted;
+    ALTER TABLE public.project_asset_account_balances ENABLE TRIGGER project_asset_account_balances_follow_postings;
+    COMMIT;
+    ```
+
+    The check then lists none. A payout that failed meanwhile stays failed:
+    the merchant creates a new one.
 
 ### PayoutNotOnChain
 

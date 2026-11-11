@@ -256,6 +256,18 @@ run the migration's `WITH judged AS` insert, the statement after its `GRANT`,
 again as `fiatless_schema_owner`: it stores what the old replicas confirmed
 and corrects what they left behind. Run again, it changes nothing.
 
+Migration 125 (`125_each_ledger_account_keeps_its_posted_balance`) sums every
+ledger account's postings and builds indexes on the events and the Bitcoin
+coins, in one transaction. Until it commits, ledger postings wait from its
+start, event writes from the events' index on, and every read or write of
+Bitcoin coins from the coins' index on: about half a second per million rows
+of each on a test host. Replicas of the release before it and of this one may
+overlap. Should the job lose such a wait as a deadlock's victim (`deadlock
+detected`, SQLSTATE 40P01), nothing of it applied: it runs in one transaction.
+Only the stream is wrong, `125` and dirty: set it back to `122` as
+[A refused rollback](#a-refused-rollback) shows (`force 122`) and run the job
+again.
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check
