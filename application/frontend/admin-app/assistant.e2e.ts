@@ -92,7 +92,7 @@ function startConsole(name: string, assistant: boolean): string {
 
 function cleanup() {
   for (const name of ["app", "plain", "model", "pg"]) {
-    try { docker("rm", "-f", `${RUN}-${name}`); } catch { /* never started */ }
+    try { docker("rm", "-fv", `${RUN}-${name}`); } catch { /* never started */ }
   }
   try { docker("network", "rm", `${RUN}-net`); } catch { /* never created */ }
 }

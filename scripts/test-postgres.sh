@@ -22,7 +22,7 @@ case ${1:-} in
 start)
     if ! running; then
         # A stopped leftover only: a running server is never removed here.
-        docker rm "$NAME" >/dev/null 2>&1 || true
+        docker rm -v "$NAME" >/dev/null 2>&1 || true
         # The harness's settings, with connections for several suites at -p 4. A concurrent start may win the
         # name; readiness below decides.
         failed=$(docker run -d --rm --name "$NAME" -p "127.0.0.1:$PORT:5432" --shm-size=1g \
@@ -40,7 +40,7 @@ start)
     exit 1
     ;;
 stop)
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker rm -fv "$NAME" >/dev/null 2>&1 || true
     ;;
 env)
     echo "export FIATLESS_TEST_POSTGRES_DSN='host=127.0.0.1 port=$PORT user=fiatless password=fiatless dbname=fiatless sslmode=disable'"
