@@ -6,17 +6,17 @@ import (
 	"time"
 
 	"fiatless/internal/app/chains"
+	appconfig "fiatless/internal/config"
 	"fiatless/internal/tasks"
 	"fiatless/internal/walletallocation"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 )
 
 func buildDepositWalletAllocationTask(ctx context.Context, db *gorm.DB, enabled []chains.Chain) (*tasks.Task, map[uuid.UUID]string, error) {
 	config := walletallocation.Config{}
-	if err := envconfig.Process(ctx, &config); err != nil {
+	if err := appconfig.ReadSettings(ctx, &config); err != nil {
 		return nil, nil, fmt.Errorf("deposit wallet worker config: %w", err)
 	}
 	if err := config.Validate(); err != nil {

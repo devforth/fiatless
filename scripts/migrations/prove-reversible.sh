@@ -18,7 +18,8 @@ PGPASS=g0refpassword
 MIGRATE_IMAGE=migrate/migrate:v4.19.1
 DSN="postgres://fiatless_schema_owner:$PGPASS@127.0.0.1:5432/fiatless?sslmode=disable"
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+# -v: the image's anonymous data volume would outlive the container.
+cleanup() { docker rm -fv "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup
 
@@ -33,9 +34,10 @@ dump() { docker exec -e PGPASSWORD="$PGPASS" "$NAME" \
 echo "starting postgres:18-alpine (ephemeral)"
 docker run -d --name "$NAME" -e POSTGRES_USER=bootstrap \
   -e POSTGRES_PASSWORD="$PGPASS" -e POSTGRES_DB=postgres postgres:18-alpine >/dev/null
-for _ in $(seq 1 60); do
-  docker exec "$NAME" pg_isready -U bootstrap -d postgres >/dev/null 2>&1 && break; sleep 1
-done
+# Over TCP: the image's init server answers on the socket alone, then shuts down under the bootstrap's session.
+ready() { docker exec "$NAME" pg_isready -h 127.0.0.1 -U bootstrap -d postgres >/dev/null 2>&1; }
+for _ in $(seq 1 60); do ready && break; sleep 1; done
+ready || { echo "FAIL: postgres:18-alpine is not ready over TCP after 60 s; its log:"; docker logs --tail 20 "$NAME"; exit 1; }
 docker cp "$REPO/application/deploy/bootstrap-db-roles.sh" "$NAME:/tmp/bootstrap.sh" >/dev/null
 docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
   -e FIATLESS_SCHEMA_OWNER_PASSWORD="$PGPASS" -e FIATLESS_RUNTIME_PASSWORD="$PGPASS" \

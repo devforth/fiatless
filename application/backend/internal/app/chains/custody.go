@@ -1,6 +1,7 @@
 package chains
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
+	"fiatless/internal/wallets/walletmgr"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 )
@@ -104,19 +106,31 @@ func (s seedSetting) held() HeldSeed {
 
 func (s seedSetting) problem() error {
 	if err := utils.CheckMnemonic(s.mnemonic); err != nil {
-		return fmt.Errorf("%s %w; check the value in your secret manager", s.setting, err)
+		return fmt.Errorf("%s %w; check the value in your secret manager and recreate the api with the new "+
+			"environment", s.setting, err)
 	}
 	if err := utils.CheckPassphrase(s.passphrase); err != nil {
-		return fmt.Errorf("%s %w; check the value in your secret manager", s.passphraseSetting, err)
+		return fmt.Errorf("%s %w; check the value in your secret manager and recreate the api with the new "+
+			"environment", s.passphraseSetting, err)
 	}
 	return nil
+}
+
+// A seed or passphrase that derives another root than the network's: named by its settings, never its words.
+func (s seedSetting) custodyRoot(err error) error {
+	if !errors.Is(err, walletmgr.ErrCustodyRootChanged) {
+		return err
+	}
+	return fmt.Errorf("%w; restore the %s and %s that derive the stored root and recreate the api with the new "+
+		"environment", err, s.setting, s.passphraseSetting)
 }
 
 // Mainnet refuses a public seed or one standard wallets would not restore. Testnet refuses only what its
 // derivation refuses anyway, so it derives what it did before; app.New warns about the rest.
 func (s seedSetting) refusal(mode config.Mode) error {
 	if mode == config.ModeMainnet && utils.PublicMnemonic(s.mnemonic) {
-		return fmt.Errorf("%s is a public test phrase; generate a fresh seed offline", s.setting)
+		return fmt.Errorf("%s is a public test phrase; generate a fresh seed offline and recreate the api with the new "+
+			"environment", s.setting)
 	}
 	derivable := utils.DerivableMnemonic(s.mnemonic)
 	if s.slip10 {

@@ -112,7 +112,7 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 
 	c.manager = bitcoin.NewWalletManager(keyGen, client, d.Repos, c.network(), addressType)
 	if err := c.manager.Init(); err != nil {
-		return false, fmt.Errorf("initialize bitcoin wallet manager: %w", err)
+		return false, fmt.Errorf("initialize bitcoin wallet manager: %w", c.seed().custodyRoot(err))
 	}
 	return true, nil
 }
@@ -181,7 +181,9 @@ func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {
 	case "p2sh":
 		parsed = btc_address.P2SH
 	default:
-		return 0, fmt.Errorf("invalid bitcoin address type: %s. Available types: %s", s, bitcoinWalletAddressTypes)
+		// Never echoed: a value pasted here by mistake may be a key.
+		return 0, fmt.Errorf("invalid bitcoin address type in BITCOIN_WALLET_ADDRESS_TYPE: set one of %s and "+
+			"recreate the api with the new environment", bitcoinWalletAddressTypes)
 	}
 	if !parsed.Signable() {
 		return 0, fmt.Errorf(
@@ -235,6 +237,14 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return errors.New("mainnet Bitcoin requires BITCOIN_HISTORY_INDEX_URL: left empty, wallet history would ask " +
 			"Blockstream's public Esplora about every deposit address this install owns. Set it to an " +
 			"Esplora-compatible endpoint you run over your own node, then recreate the api with the new environment")
+	}
+	if strings.TrimSpace(c.cfg.HistoryIndexURL) != "" {
+		if err := nodeURLGate("BITCOIN_HISTORY_INDEX_URL", c.cfg.HistoryIndexURL); err != nil {
+			return err
+		}
+	}
+	if err := nodeURLGate("BITCOIN_NODE_URL", c.cfg.NodeUrl); err != nil {
+		return err
 	}
 	node, err := bitcoinsync.NewNodeClient(bitcoinsync.NodeConfig{
 		Endpoint: c.cfg.NodeUrl,

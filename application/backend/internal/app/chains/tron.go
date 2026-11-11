@@ -139,8 +139,10 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 		return false, err
 	}
 	// Before the dial: the client sends the API key on every call, so an insecure channel leaks it at once.
-	for _, address := range []string{c.nodeAddress(), c.solidityNodeAddress()} {
-		if err := tronTransportGate(c.cfg.Mode, address, c.nodeTLS(), c.cfg.NodeAPIKey); err != nil {
+	for _, endpoint := range [][2]string{
+		{"TRON_NODE_ADDRESS", c.nodeAddress()}, {"TRON_SOLIDITY_NODE_ADDRESS", c.solidityNodeAddress()},
+	} {
+		if err := tronTransportGate(c.cfg.Mode, endpoint[0], endpoint[1], c.nodeTLS(), c.cfg.NodeAPIKey); err != nil {
 			return false, err
 		}
 	}
@@ -234,7 +236,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}
 	// After the binding: a seed that derives another treasury must not leave a second custody root behind.
 	if err := c.manager.Init(); err != nil {
-		return fmt.Errorf("initialize tron wallet manager: %w", err)
+		return fmt.Errorf("initialize tron wallet manager: %w", c.seed().custodyRoot(err))
 	}
 	// Mainnet only, as on EVM: testnet changes a depth through the console's door.
 	if c.network() == models.TronMainnet {
@@ -689,7 +691,7 @@ func (c *tronChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta
 	if err := tronKeyHeaderGate(c.cfg.NodeAPIKeyHeader); err != nil {
 		return nil, nil, err
 	}
-	if err := tronTransportGate(c.cfg.Mode, c.nodeAddress(), c.nodeTLS(), c.cfg.NodeAPIKey); err != nil {
+	if err := tronTransportGate(c.cfg.Mode, "TRON_NODE_ADDRESS", c.nodeAddress(), c.nodeTLS(), c.cfg.NodeAPIKey); err != nil {
 		return nil, nil, err
 	}
 	client, err := tron_grpc.NewTronClient(
@@ -752,21 +754,22 @@ func requireApprovedTronConfirmations(mode config.Mode, required int64, approval
 	return nil
 }
 
-func tronTransportGate(mode config.Mode, address string, useTLS bool, apiKey string) error {
+// Names the setting, never its value: an address pasted wrong may be a key.
+func tronTransportGate(mode config.Mode, setting, address string, useTLS bool, apiKey string) error {
 	if strings.TrimSpace(apiKey) != "" && !useTLS {
 		return errors.New(
 			"TRON_API_KEY is set with TRON_NODE_TLS=false: the key is sent in the " +
 				"TRON_API_KEY_HEADER metadata on every call and an insecure gRPC channel " +
 				"puts it on the wire in cleartext. Set TRON_NODE_TLS=true, or clear " +
-				"TRON_API_KEY if the node needs no credential")
+				"TRON_API_KEY if the node needs no credential, and recreate the api with the new environment")
 	}
 	if mode != config.ModeMainnet || useTLS || !publicEndpoint(address) {
 		return nil
 	}
 	return fmt.Errorf(
-		"mainnet Tron endpoint %q requires TRON_NODE_TLS=true: signed transactions "+
-			"would otherwise be broadcast over plaintext gRPC to a public host",
-		address)
+		"mainnet %s names a public host, so it requires TRON_NODE_TLS=true: signed transactions would otherwise be "+
+			"broadcast over plaintext gRPC to a public host; set TRON_NODE_TLS=true, or point %s at a loopback or "+
+			"private address, and recreate the api with the new environment", setting, setting)
 }
 
 // gRPC refuses other characters on every call and drops its reserved names silently. Never echoed: it may be a key.
@@ -806,6 +809,16 @@ func withoutUserInfo(err error, address string) error {
 		return errors.New(strings.ReplaceAll(err.Error(), userInfo, "<user info>"))
 	}
 	return err
+}
+
+// net/http quotes a value that is no URL in its error, and a key may be pasted here by mistake: refused by name.
+func nodeURLGate(setting, raw string) error {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err == nil && parsed.Host != "" && (parsed.Scheme == "https" || parsed.Scheme == "http") {
+		return nil
+	}
+	return fmt.Errorf("%s is not an http:// or https:// URL with a host: set the node's URL and recreate the api with "+
+		"the new environment", setting)
 }
 
 // Literal classification: DNS never decides, so a wrong guess only ever asks for TLS.

@@ -671,7 +671,7 @@ func TestTronInitGatesTheSolidityConnection(t *testing.T) {
 	_, err := chain.Init(Deps{
 		Context: context.Background(), Mode: config.ModeMainnet, DB: db, Repos: repositories.NewRepositories(db),
 	})
-	if err == nil || !strings.Contains(err.Error(), "grpc.trongrid.io:50052") ||
+	if err == nil || !strings.Contains(err.Error(), "TRON_SOLIDITY_NODE_ADDRESS") ||
 		!strings.Contains(err.Error(), "TRON_NODE_TLS=true") {
 		t.Fatalf("mainnet plaintext to a public solidity endpoint = %v, want it refused by name", err)
 	}

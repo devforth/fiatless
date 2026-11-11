@@ -61,7 +61,8 @@ func TestADynamicNetworkOnAPublicSeedIsLeftOutOnMainnet(t *testing.T) {
 	specs := chain.dynamicEVMSpecs([]*models.Blockchain{blockchain})
 	failures := chain.NetworkFailures()
 	if len(specs) != 0 || len(failures) != 1 || failures[0].Error() !=
-		"network eip155:137: DYNAMIC_SIGNER_MNEMONIC is a public test phrase; generate a fresh seed offline" {
+		"network eip155:137: DYNAMIC_SIGNER_MNEMONIC is a public test phrase; generate a fresh seed offline and "+
+			"recreate the api with the new environment" {
 		t.Fatalf("specs=%d failures=%v, want the network left out naming DYNAMIC_SIGNER_MNEMONIC", len(specs), failures)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
@@ -49,7 +48,7 @@ func ReanchorNodes(mode config.Mode) func(context.Context, uuid.UUID, string) (
 			return nil, nil, fmt.Errorf("network %s is not the Ethereum or BSC network of a %s process; reanchor "+
 				"reads only their configured nodes, ETHEREUM_NODE_URL and BSC_NODE_URL", blockchainID, mode)
 		}
-		if err := envconfig.Process(ctx, chain.Config()); err != nil {
+		if err := config.ReadSettings(ctx, chain.Config()); err != nil {
 			return nil, nil, fmt.Errorf("read %s configuration: %w", chain.Name(), err)
 		}
 		setting, nodeURL, _, _ := chain.builtinNode(blockchainID)

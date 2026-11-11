@@ -220,6 +220,29 @@ func TestThePayoutDoorRefusesAPayoutThatIsNotQueued(t *testing.T) {
 	}
 }
 
+// The spent-coins doors are Bitcoin's: on another family's payout they said to wait for a claim, which never comes.
+func TestTheSpentCoinsDoorsRefuseAPayoutOfAnotherFamilyByName(t *testing.T) {
+	db := testutilDB(t)
+	network, asset := seedTronNetwork(t, db)
+	payout := seedQueuedPayout(t, db, network, asset, 0)
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		_, failErr := FailSpentPayout(context.Background(), runtime, FailSpentPayoutRequest{
+			WithdrawalID: payout, SpenderIsNotThisPayout: true, Operator: "alice@example.com", Reason: failPayoutReason})
+		_, settleErr := SettleSpentPayout(context.Background(), runtime, SettleSpentPayoutRequest{
+			WithdrawalID: payout, SpenderIsThisPayout: true, Operator: "alice@example.com", Reason: failPayoutReason})
+		for door, err := range map[string]error{"fail-spent-payout": failErr, "settle-spent-payout": settleErr} {
+			var refusal *SpentPayoutRefusal
+			if !errors.As(err, &refusal) || refusal.Code != SpentPayoutNotBitcoin ||
+				!strings.Contains(refusal.Message, "end Bitcoin payouts, and this one is on reconciliation resolution test") {
+				t.Errorf("%s on a Tron payout = %v, want %s naming its network", door, err, SpentPayoutNotBitcoin)
+			}
+		}
+	})
+	if got := payoutAfterDoor(t, db, payout); got != "queued/-/-/false events=0 audits=0 case=none" {
+		t.Fatalf("the refused doors left the payout %s", got)
+	}
+}
+
 // The console's door names the person in its own audit row; the backend fails only the decision that row records.
 func TestThePayoutDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
 	db := testutilDB(t)

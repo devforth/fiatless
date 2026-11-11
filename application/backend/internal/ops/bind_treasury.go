@@ -72,7 +72,8 @@ func BindTreasury(
 	if request.Address != derived.MainAddress {
 		return BoundTreasury{}, fmt.Errorf("%w: %s derive %q at %s, not the %q you entered. If both of your tools "+
 			"print %q, this environment holds another seed or passphrase: correct them in your secret manager and "+
-			"recreate the api with up -d before you bind; never bind an address your tools did not derive. "+
+			"recreate the api with up -d --force-recreate api before you bind; never bind an address your tools did "+
+			"not derive. "+
 			"Nothing was bound", ErrTreasuryNotDerived, settings, derived.MainAddress, derived.MainDerivationPath,
 			request.Address, request.Address)
 	}

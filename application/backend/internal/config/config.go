@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -279,12 +280,39 @@ func readSecretFile(path string) (raw []byte, refused string, err error) {
 	return raw, "", err
 }
 
+// go-envconfig's error names the Go field and quotes the value, which may be a key pasted into the wrong setting:
+// name the setting being read when it failed, and its form.
+func ReadSettings(ctx context.Context, target any) error {
+	var setting string
+	lookup := envconfig.LookuperFunc(func(key string) (string, bool) {
+		setting = key
+		return os.LookupEnv(key)
+	})
+	err := envconfig.ProcessWith(ctx, &envconfig.Config{Target: target, Lookuper: lookup})
+	if err == nil {
+		return nil
+	}
+	form := map[string]string{"ParseBool": "true or false", "ParseFloat": "a number", "ParseInt": "a whole number",
+		"ParseUint": "a whole number of zero or more"}
+	want := "in the form production.env.reference gives"
+	var number *strconv.NumError
+	switch {
+	case errors.As(err, &number) && errors.Is(number.Err, strconv.ErrRange):
+		want = "a number in its range"
+	case errors.As(err, &number) && form[number.Func] != "":
+		want = form[number.Func]
+	case strings.Contains(err.Error(), ": time: "):
+		want = "a duration such as 30s or 5m"
+	}
+	return fmt.Errorf("%s is not %s", setting, want)
+}
+
 func LoadConfig() (*Config, error) {
 	if err := readSecretFiles(); err != nil {
 		return nil, err
 	}
 	var c Config
-	if err := envconfig.Process(context.Background(), &c); err != nil {
+	if err := ReadSettings(context.Background(), &c); err != nil {
 		return nil, err
 	}
 	if c.Mode == ModeMainnet {
@@ -325,7 +353,7 @@ func (c Config) Validate() error {
 	switch c.Mode {
 	case ModeTestnet, ModeMainnet:
 	default:
-		return fmt.Errorf("validate mode: MODE must be %q or %q, got %q", ModeTestnet, ModeMainnet, c.Mode)
+		return fmt.Errorf("validate mode: MODE must be %q or %q", ModeTestnet, ModeMainnet)
 	}
 	if err := c.Database.Validate(c.Mode); err != nil {
 		return fmt.Errorf("validate database config: %w", err)

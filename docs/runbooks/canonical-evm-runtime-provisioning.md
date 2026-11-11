@@ -787,8 +787,8 @@ that answers neither:
 
 Recovery is the same in both modes, and for a refusal that persists: point the
 network at a node that answers a trace method and recreate the `api` with
-`docker compose --env-file /path/to/operator.env -f compose.yml up -d api` (a
-`restart` keeps the old environment, so the old node stays).
+`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api` (a
+`restart` or a plain `up -d` can keep the old value, so the old node stays).
 
 **One method per network.** The two methods number an internal transfer
 differently: `trace_block` leaves out calls to precompiles, which `callTracer`
@@ -921,7 +921,8 @@ the same block every cycle and resumes by itself once a node serves it.
 2. Point the network at a node that serves that block's state: `ETHEREUM_NODE_URL`
    or `BSC_NODE_URL` for a built-in network, the variable a dynamic node
    profile names in `rpc_url_env` for a dynamic one. Recreate the `api` as
-   above; a `restart` keeps the old node.
+   above, with `up -d --force-recreate api`; a `restart` or a plain `up -d` can
+   keep the old node.
 3. Keep that node. The next outage longer than a pruned node's window wedges
    the scanner again.
 
@@ -1009,8 +1010,8 @@ retries that block every cycle and skips nothing.
 - `transaction chain ID <X> differs from configured <id>`: the transaction is
   signed for another chain, so the node answers for another network. Point the
   network at a node of the configured chain and recreate the `api` (`docker
-  compose --env-file /path/to/operator.env -f compose.yml up -d api`; a
-  `restart` keeps the old node).
+  compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`; a
+  `restart` or a plain `up -d` can keep the old node).
 - `type <N> transaction <hash> reports no chain ID`, `legacy transaction <hash>
   reports no v`, or `type <N> transaction <hash> reports a malformed v <v>`: the
   provider drops or garbles a field the signature needs. Point the network at
@@ -1348,8 +1349,8 @@ If any check fails, or `/readyz` names a network it left out, keep external
 activation disabled. The process keeps running every other network; that is
 containment, not an activation. Fix the external or configuration cause and
 recreate the `api` with `docker compose --env-file /path/to/operator.env -f
-compose.yml up -d --force-recreate api` (a `restart` keeps the old
-environment). Do not drop the failed network from the manifest to turn
+compose.yml up -d --force-recreate api` (a `restart` or a plain `up -d` can
+keep the old value). Do not drop the failed network from the manifest to turn
 `/readyz` green.
 
 ## Signed legs recover from chain evidence
@@ -1634,8 +1635,8 @@ with another seed, passphrase or signer profile: restore the reviewed ones, as
 the refusal says; that restores the secret rather than forcing a match. A seed
 that is not a valid phrase is refused before anything is derived, naming its
 setting: restore the reviewed seed and recreate the `api` (`docker compose
---env-file /path/to/operator.env -f compose.yml up -d api`; a `restart` keeps
-the old environment). A wallet namespace written
+--env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`; a
+`restart` or a plain `up -d` can keep the old value). A wallet namespace written
 under another main address than the one derived is refused naming both
 addresses. The steps above are for a row that is itself wrong.
 

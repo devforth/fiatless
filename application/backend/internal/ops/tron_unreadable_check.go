@@ -435,8 +435,8 @@ func runTronUnreadableCheck(ctx context.Context, db *gorm.DB, output io.Writer, 
 Record this output and the node's three answers in the incident. Then add
   %s@%s
 to TRON_CANONICAL_PASS_UNREADABLE (comma-separate several) and recreate the api:
-  docker compose --env-file /path/to/operator.env -f compose.yml up -d api
-A restart keeps the old environment, so the scanner would not see the entry.
+  docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
+A restart keeps the old environment file, so the scanner would not see the entry.
 `, checked.TxID, checked.Contract, checked.BlockNumber, checked.BlockHash, checked.NodeHost, checked.Reference,
 		checked.BlockchainID, checked.Tracked, checked.Operations, checked.TxID, checked.BlockHash)
 	return nil

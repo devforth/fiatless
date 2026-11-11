@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/config"
@@ -28,7 +27,7 @@ func Treasuries(mode config.Mode) func(context.Context, uuid.UUID) (provisioning
 			if !slices.Contains(chain.BlockchainIDs(), blockchainID) {
 				continue
 			}
-			if err := envconfig.Process(ctx, chain.Config()); err != nil {
+			if err := config.ReadSettings(ctx, chain.Config()); err != nil {
 				return provisioning.SignerBinding{}, "", fmt.Errorf("read %s configuration: %w", chain.Name(), err)
 			}
 			if c, ok := chain.(*tronChain); ok {
@@ -81,7 +80,8 @@ func (c *tronChain) derivedTreasury() (provisioning.SignerBinding, string, error
 func (s seedSetting) derivable(mode config.Mode) error {
 	if s.mnemonic == "" {
 		return fmt.Errorf("%s is empty in this environment, so the api derives no %s treasury: render the reviewed "+
-			"seed into the api's environment, recreate the api with up -d and run this again", s.setting, s.network)
+			"seed into the api's environment, recreate the api with up -d --force-recreate api and run this again",
+			s.setting, s.network)
 	}
 	return s.refusal(mode)
 }

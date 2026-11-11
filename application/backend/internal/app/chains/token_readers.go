@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 
 	"fiatless/internal/config"
 	"fiatless/internal/tokenmeta"
@@ -38,7 +37,7 @@ func TokenReaders(mode config.Mode) func(context.Context, uuid.UUID) (tokenmeta.
 			if !slices.Contains(chain.BlockchainIDs(), blockchainID) {
 				continue
 			}
-			if err := envconfig.Process(ctx, chain.Config()); err != nil {
+			if err := config.ReadSettings(ctx, chain.Config()); err != nil {
 				return nil, nil, fmt.Errorf("read %s configuration: %w", chain.Name(), err)
 			}
 			ctx, cancel := context.WithTimeout(ctx, tokenReaderOpenTimeout)

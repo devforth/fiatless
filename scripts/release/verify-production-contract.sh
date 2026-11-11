@@ -882,7 +882,7 @@ check_rendered_secrets() {
             # Only these fields: the images own entrypoints, users and health checks, nothing is built here, and no
             # service shares a host namespace or loosens its isolation (network_mode: host would pass ports by).
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
-                    "profiles", "restart", "secrets") or
+                    "profiles", "restart", "secrets", "stop_grace_period") or
                 (($service == "migrate" or $service == "migrate-down") and IN("command", "volumes")) | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
             # A secret mounts at /run/secrets/<name>, never over a file the image owns.
@@ -911,7 +911,7 @@ check_rendered_secrets() {
         fail PC9 "the production composition passes a value where only a required input belongs, or sets a field
      the contract does not allow. As compose renders it, every environment value and env_file path is exactly
      one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
-     profiles, networks and secrets, so none builds an image, sets an entrypoint, a user, a health check or a
+     profiles, networks, secrets and stop_grace_period, so none builds an image, sets an entrypoint, a user, a health check or a
      hook, shares the host's network, process or IPC namespace, or gains a privilege or capability; only
      migrate and migrate-down also take volumes and a command, of -path=/migrations, -database=\${VAR:?message},
      up or down, and \${VAR:?message}; a service's secret mounts at /run/secrets/<name>, and each secret is a

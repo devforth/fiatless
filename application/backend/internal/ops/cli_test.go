@@ -2,6 +2,10 @@ package ops
 
 import (
 	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -11,6 +15,45 @@ func TestTheUsageSaysACredentialChangeRecreatesTheAPI(t *testing.T) {
 	if usage := strings.Join(strings.Fields(Usage), " "); !strings.Contains(usage,
 		"editing that variable and recreating the api with the new environment") {
 		t.Fatal("the usage text does not say a credential change needs the api recreated")
+	}
+}
+
+// A plain up -d keeps a changed NAME_FILE secret and a restart keeps the old environment file, so every recreate step
+// an operator reads says --force-recreate; only the deploy and its rollback, which change the images, say api admin.
+func TestEveryRecreateStepForcesTheRecreate(t *testing.T) {
+	var files []string
+	runbooks, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "*.md"))
+	if err != nil || len(runbooks) == 0 {
+		t.Fatalf("no runbook found (%v)", err)
+	}
+	files = append(files, runbooks...)
+	for _, root := range []string{"..", filepath.Join("..", "..", "cmd")} {
+		if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+				files = append(files, path)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := 0
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Unwrapped: a step can break across lines.
+		for _, step := range regexp.MustCompile(`up -d (\S+)( \S+)?`).FindAllStringSubmatch(
+			strings.Join(strings.Fields(string(raw)), " "), -1) {
+			steps++
+			if step[1] != "--force-recreate" && (step[1] != "api" || step[2] != " admin") {
+				t.Errorf("%s says %q: write up -d --force-recreate api", file, step[0])
+			}
+		}
+	}
+	if steps < 20 {
+		t.Fatalf("found %d recreate steps; the runbooks or the operator texts moved", steps)
 	}
 }
 

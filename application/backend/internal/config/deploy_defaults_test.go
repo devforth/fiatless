@@ -4,9 +4,44 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// The postgres image's first start runs an init server on the socket alone and stops it under whatever connected:
+// every readiness wait asks over TCP, which only the real server answers.
+func TestEveryPostgresReadinessWaitAsksOverTCP(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "..")
+	waits := 0
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && (entry.Name() == "node_modules" || entry.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if entry.IsDir() || !slices.Contains([]string{".sh", ".yml", ".yaml", ".ts", ".md"}, filepath.Ext(path)) {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for number, line := range strings.Split(string(raw), "\n") {
+			if strings.Contains(line, "pg_isready") {
+				waits++
+				if !regexp.MustCompile(`"?-h"?[ ,]`).MatchString(line) {
+					t.Errorf("%s:%d waits on the socket, which the init server answers: %s", path, number+1, line)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil || waits < 4 {
+		t.Fatalf("found %d readiness waits (%v); the walk no longer reaches the scripts", waits, err)
+	}
+}
 
 // Lives here, not in the admin suite: the admin image build has no compose file.
 func TestComposeShipsNoDefaultAdminPassword(t *testing.T) {

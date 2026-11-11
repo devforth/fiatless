@@ -50,7 +50,8 @@ func (config evmOutboundConfig) resolve(
 ) (policies map[int64]evmoutbound.NetworkPolicy, enabled bool, refused map[int64]error, err error) {
 	entries, err := parseEVMOutboundPolicies(config.PoliciesJSON)
 	if err != nil {
-		return nil, false, nil, fmt.Errorf("%w: %w", errEVMOutboundPoliciesUnreadable, err)
+		return nil, false, nil, fmt.Errorf("%w: %w; correct it and recreate the api with the new environment",
+			errEVMOutboundPoliciesUnreadable, err)
 	}
 	if !config.Enabled {
 		if len(entries) != 0 {

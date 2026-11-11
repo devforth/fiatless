@@ -14,11 +14,11 @@ import (
 	"fiatless/internal/chainsync/provisioning"
 	chainruntime "fiatless/internal/chainsync/runtime"
 	"fiatless/internal/chainsync/scan"
+	appconfig "fiatless/internal/config"
 	"fiatless/internal/historybackfill"
 	historybitcoin "fiatless/internal/historybackfill/bitcoin"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 )
 
@@ -127,8 +127,8 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 // The depth New holds every Bitcoin count above; the console's confirmation policy door reads it too.
 func ConfiguredMaxReorgDepth(ctx context.Context) (uint64, error) {
 	var config Config
-	if err := envconfig.Process(ctx, &config); err != nil {
-		return 0, fmt.Errorf("read BITCOIN_CANONICAL_MAX_REORG_DEPTH: %w", err)
+	if err := appconfig.ReadSettings(ctx, &config); err != nil {
+		return 0, err
 	}
 	return config.MaxReorgDepth, nil
 }

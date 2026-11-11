@@ -124,8 +124,8 @@ and the next restart tries it again.
 
 Restart every replica. Where you changed a setting, such as an
 `EVM_OUTBOUND_POLICIES_JSON` entry, recreate it instead with `docker compose
---env-file /path/to/operator.env -f compose.yml up -d api`: a `restart` keeps
-the old environment. Once one replica has provisioned the network, a replica
+--env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`: a
+`restart` keeps the old environment file. Once one replica has provisioned the network, a replica
 still running from before names it on `/readyz` as `scanned before but not run
 here` until it restarts too.
 

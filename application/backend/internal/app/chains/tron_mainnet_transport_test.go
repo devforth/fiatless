@@ -21,16 +21,16 @@ import (
 func TestTronTransportGateRefusesTheKeyOnAnInsecureChannel(t *testing.T) {
 	// Every mode: the key is on the wire wherever the process runs.
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
-		err := tronTransportGate(mode, "127.0.0.1:50051", false, "secret-key")
+		err := tronTransportGate(mode, "TRON_NODE_ADDRESS", "127.0.0.1:50051", false, "secret-key")
 		if err == nil {
 			t.Fatalf("%s: the API key was accepted on a plaintext channel", mode)
 		}
 		if !strings.Contains(err.Error(), "TRON_API_KEY") ||
-			!strings.Contains(err.Error(), "cleartext") {
-			t.Fatalf("%s: refusal does not name the credential: %v", mode, err)
+			!strings.Contains(err.Error(), "cleartext") || !strings.Contains(err.Error(), "recreate the api") {
+			t.Fatalf("%s: refusal does not name the credential and the next step: %v", mode, err)
 		}
 		if err := tronTransportGate(
-			mode, "grpc.trongrid.io:50051", true, "secret-key",
+			mode, "TRON_NODE_ADDRESS", "grpc.trongrid.io:50051", true, "secret-key",
 		); err != nil {
 			t.Fatalf("%s: a TLS channel with a key was refused: %v", mode, err)
 		}
@@ -88,22 +88,23 @@ func TestATronKeyHeaderNoCallCanCarryLeavesTronOutBeforeAnyDial(t *testing.T) {
 
 func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 	// TronGrid's plaintext port.
-	err := tronTransportGate(config.ModeMainnet, "grpc.trongrid.io:50051", false, "")
+	err := tronTransportGate(config.ModeMainnet, "TRON_SOLIDITY_NODE_ADDRESS", "grpc.trongrid.io:50051", false, "")
 	if err == nil {
 		t.Fatal("mainnet accepted plaintext gRPC to a public endpoint")
 	}
-	if !strings.Contains(err.Error(), "TRON_NODE_TLS=true") ||
-		!strings.Contains(err.Error(), "grpc.trongrid.io:50051") {
-		t.Fatalf("refusal names neither the fix nor the endpoint: %v", err)
+	// The setting, never its value: an address pasted wrong may be a key.
+	if !strings.Contains(err.Error(), "TRON_NODE_TLS=true") || !strings.Contains(err.Error(), "TRON_SOLIDITY_NODE_ADDRESS") ||
+		!strings.Contains(err.Error(), "recreate the api") || strings.Contains(err.Error(), "grpc.trongrid.io") {
+		t.Fatalf("refusal names neither the fix nor the setting, or quotes the endpoint: %v", err)
 	}
 
 	if err := tronTransportGate(
-		config.ModeMainnet, "grpc.trongrid.io:50051", true, "",
+		config.ModeMainnet, "TRON_NODE_ADDRESS", "grpc.trongrid.io:50051", true, "",
 	); err != nil {
 		t.Fatalf("mainnet over TLS was refused: %v", err)
 	}
 	if err := tronTransportGate(
-		config.ModeTestnet, "grpc.nile.trongrid.io:50051", false, "",
+		config.ModeTestnet, "TRON_NODE_ADDRESS", "grpc.nile.trongrid.io:50051", false, "",
 	); err != nil {
 		t.Fatalf("testnet plaintext was refused: %v", err)
 	}
@@ -111,7 +112,7 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 		"127.0.0.1:50051", "localhost:50051", "10.0.3.9:50051",
 		"192.168.1.20:50051", "[::1]:50051",
 	} {
-		if err := tronTransportGate(config.ModeMainnet, local, false, ""); err != nil {
+		if err := tronTransportGate(config.ModeMainnet, "TRON_NODE_ADDRESS", local, false, ""); err != nil {
 			t.Fatalf("a local mainnet node at %s was refused: %v", local, err)
 		}
 	}
@@ -119,7 +120,7 @@ func TestTronTransportGateRequiresTLSForPublicMainnetGRPC(t *testing.T) {
 		"tron-node.internal:50051", "203.0.113.7:50051", "grpc.example.test:50051",
 	} {
 		if err := tronTransportGate(
-			config.ModeMainnet, remote, false, "",
+			config.ModeMainnet, "TRON_NODE_ADDRESS", remote, false, "",
 		); err == nil {
 			t.Fatalf("a mainnet plaintext endpoint at %s was accepted", remote)
 		}
@@ -235,13 +236,13 @@ func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 		}, "TRON_CANONICAL_CONFIRMATIONS_APPROVED=99999999999999999999 does not match", 0},
 		{"mainnet depth with a leading zero", config.ModeMainnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS": "031", "TRON_CANONICAL_CONFIRMATIONS_APPROVED": "031",
-		}, `TRON_CANONICAL_CONFIRMATIONS="031" is not a plain decimal number`, 0},
+		}, `TRON_CANONICAL_CONFIRMATIONS is not a plain decimal number`, 0},
 		{"mainnet approval with a leading zero", config.ModeMainnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "025",
-		}, `TRON_CANONICAL_CONFIRMATIONS_APPROVED="025" is not a plain decimal number`, 0},
+		}, `TRON_CANONICAL_CONFIRMATIONS_APPROVED is not a plain decimal number`, 0},
 		{"testnet depth in hex", config.ModeTestnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS": "0x19",
-		}, `TRON_CANONICAL_CONFIRMATIONS="0x19" is not a plain decimal number`, 0},
+		}, `TRON_CANONICAL_CONFIRMATIONS is not a plain decimal number`, 0},
 		// Testnet never reads the approval.
 		{"testnet approval in hex", config.ModeTestnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "0x19",

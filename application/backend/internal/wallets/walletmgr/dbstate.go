@@ -12,6 +12,8 @@ import (
 	"gorm.io/gorm"
 )
 
+var ErrCustodyRootChanged = errors.New("wallet manager refuses to start")
+
 func EnsureInit(ctx context.Context, repositories *repositories.Repositories, blockchainId uuid.UUID, mainWalletAddress string, mainWalletDerivationPath string) (uuid.UUID, error) {
 	walletMeta, err := repositories.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(ctx, blockchainId, mainWalletAddress)
 	if err != nil {
@@ -21,9 +23,9 @@ func EnsureInit(ctx context.Context, repositories *repositories.Repositories, bl
 			if existing, lookupErr := repositories.WalletMeta.GetWalletMetaByBlockchainID(ctx, blockchainId); lookupErr == nil {
 				if existing != nil && existing.MainWallet != mainWalletAddress {
 					return uuid.Nil, fmt.Errorf(
-						"wallet manager refuses to start: chain %s already has custody root %s but this configuration derives %s; "+
+						"%w: chain %s already has custody root %s but this configuration derives %s; "+
 							"a rotated seed would restart address indexing at 0 and orphan every address already issued",
-						blockchainId, existing.MainWallet, mainWalletAddress)
+						ErrCustodyRootChanged, blockchainId, existing.MainWallet, mainWalletAddress)
 				}
 			} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 				return uuid.Nil, lookupErr

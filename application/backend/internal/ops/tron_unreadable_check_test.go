@@ -187,7 +187,7 @@ func TestTheUnreadableCheckPassesATransferThatNamesNoTrackedAddress(t *testing.T
 		"TEKofWkJRL1sf9hfEGTtaK73yxxSAThKHH  gettransactionbyid.raw_data.contract[0].parameter.value.to_address",
 		"names no address this deployment tracks", "TransferContract", "block 72441760", network.String(),
 		"2 tracked address(es)", "3 balance operation(s)", nileUnreadable + "@" + nileBlock,
-		"up -d api", "genesis block id ends 0xcd8690dc",
+		"up -d --force-recreate api", "genesis block id ends 0xcd8690dc",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("the output lacks %q:\n%s", want, output)

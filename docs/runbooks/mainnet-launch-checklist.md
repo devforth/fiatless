@@ -292,8 +292,8 @@ names it; with sweeping on, Tron is left out with it. Any other answer is
 waited out by the history jobs, by name. The `api` reads `TRONSCAN_API_KEY`
 and `TRONSCAN_BASE_URL` only when it starts, so correct a wrong key or URL and
 recreate the `api` with `docker
-compose --env-file /path/to/operator.env -f compose.yml up -d api` (a
-`restart` keeps the old environment), then run `fiatless history-resume` for
+compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api` (a
+`restart` or a plain `up -d` can keep the old value), then run `fiatless history-resume` for
 each wallet `fiatless history` lists as failed. `fiatless history` counts the
 waiting wallets under `RETRYING`.
 Payouts draw on each treasury alone: until sweeps have moved deposits there
@@ -350,8 +350,8 @@ setting.
    - the seed derives another address. The refusal names both: if both tools
      print the one you entered, the `api` holds another seed or passphrase
      than the one you reviewed. Correct the secret, recreate the `api` with
-     `docker compose --env-file /path/to/operator.env -f compose.yml up -d api`
-     (a `restart` keeps the environment the container was created with), and
+     `docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`
+     (a `restart` or a plain `up -d` can keep the old value), and
      run it again;
    - the seed is not spelled as section 2 says, or is a published test
      phrase, naming its setting;
@@ -366,7 +366,7 @@ setting.
    with the seed and passphrase that derive the stored one. A seed that is
    not a valid phrase (a misspelled or missing word), or not spelled as
    section 2 says, is refused before anything is derived, naming its
-   setting: restore the reviewed seed and recreate the `api` with `up -d`.
+   setting: restore the reviewed seed and recreate the `api` with `up -d --force-recreate api`.
    Neither refusal shows a word of the seed. A stored address that fails its
    own checksum, typed by hand, is refused as mistyped when bound, because no
    seed derives it: before the deployment takes any deposit, recreate the
@@ -488,8 +488,7 @@ Before you take traffic, all of these must hold:
 - Its `money_lanes` check begins `enabled: EVM (Ethereum/BSC), Tron` and
   names no network after `sweeping nothing on these networks`: a network whose
   sweep lane could not start is named there with why, while the check stays
-  `ok`; fix each and recreate the `api`, with `up -d api` where the fix
-  changed a setting and `up -d --force-recreate api` where it did not. A
+  `ok`; fix each and recreate the `api` with `up -d --force-recreate api`. A
   first start that composed nothing also answers `ready`, saying `no chain
   is enabled` there: that is not acceptance.
 - `GET /api/v1/networks` lists Tron, Ethereum and Binance Smart Chain, each

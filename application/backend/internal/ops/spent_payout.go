@@ -34,6 +34,8 @@ const (
 const (
 	SpentCoinsNotProven    = "coins_not_proven_spent_elsewhere"
 	SpentPayoutNotAwaiting = "payout_not_awaiting_its_coins"
+	// Both doors: the payout is on a network of another family.
+	SpentPayoutNotBitcoin = "payout_not_bitcoin"
 	// fail-spent-payout: a transaction that spent its coins paid it, so it is settled, never failed.
 	SpentPayoutPaid = "spender_paid_this_payout"
 	// settle-spent-payout: no such transaction.
@@ -77,6 +79,8 @@ type spentPayout struct {
 	SpentBy      sql.NullString `gorm:"column:spent_by"`
 	PaidBy       sql.NullString `gorm:"column:paid_by"`
 	LeaseLapsed  bool           `gorm:"column:lease_lapsed"`
+	Bitcoin      bool           `gorm:"column:bitcoin"`
+	Network      string         `gorm:"column:network"`
 	cases        []uuid.UUID
 }
 
@@ -95,7 +99,11 @@ func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 		         WHERE version.withdrawal_id = withdrawal.id LIMIT 1) AS reservation_id,
 		       public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id) AS spent_by,
 		       public.bitcoin_payout_paid_by(withdrawal.id, withdrawal.blockchain_id) AS paid_by,
-		       COALESCE(withdrawal.lease_expires_at <= clock_timestamp(), FALSE) AS lease_lapsed
+		       COALESCE(withdrawal.lease_expires_at <= clock_timestamp(), FALSE) AS lease_lapsed,
+		       EXISTS (SELECT 1 FROM chain_runtime_identities AS runtime
+		                WHERE runtime.blockchain_id = withdrawal.blockchain_id AND runtime.namespace = 'bip122') AS bitcoin,
+		       (SELECT blockchain.name || ' ' || blockchain.network FROM blockchains AS blockchain
+		         WHERE blockchain.id = withdrawal.blockchain_id) AS network
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
 		   FOR UPDATE OF withdrawal`, withdrawalID).Scan(&payout)
 	if found.Error != nil {
@@ -103,6 +111,11 @@ func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 	}
 	if found.RowsAffected != 1 {
 		return spentPayout{}, ErrSpentPayoutNotFound
+	}
+	if !payout.Bitcoin {
+		return spentPayout{}, &SpentPayoutRefusal{Code: SpentPayoutNotBitcoin, Message: fmt.Sprintf(
+			"settle-spent-payout and fail-spent-payout end Bitcoin payouts, and this one is on %s: follow its own "+
+				"family's section in docs/runbooks/lane-backlog-alerts.md", payout.Network)}
 	}
 	awaiting := payout.Status == "queued" || payout.Status == "broadcast" ||
 		payout.Status == "signing" && payout.LeaseLapsed

@@ -94,7 +94,8 @@ func TestATestnetSeedAWalletWouldNotRestoreIsWarnedAboutOnce(t *testing.T) {
 		}
 	}
 	const want = `network=Bitcoin setting=BITCOIN_WALLET_MNEMONIC reason="BITCOIN_WALLET_MNEMONIC must be ` +
-		`its words separated by single spaces; check the value in your secret manager"`
+		`its words separated by single spaces; check the value in your secret manager and recreate the api with the ` +
+		`new environment"`
 	if len(warned) != 1 || !strings.HasSuffix(warned[0], want) {
 		t.Fatalf("testnet seed warnings = %q, want one ending %s", warned, want)
 	}

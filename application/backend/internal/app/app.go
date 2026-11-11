@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 
 	"gorm.io/gorm"
 
@@ -26,6 +26,9 @@ import (
 	"fiatless/internal/tasks"
 	"fiatless/internal/withdrawalreaper"
 )
+
+// How long a stop waits for running tasks; the reference compose's stop_grace_period covers it and the HTTP drain.
+const SchedulerStopTimeout = 10 * time.Second
 
 type App struct {
 	Config             *config.Config
@@ -97,7 +100,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 			"the claims still compare the identity: run fiatless recovery-status", "error", err)
 	}
 
-	scheduler, err := gocron.NewScheduler()
+	scheduler, err := gocron.NewScheduler(gocron.WithStopTimeout(SchedulerStopTimeout))
 	if err != nil {
 		return nil, fmt.Errorf("create task scheduler: %w", err)
 	}
@@ -199,8 +202,8 @@ func composeChains(
 	}
 	readable := make([]chains.Chain, 0, len(configured))
 	for _, chain := range configured {
-		if err := envconfig.Process(ctx, chain.Config()); err != nil {
-			drop(chain, fmt.Errorf("read configuration: %w", err))
+		if err := config.ReadSettings(ctx, chain.Config()); err != nil {
+			drop(chain, fmt.Errorf("%w: correct it and recreate the api with the new environment", err))
 			continue
 		}
 		// MODE is owned by the validated root config; apply it before anything resolves a network, disabled chains too.

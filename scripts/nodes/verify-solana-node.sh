@@ -72,12 +72,23 @@
 #   scripts/nodes/verify-solana-node.sh <rpc-url> [expected-network]
 #     expected-network: devnet (default) | mainnet | testnet
 #
-# The URL's key is never printed: output names the host only.
+# The URL's key is never printed: output names the scheme and host only, and
+# what it prints of the node's answers has every piece of the URL's user info,
+# path and query blanked out.
 set -u
 
 URL="${1:?usage: verify-solana-node.sh <rpc-url> [devnet|mainnet|testnet]}"
 WANT="${2:-devnet}"
-HOST=$(printf '%s' "$URL" | sed -E 's#^(https?://[^/]+).*#\1#')
+HOST=$(printf '%s' "$URL" | sed -nE 's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([^/?#@]*).*#\1\3#p')
+HOST=${HOST:-"(not shown: the URL names no scheme)"}
+# Words of the user info and of everything past the host: a node may echo the key it was sent.
+PIECES=$(printf '%s' "$URL" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#^([^/?#]*@)?[^/?#@]*#\1#' |
+  grep -oE '[A-Za-z0-9._~%+-]{3,}')
+redact() {
+  local text=$1 piece
+  while IFS= read -r piece; do [ -n "$piece" ] && text=${text//"$piece"/<redacted>}; done <<<"$PIECES"
+  printf '%s' "$text"
+}
 
 case "$WANT" in
   devnet)  WANT_GENESIS=EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG ;;
@@ -91,7 +102,13 @@ pass=0; fail=0; unknown=0
 ok()   { pass=$((pass+1)); printf '  PASS  %s\n' "$1"; }
 bad()  { fail=$((fail+1)); printf '  FAIL  %s\n' "$1"; }
 note() { printf '  note  %s\n' "$1"; }
-reason() { printf '%s' "$1" | grep -oE '"message":"[^"]{0,90}' | cut -c12-; }
+reason() { redact "$(printf '%s' "$1" | grep -oE '"message":"[^"]{0,90}' | cut -c12-)"; }
+# The node's own message, never its whole answer.
+why() {
+  if [ -z "$1" ]; then echo "no answer"
+  elif [ -n "$(reason "$1")" ]; then reason "$1"
+  else echo "an answer with no JSON-RPC error message"; fi
+}
 
 # A BUSY NODE IS NOT AN INCAPABLE NODE, and conflating the two is the exact
 # mistake this script exists to prevent. Running it three times in a row
@@ -103,7 +120,7 @@ throttled() { printf '%s' "$1" | grep -qE '"code":-?429|Too many requests|rate l
 inconclusive() { unknown=$((unknown+1)); printf '  ????  %s\n' "$1"; }
 judge() { # judge <label> <response>
   if throttled "$2"; then inconclusive "$1: node refused for RATE, capability unknown — retry when idle"
-  elif printf '%s' "$2" | grep -q '"error"'; then bad "$1: $(reason "$2")"
+  elif printf '%s' "$2" | grep -q '"error"'; then bad "$1: $(why "$2")"
   else ok "$1"; fi
 }
 
@@ -124,7 +141,7 @@ elif throttled "$SN1"; then
   echo "              run it again when the node is idle"
   exit 3
 else
-  bad "SN1 getSlot at finalized: ${SN1:-no answer}"
+  bad "SN1 getSlot at finalized: $(why "$SN1")"
   echo
   echo "NOT USABLE — 1 of 6 requirements unmet"
   exit 1
@@ -134,7 +151,7 @@ fi
 GEN=$(call '{"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}' | grep -oE '"result":"[^"]+' | cut -c11-)
 if [ "$GEN" = "$WANT_GENESIS" ]; then ok "SN2 genesis hash is $WANT"
 elif [ -z "$GEN" ]; then bad "SN2 getGenesisHash: no answer"
-else bad "SN2 genesis hash $GEN is not $WANT — the identity row is immutable and would refuse"; fi
+else bad "SN2 genesis hash $(redact "$GEN") is not $WANT — the identity row is immutable and would refuse"; fi
 
 # SN3 and SN4: the two spans the scanner requires.
 for span in 64 256; do

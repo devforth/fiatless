@@ -84,6 +84,9 @@ services:
     # No healthcheck block: the api-runtime image declares its own /readyz
     # probe, so there is one definition rather than two that can disagree.
     restart: unless-stopped
+    # A stop drains requests for up to 15 s, then waits up to 12 s for running
+    # tasks: killed sooner, a cut claim waits out its lease.
+    stop_grace_period: 30s
 
   admin:
     image: ${FIATLESS_ADMIN_IMAGE:?supply the pinned admin-runtime image digest}

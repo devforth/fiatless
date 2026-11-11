@@ -12,7 +12,9 @@ import (
 
 	chainevm "fiatless/internal/chainsync/evm"
 	"fiatless/internal/config"
+	"fiatless/internal/constants"
 	historyevm "fiatless/internal/historybackfill/evm"
+	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/pkg/services/etherscan"
 
@@ -145,7 +147,7 @@ func TestSelectCanonicalTerminalVerifier(t *testing.T) {
 }
 
 // R19B DOC-6: the reference tells a mainnet operator what provider_boundary_block meets, in the order the code meets
-// it (the key refusal below, then the unprovable history): adding a key is no fix.
+// it (the node_state refusal below, then the unprovable history with a key): adding a key is no fix.
 func TestTheReferenceNamesWhatProviderBoundaryBlockMeetsOnMainnetInOrder(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "production", "production.env.reference"))
 	if err != nil {
@@ -154,11 +156,35 @@ func TestTheReferenceNamesWhatProviderBoundaryBlockMeetsOnMainnetInOrder(t *test
 	text := string(raw)
 	end := max(strings.Index(text, "\nEVM_CANONICAL_TERMINAL_VERIFIER="), 0)
 	block := text[strings.LastIndex(text[:end], "\n\n")+1 : end]
-	key := strings.Index(block, "'requires an Etherscan API key'")
+	refusal := strings.Index(block, "'set\n# EVM_CANONICAL_TERMINAL_VERIFIER=node_state'")
 	unprovable := strings.Index(block, "history_evm_terminal_coverage_unprovable")
-	if end == 0 || key < 0 || unprovable < key || !strings.Contains(block[unprovable:], "Set\n# node_state instead") {
-		t.Fatalf("the EVM_CANONICAL_TERMINAL_VERIFIER comment does not name the key refusal, then the unprovable "+
-			"history, then node_state:\n%s", block)
+	if end == 0 || refusal < 0 || unprovable < refusal || !strings.Contains(block[unprovable:], "Set\n# node_state instead") {
+		t.Fatalf("the EVM_CANONICAL_TERMINAL_VERIFIER comment does not name the node_state refusal, then the "+
+			"unprovable history, then node_state:\n%s", block)
+	}
+}
+
+// The deciding refusal first: no key would let provider_boundary_block complete mainnet history, so mainnet names
+// node_state rather than asking for the key.
+func TestMainnetNamesNodeStateBeforeAnyEtherscanKey(t *testing.T) {
+	owner := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, owner)
+	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	mnemonic := freshTestMnemonic(t)
+	address, path := mainnetTreasuryOf(t, mnemonic, ethereum)
+	seedBuiltinEVMSignerBinding(t, owner, ethereum, ethereumEnvSignerProfile, address, path)
+	chain := loadEVMChain(t, runtimeRoleDB(t, owner), evmCompositionNodeFor(t, 1), map[string]string{
+		"ETHEREUM_WALLET_MNEMONIC": mnemonic, "EVM_CANONICAL_TERMINAL_VERIFIER": "provider_boundary_block",
+		"ETHERSCAN_API_KEY": "", "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED": "64",
+	}, config.ModeMainnet)
+	t.Cleanup(func() { _ = chain.Close() })
+	if err := chain.Provision(context.Background()); !errors.Is(err, errNoEVMNetworkRemains) {
+		t.Fatalf("mainnet provider_boundary_block without a key = %v, want no network left to compose", err)
+	}
+	failure := leftOutFailure(chain, ethereum)
+	if failure == nil || !strings.Contains(failure.Error(), "set EVM_CANONICAL_TERMINAL_VERIFIER=node_state") ||
+		!strings.Contains(failure.Error(), "recreate the api") || strings.Contains(failure.Error(), "Etherscan API key") {
+		t.Fatalf("mainnet left Ethereum out with %v, want node_state named first, not the Etherscan key", failure)
 	}
 }
 
@@ -188,7 +214,7 @@ func TestAnEtherscanVerifierStillNeedsItsKey(t *testing.T) {
 func TestATerminalVerifierLeftEmptyIsNamedBeforeAnyIndexerKey(t *testing.T) {
 	for verifier, want := range map[string]string{
 		"":           "EVM_CANONICAL_TERMINAL_VERIFIER is empty",
-		"node-state": `EVM_CANONICAL_TERMINAL_VERIFIER="node-state" is no verifier`,
+		"node-state": `EVM_CANONICAL_TERMINAL_VERIFIER names no verifier`,
 	} {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)

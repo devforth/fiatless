@@ -52,12 +52,16 @@ set are all acceptable; what must survive translation is the contract below.
    composed again once its node answers, and only startup composes, so the
    process then exits with code 75 for the restart policy (below). A
    translation must keep a policy that restarts an exited process; 75 is
-   non-zero, so restart-on-failure qualifies.
+   non-zero, so restart-on-failure qualifies. A stop drains requests for up to
+   15 s, then waits up to 12 s for running tasks, so `api` gets
+   `stop_grace_period: 30s`; a translation must allow as long between SIGTERM
+   and SIGKILL, or a payout or sweep claim a killed task held waits out its
+   lease before anything retries it.
 7. **No value is written into the composition.** As `docker compose config`
    reads it, every environment value and `env_file` path is one
    `${VAR:?message}` input; a service sets only `image`, `env_file`,
-   `environment`, `ports`, `depends_on`, `restart`, `profiles` and
-   `networks`, so none builds an image or sets an entrypoint, a health check
+   `environment`, `ports`, `depends_on`, `restart`, `profiles`, `networks`,
+   `secrets` and `stop_grace_period`, so none builds an image or sets an entrypoint, a health check
    or a start or stop hook; only `migrate` and `migrate-down` also take
    `volumes` and a command, made of `-path=/migrations`,
    `-database=${VAR:?message}`, `up` or `down` and `${VAR:?message}`; no
@@ -299,8 +303,10 @@ missing key — keeps the replica `degraded`, pages through `ReplicaNotReady` an
 never restarts the process: fix it and recreate the `api` with `docker compose
 --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`. A
 fix to the api's own environment always needs a new container, since every
-attempt reads the environment the process started with and a `restart` keeps
-it.
+attempt reads the environment the process started with. Only
+`--force-recreate` applies every kind of change: a `restart` keeps the old
+environment file's values, and a plain `up -d` sees no change when only a
+`NAME_FILE` secret file changed, answers `Running` and keeps the old value.
 
 Read the `admin` start log too. Each start creates a missing seeded role
 (`merchant`, `observer`, `operator`) with its seed grants and fills version 19's
@@ -336,7 +342,8 @@ Do one of the following for each named network.
 
 1. **Configure it.** Restore the network's settings and recreate the `api`
    (`docker compose --env-file /path/to/operator.env -f compose.yml up -d
-   api`; a `restart` keeps the old environment). The check
+   --force-recreate api`; a `restart` or a plain `up -d` can keep the old
+   value). The check
    clears once the process runs the network. If the network still cannot
    compose, the check instead names it as left out, with the reason.
 2. **Retire it** if the deployment no longer runs this network on purpose.

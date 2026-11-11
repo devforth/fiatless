@@ -13,7 +13,8 @@ services:
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # Over TCP: the first start's init server answers on the socket alone, then shuts down.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -86,6 +87,8 @@ services:
       timeout: 3s
       retries: 12
     restart: unless-stopped
+    # The api's own stop: up to 15 s of request drain, then up to 12 s for running tasks.
+    stop_grace_period: 30s
 
   admin:
     build:

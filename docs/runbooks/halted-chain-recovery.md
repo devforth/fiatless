@@ -177,8 +177,8 @@ payment to a customer never matches and would be skipped uncredited.
 
    Then set `TRON_CANONICAL_PASS_UNREADABLE=<transaction id>@<block hash>`
    (comma-separate several) and recreate the api with `docker compose
-   --env-file /path/to/operator.env -f compose.yml up -d api` (a `restart`
-   keeps the old environment, so the scanner never sees the entry). A
+   --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api` (a `restart`
+   keeps the old environment file, so the scanner never sees the entry). A
    malformed entry leaves Tron out at startup, with the reason in the log,
    while the other chains run.
 
@@ -215,8 +215,8 @@ reaches the block waits too, as `history_solana_transaction_unreadable`,
 spending no attempt.
 
 1. Point `SOLANA_NODE_URL` at another provider's node and recreate the api
-   (`docker compose --env-file /path/to/operator.env -f compose.yml up -d api`;
-   a `restart` keeps the old environment). A node, or a proxy in front of it,
+   (`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`;
+   a `restart` or a plain `up -d` can keep the old value). A node, or a proxy in front of it,
    that mangles its answers is the likely cause: if the other node renders the
    block readably, the chain moves on and nothing else is needed.
 2. Every node renders it the same: this release cannot read a transaction the

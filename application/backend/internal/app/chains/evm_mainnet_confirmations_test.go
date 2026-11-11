@@ -62,8 +62,8 @@ func TestMainnetSeedsABuiltinEVMNetworkAtItsApprovedDepth(t *testing.T) {
 		}},
 		// A base-0 parser reads 0x40 as 64 and 012 as 10.
 		{"not plain decimal", map[uuid.UUID]string{ethereum: "0x40", bsc: "012"}, map[uuid.UUID]string{
-			ethereum: `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED="0x40" is not a plain decimal number`,
-			bsc:      `BSC_CANONICAL_CONFIRMATIONS_APPROVED="012" is not a plain decimal number`,
+			ethereum: `ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED is not a plain decimal number`,
+			bsc:      `BSC_CANONICAL_CONFIRMATIONS_APPROVED is not a plain decimal number`,
 		}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
 		"1":    "",
 		"1000": "",
 		// A base-0 parser reads 012 as 10.
-		"012":  `EVM_CANONICAL_CONFIRMATIONS="012" is not a plain decimal number`,
+		"012":  `EVM_CANONICAL_CONFIRMATIONS is not a plain decimal number`,
 		"0":    "EVM_CANONICAL_CONFIRMATIONS=0 is outside 1..1000",
 		"1001": "EVM_CANONICAL_CONFIRMATIONS=1001 is outside 1..1000",
 	} {

@@ -40,8 +40,8 @@ background, and once it composes the process exits with code 75 so the
 restart policy starts it with every chain (see the production runbook). A
 cause that never clears by itself keeps the replica `degraded`: fix it and
 recreate the `api` with `docker compose --env-file /path/to/operator.env -f
-compose.yml up -d --force-recreate api` (a `restart` keeps the old
-environment, so a corrected setting would not apply). Until then an
+compose.yml up -d --force-recreate api` (a `restart` or a plain `up -d` can
+keep the old value, so a corrected setting would not apply). Until then an
 orchestrator that routes on readiness keeps it out of rotation.
 
 Bitcoin is left out while `BITCOIN_CANONICAL_MAX_REORG_DEPTH` reaches the
@@ -50,8 +50,8 @@ a confirmed coin, which may be reserved or spent by then. The refusal names
 both numbers. `BITCOIN_CANONICAL_CONFIRMATIONS` only seeds a new network's
 policy, so raising it with the depth changes nothing. Either lower the depth
 below the stored count and recreate the `api` (`docker compose --env-file
-/path/to/operator.env -f compose.yml up -d api`; a `restart` keeps the old
-environment), or, off mainnet, raise the count above the
+/path/to/operator.env -f compose.yml up -d --force-recreate api`; a `restart`
+keeps the old environment file), or, off mainnet, raise the count above the
 depth on the console's Confirmation Policies page (which refuses a Bitcoin
 count at or below the depth): the next composition attempt then composes
 Bitcoin. On mainnet the stored count has no door; keep the depth below it. A
@@ -70,7 +70,9 @@ is below it.
 The endpoint is unauthenticated, so every other check carries only facts the
 process composed itself — check names, counts, lane names — and never echoes a
 database or provider error string, because those contain the node endpoint and
-a node endpoint usually contains an API key. `chains` prints each refusal in its
+a node endpoint usually contains an API key. A refused setting is named, never
+quoted, with the form it takes (`TRON_RPS is not a number`), since what an
+operator pasted there by mistake may be a key or a seed. `chains` prints each refusal in its
 own words, but what it quotes of a URL or of user info, and the database
 driver's text, read `<a URL, in the api log>`, `<user info, in the api log>`,
 `database error <SQLSTATE> (its text is in the api log)` or `the database
@@ -329,8 +331,8 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    whose `getFirstAvailableBlock` is at or below `next_position`: an RPC with
    long-term (BigTable) storage, or your own node with a ledger that reaches back
    that far, and recreate the `api` (`docker compose --env-file
-   /path/to/operator.env -f compose.yml up -d api`; a `restart` keeps the old
-   environment). Do not move `next_position` by hand. A reorg walk
+   /path/to/operator.env -f compose.yml up -d --force-recreate api`; a `restart`
+   or a plain `up -d` can keep the old value). Do not move `next_position` by hand. A reorg walk
    that meets such a node waits the same way, as `'read_reorg_ancestor_failed'`,
    its `task_health.last_error` naming the slot and `SOLANA_NODE_URL`.
    `'bitcoin_node_response_too_large'`, `'solana_node_response_too_large'`,
@@ -898,8 +900,8 @@ Withdrawals are accepted but not claimed. Customer-visible.
    wait, unclaimed and uncharged" with `fee_drops`, `floor_drops` and
    `next_step`, and at INFO once it is back under. To send meanwhile, raise
    `XRPL_OUTBOUND_FEE_DROPS` to at least `floor_drops` and recreate the `api`
-   (`docker compose --env-file /path/to/operator.env -f compose.yml up -d api`;
-   a `restart` keeps the old environment). What the
+   (`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`;
+   a `restart` keeps the old environment file). What the
    node answers about the payout itself still spends the attempt: an unusable
    destination token account (one whose address only holds SOL someone sent it
    is not: the payout opens it, paying what its rent still lacks), an XRPL
@@ -1025,7 +1027,7 @@ Withdrawals are accepted but not claimed. Customer-visible.
    node's floor runs nothing out. To push one the estimate never re-prices,
    raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the payout's rate and recreate the
    `api` (`docker compose --env-file /path/to/operator.env -f compose.yml up -d
-   api`; a `restart` keeps the old environment); one
+   --force-recreate api`; a `restart` keeps the old environment file); one
    whose coins or balance cannot pay more waits for the node's floor to fall.
    Anything else the node refuses about the bytes of a recorded version spends
    the attempt, and a payout out of attempts is parked (see
@@ -1303,8 +1305,10 @@ cases close, a reorg case too, all audited under your name. Acknowledge the
 `reserved_input_spent` incident the branch raised for it
 (**TreasuryIncidentsUnacknowledged**). Until you act, the payout's holds and
 that debit both count against what the project can pay out. The door refuses
-a payout no such transaction paid (`spender_not_proven_paid`), and one a live
-claim holds or that never signed (`payout_not_awaiting_its_coins`).
+a payout no such transaction paid (`spender_not_proven_paid`), one a live
+claim holds or that never signed (`payout_not_awaiting_its_coins`), and a
+payout of another family (`payout_not_bitcoin`, naming its network): both
+spent-coins doors are Bitcoin's.
 
 If the transaction did not pay the destination, fail the payout:
 
@@ -1321,7 +1325,8 @@ neither queued, broadcast nor left `signing` by a claim whose lease lapsed
 no confirmed spend of its coins that is none of its versions and does not pay
 its destination the amount (`coins_not_proven_spent_elsewhere`): the spend
 counts once the UTXO ingester records it. It also refuses one such a spend
-paid (`spender_paid_this_payout`): a paid payout is confirmed, never failed.
+paid (`spender_paid_this_payout`): a paid payout is confirmed, never failed;
+and a payout of another family (`payout_not_bitcoin`).
 
 ```sql
 SELECT version.txid, version.fee_rate_sat_per_vbyte,
@@ -2360,7 +2365,8 @@ The lane ends a stuck run by itself, so read why it has not yet:
   above every rate the run was signed at. To push one the estimate never
   re-prices, raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` above the run's rate and
   recreate the `api` (`docker compose --env-file /path/to/operator.env -f
-  compose.yml up -d api`; a `restart` keeps the old environment); the policy
+  compose.yml up -d --force-recreate api`; a `restart` keeps the old environment
+  file); the policy
   applies to payouts too.
 - A run whose every send the node refused gives its coins back once its
   attempts run out (`failure_code = 'every_send_refused'`), and one with a coin

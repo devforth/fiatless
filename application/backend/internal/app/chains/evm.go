@@ -847,6 +847,12 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 		// Only provider_boundary_block asks an indexer; any other choice is named by the verifier's own refusal.
 		if strings.TrimSpace(c.cfg.CanonicalTerminalVerifier) == historyevm.TerminalVerifierProviderBoundaryBlock {
 			client, err := c.canonicalEtherscanClient(chainID)
+			if err != nil && c.cfg.Mode == config.ModeMainnet {
+				// The deciding refusal: a key would not let mainnet complete a wallet's history.
+				err = errors.New("EVM_CANONICAL_TERMINAL_VERIFIER=provider_boundary_block cannot complete a mainnet " +
+					"wallet's history, with or without ETHERSCAN_API_KEY: set EVM_CANONICAL_TERMINAL_VERIFIER=node_state " +
+					"and recreate the api with the new environment")
+			}
 			if err != nil {
 				c.dropNetwork(chainID, err)
 				continue
@@ -972,9 +978,8 @@ var plainDecimal = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
 // Past int64 a count reads as the nearest int64, which every caller's range refuses, naming it as written.
 func decimalSetting(setting, written string) (int64, error) {
 	if !plainDecimal.MatchString(written) {
-		return 0, fmt.Errorf("%s=%q is not a plain decimal number: write the block count in decimal digits, "+
-			"with no leading zero, plus sign, prefix or space, and recreate the api with the new environment",
-			setting, written)
+		return 0, fmt.Errorf("%s is not a plain decimal number: write the block count in decimal digits, "+
+			"with no leading zero, plus sign, prefix or space, and recreate the api with the new environment", setting)
 	}
 	value, _ := strconv.ParseInt(written, 10, 64)
 	return value, nil
@@ -1089,8 +1094,9 @@ func (c *evmChain) scannerPrefetchDepth(chainID int64) (int, error) {
 		return 0, nil
 	}
 	depth, err := strconv.Atoi(value)
-	if err != nil {
-		return 0, fmt.Errorf("%s=%q is not a whole number", name, value)
+	if err != nil || depth < 0 || depth > runtimeconfig.MaximumLivePrefetchDepth {
+		return 0, fmt.Errorf("%s is not a whole number from 0 to %d: write the scanner's prefetch depth and recreate "+
+			"the api with the new environment", name, runtimeconfig.MaximumLivePrefetchDepth)
 	}
 	return depth, nil
 }
@@ -1150,9 +1156,9 @@ func selectCanonicalTerminalVerifier(
 		}
 		return historyevm.NewProviderBoundaryBlockVerifier(client)
 	default:
-		return nil, fmt.Errorf("EVM_CANONICAL_TERMINAL_VERIFIER=%q is no verifier: set "+
-			"EVM_CANONICAL_TERMINAL_VERIFIER=node_state, or provider_boundary_block off mainnet, and recreate the api "+
-			"with the new environment", kind)
+		return nil, errors.New("EVM_CANONICAL_TERMINAL_VERIFIER names no verifier: set " +
+			"EVM_CANONICAL_TERMINAL_VERIFIER=node_state, or provider_boundary_block off mainnet, and recreate the api " +
+			"with the new environment")
 	}
 }
 
@@ -1205,7 +1211,8 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	}
 	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
 	if err != nil {
-		return fmt.Errorf("%s: create %s rpc client: %w", spec.nodeSetting, spec.name, err)
+		return fmt.Errorf("%s: create %s rpc client: %w; set the node's https:// URL and recreate the api with the new "+
+			"environment", spec.nodeSetting, spec.name, err)
 	}
 	keepRPC := false
 	defer func() {
@@ -1263,7 +1270,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 			spec.seed.passphraseSetting, err)
 	}
 	if err := manager.Init(); err != nil {
-		return fmt.Errorf("initialize %s wallet manager: %w", spec.name, err)
+		return fmt.Errorf("initialize %s wallet manager: %w", spec.name, spec.seed.custodyRoot(err))
 	}
 	if err := c.registry.RegisterEVMManager(spec.chainID, manager); err != nil {
 		return fmt.Errorf("register %s wallet manager: %w", spec.name, err)

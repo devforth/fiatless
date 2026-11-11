@@ -70,6 +70,9 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		return requireCanonical(
 			"Solana", c.cfg.Canonical.Enabled, "SOLANA_CANONICAL_ENABLED")
 	}
+	if err := nodeURLGate("SOLANA_NODE_URL", c.nodeURL()); err != nil {
+		return err
+	}
 	config := c.cfg.Canonical
 	if config.Owner == "" {
 		config.Owner = "fiatless-solana"
@@ -318,7 +321,7 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 
 	c.manager = solana.NewWalletManager(keyGen, client, d.Repos, c.network())
 	if err := c.manager.Init(); err != nil {
-		return false, fmt.Errorf("initialize solana wallet manager: %w", err)
+		return false, fmt.Errorf("initialize solana wallet manager: %w", c.seed().custodyRoot(err))
 	}
 	return true, nil
 }
