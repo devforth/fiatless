@@ -1462,8 +1462,11 @@ paths:
         nothing of the payment is open, `asset_not_depositable`,
         `arrival_not_in_custody` and `arrival_history_incomplete` as
         `resolve-arrival` refuses at one address, naming the first customer
-        refused, and `arrivals_exceed_lock_table` when the database's lock
-        table, which every session shares, is full.
+        refused, `arrivals_exceed_lock_table` when the database's lock
+        table, which every session shares, is full, and
+        `arrivals_exceed_console` when an accept would name more than 100,000
+        arrivals, which the console cannot wait for: accept those with
+        `resolve-payment-arrivals`.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -4067,6 +4070,7 @@ components:
                 - arrival_not_in_custody
                 - arrival_history_incomplete
                 - arrivals_exceed_lock_table
+                - arrivals_exceed_console
             message:
               type: string
               minLength: 1

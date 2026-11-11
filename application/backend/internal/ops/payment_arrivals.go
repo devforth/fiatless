@@ -20,7 +20,12 @@ const (
 	paymentArrivalsConsoleAction = "admin_console.unrequested_arrivals.decide"
 	// Why the payment door refused: the database's lock table, which every session shares, was full.
 	ArrivalsExceedLockTable = "arrivals_exceed_lock_table"
+	// Why the console's accept refused: it would name more arrivals than ConsoleAcceptArrivals.
+	ArrivalsExceedConsole = "arrivals_exceed_console"
 )
+
+// The most arrivals the console's accept names in one decision: naming rewrites each, and the console waits 60 s.
+var ConsoleAcceptArrivals = 100_000
 
 // One payment's open unrequested arrivals of one asset: the open incidents holding an undecided arrival of it.
 type PaymentArrivals struct {
@@ -160,6 +165,13 @@ func ResolvePaymentArrivals(
 		resolved.NetworkID = seen.NetworkID
 		if len(incidents) == 0 {
 			return repeatPaymentDecision(tx, &resolved, status)
+		}
+		if arrivals := arrivedAt(incidents); request.Outcome == ArrivalAccept &&
+			request.ConsoleAuditEventID != uuid.Nil && arrivals > ConsoleAcceptArrivals {
+			return &UnrequestedArrivalRefusal{Code: ArrivalsExceedConsole, Message: fmt.Sprintf(
+				"accepting names the %d arrivals at these %d addresses, more than the console names in one decision "+
+					"(%d); accept them with fiatless resolve-payment-arrivals, which has no wait (runbook: unrequested "+
+					"arrivals); nothing changed", arrivals, len(incidents), ConsoleAcceptArrivals)}
 		}
 		wallets := make([]uuid.UUID, len(incidents))
 		for index, incident := range incidents {
@@ -324,6 +336,15 @@ type paymentIncident struct {
 	ID, DepositWalletID uuid.UUID
 	// Every payment's arrivals there, the dismissed too, and what no dismissal covers yet.
 	arrived, undecided []uuid.UUID
+}
+
+// What an accept names at the incidents' addresses, besides their life below the floor.
+func arrivedAt(incidents []paymentIncident) int {
+	total := 0
+	for _, incident := range incidents {
+		total += len(incident.arrived)
+	}
+	return total
 }
 
 // What the payment left open of the asset, read now: the summary payment-arrivals prints and the incidents behind it,

@@ -160,6 +160,7 @@ func deleteWithheld() map[string]string {
 	} {
 		withheld[table] = evidence
 	}
+	withheld["own_spend_verdicts"] = "the worker restates a verdict, never erases one"
 	return withheld
 }
 

@@ -1188,12 +1188,14 @@ func statusOutboxStatement(
 		Amount       string    `gorm:"column:amount"`
 	}
 	inner := ownedConfirmedEffectsQuery("event.chain_transaction_id = ?")
-	arguments := make([]any, strings.Count(inner, "?")+1)
+	// Every placeholder is the transaction: the payment's events, inner's, and its stored verdicts.
+	arguments := make([]any, strings.Count(inner, "?")+2)
 	for index := range arguments {
 		arguments[index] = transactionID
 	}
 	// Only the deposit-wallet branch owns an effect that names a wallet. Whether the payment's own wallet sent an asset is
-	// asked once per asset, not once per customer or effect, among the payment's own events.
+	// asked once per asset, not once per customer or effect, among the payment's own events, and stored for the readers
+	// that ask it by key; a verdict stored before is restated, so none outlives the confirmation that changed it.
 	if err := tx.Raw(fmt.Sprintf(`
 		WITH payment_event AS MATERIALIZED (
 		     SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
@@ -1208,17 +1210,22 @@ func statusOutboxStatement(
 		      WHERE owned.kind <> 'fee'
 		      GROUP BY deposit.id, deposit.external_id, owned.chain_asset_id, owned.chain_transaction_id
 		     HAVING SUM(owned.amount::numeric) > 0
-		), unsent AS MATERIALIZED (
-		     SELECT paid.chain_asset_id, paid.chain_transaction_id
-		       FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM credited) AS paid
+		), judged AS MATERIALIZED (
+		     SELECT paid.chain_asset_id, paid.chain_transaction_id, %s AS own
+		       FROM (SELECT chain_asset_id, chain_transaction_id FROM credited
+		             UNION
+		             SELECT chain_asset_id, chain_transaction_id FROM own_spend_verdicts
+		              WHERE chain_transaction_id = ?) AS paid
 		       JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
-		      WHERE NOT %s
+		), kept AS (
+		     %s
 		)
 		SELECT credited.wallet_id, credited.external_id, credited.chain_asset_id, credited.amount::text AS amount
-		  FROM credited JOIN unsent USING (chain_asset_id, chain_transaction_id)
+		  FROM credited JOIN judged USING (chain_asset_id, chain_transaction_id)
+		 WHERE NOT judged.own
 		 ORDER BY credited.wallet_id, credited.chain_asset_id
-	`, inner, sqlfrag.SentByOwnWalletAmong("payment", "paid.chain_asset_id", "payment_event")), arguments...).
-		Scan(&rows).Error; err != nil {
+	`, inner, sqlfrag.SentByOwnWalletAmong("payment", "paid.chain_asset_id", "payment_event"),
+		sqlfrag.StoreOwnSpends("judged")), arguments...).Scan(&rows).Error; err != nil {
 		return nil, nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var wallets []statusOutboxWallet

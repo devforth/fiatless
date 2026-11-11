@@ -84,6 +84,48 @@ func SentByOwnWalletAmong(transaction, asset, events string) string {
 			 WHERE ` + ownWallet(transaction, `spender.address`) + `))`
 }
 
+// SentByOwnWallet's verdict on the payment and asset as its latest confirmation stored it, read by key while it stays
+// confirmed; asked of the payment's transfers where none is stored, and before a re-inclusion confirms.
+func OwnSpend(transaction, asset string) string {
+	return OwnSpendAmong(transaction, asset, "chain_events")
+}
+
+// OwnSpend asked of events, a CTE of the transaction's events, where none is stored (SentByOwnWalletAmong).
+func OwnSpendAmong(transaction, asset, events string) string {
+	return `COALESCE((
+		SELECT verdict.sent_by_own_wallet FROM own_spend_verdicts AS verdict
+		 WHERE verdict.chain_transaction_id = ` + transaction + `.id AND verdict.chain_asset_id = ` + asset + `
+		   AND ` + transaction + `.state = 'confirmed'),
+		` + SentByOwnWalletAmong(transaction, asset, events) + `)`
+}
+
+// Stores SentByOwnWallet's verdict on each asset the transactions filter picks (alias payment) move. The assets come
+// as an array, which the planner counts as a few: a default estimate of hundreds read every wallet to hash them.
+func JudgeOwnSpends(filter string) string {
+	return `WITH judged AS (
+    SELECT payment.id AS chain_transaction_id, moved.chain_asset_id,
+           ` + SentByOwnWallet("payment", "moved.chain_asset_id") + ` AS own
+      FROM chain_transactions AS payment
+     CROSS JOIN LATERAL unnest(ARRAY(
+           SELECT DISTINCT effect.chain_asset_id
+             FROM chain_events AS event
+            CROSS JOIN LATERAL (
+                  SELECT effect.chain_asset_id FROM chain_effects AS effect WHERE effect.event_id = event.id
+                  OFFSET 0) AS effect
+            WHERE event.chain_transaction_id = payment.id)) AS moved (chain_asset_id)
+     WHERE ` + filter + `
+)
+` + StoreOwnSpends("judged")
+}
+
+// Stores the verdicts a relation holds (chain_transaction_id, chain_asset_id, own), replacing a different one.
+func StoreOwnSpends(verdicts string) string {
+	return `INSERT INTO own_spend_verdicts AS stored (chain_transaction_id, chain_asset_id, sent_by_own_wallet)
+SELECT chain_transaction_id, chain_asset_id, own FROM ` + verdicts + `
+ON CONFLICT (chain_transaction_id, chain_asset_id) DO UPDATE SET sent_by_own_wallet = EXCLUDED.sent_by_own_wallet
+ WHERE stored.sent_by_own_wallet IS DISTINCT FROM EXCLUDED.sent_by_own_wallet`
+}
+
 func ownWallet(transaction, address string) string {
 	return `(EXISTS (
 			SELECT 1 FROM wallets AS own JOIN wallet_meta AS meta ON meta.id = own.meta_id

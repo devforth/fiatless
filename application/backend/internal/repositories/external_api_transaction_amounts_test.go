@@ -2,6 +2,8 @@ package repositories_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +96,22 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	}
 	if listed[depositTx] != "100.5" || listed[withdrawalTx] != "-25.25" || listed[selfTx] != "0" {
 		t.Fatalf("listed amounts = %#v", listed)
+	}
+	// By asset: the transactions with an effect in it, not a payout row's.
+	for asset, want := range map[uuid.UUID][]uuid.UUID{fixture.TokenAssetID: {depositTx, selfTx}, fixture.NativeAssetID: nil} {
+		records, err := store.ListTransactions(t.Context(), repositories.TransactionListQuery{AssetID: &asset, Limit: 10})
+		if err != nil {
+			t.Fatalf("list transactions of %s: %v", asset, err)
+		}
+		var got []uuid.UUID
+		for _, record := range records {
+			got = append(got, record.ID)
+		}
+		slices.SortFunc(got, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+		slices.SortFunc(want, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+		if !slices.Equal(got, want) {
+			t.Fatalf("transactions listed by asset %s = %v, want %v", asset, got, want)
+		}
 	}
 }
 

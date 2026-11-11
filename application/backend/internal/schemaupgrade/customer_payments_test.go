@@ -226,9 +226,15 @@ func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 	definitions := viewDefinitions(t, customerPaymentsView, 3)
 	newest := definitions[len(definitions)-1]
 	view := strings.Join(strings.Fields(migrationFunction(t, newest, customerPaymentsView, ";\n")), " ")
-	rule := "AND NOT " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment", "wt.chain_asset_id")), " ") + ";"
-	if !strings.HasSuffix(view, rule) {
-		t.Errorf("%s: customer_payments does not end with sqlfrag.SentByOwnWallet:\nview: %s\nrule: %s", newest, view, rule)
+	for _, rule := range []string{
+		"AND NOT " + strings.Join(strings.Fields(sqlfrag.OwnSpend("payment", "asset.id")), " ") + " UNION ALL",
+		"SELECT moved.chain_asset_id, " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment",
+			"moved.chain_asset_id")), " ") + " AS own FROM",
+	} {
+		if !strings.Contains(view, rule) {
+			t.Errorf("%s: an arm of customer_payments does not apply its rule verbatim:\nview: %s\nrule: %s", newest,
+				view, rule)
+		}
 	}
 }
 

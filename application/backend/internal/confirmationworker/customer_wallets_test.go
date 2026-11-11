@@ -486,6 +486,17 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 				[]map[string]string{{"asset_id": fixture.assetID.String(), "amount": tc.total}}) {
 				t.Errorf("transaction.confirmed amounts = %v, want the install's %s", got, tc.total)
 			}
+			// The confirmation stores the verdict it named the customer by, for the readers that ask it by key.
+			var stored []bool
+			if err := fixture.db.Raw(`SELECT sent_by_own_wallet FROM own_spend_verdicts
+			                           WHERE chain_transaction_id = ? AND chain_asset_id = ?`,
+				fixture.transactionID, fixture.assetID).Scan(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if want := []bool{!tc.paid}; tc.total == "-7.5" && len(stored) != 0 ||
+				tc.total != "-7.5" && !reflect.DeepEqual(stored, want) {
+				t.Errorf("stored verdicts = %v, want %v (none for a customer who credited nothing)", stored, want)
+			}
 		})
 	}
 }
@@ -718,6 +729,32 @@ func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
 	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
 		!reflect.DeepEqual(reverted[0].Wallets, first) {
 		t.Fatalf("transaction.reverted = %+v, want one naming %+v", reverted, first)
+	}
+}
+
+// Late events take the customer's credit back and make the payment our own spend: no customer is credited any more, yet
+// the verdict the first confirmation stored is restated, so readers asking it by key see the change.
+func TestALateEventThatEndsEveryCreditRestatesTheStoredVerdict(t *testing.T) {
+	fixture := seedConfirmedTransactionWithoutVisibility(t)
+	confirmThroughTheLateClaim(t, fixture)
+	first := restWallets(getTransactionRecord(t, fixture))
+	var walletID uuid.UUID
+	if err := fixture.db.Raw(`SELECT wallet_id FROM deposit_wallets WHERE address = ?`,
+		fixture.depositAddress).Row().Scan(&walletID); err != nil || len(first) != 1 {
+		t.Fatalf("the first confirmation names %+v (err %v), want one customer", first, err)
+	}
+	addLateEffect(t, fixture, &walletID, fixture.depositAddress, "-"+first[0].Amounts[0]["amount"])
+	addLateEffect(t, fixture, nil, fixture.treasuryAddress, "-13")
+	if err := processNext(t, fixture); err != nil {
+		t.Fatalf("the late-event claim: %v", err)
+	}
+	var stored []bool
+	if err := fixture.db.Raw(`SELECT sent_by_own_wallet FROM own_spend_verdicts WHERE chain_transaction_id = ?`,
+		fixture.transactionID).Scan(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored, []bool{true}) {
+		t.Fatalf("the stored verdict after the late events = %v, want [true]", stored)
 	}
 }
 

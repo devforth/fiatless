@@ -74,7 +74,7 @@ var (
 
 // Call once from TestMain before any NewPostgresDB; run the returned cleanup after.
 func StartSharedPostgres() (func(), error) {
-	start := startPostgresContainer
+	start := func() (*sharedState, func(), error) { return startPostgresContainer(true) }
 	if dsn := strings.TrimSpace(os.Getenv(postgresDSNEnv)); dsn != "" {
 		start = func() (*sharedState, func(), error) { return useRunningPostgres(dsn) }
 	}
@@ -102,7 +102,19 @@ func StartOwnPostgres(t *testing.T) {
 	if strings.TrimSpace(os.Getenv(postgresDSNEnv)) == "" {
 		return
 	}
-	s, stop, err := startPostgresContainer()
+	useOwnPostgres(t, true)
+}
+
+// For a test above about 500,000 rows, in either mode: a server of its own whose data sits on the container's volume,
+// not in memory; Terminate removes both. Not from a parallel test.
+func StartOwnDiskPostgres(t *testing.T) {
+	t.Helper()
+	useOwnPostgres(t, false)
+}
+
+func useOwnPostgres(t *testing.T, inMemory bool) {
+	t.Helper()
+	s, stop, err := startPostgresContainer(inMemory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,23 +130,25 @@ func StartOwnPostgres(t *testing.T) {
 	})
 }
 
-func startPostgresContainer() (*sharedState, func(), error) {
+func startPostgresContainer(inMemory bool) (*sharedState, func(), error) {
 	ctx := context.Background()
 
-	container, err := tcpostgres.Run(ctx,
-		"postgres:18-alpine",
+	options := []testcontainers.ContainerCustomizer{
 		tcpostgres.WithDatabase(adminDBName),
 		tcpostgres.WithUsername(testDBUser),
 		tcpostgres.WithPassword(testDBPassword),
-		// Nothing a test writes must outlive the container, so it never reaches the disk.
-		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
 		testcontainers.WithCmdArgs("-c", "full_page_writes=off", "-c", "max_wal_size=64MB"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second),
+				WithStartupTimeout(60 * time.Second),
 		),
-	)
+	}
+	if inMemory {
+		// Nothing a test writes must outlive the container, so it never reaches the disk.
+		options = append(options, testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}))
+	}
+	container, err := tcpostgres.Run(ctx, "postgres:18-alpine", options...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("start postgres test container: %w", err)
 	}
@@ -310,6 +324,7 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 		if live {
 			CheckWebhookEvents(t, db)
 			CheckPayoutEvents(t, db)
+			CheckOwnSpendVerdicts(t, db)
 		}
 		closeGorm(db)
 		if err := s.admin.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name)).Error; err != nil {

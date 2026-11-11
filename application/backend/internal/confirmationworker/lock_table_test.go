@@ -569,12 +569,10 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 		effects, events = effects-effectsBefore, events-eventsBefore
 		t.Logf("%d incidents of %d payments reviewed in %s, reading %d effects and %d events", n, payments,
 			time.Since(started), effects, events)
-		// Measured 3.2 effects and 2.1 events per arrival at 10,000 addresses and at 1,666 (under -race; 6.2 and 4.1
-		// before the baseline, the follow's unflushed reads added); asking the token's history once per payment read
-		// over 100.
-		if effects > 8*arrivals || events > 6*arrivals {
+		// Each payment's own-spend verdict is read by key; asking the token's history once per payment read over 100.
+		if effects > 4*arrivals || events > 3*arrivals {
 			t.Errorf("the review read %d effects and %d events for %d arrivals, want at most %d and %d", effects,
-				events, arrivals, 8*arrivals, 6*arrivals)
+				events, arrivals, 4*arrivals, 3*arrivals)
 		}
 		return nil
 	}); err != nil || len(reviewed) != 1 || reviewed[0].Incidents != n || reviewed[0].Shared != n {

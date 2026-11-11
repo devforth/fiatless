@@ -79,6 +79,11 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 	if got := f.arrivals(t); !reflect.DeepEqual(got, open) {
 		t.Fatalf("incidents = %q, want %q", got, open)
 	}
+	// Its confirmation stored the verdict the arrivals are counted by, read by key from then on.
+	if stored := f.scalar(t, `SELECT string_agg(sent_by_own_wallet::text, ',') FROM own_spend_verdicts
+	                           WHERE chain_transaction_id = ? AND chain_asset_id = ?`, paid, f.second); stored != "false" {
+		t.Fatalf("the payment's stored own-spend verdicts = %q, want one false", stored)
+	}
 
 	// The runbook's query finds the payment behind them.
 	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
@@ -590,6 +595,47 @@ func TestTheConsoleDecidesAPaymentsArrivalsAsThePersonItAudited(t *testing.T) {
 	}
 	if got, want := f.arrivals(t), []string{"customer-c3 second 3 accepted", "customer-d4 second 4 accepted"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("incidents = %q, want %q", got, want)
+	}
+}
+
+// The console's accept names at most ops.ConsoleAcceptArrivals arrivals: past it the door refuses, naming the CLI, and
+// changes nothing; at it, the console decides.
+func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
+	f := seedUnrequested(t)
+	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(1, f.secondContract, f.stranger, f.customerC, 3_000_000),
+		erc20TransferLog(2, f.secondContract, f.stranger, f.customerD, 4_000_000),
+	}, nil))
+	seen := f.reviewPayment(t, paid)[0]
+	audited := func() uuid.UUID {
+		id := uuid.New()
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+			mustExec(t, console, `
+				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
+				VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.unrequested_arrivals.decide',
+				        'chain_transaction', ?,
+				        jsonb_build_object('chain_asset_id', ?::text, 'decision', ?::text, 'incidents', ?::text,
+				                           'amount', ?::text, 'review', ?::text, 'reason', ?::text),
+				        clock_timestamp())`, id, paid.String(), f.second.String(), ops.ArrivalAccept,
+				strconv.Itoa(seen.Incidents), seen.Amount, seen.Review, paymentReason)
+		})
+		return id
+	}
+	bound := ops.ConsoleAcceptArrivals
+	t.Cleanup(func() { ops.ConsoleAcceptArrivals = bound })
+	ops.ConsoleAcceptArrivals = 1
+	_, _, err := f.decidePayment(t, seen, ops.ArrivalAccept, audited())
+	requireArrivalRefusal(t, err, ops.ArrivalsExceedConsole)
+	if !strings.Contains(err.Error(), "the 2 arrivals") || !strings.Contains(err.Error(), "resolve-payment-arrivals") {
+		t.Fatalf("the refusal = %v, want the arrivals counted and the CLI named", err)
+	}
+	if trail := f.secondTrail(t); trail != "0 requested, 0 named, 0 dismissed, 0 audited" {
+		t.Fatalf("the refused accept wrote: %s", trail)
+	}
+	ops.ConsoleAcceptArrivals = 2
+	if accepted, decided, err := f.decidePayment(t, seen, ops.ArrivalAccept, audited()); err != nil || !decided ||
+		accepted.Incidents != 2 {
+		t.Fatalf("an accept at the bound = %+v, decided %t, %v", accepted, decided, err)
 	}
 }
 

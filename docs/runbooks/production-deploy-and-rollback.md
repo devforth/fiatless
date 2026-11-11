@@ -238,6 +238,24 @@ compose.yml stop api`), set the stream back to `122` as
 [A refused rollback](#a-refused-rollback) shows (`force 122`), run step 4
 again, then step 5.
 
+Migration 126 (`126_the_own_spend_verdict_is_stored_at_confirmation`) stores,
+for every confirmed transaction, whether one of the install's own wallets sent
+each asset it moves, and the worker stores it again each time it confirms a
+transaction. The console's payment pages and the merchant API's transaction
+reads look that answer up instead of reading the payment's transfers, and the
+console's movement and balance views are replaced so each wallet's movements
+are read by index. The job judges every confirmed transaction once from its
+transfers: 100,021 transactions holding 1.2 million transfers took 12 to 17 s
+on a test server. A replica of the release before keeps writing meanwhile;
+only readers of the four views wait, from the job's last statements, which
+replace them, until it commits. An `api` replica of an earlier release still
+running after it stores nothing: a payment it confirms is listed correctly but
+slowly (each row asks its transfers again), and a late transfer it confirms
+leaves the payment's stored answer as it was. Once only the new release runs,
+run the migration's `WITH judged AS` insert, the statement after its `GRANT`,
+again as `fiatless_schema_owner`: it stores what the old replicas confirmed
+and corrects what they left behind. Run again, it changes nothing.
+
 A chain or network whose node could not answer at startup — DNS not ready yet
 after a reboot, a node still starting, bitcoind's error -28 while it loads its
 block index — is left out, and `/readyz` answers `degraded`: its `chains` check

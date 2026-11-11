@@ -367,20 +367,34 @@ func TestAReincludedCallIsJudgedByItsLiveEventsOnly(t *testing.T) {
 	}
 
 	f.reorg(t, transactionID, orphanedBlock)
-	again, reads := confirmAndName(t, f.db, f.blockchainID, chainevm.Stream, f.call(t, liveBlock, f.stranger,
-		[]chainevm.LogObservation{
-			erc20TransferLog(7, f.contract, f.treasury, f.stranger, 3_000_000),
-			erc20TransferLog(8, f.contract, f.stranger, f.customerA, 2_000_000),
-		}, nil), f.addressMode())
+	live := f.call(t, liveBlock, f.stranger, []chainevm.LogObservation{
+		erc20TransferLog(7, f.contract, f.treasury, f.stranger, 3_000_000),
+		erc20TransferLog(8, f.contract, f.stranger, f.customerA, 2_000_000),
+	}, nil)
+	again := writeAsScanner(t, f.db, f.blockchainID, live, f.addressMode())
 	if events := f.tokenEvents(t, transactionID); again != transactionID ||
 		!reflect.DeepEqual(events, map[string]int{"orphaned": 2, "canonical": 2}) {
 		t.Fatalf("the fixture is not one transaction re-included at other log indexes: %s then %s, %v",
 			transactionID, again, events)
 	}
-	for read, got := range reads {
+	// Pending again, it is judged by its live events, not by the verdict the first confirmation stored.
+	pending := lateLinkFixture{db: f.db, transactionID: transactionID}
+	if got, named := consolePayments(t, pending), getTransactionRecord(t, pending).Wallets; got != nil || named != nil {
+		t.Errorf("the pending re-inclusion is listed as %+v and named as %+v, want no one", got, named)
+	}
+	for read, got := range confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, live.Block) {
 		if got != nil {
 			t.Errorf("%s names %+v, want no one: the live inclusion takes 3 from the treasury", read, got)
 		}
+	}
+	// Its confirmation restated the verdict the readers ask by key.
+	var stored []bool
+	if err := f.db.Raw(`SELECT sent_by_own_wallet FROM own_spend_verdicts WHERE chain_transaction_id = ?
+	                     AND chain_asset_id = ?`, transactionID, f.token).Scan(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored, []bool{true}) {
+		t.Errorf("the stored verdict after the re-inclusion confirmed = %v, want [true]", stored)
 	}
 	want := []string{f.customerA + " " + f.token.String() + " 2", f.treasury + " " + f.token.String() + " -3"}
 	slices.Sort(want)

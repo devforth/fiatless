@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"fiatless/internal/depositrecon"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -52,6 +53,13 @@ func followUnrequestedArrivals(tx *gorm.DB, transactionID uuid.UUID) error {
 	var pairs []depositrecon.Pair
 	if err := tx.Raw(unrequestedPairsSQL, transactionID).Scan(&pairs).Error; err != nil {
 		return fmt.Errorf("find the transaction's unrequested arrivals: %w", err)
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+	// First: unrequested_arrivals and the follow read it by key.
+	if err := tx.Exec(sqlfrag.JudgeOwnSpends("payment.id = ?"), transactionID).Error; err != nil {
+		return fmt.Errorf("store the transaction's own-spend verdicts: %w", err)
 	}
 	return depositrecon.FollowPayment(tx, transactionID, pairs...)
 }

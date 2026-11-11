@@ -335,7 +335,7 @@ const ArrivalHolder = `deposit.id AS deposit_wallet_id, deposit.blockchain_id,
 	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id`
 
 // unrequested_arrivals' rows at CTE holder (credit, arrival, unsent), each read by key and never joined back, the
-// own-spend test once per payment and asset; sameAsset reads each holder's credits by index, else they are joined.
+// own-spend verdict once per payment and asset; sameAsset reads each holder's credits by index, else they are joined.
 func ArrivalsAtHolders(sameAsset string) string {
 	credit := `holder
 	      JOIN chain_effects AS effect
@@ -379,7 +379,7 @@ func ArrivalsAtHolders(sameAsset string) string {
 	                                SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
 	                                  FROM chain_events AS event
 	                                 WHERE event.chain_transaction_id = numbered.chain_transaction_id)
-	                           SELECT ` + sqlfrag.SentByOwnWalletAmong("payment", "numbered.chain_asset_id", "spent_event") + `
+	                           SELECT ` + sqlfrag.OwnSpendAmong("payment", "numbered.chain_asset_id", "spent_event") + `
 	                             FROM chain_transactions AS payment WHERE payment.id = numbered.chain_transaction_id)
 	                           END AS sent
 	                      FROM (SELECT arrival.*, row_number() OVER (
@@ -523,7 +523,7 @@ var paymentSharesSQL = `
 	    SELECT asset.chain_asset_id
 	      FROM (SELECT DISTINCT chain_asset_id FROM paid) AS asset
 	      JOIN chain_transactions AS payment ON payment.id = ?
-	     WHERE ` + sqlfrag.SentByOwnWalletAmong("payment", "asset.chain_asset_id", "event") + `
+	     WHERE ` + sqlfrag.OwnSpendAmong("payment", "asset.chain_asset_id", "event") + `
 	)
 	SELECT deposit.id AS deposit_wallet_id, paid.chain_asset_id, sum(paid.amount)::text AS amount
 	  FROM paid

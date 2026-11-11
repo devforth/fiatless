@@ -825,16 +825,21 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 			  AND filtered_effect.wallet_id = filtered_wallet.wallet_id
 		)`, *query.WalletID)
 	}
+	// Each transaction's events by key and each event's effects by event alone (OFFSET 0): joined by the network or the
+	// asset, stale statistics read every event of the network and the asset's whole history once per transaction.
 	if query.AssetID != nil {
 		dbQuery = dbQuery.Where(`EXISTS (
 			SELECT 1
-			FROM chain_events filtered_event
-			JOIN chain_effects filtered_effect
-			  ON filtered_effect.event_id = filtered_event.id
-			 AND filtered_effect.blockchain_id = filtered_event.blockchain_id
-			WHERE filtered_event.chain_transaction_id = chain_tx.id
-			  AND filtered_event.blockchain_id = chain_tx.blockchain_id
-			  AND filtered_effect.chain_asset_id = ?
+			  FROM (SELECT filtered_event.id, filtered_event.blockchain_id FROM chain_events filtered_event
+			         WHERE filtered_event.chain_transaction_id = chain_tx.id
+			        OFFSET 0) AS filtered_event
+			 CROSS JOIN LATERAL (
+			       SELECT filtered_effect.blockchain_id, filtered_effect.chain_asset_id FROM chain_effects filtered_effect
+			        WHERE filtered_effect.event_id = filtered_event.id
+			       OFFSET 0) AS filtered_effect
+			 WHERE filtered_event.blockchain_id = chain_tx.blockchain_id
+			   AND filtered_effect.blockchain_id = filtered_event.blockchain_id
+			   AND filtered_effect.chain_asset_id = ?
 		)`, *query.AssetID)
 	}
 	if query.State != nil {
@@ -897,31 +902,38 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	if len(records) == 0 {
 		return nil
 	}
-	transactionIDs := make([]uuid.UUID, 0, len(records))
+	listed := make([]string, 0, len(records))
 	for _, record := range records {
-		transactionIDs = append(transactionIDs, record.ID)
+		listed = append(listed, record.ID.String())
 	}
-	// Only the first arm names a customer address. It reads the transactions' events, then each one's effects and each
-	// effect's deposit wallet by key (OFFSET 0): stale statistics read every event of an airdrop once per deposit wallet.
+	// Only the first arm names a customer address. Each arm reads a listed transaction's events by its id alone, then
+	// each one's effects and each effect's deposit wallet by key (OFFSET 0): on stale statistics an IN list read every
+	// event of the network, and joined effects read every event of an airdrop once per deposit wallet.
 	movement := `
-		WITH project_movement AS (
+		WITH listed AS MATERIALIZED (SELECT unnest(?::uuid[]) AS id),
+		project_movement AS (
 			SELECT event.chain_transaction_id AS chain_transaction_id,
 			       effect.chain_asset_id AS chain_asset_id,
 			       effect.amount AS amount,
-			       wallet.id AS deposit_wallet_id
-			  FROM chain_events event
+			       wallet.id AS deposit_wallet_id,
+			       wallet.external_id
+			  FROM listed
+			 CROSS JOIN LATERAL (
+			       SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+			         FROM chain_events event
+			        WHERE event.chain_transaction_id = listed.id
+			       OFFSET 0) AS event
 			 CROSS JOIN LATERAL (
 			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind
 			         FROM chain_effects effect
 			        WHERE effect.event_id = event.id
 			       OFFSET 0) AS effect
 			 CROSS JOIN LATERAL (
-			       SELECT wallet.id, wallet.blockchain_id, wallet.status
+			       SELECT wallet.id, wallet.blockchain_id, wallet.status, wallet.external_id
 			         FROM deposit_wallets wallet
 			        WHERE wallet.wallet_id = effect.wallet_id
 			       OFFSET 0) AS wallet
-			 WHERE event.chain_transaction_id IN ?
-			   AND effect.blockchain_id = event.blockchain_id
+			 WHERE effect.blockchain_id = event.blockchain_id
 			   AND wallet.blockchain_id = effect.blockchain_id
 			   AND wallet.status = 'active'
 			   AND event.status <> 'orphaned'
@@ -930,15 +942,23 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			SELECT event.chain_transaction_id,
 			       effect.chain_asset_id,
 			       effect.amount,
-			       NULL::uuid
-			  FROM chain_effects effect
-			  JOIN chain_events event
-			    ON event.id = effect.event_id
-			   AND event.blockchain_id = effect.blockchain_id
-			  JOIN evm_sweep_transaction_links link
-			    ON link.chain_transaction_id = event.chain_transaction_id
-			   AND link.blockchain_id = event.blockchain_id
-			 WHERE event.chain_transaction_id IN ?
+			       NULL::uuid,
+			       NULL
+			  FROM listed
+			  JOIN evm_sweep_transaction_links link ON link.chain_transaction_id = listed.id
+			 CROSS JOIN LATERAL (
+			       SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+			         FROM chain_events event
+			        WHERE event.chain_transaction_id = listed.id
+			       OFFSET 0) AS event
+			 CROSS JOIN LATERAL (
+			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind,
+			              effect.address
+			         FROM chain_effects effect
+			        WHERE effect.event_id = event.id
+			       OFFSET 0) AS effect
+			 WHERE link.blockchain_id = event.blockchain_id
+			   AND effect.blockchain_id = event.blockchain_id
 			   AND event.status <> 'orphaned'
 			   AND effect.kind <> 'fee'
 			   -- The swept wallet's own leg is already the first arm's; taking
@@ -954,19 +974,27 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			SELECT event.chain_transaction_id,
 			       effect.chain_asset_id,
 			       effect.amount,
-			       NULL::uuid
-			  FROM chain_effects effect
-			  JOIN chain_events event
-			    ON event.id = effect.event_id
-			   AND event.blockchain_id = effect.blockchain_id
+			       NULL::uuid,
+			       NULL
+			  FROM listed
+			  -- A consolidation links one row per address it controls; only the
+			  -- treasury row is the credit. The source rows are deposit wallets
+			  -- and are the first arm's already.
 			  JOIN bitcoin_sweep_transaction_links bitcoin_link
-			    ON bitcoin_link.chain_transaction_id = event.chain_transaction_id
-			   AND bitcoin_link.blockchain_id = effect.blockchain_id
-			   -- A consolidation links one row per address it controls; only the
-			   -- treasury row is the credit. The source rows are deposit wallets
-			   -- and are the first arm's already.
-			   AND bitcoin_link.is_treasury
-			 WHERE event.chain_transaction_id IN ?
+			    ON bitcoin_link.chain_transaction_id = listed.id AND bitcoin_link.is_treasury
+			 CROSS JOIN LATERAL (
+			       SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+			         FROM chain_events event
+			        WHERE event.chain_transaction_id = listed.id
+			       OFFSET 0) AS event
+			 CROSS JOIN LATERAL (
+			       SELECT effect.blockchain_id, effect.chain_asset_id, effect.amount, effect.wallet_id, effect.kind,
+			              effect.address
+			         FROM chain_effects effect
+			        WHERE effect.event_id = event.id
+			       OFFSET 0) AS effect
+			 WHERE bitcoin_link.blockchain_id = effect.blockchain_id
+			   AND effect.blockchain_id = event.blockchain_id
 			   AND event.status <> 'orphaned'
 			   AND effect.kind <> 'fee'
 			   AND effect.wallet_id IS NULL
@@ -975,70 +1003,73 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			SELECT withdrawal.chain_transaction_id,
 			       withdrawal.chain_asset_id,
 			       -withdrawal.amount,
-			       NULL::uuid
-			  FROM withdrawals withdrawal
+			       NULL::uuid,
+			       NULL
+			  FROM listed
+			  JOIN withdrawals withdrawal ON withdrawal.chain_transaction_id = listed.id
 			  JOIN chain_transactions chain_tx
 			    ON chain_tx.id = withdrawal.chain_transaction_id
 			   AND chain_tx.blockchain_id = withdrawal.blockchain_id
-			 WHERE withdrawal.chain_transaction_id IN ?
-			   AND withdrawal.status <> 'failed'
+			 WHERE withdrawal.status <> 'failed'
 			   AND chain_tx.state <> 'reverted'
 			   -- By the schema's outcome, one that failed or moved nothing paid no principal, as transaction.confirmed says.
 			   AND COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, chain_tx.id), chain_tx.succeeded)
 			       IS NOT FALSE
 		)`
-	arguments := []any{transactionIDs, transactionIDs, transactionIDs, transactionIDs}
-	var rows []ExternalTransactionAmountRecord
-	if err := s.db.WithContext(ctx).Raw(movement+`
-		SELECT chain_transaction_id,
-		       chain_asset_id,
-		       SUM(amount) AS amount
+	arguments := []any{"{" + strings.Join(listed, ",") + "}"}
+	// In one pass: each transaction's amounts, each customer address it credited, and each payment and asset our own
+	// wallet sent, whose credits name no customer (transaction.confirmed's rule, sqlfrag.OwnSpend once per payment and
+	// asset). No movement is joined to another relation: stale statistics read every movement once per deposit wallet.
+	var rows []struct {
+		Part string `gorm:"column:part"`
+		ExternalTransactionAmountRecord
+		WalletID   *uuid.UUID `gorm:"column:wallet_id"`
+		ExternalID *string    `gorm:"column:external_id"`
+	}
+	if err := s.db.WithContext(ctx).Raw(movement+`, credited AS MATERIALIZED (
+		     SELECT chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id, SUM(amount) AS amount
+		       FROM project_movement
+		      WHERE deposit_wallet_id IS NOT NULL
+		      GROUP BY chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id
+		     HAVING SUM(amount) > 0
+		)
+		SELECT 'moved' AS part, chain_transaction_id, chain_asset_id, SUM(amount) AS amount, NULL::uuid AS wallet_id,
+		       NULL AS external_id
 		  FROM project_movement
 		 GROUP BY chain_transaction_id, chain_asset_id
-		 ORDER BY chain_transaction_id, chain_asset_id
+		UNION ALL
+		SELECT 'credited', chain_transaction_id, chain_asset_id, amount, deposit_wallet_id, external_id FROM credited
+		UNION ALL
+		SELECT 'own', paid.chain_transaction_id, paid.chain_asset_id, 0, NULL, NULL
+		  FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM credited) AS paid
+		  JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
+		 WHERE `+sqlfrag.OwnSpend("payment", "paid.chain_asset_id")+`
+		 ORDER BY 2, 5 NULLS FIRST, 3
 	`, arguments...).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load external transaction amounts: %w", err)
 	}
-	var walletRows []struct {
-		ExternalTransactionAmountRecord
-		WalletID   uuid.UUID `gorm:"column:wallet_id"`
-		ExternalID string    `gorm:"column:external_id"`
-	}
-	// Customer payments, by transaction.confirmed's rule: positive and not sqlfrag.SentByOwnWallet, asked once per payment
-	// and asset, not once per customer: each asking reads the whole payment.
-	if err := s.db.WithContext(ctx).Raw(movement+`, credited AS MATERIALIZED (
-		     SELECT movement.chain_transaction_id, wallet.id AS wallet_id, wallet.external_id,
-		            movement.chain_asset_id, SUM(movement.amount) AS amount
-		       FROM project_movement AS movement
-		       JOIN deposit_wallets AS wallet ON wallet.id = movement.deposit_wallet_id
-		      GROUP BY movement.chain_transaction_id, wallet.id, wallet.external_id, movement.chain_asset_id
-		     HAVING SUM(movement.amount) > 0
-		), unsent AS MATERIALIZED (
-		     SELECT paid.chain_asset_id, paid.chain_transaction_id
-		       FROM (SELECT DISTINCT chain_asset_id, chain_transaction_id FROM credited) AS paid
-		       JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
-		      WHERE NOT `+sqlfrag.SentByOwnWallet("payment", "paid.chain_asset_id")+`
-		)
-		SELECT credited.chain_transaction_id, credited.wallet_id, credited.external_id, credited.chain_asset_id,
-		       credited.amount
-		  FROM credited JOIN unsent USING (chain_asset_id, chain_transaction_id)
-		 ORDER BY credited.chain_transaction_id, credited.wallet_id, credited.chain_asset_id
-	`, arguments...).Scan(&walletRows).Error; err != nil {
-		return fmt.Errorf("load external transaction wallets: %w", err)
-	}
-	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(rows))
+	own := make(map[[2]uuid.UUID]bool)
 	for _, row := range rows {
-		byTransaction[row.ChainTransactionID] = append(byTransaction[row.ChainTransactionID], row)
-	}
-	walletsByTransaction := make(map[uuid.UUID][]ExternalTransactionWalletRecord, len(walletRows))
-	for _, row := range walletRows {
-		wallets := walletsByTransaction[row.ChainTransactionID]
-		if last := len(wallets) - 1; last < 0 || wallets[last].WalletID != row.WalletID {
-			wallets = append(wallets, ExternalTransactionWalletRecord{WalletID: row.WalletID, ExternalID: row.ExternalID})
+		if row.Part == "own" {
+			own[[2]uuid.UUID{row.ChainTransactionID, row.ChainAssetID}] = true
 		}
-		wallet := &wallets[len(wallets)-1]
-		wallet.Amounts = append(wallet.Amounts, row.ExternalTransactionAmountRecord)
-		walletsByTransaction[row.ChainTransactionID] = wallets
+	}
+	byTransaction := make(map[uuid.UUID][]ExternalTransactionAmountRecord, len(records))
+	walletsByTransaction := make(map[uuid.UUID][]ExternalTransactionWalletRecord, len(records))
+	for _, row := range rows {
+		switch {
+		case row.Part == "moved":
+			byTransaction[row.ChainTransactionID] = append(byTransaction[row.ChainTransactionID],
+				row.ExternalTransactionAmountRecord)
+		case row.Part == "credited" && !own[[2]uuid.UUID{row.ChainTransactionID, row.ChainAssetID}]:
+			wallets := walletsByTransaction[row.ChainTransactionID]
+			if last := len(wallets) - 1; last < 0 || wallets[last].WalletID != *row.WalletID {
+				wallets = append(wallets, ExternalTransactionWalletRecord{WalletID: *row.WalletID, ExternalID: *row.ExternalID})
+			}
+			wallet := &wallets[len(wallets)-1]
+			wallet.Amounts = append(wallet.Amounts, row.ExternalTransactionAmountRecord)
+			walletsByTransaction[row.ChainTransactionID] = wallets
+		}
 	}
 	for _, record := range records {
 		amounts := byTransaction[record.ID]

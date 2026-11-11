@@ -16,16 +16,16 @@ const (
 )
 
 // The worker, the door and the upgrade count by customer_payments' rule: a change to the fragment needs a migration.
-// The newest view tests it on each payment's first arrival of the asset, among that payment's own events.
+// The newest view reads it on each payment's first arrival of the asset: stored, else among that payment's events.
 func TestUnrequestedArrivalsApplySentByOwnWalletVerbatim(t *testing.T) {
 	definitions := viewDefinitions(t, unrequestedArrivalsView, 2)
 	newest := definitions[len(definitions)-1]
 	view := strings.Join(strings.Fields(migrationFunction(t, newest, unrequestedArrivalsView, ";\n")), " ")
 	rule := "SELECT " + strings.Join(strings.Fields(
-		sqlfrag.SentByOwnWalletAmong("payment", "arrival.chain_asset_id", "spent_event")), " ") +
+		sqlfrag.OwnSpendAmong("payment", "arrival.chain_asset_id", "spent_event")), " ") +
 		" FROM public.chain_transactions AS payment WHERE payment.id = arrival.chain_transaction_id) END AS sent"
 	if !strings.Contains(view, rule) {
-		t.Errorf("%s: unrequested_arrivals does not test each payment with sqlfrag.SentByOwnWallet:\nview: %s\n"+
+		t.Errorf("%s: unrequested_arrivals does not read each payment with sqlfrag.OwnSpend:\nview: %s\n"+
 			"rule: %s", newest, view, rule)
 	}
 }

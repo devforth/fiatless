@@ -2795,14 +2795,17 @@ further payment at the same addresses adds to every figure. Before this
 release an accept beside a second payment took minutes, and the confirmation
 runs never posted the five payments' credits: each was cut at its lease.
 Whether our own wallet sent a payment is read from that payment's own
-transfers, whatever the token's history at other addresses (migration 122):
-twenty payments to the same 10,000 addresses, beside a million of the token's
-transfers elsewhere, took 4.5 to 6.4 s to review and 24 to 42 s to accept on a
-loaded host (the console waits 60 s), most of it naming the 200,000 arrivals;
-the 20-oldest listing above took 21 to 31 s. Twenty payments to the same
-addresses confirm in one or two Tron runs. An accept's time grows with the
-arrivals it names, about 200,000 here; decide more than that with the CLI,
-which has no wait.
+transfers, whatever the token's history at other addresses (migration 122),
+and stored when the payment confirms (migration 126): the listing above, the
+review and the console's payment pages read it by key. Twenty payments to the
+same 10,000 addresses, beside a million of the token's transfers elsewhere,
+took 4.5 to 7 s to review and 24 to 48 s to accept on loaded test hosts
+(2026-11-10 and 11), most of it naming the 200,000 arrivals. An accept's time grows with the
+arrivals it names, so the console's accept names at most 100,000: past that it
+is refused with `arrivals_exceed_console` and changes nothing. Accept those
+with `resolve-payment-arrivals`, which has no wait; it holds the addresses'
+naming locks while it names, so a payment the scanner writes to one of them
+waits for it.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `asset_ids` (`getWallet` shows it), the wallet is named on each
