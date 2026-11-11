@@ -1104,11 +1104,11 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 }
 
 // withdrawals.last_error of a claim handed back, its attempt refunded, because the network's node or scanner could not
-// serve it; protect_withdrawal_lease_fence's refund list names each.
+// serve it, or a stop or the cycle's deadline cut its signing; protect_withdrawal_lease_fence's refund list names each.
 var networkBackPressureCodes = []string{
 	"rpc_estimate_failed", "reference_block_unavailable", "blockhash_unavailable", "destination_token_account_unknown",
 	"trust_line_unavailable", outbound.CheckpointUnavailableCode, "send_outcome_unknown", "node_not_ready",
-	"fee_below_node_floor",
+	"fee_below_node_floor", outbound.SigningInterruptedCode, "validated_ledger_unchanged",
 }
 
 func sqlStrings(values ...string) string { return "'" + strings.Join(values, "', '") + "'" }

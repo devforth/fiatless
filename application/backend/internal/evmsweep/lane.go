@@ -164,17 +164,32 @@ func nextReservableSweepItem(
 	waiting []uuid.UUID,
 ) (sweepReservationCandidate, bool, error) {
 	var candidate sweepReservationCandidate
+	// Each network's queued items walked in id order (idx_evm_sweep_items_queued, or one sort of their own columns),
+	// the gate asked of each as it is reached: a window stops at its size, not at every queued item with its subqueries.
 	result := db.WithContext(ctx).Raw(`
 		WITH holdable AS MATERIALIZED (`+sqlfrag.NativeHoldable("account.blockchain_id IN ?")+`)
 		SELECT candidate.item_id, candidate.blockchain_id, candidate.standard,
 		       candidate.deposit_wallet_id, candidate.chain_asset_id
 		  FROM (
-		      SELECT item.id AS item_id, item.blockchain_id, asset.standard,
+		    SELECT queued.* FROM unnest(?::uuid[]) AS network(id) CROSS JOIN LATERAL (
+		      SELECT item.id AS item_id, item.blockchain_id, gate.standard,
 		             item.deposit_wallet_id, item.chain_asset_id
-		        FROM evm_sweep_items AS item
-		        JOIN evm_sweep_sessions AS session
-		          ON session.id = item.session_id
-		         AND session.status = 'planned'
+		        FROM (
+		          SELECT item.* FROM evm_sweep_items AS item
+		           WHERE item.blockchain_id = network.id
+		             AND item.status = 'queued'
+		             AND item.skip_reason_code IS NULL
+		             AND item.attempt_count < item.max_attempts
+		             AND (
+		                 item.last_attempt_at IS NULL OR
+		                 item.last_attempt_at <=
+		                     clock_timestamp() - CAST(? AS INTERVAL)
+		             )
+		             -- A token this pass leaves out: unanswered on EVM, not accepted on Tron.
+		             AND NOT (item.chain_asset_id = ANY (?::uuid[]))) AS item
+		        CROSS JOIN LATERAL (
+		      SELECT asset.standard
+		        FROM evm_sweep_sessions AS session
 		        JOIN chain_assets AS asset
 		          ON asset.id = session.chain_asset_id
 		         AND asset.blockchain_id = session.blockchain_id
@@ -184,15 +199,8 @@ func nextReservableSweepItem(
 		         AND runtime.namespace = ?
 		         AND runtime.activated_at <= clock_timestamp()
 		        LEFT JOIN holdable ON holdable.blockchain_id = item.blockchain_id
-		       WHERE item.blockchain_id IN ?
-		         AND item.status = 'queued'
-		         AND item.skip_reason_code IS NULL
-		         AND item.attempt_count < item.max_attempts
-		         AND (
-		             item.last_attempt_at IS NULL OR
-		             item.last_attempt_at <=
-		                 clock_timestamp() - CAST(? AS INTERVAL)
-		         )
+		       WHERE session.id = item.session_id
+		         AND session.status = 'planned'
 		         AND NOT EXISTS (
 		             SELECT 1
 		               FROM evm_sweep_fee_reservations AS reservation
@@ -205,8 +213,6 @@ func nextReservableSweepItem(
 		              WHERE refusal.blockchain_id = item.blockchain_id
 		                AND refusal.chain_asset_id = item.chain_asset_id
 		         ))
-		         -- And so does one this pass leaves out: unanswered on EVM, not accepted on Tron.
-		         AND NOT (item.chain_asset_id = ANY (?::uuid[]))
 		         -- The observation's own gate, asked first: a wallet waits out the scanner's back-pressure uncharged.
 		         AND EXISTS (
 		             SELECT 1
@@ -217,14 +223,17 @@ func nextReservableSweepItem(
 		                AND checkpoint.allowlist_revision >= session.allowlist_revision
 		                AND `+sqlfrag.HealthyCheckpoint+`
 		         )
-		         AND NOT COALESCE(`+sqlfrag.SweepPlannedHold("item")+` > holdable.atomic, FALSE)
+		         AND NOT COALESCE(`+sqlfrag.SweepPlannedHold("item")+` > holdable.atomic, FALSE)) AS gate
 		       ORDER BY item.id
 		       LIMIT ?
+		    ) AS queued
+		     ORDER BY queued.item_id
+		     LIMIT ?
 		  ) AS candidate
 		 ORDER BY random()
 		 LIMIT 1
-	`, blockchainIDs, standards, namespace, blockchainIDs, retryDelay, uuidArray(waiting),
-		sweepReservationCandidateWindow,
+	`, blockchainIDs, uuidArray(blockchainIDs), retryDelay, uuidArray(waiting), standards, namespace,
+		sweepReservationCandidateWindow, sweepReservationCandidateWindow,
 	).Scan(&candidate)
 	if result.Error != nil {
 		return sweepReservationCandidate{}, false, fmt.Errorf(

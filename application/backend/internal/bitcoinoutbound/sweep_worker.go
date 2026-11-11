@@ -10,6 +10,7 @@ import (
 
 	"fiatless/internal/applog"
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/outbound"
 	"fiatless/internal/tasks"
 )
 
@@ -160,6 +161,10 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		if errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) ||
 			errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) {
 			return w.releaseSweep(ctx, *run, "nothing_worth_sweeping", SweepWaited)
+		}
+		// A cut is not a failure; a run whose signing committed unseen keeps its reservation, and the release refuses.
+		if ctx.Err() != nil {
+			return errors.Join(err, w.releaseSweep(ctx, *run, outbound.SigningInterruptedCode, SweepWaited))
 		}
 		return errors.Join(err, w.releaseSweep(ctx, *run, "signing_failed", SweepAttempted))
 	}

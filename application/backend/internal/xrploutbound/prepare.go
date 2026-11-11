@@ -16,6 +16,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// A payout signed again at its live sequence in the same validated ledger signs the bytes it holds; it waits uncharged.
+const validatedLedgerUnchangedCode = "validated_ledger_unchanged"
+
 // Built field by field, not autofilled: recovery must decide against exactly what was signed.
 func (s *Store) PrepareSignedTransaction(
 	ctx context.Context, lease Lease, signer Signer, request SigningRequest,

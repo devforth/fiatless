@@ -893,6 +893,20 @@ Withdrawals are accepted but not claimed. Customer-visible.
    Bitcoin, another replica's payout taking the treasury funds or coins this
    claim's gate counted (`treasury_funds_insufficient`) spends none either: the
    payout waits as one the treasury cannot fund.
+   A cycle its time budget or a stop cut before signing finished spends no
+   attempt on Bitcoin and XRPL: the payout goes back as `signing_interrupted`
+   (a Bitcoin consolidation run goes back the same way). Seen on every cycle,
+   the database answers slower than the lane's cycle: check its load and slow
+   queries; the payout goes out once a cycle finishes. A signing that committed
+   though its cycle never learned it keeps the payout `signing` until its lease
+   lapses: a Bitcoin payout then sends those bytes again, and an XRPL one waits
+   for their ledger window to close. An XRPL payout signed again at its
+   sequence before the node's validated ledger moved would be the bytes it
+   already holds: it waits as `validated_ledger_unchanged`, spending no
+   attempt, and signs anew once the ledger moves. If it stays there, the node's
+   ledger is stuck (its `server_info` `validated_ledger.seq` does not move):
+   point `XRPL_NODE_URL` at a node that follows the network and recreate the
+   `api`.
    An XRPL node that answers a payout's or a sweep's command with more than
    4 MiB (`last_error` reads `answered with more than 4 MiB`) is broken, or a
    proxy in front of it is: no answer to those commands comes near that. Point

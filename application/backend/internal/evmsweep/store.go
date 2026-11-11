@@ -681,22 +681,20 @@ func (s *Store) AdvancePlanningPage(
 		if err != nil {
 			return err
 		}
-		var candidates []planningCandidate
-		query := `
+		// The requested rows in their index's order, each one's deposit wallet by its key behind OFFSET 0: on young
+		// statistics a join read the network's every wallet per candidate. Picked unlocked; only the page's own are locked.
+		candidateQuery := func(lock string) string {
+			return `
 			SELECT deposit.id AS deposit_wallet_id,
 			       ` + profile.addressExpression("deposit.address") + ` AS source_address,
 			       ` + profile.addressExpression("wallet.address") + ` AS wallet_address,
 			       ` + profile.addressExpression("metadata.main_wallet") + ` AS treasury_address,
 			       wallet.derivation_path
-			  FROM deposit_wallets AS deposit
-			  JOIN wallets AS wallet ON wallet.id = deposit.wallet_id
-			  JOIN wallet_meta AS metadata
-			    ON metadata.id = wallet.meta_id AND metadata.blockchain_id = deposit.blockchain_id
-			  JOIN deposit_wallet_requested_assets AS requested
-			    ON requested.deposit_wallet_id = deposit.id
-			   AND requested.blockchain_id = deposit.blockchain_id
-			   AND requested.chain_asset_id = ?
-			   AND requested.allowlist_revision <= ?
+			  FROM deposit_wallet_requested_assets AS requested
+			  CROSS JOIN LATERAL (SELECT * FROM deposit_wallets WHERE id = requested.deposit_wallet_id
+			                      OFFSET 0` + lock + `) AS deposit
+			  CROSS JOIN LATERAL (SELECT * FROM wallets WHERE id = deposit.wallet_id` + lock + `) AS wallet
+			  CROSS JOIN LATERAL (SELECT * FROM wallet_meta WHERE id = wallet.meta_id` + lock + `) AS metadata
 			  -- When a confirmation, or a reorg of a confirmed transaction, last moved the wallet's confirmed
 			  -- balance: neither writes an effect. Read for the quiet period only, the window a skip holds;
 			  -- CURRENT_TIMESTAMP, not clock_timestamp(), so the two partial indexes bound it.
@@ -712,7 +710,8 @@ func (s *Store) AdvancePlanningPage(
 			              OR chain_tx.state = 'reverted' AND chain_tx.updated_at > CURRENT_TIMESTAMP - ?::interval)
 			       GROUP BY effect.wallet_id
 			  ) AS moved ON moved.wallet_id = deposit.wallet_id
-			 WHERE deposit.blockchain_id = ?
+			 WHERE requested.blockchain_id = ? AND requested.chain_asset_id = ? AND requested.allowlist_revision <= ?
+			   AND deposit.blockchain_id = requested.blockchain_id AND metadata.blockchain_id = deposit.blockchain_id
 			   AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
 			   AND deposit.wallet_id IS NOT NULL AND deposit.address IS NOT NULL
 				   AND ` + profile.addressExpression("deposit.address") + ` ~ ?
@@ -750,30 +749,44 @@ func (s *Store) AdvancePlanningPage(
 				          AND (moved.moved_at IS NULL OR moved.moved_at <= verdict.at)
 				   )
 				   AND ` + quarantine.Filter("deposit.id", "requested.chain_asset_id",
-			quarantine.SweepPlanning, quarantine.SweepItem)
-		quiet := s.balanceSkipQuietPeriod.String()
-		args := []any{session.ChainAssetID, session.AllowlistRevision,
-			session.BlockchainID, session.ChainAssetID, quiet, quiet,
-			session.BlockchainID, profile.AddressPattern,
-			session.PlanningCutoffAt,
-			session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt,
-			session.ChainAssetID, quiet}
-		if cursor != nil {
-			query += " AND deposit.id > ?"
-			args = append(args, *cursor)
+				quarantine.SweepPlanning, quarantine.SweepItem)
 		}
-		query += `
-			 ORDER BY deposit.id
-			 FOR SHARE OF deposit, wallet, metadata, requested
-			 LIMIT ?`
-		args = append(args, pageSize+1)
-		if err := tx.Raw(query, args...).Scan(&candidates).Error; err != nil {
+		quiet := s.balanceSkipQuietPeriod.String()
+		args := func(extra ...any) []any {
+			return append([]any{session.BlockchainID, session.ChainAssetID, quiet, quiet,
+				session.BlockchainID, session.ChainAssetID, session.AllowlistRevision,
+				profile.AddressPattern,
+				session.PlanningCutoffAt,
+				session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt,
+				session.ChainAssetID, quiet}, extra...)
+		}
+		pick, pickArgs := candidateQuery(""), args(pageSize+1)
+		if cursor != nil {
+			pick, pickArgs = pick+" AND requested.deposit_wallet_id > ?", args(*cursor, pageSize+1)
+		}
+		var picked []planningCandidate
+		if err := tx.Raw(pick+`
+			 ORDER BY requested.deposit_wallet_id
+			 LIMIT ?`, pickArgs...).Scan(&picked).Error; err != nil {
 			return fmt.Errorf("load EVM sweep planning candidates: %w", err)
 		}
-
-		hasMore := len(candidates) > pageSize
+		hasMore := len(picked) > pageSize
 		if hasMore {
-			candidates = candidates[:pageSize]
+			picked = picked[:pageSize]
+		}
+		ids := make([]uuid.UUID, 0, len(picked))
+		for _, candidate := range picked {
+			ids = append(ids, candidate.DepositWalletID)
+		}
+		var candidates []planningCandidate
+		// Asked again under the locks: a row that changed since the pick is planned only if it still qualifies.
+		if len(ids) > 0 {
+			if err := tx.Raw(candidateQuery(" FOR SHARE")+`
+				 AND requested.deposit_wallet_id IN ?
+				 ORDER BY requested.deposit_wallet_id
+				 FOR SHARE OF requested`, args(ids)...).Scan(&candidates).Error; err != nil {
+				return fmt.Errorf("lock EVM sweep planning candidates: %w", err)
+			}
 		}
 		planned := make([]uuid.UUID, 0, len(candidates))
 		for _, candidate := range candidates {
@@ -800,8 +813,8 @@ func (s *Store) AdvancePlanningPage(
 
 		completed := !hasMore
 		var nextCursor *uuid.UUID
-		if len(candidates) > 0 {
-			value := candidates[len(candidates)-1].DepositWalletID
+		if len(ids) > 0 {
+			value := ids[len(ids)-1]
 			nextCursor = &value
 		} else {
 			nextCursor = cursor
@@ -1021,8 +1034,8 @@ func persistPlanningItem(
 	candidate planningCandidate,
 ) (models.EVMSweepItemStatus, error) {
 	itemID := uuid.NewSHA1(session.SessionID, candidate.DepositWalletID[:])
-	insert := func(status models.EVMSweepItemStatus, skipReason *string) error {
-		return tx.Exec(`
+	insert := func(status models.EVMSweepItemStatus, skipReason *string) (int64, error) {
+		result := tx.Exec(`
 			WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 			INSERT INTO evm_sweep_items (
 				id, session_id, blockchain_id, chain_asset_id,
@@ -1034,10 +1047,16 @@ func persistPlanningItem(
 			ON CONFLICT DO NOTHING
 		`, itemID, session.SessionID, session.BlockchainID,
 			session.ChainAssetID, candidate.DepositWalletID, candidate.SourceAddress,
-			candidate.DerivationPath, status, skipReason).Error
+			candidate.DerivationPath, status, skipReason)
+		return result.RowsAffected, result.Error
 	}
-	if err := insert(models.EVMSweepItemStatusQueued, nil); err != nil {
+	enrolled, err := insert(models.EVMSweepItemStatusQueued, nil)
+	if err != nil {
 		return "", fmt.Errorf("enroll EVM sweep planning item: %w", err)
+	}
+	// Read back only on a conflict: a lookup cached while the table was small kept reading it whole as it grew.
+	if enrolled == 1 {
+		return models.EVMSweepItemStatusQueued, nil
 	}
 
 	var existing models.EVMSweepItem
@@ -1046,7 +1065,7 @@ func persistPlanningItem(
 		Take(&existing)
 	if errors.Is(lookup.Error, gorm.ErrRecordNotFound) {
 		reason := "address_lane_busy"
-		if err := insert(models.EVMSweepItemStatusSkipped, &reason); err != nil {
+		if _, err := insert(models.EVMSweepItemStatusSkipped, &reason); err != nil {
 			return "", fmt.Errorf("record busy EVM sweep address lane: %w", err)
 		}
 		lookup = tx.Select("id", "status", "skip_reason_code").

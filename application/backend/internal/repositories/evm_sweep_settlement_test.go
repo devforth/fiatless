@@ -422,6 +422,10 @@ func TestTheSchemaChargesASweepFeePastItsHoldOnlyBesideItsIncident(t *testing.T)
 	if err := charged(charge.Excess); err != nil {
 		t.Fatalf("charge the fee beside the incident naming its excess %s: %v", charge.Excess, err)
 	}
+	// That charged the only planned leg: the item's next write is refused until the hold is consumed beside it.
+	testutil.RequireRefusal(t, fixture.db.Exec(`UPDATE evm_sweep_items SET updated_at = clock_timestamp() WHERE id = ?`,
+		fixture.item.ID).Error, "23514", "consumed exactly when every planned leg has charged its fee",
+		"write the item of a fully charged hold that is still active")
 }
 
 const sweepFeeSettlementCeilingMessage = "EVM sweep fee settlements exceed their reserved maximum"

@@ -150,6 +150,14 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 		if outbound.IsCheckpointUnavailable(err) {
 			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
 		}
+		// A cut is not a failure: its deadline or a stop ended signing, so nothing was signed.
+		if ctx.Err() != nil {
+			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.SigningInterruptedCode))
+		}
+		// The bytes the payout already holds: same sequence, same window. They wait, uncharged, for the ledger to move.
+		if outbound.IsSameSignedBytes(err) {
+			return w.deferClaim(ctx, execution.Lease, validatedLedgerUnchangedCode)
+		}
 		code := "signing_failed"
 		switch {
 		case errors.Is(err, ErrReserveUnmet):

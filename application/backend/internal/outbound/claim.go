@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -254,6 +255,16 @@ func (s *Store) ReleaseUnsignedClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
 	return s.releaseUnsigned(ctx, lease, retryDelay, code, 0)
+}
+
+// The deferral of a claim whose cycle its deadline or a stop cut before signing finished.
+const SigningInterruptedCode = "signing_interrupted"
+
+// Signing again gave bytes this network already holds (uq_signed_transaction_intents_network_bytes): nothing new to send.
+func IsSameSignedBytes(err error) bool {
+	var databaseError *pgconn.PgError
+	return errors.As(err, &databaseError) && databaseError.Code == "23505" &&
+		databaseError.ConstraintName == "uq_signed_transaction_intents_network_bytes"
 }
 
 // Back-pressure: nothing was sent, so the attempt is refunded; the schema admits only its no-send codes.

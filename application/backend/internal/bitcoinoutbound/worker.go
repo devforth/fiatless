@@ -178,6 +178,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		case errors.Is(err, outbound.ErrAccountFrozen):
 			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
 				ctx, execution.Lease, w.config.RetryDelay, string(CodeAccountFrozen)))
+		// A cut is not a failure: its deadline or a stop ended signing. A signing that committed unseen is refused
+		// here and left to the stranded-send recovery.
+		case ctx.Err() != nil:
+			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
+				ctx, execution.Lease, w.config.RetryDelay, outbound.SigningInterruptedCode))
 		}
 		return errors.Join(err, w.release(ctx, execution.Lease, CodeSigningFailed))
 	}

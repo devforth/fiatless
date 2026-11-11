@@ -133,6 +133,53 @@ func TestEVMSweepReservationDeferredLifecycle(t *testing.T) {
 			"partial cancellation")
 	})
 
+	// The two below write no session row, so only the checks of the written item can refuse them.
+	t.Run("an item enrolled into a cancelled session is refused", func(t *testing.T) {
+		fixture := newSweepReservationNativeFixture(t, "1")
+		if err := reserveSweepFee(
+			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if err := cancelSweepSession(
+			fixture.db, fixture.item.SessionID, fixture.item.ID,
+			fixture.reservation.ID, "late-enrolment-canceller",
+		); err != nil {
+			t.Fatal(err)
+		}
+		late := newSweepItem(fixture.session, newSweepDepositWallet(t, fixture.db, fixture.asset))
+		requireSweepRefusalMessage(t, fixture.db.Omit(clause.Associations).Create(&late).Error,
+			"cancelled EVM sweep session must release holds and terminalize items atomically",
+			"an item enrolled after its session was cancelled")
+	})
+
+	t.Run("a hold released for a cancellation its session never had is refused", func(t *testing.T) {
+		fixture := newSweepReservationNativeFixture(t, "1")
+		if err := reserveSweepFee(
+			fixture.db, fixture.item.SessionID, fixture.item.ID, fixture.reservation,
+		); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		err := fixture.db.Transaction(func(tx *gorm.DB) error {
+			if err := updateSweepItemStatus(tx, fixture.item.ID, "cancelled"); err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				UPDATE evm_sweep_fee_reservations
+				   SET status = 'released', release_reason_code = 'session_cancelled',
+				       released_by = 'no-session-canceller', terminal_at = ?, updated_at = ?
+				 WHERE id = ?
+			`, now, now, fixture.reservation.ID).Error; err != nil {
+				return err
+			}
+			return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
+		})
+		requireSweepRefusalMessage(t, err,
+			"EVM sweep fee hold lifecycle conflicts with item/session evidence",
+			"a hold released as cancelled in a session still planned")
+	})
+
 	t.Run("terminal evidence is immutable", func(t *testing.T) {
 		fixture := newSweepReservationNativeFixture(t, "1")
 		if err := reserveSweepFee(
@@ -171,6 +218,28 @@ func TestEVMSweepReservationDeferredLifecycle(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A session's own status change is checked against its legs: one on chain keeps it from being cancelled.
+func TestEVMSweepSessionCancelledUnderABroadcastLegIsRefused(t *testing.T) {
+	fixture, _ := seedBroadcastSweep(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	err := fixture.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			UPDATE evm_sweep_sessions
+			   SET status = 'cancelled', cancelled_by = 'leg-canceller',
+			       cancel_reason_code = 'cancelled_before_sign',
+			       cancelled_at = ?, updated_at = ?
+			 WHERE id = ?
+		`, now, now, fixture.item.SessionID).Error; err != nil {
+			return err
+		}
+		return tx.Exec("SET CONSTRAINTS ALL IMMEDIATE").Error
+	})
+	// The leg check fires before the hold check, so its message names the refusal.
+	requireSweepRefusalMessage(t, err,
+		"EVM sweep execution, parent, and fee-hold lifecycle must change atomically before signing",
+		"cancel a session under a broadcast leg")
 }
 
 func TestEVMSweepReservationExactNativeAndERC20Provenance(t *testing.T) {

@@ -1,15 +1,60 @@
 package bitcoinoutbound
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"fiatless/internal/outbound"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+type recordingNode struct{ sent [][]byte }
+
+func (n *recordingNode) SendRaw(_ context.Context, raw []byte) (SendOutcome, string, error) {
+	n.sent = append(n.sent, append([]byte(nil), raw...))
+	return SendAccepted, "", nil
+}
+
+func (n *recordingNode) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
+
+// A signing that committed though its cycle never learned it: a cut's deferral refuses it, leaving it to the
+// stranded-send recovery, and after the lane's own release the next claim sends only those bytes again.
+func TestABitcoinSigningThatCommittedUnseenGoesOutOnlyAsItsOwnBytes(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	execution := f.claim(t)
+	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if err := f.store.lane.DeferUnsignedClaim(context.Background(), execution.Lease, time.Second,
+		outbound.SigningInterruptedCode); !errors.Is(err, outbound.ErrClaimSigned) {
+		t.Fatalf("deferring a claim whose signing committed = %v, want ErrClaimSigned", err)
+	}
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "signing" {
+		t.Fatalf("the payout is %s, want signing for the stranded-send recovery", got)
+	}
+	if err := f.store.ReleaseClaim(context.Background(), execution.Lease, 0, CodeSigningFailed); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	node := &recordingNode{}
+	if err := f.worker(t, node, &stubFees{rate: 10}).ProcessNext(context.Background()); err != nil {
+		t.Fatalf("the next cycle: %v", err)
+	}
+	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], prepared.Wire()) {
+		t.Fatalf("the next claim sent %d transactions, want the committed signing's own bytes once", len(node.sent))
+	}
+	if got := f.scalar(t, `SELECT status || '/' || tx_hash FROM withdrawals WHERE id = ?`, f.withdrawalID); got !=
+		"broadcast/"+prepared.TxID {
+		t.Fatalf("the payout is %s, want broadcast/%s", got, prepared.TxID)
+	}
+}
 
 // The coin lock waits out the cycle's deadline, as a slow statement does.
 func (f *outboundFixture) cutAtTheCoinLock(t *testing.T) {
@@ -24,7 +69,7 @@ func (f *outboundFixture) cutAtTheCoinLock(t *testing.T) {
 }
 
 // A cycle its deadline cut still frees its claim: released on the cycle's own expired context, the payout or the run
-// waited out its whole lease.
+// waited out its whole lease. A cut is not a failure, so neither spends its attempt.
 func TestACycleCutByItsDeadlineStillReleasesItsClaim(t *testing.T) {
 	t.Run("a payout", func(t *testing.T) {
 		f := newOutboundFixture(t)
@@ -33,12 +78,13 @@ func TestACycleCutByItsDeadlineStillReleasesItsClaim(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).ProcessNext(ctx)
-		if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "release the claim") {
+		if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "the claim") {
 			t.Fatalf("the cut cycle = %v, want its deadline and a released claim", err)
 		}
 		if got := f.scalar(t, `SELECT status || '/' || COALESCE(lease_owner, '-') || '/' || COALESCE(last_error, '-')
-			FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued/-/signing_failed" {
-			t.Fatalf("the payout is %s, want queued/-/signing_failed", got)
+			|| '/' || attempt_count FROM withdrawals WHERE id = ?`, f.withdrawalID); got !=
+			"queued/-/signing_interrupted/0" {
+			t.Fatalf("the payout is %s, want queued/-/signing_interrupted/0", got)
 		}
 	})
 
@@ -57,8 +103,8 @@ func TestACycleCutByItsDeadlineStillReleasesItsClaim(t *testing.T) {
 			t.Fatalf("the cut cycle = %v, want its deadline and a released claim", err)
 		}
 		if got := f.scalar(t, `SELECT status || '/' || COALESCE(lease_owner, '-') || '/' || attempt_count
-			FROM bitcoin_sweep_runs`); got != "queued/-/1" {
-			t.Fatalf("the run is %s, want queued/-/1", got)
+			FROM bitcoin_sweep_runs`); got != "queued/-/0" {
+			t.Fatalf("the run is %s, want queued/-/0", got)
 		}
 	})
 
