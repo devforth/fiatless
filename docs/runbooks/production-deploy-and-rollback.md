@@ -238,7 +238,7 @@ compose.yml stop api`), set the stream back to `122` as
 [A refused rollback](#a-refused-rollback) shows (`force 122`), run step 4
 again, then step 5.
 
-Migration 126 (`126_the_own_spend_verdict_is_stored_at_confirmation`) stores,
+Migration 125 (`125_the_own_spend_verdict_is_stored_at_confirmation`) stores,
 for every confirmed transaction, whether one of the install's own wallets sent
 each asset it moves, and the worker stores it again each time it confirms a
 transaction. The console's payment pages and the merchant API's transaction

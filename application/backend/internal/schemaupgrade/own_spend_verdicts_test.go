@@ -11,7 +11,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-const ownSpendVerdictsVersion = "126_the_own_spend_verdict_is_stored_at_confirmation"
+const ownSpendVerdictsVersion = "125_the_own_spend_verdict_is_stored_at_confirmation"
 
 // A foreign key holds writers off the table it references until COMMIT: while the upgrade backfills, a replica of the
 // release before keeps writing transactions and assets.
