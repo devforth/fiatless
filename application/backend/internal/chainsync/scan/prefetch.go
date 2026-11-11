@@ -15,6 +15,10 @@ const MaximumPrefetchDepth = 64
 // own step, so depth blocks of an attacker's largest never sit in memory together.
 const prefetchBudget = 1 << 14
 
+// Bytes of whole answers all prefetched reads may hold at once, split evenly between them: a block whose
+// answers pass its share is read by its own step. Count alone would hold depth answers at the client's ceiling.
+const prefetchBytes = 64 << 20
+
 var errOverPrefetchBudget = errors.New("block holds more than a prefetch keeps")
 
 // A block read and decoded: only what carries events is kept, never its observations.
@@ -124,6 +128,7 @@ func (p *prefetcher) scheduleLocked(ctx context.Context, served uint64) {
 			continue
 		}
 		fetch, cancel := context.WithCancel(p.generation)
+		fetch = httpclient.WithReadBudget(fetch, prefetchBytes/int64(p.depth))
 		result := &prefetchResult{done: make(chan struct{}), cancel: cancel}
 		p.inFlight[position] = result
 		go func(position uint64) {

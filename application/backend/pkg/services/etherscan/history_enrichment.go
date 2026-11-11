@@ -139,11 +139,7 @@ func (c *Client) ListERC20TransferLogs(
 		}
 		return nil, notOKError("getLogs", envelope.Message, envelope.Result)
 	}
-	var logs []TransferLog
-	if err := json.Unmarshal(envelope.Result, &logs); err != nil {
-		return nil, fmt.Errorf("etherscan getLogs: malformed result: %w", err)
-	}
-	return logs, nil
+	return pageRows[TransferLog]("getLogs", envelope.Result, page, offset)
 }
 
 func (c *Client) GetTransactionByHash(ctx context.Context, chainID int64, txHash string) (ProxyTransaction, error) {

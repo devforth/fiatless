@@ -347,13 +347,7 @@ func (p *Processor) writeContext(ctx context.Context) (context.Context, context.
 	if !ok {
 		return context.WithCancel(ctx)
 	}
-	write, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline.Add(p.writeLease))
-	stop := context.AfterFunc(ctx, func() {
-		if errors.Is(ctx.Err(), context.Canceled) {
-			cancel()
-		}
-	})
-	return write, func() { stop(); cancel() }
+	return tasks.Lift(ctx, deadline.Add(p.writeLease))
 }
 
 // One statement per predicate so idx_chain_transactions_state bounds each; an OR would scan the whole chain.
@@ -723,13 +717,15 @@ func ownedConfirmedEffectsQuery(scope string) string {
 		       effect.kind, effect.effective_at,
 		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
 		FROM effect
+		-- By wallet_id alone: with the network inside, a planner without statistics reads every wallet of the
+		-- network per effect through idx_deposit_wallets_activated.
 		CROSS JOIN LATERAL (
-		       SELECT 1 FROM deposit_wallets deposit
+		       SELECT deposit.blockchain_id, deposit.status FROM deposit_wallets deposit
 		        WHERE deposit.wallet_id = effect.wallet_id
-		          AND deposit.blockchain_id = effect.blockchain_id
-		          AND deposit.status = 'active'
 		       OFFSET 0) AS deposit
 		WHERE effect.wallet_id IS NOT NULL
+		  AND deposit.blockchain_id = effect.blockchain_id
+		  AND deposit.status = 'active'
 		UNION ALL
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,

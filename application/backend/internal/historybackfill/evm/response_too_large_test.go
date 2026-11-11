@@ -27,3 +27,17 @@ func TestATxListPagePastTheCeilingFailsTheWalletByName(t *testing.T) {
 		t.Fatalf("got %+v, want a permanent history_evm_response_too_large", safe)
 	}
 }
+
+// Rows past the page are refused before they decode, as the same page would be on every attempt.
+func TestATxListPageLongerThanAskedFailsTheWalletByName(t *testing.T) {
+	chain := newNodeChain(t)
+	adapter, _ := testAdapter(t, chain, StreamTxList, 10, nativeSnapshot(),
+		func(w http.ResponseWriter, _ *http.Request) {
+			writeEnvelope(w, "["+strings.TrimSuffix(strings.Repeat(`{"blockNumber":"99"},`, 11), ",")+"]")
+		})
+
+	_, err := adapter.FetchPage(context.Background(), testJob(t, chain, StreamTxList))
+	if safe := safeFailure(t, err); safe.Retryable || safe.Code != "history_evm_response_too_large" {
+		t.Fatalf("got %+v, want a permanent history_evm_response_too_large", safe)
+	}
+}

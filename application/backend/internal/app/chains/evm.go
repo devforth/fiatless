@@ -98,6 +98,9 @@ type evmIndexerMeta struct {
 	AllowPrivate  bool
 }
 
+// The scanner reads traces as they arrive only through this: a trace answer has no gas-bounded size.
+var _ chainevm.StreamRPC = (*eth_client.EthereumClient)(nil)
+
 type evmChain struct {
 	cfg      evmConfig
 	registry *registry.Registry

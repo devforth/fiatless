@@ -24,8 +24,9 @@ var sentinels = []historybackfill.Sentinel{
 	{Err: chainxrpl.ErrInvalidObservation, Code: "history_xrpl_malformed_observation"},
 	{Err: chainxrpl.ErrInvalidConfiguration, Code: "history_xrpl_malformed_observation"},
 	{Err: ErrAccountRejected, Code: "history_xrpl_provider_rejected"},
-	// Discovery already asked at limit 1, so the same read would be refused again.
+	// No valid transaction or page holds that much, so the same read would be refused again.
 	{Err: httpclient.ErrResponseTooLarge, Code: "history_xrpl_response_too_large"},
+	{Err: httpclient.ErrTooManyRows, Code: "history_xrpl_response_too_large"},
 }
 
 const (

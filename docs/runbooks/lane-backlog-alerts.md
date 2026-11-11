@@ -720,14 +720,15 @@ is enrolled and resumed as usual (see `listing-a-token.md`).
 reader takes, or an index page listing more rows than it was asked for,
 refused by name rather than cut into malformed JSON. The same read would be
 refused again, so the wallet fails at once instead of spending its attempts.
-XRPL's discovery has already asked `account_tx` again at half the limit, down
-to 1, and read that last answer up to 256 MiB. An Esplora page, and a Bitcoin,
-Solana or XRPL node's block or ledger, are read a transaction at a time, so
-only a value no valid answer holds is refused (past 256 MiB in an Esplora row,
-64 MiB in an XRPL transaction or a Bitcoin input or output, 1 MiB in a Solana
-transaction); a Tronscan transaction page and a Tron node's block or
-transaction info are refused past 256 MiB, far above any answer about standard
-transactions. So the node, the index or a proxy in front of it is broken:
+An Esplora page, XRPL's `account_tx` pages, and a Bitcoin, Solana or XRPL
+node's block or ledger, are read a transaction at a time, so only a value no
+valid answer holds is refused (past 256 MiB in an Esplora row, 64 MiB in an
+XRPL transaction or a Bitcoin input or output, 1 MiB in a Solana transaction),
+or an `account_tx` page of more than 1,000 transactions; a Tronscan
+transaction page and a Tron node's block or transaction info are refused past
+256 MiB, far above any answer about standard transactions; a Tronscan or
+Etherscan page is refused when it lists more rows than were asked for. So the
+node, the index or a proxy in front of it is broken:
 point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL`,
 `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL` or `XRPL_NODE_URL`, whichever the
 code's family reads, at another one, recreate the `api`, then run
@@ -745,6 +746,13 @@ SELECT blockchain_id, attempt_count, max_attempts, last_error_at, last_error
   FROM history_backfill_jobs WHERE status = 'retry'
  ORDER BY last_error_at DESC LIMIT 20;
 ```
+
+A `*_provider_unavailable` whose `last_error` says `the provider stopped sending
+its answer midway` is an index or node that went silent for 30 s (2 minutes
+for a Bitcoin node) in the middle of an answer. A read that keeps receiving
+runs on to the end of its attempt, however long its answer; only one that
+receives nothing for that long is cut off. It is retried like any outage; if
+it repeats, check the provider and the link to it.
 
 `history_tron_provider_unavailable` naming `TRONSCAN_BASE_URL`, its host and
 any HTTP status is Tronscan failing: a 401, 403, 429 or 5xx, DNS, TLS, or no

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"fiatless/internal/tasks"
 )
 
 // A block whose read takes this long, unless the read's context ends first.
@@ -113,5 +115,32 @@ func TestAReadInsideTheLeaseStopsAtTheLeaseOrAShutdown(t *testing.T) {
 	}
 	if checkpoint := fixture.checkpoint(t); checkpoint.LastError != nil || checkpoint.NextPosition != 2 {
 		t.Fatalf("a cut read was recorded: %#v", checkpoint)
+	}
+}
+
+// Once the run's deadline has passed its context reports only that, so the task's shutdown must reach the read.
+func TestAShutdownAfterTheRunsDeadlineStopsAReadInsideTheLease(t *testing.T) {
+	fixture := newScannerFixture(t, 8, nil)
+	hash2 := testHash(2)
+	fixture.source.setHeads(2, hash2)
+	fixture.source.setBlock(emptyBlock(2, hash2, testHash(1)))
+	slowRead(fixture, 2, time.Hour)
+	config := fixture.config
+	config.ReadWithinLease, config.LeaseDuration, config.CleanupTimeout = true, 3*time.Second, 100*time.Millisecond
+	scanner, err := NewScanner[testObservation](fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shutdown, stop := context.WithCancel(context.Background())
+	defer stop()
+	run, cancel := tasks.RunContext(shutdown, 100*time.Millisecond)
+	defer cancel()
+	go func() { time.Sleep(300 * time.Millisecond); stop() }()
+	started := time.Now()
+	_, err = scanner.RunOnce(run)
+	if took := time.Since(started); err == nil || took > time.Second {
+		t.Fatalf("a shutdown 200 ms after the run's deadline = %v after %s; want the read stopped then, not at "+
+			"the lease's 2.9 s", err, took)
 	}
 }

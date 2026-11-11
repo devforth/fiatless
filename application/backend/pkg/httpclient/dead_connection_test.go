@@ -265,10 +265,20 @@ func outboundBypasses(path string, source []byte) ([]string, bool, error) {
 			pkg, name := qualified(expr.Type)
 			// Or a wrapper type of the file's own around a checked transport.
 			_, wrapper := expr.Type.(*ast.Ident)
-			return clientField[pkg][name] != "" || wrapper && slices.ContainsFunc(expr.Elts, func(element ast.Expr) bool {
+			// Or a pkg/httpclient wrapper whose Base, when set, is checked: unset, it dials on the shared transport.
+			uncheckedBase := slices.ContainsFunc(expr.Elts, func(element ast.Expr) bool {
 				pair, ok := element.(*ast.KeyValueExpr)
-				return ok && checked(pair.Value)
+				if !ok {
+					return false
+				}
+				key, named := pair.Key.(*ast.Ident)
+				return named && key.Name == "Base" && !checked(pair.Value)
 			})
+			return clientField[pkg][name] != "" || pkg == checkedHTTP && !uncheckedBase ||
+				wrapper && slices.ContainsFunc(expr.Elts, func(element ast.Expr) bool {
+					pair, ok := element.(*ast.KeyValueExpr)
+					return ok && checked(pair.Value)
+				})
 		case *ast.Ident:
 			value := declaredWith(expr)
 			return value != nil && checked(value)
@@ -521,6 +531,14 @@ import (
 			rt := httpclient.NewRateLimitedTransport(1, httpclient.NewRestrictedTransport(false))
 			return &http.Client{Transport: &wrapper{next: rt}}
 		}`},
+		{code: `func probe() any {
+			t := httpclient.NewTransport()
+			return &http.Client{Transport: httpclient.StallTransport{Base: t, Idle: time.Second}}
+		}`},
+		{code: `func probe() any { return &http.Client{Transport: httpclient.StallTransport{Idle: time.Second}} }`},
+		{code: `func probe(base http.RoundTripper) any {
+			return &http.Client{Transport: httpclient.StallTransport{Base: base, Idle: time.Second}}
+		}`, refused: true},
 		{code: `func probe() any { c, _ := grpcclient.NewClient("node:50051"); return c }`},
 		{code: `func probe() any {
 			c, _ := grpc.NewClient("node:50051", grpc.WithKeepaliveParams(keepalive.ClientParameters{}))

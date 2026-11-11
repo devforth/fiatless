@@ -2,6 +2,7 @@
 package etherscan
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,8 +33,18 @@ type Client struct {
 	http    *http.Client
 }
 
+// An answer that receives nothing this long is stopped; one that keeps arriving runs to the caller's deadline.
+const StallTimeout = 30 * time.Second
+
+// Etherscan's largest page: a page or offset of zero takes it.
+const maxPageRows = 10000
+
 // baseURL "" means the public endpoint; rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
 func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Client {
+	return newClient(baseURL, apiKey, rps, base, StallTimeout)
+}
+
+func newClient(baseURL, apiKey string, rps float64, base http.RoundTripper, stall time.Duration) *Client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
@@ -41,11 +52,27 @@ func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Cli
 		baseURL: baseURL,
 		apiKey:  apiKey,
 		http: &http.Client{
-			Timeout:       30 * time.Second,
-			Transport:     httpclient.NewRateLimitedTransport(rps, base),
+			// Inside the limiter: a request waiting its turn has not stalled.
+			Transport:     httpclient.NewRateLimitedTransport(rps, httpclient.StallTransport{Base: base, Idle: stall}),
 			CheckRedirect: httpclient.RefuseRedirect,
 		},
 	}
+}
+
+// Rows are counted as they decode, so a body of empty rows never decodes into gigabytes.
+func pageRows[T any](action string, result json.RawMessage, page, offset int) ([]T, error) {
+	if trimmed := bytes.TrimSpace(result); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	limit := maxPageRows
+	if page > 0 && offset > 0 {
+		limit = min(offset, maxPageRows)
+	}
+	rows, err := httpclient.DecodeRows[T](result, limit)
+	if err != nil {
+		return nil, fmt.Errorf("etherscan %s: malformed result: %w", action, err)
+	}
+	return rows, nil
 }
 
 // Etherscan serves every field as a string; fields an action lacks decode empty.
@@ -135,11 +162,7 @@ func (c *Client) list(ctx context.Context, chainID int64, action string, extra u
 		return nil, notOKError(action, envelope.Message, envelope.Result)
 	}
 
-	var rows []Transaction
-	if err := json.Unmarshal(envelope.Result, &rows); err != nil {
-		return nil, fmt.Errorf("etherscan %s: malformed result: %w", action, err)
-	}
-	return rows, nil
+	return pageRows[Transaction](action, envelope.Result, page, offset)
 }
 
 // module=account fails through status/message, module=proxy through a JSON-RPC error object; one struct decodes both.

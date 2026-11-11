@@ -3,11 +3,14 @@ package grpc
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 
 	"fiatless/pkg/grpcclient"
+	"fiatless/pkg/httpclient"
 	api_tronpb "fiatless/pkg/proto/tron/api"
 	core_tronpb "fiatless/pkg/proto/tron/core"
 
@@ -15,6 +18,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // A provider's quota refusal shares the code.
@@ -63,6 +67,36 @@ func TestABlockWhoseTransactionInfoPassesFourMiBIsRead(t *testing.T) {
 	}
 	if len(infos) != 1 || len(infos[0].GetLog()[0].GetData()) != 6<<20 {
 		t.Fatalf("read %d infos, want the one with its 6 MiB log", len(infos))
+	}
+}
+
+// A read with a byte budget takes an answer of exactly what it has left and refuses a longer one before
+// receiving it, as its own refusal, never the node-too-large one: the answer may be valid.
+func TestABudgetedReadTakesWhatItHasLeftAndNoMore(t *testing.T) {
+	address := serveLoggingNode(t, 1<<20)
+	client, err := NewTronClient(address, 0, false, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	infos, err := client.CanonicalTransactionInfoByBlockNum(context.Background(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(proto.Size(&api_tronpb.TransactionInfoList{TransactionInfo: infos}))
+
+	exact := httpclient.WithReadBudget(context.Background(), size)
+	if _, err := client.CanonicalTransactionInfoByBlockNum(exact, 100); err != nil {
+		t.Fatalf("an answer of exactly the %d bytes left was refused: %v", size, err)
+	}
+	if left := httpclient.ReadBudgetOf(exact).Remaining(); left != 0 {
+		t.Fatalf("the read has %d bytes left after taking all of them", left)
+	}
+	_, err = client.CanonicalTransactionInfoByBlockNum(httpclient.WithReadBudget(context.Background(), size-1), 100)
+	// "passed the": grpc refused it from its length, so it was never received.
+	if !errors.Is(err, httpclient.ErrOverReadBudget) || grpcclient.ResponseTooLarge(err) ||
+		!strings.Contains(err.Error(), "passed the") {
+		t.Fatalf("an answer one byte past what was left = %v, want it refused before it was received", err)
 	}
 }
 

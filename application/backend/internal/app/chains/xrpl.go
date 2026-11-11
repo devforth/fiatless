@@ -94,10 +94,7 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 	bundle, err := xrplruntime.New(c.deps.DB, chainxrpl.SourceConfig{
 		URL: c.cfg.NodeUrl,
 		// Rate-limited: an unlimited scanner against a shared public node gets the deployment banned.
-		Client: &http.Client{
-			Timeout:   xrplNodeTimeout,
-			Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
-		},
+		Client: xrplReadClient(c.cfg.RPS, xrplNodeTimeout),
 	}, xrplruntime.Network{
 		BlockchainID:     constants.GetXRPLBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
@@ -157,17 +154,12 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 
 // Own transports, not the scanner's: a backfill sharing its rate limiter lets either starve the other.
 func (c *xrplChain) historySources() (historyxrpl.Discovery, historyxrpl.LedgerSource, error) {
-	client := func() *http.Client {
-		return &http.Client{
-			Timeout:   xrplNodeTimeout,
-			Transport: httpclient.NewRateLimitedTransport(c.cfg.RPS, nil),
-		}
-	}
-	discovery, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, client())
+	discovery, err := historyxrpl.NewNodeDiscovery(c.cfg.NodeUrl, xrplReadClient(c.cfg.RPS, xrplNodeTimeout))
 	if err != nil {
 		return nil, nil, fmt.Errorf("compose XRPL history discovery: %w", err)
 	}
-	ledgers, err := chainxrpl.NewSource(chainxrpl.SourceConfig{URL: c.cfg.NodeUrl, Client: client()})
+	ledgers, err := chainxrpl.NewSource(chainxrpl.SourceConfig{URL: c.cfg.NodeUrl,
+		Client: xrplReadClient(c.cfg.RPS, xrplNodeTimeout)})
 	if err != nil {
 		return nil, nil, fmt.Errorf("compose XRPL history ledger source: %w", err)
 	}
@@ -361,6 +353,12 @@ func (c *xrplChain) canonicalReference() string {
 
 // A backstop for a socket that never answers; the caller's context is the request deadline.
 const xrplNodeTimeout = 30 * time.Second
+
+// For ledgers and account_tx pages, which run to gigabytes: a read that keeps arriving runs to its caller's
+// deadline, the scanner's lease or the history attempt, and one that receives nothing for stall is stopped.
+func xrplReadClient(rps float64, stall time.Duration) *http.Client {
+	return &http.Client{Transport: httpclient.NewRateLimitedTransport(rps, httpclient.StallTransport{Idle: stall})}
+}
 
 func (c *xrplChain) Name() string { return "XRPL" }
 

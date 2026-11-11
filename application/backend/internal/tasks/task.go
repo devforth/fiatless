@@ -78,9 +78,32 @@ func runTask(ctx context.Context, task Task) {
 	}
 }
 
+type shutdownKey struct{}
+
+// RunContext is a run's context: its timeout, under a parent whose end is the task's shutdown.
+func RunContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithValue(parent, shutdownKey{}, parent), timeout)
+}
+
+// Lift moves ctx's deadline to deadline. The result still ends on a cancellation of ctx, and on its task's
+// shutdown even one after ctx's own deadline, which ctx can no longer report.
+func Lift(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+	lifted, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	stopRun := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			cancel()
+		}
+	})
+	stopShutdown := func() bool { return true }
+	if shutdown, ok := ctx.Value(shutdownKey{}).(context.Context); ok {
+		stopShutdown = context.AfterFunc(shutdown, cancel)
+	}
+	return lifted, func() { stopRun(); stopShutdown(); cancel() }
+}
+
 func runOnce(parent context.Context, task Task) (succeeded bool) {
 	logger := applog.L().With(slog.String("task", task.Name))
-	ctx, cancel := context.WithTimeout(parent, task.Timeout)
+	ctx, cancel := RunContext(parent, task.Timeout)
 	defer cancel()
 	// Record panics too: a row left 'running' reads as a dead process.
 	defer func() {

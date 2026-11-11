@@ -1,16 +1,20 @@
 package evm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -19,12 +23,13 @@ import (
 
 // Ethereum block 25894910 from both tracers; fixtures keep only the parsed fields, unaltered.
 func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
+	callTracer, parity := fixtureJSON(t, "ethereum_25894910_calltracer.json.gz"), fixtureJSON(t, "ethereum_25894910_trace_block.json.gz")
 	var entries []callTracerEntry
-	if err := json.Unmarshal(fixtureJSON(t, "ethereum_25894910_calltracer.json.gz"), &entries); err != nil {
+	if err := json.Unmarshal(callTracer, &entries); err != nil {
 		t.Fatal(err)
 	}
 	var traces []parityTrace
-	if err := json.Unmarshal(fixtureJSON(t, "ethereum_25894910_trace_block.json.gz"), &traces); err != nil {
+	if err := json.Unmarshal(parity, &traces); err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 339 || len(traces) != 2962 {
@@ -39,11 +44,11 @@ func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 		position[*entry.TxHash] = index
 	}
 
-	fromCalls, err := callTracerTransfers(entries, block, receipts)
+	fromCalls, err := callTracerTransfers(traceStream(t, callTracer), block, receipts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fromParity, err := parityTransfers(traces, block, receipts)
+	fromParity, err := parityTransfers(traceStream(t, parity), block, receipts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,48 +361,139 @@ func TestTraceParsersRefuseTracesThatDoNotMatchTheBlock(t *testing.T) {
 	var traces []parityTrace
 	decode(t, parity, &traces)
 
-	got, err := callTracerTransfers(entries, block, succeeded)
+	got, err := callTracerTransfers(traceStream(t, entries), block, succeeded)
 	if err != nil || !reflect.DeepEqual(got, [][]InternalTransfer{want}) {
 		t.Fatalf("callTracer transfers = %#v, %v", got, err)
 	}
-	got, err = parityTransfers(traces, block, succeeded)
+	got, err = parityTransfers(traceStream(t, traces), block, succeeded)
 	if err != nil || !reflect.DeepEqual(got, [][]InternalTransfer{want}) {
 		t.Fatalf("trace_block transfers = %#v, %v", got, err)
 	}
 
-	if got, err := callTracerTransfers(entries, block, failed); err != nil || got[0] != nil {
+	if got, err := callTracerTransfers(traceStream(t, entries), block, failed); err != nil || got[0] != nil {
 		t.Fatalf("callTracer transfers of a reverted transaction = %#v, %v", got, err)
 	}
-	if got, err := parityTransfers(traces, block, failed); err != nil || got[0] != nil {
+	if got, err := parityTransfers(traceStream(t, traces), block, failed); err != nil || got[0] != nil {
 		t.Fatalf("trace_block transfers of a reverted transaction = %#v, %v", got, err)
 	}
 
-	if _, err := callTracerTransfers(nil, block, succeeded); err == nil || !strings.Contains(err.Error(), "returned 0 traces for 1 transactions") {
+	if _, err := callTracerTransfers(traceStream(t, nil), block, succeeded); err == nil || !strings.Contains(err.Error(), "returned 0 traces for 1 transactions") {
 		t.Fatalf("short callTracer result error = %v", err)
+	}
+	if _, err := callTracerTransfers(traceStream(t, append(entries, entries[0])), block, succeeded); err == nil ||
+		!strings.Contains(err.Error(), "more than 1 traces for 1 transactions") {
+		t.Fatalf("long callTracer result error = %v", err)
 	}
 	foreign := entries[0]
 	other := common.HexToHash("0xbeef")
 	foreign.TxHash = &other
-	if _, err := callTracerTransfers([]callTracerEntry{foreign}, block, succeeded); err == nil || !strings.Contains(err.Error(), "trace 0 is for transaction") {
+	if _, err := callTracerTransfers(traceStream(t, []callTracerEntry{foreign}), block, succeeded); err == nil || !strings.Contains(err.Error(), "trace 0 is for transaction") {
 		t.Fatalf("foreign callTracer entry error = %v", err)
 	}
 	stranger := traces[1]
 	stranger.TransactionHash = &other
-	if _, err := parityTransfers([]parityTrace{stranger}, block, succeeded); err == nil || !strings.Contains(err.Error(), "not in the block") {
+	if _, err := parityTransfers(traceStream(t, []parityTrace{stranger}), block, succeeded); err == nil || !strings.Contains(err.Error(), "not in the block") {
 		t.Fatalf("stranger trace_block entry error = %v", err)
 	}
 	misplaced := traces[1]
 	wrongPosition := uint64(7)
 	misplaced.TransactionPosition = &wrongPosition
-	if _, err := parityTransfers([]parityTrace{misplaced}, block, succeeded); err == nil || !strings.Contains(err.Error(), "block has it at 0") {
+	if _, err := parityTransfers(traceStream(t, []parityTrace{misplaced}), block, succeeded); err == nil || !strings.Contains(err.Error(), "block has it at 0") {
 		t.Fatalf("misplaced trace_block entry error = %v", err)
 	}
 	// Exactly one root per transaction: a subtrace without its root, or a root twice, is refused.
 	for name, list := range map[string][]parityTrace{
 		"a subtrace without its root": traces[1:], "two roots": {traces[0], traces[0], traces[1]},
 	} {
-		if _, err := parityTransfers(list, block, succeeded); err == nil || !strings.Contains(err.Error(), "root traces for transaction") {
+		if _, err := parityTransfers(traceStream(t, list), block, succeeded); err == nil || !strings.Contains(err.Error(), "root traces for transaction") {
 			t.Fatalf("%s: trace_block error = %v", name, err)
 		}
 	}
+}
+
+// Streamed, the parsers read what a whole-answer decode read: a null entry or frame moves nothing.
+func TestANullTraceEntryOrFrameMovesNothing(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	block := blockRead{transactions: []nodeTransaction{{Hash: fixture.tx.Hash()}}}
+	succeeded := []*types.Receipt{{Status: types.ReceiptStatusSuccessful}}
+	for name, answer := range map[string]string{
+		"a null entry": `[null]`,
+		"a null frame": `[{"txHash":"` + fixture.tx.Hash().Hex() + `","result":{"type":"CALL","calls":[null]}}]`,
+	} {
+		got, err := callTracerTransfers(traceStream(t, []byte(answer)), block, succeeded)
+		if err != nil || len(got) != 1 || got[0] != nil {
+			t.Fatalf("%s = %#v, %v; want the transaction read with no transfers", name, got, err)
+		}
+	}
+}
+
+// A node client that streams answers it serves; its CallContext still records any whole-answer read.
+type streamingFakeRPC struct {
+	*rawFakeRPC
+	streamed []string
+}
+
+func (r *streamingFakeRPC) StreamCall(
+	_ context.Context, method string, args []any, read func(*httpclient.JSONStream) error,
+) error {
+	key := method + " " + fmt.Sprint(args[0])
+	r.mu.Lock()
+	r.streamed = append(r.streamed, key)
+	payload := r.results[key]
+	r.mu.Unlock()
+	if payload == nil {
+		return methodMissing(method)
+	}
+	return read(httpclient.NewJSONStream(bytes.NewReader(payload), traceValueBytes))
+}
+
+// A trace answer has no gas-bounded size, so a node client that can stream it is read that way, never whole.
+func TestTracesAreStreamedWhenTheNodeClientCan(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	rpc := &streamingFakeRPC{rawFakeRPC: rawFixtureRPC(t, fixture)}
+	callTracer, _, want := syntheticTraces(fixture)
+	rpc.set(t, "debug_traceBlockByNumber 0x32", callTracer)
+
+	envelope, err := sourceWith(t, rpc, fixture.chainID, nil).Block(context.Background(), 50)
+	if err != nil || !reflect.DeepEqual(envelope.Observations[0].InternalTransfers, want) {
+		t.Fatalf("transfers = %#v, %v; want %#v", envelope.Observations, err, want)
+	}
+	if rpc.count("debug_traceBlockByNumber") != 0 || !slices.Contains(rpc.streamed, "debug_traceBlockByNumber 0x32") {
+		t.Fatalf("whole-answer calls %v, streamed %v; want the trace streamed only", rpc.calls, rpc.streamed)
+	}
+}
+
+// The callTracer entry as a node answers it, for building answers in tests.
+type callTracerEntry struct {
+	TxHash *common.Hash `json:"txHash"`
+	Result struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	} `json:"-"`
+	Frame json.RawMessage `json:"result"`
+	Error string          `json:"error,omitempty"`
+}
+
+func (e *callTracerEntry) UnmarshalJSON(data []byte) error {
+	type plain callTracerEntry
+	if err := json.Unmarshal(data, (*plain)(e)); err != nil {
+		return err
+	}
+	if len(e.Frame) == 0 {
+		return nil
+	}
+	return json.Unmarshal(e.Frame, &e.Result)
+}
+
+// A trace answer as the parsers read it: JSON (bytes as they are, anything else encoded), a value at a time.
+func traceStream(t *testing.T, answer any) *httpclient.JSONStream {
+	t.Helper()
+	encoded, ok := answer.([]byte)
+	if !ok {
+		var err error
+		if encoded, err = json.Marshal(answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return httpclient.NewJSONStream(bytes.NewReader(encoded), traceValueBytes)
 }

@@ -48,7 +48,11 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 		}
 	}
 
-	return t.baseTransport.RoundTrip(req)
+	response, err := t.baseTransport.RoundTrip(req)
+	if budget := ReadBudgetOf(ctx); budget != nil && err == nil && response != nil && response.Body != nil {
+		response.Body = budgetedBody{ReadCloser: response.Body, budget: budget}
+	}
+	return response, err
 }
 
 // Reserve, not Wait: Wait refuses at once when the queue outlasts the deadline, which reads as a node failure.

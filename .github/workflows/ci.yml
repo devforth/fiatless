@@ -141,11 +141,14 @@ jobs:
           ./internal/app
           ./internal/app/chains
           ./internal/chainsync/bitcoin
+          ./internal/chainsync/evm
           ./internal/chainsync/scan
+          ./internal/chainsync/tron
           ./internal/config
           ./internal/depositrecon
           ./internal/historybackfill
           ./internal/historybackfill/tron
+          ./internal/historybackfill/xrpl
           ./internal/ops
           ./internal/rates
           ./internal/routes/assets

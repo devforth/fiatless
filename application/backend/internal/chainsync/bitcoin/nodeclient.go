@@ -28,7 +28,8 @@ type NodeConfig struct {
 	Endpoint string
 	Username string
 	Password string
-	// A backstop for a dead socket, not a deadline: a verbosity-3 mainnet block is tens of MB.
+	// How long a call may receive nothing: a backstop for a dead socket, not a deadline. A read that keeps
+	// arriving runs to the caller's own: a protocol-maximum block at verbosity 3 answers in some 1 GB.
 	Timeout time.Duration
 }
 
@@ -53,7 +54,7 @@ func NewNodeClient(config NodeConfig) (*NodeClient, error) {
 	transport.IdleConnTimeout = idleConnTimeout
 	return &NodeClient{
 		endpoint: endpoint, username: config.Username, password: config.Password,
-		http: &http.Client{Timeout: timeout, Transport: transport},
+		http: &http.Client{Transport: httpclient.StallTransport{Base: transport, Idle: timeout}},
 	}, nil
 }
 

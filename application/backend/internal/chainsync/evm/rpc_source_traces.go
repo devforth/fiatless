@@ -1,6 +1,7 @@
 package evm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -62,20 +64,20 @@ func (m traceMode) metadata() map[string]any {
 	return nil
 }
 
-type callFrame struct {
-	Type  string       `json:"type"`
-	From  string       `json:"from"`
-	To    string       `json:"to"`
-	Value *hexutil.Big `json:"value"`
-	Error string       `json:"error"`
-	Calls []callFrame  `json:"calls"`
+// For answers no ceiling holds: a trace frame's input repeats its caller's memory, which costs no gas, so a block's
+// traces can run to gigabytes. Read a value at a time as they arrive, keeping only value transfers.
+type StreamRPC interface {
+	StreamCall(ctx context.Context, method string, args []any, read func(*httpclient.JSONStream) error) error
 }
 
-type callTracerEntry struct {
-	TxHash *common.Hash `json:"txHash"`
-	Result callFrame    `json:"result"`
-	Error  string       `json:"error"`
-}
+// The most one value of a trace answer may span, a frame's input: at most its caller's memory, some MBs.
+const traceValueBytes = 64 << 20
+
+// A call frame costs at least some 100 gas: no block allows this many, so past it the node is broken.
+const maximumTraceFrames = 4_000_000
+
+// The EVM's call depth limit, plus the transaction's own frame.
+const maximumCallDepth = 1025
 
 type parityTrace struct {
 	Type   string `json:"type"`
@@ -246,15 +248,9 @@ func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 		return
 	}
 	probe := func(method string, args ...any) error {
-		var payload json.RawMessage
-		if err := raw.CallContext(ctx, &payload, method, args...); err != nil {
-			return fmt.Errorf("%s: %w", method, err)
-		}
-		var entries []json.RawMessage
-		if err := decodeResult(payload, &entries); err != nil {
-			return fmt.Errorf("%s: %w", method, err)
-		}
-		return nil
+		return s.traceCall(ctx, raw, method, args, func(stream *httpclient.JSONStream) error {
+			return readTraceList(stream, stream.Skip)
+		})
 	}
 	block := hexutil.EncodeUint64(position)
 	callTracerErr := probe("debug_traceBlockByNumber", block, map[string]any{"tracer": "callTracer"})
@@ -315,89 +311,231 @@ func (s *RPCSource) disableTraces(from traceMode, callTracerErr, parityErr error
 func (s *RPCSource) traceBlock(
 	ctx context.Context, raw RawRPC, mode traceMode, position uint64, block blockRead, receipts []*types.Receipt,
 ) ([][]InternalTransfer, error) {
-	var payload json.RawMessage
+	parse := callTracerTransfers
+	args := []any{hexutil.EncodeUint64(position), map[string]any{"tracer": "callTracer"}}
 	switch mode {
 	case traceModeCallTracer:
-		if err := raw.CallContext(ctx, &payload, "debug_traceBlockByNumber", hexutil.EncodeUint64(position), map[string]any{"tracer": "callTracer"}); err != nil {
-			return nil, fmt.Errorf("debug_traceBlockByNumber: %w", err)
-		}
-		var entries []callTracerEntry
-		if err := decodeResult(payload, &entries); err != nil {
-			return nil, fmt.Errorf("debug_traceBlockByNumber: %w", err)
-		}
-		return callTracerTransfers(entries, block, receipts)
 	case traceModeParity:
-		if err := raw.CallContext(ctx, &payload, "trace_block", hexutil.EncodeUint64(position)); err != nil {
-			return nil, fmt.Errorf("trace_block: %w", err)
-		}
-		var traces []parityTrace
-		if err := decodeResult(payload, &traces); err != nil {
-			return nil, fmt.Errorf("trace_block: %w", err)
-		}
-		return parityTransfers(traces, block, receipts)
+		parse, args = parityTransfers, []any{hexutil.EncodeUint64(position)}
+	default:
+		return nil, fmt.Errorf("unknown trace mode %d", mode)
 	}
-	return nil, fmt.Errorf("unknown trace mode %d", mode)
+	var transfers [][]InternalTransfer
+	err := s.traceCall(ctx, raw, mode.method(), args, func(stream *httpclient.JSONStream) (err error) {
+		transfers, err = parse(stream, block, receipts)
+		return err
+	})
+	return transfers, err
 }
 
-func callTracerTransfers(entries []callTracerEntry, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
-	if len(entries) != len(block.transactions) {
-		return nil, fmt.Errorf("node returned %d traces for %d transactions", len(entries), len(block.transactions))
+// Streamed where the node client can; otherwise the whole answer, read through the same parser.
+func (s *RPCSource) traceCall(
+	ctx context.Context, raw RawRPC, method string, args []any, read func(*httpclient.JSONStream) error,
+) error {
+	if streaming, ok := s.rpc.(StreamRPC); ok {
+		if err := streaming.StreamCall(ctx, method, args, read); err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		return nil
 	}
+	var payload json.RawMessage
+	if err := raw.CallContext(ctx, &payload, method, args...); err != nil {
+		return fmt.Errorf("%s: %w", method, err)
+	}
+	if len(bytes.TrimSpace(payload)) == 0 {
+		payload = json.RawMessage("null")
+	}
+	if err := read(httpclient.NewJSONStream(bytes.NewReader(payload), traceValueBytes)); err != nil {
+		return fmt.Errorf("%s: %w", method, err)
+	}
+	return nil
+}
+
+// A string result is a hosted provider's word for an unsupported method; null lists no traces.
+func readTraceList(stream *httpclient.JSONStream, element func() error) error {
+	token, err := stream.Token()
+	if err != nil {
+		return err
+	}
+	switch token := token.(type) {
+	case nil:
+		return nil
+	case string:
+		return &resultMessageError{message: token}
+	case json.Delim:
+		if token == '[' {
+			return stream.Elements(element)
+		}
+	}
+	return fmt.Errorf("want a list of traces, got %v", token)
+}
+
+// Counts every frame or trace read: past maximumTraceFrames the node is broken, not the block large.
+type traceCounter int
+
+func (c *traceCounter) next() error {
+	if *c++; *c > maximumTraceFrames {
+		return fmt.Errorf("%w: more than %d call frames", httpclient.ErrTooManyRows, maximumTraceFrames)
+	}
+	return nil
+}
+
+func callTracerTransfers(stream *httpclient.JSONStream, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
 	transfers := make([][]InternalTransfer, len(block.transactions))
-	for index, entry := range entries {
-		if entry.Error != "" {
-			return nil, fmt.Errorf("trace %d: %s", index, entry.Error)
+	var frames traceCounter
+	index := 0
+	err := readTraceList(stream, func() error {
+		if index == len(block.transactions) {
+			return fmt.Errorf("node returned more than %d traces for %d transactions", index, len(block.transactions))
 		}
-		if entry.TxHash != nil && *entry.TxHash != block.transactions[index].Hash {
-			return nil, fmt.Errorf("trace %d is for transaction %s, block has %s", index, entry.TxHash.Hex(), block.transactions[index].Hash.Hex())
-		}
-		if !receiptSucceeded(receipts[index]) {
-			continue
-		}
+		var txHash *common.Hash
+		var failure string
 		var found []InternalTransfer
-		collectCallTransfers(entry.Result, nil, entry.Result.Error != "", &found)
-		transfers[index] = found
+		if err := traceObject(stream, func(key string) (err error) {
+			switch key {
+			case "txHash":
+				return stream.Decode(&txHash)
+			case "error":
+				return stream.Decode(&failure)
+			case "result":
+				found, err = callFrameTransfers(stream, &frames, nil)
+				return err
+			}
+			return stream.Skip()
+		}); err != nil {
+			return fmt.Errorf("trace %d: %w", index, err)
+		}
+		if failure != "" {
+			return fmt.Errorf("trace %d: %s", index, failure)
+		}
+		if txHash != nil && *txHash != block.transactions[index].Hash {
+			return fmt.Errorf("trace %d is for transaction %s, block has %s", index, txHash.Hex(), block.transactions[index].Hash.Hex())
+		}
+		if receiptSucceeded(receipts[index]) {
+			transfers[index] = found
+		}
+		index++
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if index != len(block.transactions) {
+		return nil, fmt.Errorf("node returned %d traces for %d transactions", index, len(block.transactions))
 	}
 	return transfers, nil
 }
 
-func collectCallTransfers(frame callFrame, path []uint64, reverted bool, out *[]InternalTransfer) {
-	for index, child := range frame.Calls {
-		childPath := append(path[:len(path):len(path)], uint64(index))
-		childReverted := reverted || child.Error != ""
-		if transfer, ok := callTransfer(child.Type == "CALL" && !childReverted, child.From, child.To, child.Value, childPath); ok {
-			*out = append(*out, transfer)
-		}
-		collectCallTransfers(child, childPath, childReverted, out)
+// Reads an object's fields; null is an object with none, as a whole-answer decode reads it.
+func traceObject(stream *httpclient.JSONStream, field func(key string) error) error {
+	token, err := stream.Token()
+	if err != nil || token == nil {
+		return err
 	}
+	if token != json.Delim('{') {
+		return fmt.Errorf("want an object, got %v", token)
+	}
+	return stream.Fields(field)
+}
+
+// What one frame and its subtree moved, in call order; a frame that errored undoes its whole subtree. The root
+// (path nil) is the transaction, whose value is the observation's own.
+func callFrameTransfers(stream *httpclient.JSONStream, frames *traceCounter, path []uint64) ([]InternalTransfer, error) {
+	if len(path) >= maximumCallDepth {
+		return nil, errors.New("call frames nested deeper than the EVM allows")
+	}
+	if err := frames.next(); err != nil {
+		return nil, err
+	}
+	var kind, from, to, failure string
+	var value *hexutil.Big
+	var moved []InternalTransfer
+	if err := traceObject(stream, func(key string) error {
+		switch key {
+		case "type":
+			return stream.Decode(&kind)
+		case "from":
+			return stream.Decode(&from)
+		case "to":
+			return stream.Decode(&to)
+		case "value":
+			return stream.Decode(&value)
+		case "error":
+			return stream.Decode(&failure)
+		case "calls":
+			child := uint64(0)
+			return stream.Array(func() error {
+				childMoved, err := callFrameTransfers(stream, frames, append(path[:len(path):len(path)], child))
+				child++
+				moved = append(moved, childMoved...)
+				return err
+			})
+		}
+		return stream.Skip()
+	}); err != nil || failure != "" {
+		return nil, err
+	}
+	if transfer, ok := callTransfer(path != nil && kind == "CALL", from, to, value, path); ok {
+		return append([]InternalTransfer{transfer}, moved...), nil
+	}
+	return moved, nil
 }
 
 // Undone if it or an ancestor (traceAddress prefix) errored; block rewards carry no transaction. The list has no
 // count, so each transaction needs exactly one root trace: [] or a partial list must not read as no transfers.
-func parityTransfers(traces []parityTrace, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
+func parityTransfers(stream *httpclient.JSONStream, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
 	positions := make(map[common.Hash]int, len(block.transactions))
 	for index, transaction := range block.transactions {
 		positions[transaction.Hash] = index
 	}
+	type candidate struct {
+		index    int
+		hash     common.Hash
+		address  []uint64
+		transfer InternalTransfer
+	}
+	var candidates []candidate
 	roots := make([]int, len(block.transactions))
 	errored := make(map[common.Hash][][]uint64)
-	for i, trace := range traces {
-		if trace.TransactionHash == nil {
-			continue
+	var traces traceCounter
+	err := readTraceList(stream, func() error {
+		i := int(traces)
+		if err := traces.next(); err != nil {
+			return err
 		}
-		index, known := positions[*trace.TransactionHash]
+		var trace parityTrace
+		if err := stream.Decode(&trace); err != nil {
+			return fmt.Errorf("trace %d: %w", i, err)
+		}
+		if trace.TransactionHash == nil {
+			return nil
+		}
+		hash := *trace.TransactionHash
+		index, known := positions[hash]
 		if !known {
-			return nil, fmt.Errorf("trace %d is for transaction %s, which is not in the block", i, trace.TransactionHash.Hex())
+			return fmt.Errorf("trace %d is for transaction %s, which is not in the block", i, hash.Hex())
 		}
 		if trace.TransactionPosition != nil && *trace.TransactionPosition != uint64(index) {
-			return nil, fmt.Errorf("trace %d places transaction %s at %d, block has it at %d", i, trace.TransactionHash.Hex(), *trace.TransactionPosition, index)
+			return fmt.Errorf("trace %d places transaction %s at %d, block has it at %d", i, hash.Hex(), *trace.TransactionPosition, index)
 		}
 		if len(trace.TraceAddress) == 0 {
 			roots[index]++
 		}
 		if trace.Error != "" {
-			errored[*trace.TransactionHash] = append(errored[*trace.TransactionHash], trace.TraceAddress)
+			errored[hash] = append(errored[hash], trace.TraceAddress)
 		}
+		// The root call's value is the observation's own ValueAtomic.
+		if len(trace.TraceAddress) == 0 || !receiptSucceeded(receipts[index]) {
+			return nil
+		}
+		if transfer, ok := callTransfer(trace.Type == "call" && trace.Action.CallType == "call",
+			trace.Action.From, trace.Action.To, trace.Action.Value, trace.TraceAddress); ok {
+			candidates = append(candidates, candidate{index: index, hash: hash, address: trace.TraceAddress, transfer: transfer})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	for index, count := range roots {
 		if count != 1 {
@@ -405,18 +543,9 @@ func parityTransfers(traces []parityTrace, block blockRead, receipts []*types.Re
 		}
 	}
 	transfers := make([][]InternalTransfer, len(block.transactions))
-	for _, trace := range traces {
-		if trace.TransactionHash == nil {
-			continue
-		}
-		index := positions[*trace.TransactionHash]
-		// The root call's value is the observation's own ValueAtomic.
-		if len(trace.TraceAddress) == 0 || !receiptSucceeded(receipts[index]) {
-			continue
-		}
-		eligible := trace.Type == "call" && trace.Action.CallType == "call" && !undone(trace.TraceAddress, errored[*trace.TransactionHash])
-		if transfer, ok := callTransfer(eligible, trace.Action.From, trace.Action.To, trace.Action.Value, trace.TraceAddress); ok {
-			transfers[index] = append(transfers[index], transfer)
+	for _, kept := range candidates {
+		if !undone(kept.address, errored[kept.hash]) {
+			transfers[kept.index] = append(transfers[kept.index], kept.transfer)
 		}
 	}
 	return transfers, nil

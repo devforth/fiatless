@@ -18,6 +18,7 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -1582,15 +1583,19 @@ func (w *Writer) resolveOwners(
 			WalletID        uuid.UUID
 			DepositWalletID uuid.UUID
 		}
-		if err := tx.WithContext(ctx).Table("wallets AS wallet").
+		// One array, each address found by index, and its deposit wallet by wallet_id alone: a cached statement's
+		// generic plan otherwise reads every wallet of the network per chunk and matches it against each address.
+		if err := tx.WithContext(ctx).Table("unnest(?::text[]) AS asked(address)", sqlfrag.TextArray(chunk)).
 			Select(address+" AS address, requested.chain_asset_id, wallet.id AS wallet_id, deposit.id AS deposit_wallet_id").
+			Joins("JOIN wallets AS wallet ON "+address+" = asked.address").
 			Joins("JOIN wallet_meta AS metadata ON metadata.id = wallet.meta_id").
-			Joins("JOIN deposit_wallets AS deposit ON deposit.wallet_id = wallet.id AND deposit.blockchain_id = metadata.blockchain_id").
+			Joins(`CROSS JOIN LATERAL (SELECT deposit.id, deposit.blockchain_id, deposit.status, deposit.address
+				FROM deposit_wallets AS deposit WHERE deposit.wallet_id = wallet.id OFFSET 0) AS deposit`).
 			Joins("JOIN deposit_wallet_requested_assets AS requested ON requested.deposit_wallet_id = deposit.id AND requested.blockchain_id = deposit.blockchain_id").
-			Where("metadata.blockchain_id = ?", batch.BlockchainID).
+			Where("metadata.blockchain_id = ? AND deposit.blockchain_id = metadata.blockchain_id", batch.BlockchainID).
 			Where("deposit.blockchain_id = ? AND deposit.status = ?", batch.BlockchainID, models.DepositWalletStatusActive).
 			Where("requested.chain_asset_id IN ?", assets).
-			Where(address+" IN ? AND "+sameDeposit, chunk).
+			Where(sameDeposit).
 			Order("wallet.id, deposit.id").Scan(&rows).Error; err != nil {
 			return nil, fmt.Errorf("resolve controlled wallets: %w", err)
 		}

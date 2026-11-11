@@ -1,0 +1,94 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"fiatless/pkg/httpclient"
+)
+
+// The most one value of a streamed answer may span: a trace frame's input is at most its caller's memory.
+const streamValueBytes = 64 << 20
+
+// StreamCall sends one call and hands its result to read as it arrives, so an answer of any size is held a value
+// at a time. Failures keep go-ethereum's shapes: a JSON-RPC error is an rpc.Error, a status the transport's.
+func (c *EthereumClient) StreamCall(
+	ctx context.Context, method string, args []any, read func(*httpclient.JSONStream) error,
+) error {
+	if c == nil || c.rpcClient == nil {
+		return ErrUninitialized
+	}
+	if c.http == nil {
+		var payload json.RawMessage
+		if err := c.rpcClient.CallContext(ctx, &payload, method, args...); err != nil {
+			return err
+		}
+		return read(httpclient.NewJSONStream(bytes.NewReader(payload), streamValueBytes))
+	}
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": args})
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", method, err)
+	}
+	// The endpoint transport puts the real URL in; this placeholder is all an error can show.
+	request, err := http.NewRequestWithContext(httpclient.Unbudgeted(ctx), http.MethodPost,
+		"http://restricted-rpc.invalid", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("build %s: %w", method, err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := c.http.Do(request)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	stream := httpclient.NewJSONStream(response.Body, streamValueBytes)
+	if err := stream.Open('{'); err != nil {
+		return err
+	}
+	answered := false
+	if err := stream.Fields(func(key string) error {
+		switch key {
+		case "result":
+			if answered {
+				return errors.New("a second result")
+			}
+			answered = true
+			return read(stream)
+		case "error":
+			var failure callError
+			if err := stream.Decode(&failure); err != nil {
+				return err
+			}
+			return &failure
+		}
+		return stream.Skip()
+	}); err != nil {
+		return err
+	}
+	if !answered {
+		return errors.New("the answer has no result")
+	}
+	return nil
+}
+
+// go-ethereum's jsonError, so callers tell a missing method by its code as they do for CallContext.
+type callError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (e *callError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("json-rpc error %d", e.Code)
+	}
+	return e.Message
+}
+
+func (e *callError) ErrorCode() int { return e.Code }
+
+func (e *callError) ErrorData() any { return e.Data }

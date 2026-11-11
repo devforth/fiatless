@@ -130,7 +130,7 @@ func TestDiscoveryRefusesAnUnboundedCeiling(t *testing.T) {
 	}
 }
 
-// Well formed and merely enormous: refused by name at every limit, never cut into malformed JSON.
+// A value larger than any valid answer holds is refused by name, never cut into malformed JSON.
 func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
 	padding := strings.Repeat("a", 1<<20)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -146,7 +146,7 @@ func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose discovery: %v", err)
 	}
-	discovery.pageBytes, discovery.lastPageBytes = 256<<10, 512<<10
+	discovery.valueBytes = 256 << 10
 	if _, err := discovery.LedgersForAccount(
 		context.Background(), walletAddress, testFloorLedger, 1000, nil, 50); !errors.Is(err, httpclient.ErrResponseTooLarge) {
 		t.Fatalf("a body past every bound gave %v, want the named refusal; the read is unbounded or cut", err)

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"fiatless/pkg/httpclient"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -90,6 +92,13 @@ func Classify(ctx context.Context, prefix string, err error, sentinels ...Sentin
 			}
 			return PermanentFailure(sentinel.Code, err)
 		}
+	}
+	if errors.Is(err, httpclient.ErrStalled) {
+		// Named here, not quoted: the error can carry a provider URL with its key.
+		return &SafeError{Code: prefix + "_provider_unavailable", Retryable: true, Cause: err,
+			PublicMessage: "Wallet history synchronization is temporarily unavailable for this network.",
+			Diagnostic: "the provider stopped sending its answer midway and was cut off; if it repeats, check " +
+				"the provider and the link to it"}
 	}
 	var status interface{ HTTPStatusCode() int }
 	if errors.As(err, &status) {

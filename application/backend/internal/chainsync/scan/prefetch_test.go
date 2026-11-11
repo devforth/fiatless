@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -242,6 +243,72 @@ func TestABlockPastThePrefetchBudgetIsReadByItsOwnStep(t *testing.T) {
 	}
 	if got := calls(inner, 7); got != 2 {
 		t.Fatalf("position 7 was requested %d times, want the abandoned prefetch and the step's own read", got)
+	}
+}
+
+// Prefetched reads share prefetchBytes evenly, counted as answers arrive (a client counts them so); a block whose
+// answers pass its share is read by its own step, so depth answers at a client's ceiling never sit together.
+func TestPrefetchedReadsHoldNoMoreThanTheirShareOfBytes(t *testing.T) {
+	const depth = 8
+	prefetch, _, inner := newPrefetchFixture(t, depth)
+	share := int64(prefetchBytes / depth)
+	answers := map[uint64]int64{6: share}
+	for position := uint64(7); position <= 13; position++ {
+		answers[position] = share + 1
+	}
+	var mu sync.Mutex
+	var held, peak int64
+	requested := map[uint64]int{}
+	inner.blockHook = func(ctx context.Context, position uint64) error {
+		size := answers[position]
+		mu.Lock()
+		requested[position]++
+		mu.Unlock()
+		if budget := httpclient.ReadBudgetOf(ctx); budget != nil {
+			if err := budget.Take(size); err != nil {
+				return err
+			}
+		}
+		mu.Lock()
+		held += size
+		peak = max(peak, held)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		held -= size
+		mu.Unlock()
+		return nil
+	}
+	if _, err := prefetch.get(context.Background(), 5, 1); err != nil {
+		t.Fatal(err)
+	}
+	prefetch.mu.Lock()
+	pending := make([]*prefetchResult, 0, depth)
+	for position := uint64(6); position <= 13; position++ {
+		pending = append(pending, prefetch.inFlight[position])
+	}
+	prefetch.mu.Unlock()
+	for _, result := range pending {
+		<-result.done
+	}
+	for position := uint64(6); position <= 13; position++ {
+		if block, err := prefetch.get(context.Background(), position, 1); err != nil || block.header.Position != position {
+			t.Fatalf("get(%d) = %+v, %v", position, block, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if peak > prefetchBytes {
+		t.Fatalf("prefetched reads held %d bytes at once, past the %d all of them may hold", peak, prefetchBytes)
+	}
+	if requested[6] != 1 {
+		t.Fatalf("a block of exactly its share was requested %d times, want it prefetched once", requested[6])
+	}
+	for position := uint64(7); position <= 13; position++ {
+		if requested[position] != 2 {
+			t.Fatalf("a block past its share was requested %d times, want the refused prefetch and its own step",
+				requested[position])
+		}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -60,6 +61,61 @@ func TestOnlyTheTransactionsPageReadsPastThirtyTwoMiBAndNoPageListsMoreThanAsked
 		}
 		if !errors.Is(err, want) {
 			t.Fatalf("%s = %v, want %v", name, err, want)
+		}
+	}
+}
+
+// Every list decodes a row at a time and no more rows than asked: 4 million empty rows in 12 MB once decoded into
+// about a gigabyte. A page of exactly the rows asked still reads.
+func TestAPageOfEmptyRowsDecodesIntoNothing(t *testing.T) {
+	const asked = 50
+	empties := func(rows int) string { return strings.TrimSuffix(strings.Repeat(`{},`, rows), ",") }
+	reads := map[string]struct {
+		body  string
+		fits  int
+		count func(*Client) (int, error)
+	}{
+		"TRC-20 transfers": {`{"total":1,"token_transfers":[%s]}`, asked, func(c *Client) (int, error) {
+			page, err := c.ListTRC20Transfers(context.Background(), "Tw", "Tc", 0, 0, 0, asked)
+			return len(page.Transfers), err
+		}},
+		"TRC-20 transfers under data": {`{"total":1,"data":[%s]}`, asked, func(c *Client) (int, error) {
+			page, err := c.ListTRC20Transfers(context.Background(), "Tw", "Tc", 0, 0, 0, asked)
+			return len(page.Transfers), err
+		}},
+		"TRX transfers": {`{"total":1,"data":[%s]}`, asked, func(c *Client) (int, error) {
+			page, err := c.ListTRXTransfers(context.Background(), "Tw", 0, 0, 0, asked)
+			return len(page.Transfers), err
+		}},
+		"blocks by number": {`{"data":[%s]}`, maxBlockRows, func(c *Client) (int, error) {
+			_, _, err := c.BlockByNumber(context.Background(), 7)
+			return maxBlockRows, err
+		}},
+	}
+	for name, read := range reads {
+		for _, rows := range []int{read.fits, 4 << 20} {
+			body := fmt.Sprintf(read.body, empties(rows))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprint(w, body)
+			}))
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			got, err := read.count(NewClient(server.URL, "", 0, nil))
+			runtime.ReadMemStats(&after)
+			server.Close()
+			allocated := after.TotalAlloc - before.TotalAlloc
+			if rows == read.fits {
+				if err != nil || got != read.fits {
+					t.Fatalf("%s: the rows asked = %d, %v", name, got, err)
+				}
+				continue
+			}
+			// The body, the copy its envelope keeps and the sending are 12 MB each; at most fits rows decode.
+			if !errors.Is(err, httpclient.ErrTooManyRows) || allocated > 96<<20 {
+				t.Fatalf("%s: 4 million empty rows = %v, %d MiB allocated; want them refused before decoding",
+					name, err, allocated>>20)
+			}
 		}
 	}
 }

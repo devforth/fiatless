@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"fiatless/pkg/httpclient"
+
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -89,6 +91,19 @@ func TestClassifyNeverMarksAnUnprovenFailurePermanent(t *testing.T) {
 				t.Fatalf("Classify(%v) severed the cause chain: %v", test.err, classified)
 			}
 		})
+	}
+}
+
+// A provider that went silent midway is an outage the operator can see by name, never by its URL.
+func TestAStalledReadIsRetriedAndNamedWithoutItsURL(t *testing.T) {
+	t.Parallel()
+	stalled := fmt.Errorf(`call XRPL account_tx: Post "https://node.example/key-secret": %w for 30s`, httpclient.ErrStalled)
+	var safe *SafeError
+	if !errors.As(Classify(context.Background(), "history_test", stalled), &safe) ||
+		safe.Code != "history_test_provider_unavailable" || !safe.Retryable ||
+		!strings.Contains(internalFailureText(*safe), "stopped sending its answer midway") ||
+		strings.Contains(internalFailureText(*safe), "secret") {
+		t.Fatalf("a stalled read = %+v, want a retryable provider_unavailable naming the stall, not the URL", safe)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/ledger"
 	"fiatless/pkg/blockchains/ethereum/utils/client"
+	"fiatless/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -33,6 +34,16 @@ func (n withoutMethods) CallContext(ctx context.Context, result any, method stri
 		return methodNotFound(method)
 	}
 	return n.EthereumClient.CallContext(ctx, result, method, args...)
+}
+
+// Traces are streamed where the client can, so the same methods are refused there too.
+func (n withoutMethods) StreamCall(
+	ctx context.Context, method string, args []any, read func(*httpclient.JSONStream) error,
+) error {
+	if slices.Contains(n.refused, method) {
+		return methodNotFound(method)
+	}
+	return n.EthereumClient.StreamCall(ctx, method, args, read)
 }
 
 type methodNotFound string

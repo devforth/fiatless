@@ -36,17 +36,24 @@ type Client struct {
 	maxValueBytes int64
 }
 
+// An answer that receives nothing this long is stopped; one that keeps arriving runs to the caller's deadline:
+// a page of 25 of the largest rows needs some 43 MB/s to arrive in 30 s.
+const StallTimeout = 30 * time.Second
+
 // baseURL "" means the public mainnet endpoint; rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
 func NewClient(baseURL string, rps float64, base http.RoundTripper) *Client {
+	return newClient(baseURL, rps, base, StallTimeout)
+}
+
+func newClient(baseURL string, rps float64, base http.RoundTripper, stall time.Duration) *Client {
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultBaseURL
 	}
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http: &http.Client{
-			Timeout:   30 * time.Second,
-			Transport: httpclient.NewRateLimitedTransport(rps, base),
-		},
+		// Inside the limiter: a request waiting its turn has not stalled.
+		http: &http.Client{Transport: httpclient.NewRateLimitedTransport(rps,
+			httpclient.StallTransport{Base: base, Idle: stall})},
 		maxValueBytes: MaxValueBytes,
 	}
 }

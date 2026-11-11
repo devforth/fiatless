@@ -20,11 +20,16 @@ const DefaultBaseURL = "https://apilist.tronscanapi.com"
 const apiKeyHeader = "TRON-PRO-API-KEY"
 
 // An /api/transaction row can carry its transaction's call data and memo, up to 500 KB a transaction, so a page
-// can pass 32 MiB. Every other answer is kilobytes and keeps 32 MiB: a large body of empty rows decodes to gigabytes.
+// can pass 32 MiB. Every other answer is kilobytes and keeps 32 MiB. Rows decode a row at a time, no more than asked.
 const (
 	MaxResponseBytes = 256 << 20
 	maxOtherBytes    = 32 << 20
+	// /api/block by number names one block: far more is a broken index.
+	maxBlockRows = 50
 )
+
+// An answer that receives nothing this long is stopped; one that keeps arriving runs to the caller's deadline.
+const StallTimeout = 30 * time.Second
 
 var ErrRateLimited = errors.New("tronscan: rate limited")
 
@@ -59,6 +64,10 @@ type Client struct {
 
 // baseURL "" means the public endpoint; rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
 func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Client {
+	return newClient(baseURL, apiKey, rps, base, StallTimeout)
+}
+
+func newClient(baseURL, apiKey string, rps float64, base http.RoundTripper, stall time.Duration) *Client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
@@ -67,11 +76,23 @@ func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Cli
 	return &Client{
 		baseURL: baseURL,
 		apiKey:  apiKey,
-		http: &http.Client{
-			Timeout:   30 * time.Second,
-			Transport: httpclient.NewRateLimitedTransport(rps, base),
-		},
+		// Inside the limiter: a request waiting its turn has not stalled.
+		http: &http.Client{Transport: httpclient.NewRateLimitedTransport(rps,
+			httpclient.StallTransport{Base: base, Idle: stall})},
 	}
+}
+
+// A page's rows, refused past limit before the rest decode: a body of empty rows decodes into gigabytes.
+// Absent or null is no page.
+func pageRows[T any](path string, raw json.RawMessage, limit int) (*[]T, error) {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	rows, err := httpclient.DecodeRows[T](raw, max(limit, 1))
+	if err != nil {
+		return nil, fmt.Errorf("tronscan %s: malformed response: %w", path, err)
+	}
+	return &rows, nil
 }
 
 type TokenInfo struct {
@@ -141,21 +162,29 @@ func (c *Client) ListTRC20Transfers(ctx context.Context, address, contract strin
 		q.Set("end_timestamp", strconv.FormatInt(endTS, 10))
 	}
 
+	const path = "/api/token_trc20/transfers"
 	var envelope struct {
 		Total      *int64 `json:"total"`
 		RangeTotal int64  `json:"rangeTotal"`
 		// The documented field is token_transfers; some deployments answer with data.
-		TokenTransfers *[]TRC20Transfer `json:"token_transfers"`
-		Data           *[]TRC20Transfer `json:"data"`
+		TokenTransfers json.RawMessage `json:"token_transfers"`
+		Data           json.RawMessage `json:"data"`
 	}
-	if err := c.get(ctx, "/api/token_trc20/transfers", q, &envelope); err != nil {
+	if err := c.get(ctx, path, q, &envelope); err != nil {
 		return TRC20Page{}, err
 	}
-	transfers := envelope.TokenTransfers
-	if transfers == nil || (len(*transfers) == 0 && envelope.Data != nil) {
-		transfers = envelope.Data
+	transfers, err := pageRows[TRC20Transfer](path, envelope.TokenTransfers, limit)
+	if err != nil {
+		return TRC20Page{}, err
 	}
-	total, rows, err := listed("/api/token_trc20/transfers", envelope.Total, envelope.RangeTotal, transfers)
+	data, err := pageRows[TRC20Transfer](path, envelope.Data, limit)
+	if err != nil {
+		return TRC20Page{}, err
+	}
+	if transfers == nil || (len(*transfers) == 0 && data != nil) {
+		transfers = data
+	}
+	total, rows, err := listed(path, envelope.Total, envelope.RangeTotal, transfers)
 	if err != nil {
 		return TRC20Page{}, err
 	}
@@ -237,14 +266,9 @@ func (c *Client) ListTransactions(ctx context.Context, address string, startTS, 
 	if err := c.get(ctx, transactionsPath, q, &envelope); err != nil {
 		return TransactionPage{}, err
 	}
-	// Counted as they decode: a page is never longer than the limit asked.
-	var data *[]TransactionRow
-	if raw := bytes.TrimSpace(envelope.Data); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
-		rows, err := httpclient.DecodeRows[TransactionRow](raw, max(limit, 1))
-		if err != nil {
-			return TransactionPage{}, fmt.Errorf("tronscan %s: malformed response: %w", transactionsPath, err)
-		}
-		data = &rows
+	data, err := pageRows[TransactionRow](transactionsPath, envelope.Data, limit)
+	if err != nil {
+		return TransactionPage{}, err
 	}
 	total, rows, err := listed(transactionsPath, envelope.Total, envelope.RangeTotal, data)
 	if err != nil {
@@ -259,17 +283,21 @@ const transactionsPath = "/api/transaction"
 func (c *Client) LatestBlock(ctx context.Context) (int64, error) {
 	q := url.Values{"sort": {"-number"}, "start": {"0"}, "limit": {"1"}}
 	var envelope struct {
-		Data []struct {
-			Number int64 `json:"number"`
-		} `json:"data"`
+		Data json.RawMessage `json:"data"`
 	}
 	if err := c.get(ctx, "/api/block", q, &envelope); err != nil {
 		return 0, err
 	}
-	if len(envelope.Data) == 0 {
+	blocks, err := pageRows[struct {
+		Number int64 `json:"number"`
+	}]("/api/block", envelope.Data, 1)
+	if err != nil {
+		return 0, err
+	}
+	if blocks == nil || len(*blocks) == 0 {
 		return 0, errors.New("tronscan /api/block: no block in the response")
 	}
-	return envelope.Data[0].Number, nil
+	return (*blocks)[0].Number, nil
 }
 
 type Block struct {
@@ -280,16 +308,20 @@ type Block struct {
 // BlockByNumber is the block Tronscan lists at number; false when it lists none there.
 func (c *Client) BlockByNumber(ctx context.Context, number int64) (Block, bool, error) {
 	var envelope struct {
-		Data []struct {
-			// A row with no number is no answer about block 0.
-			Number *int64 `json:"number"`
-			Hash   string `json:"hash"`
-		} `json:"data"`
+		Data json.RawMessage `json:"data"`
 	}
 	if err := c.get(ctx, "/api/block", url.Values{"number": {strconv.FormatInt(number, 10)}}, &envelope); err != nil {
 		return Block{}, false, err
 	}
-	for _, block := range envelope.Data {
+	blocks, err := pageRows[struct {
+		// A row with no number is no answer about block 0.
+		Number *int64 `json:"number"`
+		Hash   string `json:"hash"`
+	}]("/api/block", envelope.Data, maxBlockRows)
+	if err != nil || blocks == nil {
+		return Block{}, false, err
+	}
+	for _, block := range *blocks {
 		if block.Number != nil && *block.Number == number {
 			return Block{Number: number, Hash: block.Hash}, true, nil
 		}
@@ -322,14 +354,18 @@ func (c *Client) ListTRXTransfers(ctx context.Context, address string, startTS, 
 	}
 
 	var envelope struct {
-		Total      *int64         `json:"total"`
-		RangeTotal int64          `json:"rangeTotal"` // total is capped at 10000
-		Data       *[]TRXTransfer `json:"data"`
+		Total      *int64          `json:"total"`
+		RangeTotal int64           `json:"rangeTotal"` // total is capped at 10000
+		Data       json.RawMessage `json:"data"`
 	}
 	if err := c.get(ctx, "/api/transfer/trx", q, &envelope); err != nil {
 		return TRXPage{}, err
 	}
-	total, rows, err := listed("/api/transfer/trx", envelope.Total, envelope.RangeTotal, envelope.Data)
+	data, err := pageRows[TRXTransfer]("/api/transfer/trx", envelope.Data, limit)
+	if err != nil {
+		return TRXPage{}, err
+	}
+	total, rows, err := listed("/api/transfer/trx", envelope.Total, envelope.RangeTotal, data)
 	if err != nil {
 		return TRXPage{}, err
 	}

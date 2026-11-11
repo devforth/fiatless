@@ -59,7 +59,9 @@ func (c *Conn) open() (*channel, error) {
 func (c *Conn) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
 	used := c.acquire()
 	defer c.release(used)
-	return used.conn.Invoke(ctx, method, args, reply, opts...)
+	return budgeted(ctx, reply, opts, func(opts []grpc.CallOption) error {
+		return used.conn.Invoke(ctx, method, args, reply, opts...)
+	})
 }
 
 // Every service the app calls is unary.

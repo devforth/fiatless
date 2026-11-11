@@ -77,6 +77,42 @@ func TestAnIndexAnswerOfEmptyRowsOrOutputsDecodesIntoNothing(t *testing.T) {
 	}
 }
 
+// A page arriving slowly runs past the stall time many times over, as a protocol-maximum page needs some 43 MB/s
+// to arrive in a fixed 30 s; a page that stops arriving is stopped by name.
+func TestAPageThatKeepsArrivingIsReadAndOneThatStallsIsStopped(t *testing.T) {
+	const stall = 200 * time.Millisecond
+	serve := func(gap time.Duration) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, "[")
+			for index := range PageSize {
+				if index > 0 {
+					_, _ = fmt.Fprint(w, ",")
+				}
+				_, _ = fmt.Fprintf(w, `{"txid":"%064x","status":{"confirmed":true,"block_height":%d}}`, index+1, 870000+index)
+				w.(http.Flusher).Flush()
+				select {
+				case <-time.After(gap):
+				case <-r.Context().Done():
+					return
+				}
+			}
+			_, _ = fmt.Fprint(w, "]")
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+
+	started := time.Now()
+	rows, err := newClient(serve(stall/4).URL, 0, nil, stall).ListAddressTransactions(context.Background(), "bc1qwallet", "")
+	if err != nil || len(rows) != PageSize {
+		t.Fatalf("a page arriving for %s, never %s apart = %d rows, %v", time.Since(started), stall, len(rows), err)
+	}
+	_, err = newClient(serve(time.Hour).URL, 0, nil, stall).ListAddressTransactions(context.Background(), "bc1qwallet", "")
+	if !errors.Is(err, httpclient.ErrStalled) {
+		t.Fatalf("a page that stopped arriving = %v, want it stopped by name", err)
+	}
+}
+
 // A value no valid row holds is a broken index's: refused by name, as the history lane's too-large code reads it.
 func TestAValueNoRowCouldHoldIsRefusedByName(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

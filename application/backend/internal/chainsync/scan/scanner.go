@@ -15,6 +15,7 @@ import (
 	"fiatless/internal/dbclock"
 	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/tasks"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -192,13 +193,7 @@ func (s *Scanner[O]) readContext(ctx context.Context, claimed time.Time) (contex
 	if deadline, limited := ctx.Deadline(); !s.config.ReadWithinLease || !limited || !deadline.Before(bound) {
 		return ctx, func() {}
 	}
-	readCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), bound)
-	stop := context.AfterFunc(ctx, func() {
-		if errors.Is(ctx.Err(), context.Canceled) {
-			cancel()
-		}
-	})
-	return readCtx, func() { stop(); cancel() }
+	return tasks.Lift(ctx, bound)
 }
 
 func (s *Scanner[O]) readBlock(ctx context.Context, position uint64, heads Heads) (decodedBlock, error) {
@@ -431,15 +426,9 @@ func (s *Scanner[O]) writeContext(
 	if result.RowsAffected != 1 {
 		return nil, nil, ErrLeaseLost
 	}
-	writeCtx, cancelWrite := context.WithDeadline(context.WithoutCancel(ctx),
-		renewed.Add(s.config.LeaseDuration-s.config.CleanupTimeout))
 	// Only the run's deadline is lifted: a shutdown still stops the write.
-	stop := context.AfterFunc(ctx, func() {
-		if errors.Is(ctx.Err(), context.Canceled) {
-			cancelWrite()
-		}
-	})
-	return writeCtx, func() { stop(); cancelWrite() }, nil
+	writeCtx, cancelWrite := tasks.Lift(ctx, renewed.Add(s.config.LeaseDuration-s.config.CleanupTimeout))
+	return writeCtx, cancelWrite, nil
 }
 
 // Reused only below their observed head, so the step at the tip, and every tip check, asks the node.

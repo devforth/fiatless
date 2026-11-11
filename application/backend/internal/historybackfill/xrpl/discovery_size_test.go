@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,9 +108,35 @@ func sizeTestAdapter(t *testing.T, discovery Discovery) (*Adapter, historybackfi
 	return adapter, testJob(t, blockchainID, 100000, nil)
 }
 
-// Round 22b (SOLSCAN-ND0-XRPL-HISTORY-32MIB): a valid 41.7 MiB page was cut at 32 MiB, read as a retryable
-// provider failure on every attempt, and failed the wallet. The same page at half the limit fits.
-func TestAnAccountTxPageOver32MiBIsReadAtHalfTheLimit(t *testing.T) {
+// The live heap's peak above where it stood, sampled while read runs.
+func livePeak(read func()) uint64 {
+	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	runtime.GC()
+	metrics.Read(live)
+	base := live[0].Value.Uint64()
+	var peak atomic.Uint64
+	stop, sampled := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(sampled)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+				metrics.Read(live)
+				peak.Store(max(peak.Load(), live[0].Value.Uint64()))
+			}
+		}
+	}()
+	read()
+	close(stop)
+	<-sampled
+	return max(peak.Load(), base) - base
+}
+
+// Round 22b (SOLSCAN-ND0-XRPL-HISTORY-32MIB): a valid 41.7 MiB page was cut at 32 MiB, then asked again at half
+// the limit. Read a transaction at a time, it is read in one ask, in memory of one transaction.
+func TestAnAccountTxPageOfAnySizeIsReadInOneAsk(t *testing.T) {
 	node := &bulkyNode{meta: crossedOffersMeta(3500), total: 100}
 	server := node.serve(t)
 	discovery, err := NewNodeDiscovery(server.URL, server.Client())
@@ -116,50 +145,47 @@ func TestAnAccountTxPageOver32MiBIsReadAtHalfTheLimit(t *testing.T) {
 	}
 	adapter, job := sizeTestAdapter(t, discovery)
 
+	var page historybackfill.Page
 	started := time.Now()
-	page, err := adapter.FetchPage(context.Background(), job)
-	if err != nil {
-		t.Fatalf("a valid page past 32 MiB failed the read: %v", err)
+	peak := livePeak(func() { page, err = adapter.FetchPage(context.Background(), job) })
+	if err != nil || !page.Done {
+		t.Fatalf("a valid 41.7 MiB page = done %t, %v; want it read whole", page.Done, err)
 	}
-	if asked := node.asked(); !slices.Equal(asked, []int{100, 50}) {
-		t.Fatalf("limits asked = %v, want 100 refused by name then 50", asked)
+	if asked := node.asked(); !slices.Equal(asked, []int{100}) {
+		t.Fatalf("limits asked = %v, want the page read at its limit once", asked)
 	}
-	var state cursor
-	if err := json.Unmarshal(page.OpaqueCursor, &state); err != nil || string(state.Marker) != `{"offset":50}` ||
-		page.Done {
-		t.Fatalf("cursor = %s (done %t), want the marker after the 50 entries read", page.OpaqueCursor, page.Done)
+	if peak > 16<<20 {
+		t.Fatalf("the live heap rose %d MiB reading the page: more than one transaction was held", peak>>20)
 	}
-	t.Logf("41.7 MiB at limit 100 refused, then 50 entries read, in %s", time.Since(started))
+	t.Logf("41.7 MiB at limit 100 read in one ask in %s, live heap +%d MiB", time.Since(started), peak>>20)
 }
 
-// rippled answers a non-admin limit under 10 with 10 entries: at limit 1 the last bound still reads them.
-func TestANodeThatAnswersTenAtLimitOneIsReadToTheLastBound(t *testing.T) {
+// rippled answers a non-admin limit under 10 with 10 entries; 30 of 5 MiB metadata each are 150 MiB, which a
+// whole-body read refused six times a page. Read a transaction at a time, they are read in one ask.
+func TestAPageOfMaximalMetadataIsReadInOneAsk(t *testing.T) {
 	node := &bulkyNode{meta: paddedMeta(5 << 20), total: 30, floor: 10}
 	server := node.serve(t)
-	discovery, err := NewNodeDiscovery(server.URL, &http.Client{
-		Timeout: 30 * time.Second, Transport: httpclient.NewRateLimitedTransport(5, nil)})
+	discovery, err := NewNodeDiscovery(server.URL, &http.Client{Transport: httpclient.NewRateLimitedTransport(5, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	var page DiscoveryPage
 	started := time.Now()
-	page, err := discovery.LedgersForAccount(context.Background(), walletAddress, testFloorLedger, 100000, nil, 100)
+	peak := livePeak(func() {
+		page, err = discovery.LedgersForAccount(context.Background(), walletAddress, testFloorLedger, 100000, nil, 100)
+	})
 	elapsed := time.Since(started)
-	if err != nil {
-		t.Fatalf("ten transactions of 5 MiB metadata each failed the read: %v", err)
+	if err != nil || len(page.Ledgers) != 30 || page.Ledgers[29] != 829 || len(page.Marker) != 0 {
+		t.Fatalf("page = %v marker %s, %v; want the node's 30 entries", page.Ledgers, page.Marker, err)
 	}
-	if asked := node.asked(); !slices.Equal(asked, []int{100, 50, 25, 12, 6, 3, 1}) {
-		t.Fatalf("limits asked = %v, want each half down to 1", asked)
+	if asked := node.asked(); !slices.Equal(asked, []int{100}) {
+		t.Fatalf("limits asked = %v, want the page read at its limit once", asked)
 	}
-	if len(page.Ledgers) != 10 || page.Ledgers[9] != 809 || string(page.Marker) != `{"offset":10}` {
-		t.Fatalf("page = %v marker %s, want the node's 10 entries", page.Ledgers, page.Marker)
+	if peak > 64<<20 {
+		t.Fatalf("the live heap rose %d MiB reading 150 MiB: more than one transaction was held", peak>>20)
 	}
-	// Seven asks per page, the costliest reading 50 MiB, at 5 a second: well inside a 10-minute attempt.
-	if elapsed > historybackfill.DefaultAttemptTimeout/10 {
-		t.Fatalf("the halving took %s, more than a tenth of the history attempt's %s",
-			elapsed, historybackfill.DefaultAttemptTimeout)
-	}
-	t.Logf("50 MiB page read at limit 1 after six refusals of 32 MiB, in %s", elapsed)
+	t.Logf("150 MiB page read in one ask in %s, live heap +%d MiB", elapsed, peak>>20)
 }
 
 // A broken node or proxy: no single transaction is that large, so the wallet fails by name, spending no retries.
@@ -170,7 +196,7 @@ func TestATransactionTooLargeToReadAloneFailsTheWalletByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	discovery.pageBytes, discovery.lastPageBytes = 64<<10, 128<<10
+	discovery.valueBytes = 64 << 10
 	adapter, job := sizeTestAdapter(t, discovery)
 
 	_, err = adapter.FetchPage(context.Background(), job)
@@ -179,11 +205,31 @@ func TestATransactionTooLargeToReadAloneFailsTheWalletByName(t *testing.T) {
 		!errors.Is(err, httpclient.ErrResponseTooLarge) {
 		t.Fatalf("got %v, want a permanent history_xrpl_response_too_large", err)
 	}
-	if asked := node.asked(); !slices.Equal(asked, []int{100, 50, 25, 12, 6, 3, 1}) {
-		t.Fatalf("limits asked = %v, want each half down to 1", asked)
+	if asked := node.asked(); !slices.Equal(asked, []int{100}) {
+		t.Fatalf("limits asked = %v, want one", asked)
 	}
-	if !strings.Contains(err.Error(), "account_tx for "+walletAddress+" at limit 1 with more than") {
-		t.Fatalf("the refusal does not name the last ask: %v", err)
+	if !strings.Contains(err.Error(), "account_tx for "+walletAddress+" at limit 100 with more than") {
+		t.Fatalf("the refusal does not name the ask: %v", err)
+	}
+}
+
+// More rows than any node serves a page is a broken node: refused by name, kept from growing without end.
+func TestAPageListingMoreRowsThanAnyNodeServesFailsTheWalletByName(t *testing.T) {
+	for _, rows := range []int{maximumPageRows, maximumPageRows + 1} {
+		node := &bulkyNode{meta: []byte(`{}`), total: rows, floor: rows}
+		server := node.serve(t)
+		discovery, err := NewNodeDiscovery(server.URL, server.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter, job := sizeTestAdapter(t, discovery)
+		_, err = adapter.FetchPage(context.Background(), job)
+		var safe *historybackfill.SafeError
+		refused := errors.As(err, &safe) && !safe.Retryable && safe.Code == "history_xrpl_response_too_large" &&
+			errors.Is(err, httpclient.ErrTooManyRows)
+		if refused != (rows > maximumPageRows) || (!refused && err != nil) {
+			t.Fatalf("a page of %d rows = %v; want it refused by name only past %d", rows, err, maximumPageRows)
+		}
 	}
 }
 

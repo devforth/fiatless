@@ -29,6 +29,7 @@ var sentinels = []historybackfill.Sentinel{
 	{Err: chainevm.ErrInvalidConfiguration, Code: "history_evm_malformed_observation"},
 	// Rows carry their call data, so the same page is refused again on every attempt.
 	{Err: httpclient.ErrResponseTooLarge, Code: "history_evm_response_too_large"},
+	{Err: httpclient.ErrTooManyRows, Code: "history_evm_response_too_large"},
 }
 
 const (

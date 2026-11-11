@@ -1,6 +1,18 @@
 // Package sqlfrag holds SQL fragments several queries embed verbatim; each names the alias it expects.
 package sqlfrag
 
+import "strings"
+
+// TextArray is a text[] literal to bind as one parameter (?::text[]): every element quoted, so an address with a
+// comma or a quote stays one element.
+func TextArray(values []string) string {
+	quoted := make([]string, 0, len(values))
+	for _, value := range values {
+		quoted = append(quoted, `"`+strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value)+`"`)
+	}
+	return "{" + strings.Join(quoted, ",") + "}"
+}
+
 // Must stay in step with the enforce_healthy_canonical_checkpoint_for_reservation trigger.
 // The weaker gates in evmsweep and solanaoutbound differ on purpose.
 // A scanner fewer blocks behind its node than the confirmation count has seen every block the policy confirms.
