@@ -620,6 +620,8 @@ type referenceTokenChain[N sweepReferenceNode] struct {
 	tokenBalanceAtHead func(
 		ctx context.Context, node N, wallet, token string,
 	) (*big.Int, error)
+	// All the wallet holds of the token, beyond what tokenBalanceAtHead reads and the sweep moves; nil where that is all.
+	tokenBalanceHeld    func(ctx context.Context, node N, wallet, token string) (*big.Int, error)
 	nativeBalanceAtHead func(N, context.Context, string) (*big.Int, error)
 	badRequest          string
 	nodeErr, behindErr  error
@@ -680,7 +682,20 @@ func observeReferenceTokenBalances[N sweepReferenceNode](
 	}
 	tokenBalance = new(big.Int).Set(tokenBalance)
 	if !headBalanceIsConsistent(tokenBalance, claim.ConfirmedTokenAtomic) {
-		return models.EVMSweepERC20BalanceObservation{}, false, chain.behindErr
+		if chain.tokenBalanceHeld == nil {
+			return models.EVMSweepERC20BalanceObservation{}, false, chain.behindErr
+		}
+		// Not behind if the wallet holds the rest elsewhere: the plan moves what the head read holds, never more.
+		held, err := chain.tokenBalanceHeld(ctx, network.node, claim.SourceAddress, claim.TokenContractAddress)
+		if err != nil {
+			return models.EVMSweepERC20BalanceObservation{}, false, err
+		}
+		if !validObservedAtomic(held) {
+			return models.EVMSweepERC20BalanceObservation{}, false, chain.nodeErr
+		}
+		if !headBalanceIsConsistent(held, claim.ConfirmedTokenAtomic) {
+			return models.EVMSweepERC20BalanceObservation{}, false, chain.behindErr
+		}
 	}
 
 	nativeBalance, err := chain.nativeBalanceAtHead(

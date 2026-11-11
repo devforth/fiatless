@@ -90,3 +90,92 @@ func (p *Processor) rederiveOutboundNetworkFee(
 	// Posted by an earlier cycle and reversed by the reorg since: re-apply it.
 	return appendExactPostingReversal(tx, p.workerID, posted[0].leaf, auditID, now)
 }
+
+// So does its rent, where the landed attempt held some to open an account: the settled rent comes back off and the
+// signer's lamport delta beyond the fee, the rent withdrawal_rent_charged reads, posts instead. Same outcome only.
+func (p *Processor) rederiveOutboundRent(
+	tx *gorm.DB,
+	reorgCase models.OutboundCanonicalReorgCase,
+	transaction *models.ChainTransaction,
+	auditID uuid.UUID,
+	now time.Time,
+) error {
+	if reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusConfirmed {
+		return nil
+	}
+	var rent []string
+	if err := tx.Raw(`
+		SELECT public.withdrawal_rent_charged(hold.withdrawal_id, ?)::text
+		  FROM withdrawal_reservations AS hold
+		  JOIN signed_transaction_intents AS intent ON intent.id = ?
+		 WHERE hold.withdrawal_id = ? AND hold.generation = intent.signing_generation
+		   AND hold.purpose = 'account_rent'`, transaction.ID, reorgCase.SignedTransactionIntentID,
+		reorgCase.WithdrawalID).Scan(&rent).Error; err != nil {
+		return fmt.Errorf("read the re-inclusion's rent: %w", err)
+	}
+	if len(rent) == 0 {
+		return nil
+	}
+	charged, err := ledger.ParseExactAmount(rent[0])
+	if err != nil || charged.Coefficient().Sign() < 0 {
+		return fmt.Errorf("the re-inclusion charged its signer rent of %q", rent[0])
+	}
+	var roots []models.ProjectAssetPosting
+	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", reorgCase.WithdrawalID,
+		models.ProjectAssetPostingSourceWithdrawalSettlement, models.ProjectAssetPostingRoleRent).
+		Find(&roots).Error; err != nil {
+		return fmt.Errorf("load the settled rent: %w", err)
+	}
+	settled := ledger.ExactAmount{}
+	if len(roots) == 1 {
+		settled = roots[0].Amount
+	}
+	if settled.Cmp(charged) == 0 {
+		return nil
+	}
+	if len(roots) == 1 {
+		leaf, err := lockPostingChainLeaf(tx, roots[0])
+		if err != nil {
+			return err
+		}
+		if leaf.Direction != models.ProjectAssetPostingDirectionDebit {
+			return errors.New("the settled rent is not currently debited")
+		}
+		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
+			return fmt.Errorf("take back the settled rent: %w", err)
+		}
+	}
+	if charged.IsZero() {
+		return nil
+	}
+	// The effects withdrawal_rent_charged sums.
+	var effects []confirmedEffectRow
+	if err := tx.Raw(`
+		SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id,
+		       effect.amount::text AS amount, effect.kind,
+		       COALESCE(event.event_time, clock_timestamp()) AS effective_at, effect.effect_index
+		  FROM chain_effects effect
+		  JOIN chain_events event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+		  JOIN chain_signer_bindings signer ON signer.blockchain_id = effect.blockchain_id
+		  JOIN chain_assets native ON native.blockchain_id = effect.blockchain_id AND native.asset_key = 'native'
+		 WHERE event.chain_transaction_id = ?
+		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+		   AND effect.kind = 'balance_delta' AND effect.chain_asset_id = native.id
+		   AND effect.address = signer.main_address
+		 ORDER BY effect.id`, transaction.ID).Scan(&effects).Error; err != nil {
+		return fmt.Errorf("load the re-inclusion's rent effects: %w", err)
+	}
+	posted, err := p.postEffects(tx, effects, now)
+	if err != nil {
+		return err
+	}
+	for _, effect := range posted {
+		if effect.leaf.Direction != effect.root.Direction {
+			// Posted by an earlier cycle and reversed by the reorg since: re-apply it.
+			if err := appendExactPostingReversal(tx, p.workerID, effect.leaf, auditID, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

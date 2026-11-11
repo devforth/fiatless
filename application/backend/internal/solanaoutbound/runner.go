@@ -91,8 +91,8 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	request := SigningRequest{FeeLamports: w.config.FeeLamports, ProviderID: w.config.ProviderID, Treasury: &treasury}
 	// Asked before the blockhash: the lookup is slow and the blockhash is perishable.
 	if execution.Mint != "" {
-		request.DestinationAccountRentLamports, request.CreateDestinationAccount, err =
-			w.node.DestinationAccountRent(ctx, execution.DestinationAddress, execution.Mint)
+		var missing bool
+		_, missing, err = w.node.DestinationAccountRent(ctx, execution.DestinationAddress, execution.Mint)
 		if err != nil {
 			read := fmt.Errorf("read the Solana destination token account: %w", err)
 			// Unusable is an answer and spends the attempt; unknown is back-pressure and does not.
@@ -100,6 +100,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 				return errors.Join(read, w.release(ctx, execution.Lease, "destination_token_account_unusable"))
 			}
 			return errors.Join(read, w.deferClaim(ctx, execution.Lease, "destination_token_account_unknown"))
+		}
+		if missing {
+			// The whole minimum, never the shortfall read: the recipient can empty its own prefunded address first.
+			request.DestinationAccountRentLamports = int64(treasury.TokenAccountRentLamports)
 		}
 	}
 	if passed, err := w.dryRun(ctx, *execution, request); !passed {

@@ -121,7 +121,7 @@ type readinessProbe struct {
 // Bitcoin's, Solana's, Tron's and XRPL's node waits, told in lane-backlog-alerts.md rather than the EVM runbook.
 var scannerBehindHeadWaits = []string{
 	chainbitcoin.NodeResponseTooLarge, chainsolana.NodeHistoryUnavailable, chainsolana.NodeResponseTooLarge,
-	chaintron.NodeResponseTooLarge, chainxrpl.NodeResponseTooLarge,
+	chainsolana.NodeAnswerMalformed, chaintron.NodeResponseTooLarge, chainxrpl.NodeResponseTooLarge,
 }
 
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.

@@ -53,6 +53,10 @@ func (s *Store) ObserveSolanaSPLBalances(
 				// (owner, mint): reversed, it derives an empty account and reads as a zero balance.
 				return node.SPLBalanceAtHead(ctx, wallet, token)
 			},
+			// Ingestion credits every token account the wallet owns; the sweep moves the associated one only.
+			tokenBalanceHeld: func(ctx context.Context, node SolanaSweepRPC, wallet, token string) (*big.Int, error) {
+				return node.SPLBalanceHeld(ctx, wallet, token)
+			},
 			nativeBalanceAtHead: SolanaSweepRPC.LamportBalanceAtHead,
 			badRequest:          "invalid Solana SPL balance observation request",
 			nodeErr:             ErrSolanaObservationNode,

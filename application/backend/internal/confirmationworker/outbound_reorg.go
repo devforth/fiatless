@@ -416,8 +416,8 @@ func reverseOutboundCanonicalSettlementTips(
 			if err := tx.Omit(clause.Associations).Create(&reversal).Error; err != nil {
 				return fmt.Errorf("insert outbound canonical orphan reversal: %w", err)
 			}
-		case root.Role == models.ProjectAssetPostingRoleNetworkFee:
-			// A re-derived fee already took the settled one back: that credit is this case's reversal.
+		case root.Role == models.ProjectAssetPostingRoleNetworkFee || root.Role == models.ProjectAssetPostingRoleRent:
+			// A re-derived fee or rent already took the settled one back: that credit is this case's reversal.
 		default:
 			return errors.New("outbound canonical settlement chain is not currently debited")
 		}
@@ -609,6 +609,11 @@ func (p *Processor) resolveOutboundCanonicalReorg(
 	}
 	if err := p.rederiveOutboundNetworkFee(tx, reorgCase, transaction, auditID, now); err != nil {
 		return err
+	}
+	if !changed {
+		if err := p.rederiveOutboundRent(tx, reorgCase, transaction, auditID, now); err != nil {
+			return err
+		}
 	}
 	update := tx.Model(&models.OutboundCanonicalReorgCase{}).
 		Where("id = ? AND status = 'reappeared'", reorgCase.ID).

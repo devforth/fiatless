@@ -28,8 +28,10 @@ const RentNotCharged = "rent_not_charged"
 const RentPartlyCharged = "rent_partially_charged"
 
 // The rent a landed payout posts: what its transaction charged (zero releases the hold), with the code its consumed
-// hold carries where that is less than held. A charge past the hold posts as charged, and the schema refuses it.
-func ChargedRent(tx *gorm.DB, withdrawalID, transactionID uuid.UUID, held string) (ledger.ExactAmount, *string, error) {
+// hold carries where that is less than held; past the hold, beside the incident naming the overrun.
+func ChargedRent(
+	tx *gorm.DB, withdrawalID, transactionID, assetID uuid.UUID, held string,
+) (ledger.ExactAmount, *string, error) {
 	var text string
 	if err := tx.Raw(`SELECT public.withdrawal_rent_charged(?, ?)::text`,
 		withdrawalID, transactionID).Row().Scan(&text); err != nil {
@@ -42,6 +44,11 @@ func ChargedRent(tx *gorm.DB, withdrawalID, transactionID uuid.UUID, held string
 	hold, err := ledger.ParseExactAmount(held)
 	if err != nil {
 		return ledger.ExactAmount{}, nil, fmt.Errorf("invalid rent hold amount %q", held)
+	}
+	if charged.Cmp(hold) > 0 {
+		// The Rent sysvar rose after signing: the chain's charge stands, as an OP-stack fee past its hold does.
+		return charged, nil, raiseHoldOverrun(tx, "rent_hold_overrun", ErrRentOverrunUnnamed,
+			transactionID, assetID, held, charged.String())
 	}
 	if !charged.IsZero() && charged.Cmp(hold) < 0 {
 		code := RentPartlyCharged
@@ -205,13 +212,22 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 	return refused
 }
 
-var ErrFeeOverrunUnnamed = errors.New("a fee past its hold was paid by no wallet of ours")
+var (
+	ErrFeeOverrunUnnamed  = errors.New("a fee past its hold was paid by no wallet of ours")
+	ErrRentOverrunUnnamed = errors.New("rent past its hold was paid by no wallet of ours")
+)
 
 // A charge past its hold stands as the chain took it; the schema admits it only beside this incident at the payer.
 func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, charged string) error {
+	return raiseHoldOverrun(tx, "fee_hold_overrun", ErrFeeOverrunUnnamed, transactionID, assetID, held, charged)
+}
+
+func raiseHoldOverrun(
+	tx *gorm.DB, kind string, unnamedErr error, transactionID, assetID uuid.UUID, held, charged string,
+) error {
 	result := tx.Exec(`
 		INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
-		SELECT spent.blockchain_id, spent.id, payer.id, ?, ?::numeric - ?::numeric, 'fee_hold_overrun'
+		SELECT spent.blockchain_id, spent.id, payer.id, ?, ?::numeric - ?::numeric, ?
 		  FROM chain_transactions AS spent
 		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = spent.blockchain_id
 		  JOIN wallet_meta AS meta ON meta.blockchain_id = spent.blockchain_id
@@ -224,9 +240,9 @@ func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, ch
 		 ORDER BY payer.index, payer.id
 		 LIMIT 1
 		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`,
-		assetID, held, charged, transactionID, charged, held)
+		assetID, held, charged, kind, transactionID, charged, held)
 	if result.Error != nil {
-		return fmt.Errorf("raise the fee hold overrun: %w", result.Error)
+		return fmt.Errorf("raise the %s: %w", kind, result.Error)
 	}
 	if result.RowsAffected == 1 {
 		return nil
@@ -235,13 +251,13 @@ func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, ch
 	if err := tx.Raw(`
 		SELECT ?::numeric > ?::numeric AND NOT EXISTS (
 		    SELECT 1 FROM treasury_incidents
-		     WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = 'fee_hold_overrun'
+		     WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = ?
 		       AND amount = ?::numeric - ?::numeric)`,
-		charged, held, transactionID, assetID, held, charged).Row().Scan(&unnamed); err != nil {
-		return fmt.Errorf("check the fee hold overrun: %w", err)
+		charged, held, transactionID, assetID, kind, held, charged).Row().Scan(&unnamed); err != nil {
+		return fmt.Errorf("check the %s: %w", kind, err)
 	}
 	if unnamed {
-		return ErrFeeOverrunUnnamed
+		return unnamedErr
 	}
 	return nil
 }
@@ -383,7 +399,8 @@ func (s *Store) settleHolds(
 			if releaseCode != "" {
 				break
 			}
-			charged, code, err := ChargedRent(tx, candidate.WithdrawalID, candidate.TransactionID, hold.Amount)
+			charged, code, err := ChargedRent(
+				tx, candidate.WithdrawalID, candidate.TransactionID, hold.ChainAssetID, hold.Amount)
 			if err != nil {
 				return fmt.Errorf("settle the %s payout's rent: %w", s.lane.Name, err)
 			}

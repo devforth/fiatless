@@ -103,12 +103,11 @@ type PreparedTransaction struct {
 func (p PreparedTransaction) EncodedTransaction() string { return p.encoded }
 
 type SigningRequest struct {
-	Window                         BlockhashWindow
-	FeeLamports                    int64
-	ProviderID                     string
+	Window      BlockhashWindow
+	FeeLamports int64
+	ProviderID  string
+	// Above zero opens the destination's token account and holds this much rent.
 	DestinationAccountRentLamports int64
-	// Also where the rent is zero: an address an outsider funded to the minimum still has to be opened.
-	CreateDestinationAccount bool
 	// The worker's pre-claim read; nil skips the rent-exempt fence (direct callers only).
 	Treasury *TreasuryBalance
 }
@@ -302,7 +301,7 @@ func (s *Store) PrepareSignedTransaction(
 			},
 			Principal: principalHold, Fee: feeHold,
 		}
-		if plan.CreateDestinationAccount && request.DestinationAccountRentLamports > 0 {
+		if plan.CreateDestinationAccount {
 			rentLamports = request.DestinationAccountRentLamports
 			rent, err := ledger.ExactAmountFromAtomic(
 				big.NewInt(rentLamports), uint32(execution.NativeDecimals))
@@ -345,7 +344,7 @@ func transferPlan(
 		Amount: execution.AmountAtomic, Blockhash: window.Blockhash,
 	}
 	if execution.Mint == "" {
-		if request.DestinationAccountRentLamports != 0 || request.CreateDestinationAccount {
+		if request.DestinationAccountRentLamports != 0 {
 			return TransferPlan{}, fmt.Errorf(
 				"%w: a native Solana transfer creates no token account", ErrInvalidStore)
 		}
@@ -363,7 +362,7 @@ func transferPlan(
 	plan.Decimals = uint8(execution.AssetDecimals)
 	plan.SourceTokenAccount = source
 	plan.DestinationTokenAccount = destination
-	plan.CreateDestinationAccount = request.CreateDestinationAccount || request.DestinationAccountRentLamports > 0
+	plan.CreateDestinationAccount = request.DestinationAccountRentLamports > 0
 	return plan, nil
 }
 

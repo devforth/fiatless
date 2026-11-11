@@ -137,8 +137,8 @@ func (n *NodeRPC) BlockHeightAt(ctx context.Context, slot uint64) (uint64, error
 // The destination token account exists but cannot receive; retrying cannot fix it.
 var ErrDestinationAccountUnusable = errors.New("Solana destination token account is unusable")
 
-// missing: CreateIdempotent must open the account, charging the payer rent (zero when the address already holds the
-// minimum). Not missing: it exists and can receive. A node error is never flattened into either.
+// missing: CreateIdempotent must open the account; rent is what that charges now, the minimum less what the address
+// holds, which bounds only an account we own: its owner can empty the address again. A node error is never flattened.
 func (n *NodeRPC) DestinationAccountRent(
 	ctx context.Context, owner, mint string,
 ) (rent int64, missing bool, err error) {

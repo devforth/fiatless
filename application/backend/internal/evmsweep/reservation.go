@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +45,8 @@ type ReservePlanRequest struct {
 	ObservationID    uuid.UUID
 	ReservationToken uuid.UUID
 	ReservedBy       string
+	// Solana: what the network's payout and sweep holds may total, in lamports, under the native account lock.
+	FeePayerRoom *big.Int
 }
 
 type EVMSweepFeeReservationStatus string
@@ -258,6 +261,9 @@ func reserveLatestNativePlan[C nativePlanClaimant](
 		if err != nil {
 			return err
 		}
+		if err := requireFeePayerRoom(tx, session.BlockchainID, request.FeePayerRoom); err != nil {
+			return err
+		}
 		amount, err := reservationDisplayAmount(plan.MaximumFeeAtomic, account.Decimals)
 		if err != nil {
 			return ErrReservationConflict
@@ -387,6 +393,9 @@ func reserveLatestERC20Plan(
 			tx, session, plan.NativeChainAssetID,
 		)
 		if err != nil {
+			return err
+		}
+		if err := requireFeePayerRoom(tx, session.BlockchainID, request.FeePayerRoom); err != nil {
 			return err
 		}
 		amount, err := reservationDisplayAmount(

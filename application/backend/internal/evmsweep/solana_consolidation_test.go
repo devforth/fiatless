@@ -81,14 +81,18 @@ func (r solanaSweepFixtureResolver) ResolveSolanaSourceSigner(
 
 // stubSolanaNode's per-account rent tells an existing treasury token account from one to create.
 type stubSolanaNode struct {
-	reference     string
-	lamports      map[string]*big.Int
-	splBalance    map[string]*big.Int
+	reference  string
+	lamports   map[string]*big.Int
+	splBalance map[string]*big.Int
+	// All an owner holds of a mint, by owner|mint; unset, its associated token account's balance alone.
+	held          map[string]*big.Int
 	rent          map[string]int64
 	window        solanaoutbound.BlockhashWindow
 	referenceErr  error
 	splBalanceErr error
 	rentErr       error
+	// Runs once, at the next treasury read.
+	onTreasury func()
 }
 
 func (s *stubSolanaNode) NetworkReference(context.Context) (string, error) {
@@ -119,6 +123,13 @@ func (s *stubSolanaNode) SPLBalanceAtHead(
 	return new(big.Int), nil
 }
 
+func (s *stubSolanaNode) SPLBalanceHeld(ctx context.Context, owner, mint string) (*big.Int, error) {
+	if balance, found := s.held[owner+"|"+mint]; found {
+		return new(big.Int).Set(balance), nil
+	}
+	return s.SPLBalanceAtHead(ctx, owner, mint)
+}
+
 func (s *stubSolanaNode) TokenAccountRentLamports(
 	_ context.Context, owner, mint string,
 ) (int64, error) {
@@ -131,6 +142,10 @@ func (s *stubSolanaNode) TokenAccountRentLamports(
 func (s *stubSolanaNode) Treasury(
 	ctx context.Context, address string,
 ) (solanaoutbound.TreasuryBalance, error) {
+	if run := s.onTreasury; run != nil {
+		s.onTreasury = nil
+		run()
+	}
 	lamports, err := s.LamportBalanceAtHead(ctx, address)
 	return solanaoutbound.TreasuryBalance{
 		Lamports: lamports.Uint64(), RentExemptLamports: solanaoutbound.RentExemptMinimumLamports,

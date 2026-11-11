@@ -108,7 +108,8 @@ func chargeReleasedHolds(
 		var code *string
 		if hold.Purpose == string(models.WithdrawalReservationPurposeAccountRent) {
 			role = models.ProjectAssetPostingRoleRent
-			amount, code, err = outbound.ChargedRent(tx, reorgCase.WithdrawalID, reorgCase.ChainTransactionID, hold.Amount)
+			amount, code, err = outbound.ChargedRent(
+				tx, reorgCase.WithdrawalID, reorgCase.ChainTransactionID, hold.ChainAssetID, hold.Amount)
 		}
 		if charged[role] {
 			return fmt.Errorf("the payout's %s is both charged and released", role)

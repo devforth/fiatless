@@ -107,37 +107,77 @@ func TestARentHoldConsumedBelowItsAmountMustSayWhy(t *testing.T) {
 	}
 }
 
-// The lane read the address funded by an outsider: it opens the account and holds only what it lacks.
-func TestAPayoutToAnAddressAnOutsiderFundedOpensItAndHoldsTheRest(t *testing.T) {
+// The lane read the address funded by an outsider: it opens the account and holds the whole minimum all the same.
+func TestAPayoutToAnAddressAnOutsiderFundedOpensItAndHoldsTheWholeRent(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		node       treasuryNode
-		rentHold   string
-		intentRent string
+		name string
+		node treasuryNode
 	}{
-		{"below the minimum", treasuryNode{rent: destinationRentLamports - prefundedLamports},
-			"0.0011484", "1148400"},
-		{"at the minimum", treasuryNode{missing: true}, "<none>", "0"},
+		{"below the minimum", treasuryNode{rent: destinationRentLamports - prefundedLamports}},
+		{"at the minimum", treasuryNode{missing: true}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSPLFixture(t)
-			node := test.node
-			node.treasury, node.tokens = fundedTreasury, 1_000_000_000
-			f.asRuntime(t, &node, func(_ *Store, worker *Worker) {
-				if err := worker.ProcessNext(context.Background()); err != nil {
-					t.Fatalf("payout cycle: %v", err)
-				}
-			})
-			if node.sent != 1 || !f.signer.seen.CreateDestinationAccount {
-				t.Fatalf("%d sends, CreateIdempotent %t: want one send that opens the account",
-					node.sent, f.signer.seen.CreateDestinationAccount)
-			}
+			f.signToAFundedAddress(t, test.node)
 			if got := f.scalar(t, `SELECT COALESCE((SELECT amount::text FROM withdrawal_reservations
-				WHERE withdrawal_id = ? AND purpose = 'account_rent'), '<none>')`, f.withdrawalID); got != test.rentHold {
-				t.Fatalf("rent hold = %s, want %s", got, test.rentHold)
+				WHERE withdrawal_id = ? AND purpose = 'account_rent'), '<none>')`, f.withdrawalID); got != "0.00203928" {
+				t.Fatalf("rent hold = %s, want the whole minimum 0.00203928", got)
 			}
-			if got := f.intentScalar(t, "rent_lamports"); got != test.intentRent {
-				t.Fatalf("intent rent = %s, want %s", got, test.intentRent)
+			if got := f.intentScalar(t, "rent_lamports"); got != "2039280" {
+				t.Fatalf("intent rent = %s, want 2039280", got)
+			}
+		})
+	}
+}
+
+// Signs one payout from a read of the destination's address; returns its hash.
+func (f *fixture) signToAFundedAddress(t *testing.T, read treasuryNode) string {
+	t.Helper()
+	node := read
+	node.treasury, node.tokens = fundedTreasury, 1_000_000_000
+	f.asRuntime(t, &node, func(_ *Store, worker *Worker) {
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("payout cycle: %v", err)
+		}
+	})
+	if node.sent != 1 || !f.signer.seen.CreateDestinationAccount {
+		t.Fatalf("%d sends, CreateIdempotent %t: want one send that opens the account",
+			node.sent, f.signer.seen.CreateDestinationAccount)
+	}
+	return f.scalar(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
+}
+
+// Round 24 (R24-SOL-RENT-EMPTIED): after the read, the recipient opens and closes its own account in one transaction,
+// emptying the address, so CreateIdempotent charges the whole minimum; a prefund left alone charges the rest or none.
+func TestAPayoutToAPrefundedAddressPostsWhateverItsTransactionCharged(t *testing.T) {
+	charged := "confirmed/-: - holds=account_rent:consumed,network_fee:consumed,principal:consumed " +
+		"postings=network_fee:0.000005,principal:2.5,rent:0.00203928 events=withdrawal.confirmed"
+	for _, test := range []struct {
+		name string
+		read treasuryNode
+		paid int64
+		want string
+	}{
+		{"funded to the minimum, emptied by its owner", treasuryNode{missing: true}, destinationRentLamports, charged},
+		{"funded below the minimum, emptied by its owner",
+			treasuryNode{rent: destinationRentLamports - prefundedLamports}, destinationRentLamports, charged},
+		{"funded to the minimum and left so", treasuryNode{missing: true}, 0,
+			"confirmed/-: - holds=account_rent:released:rent_not_charged,network_fee:consumed,principal:consumed " +
+				"postings=network_fee:0.000005,principal:2.5 events=withdrawal.confirmed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSPLFixture(t)
+			hash := f.signToAFundedAddress(t, test.read)
+			if test.paid == 0 {
+				f.landAt(t, hash, 700_001, false)
+			} else {
+				f.landWithRentPaid(t, hash, 700_001, test.paid)
+			}
+			if err := f.settleAsRuntime(t); err != nil {
+				t.Fatalf("settle the payout: %v", err)
+			}
+			if got := f.scalar(t, settledPayout, f.withdrawalID); got != test.want {
+				t.Fatalf("payout settled\n%s\nwant\n%s", got, test.want)
 			}
 		})
 	}

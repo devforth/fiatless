@@ -30,6 +30,8 @@ const (
 	// The node, or one backend of a pool, lists past blocks it does not hold: pruned, or restarted from a snapshot.
 	NodeHistoryUnavailable = "solana_node_history_unavailable"
 	NodeResponseTooLarge   = "solana_node_response_too_large"
+	// An answer carrying more after its block: an error (JSON-RPC forbids both) or a second result.
+	NodeAnswerMalformed = "solana_node_answer_malformed"
 	// A transaction the node rendered in a shape this release cannot read; it does not clear by itself.
 	TransactionUnreadable = "solana_transaction_unreadable"
 )
@@ -237,15 +239,24 @@ func (s *RPCSource) readAnswer(
 	stream *httpclient.JSONStream, position uint64, visit func(Observation) error,
 ) (scan.BlockHeader, error) {
 	var header *scan.BlockHeader
-	var refusal error
 	if err := stream.Open('{'); err != nil {
 		return scan.BlockHeader{}, err
 	}
 	err := stream.Fields(func(key string) error {
+		// The client retries a 429, so nothing may follow a result it already handed over.
+		if header != nil && (key == "error" || key == "result") {
+			return settled{&scan.ReadFailure{Reason: NodeAnswerMalformed, Err: fmt.Errorf(
+				"read Solana slot %d: the node answered getBlock with %q after the block, which JSON-RPC forbids, so "+
+					"the node or a proxy in front of it is broken; point SOLANA_NODE_URL at another node", position, key)}}
+		}
 		switch key {
 		case "error":
-			refusal = new(jsonrpc.RPCError)
-			return stream.Decode(refusal)
+			refusal := new(jsonrpc.RPCError)
+			if err := stream.Decode(refusal); err != nil {
+				return err
+			}
+			// Before any result: nothing was handed over, so a 429 may be retried.
+			return refusal
 		case "result":
 			token, err := stream.Token()
 			if err != nil || token == nil {
@@ -268,8 +279,6 @@ func (s *RPCSource) readAnswer(
 	switch {
 	case err != nil:
 		return scan.BlockHeader{}, err
-	case refusal != nil:
-		return scan.BlockHeader{}, refusal
 	case header == nil:
 		return scan.BlockHeader{}, solanarpc.ErrNotConfirmed
 	}

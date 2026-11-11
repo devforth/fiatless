@@ -60,3 +60,28 @@ func TestASolanaReinclusionThatPaidPartOfItsRentPostsThePart(t *testing.T) {
 		t.Fatalf("the rent hold is %s, want consumed naming the part left unspent", rent)
 	}
 }
+
+// Re-included as a success where the cluster's rent had risen past the hold: it charges what the re-inclusion paid,
+// beside the incident naming the overrun, as settlement does.
+func TestASolanaReinclusionThatPaidRentPastItsHoldPostsItBesideAnIncident(t *testing.T) {
+	orphan := settleSolanaLane(t, true, false, destinationRentLamports)
+	metaID := uuid.New()
+	testutil.MustExec(t, orphan.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
+		SELECT ?, ?, blockchain_id FROM withdrawals WHERE id = ?`, metaID, solanaSourcePubkey, orphan.withdrawalID)
+	testutil.MustExec(t, orphan.db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at,
+		updated_at) VALUES (gen_random_uuid(), ?, ?, 0, 'm/44h/501h/0h', now(), now())`, solanaSourcePubkey, metaID)
+	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+	reincludeWithTheOtherOutcome(t, orphan, func(t *testing.T, db *gorm.DB, txID uuid.UUID) {
+		testutil.RecordPayoutTransferToAnOpenAccount(t, db, txID)
+		recordRentPaid(t, db, txID, destinationRentLamports+1_000)
+	})
+	if got := settledByRole(t, orphan.db, orphan.withdrawalID); got != "network_fee=0.000005 principal=2.5 rent=0.00204028" {
+		t.Fatalf("the settlement charges %q, want the rent the re-inclusion paid", got)
+	}
+	var incident string
+	if err := orphan.db.Raw(`SELECT kind || ':' || trim_scale(amount)::text FROM treasury_incidents
+		WHERE chain_transaction_id = ?`, orphan.transactionID).Row().Scan(&incident); err != nil ||
+		incident != "rent_hold_overrun:-0.000001" {
+		t.Fatalf("incident %q (%v), want the 1,000-lamport overrun named", incident, err)
+	}
+}

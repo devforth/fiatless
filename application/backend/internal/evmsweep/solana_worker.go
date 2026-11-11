@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"sync"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/models"
 	"fiatless/internal/solanaoutbound"
 
@@ -32,6 +34,8 @@ type SolanaSweepWorker struct {
 	broadcaster SolanaSweepBroadcaster
 	// Assets whose sweeps wait on the fee payer, warned once until it can pay.
 	feePayerShortAssets *sync.Map
+	// Wallet|mint pairs holding part of their ledger outside the associated token account, warned once until it clears.
+	tokensOutside *sync.Map
 }
 
 func NewSolanaSweepWorker(
@@ -59,6 +63,7 @@ func NewSolanaSweepWorker(
 	}
 	worker := &SolanaSweepWorker{
 		observation: observation, planning: planning, broadcaster: broadcaster, feePayerShortAssets: new(sync.Map),
+		tokensOutside: new(sync.Map),
 	}
 	inner, err := newChainSweepWorker(
 		store, executions, SolanaProfile, observation.blockchainID, worker, config,
@@ -87,7 +92,7 @@ func (w *SolanaSweepWorker) Standards() []models.AssetStandard { return solanaSw
 func (w *SolanaSweepWorker) reserve(
 	ctx context.Context, candidate sweepReservationCandidate,
 ) error {
-	short, err := w.feePayerShort(ctx, candidate)
+	room, short, err := w.feePayerShort(ctx, candidate)
 	if err != nil {
 		return err
 	}
@@ -105,11 +110,16 @@ func (w *SolanaSweepWorker) reserve(
 		ObservationID:    observationID,
 		ReservationToken: w.reservationToken(candidate.ItemID),
 		ReservedBy:       w.owner,
+		FeePayerRoom:     room,
 	}
 	if candidate.Standard == models.AssetStandardNative {
 		_, _, err = w.store.ReserveLatestSolanaNativePlan(planningContext, request, w.planning)
 	} else {
 		_, _, err = w.store.ReserveLatestSolanaSPLPlan(planningContext, request, w.planning)
+	}
+	if errors.Is(err, errFeePayerRoomTaken) {
+		// The next pass's gate reads the hold that took it, and names the wait if it lasts.
+		return errAssetSitsThePassOut
 	}
 	return err
 }
@@ -176,7 +186,34 @@ func (w *SolanaSweepWorker) observeForStandard(
 			observation, _, err := w.store.ObserveSolanaSPLBalances(
 				ctx, itemID, w.observation,
 			)
+			if err == nil {
+				w.noteTokensOutside(observation)
+			}
 			return observedItemID(observation.ID, err, ErrSolanaObservationNode)
 		},
 	)
+}
+
+// An observation reads the ledger above the associated account only when the wallet's other accounts hold the rest.
+func (w *SolanaSweepWorker) noteTokensOutside(observation models.EVMSweepERC20BalanceObservation) {
+	key := observation.SourceAddress + "|" + observation.TokenContractAddress
+	outside := new(big.Int).Sub(observation.ConfirmedEffectsTokenBalanceAtomic.Coefficient(),
+		observation.NodeTokenBalanceAtomic.Coefficient())
+	if outside.Sign() <= 0 {
+		if _, was := w.tokensOutside.LoadAndDelete(key); was {
+			applog.L().Info("a Solana deposit wallet's tokens are all in its associated token account again",
+				"network_id", observation.BlockchainID, "wallet", observation.SourceAddress,
+				"mint", observation.TokenContractAddress)
+		}
+		return
+	}
+	if _, was := w.tokensOutside.LoadOrStore(key, true); !was {
+		applog.L().Warn("a Solana deposit wallet holds part of its balance outside its associated token account: its "+
+			"sweeps move what that account holds, and the rest stays credited at the wallet until it is moved there",
+			"network_id", observation.BlockchainID, "wallet", observation.SourceAddress,
+			"mint", observation.TokenContractAddress, "outside_atomic", outside.String(),
+			"cause", "a token account the wallet owns that is not its associated one, which anyone can open and fund",
+			"next_step", "move those tokens into the wallet's associated token account with its key; the next sweep "+
+				"takes them (DepositsNotSwept, item 13, in docs/runbooks/lane-backlog-alerts.md)")
+	}
 }

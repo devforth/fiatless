@@ -249,7 +249,8 @@ SELECT task_name, state, consecutive_failures,
    the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
    `evm_node_history_unavailable`, `evm_node_slower_than_run`,
    `bitcoin_node_response_too_large`, `solana_node_history_unavailable`,
-   `solana_node_response_too_large`, `tron_node_response_too_large` or
+   `solana_node_response_too_large`, `solana_node_answer_malformed`,
+   `tron_node_response_too_large` or
    `xrpl_node_response_too_large` is a node that cannot serve the next block
    (**ScannerBehindHead**). Fix or replace the node; the stream resumes at the
    block it stopped on. On Bitcoin, Solana, Tron and XRPL a block's read may
@@ -344,6 +345,12 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    Point `BITCOIN_NODE_URL`, `SOLANA_NODE_URL`, `TRON_NODE_ADDRESS` or
    `XRPL_NODE_URL` at another node and recreate the `api` as above; if a
    healthy node answers the same, report it.
+   `'solana_node_answer_malformed'`: the node answered getBlock with an error
+   or a second result after the block, which JSON-RPC forbids, so a proxy or
+   pool in front of the node is broken. The block's transactions are never
+   counted twice: the read ends there and the same block is read again at the
+   next cycle. Point `SOLANA_NODE_URL` at another node and recreate the `api` as
+   above.
 2. Throughput: the chain makes blocks faster than the stream reads them within
    its node's request budget (`*_RPS`, and on EVM `*_SCANNER_PREFETCH_DEPTH`).
    Raise it within the provider's limit and recreate the `api` as above;
@@ -517,11 +524,15 @@ amounts disagree (a sender that is not ours, or a fee past its hold that no
 wallet of ours paid), which is a defect to fix, not to wait out. A fee past its
 hold is not refused on its own, on any chain: the payout or leg settles at the
 fee the chain charged, beside a `fee_hold_overrun` treasury incident at the
-wallet that paid. A Solana token payout's account rent below its hold is not
-refused either: it posts what the transaction paid, none where the destination's
-token account was already open (the hold released as `rent_not_charged`), and
-part where someone had sent SOL to the account's address first (the hold
-consumed as `rent_partially_charged`, the rest of it released). Once the fix is
+wallet that paid. A Solana token payout that may open the destination's token
+account holds the whole rent-exempt minimum, since the recipient can empty a
+funded address again first, and its rent is not refused either: it posts what
+the transaction paid, none where the account was already open (the hold
+released as `rent_not_charged`), part where SOL sent to the account's address
+covered the rest (the hold consumed as `rent_partially_charged`, the rest of it
+released), and more than the hold where the cluster's rent rose after signing,
+or a node under-reported it (beside a `rent_hold_overrun` treasury incident at
+the treasury). Once the fix is
 deployed, the next retry settles the item; nothing is released by hand. A payout refused five times in a row is no
 longer retried: it is set aside (**LaneItemSetAside**), this alert clears, and after
 the fix you press **Retry** for it; a ruling below returns it by itself.
@@ -822,7 +833,14 @@ Withdrawals are accepted but not claimed. Customer-visible.
    funds nothing, and is not in "Ready to pay out", until it is 100 blocks
    deep at the scanner's tip: the node refuses to spend it sooner. A payout
    only it would fund waits as `treasury_funds_insufficient` and spends no
-   attempt.
+   attempt. A Solana token payout that waits as `treasury_funds_insufficient`
+   while the treasury holds the token in a second account
+   (`spl-token accounts <mint> --owner <treasury address> -v` marks it `Aux`):
+   payouts spend the treasury's associated token account only, but anyone can
+   open another token account the treasury owns and pay into it, and the
+   scanner credits that to the treasury. Move it into the associated account
+   as **DepositsNotSwept** item 13 does, with the treasury's keypair as
+   `--owner`; nothing is credited or debited.
 3. Are they exhausted rather than queued? A withdrawal that spent every attempt
    is closed by the chain-neutral exhaustion lane; if that lane is down,
    nothing owns those rows. A Tron payout whose worker died mid-send is signed
@@ -1762,9 +1780,13 @@ gateway: a transfer of your own, a nonce gap fill's fee (see
 **PayoutNotOnChain**), or someone else holding the key. On Tron
 nothing else signals it. **TreasuryIncidentsUnacknowledged** is a ticket for
 every other kind but `failed_payout_landed` (which has its own page): a fee
-the chain charged past its hold (`fee_hold_overrun`), or a token that delivered
-less than the treasury paid (`transfer_shortfall`). Those payouts and sweep
-legs already settled at what the chain shows.
+the chain charged past its hold (`fee_hold_overrun`), a Solana token account's
+rent past its hold, after the cluster's rent rose between signing and landing
+or a node under-reported it (`rent_hold_overrun`: compare the node's
+`getMinimumBalanceForRentExemption` for 165 bytes with another node's, and
+replace a node that answers less), or a token that delivered less than the treasury paid
+(`transfer_shortfall`). Those payouts and sweep legs already settled at what
+the chain shows.
 
 ```sql
 SELECT incident.kind, network.name, network.network, landed.tx_hash, incident.amount, incident.detected_at
@@ -2158,6 +2180,29 @@ Causes, cheapest first:
    treasury until a SOL sweep or SOL you send refills it. An asset whose
    sweeps wait sits out each pass of the reserve task, which goes on to the
    network's other sweeps, and is asked again on the next pass.
+13. On Solana, the log says once, at WARN, "a Solana deposit wallet holds part
+   of its balance outside its associated token account: its sweeps move what
+   that account holds, and the rest stays credited at the wallet until it is
+   moved there" with the `network_id`, `wallet`, `mint`, `outside_atomic`,
+   `cause` and `next_step`. Anyone can open another token account the wallet
+   owns and pay a token into it, for about 0.002 SOL of rent, and the scanner
+   credits the wallet for every token account it owns, while a sweep moves its
+   associated account only. Each sweep moves what that account holds once the
+   wallet's accounts together hold what the ledger counts there; the rest stays
+   at the wallet, counted by the ledger and held on chain, so the deposit
+   reconciliation agrees and nothing pages. Payouts
+   cannot spend it until it reaches the treasury. To bring it in, move it into
+   the wallet's associated account with the wallet's key (the mnemonic at its
+   `derivation_path`), paying the fee from a keypair of your own so the wallet
+   spends no SOL:
+   `spl-token transfer --from <account> --owner <wallet keypair> --fee-payer <your keypair> <mint> <amount> <wallet address>`,
+   where `spl-token accounts <mint> --owner <wallet address> -v` lists the
+   accounts with their addresses (the others marked `Aux`); add
+   `--fund-recipient` if the wallet has no associated account yet, so your
+   keypair pays its rent. The wallet's balance does not change, so nothing is credited or
+   debited; its next sweep, within the hour, takes it with the rest, and the
+   log says "all in its associated token account again" at INFO. Left where it
+   is, it stays credited at the wallet and in custody.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet, and the chain does not fail it, or finds it below its policy.

@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"fiatless/internal/solanaoutbound"
+	"fiatless/internal/treasuryreaders"
 
 	"github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
@@ -29,6 +30,8 @@ type SolanaSweepRPC interface {
 	NetworkReference(ctx context.Context) (string, error)
 	LamportBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
 	SPLBalanceAtHead(ctx context.Context, owner, mint string) (*big.Int, error)
+	// Every token account owner holds of mint, as ingestion credits it; the sweep moves the associated one only.
+	SPLBalanceHeld(ctx context.Context, owner, mint string) (*big.Int, error)
 	TokenAccountRentLamports(ctx context.Context, owner, mint string) (int64, error)
 	// The fee payer's lamports and its rent-exempt minimum.
 	Treasury(ctx context.Context, address string) (solanaoutbound.TreasuryBalance, error)
@@ -138,6 +141,21 @@ func (node *SolanaSweepNode) SPLBalanceAtHead(
 		)
 	}
 	return amount, nil
+}
+
+// The custody readers' sum, at finalized: every account the node lists for owner and mint, frozen ones too.
+func (node *SolanaSweepNode) SPLBalanceHeld(
+	ctx context.Context, owner, mint string,
+) (*big.Int, error) {
+	ownerKey, err := solanaSweepPublicKey(owner)
+	if err != nil {
+		return nil, err
+	}
+	_, held, err := treasuryreaders.SolanaBalance(ctx, node.client, ownerKey, mint)
+	if err != nil {
+		return nil, &SolanaSweepRPCError{cause: err}
+	}
+	return held, nil
 }
 
 func (node *SolanaSweepNode) TokenAccountRentLamports(
