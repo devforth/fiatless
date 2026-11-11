@@ -27,7 +27,7 @@ func coinReads(t *testing.T, tx *gorm.DB) int64 {
 }
 
 // Attacker-sized: 20,000 dust coins at the treasury, on statistics of a young network. The gate, the treasury page and
-// a payout's selection read the treasury's coins largest first by address (idx_bitcoin_utxos_address, migration 125),
+// a payout's selection read the treasury's coins largest first by address (idx_bitcoin_utxos_address, migration 126),
 // as many as each takes: by network or by address alone, each read every coin and sorted them (25.9 s for 500 held
 // payouts past 1,000,000).
 func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {

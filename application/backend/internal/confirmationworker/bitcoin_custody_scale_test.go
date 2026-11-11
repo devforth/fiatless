@@ -104,7 +104,7 @@ func TestABitcoinCustodyTaskReadsEachTreasuryEffectsEventOnce(t *testing.T) {
 }
 
 // 4,000 events on a network, on statistics from before them: each new effect's foreign key looks its event up by
-// (id, network), and migration 125's position index is partial so that lookup never takes it. Whole, it took it on young
+// (id, network), and migration 126's position index is partial so that lookup never takes it. Whole, it took it on young
 // statistics and read the network's every event per effect: an ingestion quadratic in the network's history.
 func TestAnEffectsForeignKeyReadsItsEventByKey(t *testing.T) {
 	const events, effects = 4_000, 1_000
