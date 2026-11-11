@@ -157,7 +157,9 @@ func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixt
 		t.Fatalf("load the confirmation policy: %v", err)
 	}
 	blockID, txID, eventID := uuid.New(), uuid.New(), uuid.New()
-	blockHash, txHash := "0x"+strings.Repeat(blockID.String()[:2], 32), "0x"+strings.Repeat(txID.String()[:2], 32)
+	// Every hex digit of the ids: two digits each gave 256 hashes, and a test's five seeds collided about once in 40.
+	hex := func(id uuid.UUID) string { return "0x" + strings.Repeat(strings.ReplaceAll(id.String(), "-", ""), 2) }
+	blockHash, txHash := hex(blockID), hex(txID)
 	position := time.Now().UnixNano() % 1_000_000_000
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality,
