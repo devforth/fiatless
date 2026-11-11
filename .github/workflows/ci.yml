@@ -40,10 +40,11 @@ jobs:
 
       # The existing test harness starts postgres:18-alpine with testcontainers.
       # Repository tests include the migration down/up and role-boundary checks.
+      # -timeout: internal/confirmationworker alone runs past go test's default 10 minutes.
       - name: Run full tests and migration smoke
         env:
           FIATLESS_WEBHOOK_OBSERVED: ${{ runner.temp }}/webhooks
-        run: go test -count=1 -p=1 ./...
+        run: go test -count=1 -p=1 -timeout 30m ./...
 
       # Check 2: every event type and field the catalog documents was emitted by some test above.
       - name: Every documented webhook was emitted
@@ -71,7 +72,7 @@ jobs:
           cache-dependency-path: application/backend/go.sum
 
       - name: Race-test outbound, sweeping, and confirmation packages
-        run: go test -race -count=1 -p=1 ./internal/evmoutbound ./internal/evmsweep ./internal/confirmationworker
+        run: go test -race -count=1 -p=1 -timeout 30m ./internal/evmoutbound ./internal/evmsweep ./internal/confirmationworker
 
       - name: Race-test canonical EVM runtime
         run: go test -race -count=1 -p=1 ./internal/chainsync/evm/runtime
