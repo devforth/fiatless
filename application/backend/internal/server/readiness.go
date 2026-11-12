@@ -127,7 +127,7 @@ var scannerBehindHeadWaits = []string{
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
 var nodeWaitReasons = append([]string{
 	chainevm.NodeStateUnavailable, chainevm.NodeNoTraceMethod, chainevm.NodeTraceRefused, chainevm.NodeSlowerThanRun,
-	chainevm.NodeHistoryUnavailable,
+	chainevm.NodeHistoryUnavailable, chainevm.NodeTraceFailed,
 }, scannerBehindHeadWaits...)
 
 func newReadinessProbe(a *app.App) readinessCheck {

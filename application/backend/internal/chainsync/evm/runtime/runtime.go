@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -509,7 +510,7 @@ func (b *Bundle) EnqueueExistingWallets(
 
 // Named on the checkpoint, where readiness reads node waits, unless a step committed during the run (an elapsed time,
 // so no clock is compared); the next committed step clears it.
-func (b *Bundle) nameSlowerThanRun(ctx context.Context, blockchainID uuid.UUID, run time.Duration) error {
+func (b *Bundle) nameCutRun(ctx context.Context, blockchainID uuid.UUID, run time.Duration, reason string) error {
 	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.schedule.ScannerCleanupTimeout)
 	defer cancel()
 	if err := b.db.WithContext(write).Exec(`
@@ -517,11 +518,33 @@ func (b *Bundle) nameSlowerThanRun(ctx context.Context, blockchainID uuid.UUID, 
 		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND last_error IS DISTINCT FROM ?
 		   AND (last_successful_scan_at IS NULL OR
 		        last_successful_scan_at < CURRENT_TIMESTAMP - ? * INTERVAL '1 microsecond')`,
-		chainevm.NodeSlowerThanRun, blockchainID, chainevm.Stream, chainevm.NodeSlowerThanRun,
-		run.Microseconds()).Error; err != nil {
+		reason, blockchainID, chainevm.Stream, reason, run.Microseconds()).Error; err != nil {
 		return fmt.Errorf("name the slow node on the checkpoint: %w", err)
 	}
 	return nil
+}
+
+// The pass fiatless evm-untraceable-pass left on the block the scanner holds, for the block after it; nil without.
+func untraceablePass(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (*chainevm.UntraceablePass, error) {
+	var stored struct {
+		Pass *string `gorm:"column:pass"`
+	}
+	if err := db.WithContext(ctx).Raw(`
+		SELECT (block.metadata->?)::text AS pass
+		  FROM chain_sync_checkpoints AS checkpoint
+		  JOIN chain_blocks AS block ON block.id = checkpoint.last_block_id
+		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ?`,
+		chainevm.UntraceablePassKey, blockchainID, chainevm.Stream).Scan(&stored).Error; err != nil {
+		return nil, fmt.Errorf("read the untraceable pass on the scanner's last block: %w", err)
+	}
+	if stored.Pass == nil {
+		return nil, nil
+	}
+	var pass chainevm.UntraceablePass
+	if err := json.Unmarshal([]byte(*stored.Pass), &pass); err != nil {
+		return nil, fmt.Errorf("decode the untraceable pass on the scanner's last block: %w", err)
+	}
+	return &pass, nil
 }
 
 func (b *Bundle) Tasks() []tasks.Task {
@@ -540,6 +563,11 @@ func (b *Bundle) Tasks() []tasks.Task {
 			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
 				started := time.Now()
+				pass, err := untraceablePass(ctx, b.db, network.id)
+				if err != nil {
+					return err
+				}
+				network.source.PassUntraceable(pass)
 				result, err := scan.DrainWithin(ctx, network.scanner, b.schedule.LiveDrainMaxSteps, liveCycle)
 				behind.Store(err == nil && result.StoppedShort())
 				if errors.Is(err, scan.ErrWriteInterrupted) {
@@ -547,6 +575,14 @@ func (b *Bundle) Tasks() []tasks.Task {
 						"section 5A, \"A block slower to write than to read\"): %w", network.chainID, err)
 				}
 				// The run's own deadline, not a shutdown: only then was the node too slow for it.
+				var failure *scan.ReadFailure
+				if errors.Is(err, scan.ErrStepInterrupted) && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+					errors.As(err, &failure) && failure.Reason == chainevm.NodeTraceFailed {
+					return errors.Join(fmt.Errorf("the trace of the next block on network eip155:%d did not finish "+
+						"inside the live scanner's %s run (see docs/runbooks/canonical-evm-runtime-provisioning.md, "+
+						"\"A block its node cannot trace\"): %w", network.chainID, b.schedule.ScannerDrainTimeout, err),
+						b.nameCutRun(ctx, network.id, time.Since(started), chainevm.NodeTraceFailed))
+				}
 				if errors.Is(err, scan.ErrStepInterrupted) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					pace := ""
 					if network.callBound > 0 {
@@ -556,7 +592,7 @@ func (b *Bundle) Tasks() []tasks.Task {
 						"eip155:%d: its node must answer a block, its receipts and its trace together well inside "+
 						"that%s (see docs/runbooks/canonical-evm-runtime-provisioning.md section 5A): %w",
 						b.schedule.ScannerDrainTimeout, network.chainID, pace, err),
-						b.nameSlowerThanRun(ctx, network.id, time.Since(started)))
+						b.nameCutRun(ctx, network.id, time.Since(started), chainevm.NodeSlowerThanRun))
 				}
 				return err
 			},

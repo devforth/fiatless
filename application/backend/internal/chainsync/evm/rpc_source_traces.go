@@ -103,6 +103,8 @@ const (
 	NodeTraceRefused = "evm_node_trace_refused"
 	// Past the node's receipt retention: no receipts for a block with transactions, or geth's pruned history.
 	NodeHistoryUnavailable = "evm_node_history_unavailable"
+	// Block and receipts read, the trace failed: a tracer timeout, a dropped connection, a run cut while it answered.
+	NodeTraceFailed = "evm_node_trace_failed"
 )
 
 // The live scanner's run ended before its first block did; the runtime names it, and a committed step clears it.
@@ -133,6 +135,9 @@ func missingState(err error) bool {
 }
 
 func namedTraceError(err error) error {
+	if err == nil {
+		return nil
+	}
 	if missingState(err) {
 		return &scan.ReadFailure{Reason: NodeStateUnavailable, Err: err}
 	}
@@ -140,7 +145,7 @@ func namedTraceError(err error) error {
 	if answerOf(err, "") != answerFailed {
 		return &scan.ReadFailure{Reason: NodeTraceRefused, Err: err}
 	}
-	return err
+	return &scan.ReadFailure{Reason: NodeTraceFailed, Err: err}
 }
 
 // Once a trace method answered, its later failures are errors, or crediting depends on latency.
@@ -152,6 +157,10 @@ func (s *RPCSource) blockInternalTransfers(
 	// No transactions, no internal transfers; some nodes hang tracing such a block.
 	if len(block.transactions) == 0 {
 		return nil, mode, nil
+	}
+	// Never traced again once passed: the transaction that wedged it may kill the node.
+	if transfers, passed, ok, err := s.passedTransfers(block, receipts); ok {
+		return transfers, passed, err
 	}
 	raw, ok := s.rpc.(RawRPC)
 	if !ok {
@@ -484,6 +493,13 @@ func callFrameTransfers(stream *httpclient.JSONStream, frames *traceCounter, pat
 // Undone if it or an ancestor (traceAddress prefix) errored; block rewards carry no transaction. The list has no
 // count, so each transaction needs exactly one root trace: [] or a partial list must not read as no transfers.
 func parityTransfers(stream *httpclient.JSONStream, block blockRead, receipts []*types.Receipt) ([][]InternalTransfer, error) {
+	return parityTraces(stream, block, receipts, -1)
+}
+
+// only >= 0 reads trace_transaction's answer for that transaction of the block alone.
+func parityTraces(
+	stream *httpclient.JSONStream, block blockRead, receipts []*types.Receipt, only int,
+) ([][]InternalTransfer, error) {
 	positions := make(map[common.Hash]int, len(block.transactions))
 	for index, transaction := range block.transactions {
 		positions[transaction.Hash] = index
@@ -512,7 +528,7 @@ func parityTransfers(stream *httpclient.JSONStream, block blockRead, receipts []
 		}
 		hash := *trace.TransactionHash
 		index, known := positions[hash]
-		if !known {
+		if !known || (only >= 0 && index != only) {
 			return fmt.Errorf("trace %d is for transaction %s, which is not in the block", i, hash.Hex())
 		}
 		if trace.TransactionPosition != nil && *trace.TransactionPosition != uint64(index) {
@@ -538,7 +554,7 @@ func parityTransfers(stream *httpclient.JSONStream, block blockRead, receipts []
 		return nil, err
 	}
 	for index, count := range roots {
-		if count != 1 {
+		if count != 1 && (only < 0 || index == only) {
 			return nil, fmt.Errorf("node returned %d root traces for transaction %s", count, block.transactions[index].Hash.Hex())
 		}
 	}

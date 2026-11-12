@@ -215,6 +215,11 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			return Run(ctx, db, nil, io.Discard, []string{"reanchor", "-chain", id.String(), "-anchor", "1",
 				"-archive", "https://archive.invalid", "-operator", operator, "-reason", reason})
 		},
+		"evm-untraceable-pass": func(operator, reason string) error {
+			return Run(ctx, db, nil, io.Discard, []string{"evm-untraceable-pass", "-chain", id.String(),
+				"-tx", "0x" + strings.Repeat("ab", 32), "-archive", "https://archive.invalid", "-operator", operator,
+				"-reason", reason})
+		},
 	}
 	refused := func(err error) bool { return err != nil && strings.Contains(err.Error(), "printable characters") }
 	for door, call := range doors {

@@ -264,6 +264,14 @@ it to another block stops the scanner for a new proof. Within a scan interval
 transaction can be passed; any other refusal of a Solana block is a different
 finding. Remove the entry once a release reads the transaction.
 
+## An EVM block no node can trace
+
+An EVM scanner whose checkpoint `last_error` reads `evm_node_trace_failed` got
+the block and its receipts, but no node finishes its trace. It does not halt
+either. Its door, `fiatless evm-untraceable-pass`, is in
+[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
+"A block its node cannot trace".
+
 ## What is deliberately not offered
 
 There is no API route and no admin-console button for this. Clearing a halt is

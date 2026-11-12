@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fiatless/internal/applog"
@@ -93,6 +94,8 @@ type RPCSource struct {
 	capabilityMu             sync.Mutex
 	blockReceiptsUnsupported bool
 	traceMode                traceMode
+
+	untraceable atomic.Pointer[UntraceablePass]
 }
 
 func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
@@ -297,7 +300,13 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d traces: %w", position, err)
 	}
+	return s.envelope(position, block, receipts, rollup, transfers, traced)
+}
 
+func (s *RPCSource) envelope(
+	position uint64, block blockRead, receipts []*types.Receipt, rollup []rollupReceiptFields,
+	transfers [][]InternalTransfer, traced traceMode,
+) (scan.BlockEnvelope[Observation], error) {
 	envelope := scan.BlockEnvelope[Observation]{
 		Position:     position,
 		Hash:         canonicalHash(block.hash),

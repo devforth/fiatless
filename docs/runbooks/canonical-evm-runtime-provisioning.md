@@ -954,6 +954,9 @@ in 5A). If it
 lasts, confirm with both trace methods against `next_position`, then take
 steps 2 and 3 with a node that answers one.
 
+`evm_node_trace_failed` is a node that served the block and its receipts but
+not its trace: see "A block its node cannot trace" below.
+
 ### A gap no node you can reach serves: `fiatless reanchor`
 
 When no node you can point the network at serves the blocks the scanner waits
@@ -1000,6 +1003,85 @@ reads every block; nothing is skipped), when the proof would cost more than
 waiting for such a node, on a halted checkpoint (see
 [halted-chain-recovery.md](halted-chain-recovery.md)), or for a scanner that is
 only behind. If anything moved in the gap, the scanner must read it.
+
+### A block its node cannot trace
+
+`canonical-evm-live-<blockchain UUID>` fails every cycle and
+`chain_sync_checkpoints.last_error` is `evm_node_trace_failed`: the node served
+the scanner's next block and its receipts, then not its trace. Its tracer
+answered `execution timeout` or `tracing failed`, the answer named one
+transaction's trace as failed, the connection dropped, or the trace did not
+finish inside the live scanner's 8 s run (`task_health.last_error` then begins
+`the trace of the next block on network eip155:<id> did not finish inside the
+live scanner's 8s run`). `/readyz` lists the network under `money_lanes`.
+Nothing is skipped: the scanner asks again every cycle, deposits on the network
+wait, and so do its payouts and sweeps.
+
+The call tracer copies each call's input, which costs no gas: a transaction
+that expands its memory once and then calls in a loop passing it makes a trace
+of gigabytes that no node finishes (about 0.0017 ETH at the 2^24-gas limit for
+one no node can trace, 0.0001 ETH for one past the 8 s run), and a node that
+keeps trying may run out of memory each time.
+
+1. Time the trace of `next_position` on the configured node and on another
+   node, allowing it minutes:
+
+   ```bash
+   curl -s -o /dev/null --max-time 300 -w '%{time_total} s, %{size_download} bytes\n' \
+     -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"debug_traceBlockByNumber","params":["<next_position in hex>",{"tracer":"callTracer"}]}' \
+     https://<node>
+   ```
+
+   A node that answers in well under a second with a few MB is a node to point
+   the network at, as in "A scanner waiting on its node". When every node fails
+   or answers hundreds of MB, a transaction of the block cannot be traced.
+2. Find it: the transactions of the block by gas used (`eth_getBlockReceipts`),
+   then `debug_traceTransaction` with `callTracer` for the likeliest, with the
+   same timeout. The one that fails, drops the connection or answers hundreds of
+   MB is it. Ask a node you can afford to restart.
+3. Pass it, on Ethereum or BSC, inside the deployment as `clear-halt` is run:
+
+   ```bash
+   fiatless evm-untraceable-pass -chain <blockchain UUID> -tx <hash>[,<hash>] \
+     -archive https://<archive node> -operator <you> -reason "<what you found>"
+   ```
+
+   It traces each other transaction of the block alone on the configured node
+   (`debug_traceTransaction` with `callTracer`, or `trace_transaction` on a
+   network read with `trace_block`) and refuses, naming it, unless each
+   answers within a minute; then it traces each one named in `-tx` and refuses
+   unless its trace fails inside the 8 s run. A refusal of the first kind on a
+   node that is up names another transaction to add to `-tx`. Leave `-tx` out
+   when every transaction traces alone and only the block's whole trace does
+   not finish: the pass then carries them all. The scanner asks for the
+   block's trace every cycle until the pass exists, so a node it keeps running
+   out of memory is not up long enough for the door: run the door against
+   another node of the same client in a one-off container
+   (`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps -e BSC_NODE_URL=https://<other node> api evm-untraceable-pass ...`,
+   or `ETHEREUM_NODE_URL`), or stop the `api` while it runs and start it
+   after.
+
+   The archive endpoint (another host than the configured node; https on
+   mainnet) replays each untraced transaction with `debug_traceTransaction` and
+   `prestateTracer` in diff mode, and the door names every tracked address
+   whose balance it moved beyond the transaction's own value and fee. The
+   scanner cannot credit such a payment, which only a call no node traces made.
+   The door refuses, naming each address and amount, until you give their sum
+   back with `-uncredited <wei>`. Then the deposit reconciliation raises a
+   deposit wallet's share as **DepositGapsOpen** in
+   [lane-backlog-alerts.md](lane-backlog-alerts.md), credited from the
+   console; the treasury's or the main wallet's is counted with **Count** on
+   Home.
+
+On success one transaction stores the pass on the scanner's last block
+(`chain_blocks.metadata.untraceable_pass`) and records `audit_events` action
+`chain_sync_checkpoint.pass_untraceable` with the transactions passed, what
+their own traces answered and what was left uncredited. At its next cycle the
+scanner reads the block from the pass without tracing it, credits what every
+other transaction moved, and goes on; payouts and sweeps resume once it has.
+A refusal writes nothing, and neither does a scanner that moved, halted, or a
+tracked address added while the door ran (run it again). A reorg that replaces
+the block leaves the pass unused: the scanner then reads the new block.
 
 ### A scanner stopped on a transaction's chain ID
 

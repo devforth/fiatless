@@ -163,7 +163,7 @@ func Reanchor(ctx context.Context, db *gorm.DB, open ReanchorNodeOpener, request
 	}
 	result.ArchiveHost = archiveHost
 
-	checkpoint, err := wedgedCheckpoint(ctx, db, request.BlockchainID)
+	checkpoint, err := wedgedCheckpoint(ctx, db, request.BlockchainID, retentionReasons)
 	if err != nil {
 		return result, err
 	}
@@ -251,7 +251,7 @@ func Reanchor(ctx context.Context, db *gorm.DB, open ReanchorNodeOpener, request
 	return result, nil
 }
 
-func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (reanchorCheckpoint, error) {
+func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, reasons []string) (reanchorCheckpoint, error) {
 	var checkpoint reanchorCheckpoint
 	found := db.WithContext(ctx).Raw(`
 		SELECT checkpoint.id, checkpoint.next_position, checkpoint.last_block_id, checkpoint.last_block_hash,
@@ -265,17 +265,17 @@ func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) 
 		return checkpoint, fmt.Errorf("load the scanner checkpoint: %w", found.Error)
 	}
 	if found.RowsAffected != 1 {
-		return checkpoint, fmt.Errorf("%w: network %s has no %s checkpoint; the door re-anchors an EVM network's "+
+		return checkpoint, fmt.Errorf("%w: network %s has no %s checkpoint; the door acts on an EVM network's "+
 			"live scanner; nothing was written", ErrNotWedged, blockchainID, chainevm.Stream)
 	}
 	if checkpoint.HaltedAt != nil {
 		return checkpoint, fmt.Errorf("%w: checkpoint %s is halted (%s); follow halted-chain-recovery and "+
 			"clear-halt instead; nothing was written", ErrNotWedged, checkpoint.ID, derefString(checkpoint.HaltReason))
 	}
-	if checkpoint.LastError == nil || !slices.Contains(retentionReasons, *checkpoint.LastError) {
+	if checkpoint.LastError == nil || !slices.Contains(reasons, *checkpoint.LastError) {
 		return checkpoint, fmt.Errorf("%w: checkpoint %s last recorded %q, not %s; a scanner that is only behind, "+
 			"or fails on anything else, keeps every block it has not read: fix its node instead; nothing was written",
-			ErrNotWedged, checkpoint.ID, derefString(checkpoint.LastError), strings.Join(retentionReasons, " or "))
+			ErrNotWedged, checkpoint.ID, derefString(checkpoint.LastError), strings.Join(reasons, " or "))
 	}
 	if checkpoint.LastBlockID == nil || checkpoint.LastBlockHash == nil || checkpoint.NextPosition < 1 {
 		return checkpoint, fmt.Errorf("%w: checkpoint %s holds no block; nothing was written", ErrNotWedged,

@@ -250,6 +250,7 @@ SELECT task_name, state, consecutive_failures,
    `evm_node_slower_than_run` is a node too slow to read the next block inside
    the run. A checkpoint `last_error` of `evm_node_state_unavailable`,
    `evm_node_history_unavailable`, `evm_node_slower_than_run`,
+   `evm_node_trace_failed`,
    `bitcoin_node_response_too_large`, `solana_node_history_unavailable`,
    `solana_node_response_too_large`, `solana_node_answer_malformed`,
    `tron_node_response_too_large` or
@@ -316,10 +317,13 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
 1. `last_error = 'evm_node_state_unavailable'` or
    `'evm_node_history_unavailable'`: the node no longer holds the state the
    next block's trace needs, or its receipts; `'evm_node_slower_than_run'`: it
-   cannot read the next block inside the live scanner's 8 s run. The scanner
-   waits on that block and never skips it; see "A scanner waiting on its node"
-   in [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
-   and its `fiatless reanchor` section when no reachable node serves the gap.
+   cannot read the next block inside the live scanner's 8 s run;
+   `'evm_node_trace_failed'`: it served the next block and its receipts, not
+   its trace. The scanner waits on that block and never skips it; see "A
+   scanner waiting on its node" in
+   [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
+   its `fiatless reanchor` section when no reachable node serves the gap, and
+   "A block its node cannot trace" when no node traces the block.
    On Solana, `'solana_node_history_unavailable'`: the node, or one backend
    behind a pooled URL, does not hold the next slot. A slot counts as empty only
    when the next block the node lists names a parent below it; a node pruned past

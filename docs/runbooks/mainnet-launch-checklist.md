@@ -103,7 +103,11 @@ token.
   inside the live scanner's 8s run` and asks for each call well under
   700ms, `/readyz` names BSC under `money_lanes` as
   `evm_node_slower_than_run` with that budget and latency, and its `tasks`
-  check goes degraded until the node answers faster.
+  check goes degraded until the node answers faster. When the call still
+  running at the cut is the trace, the wait is named `evm_node_trace_failed`
+  instead: time the trace of another block with transactions, as above, to tell
+  a slow node from a block no node traces ("A block its node cannot trace" in
+  the provisioning runbook).
 - **TLS.** On mainnet `BSC_NODE_URL` is `https://`: plain `http://` is accepted
   only to `localhost` or a literal loopback or private IP address, so not to a
   host name such as a compose service name, and anything else leaves BSC out,

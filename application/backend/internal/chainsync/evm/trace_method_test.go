@@ -196,7 +196,7 @@ func TestAPinnedTraceMethodNeverMovesForAFailureOrWithoutAPolicy(t *testing.T) {
 		err    error
 		reason string
 	}{
-		"a timeout, confirmed":             {RPCSourceConfig{RequireSafeTag: true}, errors.New("execution timeout"), ""},
+		"a timeout, confirmed":             {RPCSourceConfig{RequireSafeTag: true}, errors.New("execution timeout"), NodeTraceFailed},
 		"pruned state, confirmed":          {RPCSourceConfig{RequireSafeTag: true}, prunedStateAnswers[0], NodeStateUnavailable},
 		"missing, with no policy to count": {RPCSourceConfig{}, methodMissing("debug_traceBlockByNumber"), NodeTraceRefused},
 	}
