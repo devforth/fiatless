@@ -111,11 +111,35 @@ func (s *Store) Recover(
 		if candidate.LandedHash != "" {
 			return adoptLandedTransaction(tx, candidate)
 		}
+		stranded, err := stillStranded(tx, candidate.WithdrawalID)
+		if err != nil {
+			return err
+		}
+		if !stranded {
+			// Signed while the lock ran: its window or its landing decides it later.
+			return ErrNothingToRecover
+		}
 		if candidate.Exhausted {
 			return outbound.FailExhausted(tx, candidate.WithdrawalID, candidate.Fence, owner)
 		}
 		return requeueStranded(tx, candidate, owner, retryDelay)
 	})
+}
+
+// Judged again after the lock: its snapshot misses a signing that committed while it ran, which never updates the row.
+func stillStranded(tx *gorm.DB, withdrawalID uuid.UUID) (bool, error) {
+	var stranded bool
+	if err := tx.Raw(`
+		SELECT NOT EXISTS (
+		           SELECT 1 FROM xrpl_transaction_intents AS intent
+		            WHERE intent.withdrawal_id = withdrawal.id
+		              AND intent.blockchain_id = withdrawal.blockchain_id)
+		    OR xrpl_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
+		  FROM withdrawals AS withdrawal
+		 WHERE withdrawal.id = ?`, withdrawalID).Row().Scan(&stranded); err != nil {
+		return false, fmt.Errorf("re-read the stranded XRPL withdrawal: %w", err)
+	}
+	return stranded, nil
 }
 
 // attempt_count is untouched: adopting evidence is not a delivery attempt.

@@ -420,8 +420,9 @@ func TestAPayoutToACustomerAddressIsAnnouncedOnceItsLaneAdoptsIt(t *testing.T) {
 	}
 }
 
-// A lane that fails a payout it never linked although its bytes landed, as the schema lets it, ends the hold: the late
-// pass names the landing as failed_payout_landed and announces the customer address's credit, as getTransaction does.
+// A lane that fails a payout it never linked although its bytes landed, as an older release's schema let it, ends the
+// hold: the late pass names the landing as failed_payout_landed and announces the customer address's credit, as
+// getTransaction does.
 func TestAPayoutFailedUnlinkedAfterItLandedIsNamedAndItsCreditAnnounced(t *testing.T) {
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	payouts := f.payoutWorker(t)
@@ -437,8 +438,20 @@ func TestAPayoutFailedUnlinkedAfterItLandedIsNamedAndItsCreditAnnounced(t *testi
 		t.Fatalf("premise: transaction.confirmed %+v while the payout's lane has not adopted it", events)
 	}
 	fence := f.scalar(t, `SELECT lease_fencing_token FROM withdrawals WHERE id = ? AND status = 'signing'`, payout.ID)
+	// The lifecycle guard now keeps an EVM payout with a live nonce signing; the older release's move, past it.
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		return outbound.FailExhausted(tx, payout.ID, fence, "drain-test")
+		if err := tx.Exec(`ALTER TABLE withdrawals DISABLE TRIGGER withdrawals_identity_lifecycle_guard`).
+			Error; err != nil {
+			return err
+		}
+		if err := outbound.FailExhausted(tx, payout.ID, fence, "drain-test"); err != nil {
+			return err
+		}
+		// Fires the queued outbox write: ALTER TABLE refuses a table with pending trigger events.
+		if err := tx.Exec(`SET CONSTRAINTS ALL IMMEDIATE`).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`ALTER TABLE withdrawals ENABLE TRIGGER withdrawals_identity_lifecycle_guard`).Error
 	}); err != nil {
 		t.Fatalf("fail the payout: %v", err)
 	}

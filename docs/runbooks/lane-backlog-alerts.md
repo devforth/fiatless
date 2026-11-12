@@ -863,7 +863,54 @@ Withdrawals are accepted but not claimed. Customer-visible.
 4. On EVM, is the treasury's address lane held (`active_evm_address_lanes`)?
    Payouts are serial per network. A consolidation holds the treasury only
    while it spends from it: a two-leg ERC-20 plan gives it back once its gas
-   top-up settles.
+   top-up settles. A payout an earlier release's unsigned-claim recovery
+   moved out of `signing` while its preparation was committing holds the
+   treasury's nonce for good, so every payout on the network waits: it reads
+   `queued` (`last_error` `unsigned_claim_lease_expired`) or `failed`
+   (`withdrawal_attempts_exhausted`), and no lane or door takes it. This
+   release refuses that move. List such payouts:
+
+   ```sql
+   -- EVM payouts out of signing that still hold a live nonce
+   SELECT payout.id, payout.status, payout.failure_code, allocation.nonce
+     FROM withdrawals AS payout
+     JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = payout.id
+    WHERE payout.status IN ('queued', 'failed')
+      AND public.evm_payout_holds_a_live_nonce(payout.id);
+   ```
+
+   Nothing was sent: its worker lost the lease before it could send. Put the
+   claim back as the schema owner (the role migrations run as), one payout at
+   a time, and within a cycle the payout lane opens its reconciliation case
+   and sends the bytes it signed (see **OutboundReconciliationNotResolving**
+   if it stays there). A `queued` one is still the merchant's payout: they
+   were sent `withdrawal.retry_scheduled`. A `failed` one was announced as
+   `withdrawal.attempts_exhausted` but kept its holds, and putting it back
+   pays it: ask the merchant first, since one they already paid another way
+   would be paid twice.
+
+   ```sql
+   -- Put back the claim the earlier release took from the payout
+   BEGIN;
+   ALTER TABLE public.withdrawals DISABLE TRIGGER withdrawals_identity_lifecycle_guard;
+   ALTER TABLE public.withdrawals DISABLE TRIGGER withdrawals_lease_fence_guard;
+   UPDATE public.withdrawals AS payout
+      SET status = 'signing', next_attempt_at = NULL, completed_at = NULL,
+          failure_code = NULL, failure_message = NULL, failure_retryable = NULL,
+          lease_owner = attempt.worker_id, lease_acquired_at = payout.last_attempt_at,
+          lease_expires_at = clock_timestamp(), updated_at = clock_timestamp()
+     FROM public.outbound_broadcast_attempts AS attempt
+    WHERE payout.id = '<payout id>' AND payout.status IN ('queued', 'failed')
+      AND attempt.withdrawal_id = payout.id AND attempt.status = 'started'
+      AND attempt.withdrawal_fencing_token = payout.lease_fencing_token
+      AND public.evm_payout_holds_a_live_nonce(payout.id);
+   SET CONSTRAINTS ALL IMMEDIATE;
+   ALTER TABLE public.withdrawals ENABLE TRIGGER withdrawals_lease_fence_guard;
+   ALTER TABLE public.withdrawals ENABLE TRIGGER withdrawals_identity_lifecycle_guard;
+   COMMIT;
+   ```
+
+   The list is then empty for that payout.
 5. Is a node read after the claim failing? One that goes unanswered spends no
    attempt: the payout goes back to the queue, its attempt refunded, with
    `last_error` naming the read, and waits the outage out. Tron's head block

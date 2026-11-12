@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 128 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 129 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 129.
+# NEXT repair starts at version 130.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -139,6 +139,8 @@ eba8029fc206c8df73073b789b9f118ccd777f8d3e003a65d087a2d10f9acf3d  127_a_large_sw
 929ebca080d3a87b13467a552e2c2750d521dfe613d36e01383cf9b60f06aa0d  127_a_large_sweep_session_checks_one_item_and_a_cut_spends_no_attempt.up.sql
 8bf1607065e1037382c30722e594eb77a09f8ecdc4b228e339a6a82ad3c7ed0a  128_rent_past_its_hold_posts_beside_an_incident.down.sql
 038666e0a79980818260b5d622f9ceff861c4bd2cd85c0e0de7fd166561d6e03  128_rent_past_its_hold_posts_beside_an_incident.up.sql
+c09c19046470082fa474a393878bd41386cd24395a65b9c83d351b4b51994b6f  129_an_evm_payout_keeps_signing_while_its_nonce_is_live.down.sql
+8656d1e7b4ecbab0ea15df19e4387505ff745bfac8fde4b5037e3af0f39171a7  129_an_evm_payout_keeps_signing_while_its_nonce_is_live.up.sql
 574c6f337554a70991529ceff539c211babe7e00060f845e7bc5de09a3096bdb  10_runtime_reads_the_migration_version.down.sql
 f7c9cc470820d6bd00df9f9118fb66b9c20226be131b3ae79628deeb03f682d3  10_runtime_reads_the_migration_version.up.sql
 cc9bd86b6a2b83f08eefc8f2c833b3a739bf556533a75ba56f40108fb16e7e09  11_operator_console_reads_wallet_asset_balances.down.sql

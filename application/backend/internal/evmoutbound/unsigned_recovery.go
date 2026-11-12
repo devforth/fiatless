@@ -84,7 +84,9 @@ func (s *Store) recoverExpiredUnsignedClaim(
 			status = "failed"
 			reasonCode = unsignedClaimExhaustedCode
 		}
-		if err := transitionExpiredUnsignedClaim(tx, candidate, status, reasonCode); err != nil {
+		moved, err := transitionExpiredUnsignedClaim(tx, candidate, status, reasonCode)
+		if err != nil || !moved {
+			// Unmoved: evidence committed during the lock; the next pass leaves it to the prepared recovery or reports it.
 			return err
 		}
 		if status == "failed" {
@@ -149,20 +151,12 @@ func lockExpiredUnsignedClaim(
 		       SELECT 1 FROM outbound_reconciliation_cases AS reconciliation
 		        WHERE reconciliation.withdrawal_id = withdrawal.id
 		   )
-		 ORDER BY CASE WHEN
-		       NOT EXISTS (
-		           SELECT 1 FROM signed_transaction_intents AS intent
-		            WHERE intent.withdrawal_id = withdrawal.id
-		       ) AND NOT EXISTS (
-		           SELECT 1 FROM evm_nonce_allocations AS allocation
-		            WHERE allocation.withdrawal_id = withdrawal.id
-		       ) AND NOT EXISTS (
-		           SELECT 1 FROM outbound_broadcast_attempts AS attempt
-		            WHERE attempt.withdrawal_id = withdrawal.id
-		       ) AND NOT EXISTS (
-		           SELECT 1 FROM withdrawal_reservations AS reservation
-		            WHERE reservation.withdrawal_id = withdrawal.id
-		       ) THEN 0 ELSE 1 END,
+		   -- The prepared recovery's, which takes one network's a pass: no error while another waits its turn.
+		   AND NOT EXISTS (
+		       SELECT 1 FROM outbound_broadcast_attempts AS attempt
+		        WHERE attempt.withdrawal_id = withdrawal.id AND attempt.status = 'started'
+		   )
+		 ORDER BY CASE WHEN `+noUnsignedClaimEvidence+` THEN 0 ELSE 1 END,
 		       withdrawal.lease_expires_at,
 		       withdrawal.id
 		 FOR UPDATE OF withdrawal SKIP LOCKED
@@ -181,15 +175,31 @@ func lockExpiredUnsignedClaim(
 	return candidate, found, nil
 }
 
+// Nothing of the payout aliased withdrawal was reserved, allocated, signed or sent.
+const noUnsignedClaimEvidence = `NOT EXISTS (
+		           SELECT 1 FROM signed_transaction_intents AS intent
+		            WHERE intent.withdrawal_id = withdrawal.id
+		       ) AND NOT EXISTS (
+		           SELECT 1 FROM evm_nonce_allocations AS allocation
+		            WHERE allocation.withdrawal_id = withdrawal.id
+		       ) AND NOT EXISTS (
+		           SELECT 1 FROM outbound_broadcast_attempts AS attempt
+		            WHERE attempt.withdrawal_id = withdrawal.id
+		       ) AND NOT EXISTS (
+		           SELECT 1 FROM withdrawal_reservations AS reservation
+		            WHERE reservation.withdrawal_id = withdrawal.id
+		       )`
+
+// Decides here, not at the lock: a preparation committing during the lock never updates the row it re-checks.
 func transitionExpiredUnsignedClaim(
 	tx *gorm.DB,
 	candidate expiredUnsignedClaimCandidate,
 	status, reasonCode string,
-) error {
+) (bool, error) {
 	var result *gorm.DB
 	if status == "failed" {
 		result = tx.Exec(`
-			UPDATE withdrawals
+			UPDATE withdrawals AS withdrawal
 			   SET status = 'failed',
 			       next_attempt_at = NULL,
 			       lease_owner = NULL,
@@ -206,11 +216,12 @@ func transitionExpiredUnsignedClaim(
 			   AND status = 'signing'
 			   AND lease_fencing_token = ?
 			   AND lease_expires_at <= ?
+			   AND `+noUnsignedClaimEvidence+`
 		`, reasonCode, candidate.Now, reasonCode, candidate.Now, candidate.Now,
 			candidate.WithdrawalID, candidate.LeaseFence, candidate.Now)
 	} else {
 		result = tx.Exec(`
-			UPDATE withdrawals
+			UPDATE withdrawals AS withdrawal
 			   SET status = 'queued',
 			       next_attempt_at = ?,
 			       lease_owner = NULL,
@@ -223,16 +234,15 @@ func transitionExpiredUnsignedClaim(
 			   AND status = 'signing'
 			   AND lease_fencing_token = ?
 			   AND lease_expires_at <= ?
+			   AND `+noUnsignedClaimEvidence+`
 		`, candidate.Now, reasonCode, candidate.Now, candidate.Now,
 			candidate.WithdrawalID, candidate.LeaseFence, candidate.Now)
 	}
 	if result.Error != nil {
-		return fmt.Errorf("transition expired EVM unsigned claim: %w", result.Error)
+		return false, fmt.Errorf("transition expired EVM unsigned claim: %w", result.Error)
 	}
-	if result.RowsAffected != 1 {
-		return ErrExpiredUnsignedClaimEvidence
-	}
-	return nil
+	// The lock holds the row, so only evidence committed since can leave it unmoved.
+	return result.RowsAffected == 1, nil
 }
 
 // The lifecycle trigger's data, from its own function, plus why and how many attempts.
