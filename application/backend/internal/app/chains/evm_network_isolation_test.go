@@ -116,7 +116,7 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 		networks := newIsolatedEVMNetworks(t)
 		chain := networks.boot(t, map[string]string{"EVM_HISTORY_MAXIMUM_ATTEMPTS": "5000"})
 		err := chain.Provision(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "history maximum attempts") {
+		if err == nil || !strings.Contains(err.Error(), "EVM_HISTORY_MAXIMUM_ATTEMPTS, the history maximum attempts") {
 			t.Fatalf("an invalid runtime configuration provisioned = %v, want its refusal", err)
 		}
 		if failures := chain.NetworkFailures(); len(failures) != 0 {

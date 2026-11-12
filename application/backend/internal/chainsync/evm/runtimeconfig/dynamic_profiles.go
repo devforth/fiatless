@@ -120,7 +120,7 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 
 	var signers []DynamicSignerProfileConfig
 	if err := decodeOptionalStrictJSONArray(signerJSON, &signers); err != nil {
-		return nil, fmt.Errorf("decode EVM dynamic signer profile catalog: %w", err)
+		return nil, catalogRefusal("EVM_DYNAMIC_SIGNER_PROFILES_JSON", "signer", err)
 	}
 	for _, profile := range signers {
 		if !ValidDynamicProfileName(profile.ID) ||
@@ -152,7 +152,7 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 
 	var nodes []DynamicNodeProfileConfig
 	if err := decodeOptionalStrictJSONArray(nodeJSON, &nodes); err != nil {
-		return nil, fmt.Errorf("decode EVM dynamic node profile catalog: %w", err)
+		return nil, catalogRefusal("EVM_DYNAMIC_NODE_PROFILES_JSON", "node", err)
 	}
 	for _, profile := range nodes {
 		if !ValidDynamicProfileName(profile.ID) ||
@@ -170,7 +170,7 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 
 	var indexers []DynamicIndexerProfileConfig
 	if err := decodeOptionalStrictJSONArray(indexerJSON, &indexers); err != nil {
-		return nil, fmt.Errorf("decode EVM dynamic indexer profile catalog: %w", err)
+		return nil, catalogRefusal("EVM_DYNAMIC_INDEXER_PROFILES_JSON", "indexer", err)
 	}
 	for _, profile := range indexers {
 		if !ValidDynamicProfileName(profile.ID) ||
@@ -339,6 +339,16 @@ func ValidateDynamicServiceURL(raw, environment string, allowPrivate bool, kind 
 		}
 	}
 	return nil
+}
+
+// Never json's text: it quotes the value's characters, and a value pasted here by mistake may be a key.
+func catalogRefusal(setting, profiles string, err error) error {
+	fault := "is not a JSON array of " + profiles + " profiles with only their known fields"
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		fault = fmt.Sprintf("is not valid JSON (it breaks at byte %d)", syntax.Offset)
+	}
+	return fmt.Errorf("%s %s: correct it and recreate the api with the new environment", setting, fault)
 }
 
 func decodeOptionalStrictJSONArray(raw string, target any) error {

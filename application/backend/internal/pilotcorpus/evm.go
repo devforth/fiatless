@@ -243,7 +243,8 @@ func lagging(answer json.RawMessage) bool {
 		Result json.RawMessage `json:"result"`
 		Error  json.RawMessage `json:"error"`
 	}
-	return json.Unmarshal(answer, &envelope) == nil && len(envelope.Error) == 0 &&
+	// A null error is no error.
+	return json.Unmarshal(answer, &envelope) == nil && (len(envelope.Error) == 0 || string(envelope.Error) == "null") &&
 		(len(envelope.Result) == 0 || string(envelope.Result) == "null")
 }
 

@@ -84,10 +84,10 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	}
 	if config.MaximumFeeSun.Cmp(bound) < 0 {
 		return nil, fmt.Errorf(
-			"%w: TRON_OUTBOUND_MAX_FEE_SUN %s is below the %s sun a payout can burn "+
-				"(TRON_OUTBOUND_FEE_LIMIT_SUN plus %d sun of bandwidth for a TRC-20 call, "+
-				"%d sun for a TRX payout that activates its recipient)",
-			ErrInvalidWorker, config.MaximumFeeSun, bound, trc20BandwidthCeilingSun, accountActivatingPayoutSun)
+			"%w: TRON_OUTBOUND_MAX_FEE_SUN is below what a payout can burn: TRON_OUTBOUND_FEE_LIMIT_SUN plus %d sun "+
+				"of bandwidth for a TRC-20 call, %d sun for a TRX payout that activates its recipient: raise it, or "+
+				"lower TRON_OUTBOUND_FEE_LIMIT_SUN, and recreate the api with the new environment",
+			ErrInvalidWorker, trc20BandwidthCeilingSun, accountActivatingPayoutSun)
 	}
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
 }

@@ -47,8 +47,7 @@ func ChargedRent(
 	}
 	if charged.Cmp(hold) > 0 {
 		// The Rent sysvar rose after signing: the chain's charge stands, as an OP-stack fee past its hold does.
-		return charged, nil, raiseHoldOverrun(tx, "rent_hold_overrun", ErrRentOverrunUnnamed,
-			transactionID, assetID, held, charged.String())
+		return charged, nil, RaiseRentHoldOverrun(tx, transactionID, assetID, held, charged.String())
 	}
 	if !charged.IsZero() && charged.Cmp(hold) < 0 {
 		code := RentPartlyCharged
@@ -220,6 +219,10 @@ var (
 // A charge past its hold stands as the chain took it; the schema admits it only beside this incident at the payer.
 func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, charged string) error {
 	return raiseHoldOverrun(tx, "fee_hold_overrun", ErrFeeOverrunUnnamed, transactionID, assetID, held, charged)
+}
+
+func RaiseRentHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, charged string) error {
+	return raiseHoldOverrun(tx, "rent_hold_overrun", ErrRentOverrunUnnamed, transactionID, assetID, held, charged)
 }
 
 func raiseHoldOverrun(

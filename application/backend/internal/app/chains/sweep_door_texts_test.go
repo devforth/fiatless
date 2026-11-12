@@ -38,9 +38,10 @@ func TestTheUnpolicedSweepRefusalNamesADoorThatExistsInItsMode(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: an unpoliced sweep capability was not refused", network.name)
 		}
+		// One verb with /readyz's sweep line: a recreate also restarts, so the new policy applies.
 		for _, want := range []string{
 			"fiatless set-sweep-policy -asset " + native.String() + " -minimum <amount>",
-			"fiatless remove-sweep-policy -asset " + native.String(),
+			"fiatless remove-sweep-policy -asset " + native.String(), "its threshold, then recreate the api",
 		} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("%s: refusal %q does not say %q", network.name, err, want)
@@ -70,7 +71,7 @@ func TestAnUnreadablePolicyListNamesTheNetworkWithoutTheDatabaseText(t *testing.
 	if strings.Contains(err.Error(), "chain_sweep_policies") || strings.Contains(err.Error(), "SQLSTATE") {
 		t.Fatalf("the refusal %q repeats the database's text", err)
 	}
-	for _, want := range []string{"Tron", blockchainID.String(), `"database statement failed"`, "restart"} {
+	for _, want := range []string{"Tron", blockchainID.String(), `"database statement failed"`, "then recreate the api"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the refusal %q does not say %q", err, want)
 		}

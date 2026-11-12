@@ -985,7 +985,12 @@ Withdrawals are accepted but not claimed. Customer-visible.
    attempt, and signs anew once the ledger moves. If it stays there, the node's
    ledger is stuck (its `server_info` `validated_ledger.seq` does not move):
    point `XRPL_NODE_URL` at a node that follows the network and recreate the
-   `api`.
+   `api`. A Solana payout signed under a blockhash another payout alike (the
+   same destination, asset and amount) already signed under would be that
+   payout's bytes: it waits as `blockhash_unavailable`, spending no attempt,
+   and signs anew once the node's blockhash moves. If it stays there, the
+   node's finalized blockhash does not move: point `SOLANA_NODE_URL` at a node
+   that follows the cluster and recreate the `api`.
    An XRPL node that answers a payout's or a sweep's command with more than
    4 MiB (`last_error` reads `answered with more than 4 MiB`) is broken, or a
    proxy in front of it is: no answer to those commands comes near that. Point

@@ -211,7 +211,8 @@ func TestAnUnreadableProfileCatalogLeavesOutOnlyTheDynamicNetworks(t *testing.T)
 	for _, failure := range application.ChainFailures {
 		reason := failure.Err.Error()
 		switch {
-		case failure.Chain == "dynamic EVM profile catalog" && strings.Contains(reason, "node profile catalog"):
+		case failure.Chain == "dynamic EVM profile catalog" &&
+			strings.Contains(reason, "EVM_DYNAMIC_NODE_PROFILES_JSON is not") && strings.Contains(reason, "recreate the api"):
 			catalog = true
 		case failure.Chain == evmChainName &&
 			strings.Contains(reason, fmt.Sprintf("network eip155:%d", misconfiguredEVMChainID)):

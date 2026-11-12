@@ -56,6 +56,7 @@ type Config struct {
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
+		ConfirmationsSetting: "SOLANA_CANONICAL_CONFIRMATIONS", MaxReorgDepthSetting: "SOLANA_CANONICAL_MAX_REORG_DEPTH",
 		ScannerPollInterval: time.Second, ScannerDrainTimeout: 45 * time.Second,
 		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 3 * time.Minute,
 		LiveDrainMaxSteps:        250,

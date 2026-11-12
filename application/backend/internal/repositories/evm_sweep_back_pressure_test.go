@@ -216,6 +216,33 @@ func TestAPlanningPageTheScannerHoldsBackRefundsItsClaim(t *testing.T) {
 	}
 }
 
+// The scanner already past the count when the planning claim runs: its own gate holds every session back, which the
+// tick names as the locked check does, claiming and charging nothing. A tick with nothing due names nothing.
+func TestAPlanningClaimTheScannerHoldsBackIsNamed(t *testing.T) {
+	f := newDrainFixture(t, time.Second, "FOR UPDATE")
+	ctx := context.Background()
+	named := `msg="EVM sweep planning waits for the scanner; the next tick plans" network_id=` +
+		f.asset.BlockchainID.String() + ` gate=scanner_lag required=12 scanner_lag=12`
+	f.fallBehind(t)
+	logs := captureSweepLaneLog(t)
+	if err := f.sweeps.PlanNext(ctx); err != nil || strings.Contains(logs.String(), "waits for the scanner") {
+		t.Fatalf("a tick with no session due returned %v and logged:\n%s", err, logs.String())
+	}
+	f.heal(t)
+	if err := f.sweeps.QueueSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.fallBehind(t)
+	err := f.sweeps.PlanNext(ctx)
+	held := f.scalar(t, `SELECT count(*) FROM evm_sweep_sessions
+		WHERE blockchain_id = ? AND (status <> 'queued' OR attempt_count <> 0 OR lease_fencing_token <> 0)`,
+		f.asset.BlockchainID)
+	if err != nil || held != 0 || !strings.Contains(logs.String(), named) {
+		t.Fatalf("PlanNext returned %v with %d sessions claimed, want nil, none and %q:\n%s",
+			err, held, named, logs.String())
+	}
+}
+
 // The scanner falls past the count after a planning claim passed its gate: the page refunds the claim, and the tick
 // is named, not failed, so three such ticks no longer take every replica out of rotation.
 func TestAPlanningTickTheScannerHoldsBackIsNamedNotFailed(t *testing.T) {

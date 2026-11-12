@@ -713,6 +713,30 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 	}
 }
 
+// Re-included at a fee past its 1.1 TRX hold, the payout posts the fee its block burned beside the incident naming
+// the overrun, as settlement names it.
+func TestATronPayoutReincludedPastItsFeeHoldNamesTheOverrun(t *testing.T) {
+	f := seedTronNetwork(t)
+	f.txHash = f.broadcastPayout(t)
+	first := f.payoutAt(t, 42, 420_000, true)
+	f.transactionID = writeAsScanner(t, f.db, f.blockchainID, first)
+	f.confirmAt(t, 42)
+	if err := f.store.SettleNext(context.Background(), "tron-settler"); err != nil {
+		t.Fatalf("settle the Tron withdrawal: %v", err)
+	}
+	seedTreasuryWalletOf(t, f.db, f.transactionID, "m/44h/195h/0h/0/0")
+	f.rewind(t, first.Block)
+	writeAsScanner(t, f.db, f.blockchainID, f.payoutAt(t, 70, 1_500_000, true))
+	f.confirmAt(t, 70)
+	if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != "4" {
+		t.Errorf("the re-included payout charges %s, want 4: what it moved, and the fee its block burned", charged)
+	}
+	if got := transactionIncidents(t, f.db, f.transactionID); got != "fee_hold_overrun:-0.4" {
+		t.Errorf("incidents %s, want the 0.4 TRX past the fee hold named", got)
+	}
+	assertPayoutReorgsResolved(t, f.db, f.withdrawalID, 1)
+}
+
 // Reorganised out before it settled, the payout settles once, at the fee its re-inclusion burned.
 func TestAnUnsettledTronPayoutReincludedAtAnotherFeeSettlesThatFeeOnce(t *testing.T) {
 	f := seedTronNetwork(t)

@@ -16,7 +16,9 @@ jobs:
   backend:
     name: Backend build, vet, and PostgreSQL 18 tests
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # One package at a time: on 2026-11-12 the packages' own times summed to 80 minutes on a 16-core host, three of
+    # them 12 to 18 minutes each. The webhook check below needs every package's observations in one job.
+    timeout-minutes: 150
     defaults:
       run:
         working-directory: application/backend

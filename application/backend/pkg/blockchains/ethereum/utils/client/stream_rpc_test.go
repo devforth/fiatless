@@ -54,22 +54,29 @@ func TestAStreamedCallReadsItsResultAndKeepsTheErrorShapes(t *testing.T) {
 			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"the method missing does not exist"}}`)
 		case "empty":
 			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1}`)
+		case "null-before":
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":null,"result":[1,2,3]}`)
+		case "null-after":
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":[1,2,3],"error":null}`)
 		default:
 			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":[1,2,3]}`)
 		}
 	})
-	var sum int
-	err := client.StreamCall(context.Background(), "debug_traceBlockByNumber", []any{"0x1"},
-		func(stream *httpclient.JSONStream) error {
-			return stream.Array(func() error {
-				var value int
-				err := stream.Decode(&value)
-				sum += value
-				return err
+	// A proxy that serializes a response struct sends "error":null, before or after the result: no error (PROV-36).
+	for _, method := range []string{"debug_traceBlockByNumber", "null-before", "null-after"} {
+		var sum int
+		err := client.StreamCall(context.Background(), method, []any{"0x1"},
+			func(stream *httpclient.JSONStream) error {
+				return stream.Array(func() error {
+					var value int
+					err := stream.Decode(&value)
+					sum += value
+					return err
+				})
 			})
-		})
-	if err != nil || sum != 6 {
-		t.Fatalf("read %d, %v; want the result's elements", sum, err)
+		if err != nil || sum != 6 {
+			t.Fatalf("%s: read %d, %v; want the result's elements", method, sum, err)
+		}
 	}
 
 	skip := func(stream *httpclient.JSONStream) error { return stream.Skip() }

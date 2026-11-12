@@ -167,17 +167,17 @@ func refuseUnpolicedSweepAssets(db *gorm.DB, blockchainID uuid.UUID, chain strin
 		// /readyz shows this unauthenticated; the statement logger already logged err.
 		return fmt.Errorf("the database did not answer which %s assets on %s carry the sweep capability with no "+
 			"sweep policy; its error is in the api log as \"database statement failed\": fix the database, then "+
-			"restart", chain, blockchainID)
+			"recreate the api", chain, blockchainID)
 	}
 	if len(unpoliced) == 0 {
 		return nil
 	}
 	asset := unpoliced[0]
 	// Mainnet mounts no console door; remove-sweep-policy needs a policy to remove.
-	door := "Set a sweep policy for it, which gives the capability its threshold, then restart"
+	door := "Set a sweep policy for it, which gives the capability its threshold, then recreate the api"
 	if !asset.Mainnet {
 		door = "Enter a sweep policy for it from the operator console or with the command below, which gives the " +
-			"capability its threshold, then restart"
+			"capability its threshold, then recreate the api"
 	}
 	return fmt.Errorf(
 		"asset %q (chain asset %s) on %s carries the sweep capability but has no sweep policy, so the "+

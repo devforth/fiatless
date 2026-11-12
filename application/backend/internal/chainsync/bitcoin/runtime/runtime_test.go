@@ -663,17 +663,23 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		{"no lease owner", func(c *bitcoinruntime.Config) { c.Owner = "" }, "lease owner"},
 		{"no confirmations", func(c *bitcoinruntime.Config) {
 			c.RequiredConfirmations = 0
-		}, "confirmations"},
-		{"no reorg bound", func(c *bitcoinruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
+		}, "correct BITCOIN_CANONICAL_CONFIRMATIONS and recreate the api"},
+		{"no reorg bound", func(c *bitcoinruntime.Config) {
+			c.MaxReorgDepth = 0
+		}, "correct BITCOIN_CANONICAL_MAX_REORG_DEPTH and recreate the api"},
+		// A key of digits pasted there: named, never quoted.
+		{"a reorg bound past the ceiling", func(c *bitcoinruntime.Config) {
+			c.MaxReorgDepth = 2525839104729384710
+		}, "correct BITCOIN_CANONICAL_MAX_REORG_DEPTH and recreate the api"},
 		{"reorg window reaches confirmed coins", func(c *bitcoinruntime.Config) {
 			c.RequiredConfirmations, c.MaxReorgDepth = 6, 6
-		}, "6 must be below BITCOIN_CANONICAL_CONFIRMATIONS 6"},
+		}, "6 must be below BITCOIN_CANONICAL_CONFIRMATIONS 6: lower the depth, or raise the count, and recreate"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("bitcoin-runtime-test")
 			test.mutate(&config)
 			_, err := bitcoinruntime.New(db, node, network, config)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
+			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "2525839") {
 				t.Fatalf("error = %v, want one mentioning %q", err, test.want)
 			}
 		})

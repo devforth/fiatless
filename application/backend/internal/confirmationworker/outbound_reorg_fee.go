@@ -80,6 +80,26 @@ func (p *Processor) rederiveOutboundNetworkFee(
 		(len(roots) == 1 && effects[0].ChainAssetID != roots[0].ChainAssetID) {
 		return errors.New("the re-inclusion's fee effect differs from its recorded fee")
 	}
+	var holds []struct {
+		Held    string    `gorm:"column:held"`
+		AssetID uuid.UUID `gorm:"column:chain_asset_id"`
+	}
+	if err := tx.Raw(`
+		SELECT hold.amount::text AS held, hold.chain_asset_id
+		  FROM withdrawal_reservations AS hold
+		  JOIN signed_transaction_intents AS intent ON intent.id = ?
+		 WHERE hold.withdrawal_id = ? AND hold.generation = intent.signing_generation
+		   AND hold.purpose = 'network_fee'`, reorgCase.SignedTransactionIntentID, reorgCase.WithdrawalID).
+		Scan(&holds).Error; err != nil {
+		return fmt.Errorf("read the landed attempt's fee hold: %w", err)
+	}
+	// Past its hold, as settlement does: beside the incident naming the overrun.
+	if len(holds) == 1 {
+		if err := raiseReincludedOverrun(
+			tx, "fee_hold_overrun", transaction.ID, holds[0].AssetID, holds[0].Held, transaction.Fee.String()); err != nil {
+			return err
+		}
+	}
 	posted, err := p.postEffects(tx, effects, now)
 	if err != nil {
 		return err
@@ -103,9 +123,14 @@ func (p *Processor) rederiveOutboundRent(
 	if reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusConfirmed {
 		return nil
 	}
-	var rent []string
+	var rent []struct {
+		Charged string    `gorm:"column:charged"`
+		Held    string    `gorm:"column:held"`
+		AssetID uuid.UUID `gorm:"column:chain_asset_id"`
+	}
 	if err := tx.Raw(`
-		SELECT public.withdrawal_rent_charged(hold.withdrawal_id, ?)::text
+		SELECT public.withdrawal_rent_charged(hold.withdrawal_id, ?)::text AS charged, hold.amount::text AS held,
+		       hold.chain_asset_id
 		  FROM withdrawal_reservations AS hold
 		  JOIN signed_transaction_intents AS intent ON intent.id = ?
 		 WHERE hold.withdrawal_id = ? AND hold.generation = intent.signing_generation
@@ -116,9 +141,9 @@ func (p *Processor) rederiveOutboundRent(
 	if len(rent) == 0 {
 		return nil
 	}
-	charged, err := ledger.ParseExactAmount(rent[0])
+	charged, err := ledger.ParseExactAmount(rent[0].Charged)
 	if err != nil || charged.Coefficient().Sign() < 0 {
-		return fmt.Errorf("the re-inclusion charged its signer rent of %q", rent[0])
+		return fmt.Errorf("the re-inclusion charged its signer rent of %q", rent[0].Charged)
 	}
 	var roots []models.ProjectAssetPosting
 	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", reorgCase.WithdrawalID,
@@ -164,6 +189,11 @@ func (p *Processor) rederiveOutboundRent(
 		   AND effect.address = signer.main_address
 		 ORDER BY effect.id`, transaction.ID).Scan(&effects).Error; err != nil {
 		return fmt.Errorf("load the re-inclusion's rent effects: %w", err)
+	}
+	// Past its hold, as settlement does: beside the incident naming the overrun.
+	if err := raiseReincludedOverrun(
+		tx, "rent_hold_overrun", transaction.ID, rent[0].AssetID, rent[0].Held, charged.String()); err != nil {
+		return err
 	}
 	posted, err := p.postEffects(tx, effects, now)
 	if err != nil {

@@ -654,7 +654,8 @@ func resolveConfig(config Config) (Config, error) {
 		config.HistoryMaximumAttempts = defaultHistoryMaxAttempts
 	}
 	if config.HistoryMaximumAttempts < 1 || config.HistoryMaximumAttempts > 1000 {
-		return Config{}, fmt.Errorf("%w: history maximum attempts must be between 1 and 1000", ErrInvalidConfiguration)
+		return Config{}, fmt.Errorf("%w: EVM_HISTORY_MAXIMUM_ATTEMPTS, the history maximum attempts, must be from 1 "+
+			"to 1000: correct it and recreate the api with the new environment", ErrInvalidConfiguration)
 	}
 	if config.ExistingWalletEnrollmentLimit == 0 {
 		config.ExistingWalletEnrollmentLimit = defaultEnrollmentLimit

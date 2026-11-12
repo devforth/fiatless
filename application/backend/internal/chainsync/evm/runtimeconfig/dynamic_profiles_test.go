@@ -171,6 +171,37 @@ func TestDynamicProfileCatalogRejectsUnsafeIndexerAndStrictJSON(t *testing.T) {
 	}
 }
 
+// A value pasted into a catalog setting by mistake: refused by the setting's name and next step, never json's text.
+func TestAPastedCatalogIsRefusedByItsNameNeverQuoted(t *testing.T) {
+	parsers := map[string]func(string) error{
+		"EVM_DYNAMIC_SIGNER_PROFILES_JSON": func(v string) error {
+			_, err := ParseDynamicProfileCatalog(v, "", "", false)
+			return err
+		},
+		"EVM_DYNAMIC_NODE_PROFILES_JSON": func(v string) error {
+			_, err := ParseDynamicProfileCatalog("", v, "", false)
+			return err
+		},
+		"EVM_DYNAMIC_INDEXER_PROFILES_JSON": func(v string) error {
+			_, err := ParseDynamicProfileCatalog("", "", v, false)
+			return err
+		},
+	}
+	for _, pasted := range []string{"ZZ25PASTEDKEY0123456789abcdef", "2525839104729384710", `[{"id":"x","zz25key":1}]`} {
+		for setting, parse := range parsers {
+			err := parse(pasted)
+			if err == nil || !strings.HasPrefix(err.Error(), setting+" is not ") ||
+				!strings.HasSuffix(err.Error(), ": correct it and recreate the api with the new environment") ||
+				strings.Contains(strings.ToLower(err.Error()), "zz25") || strings.Contains(err.Error(), "2525839") ||
+				strings.Contains(err.Error(), "'Z'") ||
+				pasted[0] == 'Z' && !strings.Contains(err.Error(), " is not valid JSON (it breaks at byte 1)") {
+				t.Errorf("%s=%s: %v, want a refusal naming %s and the next step, quoting nothing", setting, pasted, err,
+					setting)
+			}
+		}
+	}
+}
+
 func TestDynamicProfileResolutionErrorsDoNotExposeSecrets(t *testing.T) {
 	const mnemonic = "sensitive mnemonic words must never appear"
 	t.Setenv("SAFE_MNEMONIC", mnemonic)

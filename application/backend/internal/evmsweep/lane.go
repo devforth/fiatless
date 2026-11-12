@@ -303,7 +303,14 @@ func (w *SweepWorker) PlanNext(ctx context.Context) error {
 	lease, err := w.planning.ClaimPlanningForNetworks(
 		ctx, w.owner, w.leaseDuration, w.networkIDs,
 	)
-	if errors.Is(err, ErrNoPlanningSession) || errors.Is(err, ErrPolicyUnavailable) {
+	if errors.Is(err, ErrNoPlanningSession) {
+		// The claim's own scanner gate may have held a session back: named as the locked check below names it.
+		if held, err := w.planning.planningHeldByTheScanner(ctx, w.networkIDs); err != nil || !held {
+			return err
+		}
+		err = ErrCheckpointUnavailable
+	}
+	if errors.Is(err, ErrPolicyUnavailable) {
 		return nil
 	}
 	// The scanner's back-pressure claimed nothing: named, not failed; a real stall shows in the scanner's own signals.

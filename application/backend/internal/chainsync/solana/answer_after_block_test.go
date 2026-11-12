@@ -37,6 +37,9 @@ func TestAnAnswerCarryingMoreAfterItsBlockIsRefusedNotRetried(t *testing.T) {
 		{"a 429 after the block", block("", ","+rateLimited), 1, true},
 		{"a second block after the block", block("", `,"result":{}`), 1, true},
 		{"a 429 before the block", block(rateLimited+",", ""), 2, false},
+		// A proxy that serializes a response struct sends "error":null; null is no error (PROV-36).
+		{"a null error before the block", block(`"error":null,`, ""), 1, false},
+		{"a null error after the block", block("", `,"error":null`), 1, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var asked atomic.Int64
@@ -86,7 +89,7 @@ func TestAnAnswerCarryingMoreAfterItsBlockIsRefusedNotRetried(t *testing.T) {
 				t.Errorf("the refusal names no next step: %v", err)
 			}
 			if !test.refused && err != nil {
-				t.Errorf("a 429 before the block was not retried to the block: %v", err)
+				t.Errorf("the read answered %v, want the block", err)
 			}
 		})
 	}

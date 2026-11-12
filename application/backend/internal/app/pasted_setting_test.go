@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -16,6 +18,9 @@ import (
 
 // A key pasted into the wrong setting by mistake.
 const pastedKey = "ZZ25PASTEDKEY0123456789abcdefXYZ"
+
+// A key of digits alone, short enough to parse as an int64: it passes a numeric setting's parse.
+const pastedDigits = "2525839104729384710"
 
 // Every typed chain setting is read by the function composition reads it with: a value that is not of its type is
 // refused by the setting's own name and form, never quoted.
@@ -62,47 +67,57 @@ func TestAValuePastedIntoAnySettingIsNamedButNeverShown(t *testing.T) {
 		before[failure.Chain+": "+failure.Err.Error()] = true
 	}
 	for _, setting := range chainSettings(t) {
-		if setting.kind != reflect.String && setting.name != "TRON_RPS" {
-			continue
+		pasted := map[string]string{}
+		if setting.kind == reflect.String || setting.name == "TRON_RPS" {
+			pasted["key"] = pastedKey
 		}
-		t.Run(setting.name, func(t *testing.T) {
-			t.Setenv(setting.name, pastedKey)
-			application, processLog := app.RestartMainnet(t)
-			response := httptest.NewRecorder()
-			server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-			for label, text := range map[string]string{"/readyz": response.Body.String(), "the log": processLog()} {
-				if shows(text) {
-					t.Errorf("%s shows the value pasted into %s: %s", label, setting.name, text)
+		if setting.decimal {
+			pasted["digits"] = pastedDigits
+		}
+		for form, value := range pasted {
+			t.Run(setting.name+"/"+form, func(t *testing.T) {
+				t.Setenv(setting.name, value)
+				application, processLog := app.RestartMainnet(t)
+				response := httptest.NewRecorder()
+				server.NewRouter(application).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+				for label, text := range map[string]string{"/readyz": response.Body.String(), "the log": processLog()} {
+					if shows(text) {
+						t.Errorf("%s shows the value pasted into %s: %s", label, setting.name, text)
+					}
 				}
-			}
-			named := false
-			for _, failure := range application.ChainFailures {
-				text := failure.Err.Error()
-				// EVM's summary defers to each network's own refusal, checked here as a failure of its own.
-				if before[failure.Chain+": "+text] || strings.Contains(text, "each one left out is reported with its reason") {
-					continue
+				named := false
+				for _, failure := range application.ChainFailures {
+					text := failure.Err.Error()
+					// EVM's summary defers to each network's own refusal, checked here as a failure of its own.
+					if before[failure.Chain+": "+text] || strings.Contains(text, "each one left out is reported with its reason") {
+						continue
+					}
+					named = true
+					if !strings.Contains(text, setting.name) || !strings.Contains(text, "recreate the api") {
+						t.Errorf("%s left out %s with %q, which names neither %s nor the next step", setting.name,
+							failure.Chain, text, setting.name)
+					}
 				}
-				named = true
-				if !strings.Contains(text, setting.name) || !strings.Contains(text, "recreate the api") {
-					t.Errorf("%s left out %s with %q, which names neither %s nor the next step", setting.name,
-						failure.Chain, text, setting.name)
+				if form == "key" && setting.name == "TRON_RPS" && !named {
+					t.Errorf("TRON_RPS=%s composed Tron anyway: %v", pastedKey, application.ChainFailures)
 				}
-			}
-			if setting.name == "TRON_RPS" && !named {
-				t.Errorf("TRON_RPS=%s composed Tron anyway: %v", pastedKey, application.ChainFailures)
-			}
-		})
+			})
+		}
 	}
 }
 
+var plainDecimal = regexp.MustCompile(`^[0-9]+$`)
+
 func shows(text string) bool {
 	lower := strings.ToLower(text)
-	return strings.Contains(lower, "zz25") || strings.Contains(lower, "456789abcdef")
+	return strings.Contains(lower, "zz25") || strings.Contains(lower, "456789abcdef") || strings.Contains(text, pastedDigits)
 }
 
 type chainSetting struct {
 	name string
 	kind reflect.Kind
+	// Digits pass its parse: a number, or a string its default or the launched world writes in decimal.
+	decimal bool
 	// The chains whose configuration holds it: HISTORY_BACKFILL_WORKER_ENABLED is everyone's.
 	readBy map[string]bool
 }
@@ -141,7 +156,12 @@ func chainSettings(t *testing.T) []chainSetting {
 			}
 			if _, seen := index[name]; !seen {
 				index[name] = len(settings)
-				settings = append(settings, chainSetting{name: name, kind: fieldType.Kind(), readBy: map[string]bool{}})
+				_, written, _ := strings.Cut(options, "default=")
+				kind := fieldType.Kind()
+				settings = append(settings, chainSetting{name: name, kind: kind, readBy: map[string]bool{},
+					decimal: kind >= reflect.Int && kind <= reflect.Float64 && fieldType.PkgPath() != "time" ||
+						kind == reflect.String && (plainDecimal.MatchString(strings.TrimSpace(written)) ||
+							plainDecimal.MatchString(os.Getenv(name)))})
 			}
 			settings[index[name]].readBy[chain] = true
 		}

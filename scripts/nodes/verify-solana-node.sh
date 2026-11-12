@@ -72,42 +72,40 @@
 #   scripts/nodes/verify-solana-node.sh <rpc-url> [expected-network]
 #     expected-network: devnet (default) | mainnet | testnet
 #
-# The URL's key is never printed: output names the scheme and host only, and
-# what it prints of the node's answers has every piece of the URL's user info,
-# path and query blanked out.
+# The URL's key is never printed: output names the scheme and host only, and of
+# the node's answers only a JSON-RPC error code, a slot number or a known
+# cluster's name. A node may echo what it was sent, which curl decodes first, so
+# no redaction of its free text could be trusted.
 set -u
 
 URL="${1:?usage: verify-solana-node.sh <rpc-url> [devnet|mainnet|testnet]}"
 WANT="${2:-devnet}"
-HOST=$(printf '%s' "$URL" | sed -nE 's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([^/?#@]*).*#\1\3#p')
-HOST=${HOST:-"(not shown: the URL names no scheme)"}
-# Words of the user info and of everything past the host: a node may echo the key it was sent.
-PIECES=$(printf '%s' "$URL" | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#^([^/?#]*@)?[^/?#@]*#\1#' |
-  grep -oE '[A-Za-z0-9._~%+-]{3,}')
-redact() {
-  local text=$1 piece
-  while IFS= read -r piece; do [ -n "$piece" ] && text=${text//"$piece"/<redacted>}; done <<<"$PIECES"
-  printf '%s' "$text"
-}
+HOST=$(printf '%s' "$URL" | sed -nE \
+  's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([A-Za-z0-9.-]+(:[0-9]+)?|\[[0-9A-Fa-f:.]+\](:[0-9]+)?)([/?#].*)?$#\1\3#p')
+HOST=${HOST:-"(not shown: the URL names no scheme and plain host)"}
 
-case "$WANT" in
-  devnet)  WANT_GENESIS=EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG ;;
-  mainnet) WANT_GENESIS=5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d ;;
-  testnet) WANT_GENESIS=4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY ;;
-  *) echo "unknown network '$WANT' (want devnet, mainnet or testnet)"; exit 2 ;;
-esac
+genesis() {
+  case "$1" in
+    devnet)  echo EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG ;;
+    mainnet) echo 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d ;;
+    testnet) echo 4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY ;;
+  esac
+}
+WANT_GENESIS=$(genesis "$WANT")
+[ -n "$WANT_GENESIS" ] || { echo "unknown network '$WANT' (want devnet, mainnet or testnet)"; exit 2; }
 
 call() { curl -s -m 25 "$URL" -X POST -H 'Content-Type: application/json' --data "$1"; }
 pass=0; fail=0; unknown=0
 ok()   { pass=$((pass+1)); printf '  PASS  %s\n' "$1"; }
 bad()  { fail=$((fail+1)); printf '  FAIL  %s\n' "$1"; }
 note() { printf '  note  %s\n' "$1"; }
-reason() { redact "$(printf '%s' "$1" | grep -oE '"message":"[^"]{0,90}' | cut -c12-)"; }
-# The node's own message, never its whole answer.
+# The node's JSON-RPC error code, never its text.
 why() {
+  local code
+  code=$(printf '%s' "$1" | grep -oE '"code":-?[0-9]+' | head -1 | cut -d: -f2)
   if [ -z "$1" ]; then echo "no answer"
-  elif [ -n "$(reason "$1")" ]; then reason "$1"
-  else echo "an answer with no JSON-RPC error message"; fi
+  elif [ -n "$code" ]; then echo "JSON-RPC error $code"
+  else echo "an answer that is not the JSON-RPC result this check needs"; fi
 }
 
 # A BUSY NODE IS NOT AN INCAPABLE NODE, and conflating the two is the exact
@@ -118,11 +116,13 @@ why() {
 # gets its own outcome and the verdict stays honest by refusing to conclude.
 throttled() { printf '%s' "$1" | grep -qE '"code":-?429|Too many requests|rate limit'; }
 inconclusive() { unknown=$((unknown+1)); printf '  ????  %s\n' "$1"; }
-judge() { # judge <label> <response>
+# Passes only on the result the scanner needs: no answer, an HTML page or an error is never a pass.
+judge() { # judge <label> <response> <result pattern>
   if throttled "$2"; then inconclusive "$1: node refused for RATE, capability unknown — retry when idle"
-  elif printf '%s' "$2" | grep -q '"error"'; then bad "$1: $(why "$2")"
-  else ok "$1"; fi
+  elif printf '%s' "$2" | tr -d '\r\n' | grep -qE "$3"; then ok "$1"
+  else bad "$1: $(why "$2")"; fi
 }
+ARRAY='"result":[[:space:]]*\['
 
 echo "endpoint: $HOST"
 echo "expected: $WANT"
@@ -149,9 +149,11 @@ fi
 
 # SN2
 GEN=$(call '{"jsonrpc":"2.0","id":1,"method":"getGenesisHash"}' | grep -oE '"result":"[^"]+' | cut -c11-)
+serves="no cluster this script knows"
+for network in devnet mainnet testnet; do [ "$GEN" = "$(genesis "$network")" ] && serves=$network; done
 if [ "$GEN" = "$WANT_GENESIS" ]; then ok "SN2 genesis hash is $WANT"
 elif [ -z "$GEN" ]; then bad "SN2 getGenesisHash: no answer"
-else bad "SN2 genesis hash $(redact "$GEN") is not $WANT — the identity row is immutable and would refuse"; fi
+else bad "SN2 the node serves $serves, not $WANT — the identity row is immutable and would refuse"; fi
 
 # SN3 and SN4: the two spans the scanner requires.
 for span in 64 256; do
@@ -159,16 +161,17 @@ for span in 64 256; do
   r=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlocks\",\"params\":[$s,$e,{\"commitment\":\"finalized\"}]}")
   label=$([ "$span" = 64 ] && echo "SN3 getBlocks over 64 slots (skip proof)" \
                            || echo "SN4 getBlocks over 256 slots (head lookback)")
-  judge "$label" "$r"
+  judge "$label" "$r" "$ARRAY"
 done
 
 # SN5
 b=$(call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"json\",\"commitment\":\"finalized\",\"transactionDetails\":\"accounts\",\"maxSupportedTransactionVersion\":1,\"rewards\":false}]}")
-judge "SN5 getBlock as json accounts at maxSupportedTransactionVersion 1" "$b"
+judge "SN5 getBlock as json accounts at maxSupportedTransactionVersion 1" "$b" \
+  '"result":[[:space:]]*\{.*"blockhash":[[:space:]]*"'
 
 # SN6
 g=$(call '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["So11111111111111111111111111111111111111112",{"limit":1}]}')
-judge "SN6 getSignaturesForAddress" "$g"
+judge "SN6 getSignaturesForAddress" "$g" "$ARRAY"
 
 # Observation, never a verdict. See the header.
 refused=0

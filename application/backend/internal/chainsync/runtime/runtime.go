@@ -28,6 +28,8 @@ type Config struct {
 	RequiredConfirmations int64
 	// Deeper reorgs halt the scanner with reorg_depth_exceeded.
 	MaxReorgDepth uint64
+	// The family's settings for the two above, named when a bound refuses; empty where code fixes the value.
+	ConfirmationsSetting, MaxReorgDepthSetting string
 
 	ScannerPollInterval  time.Duration
 	ScannerDrainTimeout  time.Duration
@@ -53,15 +55,25 @@ func (c Config) validate(label string) error {
 		return fmt.Errorf("canonical %s lease owner exceeds 255 characters", label)
 	}
 	if c.RequiredConfirmations <= 0 || c.RequiredConfirmations > 10_000 {
-		return fmt.Errorf("canonical %s confirmations must be between 1 and 10000", label)
+		return fmt.Errorf("canonical %s confirmations must be between 1 and 10000%s", label,
+			correctSetting(c.ConfirmationsSetting))
 	}
 	if c.MaxReorgDepth == 0 || c.MaxReorgDepth > 100_000 {
-		return fmt.Errorf("canonical %s maximum reorg depth must be between 1 and 100000", label)
+		return fmt.Errorf("canonical %s maximum reorg depth must be between 1 and 100000%s", label,
+			correctSetting(c.MaxReorgDepthSetting))
 	}
 	if c.LivePrefetchDepth < 0 || c.LivePrefetchDepth > MaximumLivePrefetchDepth {
 		return fmt.Errorf("canonical %s live prefetch depth must be between 0 and %d", label, MaximumLivePrefetchDepth)
 	}
 	return nil
+}
+
+// Named, never quoted: a value refused for its size may be a key pasted by mistake.
+func correctSetting(setting string) string {
+	if setting == "" {
+		return ""
+	}
+	return ": correct " + setting + " and recreate the api with the new environment"
 }
 
 // Each prefetched block is a rate-limited request, and a block fetched before a reorg deepens it.

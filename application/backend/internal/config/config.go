@@ -355,6 +355,11 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("validate mode: MODE must be %q or %q", ModeTestnet, ModeMainnet)
 	}
+	// Before "server started" logs it: what was pasted here may be a key.
+	if port, err := strconv.Atoi(c.Port); c.Port != "" && (err != nil || port < 0 || port > 65535) {
+		return errors.New("validate server config: PORT is not a port number from 0 to 65535: correct it and " +
+			"recreate the api with the new environment")
+	}
 	if err := c.Database.Validate(c.Mode); err != nil {
 		return fmt.Errorf("validate database config: %w", err)
 	}

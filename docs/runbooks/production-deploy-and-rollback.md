@@ -104,6 +104,11 @@ In summary:
   table (`max_locks_per_transaction` 64) holds what Fiatless takes; a lane
   failing with `out of shared memory` (SQLSTATE 53200) is
   [in runbook 5A](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory).
+  If the database runs as a service in the `api`'s own compose project, change
+  that service in a deploy of its own, or stop the `api` first
+  (`docker compose ... stop api`): an `up` that recreates a changed database
+  stops it in the same second as the `api`, whose graceful stop then runs
+  without its database and leaves its claims to wait out their leases.
 - **A schema-owner DSN** for the migration job, with `sslmode=verify-full`.
   `docker inspect` shows the job's command, so write it with no password and
   keep the password in a `pgpass` file in the migrate secrets directory, as
@@ -235,8 +240,11 @@ the table it references too. The job takes `chain_transactions` and
 to 30 seconds while the running `api` uses them, and holds them until it
 commits, under half a second with 100,000 transactions queued: scanners,
 confirmations and the console wait that long. A job that
-found them in use for the whole 30 seconds says so (SQLSTATE 55P03) and applied
-nothing: it runs in one transaction. Only the stream is wrong, `123` and dirty:
+found them in use for the whole 30 seconds exits 1 printing `error: migration
+failed: chain_transactions or late_work_transactions stayed in use for 30 s`,
+then the whole file (the job prints a refusal's message, never its SQLSTATE or
+hint), and applied nothing: it runs in one transaction. Only the stream is
+wrong, `123` and dirty:
 stop the `api` (`docker compose --env-file /path/to/operator.env -f
 compose.yml stop api`), set the stream back to `122` as
 [A refused rollback](#a-refused-rollback) shows (`force 122`), run step 4
@@ -437,10 +445,10 @@ Before running it:
   version 19 on opens with an evidence guard that refuses while any table but
   `schema_migrations` holds a row (in `admin_roles`, any row but the seeded
   `security_admin`), and a production database holds rows from its first
-  start. The refusal, SQLSTATE 55000 `refusing to roll back the v1 baseline:
-  public.<table> still holds rows`, rolls the down's transaction back whole,
-  so the schema stays exactly at version `<N>`, but golang-migrate has already
-  recorded the stream as `<N-1>`, dirty. From then on `/readyz` answers 503
+  start. The refusal, `error: migration failed: refusing to roll back the v1
+  baseline: public.<table> still holds rows`, rolls the down's transaction
+  back whole, so the schema stays exactly at version `<N>`, but golang-migrate
+  has already recorded the stream as `<N-1>`, dirty. From then on `/readyz` answers 503
   `migration stream is dirty; an upgrade stopped part-way`, `ReplicaNotReady`
   pages, and every `migrate` job fails with `Dirty database version <N-1>.
   Fix and force version.`, so no deploy starts `api` or `admin`. Recover as
@@ -507,7 +515,7 @@ state no version describes. Read the job output, decide whether the partial
 change is safe, repair forward with a new migration, and keep the applications
 on their previous digests until it is resolved. A down its guard refused is
 the exception ([A refused rollback](#a-refused-rollback)), and so is migration
-123 refusing because its tables stayed in use (SQLSTATE 55P03, see
+123 refusing because its tables stayed in use (`stayed in use for 30 s`, see
 [Deploy](#deploy)): both applied nothing.
 
 ## Verifying the contract

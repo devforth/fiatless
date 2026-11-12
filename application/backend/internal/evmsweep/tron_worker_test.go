@@ -398,3 +398,63 @@ func TestTronFeePolicyDigestTracksTheFeeModel(t *testing.T) {
 		t.Fatal("changing the native byte estimate did not change the digest input")
 	}
 }
+
+// The scanner past the count at the planning claim, or falling past it inside the claim after its gate passed: a chain
+// lane's planning tick names the wait and fails nothing, and no session keeps a claim.
+func TestAChainPlanningTickTheScannerHoldsBackIsNamedNotFailed(t *testing.T) {
+	fixture := newTronSweepFixture(t)
+	ctx := context.Background()
+	if err := fixture.worker.QueueSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const lag = 100000
+	behind := `UPDATE chain_sync_checkpoints SET scanner_lag = 100000, observed_position = next_position - 1 + 100000
+		WHERE blockchain_id = '` + fixture.blockchainID.String() + `'`
+	named := `msg="sweep planning waits for the scanner; the next tick plans" namespace=tron`
+	claimed := `SELECT count(*) FROM evm_sweep_sessions
+		WHERE blockchain_id = ? AND (status <> 'queued' OR attempt_count <> 0)`
+	if due := fixture.scalar(t, `SELECT count(*) FROM evm_sweep_sessions WHERE blockchain_id = ? AND status = 'queued'`,
+		fixture.blockchainID); due == 0 {
+		t.Fatal("no session is due, so no tick is held back")
+	}
+
+	logs := captureWorkerLog(t)
+	if err := fixture.db.Exec(behind).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.worker.PlanNext(ctx); err != nil || fixture.scalar(t, claimed, fixture.blockchainID) != 0 ||
+		!strings.Contains(logs.String(), named) {
+		t.Fatalf("a tick the claim's gate held back returned %v, want nil, nothing claimed and %q:\n%s",
+			err, named, logs.String())
+	}
+
+	logs.Reset()
+	if err := fixture.db.Exec(`UPDATE chain_sync_checkpoints SET scanner_lag = 0, observed_position = next_position - 1
+		WHERE blockchain_id = ?`, fixture.blockchainID).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Inside the claim's transaction, after its locked check: it commits with the claim.
+	for _, statement := range []string{
+		`CREATE FUNCTION public.fall_behind_on_claim() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+		SET search_path = public AS $$ BEGIN ` + behind + `; RETURN NEW; END $$`,
+		`CREATE TRIGGER fall_behind_on_claim AFTER UPDATE OF status ON evm_sweep_sessions
+		FOR EACH ROW WHEN (OLD.status = 'queued' AND NEW.status = 'planning')
+		EXECUTE FUNCTION public.fall_behind_on_claim()`,
+	} {
+		if err := fixture.db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := fixture.worker.PlanNext(ctx)
+	if dropErr := fixture.db.Exec(`DROP TRIGGER fall_behind_on_claim ON evm_sweep_sessions`).Error; dropErr != nil {
+		t.Fatal(dropErr)
+	}
+	if fell := fixture.scalar(t, `SELECT scanner_lag FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
+		fixture.blockchainID); fell != lag {
+		t.Fatalf("the claim did not fall behind (scanner_lag %d), so its page was never held back", fell)
+	}
+	if err != nil || fixture.scalar(t, claimed, fixture.blockchainID) != 0 || !strings.Contains(logs.String(), named) {
+		t.Fatalf("a page the scanner held back returned %v, want nil, its claim refunded and %q:\n%s",
+			err, named, logs.String())
+	}
+}

@@ -59,11 +59,12 @@ func (c *EthereumClient) StreamCall(
 			answered = true
 			return read(stream)
 		case "error":
-			var failure callError
-			if err := stream.Decode(&failure); err != nil {
+			// A proxy may send "error":null on success: null is no error, as go-ethereum reads it.
+			var failure *callError
+			if err := stream.Decode(&failure); err != nil || failure == nil {
 				return err
 			}
-			return &failure
+			return failure
 		}
 		return stream.Skip()
 	}); err != nil {

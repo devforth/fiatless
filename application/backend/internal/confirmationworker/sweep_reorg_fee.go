@@ -49,7 +49,7 @@ func chargeReincludedSweepFee(
 		return nil, errors.New("the re-included EVM sweep leg has no fee hold")
 	}
 	charged := transaction.Fee.String()
-	if err := raiseReincludedFeeOverrun(tx, transaction.ID, hold.AssetID, hold.Remaining, charged); err != nil {
+	if err := raiseReincludedOverrun(tx, "fee_hold_overrun", transaction.ID, hold.AssetID, hold.Remaining, charged); err != nil {
 		return nil, err
 	}
 	var posting struct {
@@ -75,17 +75,21 @@ func chargeReincludedSweepFee(
 }
 
 // A first inclusion that overran already named this transaction's overrun, and an incident never changes.
-func raiseReincludedFeeOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, charged string) error {
-	err := outbound.RaiseFeeHoldOverrun(tx, transactionID, assetID, held, charged)
-	if !errors.Is(err, outbound.ErrFeeOverrunUnnamed) {
+func raiseReincludedOverrun(tx *gorm.DB, kind string, transactionID, assetID uuid.UUID, held, charged string) error {
+	raise, unnamed := outbound.RaiseFeeHoldOverrun, outbound.ErrFeeOverrunUnnamed
+	if kind == "rent_hold_overrun" {
+		raise, unnamed = outbound.RaiseRentHoldOverrun, outbound.ErrRentOverrunUnnamed
+	}
+	err := raise(tx, transactionID, assetID, held, charged)
+	if !errors.Is(err, unnamed) {
 		return err
 	}
 	var named bool
 	if lookup := tx.Raw(`
 		SELECT EXISTS (SELECT 1 FROM treasury_incidents
-		                WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = 'fee_hold_overrun')`,
-		transactionID, assetID).Row().Scan(&named); lookup != nil {
-		return fmt.Errorf("check the earlier fee hold overrun: %w", lookup)
+		                WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = ?)`,
+		transactionID, assetID, kind).Row().Scan(&named); lookup != nil {
+		return fmt.Errorf("check the earlier %s: %w", kind, lookup)
 	}
 	if named {
 		return nil

@@ -99,7 +99,8 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	underHeld := workerConfig()
 	underHeld.FeeLimitSun++
 	if _, err := NewWorker(store, node, signer, underHeld); !errors.Is(err, ErrInvalidWorker) ||
-		!strings.Contains(err.Error(), "TRON_OUTBOUND_MAX_FEE_SUN 1100000 is below the 1100001 sun a payout can burn") {
+		!strings.Contains(err.Error(), "TRON_OUTBOUND_MAX_FEE_SUN is below what a payout can burn") ||
+		strings.Contains(err.Error(), "1100001") {
 		t.Fatalf("a held fee one sun below a TRC-20 call's fee limit and bandwidth: err = %v, want the named refusal", err)
 	}
 	// A TRX payout to a new account burns 1.1 TRX whatever the fee limit.
@@ -110,7 +111,8 @@ func TestNewWorkerRefusesUnsafeConfiguration(t *testing.T) {
 	}
 	trxOnly.MaximumFeeSun = big.NewInt(1_099_999)
 	if _, err := NewWorker(store, node, signer, trxOnly); !errors.Is(err, ErrInvalidWorker) ||
-		!strings.Contains(err.Error(), "TRON_OUTBOUND_MAX_FEE_SUN 1099999 is below the 1100000 sun a payout can burn") {
+		!strings.Contains(err.Error(), "TRON_OUTBOUND_MAX_FEE_SUN is below what a payout can burn") ||
+		strings.Contains(err.Error(), "1099999") {
 		t.Fatalf("a held fee one sun below an activating TRX payout: err = %v, want the named refusal", err)
 	}
 	if _, err := NewWorker(nil, node, signer, workerConfig()); !errors.Is(err, ErrInvalidWorker) {

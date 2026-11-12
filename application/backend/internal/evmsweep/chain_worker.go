@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 
@@ -101,7 +102,22 @@ func (w *chainSweepWorker) PlanNext(ctx context.Context) error {
 	lease, err := w.store.ClaimPlanningForNetworks(
 		ctx, w.owner, w.leaseDuration, w.networkIDs,
 	)
-	if errors.Is(err, ErrNoPlanningSession) || errors.Is(err, ErrPolicyUnavailable) {
+	if errors.Is(err, ErrNoPlanningSession) {
+		if held, err := w.store.planningHeldByTheScanner(ctx, w.networkIDs); err != nil || !held {
+			return err
+		}
+		err = ErrCheckpointUnavailable
+	}
+	if errors.Is(err, ErrPolicyUnavailable) {
+		return nil
+	}
+	// The scanner's back-pressure claimed nothing, or the page refunded its claim: named, not failed.
+	waits := func() {
+		applog.L().Info("sweep planning waits for the scanner; the next tick plans",
+			"namespace", w.lane.Namespace(), "network_ids", w.networkIDs)
+	}
+	if errors.Is(err, ErrCheckpointUnavailable) {
+		waits()
 		return nil
 	}
 	if err != nil {
@@ -111,6 +127,10 @@ func (w *chainSweepWorker) PlanNext(ctx context.Context) error {
 		return nil
 	}
 	_, err = w.store.AdvancePlanningPage(ctx, *lease, w.planningPageSize)
+	if errors.Is(err, ErrCheckpointUnavailable) {
+		waits()
+		return nil
+	}
 	if errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrPolicyDrift) {
 		// Ordinary on a contended or drifting lane and already recorded durably; not worth an error log.
 		return nil

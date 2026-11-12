@@ -178,9 +178,8 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	}
 	// The shared runtime's own bounds, refused here by name.
 	if required < 1 || required > tronMaxConfirmations {
-		return fmt.Errorf("TRON_CANONICAL_CONFIRMATIONS=%s is outside 1..%d, the depths the canonical Tron runtime "+
+		return fmt.Errorf("TRON_CANONICAL_CONFIRMATIONS is outside 1..%d, the depths the canonical Tron runtime "+
 			"accepts: write the block count to require (25 unless set) and recreate the api with the new environment",
-			c.cfg.CanonicalConfirmations,
 			tronMaxConfirmations)
 	}
 	if err := requireApprovedTronConfirmations(c.cfg.Mode, required, c.cfg.CanonicalConfirmationsApproved); err != nil {
@@ -739,10 +738,10 @@ func requireApprovedTronConfirmations(mode config.Mode, required int64, approval
 	}
 	if approved != required {
 		return fmt.Errorf(
-			"TRON_CANONICAL_CONFIRMATIONS_APPROVED=%s does not match "+
+			"TRON_CANONICAL_CONFIRMATIONS_APPROVED does not match "+
 				"TRON_CANONICAL_CONFIRMATIONS=%d: the approval must restate the "+
 				"depth actually seeded, and the policy revision is immutable once "+
-				"written", approval, required)
+				"written: restate it and recreate the api with the new environment", required)
 	}
 	if required < tronSolidifiedConfirmations {
 		return fmt.Errorf(

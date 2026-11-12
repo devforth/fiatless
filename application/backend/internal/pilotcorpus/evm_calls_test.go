@@ -304,3 +304,17 @@ func addressOf(hex string) *common.Address {
 	address := common.HexToAddress(hex)
 	return &address
 }
+
+// A null result is a lagging backend's answer, asked again, whether the error member is absent or null.
+func TestANullResultBesideANullErrorIsAskedAgain(t *testing.T) {
+	for answer, want := range map[string]bool{
+		`{"jsonrpc":"2.0","id":1,"result":null}`:                                 true,
+		`{"jsonrpc":"2.0","id":1,"result":null,"error":null}`:                    true,
+		`{"jsonrpc":"2.0","id":1,"result":"0x1"}`:                                false,
+		`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"not found"}}`: false,
+	} {
+		if lagging([]byte(answer)) != want {
+			t.Errorf("lagging(%s) = %t, want %t", answer, !want, want)
+		}
+	}
+}

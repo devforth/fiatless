@@ -225,6 +225,25 @@ func TestConfigValidateMode(t *testing.T) {
 	}
 }
 
+// The server logs its address as it starts: a PORT that is no port is refused first, named without its value.
+func TestAPortThatIsNoPortIsRefusedByName(t *testing.T) {
+	digest := sha256.Sum256([]byte("test-secret"))
+	auth := APIAuthConfig{KeysJSON: `[{"id":"test","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`}
+	for port, refused := range map[string]bool{
+		"8080": false, "1": false, "65535": false, "0": false, "65536": true, "-1": true,
+		"zz25pastedkey": true, "839104729384710293847561029384": true,
+	} {
+		err := (Config{
+			Port: port, Mode: ModeTestnet, APIAuth: auth, Webhooks: validWebhookConfig(),
+			Database: DatabaseConfig{DSN: "postgres://fiatless_runtime:secret@db.example.com/fiatless?sslmode=disable"},
+		}).Validate()
+		if (err != nil) != refused || err != nil &&
+			(!strings.Contains(err.Error(), "PORT is not a port number") || strings.Contains(err.Error(), port)) {
+			t.Errorf("PORT=%s: %v, want refused %t, naming PORT without its value", port, err, refused)
+		}
+	}
+}
+
 func TestDatabaseConfigValidation(t *testing.T) {
 	tests := []struct {
 		name    string

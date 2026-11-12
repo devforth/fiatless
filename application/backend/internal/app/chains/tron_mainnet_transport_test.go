@@ -227,13 +227,13 @@ func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 		}, "", 10000},
 		{"testnet depth of zero", config.ModeTestnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS": "0",
-		}, "TRON_CANONICAL_CONFIRMATIONS=0 is outside 1..10000", 0},
+		}, "TRON_CANONICAL_CONFIRMATIONS is outside 1..10000", 0},
 		{"mainnet depth above the ceiling", config.ModeMainnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS": "10001", "TRON_CANONICAL_CONFIRMATIONS_APPROVED": "10001",
-		}, "TRON_CANONICAL_CONFIRMATIONS=10001 is outside 1..10000", 0},
+		}, "TRON_CANONICAL_CONFIRMATIONS is outside 1..10000", 0},
 		{"mainnet approval past int64", config.ModeMainnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS_APPROVED": "99999999999999999999",
-		}, "TRON_CANONICAL_CONFIRMATIONS_APPROVED=99999999999999999999 does not match", 0},
+		}, "TRON_CANONICAL_CONFIRMATIONS_APPROVED does not match", 0},
 		{"mainnet depth with a leading zero", config.ModeMainnet, map[string]string{
 			"TRON_CANONICAL_CONFIRMATIONS": "031", "TRON_CANONICAL_CONFIRMATIONS_APPROVED": "031",
 		}, `TRON_CANONICAL_CONFIRMATIONS is not a plain decimal number`, 0},
@@ -274,6 +274,12 @@ func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), scenario.refused) {
 				t.Fatalf("Provision = %v, want a refusal saying %q", err, scenario.refused)
+			}
+			// A refused value is named, never quoted: a digits-only key pasted there would read as one.
+			for _, written := range scenario.settings {
+				if strings.Contains(err.Error(), "="+written) {
+					t.Fatalf("Provision = %v quotes the value %s", err, written)
+				}
 			}
 			if strings.Contains(scenario.refused, " is outside ") &&
 				!strings.Contains(err.Error(), "recreate the api with the new environment") {

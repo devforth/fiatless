@@ -127,6 +127,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		if outbound.IsCheckpointUnavailable(err) {
 			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
 		}
+		// Bytes this network already holds: the blockhash has not moved since they were signed. Wait, uncharged.
+		if outbound.IsSameSignedBytes(err) {
+			return w.deferClaim(ctx, execution.Lease, "blockhash_unavailable")
+		}
 		code := "signing_failed"
 		switch {
 		case errors.Is(err, ErrTreasuryRentFloor):

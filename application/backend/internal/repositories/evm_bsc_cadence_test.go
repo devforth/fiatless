@@ -322,8 +322,15 @@ func runBSCPayoutOnTheGrid(t *testing.T, firstCommit time.Duration) {
 
 // The planning lane checks the checkpoint before any node read, so it lands in the drain's window only when its own
 // database work is slow: on nile2 three refusals in a row, 0.39-0.62 s after the tick, un-readied every replica for a
-// minute. That back-pressure is named, not failed, and spends no claim.
+// minute. That back-pressure is named, not failed, and spends no claim: whether the claim runs before the drain's first
+// commit (+300 ms) and its locked check after it, or a loaded host runs the claim itself after it.
 func TestBSCPlanningCheckInsideTheDrainWindowIsNotAFailure(t *testing.T) {
+	for _, claimAt := range []time.Duration{250 * time.Millisecond, 350 * time.Millisecond} {
+		t.Run("claim-at-"+claimAt.String(), func(t *testing.T) { runBSCPlanningInTheDrain(t, claimAt) })
+	}
+}
+
+func runBSCPlanningInTheDrain(t *testing.T, claimAt time.Duration) {
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 	sweeps := newSweepWorkerWithConfig(t, f.db, f.asset, bscSlowNode{f.world}, &drainResolver{t: t, db: f.db},
 		evmsweep.SweepTaskConfig{
@@ -337,7 +344,8 @@ func TestBSCPlanningCheckInsideTheDrainWindowIsNotAFailure(t *testing.T) {
 
 	cadence := startBSCCadence(f, 0)
 	// nile2's database latency, made deterministic: the policy lock waits on the signer binding until 150 ms after
-	// the drain's first commit (+300 ms), so the claim's gate passes at +250 ms and its locked check lands at +450.
+	// the drain's first commit (+300 ms), so a claim's gate passes at +250 ms and its locked check lands at +450; a
+	// claim at +350 ms meets the drain at its own gate.
 	time.Sleep(time.Until(cadence.grid.Add(200 * time.Millisecond)))
 	slow := f.db.Begin()
 	if err := slow.Exec(`SELECT 1 FROM chain_signer_bindings WHERE blockchain_id = ? FOR UPDATE`,
@@ -349,7 +357,7 @@ func TestBSCPlanningCheckInsideTheDrainWindowIsNotAFailure(t *testing.T) {
 		time.Sleep(time.Until(cadence.grid.Add(450 * time.Millisecond)))
 		released <- slow.Commit().Error
 	}()
-	time.Sleep(time.Until(cadence.grid.Add(250 * time.Millisecond)))
+	time.Sleep(time.Until(cadence.grid.Add(claimAt)))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	err := sweeps.PlanNext(ctx)
 	cancel()

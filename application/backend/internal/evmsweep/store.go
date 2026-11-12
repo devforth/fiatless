@@ -276,25 +276,8 @@ func (s *Store) ClaimPlanningForNetworks(
 			       session.planning_cutoff_at, session.planning_cursor
 			  FROM evm_sweep_sessions AS session
 			 CROSS JOIN db_time
-			 WHERE session.blockchain_id IN ?
-			   AND session.attempt_count < session.max_attempts
-			   AND session.planning_cutoff_at <= db_time.now
-			   AND session.sweep_policy_digest IN ?
-			   AND (
-			       session.status = 'queued' OR
-			       (session.status = 'planning' AND session.lease_expires_at <= db_time.now)
-			   )
-			   AND EXISTS (
-			       SELECT 1
-			         FROM chain_sync_checkpoints AS checkpoint
-			         JOIN chain_runtime_identities AS stream_runtime
-			           ON stream_runtime.blockchain_id = session.blockchain_id
-			         `+familyStreamJoinSQL("stream_family", "stream_runtime")+`
-			        WHERE checkpoint.blockchain_id = session.blockchain_id
-			          AND checkpoint.stream = stream_family.checkpoint_stream
-			          AND checkpoint.allowlist_revision >= session.allowlist_revision
-			          AND `+sqlfrag.HealthyCheckpoint+`
-			   )
+			 WHERE `+planningDueSQL+`
+			   AND `+planningScannerReadySQL+`
 			 ORDER BY session.created_at, session.id
 			 FOR UPDATE OF session SKIP LOCKED
 			 LIMIT 1
@@ -380,6 +363,54 @@ func (s *Store) ClaimPlanningForNetworks(
 		return nil, outcomeErr
 	}
 	return &lease, nil
+}
+
+// A session the planning claim may take; binds the networks, then the policy digests; reads db_time.now.
+const planningDueSQL = `session.blockchain_id IN ?
+			   AND session.attempt_count < session.max_attempts
+			   AND session.planning_cutoff_at <= db_time.now
+			   AND session.sweep_policy_digest IN ?
+			   AND (
+			       session.status = 'queued' OR
+			       (session.status = 'planning' AND session.lease_expires_at <= db_time.now)
+			   )`
+
+// The claim's scanner gate: a healthy checkpoint on the session's family stream, at or past its revision.
+var planningScannerReadySQL = `EXISTS (
+			       SELECT 1
+			         FROM chain_sync_checkpoints AS checkpoint
+			         JOIN chain_runtime_identities AS stream_runtime
+			           ON stream_runtime.blockchain_id = session.blockchain_id
+			         ` + familyStreamJoinSQL("stream_family", "stream_runtime") + `
+			        WHERE checkpoint.blockchain_id = session.blockchain_id
+			          AND checkpoint.stream = stream_family.checkpoint_stream
+			          AND checkpoint.allowlist_revision >= session.allowlist_revision
+			          AND ` + sqlfrag.HealthyCheckpoint + `
+			   )`
+
+// Whether the claim's scanner gate holds back a session it would otherwise take: back-pressure the claim cannot name.
+func (s *Store) planningHeldByTheScanner(ctx context.Context, networkIDs []uuid.UUID) (bool, error) {
+	allowed, err := normalizeExecutionNetworks(networkIDs)
+	if err != nil {
+		return false, err
+	}
+	policyDigests, err := s.policies.digests()
+	if err != nil || len(policyDigests) == 0 {
+		return false, err
+	}
+	var held bool
+	if err := s.db.WithContext(ctx).Raw(`
+		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
+		SELECT EXISTS (
+		    SELECT 1
+		      FROM evm_sweep_sessions AS session
+		     CROSS JOIN db_time
+		     WHERE `+planningDueSQL+`
+		       AND NOT `+planningScannerReadySQL+`)
+	`, allowed, policyDigests).Scan(&held).Error; err != nil {
+		return false, fmt.Errorf("read whether the scanner holds a sweep planning session back: %w", err)
+	}
+	return held, nil
 }
 
 func (s *Store) finalizeOneExhaustedPlanningSession(tx *gorm.DB, networkIDs []uuid.UUID) error {

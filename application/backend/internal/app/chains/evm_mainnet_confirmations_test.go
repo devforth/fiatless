@@ -46,15 +46,15 @@ func TestMainnetSeedsABuiltinEVMNetworkAtItsApprovedDepth(t *testing.T) {
 			bsc:      "set BSC_CANONICAL_CONFIRMATIONS_APPROVED to the block count to require, at least 3",
 		}},
 		{"below the floor", map[uuid.UUID]string{ethereum: "63", bsc: "2"}, map[uuid.UUID]string{
-			ethereum: "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED=63 is below 64",
-			bsc:      "BSC_CANONICAL_CONFIRMATIONS_APPROVED=2 is below 3",
+			ethereum: "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED is below 64",
+			bsc:      "BSC_CANONICAL_CONFIRMATIONS_APPROVED is below 3",
 		}},
 		{"at the floor", map[uuid.UUID]string{ethereum: "64", bsc: "3"}, nil},
 		{"at the ceiling", map[uuid.UUID]string{ethereum: "1000", bsc: "1000"}, nil},
-		// Past int64 too: out of range, named as written, never "not a plain decimal".
+		// Past int64 too: out of range, never "not a plain decimal"; named, never quoted.
 		{"above the ceiling", map[uuid.UUID]string{ethereum: "1001", bsc: "99999999999999999999"}, map[uuid.UUID]string{
-			ethereum: "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED=1001 is above 1000",
-			bsc:      "BSC_CANONICAL_CONFIRMATIONS_APPROVED=99999999999999999999 is above 1000",
+			ethereum: "ETHEREUM_CANONICAL_CONFIRMATIONS_APPROVED is above 1000",
+			bsc:      "BSC_CANONICAL_CONFIRMATIONS_APPROVED is above 1000",
 		}},
 		// 70 is neither the testnet count (12) nor a floor, so only Ethereum's own approval can seed it.
 		{"one approved", map[uuid.UUID]string{ethereum: "70"}, map[uuid.UUID]string{
@@ -102,7 +102,8 @@ func TestMainnetSeedsABuiltinEVMNetworkAtItsApprovedDepth(t *testing.T) {
 				failure := leftOutFailure(chain, networkID)
 				switch {
 				case refused && (failure == nil || !strings.Contains(failure.Error(), want) ||
-					!strings.Contains(failure.Error(), "recreate the api with the new environment")):
+					!strings.Contains(failure.Error(), "recreate the api with the new environment") ||
+					scenario.approved[networkID] != "" && strings.Contains(failure.Error(), "="+scenario.approved[networkID])):
 					t.Fatalf("network %s left out with %v, want a refusal saying %q", networkID, failure, want)
 				case refused:
 					if depth, seeded := storedConfirmationDepth(t, owner, networkID); seeded {
@@ -237,8 +238,8 @@ func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
 		"1000": "",
 		// A base-0 parser reads 012 as 10.
 		"012":  `EVM_CANONICAL_CONFIRMATIONS is not a plain decimal number`,
-		"0":    "EVM_CANONICAL_CONFIRMATIONS=0 is outside 1..1000",
-		"1001": "EVM_CANONICAL_CONFIRMATIONS=1001 is outside 1..1000",
+		"0":    "EVM_CANONICAL_CONFIRMATIONS is outside 1..1000",
+		"1001": "EVM_CANONICAL_CONFIRMATIONS is outside 1..1000",
 	} {
 		t.Run(written, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
@@ -254,7 +255,8 @@ func TestTestnetEVMDepthIsReadAsWritten(t *testing.T) {
 			case refused == "" && (err != nil || strconv.FormatInt(depth, 10) != written):
 				t.Fatalf("Provision = %v with policy %d (seeded %v), want Sepolia at %s", err, depth, seeded, written)
 			case refused != "" && (err == nil || !strings.Contains(err.Error(), refused) || seeded ||
-				!strings.Contains(err.Error(), "recreate the api with the new environment")):
+				!strings.Contains(err.Error(), "recreate the api with the new environment") ||
+				strings.Contains(err.Error(), "="+written)):
 				t.Fatalf("Provision = %v with policy %d (seeded %v), want a refusal saying %q and nothing seeded",
 					err, depth, seeded, refused)
 			}

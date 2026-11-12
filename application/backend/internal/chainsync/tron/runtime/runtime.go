@@ -49,6 +49,7 @@ type Config struct {
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
+		ConfirmationsSetting: "TRON_CANONICAL_CONFIRMATIONS", MaxReorgDepthSetting: "TRON_CANONICAL_MAX_REORG_DEPTH",
 		ScannerPollInterval: 3 * time.Second, ScannerDrainTimeout: 60 * time.Second,
 		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 5 * time.Minute,
 		// 60 steps must fit the 60 s drain timeout even at 0.6 s per block without the prefetch.
@@ -89,8 +90,8 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 	// A deeper rewind could orphan the block an absence proof released a hold on.
 	if config.MaxReorgDepth > tron.AbsenceProofDepth {
 		return nil, fmt.Errorf(
-			"TRON_CANONICAL_MAX_REORG_DEPTH %d exceeds %d, the depth the absence proofs trust",
-			config.MaxReorgDepth, tron.AbsenceProofDepth)
+			"TRON_CANONICAL_MAX_REORG_DEPTH exceeds %d, the depth the absence proofs trust: write at most %d and "+
+				"recreate the api with the new environment", tron.AbsenceProofDepth, tron.AbsenceProofDepth)
 	}
 	passUnreadable, err := tron.ParsePassUnreadable(config.PassUnreadable)
 	if err != nil {

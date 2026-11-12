@@ -931,9 +931,9 @@ func (c *evmChain) testnetConfirmations() (int64, error) {
 		return 0, err
 	}
 	if depth < 1 || depth > maxConfirmationCount {
-		return 0, fmt.Errorf("EVM_CANONICAL_CONFIRMATIONS=%s is outside 1..%d: write the block count testnet seeds "+
+		return 0, fmt.Errorf("EVM_CANONICAL_CONFIRMATIONS is outside 1..%d: write the block count testnet seeds "+
 			"each EVM network's policy at (12 unless set) and recreate the api with the new environment",
-			c.cfg.CanonicalConfirmations, maxConfirmationCount)
+			maxConfirmationCount)
 	}
 	return depth, nil
 }
@@ -960,14 +960,13 @@ func (c *evmChain) approvedConfirmations(chainID int64) (string, int64, error) {
 		return setting, 0, err
 	}
 	if approved < floor {
-		return setting, 0, fmt.Errorf("%s=%s is below %d: %s, so mainnet may not call a shallower block confirmed; "+
-			"approve at least %d and recreate the api with the new environment", setting, written, floor, finality, floor)
+		return setting, 0, fmt.Errorf("%s is below %d: %s, so mainnet may not call a shallower block confirmed; "+
+			"approve at least %d and recreate the api with the new environment", setting, floor, finality, floor)
 	}
 	if approved > maxConfirmationCount {
-		return setting, 0, fmt.Errorf("%s=%s is above %d, the most the console accepts for a confirmation count: "+
-			"approve a block count from %d to %d and recreate the api with the new environment", setting, written,
-			maxConfirmationCount, floor,
-			maxConfirmationCount)
+		return setting, 0, fmt.Errorf("%s is above %d, the most the console accepts for a confirmation count: "+
+			"approve a block count from %d to %d and recreate the api with the new environment", setting,
+			maxConfirmationCount, floor, maxConfirmationCount)
 	}
 	return setting, approved, nil
 }

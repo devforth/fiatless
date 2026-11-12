@@ -242,22 +242,29 @@ func (s *RPCSource) readAnswer(
 	if err := stream.Open('{'); err != nil {
 		return scan.BlockHeader{}, err
 	}
+	// The client retries a 429, so nothing may follow a result it already handed over.
+	afterTheBlock := func(key string) error {
+		return settled{&scan.ReadFailure{Reason: NodeAnswerMalformed, Err: fmt.Errorf(
+			"read Solana slot %d: the node answered getBlock with %q after the block, which JSON-RPC forbids, so "+
+				"the node or a proxy in front of it is broken; point SOLANA_NODE_URL at another node", position, key)}}
+	}
 	err := stream.Fields(func(key string) error {
-		// The client retries a 429, so nothing may follow a result it already handed over.
-		if header != nil && (key == "error" || key == "result") {
-			return settled{&scan.ReadFailure{Reason: NodeAnswerMalformed, Err: fmt.Errorf(
-				"read Solana slot %d: the node answered getBlock with %q after the block, which JSON-RPC forbids, so "+
-					"the node or a proxy in front of it is broken; point SOLANA_NODE_URL at another node", position, key)}}
-		}
 		switch key {
 		case "error":
-			refusal := new(jsonrpc.RPCError)
-			if err := stream.Decode(refusal); err != nil {
+			// A proxy may send "error":null on success: null is no error, before or after the block.
+			var refusal *jsonrpc.RPCError
+			if err := stream.Decode(&refusal); err != nil || refusal == nil {
 				return err
+			}
+			if header != nil {
+				return afterTheBlock(key)
 			}
 			// Before any result: nothing was handed over, so a 429 may be retried.
 			return refusal
 		case "result":
+			if header != nil {
+				return afterTheBlock(key)
+			}
 			token, err := stream.Token()
 			if err != nil || token == nil {
 				return err

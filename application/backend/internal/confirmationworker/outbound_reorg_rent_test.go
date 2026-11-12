@@ -185,6 +185,69 @@ func TestASolanaReinclusionThatChargedOtherRentPostsWhatItCharged(t *testing.T) 
 	}
 }
 
+// The payer's wallets row, where a hold overrun's incident is named.
+func seedTreasuryWalletOf(t *testing.T, db *gorm.DB, transactionID uuid.UUID, derivationPath string) {
+	t.Helper()
+	metaID := uuid.New()
+	mustExec(t, db, `
+		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
+		SELECT ?, sender_address, blockchain_id FROM chain_transactions WHERE id = ?`, metaID, transactionID)
+	mustExec(t, db, `
+		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		SELECT ?, main_wallet, id, 0, ?, now(), now() FROM wallet_meta WHERE id = ?`, uuid.New(), derivationPath, metaID)
+}
+
+func transactionIncidents(t *testing.T, db *gorm.DB, transactionID uuid.UUID) string {
+	t.Helper()
+	var incidents string
+	if err := db.Raw(`
+		SELECT COALESCE(string_agg(kind || ':' || trim_scale(amount)::text, ',' ORDER BY kind), '-')
+		  FROM treasury_incidents WHERE chain_transaction_id = ?`, transactionID).Row().Scan(&incidents); err != nil {
+		t.Fatal(err)
+	}
+	return incidents
+}
+
+// Re-included past its hold (the Rent sysvar rose), the rent posts as charged beside the incident naming the
+// overrun, as settlement names it; a later re-inclusion keeps the incident the first one raised.
+func TestASolanaReinclusionThatChargedRentPastItsHoldNamesTheOverrun(t *testing.T) {
+	const fee = int64(5_000)
+	lamports := func(amount int64) string { return decimal.NewFromInt(amount).Shift(-solanaDecimals).String() }
+	for _, test := range []struct {
+		name          string
+		first, second int64
+		third         int64
+	}{
+		{"all of it, then past the hold", destinationRentLamports, destinationRentLamports + 1_000, 0},
+		{"none, then past the hold", 0, destinationRentLamports + 1_000, 0},
+		{"part, then past the hold", 1_000, destinationRentLamports + 1_000, 0},
+		{"past the hold, then further past it", destinationRentLamports, destinationRentLamports + 1_000,
+			destinationRentLamports + 2_000},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			orphan := settleSolanaPayoutThatPaid(t, test.first)
+			seedTreasuryWalletOf(t, orphan.db, orphan.transactionID, "m/44h/501h/0h")
+			last := test.second
+			for _, rent := range []int64{test.second, test.third} {
+				if rent == 0 {
+					break
+				}
+				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+				chargeRent(t, orphan.db, orphan.transactionID, rent)
+				reincludeAsItWas(t, orphan)
+				last = rent
+			}
+			if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != lamports(fee+last) {
+				t.Errorf("the re-included payout charges the treasury %s, want its fee and the rent it paid, %s",
+					got, lamports(fee+last))
+			}
+			if got := transactionIncidents(t, orphan.db, orphan.transactionID); got != "rent_hold_overrun:-0.000001" {
+				t.Errorf("incidents %s, want the first re-inclusion's 1,000-lamport overrun named", got)
+			}
+		})
+	}
+}
+
 // Reorganised out before it settled, the payout settles once, at the rent its re-inclusion charged.
 func TestAnUnsettledSolanaPayoutReincludedAtOtherRentSettlesThatRentOnce(t *testing.T) {
 	part := destinationRentLamports - 890_880

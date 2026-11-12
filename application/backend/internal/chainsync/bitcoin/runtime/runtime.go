@@ -56,6 +56,7 @@ type Config struct {
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
 		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
+		ConfirmationsSetting: "BITCOIN_CANONICAL_CONFIRMATIONS", MaxReorgDepthSetting: "BITCOIN_CANONICAL_MAX_REORG_DEPTH",
 		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 120 * time.Second,
 		ScannerLeaseDuration: 300 * time.Second, ScannerStaleAfter: 10 * time.Minute,
 		LiveDrainMaxSteps:        10,
@@ -145,7 +146,8 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 	if errors.Is(err, sql.ErrNoRows) {
 		if config.MaxReorgDepth >= uint64(config.RequiredConfirmations) {
 			return fmt.Errorf(
-				"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below BITCOIN_CANONICAL_CONFIRMATIONS %d",
+				"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below BITCOIN_CANONICAL_CONFIRMATIONS %d: lower the "+
+					"depth, or raise the count, and recreate the api with the new environment",
 				config.MaxReorgDepth, config.RequiredConfirmations)
 		}
 		return nil

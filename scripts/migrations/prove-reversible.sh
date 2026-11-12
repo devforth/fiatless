@@ -13,7 +13,8 @@ set -euo pipefail
 
 MIGRATIONS=$(readlink -f "$1")
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-NAME=fiatless-g0-reversible
+# Per run: a fixed name let a second run's cleanup remove the first run's database.
+NAME=fiatless-g0-reversible-$$
 PGPASS=g0refpassword
 MIGRATE_IMAGE=migrate/migrate:v4.19.1
 DSN="postgres://fiatless_schema_owner:$PGPASS@127.0.0.1:5432/fiatless?sslmode=disable"
