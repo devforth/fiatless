@@ -115,9 +115,23 @@ func seedOutboundAssetFixture(t *testing.T, db *gorm.DB) outboundAssetFixture {
 
 func seedHealthyOutboundCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
 	t.Helper()
+	return seedHealthyCheckpoint(t, db, blockchainID, "live:evm:canonical:v1")
+}
+
+// The stream's checkpoint as a successful scan leaves it, at the network's newest revision; Tron spells hashes bare.
+func seedHealthyCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream string) uuid.UUID {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	position, lag := int64(0), int64(0)
 	hash := "0x" + strings.Repeat("1", 64)
+	if stream == "live:tron:canonical:v1" {
+		hash = strings.Repeat("1", 64)
+	}
+	var revision int64
+	if err := db.Raw(`SELECT COALESCE(max(revision), 1) FROM asset_allowlist_revisions WHERE blockchain_id = ?`,
+		blockchainID).Scan(&revision).Error; err != nil {
+		t.Fatalf("read the network's revision: %v", err)
+	}
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,
 		BlockHash: &hash, Status: models.ChainBlockStatusCanonical,
@@ -129,9 +143,9 @@ func seedHealthyOutboundCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.
 		t.Fatalf("seed outbound checkpoint block: %v", err)
 	}
 	checkpoint := models.ChainSyncCheckpoint{
-		ID: uuid.New(), BlockchainID: blockchainID, Stream: "live:evm:canonical:v1",
+		ID: uuid.New(), BlockchainID: blockchainID, Stream: stream,
 		NextPosition: position + 1, LastBlockID: &block.ID, LastBlockHash: &hash,
-		AllowlistRevision: 1, Version: 1,
+		AllowlistRevision: revision, Version: 1,
 		ObservedPosition: &position, ObservedHash: &hash,
 		NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now,
 		ScannerStale: false, ScannerLag: &lag, CreatedAt: now, UpdatedAt: now,

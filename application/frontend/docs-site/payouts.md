@@ -52,7 +52,7 @@ The install keeps an `Idempotency-Key` for {{ facts.idempotency_ttl_h }} h: a re
 |---|---|
 | `available`, while `spendable` is `true` | The payout fails with `insufficient_balance`, and nothing is sent. |
 | Treasury funds, while `available` covers it | The payout waits in `queued`, spending no attempt, until the treasury can fund it. Its `waiting_reason` is `treasury_underfunded`. |
-| A reorg, or a scanner that has stopped (stale, halted or failing) or is at least the network's confirmation count behind its node (`spendable` is `false`; for the scanner, on EVM only) | The payout waits in `queued`, with `waiting_reason` `reorg_in_progress` or `network_unavailable`. The rows above apply once it ends. |
+| A reorg, a scanner that has stopped (stale, halted or failing) or is at least the network's confirmation count behind its node, or a database restore's recovery the operator has not accepted (`spendable` is `false`) | The payout waits in `queued`, with `waiting_reason` `reorg_in_progress` or `network_unavailable`. The rows above apply once it ends. |
 
 Where networks differ:
 
@@ -75,7 +75,7 @@ While a payout is `queued`, `getWithdrawal` names what holds it in `waiting_reas
 | `treasury_underfunded` | Your balance covers the payout, but the treasury cannot fund it yet. | The treasury can fund it. |
 | `treasury_busy` | On EVM the treasury sends one transaction at a time, and an earlier payout or a sweep's gas top-up is in flight. | That transaction confirms. |
 | `treasury_nonce_drift` | On EVM the treasury sent a transaction this gateway did not sign, or the network's node reports the treasury's transactions out of date. | That transaction is final, up to about 26 minutes on Ethereum, or the node reports them correctly again. |
-| `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or the network fee is above the gateway's ceiling on EVM, or above the fee it pays on XRPL. On XRPL, also while its node's validated ledger has not moved since the payout was signed. A stop, or a slow database, that cuts the payout's signing short leaves it here too. | The network is usable again, the ledger moves, or the next attempt starts. |
+| `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or the network fee is above the gateway's ceiling on EVM, or above the fee it pays on XRPL. On XRPL, also while its node's validated ledger has not moved since the payout was signed. A stop, or a slow database, that cuts the payout's signing short leaves it here too, and so does a restored database until its operator accepts the recovery. | The network is usable again, the ledger moves, the operator accepts the recovery, or the next attempt starts. |
 | `reorg_in_progress` | A reorg is being resolved on the network, and `spendable` is `false`. | The reorg is resolved. |
 | `set_aside` | The payout failed the same way several times and waits for an operator. | The operator returns it to the line, or fails it with `failed_by_operator`. |
 | `retry_scheduled` | An attempt ended without paying. | The next attempt starts, shortly. When no attempt is left, the payout ends with `withdrawal.attempts_exhausted`. |

@@ -18,7 +18,9 @@ continue, and this runbook is how that decision is carried out.
   the canonical spend gate requires a fresh,
   non-stale, sufficiently advanced checkpoint. **Clearing `halted_at` alone
   never reopens spending.** Withdrawals resume only once the scanner has
-  proven a fresh canonical head again.
+  proven a fresh canonical head again. Until then the network's balances read
+  `spendable` `false` and `available` `0`, and the console's "Ready to pay
+  out" reads 0, on every family.
 - Other chains are unaffected. A halt is per-checkpoint.
 - A process that starts while a checkpoint is halted composes that network
   anyway, as a running process keeps it: its lanes are scheduled, its live

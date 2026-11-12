@@ -7,6 +7,7 @@ import (
 
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/repositories"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -128,6 +129,10 @@ type overviewRow struct {
 	RefusedAt       *time.Time `gorm:"column:refused_at"`
 	Token           bool       `gorm:"column:token"`
 	Unlimited       bool       `gorm:"column:unlimited"`
+	// The payout reservation guard's scanner rule, as the balances read it.
+	ScannerAdmits bool `gorm:"column:scanner_admits"`
+	// A restore's recovery the operator has not accepted: the claim's hold refuses every payout.
+	RecoveryHeld bool `gorm:"column:recovery_held"`
 }
 
 // An asset is listed once it is active, read, or on the ledger. Deposits sum our other addresses' recorded
@@ -207,7 +212,10 @@ var overviewSQL = `
 	       (SELECT refusal.refused_at FROM treasury_transfer_refusals AS refusal
 	         WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused_at,
 	       asset.standard IN ('evm_erc20', 'tron_trc20') AS token,
-	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited
+	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited,
+	       public.canonical_checkpoint_admits_spend(meta.blockchain_id,
+	           ` + sqlfrag.LatestActivatedAllowlistRevision("meta.blockchain_id", "CURRENT_TIMESTAMP") + `) AS scanner_admits,
+	       (SELECT public.recovery_hold_open()) AS recovery_held
 	  FROM wallet_meta AS meta
 	  JOIN blockchains AS chain ON chain.id = meta.blockchain_id
 	  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = meta.blockchain_id
@@ -396,7 +404,7 @@ func payableFor(row, native overviewRow, ceiling PayoutCeiling, coins []int64) (
 		Namespace: row.Namespace, Payable: row.Payable, Native: row.Native, Ceiling: &ceiling,
 		Unlimited: row.Unlimited, Coins: coins,
 	}
-	if native.NativeDecimals == nil || row.RefusedAt != nil {
+	if native.NativeDecimals == nil || row.RefusedAt != nil || !row.ScannerAdmits || row.RecoveryHeld {
 		return decimal.Zero, nil
 	}
 	in.NativeDecimals = *native.NativeDecimals

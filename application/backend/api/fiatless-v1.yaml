@@ -587,7 +587,8 @@ paths:
         until the treasury can fund it. While `spendable` is `false` because a
         reorg is being resolved, the payout waits with `reorg_in_progress`;
         while the network's scanner has stopped (stale, halted or failing) or
-        is at least its confirmation count behind, with `network_unavailable`.
+        is at least its confirmation count behind, or a restored database's
+        recovery waits for the operator, with `network_unavailable`.
         `getWithdrawal` names every other wait.
 
         On native XRP and SOL, a payout that reaches into the treasury's
@@ -2371,11 +2372,12 @@ components:
           description: >-
             `false` while payouts cannot draw on this balance: before its first
             confirmed movement; while a reorganisation undoes a payout, or a
-            sweep on any network but Bitcoin; while an EVM network's scanner
+            sweep on any network but Bitcoin; while the network's scanner
             has stopped (stale, halted or failing) or is at least its
-            confirmation count behind; or while `confirmed` minus `held` is
-            below the treasury's floor. On XRPL it is also `false` until the
-            treasury's reserve has been observed.
+            confirmation count behind; while a database restore's recovery
+            waits for the operator to accept it; or while `confirmed` minus
+            `held` is below the treasury's floor. On XRPL it is also `false`
+            until the treasury's reserve has been observed.
 
     ProjectBalances:
       type: object

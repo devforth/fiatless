@@ -33,12 +33,14 @@ export const TREASURY_SQL = `
 `;
 
 // Live stream only: a history backfill's checkpoint would make a stalled chain look freshly scanned.
+// Whether the scanner is failing, not last_error's text: the text stays on the checkpoint's own page.
 const CHECKPOINT_SQL = `
   SELECT blockchain_id,
          last_successful_scan_at,
          scanner_lag::text AS scanner_lag,
          scanner_stale,
-         halted_at
+         halted_at,
+         last_error IS NOT NULL AS failing
     FROM public.chain_sync_checkpoints
    WHERE stream ~ '^live:[a-z0-9-]+:canonical:v1$'
 `;

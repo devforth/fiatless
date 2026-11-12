@@ -13,7 +13,7 @@ func TextArray(values []string) string {
 	return "{" + strings.Join(quoted, ",") + "}"
 }
 
-// Must stay in step with the enforce_healthy_canonical_checkpoint_for_reservation trigger.
+// Must stay in step with public.canonical_checkpoint_admits_spend, the payout reservation guard's rule.
 // The weaker gates in evmsweep and solanaoutbound differ on purpose.
 // A scanner fewer blocks behind its node than the confirmation count has seen every block the policy confirms.
 const HealthyCheckpoint = `checkpoint.version > 0

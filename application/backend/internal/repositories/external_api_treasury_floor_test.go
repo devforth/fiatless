@@ -20,6 +20,13 @@ import (
 
 const floorTreasuryAddress = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 
+// Each family's canonical live stream, by namespace.
+var familyStreams = map[string]string{
+	"tron": "live:tron:canonical:v1", "solana": "live:solana:canonical:v1",
+	"bip122": "live:bitcoin:canonical:v1", "xrpl": "live:xrpl:canonical:v1",
+}
+
+// A provisioned network whose scanner is healthy: a payout of its balance would be admitted.
 func seedTreasuryFloorNetwork(t *testing.T, db *gorm.DB, namespace, reference string, decimals int) outboundAssetFixture {
 	t.Helper()
 	coinID, chainID, networkID := uuid.New(), uuid.New(), uuid.New()
@@ -46,6 +53,7 @@ func seedTreasuryFloorNetwork(t *testing.T, db *gorm.DB, namespace, reference st
 	}}, "treasury-floor-test"); err != nil {
 		t.Fatalf("provision the %s network: %v", namespace, err)
 	}
+	seedHealthyCheckpoint(t, db, networkID, familyStreams[namespace])
 	fixture := outboundAssetFixture{BlockchainID: networkID}
 	if err := db.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`,
 		networkID).Row().Scan(&fixture.NativeAssetID); err != nil {

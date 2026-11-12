@@ -612,35 +612,10 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 	var records []ExternalProjectBalanceRecord
 	if err := db.WithContext(ctx).Raw(`
 		WITH canonical_network_health AS (
-			SELECT COALESCE((
-				SELECT CASE
-					WHEN chain.code IN ('ethereum', 'bsc') OR
-					     chain.code ~ '^evm-[1-9][0-9]*$' OR
-					     EXISTS (
-						 SELECT 1 FROM chain_runtime_identities AS runtime
-						  WHERE runtime.blockchain_id = blockchain.id
-						    AND runtime.namespace = 'eip155'
-					     ) OR
-					     EXISTS (
-						 SELECT 1 FROM chain_sync_checkpoints AS typed_checkpoint
-						  WHERE typed_checkpoint.blockchain_id = blockchain.id
-						    AND typed_checkpoint.stream = 'live:evm:canonical:v1'
-					     )
-					THEN EXISTS (
-						SELECT 1
-						  FROM chain_sync_checkpoints AS checkpoint
-						 WHERE checkpoint.blockchain_id = blockchain.id
-						   AND checkpoint.stream = 'live:evm:canonical:v1'
-						   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("blockchain.id", "CURRENT_TIMESTAMP")+`
-						   AND `+sqlfrag.HealthyCheckpoint+`
-					)
-					ELSE true
-				END
-				  FROM blockchains AS blockchain
-				  JOIN chains AS chain ON chain.id = blockchain.chain_id
-				 WHERE blockchain.id = ?
-				 LIMIT 1
-			), false) AS healthy
+			-- The payout reservation guard's own scanner rule, for every family.
+			SELECT network.id AS blockchain_id, public.canonical_checkpoint_admits_spend(network.id,
+			           `+sqlfrag.LatestActivatedAllowlistRevision("network.id", "CURRENT_TIMESTAMP")+`) AS healthy
+			  FROM (SELECT ?::uuid AS id) AS network
 		),
 		balance_assets AS (
 			SELECT requested.chain_asset_id
@@ -722,7 +697,8 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			           WHEN canonical_network_health.healthy IS NOT TRUE OR
 			                account.status IS DISTINCT FROM 'active' OR
 			                (payable.headroom < 0) IS NOT FALSE OR
-		                unresolved_reorg_fences.project_asset_account_id IS NOT NULL
+		                unresolved_reorg_fences.project_asset_account_id IS NOT NULL OR
+		                claim.refused
 		           THEN 0
 		           ELSE payable.headroom
 		       END AS available,
@@ -730,7 +706,8 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			           canonical_network_health.healthy IS NOT TRUE OR
 			           account.status IS DISTINCT FROM 'active' OR
 			           (payable.headroom < 0) IS NOT FALSE OR
-		           unresolved_reorg_fences.project_asset_account_id IS NOT NULL
+		           unresolved_reorg_fences.project_asset_account_id IS NOT NULL OR
+		           claim.refused
 		       ) AS spendable
 		  FROM balance_assets
 		 CROSS JOIN canonical_network_health
@@ -753,6 +730,12 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 		              CASE WHEN treasury_floor.blockchain_id IS NULL THEN 0
 		                   ELSE treasury_floor.amount END AS headroom
 		 ) AS payable
+		 -- The payout claim's own fences: a frozen account, the asset's or the network's fee asset's, and a restore's
+		 -- recovery the operator has not accepted.
+		 CROSS JOIN LATERAL (
+		       SELECT `+outbound.AccountFrozen+` OR (SELECT public.recovery_hold_open()) AS refused
+		         FROM (SELECT canonical_network_health.blockchain_id, balance_assets.chain_asset_id) AS candidate
+		 ) AS claim
 		 ORDER BY balance_assets.chain_asset_id ASC
 	`,
 		networkID, networkID, networkID, networkID,
@@ -1123,12 +1106,13 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'reorg_in_progress'
 	-- An operator recovering the database after a restore: no network sends until recovery-accept.
 	WHEN (SELECT public.recovery_hold_open()) THEN 'network_unavailable'
-	WHEN NOT EXISTS (
+	-- The reservation guard's scanner rule, and no step this long: nothing scans the network, such as one left out at
+	-- startup.
+	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, withdrawal.allowlist_revision) IS NOT TRUE
+	  OR NOT EXISTS (
 	    SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 	     WHERE checkpoint.blockchain_id = withdrawal.blockchain_id
 	       AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-	       AND ` + sqlfrag.HealthyCheckpoint + `
-	       -- No step this long: nothing scans the network, such as one left out at startup.
 	       AND checkpoint.last_successful_scan_at > clock_timestamp() - interval '10 minutes')
 	THEN 'network_unavailable'
 	WHEN EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift WHERE drift.blockchain_id = withdrawal.blockchain_id)

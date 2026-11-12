@@ -137,11 +137,13 @@ test("USD is of the on-chain figure, exactly, and omitted when the rate is not e
   assert.equal(viaCatalog[0].usd, "11,000");
 });
 
-test("a network is delayed unless it is scanned, at the head, fresh and not halted", () => {
-  const ok = { last_successful_scan_at: "2026-09-22T11:59:00Z", scanner_lag: "0", scanner_stale: false, halted_at: null };
+test("a network is delayed unless it is scanned, at the head, fresh, not failing and not halted", () => {
+  const ok = { last_successful_scan_at: "2026-09-22T11:59:00Z", scanner_lag: "0", scanner_stale: false, halted_at: null, failing: false };
   assert.equal(networksDelayed([ok, ok]), 0);
   assert.equal(networksDelayed([ok, { ...ok, scanner_lag: "3" }]), 1);
   assert.equal(networksDelayed([{ ...ok, scanner_lag: null }, { ...ok, scanner_stale: true }, { ...ok, halted_at: "2026-09-22T10:00:00Z" }, { ...ok, last_successful_scan_at: null }]), 4);
+  // A node slower than the run names last_error alone: the payout guard refuses, so Home does not say OK.
+  assert.equal(networksDelayed([ok, { ...ok, failing: true }]), 1);
 });
 
 test("waiting time reads in minutes, hours or days", () => {

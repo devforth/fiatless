@@ -31,6 +31,9 @@ func TestSpendGateAdmitsAPayoutFromBeforeTheCheckpointsRevision(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "non-signing worker") {
 		t.Fatalf("a payout pinned to the revision before the checkpoint's = %v, want past the gate", err)
 	}
+	if got := fixture.waitingReason(t); got == "network_unavailable" {
+		t.Fatalf("a payout the gate admits waits as %q", got)
+	}
 }
 
 // The scanner has not adopted the revision the payout was created under, so it cannot see its asset.
@@ -52,5 +55,9 @@ func TestSpendGateRefusesAPayoutFromAfterTheCheckpointsRevision(t *testing.T) {
 	err := fixture.reserve()
 	if err == nil || !strings.Contains(err.Error(), spendGateCheckpointError) {
 		t.Fatalf("a payout pinned past the checkpoint's revision = %v, want the checkpoint refusal", err)
+	}
+	// It waits for the network, not silently.
+	if got := fixture.waitingReason(t); got != "network_unavailable" {
+		t.Fatalf("a payout the gate refuses waits as %q, want network_unavailable", got)
 	}
 }

@@ -74,6 +74,8 @@ test("the treasury keeps exact money and unresolved wallets, and never sends an 
   assert.match(treasury, /confirmed_amount::text/);
   assert.doesNotMatch(treasury, /AS address/);
   assert.ok(h.queried.some((sql) => /stream ~ '\^live:/.test(sql)));
+  // The payout guard refuses a failing scanner; Home reads that it fails, not the error's text.
+  assert.ok(h.queried.some((sql) => /last_error IS NOT NULL AS failing/.test(sql)));
 });
 
 test("arriving sums unconfirmed customer payments exactly, and its failure leaves balances readable", async () => {

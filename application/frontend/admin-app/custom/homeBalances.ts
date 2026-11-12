@@ -21,6 +21,7 @@ export type Checkpoint = {
   scanner_lag: string | null;
   scanner_stale: boolean | null;
   halted_at: string | null;
+  failing: boolean | null;
 };
 
 export type HomeRow = {
@@ -111,10 +112,12 @@ export function homeBalanceRows(
   return rows.sort((a, b) => a.network.localeCompare(b.network)); // stable: keeps native first within a network
 }
 
-// At the head means scanner_lag = 0, the same test the backend applies before it reserves a payout.
+// Halted, stale, failing, never scanned, or behind its node at all. The scanner's state, not the payout answer: the
+// guard admits a lag under the confirmation count, and Ready carries its answer.
 export function networksDelayed(checkpoints: Checkpoint[]): number {
   return checkpoints.filter((point) =>
-    Boolean(point.halted_at) || point.scanner_stale !== false || point.scanner_lag !== "0" || !point.last_successful_scan_at,
+    Boolean(point.halted_at) || point.scanner_stale !== false || point.scanner_lag !== "0" || !point.last_successful_scan_at ||
+    point.failing !== false,
   ).length;
 }
 

@@ -183,7 +183,9 @@ database:
   as a new transaction, on Ethereum and BSC at the next nonce, once the payout
   lane has adopted the used one as an outside send. The recovery holds every
   payout until each treasury transfer the restored database did not know is
-  matched to the payout it paid, or recorded as an incident.
+  matched to the payout it paid, or recorded as an incident. Until it is
+  accepted, every balance reads `spendable` `false` and `available` `0`, and
+  the console's "Ready to pay out" reads 0.
 - **Deposit addresses.** Each network derives deposit addresses from its seed
   in index order, so an address handed out after the point is handed out
   again, to whoever asks next, and what the first customer pays there is

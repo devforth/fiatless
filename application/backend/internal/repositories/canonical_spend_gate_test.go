@@ -68,6 +68,19 @@ func (f spendGateFixture) reserve() error {
 		f.assetID, f.accountID).Error
 }
 
+// Why the API says the queued payout waits: the guard's refusal reads network_unavailable.
+func (f spendGateFixture) waitingReason(t *testing.T) string {
+	t.Helper()
+	record, err := newExternalStore(t, f.db).GetWithdrawal(t.Context(), f.withdrawalID)
+	if err != nil {
+		t.Fatalf("read the payout: %v", err)
+	}
+	if record.WaitingReason == nil {
+		return ""
+	}
+	return string(*record.WaitingReason)
+}
+
 func (f spendGateFixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
 	if err := f.db.Exec(query, args...).Error; err != nil {
@@ -156,6 +169,42 @@ func TestSpendGateRefusesAmbiguousCanonicalLanes(t *testing.T) {
 	err := fixture.reserve()
 	if err == nil || !strings.Contains(err.Error(), spendGateCheckpointError) {
 		t.Fatalf("reservation with two canonical lanes = %v", err)
+	}
+	if got := fixture.waitingReason(t); got != "network_unavailable" {
+		t.Fatalf("the payout two canonical lanes hold waits as %q, want network_unavailable", got)
+	}
+}
+
+// The guard key-shares the canonical lane while the reservation is written: nothing removes it under the payout.
+func TestSpendGateHoldsTheCanonicalLaneWhileTheReservationIsWritten(t *testing.T) {
+	fixture := seedSpendGateFixture(t)
+	// Fires after the guard, by name, and waits there for the test.
+	fixture.exec(t, `
+		CREATE FUNCTION test_hold_after_reservation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_advisory_xact_lock_shared(77001);
+			RETURN NEW;
+		END $$`)
+	fixture.exec(t, `
+		CREATE TRIGGER withdrawal_reservations_canonical_checkpoint_guard_held BEFORE INSERT ON withdrawal_reservations
+		FOR EACH ROW EXECUTE FUNCTION test_hold_after_reservation_guard()`)
+	holder := fixture.db.Begin()
+	defer holder.Rollback()
+	if err := holder.Exec(`SELECT pg_advisory_xact_lock(77001)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	reserved := make(chan error, 1)
+	go func() { reserved <- fixture.reserve() }()
+	waitForSweepReservationLockWait(t, fixture.db, "INSERT INTO withdrawal_reservations")
+
+	err := fixture.db.Exec(`SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ? FOR UPDATE NOWAIT`,
+		fixture.blockchainID).Error
+	holder.Rollback()
+	if err == nil || !strings.Contains(err.Error(), "55P03") {
+		t.Fatalf("locking the lane under a reservation being written answered %v, want lock_not_available", err)
+	}
+	if err := <-reserved; err == nil || !strings.Contains(err.Error(), spendGateAdmitted) {
+		t.Fatalf("the reservation answered %v, want past the gate", err)
 	}
 }
 
