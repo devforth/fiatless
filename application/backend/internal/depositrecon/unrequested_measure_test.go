@@ -134,7 +134,13 @@ func TestMeasureTheUnrequestedPassOnTenThousandAddresses(t *testing.T) {
 		if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
 			return err
 		}
-		return tx.Raw(`EXPLAIN (ANALYZE, BUFFERS) `+staleArrivalsSQL, f.network, f.network).Scan(&plan).Error
+		var chunk []string
+		if err := tx.Raw(`SELECT id::text FROM chain_transactions WHERE blockchain_id = ? ORDER BY tx_hash LIMIT ?`,
+			f.network, raiseWalkChunk).Scan(&chunk).Error; err != nil {
+			return err
+		}
+		return tx.Raw(`EXPLAIN (ANALYZE, BUFFERS) `+driftedSharesSQL, "{"+strings.Join(chunk, ",")+"}").
+			Scan(&plan).Error
 	}); err != nil {
 		t.Fatal(err)
 	}

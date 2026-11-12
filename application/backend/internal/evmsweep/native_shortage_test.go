@@ -2,6 +2,7 @@ package evmsweep
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -13,6 +14,43 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+// A sweep's final send reads its fee account's posted total by key, not every posting once per broadcast: 2,000 more
+// postings on the account are not read, whatever the evidence says.
+func TestSweepBroadcastSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
+	f := newTronTRC20SweepFixture(t)
+	testutil.MustExec(t, f.db, `
+		WITH audit AS (
+		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at,
+		        created_at)
+		    SELECT gen_random_uuid(), 'system', 'shortage-test', 'test.native.adjust', 'project_asset_account', ?,
+		           '{}'::jsonb, now(), now()
+		      FROM generate_series(1, 2000)
+		    RETURNING id)
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			source_type, audit_event_id, created_by, effective_at, created_at)
+		SELECT gen_random_uuid(), ?, ?, ?, 'credit', 0.000001, '0.000001', 'adjustment', 'operator_adjustment',
+		       audit.id, 'shortage-test', now(), now()
+		  FROM audit`, f.accountID.String(), f.accountID, f.blockchainID, f.nativeAsset)
+	state := sweepBroadcastState{Account: sweepBroadcastAccountRow{ID: f.accountID},
+		Evidence: executionPlanEvidence{feeReservation: EVMSweepFeeReservation{
+			ID: uuid.New(), Amount: testutil.MustParseExactAmount("1")}}}
+	const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
+		WHERE relname = 'project_asset_postings'`
+	var before, after int64
+	var solvency error
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw(reads).Row().Scan(&before); err != nil {
+			return err
+		}
+		solvency = requireSweepBroadcastSolvency(tx, state)
+		return tx.Raw(reads).Row().Scan(&after)
+	}); err != nil || !errors.Is(solvency, ErrInitialBroadcastConflict) || after != before {
+		t.Fatalf("the solvency of a send whose hold is gone = %v (%v) after reading %d postings, want a conflict "+
+			"reading none", solvency, err, after-before)
+	}
+}
 
 func adjustProjectNative(t *testing.T, f *tronTRC20SweepFixture, direction, amount string) {
 	t.Helper()

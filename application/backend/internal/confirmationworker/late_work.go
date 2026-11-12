@@ -28,6 +28,9 @@ const (
 	// No chunk starts with less of the run left; one started finishes under the write lease.
 	lateWorkReserve = time.Second
 	lateWorkMaximum = 512
+	// Queued rows a chunk examines at most, after where the walk stopped: a backlog of pending transactions costs one
+	// window per chunk, never a walk of the queue.
+	lateWorkWindow = 4 * lateWorkMaximum
 	// Addresses whose tracking changed, read per statement: one payment to thousands of customers queues each.
 	trackedAddressChunk = 1024
 )
@@ -56,11 +59,30 @@ const lateWorkByKeySQL = `
 	      WHERE late.id = work.chain_transaction_id OFFSET 0) AS late
 	 WHERE late.blockchain_id = work.blockchain_id AND late.state IN ('confirmed', 'reverted')`
 
-// The chunk, locked before any of its late work is read. A writer's queueing only locks a row it finds, so a read in
-// this statement, whose snapshot predates its locks, would drop a change committed before its row was locked.
+// A place in a network's queue, in its order; the zero value is before its first row.
+type lateWorkPosition struct {
+	QueuedAt time.Time `gorm:"column:queued_at"`
+	ID       uuid.UUID `gorm:"column:id"`
+}
+
+// The window after a place: its last row and how many it holds (none past the queue's end).
+const lateWorkWindowSQL = `
+	SELECT windowed.queued_at, windowed.id, count(*) OVER () AS rows
+	  FROM (SELECT work.queued_at, work.chain_transaction_id AS id FROM late_work_transactions AS work
+	         WHERE work.blockchain_id = ? AND (work.queued_at, work.chain_transaction_id) > (?, ?)
+	         ORDER BY work.queued_at, work.chain_transaction_id
+	         LIMIT ?) AS windowed
+	 ORDER BY windowed.queued_at DESC, windowed.id DESC
+	 LIMIT 1`
+
+// The chunk, from the window after a place up to its last row, locked before any of its late work is read. A writer's
+// queueing only locks a row it finds, so a read in this statement, whose snapshot predates its locks, would drop a
+// change committed before its row was locked.
 const lateWorkLockSQL = `
-	SELECT work.chain_transaction_id AS id` + lateWorkByKeySQL + `
-	   AND work.blockchain_id = ? AND NOT (work.chain_transaction_id = ANY (?::uuid[]))
+	SELECT work.chain_transaction_id AS id, work.queued_at` + lateWorkByKeySQL + `
+	   AND work.blockchain_id = ? AND (work.queued_at, work.chain_transaction_id) > (?, ?)
+	   AND (work.queued_at, work.chain_transaction_id) <= (?, ?)
+	   AND NOT (work.chain_transaction_id = ANY (?::uuid[]))
 	   AND (NOT work.held OR NOT (SELECT public.recovery_hold_open()))
 	 ORDER BY work.queued_at, work.chain_transaction_id
 	 LIMIT ?
@@ -72,11 +94,21 @@ const lateWorkLockSQL = `
 // reads the chunk at once, transaction first, so an address's tracking is looked up once, not once per transaction.
 // The branch's posting check is a probe by key: OFFSET 0 keeps it one where fresh statistics hashed every posting.
 // The treasury's is read whatever a recovery says, so held work stays queued; hold says whether one is open now.
-// A transaction no longer confirmed or reverted is not read, so it stays queued.
+// A transaction no longer confirmed or reverted is not read, so it stays queued. Each locked row by key: stale
+// statistics once scanned the network's whole queue for a chunk.
 var lateWorkSQL = fmt.Sprintf(`
 	WITH picked AS MATERIALIZED (
-	    SELECT work.chain_transaction_id AS id, work.queued_at, late.state = 'confirmed' AS confirmed%[3]s
-	       AND work.blockchain_id = ? AND work.chain_transaction_id = ANY (?::uuid[])),
+	    SELECT work.chain_transaction_id AS id, work.queued_at, late.state = 'confirmed' AS confirmed
+	      FROM (SELECT ?::uuid AS blockchain_id) AS network
+	     CROSS JOIN unnest(?::uuid[]) AS locked (id)
+	     CROSS JOIN LATERAL (
+	         SELECT work.chain_transaction_id, work.blockchain_id, work.queued_at FROM late_work_transactions AS work
+	          WHERE work.chain_transaction_id = locked.id OFFSET 0) AS work
+	     CROSS JOIN LATERAL (
+	         SELECT late.blockchain_id, late.state FROM chain_transactions AS late
+	          WHERE late.id = work.chain_transaction_id OFFSET 0) AS late
+	     WHERE work.blockchain_id = network.blockchain_id AND late.blockchain_id = work.blockchain_id
+	       AND late.state IN ('confirmed', 'reverted')),
 	outside AS MATERIALIZED (
 	    -- Gated above the branch: with no gate open, no plan reads any of it.
 	    SELECT DISTINCT outside.chain_transaction_id AS id FROM (%[2]s) AS outside
@@ -105,12 +137,12 @@ var lateWorkSQL = fmt.Sprintf(`
 	// An array, not IN: an index lookup per transaction, never a join against the chunk.
 	treasuryEffectsOfTransactions(`transaction.id = ANY (ARRAY(SELECT picked.id FROM picked WHERE picked.confirmed))`,
 		treasuryGateOpen+`
-	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`),
-	lateWorkByKeySQL)
+	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`))
 
-// Claims the oldest queued transaction with late work, dropping those before it with none and setting aside treasury
-// work a recovery holds. ErrNoTransaction once nothing queued is claimable; errLateWorkDeferred with the run nearly
-// over. A chunk started inside the run finishes under the write lease, as a claimed transaction's write does.
+// Claims the oldest queued transaction with late work past where the walk stopped, dropping those before it with none
+// and setting aside treasury work a recovery holds. ErrNoTransaction once the walk reaches the queue's end, and starts
+// again; errLateWorkDeferred with the run nearly over, the next run resuming the walk. A chunk started inside the run
+// finishes under the write lease, as a claimed transaction's write does.
 func (p *Processor) lateWork(
 	ctx, write context.Context, blockchainID uuid.UUID, skip []uuid.UUID,
 ) (uuid.UUID, error) {
@@ -136,23 +168,26 @@ func (p *Processor) lateWork(
 		if nearlyOver() {
 			return uuid.Nil, errLateWorkDeferred
 		}
-		claimed, picked, err := p.lateWorkChunk(write, blockchainID, &passed)
+		claimed, end, err := p.lateWorkChunk(write, blockchainID, &passed)
 		if errors.Is(err, errLateWorkCut) {
 			continue
 		}
 		if err != nil || claimed != uuid.Nil {
 			return claimed, err
 		}
-		if picked == 0 {
+		if end {
 			return uuid.Nil, ErrNoTransaction
 		}
 	}
 }
 
+// One chunk of the window after where the walk stopped. The walk moves past the chunk unless it claimed a transaction,
+// and to the queue's start once the window reaches its end.
 func (p *Processor) lateWorkChunk(
 	write context.Context, blockchainID uuid.UUID, passed *[]uuid.UUID,
-) (claimed uuid.UUID, picked int, err error) {
-	size := p.lateChunk.Load()
+) (claimed uuid.UUID, end bool, err error) {
+	size, from := p.lateChunk.Load(), p.lateWorkFrom(blockchainID)
+	var to lateWorkPosition
 	err = p.transaction(write, func(tx *gorm.DB) error {
 		// Shared, as materialisation takes it, so a Count's pin or a catch-up's gate is never read half-written; while
 		// one holds it the queue waits for the next run instead of this one.
@@ -169,9 +204,8 @@ func (p *Processor) lateWorkChunk(
 		}
 		defer cancel()
 		started := time.Now()
-		var chunk []uuid.UUID
 		var rows []lateWorkRow
-		err = tx.WithContext(read).Raw(lateWorkLockSQL, blockchainID, skipArray(*passed), size).Scan(&chunk).Error
+		chunk, window, err := lockLateWork(tx.WithContext(read), blockchainID, from, *passed, size)
 		if err == nil && len(chunk) > 0 {
 			err = tx.WithContext(read).Raw(lateWorkSQL, blockchainID, skipArray(chunk), blockchainID).Scan(&rows).Error
 		}
@@ -184,7 +218,15 @@ func (p *Processor) lateWorkChunk(
 			return fmt.Errorf("read the late work queue: %w", err)
 		}
 		p.adaptLateChunk(size, len(chunk), time.Since(started))
-		picked = len(chunk)
+		switch {
+		case int64(len(chunk)) == size:
+			// The window may hold more past the chunk.
+			to = window.locked
+		case window.Rows == lateWorkWindow:
+			to = window.last()
+		default:
+			end = true
+		}
 		var done, held, work []uuid.UUID
 		for _, row := range rows {
 			switch {
@@ -229,7 +271,57 @@ func (p *Processor) lateWorkChunk(
 		}
 		return nil
 	})
-	return claimed, picked, err
+	// A claim reads its window again: the rows after it still wait.
+	if err == nil && claimed == uuid.Nil {
+		p.moveLateWork(blockchainID, to)
+	}
+	return claimed, end && err == nil && claimed == uuid.Nil, err
+}
+
+// A window's last row and how many it holds (none past the queue's end), and the last row its chunk locked.
+type lateWorkWindowRead struct {
+	QueuedAt time.Time `gorm:"column:queued_at"`
+	ID       uuid.UUID `gorm:"column:id"`
+	Rows     int       `gorm:"column:rows"`
+	locked   lateWorkPosition
+}
+
+func (w lateWorkWindowRead) last() lateWorkPosition {
+	return lateWorkPosition{QueuedAt: w.QueuedAt, ID: w.ID}
+}
+
+// Locks up to size claimable rows of the window after from, in the queue's order.
+func lockLateWork(
+	tx *gorm.DB, blockchainID uuid.UUID, from lateWorkPosition, skip []uuid.UUID, size int64,
+) (chunk []uuid.UUID, window lateWorkWindowRead, err error) {
+	err = tx.Raw(lateWorkWindowSQL, blockchainID, from.QueuedAt, from.ID, lateWorkWindow).Scan(&window).Error
+	if err != nil || window.Rows == 0 {
+		return nil, window, err
+	}
+	var locked []lateWorkPosition
+	if err := tx.Raw(lateWorkLockSQL, blockchainID, from.QueuedAt, from.ID, window.QueuedAt, window.ID, skipArray(skip),
+		size).Scan(&locked).Error; err != nil {
+		return nil, window, err
+	}
+	for _, row := range locked {
+		chunk, window.locked = append(chunk, row.ID), row
+	}
+	return chunk, window, nil
+}
+
+func (p *Processor) lateWorkFrom(blockchainID uuid.UUID) lateWorkPosition {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lateAfter[blockchainID]
+}
+
+func (p *Processor) moveLateWork(blockchainID uuid.UUID, to lateWorkPosition) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lateAfter == nil {
+		p.lateAfter = map[uuid.UUID]lateWorkPosition{}
+	}
+	p.lateAfter[blockchainID] = to
 }
 
 // Halves a chunk that took over the target, doubles a full one that took under a quarter of it.

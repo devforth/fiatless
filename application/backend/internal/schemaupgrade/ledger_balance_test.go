@@ -239,6 +239,74 @@ func TestUpgradingSumsEachAccountsEarlierPostings(t *testing.T) {
 	f.requireTotals(t, "a posting after the upgrade", "30 10.000004")
 }
 
+// The reservation guards read the account's posted total by key, not every posting once per payout (5.6-9.8 s cold at
+// 1,000,000 postings): no function sums an account's postings (closing one, disabled in v1, did too), and a payout's
+// hold reads none of the account's 2,001 postings whether the total refuses it or covers it.
+func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
+	t.Cleanup(startPostgres(t))
+	f := seedLiveFixture(t)
+	var summing []string
+	if err := f.db.Raw(`
+		SELECT p.proname FROM pg_proc AS p
+		 WHERE p.pronamespace = 'public'::regnamespace
+		   AND p.prosrc ~* 'sum\s*\([^;]*from\s+(public\.)?project_asset_postings[^;]*project_asset_account_id\s*='
+		 ORDER BY 1`).Scan(&summing).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(summing) > 0 {
+		t.Fatalf("%v sum an account's postings on every call, want its posted total read by key", summing)
+	}
+	// 5 less 2,000 debits of 0.00225: 0.5, short of the payout's 1.
+	mustExec(t, f.db, `
+		WITH audit AS (
+		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		    SELECT gen_random_uuid(), 'system', 'guard-scale-test', 'ledger.adjustment', 'project_asset_account', ?,
+		           clock_timestamp()
+		      FROM generate_series(1, 2000)
+		    RETURNING id)
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			role, source_type, audit_event_id, created_by, effective_at)
+		SELECT gen_random_uuid(), ?, ?, ?, 'debit', 0.00225, '0.00225', 'adjustment', 'operator_adjustment', audit.id,
+		       'guard-scale-test', clock_timestamp()
+		  FROM audit`, f.accountID.String(), f.accountID, f.blockchainID, f.assetID)
+	withdrawal := f.signingWithdrawal(t, "guard-scale-test")
+	reserve := func() (reserved error, read int64) {
+		const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
+			WHERE relname = 'project_asset_postings'`
+		var before, after int64
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Raw(reads).Row().Scan(&before); err != nil {
+				return err
+			}
+			mustExec(t, tx, `SAVEPOINT reserving`)
+			if reserved = tx.Exec(`
+				INSERT INTO withdrawal_reservations (
+					id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose,
+					amount, raw_amount, withdrawal_fencing_token, reservation_token, reserved_by
+				) VALUES (?, ?, ?, ?, ?, 'principal', 1, '1', 1, ?, 'guard-scale-test')`,
+				uuid.New(), withdrawal, f.accountID, f.blockchainID, f.assetID, uuid.New()).Error; reserved != nil {
+				mustExec(t, tx, `ROLLBACK TO SAVEPOINT reserving`)
+			}
+			return tx.Raw(reads).Row().Scan(&after)
+		}); err != nil {
+			t.Fatalf("reserve the payout: %v", err)
+		}
+		return reserved, after - before
+	}
+	reserved, read := reserve()
+	testutil.RequireRefusal(t, reserved, "23514", "insufficient confirmed project asset balance for reservation",
+		"a payout of 1 from an account that holds 0.5")
+	if read != 0 {
+		t.Fatalf("a refused hold read %d of the account's postings, want none", read)
+	}
+	f.adjust(t, f.db, "1", f.adjustmentAudit(t))
+	if reserved, read = reserve(); reserved != nil || read != 0 {
+		t.Fatalf("a payout of 1 from an account that holds 1.5 = %v after reading %d of its postings, want a hold "+
+			"reading none", reserved, read)
+	}
+}
+
 // The up replaces one index, version 5's idx_bitcoin_utxos_address, and its down restores that verbatim; everything
 // else it made, its down drops. prove-reversible cannot see a wrong restore: its up-one replaces it again.
 func TestTheLedgerBalanceDownDropsWhatItsUpCreated(t *testing.T) {

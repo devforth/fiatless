@@ -1237,11 +1237,16 @@ confirmation gave a transaction to post (a sweep link, a naming, a late event,
 a treasury gate, a posting at another address of ours). Each such write queues
 its transaction in `late_work_transactions`, and the lane reads only that
 queue, oldest first, in chunks sized to take about half a second; the network's
-history is never read. A chunk read for longer than 2 s is halved and read
-again in the same run, down to one transaction; a chunk started inside the run
-finishes under the same 15 s lease, and the rest waits for the next run. Only a
-single transaction whose read outlasts the lease names `read the late work
-queue` in `last_error`: the same database waits as above.
+history is never read. Each chunk reads at most 2,048 queued rows after where
+the last one stopped, so transactions still confirming in the queue are passed
+over a window at a time, and the next run resumes the walk; at the queue's end
+it starts again from the oldest. Behind 1,000,000 confirming transactions a
+walk took five 4 s runs on a test host (2026-11-12). A chunk read for longer
+than 2 s is halved and read again in the same run, down to one transaction; a
+chunk started inside the run finishes under the same 15 s lease, and the rest
+waits for the next run. Only a single transaction whose read outlasts the
+lease names `read the late work queue` in `last_error`: the same database
+waits as above.
 On a lane that is caught up the queue empties within a few runs; rows older
 than that mean the reads do not fit:
 

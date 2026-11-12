@@ -108,18 +108,27 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 		t.Helper()
 		mustExec(t, f.db, `INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id)
 			SELECT id, blockchain_id FROM chain_transactions WHERE id IN ? ON CONFLICT DO NOTHING`, small)
-		// The chunk's lock, then its read of what it locked.
-		var plans [2][]byte
+		// The chunk's window and lock, then its read of what it locked.
+		var plans [3][]byte
 		if err := runtimeDB.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
 				return err
 			}
-			if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkLockSQL, f.blockchainID,
-				skipArray(nil), len(small)).Row().Scan(&plans[0]); err != nil {
+			var window lateWorkWindowRead
+			if err := tx.Raw(lateWorkWindowSQL, f.blockchainID, time.Time{}, uuid.Nil, lateWorkWindow).
+				Scan(&window).Error; err != nil {
+				return err
+			}
+			if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkWindowSQL, f.blockchainID, time.Time{},
+				uuid.Nil, lateWorkWindow).Row().Scan(&plans[0]); err != nil {
+				return err
+			}
+			if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkLockSQL, f.blockchainID, time.Time{},
+				uuid.Nil, window.QueuedAt, window.ID, skipArray(nil), len(small)).Row().Scan(&plans[1]); err != nil {
 				return err
 			}
 			return tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+lateWorkSQL, f.blockchainID,
-				lockedLateWork(t, tx, f.blockchainID, len(small)), f.blockchainID).Row().Scan(&plans[1])
+				lockedLateWork(t, tx, f.blockchainID, len(small)), f.blockchainID).Row().Scan(&plans[2])
 		}); err != nil {
 			t.Fatalf("%s: read the small payments' late work: %v", phase, err)
 		}

@@ -170,7 +170,7 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 	}
 	follows, recounts := 0, 0
 	for _, statement := range statements {
-		if strings.Contains(statement, "paying AS (SELECT") {
+		if strings.Contains(statement, "WITH share AS MATERIALIZED") {
 			follows++
 		}
 		if strings.Contains(statement, "target AS MATERIALIZED") {

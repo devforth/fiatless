@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 132 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 133 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 133.
+# NEXT repair starts at version 134.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -153,6 +153,8 @@ f1fc3a48041534b2e3729a6eea70ae88571c5e8fe0622ca630f4dffea0db39cb  131_a_recovere
 92a84ad361e52a832ff539fbc8151e00f01553b7b5e0c9b84c0d0d24e98ca685  131_a_recovered_payout_settles_without_the_intent_the_restore_lost.up.sql
 2f8a44101b875518921be28404c35918666899a8f7590d5eadc6958b1e0aadd5  132_each_webhook_endpoint_claims_its_own_due_deliveries.down.sql
 5ac09dff09165e3a03dd4f56cec888e4f1a5b014750f2c91311ffc4e5bb0b3b1  132_each_webhook_endpoint_claims_its_own_due_deliveries.up.sql
+b360069150fade635e325904547d73c9089c843b1cbd34d14a1a1657816a44cc  133_the_reservation_guards_read_the_posted_balance.down.sql
+8132e38c74ff3970881a7bba032f7e36bfe60892b5e8c0e3e0ca49ea86d02851  133_the_reservation_guards_read_the_posted_balance.up.sql
 09939d356630dfd316fbfb82603bce4cd712cb70de408500b1ecfcb19bcdd054  13_market_rates_with_shared_polling.down.sql
 efa0094b2bcf4e7153f99686d4d3e524e24741e7a1c8c9110267ad1347406e15  13_market_rates_with_shared_polling.up.sql
 36d2084ae312912775c2dd1bf0c3622f11b67065e6368c596bb2a41b3586aea5  14_market_rate_sources_record_their_suspension.down.sql

@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -374,41 +375,153 @@ func awaitActive(t *testing.T, db *gorm.DB, text string) {
 	}
 }
 
-// The next stage: on the same statistics the idle tail joined a queued row to its transaction on the transaction and
-// its network, planned as a scan of the network's transactions per queued row, so a chunk queued behind a dust storm's
-// pending transfers never finished (over 60 s at 100,000 of each). It looks the transaction up by its key.
-func TestTheIdleTailReadsEachQueuedTransactionOnceOnStatisticsFromAOneTransactionNetwork(t *testing.T) {
-	const pending, confirmed, chunk = 5_000, 5_000, 64
-	f := seedConfirmedTransactionWithoutVisibility(t)
+// Pending transfers queued two hours ago, then confirmed ones with nothing late an hour ago, alone in the queue, on
+// statistics from a one-transaction network.
+func queueBehindPending(t *testing.T, f lateLinkFixture, prefix string, pending, confirmed int) {
+	t.Helper()
 	mustExec(t, f.db, `ANALYZE`)
 	for _, table := range []string{"chain_transactions", "late_work_transactions"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
-	f.bulkTransactions(t, "d2", "detected", pending)
-	f.bulkTransactions(t, "c2", "confirmed", confirmed)
+	mustExec(t, f.db, `DELETE FROM late_work_transactions WHERE blockchain_id = ?`, f.blockchainID)
+	f.bulkTransactions(t, "d"+prefix, "detected", pending)
+	f.bulkTransactions(t, "c"+prefix, "confirmed", confirmed)
 	mustExec(t, f.db, `
 		INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id, queued_at)
 		SELECT id, blockchain_id, now() - CASE state WHEN 'detected' THEN interval '2 hours' ELSE interval '1 hour' END
-		  FROM chain_transactions WHERE blockchain_id = ? AND tx_hash ~ '^0x(d2|c2)'`, f.blockchainID)
-	var locked int
-	read := rowsRead(t, f.db, func(tx *gorm.DB) error {
-		var chunked []uuid.UUID
-		if err := tx.Raw(lateWorkLockSQL, f.blockchainID, skipArray(nil), chunk).Scan(&chunked).Error; err != nil {
-			return err
+		  FROM chain_transactions WHERE blockchain_id = ? AND tx_hash ~ ?`, f.blockchainID, "^0x[dc]"+prefix)
+}
+
+// The next stage: on the same statistics the idle tail joined a queued row to its transaction on the transaction and
+// its network, planned as a scan of the network's transactions per queued row, so a chunk queued behind a dust storm's
+// pending transfers never finished (over 60 s at 100,000 of each). It looks the transaction up by its key. Each chunk
+// then still walked every pending row ahead of it: 6.3 s behind 1,000,000, so no 4 s EVM run drained anything. A chunk
+// reads one window after where the walk stopped, whatever waits ahead.
+func TestTheIdleTailReadsEachQueuedTransactionOnceOnStatisticsFromAOneTransactionNetwork(t *testing.T) {
+	const pending, confirmed, chunk = 5 * lateWorkWindow, 5_000, 64
+	f := seedConfirmedTransactionWithoutVisibility(t)
+	queueBehindPending(t, f, "2", pending, confirmed)
+	// As the worker runs, on the generic plans a cached statement may take after five runs, and on the session that
+	// wrote the queue (the base's chunk read scanned the whole queue there in three runs of four).
+	for _, plans := range []string{"", " plan_cache_mode=force_generic_plan", "owner"} {
+		db := f.db
+		if plans != "owner" {
+			var err error
+			if db, err = gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, f.db, testutil.PostgresRuntimeRole)+plans),
+				&gorm.Config{}); err != nil {
+				t.Fatal(err)
+			}
 		}
-		locked = len(chunked)
-		var rows []lateWorkRow
-		return tx.Raw(lateWorkSQL, f.blockchainID, skipArray(chunked), f.blockchainID).Scan(&rows).Error
-	}, "chain_transactions")
-	if locked != chunk {
-		t.Fatalf("the lock statement locked %d of the confirmed transactions, want a chunk of %d", locked, chunk)
+		var from lateWorkPosition
+		var total, most int64
+		locked, windows := 0, 0
+		for locked == 0 {
+			var window lateWorkWindowRead
+			read := rowsRead(t, db, func(tx *gorm.DB) error {
+				chunked, got, err := lockLateWork(tx, f.blockchainID, from, nil, chunk)
+				if window = got; err != nil || len(chunked) == 0 {
+					return err
+				}
+				locked = len(chunked)
+				var rows []lateWorkRow
+				return tx.Raw(lateWorkSQL, f.blockchainID, skipArray(chunked), f.blockchainID).Scan(&rows).Error
+			}, "chain_transactions", "late_work_transactions")
+			windows, total, most, from = windows+1, total+read, max(most, read), window.last()
+			if locked == 0 && (window.Rows < lateWorkWindow || windows > pending/lateWorkWindow) {
+				t.Fatalf("%q: window %d of %d rows locked nothing: the walk never reaches the confirmed transactions",
+					plans, windows, window.Rows)
+			}
+		}
+		if pool, err := db.DB(); err == nil && plans != "owner" {
+			_ = pool.Close()
+		}
+		if locked != chunk {
+			t.Fatalf("%q: the lock statement locked %d of the confirmed transactions, want a chunk of %d", plans,
+				locked, chunk)
+		}
+		// A window's queue rows and their transactions, then the chunk's a few times.
+		if bound := int64(3*lateWorkWindow + 6*chunk); most > bound {
+			t.Fatalf("%q: a chunk behind %d pending transfers read %d queue and transaction rows, want at most %d: it "+
+				"walks the pending backlog, not a window", plans, pending, most, bound)
+		}
+		// Each window's queue rows twice and their transactions once over the walk.
+		if bound := int64(3*(pending+lateWorkWindow) + 6*chunk); total > bound {
+			t.Fatalf("%q: %d windows behind %d pending transfers read %d rows, want at most %d", plans, windows,
+				pending, total, bound)
+		}
+		t.Logf("%q: %d windows behind %d pending transfers read %d rows, at most %d in one", plans, windows, pending,
+			total, most)
 	}
-	// Each pending row's transaction once, then the chunk's a few times.
-	if most := int64(3 * (pending + 2*chunk)); read > most {
-		t.Fatalf("a chunk of %d behind %d pending transfers read %d transaction rows, want at most %d: each queued "+
-			"row is joined to the network's whole history", chunk, pending, read, most)
+}
+
+// A claim reads its window again: the rest of a full chunk still waits, so one drain posts each transaction in it even
+// with the queue's end right behind them.
+func TestADrainPostsEveryTransactionOfAChunkItClaimedFrom(t *testing.T) {
+	f := seedConfirmedTransactionWithoutVisibility(t)
+	processor, err := NewProcessor(f.db, "late-work-claim-window")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("a chunk of %d behind %d pending transfers read %d transaction rows", chunk, pending, read)
+	drainLateWork(t, processor, f)
+	first, firstEffect := f.confirmedCopy(t, "6a")
+	second, secondEffect := f.confirmedCopy(t, "6b")
+	// Queued last by its event, with nothing late.
+	f.confirmedCopy(t, "6c")
+	// Visible now, each in its own statement: late work in the order queued.
+	for _, transaction := range []uuid.UUID{first, second} {
+		mustExec(t, f.db, `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+			SELECT id, blockchain_id, 'deposit' FROM chain_transactions WHERE id = ?`, transaction)
+	}
+	processor.lateChunk.Store(2)
+	drainLateWork(t, processor, f)
+	for name, effect := range map[string]uuid.UUID{"first": firstEffect, "second": secondEffect} {
+		if !effectPosted(t, f.db, effect) {
+			t.Errorf("the drain left the %s transaction's effect unposted: the walk passed it with the claim", name)
+		}
+	}
+}
+
+// The walk outlives a run: each chunk starts where the last one stopped, so the confirmed transactions behind a backlog
+// longer than any run reads are dropped, and the walk starts again from the queue's start once it reaches the end.
+func TestTheIdleTailResumesItsWalkWhereTheLastChunkStopped(t *testing.T) {
+	const pending, confirmed = 3 * lateWorkWindow, 300
+	f := seedConfirmedTransactionWithoutVisibility(t)
+	queueBehindPending(t, f, "4", pending, confirmed)
+	processor, err := NewProcessor(f.db, "late-work-resume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := func() (queued int64) {
+		t.Helper()
+		if err := f.db.Raw(`SELECT count(*) FROM late_work_transactions AS work JOIN chain_transactions AS late
+			ON late.id = work.chain_transaction_id WHERE late.tx_hash ~ '^0xc4'`).Row().Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		return queued
+	}
+	var passed []uuid.UUID
+	for chunks := 1; ; chunks++ {
+		// The confirmed transactions in one chunk, however long the last one took.
+		processor.lateChunk.Store(lateWorkMaximum)
+		claimed, end, err := processor.lateWorkChunk(t.Context(), f.blockchainID, &passed)
+		if err != nil || claimed != uuid.Nil {
+			t.Fatalf("chunk %d = %s, %v; want nothing to claim", chunks, claimed, err)
+		}
+		if end {
+			if queued := left(); queued != 0 || chunks != pending/lateWorkWindow+1 {
+				t.Fatalf("the walk ended after %d chunks with %d confirmed transactions queued, want none after %d",
+					chunks, queued, pending/lateWorkWindow+1)
+			}
+			break
+		}
+		if chunks > pending/lateWorkWindow+1 {
+			t.Fatalf("%d chunks behind %d pending transfers and the walk goes on: each starts at the queue's start",
+				chunks, pending)
+		}
+	}
+	if from := processor.lateWorkFrom(f.blockchainID); from != (lateWorkPosition{}) {
+		t.Fatalf("the walk ended at %+v, want it back at the queue's start", from)
+	}
 }
 
 // The same statistics for the tracked-address pass: it joined each debit's event and transaction on the network too,

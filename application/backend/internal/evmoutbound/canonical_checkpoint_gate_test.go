@@ -338,3 +338,47 @@ func prepareCanonicalSendAuthorization(t *testing.T) (preparationFixture, Prepar
 	}
 	return fixture, prepared
 }
+
+// A send's solvency reads each account's posted total by key, not every posting once per send: 2,000 more postings on
+// the principal account are not read, and the send is still covered.
+func TestCanonicalSendSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
+	fixture, prepared := prepareCanonicalSendAuthorization(t)
+	var admission canonicalSendAdmission
+	if err := fixture.db.Raw(`
+		SELECT principal.project_asset_account_id AS principal_account_id,
+		       fee.project_asset_account_id AS fee_account_id
+		  FROM withdrawal_reservations AS principal, withdrawal_reservations AS fee
+		 WHERE principal.id = ? AND fee.id = ?`, prepared.PrincipalReservationID, prepared.FeeReservationID).
+		Scan(&admission).Error; err != nil || admission.PrincipalAccountID == uuid.Nil {
+		t.Fatalf("read the send's accounts: %+v, %v", admission, err)
+	}
+	if err := fixture.db.Exec(`
+		WITH audit AS (
+		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		    SELECT gen_random_uuid(), 'admin_user', 'operator@example.test', 'evm.solvency.adjustment',
+		           'project_asset_account', ?, '{"safe":true}'::jsonb, now()
+		      FROM generate_series(1, 2000)
+		    RETURNING id)
+		INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
+		    amount, raw_amount, role, source_type, audit_event_id, created_by, effective_at)
+		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.000001,
+		       '0.000001', 'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
+		  FROM audit, project_asset_accounts AS account WHERE account.id = ?`,
+		admission.PrincipalAccountID.String(), admission.PrincipalAccountID).Error; err != nil {
+		t.Fatal(err)
+	}
+	const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
+		WHERE relname = 'project_asset_postings'`
+	var before, after int64
+	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw(reads).Row().Scan(&before); err != nil {
+			return err
+		}
+		if err := requireCanonicalSendSolvency(tx, admission); err != nil {
+			return err
+		}
+		return tx.Raw(reads).Row().Scan(&after)
+	}); err != nil || after != before {
+		t.Fatalf("the send's solvency = %v after reading %d postings, want covered reading none", err, after-before)
+	}
+}

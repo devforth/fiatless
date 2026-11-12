@@ -81,6 +81,8 @@ type Processor struct {
 	mu        sync.Mutex
 	deferred  map[uuid.UUID]deferral
 	cursors   map[uuid.UUID]claimCursor
+	// Where each network's walk of the late work queue stopped.
+	lateAfter map[uuid.UUID]lateWorkPosition
 }
 
 // Zero leaves a Bitcoin custody reading to the confirmation policy's count alone.

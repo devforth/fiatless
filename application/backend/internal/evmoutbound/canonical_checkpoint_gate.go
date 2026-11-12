@@ -420,10 +420,8 @@ func requireCanonicalSendSolvency(tx *gorm.DB, admission canonicalSendAdmission)
 	result := tx.Raw(`
 		SELECT account.id,
 		       COALESCE((
-		           SELECT SUM(CASE WHEN posting.direction = 'credit'
-		                           THEN posting.amount ELSE -posting.amount END)
-		             FROM project_asset_postings AS posting
-		            WHERE posting.project_asset_account_id = account.id
+		           SELECT balance.posted FROM project_asset_account_balances AS balance
+		            WHERE balance.project_asset_account_id = account.id
 		       ), 0) >= COALESCE((
 		           SELECT SUM(hold.amount)
 		             FROM active_project_asset_holds AS hold

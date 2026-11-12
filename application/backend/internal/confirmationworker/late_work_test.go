@@ -248,11 +248,11 @@ func effectPosted(t *testing.T, db *gorm.DB, effect uuid.UUID) bool {
 	return posted
 }
 
-// Locks a chunk of size as lateWorkChunk does, returning lateWorkSQL's argument for it.
+// Locks a chunk of size from the queue's start as lateWorkChunk does, returning lateWorkSQL's argument for it.
 func lockedLateWork(t *testing.T, tx *gorm.DB, blockchainID uuid.UUID, size int) string {
 	t.Helper()
-	var chunk []uuid.UUID
-	if err := tx.Raw(lateWorkLockSQL, blockchainID, skipArray(nil), size).Scan(&chunk).Error; err != nil {
+	chunk, _, err := lockLateWork(tx, blockchainID, lateWorkPosition{}, nil, int64(size))
+	if err != nil {
 		t.Fatalf("lock a late work chunk: %v", err)
 	}
 	return skipArray(chunk)

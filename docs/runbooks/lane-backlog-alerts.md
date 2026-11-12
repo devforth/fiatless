@@ -1140,12 +1140,12 @@ Withdrawals are accepted but not claimed. Customer-visible.
     payouts wait for it, unclaimed and spending nothing: see
     **TreasuryNonceDrift**.
 12. Does a payout the ledger covers fail `insufficient_balance`? The payout
-    gates, a payout's check before it is signed, the sweeps' fee gate and the
-    treasury page read each ledger account's posted total from
-    `project_asset_account_balances`, which the statement that posts keeps;
-    the reservation itself still sums the postings. This check lists every
-    account whose total differs from its postings, and lists none unless
-    something wrote past the schema's triggers:
+    gates, a payout's check before it is signed, the reservations and the
+    sends' solvency checks, the sweeps' fee gate and the treasury page read
+    each ledger account's posted total from `project_asset_account_balances`,
+    which the statement that posts keeps. This check lists every account
+    whose total differs from its postings, and lists none unless something
+    wrote past the schema's triggers:
 
     ```sql
     -- Ledger accounts whose posted total is not the sum of their postings
@@ -2828,19 +2828,28 @@ follows any that is stale, whatever changed: a token paid while it was admitted
 but not yet enabled (raised once `enable-asset` makes it active), an asset made
 active again by hand, an address paid before its deposit wallet was active, a
 reorg while the asset was quarantined, or anything that changed while the
-backend was down (the first cycle after a start). An asset that is not active
+backend was down (the first walk after a start). An asset that is not active
 raises nothing until it is. A failing cycle names the error in `task_health`
 (`SELECT left(last_error, 400) FROM task_health WHERE task_name LIKE
-'deposit-reconciliation-%'`). This pass reads every arrival at the network's
-customer addresses each cycle (10-14 s per 100,000 on statistics older than
-them on a loaded test host, 2026-11-11) and stops at half the cycle, so the
-balance reads still run;
-a pass cut there fails the cycle with `the unrequested-arrival pass did not
-finish inside half the cycle`, while the confirmation worker keeps each
-incident current as payments confirm. If every cycle is cut, run `ANALYZE;`
-(statistics older than the arrivals slow it about twofold); if it is still
-cut, the network holds more arrivals than one pass reads in half a minute
-(several hundred thousand): keep the error for the engineers.
+'deposit-reconciliation-%'`). This pass walks the network's transactions in
+hash order and follows each payment whose share at a customer address drifted.
+It stops at half the cycle, so the balance reads still run, and the next cycle
+resumes where it stopped: a walk of 300,000 transactions took 12 s on a test
+host (2026-11-12), so a network with millions of transactions takes several
+cycles to walk, while the confirmation worker keeps each incident current as
+payments confirm. Two errors name this section:
+
+- `the unrequested-arrival pass did not finish inside half the cycle`: the
+  cycle could not read even one chunk of transactions. Usually another
+  session holds a customer address's lock (look for long `advisory` locks in
+  `pg_locks`); the next cycle reads a smaller chunk. If it repeats for an
+  hour, keep the error for the engineers.
+- `an incident counted in full did not finish inside half the pass`: an
+  incident whose payments' shares do not add up to it (opened before version
+  124, or followed by an older replica during a rolling deploy) is too large
+  to count in a quarter of a minute. The walk passes over that address
+  meanwhile, and each payment the worker confirms there waits for the same
+  count. Run `ANALYZE;`; if the error stays, keep it for the engineers.
 
 ```sql
 -- The 20 oldest open incidents; OFFSET 20 shows the next ones.

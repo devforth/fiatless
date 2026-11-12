@@ -17,6 +17,34 @@ import (
 	"gorm.io/gorm"
 )
 
+// The pairs a full count finds stale: an open incident missing (active assets only), counting something else, or
+// recording shares that do not add up to it.
+var staleArrivalsSQL = `
+	WITH holder AS MATERIALIZED (
+	    SELECT NULL::uuid AS incident_id, ` + ArrivalHolder + `
+	     WHERE deposit.blockchain_id = ? AND deposit.status = 'active'
+	), ` + ArrivalsAtHolders("") + `, undecided AS (
+	    SELECT unsent.deposit_wallet_id, unsent.chain_asset_id, sum(unsent.amount) AS amount
+	      FROM unsent
+	     WHERE NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
+	                        WHERE dismissal.chain_effect_id = unsent.chain_effect_id)
+	     GROUP BY unsent.deposit_wallet_id, unsent.chain_asset_id
+	), incumbent AS (
+	    SELECT incident.deposit_wallet_id, incident.chain_asset_id, incident.amount,
+	           (SELECT sum(counted.amount) FROM unrequested_arrival_payments AS counted
+	             WHERE counted.incident_id = incident.id) AS shares
+	      FROM unrequested_arrival_incidents AS incident
+	     WHERE incident.blockchain_id = ? AND incident.status = 'open'
+	)
+	SELECT deposit_wallet_id, chain_asset_id
+	  FROM undecided FULL JOIN incumbent USING (deposit_wallet_id, chain_asset_id)
+	 WHERE CASE WHEN incumbent.amount IS NULL
+	            THEN EXISTS (SELECT 1 FROM chain_asset_states AS state
+	                          WHERE state.chain_asset_id = undecided.chain_asset_id AND state.state = 'active')
+	            ELSE undecided.amount IS DISTINCT FROM incumbent.amount
+	                 OR incumbent.shares IS DISTINCT FROM incumbent.amount END
+	 ORDER BY deposit_wallet_id, chain_asset_id`
+
 // The worker's follow of one payment, as the runtime role runs it.
 func (f *fixture) followPayment(t *testing.T, payment uuid.UUID, pairs ...Pair) {
 	t.Helper()
@@ -141,34 +169,9 @@ func TestEachPaymentsOwnFollowKeepsItsIncidentAtWhatTheViewCounts(t *testing.T) 
 		"1.5", "5", "0", "0", "0", "0", "7.25", "0", "70")
 }
 
-// Reads by this transaction so far: effects and events.
-func transactionReads(t *testing.T, tx *gorm.DB) (int64, int64) {
+// count earlier payments of 1 wei each from a stranger to depositAddress, on statistics taken before them.
+func (f *fixture) dustHistory(t *testing.T, count int) {
 	t.Helper()
-	var effects, events int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_effects'), 0),
-		       COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_events'), 0)
-		  FROM pg_stat_xact_user_tables`).Row().Scan(&effects, &events); err != nil {
-		t.Fatalf("count the transaction's reads: %v", err)
-	}
-	return effects, events
-}
-
-// Every node's "Rows Removed by Join Filter" in a JSON plan, summed.
-func joinFilterRemoved(node map[string]any) float64 {
-	removed, _ := node["Rows Removed by Join Filter"].(float64)
-	children, _ := node["Plans"].([]any)
-	for _, child := range children {
-		removed += joinFilterRemoved(child.(map[string]any))
-	}
-	return removed
-}
-
-// At 100,000 earlier arrivals to one address on stale statistics, the pass never pairs every arrival with every
-// payment, the next payment's follow reads a handful of rows, and the door's count stays fast.
-func TestAPaymentsFollowReadsItsOwnArrivalNotTheAddressHistory(t *testing.T) {
-	const earlier = 100_000
-	f := seed(t)
 	f.scanThrough(t, 20)
 	testutil.MustExec(t, f.db, `ANALYZE`)
 	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects",
@@ -202,8 +205,39 @@ func TestAPaymentsFollowReadsItsOwnArrivalNotTheAddressHistory(t *testing.T) {
 		  FROM event
 		 CROSS JOIN (VALUES (0, ?::text, -0.000000000000000001, '-1'), (1, ?::text, 0.000000000000000001, '1'))
 		       AS side (leg, address, amount, raw)`,
-		f.network, f.policyID, f.policyVersion, strangerAddress, earlier, f.network, f.network, f.network, f.native,
+		f.network, f.policyID, f.policyVersion, strangerAddress, count, f.network, f.network, f.network, f.native,
 		strangerAddress, depositAddress)
+}
+
+// Reads by this transaction so far: effects and events.
+func transactionReads(t *testing.T, tx *gorm.DB) (int64, int64) {
+	t.Helper()
+	var effects, events int64
+	if err := tx.Raw(`
+		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_effects'), 0),
+		       COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_events'), 0)
+		  FROM pg_stat_xact_user_tables`).Row().Scan(&effects, &events); err != nil {
+		t.Fatalf("count the transaction's reads: %v", err)
+	}
+	return effects, events
+}
+
+// Every node's "Rows Removed by Join Filter" in a JSON plan, summed.
+func joinFilterRemoved(node map[string]any) float64 {
+	removed, _ := node["Rows Removed by Join Filter"].(float64)
+	children, _ := node["Plans"].([]any)
+	for _, child := range children {
+		removed += joinFilterRemoved(child.(map[string]any))
+	}
+	return removed
+}
+
+// At 100,000 earlier arrivals to one address on stale statistics, the pass never pairs every arrival with every
+// payment, the next payment's follow reads a handful of rows, and the door's count stays fast.
+func TestAPaymentsFollowReadsItsOwnArrivalNotTheAddressHistory(t *testing.T) {
+	const earlier = 100_000
+	f := seed(t)
+	f.dustHistory(t, earlier)
 	pair := Pair{DepositWalletID: f.deposit, ChainAssetID: f.native}
 
 	runtimeTransaction := func(work func(tx *gorm.DB) error) error {
