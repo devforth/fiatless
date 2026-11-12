@@ -285,7 +285,7 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#treasurynoncedrift
 
       - alert: FailedPayoutLanded
-        # A payout failed because its nonce was proven taken, and its own transaction confirmed after all.
+        # A payout failed on a proof that none of its transactions could land, and one confirmed after all.
         expr: fiatless_treasury_incidents_unacknowledged{kind="failed_payout_landed"} > 0
         for: 1m
         labels:

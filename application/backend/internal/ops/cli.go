@@ -327,9 +327,10 @@ the deposit addresses handed out after its point; the chain does not.
   recovery-match-payout
                Settle a restored queued payout on the transfer that paid it
                after the point: it holds, posts and confirms as its lane would
-               have, and is never sent again. EVM networks and Tron; refused
-               unless the transfer pays its asset, amount and destination from
-               the treasury.
+               have, and is never sent again. Every network; refused unless
+               the transfer pays its asset, amount and destination from the
+               treasury and moved from it exactly that, its fee and any rent
+               (on Bitcoin, spending the treasury's coins alone).
                -withdrawal <uuid>   the restored queued payout
                -tx <hash>           the transfer that paid it
                -operator <name>     who is accountable

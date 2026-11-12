@@ -43,8 +43,9 @@ const (
 	RecoveryTransferPosted     = "transfer_already_posted"
 	RecoveryTransferPaysPayout = "transfer_pays_a_restored_payout"
 	RecoveryPayoutNotQueued    = "payout_not_queued"
-	RecoveryPayoutFamily       = "payout_family_not_matched_here"
+	RecoveryPayoutHolds        = "payout_holds_its_own_send"
 	RecoveryPayoutNotPaid      = "transfer_does_not_pay_the_payout"
+	RecoveryTransferNotExact   = "transfer_moves_more_than_the_payout"
 	RecoveryNoDepositAddresses = "network_hands_out_no_addresses"
 	RecoveryFloorBelow         = "floor_below_what_was_issued"
 	RecoveryNotSettled         = "recovery_not_settled"
@@ -286,6 +287,10 @@ func BeginRecovery(ctx context.Context, db *gorm.DB, request BeginRecoveryReques
 	return begun, nil
 }
 
+// An effect at the network's treasury (aliases effect, signer, runtime): EVM addresses compare folded, others exactly.
+const effectAtTreasury = `CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
+	          THEN lower(effect.address) = lower(signer.main_address) ELSE effect.address = signer.main_address END`
+
 // The treasury's debits the restored database did not know: rows read since a margin before what it had read, named
 // by no intent, sweep link, gap fill or payout link of ours. The margin may show older ones; nothing newer hides.
 const unknownOutflowsSQL = `
@@ -307,10 +312,7 @@ const unknownOutflowsSQL = `
 	         FROM chain_events AS event
 	         JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
 	        WHERE event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
-	          AND event.status <> 'orphaned' AND effect.amount < 0
-	          AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
-	                   THEN lower(effect.address) = lower(signer.main_address)
-	                   ELSE effect.address = signer.main_address END)
+	          AND event.status <> 'orphaned' AND effect.amount < 0 AND ` + effectAtTreasury + `)
 	   AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
 	                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
 	   AND NOT EXISTS (SELECT 1 FROM bitcoin_transaction_intents AS intent
@@ -387,16 +389,33 @@ func treasuryLoss(tx *gorm.DB, transactionID uuid.UUID) ([]string, error) {
 		  JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
 		  JOIN chain_assets AS asset ON asset.id = effect.chain_asset_id
 		  JOIN coins AS coin ON coin.id = asset.coin_id
-		 WHERE transaction.id = ? AND event.status <> 'orphaned'
-		   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
-		            THEN lower(effect.address) = lower(signer.main_address)
-		            ELSE effect.address = signer.main_address END
+		 WHERE transaction.id = ? AND event.status <> 'orphaned' AND `+effectAtTreasury+`
 		 GROUP BY coin.code
 		HAVING sum(effect.amount) < 0
 		 ORDER BY coin.code`, transactionID).Scan(&moved).Error; err != nil {
 		return nil, fmt.Errorf("read what the treasury lost: %w", err)
 	}
 	return moved, nil
+}
+
+// Whose coins other than the treasury's the transaction spent, as the ledger's fee fence reads them: a payout lane of
+// ours spends the treasury's alone. Coins only: on an account chain a contract the payout paid may move money on.
+func othersCoinsSpent(tx *gorm.DB, transactionID uuid.UUID) ([]string, error) {
+	var others []string
+	if err := tx.Raw(`
+		SELECT DISTINCT effect.address
+		  FROM chain_transactions AS transaction
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = transaction.blockchain_id
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = transaction.blockchain_id
+		  JOIN chain_events AS event
+		    ON event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+		  JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		 WHERE transaction.id = ? AND event.status = 'canonical' AND left(effect.effect_key, 3) = 'in:'
+		   AND effect.amount < 0 AND NOT (`+effectAtTreasury+`)
+		 ORDER BY 1`, transactionID).Scan(&others).Error; err != nil {
+		return nil, fmt.Errorf("read whose coins the transfer spent: %w", err)
+	}
+	return others, nil
 }
 
 // Restored payouts not yet final that the transfer pays exactly: its asset, amount and destination, from the treasury.
@@ -411,6 +430,50 @@ func payoutsPaidBy(tx *gorm.DB, transfer recoveryOutflow) ([]uuid.UUID, error) {
 		return nil, fmt.Errorf("find the payouts the transfer pays: %w", err)
 	}
 	return paid, nil
+}
+
+// Whether the transfer moved from the treasury exactly what settling the payout on it posts, per asset: the principal
+// (none where the treasury issues the asset), and in the native coin the chain's fee plus the rent it charged a token
+// payout. Bitcoin's coins in and change out net to that too; another sender's coins or a second transfer never do.
+func transferMovesExactly(tx *gorm.DB, withdrawalID, transactionID uuid.UUID) (bool, error) {
+	var exact bool
+	if err := tx.Raw(`
+		WITH payout AS (
+		    SELECT withdrawal.chain_asset_id, native.id AS native_id, landed.fee,
+		           CASE WHEN asset.identity ->> 'issuer' = signer.main_address THEN 0
+		                ELSE withdrawal.amount END AS principal,
+		           CASE WHEN withdrawal.chain_asset_id = native.id THEN 0
+		                ELSE public.withdrawal_rent_charged(withdrawal.id, landed.id) END AS rent
+		      FROM withdrawals AS withdrawal
+		      JOIN chain_transactions AS landed ON landed.id = ? AND landed.blockchain_id = withdrawal.blockchain_id
+		      JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
+		      JOIN chain_signer_bindings AS signer ON signer.blockchain_id = withdrawal.blockchain_id
+		      JOIN chain_assets AS native
+		        ON native.blockchain_id = withdrawal.blockchain_id AND native.standard = 'native'
+		     WHERE withdrawal.id = ? AND landed.fee IS NOT NULL
+		), owed AS (
+		    SELECT owing.asset, sum(owing.amount) AS amount
+		      FROM (SELECT chain_asset_id AS asset, principal AS amount FROM payout
+		            UNION ALL SELECT native_id, fee + rent FROM payout) AS owing
+		     GROUP BY owing.asset
+		), moved AS (
+		    SELECT effect.chain_asset_id AS asset, sum(effect.amount) AS amount
+		      FROM chain_events AS event
+		      JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		      JOIN chain_signer_bindings AS signer ON signer.blockchain_id = event.blockchain_id
+		      LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = event.blockchain_id
+		     WHERE event.chain_transaction_id = ? AND event.status = 'canonical'
+		       AND event.finality IN ('confirmed', 'finalized') AND effect.kind IN ('balance_delta', 'fee')
+		       AND `+effectAtTreasury+`
+		     GROUP BY effect.chain_asset_id
+		)
+		SELECT EXISTS (SELECT 1 FROM payout) AND NOT EXISTS (
+		    SELECT 1 FROM owed FULL JOIN moved USING (asset)
+		     WHERE COALESCE(moved.amount, 0) <> -COALESCE(owed.amount, 0))`,
+		transactionID, withdrawalID, transactionID).Row().Scan(&exact); err != nil {
+		return false, fmt.Errorf("compare what the transfer moved with the payout: %w", err)
+	}
+	return exact, nil
 }
 
 func holdForDoor(tx *gorm.DB) (RecoveryHold, error) {
@@ -444,7 +507,8 @@ type MatchedPayout struct {
 }
 
 // recovery-match-payout: a restored queued payout the chain shows paid by a transfer the restored database never
-// recorded settles on that transfer, as its lane would have, and is never claimed again. EVM and Tron only.
+// recorded settles on that transfer, as its lane would have, and is never claimed again. Every family: the transfer
+// must move from the treasury exactly what settling posts, the principal, its fee and any rent it charged.
 func MatchRecoveredPayout(
 	ctx context.Context, db *gorm.DB, request MatchRecoveredPayoutRequest,
 ) (MatchedPayout, error) {
@@ -469,13 +533,13 @@ func MatchRecoveredPayout(
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 			Status       string    `gorm:"column:status"`
-			Namespace    string    `gorm:"column:namespace"`
+			Holding      bool      `gorm:"column:holding"`
 		}
 		found := tx.Raw(`
 			SELECT withdrawal.blockchain_id, withdrawal.chain_asset_id, withdrawal.status,
-			       COALESCE(runtime.namespace, '') AS namespace
+			       EXISTS (SELECT 1 FROM withdrawal_reservations AS hold
+			                WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active') AS holding
 			  FROM withdrawals AS withdrawal
-			  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = withdrawal.blockchain_id
 			 WHERE withdrawal.id = ?
 			   FOR UPDATE OF withdrawal`, request.WithdrawalID).Scan(&payout)
 		if found.Error != nil {
@@ -484,12 +548,12 @@ func MatchRecoveredPayout(
 		switch {
 		case found.RowsAffected != 1:
 			return fmt.Errorf("%w: no withdrawal %s", ErrInvalidRecovery, request.WithdrawalID)
-		case payout.Namespace != "eip155" && payout.Namespace != "tron":
-			// fail-payout would tell the merchant nothing was sent and return the amount the chain shows paid.
-			return &RecoveryRefusal{Code: RecoveryPayoutFamily, Message: "this door settles EVM and Tron payouts " +
-				"only (the other families pay out off mainnet alone), and no other door settles one on a " +
-				"transfer: do not fail it, which would tell the merchant nothing was sent; the recovery stays open " +
-				"until an engineer settles it by hand"}
+		case payout.Status == "queued" && payout.Holding:
+			// A Bitcoin payout queued between sends: its versions spend coins it holds and may still land.
+			return &RecoveryRefusal{Code: RecoveryPayoutHolds, Message: "the payout still holds money for a " +
+				"transaction it signed, which may land: its lane settles it on its own transaction, and a Bitcoin " +
+				"payout whose coins another transaction spent and paid settles with settle-spent-payout; match only " +
+				"a payout that holds nothing"}
 		case payout.Status != "queued":
 			return &RecoveryRefusal{Code: RecoveryPayoutNotQueued, Message: fmt.Sprintf(
 				"the payout is %s; only a queued one is matched: a signing one returns to queued once its lease "+
@@ -504,11 +568,15 @@ func MatchRecoveredPayout(
 		var posted bool
 		if err := tx.Raw(`
 			SELECT COALESCE(public.withdrawal_transfer_movement(?, ?), 'no verdict'),
+			       -- The treasury's side only: a customer address of ours that it paid had its credit posted.
 			       EXISTS (SELECT 1 FROM chain_events AS event
 			                 JOIN chain_effects AS effect
 			                   ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+			                 JOIN chain_signer_bindings AS signer ON signer.blockchain_id = event.blockchain_id
+			                 LEFT JOIN chain_runtime_identities AS runtime
+			                   ON runtime.blockchain_id = event.blockchain_id
 			                 JOIN project_asset_postings AS posting ON posting.chain_effect_id = effect.id
-			                WHERE event.chain_transaction_id = ?)`,
+			                WHERE event.chain_transaction_id = ? AND `+effectAtTreasury+`)`,
 			request.WithdrawalID, transfer.TransactionID, transfer.TransactionID).
 			Row().Scan(&movement, &posted); err != nil {
 			return fmt.Errorf("read what the transfer moved: %w", err)
@@ -524,6 +592,33 @@ func MatchRecoveredPayout(
 					"after the api read it), so settling the payout on it would post the money twice, and failing "+
 					"it would tell the merchant nothing was sent: the recovery stays open until an engineer reverses "+
 					"that posting, then match it", transfer.TxHash)}
+		}
+		// The ledger refuses such a Bitcoin fee too; named here, before anything is written.
+		others, err := othersCoinsSpent(tx, transfer.TransactionID)
+		if err != nil {
+			return err
+		}
+		if len(others) > 0 {
+			return &RecoveryRefusal{Code: RecoveryTransferNotExact, Message: fmt.Sprintf(
+				"transaction %s also spent coins of %s, not the treasury's: a lane of ours spends the treasury's "+
+					"alone, so it was paid by hand. Record it with recovery-record-outflow -pays-no-restored-payout, "+
+					"then fail-payout this payout and tell the merchant it was paid by hand",
+				transfer.TxHash, strings.Join(others, ", "))}
+		}
+		if exact, err := transferMovesExactly(tx, request.WithdrawalID, transfer.TransactionID); err != nil || !exact {
+			if err != nil {
+				return err
+			}
+			moved, err := treasuryLoss(tx, transfer.TransactionID)
+			if err != nil {
+				return err
+			}
+			return &RecoveryRefusal{Code: RecoveryTransferNotExact, Message: fmt.Sprintf(
+				"transaction %s moved %s from the treasury, which is not exactly this payout's amount, its fee and "+
+					"any rent it charged, as a lane of ours sends it: it paid something else too (a payment by "+
+					"hand), so settling the payout on it would leave the books off custody. "+
+					"Record it with recovery-record-outflow -pays-no-restored-payout, then fail-payout this payout "+
+					"and tell the merchant it was paid by hand", transfer.TxHash, strings.Join(moved, ", "))}
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator: operator, Action: "withdrawal.recovery_matched", TargetType: "withdrawal",
@@ -685,10 +780,7 @@ func RecordRecoveredOutflow(
 			  JOIN chain_events AS event
 			    ON event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
 			  JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-			 WHERE transaction.id = ? AND event.status <> 'orphaned'
-			   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
-			            THEN lower(effect.address) = lower(signer.main_address)
-			            ELSE effect.address = signer.main_address END
+			 WHERE transaction.id = ? AND event.status <> 'orphaned' AND `+effectAtTreasury+`
 			 GROUP BY transaction.blockchain_id, transaction.id, treasury.id, effect.chain_asset_id
 			HAVING sum(effect.amount) < 0
 			ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`, transfer.TransactionID).
@@ -806,9 +898,23 @@ func SetRecoveryIndexFloor(
 	return floor, nil
 }
 
-// Past every payout's validity window (Tron's 60 s, Solana's ~90 s): one signed before the restore has landed by then or
-// never will. An EVM send never expires: the payout lane's checked nonce answers for it.
-const recoveryReadMargin = "5 minutes"
+// Past every payout's validity window (Tron's 60 s, Solana's 150 blocks, XRPL's 20 ledgers): one signed before the
+// restore has landed by then or never will. EVM and Bitcoin sends never expire: their lanes' readings answer for them.
+const recoveryReadMargin = sqlfrag.RecoveryReadMargin
+
+// The families whose payout sends never expire, by namespace, and why a recovery there waits: the payout lane records
+// in recovery_nonce_readings that none of the old database's sends is still pending.
+var pendingSendReadings = map[string]string{
+	"eip155": "the EVM payout lane has not yet checked the treasury nonce on %s since the recovery opened, and a " +
+		"payout there is not yet sent: it checks it while one is queued, with EVM_OUTBOUND_ENABLED on and its node " +
+		"answering; a transaction still in the mempool keeps it waiting (TreasuryNonceDrift)",
+	"bip122": "the Bitcoin payout lane has not yet read the node's mempool for the treasury's coins on %s since the " +
+		"recovery opened, and a payout there is not yet sent: it reads it with BITCOIN_OUTBOUND_ENABLED on once its " +
+		"UTXO ingester is past the recovery's first " + recoveryReadMargin + ", from a node that answers " +
+		"gettxspendingprevout (Bitcoin Core 24 or later, allowed by any rpcwhitelist; the api logs a refusal at " +
+		"every cycle); a transaction the old database sent " +
+		"still in the mempool keeps it waiting until it confirms (the api logs its txid), then decide it",
+}
 
 // What still keeps the hold open, one line each, empty when it may be accepted.
 func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
@@ -877,14 +983,21 @@ func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
 		blockers = append(blockers, "an EVM treasury transaction is still pending or not yet buried ("+drift+
 			"): wait until it lands and is listed")
 	}
-	// An EVM send never expires: only the payout lane's checked nonce shows none of the old database's still coming.
-	// A payout with every attempt spent too: the reaper fails it as unsent once the recovery is accepted.
-	var unread []string
+	// A send that never expires: only its payout lane's reading shows none of the old database's still coming. A payout
+	// with every attempt spent too: the reaper fails it as unsent once the recovery is accepted.
+	namespaces := make([]string, 0, len(pendingSendReadings))
+	for namespace := range pendingSendReadings {
+		namespaces = append(namespaces, namespace)
+	}
+	var unread []struct {
+		Name      string `gorm:"column:name"`
+		Namespace string `gorm:"column:namespace"`
+	}
 	if err := tx.Raw(`
-		SELECT blockchain.name
+		SELECT blockchain.name, runtime.namespace
 		  FROM blockchains AS blockchain
 		  JOIN chain_runtime_identities AS runtime
-		    ON runtime.blockchain_id = blockchain.id AND runtime.namespace = 'eip155'
+		    ON runtime.blockchain_id = blockchain.id AND runtime.namespace IN ?
 		 WHERE EXISTS (
 		       SELECT 1 FROM withdrawals AS payout
 		        WHERE payout.blockchain_id = blockchain.id
@@ -892,14 +1005,11 @@ func recoveryBlockers(tx *gorm.DB, hold RecoveryHold) ([]string, error) {
 		               SELECT 1 FROM signed_transaction_intents AS intent WHERE intent.withdrawal_id = payout.id))))
 		   AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
 		                    WHERE reading.hold_id = ? AND reading.blockchain_id = blockchain.id)
-		 ORDER BY 1`, hold.ID).Scan(&unread).Error; err != nil {
-		return nil, fmt.Errorf("read the EVM treasury nonce readings: %w", err)
+		 ORDER BY 1`, namespaces, hold.ID).Scan(&unread).Error; err != nil {
+		return nil, fmt.Errorf("read the payout lanes' recovery readings: %w", err)
 	}
 	for _, network := range unread {
-		blockers = append(blockers, "the EVM payout lane has not yet checked the treasury nonce on "+network+
-			" since the recovery opened, and a payout there is not yet sent: it checks it while one is queued, "+
-			"with EVM_OUTBOUND_ENABLED on and its node answering; a transaction still in the mempool keeps it "+
-			"waiting (TreasuryNonceDrift)")
+		blockers = append(blockers, fmt.Sprintf(pendingSendReadings[network.Namespace], network.Name))
 	}
 	return blockers, nil
 }
@@ -910,7 +1020,8 @@ type AcceptRecoveryRequest struct {
 }
 
 // recovery-accept: closes the hold once every scanner has read past its first minutes, every unknown treasury transfer
-// is decided, every network's deposit index floor is set and the EVM payout lane has checked each treasury nonce.
+// is decided, every network's deposit index floor is set and, where sends never expire (EVM, Bitcoin), the payout lane
+// has read that none of the old database's is still pending.
 func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequest) (RecoveryHold, uuid.UUID, error) {
 	operator, err := terminalOperator(request.Operator)
 	if err != nil {

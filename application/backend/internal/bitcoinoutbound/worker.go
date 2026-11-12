@@ -85,6 +85,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
+	w.readRecoveryMempool(ctx)
 	// Adoption before recovery: a landed transaction ends the case. Neither failure may stop the lane.
 	if _, err := w.store.AdoptLandedTransaction(ctx, w.config.NetworkIDs); err == nil {
 		return nil
@@ -188,6 +189,26 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 
 	return w.send(ctx, prepared)
+}
+
+// recovery-accept's Bitcoin reading; a failure or a pending spender only keeps the recovery open, named, never the lane.
+func (w *Worker) readRecoveryMempool(ctx context.Context) {
+	reader, ok := w.node.(MempoolReader)
+	if !ok {
+		return
+	}
+	for _, network := range w.config.NetworkIDs {
+		spender, err := w.store.ReadRecoveryMempool(ctx, network, reader)
+		switch {
+		case err != nil:
+			applog.L().Error("the Bitcoin node's mempool was not read for the open recovery; it waits and the next "+
+				"cycle reads it again", "blockchain_id", network, "error", err)
+		case spender != "":
+			applog.L().Warn("a transaction the restored database did not sign spends a treasury coin in the Bitcoin "+
+				"node's mempool, so the recovery stays open until it confirms: then decide it as recovery-status "+
+				"lists it", "blockchain_id", network, "txid", spender)
+		}
+	}
 }
 
 // Only a replica past this worker's lease closes the attempt or moves the payout, so a conflict is its to record.

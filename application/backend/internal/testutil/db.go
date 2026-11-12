@@ -286,11 +286,16 @@ func NewPostgresDB(t *testing.T) *gorm.DB {
 	if s == nil {
 		t.Fatal("shared postgres not started; call testutil.StartSharedPostgres() in TestMain")
 	}
+	return newDatabaseFrom(t, s, s.template)
+}
 
+// A test database built from template, dropped at the test's end.
+func newDatabaseFrom(t *testing.T, s *sharedState, template string) *gorm.DB {
+	t.Helper()
 	name := fmt.Sprintf("%s%d", s.dbPrefix, dbSeq.Add(1))
 	if err := s.admin.Exec(fmt.Sprintf(
 		// FILE_COPY: the default WAL_LOG strategy writes the whole template into the WAL for every test.
-		"CREATE DATABASE %s TEMPLATE %s OWNER %s STRATEGY FILE_COPY", name, s.template, PostgresSchemaOwner,
+		"CREATE DATABASE %s TEMPLATE %s OWNER %s STRATEGY FILE_COPY", name, template, PostgresSchemaOwner,
 	)).Error; err != nil {
 		t.Fatalf("create test db %s: %v", name, err)
 	}

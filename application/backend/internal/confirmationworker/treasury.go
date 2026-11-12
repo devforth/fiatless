@@ -243,8 +243,8 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 	return nil
 }
 
-// A failed EVM payout's own bytes confirmed after all: the treasury paid what the ledger gave back to the project.
-// The branch above skips our signed hashes, so without this nothing would name it.
+// A failed payout's own bytes confirmed after all, on any network: the treasury paid what the ledger gave back to the
+// project. The branch above skips our signed hashes, so without this nothing would name it.
 func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 	var landed []struct {
 		WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
@@ -257,7 +257,6 @@ func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 		      FROM chain_transactions AS landed
 		      JOIN signed_transaction_intents AS intent
 		        ON intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash
-		       AND intent.protocol = 'evm'
 		      JOIN withdrawals AS withdrawal
 		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.status = 'failed'
 		       AND withdrawal.chain_transaction_id IS DISTINCT FROM landed.id
@@ -286,7 +285,7 @@ func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 	}
 	for _, payout := range landed {
 		if !payout.Named {
-			applog.L().Error("a failed EVM payout's own transaction confirmed and no treasury wallet row names its "+
+			applog.L().Error("a failed payout's own transaction confirmed and no treasury wallet row names its "+
 				"incident", "withdrawal_id", payout.WithdrawalID, "chain_transaction_id", transactionID)
 		}
 	}

@@ -1,0 +1,494 @@
+package bitcoinoutbound
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"fiatless/internal/ops"
+	"fiatless/internal/outbound"
+	"fiatless/internal/testutil"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// A node whose mempool holds the transactions spending the outpoints named, and that takes every send.
+type mempoolNode struct {
+	stubNode
+	spenders map[string]string
+	// Outpoints asked about.
+	asked int
+}
+
+func (n *mempoolNode) MempoolSpenders(_ context.Context, outpoints []Outpoint) ([]string, error) {
+	n.asked += len(outpoints)
+	var found []string
+	for _, outpoint := range outpoints {
+		if spender, ok := n.spenders[outpoint.TxID+":"+strconv.FormatUint(uint64(outpoint.Vout), 10)]; ok {
+			found = append(found, spender)
+		}
+	}
+	return found, nil
+}
+
+// The same network on another database: a restored copy.
+func (f *outboundFixture) on(t *testing.T, db *gorm.DB) *outboundFixture {
+	t.Helper()
+	restored := *f
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.db, restored.store = db, store
+	return &restored
+}
+
+// The payout's transaction confirmed as the scanner and the UTXO ingester record it: the coins in, the amount to the
+// destination, the change back, the fee the decoder computes.
+func (f *outboundFixture) landPaid(t *testing.T, txid string, coins []consolidationCoin, feeSat int64) {
+	t.Helper()
+	in := int64(0)
+	for _, coin := range coins {
+		in += coin.sats
+	}
+	destination := f.scalar(t, `SELECT destination_address FROM withdrawals WHERE id = ?`, f.withdrawalID)
+	outputs := []treasuryOutput{{address: destination, sats: 500_000}}
+	if change := in - 500_000 - feeSat; change > 0 {
+		outputs = append(outputs, treasuryOutput{address: f.treasury, sats: change})
+	}
+	spend := f.landSpend(t, txid, coins, outputs)
+	mustExec(t, f.db, `UPDATE chain_transactions SET fee = trim_scale(?::numeric / 100000000), raw_fee = ? WHERE id = ?`,
+		feeSat, strconv.FormatInt(feeSat, 10), spend)
+	f.drainConfirmations(t)
+	f.ingest(t)
+}
+
+func (f *outboundFixture) runtime(t *testing.T, door func(*gorm.DB) error) error {
+	t.Helper()
+	var err error
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) { err = door(runtime) })
+	return err
+}
+
+// The recovery's first minutes are behind the scanner and the UTXO ingester: every block was made after them.
+func (f *outboundFixture) pastTheRecoveryWindow(t *testing.T) {
+	t.Helper()
+	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds WHERE accepted_at IS NULL)
+		+ interval '5 minutes 1 second' WHERE blockchain_id = ?`, f.blockchainID)
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),
+		node_heads_observed_at = clock_timestamp() WHERE blockchain_id = ?`, f.blockchainID)
+}
+
+func (f *outboundFixture) accept(t *testing.T) error {
+	t.Helper()
+	return f.runtime(t, func(runtime *gorm.DB) error {
+		_, _, err := ops.AcceptRecovery(context.Background(), runtime, ops.AcceptRecoveryRequest{
+			Operator: "alice", Reason: "every transfer decided"})
+		return err
+	})
+}
+
+const payoutPostings = `
+	SELECT w.status || ' ' || COALESCE((SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
+	                                      FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id), '-')
+	  FROM withdrawals AS w WHERE w.id = ?`
+
+// Before: a payout the old database paid after the restore point was queued again in the restored one, and no door
+// settled a Bitcoin payout on its transfer; accepting with that transfer still in the mempool let the lane pay it again
+// over other coins. Now the restored database settles it as the lane did and waits for the mempool's reading.
+func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain(t *testing.T) {
+	for _, inFlight := range []bool{false, true} {
+		t.Run(map[bool]string{false: "confirmed before the accept", true: "in the mempool at the accept"}[inFlight],
+			func(t *testing.T) {
+				f := newOutboundFixture(t)
+				ctx := context.Background()
+				coinTxID := "0x" + strings.Repeat("ab", 32)
+				f.fund(t, coinTxID, 0, 900_000)
+				mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
+					WHERE blockchain_id = ?`, f.blockchainID)
+				var point time.Time
+				if err := f.db.Raw(`SELECT clock_timestamp()`).Row().Scan(&point); err != nil {
+					t.Fatal(err)
+				}
+				restore := testutil.Dump(t, f.db)
+
+				// The old database pays the payout over its first coin; the chain confirms it and the lane settles it.
+				execution := f.claim(t)
+				prepared, err := f.store.PrepareSignedTransaction(ctx, execution.Lease, f.signer, f.request())
+				if err != nil {
+					t.Fatalf("sign: %v", err)
+				}
+				if got := f.scalar(t, `SELECT string_agg(txid || ':' || vout, ',') FROM bitcoin_utxos
+					WHERE reserved_by_reservation_id = ?`, prepared.CoinReservationID); got != coinTxID+":0" {
+					t.Fatalf("premise: the old database paid over %s", got)
+				}
+				if _, err := f.store.Broadcast(ctx, prepared, 0, func(context.Context, []byte) (SendOutcome, string, error) {
+					return SendAccepted, "node-1", nil
+				}); err != nil {
+					t.Fatalf("broadcast: %v", err)
+				}
+				paid := []consolidationCoin{{outpoint: coinTxID + ":0", address: f.treasury, sats: 900_000}}
+				f.landPaid(t, prepared.TxID, paid, prepared.FeeSat)
+				if err := f.store.SettleNext(ctx, "settler-1"); err != nil {
+					t.Fatalf("the old database settles: %v", err)
+				}
+				settled := f.scalar(t, payoutPostings, f.withdrawalID)
+				if settled != "confirmed network_fee="+btcText(prepared.FeeSat)+",principal=0.005" {
+					t.Fatalf("premise: the old database settled %s", settled)
+				}
+
+				restored := f.on(t, restore(t))
+				if got := restored.scalar(t, payoutPostings, f.withdrawalID); got != "queued -" {
+					t.Fatalf("premise: the restored payout is %s", got)
+				}
+				// A larger coin received after the send: the restored lane would pay with it, beside the old one.
+				restored.fund(t, "0x"+strings.Repeat("cd", 32), 1, 2_000_000)
+				if err := restored.runtime(t, func(runtime *gorm.DB) error {
+					_, err := ops.BeginRecovery(ctx, runtime, ops.BeginRecoveryRequest{
+						RecoveryPoint: point, Operator: "bob", Reason: "restored from the dump before the send"})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				node := &mempoolNode{stubNode: stubNode{outcome: SendAccepted}}
+				if inFlight {
+					node.spenders = map[string]string{coinTxID + ":0": prepared.TxID}
+				}
+				worker := restored.worker(t, node, &stubFees{rate: 10})
+				var readings string
+				if !inFlight {
+					testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxID)
+					restored.ingest(t)
+				}
+				restored.pastTheRecoveryWindow(t)
+				if err := worker.ProcessNext(ctx); err != nil {
+					t.Fatalf("a cycle during the recovery: %v", err)
+				}
+				readings = restored.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`)
+				if node.calls != 0 || restored.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
+					f.withdrawalID) != "queued" {
+					t.Fatalf("the lane sent %d times during the recovery", node.calls)
+				}
+				if inFlight {
+					// The reproduction: with the old database's transaction still in the mempool, nothing may accept.
+					if readings != "0" {
+						t.Fatalf("the lane recorded its mempool reading with the old database's transaction pending")
+					}
+					var refusal *ops.RecoveryRefusal
+					if err := restored.accept(t); !errors.As(err, &refusal) || refusal.Code != ops.RecoveryNotSettled ||
+						!strings.Contains(refusal.Message, "the Bitcoin payout lane has not yet read the node's mempool") {
+						t.Fatalf("accept with the old database's transaction in the mempool = %v", err)
+					}
+					// It confirms; the mempool lets it go.
+					testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxID)
+					restored.ingest(t)
+					restored.pastTheRecoveryWindow(t)
+					node.spenders = nil
+				}
+
+				var status strings.Builder
+				if err := ops.PrintRecoveryStatus(ctx, restored.db, &status); err != nil {
+					t.Fatal(err)
+				}
+				if want := "recovery-match-payout -withdrawal " + f.withdrawalID.String() + " -tx " + prepared.TxID; !strings.Contains(status.String(), want) {
+					t.Fatalf("recovery-status does not offer %q:\n%s", want, status.String())
+				}
+				if err := restored.runtime(t, func(runtime *gorm.DB) error {
+					_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
+						WithdrawalID: f.withdrawalID, TxHash: prepared.TxID, Operator: "alice",
+						Reason: "the old database's log shows it sent"})
+					return err
+				}); err != nil {
+					t.Fatalf("match: %v", err)
+				}
+				if got := restored.scalar(t, payoutPostings, f.withdrawalID); got != settled {
+					t.Fatalf("the restored database settled %s, the old one %s", got, settled)
+				}
+				if err := worker.ProcessNext(ctx); err != nil {
+					t.Fatalf("a cycle after the match: %v", err)
+				}
+				// Read once the old database's transaction left the mempool, or at the first cycle when it never was.
+				if got := restored.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`); got != "1" ||
+					!inFlight && readings != "1" {
+					t.Fatalf("the lane recorded %s mempool readings (%s at the first cycle)", got, readings)
+				}
+				if err := restored.accept(t); err != nil {
+					t.Fatalf("accept: %v", err)
+				}
+				for range 2 {
+					if err := worker.ProcessNext(ctx); err != nil {
+						t.Fatalf("a cycle after the accept: %v", err)
+					}
+				}
+				if node.calls != 0 || restored.scalar(t, payoutPostings, f.withdrawalID) != settled {
+					t.Fatalf("after the accept the lane sent %d times and the payout is %s", node.calls,
+						restored.scalar(t, payoutPostings, f.withdrawalID))
+				}
+				if got := restored.scalar(t, `SELECT status || ' ' || spent_by_txid FROM bitcoin_utxos WHERE txid = ?`,
+					coinTxID); got != "spent "+prepared.TxID {
+					t.Fatalf("the paid coin is %s in the restored database", got)
+				}
+				if got := restored.scalar(t, `SELECT count(*)::text FROM bitcoin_utxo_reservations`); got != "0" {
+					t.Fatalf("the restored lane reserved coins %s times", got)
+				}
+			})
+	}
+}
+
+// A payout queued between sends still holds money for versions of its own that may land: the match door leaves it to
+// its lane and settle-spent-payout, and changes nothing.
+func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
+	f := newOutboundFixture(t)
+	ctx := context.Background()
+	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.signAndLoseTheAnswer(t)
+	const state = `
+		SELECT w.status || ' ' || w.attempt_count || ' ' ||
+		       (SELECT string_agg(purpose || ':' || status, ',' ORDER BY purpose)
+		          FROM withdrawal_reservations WHERE withdrawal_id = w.id) || ' ' ||
+		       (SELECT count(*) FROM recovery_outflow_decisions)
+		  FROM withdrawals AS w WHERE w.id = ?`
+	before := f.scalar(t, state, f.withdrawalID)
+	if before != "queued 1 network_fee:active,principal:active 0" {
+		t.Fatalf("premise: the payout is %s, want queued between sends with its holds", before)
+	}
+	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	err := f.runtime(t, func(runtime *gorm.DB) error {
+		_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
+			WithdrawalID: f.withdrawalID, TxHash: "0x" + strings.Repeat("9e", 32), Operator: "alice", Reason: "checked"})
+		return err
+	})
+	var refusal *ops.RecoveryRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryPayoutHolds ||
+		!strings.Contains(refusal.Message, "settle-spent-payout") {
+		t.Fatalf("match of a payout queued between sends = %v, want %s naming settle-spent-payout", err,
+			ops.RecoveryPayoutHolds)
+	}
+	if after := f.scalar(t, state, f.withdrawalID); after != before {
+		t.Fatalf("the refused match left the payout %s", after)
+	}
+}
+
+// The ledger's own fence behind the door: a recovery's match proves a Bitcoin payout's fee only where every coin its
+// transfer spent was the treasury's. A transfer another sender's coin helped pay is refused, whatever the door says.
+func TestTheLedgerRefusesARecoveredBitcoinFeeAnotherSendersCoinHelpedPay(t *testing.T) {
+	f := newOutboundFixture(t)
+	ctx := context.Background()
+	coin := "0x" + strings.Repeat("ab", 32)
+	f.fund(t, coin, 0, 900_000)
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
+		WHERE blockchain_id = ?`, f.blockchainID)
+	foreign, _ := taprootAddress(t, testKey(9))
+	paid := "0x" + strings.Repeat("5e", 32)
+	f.landPaid(t, paid, []consolidationCoin{
+		{outpoint: coin + ":0", address: f.treasury, sats: 900_000},
+		{outpoint: "0x" + strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
+	}, 1_500)
+	transaction, err := uuid.Parse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`, paid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	begun, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the door writes, past its own check that the transfer moved exactly the payout from the treasury.
+	err = f.runtime(t, func(runtime *gorm.DB) error {
+		return runtime.Transaction(func(tx *gorm.DB) error {
+			audit := uuid.New()
+			if err := tx.Exec(`
+				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+				VALUES (?, 'admin_user', 'cli:alice', 'withdrawal.recovery_matched', 'withdrawal', ?, '{}', now())`,
+				audit, f.withdrawalID.String()).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				INSERT INTO recovery_outflow_decisions (chain_transaction_id, blockchain_id, hold_id, decision,
+				                                        withdrawal_id, audit_event_id)
+				VALUES (?, ?, ?, 'payout', ?, ?)`, transaction, f.blockchainID, begun.Hold.ID, f.withdrawalID,
+				audit).Error; err != nil {
+				return err
+			}
+			lease := outbound.Lease{
+				WithdrawalID: f.withdrawalID, BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Owner: "cli:alice",
+			}
+			if err := tx.Raw(`
+				UPDATE withdrawals
+				   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'cli:alice',
+				       lease_acquired_at = clock_timestamp(), lease_expires_at = clock_timestamp() + interval '5 minutes',
+				       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+				       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+				 WHERE id = ? AND status = 'queued'
+				RETURNING lease_fencing_token, attempt_count, lease_expires_at`, f.withdrawalID).Row().
+				Scan(&lease.FencingToken, &lease.AttemptCount, &lease.ExpiresAt); err != nil {
+				return err
+			}
+			return outbound.SettleRecovered(tx, lease, transaction)
+		})
+	})
+	if err == nil ||
+		!strings.Contains(err.Error(), "fee settlement requires a bound-signer confirmed or protocol-failed receipt") {
+		t.Fatalf("settling a fee another sender's coin helped pay = %v, want the ledger's refusal", err)
+	}
+}
+
+// The door names that shape before the ledger refuses it: a transfer that paid the payout and took from the treasury
+// exactly its amount and fee, while another address's coin went in and out to a third, is a payment by hand.
+func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing.T) {
+	f := newOutboundFixture(t)
+	ctx := context.Background()
+	coin := "0x" + strings.Repeat("ab", 32)
+	f.fund(t, coin, 0, 900_000)
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
+		WHERE blockchain_id = ?`, f.blockchainID)
+	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	foreign, _ := taprootAddress(t, testKey(9))
+	third, _ := taprootAddress(t, testKey(10))
+	paid := "0x" + strings.Repeat("5e", 32)
+	spend := f.landSpend(t, paid, []consolidationCoin{
+		{outpoint: coin + ":0", address: f.treasury, sats: 900_000},
+		{outpoint: "0x" + strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
+	}, []treasuryOutput{
+		{address: f.scalar(t, `SELECT destination_address FROM withdrawals WHERE id = ?`, f.withdrawalID), sats: 500_000},
+		{address: f.treasury, sats: 398_500}, {address: third, sats: 100_000},
+	})
+	mustExec(t, f.db, `UPDATE chain_transactions SET fee = 0.000015, raw_fee = '1500' WHERE id = ?`, spend)
+	f.drainConfirmations(t)
+	f.ingest(t)
+	const state = `
+		SELECT w.status || ' ' || (SELECT count(*) FROM recovery_outflow_decisions) || ' ' ||
+		       (SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE w.id = ?`
+	if before := f.scalar(t, state, f.withdrawalID); before != "queued 0 0" {
+		t.Fatalf("premise: the payout is %s", before)
+	}
+	err := f.runtime(t, func(runtime *gorm.DB) error {
+		_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
+			WithdrawalID: f.withdrawalID, TxHash: paid, Operator: "alice", Reason: "it pays the payout"})
+		return err
+	})
+	var refusal *ops.RecoveryRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryTransferNotExact ||
+		!strings.Contains(refusal.Message, "also spent coins of "+foreign+", not the treasury's") {
+		t.Fatalf("match of a transfer another address's coin went into = %v, want %s naming %s", err,
+			ops.RecoveryTransferNotExact, foreign)
+	}
+	if after := f.scalar(t, state, f.withdrawalID); after != "queued 0 0" {
+		t.Fatalf("the refused match left the payout %s", after)
+	}
+}
+
+// Treasury coins, the smallest of which a page reads last.
+func (f *outboundFixture) treasuryCoins(t *testing.T, count int) {
+	t.Helper()
+	mustExec(t, f.db, `
+		INSERT INTO bitcoin_utxos (id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
+		                           observed_block_id, observed_position, chain_transaction_id, status)
+		SELECT gen_random_uuid(), ?, '0x' || lpad(to_hex(n), 64, '0'), 0, ?, ?, 10000 + n, ?, 5, ?, 'available'
+		  FROM generate_series(1, ?) AS n`, f.blockchainID, f.treasury, f.script, f.blockID, f.chainTxID, count)
+}
+
+// The reading waits until the UTXO ingester has passed the recovery's first minutes, then asks the node about every
+// treasury coin, available or reserved, page by page: a version of ours in the mempool does not hold it, another
+// transaction does until it leaves; a recorded reading is not read again.
+func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.T) {
+	f := newOutboundFixture(t)
+	ctx := context.Background()
+	f.treasuryCoins(t, 1_200)
+	own := f.signAndLoseTheAnswer(t)
+	reserved := f.scalar(t, `SELECT txid || ':' || vout FROM bitcoin_utxos WHERE reserved_by_reservation_id = ?
+		ORDER BY amount_sat LIMIT 1`, own.CoinReservationID)
+	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ingest(t)
+	stranger, smallest := "0x"+strings.Repeat("e1", 32), "0x"+strings.Repeat("0", 63)+"1:0"
+	node := &mempoolNode{spenders: map[string]string{smallest: stranger, reserved: own.TxID}}
+	// As the api's role reads and records it.
+	read := func() string {
+		t.Helper()
+		var spender string
+		if err := f.runtime(t, func(runtime *gorm.DB) error {
+			store, err := NewStore(runtime)
+			if err != nil {
+				return err
+			}
+			spender, err = store.ReadRecoveryMempool(ctx, f.blockchainID, node)
+			return err
+		}); err != nil {
+			t.Fatalf("read the mempool: %v", err)
+		}
+		return spender
+	}
+	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) }
+	if spender := read(); spender != "" || node.asked != 0 || readings() != "0" {
+		t.Fatalf("before the ingester passed the recovery's first minutes: spender %q, %d outpoints asked, %s "+
+			"readings", spender, node.asked, readings())
+	}
+	f.pastTheRecoveryWindow(t)
+	available := f.scalar(t, `SELECT count(*)::text FROM bitcoin_utxos WHERE status = 'available'`)
+	if spender := read(); spender != stranger || strconv.Itoa(node.asked) != available || readings() != "0" {
+		t.Fatalf("with a stranger's transaction spending the smallest coin: spender %q after %d of %s available "+
+			"coins, %s readings", spender, node.asked, available, readings())
+	}
+	delete(node.spenders, smallest)
+	node.asked = 0
+	if spender := read(); spender != "" || node.asked != 1_200 || readings() != "1" {
+		t.Fatalf("with only our own version pending: spender %q after %d of 1200 coins, %s readings", spender,
+			node.asked, readings())
+	}
+	if read(); node.asked != 1_200 {
+		t.Fatalf("a recorded reading was read again: %d outpoints asked", node.asked)
+	}
+}
+
+// Attacker-chosen dust at the treasury: the reading reads 200,000 coins within the payout lane's cycle, on absent
+// statistics and on fresh ones, each page by its keyset in the treasury's coin index.
+func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testing.T) {
+	const coins = 200_000
+	f := newOutboundFixture(t)
+	ctx := context.Background()
+	f.treasuryCoins(t, coins)
+	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ingest(t)
+	f.pastTheRecoveryWindow(t)
+	for _, statistics := range []string{`
+		SELECT pg_clear_relation_stats('public', 'bitcoin_utxos'),
+		       pg_clear_relation_stats('public', 'idx_bitcoin_utxos_address'),
+		       (SELECT count(pg_clear_attribute_stats('public', 'bitcoin_utxos', attname::text, false))
+		          FROM pg_attribute WHERE attrelid = 'public.bitcoin_utxos'::regclass AND attnum > 0
+		           AND NOT attisdropped)`, `ANALYZE bitcoin_utxos`,
+	} {
+		mustExec(t, f.db, statistics)
+		mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
+		node := &mempoolNode{}
+		started := time.Now()
+		if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, node); err != nil || spender != "" {
+			t.Fatalf("%s: %q, %v", statistics, spender, err)
+		}
+		elapsed := time.Since(started)
+		t.Logf("%s: %d coins read in %s", statistics, node.asked, elapsed)
+		if node.asked != coins || f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) != "1" {
+			t.Fatalf("%s: %d of %d coins asked", statistics, node.asked, coins)
+		}
+		// A quarter of the cycle: the rest is the node's answers, a few milliseconds a page.
+		if elapsed > LeaseDuration/4 {
+			t.Fatalf("%s: the reading took %s of the cycle's %s", statistics, elapsed, LeaseDuration)
+		}
+	}
+}

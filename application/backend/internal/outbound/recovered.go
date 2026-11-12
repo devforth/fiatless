@@ -10,11 +10,13 @@ import (
 )
 
 // A restored payout an operator matched to a transfer its lane never signed (recovery-match-payout). The door has
-// claimed it; this holds, links and settles it on that transaction as the lane would have, and signs nothing.
+// claimed it; this holds, links and settles it on that transaction as the lane would have, and signs nothing: the
+// principal, the fee, and the rent a token payout's transfer charged (a Solana account it opened).
 func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 	var landed struct {
 		TxHash    string    `gorm:"column:tx_hash"`
 		Fee       string    `gorm:"column:fee"`
+		Rent      string    `gorm:"column:rent"`
 		Amount    string    `gorm:"column:amount"`
 		Native    uuid.UUID `gorm:"column:native_asset_id"`
 		Succeeded bool      `gorm:"column:succeeded"`
@@ -22,6 +24,8 @@ func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 	}
 	found := tx.Raw(`
 		SELECT landed.tx_hash, landed.fee::text AS fee, withdrawal.amount::text AS amount,
+		       CASE WHEN withdrawal.chain_asset_id = native.id THEN 0
+		            ELSE public.withdrawal_rent_charged(withdrawal.id, landed.id) END::text AS rent,
 		       native.id AS native_asset_id,
 		       COALESCE(public.withdrawal_transaction_outcome(withdrawal.id, landed.id), FALSE) AS succeeded,
 		       COALESCE(landed.succeeded, FALSE) AS receipt_succeeded
@@ -51,6 +55,10 @@ func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("invalid recovered transaction fee %q", landed.Fee)
 	}
+	rent, err := ledger.ParseExactAmount(landed.Rent)
+	if err != nil || rent.Coefficient().Sign() < 0 {
+		return fmt.Errorf("invalid recovered transaction rent %q", landed.Rent)
+	}
 	accounts, err := LockAccounts(tx, lease, landed.Native)
 	if err != nil {
 		return err
@@ -66,6 +74,13 @@ func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 	// A free transfer (Tron's bandwidth) charged nothing: the ledger refuses a zero hold.
 	if !fee.IsZero() {
 		if err := s.insertLedgerHold(tx, lease, uuid.New(), feeHold); err != nil {
+			return err
+		}
+	}
+	if !rent.IsZero() {
+		if err := s.insertLedgerHold(tx, lease, uuid.New(), Hold{
+			Purpose: "account_rent", AccountID: feeHold.AccountID, AssetID: landed.Native, Amount: rent,
+		}); err != nil {
 			return err
 		}
 	}

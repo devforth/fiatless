@@ -539,9 +539,10 @@ func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
 		                         destination_type, destination_address, fee_policy, status, requested_by)
 		VALUES (?, ?, ?, 1, 'treasury', 1, '1', 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
 		        'queued', 'recovery-test')`, foreign, xrpl, nativeAssetID(t, f.db, xrpl))
-	requireRecoveryRefusal(t, match(foreign, paidHash), RecoveryPayoutFamily)
 
 	paid := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	// Every family is matched, each on its own network: a Tron transfer pays no XRPL payout.
+	requireRecoveryRefusal(t, match(foreign, paidHash), RecoveryTransferNotFound)
 	_, err := RecordRecoveredOutflow(ctx, f.db, RecordRecoveredOutflowRequest{
 		BlockchainID: f.network, TxHash: paidHash, Operator: "alice", Reason: "a payout requested after the point"})
 	if refusal := requireRecoveryRefusal(t, err, RecoveryTransferPaysPayout); !strings.Contains(
@@ -692,6 +693,107 @@ func TestAPayoutIsNotSettledOnATransferTheLedgerPosted(t *testing.T) {
 	if got := f.scalar(t, `SELECT status || '/' || attempt_count || '/' ||
 		(SELECT count(*) FROM recovery_outflow_decisions) FROM withdrawals WHERE id = ?`, f.payout); got != "queued/0/0" {
 		t.Fatalf("the refused match left the payout %s", got)
+	}
+}
+
+// Before: a payout to one of our own customer addresses was refused as posted twice once the confirmation had posted
+// that address's credit, which it does beside any settlement, and the recovery stayed open for an engineer.
+func TestAPayoutToOurOwnCustomerAddressIsMatchedThoughItsCreditPosted(t *testing.T) {
+	f := newRecoveryFixture(t)
+	ctx := context.Background()
+	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO project_asset_postings (
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			source_type, chain_effect_id, created_by, effective_at, created_at)
+		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', 2.5, '2.5',
+		       'chain_effect', 'chain_effect', effect.id, 'recovery-test', now(), now()
+		  FROM chain_effects AS effect
+		  JOIN chain_events AS event ON event.id = effect.event_id
+		  JOIN project_asset_accounts AS account
+		    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
+		 WHERE event.chain_transaction_id = ? AND effect.address = ? AND effect.kind = 'balance_delta'`,
+		transfer, recoveryDestination)
+	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
+		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
+			WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "checked"})
+	}); err != nil {
+		t.Fatalf("match a payout whose customer credit posted: %v", err)
+	}
+	if got := f.scalar(t, `
+		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
+		                             FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=1.1,principal=2.5" {
+		t.Fatalf("the payout settled as %s", got)
+	}
+}
+
+// An EVM payout to a forwarding contract: the destination sends the ether on within the same transaction, which the
+// traces show as its debit. Only spent coins that were not the treasury's make a payment by hand; this is the payout.
+func TestAnEVMPayoutToAForwarderIsMatchedThoughTheDestinationSentItOn(t *testing.T) {
+	f := newRecoveryFixtureOn(t, evmRecovery)
+	ctx := context.Background()
+	paid, destination := evmHash("forwarded"), strings.ToLower(evmRecovery.destination)
+	transfer := f.landed(t, paid, destination, "2.5", 21_000_000_000_000, 0)
+	var block uuid.UUID
+	if err := f.db.Raw(`SELECT inclusion_block_id FROM chain_transactions WHERE id = ?`, transfer).Row().
+		Scan(&block); err != nil {
+		t.Fatal(err)
+	}
+	f.event(t, transfer, block, "recovery-block-"+paid, "evm:"+paid+":native:internal:0", "evm_native_transfer",
+		map[string]string{"from:" + destination: "-2.5", "to:0x" + strings.Repeat("4f", 20): "2.5"}, "balance_delta")
+	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
+		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
+			WithdrawalID: f.payout, TxHash: paid, Operator: "alice", Reason: "checked"})
+	}); err != nil {
+		t.Fatalf("match a payout its destination forwarded: %v", err)
+	}
+	if got := f.scalar(t, `
+		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
+		                             FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=0.000021,principal=2.5" {
+		t.Fatalf("the forwarded EVM payout settled as %s", got)
+	}
+}
+
+// A transfer that paid the payout and something more from the treasury is not the payout's alone: settling the payout
+// on it would leave the books above custody, so the door refuses by name and records nothing.
+func TestATransferThatMovedMoreThanThePayoutIsNotMatched(t *testing.T) {
+	f := newRecoveryFixture(t)
+	ctx := context.Background()
+	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address,
+		                           amount, raw_amount, kind)
+		SELECT gen_random_uuid(), event.blockchain_id, event.id, 'from:second', 9, ?, ?, -1, '-1000000', 'balance_delta'
+		  FROM chain_events AS event WHERE event.chain_transaction_id = ? AND event.event_kind = 'tron_native_transfer'`,
+		f.native, recoveryTreasury, transfer)
+	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
+		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
+			WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "checked"})
+	})
+	refusal := requireRecoveryRefusal(t, err, RecoveryTransferNotExact)
+	for _, want := range []string{paidHash, "moved -4.6 trx", "recovery-record-outflow -pays-no-restored-payout"} {
+		if !strings.Contains(refusal.Message, want) {
+			t.Errorf("the refusal lacks %q: %s", want, refusal.Message)
+		}
+	}
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count || '/' ||
+		(SELECT count(*) FROM recovery_outflow_decisions) || '/' ||
+		(SELECT count(*) FROM withdrawal_reservations) FROM withdrawals WHERE id = ?`, f.payout); got != "queued/0/0/0" {
+		t.Fatalf("the refused match left %s", got)
 	}
 }
 

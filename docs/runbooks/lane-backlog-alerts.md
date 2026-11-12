@@ -1802,21 +1802,24 @@ that mine instead. A wrong provider: fix or replace it.
 
 ### FailedPayoutLanded
 
-A payout failed because another transaction took its nonce
-(`nonce_consumed_elsewhere`) had its own transaction confirmed after all. The
-treasury paid it while the ledger had given both of its holds back to the
-project, so the project's balance still counts that money, and paying the same
-payout again pays it twice. A proof is taken and accepted only below the
-deepest reorg the scanner follows, so this needs a deeper one: a halted chain
-recovered onto a branch that drops the transaction that took the nonce, or
-`EVM_MAX_REORG_DEPTH` raised past proofs taken before. The confirmation lane
+A failed payout had its own transaction confirmed after all, on any network.
+It failed on a proof that none of its transactions could land: on EVM networks
+that another transaction took its nonce (`nonce_consumed_elsewhere`); on Tron,
+XRPL and Solana that each one expired without landing; on Bitcoin that another
+transaction spent its coins (`fail-spent-payout`). The treasury paid it while
+the ledger had given its holds back to the project, so the project's balance
+still counts that money, and paying the same payout again pays it twice. A
+proof is taken and accepted only below the deepest reorg the scanner follows,
+so this needs a deeper one (a halted chain recovered onto a branch that drops
+what the proof read, or `EVM_MAX_REORG_DEPTH` raised past proofs taken
+before), or a node that answered the proof wrongly. The confirmation lane
 raises a `failed_payout_landed` treasury incident instead of skipping the
 payout's own hash (`amount` is the principal, negative); nothing else moves.
-Where no treasury wallet row can name the incident, it logs "a failed EVM
-payout's own transaction confirmed and no treasury wallet row names its
-incident" with the payout instead. If it paid one of the install's own customer
-addresses, its transaction's `transaction.confirmed` carries that address's
-credit alone, as `getTransaction` does, and waits, with this incident, until
+Where no treasury wallet row can name the incident, it logs "a failed payout's
+own transaction confirmed and no treasury wallet row names its incident" with
+the payout instead. If it paid one of the install's own customer addresses,
+its transaction's `transaction.confirmed` carries that address's credit alone,
+as `getTransaction` does, and on EVM and Tron waits, with this incident, until
 the payout has failed.
 
 ```sql

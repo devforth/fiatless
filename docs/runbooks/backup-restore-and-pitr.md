@@ -159,7 +159,8 @@ The service or tool restores a database. What Fiatless needs around it:
    point from before migration 106.
 5. **The scanners catch up.** Start the api with its lanes on, as before the
    restore: the recovery holds them, and the EVM payout lane must run to check
-   each treasury's nonce. Each network's scanner resumes from its
+   each treasury's nonce, the Bitcoin one to read its node's mempool. Each
+   network's scanner resumes from its
    checkpoint at the recovery point and reads every block since, so deposits
    made after the point are credited again as their blocks are read, if the
    node still serves those blocks: a pruned node may not, and `/readyz`'s
@@ -181,11 +182,13 @@ database:
 - **Payouts.** A payout sent after the point is queued again in the restored
   database, or unknown to it, and its lane would pay it a second time: on Tron
   as a new transaction, on Ethereum and BSC at the next nonce, once the payout
-  lane has adopted the used one as an outside send. The recovery holds every
-  payout until each treasury transfer the restored database did not know is
-  matched to the payout it paid, or recorded as an incident. Until it is
-  accepted, every balance reads `spendable` `false` and `available` `0`, and
-  the console's "Ready to pay out" reads 0.
+  lane has adopted the used one as an outside send, on XRPL at the account's
+  next sequence, on Solana under a fresh blockhash, and on Bitcoin over other
+  coins, beside the first version if that one still waits in a mempool. The
+  recovery holds every payout until each treasury transfer the restored
+  database did not know is matched to the payout it paid, or recorded as an
+  incident. Until it is accepted, every balance reads `spendable` `false` and
+  `available` `0`, and the console's "Ready to pay out" reads 0.
 - **Deposit addresses.** Each network derives deposit addresses from its seed
   in index order, so an address handed out after the point is handed out
   again, to whoever asks next, and what the first customer pays there is
@@ -214,10 +217,32 @@ did not know and the command for each step. Every door below records an
      payout the transfer pays exactly (asset, amount and destination, from the
      treasury). The payout settles on that transfer as its lane would have
      (holds, postings, `withdrawal.confirmed` to the merchant) and is never
-     sent again. EVM networks and Tron only. Another family's payout, or a
-     transfer the ledger already posted (a recovery declared after the api
-     read it), keeps the recovery open for an engineer: do not fail such a
-     payout, since `fail-payout` tells the merchant nothing was sent.
+     sent again, on every network: the principal, the fee the chain shows and,
+     on Solana, the rent of the token account the transfer opened. The door
+     settles only a transfer that moved from the treasury exactly that, which
+     a lane of ours always does: on Bitcoin one that spent the treasury's
+     coins alone, on XRPL a validated transaction of the treasury's account,
+     which used up the sequence the old database signed it at, on Solana the
+     signature that landed before its blockhash expired. It refuses:
+     - `payout_holds_its_own_send`: a Bitcoin payout queued between sends
+       holds coins its own versions spend, and one may still land. Its lane
+       settles it when one does; when a confirmed transaction that is none of
+       its versions spent one of its coins and paid it, settle it with
+       `settle-spent-payout`
+       ([OutboundReconciliationNeedsAnOperator](lane-backlog-alerts.md#outboundreconciliationneedsanoperator)),
+       which also takes that transaction off this list.
+     - `transfer_moves_more_than_the_payout`: the transfer paid something more
+       from the treasury, or, on Bitcoin, also spent coins that were not the
+       treasury's (the refusal names their address): a payment by hand.
+       Record it with `recovery-record-outflow
+       -pays-no-restored-payout`, then fail the payout with `fail-payout` and
+       tell the merchant it was paid by hand.
+     - `transfer_already_posted`: the ledger posted the treasury's side of
+       the transfer already (a recovery declared after the api read it); the
+       credit of a customer address of yours that it paid posts anyway and
+       does not count. This keeps the recovery open for an engineer: do not
+       fail such a payout, since `fail-payout` tells the merchant nothing was
+       sent.
    - **Anything else**: a payout requested after the point, a top-up, a send
      by hand. `recovery-record-outflow -chain <uuid> -tx <hash>` records it as
      a treasury incident. When it pays a restored payout exactly and you
@@ -239,8 +264,9 @@ did not know and the command for each step. Every door below records an
    the restored index says nothing was handed out after the point.
 4. **`recovery-accept`.** It refuses, naming what is left, until every scanner
    has read the blocks of the first 5 minutes after the recovery opened, past
-   every payout's validity window (Tron's 60 seconds; Solana's and XRPL's are
-   about as short); every listed transfer is decided; every network has a
+   every payout's validity window (Tron's 60 seconds, Solana's blockhash of at
+   most 150 blocks, about a minute, XRPL's 20 ledgers, about 80 seconds); every
+   listed transfer is decided; every network has a
    floor; and, on each EVM network with a payout not yet sent (one whose
    every attempt is spent included, since it fails as unsent after the
    accept), the EVM payout lane has checked the treasury's nonce with no
@@ -254,9 +280,28 @@ did not know and the command for each step. Every door below records an
    lands or is replaced; one sent from a deposit address holds only that
    address's sweeps until it lands (**DepositsNotSwept**, item 10, in
    [lane-backlog-alerts.md](lane-backlog-alerts.md#depositsnotswept)). A
-   Bitcoin send never expires either and nothing checks it:
-   where Bitcoin payouts run (off mainnet), look at the treasury's mempool
-   before accepting. A Tron sweep's gas top-up stays valid for 30 minutes, so
+   Bitcoin send never expires either: on each Bitcoin network with a payout
+   not yet sent, the Bitcoin payout lane (`BITCOIN_OUTBOUND_ENABLED` on) must
+   have asked its node, once the UTXO ingester is past the recovery's first 5
+   minutes, whether a mempool transaction spends any of the treasury's coins,
+   and found none that the restored database did not sign. It asks with
+   `gettxspendingprevout`, which needs Bitcoin Core 24 or later and, where the
+   RPC user has an `rpcwhitelist`, that method in it; until the node answers,
+   the api logs `the Bitcoin node's mempool was not read for the open
+   recovery` with the node's error at every cycle and the recovery waits. A
+   payout the old database sent still waiting there would otherwise land
+   beside the same payout paid again over other coins. Such a transaction
+   keeps the recovery open until it confirms; the api logs its txid at every
+   cycle (`a transaction the restored database did not sign spends a treasury
+   coin in the Bitcoin node's mempool`), and once it confirms, decide it in
+   step 1.
+   The node sees only its own mempool: a version it dropped (a full mempool
+   evicts the cheapest, and any leaves after two weeks) can still be mined
+   from another node's, so check each restored Bitcoin payout against the old
+   instance in step 2 as well. With `BITCOIN_OUTBOUND_ENABLED` off nothing
+   reads it: turn it on (it claims no payout while the recovery is open), or,
+   only for a payout the old instance shows it never signed, fail it in
+   step 2. A Tron sweep's gas top-up stays valid for 30 minutes, so
    one the old database signed can still land after an early accept: a
    counted treasury posts it as an outside outflow and raises an incident. A
    scanner that cannot catch up keeps the recovery open: fix its node.
