@@ -25,6 +25,19 @@ const (
 	metricsLabelLimit = 64
 )
 
+// Each endpoint's head by its own index: a backlog grows with outsider dust.
+const webhookDueAgeSQL = `
+	SELECT coalesce(extract(epoch FROM (clock_timestamp() - min(head.next_attempt_at))), 0)
+	  FROM webhook_endpoints AS endpoint
+	 CROSS JOIN LATERAL (
+	       SELECT delivery.next_attempt_at
+	         FROM webhook_deliveries AS delivery
+	        WHERE delivery.webhook_endpoint_id = endpoint.id AND delivery.status = 'pending'
+	          AND delivery.attempt_count < delivery.max_attempts
+	        ORDER BY delivery.next_attempt_at, delivery.created_at, delivery.id
+	        LIMIT 1) AS head
+	 WHERE endpoint.status = 'active' AND head.next_attempt_at <= clock_timestamp()`
+
 type metricsSample struct {
 	name   string
 	labels map[string]string
@@ -267,6 +280,16 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 	samples = append(samples, metricsSample{
 		name: "fiatless_outbox_oldest_unpublished_seconds", kind: "gauge", value: oldest,
 		help: "Age of the oldest unpublished event; 0 when the outbox is drained.",
+	})
+
+	var due float64
+	if err := c.db.WithContext(ctx).Raw(webhookDueAgeSQL).Scan(&due).Error; err != nil {
+		return nil, fmt.Errorf("age due webhook deliveries: %w", err)
+	}
+	samples = append(samples, metricsSample{
+		name: "fiatless_webhook_oldest_due_delivery_seconds", kind: "gauge", value: due,
+		help: "How long the oldest delivery due to an active endpoint has waited past its attempt time; 0 when " +
+			"none is due.",
 	})
 
 	var halted float64

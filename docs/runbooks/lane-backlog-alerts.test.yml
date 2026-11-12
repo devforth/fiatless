@@ -29,6 +29,24 @@ tests:
       - eval_time: 240m
         alertname: WebhookDeliveriesFailing
 
+  # A delivery due longer than 15 minutes pages after 10 more; the lane catching up clears it.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_webhook_oldest_due_delivery_seconds{job="fiatless", instance="api-1"}'
+        values: '0+60x40 0x20'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: WebhookDeliveriesNotDraining
+      - eval_time: 27m
+        alertname: WebhookDeliveriesNotDraining
+        exp_alerts:
+          - exp_labels: {job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "A webhook delivery has been due for over 15 minutes; integrators hear of payments and payouts late."
+              runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesnotdraining
+      - eval_time: 45m
+        alertname: WebhookDeliveriesNotDraining
+
   # Every kind of treasury incident reaches someone; a failed payout that landed keeps its own page.
   - interval: 1m
     input_series:

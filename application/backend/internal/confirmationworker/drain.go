@@ -3,8 +3,12 @@ package confirmationworker
 import (
 	"context"
 	"errors"
+	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
+
+	"fiatless/internal/tasks"
 )
 
 var ErrInvalidDrainConfiguration = errors.New("invalid confirmation drain configuration")
@@ -78,6 +82,28 @@ func Drain(
 
 	result.Disposition = DrainLimitReached
 	return result, failures
+}
+
+// Runs again at once after a run that filled its limit or its time: claims go oldest first, so a fixed amount per cycle
+// would hold every honest payment behind an outsider's dust.
+func DrainTask(
+	name string,
+	timeout, cycle time.Duration,
+	runner Runner,
+	blockchainID uuid.UUID,
+	checkpointStream string,
+	maxTransactions int,
+) tasks.Task {
+	var behind atomic.Bool
+	return tasks.Task{
+		Name: name, Timeout: timeout, CycleDelay: &cycle,
+		Do: func(ctx context.Context) error {
+			result, err := Drain(ctx, runner, blockchainID, checkpointStream, maxTransactions)
+			behind.Store(result.Disposition == DrainLimitReached || result.Disposition == DrainOutOfTime)
+			return err
+		},
+		Again: behind.Load,
+	}
 }
 
 // A run that confirmed something and then ran out of time, its last claim cut included, did its work.

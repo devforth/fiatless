@@ -163,6 +163,36 @@ func TestDrainCountsARunThatConfirmedAndRanOutOfTimeAsDone(t *testing.T) {
 	}
 }
 
+// Claims go oldest first, so a lane that waited out its cycle after a full run held honest payments behind dust.
+func TestTheConfirmationTaskRunsAgainAtOnceOnlyWhileItsRunsFillUp(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		errors []error
+		late   int
+		again  bool
+	}{
+		{name: "a run that reached its limit", errors: []error{nil, nil}, late: -1, again: true},
+		{name: "a run that confirmed and ran out of time", errors: []error{nil}, late: 0, again: true},
+		{name: "a run that caught up", errors: []error{nil, ErrNoTransaction}, late: -1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var ctx context.Context
+			runner := &scriptedRunner{errors: test.errors, onCall: func(call int) {
+				if call == test.late {
+					<-ctx.Done()
+				}
+			}}
+			task := DrainTask("confirmation", 50*time.Millisecond, time.Hour, runner, uuid.New(), "live", 2)
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.Background(), task.Timeout)
+			defer cancel()
+			if err := task.Do(ctx); err != nil || task.Again() != test.again {
+				t.Fatalf("err=%v again=%t, want no error and again=%t", err, task.Again(), test.again)
+			}
+		})
+	}
+}
+
 func TestDrainChecksContextBeforeEveryInvocation(t *testing.T) {
 	t.Run("already canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())

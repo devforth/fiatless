@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,10 +17,10 @@ const (
 	retryMaxDelay  = 6 * time.Hour
 
 	maxLeaseDuration = 5 * time.Minute
+	maxClaimBatch    = 100
 )
 
 var (
-	ErrNoDelivery      = errors.New("no ready webhook delivery")
 	ErrDeliveryLost    = errors.New("webhook delivery lease lost")
 	ErrInvalidDelivery = errors.New("invalid webhook delivery request")
 )
@@ -53,50 +54,64 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			ID            uuid.UUID `gorm:"column:id"`
 			AggregateType string    `gorm:"column:aggregate_type"`
 		}
+		// Statistics taken before a burst see few unpublished events, and sorting them all made each batch read every one.
+		if err := tx.Exec(`SET LOCAL enable_sort = off`).Error; err != nil {
+			return fmt.Errorf("plan the outbox claim: %w", err)
+		}
+		// The ready index's order.
 		if err := tx.Raw(`
 			SELECT id, aggregate_type
 			  FROM outbox_events
 			 WHERE published_at IS NULL
 			   AND available_at <= clock_timestamp()
-			 ORDER BY occurred_at, id
+			 ORDER BY available_at, created_at, id
 			 LIMIT ?
 			 FOR UPDATE SKIP LOCKED
 		`, limit).Scan(&events).Error; err != nil {
 			return fmt.Errorf("load unpublished outbox events: %w", err)
 		}
-		for _, event := range events {
-			if Delivered(event.AggregateType) {
-				if err := tx.Exec(`
-					INSERT INTO webhook_deliveries (
-						id, outbox_event_id, webhook_endpoint_id,
-						status, attempt_count, next_attempt_at,
-						replay_generation, created_at, updated_at
-					)
-					SELECT gen_random_uuid(), ?, endpoint.id,
-					       'pending', 0, db_time.now, 0, db_time.now, db_time.now
-					  FROM webhook_endpoints AS endpoint
-					 CROSS JOIN (SELECT clock_timestamp() AS now) AS db_time
-					 WHERE endpoint.status = 'active'
-					-- Fan-out always writes generation 0, so this stays the same
-					-- deduplication it was before manual replay existed
-					-- (migration 78 widened the identity).
-					ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
-					DO NOTHING
-				`, event.ID).Error; err != nil {
-					return fmt.Errorf("fan out webhook deliveries: %w", err)
-				}
-			}
-			if err := tx.Exec(`
-				UPDATE outbox_events
-				   SET published_at = clock_timestamp(),
-				       lease_owner = NULL, lease_acquired_at = NULL,
-				       lease_expires_at = NULL
-				 WHERE id = ? AND published_at IS NULL
-			`, event.ID).Error; err != nil {
-				return fmt.Errorf("publish outbox event: %w", err)
-			}
-			published++
+		if len(events) == 0 {
+			return nil
 		}
+		all, delivered := make([]string, 0, len(events)), make([]string, 0, len(events))
+		for _, event := range events {
+			all = append(all, event.ID.String())
+			if Delivered(event.AggregateType) {
+				delivered = append(delivered, event.ID.String())
+			}
+		}
+		// A microsecond apart in the batch's order, so each endpoint's claims still go oldest first.
+		if err := tx.Exec(`
+			INSERT INTO webhook_deliveries (
+				id, outbox_event_id, webhook_endpoint_id,
+				status, attempt_count, next_attempt_at,
+				replay_generation, created_at, updated_at
+			)
+			SELECT gen_random_uuid(), event.id, endpoint.id,
+			       'pending', 0, stamp.at, 0, stamp.at, stamp.at
+			  FROM unnest(?::uuid[]) WITH ORDINALITY AS event (id, position)
+			 CROSS JOIN (SELECT clock_timestamp() AS now) AS db_time
+			 CROSS JOIN LATERAL (SELECT db_time.now + event.position * interval '1 microsecond' AS at) AS stamp
+			 CROSS JOIN webhook_endpoints AS endpoint
+			 WHERE endpoint.status = 'active'
+			-- Fan-out always writes generation 0, so this stays the same
+			-- deduplication it was before manual replay existed
+			-- (migration 78 widened the identity).
+			ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
+			DO NOTHING
+		`, "{"+strings.Join(delivered, ",")+"}").Error; err != nil {
+			return fmt.Errorf("fan out webhook deliveries: %w", err)
+		}
+		if err := tx.Exec(`
+			UPDATE outbox_events
+			   SET published_at = clock_timestamp(),
+			       lease_owner = NULL, lease_acquired_at = NULL,
+			       lease_expires_at = NULL
+			 WHERE id = ANY (?::uuid[]) AND published_at IS NULL
+		`, "{"+strings.Join(all, ",")+"}").Error; err != nil {
+			return fmt.Errorf("publish outbox events: %w", err)
+		}
+		published = len(events)
 		return nil
 	})
 	if err != nil {
@@ -123,59 +138,76 @@ type Claim struct {
 	Payload       []byte
 }
 
-func (s *Store) ClaimNext(
+// At-least-once delivery prefers a duplicate to a loss. A lease that expired on the last attempt dead-letters, where
+// replay reaches it; left pending it could never be claimed again.
+func (s *Store) RecoverExpired(ctx context.Context) error {
+	if s == nil || s.db == nil || ctx == nil {
+		return ErrInvalidDelivery
+	}
+	if err := s.db.WithContext(ctx).Exec(`
+		UPDATE webhook_deliveries
+		   SET status = CASE WHEN attempt_count < max_attempts THEN 'pending' ELSE 'failed' END,
+		       next_attempt_at = CASE WHEN attempt_count < max_attempts THEN clock_timestamp() END,
+		       terminal_at = CASE WHEN attempt_count < max_attempts THEN NULL ELSE clock_timestamp() END,
+		       lease_owner = NULL, lease_acquired_at = NULL,
+		       lease_expires_at = NULL,
+		       last_error_code = 'delivery_lease_expired',
+		       updated_at = clock_timestamp()
+		 WHERE status = 'delivering'
+		   AND lease_expires_at <= clock_timestamp()
+	`).Error; err != nil {
+		return fmt.Errorf("recover expired webhook deliveries: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ActiveEndpoints(ctx context.Context) ([]uuid.UUID, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return nil, ErrInvalidDelivery
+	}
+	var endpoints []uuid.UUID
+	if err := s.db.WithContext(ctx).Raw(
+		`SELECT id FROM webhook_endpoints WHERE status = 'active' ORDER BY id`,
+	).Scan(&endpoints).Error; err != nil {
+		return nil, fmt.Errorf("list active webhook endpoints: %w", err)
+	}
+	return endpoints, nil
+}
+
+// Up to limit of one endpoint's due deliveries, oldest first, each leased to owner; none once it is disabled.
+func (s *Store) ClaimDue(
 	ctx context.Context,
 	owner string,
 	leaseDuration time.Duration,
-) (*Claim, error) {
+	endpointID uuid.UUID,
+	limit int,
+) ([]Claim, error) {
 	owner = strings.TrimSpace(owner)
 	if s == nil || s.db == nil || ctx == nil || owner == "" ||
 		len(owner) > 255 || leaseDuration <= 0 ||
-		leaseDuration > maxLeaseDuration {
+		leaseDuration > maxLeaseDuration || endpointID == uuid.Nil ||
+		limit <= 0 || limit > maxClaimBatch {
 		return nil, ErrInvalidDelivery
 	}
 
-	var claim Claim
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// At-least-once delivery prefers a duplicate to a loss.
-		if err := tx.Exec(`
-			UPDATE webhook_deliveries
-			   SET status = 'pending', next_attempt_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL,
-			       last_error_code = 'delivery_lease_expired',
-			       updated_at = clock_timestamp()
-			 WHERE status = 'delivering'
-			   AND lease_expires_at <= clock_timestamp()
-		`).Error; err != nil {
-			return fmt.Errorf("recover expired webhook deliveries: %w", err)
-		}
-
-		var due struct {
-			ID uuid.UUID `gorm:"column:id"`
-		}
-		result := tx.Raw(`
+	var claims []Claim
+	// The limit is a literal: a cached generic plan, blind to it and to the endpoint, read every due delivery.
+	if err := s.db.WithContext(ctx).Raw(`
+		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now),
+		due AS (
 			SELECT delivery.id
 			  FROM webhook_deliveries AS delivery
 			  JOIN webhook_endpoints AS endpoint
 			    ON endpoint.id = delivery.webhook_endpoint_id
 			   AND endpoint.status = 'active'
-			 WHERE delivery.status = 'pending'
-			   AND delivery.next_attempt_at <= clock_timestamp()
+			 WHERE delivery.webhook_endpoint_id = ?
+			   AND delivery.status = 'pending'
+			   AND delivery.next_attempt_at <= (SELECT now FROM db_time)
 			   AND delivery.attempt_count < delivery.max_attempts
 			 ORDER BY delivery.next_attempt_at, delivery.created_at, delivery.id
-			 LIMIT 1
+			 LIMIT `+strconv.Itoa(limit)+`
 			 FOR UPDATE OF delivery SKIP LOCKED
-		`).Scan(&due)
-		if result.Error != nil {
-			return fmt.Errorf("find ready webhook delivery: %w", result.Error)
-		}
-		if result.RowsAffected == 0 {
-			return ErrNoDelivery
-		}
-
-		claimed := tx.Exec(`
-			WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
+		), claimed AS (
 			UPDATE webhook_deliveries AS delivery
 			   SET status = 'delivering',
 			       attempt_count = delivery.attempt_count + 1,
@@ -184,46 +216,27 @@ func (s *Store) ClaimNext(
 			       lease_expires_at = db_time.now + (? * INTERVAL '1 microsecond'),
 			       last_attempt_at = db_time.now, next_attempt_at = NULL,
 			       updated_at = db_time.now
-			  FROM db_time
-			 WHERE delivery.id = ? AND delivery.status = 'pending'
-		`, owner, leaseDuration.Microseconds(), due.ID)
-		if claimed.Error != nil {
-			return fmt.Errorf("claim webhook delivery: %w", claimed.Error)
-		}
-		if claimed.RowsAffected != 1 {
-			return ErrDeliveryLost
-		}
-
-		loaded := tx.Raw(`
-			SELECT delivery.id AS delivery_id, delivery.webhook_endpoint_id AS endpoint_id,
-			       endpoint.url, endpoint.secret_version,
-			       delivery.lease_fencing_token AS fencing_token,
-			       delivery.attempt_count, delivery.max_attempts,
-			       event.id AS event_id, event.event_type, event.aggregate_type,
-			       event.aggregate_id, event.schema_version, event.occurred_at,
-			       event.payload::text AS payload
-			  FROM webhook_deliveries AS delivery
-			  JOIN webhook_endpoints AS endpoint
-			    ON endpoint.id = delivery.webhook_endpoint_id
-			  JOIN outbox_events AS event
-			    ON event.id = delivery.outbox_event_id
-			 WHERE delivery.id = ?
-		`, due.ID).Scan(&claim)
-		if loaded.Error != nil {
-			return fmt.Errorf("load claimed webhook delivery: %w", loaded.Error)
-		}
-		if loaded.RowsAffected != 1 || claim.DeliveryID == uuid.Nil {
-			return ErrDeliveryLost
-		}
-		return nil
-	})
-	if err != nil {
-		if errors.Is(err, ErrNoDelivery) {
-			return nil, ErrNoDelivery
-		}
-		return nil, err
+			  FROM due, db_time
+			 WHERE delivery.id = due.id AND delivery.status = 'pending'
+			RETURNING delivery.id, delivery.webhook_endpoint_id, delivery.outbox_event_id,
+			          delivery.lease_fencing_token, delivery.attempt_count, delivery.max_attempts
+		)
+		SELECT claimed.id AS delivery_id, claimed.webhook_endpoint_id AS endpoint_id,
+		       endpoint.url, endpoint.secret_version,
+		       claimed.lease_fencing_token AS fencing_token,
+		       claimed.attempt_count, claimed.max_attempts,
+		       event.id AS event_id, event.event_type, event.aggregate_type,
+		       event.aggregate_id, event.schema_version, event.occurred_at,
+		       event.payload::text AS payload
+		  FROM claimed
+		  JOIN webhook_endpoints AS endpoint
+		    ON endpoint.id = claimed.webhook_endpoint_id
+		  JOIN outbox_events AS event
+		    ON event.id = claimed.outbox_event_id
+	`, endpointID, owner, leaseDuration.Microseconds()).Scan(&claims).Error; err != nil {
+		return nil, fmt.Errorf("claim due webhook deliveries: %w", err)
 	}
-	return &claim, nil
+	return claims, nil
 }
 
 func (s *Store) MarkDelivered(

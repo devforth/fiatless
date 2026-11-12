@@ -598,18 +598,11 @@ func (b *Bundle) Tasks() []tasks.Task {
 			},
 			Again: behind.Load,
 		})
-		confirmationCycle := b.schedule.ConfirmationPollInterval
-		out = append(out, tasks.Task{
-			Name:    "canonical-evm-confirmation-" + network.id.String(),
-			Timeout: b.schedule.ConfirmationTimeout, CycleDelay: &confirmationCycle,
-			Do: func(ctx context.Context) error {
-				_, err := confirmationworker.Drain(
-					ctx, b.processor, network.id, chainevm.Stream,
-					b.schedule.ConfirmationDrainMaxTransactions,
-				)
-				return err
-			},
-		})
+		out = append(out, confirmationworker.DrainTask(
+			"canonical-evm-confirmation-"+network.id.String(),
+			b.schedule.ConfirmationTimeout, b.schedule.ConfirmationPollInterval,
+			b.processor, network.id, chainevm.Stream, b.schedule.ConfirmationDrainMaxTransactions,
+		))
 		watchdogCycle := b.schedule.WatchdogPollInterval
 		out = append(out, tasks.Task{
 			Name:    "canonical-evm-watchdog-" + network.id.String(),

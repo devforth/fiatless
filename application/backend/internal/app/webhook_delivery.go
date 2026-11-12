@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// One delivery per cycle, so a backlog drains at this rate per replica.
+// A run delivers everything due; one its windows cut runs again at once instead of waiting this.
 const webhookDeliveryPollPeriod = time.Second
 
 // nil without a signing key: a replica that cannot sign must not claim and burn delivery attempts.
@@ -38,8 +38,11 @@ func buildWebhookDeliveryTask(
 		return nil, fmt.Errorf("build webhook store: %w", err)
 	}
 	// Endpoints are attacker input: the restricted transport and refused redirects keep them off internal hosts.
+	transport := httpclient.NewRestrictedTransport(configuration.AllowPrivateEndpoints)
+	// An HTTP/1.1 endpoint keeps a connection for each delivery in flight to it.
+	transport.MaxIdleConnsPerHost = webhooks.EndpointConcurrency
 	client := &http.Client{
-		Transport: httpclient.NewRestrictedTransport(configuration.AllowPrivateEndpoints),
+		Transport: transport,
 		Timeout:   config.WebhookRequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -56,6 +59,6 @@ func buildWebhookDeliveryTask(
 	cycle := webhookDeliveryPollPeriod
 	return &tasks.Task{
 		Name: "webhook-delivery", Timeout: config.WebhookLeaseDuration,
-		CycleDelay: &cycle, Do: worker.ProcessNext,
+		CycleDelay: &cycle, Do: worker.ProcessNext, Again: worker.Behind,
 	}, nil
 }

@@ -36,7 +36,7 @@ Store the event, then answer `2xx` within {{ facts.webhook_timeout_s }} s. Do sl
 | `410` | This delivery stops at once and is dead-lettered. Later events still arrive. |
 | Anything else, a redirect included, or no answer in time | Retried |
 
-Delivery is at least once, and order is not guaranteed. Deduplicate on `id`, and read the customer address, payment or payout for its current state.
+Delivery is at least once, and order is not guaranteed. Up to {{ facts.webhook_concurrency }} requests reach one endpoint at once from each server of the install, so two events of one payment can be in your handler together. Deduplicate on `id`, and read the customer address, payment or payout for its current state.
 
 ## Size
 

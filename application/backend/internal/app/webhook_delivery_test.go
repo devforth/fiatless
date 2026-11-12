@@ -117,3 +117,58 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 			seen[answered.String()], seen[lost.String()])
 	}
 }
+
+// Round 25's reproduction: an honest event behind 30 dust events reached the merchant 31 s later, one delivery a
+// second. One run now publishes and delivers past a whole fan-out batch of dust, the honest event included.
+func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
+	const dust = 150
+	db := testutil.NewPostgresDB(t)
+	var (
+		mu      sync.Mutex
+		arrived = map[string]int{}
+	)
+	merchant := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		arrived[request.Header.Get("X-Fiatless-Event-Id")]++
+		mu.Unlock()
+		writer.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(merchant.Close)
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+		merchant.URL+"/hook")
+	testutil.MustExec(t, db, `
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
+		                           payload, occurred_at, available_at, created_at)
+		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), 'transaction.confirmed', 'chain_transaction',
+		       gen_random_uuid()::text, 1, '{"fixture": true}', clock_timestamp(), clock_timestamp(), clock_timestamp()
+		  FROM generate_series(1, ?)`, dust)
+	honest := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
+		                           payload, occurred_at, available_at, created_at)
+		VALUES (?, ?, 'withdrawal.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', clock_timestamp(),
+		        clock_timestamp(), clock_timestamp())`, honest, "test:"+honest.String(), honest.String())
+
+	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		task, err := buildWebhookDeliveryTask(runtime,
+			config.WebhookConfig{SigningKey: key, AllowPrivateEndpoints: true}, "dust-test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), task.Timeout)
+		defer cancel()
+		if err := task.Do(ctx); err != nil {
+			t.Fatalf("a delivery run: %v", err)
+		}
+		if task.Again() {
+			t.Fatal("a run that delivered everything asked to run again")
+		}
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if arrived[honest.String()] != 1 || len(arrived) != dust+1 {
+		t.Fatalf("one run sent the honest event %d times and reached %d of %d events", arrived[honest.String()],
+			len(arrived), dust+1)
+	}
+}

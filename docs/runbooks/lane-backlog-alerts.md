@@ -144,7 +144,7 @@ metric named on this page is one this build actually exports.
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
 | Unrequested arrivals | `sum by (network_id) (fiatless_unrequested_arrivals_open)` | Customer addresses holding an asset they did not request; each waits for an operator. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
-| Deliveries | `sum by (status) (fiatless_webhook_deliveries)` | Receiver-side failures. |
+| Deliveries | `sum by (status) (fiatless_webhook_deliveries)` and `max(fiatless_webhook_oldest_due_delivery_seconds)` | Receiver-side failures, and how far the delivery lane is behind; a few seconds is healthy. |
 | Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
 | Set-aside items | `sum by (lane) (fiatless_lane_items_quarantined)` | Items a lane stopped retrying after the same failure five times; any non-zero value is human work. |
 | Wallets | `sum by (status) (fiatless_deposit_wallets)` | Allocation volume, for context under the rest. |
@@ -3067,6 +3067,46 @@ will never clear on its own. Only testnet runs that way, and its start log says
 `webhook delivery is off`; mainnet refuses to start without
 `WEBHOOK_SIGNING_KEY`.
 
+### WebhookDeliveriesNotDraining
+
+Events were fanned out, but a delivery has waited more than 15 minutes past its
+attempt time, so integrators hear of payments and payouts late. Each event
+waits as one delivery per active endpoint, and every confirmed payment to a
+customer address queues one, whatever its amount: outsider dust fills this
+queue too. Each replica drains each endpoint on its own, 4 deliveries at a
+time, and runs again at once while a run ends with work left. A delivery
+waiting out a retry, one out of attempts, and one to a disabled endpoint do not
+count.
+
+```sql
+-- How far behind each active endpoint is
+SELECT endpoint.id, endpoint.url, count(*) AS due,
+       clock_timestamp() - min(delivery.next_attempt_at) AS oldest
+  FROM webhook_deliveries AS delivery
+  JOIN webhook_endpoints AS endpoint ON endpoint.id = delivery.webhook_endpoint_id
+ WHERE endpoint.status = 'active' AND delivery.status = 'pending'
+   AND delivery.attempt_count < delivery.max_attempts
+   AND delivery.next_attempt_at <= clock_timestamp()
+ GROUP BY endpoint.id, endpoint.url ORDER BY oldest DESC;
+```
+
+- **Every endpoint is behind:** the lane is not running. Read
+  `SELECT state, consecutive_failures, left(last_error, 400) FROM task_health
+  WHERE task_name = 'webhook-delivery'` (and see **LaneFailingEveryCycle**);
+  a replica without `WEBHOOK_SIGNING_KEY` (testnet only) does not run it.
+- **One endpoint is behind:** it answers slowly. 4 answers at a time per
+  replica is all it gets (80 a second at 50 ms an answer), so one that takes
+  seconds falls behind while the others keep up. Make it answer `2xx` at once and do its work after; if it
+  cannot, `disableWebhookEndpoint` stops its deliveries for good: those
+  waiting are never sent (they stop counting here), so the integrator reads
+  the current state of its payments and payouts from the API, and a new
+  endpoint receives the events published after it is registered.
+- **Every endpoint is a little behind and `due` keeps growing:** more events
+  than the replicas deliver. Count recent events by type
+  (`SELECT event_type, count(*) FROM outbox_events WHERE occurred_at > now() -
+  interval '1 hour' GROUP BY 1`); a flood of `transaction.confirmed` is usually
+  dust. Another replica adds 4 deliveries at a time per endpoint.
+
 ### WebhookDeliveriesFailing
 
 Deliveries exhausted their attempts in the last hour. Usually the receiver, not
@@ -3076,4 +3116,7 @@ integrator must not be read as a delivery-lane failure. A failed delivery stays
 after the last one, whether or not you replayed it.
 
 Replay is supported and is a first-class operation: a replayed delivery is a
-new generation of the same event, not an edit of the old one.
+new generation of the same event, not an edit of the old one. A delivery whose
+replica stopped during its last attempt is dead-lettered with
+`last_error_code = 'delivery_lease_expired'` once its lease runs out; replay it
+like any other.

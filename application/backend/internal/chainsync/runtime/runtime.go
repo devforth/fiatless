@@ -258,7 +258,6 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 		return nil
 	}
 	liveCycle := b.config.ScannerPollInterval
-	confirmationCycle := b.config.ConfirmationPollInterval
 	watchdogCycle := b.config.WatchdogPollInterval
 	networkID := b.network.BlockchainID
 	prefix := "canonical-" + b.spec.Name + "-"
@@ -271,17 +270,9 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 				return err
 			},
 		},
-		{
-			Name:    prefix + "confirmation-" + networkID.String(),
-			Timeout: b.config.ConfirmationTimeout, CycleDelay: &confirmationCycle,
-			Do: func(ctx context.Context) error {
-				_, err := confirmationworker.Drain(
-					ctx, b.processor, networkID, b.spec.Stream,
-					b.config.ConfirmationDrainMaxTransactions,
-				)
-				return err
-			},
-		},
+		confirmationworker.DrainTask(prefix+"confirmation-"+networkID.String(),
+			b.config.ConfirmationTimeout, b.config.ConfirmationPollInterval,
+			b.processor, networkID, b.spec.Stream, b.config.ConfirmationDrainMaxTransactions),
 		{
 			Name:    prefix + "watchdog-" + networkID.String(),
 			Timeout: b.config.WatchdogTimeout, CycleDelay: &watchdogCycle,

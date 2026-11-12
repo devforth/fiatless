@@ -37,6 +37,7 @@ var requiredAlertDomains = map[string]string{
 	"reorg":            "fiatless_outbound_reorg_cases",
 	"reconciliation":   "fiatless_outbound_reconciliation_cases",
 	"webhook":          "fiatless_outbox_oldest_unpublished_seconds",
+	"webhook delivery": "fiatless_webhook_oldest_due_delivery_seconds",
 	"deposit gaps":     "fiatless_deposit_gap_incidents_open",
 	"set-aside":        "fiatless_lane_items_quarantined",
 	"nonce drift":      "fiatless_evm_treasury_nonce_drift",

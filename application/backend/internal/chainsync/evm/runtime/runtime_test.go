@@ -493,6 +493,9 @@ func TestBundleCompositionIsDeterministicCanonicalAndDefensive(t *testing.T) {
 		if task.Timeout <= 0 || task.CycleDelay == nil || *task.CycleDelay <= 0 || task.Do == nil {
 			t.Fatalf("task %q is not a bounded recurring task: %#v", task.Name, task)
 		}
+		if strings.Contains(task.Name, "-confirmation-") && task.Again == nil {
+			t.Fatalf("task %q waits out its poll after a full run, behind any dust", task.Name)
+		}
 	}
 	if !reflect.DeepEqual(gotTaskNames, wantTaskNames) {
 		t.Fatalf("task names = %v, want %v", gotTaskNames, wantTaskNames)

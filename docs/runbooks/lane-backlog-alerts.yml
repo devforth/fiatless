@@ -472,6 +472,17 @@ groups:
           summary: "The oldest unpublished event is over 15 minutes old; integrators are not being called."
           runbook: docs/runbooks/lane-backlog-alerts.md#outboxnotdraining
 
+      - alert: WebhookDeliveriesNotDraining
+        # Fanned-out events wait here as deliveries, one per endpoint, and outsider dust adds one per payment. Age
+        # past the attempt time: a delivery in backoff, out of attempts or to a disabled endpoint does not age.
+        expr: fiatless_webhook_oldest_due_delivery_seconds > 900
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "A webhook delivery has been due for over 15 minutes; integrators hear of payments and payouts late."
+          runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesnotdraining
+
       - alert: WebhookDeliveriesFailing
         # New failures only: a failed delivery stays failed after its replay, so the count never falls. It clears an
         # hour after the last new one; the right side reads 0 for a series an hour has not seen yet.

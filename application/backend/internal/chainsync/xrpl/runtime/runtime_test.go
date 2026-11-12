@@ -295,6 +295,11 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("provisioned XRPL runtime tasks = %d, want live, confirmation, watchdog and custody evaluation",
 			len(bundle.Tasks()))
 	}
+	for _, task := range bundle.Tasks() {
+		if strings.Contains(task.Name, "-confirmation-") && task.Again == nil {
+			t.Fatalf("task %q waits out its poll after a full run, behind any dust", task.Name)
+		}
+	}
 
 	var identity models.ChainRuntimeIdentity
 	if err := db.First(&identity, "blockchain_id = ?", blockchainID).Error; err != nil {

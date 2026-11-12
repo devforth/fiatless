@@ -9,7 +9,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,7 +23,17 @@ const (
 	maxDrainedResponse = 4 << 10
 
 	fanOutBatchSize = 100
+
+	// Deliveries in flight at once to one endpoint from one replica. The schema's quota of 20 active endpoints
+	// bounds a replica at 80, and one slow endpoint holds only its own.
+	EndpointConcurrency = 4
+
+	// Statements the lane runs at once whatever the endpoint count: the pool is the whole api's.
+	databaseConcurrency = 4
 )
+
+// A run fans out and then claims for at most these, so a backlog drains in runs that come round again.
+var fanOutWindow, claimWindow = 5 * time.Second, 10 * time.Second
 
 var ErrInvalidWorker = errors.New("invalid webhook worker")
 
@@ -41,6 +54,8 @@ type Worker struct {
 	owner   string
 	lease   time.Duration
 	timeout time.Duration
+	turns   chan struct{}
+	behind  atomic.Bool
 }
 
 type WorkerConfig struct {
@@ -78,29 +93,102 @@ func NewWorker(
 	return &Worker{
 		store: store, signer: signer, client: client,
 		owner: owner, lease: config.LeaseDuration,
-		timeout: config.RequestTimeout,
+		timeout: config.RequestTimeout, turns: make(chan struct{}, databaseConcurrency),
 	}, nil
 }
 
 func (w *Worker) ProcessNext(ctx context.Context) error {
+	_, err := w.Process(ctx)
+	return err
+}
+
+// True after a run its windows cut, so the lane runs the next at once instead of after its cycle.
+func (w *Worker) Behind() bool { return w.behind.Load() }
+
+// One pass: everything due to every active endpoint, each endpoint drained on its own. more reports a pass its
+// windows cut.
+func (w *Worker) Process(ctx context.Context) (more bool, err error) {
 	if w == nil || ctx == nil {
-		return ErrInvalidWorker
+		return false, ErrInvalidWorker
 	}
-	if _, err := w.store.FanOut(ctx, fanOutBatchSize); err != nil {
-		return err
+	defer func() { w.behind.Store(more) }()
+	started := time.Now()
+	if err := w.store.RecoverExpired(ctx); err != nil {
+		return false, err
+	}
+	for {
+		published, err := w.store.FanOut(ctx, fanOutBatchSize)
+		if err != nil {
+			return false, err
+		}
+		if published < fanOutBatchSize {
+			break
+		}
+		if time.Since(started) >= fanOutWindow {
+			more = true
+			break
+		}
 	}
 
-	claim, err := w.store.ClaimNext(ctx, w.owner, w.lease)
-	if errors.Is(err, ErrNoDelivery) {
-		return nil
-	}
+	endpoints, err := w.store.ActiveEndpoints(ctx)
 	if err != nil {
-		return err
+		return more, err
 	}
+	until := time.Now().Add(claimWindow)
+	cut := make([]bool, len(endpoints))
+	failures := make([]error, len(endpoints))
+	var group sync.WaitGroup
+	for index, endpoint := range endpoints {
+		group.Go(func() { cut[index], failures[index] = w.drainEndpoint(ctx, endpoint, until) })
+	}
+	group.Wait()
+	return more || slices.Contains(cut, true), errors.Join(failures...)
+}
 
-	body, err := EnvelopeBody(*claim)
+// A batch at a time, sent together and recorded in turn. True when the window closed on a full batch.
+func (w *Worker) drainEndpoint(ctx context.Context, endpoint uuid.UUID, until time.Time) (bool, error) {
+	for time.Now().Before(until) {
+		var claims []Claim
+		if err := w.inTurn(ctx, func() (err error) {
+			claims, err = w.store.ClaimDue(ctx, w.owner, w.lease, endpoint, EndpointConcurrency)
+			return err
+		}); err != nil || len(claims) == 0 {
+			return false, err
+		}
+		records := make([]func() error, len(claims))
+		var group sync.WaitGroup
+		for index, claim := range claims {
+			group.Go(func() { records[index] = w.send(ctx, claim) })
+		}
+		group.Wait()
+		if err := w.inTurn(ctx, func() (failures error) {
+			for _, record := range records {
+				failures = errors.Join(failures, record())
+			}
+			return failures
+		}); err != nil || len(claims) < EndpointConcurrency {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// Database work holds one of the lane's turns, never an HTTP wait.
+func (w *Worker) inTurn(ctx context.Context, step func() error) error {
+	select {
+	case w.turns <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-w.turns }()
+	return step()
+}
+
+// Sends one claimed delivery and returns how to record its outcome.
+func (w *Worker) send(ctx context.Context, claim Claim) func() error {
+	body, err := EnvelopeBody(claim)
 	if err != nil {
-		return w.store.MarkAttemptFailed(ctx, *claim, 0, "envelope_encode_failed")
+		return func() error { return w.store.MarkAttemptFailed(ctx, claim, 0, "envelope_encode_failed") }
 	}
 
 	signedAt := time.Now().UTC()
@@ -108,19 +196,19 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		claim.EndpointID, claim.SecretVersion, signedAt, body,
 	)
 	if err != nil {
-		return w.store.MarkAttemptFailed(ctx, *claim, 0, "signature_unavailable")
+		return func() error { return w.store.MarkAttemptFailed(ctx, claim, 0, "signature_unavailable") }
 	}
 
-	statusCode, deliverErr := w.deliver(ctx, *claim, body, signature)
+	statusCode, deliverErr := w.deliver(ctx, claim, body, signature)
 	switch {
 	case deliverErr != nil:
-		return w.store.MarkAttemptFailed(ctx, *claim, statusCode, "endpoint_unreachable")
+		return func() error { return w.store.MarkAttemptFailed(ctx, claim, statusCode, "endpoint_unreachable") }
 	case statusCode >= 200 && statusCode < 300:
-		return w.store.MarkDelivered(ctx, *claim, statusCode)
+		return func() error { return w.store.MarkDelivered(ctx, claim, statusCode) }
 	case statusCode == http.StatusGone:
-		return w.store.MarkPermanentlyFailed(ctx, *claim, statusCode, "endpoint_gone")
+		return func() error { return w.store.MarkPermanentlyFailed(ctx, claim, statusCode, "endpoint_gone") }
 	default:
-		return w.store.MarkAttemptFailed(ctx, *claim, statusCode, "endpoint_rejected")
+		return func() error { return w.store.MarkAttemptFailed(ctx, claim, statusCode, "endpoint_rejected") }
 	}
 }
 
