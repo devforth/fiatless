@@ -36,19 +36,19 @@ var (
 		"internal/confirmationworker/outbound_link.go":  1,
 		"internal/confirmationworker/outbound_reorg.go": 1,
 		"internal/confirmationworker/processor.go":      4,
-		"internal/confirmationworker/treasury.go":       3,
+		"internal/confirmationworker/treasury.go":       2,
 		"internal/confirmationworker/unrequested.go":    1,
 		"internal/constants/chains.go":                  6,
 		"internal/depositrecon/recon.go":                6,
 		"internal/historybackfill/activation.go":        1,
 		"internal/models/chain_event_foundation.go":     6,
 		"internal/ops/assets.go":                        1,
-		"internal/ops/cli.go":                           1,
+		"internal/ops/cli.go":                           2, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_payout.go":                   3,
 		"internal/ops/payment_arrivals.go":              5,
 		"internal/ops/reanchor.go":                      1,
-		"internal/ops/recovery.go":                      6,
+		"internal/ops/recovery.go":                      3, // effectAtTreasury, pendingSendReadings
 		"internal/ops/reorg_case.go":                    1,
 		"internal/ops/spent_payout.go":                  1,
 		"internal/ops/unrequested_arrival.go":           1,
@@ -64,6 +64,27 @@ var (
 		"internal/walletallocation/repository.go":       2,
 		"internal/withdrawaldestination/destination.go": 13,
 		"pkg/chainhash/chainhash.go":                    5,
+	}
+
+	// Files named after one family inside a shared package: a family's own door, reader or model, reached by name
+	// from shared code. Each is listed, so a family-named file is a decision and never a way past the pins above.
+	familyFilesInSharedPackages = map[string]int{
+		"internal/models/evm_sweep.go":                           0,
+		"internal/models/evm_sweep_balance_observation.go":       0,
+		"internal/models/evm_sweep_canonical_reorg.go":           0,
+		"internal/models/evm_sweep_erc20_balance_observation.go": 0,
+		"internal/models/evm_sweep_erc20_plan.go":                0,
+		"internal/models/evm_sweep_native_plan.go":               0,
+		"internal/ops/evm_untraceable_pass.go":                   1,
+		"internal/ops/tron_unreadable_check.go":                  2,
+		"internal/routes/transactions/bitcoin_flow.go":           2,
+		"internal/treasuryreaders/evm.go":                        1,
+		"internal/treasuryreaders/solana.go":                     1,
+		"internal/treasuryreaders/tron.go":                       1,
+		"internal/treasuryreaders/tron_node.go":                  0,
+		"internal/withdrawaldestination/bitcoin.go":              0,
+		"internal/withdrawaldestination/evm.go":                  0,
+		"internal/withdrawaldestination/xrpl.go":                 0,
 	}
 
 	sharedSQLFamilyLiterals = map[string]int{
@@ -96,8 +117,10 @@ func requireFamilyLiteralsPinned(t *testing.T, kind string, pinned, found map[st
 	t.Helper()
 	var drift []string
 	for name, count := range found {
-		if pinned[name] != count {
-			drift = append(drift, fmt.Sprintf("\t%q: %d, // was %d", name, count, pinned[name]))
+		if was, ok := pinned[name]; !ok {
+			drift = append(drift, fmt.Sprintf("\t%q: %d, // not listed", name, count))
+		} else if was != count {
+			drift = append(drift, fmt.Sprintf("\t%q: %d, // was %d", name, count, was))
 		}
 	}
 	for name, count := range pinned {
@@ -115,7 +138,7 @@ func requireFamilyLiteralsPinned(t *testing.T, kind string, pinned, found map[st
 
 func TestEverySharedGoFileHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
 	root := filepath.Dir(testutil.MigrationsDir(t))
-	found := map[string]int{}
+	found, familyFiles := map[string]int{}, map[string]int{}
 	for _, top := range []string{"cmd", "internal", "pkg"} {
 		err := filepath.WalkDir(filepath.Join(root, top), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -139,14 +162,16 @@ func TestEverySharedGoFileHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
 			}
 			name := entry.Name()
 			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") ||
-				strings.HasSuffix(name, ".pb.go") || familyName.MatchString(name) {
+				strings.HasSuffix(name, ".pb.go") {
 				return nil
 			}
 			body, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			if count := countFamilyLiterals(string(body), "//"); count > 0 {
+			if count := countFamilyLiterals(string(body), "//"); familyName.MatchString(name) {
+				familyFiles[relative] = count
+			} else if count > 0 {
 				found[relative] = count
 			}
 			return nil
@@ -156,6 +181,7 @@ func TestEverySharedGoFileHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
 		}
 	}
 	requireFamilyLiteralsPinned(t, "Go files", sharedGoFamilyLiterals, found)
+	requireFamilyLiteralsPinned(t, "packages' family-named Go files", familyFilesInSharedPackages, familyFiles)
 }
 
 func TestEverySharedSQLFunctionHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {

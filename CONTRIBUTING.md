@@ -28,6 +28,8 @@ how many family, namespace, protocol, chain-code, asset-standard and stream
 literals each shared Go file and each shared SQL function holds. A new literal
 fails them until it is pinned there; name every one you add, and the dispatch
 point it goes through, in your lane report. When a count falls, lower its pin.
+A file named after one family inside a shared package, such as a door in
+`internal/ops`, is listed there by name with its count too.
 
 ## Policy correction: `gitnexus_detect_changes` is not an acceptance gate
 
