@@ -14,9 +14,9 @@ import (
 )
 
 // A family, namespace, protocol, chain-code or asset-standard literal, or a family's stream: what a rule for one family
-// is spelled with.
+// is spelled with. Also two keys only one family writes: a UTXO decoder's spent-coin effect key and an XRPL issuer.
 var familyLiteral = regexp.MustCompile("[\"'`]\\^?(?:eip155|bip122|evm|tron|bitcoin|solana|xrpl|ethereum|bsc)" +
-	"(?:_(?:erc20|trc10|trc20|spl|token_2022|issued))?[\"'`:-]|live:(?:evm|tron|bitcoin|solana|xrpl):")
+	"(?:_(?:erc20|trc10|trc20|spl|token_2022|issued))?[\"'`:-]|live:(?:evm|tron|bitcoin|solana|xrpl):|'in:'|'issuer'")
 
 // A family's own package, file or SQL function: anything named after one family.
 var familyName = regexp.MustCompile(`^(?:evm|tron|bitcoin|solana|xrpl|ethereum)`)
@@ -36,7 +36,7 @@ var (
 		"internal/confirmationworker/outbound_link.go":  1,
 		"internal/confirmationworker/outbound_reorg.go": 1,
 		"internal/confirmationworker/processor.go":      4,
-		"internal/confirmationworker/treasury.go":       2,
+		"internal/confirmationworker/treasury.go":       3,
 		"internal/confirmationworker/unrequested.go":    1,
 		"internal/constants/chains.go":                  6,
 		"internal/depositrecon/recon.go":                6,
@@ -48,7 +48,7 @@ var (
 		"internal/ops/fail_payout.go":                   3,
 		"internal/ops/payment_arrivals.go":              5,
 		"internal/ops/reanchor.go":                      1,
-		"internal/ops/recovery.go":                      3, // effectAtTreasury, pendingSendReadings
+		"internal/ops/recovery.go":                      5, // effectAtTreasury, pendingSendReadings, the coin and issuer checks
 		"internal/ops/reorg_case.go":                    1,
 		"internal/ops/spent_payout.go":                  1,
 		"internal/ops/unrequested_arrival.go":           1,
@@ -58,7 +58,7 @@ var (
 		"internal/routes/blockchains/routes.go":         1,
 		"internal/sqlfrag/sqlfrag.go":                   1,
 		"internal/treasurycustody/evaluate.go":          2,
-		"internal/treasurycustody/overview.go":          15,
+		"internal/treasurycustody/overview.go":          16,
 		"internal/treasurycustody/payable.go":           5,
 		"internal/treasuryreaders/record.go":            1,
 		"internal/walletallocation/repository.go":       2,
@@ -98,8 +98,8 @@ var (
 		"validate_project_asset_posting_reference()":      18,
 		"validate_signed_transaction_intent()":            1,
 		"validate_withdrawal_confirmation_project_link()": 3,
-		"withdrawal_transfer_movement(uuid,uuid)":         3,
-		"withdrawal_transfer_shortfall(uuid,uuid)":        4,
+		"withdrawal_transfer_movement(uuid,uuid)":         4,
+		"withdrawal_transfer_shortfall(uuid,uuid)":        5,
 	}
 )
 
