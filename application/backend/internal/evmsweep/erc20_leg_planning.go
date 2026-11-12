@@ -792,6 +792,16 @@ func priceERC20Plan(
 	if err != nil {
 		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
 	}
+	// A treasury a payout empties first is written as a new holder; a token refusing one keeps the allowance.
+	newHolderCall := tokenCall
+	newHolderCall.Data = evmoutbound.NewHolderTransferData(tokenData)
+	newHolderGas, err := network.node.EstimateGasAtCanonicalHash(ctx, newHolderCall, canonicalHash)
+	if evmoutbound.IsTokenRefusal(err) {
+		newHolderGas, err = 0, nil
+	}
+	if err != nil {
+		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
+	}
 	quoteStartedAt, err := loadPlanningDatabaseTime(db)
 	if err != nil {
 		return erc20PlanEvidence{}, err
@@ -801,7 +811,7 @@ func priceERC20Plan(
 		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}
 	}
 	tokenFee, err := evmoutbound.PriceTransferFeeFromQuote(
-		network.policy, network.feePolicy, tokenGas, header, quote,
+		network.policy.ForTokenTransfer(newHolderGas), network.feePolicy, tokenGas, header, quote,
 	)
 	if err != nil {
 		return erc20PlanEvidence{}, &ERC20PlanningRPCError{cause: err}

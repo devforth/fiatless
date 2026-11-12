@@ -184,8 +184,13 @@ func TestTronFeePricesCarryTheDynamicEnergyIncreaseFactor(t *testing.T) {
 	sweepNode := serveTronNode(t, node)
 	prices, err := sweepNode.FeePricesAtHead(context.Background())
 	if want := (TronFeePrices{BandwidthPerByte: 1000, EnergyPerUnit: 210, AccountCreationSun: 1_000_000,
-		EnergyIncreaseFactor: 2_000}); err != nil || prices != want {
+		EnergyIncreaseFactor: 2_000, EnergyMaxFactor: 34_000}); err != nil || prices != want {
 		t.Fatalf("prices = %+v, %v, want %+v", prices, err, want)
+	}
+	node.parameters["getDynamicEnergyMaxFactor"] = -1
+	if _, err := sweepNode.FeePricesAtHead(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "Tron dynamic energy max factor is negative: -1") {
+		t.Fatalf("a negative max factor gave %v, want the refusal", err)
 	}
 	node.parameters["getDynamicEnergyIncreaseFactor"] = -1
 	if _, err := sweepNode.FeePricesAtHead(context.Background()); err == nil ||

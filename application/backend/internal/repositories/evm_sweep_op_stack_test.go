@@ -261,8 +261,8 @@ func TestAnOPStackERC20SweepTopsUpTheTokenLegsL1Fee(t *testing.T) {
 		Find(&legs).Error; err != nil || len(legs) != 2 {
 		t.Fatalf("legs = %d, %v; want a top-up and a token transfer", len(legs), err)
 	}
-	// 1,007 of L1 and operator fee on each: 65,000 x 2 and 21,000 x 2 of gas beside it.
-	tokenMaximum, topUpMaximum := big.NewInt(131_007), big.NewInt(43_007)
+	// 1,007 of L1 and operator fee on each: 87,100 x 2 (65,000 plus a write from zero) and 21,000 x 2 of gas beside it.
+	tokenMaximum, topUpMaximum := big.NewInt(175_207), big.NewInt(43_007)
 	topUp, token := legs[0], legs[1]
 	if token.RollupFeeAtomic.Coefficient().Int64() != 1_007 || topUp.RollupFeeAtomic.Coefficient().Int64() != 1_007 ||
 		token.MaximumFeeAtomic.Coefficient().Cmp(tokenMaximum) != 0 ||
@@ -276,8 +276,8 @@ func TestAnOPStackERC20SweepTopsUpTheTokenLegsL1Fee(t *testing.T) {
 		  FROM evm_sweep_fee_reservations AS hold
 		  JOIN evm_sweep_erc20_plans AS plan ON plan.id = hold.erc20_plan_id
 		  JOIN chain_assets AS native ON native.id = hold.native_chain_asset_id
-		 WHERE hold.id = ? AND plan.aggregate_maximum_fee_atomic = 174014
-		   AND hold.amount * power(10::numeric, native.decimals) = 174014`, reserved.ID); got != 1 {
+		 WHERE hold.id = ? AND plan.aggregate_maximum_fee_atomic = 218214
+		   AND hold.amount * power(10::numeric, native.decimals) = 218214`, reserved.ID); got != 1 {
 		t.Fatal("the fee hold is not both legs' maximum, L1 fees included")
 	}
 

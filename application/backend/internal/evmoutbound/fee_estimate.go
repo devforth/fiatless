@@ -1,7 +1,9 @@
 package evmoutbound
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math/big"
@@ -63,7 +65,36 @@ func EstimateTransferFee(
 	if err != nil {
 		return TransferFeeEstimate{}, err
 	}
+	if policy.tokenTransfer {
+		newHolder := call
+		newHolder.Data = NewHolderTransferData(call.Data)
+		newHolderGas, err := node.EstimateGas(ctx, newHolder)
+		switch {
+		case err == nil:
+			policy = policy.ForTokenTransfer(newHolderGas)
+		// A token that refuses a new holder keeps the allowance alone.
+		case IsTokenRefusal(err):
+		case errors.As(err, &answer):
+			return TransferFeeEstimate{}, fmt.Errorf("%w: %w", ErrTransferRefused, err)
+		default:
+			return TransferFeeEstimate{}, err
+		}
+	}
 	return PriceTransferFee(ctx, node, policy, feePolicy, estimatedGas, header)
+}
+
+// NewHolderTransferData is a transfer(address,uint256) call's data sent to a fresh address instead, which is how a
+// recipient that empties its balance before the transfer lands is written. No zero byte, so it costs no less calldata.
+func NewHolderTransferData(data []byte) []byte {
+	data = bytes.Clone(data)
+	if len(data) == 4+32+32 {
+		recipient := data[4+12 : 4+32]
+		_, _ = rand.Read(recipient)
+		for index := range recipient {
+			recipient[index] |= 1
+		}
+	}
+	return data
 }
 
 func PriceTransferFee(

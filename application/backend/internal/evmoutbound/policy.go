@@ -5,11 +5,15 @@ import (
 	"math/big"
 
 	"fiatless/internal/models"
+
+	"github.com/ethereum/go-ethereum/params"
 )
 
 const (
 	feeBasisPoints          = uint64(10_000)
 	maximumFeeMultiplierBPS = uint64(100_000)
+	// A recipient that empties its balance turns its write into a cold one from zero: the whole write, so a proxy's 1/64 fits.
+	tokenRecipientAllowance = params.SstoreSetGasEIP2200 + params.ColdSloadCostEIP2929
 )
 
 // Atomic values are native-asset units.
@@ -22,6 +26,16 @@ type NetworkPolicy struct {
 	MaximumGasLimit        uint64
 	MaximumFeePerGasAtomic *big.Int
 	MaximumTotalFeeAtomic  *big.Int
+	tokenTransfer          bool
+	newHolderGas           uint64
+}
+
+// ForTokenTransfer prices an ERC-20 transfer whose recipient may hold none of the token by the time it lands: its gas
+// limit is at least the estimate plus tokenRecipientAllowance, and at least newHolderGas with the headroom, the same
+// transfer's estimate into an address that holds none (0 when the token refuses one).
+func (policy NetworkPolicy) ForTokenTransfer(newHolderGas uint64) NetworkPolicy {
+	policy.tokenTransfer, policy.newHolderGas = true, newHolderGas
+	return policy
 }
 
 func (policy NetworkPolicy) Validate() error {
@@ -72,6 +86,14 @@ func (policy NetworkPolicy) gasLimit(estimate uint64) (uint64, error) {
 		return 0, errors.New("invalid EVM gas estimate")
 	}
 	scaled := scaleUint64Ceiling(estimate, policy.GasHeadroomBPS)
+	if policy.tokenTransfer {
+		allowance := new(big.Int).Add(new(big.Int).SetUint64(estimate), new(big.Int).SetUint64(tokenRecipientAllowance))
+		for _, floor := range []*big.Int{allowance, scaleUint64Ceiling(policy.newHolderGas, policy.GasHeadroomBPS)} {
+			if scaled.Cmp(floor) < 0 {
+				scaled = floor
+			}
+		}
+	}
 	if !scaled.IsUint64() {
 		return 0, errors.New("EVM gas estimate overflow")
 	}

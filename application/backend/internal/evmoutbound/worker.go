@@ -539,8 +539,12 @@ func (w *Worker) estimate(
 	if err != nil {
 		return SignedAttemptEstimate{}, err
 	}
+	policy := network.Policy
+	if execution.AssetStandard == models.AssetStandardEVMERC20 {
+		policy = policy.ForTokenTransfer(0)
+	}
 	feeEstimate, err := EstimateTransferFee(
-		ctx, network.Node, network.Policy, execution.FeePolicy, call, header,
+		ctx, network.Node, policy, execution.FeePolicy, call, header,
 	)
 	if err != nil {
 		return SignedAttemptEstimate{}, err

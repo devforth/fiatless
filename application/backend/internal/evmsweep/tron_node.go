@@ -34,6 +34,8 @@ type TronFeePrices struct {
 	AccountCreationSun int64
 	// The most a contract's dynamic energy factor can rise in one maintenance period, in 1/10000.
 	EnergyIncreaseFactor int64
+	// The highest a contract's dynamic energy factor can reach, in 1/10000.
+	EnergyMaxFactor int64
 }
 
 // Read-only on purpose: the outbound NodeRPC can broadcast, and observation must be unable to send.
@@ -262,6 +264,8 @@ func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, 
 			prices.AccountCreationSun = parameter.Value
 		case "getDynamicEnergyIncreaseFactor":
 			prices.EnergyIncreaseFactor = parameter.Value
+		case "getDynamicEnergyMaxFactor":
+			prices.EnergyMaxFactor = parameter.Value
 		}
 	}
 	// A missing key yields zero, and a zero price is a zero ceiling: a missing estimate is the node's, not the item's.
@@ -282,6 +286,9 @@ func (node *TronSweepNode) FeePricesAtHead(ctx context.Context) (TronFeePrices, 
 		return TronFeePrices{}, fmt.Errorf(
 			"Tron dynamic energy increase factor is negative: %d", prices.EnergyIncreaseFactor,
 		)
+	}
+	if prices.EnergyMaxFactor < 0 {
+		return TronFeePrices{}, fmt.Errorf("Tron dynamic energy max factor is negative: %d", prices.EnergyMaxFactor)
 	}
 	return prices, nil
 }

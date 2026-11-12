@@ -74,7 +74,8 @@ func TestEVMSweepSignedPreparationOneLegERC20(t *testing.T) {
 	if signed.To() == nil ||
 		strings.ToLower(signed.To().Hex()) != erc20ObservationContract ||
 		signed.Value().Sign() != 0 || !bytes.Equal(signed.Data(), wantData) ||
-		len(wantData) != 68 || signed.Gas() != 65_000 ||
+		// Its estimate plus a write from zero, for a treasury a payout emptied before it lands.
+		len(wantData) != 68 || signed.Gas() != 87_100 ||
 		signed.Type() != types.LegacyTxType ||
 		signed.GasPrice().Cmp(big.NewInt(2)) != 0 ||
 		signed.ChainId().Cmp(big.NewInt(8453)) != 0 || signed.Nonce() != 0 {

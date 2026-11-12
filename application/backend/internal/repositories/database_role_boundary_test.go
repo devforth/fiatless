@@ -577,7 +577,7 @@ func TestDatabaseRoleBoundaryRunsERC20SweepPlanningAsTheRuntimeRole(t *testing.T
 		fixture.db, fixture.store, fixture.item = runtime, store, item
 		balanceNode := &fakeERC20BalanceNode{
 			chainID: big.NewInt(8453), tokenBalance: big.NewInt(1_200_000_000),
-			nativeBalance: big.NewInt(150_000),
+			nativeBalance: big.NewInt(180_000),
 		}
 		observation, replayed, err := store.ObserveERC20Balances(
 			t.Context(), item.ID,

@@ -105,7 +105,7 @@ func TestEVMSweepReserveLatestERC20PlanOwnsExactSourceAndTopUpLanes(t *testing.T
 		{
 			name: "token transfer only", confirmedNative: "1",
 			nativeCeiling: big.NewInt(1_000_000_000_000_000_000),
-			gasEstimates:  []uint64{65_000}, wantAmount: "0.00000000000013",
+			gasEstimates:  []uint64{65_000}, wantAmount: "0.0000000000001742",
 			wantLaneAddresses: func(fixture erc20ObservationFixture) []string {
 				return []string{fixture.item.SourceAddress}
 			},
@@ -113,7 +113,7 @@ func TestEVMSweepReserveLatestERC20PlanOwnsExactSourceAndTopUpLanes(t *testing.T
 		{
 			name: "treasury gas top up", confirmedNative: "0.00000000000004",
 			nativeCeiling: big.NewInt(40_000), gasEstimates: []uint64{65_000, 21_000},
-			wantAmount: "0.000000000000172",
+			wantAmount: "0.0000000000002162",
 			wantLaneAddresses: func(fixture erc20ObservationFixture) []string {
 				return []string{fixture.item.SourceAddress, sweepTreasuryAddress}
 			},

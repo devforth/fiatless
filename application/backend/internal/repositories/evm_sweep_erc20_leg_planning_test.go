@@ -71,6 +71,11 @@ type fakeERC20PlanningNode struct {
 	gasProbes     []erc20PlanningGasProbe
 
 	beforeEstimate func(int)
+
+	// The token leg's second question, its transfer into a fresh address; 0 leaves the allowance alone.
+	newHolderGas    uint64
+	newHolderErr    error
+	newHolderProbes []erc20PlanningGasProbe
 }
 
 func (node *fakeERC20PlanningNode) CodeAtCanonicalHash(
@@ -143,6 +148,12 @@ func (node *fakeERC20PlanningNode) EstimateGasAtCanonicalHash(
 	call ethereum.CallMsg,
 	hash common.Hash,
 ) (uint64, error) {
+	// Answered apart, so each test's own estimates keep their order.
+	if len(call.Data) == 68 && common.BytesToAddress(call.Data[16:36]) != common.HexToAddress(sweepTreasuryAddress) {
+		node.newHolderProbes = append(node.newHolderProbes,
+			erc20PlanningGasProbe{call: cloneERC20PlanningCall(call), hash: hash})
+		return node.newHolderGas, node.newHolderErr
+	}
 	node.estimateCalls++
 	probe := erc20PlanningGasProbe{call: cloneERC20PlanningCall(call), hash: hash}
 	node.gasProbes = append(node.gasProbes, probe)
@@ -243,7 +254,7 @@ func observeERC20PlanningBalances(
 func TestEVMSweepERC20LegPlanningUsesLowerCeilingsAndExactLegacyTransfer(t *testing.T) {
 	fixture := newERC20ObservationFixture(t, "1500.25", "0.0000000000002")
 	tokenCeiling := big.NewInt(1_200_000_000)
-	nativeCeiling := big.NewInt(150_000)
+	nativeCeiling := big.NewInt(180_000)
 	observation := observeERC20PlanningBalances(t, fixture, tokenCeiling, nativeCeiling)
 	node := &fakeERC20PlanningNode{
 		chainID: big.NewInt(8453), headerPosition: observation.BlockPosition,
@@ -264,7 +275,8 @@ func TestEVMSweepERC20LegPlanningUsesLowerCeilingsAndExactLegacyTransfer(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantFee := big.NewInt(130_000)
+	// 65,000 plus a write from zero into a treasury a payout emptied, at 2 wei.
+	wantFee := big.NewInt(174_200)
 	if plan.ID == uuid.Nil || plan.EVMSweepItemID != fixture.item.ID ||
 		plan.ERC20BalanceObservationID != observation.ID ||
 		plan.BlockchainID != fixture.asset.BlockchainID ||
@@ -302,7 +314,7 @@ func TestEVMSweepERC20LegPlanningUsesLowerCeilingsAndExactLegacyTransfer(t *test
 		leg.FeeObservedBlockPosition != observation.BlockPosition ||
 		leg.FeeObservedBlockHash != observation.BlockHash ||
 		!leg.FeeObservedBaseFeeAtomic.IsZero() || leg.FeeProvider != "primary-fee-rpc" ||
-		leg.FeeMode != models.EVMSweepFeeModeLegacy || leg.GasLimit != 65_000 ||
+		leg.FeeMode != models.EVMSweepFeeModeLegacy || leg.GasLimit != 87_100 ||
 		leg.LegacyGasPriceAtomic.Coefficient().Cmp(big.NewInt(2)) != 0 ||
 		!leg.MaxPriorityFeeAtomic.IsZero() || !leg.MaxFeePerGasAtomic.IsZero() ||
 		leg.MaximumFeeAtomic.Coefficient().Cmp(wantFee) != 0 {
@@ -388,10 +400,10 @@ func TestEVMSweepERC20LegPlanningBuildsExactGasTopUpDependencyWithOneQuote(t *te
 	if len(legs) != 2 {
 		t.Fatalf("dependent ERC-20 legs = %d, want 2", len(legs))
 	}
-	wantTokenFee := big.NewInt(130_000)
-	wantShortfall := big.NewInt(90_000)
+	wantTokenFee := big.NewInt(174_200)
+	wantShortfall := big.NewInt(134_200)
 	wantTopUpFee := big.NewInt(42_000)
-	wantAggregate := big.NewInt(172_000)
+	wantAggregate := big.NewInt(216_200)
 	if plan.NativeBalanceCeilingAtomic.Coefficient().Cmp(big.NewInt(40_000)) != 0 ||
 		plan.AggregateMaximumFeeAtomic.Coefficient().Cmp(wantAggregate) != 0 {
 		t.Fatalf("dependent ERC-20 plan = %+v", plan)
@@ -408,7 +420,7 @@ func TestEVMSweepERC20LegPlanningBuildsExactGasTopUpDependencyWithOneQuote(t *te
 	if transfer.Ordinal != 1 ||
 		transfer.Kind != models.EVMSweepERC20PlanLegKindTokenTransfer ||
 		transfer.DependsOnLegID == nil || *transfer.DependsOnLegID != topUp.ID ||
-		transfer.GasLimit != 65_000 ||
+		transfer.GasLimit != 87_100 ||
 		transfer.MaximumFeeAtomic.Coefficient().Cmp(wantTokenFee) != 0 {
 		t.Fatalf("dependent ERC-20 transfer leg = %+v", transfer)
 	}

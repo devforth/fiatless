@@ -337,8 +337,10 @@ func TestWorkerProcessNextBroadcastsERC20WithEstimatedDynamicFee(t *testing.T) {
 	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
 		t.Fatalf("process ERC-20 withdrawal: %v", err)
 	}
-	if len(node.calls) != 1 || node.calls[0].To == nil ||
-		strings.ToLower(node.calls[0].To.Hex()) != storeContract || len(node.calls[0].Data) != 68 {
+	// The payout's transfer, then the same into an address that holds none of the token.
+	if len(node.calls) != 2 || node.calls[0].To == nil ||
+		strings.ToLower(node.calls[0].To.Hex()) != storeContract || len(node.calls[0].Data) != 68 ||
+		*node.calls[1].To != *node.calls[0].To || string(node.calls[1].Data[16:36]) == string(node.calls[0].Data[16:36]) {
 		t.Fatalf("ERC-20 estimate call = %#v", node.calls)
 	}
 	if node.calls[0].Value == nil || node.calls[0].Value.Sign() != 0 {
@@ -351,7 +353,8 @@ func TestWorkerProcessNextBroadcastsERC20WithEstimatedDynamicFee(t *testing.T) {
 	if err := transaction.UnmarshalBinary(node.sent[0]); err != nil {
 		t.Fatalf("decode ERC-20 transaction: %v", err)
 	}
-	if transaction.Type() != types.DynamicFeeTxType || transaction.Gas() != 72_000 || transaction.Nonce() != 7 {
+	// 60,000 plus one storage write from zero, above the 72,000 the headroom alone gives.
+	if transaction.Type() != types.DynamicFeeTxType || transaction.Gas() != 82_100 || transaction.Nonce() != 7 {
 		t.Fatalf("ERC-20 transaction type/gas/nonce = %d/%d/%d", transaction.Type(), transaction.Gas(), transaction.Nonce())
 	}
 	var withdrawal models.Withdrawal

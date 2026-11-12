@@ -45,10 +45,11 @@ func TestEVMSweepERC20LegPlanningPersistsExactEIP1559ArithmeticAndPolicyDigest(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantGas := int64(78_000)
+	// 65,000 plus a write from zero, above the headroom's 78,000.
+	wantGas := int64(87_100)
 	wantTip := big.NewInt(6)
 	wantCap := big.NewInt(156)
-	wantFee := big.NewInt(12_168_000)
+	wantFee := big.NewInt(13_587_600)
 	leg := legs[0]
 	if plan.FeePolicy != string(models.WithdrawalFeePolicyNormal) ||
 		plan.FeePolicyDigest != wantDigest ||
