@@ -2,7 +2,7 @@ package evmsweep
 
 import (
 	"context"
-	"errors"
+	"sync/atomic"
 	"time"
 
 	"fiatless/internal/tasks"
@@ -49,10 +49,10 @@ func (w *SweepWorker) Tasks(config SweepTaskConfig) []tasks.Task {
 			Timeout:    config.LeaseDuration + broadcastTimeout,
 			CycleDelay: &poll, Do: w.ReconcileNext,
 		},
-		tasks.Task{
+		burst(tasks.Task{
 			Name: "canonical-evm-sweep-unpreparable", Timeout: time.Minute,
 			CycleDelay: &poll, Do: w.ReleaseUnpreparableSweeps,
-		},
+		}, 0),
 	)
 }
 
@@ -72,13 +72,10 @@ func (w *SweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 	if w == nil || ctx == nil || w.planning == nil || w.planning.db == nil {
 		return ErrInvalidSweepWorker
 	}
-	_, err := TerminaliseExhaustedPreparation(
+	parked, err := TerminaliseExhaustedPreparation(
 		ctx, w.planning.db, w.owner, w.networkIDs,
 	)
-	if errors.Is(err, ErrNoExhaustedPreparation) {
-		return nil
-	}
-	return err
+	return stepped(ctx, parked, err, ErrNoExhaustedPreparation)
 }
 
 type LaneTaskConfig struct {
@@ -123,17 +120,56 @@ func sweepTasks(chain string, w laneWorker, cfg LaneTaskConfig) []tasks.Task {
 	prefix := "canonical-" + chain + "-sweep-"
 	scheduled := sweepLoopTasks(prefix, w, cfg)
 	exits, _ := tasks.Pace(cfg.PollInterval)
-	return append(scheduled, tasks.Task{
+	// Database-only exits: each ends every leg it can at once.
+	return append(scheduled, burst(tasks.Task{
 		// Apart from recovery: that asks "did a worker crash mid-send", this "can the bytes still land".
 		Name: prefix + "expiry", Timeout: time.Minute,
 		CycleDelay: &exits, Do: w.TerminaliseExpired,
-	}, tasks.Task{
+	}, 0), burst(tasks.Task{
 		Name: prefix + "reconciliation", Timeout: time.Minute,
 		CycleDelay: &exits, Do: w.AdoptLanded,
-	}, tasks.Task{
+	}, 0), burst(tasks.Task{
 		Name: prefix + "unpreparable", Timeout: time.Minute,
 		CycleDelay: &exits, Do: w.ReleaseUnpreparableSweeps,
-	})
+	}, 0))
+}
+
+// The share of its tick a node-reading lane may spend in runs back to back, so of the node's rate it may take.
+const burstShareOfTick = 4
+
+type movedKey struct{}
+
+// A step marks its run's context when it moved an item out of its stage, so the lane runs again at once.
+func markMoved(ctx context.Context) {
+	if moved, ok := ctx.Value(movedKey{}).(*atomic.Bool); ok {
+		moved.Store(true)
+	}
+}
+
+// One item a run: a run that moved one runs again at once while the burst is younger than budget (0: no limit).
+func burst(task tasks.Task, budget time.Duration) tasks.Task {
+	var moved atomic.Bool
+	var began atomic.Int64
+	step := task.Do
+	task.Do = func(ctx context.Context) error {
+		began.CompareAndSwap(0, time.Now().UnixNano())
+		moved.Store(false)
+		err := step(context.WithValue(ctx, movedKey{}, &moved))
+		if err != nil {
+			moved.Store(false)
+		}
+		return err
+	}
+	task.Again = func() bool {
+		if moved.Load() && (budget <= 0 || time.Since(time.Unix(0, began.Load())) < budget) {
+			return true
+		}
+		began.Store(0)
+		return false
+	}
+	// Asked after a failed run too, only to end the burst there.
+	task.AgainAfterFailure = true
+	return task
 }
 
 func sweepLoopTasks(prefix string, w sweepLoops, cfg LaneTaskConfig) []tasks.Task {
@@ -154,18 +190,19 @@ func sweepLoopTasks(prefix string, w sweepLoops, cfg LaneTaskConfig) []tasks.Tas
 			Name: prefix + "planning", Timeout: 2 * time.Minute,
 			CycleDelay: &planning, Do: w.PlanNext,
 		},
-		{
+		burst(tasks.Task{
 			Name: prefix + "reserve", Timeout: reserveTimeout,
 			CycleDelay: &reserve, Do: w.ReserveNext,
-		},
-		{
+		}, fast/burstShareOfTick),
+		burst(tasks.Task{
 			Name: prefix + "broadcast", Timeout: broadcastTimeout,
 			CycleDelay: &broadcast, Do: w.ProcessNext,
-		},
-		{
+		}, fast/burstShareOfTick),
+		// Database-only: settles until none is left.
+		burst(tasks.Task{
 			Name: prefix + "settlement", Timeout: time.Minute,
 			CycleDelay: &settlement, Do: w.SettleNext,
-		},
+		}, 0),
 		{
 			Name: prefix + "recovery", Timeout: time.Minute,
 			CycleDelay: &recovery, Do: w.RecoverExpired,

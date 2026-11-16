@@ -435,8 +435,9 @@ func (w *SweepWorker) reserveCandidate(
 			planningContext, request, network.views.ERC20Planning,
 		)
 	}
-	if errors.Is(err, ErrNoReservablePlan) {
-		// The plan said do not sweep; the item is already durably skipped.
+	if err == nil || errors.Is(err, ErrNoReservablePlan) {
+		// Reserved, or the plan said do not sweep and the item is already durably skipped.
+		markMoved(ctx)
 		return nil
 	}
 	if errors.Is(err, ErrAddressLaneBusy) || errors.Is(err, ErrTreasuryHold) {
@@ -447,10 +448,7 @@ func (w *SweepWorker) reserveCandidate(
 		// The project cannot hold the fee, or the scanner is behind: every wallet waits alike, uncharged.
 		return err
 	}
-	if err != nil {
-		return w.planning.chargeSweepItemAttempt(ctx, candidate, err)
-	}
-	return nil
+	return w.planning.chargeSweepItemAttempt(ctx, candidate, err)
 }
 
 const evmSweepReservationSalt = "evm-sweep-reservation:1"

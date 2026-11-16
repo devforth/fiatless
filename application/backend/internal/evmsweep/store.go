@@ -646,6 +646,9 @@ type planningCandidate struct {
 // Caps skip-row churn, and bounds how long a node's wrong zero can hide a funded wallet.
 const balanceSkipQuietPeriod = time.Hour
 
+// A week of quiet periods: the longest a balance skip holds a long-still wallet.
+const balanceSkipLongestHold = 168
+
 // One page per claim waited out the rest of the lease: 100,000 wallets took about 13 hours to plan. maxPages 0 pages on
 // for half the lease or the run, whichever ends first.
 func (s *Store) advancePlanning(
@@ -746,8 +749,9 @@ func (s *Store) AdvancePlanningPage(
 			  CROSS JOIN LATERAL (SELECT * FROM wallets WHERE id = deposit.wallet_id` + lock + `) AS wallet
 			  CROSS JOIN LATERAL (SELECT * FROM wallet_meta WHERE id = wallet.meta_id` + lock + `) AS metadata
 			  -- When a confirmation, or a reorg of a confirmed transaction, last moved the wallet's confirmed
-			  -- balance: neither writes an effect. Read for the quiet period only, the window a skip holds;
-			  -- CURRENT_TIMESTAMP, not clock_timestamp(), so the two partial indexes bound it.
+			  -- balance: neither writes an effect. Read for the quiet period only: a skip held longer was made on
+			  -- money still for longer, past any confirmation or reorg; CURRENT_TIMESTAMP, not clock_timestamp(),
+			  -- so the two partial indexes bound it.
 			  LEFT JOIN (
 			      SELECT effect.wallet_id,
 			             max(CASE WHEN chain_tx.state = 'confirmed' THEN chain_tx.confirmed_at
@@ -768,16 +772,30 @@ func (s *Store) AdvancePlanningPage(
 				   AND deposit.created_at <= ? AND deposit.completed_at <= ?
 				   AND deposit.history_sync_completed_at <= ?
 				   AND requested.created_at <= ?
-				   -- A balance skip holds the wallet back until its confirmed balance can have moved: a new effect,
-				   -- a confirmation or a reorg. Else every minute's session re-skips every wallet. The quiet period
-				   -- bounds how long a node's wrong zero can hide a funded wallet. A treasury that cannot receive
-				   -- holds it back the same way, and so does a sweep the chain failed, until a move after it settled.
+				   -- The wallet's newest verdict holds it back until its confirmed balance can have moved (a new effect,
+				   -- a confirmation or a reorg, a credited gap, an accepted arrival) or its policy changed. Else every
+				   -- session re-skips every wallet. A balance skip holds from when it was made for as long as the wallet
+				   -- had been still, between the quiet period and a week of them, so idle wallets are read rarely and a
+				   -- node's wrong zero on fresh money heals within the quiet period. A treasury that cannot receive holds
+				   -- it for the quiet period, and so does a sweep the chain failed, until a move after it settled.
 				   AND NOT EXISTS (
 				       SELECT 1
 				         FROM evm_sweep_items AS previous
+				         JOIN evm_sweep_sessions AS verdict_session ON verdict_session.id = previous.session_id
 				        CROSS JOIN LATERAL (
 				            SELECT CASE WHEN previous.status = 'settled' THEN previous.updated_at
-				                        ELSE previous.created_at END AS at
+				                        ELSE previous.created_at END AS at,
+				                   GREATEST(requested.created_at,
+				                       (SELECT max(effect.created_at) FROM chain_effects AS effect
+				                         WHERE effect.wallet_id = deposit.wallet_id
+				                           AND effect.chain_asset_id = previous.chain_asset_id),
+				                       (SELECT max(gap.closed_at) FROM deposit_gap_incidents AS gap
+				                         WHERE gap.deposit_wallet_id = deposit.id
+				                           AND gap.chain_asset_id = previous.chain_asset_id AND gap.status = 'credited'),
+				                       (SELECT max(arrival.closed_at) FROM unrequested_arrival_incidents AS arrival
+				                         WHERE arrival.deposit_wallet_id = deposit.id
+				                           AND arrival.chain_asset_id = previous.chain_asset_id
+				                           AND arrival.status = 'accepted')) AS last_move
 				        ) AS verdict
 				        WHERE previous.deposit_wallet_id = deposit.id
 				          AND previous.chain_asset_id = ?
@@ -788,27 +806,28 @@ func (s *Store) AdvancePlanningPage(
 				                     FROM evm_sweep_leg_executions AS failed
 				                    WHERE failed.evm_sweep_item_id = previous.id
 				                      AND failed.attention_reason_code = '` + sweepExecutionFailedReason + `'))
+				          -- The longest hold, a week of quiet periods.
 				          AND previous.created_at > clock_timestamp() - ?::interval
-				          AND NOT EXISTS (
-				              SELECT 1
-				                FROM chain_effects AS effect
-				               WHERE effect.wallet_id = deposit.wallet_id
-				                 AND effect.chain_asset_id = previous.chain_asset_id
-				                 AND effect.created_at > verdict.at
-				          )
+				          AND verdict_session.sweep_policy_digest = ?
+				          AND verdict.last_move <= verdict.at
 				          AND (moved.moved_at IS NULL OR moved.moved_at <= verdict.at)
+				          AND previous.updated_at > clock_timestamp() - CASE
+				              WHEN previous.skip_reason_code IN ('zero_balance', 'below_threshold')
+				              THEN GREATEST(?::interval, previous.updated_at - verdict.last_move)
+				              ELSE ?::interval END
 				   )
 				   AND ` + quarantine.Filter("deposit.id", "requested.chain_asset_id",
 				quarantine.SweepPlanning, quarantine.SweepItem)
 		}
 		quiet := s.balanceSkipQuietPeriod.String()
+		longest := (balanceSkipLongestHold * s.balanceSkipQuietPeriod).String()
 		args := func(extra ...any) []any {
 			return append([]any{session.BlockchainID, session.ChainAssetID, quiet, quiet,
 				session.BlockchainID, session.ChainAssetID, session.AllowlistRevision,
 				profile.AddressPattern,
 				session.PlanningCutoffAt,
 				session.PlanningCutoffAt, session.PlanningCutoffAt, session.PlanningCutoffAt,
-				session.ChainAssetID, quiet}, extra...)
+				session.ChainAssetID, longest, session.SweepPolicyDigest, quiet, quiet}, extra...)
 		}
 		pick, pickArgs := candidateQuery(""), args(pageSize+1)
 		if cursor != nil {

@@ -14,8 +14,12 @@ import (
 func TestAnIdleExitTickIsNotAnError(t *testing.T) {
 	ctx := context.Background()
 	tron := newTronSweepFixture(t)
-	if err := tron.worker.TerminaliseExpired(ctx); err != nil {
-		t.Fatalf("an idle Tron expiry tick = %v, want nil", err)
+	for _, exit := range []func(context.Context) error{
+		tron.worker.TerminaliseExpired, tron.worker.AdoptLanded, tron.worker.ReleaseUnpreparableSweeps,
+	} {
+		if moved, err := movedBy(exit); err != nil || moved {
+			t.Fatalf("an idle Tron exit tick = %v, moved %t; want nil, not moved", err, moved)
+		}
 	}
 
 	solana := newSolanaSweepFixture(t, models.AssetStandardNative, true)

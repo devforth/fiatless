@@ -79,8 +79,8 @@ func TestATronLegItsLaneHasNotAdoptedConfirmsAndItsLaneLinksItAfter(t *testing.T
 		t.Fatalf("%d links to a leg awaiting adoption, want its lane to make it", links)
 	}
 
-	if err := c.worker.AdoptLanded(context.Background()); err != nil {
-		t.Fatalf("adopt the landed top-up: %v", err)
+	if moved, err := movedBy(c.worker.AdoptLanded); err != nil || !moved {
+		t.Fatalf("adopt the landed top-up (moved %t): %v", moved, err)
 	}
 	if result := c.settle(t); !result.Linked {
 		t.Fatalf("the backstop's settlement = %+v, want it to link the top-up", result)

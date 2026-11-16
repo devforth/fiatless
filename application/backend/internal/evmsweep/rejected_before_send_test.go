@@ -94,8 +94,9 @@ func TestAnXRPLLegRejectedBeforeSendReleasesItsHold(t *testing.T) {
 		t.Fatalf("BroadcastInitial() = %v, want ErrInitialBroadcastRejected", err)
 	}
 
-	if err := f.worker.TerminaliseExpired(ctx); err != nil {
-		t.Fatalf("the XRPL exit refused a leg rejected before send: %v", err)
+	// Marked moved: the exit ends the next leg at once.
+	if moved, err := movedBy(f.worker.TerminaliseExpired); err != nil || !moved {
+		t.Fatalf("the XRPL exit refused a leg rejected before send (moved %t): %v", moved, err)
 	}
 	state := readReleasedState(t, f.consolidationCore, prepared.ExecutionID)
 	if state.Execution != "expired_unsent" || state.Item != "skipped" ||

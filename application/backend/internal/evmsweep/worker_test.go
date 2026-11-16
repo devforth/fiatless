@@ -1422,3 +1422,27 @@ func TestSweepWorkerSettleNextTreatsNoWorkAsIdle(t *testing.T) {
 		t.Fatalf("SettleNext() with no work error = %v, want nil", err)
 	}
 }
+
+// The EVM worker marks a run that broadcast or settled a leg, so its lane runs again at once; a run that only linked a
+// leg, or found none, marks nothing.
+func TestSweepWorkerMarksTheRunsThatMovedALeg(t *testing.T) {
+	broadcast := newSweepWorkerFixture(t)
+	if moved, err := movedBy(broadcast.worker.ProcessNext); err != nil || !moved {
+		t.Fatalf("a run that broadcast the leg marked itself moved %t (%v)", moved, err)
+	}
+	broadcast.store.claimErr = ErrNoPreparation
+	if moved, err := movedBy(broadcast.worker.ProcessNext); err != nil || moved {
+		t.Fatalf("a run with no leg to broadcast marked itself moved %t (%v)", moved, err)
+	}
+
+	settle := newSweepWorkerFixture(t)
+	settle.store.claimErr = ErrNoPreparation
+	settle.store.settleResult = SweepSettlementResult{Linked: true, Settled: true}
+	if moved, err := movedBy(settle.worker.SettleNext); err != nil || !moved {
+		t.Fatalf("a run that settled the leg marked itself moved %t (%v)", moved, err)
+	}
+	settle.store.settleResult = SweepSettlementResult{Linked: true}
+	if moved, err := movedBy(settle.worker.SettleNext); err != nil || moved {
+		t.Fatalf("a run that only linked an unconfirmed leg marked itself moved %t (%v)", moved, err)
+	}
+}

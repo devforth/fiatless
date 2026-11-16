@@ -171,8 +171,8 @@ func TestATokenOnlyWalletIsNotToppedUpTwice(t *testing.T) {
 	// Every preparer dies holding the token leg, so the first plan ends with its top-up unspent.
 	exhaustPreparation(t, f.consolidationCore)
 	ctx := context.Background()
-	if err := f.worker.ReleaseUnpreparableSweeps(ctx); err != nil {
-		t.Fatalf("the unpreparable exit: %v", err)
+	if moved, err := movedBy(f.worker.ReleaseUnpreparableSweeps); err != nil || !moved {
+		t.Fatalf("the unpreparable exit (moved %t): %v", moved, err)
 	}
 	if got := f.text(t, `SELECT status || '/' || COALESCE(skip_reason_code, '') FROM evm_sweep_items WHERE id = ?`,
 		first); got != "skipped/preparation_attempts_exhausted" {

@@ -564,7 +564,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 		w.leaseDuration,
 	)
 	defer cancelBroadcast()
-	return w.store.BroadcastInitial(
+	err = w.store.BroadcastInitial(
 		broadcastContext,
 		*prepared,
 		w.leaseDuration,
@@ -587,6 +587,10 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 			return canonicalHash, nil
 		},
 	)
+	if err == nil {
+		markMoved(ctx)
+	}
+	return err
 }
 
 func (w *SweepWorker) prepare(
@@ -683,9 +687,12 @@ func (w *SweepWorker) SettleNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	_, err := w.store.SettleNextCanonicalSweep(ctx, w.owner, w.networkIDs)
+	result, err := w.store.SettleNextCanonicalSweep(ctx, w.owner, w.networkIDs)
 	if errors.Is(err, ErrNoSweepSettlement) {
 		return nil
+	}
+	if err == nil && result.Settled {
+		markMoved(ctx)
 	}
 	return err
 }

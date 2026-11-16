@@ -2300,8 +2300,7 @@ Causes, cheapest first:
    a deposit address it did not preauthorize (`tecNO_PERMISSION`), and the lane
    holds every one rather than ask which it did. Such an item is
    skipped instead, holding nothing and spending no attempt, and its wallet is
-   left out like a wallet below its policy: until a new deposit moves it, or
-   for an hour. The log says once, at WARN, "the XRPL treasury cannot receive
+   left out until a new deposit moves it, or for an hour. The log says once, at WARN, "the XRPL treasury cannot receive
    consolidations: each waits, uncharged and named …" with the network,
    `treasury`, `cause` and `next_step`, and "the XRPL treasury receives
    consolidations again" at INFO. For `treasury_account_unfunded`, send the
@@ -2361,9 +2360,47 @@ Causes, cheapest first:
    accounts with their addresses (the others marked `Aux`); add
    `--fund-recipient` if the wallet has no associated account yet, so your
    keypair pays its rent. The wallet's balance does not change, so nothing is credited or
-   debited; its next sweep, within the hour, takes it with the rest, and the
+   debited; the scanner records the move at the wallet, so the next session's
+   sweep takes it with the rest, and the
    log says "all in its associated token account again" at INFO. Left where it
    is, it stays credited at the wallet and in custody.
+
+14. On EVM, Tron, Solana and XRPL, the newest items are `queued` or
+   `reserved`, the network's `-sweep-` tasks succeed in `task_health`, and
+   their number grows: deposits arrive faster than the lane takes them. Each
+   stage's pace, per network:
+   - a session opens for each swept asset once its last one completed, at the
+     next tick of `*_SWEEP_POLL_INTERVAL` (`TRON_`, `SOLANA_`, `XRPL_`,
+     `EVM_`; 30 s by default), and plans about 100,000 wallets in a minute and
+     a half;
+   - reservation reads each wallet at the node and broadcast signs and sends
+     each leg, item after item, for a quarter of every tick of theirs (a third
+     of the poll interval), so each replica takes at most that share of the
+     node's rate: about 100 items a tick against a node that answers at once,
+     otherwise a quarter of the tick over each item's node round trips (2.5 s
+     at the default poll);
+   - settlement is database-only and settles every leg it can at each poll
+     tick. A token sweep's second leg waits for its gas top-up to settle.
+
+   A wallet a sweep found empty or below its policy is not read again until
+   its balance can have moved, or for as long as it had been still when
+   skipped (see **ConsolidationSessionsNotDraining**), so an idle address
+   costs at most one node read a week, not one an hour. Count the backlog:
+
+   ```sql
+   SELECT item.chain_asset_id, item.status, count(*), min(item.created_at)
+     FROM evm_sweep_items AS item
+    WHERE item.blockchain_id = '<network id>' AND item.status IN ('queued', 'reserved')
+    GROUP BY 1, 2;
+   ```
+
+   The lane's pace follows the node: a provider plan with a higher rate, and
+   `*_RPS` raised to it, lets each tick's quarter take more; a nearer node
+   takes more items a tick. A shorter `*_SWEEP_POLL_INTERVAL` only starts each
+   stage sooner. Payouts spend the treasury only, so while the backlog drains,
+   fund the treasury from outside and press **Count** for it on the console's
+   Home page (door `treasury.count`) if payouts wait as
+   `treasury_funds_insufficient`.
 
 Nothing is swept or credited by the alert. It clears once a sweep settles the
 wallet, and the chain does not fail it, or finds it below its policy.
@@ -2450,21 +2487,24 @@ session plans the rest; see **LaneItemSetAside**.
 
 A wallet skipped as `zero_balance` or `below_threshold` is enrolled again only
 once its confirmed balance of that asset can have moved: a new transfer at the
-address, the confirmation of one, or a reorg that takes back a confirmed one or
-confirms it again. A deposit seen while it was still confirming leaves its
-wallet skipped on the confirmed balance; the first session after the deposit
-confirms plans the wallet. With none of these, the wallet is planned again an
-hour after the skip, which is also how a node's wrong zero heals. Three moves
-of the balance show none of these, so their wallet waits up to an hour after
-its last skip and is planned then: a credited deposit gap
-(**DepositGapsOpen**), an accepted arrival of an asset the address had already
-requested whose payments confirmed before that skip
-(**UnrequestedArrivalsOpen**), and a token payment that a history read added to
-a transaction already confirmed (on Tron, a TRC-20 transfer in a transaction
-the TRX read stored first), which the confirmation worker confirms later.
+address, the confirmation of one, a reorg that takes back a confirmed one or
+confirms it again, a credited deposit gap (**DepositGapsOpen**) or an accepted
+arrival (**UnrequestedArrivalsOpen**); or once the asset's sweep policy
+changed and the lane restarted. A deposit seen while it was still confirming
+leaves its wallet skipped on the confirmed balance; the first session after the
+deposit confirms plans the wallet. With none of these, the skip holds the
+wallet from when it was made for as long as the wallet had been still then
+(since its last transfer, or since it requested the asset): an hour at least,
+a week at most. A wallet paid a minute before its skip is planned again an hour
+after it, which is also how a node's wrong zero on fresh money heals; one idle
+for a month is read again a week after its skip. A token payment that a history
+read added to a transaction already confirmed (on Tron, a TRC-20 transfer in a
+transaction the TRX read stored first), which the confirmation worker confirms
+later, shows none of these: its wallet waits out its hold, an hour, since the
+payment is fresh.
 **Sweep now** (`POST /api/v1/sweeps/sessions`) runs the same tick under the
-same rule: it plans a wallet whose deposit has confirmed, and leaves these
-three to their hour.
+same rule: it plans a wallet whose deposit has confirmed, and leaves a held
+one to its hold.
 
 A token sweep from an address holding too little of the native asset for its
 fee runs in two legs: the treasury sends the shortfall (the gas top-up), then
@@ -2822,7 +2862,7 @@ arrival does: later payments of it there are the customer's like any requested
 asset's, and a token sweep's fee paid from the credited coin is counted against
 it. The next consolidation that plans the wallet moves the whole balance, credited
 part included, on EVM, Tron, Solana and XRPL; a wallet whose last sweep was
-skipped for a zero or small balance is planned again within the hour. Bitcoin's
+skipped for a zero or small balance is planned again by the next session. Bitcoin's
 consolidation spends only coins its UTXO set recorded, and a coin no decoder
 recorded is not in it: a credited Bitcoin gap stays at the deposit address, where
 the chain and the ledger agree. To move it, spend it to the treasury with the
@@ -3090,8 +3130,8 @@ address (gas top-ups, a token leg's fee, a leftover swept back, a payout to it)
 are left as they were: the accept neither credits them nor adds them to the
 customer's `/transactions?wallet_id=` or `?source=deposit`.
 From the next session the address's sweeps take it like any requested asset,
-once its history is `completed`; on an asset the address had already
-requested, up to an hour after its last skip (see
+once its history is `completed`, an asset the address had already requested
+included: the accept moves its balance (see
 **ConsolidationSessionsNotDraining**). Accepting credits every confirmed
 payment of that asset there, including what was dismissed before, so its
 amount can be more than the one you passed. A payment still confirming when

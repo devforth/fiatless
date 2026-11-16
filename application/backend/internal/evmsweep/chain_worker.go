@@ -177,8 +177,9 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 		// Left in the window, a held asset's items crowd out every other one.
 		return w.reserveNext(ctx, append(waiting, candidate.ChainAssetID))
 	}
-	if errors.Is(err, ErrNoReservablePlan) {
-		// The plan said do not sweep, and the item is already durably skipped.
+	if err == nil || errors.Is(err, ErrNoReservablePlan) {
+		// Reserved, or the plan said do not sweep and the item is already durably skipped.
+		markMoved(ctx)
 		return nil
 	}
 	if errors.Is(err, ErrAddressLaneBusy) || errors.Is(err, ErrTreasuryHold) {
@@ -191,7 +192,7 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 			"namespace", w.lane.Namespace(), "network_ids", w.networkIDs, "item_id", candidate.ItemID)
 		return nil
 	}
-	if err == nil || sweepBackPressure(ctx, err) {
+	if sweepBackPressure(ctx, err) {
 		return err
 	}
 	// Charged, so an item that can never be reserved leaves its session instead of holding it open.
@@ -268,21 +269,28 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 		context.WithoutCancel(ctx), w.leaseDuration,
 	)
 	defer cancelBroadcast()
-	return w.executions.BroadcastInitial(
+	err = w.executions.BroadcastInitial(
 		broadcastContext, *prepared, w.leaseDuration, w.broadcastTimeout,
 		func(sendContext context.Context, wire []byte) (string, error) {
 			return w.lane.broadcast(sendContext, wire, prepared.TxHash)
 		},
 	)
+	if err == nil {
+		markMoved(ctx)
+	}
+	return err
 }
 
 func (w *chainSweepWorker) SettleNext(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	_, err := w.executions.SettleNextCanonicalSweep(ctx, w.owner, w.networkIDs)
+	result, err := w.executions.SettleNextCanonicalSweep(ctx, w.owner, w.networkIDs)
 	if errors.Is(err, ErrNoSweepSettlement) {
 		return nil
+	}
+	if err == nil && result.Settled {
+		markMoved(ctx)
 	}
 	return err
 }
@@ -291,11 +299,8 @@ func (w *chainSweepWorker) TerminaliseExpired(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	_, err := w.executions.TerminaliseExpiredUnsent(ctx, w.owner, w.networkIDs)
-	if errors.Is(err, ErrNoExpiredUnsentExecution) {
-		return nil
-	}
-	return err
+	ended, err := w.executions.TerminaliseExpiredUnsent(ctx, w.owner, w.networkIDs)
+	return stepped(ctx, ended, err, ErrNoExpiredUnsentExecution)
 }
 
 // Family-neutral: the leg never signed, so no chain proof is needed.
@@ -303,11 +308,8 @@ func (w *chainSweepWorker) ReleaseUnpreparableSweeps(ctx context.Context) error 
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	_, err := TerminaliseExhaustedPreparation(ctx, w.executions.db, w.owner, w.networkIDs)
-	if errors.Is(err, ErrNoExhaustedPreparation) {
-		return nil
-	}
-	return err
+	parked, err := TerminaliseExhaustedPreparation(ctx, w.executions.db, w.owner, w.networkIDs)
+	return stepped(ctx, parked, err, ErrNoExhaustedPreparation)
 }
 
 // The other exit from reconciliation_required: the ambiguous send landed.
@@ -315,9 +317,17 @@ func (w *chainSweepWorker) AdoptLanded(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidSweepWorker
 	}
-	_, err := w.executions.AdoptLandedSweep(ctx, w.owner, w.leaseDuration, w.networkIDs)
-	if errors.Is(err, ErrNoLandedSweep) {
+	adopted, err := w.executions.AdoptLandedSweep(ctx, w.owner, w.leaseDuration, w.networkIDs)
+	return stepped(ctx, adopted, err, ErrNoLandedSweep)
+}
+
+// A database-only exit's outcome: none is no work, and a leg it moved marks the run.
+func stepped(ctx context.Context, moved uuid.UUID, err, none error) error {
+	if errors.Is(err, none) {
 		return nil
+	}
+	if err == nil && moved != uuid.Nil {
+		markMoved(ctx)
 	}
 	return err
 }

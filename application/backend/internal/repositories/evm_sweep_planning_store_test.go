@@ -891,19 +891,20 @@ func TestEVMSweepPlanningStoreDoesNotReplanABalanceSkipUntilTheLedgerChanges(t *
 		t.Fatal(err)
 	}
 
-	// created_at is immutable, so shrink the quiet period instead of backdating the items.
+	// created_at is immutable, so shrink the quiet period instead of backdating the items; a wallet still for a minute
+	// is held a week of quiet periods, 168 ms.
 	store, _ = evmsweep.NewStore(db, sweepPolicySet(t, fixture),
 		evmsweep.WithBalanceSkipQuietPeriod(time.Millisecond))
-	time.Sleep(5 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond)
 	fourth := plan("fourth")
 	if got := enrolled(fourth); len(got) != 5 {
 		t.Fatalf("fourth session enrolled %d wallets after every skip aged out, want 5", len(got))
 	}
 }
 
-// The runbook's quiet-period cases write no effect and confirm nothing: an accept names the wallet on a payment that
-// confirmed before the skip, the late-event claim promotes an event, a credited gap only posts. The skipped wallet
-// waits out the quiet period in every session, the one Sweep now queues included, and is planned after it.
+// Moves that write no effect and confirm nothing: a payment named for the wallet after the skip with no accepted arrival
+// behind it, and the late-event claim's promotion. The skipped wallet waits out its hold in every session, the one Sweep
+// now queues included, and is planned after it; a credited gap or an accepted arrival does not wait.
 func TestABalanceMovedWithNoNewEffectOrConfirmationWaitsOutTheQuietPeriod(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -968,7 +969,7 @@ func TestABalanceMovedWithNoNewEffectOrConfirmationWaitsOutTheQuietPeriod(t *tes
 			got[accepted.ID], got[promoted.ID])
 	}
 	store, _ = evmsweep.NewStore(db, sweepPolicySet(t, fixture), evmsweep.WithBalanceSkipQuietPeriod(time.Millisecond))
-	time.Sleep(5 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond)
 	if got := plan(store, "third"); !got[accepted.ID] || !got[promoted.ID] {
 		t.Fatalf("after the quiet period a session enrolled %v, want both wallets", got)
 	}
