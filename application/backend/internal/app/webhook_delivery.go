@@ -42,6 +42,8 @@ func buildWebhookDeliveryTask(
 	// An HTTP/1.1 endpoint keeps a connection for each delivery in flight to it, and the pool is per host: every one of
 	// the schema's 20 active endpoints may sit on the same host.
 	transport.MaxIdleConnsPerHost = webhooks.EndpointConcurrency * 20
+	// Without a cap, a dial whose request an idle connection served first joins the pool, past the deliveries in flight.
+	transport.MaxConnsPerHost = webhooks.EndpointConcurrency * 20
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   config.WebhookRequestTimeout,

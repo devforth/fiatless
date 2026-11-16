@@ -122,13 +122,17 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 }
 
 // R26-SCALE-CONN: the idle pool is per host, so twenty endpoints on one merchant host keep a connection for each
-// delivery in flight to them instead of redialling.
+// delivery in flight to them instead of redialling, and the per-host cap does not throttle them to one endpoint's share.
 func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 	const endpoints, events = 20, 30
 	db := testutil.NewPostgresDB(t)
-	var dialled atomic.Int64
+	var dialled, inFlight, peak atomic.Int64
 	merchant := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		now := inFlight.Add(1)
+		for seen := peak.Load(); now > seen && !peak.CompareAndSwap(seen, now); seen = peak.Load() {
+		}
 		time.Sleep(20 * time.Millisecond)
+		inFlight.Add(-1)
 		writer.WriteHeader(http.StatusOK)
 	}))
 	merchant.Config.ConnState = func(_ net.Conn, state http.ConnState) {
@@ -167,10 +171,15 @@ func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 	if err := db.Raw(`SELECT count(*) FROM webhook_deliveries WHERE status = 'delivered'`).Scan(&delivered).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%d deliveries to %d endpoints on one host over %d connections", delivered, endpoints, dialled.Load())
+	t.Logf("%d deliveries to %d endpoints on one host over %d connections, at most %d in flight", delivered, endpoints,
+		dialled.Load(), peak.Load())
 	if delivered != endpoints*events || dialled.Load() > endpoints*webhooks.EndpointConcurrency {
 		t.Fatalf("%d of %d deliveries over %d connections, want at most one per delivery in flight (%d)", delivered,
 			endpoints*events, dialled.Load(), endpoints*webhooks.EndpointConcurrency)
+	}
+	if peak.Load() <= webhooks.EndpointConcurrency {
+		t.Fatalf("the merchant saw at most %d deliveries in flight, want more than one endpoint's %d", peak.Load(),
+			webhooks.EndpointConcurrency)
 	}
 }
 
