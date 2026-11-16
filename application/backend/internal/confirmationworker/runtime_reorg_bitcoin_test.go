@@ -217,6 +217,34 @@ type bitcoinLane struct {
 
 func seedSettledBitcoinLane(t *testing.T) bitcoinLane {
 	t.Helper()
+	payout := seedBitcoinPayout(t)
+	db, node, blockchainID, assetID := payout.db, payout.node, payout.blockchainID, payout.assetID
+	sent := payout.send(t)
+	transactionID := observeBitcoinSpend(
+		t, db, node, blockchainID, assetID, payout.treasury, sent.TxID)
+	if err := payout.store.SettleNext(t.Context(), "bitcoin-settler"); err != nil {
+		t.Fatalf("settle the Bitcoin withdrawal: %v", err)
+	}
+	confirmationworker.AssertWithdrawalConfirmed(t, db, payout.withdrawalID)
+
+	return bitcoinLane{
+		db: db, node: node, blockchainID: blockchainID,
+		withdrawalID: payout.withdrawalID, transactionID: transactionID,
+	}
+}
+
+// A signet network with a funded treasury and one queued payout, before the lane claims it.
+type bitcoinPayout struct {
+	db                                  *gorm.DB
+	node                                *bitcoinForkNode
+	blockchainID, assetID, withdrawalID uuid.UUID
+	treasury                            string
+	store                               *bitcoinoutbound.Store
+	signer                              *bitcoinoutbound.TreasurySigner
+}
+
+func seedBitcoinPayout(t *testing.T) bitcoinPayout {
+	t.Helper()
 	db := testutil.NewPostgresDB(t)
 
 	key := bitcoinTestKey(1)
@@ -273,13 +301,21 @@ func seedSettledBitcoinLane(t *testing.T) bitcoinLane {
 	if err != nil {
 		t.Fatalf("build the treasury signer: %v", err)
 	}
+	return bitcoinPayout{
+		db: db, node: node, blockchainID: blockchainID, assetID: assetID, withdrawalID: withdrawalID,
+		treasury: treasury, store: store, signer: signer,
+	}
+}
 
-	execution, err := store.Claim(
-		t.Context(), "bitcoin-worker", []uuid.UUID{blockchainID}, 5*time.Minute)
+// Claims, signs and sends the payout, the node taking it.
+func (p bitcoinPayout) send(t *testing.T) bitcoinoutbound.PreparedTransaction {
+	t.Helper()
+	execution, err := p.store.Claim(
+		t.Context(), "bitcoin-worker", []uuid.UUID{p.blockchainID}, 5*time.Minute)
 	if err != nil || execution == nil {
 		t.Fatalf("claim the Bitcoin withdrawal: %v", err)
 	}
-	sent, err := store.PrepareSignedTransaction(t.Context(), execution.Lease, signer,
+	sent, err := p.store.PrepareSignedTransaction(t.Context(), execution.Lease, p.signer,
 		bitcoinoutbound.SigningRequest{
 			FeeRateSatPerVByte: 10, CoinLeaseDuration: 10 * time.Minute,
 			ProviderID: "bitcoin-core",
@@ -287,24 +323,13 @@ func seedSettledBitcoinLane(t *testing.T) bitcoinLane {
 	if err != nil {
 		t.Fatalf("sign the Bitcoin withdrawal: %v", err)
 	}
-	if _, err := store.Broadcast(t.Context(), sent, 0,
+	if _, err := p.store.Broadcast(t.Context(), sent, 0,
 		func(context.Context, []byte) (bitcoinoutbound.SendOutcome, string, error) {
 			return bitcoinoutbound.SendAccepted, "node-1", nil
 		}); err != nil {
 		t.Fatalf("broadcast the Bitcoin withdrawal: %v", err)
 	}
-
-	transactionID := observeBitcoinSpend(
-		t, db, node, blockchainID, assetID, treasury, sent.TxID)
-	if err := store.SettleNext(t.Context(), "bitcoin-settler"); err != nil {
-		t.Fatalf("settle the Bitcoin withdrawal: %v", err)
-	}
-	confirmationworker.AssertWithdrawalConfirmed(t, db, withdrawalID)
-
-	return bitcoinLane{
-		db: db, node: node, blockchainID: blockchainID,
-		withdrawalID: withdrawalID, transactionID: transactionID,
-	}
+	return sent
 }
 
 // A reservation is refused without exactly one healthy canonical checkpoint.

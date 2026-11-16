@@ -194,12 +194,18 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 }
 
 // recovery-accept's Bitcoin reading; a failure or a pending spender only keeps the recovery open, named, never the lane.
+// A treasury too large for its share of the cycle is read on across cycles.
 func (w *Worker) readRecoveryMempool(ctx context.Context) {
 	reader, ok := w.node.(MempoolReader)
 	if !ok {
 		return
 	}
-	reading, cancel := context.WithTimeout(ctx, mempoolReadingBudget)
+	// Its share of the cycle, and never more than half of what is left of it.
+	budget := mempoolReadingBudget
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/2)
+	}
+	reading, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	if w.mempoolFrom == nil {
 		w.mempoolFrom = map[uuid.UUID]*MempoolPosition{}
@@ -211,9 +217,9 @@ func (w *Worker) readRecoveryMempool(ctx context.Context) {
 		spender, err := w.store.ReadRecoveryMempool(reading, network, reader, w.mempoolFrom[network])
 		switch {
 		case err != nil && reading.Err() != nil && ctx.Err() == nil:
-			applog.L().Warn("the Bitcoin node's mempool reading for the open recovery used its share of the cycle; "+
-				"the next cycle resumes it where it stopped", "blockchain_id", network, "budget", mempoolReadingBudget,
-				"coins_read", w.mempoolFrom[network].read, "error", err)
+			applog.L().Info("the Bitcoin node's mempool reading for the open recovery used its share of the cycle; "+
+				"the next cycle reads on from where it stopped", "blockchain_id", network, "budget", budget,
+				"coins_read", w.mempoolFrom[network].read)
 		case err != nil:
 			applog.L().Error("the Bitcoin node's mempool was not read for the open recovery; it waits and the next "+
 				"cycle reads it again", "blockchain_id", network, "error", err)

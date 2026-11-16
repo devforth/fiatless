@@ -169,6 +169,11 @@ func (w *chainSweepWorker) reserveNext(ctx context.Context, waiting []uuid.UUID)
 		return ErrInvalidSweepWorker
 	}
 	candidate, found, err := w.nextReservableItem(ctx, waiting)
+	if err == nil && !found {
+		held, readErr := reservationHeldByTheScanner(ctx, w.store.db, w.networkIDs, w.lane.Namespace())
+		nameScannerWait("sweep reservation waits for the scanner; the next tick reserves", w.lane.Namespace(), held,
+			readErr)
+	}
 	if err != nil || !found {
 		return err
 	}
@@ -235,6 +240,10 @@ func (w *chainSweepWorker) ProcessNext(ctx context.Context) error {
 	lease, err := w.executions.ClaimPreparation(
 		ctx, w.owner, w.leaseDuration, w.networkIDs,
 	)
+	if errors.Is(err, ErrNoPreparation) {
+		held, readErr := w.executions.preparationHeldByTheScanner(ctx, w.networkIDs)
+		nameScannerWait("sweep execution waits for the scanner; the next tick sends", w.lane.Namespace(), held, readErr)
+	}
 	if errors.Is(err, ErrNoPreparation) || errors.Is(err, ErrDependentTopUpDeferred) {
 		return nil
 	}

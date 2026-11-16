@@ -186,9 +186,21 @@ func testRuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.U
 			WithdrawalEnabled: true,
 			SweepEnabled:      true,
 			SweepAssetKeys:    strings.Split(asset.AssetKeys, ","),
+			// As the EVM composition sets it: its claim waits at the newest activated revision.
+			ClaimsAtNewestRevision: testEVMNetwork(t, db, asset.NetworkID),
 		})
 	}
 	return capabilities
+}
+
+func testEVMNetwork(t *testing.T, db *gorm.DB, networkID uuid.UUID) bool {
+	t.Helper()
+	var evm bool
+	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM chain_runtime_identities WHERE blockchain_id = ? AND namespace = ?)`,
+		networkID, "eip155").Scan(&evm).Error; err != nil {
+		t.Fatalf("read the network's namespace: %v", err)
+	}
+	return evm
 }
 
 func testPinnedAllowlistRevision(t *testing.T, db *gorm.DB, networkID uuid.UUID) int64 {

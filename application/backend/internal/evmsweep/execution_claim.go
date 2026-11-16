@@ -276,6 +276,59 @@ func preparationItemSpecific(err error) bool {
 	return !quarantine.Transient(err)
 }
 
+// The preparation claim's scanner gate, over its item and session, with db_time in scope.
+var preparationScannerReadySQL = `EXISTS (
+		       SELECT 1
+		         FROM chain_sync_checkpoints AS checkpoint
+		         JOIN chain_runtime_identities AS stream_runtime
+		           ON stream_runtime.blockchain_id = session.blockchain_id
+		         ` + familyStreamJoinSQL("stream_family", "stream_runtime") + `
+		        WHERE checkpoint.blockchain_id = session.blockchain_id
+		          AND checkpoint.stream = stream_family.checkpoint_stream
+		          AND checkpoint.allowlist_revision >= session.allowlist_revision
+		          AND ` + sqlfrag.HealthyCheckpoint + `
+		          -- Nor while a rewind leaves the item's evidence above the reference prepare reads (lockNativeObservationReference).
+		          AND NOT ` + observedAbove("item.id", `(
+		              SELECT CASE policy.mode
+		                         WHEN 'count' THEN checkpoint.next_position - policy.required_confirmation_count
+		                         WHEN 'safe_tag' THEN checkpoint.safe_position
+		                         WHEN 'finalized_tag' THEN checkpoint.finalized_position
+		                     END
+		                FROM confirmation_policy_heads AS head
+		                JOIN confirmation_policies AS policy
+		                  ON policy.id = head.policy_id AND policy.version = head.policy_version
+		                 AND policy.blockchain_id = head.blockchain_id
+		               WHERE head.blockchain_id = checkpoint.blockchain_id
+		                 AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now)`) + `
+		   )`
+
+// The networks where the scanner's gate holds back a reserved item of the claim's window: back-pressure to name.
+func (s *ExecutionStore) preparationHeldByTheScanner(ctx context.Context, networkIDs []uuid.UUID) ([]uuid.UUID, error) {
+	allowed, err := normalizeExecutionNetworks(networkIDs)
+	if err != nil || s == nil || s.db == nil {
+		return nil, errors.New("invalid EVM sweep preparation scanner read")
+	}
+	var held []uuid.UUID
+	if err := s.db.WithContext(ctx).Raw(`
+		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
+		SELECT network.id FROM unnest(?::uuid[]) AS network(id)
+		 WHERE EXISTS (
+		       SELECT 1
+		         FROM (SELECT item.* FROM evm_sweep_items AS item
+		                WHERE item.blockchain_id = network.id AND item.status = 'reserved'
+		                ORDER BY item.id LIMIT ?) AS item
+		         JOIN evm_sweep_sessions AS session ON session.id = item.session_id AND session.status = 'planned'
+		         JOIN evm_sweep_fee_reservations AS reservation
+		           ON reservation.evm_sweep_item_id = item.id AND reservation.status = 'active'
+		          AND reservation.plan_generation > 0
+		        CROSS JOIN db_time
+		        WHERE NOT `+preparationScannerReadySQL+`)
+		 ORDER BY network.id`, uuidArray(allowed), sweepReservationCandidateWindow).Scan(&held).Error; err != nil {
+		return nil, fmt.Errorf("read whether the scanner holds a sweep execution back: %w", err)
+	}
+	return held, nil
+}
+
 func findPreparationCandidate(
 	tx *gorm.DB,
 	networkIDs []uuid.UUID,
@@ -304,30 +357,7 @@ func findPreparationCandidate(
 		   AND `+quarantine.Filter("item.deposit_wallet_id", "item.chain_asset_id", quarantine.SweepItem)+`
 		   AND `+sqlfrag.NoRecoveryHold+`
 		   -- lockPlanningCheckpoint's gate: a network the claim would refuse never heads every network's queue.
-		   AND EXISTS (
-		       SELECT 1
-		         FROM chain_sync_checkpoints AS checkpoint
-		         JOIN chain_runtime_identities AS stream_runtime
-		           ON stream_runtime.blockchain_id = session.blockchain_id
-		         `+familyStreamJoinSQL("stream_family", "stream_runtime")+`
-		        WHERE checkpoint.blockchain_id = session.blockchain_id
-		          AND checkpoint.stream = stream_family.checkpoint_stream
-		          AND checkpoint.allowlist_revision >= session.allowlist_revision
-		          AND `+sqlfrag.HealthyCheckpoint+`
-		          -- Nor while a rewind leaves the item's evidence above the reference prepare reads (lockNativeObservationReference).
-		          AND NOT `+observedAbove("item.id", `(
-		              SELECT CASE policy.mode
-		                         WHEN 'count' THEN checkpoint.next_position - policy.required_confirmation_count
-		                         WHEN 'safe_tag' THEN checkpoint.safe_position
-		                         WHEN 'finalized_tag' THEN checkpoint.finalized_position
-		                     END
-		                FROM confirmation_policy_heads AS head
-		                JOIN confirmation_policies AS policy
-		                  ON policy.id = head.policy_id AND policy.version = head.policy_version
-		                 AND policy.blockchain_id = head.blockchain_id
-		               WHERE head.blockchain_id = checkpoint.blockchain_id
-		                 AND head.activated_at <= db_time.now AND policy.activated_at <= db_time.now)`)+`
-		   )
+		   AND `+preparationScannerReadySQL+`
 		   AND (
 		       NOT EXISTS (
 		           SELECT 1

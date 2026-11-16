@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/evmoutbound"
 	"fiatless/internal/models"
 	"fiatless/internal/quarantine"
@@ -214,15 +215,7 @@ func nextReservableSweepItem(
 		                AND refusal.chain_asset_id = item.chain_asset_id
 		         ))
 		         -- The observation's own gate, asked first: a wallet waits out the scanner's back-pressure uncharged.
-		         AND EXISTS (
-		             SELECT 1
-		               FROM chain_sync_checkpoints AS checkpoint
-		               `+familyStreamJoinSQL("stream_family", "runtime")+`
-		              WHERE checkpoint.blockchain_id = item.blockchain_id
-		                AND checkpoint.stream = stream_family.checkpoint_stream
-		                AND checkpoint.allowlist_revision >= session.allowlist_revision
-		                AND `+sqlfrag.HealthyCheckpoint+`
-		         )
+		         AND `+reservationScannerReadySQL+`
 		         AND NOT COALESCE(`+sqlfrag.SweepPlannedHold("item")+` > holdable.atomic, FALSE)) AS gate
 		       ORDER BY item.id
 		       LIMIT ?
@@ -244,6 +237,52 @@ func nextReservableSweepItem(
 		return sweepReservationCandidate{}, false, nil
 	}
 	return candidate, true, nil
+}
+
+// The reservation candidate's scanner gate, over its item, session and runtime.
+var reservationScannerReadySQL = `EXISTS (
+	SELECT 1
+	  FROM chain_sync_checkpoints AS checkpoint
+	  ` + familyStreamJoinSQL("stream_family", "runtime") + `
+	 WHERE checkpoint.blockchain_id = item.blockchain_id
+	   AND checkpoint.stream = stream_family.checkpoint_stream
+	   AND checkpoint.allowlist_revision >= session.allowlist_revision
+	   AND ` + sqlfrag.HealthyCheckpoint + `)`
+
+// The networks where the scanner's gate holds back a queued item of the candidate's window: back-pressure to name.
+func reservationHeldByTheScanner(
+	ctx context.Context, db *gorm.DB, blockchainIDs []uuid.UUID, namespace string,
+) ([]uuid.UUID, error) {
+	var held []uuid.UUID
+	if err := db.WithContext(ctx).Raw(`
+		SELECT network.id FROM unnest(?::uuid[]) AS network(id)
+		 WHERE EXISTS (
+		       SELECT 1
+		         FROM (SELECT item.* FROM evm_sweep_items AS item
+		                WHERE item.blockchain_id = network.id AND item.status = 'queued'
+		                  AND item.skip_reason_code IS NULL AND item.attempt_count < item.max_attempts
+		                ORDER BY item.id LIMIT ?) AS item
+		         JOIN evm_sweep_sessions AS session ON session.id = item.session_id AND session.status = 'planned'
+		         JOIN chain_runtime_identities AS runtime
+		           ON runtime.blockchain_id = item.blockchain_id AND runtime.namespace = ?
+		          AND runtime.activated_at <= clock_timestamp()
+		        WHERE NOT `+reservationScannerReadySQL+`)
+		 ORDER BY network.id`, uuidArray(blockchainIDs), sweepReservationCandidateWindow, namespace).
+		Scan(&held).Error; err != nil {
+		return nil, fmt.Errorf("read whether the scanner holds a sweep reservation back: %w", err)
+	}
+	return held, nil
+}
+
+// Names at INFO the networks a claim's scanner gate held back, so a wait never reads as an idle lane.
+func nameScannerWait(message, namespace string, held []uuid.UUID, err error) {
+	if err != nil {
+		applog.L().Warn("could not read whether the scanner holds the sweep back", "namespace", namespace, "error", err)
+		return
+	}
+	if len(held) > 0 {
+		applog.L().Info(message, "namespace", namespace, "network_ids", held)
+	}
 }
 
 // GORM expands an empty slice to (NULL), which matches nothing, so the list goes as a uuid[] literal.
@@ -369,6 +408,11 @@ func (w *SweepWorker) ReserveNext(ctx context.Context) error {
 		ctx, w.planning.db, w.networkIDs, EIP155Profile.Namespace, evmSweepStandards,
 		w.retryDelay, waiting,
 	)
+	if err == nil && !found {
+		held, readErr := reservationHeldByTheScanner(ctx, w.planning.db, w.networkIDs, EIP155Profile.Namespace)
+		nameScannerWait("sweep reservation waits for the scanner; the next tick reserves", EIP155Profile.Namespace,
+			held, readErr)
+	}
 	if err != nil || !found {
 		return err
 	}

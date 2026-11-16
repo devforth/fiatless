@@ -821,6 +821,8 @@ func (c *evmChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabili
 				WithdrawalEnabled: c.withdrawalWorker != nil,
 				SweepEnabled:      c.sweepWorker != nil && sweeping,
 				SweepAssetKeys:    c.sweepAssetKeys[networkID],
+				// The EVM claim pins its checkpoint at the newest activated revision.
+				ClaimsAtNewestRevision: true,
 			})
 		}
 	}

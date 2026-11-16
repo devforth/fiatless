@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/quarantine"
 	"fiatless/internal/sqlfrag"
 
@@ -55,6 +56,56 @@ func ExecutionArgs(lease Lease) []any {
 		lease.Owner, lease.FencingToken}
 }
 
+// A queued payout due for a claim on the lane's networks; binds the lane's namespace, then the networks.
+const claimDue = `withdrawals AS candidate
+	  JOIN chain_runtime_identities AS runtime
+	    ON runtime.blockchain_id = candidate.blockchain_id
+	   AND runtime.namespace = ?
+	   AND runtime.activated_at <= clock_timestamp()
+	 WHERE candidate.blockchain_id IN ?
+	   AND candidate.status = 'queued'
+	   AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= clock_timestamp())
+	   AND candidate.attempt_count < candidate.max_attempts`
+
+// The claim's scanner gate (see Claim).
+const claimScannerReady = `EXISTS (
+	SELECT 1 FROM chain_sync_checkpoints AS checkpoint
+	 WHERE checkpoint.blockchain_id = candidate.blockchain_id
+	   AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+	   AND checkpoint.allowlist_revision >= candidate.allowlist_revision
+	   AND ` + sqlfrag.HealthyCheckpoint + `)`
+
+// A due payout the claim's scanner or recovery gate holds back is back-pressure, not an idle lane: named at INFO.
+func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID) {
+	ctx, cancel := RecordContext(ctx)
+	defer cancel()
+	var held []struct {
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+		Scanner      bool      `gorm:"column:scanner"`
+		Recovery     bool      `gorm:"column:recovery"`
+	}
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT candidate.blockchain_id, bool_or(NOT `+claimScannerReady+`) AS scanner,
+		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery
+		  FROM `+claimDue+`
+		 GROUP BY candidate.blockchain_id
+		 ORDER BY candidate.blockchain_id`, s.lane.Namespace, networkIDs).Scan(&held).Error; err != nil {
+		applog.L().Warn("could not read what holds a payout back", "lane", s.lane.Name, "error", err)
+		return
+	}
+	for _, network := range held {
+		if network.Scanner {
+			applog.L().Info("a payout waits for the scanner; the next tick claims it once the scanner is caught up "+
+				"(/readyz names the scanner)", "lane", s.lane.Name, "network_id", network.BlockchainID)
+		}
+		if network.Recovery {
+			applog.L().Info("a payout waits for the open recovery; recovery-status names what it waits for and "+
+				"recovery-accept ends it (docs/runbooks/backup-restore-and-pitr.md)",
+				"lane", s.lane.Name, "network_id", network.BlockchainID)
+		}
+	}
+}
+
 type ClaimOptions struct {
 	Before func(tx *gorm.DB) error
 	// Raw SQL ANDed into the candidate subquery; never input.
@@ -88,16 +139,7 @@ func (s *Store) Claim(
 		// Locked before it is written, so a claim the database refuses still names its payout.
 		if err := tx.Raw(`
 			SELECT candidate.id, candidate.blockchain_id
-			  FROM withdrawals AS candidate
-			  JOIN chain_runtime_identities AS runtime
-			    ON runtime.blockchain_id = candidate.blockchain_id
-			   AND runtime.namespace = ?
-			   AND runtime.activated_at <= clock_timestamp()
-			 WHERE candidate.blockchain_id IN ?
-			   AND candidate.status = 'queued'
-			   AND (candidate.next_attempt_at IS NULL OR
-			        candidate.next_attempt_at <= clock_timestamp())
-			   AND candidate.attempt_count < candidate.max_attempts
+			  FROM `+claimDue+`
 			   -- DO NOT SPEND AN ATTEMPT ON A PRECONDITION. A claim
 			   -- increments attempt_count, and
 			   -- enforce_healthy_canonical_checkpoint_for_reservation
@@ -122,14 +164,7 @@ func (s *Store) Claim(
 			   -- above already requires. Every candidate this query can
 			   -- reach is therefore canonical, so this excludes nothing
 			   -- the trigger would have admitted.
-			   AND EXISTS (
-			       SELECT 1
-			         FROM chain_sync_checkpoints AS checkpoint
-			        WHERE checkpoint.blockchain_id = candidate.blockchain_id
-			          AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-			          AND checkpoint.allowlist_revision >= candidate.allowlist_revision
-			          AND `+sqlfrag.HealthyCheckpoint+`
-			   )
+			   AND `+claimScannerReady+`
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
 			   AND `+sqlfrag.NoRecoveryHold+`
 			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
@@ -189,6 +224,9 @@ func (s *Store) Claim(
 		}
 		return quarantine.Clear(tx, quarantine.Payout, nil, lease.WithdrawalID)
 	})
+	if errors.Is(err, ErrNoWork) && head.ID == uuid.Nil {
+		s.nameHeldPayouts(ctx, networkIDs)
+	}
 	// A claim that rolled back spent nothing and leaves the same payout first in line, so it is counted apart.
 	if err != nil && head.ID != uuid.Nil && !quarantine.Transient(err) && !errors.Is(err, ErrStateConflict) {
 		if failErr := quarantine.Fail(s.db.WithContext(ctx), quarantine.Item{

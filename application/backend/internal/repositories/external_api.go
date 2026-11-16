@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -55,6 +56,8 @@ type SQLExternalAPIStore struct {
 	enabledNetworkIDs         []uuid.UUID
 	depositWalletAddressTypes map[uuid.UUID]string
 	runtimeAssetCapabilities  map[runtimeAssetCapabilityKey]RuntimeAssetCapability
+	// The networks of a capability that ClaimsAtNewestRevision, as a text[] literal.
+	newestRevisionClaims string
 }
 
 // Process-local: persisted chain_asset_states cannot advertise a workflow this process did not compose.
@@ -70,6 +73,9 @@ type RuntimeAssetCapability struct {
 	SweepEnabled      bool
 	// Required when SweepEnabled: the revision does not fence sweeping; a policy loads only at lane start.
 	SweepAssetKeys []string
+	// The network's payout claim waits for its scanner at the newest activated allowlist revision (EVM's); the shared
+	// claim waits only for the payout's own.
+	ClaimsAtNewestRevision bool
 }
 
 func (c RuntimeAssetCapability) currentRevision() int64 {
@@ -127,7 +133,11 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 		capabilities[networkID] = addressType
 	}
 	assetCapabilities := make(map[runtimeAssetCapabilityKey]RuntimeAssetCapability, len(runtimeAssetCapabilities))
+	var newestRevisionClaims []string
 	for _, capability := range runtimeAssetCapabilities {
+		if capability.ClaimsAtNewestRevision && !slices.Contains(newestRevisionClaims, capability.NetworkID.String()) {
+			newestRevisionClaims = append(newestRevisionClaims, capability.NetworkID.String())
+		}
 		if capability.NetworkID == uuid.Nil || !capability.Standard.Valid() ||
 			capability.Standard == models.AssetStandardLegacyContract {
 			return nil, errors.New("runtime asset capability is invalid")
@@ -149,7 +159,7 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositW
 	}
 	return &SQLExternalAPIStore{
 		db: db, enabledNetworkIDs: enabled, depositWalletAddressTypes: capabilities,
-		runtimeAssetCapabilities: assetCapabilities,
+		runtimeAssetCapabilities: assetCapabilities, newestRevisionClaims: sqlfrag.TextArray(newestRevisionClaims),
 	}, nil
 }
 
@@ -1106,10 +1116,11 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'reorg_in_progress'
 	-- An operator recovering the database after a restore: no network sends until recovery-accept.
 	WHEN (SELECT public.recovery_hold_open()) THEN 'network_unavailable'
-	-- The balance's scanner rule, at the newest activated revision as the EVM claim asks, and no step this long:
-	-- nothing scans the network, such as one left out at startup.
+	-- The scanner rule at the revision its claim waits for (the newest activated where its capability says so, binds a
+	-- text[]), and no step this long: nothing scans the network, such as one left out at startup.
 	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, GREATEST(withdrawal.allowlist_revision,
-	       ` + sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "CURRENT_TIMESTAMP") + `)) IS NOT TRUE
+	       CASE WHEN withdrawal.blockchain_id::text = ANY(?::text[]) THEN
+	       ` + sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id", "CURRENT_TIMESTAMP") + ` END)) IS NOT TRUE
 	  OR NOT EXISTS (
 	    SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 	     WHERE checkpoint.blockchain_id = withdrawal.blockchain_id
@@ -1192,7 +1203,7 @@ func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (
 			withdrawal.completed_at,
 			withdrawal.created_at,
 			withdrawal.updated_at
-		`).Where("withdrawal.id = ?", id).
+		`, s.newestRevisionClaims).Where("withdrawal.id = ?", id).
 		Limit(1).Scan(&record)
 	if result.Error != nil {
 		return nil, fmt.Errorf("get withdrawal: %w", result.Error)

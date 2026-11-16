@@ -589,6 +589,7 @@ func TestAnEarlierVersionsConfirmationDoesNotSpinTheLatePayoutClaim(t *testing.T
 				if err != nil {
 					t.Fatal(err)
 				}
+				processor.AnnounceEveryPayout()
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				result, err := confirmationworker.Drain(ctx, processor, f.asset.BlockchainID, confirmationTestStream, 128)
@@ -760,6 +761,7 @@ func (f *drainFixture) confirmAll(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		processor.AnnounceEveryPayout()
 		for range 256 {
 			err := processor.ProcessNext(context.Background(), f.asset.BlockchainID, confirmationTestStream)
 			if errors.Is(err, confirmationworker.ErrNoTransaction) {

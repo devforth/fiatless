@@ -304,7 +304,12 @@ holds again: the lane's own check of its evidence against the reference block
 refused (a rewind inside the count, or a balance that moved while it was read),
 or the stream caught up as it was read. Neither the wait nor giving up fails
 the lane, so a stream that stays behind shows here and in
-**ScannerStreamStalled**, not in **LaneFailingEveryCycle**.
+**ScannerStreamStalled**, not in **LaneFailingEveryCycle**. On Tron, Solana,
+XRPL and Bitcoin a payout the stream holds back is logged at `INFO` each tick
+as `a payout waits for the scanner` with its `lane` and `network_id`; a sweep
+reservation it holds back, on any family, as `sweep reservation waits for the
+scanner`, and a Tron, Solana or XRPL sweep leg as `sweep execution waits for
+the scanner`, each with its `network_ids`.
 
 ```sql
 SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blocks,

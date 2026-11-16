@@ -38,7 +38,7 @@ func TestAPayoutWaitsAsNetworkUnavailableWhileItsNetworksRevisionIsUnadopted(t *
 	}
 	reads := func(t *testing.T, wantReport, wantReason string, spendable bool) {
 		t.Helper()
-		record, err := newExternalStore(t, f.db).GetWithdrawal(t.Context(), payout.ID)
+		record, err := newExternalStore(t, f.db, f.asset.BlockchainID).GetWithdrawal(t.Context(), payout.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

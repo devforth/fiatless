@@ -321,11 +321,12 @@ did not know and the command for each step. Every door below records an
    RPC user has an `rpcwhitelist`, that method in it; until the node answers,
    the api logs `the Bitcoin node's mempool was not read for the open
    recovery` with the node's error at every cycle and the recovery waits. The
-   reading takes at most a quarter of the lane's 2-minute cycle and the next
-   cycle resumes it where it stopped (an api restart reads from the first coin
-   again), so a slow node or a treasury of dust delays it without failing the
-   cycle; meanwhile the api logs `the Bitcoin node's mempool reading for the
-   open recovery used its share of the cycle`. A
+   reading takes at most a quarter of the lane's 2-minute cycle, and never more
+   than half of what is left of it, and the next cycle resumes it where it
+   stopped (an api restart reads from the first coin again), so a slow node or
+   a treasury of dust delays it without failing the cycle; meanwhile the api
+   logs `the Bitcoin node's mempool reading for the open recovery used its
+   share of the cycle` at INFO, with the coins read so far. A
    payout the old database sent still waiting there would otherwise land
    beside the same payout paid again over other coins. Such a transaction
    keeps the recovery open until it confirms; the api logs its txid at every

@@ -35,7 +35,6 @@ var (
 		"internal/assets/identity.go":                   9,
 		"internal/confirmationworker/outbound_link.go":  1,
 		"internal/confirmationworker/outbound_reorg.go": 1,
-		"internal/confirmationworker/processor.go":      4,
 		"internal/confirmationworker/treasury.go":       3,
 		"internal/confirmationworker/unrequested.go":    1,
 		"internal/constants/chains.go":                  6,

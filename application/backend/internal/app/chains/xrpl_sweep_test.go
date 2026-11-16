@@ -319,6 +319,10 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 		if capability.Standard == models.AssetStandardNative {
 			advertised = capability.SweepEnabled
 		}
+		if capability.ClaimsAtNewestRevision {
+			t.Fatalf("the XRPL %s capability says its claim waits at the newest revision; the shared claim does not",
+				capability.Standard)
+		}
 	}
 	if !advertised {
 		t.Fatal("a provisioned consolidation lane advertises no sweep capability")

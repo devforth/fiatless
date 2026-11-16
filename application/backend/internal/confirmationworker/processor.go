@@ -83,10 +83,17 @@ type Processor struct {
 	cursors   map[uuid.UUID]claimCursor
 	// Where each network's walk of the late work queue stopped.
 	lateAfter map[uuid.UUID]lateWorkPosition
+	// See AnnounceEveryPayout.
+	everyPayout bool
 }
 
 // Zero leaves a Bitcoin custody reading to the confirmation policy's count alone.
 func (p *Processor) FollowReorgsTo(depth uint64) { p.reorgDepth = depth }
+
+// For a runtime whose payout lane links a payout as its transaction confirms (EVM): each payout's transaction is
+// announced, late when held. Otherwise a lane links its payout as it settles (the shared outbound lane), and only a
+// transaction a payout shares with the install's own customers is announced.
+func (p *Processor) AnnounceEveryPayout() { p.everyPayout = true }
 
 func NewProcessor(db *gorm.DB, workerID string) (*Processor, error) {
 	workerID = strings.TrimSpace(workerID)
@@ -206,7 +213,7 @@ func (p *Processor) processNext(ctx context.Context, blockchainID uuid.UUID, che
 	}
 	// Before the queue, which may use up the run: it reads only the payouts' own intents.
 	err = p.transaction(write, func(tx *gorm.DB) error {
-		transaction, err := claimTransaction(tx.WithContext(ctx), skip, latePayoutClaim(blockchainID))
+		transaction, err := claimTransaction(tx.WithContext(ctx), skip, p.latePayoutClaim(blockchainID))
 		if err != nil {
 			return err
 		}
@@ -259,8 +266,22 @@ func CustodyTask(name string, processor *Processor, blockchainID uuid.UUID) task
 	}
 }
 
+// A payout linked as it settles: its transaction once a deposit made it the install's own, once announced already (a
+// revert), or when it paid one of the install's customer addresses, which its transfer may have missed.
+const settledPayoutAnnounced = `role.role <> 'withdrawal' OR EXISTS (
+	SELECT 1 FROM outbox_events AS told
+	 WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = landed.id::text) OR EXISTS (
+	SELECT 1 FROM withdrawals AS paid
+	  JOIN deposit_wallets AS customer
+	    ON customer.blockchain_id = paid.blockchain_id AND customer.address = paid.destination_address
+	 WHERE paid.id = intent.withdrawal_id)`
+
 // Announces once a payout's transaction the confirming step held or could not see; it reads the announcement's own key.
-func latePayoutClaim(blockchainID uuid.UUID) claim {
+func (p *Processor) latePayoutClaim(blockchainID uuid.UUID) claim {
+	announced := settledPayoutAnnounced
+	if p.everyPayout {
+		announced = "TRUE"
+	}
 	return claim{
 		sql: fmt.Sprintf(claimSelect, `
 			state = 'confirmed' AND id IN (
@@ -269,16 +290,7 @@ func latePayoutClaim(blockchainID uuid.UUID) claim {
 				  JOIN chain_transactions AS landed
 				    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
 				  JOIN project_chain_transaction_roles AS role ON role.chain_transaction_id = landed.id
-				 WHERE intent.blockchain_id = ?
-				   -- On Tron a transaction a deposit made the install's own, one it announced already (a revert), or a
-				   -- payout to one of its customer addresses, which its transfer may have missed.
-				   AND (intent.protocol = 'evm' OR (intent.protocol = 'tron' AND (role.role <> 'withdrawal' OR EXISTS (
-				        SELECT 1 FROM outbox_events AS told
-				         WHERE told.aggregate_type = 'chain_transaction' AND told.aggregate_id = landed.id::text) OR EXISTS (
-				        SELECT 1 FROM withdrawals AS paid
-				          JOIN deposit_wallets AS customer
-				            ON customer.blockchain_id = paid.blockchain_id AND customer.address = paid.destination_address
-				         WHERE paid.id = intent.withdrawal_id))))
+				 WHERE intent.blockchain_id = ? AND (`+announced+`)
 			) AND NOT EXISTS (
 				SELECT 1 FROM outbox_events AS announced
 				 WHERE announced.deduplication_key = 'chain-transaction:' || chain_transactions.id::text ||
@@ -295,7 +307,6 @@ const payoutHold = `EXISTS (
 	  JOIN withdrawals AS withdrawal
 	    ON withdrawal.id = intent.withdrawal_id AND withdrawal.blockchain_id = intent.blockchain_id
 	 WHERE intent.blockchain_id = %[1]s.blockchain_id AND intent.tx_hash = %[1]s.tx_hash
-	   AND intent.protocol IN ('evm', 'tron')
 	   AND (withdrawal.status IN ('queued', 'signing', 'broadcast') OR (withdrawal.status = 'confirming' AND
 	        public.withdrawal_transfer_movement(withdrawal.id, %[1]s.id) IN ('short', 'unclear'))))`
 
