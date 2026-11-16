@@ -47,6 +47,8 @@ type Worker struct {
 	inputVBytes int64
 	// A change output back to the treasury, and the least change that is not dust.
 	changeVBytes, changeDust int64
+	// Per network, where the recovery's mempool reading resumes; only ProcessNext's loop touches it.
+	mempoolFrom map[uuid.UUID]*MempoolPosition
 }
 
 var ErrInvalidWorker = errors.New("invalid Bitcoin outbound worker")
@@ -197,9 +199,21 @@ func (w *Worker) readRecoveryMempool(ctx context.Context) {
 	if !ok {
 		return
 	}
+	reading, cancel := context.WithTimeout(ctx, mempoolReadingBudget)
+	defer cancel()
+	if w.mempoolFrom == nil {
+		w.mempoolFrom = map[uuid.UUID]*MempoolPosition{}
+	}
 	for _, network := range w.config.NetworkIDs {
-		spender, err := w.store.ReadRecoveryMempool(ctx, network, reader)
+		if w.mempoolFrom[network] == nil {
+			w.mempoolFrom[network] = &MempoolPosition{}
+		}
+		spender, err := w.store.ReadRecoveryMempool(reading, network, reader, w.mempoolFrom[network])
 		switch {
+		case err != nil && reading.Err() != nil && ctx.Err() == nil:
+			applog.L().Warn("the Bitcoin node's mempool reading for the open recovery used its share of the cycle; "+
+				"the next cycle resumes it where it stopped", "blockchain_id", network, "budget", mempoolReadingBudget,
+				"coins_read", w.mempoolFrom[network].read, "error", err)
 		case err != nil:
 			applog.L().Error("the Bitcoin node's mempool was not read for the open recovery; it waits and the next "+
 				"cycle reads it again", "blockchain_id", network, "error", err)

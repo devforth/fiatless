@@ -246,14 +246,41 @@ did not know and the command for each step. Every door below records an
    - **Anything else**: a payout requested after the point, a top-up, a send
      by hand. `recovery-record-outflow -chain <uuid> -tx <hash>` records it as
      a treasury incident. When it pays a restored payout exactly and you
-     checked that it paid another, add `-pays-no-restored-payout`. It
+     checked that it paid another, add `-pays-no-restored-payout`. It asks
+     for that flag too when the transfer pays exactly a payout that failed
+     after the point the recovery reaches back to, and status names that
+     payout's failure and when it failed: if the transfer did pay it, the
+     merchant was told it failed and has its amount back, so it was paid
+     twice. Keep the recovery open and call an engineer. It
      refuses `treasury_wallet_not_recorded`, recording nothing, while no
      `wallets` row at index 0 holds the network's treasury address: start
      the api with that network configured, which records it, then repeat.
+
+   Status also lists, as information, each confirmed transaction that spent
+   from a deposit address and that no sweep here names: a sweep or
+   consolidation the old instance sent after the point. Nothing decides it:
+   the deposit addresses' side posts once its network confirms it, and the
+   treasury's credit posts through the treasury branch once the recovery is
+   accepted, where the network's treasury is counted. Where it is not, the
+   books stay short by that credit: count the treasury with **Count** on
+   Home.
 2. **The payouts not yet sent here.** Status lists the restored payouts the
    lanes pay once the recovery is accepted. Check each against the old
    instance or the merchant; `fail-payout` fails one that must not go out (an
-   hour after its request). No lane fails one as unsent while the recovery is
+   hour after its request), but only once the recovery shows the old database
+   did not pay it. Fail a restored payout only after every scanner has caught
+   up and step 1 lists no transfer, and never one that step 1 offers to
+   match. The door enforces it for the payout's network: it refuses
+   `transfer_pays_this_payout`, naming `recovery-match-payout -withdrawal
+   <uuid> -tx <hash>`, for a payout a listed transfer pays exactly, and
+   `recovery_not_settled` while that network's scanner has not read the
+   recovery's first 5 minutes or does not run, while a transfer listed there
+   is undecided, on an EVM or Bitcoin network until its payout lane has read
+   that no send of the old database is still pending (step 4), or while the
+   database changed and no recovery is open yet (an api start or
+   `recovery-begin` opens one). A Bitcoin version a node dropped can still be
+   mined from another's: check such a payout against the old instance too.
+   No lane fails one as unsent while the recovery is
    open, so one whose last attempt was paid after the point is still matched;
    the database refuses such a failure too (`withdrawal <id> keeps its last
    attempt while a point-in-time recovery is open`). One marked `every attempt
@@ -293,20 +320,29 @@ did not know and the command for each step. Every door below records an
    `gettxspendingprevout`, which needs Bitcoin Core 24 or later and, where the
    RPC user has an `rpcwhitelist`, that method in it; until the node answers,
    the api logs `the Bitcoin node's mempool was not read for the open
-   recovery` with the node's error at every cycle and the recovery waits. A
+   recovery` with the node's error at every cycle and the recovery waits. The
+   reading takes at most a quarter of the lane's 2-minute cycle and the next
+   cycle resumes it where it stopped (an api restart reads from the first coin
+   again), so a slow node or a treasury of dust delays it without failing the
+   cycle; meanwhile the api logs `the Bitcoin node's mempool reading for the
+   open recovery used its share of the cycle`. A
    payout the old database sent still waiting there would otherwise land
    beside the same payout paid again over other coins. Such a transaction
    keeps the recovery open until it confirms; the api logs its txid at every
    cycle (`a transaction the restored database did not sign spends a treasury
    coin in the Bitcoin node's mempool`), and once it confirms, decide it in
-   step 1.
+   step 1. One the old database signed below the fee the network now clears
+   can wait two weeks, until the nodes drop it (Bitcoin Core's
+   `-mempoolexpiry`, 336 hours), and every network's payouts, sweeps and new
+   addresses wait with the recovery: the restored database holds no bytes to
+   bump it.
    The node sees only its own mempool: a version it dropped (a full mempool
    evicts the cheapest, and any leaves after two weeks) can still be mined
    from another node's, so check each restored Bitcoin payout against the old
-   instance in step 2 as well. With `BITCOIN_OUTBOUND_ENABLED` off nothing
-   reads it: turn it on (it claims no payout while the recovery is open), or,
-   only for a payout the old instance shows it never signed, fail it in
-   step 2. A Tron sweep's gas top-up stays valid for 30 minutes, so
+   instance in step 2 as well. With `BITCOIN_OUTBOUND_ENABLED` (or, on EVM,
+   `EVM_OUTBOUND_ENABLED`) off nothing reads it, and `fail-payout` waits for
+   that reading too: turn it on (it claims no payout while the recovery is
+   open). A Tron sweep's gas top-up stays valid for 30 minutes, so
    one the old database signed can still land after an early accept: a
    counted treasury posts it as an outside outflow and raises an incident. A
    scanner that cannot catch up keeps the recovery open: fix its node.

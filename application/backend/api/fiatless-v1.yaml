@@ -1263,7 +1263,15 @@ paths:
         an hour ago (`payout_still_in_its_lane`), and nothing it signed can
         still land (`signed_send_may_land`): a Tron, Solana or XRPL transaction
         it signed must be proven absent on the chain, past its expiry, and one
-        that signed a Bitcoin or EVM transaction is never failed here.
+        that signed a Bitcoin or EVM transaction is never failed here. While a
+        point-in-time recovery is open it is also refused until the recovery
+        shows the old database did not pay the payout: `recovery_not_settled`
+        while the payout's network has not been read past the recovery's first
+        minutes or holds an undecided transfer, on an EVM or Bitcoin network
+        until its payout lane has read that no send of the old database is
+        still pending, or while the database changed and no recovery is open
+        yet, and `transfer_pays_this_payout` when such a transfer pays it
+        exactly, which `recovery-match-payout` settles instead.
 
         Send a `reason` and the id of the audit event the console recorded for
         the person, a few minutes ago at most, for this payout and reason.
@@ -3816,7 +3824,8 @@ components:
           properties:
             code:
               type: string
-              enum: [payout_not_queued, payout_still_in_its_lane, signed_send_may_land]
+              enum: [payout_not_queued, payout_still_in_its_lane, signed_send_may_land, recovery_not_settled,
+                     transfer_pays_this_payout]
             message:
               type: string
               minLength: 1

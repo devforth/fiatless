@@ -1175,7 +1175,11 @@ Withdrawals are accepted but not claimed. Customer-visible.
    requested less than an hour ago (`payout_still_in_its_lane`), and one that
    signed a transaction that can still land (`signed_send_may_land`): a Tron, Solana or
    XRPL one until the chain is past its expiry, and a Bitcoin or EVM one always,
-   since those stay with the payout's own case.
+   since those stay with the payout's own case. While a point-in-time recovery
+   is open it also refuses until the recovery shows the old database did not
+   pay the payout (`recovery_not_settled`, and `transfer_pays_this_payout` with
+   the `recovery-match-payout` command for one it did): see [Recovering after a
+   restore](backup-restore-and-pitr.md#recovering-after-a-restore), step 2.
 11. On EVM, does `last_error` say `treasury_nonce_drift`? The node reports a
     treasury nonce pending that the gateway never allocated, and the network's
     payouts wait for it, unclaimed and spending nothing: see

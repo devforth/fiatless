@@ -389,6 +389,129 @@ func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing
 	}
 }
 
+// The old instance claimed a consolidation's last attempt before the point, then signed, sent and settled it after.
+// The restored database knows no version of it: recovery-status names it as information, and once the recovery is
+// accepted the treasury branch posts its credit where the treasury is counted; elsewhere the gap is that credit, settled,
+// for a Count.
+func TestRecoveryStatusNamesAConsolidationTheOldInstanceSentAfterThePoint(t *testing.T) {
+	for _, counted := range []bool{false, true} {
+		t.Run(map[bool]string{false: "treasury not counted", true: "treasury counted"}[counted], func(t *testing.T) {
+			f := newOutboundFixture(t)
+			ctx, settings := context.Background(), f.sweepSettings()
+			if counted {
+				f.openTreasuryBranch(t)
+			}
+			f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+			f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+			worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+			if err := worker.OpenSweep(ctx, f.sweepNetwork(), settings); err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			mustExec(t, f.db, `UPDATE bitcoin_sweep_runs SET max_attempts = 1 WHERE blockchain_id = ?`, f.blockchainID)
+			run, err := f.store.ClaimSweep(ctx, "sweep-worker", []uuid.UUID{f.blockchainID}, 5*time.Minute)
+			if err != nil {
+				t.Fatalf("claim: %v", err)
+			}
+			var point time.Time
+			if err := f.db.Raw(`SELECT clock_timestamp()`).Row().Scan(&point); err != nil {
+				t.Fatal(err)
+			}
+			restore := testutil.Dump(t, f.db)
+			spendsAtPoint := f.spends
+
+			prepared, err := f.store.PrepareSweep(ctx, *run, f.sweepSigner(t), 10, SweepPolicy{
+				MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: 10 * time.Minute, ProviderID: "bitcoin-core"})
+			if err != nil {
+				t.Fatalf("sign: %v", err)
+			}
+			if err := worker.sendSweep(ctx, prepared); err != nil {
+				t.Fatalf("send: %v", err)
+			}
+			coins := f.reservedCoins(t)
+			f.landVersion(t, prepared.TxID, coins, prepared.TreasurySat)
+			old := f.runtimePool(t)
+			f.drainAsRuntime(t, old)
+			if err := worker.LinkSweeps(ctx, settings); err != nil {
+				t.Fatalf("link: %v", err)
+			}
+			f.drainAsRuntime(t, old)
+			if err := worker.SettleSweeps(ctx, settings); err != nil {
+				t.Fatalf("settle: %v", err)
+			}
+			f.drainAsRuntime(t, old)
+
+			restored := f.on(t, restore(t))
+			restored.spends = spendsAtPoint
+			if err := restored.runtime(t, func(runtime *gorm.DB) error {
+				_, err := ops.BeginRecovery(ctx, runtime, ops.BeginRecoveryRequest{
+					RecoveryPoint: point, Operator: "bob", Reason: "restored from the dump taken at the claim"})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			restored.timePasses(t, run.ID)
+			rworker := restored.sweepWorkerOn(t, restored.store, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+			if err := rworker.OpenSweep(ctx, restored.sweepNetwork(), settings); err != nil {
+				t.Fatalf("open during the recovery: %v", err)
+			}
+			// The restored scanner reads the old instance's consolidation.
+			restored.landVersion(t, prepared.TxID, coins, prepared.TreasurySat)
+			runtime := restored.runtimePool(t)
+			restored.drainAsRuntime(t, runtime)
+			var status strings.Builder
+			if err := restored.runtime(t, func(runtime *gorm.DB) error {
+				return ops.PrintRecoveryStatus(ctx, runtime, &status)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			listed := status.String()
+			start := strings.Index(listed, "Deposit addresses spent by a transaction no sweep here names")
+			end := strings.Index(listed, "Payouts not yet sent")
+			if start < 0 || end < start || !strings.Contains(listed[start:end], prepared.TxID) {
+				t.Fatalf("recovery-status does not name the old instance's consolidation:\n%s", listed)
+			}
+
+			if err := restored.runtime(t, func(runtime *gorm.DB) error {
+				_, err := ops.SetRecoveryIndexFloor(ctx, runtime, ops.SetRecoveryIndexFloorRequest{
+					BlockchainID: f.blockchainID, Index: 2, Operator: "alice", Reason: "two addresses handed out"})
+				return err
+			}); err != nil {
+				t.Fatalf("floor: %v", err)
+			}
+			restored.pastTheRecoveryWindow(t)
+			if err := restored.worker(t, &mempoolNode{stubNode: stubNode{outcome: SendAccepted}},
+				&stubFees{rate: 10}).ProcessNext(ctx); err != nil {
+				t.Fatalf("the payout lane's reading: %v", err)
+			}
+			if err := restored.accept(t); err != nil {
+				t.Fatalf("accept: %v", err)
+			}
+			restored.drainAsRuntime(t, runtime)
+			// Where its intent and link are known, as in the old database, it is not listed.
+			testutil.OpenRecoveryHold(t, f.db)
+			var own strings.Builder
+			if err := ops.PrintRecoveryStatus(ctx, f.db, &own); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(own.String(), prepared.TxID) {
+				t.Fatalf("recovery-status lists a consolidation its database signed:\n%s", own.String())
+			}
+			if counted {
+				if got, want := restored.ledgerBalance(t), f.ledgerBalance(t); got != want {
+					t.Fatalf("the counted treasury's ledger holds %s, the old database %s", got, want)
+				}
+				return
+			}
+			short := restored.scalar(t, `SELECT trim_scale(?::numeric - ?::numeric - ?::numeric / 100000000)::text`,
+				f.ledgerBalance(t), restored.ledgerBalance(t), prepared.TreasurySat)
+			if short != "0" || restored.custodyAt(t, 99) != "" {
+				t.Fatalf("the ledger is short by the credit and %s more, custody reads %q: want the credit alone, "+
+					"settled for a Count", short, restored.custodyAt(t, 99))
+			}
+		})
+	}
+}
+
 // Treasury coins, the smallest of which a page reads last.
 func (f *outboundFixture) treasuryCoins(t *testing.T, count int) {
 	t.Helper()
@@ -425,7 +548,7 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 			if err != nil {
 				return err
 			}
-			spender, err = store.ReadRecoveryMempool(ctx, f.blockchainID, node)
+			spender, err = store.ReadRecoveryMempool(ctx, f.blockchainID, node, nil)
 			return err
 		}); err != nil {
 			t.Fatalf("read the mempool: %v", err)
@@ -438,10 +561,12 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 			"readings", spender, node.asked, readings())
 	}
 	f.pastTheRecoveryWindow(t)
-	available := f.scalar(t, `SELECT count(*)::text FROM bitcoin_utxos WHERE status = 'available'`)
-	if spender := read(); spender != stranger || strconv.Itoa(node.asked) != available || readings() != "0" {
-		t.Fatalf("with a stranger's transaction spending the smallest coin: spender %q after %d of %s available "+
-			"coins, %s readings", spender, node.asked, available, readings())
+	// Reserved coins first, then available ones down to the smallest.
+	held := f.scalar(t, `SELECT count(*)::text FROM bitcoin_utxos WHERE address = ?
+		AND status IN ('available', 'reserved')`, f.treasury)
+	if spender := read(); spender != stranger || strconv.Itoa(node.asked) != held || readings() != "0" {
+		t.Fatalf("with a stranger's transaction spending the smallest coin: spender %q after %d of %s held coins, "+
+			"%s readings", spender, node.asked, held, readings())
 	}
 	delete(node.spenders, smallest)
 	node.asked = 0
@@ -478,7 +603,7 @@ func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testi
 		mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
 		node := &mempoolNode{}
 		started := time.Now()
-		if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, node); err != nil || spender != "" {
+		if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, node, nil); err != nil || spender != "" {
 			t.Fatalf("%s: %q, %v", statistics, spender, err)
 		}
 		elapsed := time.Since(started)
@@ -486,9 +611,184 @@ func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testi
 		if node.asked != coins || f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) != "1" {
 			t.Fatalf("%s: %d of %d coins asked", statistics, node.asked, coins)
 		}
-		// A quarter of the cycle: the rest is the node's answers, a few milliseconds a page.
-		if elapsed > LeaseDuration/4 {
-			t.Fatalf("%s: the reading took %s of the cycle's %s", statistics, elapsed, LeaseDuration)
+		// One budget: the rest is the node's answers, a few milliseconds a page.
+		if elapsed > mempoolReadingBudget {
+			t.Fatalf("%s: the reading took %s, past its budget of %s", statistics, elapsed, mempoolReadingBudget)
 		}
+	}
+}
+
+// Answers pages, then runs out of time as the reading's budget does.
+type cuttingNode struct {
+	pages, asked int
+	spenders     map[string]string
+}
+
+func (n *cuttingNode) MempoolSpenders(_ context.Context, outpoints []Outpoint) ([]string, error) {
+	if n.pages == 0 {
+		return nil, context.DeadlineExceeded
+	}
+	n.pages--
+	n.asked += len(outpoints)
+	var found []string
+	for _, outpoint := range outpoints {
+		if spender, ok := n.spenders[outpoint.TxID+":"+strconv.FormatUint(uint64(outpoint.Vout), 10)]; ok {
+			found = append(found, spender)
+		}
+	}
+	return found, nil
+}
+
+// Before: each cycle read the treasury's coins from the first again, so a reading longer than the cycle never ended
+// and the recovery stayed open. Now a reading cut short resumes past the clean pages it read; a stranger's spend sends
+// it back to the first coin, since its change, once confirmed, may hold the next one's.
+func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
+	f := newOutboundFixture(t)
+	ctx := context.Background()
+	f.treasuryCoins(t, 1_200)
+	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ingest(t)
+	f.pastTheRecoveryWindow(t)
+	coins, err := strconv.Atoi(f.scalar(t, `SELECT count(*)::text FROM bitcoin_utxos WHERE address = ?
+		AND status IN ('available', 'reserved')`, f.treasury))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) }
+	from := &MempoolPosition{}
+	cut := &cuttingNode{pages: 1}
+	if _, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, cut, from); !errors.Is(err, context.DeadlineExceeded) ||
+		cut.asked != mempoolReadingPage || from.read != mempoolReadingPage || readings() != "0" {
+		t.Fatalf("a reading cut after its first page: %v after %d coins (%d kept), %s readings", err, cut.asked,
+			from.read, readings())
+	}
+	// A stranger's transaction spends a coin of the second page.
+	second := f.scalar(t, `SELECT txid || ':' || vout FROM bitcoin_utxos WHERE address = ?
+		ORDER BY amount_sat DESC, id OFFSET ? LIMIT 1`, f.treasury, mempoolReadingPage+1)
+	stranger := &cuttingNode{pages: 1_000, spenders: map[string]string{second: "0x" + strings.Repeat("e1", 32)}}
+	if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, stranger, from); err != nil ||
+		spender == "" || stranger.asked != mempoolReadingPage {
+		t.Fatalf("resumed past the first page: spender %q (%v) after %d coins, want the stranger on the next page",
+			spender, err, stranger.asked)
+	}
+	clean := &cuttingNode{pages: 1_000}
+	if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, clean, from); err != nil || spender != "" ||
+		clean.asked != coins || readings() != "1" || *from != (MempoolPosition{}) {
+		t.Fatalf("after the stranger: spender %q (%v) after %d of %d coins, %s readings, position %+v", spender, err,
+			clean.asked, coins, readings(), *from)
+	}
+}
+
+// Answers until it has answered a page holding one of the coins named, then runs out of time as the budget does.
+type pausingNode struct {
+	pauseAfter map[string]bool
+	spenders   map[string]string
+	paused     bool
+}
+
+func (n *pausingNode) MempoolSpenders(_ context.Context, outpoints []Outpoint) ([]string, error) {
+	if n.paused {
+		return nil, context.DeadlineExceeded
+	}
+	var found []string
+	for _, outpoint := range outpoints {
+		key := outpoint.TxID + ":" + strconv.FormatUint(uint64(outpoint.Vout), 10)
+		n.paused = n.paused || n.pauseAfter[key]
+		if spender, ok := n.spenders[key]; ok {
+			found = append(found, spender)
+		}
+	}
+	return found, nil
+}
+
+// Before: available coins were read first, so a reserved coin released while the reading waited between cycles moved
+// behind it and was never read. Reserved first, the reading meets it on the available side.
+func TestAResumedRecoveryMempoolReadingReadsACoinReleasedWhileItWaited(t *testing.T) {
+	page := mempoolReadingPage
+	mempoolReadingPage = 10
+	t.Cleanup(func() { mempoolReadingPage = page })
+	f := newOutboundFixture(t)
+	ctx := context.Background()
+	f.treasuryCoins(t, 100)
+	own := f.signAndLoseTheAnswer(t)
+	var reserved []string
+	if err := f.db.Raw(`SELECT txid || ':' || vout FROM bitcoin_utxos WHERE reserved_by_reservation_id = ?
+		ORDER BY amount_sat DESC, id`, own.CoinReservationID).Scan(&reserved).Error; err != nil ||
+		len(reserved) <= mempoolReadingPage {
+		t.Fatalf("premise: the payout holds %d coins (%v), want more than a page", len(reserved), err)
+	}
+	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ingest(t)
+	f.pastTheRecoveryWindow(t)
+	pause := map[string]bool{}
+	for _, coin := range reserved {
+		pause[coin] = true
+	}
+	from := &MempoolPosition{}
+	if _, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, &pausingNode{pauseAfter: pause}, from); !errors.Is(
+		err, context.DeadlineExceeded) {
+		t.Fatalf("the first cycle's reading: %v, want it cut after a page of reserved coins", err)
+	}
+	// While it waits, its smallest reserved coin goes back to available, unread; a stranger spends it.
+	last := reserved[len(reserved)-1]
+	testutil.WithTriggersDisabled(t, f.db, "bitcoin_utxos", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE bitcoin_utxos SET status = 'available', reserved_by_reservation_id = NULL
+			WHERE txid || ':' || vout = ?`, last)
+	})
+	stranger := "0x" + strings.Repeat("e2", 32)
+	spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID,
+		&pausingNode{spenders: map[string]string{last: stranger}}, from)
+	if err != nil || spender != stranger {
+		t.Fatalf("the resumed reading: spender %q (%v), want the stranger spending the coin released while it waited",
+			spender, err)
+	}
+}
+
+// A node that never answers the mempool question.
+type stalledNode struct {
+	stubNode
+	asked int
+}
+
+func (n *stalledNode) MempoolSpenders(ctx context.Context, _ []Outpoint) ([]string, error) {
+	n.asked++
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Before: the reading ran on the cycle's own deadline, so a node slow to answer left adoption, the stranded sends and
+// the claim no time and the cycle failed. Now the reading stops at its budget and the cycle runs on.
+func TestTheRecoveryMempoolReadingLeavesTheCycleItsTime(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.fund(t, "0x"+strings.Repeat("ab", 32), 0, 900_000)
+	if _, err := ops.BeginRecovery(context.Background(), f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ingest(t)
+	f.pastTheRecoveryWindow(t)
+	budget := mempoolReadingBudget
+	mempoolReadingBudget = 300 * time.Millisecond
+	t.Cleanup(func() { mempoolReadingBudget = budget })
+	node := &stalledNode{stubNode: stubNode{outcome: SendAccepted}}
+	worker := f.worker(t, node, &stubFees{rate: 10})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	if err := worker.ProcessNext(ctx); err != nil {
+		t.Fatalf("a cycle whose node never answers the reading: %v after %s", err, time.Since(started))
+	}
+	if elapsed := time.Since(started); node.asked != 1 || elapsed < mempoolReadingBudget || elapsed > 3*time.Second {
+		t.Fatalf("the node was asked %d times and the cycle took %s, its reading's budget %s", node.asked, elapsed,
+			mempoolReadingBudget)
+	}
+	if got := f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`); got != "0" {
+		t.Fatalf("an unanswered reading was recorded %s times", got)
 	}
 }

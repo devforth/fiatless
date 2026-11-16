@@ -418,18 +418,118 @@ func othersCoinsSpent(tx *gorm.DB, transactionID uuid.UUID) ([]string, error) {
 	return others, nil
 }
 
-// Restored payouts not yet final that the transfer pays exactly: its asset, amount and destination, from the treasury.
-func payoutsPaidBy(tx *gorm.DB, transfer recoveryOutflow) ([]uuid.UUID, error) {
-	var paid []uuid.UUID
+type paidPayout struct {
+	ID uuid.UUID `gorm:"column:id"`
+	// Set when it failed after the point the recovery reaches back to: its merchant was told nothing was sent.
+	FailureCode string     `gorm:"column:failure_code"`
+	FailedAt    *time.Time `gorm:"column:failed_at"`
+}
+
+// Restored payouts the transfer pays exactly (its asset, amount and destination, from the treasury): not yet final, or
+// failed after the point the recovery reaches back to.
+func payoutsPaidBy(tx *gorm.DB, hold RecoveryHold, transfer recoveryOutflow) ([]paidPayout, error) {
+	var paid []paidPayout
 	if err := tx.Raw(`
-		SELECT withdrawal.id FROM withdrawals AS withdrawal
-		 WHERE withdrawal.blockchain_id = ? AND withdrawal.status IN ('queued', 'signing', 'broadcast', 'confirming')
+		SELECT withdrawal.id, COALESCE(withdrawal.failure_code, '') AS failure_code,
+		       CASE withdrawal.status WHEN 'failed' THEN withdrawal.completed_at END AS failed_at
+		  FROM withdrawals AS withdrawal
+		 WHERE withdrawal.blockchain_id = ?
+		   AND (withdrawal.status IN ('queued', 'signing', 'broadcast', 'confirming') OR
+		        withdrawal.status = 'failed' AND withdrawal.completed_at >= ?)
 		   AND public.withdrawal_transfer_movement(withdrawal.id, ?) = 'paid'
-		 ORDER BY withdrawal.created_at, withdrawal.id`, transfer.BlockchainID, transfer.TransactionID).
-		Scan(&paid).Error; err != nil {
+		 ORDER BY withdrawal.created_at, withdrawal.id`, transfer.BlockchainID, hold.RestoredThrough,
+		transfer.TransactionID).Scan(&paid).Error; err != nil {
 		return nil, fmt.Errorf("find the payouts the transfer pays: %w", err)
 	}
 	return paid, nil
+}
+
+// Why fail-payout must wait while a recovery is open, or nil: the old database may have paid the payout after the
+// point, and failing it tells the merchant nothing was sent. The caller holds the recovery's lock, shared.
+func failPayoutDuringRecovery(tx *gorm.DB, withdrawalID, blockchainID uuid.UUID) (*FailPayoutRefusal, error) {
+	var held bool
+	if err := tx.Raw(`SELECT public.recovery_hold_open()`).Scan(&held).Error; err != nil {
+		return nil, fmt.Errorf("read the recovery hold: %w", err)
+	}
+	if !held {
+		return nil, nil
+	}
+	hold, err := openHold(tx, "")
+	if err != nil {
+		return nil, err
+	}
+	if hold == nil {
+		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: "the database is not the cluster this " +
+			"deployment recorded (a restore or a failover), so the old one may have paid this payout: restart the api " +
+			"or run recovery-begin to open the recovery, then follow recovery-status"}, nil
+	}
+	var rows []struct {
+		Network   string  `gorm:"column:network"`
+		Namespace string  `gorm:"column:namespace"`
+		Streams   int64   `gorm:"column:streams"`
+		Behind    string  `gorm:"column:behind"`
+		Read      bool    `gorm:"column:read"`
+		TxHash    *string `gorm:"column:tx_hash"`
+		State     string  `gorm:"column:state"`
+		Pays      bool    `gorm:"column:pays"`
+	}
+	// One statement, one snapshot: a transfer in a block the scanner has read commits with that block. Every live
+	// scanner of the network, whatever its family's state; OFFSET 0 keeps the network out of the outflows' scan, where
+	// stale statistics read all its events per transaction.
+	if err := tx.Raw(`
+		WITH network AS (
+		    SELECT blockchain.name, COALESCE(runtime.namespace, '') AS namespace, count(checkpoint.id) AS streams,
+		           COALESCE(min(checkpoint.stream) FILTER (WHERE NOT COALESCE((`+sqlfrag.HealthyCheckpoint+`
+		               AND tip.block_time >= ?::timestamptz + interval '`+recoveryReadMargin+`'), FALSE)), '') AS behind,
+		           EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+		                    WHERE reading.hold_id = ? AND reading.blockchain_id = blockchain.id) AS read
+		      FROM blockchains AS blockchain
+		      LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = blockchain.id
+		      LEFT JOIN chain_sync_checkpoints AS checkpoint
+		        ON checkpoint.blockchain_id = blockchain.id AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
+		      LEFT JOIN chain_blocks AS tip
+		        ON tip.id = checkpoint.last_block_id AND tip.blockchain_id = checkpoint.blockchain_id
+		     WHERE blockchain.id = ?
+		     GROUP BY blockchain.id, blockchain.name, runtime.namespace)
+		SELECT network.name AS network, network.namespace, network.streams, network.behind, network.read,
+		       outflow.tx_hash, COALESCE(outflow.state, '') AS state,
+		       COALESCE(public.withdrawal_transfer_movement(?, outflow.transaction_id) = 'paid', FALSE) AS pays
+		  FROM network
+		  LEFT JOIN (`+unknownOutflowsSQL+` OFFSET 0) AS outflow
+		    ON outflow.blockchain_id = ? AND outflow.decision = ''
+		 ORDER BY 8 DESC, outflow.inclusion_position, outflow.tx_hash`,
+		hold.OpenedAt, hold.ID, blockchainID, withdrawalID, hold.ID, blockchainID).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read what the recovery shows of the payout's network: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("read what the recovery shows of the payout's network: no network %s", blockchainID)
+	}
+	first := rows[0]
+	switch reading, readsSends := pendingSendReadings[first.Namespace]; {
+	case first.Pays:
+		return &FailPayoutRefusal{Code: FailPayoutPaidAfterThePoint, Message: fmt.Sprintf(
+			"transaction %s, a treasury transfer the restored database did not know, pays this payout exactly: the "+
+				"old database paid it after the point. Settle it with recovery-match-payout -withdrawal %s -tx %s; "+
+				"failing it would tell the merchant nothing was sent", *first.TxHash, withdrawalID, *first.TxHash)}, nil
+	case first.Streams == 0 || first.Behind != "":
+		scanner := first.Network
+		if first.Behind != "" {
+			scanner += " (" + first.Behind + ")"
+		}
+		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: fmt.Sprintf(
+			"the scanner of %s has not yet read the blocks of the first %s after the recovery opened, or does not "+
+				"run here, so a transfer the old database sent may still pay this payout: fail it once that scanner "+
+				"has", scanner, recoveryReadMargin)}, nil
+	case readsSends && !first.Read:
+		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: "a send of the old database may still " +
+			"wait in a mempool: " + fmt.Sprintf(reading, first.Network)}, nil
+	case first.TxHash != nil:
+		return &FailPayoutRefusal{Code: FailPayoutRecoveryUnsettled, Message: fmt.Sprintf(
+			"treasury transfer %s (%s), which the restored database did not know, is not yet decided and may be "+
+				"this payout's: decide it as recovery-status lists it, then fail the payout",
+			*first.TxHash, first.State)}, nil
+	}
+	return nil, nil
 }
 
 // Whether the transfer moved from the treasury exactly what settling the payout on it posts, per asset: the principal
@@ -729,19 +829,33 @@ func RecordRecoveredOutflow(
 		if err != nil {
 			return err
 		}
-		paid, err := payoutsPaidBy(tx, transfer)
+		paid, err := payoutsPaidBy(tx, hold, transfer)
 		if err != nil {
 			return err
 		}
 		if len(paid) > 0 && !request.PaysNoRestoredPayout {
-			named := make([]string, 0, len(paid))
-			for _, id := range paid {
-				named = append(named, id.String())
+			var queued, failed []string
+			for _, payout := range paid {
+				if payout.FailedAt != nil {
+					failed = append(failed, fmt.Sprintf("%s (%s at %s)", payout.ID, payout.FailureCode,
+						stamp(*payout.FailedAt)))
+				} else {
+					queued = append(queued, payout.ID.String())
+				}
+			}
+			var named []string
+			if len(queued) > 0 {
+				named = append(named, "restored payout "+strings.Join(queued, ", ")+" (match it with "+
+					"recovery-match-payout)")
+			}
+			if len(failed) > 0 {
+				named = append(named, "payout "+strings.Join(failed, ", ")+", which failed after the point this "+
+					"recovery reaches back to (its merchant was told nothing was sent and has its amount back: if this "+
+					"transfer paid it, it was paid twice, so keep the recovery open and call an engineer)")
 			}
 			return &RecoveryRefusal{Code: RecoveryTransferPaysPayout, Message: fmt.Sprintf(
-				"transaction %s pays restored payout %s exactly: match it with recovery-match-payout, or, if you "+
-					"checked that it paid none of them, repeat with -pays-no-restored-payout",
-				transfer.TxHash, strings.Join(named, ", "))}
+				"transaction %s pays exactly %s. If you checked that it paid none of them, repeat with "+
+					"-pays-no-restored-payout", transfer.TxHash, strings.Join(named, " and "))}
 		}
 		if recorded.Moved, err = treasuryLoss(tx, transfer.TransactionID); err != nil {
 			return err

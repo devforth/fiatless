@@ -183,6 +183,9 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 		if err := printOutflows(tx, *hold, out); err != nil {
 			return err
 		}
+		if err := printDepositSpends(tx, *hold, out); err != nil {
+			return err
+		}
 		if err := printRestoredPayouts(tx, out); err != nil {
 			return err
 		}
@@ -239,13 +242,19 @@ func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 			fmt.Fprintln(out, "      decide it once its network confirms it")
 			continue
 		}
-		paid, err := payoutsPaidBy(tx, outflow)
+		paid, err := payoutsPaidBy(tx, hold, outflow)
 		if err != nil {
 			return err
 		}
-		for _, id := range paid {
+		for _, payout := range paid {
+			if payout.FailedAt != nil {
+				fmt.Fprintf(out, "      pays payout %s exactly, which failed (%s at %s): if it paid it, the payout "+
+					"was paid twice; keep the recovery open and call an engineer\n", payout.ID, payout.FailureCode,
+					stamp(*payout.FailedAt))
+				continue
+			}
 			fmt.Fprintf(out, "      pays restored payout %s exactly: recovery-match-payout -withdrawal %s -tx %s "+
-				"-operator <you> -reason \"<what you checked>\"\n", id, id, outflow.TxHash)
+				"-operator <you> -reason \"<what you checked>\"\n", payout.ID, payout.ID, outflow.TxHash)
 		}
 		attest := ""
 		if len(paid) > 0 {
@@ -253,6 +262,51 @@ func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "      if it paid no restored payout: recovery-record-outflow -chain %s -tx %s%s "+
 			"-operator <you> -reason \"<what it was>\"\n", outflow.BlockchainID, outflow.TxHash, attest)
+	}
+	return nil
+}
+
+// Information only: a confirmed spend from a deposit address that no sweep here names, such as a sweep or consolidation
+// the old instance sent after the point. The treasury lost nothing, so it decides nothing.
+func printDepositSpends(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
+	var spends []struct {
+		Network string `gorm:"column:network"`
+		TxHash  string `gorm:"column:tx_hash"`
+	}
+	if err := tx.Raw(`
+		SELECT blockchain.name AS network, transaction.tx_hash
+		  FROM recovery_holds AS hold
+		  JOIN chain_transactions AS transaction
+		    ON transaction.created_at > hold.restored_through - interval '5 minutes'
+		  JOIN blockchains AS blockchain ON blockchain.id = transaction.blockchain_id
+		 WHERE hold.id = ? AND transaction.state = 'confirmed'
+		   AND EXISTS (
+		       SELECT 1
+		         FROM chain_events AS event
+		         JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		         JOIN deposit_wallets AS deposit
+		           ON lower(deposit.address) = lower(effect.address) AND deposit.blockchain_id = effect.blockchain_id
+		        WHERE event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+		          AND event.status = 'canonical' AND effect.amount < 0)
+		   AND NOT EXISTS (SELECT 1 FROM evm_sweep_signed_transaction_intents AS intent
+		                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
+		   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS intent
+		                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.txid = transaction.tx_hash)
+		   AND NOT EXISTS (SELECT 1 FROM evm_sweep_transaction_links AS link WHERE link.chain_transaction_id = transaction.id)
+		   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_transaction_links AS link
+		                    WHERE link.chain_transaction_id = transaction.id)
+		 ORDER BY blockchain.name, transaction.inclusion_position, transaction.tx_hash`, hold.ID).
+		Scan(&spends).Error; err != nil {
+		return fmt.Errorf("read the deposit addresses' unknown spends: %w", err)
+	}
+	if len(spends) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out, "\nDeposit addresses spent by a transaction no sweep here names, such as one the old instance "+
+		"sent after the point (information: once the recovery is accepted the treasury's credit posts where the "+
+		"network's treasury is counted; elsewhere Count the treasury):")
+	for _, spend := range spends {
+		fmt.Fprintf(out, "  %s  %s\n", spend.Network, spend.TxHash)
 	}
 	return nil
 }

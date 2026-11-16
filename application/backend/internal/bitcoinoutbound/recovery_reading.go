@@ -55,12 +55,31 @@ func (n *NodeRPC) MempoolSpenders(ctx context.Context, outpoints []Outpoint) ([]
 	return spenders, nil
 }
 
-const mempoolReadingPage = 500
+var mempoolReadingPage = 500
+
+// A cycle's share for the reading: a slow node or a treasury of dust must not starve the rest of the lane's cycle.
+var mempoolReadingBudget = LeaseDuration / 4
+
+// Reserved first: during a hold a coin only goes back from reserved to available, so a resumed reading passes none by.
+var mempoolReadingStatuses = []string{"reserved", "available"}
+
+// Where a reading cut short resumes: past the clean pages it read for the hold. A restart reads from the first coin.
+type MempoolPosition struct {
+	hold   uuid.UUID
+	status int
+	amount int64
+	id     uuid.UUID
+	// Coins read so far, for the log.
+	read int
+}
 
 // Records the open recovery's reading for the network once its UTXO ingester has passed the recovery's first minutes
 // and no treasury coin is spent in the node's mempool by a transaction no intent here names; returns such a
-// transaction instead, which keeps the recovery open until it confirms and is decided.
-func (s *Store) ReadRecoveryMempool(ctx context.Context, networkID uuid.UUID, reader MempoolReader) (string, error) {
+// transaction instead, which keeps the recovery open until it confirms and is decided. A non-nil from resumes the
+// reading where an earlier one stopped and keeps where this one stops.
+func (s *Store) ReadRecoveryMempool(
+	ctx context.Context, networkID uuid.UUID, reader MempoolReader, from *MempoolPosition,
+) (string, error) {
 	if s == nil || s.db == nil || ctx == nil || reader == nil {
 		return "", ErrInvalidStore
 	}
@@ -90,11 +109,11 @@ func (s *Store) ReadRecoveryMempool(ctx context.Context, networkID uuid.UUID, re
 	if len(due) != 1 {
 		return "", nil
 	}
-	for _, status := range []string{"available", "reserved"} {
-		after := struct {
-			amount int64
-			id     uuid.UUID
-		}{math.MaxInt64, uuid.Nil}
+	at := MempoolPosition{hold: due[0].Hold, amount: math.MaxInt64}
+	if from != nil && from.hold == due[0].Hold {
+		at = *from
+	}
+	for ; at.status < len(mempoolReadingStatuses); at.status, at.amount, at.id = at.status+1, math.MaxInt64, uuid.Nil {
 		for {
 			var coins []struct {
 				ID     uuid.UUID `gorm:"column:id"`
@@ -108,7 +127,7 @@ func (s *Store) ReadRecoveryMempool(ctx context.Context, networkID uuid.UUID, re
 				 WHERE coin.blockchain_id = ? AND coin.address = ? AND coin.status = ?
 				   AND coin.amount_sat <= ? AND (coin.amount_sat < ? OR coin.id > ?)
 				 ORDER BY coin.amount_sat DESC, coin.id
-				 LIMIT ?`, networkID, due[0].Treasury, status, after.amount, after.amount, after.id,
+				 LIMIT ?`, networkID, due[0].Treasury, mempoolReadingStatuses[at.status], at.amount, at.amount, at.id,
 				mempoolReadingPage).Scan(&coins).Error; err != nil {
 				return "", fmt.Errorf("read the treasury's coins: %w", err)
 			}
@@ -135,17 +154,27 @@ func (s *Store) ReadRecoveryMempool(ctx context.Context, networkID uuid.UUID, re
 					return "", fmt.Errorf("match the mempool's spenders to our intents: %w", err)
 				}
 				if len(unknown) == 1 {
+					// Read again from the first coin: once it confirms, its change may hold the next one's coin.
+					if from != nil {
+						*from = MempoolPosition{}
+					}
 					return unknown[0], nil
 				}
 			}
 			last := coins[len(coins)-1]
-			after.amount, after.id = last.Amount, last.ID
+			at.amount, at.id, at.read = last.Amount, last.ID, at.read+len(coins)
+			if from != nil {
+				*from = at
+			}
 		}
 	}
 	if err := db.Exec(`
 		INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)
 		ON CONFLICT (hold_id, blockchain_id) DO NOTHING`, due[0].Hold, networkID).Error; err != nil {
 		return "", fmt.Errorf("record the Bitcoin mempool reading for the open recovery: %w", err)
+	}
+	if from != nil {
+		*from = MempoolPosition{}
 	}
 	return "", nil
 }

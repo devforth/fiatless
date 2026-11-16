@@ -309,7 +309,7 @@ func TestRecoverExpiredUnsignedClaimOutboxConflictRollsBackTransition(t *testing
 
 	err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "outbox-conflict-recovery")
 	if !errors.Is(err, ErrUnsignedClaimRecoveryFailed) ||
-		err.Error() != ErrUnsignedClaimRecoveryFailed.Error() {
+		!strings.HasPrefix(err.Error(), ErrUnsignedClaimRecoveryFailed.Error()+": ") {
 		t.Fatalf("outbox conflict recovery error = %v", err)
 	}
 	assertUnsignedRecoveryStatus(t, fixture, "signing", 0)

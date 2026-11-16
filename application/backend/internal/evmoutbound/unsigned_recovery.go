@@ -100,7 +100,8 @@ func (s *Store) recoverExpiredUnsignedClaim(
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return ErrUnsignedClaimRecoveryFailed
+	// Wrapped, so the log names the cause: the recovery hold's refusal names recovery-status.
+	return fmt.Errorf("%w: %w", ErrUnsignedClaimRecoveryFailed, err)
 }
 
 func lockExpiredUnsignedClaim(

@@ -214,6 +214,47 @@ func TestAPreparationCommittingDuringTheUnsignedRecoveryKeepsItsPayoutSigning(t 
 	}
 }
 
+// A recovery hold committed after the unsigned recovery read none, before its write: the schema refuses the exhausted
+// failure, the payout waits signing for the next pass, and the error names the hold, not only the lane.
+func TestAHoldCommittedBeforeTheUnsignedRecoveryWritesIsNamedInItsError(t *testing.T) {
+	const pauseKey = 7_774_303
+	fixture := seedUnsignedRecoveryFixture(t, 1, unsignedRecoveryTestLease)
+	id := fixture.execution.Lease.WithdrawalID
+	waitForRecoveryLeaseExpiry(t, fixture.db, id)
+	// Named to fire before withdrawals_recovery_hold: triggers on one event fire in name order.
+	testutil.MustExec(t, fixture.db, fmt.Sprintf(`
+		CREATE FUNCTION race_pause_exit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.status IS DISTINCT FROM OLD.status THEN PERFORM pg_advisory_xact_lock_shared(%d); END IF;
+			RETURN NEW;
+		END $$`, pauseKey))
+	testutil.MustExec(t, fixture.db, `CREATE TRIGGER aaaa_race_pause_exit BEFORE UPDATE ON withdrawals
+		FOR EACH ROW EXECUTE FUNCTION race_pause_exit()`)
+	advisory := holdAdvisoryLocks(t, fixture.db)
+	advisory(`SELECT pg_advisory_lock($1)`, pauseKey)
+	done := make(chan error, 1)
+	go func() { done <- fixture.store.recoverExpiredUnsignedClaimAllNetworks(context.Background(), "racing") }()
+	waitForAdvisoryWaiters(t, fixture.db, 1, done, "the unsigned recovery's write")
+	accept := testutil.OpenRecoveryHold(t, fixture.db)
+	advisory(`SELECT pg_advisory_unlock($1)`, pauseKey)
+	err := <-done
+	if !errors.Is(err, ErrUnsignedClaimRecoveryFailed) || !strings.Contains(err.Error(), "run fiatless recovery-status") {
+		t.Fatalf("the refused recovery answered %v, want ErrUnsignedClaimRecoveryFailed naming recovery-status", err)
+	}
+	want := "payout=signing attempts=1 allocation=- intents=0 holds=0 attempt=- cases=0 retry_events=0 failure_events=0"
+	if got := loadRacedPayout(t, fixture.db, id); got.String() != want {
+		t.Fatalf("after the refused write: %s, want %s", got, want)
+	}
+	testutil.MustExec(t, fixture.db, `DROP TRIGGER aaaa_race_pause_exit ON withdrawals`)
+	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "next"); err != nil {
+		t.Fatalf("the next pass during the hold: %v", err)
+	}
+	if got := loadRacedPayout(t, fixture.db, id); got.Status != "queued" || got.FailureEvents != 0 {
+		t.Fatalf("the next pass during the hold left %s, want it queued", got)
+	}
+	accept()
+}
+
 // The prepared recovery opens one case a pass; the network still waiting fails no unsigned recovery meanwhile.
 func TestAPreparedAttemptWaitingItsTurnFailsNoRecoveryPass(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

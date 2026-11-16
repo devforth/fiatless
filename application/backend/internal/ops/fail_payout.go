@@ -28,9 +28,11 @@ const PayoutOverdueAfter = time.Hour
 
 // Why the door refused.
 const (
-	FailPayoutNotQueued   = "payout_not_queued"
-	FailPayoutInItsLane   = "payout_still_in_its_lane"
-	FailPayoutSendMayLand = "signed_send_may_land"
+	FailPayoutNotQueued         = "payout_not_queued"
+	FailPayoutInItsLane         = "payout_still_in_its_lane"
+	FailPayoutSendMayLand       = "signed_send_may_land"
+	FailPayoutPaidAfterThePoint = "transfer_pays_this_payout"
+	FailPayoutRecoveryUnsettled = "recovery_not_settled"
 )
 
 type FailPayoutRefusal struct {
@@ -79,7 +81,8 @@ const signedSendMayLand = `EXISTS (
 	       ELSE FALSE END)`
 
 // Fails a queued payout that can never be paid: one its lane set aside, or one requested over PayoutOverdueAfter ago.
-// Its holds go back to the project and withdrawal.failed is sent. Refused while anything it signed can still land.
+// Its holds go back to the project and withdrawal.failed is sent. Refused while anything it signed can still land, and
+// during a recovery until it shows the old database did not pay it.
 func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (FailedPayout, error) {
 	reason, operator := strings.TrimSpace(request.Reason), strings.TrimSpace(request.Operator)
 	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" {
@@ -90,6 +93,10 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 	}
 	var failed FailedPayout
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Before the payout's row, as the match door: a recovery begun or accepted beside this one waits, or it waits.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(` + recoveryLock + `)`).Error; err != nil {
+			return fmt.Errorf("serialize with the recovery: %w", err)
+		}
 		person := operator
 		if request.ConsoleAuditEventID != uuid.Nil {
 			var err error
@@ -136,6 +143,11 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 			return &FailPayoutRefusal{Code: FailPayoutSendMayLand, Message: "a transaction this payout signed may " +
 				"still land; a Tron, Solana or XRPL send is proven absent once its expiry passes on the chain, and " +
 				"a Bitcoin or EVM send stays with its own case"}
+		}
+		if refusal, err := failPayoutDuringRecovery(tx, request.WithdrawalID, payout.BlockchainID); err != nil {
+			return err
+		} else if refusal != nil {
+			return refusal
 		}
 		metadata := map[string]any{
 			"reason": reason, "blockchain_id": payout.BlockchainID.String(), "queued_since": payout.CreatedAt.UTC(),

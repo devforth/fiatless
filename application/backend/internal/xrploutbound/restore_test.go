@@ -3,6 +3,7 @@ package xrploutbound
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +62,53 @@ func TestARestoredXRPLPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.T)
 	}
 	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
 	restored.matchAndAccept(t, prepared.TxHash, settled)
+}
+
+// Before: during the recovery an operator's fail-payout failed this payout, which the old database had paid on its last
+// attempt after the point; the match door then refused it, and the books stayed above custody by the payout and its fee.
+// Now fail-payout names the match, and the payout settles as the old database settled it.
+func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp() WHERE id = ?`,
+		f.withdrawalID)
+	execution, err := f.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, crashLease)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	point := f.now(t)
+	restore := testutil.Dump(t, f.db)
+
+	prepared, settled := f.payAtSequence7(t, execution)
+
+	restored := f.restoredAt(t, restore, point)
+	restored.awaitLeaseExpiry(t)
+	if err := restored.recover(t); err != nil {
+		t.Fatalf("recover the stranded last attempt during the recovery: %v", err)
+	}
+	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
+	// Requested over fail-payout's hour ago; created_at is immutable, so its guard steps aside for the test.
+	mustExec(t, restored.db, `ALTER TABLE withdrawals DISABLE TRIGGER withdrawals_identity_lifecycle_guard`)
+	mustExec(t, restored.db, `UPDATE withdrawals SET created_at = created_at - interval '2 hours' WHERE id = ?`,
+		f.withdrawalID)
+	mustExec(t, restored.db, `ALTER TABLE withdrawals ENABLE TRIGGER withdrawals_identity_lifecycle_guard`)
+	err = restored.asDoor(t, func(db *gorm.DB) error {
+		_, err := ops.FailPayout(ctx, db, ops.FailPayoutRequest{
+			WithdrawalID: f.withdrawalID, Operator: "alice", Reason: "the merchant asked to cancel it"})
+		return err
+	})
+	var refusal *ops.FailPayoutRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutPaidAfterThePoint || !strings.Contains(
+		refusal.Message, "recovery-match-payout -withdrawal "+f.withdrawalID.String()+" -tx "+prepared.TxHash) {
+		t.Fatalf("fail-payout of a payout the old database paid = %v, want %s naming its match", err,
+			ops.FailPayoutPaidAfterThePoint)
+	}
+	restored.matchAndAccept(t, prepared.TxHash, settled)
+	posted := `SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))::text
+		FROM project_asset_postings WHERE chain_asset_id = ?`
+	if old, now := f.scalar(t, posted, f.assetID), restored.scalar(t, posted, f.assetID); old != now {
+		t.Fatalf("the project's posted XRP is %s here, %s in the old database, over the same chain", now, old)
+	}
 }
 
 func (f *fixture) now(t *testing.T) time.Time {
