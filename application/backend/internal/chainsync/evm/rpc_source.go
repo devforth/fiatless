@@ -95,7 +95,7 @@ type RPCSource struct {
 	blockReceiptsUnsupported bool
 	traceMode                traceMode
 
-	untraceable  atomic.Pointer[UntraceablePass]
+	untraceable  atomic.Pointer[[]*UntraceablePass]
 	traceBackoff traceBackoff
 }
 

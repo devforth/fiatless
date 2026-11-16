@@ -280,6 +280,8 @@ Operator actions (each records an audit_events row):
                paid this deployment, which is then not credited by the
                scanner. The scanner reads the block at its next cycle.
                -chain <uuid>        blockchain id
+               -blocks <n>          a run: the block and the n-1 after it,
+                                    each proven the same way (1, at most 16)
                -tx <hash,...>       the transactions whose own trace fails;
                                     none when each traces alone
                -archive <url>       an archive node of the network, not its

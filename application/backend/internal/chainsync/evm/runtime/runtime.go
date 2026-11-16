@@ -524,27 +524,41 @@ func (b *Bundle) nameCutRun(ctx context.Context, blockchainID uuid.UUID, run tim
 	return nil
 }
 
-// The pass fiatless evm-untraceable-pass left on the block the scanner holds, for the block after it; nil without.
-func untraceablePass(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (*chainevm.UntraceablePass, error) {
-	var stored struct {
-		Pass *string `gorm:"column:pass"`
+// The passes fiatless evm-untraceable-pass left on the blocks a run's length behind the scanner's next, each on the
+// block before the first it passes; a pass is read only for the block whose hash it names.
+func untraceablePasses(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) ([]*chainevm.UntraceablePass, error) {
+	var stored []struct {
+		Pass string  `gorm:"column:pass"`
+		Run  *string `gorm:"column:run"`
 	}
+	// The status spelled out, so even a generic plan reads uq_chain_blocks_canonical_position.
 	if err := db.WithContext(ctx).Raw(`
-		SELECT (block.metadata->?)::text AS pass
+		SELECT (block.metadata->?)::text AS pass, (block.metadata->?)::text AS run
 		  FROM chain_sync_checkpoints AS checkpoint
-		  JOIN chain_blocks AS block ON block.id = checkpoint.last_block_id
-		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ?`,
-		chainevm.UntraceablePassKey, blockchainID, chainevm.Stream).Scan(&stored).Error; err != nil {
-		return nil, fmt.Errorf("read the untraceable pass on the scanner's last block: %w", err)
+		  JOIN chain_blocks AS block ON block.blockchain_id = checkpoint.blockchain_id AND block.status = 'canonical'
+		   AND block.position >= checkpoint.next_position - ? AND block.position < checkpoint.next_position
+		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ? AND block.metadata->? IS NOT NULL
+		 ORDER BY block.position`,
+		chainevm.UntraceablePassKey, chainevm.UntraceableRunKey, chainevm.MaximumUntraceableRun, blockchainID,
+		chainevm.Stream, chainevm.UntraceablePassKey).
+		Scan(&stored).Error; err != nil {
+		return nil, fmt.Errorf("read the untraceable passes behind the scanner's next block: %w", err)
 	}
-	if stored.Pass == nil {
-		return nil, nil
+	var passes []*chainevm.UntraceablePass
+	for _, row := range stored {
+		var pass chainevm.UntraceablePass
+		var run []*chainevm.UntraceablePass
+		if err := json.Unmarshal([]byte(row.Pass), &pass); err != nil {
+			return nil, fmt.Errorf("decode an untraceable pass behind the scanner's next block: %w", err)
+		}
+		if row.Run != nil {
+			if err := json.Unmarshal([]byte(*row.Run), &run); err != nil {
+				return nil, fmt.Errorf("decode an untraceable run behind the scanner's next block: %w", err)
+			}
+		}
+		passes = append(append(passes, &pass), run...)
 	}
-	var pass chainevm.UntraceablePass
-	if err := json.Unmarshal([]byte(*stored.Pass), &pass); err != nil {
-		return nil, fmt.Errorf("decode the untraceable pass on the scanner's last block: %w", err)
-	}
-	return &pass, nil
+	return passes, nil
 }
 
 func (b *Bundle) Tasks() []tasks.Task {
@@ -563,11 +577,11 @@ func (b *Bundle) Tasks() []tasks.Task {
 			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
 				started := time.Now()
-				pass, err := untraceablePass(ctx, b.db, network.id)
+				passes, err := untraceablePasses(ctx, b.db, network.id)
 				if err != nil {
 					return err
 				}
-				network.source.PassUntraceable(pass)
+				network.source.PassUntraceable(passes...)
 				result, err := scan.DrainWithin(ctx, network.scanner, b.schedule.LiveDrainMaxSteps, liveCycle)
 				behind.Store(err == nil && result.StoppedShort())
 				if errors.Is(err, scan.ErrWriteInterrupted) {

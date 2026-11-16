@@ -168,6 +168,8 @@ func (s *RPCSource) blockInternalTransfers(
 	// A prefetch's outcome is read again by the step, which alone decides what the block waits on.
 	if !httpclient.IsBackground(ctx) {
 		defer func() { s.traceBackoff.note(block.hash, err) }()
+	} else if s.traceBackoff.unsettled() {
+		return nil, mode, errTraceLeftToTheStep
 	}
 	raw, ok := s.rpc.(RawRPC)
 	if !ok {

@@ -21,6 +21,9 @@ const (
 // A read of a block whose trace failed, inside its pause: the node was not asked.
 var ErrTraceBackedOff = errors.New("its trace is not asked again yet")
 
+// A prefetch's miss: the step reads the block itself.
+var errTraceLeftToTheStep = errors.New("a prefetch asks no trace until the scanner's failed trace answers again")
+
 type traceFailure struct {
 	hash   common.Hash
 	answer string
@@ -32,6 +35,14 @@ type traceBackoff struct {
 	failed, held traceFailure
 	failures     int
 	until        time.Time
+	// From the step's failed trace to its next answer: the blocks after it may hold the same transaction.
+	unanswered bool
+}
+
+func (b *traceBackoff) unsettled() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.unanswered
 }
 
 func (b *traceBackoff) heldFor(hash common.Hash, now time.Time) error {
@@ -54,8 +65,11 @@ func (b *traceBackoff) note(hash common.Hash, err error) {
 		if len(answer) > 300 {
 			answer = strings.ToValidUTF8(answer[:300], "") + "..."
 		}
-		b.failed = traceFailure{hash: hash, answer: answer}
+		b.failed, b.unanswered = traceFailure{hash: hash, answer: answer}, true
 		return
+	}
+	if err == nil {
+		b.unanswered = false
 	}
 	if b.failed.hash == hash {
 		b.failed = traceFailure{}

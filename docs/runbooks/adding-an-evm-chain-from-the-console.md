@@ -42,7 +42,9 @@ refusal; it cannot supply any of it.
    ```
 
    A private or `localhost` RPC URL is refused unless
-   `EVM_DYNAMIC_ALLOW_PRIVATE_RPC=true`. The provider must be `etherscan_v2`.
+   `EVM_DYNAMIC_ALLOW_PRIVATE_RPC=true`. End the node's variable in `_URL`, as
+   here: only then is its `_FILE` form read, and a mainnet node profile with
+   another name is refused (testnet warns). The provider must be `etherscan_v2`.
    The local compose stack sets none of these: add them to the `fiatless`
    service before opening the dialog, or every Save is refused with
    `dynamic EVM signer profile "…" is unavailable for testnet`.

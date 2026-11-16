@@ -27,6 +27,8 @@ var (
 
 type UntraceablePassRequest struct {
 	BlockchainID uuid.UUID
+	// The blocks passed from the scanner's next, a run where each follows the one before it; zero is one.
+	Blocks int
 	// The transactions whose own trace fails; none when each traces alone and only the block's whole trace fails.
 	Untraced   []string
 	ArchiveURL string
@@ -46,6 +48,7 @@ type UntraceablePassResult struct {
 	WaitedOn                   string
 	Position                   int64
 	BlockHash                  string
+	Hashes                     []string
 	TraceMethod                string
 	Traced                     int
 	Untraced                   []chainevm.PassedTransaction
@@ -63,10 +66,10 @@ type prestateDiff struct {
 	Post map[common.Address]struct{ Balance *hexutil.Big } `json:"post"`
 }
 
-// Lets the live scanner commit a block no node traces whole: each transaction is traced alone on the configured node,
-// and those whose own trace fails are passed with no internal transfers, once the archive's replay of each shows what
-// it paid tracked addresses. One transaction leaves the pass on the scanner's last block and the audit row; a refusal
-// writes nothing.
+// Lets the live scanner commit a block no node traces whole, or a run of them: each transaction is traced alone on the
+// configured node, and those whose own trace fails are passed with no internal transfers, once the archive's replay
+// of each shows what it paid tracked addresses. One transaction leaves the passes on the scanner's last block and the
+// audit row; a refusal writes nothing.
 func PassUntraceable(
 	ctx context.Context, db *gorm.DB, open ReanchorNodeOpener, request UntraceablePassRequest,
 ) (UntraceablePassResult, error) {
@@ -76,6 +79,11 @@ func PassUntraceable(
 	}
 	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
 		return result, errors.New("the pass requires an operator and a reason")
+	}
+	blocks := max(request.Blocks, 1)
+	if request.Blocks < 0 || blocks > chainevm.MaximumUntraceableRun {
+		return result, fmt.Errorf("-blocks %d: a pass covers from 1 to %d blocks; pass a longer run in parts, each "+
+			"once the scanner waits on its first block", request.Blocks, chainevm.MaximumUntraceableRun)
 	}
 	if open == nil {
 		return result, errors.New("this process opens no node to trace the block on: run the fiatless binary")
@@ -130,9 +138,9 @@ func PassUntraceable(
 	if err != nil {
 		return result, err
 	}
-	fmt.Fprintf(progress, "block %d: tracing each transaction alone on the configured node, %d named untraced last\n",
-		checkpoint.NextPosition, len(untraced))
-	envelope, pass, err := source.TraceEachTransaction(ctx, uint64(checkpoint.NextPosition), untraced,
+	fmt.Fprintf(progress, "%s: tracing each transaction alone on the configured node, %d named untraced last\n",
+		passedRun(checkpoint.NextPosition, blocks), len(untraced))
+	envelopes, passes, err := source.TraceEachTransaction(ctx, uint64(checkpoint.NextPosition), blocks, untraced,
 		func(ctx context.Context, untraced bool, trace func(context.Context) error) error {
 			// An untraced transaction must fail inside the live scanner's run; the others may take a door's time.
 			bound := reanchorCallTimeout
@@ -147,21 +155,24 @@ func PassUntraceable(
 		return result, fmt.Errorf("%w: %s; name in -tx exactly the transactions whose own trace fails, after "+
 			"checking that the node is up; nothing was written", ErrUntraceableTraces, err)
 	}
-	result.BlockHash, result.TraceMethod = envelope.Hash, pass.TraceMethod
-	if !strings.EqualFold(envelope.ParentHash, derefString(checkpoint.LastBlockHash)) {
+	result.BlockHash, result.TraceMethod = envelopes[0].Hash, passes[0].TraceMethod
+	if !strings.EqualFold(envelopes[0].ParentHash, derefString(checkpoint.LastBlockHash)) {
 		return result, fmt.Errorf("%w: the configured node's block %d follows %s, the scanner holds %s: let the "+
 			"scanner follow the reorg first; nothing was written", ErrArchiveDisagrees, checkpoint.NextPosition,
-			envelope.ParentHash, derefString(checkpoint.LastBlockHash))
+			envelopes[0].ParentHash, derefString(checkpoint.LastBlockHash))
 	}
-	onArchive, err := header(ctx, archive, uint64(checkpoint.NextPosition))
-	if err != nil {
-		return result, fmt.Errorf("read block %d on the archive endpoint: %s; nothing was written",
-			checkpoint.NextPosition, nodeAnswer(err))
-	}
-	if !strings.EqualFold(onArchive.Hash().Hex(), envelope.Hash) {
-		return result, fmt.Errorf("%w: it has block %d as %s, the configured node %s; check that -archive serves "+
-			"this network's chain; nothing was written", ErrArchiveDisagrees, checkpoint.NextPosition,
-			onArchive.Hash().Hex(), envelope.Hash)
+	for _, envelope := range envelopes {
+		result.Hashes = append(result.Hashes, envelope.Hash)
+		onArchive, err := header(ctx, archive, envelope.Position)
+		if err != nil {
+			return result, fmt.Errorf("read block %d on the archive endpoint: %s; nothing was written",
+				envelope.Position, nodeAnswer(err))
+		}
+		if !strings.EqualFold(onArchive.Hash().Hex(), envelope.Hash) {
+			return result, fmt.Errorf("%w: it has block %d as %s, the configured node %s; check that -archive "+
+				"serves this network's chain; nothing was written", ErrArchiveDisagrees, envelope.Position,
+				onArchive.Hash().Hex(), envelope.Hash)
+		}
 	}
 
 	addresses, _, err := reanchorSubjects(db.WithContext(ctx), request.BlockchainID)
@@ -169,21 +180,23 @@ func PassUntraceable(
 		return result, err
 	}
 	result.Tracked = len(addresses)
-	for index, passed := range pass.Transactions {
-		if passed.Failure == "" {
-			result.Traced++
-			continue
+	for offset, pass := range passes {
+		for index, passed := range pass.Transactions {
+			if passed.Failure == "" {
+				result.Traced++
+				continue
+			}
+			result.Untraced = append(result.Untraced, passed)
+			receipts, err := untracedReceipts(ctx, archive, addresses, envelopes[offset].Observations[index])
+			if err != nil {
+				return result, err
+			}
+			for _, receipt := range receipts {
+				amount, _ := new(big.Int).SetString(receipt.Amount, 10)
+				result.UncreditedTotal.Add(result.UncreditedTotal, amount)
+			}
+			result.Uncredited = append(result.Uncredited, receipts...)
 		}
-		result.Untraced = append(result.Untraced, passed)
-		receipts, err := untracedReceipts(ctx, archive, addresses, envelope.Observations[index])
-		if err != nil {
-			return result, err
-		}
-		for _, receipt := range receipts {
-			amount, _ := new(big.Int).SetString(receipt.Amount, 10)
-			result.UncreditedTotal.Add(result.UncreditedTotal, amount)
-		}
-		result.Uncredited = append(result.Uncredited, receipts...)
 	}
 	if result.UncreditedTotal.Cmp(accepted) != 0 {
 		named := make([]string, 0, len(result.Uncredited))
@@ -198,7 +211,7 @@ func PassUntraceable(
 	}
 
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return writeUntraceablePass(tx, request, checkpoint, addresses, pass, &result)
+		return writeUntraceablePass(tx, request, checkpoint, addresses, passes, &result)
 	})
 	return result, err
 }
@@ -264,7 +277,7 @@ func untracedReceipts(
 
 func writeUntraceablePass(
 	tx *gorm.DB, request UntraceablePassRequest, checkpoint reanchorCheckpoint, addresses []common.Address,
-	pass chainevm.UntraceablePass, result *UntraceablePassResult,
+	passes []chainevm.UntraceablePass, result *UntraceablePassResult,
 ) error {
 	if err := tx.Exec(`SET LOCAL lock_timeout = '10s'`).Error; err != nil {
 		return fmt.Errorf("bound the checkpoint lock: %w", err)
@@ -290,14 +303,19 @@ func writeUntraceablePass(
 		return fmt.Errorf("%w: %d address(es) now, %d proven; nothing was written: run it again",
 			ErrTrackedAddressesMoved, len(nowAddresses), len(addresses))
 	}
-	encoded, err := json.Marshal(pass)
+	// The first block's pass where every release reads it; the run's others beside it, replacing an earlier run's.
+	fields := map[string]any{chainevm.UntraceablePassKey: passes[0]}
+	if len(passes) > 1 {
+		fields[chainevm.UntraceableRunKey] = passes[1:]
+	}
+	encoded, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}
 	stored := tx.Exec(`
-		UPDATE chain_blocks SET metadata = metadata || jsonb_build_object(?::text, ?::jsonb), updated_at = CURRENT_TIMESTAMP
+		UPDATE chain_blocks SET metadata = (metadata - ?::text) || ?::jsonb, updated_at = CURRENT_TIMESTAMP
 		 WHERE id = ? AND blockchain_id = ?`,
-		chainevm.UntraceablePassKey, string(encoded), *checkpoint.LastBlockID, request.BlockchainID)
+		chainevm.UntraceableRunKey, string(encoded), *checkpoint.LastBlockID, request.BlockchainID)
 	if stored.Error != nil || stored.RowsAffected != 1 {
 		return fmt.Errorf("store the pass on block %s: %v (%d rows); nothing was written", *checkpoint.LastBlockID,
 			stored.Error, stored.RowsAffected)
@@ -321,6 +339,7 @@ func writeUntraceablePass(
 		Metadata: map[string]any{
 			"reason": request.Reason, "blockchain_id": request.BlockchainID.String(),
 			"block_position": checkpoint.NextPosition, "block_hash": result.BlockHash, "trace_method": result.TraceMethod,
+			"blocks": len(passes), "block_hashes": result.Hashes,
 			"traced": result.Traced, "untraced": untraced, "archive_host": result.ArchiveHost,
 			"tracked_addresses": len(addresses), "tracked_addresses_sha256": addressDigest(addresses),
 			"uncredited": uncredited, "uncredited_total": result.UncreditedTotal.String(),
@@ -337,6 +356,7 @@ func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args
 	set := flag.NewFlagSet("evm-untraceable-pass", flag.ContinueOnError)
 	set.SetOutput(output)
 	chain := set.String("chain", "", "blockchain id")
+	blocks := set.Int("blocks", 1, "the blocks passed from the scanner's next, each following the one before it")
 	untraced := set.String("tx", "", "the transactions whose own trace fails, comma-separated")
 	archive := set.String("archive", "", "an archive node of the network, not its configured node")
 	uncredited := set.String("uncredited", "", "the wei the untraced transactions paid tracked addresses")
@@ -362,18 +382,24 @@ func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args
 	if err := terminalReason(*reason); err != nil {
 		return err
 	}
+	if *blocks < 1 {
+		return fmt.Errorf("-blocks %d: pass at least the block the scanner waits on", *blocks)
+	}
 	done, err := PassUntraceable(ctx, db, ReanchorNodes, UntraceablePassRequest{
-		BlockchainID: blockchainID, Untraced: hashes, ArchiveURL: *archive, Uncredited: *uncredited,
+		BlockchainID: blockchainID, Blocks: *blocks, Untraced: hashes, ArchiveURL: *archive, Uncredited: *uncredited,
 		Operator: who, Reason: *reason, Progress: output,
 	})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(output, `passed block %d %s of chain %s (checkpoint %s)
-  waited on:     %s
+	fmt.Fprintf(output, "passed block %d %s of chain %s (checkpoint %s)\n", done.Position, done.BlockHash,
+		done.BlockchainID, done.CheckpointID)
+	for offset, hash := range done.Hashes[1:] {
+		fmt.Fprintf(output, "  and block %d:  %s\n", done.Position+int64(offset)+1, hash)
+	}
+	fmt.Fprintf(output, `  waited on:     %s
   traced alone:  %d transaction(s) with %s on the configured node
-`, done.Position, done.BlockHash, done.BlockchainID, done.CheckpointID, done.WaitedOn, done.Traced,
-		chainevm.TransactionTraceMethod(done.TraceMethod))
+`, done.WaitedOn, done.Traced, chainevm.TransactionTraceMethod(done.TraceMethod))
 	for _, passed := range done.Untraced {
 		fmt.Fprintf(output, "  untraced:      %s, whose own trace failed: %s\n", passed.Hash, truncate(passed.Failure, 200))
 	}
@@ -385,7 +411,14 @@ func runPassUntraceable(ctx context.Context, db *gorm.DB, output io.Writer, args
 	fmt.Fprintf(output, `  wrote:         the pass on block %s, the scanner's last
   audit event:   %s
 
-The scanner reads block %d from the pass at its next cycle, without tracing it.
-`, done.PassBlockID, done.AuditEventID, done.Position)
+The scanner reads %s from the pass at its next cycle, without tracing it.
+`, done.PassBlockID, done.AuditEventID, passedRun(done.Position, len(done.Hashes)))
 	return nil
+}
+
+func passedRun(first int64, blocks int) string {
+	if blocks > 1 {
+		return fmt.Sprintf("blocks %d to %d", first, first+int64(blocks)-1)
+	}
+	return fmt.Sprintf("block %d", first)
 }

@@ -231,17 +231,18 @@ func TestGethTracesAnUntraceableBlockOneTransactionAtATime(t *testing.T) {
 		t.Fatalf("the block's trace past geth's deadline: %v; want %s", err, NodeTraceFailed)
 	}
 
-	envelope, pass, err := source.TraceEachTransaction(context.Background(), block.NumberU64(), []common.Hash{untraceable},
+	envelopes, passes, err := source.TraceEachTransaction(context.Background(), block.NumberU64(), 1,
+		[]common.Hash{untraceable},
 		func(ctx context.Context, _ bool, trace func(context.Context) error) error { return trace(ctx) })
 	want := []InternalTransfer{{TracePath: "0", From: strings.ToLower(paying.Hex()), To: strings.ToLower(tracked.Hex()),
 		ValueAtomic: "42"}}
-	if err != nil || !reflect.DeepEqual(envelope.Observations[0].InternalTransfers, want) ||
-		!strings.Contains(pass.Transactions[1].Failure, "execution timeout") {
-		t.Fatalf("one at a time: %+v, %v; want T0's 42 wei and U's own trace failing", pass, err)
+	if err != nil || !reflect.DeepEqual(envelopes[0].Observations[0].InternalTransfers, want) ||
+		!strings.Contains(passes[0].Transactions[1].Failure, "execution timeout") {
+		t.Fatalf("one at a time: %+v, %v; want T0's 42 wei and U's own trace failing", passes, err)
 	}
-	source.PassUntraceable(&pass)
+	source.PassUntraceable(&passes[0])
 	passed, err := source.Block(context.Background(), block.NumberU64())
-	if err != nil || !reflect.DeepEqual(passed.Observations, envelope.Observations) {
+	if err != nil || !reflect.DeepEqual(passed.Observations, envelopes[0].Observations) {
 		t.Fatalf("the passed block %+v, %v; want what the door read", passed.Observations, err)
 	}
 }

@@ -36,6 +36,7 @@ const untraceableDynamicPosition = 101
 
 // A network added from the console, node and archive in one: composition's chain, whose block 101 holds a call that
 // pays the main wallet 42 wei and a transaction no node traces, so the block's trace and that one's answer time out.
+// Each block after it up to last holds one more such transaction.
 type untraceableDynamicChain struct {
 	chainID             int64
 	tip                 atomic.Int64
@@ -43,13 +44,24 @@ type untraceableDynamicChain struct {
 	sender, contract    common.Address
 	payee               common.Address
 	blockTraces         atomic.Int64
+	last                int64
 	url                 string
+}
+
+func (c *untraceableDynamicChain) transactionsAt(height int64) []common.Hash {
+	switch {
+	case height == untraceableDynamicPosition:
+		return []common.Hash{c.paying, c.untraceable}
+	case height > untraceableDynamicPosition && height <= c.last:
+		return []common.Hash{crypto.Keccak256Hash([]byte("untraceable at " + strconv.FormatInt(height, 10)))}
+	}
+	return nil
 }
 
 func newUntraceableDynamicChain(t *testing.T, chainID int64, payee common.Address) *untraceableDynamicChain {
 	t.Helper()
 	c := &untraceableDynamicChain{
-		chainID: chainID, payee: payee,
+		chainID: chainID, payee: payee, last: untraceableDynamicPosition,
 		paying:      crypto.Keccak256Hash([]byte("paying")),
 		untraceable: crypto.Keccak256Hash([]byte("untraceable")),
 		sender:      common.HexToAddress("0x5000000000000000000000000000000000000005"),
@@ -82,7 +94,6 @@ func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []j
 	if len(params) > 0 {
 		_ = json.Unmarshal(params[0], &subject)
 	}
-	untraceable := evmCompositionHeaderFor(c.chainID, untraceableDynamicPosition)
 	switch method {
 	case "eth_chainId":
 		return hexutil.EncodeUint64(uint64(c.chainID)), nil
@@ -100,20 +111,24 @@ func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []j
 		}
 		return c.block(t, height), nil
 	case "eth_getBlockReceipts":
-		if subject != untraceable.Hash().Hex() {
-			return []any{}, nil
+		for height := int64(untraceableDynamicPosition); height <= c.last; height++ {
+			header := evmCompositionHeaderFor(c.chainID, height)
+			if subject != header.Hash().Hex() {
+				continue
+			}
+			var receipts []*types.Receipt
+			for index, hash := range c.transactionsAt(height) {
+				receipts = append(receipts, &types.Receipt{
+					Type: types.LegacyTxType, Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: 100_000,
+					GasUsed: 50_000, EffectiveGasPrice: big.NewInt(3), TxHash: hash, BlockHash: header.Hash(),
+					BlockNumber: big.NewInt(height), TransactionIndex: uint(index), Logs: []*types.Log{},
+				})
+			}
+			return receipts, nil
 		}
-		var receipts []*types.Receipt
-		for index, hash := range []common.Hash{c.paying, c.untraceable} {
-			receipts = append(receipts, &types.Receipt{
-				Type: types.LegacyTxType, Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: 100_000,
-				GasUsed: 50_000, EffectiveGasPrice: big.NewInt(3), TxHash: hash, BlockHash: untraceable.Hash(),
-				BlockNumber: big.NewInt(untraceableDynamicPosition), TransactionIndex: uint(index), Logs: []*types.Log{},
-			})
-		}
-		return receipts, nil
+		return []any{}, nil
 	case "debug_traceBlockByNumber":
-		if subject != hexutil.EncodeUint64(untraceableDynamicPosition) {
+		if number, _ := hexutil.DecodeUint64(subject); len(c.transactionsAt(int64(number))) == 0 {
 			return []any{}, nil
 		}
 		c.blockTraces.Add(1)
@@ -124,7 +139,7 @@ func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []j
 			_ = json.Unmarshal(params[1], &config)
 		}
 		switch {
-		case config.Tracer == "prestateTracer" && subject == c.untraceable.Hex():
+		case config.Tracer == "prestateTracer" && subject != c.paying.Hex():
 			// The sender pays its own fee; no tracked address moves.
 			return map[string]any{"pre": map[string]any{c.sender.Hex(): map[string]any{"balance": "0xf4240"}},
 				"post": map[string]any{c.sender.Hex(): map[string]any{"balance": "0xcf850"}}}, nil
@@ -148,16 +163,14 @@ func (c *untraceableDynamicChain) block(t *testing.T, height int64) map[string]a
 		t.Errorf("decode header %d: %v", height, err)
 	}
 	transactions := []any{}
-	if height == untraceableDynamicPosition {
-		for index, hash := range []common.Hash{c.paying, c.untraceable} {
-			transactions = append(transactions, map[string]any{
-				"hash": hash, "from": c.sender, "to": c.contract, "value": "0x0", "input": "0x", "type": "0x0",
-				"gas": "0xf42400", "gasPrice": "0x3", "nonce": hexutil.EncodeUint64(uint64(index)),
-				"v": hexutil.EncodeUint64(uint64(c.chainID)*2 + 35), "r": "0x1", "s": "0x1",
-				"blockHash": header.Hash(), "blockNumber": hexutil.EncodeUint64(untraceableDynamicPosition),
-				"transactionIndex": hexutil.EncodeUint64(uint64(index)),
-			})
-		}
+	for index, hash := range c.transactionsAt(height) {
+		transactions = append(transactions, map[string]any{
+			"hash": hash, "from": c.sender, "to": c.contract, "value": "0x0", "input": "0x", "type": "0x0",
+			"gas": "0xf42400", "gasPrice": "0x3", "nonce": hexutil.EncodeUint64(uint64(index)),
+			"v": hexutil.EncodeUint64(uint64(c.chainID)*2 + 35), "r": "0x1", "s": "0x1",
+			"blockHash": header.Hash(), "blockNumber": hexutil.EncodeUint64(uint64(height)),
+			"transactionIndex": hexutil.EncodeUint64(uint64(index)),
+		})
 	}
 	block["transactions"], block["uncles"] = transactions, []any{}
 	return block
@@ -262,6 +275,66 @@ func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *te
 		checkpoint.LastError != nil || checkpoint.Stale || chain.blockTraces.Load() != traces {
 		t.Fatalf("after the pass: checkpoint %+v, %d block traces (were %d); want the block committed untraced",
 			checkpoint, chain.blockTraces.Load(), traces)
+	}
+	var credited int64
+	if err := db.Raw(`
+		SELECT count(*) FROM chain_effects AS effect
+		  JOIN chain_events AS event ON event.id = effect.event_id
+		 WHERE event.blockchain_id = ? AND event.event_key = ? AND lower(effect.address) = ?
+		   AND effect.raw_amount = '42'`,
+		blockchainID, "evm:"+chain.paying.Hex()+":native:trace:0", strings.ToLower(dynamicMainWallet.Hex())).
+		Scan(&credited).Error; err != nil {
+		t.Fatal(err)
+	}
+	if credited != 1 {
+		t.Fatalf("%d credits of the traced call's 42 wei to the main wallet, want 1", credited)
+	}
+}
+
+// R26-SCALE-TRACE-OPERATOR on a console-added network: three blocks in a row no node traces, one door run with -blocks
+// 3, and the live task reads all three from their passes without asking their traces again.
+func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewPostgresDB(t)
+	chain := newUntraceableDynamicChain(t, dynamicProvisionChainID, dynamicMainWallet)
+	chain.last = untraceableDynamicPosition + 2
+	blockchainID, profiles := seedUntraceableDynamicNetwork(t, db, chain.url)
+	live := composeDynamicNetwork(t, db, blockchainID, profiles)
+	if err := live.Do(ctx); err != nil {
+		t.Fatalf("the scanner at the head: %v", err)
+	}
+	chain.tip.Store(chain.last + 2)
+	if err := live.Do(ctx); err == nil || readLiveCheckpoint(t, db, blockchainID).NextPosition != untraceableDynamicPosition {
+		t.Fatalf("the first untraceable block: %v; want a wait at %d", err, untraceableDynamicPosition)
+	}
+
+	previous := ops.ReanchorNodes
+	t.Cleanup(func() { ops.ReanchorNodes = previous })
+	untraced := []string{chain.untraceable.Hex()}
+	for height := int64(untraceableDynamicPosition + 1); height <= chain.last; height++ {
+		untraced = append(untraced, chain.transactionsAt(height)[0].Hex())
+	}
+	var out strings.Builder
+	var err error
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		ops.ReanchorNodes = ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)
+		err = ops.Run(ctx, runtime, nil, &out, []string{"evm-untraceable-pass", "-chain", blockchainID.String(),
+			"-blocks", "3", "-tx", strings.Join(untraced, ","),
+			"-archive", strings.Replace(chain.url, "127.0.0.1", "localhost", 1),
+			"-operator", "oncall@example.com", "-reason", "a run of call loops no node traces"})
+	})
+	if err != nil {
+		t.Fatalf("evm-untraceable-pass -blocks 3 on the dynamic network: %v\n%s", err, out.String())
+	}
+
+	traces := chain.blockTraces.Load()
+	if err := live.Do(ctx); err != nil {
+		t.Fatalf("the passed run: %v", err)
+	}
+	if checkpoint := readLiveCheckpoint(t, db, blockchainID); checkpoint.NextPosition != chain.last+3 ||
+		checkpoint.LastError != nil || chain.blockTraces.Load() != traces {
+		t.Fatalf("after the run's pass: checkpoint %+v, %d block traces (were %d); want the run and the head "+
+			"committed, no trace asked", checkpoint, chain.blockTraces.Load(), traces)
 	}
 	var credited int64
 	if err := db.Raw(`

@@ -178,6 +178,14 @@ answers `degraded`. One cause is a new environment that dropped a network the
 database scanned before ([A network nothing runs](#a-network-nothing-runs)).
 Read the `/readyz` body: it names the check that failed and the next step.
 
+Page on `/readyz`, but route merchant traffic on `/livez`, never on `/readyz`
+or the container's health status. One network's lane waiting on its node takes
+`/readyz` to 503 on every replica while the API still serves every merchant
+call: a block its node cannot trace does so from its third failed try, at the
+earliest about 70 s after the first ("A block its node cannot trace" in
+[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md)).
+A proxy that routes on readiness drops the whole API for it.
+
 Upgrading from a release before migration 101
 (`101_a_lag_inside_the_confirmation_depth_is_healthy`), stop every old `api`
 replica before the first new one starts: the two releases must not run
@@ -419,7 +427,8 @@ An image older than the schema keeps running but answers `/readyz` 503,
 `database schema is at version <N>, ahead of the version <M> this binary
 expects`, for as long as it runs. Start it without `--wait`, which would wait
 for a health that never comes, and expect `ReplicaNotReady`; anything that
-routes traffic on `/readyz` takes it out of rotation.
+routes traffic on `/readyz` takes it out of rotation, which is why traffic
+routes on `/livez` (see Deploy).
 
 Rolling back to an image from before migration 101, stop every replica of the
 newer release before an older one starts (see the migration-101 note under

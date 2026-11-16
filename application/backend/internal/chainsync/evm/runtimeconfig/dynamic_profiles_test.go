@@ -53,10 +53,10 @@ func TestDynamicNodeProfilesRequireHTTPAndHTTPSOnly(t *testing.T) {
 		{name: "mainnet plaintext", environment: DynamicEnvironmentMainnet, rpcURL: "http://rpc.example.com"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("NODE_RPC", test.rpcURL)
+			t.Setenv("NODE_RPC_URL", test.rpcURL)
 			catalog, err := ParseDynamicProfileCatalog(
 				`[{"id":"signer","environment":"`+test.environment+`","mnemonic_env":"NODE_SIGNER_MNEMONIC"}]`,
-				`[{"id":"node","environment":"`+test.environment+`","chain_id":137,"provider":"approved-rpc","rpc_url_env":"NODE_RPC","rps":10}]`,
+				`[{"id":"node","environment":"`+test.environment+`","chain_id":137,"provider":"approved-rpc","rpc_url_env":"NODE_RPC_URL","rps":10}]`,
 				`[{"id":"indexer","environment":"`+test.environment+`","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"NODE_INDEXER_KEY","rps":2}]`,
 				false,
 			)
@@ -94,11 +94,11 @@ func TestDynamicProfileCatalogPropagatesPrivateEndpointApproval(t *testing.T) {
 
 func TestDynamicProfileCatalogRejectsCrossEnvironmentAndChainSelection(t *testing.T) {
 	t.Setenv("MAINNET_SIGNER_MNEMONIC", "test test test test test test test test test test test junk")
-	t.Setenv("MAINNET_RPC", "https://rpc.example.com")
+	t.Setenv("MAINNET_RPC_URL", "https://rpc.example.com")
 	t.Setenv("MAINNET_INDEXER_KEY", "secret")
 	catalog, err := ParseDynamicProfileCatalog(
 		`[{"id":"main-signer","environment":"mainnet","mnemonic_env":"MAINNET_SIGNER_MNEMONIC"}]`,
-		`[{"id":"main-node","environment":"mainnet","chain_id":137,"provider":"approved-rpc","rpc_url_env":"MAINNET_RPC","rps":10}]`,
+		`[{"id":"main-node","environment":"mainnet","chain_id":137,"provider":"approved-rpc","rpc_url_env":"MAINNET_RPC_URL","rps":10}]`,
 		`[{"id":"main-indexer","environment":"mainnet","provider":"etherscan_v2","base_url":"https://api.etherscan.io/v2/api","api_key_env":"MAINNET_INDEXER_KEY","rps":2}]`,
 		false,
 	)
@@ -153,6 +153,33 @@ func TestAMainnetSignerProfileNamesItsSeedVariablesAsSecrets(t *testing.T) {
 		if tc.environment == "testnet" && (warnings != 2 || !strings.Contains(logged.String(), "POLYGON_SEED_WORDS") ||
 			!strings.Contains(logged.String(), "POLYGON_WALLET_WORDS")) || tc.environment == "mainnet" && warnings != 0 {
 			t.Fatalf("%s %s/%s: logged %q", tc.environment, tc.mnemonicEnv, tc.passphraseEnv, logged.String())
+		}
+	}
+}
+
+// L27-28: config resolves NAME_FILE only for an endpoint name ending in _URL, so a node profile's variable must end so
+// on mainnet; testnet only warns.
+func TestAMainnetNodeProfileNamesItsEndpointVariableAsAnEndpoint(t *testing.T) {
+	var logged bytes.Buffer
+	previous, flags := slog.Default(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous); log.SetOutput(os.Stderr); log.SetFlags(flags) })
+	for _, tc := range []struct{ environment, rpcURLEnv, want string }{
+		{"mainnet", "BASE_EVM_RPC_URL", ""},
+		{"mainnet", "BASE_RPC", `EVM dynamic node profile "node": rpc_url_env BASE_RPC must end in _URL, so the ` +
+			`release contract checks it as an endpoint and BASE_RPC_FILE can hold it; rename the variable and set ` +
+			`rpc_url_env to the new name in EVM_DYNAMIC_NODE_PROFILES_JSON`},
+		{"testnet", "BASE_RPC", ""},
+	} {
+		logged.Reset()
+		_, err := ParseDynamicProfileCatalog("", fmt.Sprintf(`[{"id":"node","environment":%q,"chain_id":8453,`+
+			`"provider":"approved-rpc","rpc_url_env":%q,"rps":10}]`, tc.environment, tc.rpcURLEnv), "", false)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
+			t.Fatalf("%s %s: parse error = %v, want %q", tc.environment, tc.rpcURLEnv, err, tc.want)
+		}
+		warned := strings.Count(logged.String(), "level=WARN") == 1 && strings.Contains(logged.String(), "BASE_RPC_FILE")
+		if warned != (tc.environment == "testnet") {
+			t.Fatalf("%s %s: logged %q", tc.environment, tc.rpcURLEnv, logged.String())
 		}
 	}
 }

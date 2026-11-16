@@ -860,8 +860,22 @@ slow or distant node or a chain faster than that.
 | --- | --- | --- | --- | --- |
 | Ethereum 1, Sepolia 11155111 | 12 s | either | worst outage; full node ≈ 25 min | ≥ 1 (default 10) |
 | BSC 56, BSC testnet 97 | 0.45 s | either | worst outage; archive | ≥ 20 |
-| OP-stack L2s, Polygon (2 s) | 2 s | either | worst outage; full node ≈ 4 min | ≥ 5 |
+| Base 8453, Base Sepolia 84532 | 0.2 s | either | worst outage; archive (128 blocks ≈ 26 s) | ≥ 45, prefetch ≥ 8, count ≥ 64 |
+| OP Mainnet 10, other 2 s OP-stack L2s, Polygon | 2 s | either | worst outage; full node ≈ 4 min | ≥ 5 |
 | Arbitrum (0.25 s) | 0.25 s | either | worst outage; archive | ≥ 36, prefetch ≥ 16 |
+
+An OP-stack chain changes its block time by upgrade: Base went from 2 s to a
+block every 200 ms on 2026-11-05 (its Denim upgrade, 40M gas a block), and
+others run at 1 s or 0.25 s. Measure a network's block time before you
+provision it and after each of its upgrades, on its node: read `timestamp` of
+the head block and of the block 1,000 below it (`eth_getBlockByNumber`); their
+difference in seconds is the block time in milliseconds. Size `rps` by the
+formula above. On Base that node must trace five blocks a second, every lane's
+calls share the profile's `rps`, and with the 10 s poll a console-added network
+keeps, each drain opens about 50 blocks behind: a count policy below that holds
+payouts and sweeps at each drain until the scanner is back inside the count,
+and a tag policy holds them until it is at the head, so give such a network a
+count of at least 64.
 
 Measured free testnet endpoints (2026-09-30): BSC testnet
 `data-seed-prebsc-{1,2}-s{1,2}.bnbchain.org:8545` answer receipts and
@@ -1037,13 +1051,17 @@ not its trace, keep the wait named, and record a heartbeat, not a failure: the
 lane counts one failure per try (**LaneFailingEveryCycle** in
 [lane-backlog-alerts.md](lane-backlog-alerts.md)), so a node the trace runs out
 of memory goes down at the first two tries (once more if the scanner, behind
-the head, had read the block ahead) and then once per pause, not once per
-cycle. From the third failed try in a row, about a minute in, `/readyz` answers
-`degraded` and names the lane under `tasks` (**ReplicaNotReady**), until two
-clean cycles once the block is read. Each `api` replica keeps its own pause, so
-a deployment of several asks once per replica. A node that answers ends the
-pause at the next try and starts the count again; to ask at once, recreate the
-`api`.
+the head, had read the block ahead before any trace failed) and then once per
+pause, not once per cycle. After a failed try the scanner traces no block ahead
+of itself until a trace it asks for answers again: the blocks after an
+untraceable one may hold the same transaction, and they are asked one at a
+time, by the scanner's own step. From the third failed try in a row `/readyz`
+answers `degraded` and names the lane under `tasks` (**ReplicaNotReady**),
+until two clean cycles once the block is read: at the earliest about 70 s after
+the first try at the default 10 s poll, later while another replica holds the
+lane's runs. Each `api` replica keeps its own pause, so a deployment of several
+asks once per replica. A node that answers ends the pause at the next try and
+starts the count again; to ask at once, recreate the `api`.
 
 The call tracer copies each call's input, which costs no gas: a transaction
 that expands its memory once and then calls in a loop passing it makes a trace
@@ -1071,7 +1089,7 @@ keeps trying may run out of memory each time.
    inside the deployment as `clear-halt` is run:
 
    ```bash
-   fiatless evm-untraceable-pass -chain <blockchain UUID> -tx <hash>[,<hash>] \
+   fiatless evm-untraceable-pass -chain <blockchain UUID> [-blocks <n>] -tx <hash>[,<hash>] \
      -archive https://<archive node> -operator <you> -reason "<what you found>"
    ```
 
@@ -1091,9 +1109,24 @@ keeps trying may run out of memory each time.
    secrets directory
    (`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps -e BSC_NODE_URL= -e BSC_NODE_URL_FILE=/run/secrets/fiatless_api/<file holding the other node's URL> api evm-untraceable-pass ...`,
    or `ETHEREUM_NODE_URL`, or for a dynamic network the variable its node
-   profile names in `rpc_url_env`; a setting and its `_FILE` both set is
-   refused, and a URL on the command line shows its key in the process list),
-   or stop the `api` while it runs and start it after.
+   profile names in `rpc_url_env`, whose `_FILE` form is read only for a name
+   ending in `_URL`, as the README's `BASE_EVM_RPC_URL`: mainnet refuses a
+   node profile with another name, testnet warns at start; a setting and its
+   `_FILE` both set is refused, and a URL on the command line shows its key in
+   the process list), or stop the `api` while it runs and start it after.
+
+   **A run of such blocks.** The same transaction can sit in several blocks in
+   a row, about 0.0017 ETH each. Before the door, look at the blocks after
+   `next_position` for more of them (the same sender or contract on an
+   explorer, or step 2 on each), and pass the run at once: `-blocks <n>` passes
+   the scanner's next block and the n-1 after it, at most 16, each proven as a
+   single block is. Every other transaction of the run is traced alone first,
+   then each one named in `-tx` from any block of the run; each block must
+   follow the one before it on the configured node and have the same hash on
+   the archive; `-uncredited` is the sum for the whole run. The scanner then
+   reads every block of the run from its pass, asking none of their traces. A
+   longer run is passed in parts, each once the scanner waits on its first
+   block.
 
    The archive endpoint (another host than the configured node; https on
    mainnet) replays each untraced transaction with `debug_traceTransaction` and
@@ -1108,11 +1141,13 @@ keeps trying may run out of memory each time.
    Home.
 
 On success one transaction stores the pass on the scanner's last block
-(`chain_blocks.metadata.untraceable_pass`) and records `audit_events` action
-`chain_sync_checkpoint.pass_untraceable` with the transactions passed, what
-their own traces answered and what was left uncredited. At its next cycle the
-scanner reads the block from the pass without tracing it, credits what every
-other transaction moved, and goes on; payouts and sweeps resume once it has.
+(`chain_blocks.metadata.untraceable_pass`, and for a run the passes of the
+blocks after it in `untraceable_run`) and records `audit_events` action
+`chain_sync_checkpoint.pass_untraceable` with the blocks passed, the
+transactions passed, what their own traces answered and what was left
+uncredited. At its next cycle the scanner reads the block, or the run, from the
+passes without tracing it, credits what every other transaction moved, and goes
+on; payouts and sweeps resume once it has.
 A refusal writes nothing, and neither does a scanner that moved, halted, or a
 tracked address added while the door ran (run it again). A reorg that replaces
 the block leaves the pass unused: the scanner then reads the new block.
@@ -1185,13 +1220,20 @@ read, but its write did not finish inside the scanner's 15s lease (database load
 or lock waits, not the node)`. The node is not at fault: the block was read
 inside the run. Its write is one database transaction, which may outlast the
 run's 8 s: the scanner renews its lease for the write and gives it the lease,
-15 s, less the 2 s it keeps to hand the lease back. A write cut there rolls
-back whole; the next run reads the block and writes it again, and nothing is
-skipped or half-written. The same applies to every family's scanner with its
-own lease (Tron: 90 s), and to a rewind that takes back a payment posted in
-thousands of transfers: its error says `the rewind to block <N> did not finish
-inside the scanner's 15s lease`, it is never a halt, and the next run rewinds
-again.
+15 s, or 1 ms for each transaction, event and effect the block holds when that
+is longer, less the 2 s it keeps to hand the lease back. So the densest block a
+network's gas limit allows commits on any network, one added from the console
+included: a block of 80,000 transfers to tracked addresses got a 162 s lease and
+committed in 17-20 s on a loaded test host (2026-11-16), where the 15 s lease
+cut it on every run before. The error names the lease that block got. A write
+cut there rolls back whole; the next run reads the block and writes it again,
+and nothing is skipped or half-written. The same applies to every family's
+scanner with its own lease (Tron: 90 s), and to a rewind that takes back a
+payment posted in thousands of transfers, whose lease grows the same way with
+the events it orphans: its error says `the rewind to block <N> did not finish
+inside the scanner's <lease> lease`, it is never a halt, and the next run
+rewinds again. A replica that dies mid-write holds the lane until that lease
+runs out.
 
 A block's events, effects and observations go in a few statements whatever
 their number, so even a block an outsider fills with dust to an address we
@@ -1227,7 +1269,7 @@ under a second. A write that still runs out is waiting for the database:
 
 Do not re-provision the network or move `next_position`: that skips the block
 and every deposit in it. If neither applies and the error persists, keep the
-block number from the error for the engineers: no setting raises the lease.
+block number from the error for the engineers.
 
 ### A confirmation slower to write than its run
 
@@ -1257,8 +1299,12 @@ deposit behind it in under a second (2026-11-09). A confirmation reads only its
 own payment, never what arrived earlier at the same addresses: after 100,000
 earlier payments of 1 wei to one address, the next one and a deposit behind it
 confirmed in one 1.4 s run, on statistics older than all of them (2026-11-11).
-A write that still runs out is waiting for the database: follow steps 1 and 2
-above. No setting raises the lease.
+One transaction of 80,000 transfers confirmed in 16-19 s, and one of 120,000
+was cut on every run (2026-11-16, a loaded test host): only a network with no
+per-transaction gas cap fits that many in one transaction (Ethereum and Base
+cap one at 2^24 gas, about 4,800 transfers). A write that still runs out is
+waiting for the database: follow steps 1 and 2 above. No setting raises the
+lease.
 
 Statistics older than such a payment can also plan its confirmation badly. In
 a test whose statistics predated the payment, re-confirming 4000 transfers to

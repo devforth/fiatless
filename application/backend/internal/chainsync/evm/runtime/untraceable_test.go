@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -280,5 +283,146 @@ func TestThePassOnTheLastBlockCommitsTheBlockItPasses(t *testing.T) {
 	if credited != 1 || method != "debug_traceBlockByNumber" {
 		t.Fatalf("credits to the holder %d, block trace method %q; want the pass's transfer credited once", credited,
 			method)
+	}
+}
+
+// Blocks first to last each hold a transaction whose block trace holds the node a while, then times out.
+type untraceableRunNode struct {
+	*untraceableNode
+	first, last uint64
+	mu          sync.Mutex
+	asks        map[uint64]int
+	inFlight    atomic.Int64
+	peak        atomic.Int64
+}
+
+func (n *untraceableRunNode) CallContext(ctx context.Context, result any, method string, args ...any) error {
+	text, _ := args[0].(string)
+	position, _ := hexutil.DecodeUint64(text)
+	if method != "debug_traceBlockByNumber" || position < n.first || position > n.last {
+		return n.untraceableNode.CallContext(ctx, result, method, args...)
+	}
+	n.mu.Lock()
+	n.asks[position]++
+	n.mu.Unlock()
+	now := n.inFlight.Add(1)
+	defer n.inFlight.Add(-1)
+	for seen := n.peak.Load(); now > seen && !n.peak.CompareAndSwap(seen, now); seen = n.peak.Load() {
+	}
+	select {
+	case <-time.After(100 * time.Millisecond):
+		return errors.New("execution timeout")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (n *untraceableRunNode) traced() map[uint64]int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return maps.Clone(n.asks)
+}
+
+// R26-SCALE-TRACE-OPERATOR and R27-SCALE-PREFETCH: seven blocks in a row, from 34, each hold a transaction no node
+// traces. One pass of the run, left after the first failed try, commits all seven with no other trace asked; passed a
+// block at a time, no block is asked ahead of the scanner, so the node never traces two at once.
+func TestARunOfUntraceableBlocksIsPassedAtOnceAndNeverTracedTogether(t *testing.T) {
+	for _, whole := range []bool{true, false} {
+		t.Run(map[bool]string{true: "one pass of the run", false: "a pass per block"}[whole], func(t *testing.T) {
+			db := testutil.NewPostgresDB(t)
+			blockchainID := uuid.New()
+			fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+			node := &untraceableRunNode{untraceableNode: &untraceableNode{fakeNode: fixture.node}, first: 34, last: 40,
+				asks: map[uint64]int{}}
+			network := fixture.network
+			network.Node = node
+			config := testRuntimeConfig()
+			// Two blocks a run: the run's later blocks are read from passes left further behind.
+			config.Schedule.LiveDrainMaxSteps = 2
+			compose := func() tasks.Task {
+				bundle, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{network}, config)
+				if err != nil {
+					t.Fatalf("compose: %v", err)
+				}
+				if err := bundle.Provision(context.Background()); err != nil {
+					t.Fatalf("provision: %v", err)
+				}
+				return liveTaskOf(t, bundle, blockchainID)
+			}
+			live := compose()
+			contract := common.HexToAddress("0x6000000000000000000000000000000000000006")
+			passes := map[uint64]chainevm.UntraceablePass{}
+			for position := uint64(34); position <= fixture.node.blockNumber; position++ {
+				if position > node.last {
+					fixture.node.exposeEmptyBlock(position)
+					continue
+				}
+				key, err := crypto.GenerateKey()
+				if err != nil {
+					t.Fatal(err)
+				}
+				transaction, err := types.SignNewTx(key, types.LatestSignerForChainID(big.NewInt(1)), &types.LegacyTx{
+					To: &contract, Value: new(big.Int), Gas: 16_000_000, GasPrice: big.NewInt(1_000_000_000)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				block := fixture.node.exposeTransferBlock(t, position, transaction, &types.Receipt{
+					Type: types.LegacyTxType, Status: types.ReceiptStatusSuccessful, GasUsed: 16_000_000,
+					CumulativeGasUsed: 16_000_000, EffectiveGasPrice: big.NewInt(1_000_000_000),
+					TxHash: transaction.Hash(), Logs: []*types.Log{}})
+				passes[position] = chainevm.UntraceablePass{BlockHash: block.Hash().Hex(),
+					TraceMethod: "debug_traceBlockByNumber", Transactions: []chainevm.PassedTransaction{
+						{Hash: transaction.Hash().Hex(), Failure: "debug_traceTransaction: execution timeout"}}}
+			}
+			// As the door leaves them: on the scanner's last block, the first passed and the run after it.
+			leave := func(from, to uint64) {
+				stored := map[string]any{chainevm.UntraceablePassKey: passes[from]}
+				var run []chainevm.UntraceablePass
+				for position := from + 1; position <= to; position++ {
+					run = append(run, passes[position])
+				}
+				if run != nil {
+					stored[chainevm.UntraceableRunKey] = run
+				}
+				encoded, err := json.Marshal(stored)
+				if err != nil {
+					t.Fatal(err)
+				}
+				testutil.MustExec(t, db, `
+					UPDATE chain_blocks SET metadata = metadata || ?::jsonb
+					 WHERE id = (SELECT last_block_id FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?)`,
+					string(encoded), blockchainID, chainevm.Stream)
+			}
+			restarted := false
+			for runs := 1; loadRuntimeCheckpoint(t, db, blockchainID).NextPosition <= int64(node.last); runs++ {
+				err := runLiveTask(live)
+				waits := uint64(loadRuntimeCheckpoint(t, db, blockchainID).NextPosition)
+				var named *scan.ReadFailure
+				switch {
+				case runs > 20:
+					t.Fatalf("block %d still waits after %d runs: %v", waits, runs, err)
+				case errors.As(err, &named) && named.Reason == chainevm.NodeTraceFailed && whole:
+					leave(waits, node.last)
+				case errors.As(err, &named) && named.Reason == chainevm.NodeTraceFailed:
+					leave(waits, waits)
+				case err != nil:
+					t.Fatalf("block %d: %v", waits, err)
+				}
+				// A restart inside the run: the new process holds nothing read ahead and finds the passes behind it.
+				if whole && !restarted && waits > node.first {
+					live, restarted = compose(), true
+				}
+			}
+			// A prefetch the last run started would be counted by now.
+			time.Sleep(300 * time.Millisecond)
+			asks := node.traced()
+			want := map[uint64]int{34: 1}
+			if !whole {
+				want = map[uint64]int{34: 1, 35: 1, 36: 1, 37: 1, 38: 1, 39: 1, 40: 1}
+			}
+			if !reflect.DeepEqual(asks, want) || node.peak.Load() != 1 {
+				t.Fatalf("trace asks %v, at most %d at once; want %v, one at a time", asks, node.peak.Load(), want)
+			}
+		})
 	}
 }

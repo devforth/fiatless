@@ -9,6 +9,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -98,6 +99,64 @@ func TestABlockWriteStopsWhenTheProcessShutsDown(t *testing.T) {
 	checkpoint := fixture.checkpoint(t)
 	if checkpoint.NextPosition != 2 || checkpoint.LeaseOwner != nil || checkpoint.ScannerStale || checkpoint.LastError != nil {
 		t.Fatalf("checkpoint after the shutdown stopped the write = %#v", checkpoint)
+	}
+}
+
+// Waits delay at its first call only, as a database slow to take back one block's postings.
+type onceSlowProjector struct {
+	delay time.Duration
+	slept atomic.Bool
+}
+
+func (p *onceSlowProjector) ReverseReorgTx(ctx context.Context, _ *gorm.DB, _ uuid.UUID, _ time.Time) error {
+	if p.slept.Swap(true) {
+		return nil
+	}
+	select {
+	case <-time.After(p.delay):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// R26-SCALE-DENSE: a block of more rows than the configured lease writes in, on any network, gets a lease its rows take,
+// and so does the rewind that takes it back; with the configured lease alone both are cut every run.
+func TestADenseBlocksWriteAndRewindGetALeaseSizedByTheirRows(t *testing.T) {
+	fixture := newScannerFixture(t, 8, nil)
+	dense := transferBlock(2, testHash(2), testHash(1), testHash(300000))
+	for index := 1; index < 2000; index++ {
+		observation := dense.Observations[0]
+		observation.TxHash, observation.TransactionIndex = testHash(300000+index), uint64(index)
+		dense.Observations = append(dense.Observations, observation)
+	}
+	fixture.source.setBlock(dense)
+	fixture.source.setHeads(2, testHash(2))
+	config := fixture.config
+	config.Owner, config.LeaseDuration, config.CleanupTimeout = "dense-writer", 2*time.Second, 500*time.Millisecond
+	scanner, err := NewScanner(fixture.db, fixture.source, fixture.decoder,
+		slowWriter{base: fixture.writer, delay: 3 * time.Second}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if result, err := scanner.RunOnce(ctx); err != nil || result.Outcome != OutcomeBlock || result.NextPosition != 3 {
+		t.Fatalf("a block of 2,000 transfers written in 3s past a 2s lease: %+v, %v; want it committed", result, err)
+	}
+
+	fixture.source.setBlock(emptyBlock(2, testHash(902), testHash(1)))
+	fixture.source.setBlock(emptyBlock(3, testHash(903), testHash(902)))
+	fixture.source.setHeads(3, testHash(903))
+	config.Owner, config.ReorgProjector = "dense-rewinder", &onceSlowProjector{delay: 2500 * time.Millisecond}
+	rewinder, err := NewScanner(fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if result, err := rewinder.RunOnce(ctx); err != nil || result.Outcome != OutcomeRewound {
+		t.Fatalf("the rewind of 4,000 events taking 2.5s past a 2s lease: %+v, %v; want it rewound", result, err)
 	}
 }
 

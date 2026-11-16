@@ -26,6 +26,10 @@ import (
 
 const maximumDefaultCleanupTimeout = 5 * time.Second
 
+// A block's write, or a rewind, gets this per row it writes or orphans when that passes the configured lease, so the
+// densest block a network's gas limit allows commits on any network.
+const rowWriteBudget = time.Millisecond
+
 const MaximumHeadsReuse = time.Second
 
 // Outbound and sweep workers refuse a broadcast budget that does not fit inside this.
@@ -364,6 +368,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 
 	blockID := uuid.New()
 	transactions := make([]canonical.Transaction, 0, len(block.transactions))
+	rows := 0
 	for _, decoded := range block.transactions {
 		eventTime := header.BlockTime
 		transaction, canonicalErr := CanonicalTransaction(
@@ -373,12 +378,17 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 			return Result{}, s.fail(ctx, lease, "canonical_mapping_failed", canonicalErr)
 		}
 		transactions = append(transactions, transaction)
+		rows++
+		for _, event := range transaction.Events {
+			rows += 1 + len(event.Effects)
+		}
 	}
 	// Free before the write: at a block's maximum the decoded copy is as large as the canonical one.
 	block.transactions = nil
 
 	// The block is read: its write may outlast the run, inside the lease renewed for it.
-	writeCtx, cancelWrite, err := s.writeContext(ctx, lease)
+	leased := s.writeLease(rows)
+	writeCtx, cancelWrite, err := s.writeContext(ctx, lease, leased)
 	if err != nil {
 		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "commit_failed", err)
 	}
@@ -399,16 +409,21 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("%w: block %d was read, but its write did not finish inside the scanner's %s lease "+
 				"(database load or lock waits, not the node); the next run writes it again: %w",
-				ErrWriteInterrupted, position, s.config.LeaseDuration, err)
+				ErrWriteInterrupted, position, leased, err)
 		}
 		return Result{}, s.fail(writeCtx, lease, "commit_failed", err)
 	}
 	return result, nil
 }
 
+// The configured lease, or longer for a write of more rows than it holds.
+func (s *Scanner[O]) writeLease(rows int) time.Duration {
+	return max(s.config.LeaseDuration, s.config.CleanupTimeout+time.Duration(rows)*rowWriteBudget)
+}
+
 // Renews the lease for the block's write and ends the write in time for fail to release it.
 func (s *Scanner[O]) writeContext(
-	ctx context.Context, lease models.ChainSyncCheckpoint,
+	ctx context.Context, lease models.ChainSyncCheckpoint, leased time.Duration,
 ) (context.Context, context.CancelFunc, error) {
 	renewCtx, cancel := s.cleanupContext(ctx)
 	defer cancel()
@@ -419,7 +434,7 @@ func (s *Scanner[O]) writeContext(
 		       updated_at = CURRENT_TIMESTAMP
 		 WHERE id = ? AND lease_owner = ? AND lease_acquired_at = ?
 		   AND lease_expires_at > CURRENT_TIMESTAMP AND halted_at IS NULL
-	`, s.config.LeaseDuration.Microseconds(), lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
+	`, leased.Microseconds(), lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
 	if result.Error != nil {
 		return nil, nil, fmt.Errorf("renew the lease for the block's write: %w", result.Error)
 	}
@@ -427,7 +442,7 @@ func (s *Scanner[O]) writeContext(
 		return nil, nil, ErrLeaseLost
 	}
 	// Only the run's deadline is lifted: a shutdown still stops the write.
-	writeCtx, cancelWrite := tasks.Lift(ctx, renewed.Add(s.config.LeaseDuration-s.config.CleanupTimeout))
+	writeCtx, cancelWrite := tasks.Lift(ctx, renewed.Add(leased-s.config.CleanupTimeout))
 	return writeCtx, cancelWrite, nil
 }
 
@@ -732,8 +747,19 @@ func (s *Scanner[O]) handleReorg(
 	if haltReason != "" {
 		return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, haltReason, errors.New(haltReason))
 	}
-	// Taking back a large posted payment may outlast the run, as a block's write may: it gets the renewed lease.
-	writeCtx, cancelWrite, err := s.writeContext(ctx, lease)
+	// Taking back a large posted payment may outlast the run, as a block's write may: it gets the renewed lease, sized
+	// by the events it orphans, counted per block by index whatever the statistics.
+	var orphaned int
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(sum((SELECT count(*) FROM chain_events AS event WHERE event.block_id = block.id)), 0)
+		  FROM chain_blocks AS block
+		 WHERE block.blockchain_id = ? AND block.position > ? AND block.position < ? AND block.status = 'canonical'`,
+		s.config.BlockchainID, ancestor.Position, lease.NextPosition).
+		Scan(&orphaned).Error; err != nil {
+		return Result{}, s.fail(ctx, lease, "reorg_rewind_failed", fmt.Errorf("count the events to orphan: %w", err))
+	}
+	leased := s.writeLease(orphaned)
+	writeCtx, cancelWrite, err := s.writeContext(ctx, lease, leased)
 	if err != nil {
 		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "reorg_rewind_failed", err)
 	}
@@ -745,7 +771,7 @@ func (s *Scanner[O]) handleReorg(
 			if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
 				err = fmt.Errorf("%w: the rewind to block %d did not finish inside the scanner's %s lease "+
 					"(database load or lock waits, not the node); the next run rewinds again: %w",
-					ErrWriteInterrupted, ancestor.Position, s.config.LeaseDuration, err)
+					ErrWriteInterrupted, ancestor.Position, leased, err)
 			}
 			return Result{}, s.fail(writeCtx, lease, "reorg_rewind_failed", err)
 		}

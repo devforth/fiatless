@@ -162,6 +162,16 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON, indexerJSON string, allowP
 			profile.ScannerPrefetchDepth < 0 || profile.ScannerPrefetchDepth > MaximumLivePrefetchDepth {
 			return nil, errors.New("EVM dynamic node profile catalog contains invalid identity, provider, environment reference, RPS, or scanner prefetch depth")
 		}
+		// The release contract and the NAME_FILE form know an endpoint variable by its suffix.
+		if !strings.HasSuffix(profile.RPCURLEnv, "_URL") {
+			err := fmt.Errorf("EVM dynamic node profile %q: rpc_url_env %s must end in _URL, so the release contract "+
+				"checks it as an endpoint and %s_FILE can hold it; rename the variable and set rpc_url_env to the new "+
+				"name in EVM_DYNAMIC_NODE_PROFILES_JSON", profile.ID, profile.RPCURLEnv, profile.RPCURLEnv)
+			if profile.Environment == DynamicEnvironmentMainnet {
+				return nil, err
+			}
+			applog.L().Warn("mainnet refuses this node profile's endpoint variable name", "reason", err.Error())
+		}
 		if _, duplicate := catalog.nodes[profile.ID]; duplicate {
 			return nil, fmt.Errorf("EVM dynamic node profile %q is duplicated", profile.ID)
 		}

@@ -43,6 +43,15 @@ type untraceableBlock struct {
 	archiveRefusesReplay           bool
 	replay                         map[common.Address][2]int64
 	onReplay                       func()
+	// Block 12, once withNext sets it: one more transaction of the same sender that no node traces.
+	next, archiveNext *types.Header
+	untraceableNext   common.Hash
+}
+
+func (b *untraceableBlock) withNext() {
+	b.next = &types.Header{ParentHash: b.header.Hash(), Number: big.NewInt(passPosition + 1), Difficulty: new(big.Int),
+		GasLimit: 60_000_000, Time: 1_700_000_112, Extra: []byte{}}
+	b.archiveNext, b.untraceableNext = b.next, crypto.Keccak256Hash([]byte("untraceable next"))
 }
 
 func newUntraceableBlock(t *testing.T, f *reanchorFixture) *untraceableBlock {
@@ -109,9 +118,9 @@ func (b *untraceableBlock) answer(archive bool, method string, params []json.Raw
 	refuse := func(code int, message string) (any, map[string]any) {
 		return nil, map[string]any{"code": code, "message": message}
 	}
-	header := b.header
+	header, next := b.header, b.next
 	if archive {
-		header = b.archiveHeader
+		header, next = b.archiveHeader, b.archiveNext
 	}
 	var subject string
 	if len(params) > 0 {
@@ -123,15 +132,21 @@ func (b *untraceableBlock) answer(archive bool, method string, params []json.Raw
 	case "eth_getCode":
 		return "0x", nil
 	case "eth_getBlockByNumber":
-		if subject != hexutil.EncodeUint64(passPosition) {
-			return nil, nil
+		switch {
+		case subject == hexutil.EncodeUint64(passPosition):
+			return b.block(header, b.transactions()), nil
+		case next != nil && subject == hexutil.EncodeUint64(passPosition+1):
+			return b.block(next, b.nextTransactions()), nil
 		}
-		return b.block(header), nil
+		return nil, nil
 	case "eth_getBlockReceipts":
-		if subject != header.Hash().Hex() {
-			return nil, nil
+		switch {
+		case subject == header.Hash().Hex():
+			return b.receipts(header, b.transactions()), nil
+		case next != nil && subject == next.Hash().Hex():
+			return b.receipts(next, b.nextTransactions()), nil
 		}
-		return b.receipts(header), nil
+		return nil, nil
 	case "debug_traceTransaction":
 		var config struct{ Tracer string }
 		_ = json.Unmarshal(params[1], &config)
@@ -168,7 +183,11 @@ func (b *untraceableBlock) transactions() []blockTransaction {
 	}
 }
 
-func (b *untraceableBlock) block(header *types.Header) map[string]any {
+func (b *untraceableBlock) nextTransactions() []blockTransaction {
+	return []blockTransaction{{b.untraceableNext, b.untraceableFrom, b.contract, b.untraceableValue}}
+}
+
+func (b *untraceableBlock) block(header *types.Header, of []blockTransaction) map[string]any {
 	encoded, err := json.Marshal(header)
 	if err != nil {
 		b.t.Error(err)
@@ -178,12 +197,12 @@ func (b *untraceableBlock) block(header *types.Header) map[string]any {
 		b.t.Error(err)
 	}
 	var transactions []any
-	for index, transaction := range b.transactions() {
+	for index, transaction := range of {
 		transactions = append(transactions, map[string]any{
 			"hash": transaction.hash, "from": transaction.from, "to": transaction.to,
 			"value": hexutil.EncodeBig(big.NewInt(transaction.value)), "input": "0x", "type": "0x0", "gas": "0xf42400",
 			"gasPrice": "0x3", "nonce": "0x0", "v": hexutil.EncodeUint64(reanchorChainID*2 + 35), "r": "0x1", "s": "0x1",
-			"blockHash": header.Hash(), "blockNumber": hexutil.EncodeUint64(passPosition),
+			"blockHash": header.Hash(), "blockNumber": hexutil.EncodeBig(header.Number),
 			"transactionIndex": hexutil.EncodeUint64(uint64(index)),
 		})
 	}
@@ -192,21 +211,26 @@ func (b *untraceableBlock) block(header *types.Header) map[string]any {
 }
 
 // 50,000 gas at 3 wei: each transaction's fee is 150,000 wei.
-func (b *untraceableBlock) receipts(header *types.Header) []*types.Receipt {
+func (b *untraceableBlock) receipts(header *types.Header, of []blockTransaction) []*types.Receipt {
 	var receipts []*types.Receipt
-	for index, transaction := range b.transactions() {
+	for index, transaction := range of {
 		receipts = append(receipts, &types.Receipt{
 			Type: types.LegacyTxType, Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: 100_000,
 			GasUsed: 50_000, EffectiveGasPrice: big.NewInt(3), TxHash: transaction.hash, BlockHash: header.Hash(),
-			BlockNumber: big.NewInt(passPosition), TransactionIndex: uint(index), Logs: []*types.Log{},
+			BlockNumber: header.Number, TransactionIndex: uint(index), Logs: []*types.Log{},
 		})
 	}
 	return receipts
 }
 
+// With block 12 set, a run of both blocks, each one's untraced transaction named.
 func (b *untraceableBlock) pass(db *gorm.DB, f *reanchorFixture, uncredited string) (UntraceablePassResult, error) {
+	untraced, blocks := []string{b.untraceable.Hex()}, 1
+	if b.next != nil {
+		untraced, blocks = append(untraced, b.untraceableNext.Hex()), 2
+	}
 	return PassUntraceable(context.Background(), db, f.nodes(b.configuredURL), UntraceablePassRequest{
-		BlockchainID: f.network, Untraced: []string{b.untraceable.Hex()}, ArchiveURL: b.archiveURL,
+		BlockchainID: f.network, Blocks: blocks, Untraced: untraced, ArchiveURL: b.archiveURL,
 		Uncredited: uncredited, Operator: "cli:oncall@example.com", Reason: "a call loop no node traces",
 	})
 }
@@ -216,6 +240,7 @@ type passState struct {
 	Next      int64   `gorm:"column:next_position"`
 	LastError *string `gorm:"column:last_error"`
 	Pass      *string `gorm:"column:pass"`
+	Run       *string `gorm:"column:run"`
 	Audits    int64   `gorm:"column:audits"`
 }
 
@@ -224,10 +249,11 @@ func passStateOf(t *testing.T, f *reanchorFixture) passState {
 	var state passState
 	if err := f.db.Raw(`
 		SELECT checkpoint.version, checkpoint.next_position, checkpoint.last_error,
-		       (block.metadata->?)::text AS pass,
+		       (block.metadata->?)::text AS pass, (block.metadata->?)::text AS run,
 		       (SELECT count(*) FROM audit_events WHERE action = 'chain_sync_checkpoint.pass_untraceable') AS audits
 		  FROM chain_sync_checkpoints AS checkpoint JOIN chain_blocks AS block ON block.id = checkpoint.last_block_id
-		 WHERE checkpoint.id = ?`, chainevm.UntraceablePassKey, f.checkpoint).Scan(&state).Error; err != nil {
+		 WHERE checkpoint.id = ?`, chainevm.UntraceablePassKey, chainevm.UntraceableRunKey, f.checkpoint).
+		Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
 	return state
@@ -236,7 +262,7 @@ func passStateOf(t *testing.T, f *reanchorFixture) passState {
 func requireNothingPassed(t *testing.T, f *reanchorFixture) {
 	t.Helper()
 	if state := passStateOf(t, f); state.Version != 7 || state.Next != passPosition || state.Pass != nil ||
-		state.Audits != 0 {
+		state.Run != nil || state.Audits != 0 {
 		t.Fatalf("a refusal wrote something: %+v", state)
 	}
 }
@@ -294,6 +320,69 @@ func TestThePassCarriesEveryOtherTransactionsTransfersAndNoneOfTheUntraced(t *te
 	}
 	if audited != 1 {
 		t.Fatalf("no audit row names the pass and its proof (result %+v)", result)
+	}
+}
+
+// R26-SCALE-TRACE-OPERATOR: one door run passes a run of blocks no node traces, each proven as a single block is, and
+// what every untraced transaction of the run paid tracked addresses is named and accepted as one sum.
+func TestOnePassCoversARunOfUntraceableBlocks(t *testing.T) {
+	f := seedReanchor(t)
+	b := newUntraceableBlock(t, f)
+	b.set(func(b *untraceableBlock) {
+		b.withNext()
+		// Each untraced transaction pays the deposit wallet 1 wei by a call.
+		b.replay[f.deposit] = [2]int64{0, 1}
+	})
+	if _, err := b.pass(f.db, f, "1"); !errors.Is(err, ErrUntraceableMovesTracked) ||
+		!strings.Contains(err.Error(), b.untraceableNext.Hex()+" paid "+f.deposit.Hex()+" 1 wei") ||
+		!strings.Contains(err.Error(), "give -uncredited 2") {
+		t.Fatalf("error = %v, want both blocks' wei named and summed", err)
+	}
+	requireNothingPassed(t, f)
+	var result UntraceablePassResult
+	var err error
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		result, err = b.pass(runtime, f, "2")
+	})
+	if err != nil {
+		t.Fatalf("pass the run: %v", err)
+	}
+	if !reflect.DeepEqual(result.Hashes, []string{b.header.Hash().Hex(), b.next.Hash().Hex()}) ||
+		result.BlockHash != b.header.Hash().Hex() || result.Traced != 1 || len(result.Untraced) != 2 ||
+		result.UncreditedTotal.String() != "2" {
+		t.Fatalf("result = %+v", result)
+	}
+	state := passStateOf(t, f)
+	var first chainevm.UntraceablePass
+	var run []chainevm.UntraceablePass
+	if state.Pass == nil || state.Run == nil || json.Unmarshal([]byte(*state.Pass), &first) != nil ||
+		json.Unmarshal([]byte(*state.Run), &run) != nil {
+		t.Fatalf("state after the run's pass = %+v", state)
+	}
+	want := []chainevm.UntraceablePass{{BlockHash: b.next.Hash().Hex(), TraceMethod: "debug_traceBlockByNumber",
+		Transactions: []chainevm.PassedTransaction{{Hash: b.untraceableNext.Hex(),
+			Failure: "debug_traceTransaction: execution timeout"}}}}
+	if first.BlockHash != b.header.Hash().Hex() || len(first.Transactions) != 2 || !reflect.DeepEqual(run, want) ||
+		state.Next != passPosition || state.Version != 7 {
+		t.Fatalf("passes = %+v then %+v, checkpoint %+v; want block 11's, then block 12's beside it", first, run, state)
+	}
+	var audited int64
+	if err := f.db.Raw(`
+		SELECT count(*) FROM audit_events WHERE id = ? AND (metadata->>'blocks')::int = 2
+		   AND metadata->'block_hashes'->>1 = ? AND metadata->'untraced'->1->>'transaction' = ?
+		   AND metadata->>'uncredited_total' = '2'`,
+		result.AuditEventID, b.next.Hash().Hex(), b.untraceableNext.Hex()).Scan(&audited).Error; err != nil ||
+		audited != 1 {
+		t.Fatalf("no audit row names the run (%v)", err)
+	}
+
+	// A later pass of the first block alone replaces the run.
+	b.set(func(b *untraceableBlock) { b.next = nil })
+	if _, err := b.pass(f.db, f, "1"); err != nil {
+		t.Fatalf("the first block alone: %v", err)
+	}
+	if state := passStateOf(t, f); state.Pass == nil || state.Run != nil {
+		t.Fatalf("after a pass of one block the run is still stored: %+v", state)
 	}
 }
 
@@ -366,6 +455,15 @@ func TestThePassRefusesAndWritesNothing(t *testing.T) {
 			},
 			want: ErrArchiveDisagrees, names: "check that -archive serves this network's chain",
 		},
+		"an archive of another block later in the run": {
+			prepare: func(_ *testing.T, _ *reanchorFixture, b *untraceableBlock) {
+				b.withNext()
+				other := types.CopyHeader(b.next)
+				other.Extra = []byte("fork")
+				b.archiveNext = other
+			},
+			want: ErrArchiveDisagrees, names: "it has block 12 as",
+		},
 		"a block that follows another parent": {
 			prepare: func(_ *testing.T, _ *reanchorFixture, b *untraceableBlock) {
 				moved := types.CopyHeader(b.header)
@@ -416,6 +514,8 @@ func TestThePassRefusesWhatItCannotRead(t *testing.T) {
 		"a hash with no 0x":         {Untraced: []string{strings.Repeat("ab", 32)}},
 		"a negative sum":            {Untraced: []string{b.untraceable.Hex()}, Uncredited: "-1"},
 		"a sum that is not a whole": {Untraced: []string{b.untraceable.Hex()}, Uncredited: "1.5"},
+		"a run past the most":       {Untraced: []string{b.untraceable.Hex()}, Blocks: chainevm.MaximumUntraceableRun + 1},
+		"a negative run":            {Untraced: []string{b.untraceable.Hex()}, Blocks: -1},
 	} {
 		request.BlockchainID, request.ArchiveURL = f.network, b.archiveURL
 		request.Operator, request.Reason = "cli:oncall@example.com", "a call loop no node traces"
@@ -426,7 +526,8 @@ func TestThePassRefusesWhatItCannotRead(t *testing.T) {
 			opened = true
 			return f.nodes(b.configuredURL)(ctx, network, archive)
 		}, request)
-		if err == nil || opened || !(strings.Contains(err.Error(), "-tx") || strings.Contains(err.Error(), "-uncredited")) {
+		if err == nil || opened || !(strings.Contains(err.Error(), "-tx") || strings.Contains(err.Error(), "-uncredited") ||
+			strings.Contains(err.Error(), "-blocks")) {
 			t.Fatalf("%s: error = %v, node opened %v; want it refused by its flag before any node", name, err, opened)
 		}
 	}
@@ -505,5 +606,27 @@ func TestTheUntraceablePassCommandNamesWhatItDid(t *testing.T) {
 	if err := f.db.Raw(`SELECT actor_id FROM audit_events WHERE action = 'chain_sync_checkpoint.pass_untraceable'`).
 		Scan(&actor).Error; err != nil || actor != "cli:oncall@example.com" {
 		t.Fatalf("audit actor = %q (%v)", actor, err)
+	}
+
+	b.set(func(b *untraceableBlock) { b.withNext() })
+	out.Reset()
+	if err := Run(context.Background(), f.db, nil, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
+		"-blocks", "2", "-tx", b.untraceable.Hex() + "," + b.untraceableNext.Hex(), "-archive", b.archiveURL,
+		"-operator", "oncall@example.com", "-reason", "a run of call loops no node traces"}); err != nil {
+		t.Fatalf("evm-untraceable-pass -blocks 2: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{
+		"passed block 11 " + b.header.Hash().Hex(), "  and block 12:  " + b.next.Hash().Hex(),
+		"untraced:      " + b.untraceableNext.Hex(), "The scanner reads blocks 11 to 12 from the pass at its next cycle",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output does not name %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	if err := Run(context.Background(), f.db, nil, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
+		"-blocks", "0", "-archive", b.archiveURL, "-operator", "oncall@example.com", "-reason", "none"}); err == nil ||
+		!strings.Contains(err.Error(), "-blocks 0") {
+		t.Fatalf("-blocks 0: %v", err)
 	}
 }

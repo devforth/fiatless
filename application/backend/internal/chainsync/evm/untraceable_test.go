@@ -197,10 +197,11 @@ func TestEachTransactionIsTracedAloneAndTheUntracedMustFail(t *testing.T) {
 		return trace(ctx)
 	}
 
-	envelope, pass, err := source.TraceEachTransaction(context.Background(), 50, []common.Hash{untraceable}, try)
+	envelopes, passes, err := source.TraceEachTransaction(context.Background(), 50, 1, []common.Hash{untraceable}, try)
 	if err != nil {
 		t.Fatal(err)
 	}
+	envelope, pass := envelopes[0], passes[0]
 	if !reflect.DeepEqual(asked, []string{"traced", "untraced"}) || len(pass.Transactions) != 2 ||
 		!reflect.DeepEqual(pass.Transactions[0].Transfers, want) || pass.Transactions[0].Failure != "" ||
 		pass.Transactions[1].Hash != untraceable.Hex() || pass.Transactions[1].Transfers != nil ||
@@ -253,7 +254,7 @@ func TestEachTransactionIsTracedAloneAndTheUntracedMustFail(t *testing.T) {
 			if scenario.prepare != nil {
 				scenario.prepare()
 			}
-			_, _, err := source.TraceEachTransaction(context.Background(), 50, scenario.untraced, try)
+			_, _, err := source.TraceEachTransaction(context.Background(), 50, 1, scenario.untraced, try)
 			if err == nil || !strings.Contains(err.Error(), scenario.names) {
 				t.Fatalf("error = %v, want %q", err, scenario.names)
 			}
@@ -268,14 +269,14 @@ func TestEachTransactionIsTracedAloneAndTheUntracedMustFail(t *testing.T) {
 			"traceAddress": []int{}, "transactionHash": untraceable, "transactionPosition": 1,
 		}})
 		parityTraced := configuredSource(t, rpc, withChain(RPCSourceConfig{}, fixture.chainID, "trace_block"))
-		_, pass, err := parityTraced.TraceEachTransaction(context.Background(), 50, nil, try)
-		if err != nil || pass.TraceMethod != "trace_block" || !reflect.DeepEqual(pass.Transactions[0].Transfers, want) ||
-			pass.Transactions[1].Transfers != nil {
-			t.Fatalf("pass %#v, %v; want each transaction traced alone by trace_transaction", pass, err)
+		_, passes, err := parityTraced.TraceEachTransaction(context.Background(), 50, 1, nil, try)
+		if err != nil || passes[0].TraceMethod != "trace_block" ||
+			!reflect.DeepEqual(passes[0].Transactions[0].Transfers, want) || passes[0].Transactions[1].Transfers != nil {
+			t.Fatalf("passes %#v, %v; want each transaction traced alone by trace_transaction", passes, err)
 		}
 		// Another transaction's traces in the answer are not this one's.
 		rpc.set(t, "trace_transaction "+untraceable.Hex(), parity)
-		if _, _, err := parityTraced.TraceEachTransaction(context.Background(), 50, nil, try); err == nil ||
+		if _, _, err := parityTraced.TraceEachTransaction(context.Background(), 50, 1, nil, try); err == nil ||
 			!strings.Contains(err.Error(), "not in the block") {
 			t.Fatalf("error = %v, want another transaction's traces refused", err)
 		}
@@ -289,11 +290,127 @@ func TestEachTransactionIsTracedAloneAndTheUntracedMustFail(t *testing.T) {
 		long := strings.Repeat("execution timeout ", 40)
 		rpc.errs["trace_transaction "+untraceable.Hex()] = &fakeRPCError{code: -32000, message: long}
 		unknown := configuredSource(t, rpc, withChain(RPCSourceConfig{}, fixture.chainID, ""))
-		_, pass, err := unknown.TraceEachTransaction(context.Background(), 50, []common.Hash{untraceable}, try)
-		if err != nil || pass.TraceMethod != "trace_block" || !reflect.DeepEqual(pass.Transactions[0].Transfers, want) ||
-			!strings.HasPrefix(pass.Transactions[1].Failure, "trace_transaction: execution timeout") ||
-			len(pass.Transactions[1].Failure) > 303 {
-			t.Fatalf("pass %#v, %v; want trace_transaction found and the failure kept short", pass, err)
+		_, passes, err := unknown.TraceEachTransaction(context.Background(), 50, 1, []common.Hash{untraceable}, try)
+		if err != nil || passes[0].TraceMethod != "trace_block" ||
+			!reflect.DeepEqual(passes[0].Transactions[0].Transfers, want) ||
+			!strings.HasPrefix(passes[0].Transactions[1].Failure, "trace_transaction: execution timeout") ||
+			len(passes[0].Transactions[1].Failure) > 303 {
+			t.Fatalf("passes %#v, %v; want trace_transaction found and the failure kept short", passes, err)
 		}
 	})
+}
+
+// Block 51 after the untraceable fixture's 50: a transaction that traces alone, then another no node traces.
+func nextUntraceableBlock(t *testing.T, fixture rpcSourceFixture, rpc *rawFakeRPC) (common.Hash, common.Hash) {
+	t.Helper()
+	header := &types.Header{ParentHash: fixture.block.Hash(), Number: big.NewInt(51), Difficulty: new(big.Int),
+		GasLimit: 30_000_000, Time: fixture.header.Time + 12, BaseFee: big.NewInt(9)}
+	encoded, err := json.Marshal(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block map[string]any
+	if err := json.Unmarshal(encoded, &block); err != nil {
+		t.Fatal(err)
+	}
+	traced, untraced := crypto.Keccak256Hash([]byte("traced at 51")), crypto.Keccak256Hash([]byte("untraceable at 51"))
+	var transactions []any
+	var receipts []*types.Receipt
+	for index, hash := range []common.Hash{traced, untraced} {
+		transactions = append(transactions, map[string]any{
+			"hash": hash, "from": common.HexToAddress("0x5000000000000000000000000000000000000005"),
+			"to": common.HexToAddress("0x6000000000000000000000000000000000000006"), "value": "0x0", "input": "0x",
+			"type": "0x2", "gasPrice": "0xa", "chainId": (*hexutil.Big)(fixture.chainID), "blockHash": header.Hash(),
+			"blockNumber": "0x33", "transactionIndex": hexutil.Uint64(index),
+		})
+		receipts = append(receipts, &types.Receipt{Type: types.DynamicFeeTxType, Status: types.ReceiptStatusSuccessful,
+			GasUsed: 50_000, EffectiveGasPrice: big.NewInt(10), TxHash: hash, BlockHash: header.Hash(),
+			BlockNumber: big.NewInt(51), TransactionIndex: uint(index), Logs: []*types.Log{}})
+	}
+	block["hash"], block["transactions"], block["uncles"] = header.Hash(), transactions, []any{}
+	rpc.set(t, "eth_getBlockByNumber 0x33", block)
+	rpc.set(t, "eth_getBlockReceipts "+header.Hash().Hex(), receipts)
+	rpc.set(t, "debug_traceTransaction "+traced.Hex(), map[string]any{"type": "CALL", "value": "0x0",
+		"from": "0x5000000000000000000000000000000000000005", "to": "0x6000000000000000000000000000000000000006"})
+	rpc.errs["debug_traceTransaction "+untraced.Hex()] = &fakeRPCError{code: -32000, message: "execution timeout"}
+	return traced, untraced
+}
+
+// R26-SCALE-TRACE-OPERATOR: the door passes a run of blocks at once; every other transaction of the run is traced
+// before any untraced one, and the scanner reads each block of the run from its own pass.
+func TestARunIsTracedAsOneAndEachBlockReadFromItsOwnPass(t *testing.T) {
+	fixture, rpc, untraceable := untraceableFixture(t)
+	callTracer, _, want := syntheticTraces(fixture)
+	rpc.set(t, "debug_traceTransaction "+fixture.tx.Hash().Hex(), callTracer[0].(map[string]any)["result"])
+	rpc.errs["debug_traceTransaction "+untraceable.Hex()] = &fakeRPCError{code: -32000, message: "execution timeout"}
+	rpc.errs["debug_traceBlockByNumber 0x32"] = &fakeRPCError{code: -32000, message: "execution timeout"}
+	rpc.errs["debug_traceBlockByNumber 0x33"] = &fakeRPCError{code: -32000, message: "execution timeout"}
+	traced, untraced := nextUntraceableBlock(t, fixture, rpc)
+	source := configuredSource(t, rpc, withChain(RPCSourceConfig{}, fixture.chainID, "debug_traceBlockByNumber"))
+	var asked []string
+	try := func(ctx context.Context, last bool, trace func(context.Context) error) error {
+		asked = append(asked, map[bool]string{false: "traced", true: "untraced"}[last])
+		return trace(ctx)
+	}
+
+	envelopes, passes, err := source.TraceEachTransaction(context.Background(), 50, 2,
+		[]common.Hash{untraced, untraceable}, try)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(asked, []string{"traced", "traced", "untraced", "untraced"}) || len(passes) != 2 ||
+		len(envelopes) != 2 || passes[1].BlockHash != envelopes[1].Hash || envelopes[1].ParentHash != envelopes[0].Hash ||
+		passes[1].Transactions[0].Hash != traced.Hex() || passes[1].Transactions[0].Failure != "" ||
+		!strings.Contains(passes[1].Transactions[1].Failure, "execution timeout") ||
+		!reflect.DeepEqual(passes[0].Transactions[0].Transfers, want) || passes[1].TraceMethod != "debug_traceBlockByNumber" {
+		t.Fatalf("asked %v, passes %#v", asked, passes)
+	}
+	source.PassUntraceable(&passes[0], &passes[1])
+	for offset, envelope := range envelopes {
+		if read, err := source.Block(context.Background(), 50+uint64(offset)); err != nil ||
+			!reflect.DeepEqual(read.Observations, envelope.Observations) {
+			t.Fatalf("block %d from its pass: %#v, %v; the door read %#v", 50+offset, read.Observations, err,
+				envelope.Observations)
+		}
+	}
+	if traces := rpc.count("debug_traceBlockByNumber"); traces != 0 {
+		t.Fatalf("%d block traces asked of a passed run", traces)
+	}
+
+	for name, scenario := range map[string]struct {
+		count    int
+		untraced []common.Hash
+		prepare  func()
+		names    string
+	}{
+		"no block":                {count: 0, names: "a pass covers from 1 to 16 blocks, not 0"},
+		"past the most":           {count: MaximumUntraceableRun + 1, names: "not 17"},
+		"one named past the run":  {count: 1, untraced: []common.Hash{untraceable, untraced}, names: "does not hold every"},
+		"an untraced one unnamed": {count: 2, untraced: []common.Hash{untraceable}, names: "trace transaction 1 " + untraced.Hex()},
+		"a block of another chain": {count: 2, untraced: []common.Hash{untraceable, untraced}, prepare: func() {
+			var block map[string]any
+			if err := json.Unmarshal(rpc.results["eth_getBlockByNumber 0x33"], &block); err != nil {
+				t.Fatal(err)
+			}
+			header := &types.Header{ParentHash: common.HexToHash("0xf0"), Number: big.NewInt(51),
+				Difficulty: new(big.Int), GasLimit: 30_000_000, Time: fixture.header.Time + 12, BaseFee: big.NewInt(9)}
+			block["parentHash"], block["hash"] = header.ParentHash, header.Hash()
+			for _, transaction := range block["transactions"].([]any) {
+				transaction.(map[string]any)["blockHash"] = header.Hash()
+			}
+			rpc.set(t, "eth_getBlockByNumber 0x33", block)
+		}, names: "the node changed chains while the run was read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if scenario.prepare != nil {
+				saved := rpc.results["eth_getBlockByNumber 0x33"]
+				defer func() { rpc.results["eth_getBlockByNumber 0x33"] = saved }()
+				scenario.prepare()
+			}
+			if _, _, err := source.TraceEachTransaction(context.Background(), 50, scenario.count, scenario.untraced,
+				try); err == nil || !strings.Contains(err.Error(), scenario.names) {
+				t.Fatalf("error = %v, want %q", err, scenario.names)
+			}
+		})
+	}
 }

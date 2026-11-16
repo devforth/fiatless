@@ -104,6 +104,51 @@ func TestAFailedTraceIsAskedAgainOnlyAfterItsPause(t *testing.T) {
 	}
 }
 
+// R27-SCALE-PREFETCH: from the step's failed trace until a trace of the step's answers, a prefetch asks none. The blocks
+// after an untraceable one may hold the same transaction, and asked ahead at once they take the node down at once.
+func TestAPrefetchAsksNoTraceWhileTheStepsFailedTraceIsUnanswered(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	rpc := rawFixtureRPC(t, fixture)
+	rpc.errs["debug_traceBlockByNumber 0x32"] = &fakeRPCError{code: -32000, message: "execution timeout"}
+	source := configuredSource(t, rpc, withChain(RPCSourceConfig{}, fixture.chainID, "debug_traceBlockByNumber"))
+	step, prefetch := context.Background(), httpclient.WithBackgroundPriority(context.Background())
+	traces := func() int { return rpc.count("debug_traceBlockByNumber") }
+	read := func(ctx context.Context) error {
+		_, err := source.Block(ctx, 50)
+		return err
+	}
+
+	for try := 1; try <= 2; try++ {
+		if err := read(prefetch); errors.Is(err, errTraceLeftToTheStep) || traces() != try {
+			t.Fatalf("prefetch %d before the step failed: %v, %d traces; want the trace asked", try, err, traces())
+		}
+	}
+	requireReadFailure(t, read(step), NodeTraceFailed)
+	if err := read(prefetch); !errors.Is(err, errTraceLeftToTheStep) || traces() != 3 {
+		t.Fatalf("a prefetch after the step's failed trace: %v, %d traces; want a miss, the node unasked", err, traces())
+	}
+	// The door's pass reads the block untraced: no trace answered, so prefetches still leave it to the step.
+	source.PassUntraceable(&UntraceablePass{BlockHash: fixture.block.Hash().Hex(), TraceMethod: "debug_traceBlockByNumber",
+		Transactions: []PassedTransaction{{Hash: fixture.tx.Hash().Hex()}}})
+	if err := read(step); err != nil || traces() != 3 {
+		t.Fatalf("the passed block: %v, %d traces", err, traces())
+	}
+	source.PassUntraceable(nil)
+	if err := read(prefetch); !errors.Is(err, errTraceLeftToTheStep) || traces() != 3 {
+		t.Fatalf("a prefetch after the pass: %v, %d traces; want a miss", err, traces())
+	}
+
+	callTracer, _, _ := syntheticTraces(fixture)
+	delete(rpc.errs, "debug_traceBlockByNumber 0x32")
+	rpc.set(t, "debug_traceBlockByNumber 0x32", callTracer)
+	if err := read(step); err != nil || traces() != 4 {
+		t.Fatalf("the step once the node answers: %v, %d traces", err, traces())
+	}
+	if err := read(prefetch); err != nil || traces() != 5 {
+		t.Fatalf("a prefetch after the step's answer: %v, %d traces; want it traced ahead again", err, traces())
+	}
+}
+
 // The pause is the block's: another block at the position, after a reorg, is asked at once and starts its own count,
 // and a prefetch's failure names nothing to pause.
 func TestAPauseHoldsOnlyTheBlockWhoseTraceFailed(t *testing.T) {
