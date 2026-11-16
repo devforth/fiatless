@@ -38,6 +38,7 @@ type dynamicEVMRuntime struct {
 	blockchainID   uuid.UUID
 	chainID        int64
 	provider       string
+	nodeProfile    string
 	rpcURL         string
 	rps            float64
 	allowPrivate   bool
@@ -462,7 +463,7 @@ func (c *evmChain) validateDynamicEVMMetaV1(
 		blockchainID: blockchain.ID, chainID: meta.ChainID, provider: resolved.Node.Provider,
 		rpcURL: resolved.Node.RPCURL, rps: resolved.Node.RPS, nativeDecimals: meta.NativeDecimals,
 		allowPrivate: resolved.Node.AllowPrivate, slip44: meta.Slip44,
-		prefetchDepth: resolved.Node.ScannerPrefetchDepth,
+		prefetchDepth: resolved.Node.ScannerPrefetchDepth, nodeProfile: resolved.Node.ID,
 		signer: resolvedDynamicSigner{
 			id: resolved.Signer.ID, mnemonic: resolved.Signer.Mnemonic, passphrase: resolved.Signer.Passphrase,
 		},

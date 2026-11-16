@@ -108,8 +108,8 @@ func recordTaskFinished(ctx context.Context, task Task, taskErr error) {
 		       updated_at = statement_timestamp()
 		 WHERE task_name = ?`
 	arguments := []any{task.Name}
-	if errors.Is(taskErr, ErrContended) {
-		// The holder records the lane's outcome; this run only shows the process is alive.
+	if errors.Is(taskErr, ErrContended) || errors.Is(taskErr, ErrBackingOff) {
+		// The holder, or the next try, records the lane's outcome; this run only shows the process is alive.
 		statement = `
 		UPDATE task_health
 		   SET state = CASE WHEN last_success_at IS NOT NULL

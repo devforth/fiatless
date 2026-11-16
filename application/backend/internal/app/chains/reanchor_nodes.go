@@ -2,6 +2,7 @@ package chains
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -9,9 +10,12 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
+	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
 )
 
@@ -32,26 +36,49 @@ func endpointHost(raw string) string {
 	return host
 }
 
-// For reanchor: the configured node a server in this mode reads, and the archive endpoint the operator names,
-// both proven to serve the network's chain ID. Ethereum and BSC only, as for the token readers.
-func ReanchorNodes(mode config.Mode) func(context.Context, uuid.UUID, string) (
+// For reanchor and evm-untraceable-pass: the node a server in this mode reads (a console-added network's from its row
+// and node profile, as composition does) and the operator's archive, both proven to serve the network's chain ID.
+func ReanchorNodes(cfg *config.Config, db *gorm.DB) func(context.Context, uuid.UUID, string) (
 	*eth_client.EthereumClient, *eth_client.EthereumClient, error,
 ) {
 	return func(ctx context.Context, blockchainID uuid.UUID, archiveURL string) (
 		*eth_client.EthereumClient, *eth_client.EthereumClient, error,
 	) {
+		// A struct filter drops a zero ID, so the row lookup would match any console-added network.
+		if blockchainID == uuid.Nil {
+			return nil, nil, errors.New("no network given: name it with -chain")
+		}
 		chain := &evmChain{}
-		if err := chain.ApplyProcessMode(mode); err != nil {
+		if err := chain.ApplyProcessMode(cfg.Mode); err != nil {
 			return nil, nil, err
 		}
-		if !slices.Contains(chain.BlockchainIDs(), blockchainID) {
-			return nil, nil, fmt.Errorf("network %s is not the Ethereum or BSC network of a %s process; reanchor "+
-				"reads only their configured nodes, ETHEREUM_NODE_URL and BSC_NODE_URL", blockchainID, mode)
+		var setting, nodeURL string
+		dial := func(ctx context.Context) (*eth_client.EthereumClient, int64, error) {
+			return chain.dialBuiltinNode(ctx, blockchainID)
 		}
-		if err := config.ReadSettings(ctx, chain.Config()); err != nil {
-			return nil, nil, fmt.Errorf("read %s configuration: %w", chain.Name(), err)
+		if slices.Contains(chain.BlockchainIDs(), blockchainID) {
+			if err := config.ReadSettings(ctx, chain.Config()); err != nil {
+				return nil, nil, fmt.Errorf("read %s configuration: %w", chain.Name(), err)
+			}
+			setting, nodeURL, _, _ = chain.builtinNode(blockchainID)
+		} else {
+			spec, err := chain.dynamicNode(ctx, db, cfg.DynamicEVM, blockchainID)
+			if err != nil {
+				return nil, nil, err
+			}
+			setting, nodeURL = fmt.Sprintf("the rpc_url_env of node profile %q", spec.nodeProfile), spec.rpcURL
+			dial = func(ctx context.Context) (*eth_client.EthereumClient, int64, error) {
+				node, err := eth_client.NewRestrictedEthereumClient(spec.rpcURL, spec.rps, spec.allowPrivate)
+				if err != nil {
+					return nil, 0, fmt.Errorf("%s: %w", setting, err)
+				}
+				if err := runtimeconfig.VerifyRPCChainID(ctx, node, spec.chainID); err != nil {
+					node.Close()
+					return nil, 0, fmt.Errorf("verify the node at %s: %w", setting, err)
+				}
+				return node, spec.chainID, nil
+			}
 		}
-		setting, nodeURL, _, _ := chain.builtinNode(blockchainID)
 		if endpointHost(nodeURL) == endpointHost(archiveURL) {
 			return nil, nil, fmt.Errorf("-archive is on the host of %s, the node the scanner reads: give a second "+
 				"endpoint on another host, an archive node, so the anchor and the proof do not rest on one node",
@@ -59,11 +86,11 @@ func ReanchorNodes(mode config.Mode) func(context.Context, uuid.UUID, string) (
 		}
 		ctx, cancel := context.WithTimeout(ctx, tokenReaderOpenTimeout)
 		defer cancel()
-		configured, chainID, err := chain.dialBuiltinNode(ctx, blockchainID)
+		configured, chainID, err := dial(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := evmNodeTransportGate(mode, "-archive", archiveURL); err != nil {
+		if err := evmNodeTransportGate(cfg.Mode, "-archive", archiveURL); err != nil {
 			configured.Close()
 			return nil, nil, err
 		}
@@ -79,4 +106,33 @@ func ReanchorNodes(mode config.Mode) func(context.Context, uuid.UUID, string) (
 		}
 		return configured, archive, nil
 	}
+}
+
+// A console-added network's node as composition resolves it: its active row's metadata and the profile catalog.
+func (c *evmChain) dynamicNode(
+	ctx context.Context, db *gorm.DB, catalog config.DynamicEVMConfig, blockchainID uuid.UUID,
+) (dynamicEVMRuntime, error) {
+	rows, err := repositories.NewSQLBlockchainRepository(db).GetActiveBlockchains(ctx,
+		&models.Blockchain{ID: blockchainID, Network: "EVM"})
+	if err != nil {
+		return dynamicEVMRuntime{}, fmt.Errorf("read network %s: %w", blockchainID, err)
+	}
+	if len(rows) != 1 {
+		return dynamicEVMRuntime{}, fmt.Errorf("network %s is not an EVM network a %s process scans: the door "+
+			"reads the configured node of Ethereum (ETHEREUM_NODE_URL), of BSC (BSC_NODE_URL) or of an active "+
+			"network added from the console (its node profile)", blockchainID, c.cfg.Mode)
+	}
+	profiles, err := runtimeconfig.ParseDynamicProfileCatalog(catalog.SignerProfilesJSON, catalog.NodeProfilesJSON,
+		catalog.IndexerProfilesJSON, catalog.AllowPrivateRPC)
+	var spec dynamicEVMRuntime
+	if err == nil {
+		spec, err = c.decodeDynamicEVMSpec(rows[0], profiles)
+	}
+	if err != nil {
+		return dynamicEVMRuntime{}, fmt.Errorf("network %s does not compose in this process, so the door reads "+
+			"no node of it; run the door with the api's environment: %w", blockchainID, err)
+	}
+	// The door signs nothing.
+	spec.signer = resolvedDynamicSigner{}
+	return spec, nil
 }

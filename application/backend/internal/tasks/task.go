@@ -21,6 +21,9 @@ type TaskFunc func(ctx context.Context) error
 // A run that found another replica holding the lane's lease: a heartbeat, neither a clean cycle nor a failure.
 var ErrContended = errors.New("another replica holds this lane")
 
+// A run that waited out its lane's pause before asking again what failed: a heartbeat too.
+var ErrBackingOff = errors.New("the lane waits out its pause")
+
 type Task struct {
 	Name       string
 	Timeout    time.Duration
@@ -122,6 +125,11 @@ func runOnce(parent context.Context, task Task) (succeeded bool) {
 	if err := task.Do(ctx); err != nil {
 		if errors.Is(err, ErrContended) {
 			logger.Info("task contended", slog.Any("err", err))
+			recordTaskFinished(ctx, task, err)
+			return false
+		}
+		if errors.Is(err, ErrBackingOff) {
+			logger.Info("task backing off", slog.Any("err", err))
 			recordTaskFinished(ctx, task, err)
 			return false
 		}

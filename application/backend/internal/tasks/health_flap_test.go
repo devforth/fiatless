@@ -161,3 +161,50 @@ func TestAContendedRunNeitherClearsNorExtendsTheFailureStreak(t *testing.T) {
 		t.Fatalf("a healthy holder behind contended runs: %+v", row)
 	}
 }
+
+// R26-SCALE-TRACE-OPERATOR: a run that waits out its lane's pause asked nothing, so a lane retrying what failed counts
+// one failure per try, not one per cycle, and logs the wait without paging.
+func TestABackedOffRunHeartBeatsWithoutAddingAFailure(t *testing.T) {
+	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
+	UseHeartbeats(runtimeDB)
+	t.Cleanup(func() { UseHeartbeats(nil) })
+
+	const lane = "HealthBackedOffLane"
+	ctx := context.Background()
+	fail := recurring(lane, time.Minute, func(context.Context) error { return errors.New("execution timeout") })
+	backedOff := recurring(lane, time.Minute, func(context.Context) error {
+		return fmt.Errorf("%w: the trace is asked again from 10:01", ErrBackingOff)
+	})
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	updated := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := runtimeDB.Raw(`SELECT updated_at FROM task_health WHERE task_name = ?`, lane).Row().Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	for step, outcome := range []Task{fail, backedOff, backedOff, backedOff, fail, backedOff, backedOff} {
+		var before time.Time
+		if step > 0 {
+			before = updated()
+		}
+		runTask(ctx, outcome)
+		if row, _ := readHealth(t, runtimeDB, lane); row.State != "failed" || !updated().After(before) {
+			t.Fatalf("step %d: state %q; want the try's failure kept and a heartbeat recorded", step, row.State)
+		}
+	}
+	row, _ := readHealth(t, runtimeDB, lane)
+	if row.ConsecutiveFailures != 2 || row.FailureCount != 2 || row.SuccessCount != 0 || row.RunCount != 7 ||
+		row.LastError == nil || *row.LastError != "execution timeout" {
+		t.Fatalf("after two tries and five runs inside their pauses: %+v", row)
+	}
+	if errorsLogged, waits := strings.Count(logs.String(), "level=ERROR"),
+		strings.Count(logs.String(), "task backing off"); errorsLogged != 2 || waits != 5 {
+		t.Fatalf("%d ERROR lines and %d waits logged, want one ERROR per try:\n%s", errorsLogged, waits, logs.String())
+	}
+}

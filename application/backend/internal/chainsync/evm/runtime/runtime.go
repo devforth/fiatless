@@ -574,16 +574,33 @@ func (b *Bundle) Tasks() []tasks.Task {
 					return fmt.Errorf("network eip155:%d (see docs/runbooks/canonical-evm-runtime-provisioning.md "+
 						"section 5A, \"A block slower to write than to read\"): %w", network.chainID, err)
 				}
+				// Its node was not asked: neither a clean cycle nor a failure, so a try fails once, not every cycle.
+				if errors.Is(err, chainevm.ErrTraceBackedOff) {
+					return fmt.Errorf("%w on network eip155:%d (see "+
+						"docs/runbooks/canonical-evm-runtime-provisioning.md, \"A block its node cannot trace\"): %w",
+						tasks.ErrBackingOff, network.chainID, err)
+				}
 				// The run's own deadline, not a shutdown: only then was the node too slow for it.
+				cut := errors.Is(err, scan.ErrStepInterrupted)
+				outOfTime := cut && errors.Is(ctx.Err(), context.DeadlineExceeded)
 				var failure *scan.ReadFailure
-				if errors.Is(err, scan.ErrStepInterrupted) && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
-					errors.As(err, &failure) && failure.Reason == chainevm.NodeTraceFailed {
+				if errors.As(err, &failure) && failure.Reason == chainevm.NodeTraceFailed && (!cut || outOfTime) {
+					again := "at the next cycle"
+					if until := network.source.BackOffTrace(); !until.IsZero() {
+						again = "from " + until.UTC().Format(time.RFC3339)
+					}
+					if !cut {
+						return fmt.Errorf("the trace of the next block on network eip155:%d failed, and is asked "+
+							"again %s (see docs/runbooks/canonical-evm-runtime-provisioning.md, \"A block its node "+
+							"cannot trace\"): %w", network.chainID, again, err)
+					}
 					return errors.Join(fmt.Errorf("the trace of the next block on network eip155:%d did not finish "+
-						"inside the live scanner's %s run (see docs/runbooks/canonical-evm-runtime-provisioning.md, "+
-						"\"A block its node cannot trace\"): %w", network.chainID, b.schedule.ScannerDrainTimeout, err),
+						"inside the live scanner's %s run, and is asked again %s (see "+
+						"docs/runbooks/canonical-evm-runtime-provisioning.md, \"A block its node cannot trace\"): %w",
+						network.chainID, b.schedule.ScannerDrainTimeout, again, err),
 						b.nameCutRun(ctx, network.id, time.Since(started), chainevm.NodeTraceFailed))
 				}
-				if errors.Is(err, scan.ErrStepInterrupted) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				if outOfTime {
 					pace := ""
 					if network.callBound > 0 {
 						pace = fmt.Sprintf(", each well under %s to keep pace", network.callBound)

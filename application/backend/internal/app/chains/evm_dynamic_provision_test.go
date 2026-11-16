@@ -190,6 +190,18 @@ func dynamicProvisionCatalog(
 	t *testing.T, indexerURL string,
 ) *runtimeconfig.DynamicProfileCatalog {
 	t.Helper()
+	profiles := dynamicProvisionProfiles(t, indexerURL)
+	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(profiles.SignerProfilesJSON, profiles.NodeProfilesJSON,
+		profiles.IndexerProfilesJSON, profiles.AllowPrivateRPC)
+	if err != nil {
+		t.Fatalf("parse the dynamic profile catalog: %v", err)
+	}
+	return catalog
+}
+
+// The settings the catalog is read from, as a process reads them.
+func dynamicProvisionProfiles(t *testing.T, indexerURL string) config.DynamicEVMConfig {
+	t.Helper()
 	signers, err := json.Marshal([]runtimeconfig.DynamicSignerProfileConfig{{
 		ID: "dynamic-provision-signer", Environment: "testnet",
 		MnemonicEnv: "DYNAMIC_PROVISION_MNEMONIC",
@@ -213,10 +225,6 @@ func dynamicProvisionCatalog(
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(
-		string(signers), string(nodes), string(indexers), true)
-	if err != nil {
-		t.Fatalf("parse the dynamic profile catalog: %v", err)
-	}
-	return catalog
+	return config.DynamicEVMConfig{SignerProfilesJSON: string(signers), NodeProfilesJSON: string(nodes),
+		IndexerProfilesJSON: string(indexers), AllowPrivateRPC: true}
 }

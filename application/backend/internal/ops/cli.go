@@ -248,8 +248,9 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why sweeping stops
 
-  reanchor     Move an Ethereum or BSC live scanner that waits on a block its
-               node no longer keeps (evm_node_state_unavailable or
+  reanchor     Move an EVM live scanner (Ethereum, BSC or a network added
+               from the console) that waits on a block its node no longer
+               keeps (evm_node_state_unavailable or
                evm_node_history_unavailable) to a finalized block, skipping the
                blocks between. Refused unless the archive endpoint proves that
                nothing of this deployment moved in them: every tracked address
@@ -268,16 +269,16 @@ Operator actions (each records an audit_events row):
                -reason <text>       why the gap may be skipped
 
   evm-untraceable-pass
-               Let an Ethereum or BSC live scanner that waits on a block its
-               node cannot trace (evm_node_trace_failed) read it without the
-               block's trace. Each transaction is traced alone on the
-               configured node; those named in -tx must fail their own trace
-               and are read with no internal transfers, after the archive's
-               replay of each shows what it paid tracked addresses. Refused
-               unless every other transaction traces, and unless -uncredited
-               names what the untraced ones paid this deployment, which is
-               then not credited by the scanner. The scanner reads the block
-               at its next cycle.
+               Let an EVM live scanner (Ethereum, BSC or a network added from
+               the console) that waits on a block its node cannot trace
+               (evm_node_trace_failed) read it without the block's trace. Each
+               transaction is traced alone on the configured node; those named
+               in -tx must fail their own trace and are read with no internal
+               transfers, after the archive's replay of each shows what it
+               paid tracked addresses. Refused unless every other transaction
+               traces, and unless -uncredited names what the untraced ones
+               paid this deployment, which is then not credited by the
+               scanner. The scanner reads the block at its next cycle.
                -chain <uuid>        blockchain id
                -tx <hash,...>       the transactions whose own trace fails;
                                     none when each traces alone

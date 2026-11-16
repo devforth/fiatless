@@ -152,7 +152,7 @@ func namedTraceError(err error) error {
 // Also returns the mode the block was read with.
 func (s *RPCSource) blockInternalTransfers(
 	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
-) ([][]InternalTransfer, traceMode, error) {
+) (_ [][]InternalTransfer, _ traceMode, err error) {
 	mode := s.currentTraceMode()
 	// No transactions, no internal transfers; some nodes hang tracing such a block.
 	if len(block.transactions) == 0 {
@@ -161,6 +161,13 @@ func (s *RPCSource) blockInternalTransfers(
 	// Never traced again once passed: the transaction that wedged it may kill the node.
 	if transfers, passed, ok, err := s.passedTransfers(block, receipts); ok {
 		return transfers, passed, err
+	}
+	if held := s.traceBackoff.heldFor(block.hash, s.clock()); held != nil {
+		return nil, mode, held
+	}
+	// A prefetch's outcome is read again by the step, which alone decides what the block waits on.
+	if !httpclient.IsBackground(ctx) {
+		defer func() { s.traceBackoff.note(block.hash, err) }()
 	}
 	raw, ok := s.rpc.(RawRPC)
 	if !ok {

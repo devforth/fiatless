@@ -435,6 +435,16 @@ FROM chain_signer_bindings
 WHERE blockchain_id = :'blockchain_id'::uuid;
 ```
 
+The doors for a scanner waiting on its node work on a dynamic network as on
+Ethereum and BSC: `fiatless reanchor` ("A gap no node you can reach serves" in
+5A) and `fiatless evm-untraceable-pass` ("A block its node cannot trace") read
+the network's configured node the way the `api` composes it, from the active
+row's schema-v1 metadata and the node profile it names (the variable in
+`rpc_url_env`), and check that it serves the row's chain ID. Run them with the
+`api`'s environment: in a process where the row does not compose (another
+`MODE`, a missing profile or variable) the door refuses, naming why, and opens
+no node.
+
 ## 3. Inspect the allowlist; do not mutate it
 
 The runtime chooses the newest activated revision, then validates every
@@ -960,10 +970,11 @@ not its trace: see "A block its node cannot trace" below.
 ### A gap no node you can reach serves: `fiatless reanchor`
 
 When no node you can point the network at serves the blocks the scanner waits
-on, `fiatless reanchor` moves an Ethereum or BSC scanner waiting as
-`evm_node_state_unavailable` or `evm_node_history_unavailable` to a finalized
-block, and skips the blocks between. It writes nothing unless an archive node
-proves that nothing of this deployment moved in them:
+on, `fiatless reanchor` moves an EVM scanner (Ethereum, BSC or a dynamic
+network, section 2A) waiting as `evm_node_state_unavailable` or
+`evm_node_history_unavailable` to a finalized block, and skips the blocks
+between. It writes nothing unless an archive node proves that nothing of this
+deployment moved in them:
 
 - the archive answers with the same chain: the scanner's last block and the
   anchor have the hashes the database and the configured node give them;
@@ -1006,16 +1017,33 @@ only behind. If anything moved in the gap, the scanner must read it.
 
 ### A block its node cannot trace
 
-`canonical-evm-live-<blockchain UUID>` fails every cycle and
+`canonical-evm-live-<blockchain UUID>` fails and
 `chain_sync_checkpoints.last_error` is `evm_node_trace_failed`: the node served
 the scanner's next block and its receipts, then not its trace. Its tracer
 answered `execution timeout` or `tracing failed`, the answer named one
 transaction's trace as failed, the connection dropped, or the trace did not
-finish inside the live scanner's 8 s run (`task_health.last_error` then begins
-`the trace of the next block on network eip155:<id> did not finish inside the
-live scanner's 8s run`). `/readyz` lists the network under `money_lanes`.
-Nothing is skipped: the scanner asks again every cycle, deposits on the network
-wait, and so do its payouts and sweeps.
+finish inside the live scanner's 8 s run. `/readyz` lists the network under
+`money_lanes`. Nothing is skipped: deposits on the network wait, and so do its
+payouts and sweeps, on Ethereum, BSC and every dynamic network alike.
+
+A first failed try is asked again at the next cycle, as a provider's passing
+refusal would be. From the second in a row the scanner leaves the block's trace
+alone for a pause, 1 minute doubling up to 15 minutes, then asks again:
+`task_health.last_error` begins `the trace of the next block on network
+eip155:<id> failed, and is asked again from <time>` (`at the next cycle` after
+a first failure), or `... did not finish inside the live scanner's 8s run, and
+is asked again ...`. The runs in between read the block and its receipts but
+not its trace, keep the wait named, and record a heartbeat, not a failure: the
+lane counts one failure per try (**LaneFailingEveryCycle** in
+[lane-backlog-alerts.md](lane-backlog-alerts.md)), so a node the trace runs out
+of memory goes down at the first two tries (once more if the scanner, behind
+the head, had read the block ahead) and then once per pause, not once per
+cycle. From the third failed try in a row, about a minute in, `/readyz` answers
+`degraded` and names the lane under `tasks` (**ReplicaNotReady**), until two
+clean cycles once the block is read. Each `api` replica keeps its own pause, so
+a deployment of several asks once per replica. A node that answers ends the
+pause at the next try and starts the count again; to ask at once, recreate the
+`api`.
 
 The call tracer copies each call's input, which costs no gas: a transaction
 that expands its memory once and then calls in a loop passing it makes a trace
@@ -1039,7 +1067,8 @@ keeps trying may run out of memory each time.
    then `debug_traceTransaction` with `callTracer` for the likeliest, with the
    same timeout. The one that fails, drops the connection or answers hundreds of
    MB is it. Ask a node you can afford to restart.
-3. Pass it, on Ethereum or BSC, inside the deployment as `clear-halt` is run:
+3. Pass it, on any EVM network (Ethereum, BSC or a dynamic one, section 2A),
+   inside the deployment as `clear-halt` is run:
 
    ```bash
    fiatless evm-untraceable-pass -chain <blockchain UUID> -tx <hash>[,<hash>] \
@@ -1054,12 +1083,15 @@ keeps trying may run out of memory each time.
    node that is up names another transaction to add to `-tx`. Leave `-tx` out
    when every transaction traces alone and only the block's whole trace does
    not finish: the pass then carries them all. The scanner asks for the
-   block's trace every cycle until the pass exists, so a node it keeps running
-   out of memory is not up long enough for the door: run the door against
-   another node of the same client in a one-off container
+   block's trace again at the end of each pause until the pass exists, and a
+   try while the door runs may take its node down: start the door right after
+   a try, so it has that try's whole pause (`task_health.last_error` names
+   when the next one is), or run it against another node of the same client
+   in a one-off container
    (`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps -e BSC_NODE_URL=https://<other node> api evm-untraceable-pass ...`,
-   or `ETHEREUM_NODE_URL`), or stop the `api` while it runs and start it
-   after.
+   or `ETHEREUM_NODE_URL`, or for a dynamic network the variable its node
+   profile names in `rpc_url_env`), or stop the `api` while it runs and start
+   it after.
 
    The archive endpoint (another host than the configured node; https on
    mainnet) replays each untraced transaction with `debug_traceTransaction` and

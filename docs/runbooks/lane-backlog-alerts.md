@@ -421,7 +421,12 @@ lane failing with `tron_contract_unreadable` is no dependency fault: follow
 "A Tron contract the scanner cannot read" in
 [halted-chain-recovery.md](halted-chain-recovery.md). A Solana live lane failing
 with `solana_transaction_unreadable` may be one, a node that mangles its
-answers: follow "A Solana transaction the scanner cannot read" there.
+answers: follow "A Solana transaction the scanner cannot read" there. An EVM
+live lane whose `task_health.last_error` begins `the trace of the next block`
+asks for that trace again only after a pause once it failed twice in a row,
+and the runs between record a heartbeat, so its count grows once per try:
+follow "A block its node cannot trace" in
+[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md).
 
 The count is the same with any number of replicas. A scanner's live lane runs
 on every replica, and the run that finds another replica holding the stream's

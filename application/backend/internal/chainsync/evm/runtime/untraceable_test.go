@@ -15,6 +15,7 @@ import (
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/models"
+	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -161,16 +162,60 @@ func TestARunCutWhileTheNodeTracesNamesTheTraceFailed(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}, time.Second)
-	err := runLiveTask(liveTaskOf(t, bundle, blockchainID))
+	live := liveTaskOf(t, bundle, blockchainID)
+	err := runLiveTask(live)
 	if !errors.Is(err, scan.ErrStepInterrupted) || node.traced.Load() == 0 ||
 		!strings.Contains(err.Error(), "the trace of the next block on network eip155:1 did not finish inside the "+
-			"live scanner's 1s run") || !strings.Contains(err.Error(), `"A block its node cannot trace"`) {
+			"live scanner's 1s run, and is asked again at the next cycle") ||
+		!strings.Contains(err.Error(), `"A block its node cannot trace"`) {
 		t.Fatalf("a trace slower than its run: %v", err)
 	}
 	if checkpoint := loadRuntimeCheckpoint(t, db, blockchainID); checkpoint.NextPosition != 34 ||
 		checkpoint.LastError == nil || *checkpoint.LastError != chainevm.NodeTraceFailed {
 		t.Fatalf("the cut run left next_position %d and last_error %v, want 34 and %s", checkpoint.NextPosition,
 			checkpoint.LastError, chainevm.NodeTraceFailed)
+	}
+	// R26-SCALE-TRACE-OPERATOR: a trace the run cut twice in a row is not asked again until its pause ends.
+	traced := node.traced.Load()
+	if err := runLiveTask(live); !errors.Is(err, scan.ErrStepInterrupted) || node.traced.Load() != traced+1 ||
+		!strings.Contains(err.Error(), "and is asked again from ") {
+		t.Fatalf("the run after a cut trace: %v, %d traces (were %d); want it asked again and paused", err,
+			node.traced.Load(), traced)
+	}
+	if err := runLiveTask(live); !errors.Is(err, tasks.ErrBackingOff) || node.traced.Load() != traced+1 {
+		t.Fatalf("the run after two cut traces: %v, %d traces (were %d); want the node not asked", err,
+			node.traced.Load(), traced+1)
+	}
+}
+
+// R26-SCALE-TRACE-OPERATOR: a node that failed the block's trace twice in a row is not asked again inside the pause,
+// whose runs are heartbeats that keep the wait named.
+func TestAFailedTraceWaitsOutItsPauseWithoutAskingTheNode(t *testing.T) {
+	bundle, node, blockchainID, db, _, _ := untraceableRuntime(t, func(context.Context) error {
+		return errors.New("execution timeout")
+	}, 0)
+	live := liveTaskOf(t, bundle, blockchainID)
+	for try, again := range []string{"at the next cycle", "from "} {
+		err := runLiveTask(live)
+		var named *scan.ReadFailure
+		if !errors.As(err, &named) || named.Reason != chainevm.NodeTraceFailed || errors.Is(err, tasks.ErrBackingOff) ||
+			!strings.Contains(err.Error(), "the trace of the next block on network eip155:1 failed, and is asked "+
+				"again "+again) || node.traced.Load() != int64(try)+1 {
+			t.Fatalf("try %d: %v, %d traces; want the failure named with its next try", try+1, err, node.traced.Load())
+		}
+	}
+	for run := 1; run <= 3; run++ {
+		err := runLiveTask(live)
+		if !errors.Is(err, tasks.ErrBackingOff) || !strings.Contains(err.Error(), "execution timeout") ||
+			node.traced.Load() != 2 {
+			t.Fatalf("run %d inside the pause: %v, %d traces; want a heartbeat naming the last answer, the node "+
+				"not asked", run, err, node.traced.Load())
+		}
+		if checkpoint := loadRuntimeCheckpoint(t, db, blockchainID); checkpoint.NextPosition != 34 ||
+			checkpoint.LastError == nil || *checkpoint.LastError != chainevm.NodeTraceFailed {
+			t.Fatalf("run %d left next_position %d and last_error %v, want the wait at 34 still named %s", run,
+				checkpoint.NextPosition, checkpoint.LastError, chainevm.NodeTraceFailed)
+		}
 	}
 }
 
