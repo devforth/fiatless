@@ -303,9 +303,11 @@ func TestATRC20PayoutRefusedOnlyBeforeARefillPays(t *testing.T) {
 	}
 	f.runShipped(t, node, 1)
 	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		token.withdrawalID); got != "broadcast/1" || node.sent != 1 || node.simulations != 2 {
-		t.Fatalf("the payout refused only before the refill is %s after %d sends and %d simulations, want "+
-			"broadcast/1 after 1 send and the transfer simulated twice", got, node.sent, node.simulations)
+		token.withdrawalID); got != "broadcast/1" || node.sent != 1 || node.simulations != 3 ||
+		node.recipients[1] != destination || node.recipients[2] == destination {
+		t.Fatalf("the payout refused only before the refill is %s after %d sends and simulations to %v, want "+
+			"broadcast/1 after 1 send, the transfer simulated twice and a new holder's once", got, node.sent,
+			node.recipients)
 	}
 }
 

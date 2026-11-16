@@ -303,7 +303,7 @@ func TestTronUSDTSimulationReturnsFalseWithItsTransfer(t *testing.T) {
 	t.Logf("USDT transfer simulation: constant_result %x, energy_used %d, energy_penalty %d",
 		answer.GetConstantResult()[0], answer.GetEnergyUsed(), answer.GetEnergyPenalty())
 
-	// A payout signs with a fixed fee limit; one below the energy a transfer to a new holder burns runs out of energy.
+	// A payout signs what this transfer to a new holder can burn; the default limit covers it at the recorded price.
 	node, err := evmsweep.NewTronSweepNode(client)
 	if err != nil {
 		t.Fatal(err)
@@ -318,9 +318,17 @@ func TestTronUSDTSimulationReturnsFalseWithItsTransfer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if burned := answer.GetEnergyUsed() * prices.EnergyPerUnit; burned > defaults.FeeLimitSun {
-		t.Fatalf("a USDT payout to a new holder burns %d sun of energy, past the default fee limit of %d", burned, defaults.FeeLimitSun)
+	newHolder := tronoutbound.Energy{Used: answer.GetEnergyUsed(), Penalty: answer.GetEnergyPenalty()}
+	// USDT stands at the highest factor (getcontractinfo, 2026-11-15).
+	feeLimit, err := tronoutbound.TRC20FeeLimitSun(prices, prices.EnergyMaxFactor, newHolder, &newHolder)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if feeLimit.Cmp(big.NewInt(defaults.FeeLimitSun)) > 0 || feeLimit.Int64() < answer.GetEnergyUsed()*prices.EnergyPerUnit {
+		t.Fatalf("a USDT payout to a new holder signs %s sun at %d sun an energy, want at least its %d energy and at "+
+			"most the default fee limit of %d", feeLimit, prices.EnergyPerUnit, answer.GetEnergyUsed(), defaults.FeeLimitSun)
+	}
+	t.Logf("a USDT payout to a new holder signs a fee limit of %s sun at %d sun an energy", feeLimit, prices.EnergyPerUnit)
 }
 
 // The payout lane's two simulations: the transfer and the treasury's transfer to itself pass despite USDT's
@@ -330,13 +338,14 @@ func TestTronPayoutSimulation(t *testing.T) {
 	node := tronoutbound.NewNodeRPC(Tron(t))
 	ctx := context.Background()
 	amount := big.NewInt(1_000_000)
-	if err := node.SimulateTRC20Transfer(ctx, holder.Holder, tronUSDT, trc20Transfer(t, holder.Fresh, amount)); err != nil {
-		t.Fatalf("a funded USDT transfer simulates as %v", err)
+	if energy, err := node.SimulateTRC20Transfer(ctx, holder.Holder, tronUSDT, trc20Transfer(t, holder.Fresh, amount)); err != nil ||
+		energy.Used <= energy.Penalty || energy.Penalty < 0 {
+		t.Fatalf("a funded USDT transfer simulates as %+v, %v", energy, err)
 	}
-	if err := node.SimulateTRC20Transfer(ctx, holder.Holder, tronUSDT, trc20Transfer(t, holder.Holder, big.NewInt(1))); err != nil {
+	if _, err := node.SimulateTRC20Transfer(ctx, holder.Holder, tronUSDT, trc20Transfer(t, holder.Holder, big.NewInt(1))); err != nil {
 		t.Fatalf("the funded holder's transfer to itself simulates as %v", err)
 	}
-	err := node.SimulateTRC20Transfer(ctx, holder.Fresh, tronUSDT, trc20Transfer(t, holder.Holder, amount))
+	_, err := node.SimulateTRC20Transfer(ctx, holder.Fresh, tronUSDT, trc20Transfer(t, holder.Holder, amount))
 	if !errors.Is(err, tronoutbound.ErrTransferRefused) {
 		t.Fatalf("an unfunded USDT transfer simulates as %v, want the token's refusal", err)
 	}

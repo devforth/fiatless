@@ -19,6 +19,7 @@ import (
 	core "fiatless/pkg/proto/tron/core"
 
 	"github.com/ethereum/go-ethereum/crypto"
+	"google.golang.org/protobuf/proto"
 )
 
 // A java-tron that answers TriggerConstantContract with a fixed extension, or fails the call.
@@ -27,6 +28,9 @@ type simulatingWallet struct {
 	answer *api.TransactionExtention
 	fail   error
 	asked  []*core.TriggerSmartContract
+	// GetContractInfo's answer.
+	contract     *core.SmartContractDataWrapper
+	contractsFor [][]byte
 }
 
 func (w *simulatingWallet) TriggerConstantContract(
@@ -34,6 +38,13 @@ func (w *simulatingWallet) TriggerConstantContract(
 ) (*api.TransactionExtention, error) {
 	w.asked = append(w.asked, call)
 	return w.answer, w.fail
+}
+
+func (w *simulatingWallet) GetContractInfo(
+	_ context.Context, address *api.BytesMessage,
+) (*core.SmartContractDataWrapper, error) {
+	w.contractsFor = append(w.contractsFor, address.GetValue())
+	return w.contract, w.fail
 }
 
 func serveWallet(t *testing.T, wallet api.WalletServer) *NodeRPC {
@@ -146,7 +157,7 @@ func TestATransferSimulationPassesOnlyTrueOrItsLoggedTransfer(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			wallet := &simulatingWallet{answer: test.answer, fail: test.fail}
-			err := serveWallet(t, wallet).SimulateTRC20Transfer(context.Background(), test.owner, test.contract, test.data)
+			energy, err := serveWallet(t, wallet).SimulateTRC20Transfer(context.Background(), test.owner, test.contract, test.data)
 			got := passes
 			switch {
 			case errors.Is(err, ErrTransferRefused):
@@ -157,11 +168,79 @@ func TestATransferSimulationPassesOnlyTrueOrItsLoggedTransfer(t *testing.T) {
 			if got != test.want {
 				t.Fatalf("the simulation %s (%v), want it %s", got, err, test.want)
 			}
+			// The fee limit is priced from these.
+			if want := (Energy{Used: test.answer.GetEnergyUsed(), Penalty: test.answer.GetEnergyPenalty()}); got == passes &&
+				(energy != want || energy.Used <= 0) {
+				t.Fatalf("the passing simulation reports %+v, want the node's %+v", energy, want)
+			}
 			owner, _ := tronaddress.NewTronAddressFromBase58(test.owner)
 			token, _ := tronaddress.NewTronAddressFromBase58(test.contract)
 			if len(wallet.asked) != 1 || !bytes.Equal(wallet.asked[0].OwnerAddress, owner.Bytes()) ||
 				!bytes.Equal(wallet.asked[0].ContractAddress, token.Bytes()) || !bytes.Equal(wallet.asked[0].Data, test.data) {
 				t.Fatalf("simulated %d call(s), want one transfer from the owner on the token with its calldata", len(wallet.asked))
+			}
+		})
+	}
+}
+
+// java-tron records every message call; a delegate call (USDC's and TUSD's transfers on mainnet, 2026-11-15) names
+// the token itself as its target and runs at its factor, and a call elsewhere runs at that contract's own.
+func TestATransferSimulationTellsACallElsewhereFromADelegateCall(t *testing.T) {
+	moved := testutil.RecordedTronSimulation(t, "tron-mainnet-usdt-transfer-to-another-holder.json")
+	token, _ := tronaddress.NewTronAddressFromBase58(moved.Contract)
+	elsewhere, _ := tronaddress.NewTronAddressFromBase58(moved.Owner)
+	for name, test := range map[string]struct {
+		targets [][]byte
+		foreign bool
+	}{
+		"no call":                       {nil, false},
+		"a delegate call":               {[][]byte{token.Bytes()}, false},
+		"a delegate call, bare address": {[][]byte{token.Bytes()[1:]}, false},
+		"a call elsewhere too":          {[][]byte{token.Bytes(), elsewhere.Bytes()}, true},
+		"a call to no address":          {[][]byte{nil}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := proto.Clone(moved.Answer).(*api.TransactionExtention)
+			for _, target := range test.targets {
+				answer.InternalTransactions = append(answer.InternalTransactions, &core.InternalTransaction{
+					CallerAddress: token.Bytes(), TransferToAddress: target, Note: []byte("call"),
+				})
+			}
+			energy, err := serveWallet(t, &simulatingWallet{answer: answer}).SimulateTRC20Transfer(
+				context.Background(), moved.Owner, moved.Contract, moved.Data)
+			if err != nil || energy.Foreign != test.foreign {
+				t.Fatalf("the simulation reports %+v (%v), want foreign %t", energy, err, test.foreign)
+			}
+		})
+	}
+}
+
+// getcontractinfo answers the factor beside the contract, left out at 0 (mainnet USDT and USDD, 2026-11-15).
+func TestTheTokensEnergyFactorIsReadFromItsContractState(t *testing.T) {
+	const usdt = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	token, _ := tronaddress.NewTronAddressFromBase58(usdt)
+	found := &core.SmartContract{ContractAddress: token.Bytes()}
+	for name, test := range map[string]struct {
+		contract *core.SmartContractDataWrapper
+		fail     error
+		factor   int64
+		refused  bool
+	}{
+		"at the highest": {&core.SmartContractDataWrapper{SmartContract: found, ContractState: &core.ContractState{
+			EnergyUsage: 3_818_572_872, EnergyFactor: 34_000, UpdateCycle: 10_289}}, nil, 34_000, false},
+		"at none": {&core.SmartContractDataWrapper{SmartContract: found, ContractState: &core.ContractState{
+			EnergyUsage: 170_278, UpdateCycle: 10_289}}, nil, 0, false},
+		"no contract": {&core.SmartContractDataWrapper{}, nil, 0, true},
+		"no answer":   {nil, status.Error(codes.Unavailable, "connection refused"), 0, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wallet := &simulatingWallet{contract: test.contract, fail: test.fail}
+			factor, err := serveWallet(t, wallet).EnergyFactor(context.Background(), usdt)
+			if (err != nil) != test.refused || factor != test.factor {
+				t.Fatalf("read factor %d (%v), want %d, refused %t", factor, err, test.factor, test.refused)
+			}
+			if len(wallet.contractsFor) != 1 || !bytes.Equal(wallet.contractsFor[0], token.Bytes()) {
+				t.Fatalf("asked for %x, want the token's address once", wallet.contractsFor)
 			}
 		})
 	}

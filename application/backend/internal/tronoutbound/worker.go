@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fiatless/internal/applog"
+	"fiatless/internal/evmoutbound"
 	"fiatless/internal/outbound"
 	"fiatless/internal/treasurycustody"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	api "fiatless/pkg/proto/tron/api"
@@ -24,7 +27,10 @@ type Node interface {
 	AccountBalanceAtHead(ctx context.Context, address string) (*big.Int, error)
 	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
 	// A revert, or a return but true with no Transfer logged, is ErrTransferRefused; any other error is no answer.
-	SimulateTRC20Transfer(ctx context.Context, owner, contract string, data []byte) error
+	SimulateTRC20Transfer(ctx context.Context, owner, contract string, data []byte) (Energy, error)
+	FeePricesAtHead(context.Context) (FeePrices, error)
+	// The token's dynamic energy factor this maintenance period.
+	EnergyFactor(ctx context.Context, contract string) (int64, error)
 }
 
 type WorkerConfig struct {
@@ -43,6 +49,8 @@ type Worker struct {
 	node   Node
 	signer Signer
 	config WorkerConfig
+	// Assets whose payouts wait on the fee limit: logged once per wait, not once per cycle.
+	feeLimitWaits sync.Map
 }
 
 var ErrInvalidWorker = errors.New("invalid Tron outbound worker")
@@ -118,7 +126,8 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	if err != nil {
 		return err
 	}
-	if passed, err := w.simulateTokenTransfer(ctx, *execution); !passed {
+	feeLimit, passed, err := w.tokenFeeLimit(ctx, *execution)
+	if !passed {
 		return err
 	}
 
@@ -138,7 +147,7 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	request := SigningRequest{
 		Reference: reference, ExpirationAfter: w.config.ExpirationWindow,
 		MaximumFeeSun: new(big.Int).Set(w.config.MaximumFeeSun),
-		FeeLimitSun:   w.config.FeeLimitSun, ProviderID: w.config.ProviderID,
+		FeeLimitSun:   feeLimit, ProviderID: w.config.ProviderID,
 		Treasury: &treasury,
 	}
 	prepared, err := w.store.PrepareSignedTransaction(
@@ -177,16 +186,86 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 	return err
 }
 
-// A refused token transfer would burn its fee and pay nothing, so it fails unsigned; false means the claim is done.
-func (w *Worker) simulateTokenTransfer(ctx context.Context, execution Execution) (bool, error) {
+// A TRC-20 payout signs the energy its simulations need at today's price; false means the claim is done.
+func (w *Worker) tokenFeeLimit(ctx context.Context, execution Execution) (int64, bool, error) {
 	if execution.ContractAddress == nil {
-		return true, nil
+		return 0, true, nil
 	}
 	amount, ok := new(big.Int).SetString(execution.AmountAtomic, 10)
 	data, err := TRC20TransferData(execution.DestinationAddress, amount)
 	if !ok || err != nil {
-		return false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+		return 0, false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
+	own, passed, err := w.simulateTokenTransfer(ctx, execution, amount, data)
+	if !passed {
+		return 0, false, err
+	}
+	feeLimit, anyPayout, prices, err := w.priceTokenTransfer(ctx, execution, own, data)
+	if err != nil {
+		return 0, false, errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+	}
+	// The hold covers what is signed: the fee limit and today's bandwidth beside it.
+	limit := new(big.Int).Sub(w.config.MaximumFeeSun,
+		new(big.Int).Mul(big.NewInt(TRC20TransferBandwidthBytes), big.NewInt(prices.BandwidthPerByte)))
+	limit = slices.MinFunc([]*big.Int{limit, big.NewInt(w.config.FeeLimitSun)}, (*big.Int).Cmp)
+	asset := execution.Lease.ChainAssetID
+	// Signed short, it would run out of energy and burn its whole limit.
+	if feeLimit.Cmp(limit) > 0 {
+		if _, waiting := w.feeLimitWaits.LoadOrStore(asset, struct{}{}); !waiting {
+			applog.L().Warn("a Tron token payout needs a fee limit above what this deployment may sign at today's "+
+				"energy price: its payouts wait, unsigned and uncharged", "network_id", execution.Lease.BlockchainID,
+				"asset_id", asset, "fee_limit_sun", feeLimit, "limit_sun", limit,
+				"energy_price_sun", prices.EnergyPerUnit, "next_step", "they go out once the price falls; to send "+
+					"meanwhile, raise TRON_OUTBOUND_FEE_LIMIT_SUN to at least fee_limit_sun and TRON_OUTBOUND_MAX_FEE_SUN "+
+					"to at least that plus 400000, then recreate the api with the new environment "+
+					"(PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
+		}
+		err := w.deferClaim(ctx, execution.Lease, outbound.FeeAboveLimitCode)
+		// The token's other due payouts need as much: they wait as long, so the payouts behind them go first.
+		if anyPayout != nil && anyPayout.Cmp(limit) > 0 {
+			err = errors.Join(err, w.store.holdBackOverTheFeeLimit(ctx, execution.Lease, w.config.RetryDelay))
+		}
+		return 0, false, err
+	}
+	if _, waited := w.feeLimitWaits.LoadAndDelete(asset); waited {
+		applog.L().Info("a Tron token payout fits its fee limit again: its payouts go out",
+			"network_id", execution.Lease.BlockchainID, "asset_id", asset)
+	}
+	return feeLimit.Int64(), true, nil
+}
+
+// A destination that empties its balance before the payout lands is written as a new holder; anyPayout is what every
+// payout of the token needs, nil when the token refused a new holder.
+func (w *Worker) priceTokenTransfer(
+	ctx context.Context, execution Execution, own Energy, data []byte,
+) (feeLimit, anyPayout *big.Int, prices FeePrices, err error) {
+	newHolder, err := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress,
+		evmoutbound.NewHolderTransferData(data))
+	held := &newHolder
+	if errors.Is(err, ErrTransferRefused) {
+		held, err = nil, nil
+	}
+	if err != nil {
+		return nil, nil, FeePrices{}, err
+	}
+	if prices, err = w.node.FeePricesAtHead(ctx); err != nil {
+		return nil, nil, FeePrices{}, err
+	}
+	factor, err := w.node.EnergyFactor(ctx, *execution.ContractAddress)
+	if err != nil {
+		return nil, nil, FeePrices{}, err
+	}
+	if feeLimit, err = TRC20FeeLimitSun(prices, factor, own, held); err != nil || held == nil {
+		return feeLimit, nil, prices, err
+	}
+	anyPayout, err = TRC20FeeLimitSun(prices, factor, newHolder, held)
+	return feeLimit, anyPayout, prices, err
+}
+
+// A refused token transfer would burn its fee and pay nothing, so it fails unsigned; false means the claim is done.
+func (w *Worker) simulateTokenTransfer(
+	ctx context.Context, execution Execution, amount *big.Int, data []byte,
+) (Energy, bool, error) {
 	// The gate's reading can predate a spend: a treasury short of the amount at the head waits as the gate would.
 	short := func() (bool, error) {
 		held, err := w.node.TRC20BalanceAtHead(ctx, *execution.ContractAddress, execution.SourceAddress)
@@ -198,42 +277,42 @@ func (w *Worker) simulateTokenTransfer(ctx context.Context, execution Execution)
 		}
 		return false, nil
 	}
-	refused := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
+	energy, refused := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
 	if errors.Is(refused, ErrTransferRefused) {
 		if waits, err := short(); waits {
-			return false, err
+			return Energy{}, false, err
 		}
 		// Asked again past the whole balance: a refill since the first answer pays, a second refusal is the token's.
-		refused = w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
+		energy, refused = w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
 	}
 	if refused == nil {
 		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
 			execution.Lease.ChainAssetID, false); err != nil {
 			applog.L().Warn("the Tron token's cleared refusal was not recorded; payouts continue", "error", err)
 		}
-		return true, nil
+		return energy, true, nil
 	}
 	if !errors.Is(refused, ErrTransferRefused) {
-		return false, errors.Join(refused, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+		return Energy{}, false, errors.Join(refused, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
 	}
 	// The treasury's transfer to itself tells its own refusal (a freeze, a pause) from the destination's or the amount's.
 	self, err := TRC20TransferData(execution.SourceAddress, big.NewInt(1))
 	if err != nil {
-		return false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
+		return Energy{}, false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
-	probe := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, self)
+	_, probe := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, self)
 	if probe != nil && !errors.Is(probe, ErrTransferRefused) {
-		return false, errors.Join(probe, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+		return Energy{}, false, errors.Join(probe, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
 	}
 	// A spend since the balance was read refuses the treasury's own transfer too: blamed only on a whole balance.
 	if probe != nil {
 		if waits, err := short(); waits {
-			return false, err
+			return Energy{}, false, err
 		}
 	}
 	code, message, err := treasurycustody.TokenRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
 		execution.Lease.ChainAssetID, probe != nil)
-	return false, errors.Join(err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
+	return Energy{}, false, errors.Join(err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
 }
 
 // At once: recovery requeues an unsigned claim only once its lease has expired.

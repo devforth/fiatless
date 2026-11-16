@@ -184,6 +184,12 @@ func (s *Store) PrepareSignedTransaction(
 		return PreparedTransaction{}, fmt.Errorf(
 			"%w: a positive maximum fee is required", ErrInvalidRequest)
 	}
+	// The hold must cover what is signed: the fee limit and the bandwidth burned beside it.
+	if new(big.Int).Add(big.NewInt(request.FeeLimitSun), big.NewInt(trc20BandwidthCeilingSun)).
+		Cmp(request.MaximumFeeSun) > 0 {
+		return PreparedTransaction{}, fmt.Errorf(
+			"%w: the held fee does not cover the fee limit and its bandwidth", ErrInvalidRequest)
+	}
 
 	var signed SignedTransaction
 	prepared, err := s.lane.Prepare(ctx, lease,
@@ -273,6 +279,20 @@ func insertTronIntent(
 	}
 	if result.RowsAffected != 1 {
 		return errors.New("persist Tron transaction intent: no row inserted")
+	}
+	return nil
+}
+
+// Unclaimed, so no attempt is spent: a due payout of the token waits out the retry as the claimed one does.
+func (s *Store) holdBackOverTheFeeLimit(ctx context.Context, lease Lease, retryDelay time.Duration) error {
+	if err := s.db.WithContext(ctx).Exec(`
+		UPDATE withdrawals
+		   SET next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
+		       last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND chain_asset_id = ? AND status = 'queued'
+		   AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
+	`, retryDelay.Microseconds(), outbound.FeeAboveLimitCode, lease.BlockchainID, lease.ChainAssetID).Error; err != nil {
+		return fmt.Errorf("hold back the Tron token's payouts over the fee limit: %w", err)
 	}
 	return nil
 }

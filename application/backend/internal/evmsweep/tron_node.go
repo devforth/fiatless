@@ -27,16 +27,8 @@ type TronSweepRPC interface {
 	FeePricesAtHead(context.Context) (TronFeePrices, error)
 }
 
-type TronFeePrices struct {
-	BandwidthPerByte int64
-	EnergyPerUnit    int64
-	// TRC-20 receipts create no account, so a top-up target is always unactivated.
-	AccountCreationSun int64
-	// The most a contract's dynamic energy factor can rise in one maintenance period, in 1/10000.
-	EnergyIncreaseFactor int64
-	// The highest a contract's dynamic energy factor can reach, in 1/10000.
-	EnergyMaxFactor int64
-}
+// The payout lane prices its fee limit from the same reading.
+type TronFeePrices = tronoutbound.FeePrices
 
 // Read-only on purpose: the outbound NodeRPC can broadcast, and observation must be unable to send.
 type TronSweepNode struct {

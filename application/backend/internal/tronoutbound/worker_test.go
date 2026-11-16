@@ -35,9 +35,22 @@ func (fundedTreasury) TRC20BalanceAtHead(context.Context, string, string) (*big.
 	return big.NewInt(1_000_000_000_000), nil
 }
 
-func (fundedTreasury) SimulateTRC20Transfer(context.Context, string, string, []byte) error {
-	return nil
+func (fundedTreasury) SimulateTRC20Transfer(context.Context, string, string, []byte) (Energy, error) {
+	return stubEnergy, nil
 }
+
+func (fundedTreasury) FeePricesAtHead(context.Context) (FeePrices, error) { return stubPrices, nil }
+
+func (fundedTreasury) EnergyFactor(context.Context, string) (int64, error) { return 0, nil }
+
+// Mainnet's chain parameters on 2026-11-15, and a transfer whose fee limit fits every fixture's.
+var (
+	stubPrices = FeePrices{
+		BandwidthPerByte: 1_000, EnergyPerUnit: 100, AccountCreationSun: 1_000_000,
+		EnergyIncreaseFactor: 2_000, EnergyMaxFactor: 34_000,
+	}
+	stubEnergy = Energy{Used: 1_000}
+)
 
 type stubNode struct{ fundedTreasury }
 

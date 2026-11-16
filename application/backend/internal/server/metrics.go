@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/applog"
+	"fiatless/internal/outbound"
 	"fiatless/internal/routes"
 )
 
@@ -37,6 +38,15 @@ const webhookDueAgeSQL = `
 	        ORDER BY delivery.next_attempt_at, delivery.created_at, delivery.id
 	        LIMIT 1) AS head
 	 WHERE endpoint.status = 'active' AND head.next_attempt_at <= clock_timestamp()`
+
+// Claimed again at every retry, so one mid-claim counts until its claim signs.
+const withdrawalsOverTheFeeLimitSQL = `
+	SELECT payout.blockchain_id::text, count(*) FROM withdrawals AS payout
+	 WHERE payout.status IN ('queued', 'signing') AND payout.last_error = '` + outbound.FeeAboveLimitCode + `'
+	   AND NOT EXISTS (
+	       SELECT 1 FROM signed_transaction_intents AS intent
+	        WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
+	 GROUP BY payout.blockchain_id`
 
 type metricsSample struct {
 	name   string
@@ -126,6 +136,13 @@ var metricsStateQueries = []stateCountQuery{
 		help:   "Withdrawals by durable status.",
 		label:  "status",
 		sql:    `SELECT status, count(*) FROM withdrawals GROUP BY status`,
+	},
+	{
+		metric: "fiatless_withdrawals_over_the_fee_limit",
+		help: "Payouts whose network fee at today's price is above what their lane may sign, by network; they wait " +
+			"unsigned, spending no attempt, until the price falls or the limit is raised.",
+		label: "network_id",
+		sql:   withdrawalsOverTheFeeLimitSQL,
 	},
 	{
 		metric: "fiatless_webhook_deliveries",

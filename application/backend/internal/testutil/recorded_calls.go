@@ -36,8 +36,9 @@ type tronGridAnswer struct {
 		Result  bool   `json:"result"`
 		Message string `json:"message"`
 	} `json:"result"`
-	EnergyUsed int64 `json:"energy_used"`
-	Logs       []struct {
+	EnergyUsed    int64 `json:"energy_used"`
+	EnergyPenalty int64 `json:"energy_penalty"`
+	Logs          []struct {
 		Address string   `json:"address"`
 		Topics  []string `json:"topics"`
 		Data    string   `json:"data"`
@@ -81,7 +82,7 @@ func RecordedTronSimulation(t *testing.T, name string) TronSimulation {
 	recorded := doc.Answer
 	answer := &api.TransactionExtention{
 		Result:     &api.Return{Result: recorded.Result.Result, Message: []byte(recorded.Result.Message)},
-		EnergyUsed: recorded.EnergyUsed,
+		EnergyUsed: recorded.EnergyUsed, EnergyPenalty: recorded.EnergyPenalty,
 	}
 	for _, word := range recorded.ConstantResult {
 		answer.ConstantResult = append(answer.ConstantResult, recordedHex(t, word))

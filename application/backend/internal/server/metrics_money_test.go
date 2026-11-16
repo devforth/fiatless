@@ -518,6 +518,7 @@ func TestEveryMoneyGaugeReadsTheMoneyTablesByIndex(t *testing.T) {
 	n.sweepItem(t, n.depositWallet(t), "queued", "", time.Hour, time.Hour)
 	n.historyJob(t, n.depositWallet(t), "pending", time.Hour, 0)
 	n.queuedAllocation(t, time.Hour)
+	n.overTheFeeLimit(t, n.payout(t, "queued", time.Hour, 0, ""))
 	unbounded := []string{
 		"chain_effects", "chain_events", "chain_transactions", "withdrawals", "signed_transaction_intents",
 		"evm_sweep_items", "history_backfill_jobs", "deposit_wallets",
@@ -527,6 +528,7 @@ func TestEveryMoneyGaugeReadsTheMoneyTablesByIndex(t *testing.T) {
 	for name, query := range map[string]string{
 		"unswept deposits": unsweptDepositsQuery, "unlanded payouts": unlandedPayoutsQuery,
 		"stalled lanes": stalledLanesQuery, "sweeps waiting for native funds": sqlfrag.SweepsWaitingForNativeFunds + "\n LIMIT %d",
+		"payouts over the fee limit": withdrawalsOverTheFeeLimitSQL + "\n LIMIT %d",
 	} {
 		var plan string
 		if err := db.Transaction(func(tx *gorm.DB) error {

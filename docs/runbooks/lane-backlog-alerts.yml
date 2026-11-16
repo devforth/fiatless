@@ -226,6 +226,16 @@ groups:
           summary: "Withdrawals have sat queued for 30 minutes; the outbound lane is not claiming work."
           runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
 
+      - alert: PayoutsOverTheFeeLimit
+        # Signed short, a token payout would run out of energy and burn its limit; it waits unsigned instead.
+        expr: fiatless_withdrawals_over_the_fee_limit > 0
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "Payouts on network {{ $labels.network_id }} wait unsigned: their fee at today's energy price is above what this deployment may sign."
+          runbook: docs/runbooks/lane-backlog-alerts.md#payoutsoverthefeelimit
+
       - alert: PayoutNotOnChain
         # A payout the node keeps refusing stays broadcast with no case and no failing lane; this is its page.
         # An hour is a default; tune it to the slowest network's inclusion time.

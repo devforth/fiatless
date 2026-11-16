@@ -29,6 +29,7 @@ var requiredAlertDomains = map[string]string{
 	"lane failures":    "fiatless_task_consecutive_failures",
 	"history":          "fiatless_wallet_history_sync",
 	"outbound":         "fiatless_withdrawals",
+	"payout fee limit": "fiatless_withdrawals_over_the_fee_limit",
 	"unlanded payouts": "fiatless_withdrawal_unlanded_seconds",
 	"consolidation":    "fiatless_evm_sweep_sessions",
 	"unswept deposits": "fiatless_deposit_unswept_seconds",

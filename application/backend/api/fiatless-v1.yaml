@@ -2733,7 +2733,7 @@ components:
         `network_unavailable`: the gateway cannot use the network now. Its
         scanner is behind its node or stopped, its node did not answer or will
         not take the payout yet, or the network fee is above the gateway's
-        ceiling on EVM, or above the fee it pays on XRPL. On XRPL it also
+        ceiling on EVM or Tron, or above the fee it pays on XRPL. On XRPL it also
         waits so while its node's validated ledger has not moved since the
         payout was signed. A stop, or a slow database, that cuts the payout's
         signing short also leaves it here until its next attempt.

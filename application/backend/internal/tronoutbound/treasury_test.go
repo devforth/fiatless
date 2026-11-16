@@ -42,6 +42,26 @@ type treasuryNode struct {
 	// How the token answers a simulated transfer to recipient; nil passes every one.
 	simulate    func(recipient string) error
 	simulations int
+	recipients  []string
+	// What a passing simulation to recipient used; nil is stubEnergy.
+	energy func(recipient string) Energy
+	// Read at the head; nil is stubPrices.
+	prices    *FeePrices
+	pricesErr error
+	// The token's energy factor.
+	factor    int64
+	factorErr error
+}
+
+func (n *treasuryNode) FeePricesAtHead(context.Context) (FeePrices, error) {
+	if n.prices == nil {
+		return stubPrices, n.pricesErr
+	}
+	return *n.prices, n.pricesErr
+}
+
+func (n *treasuryNode) EnergyFactor(context.Context, string) (int64, error) {
+	return n.factor, n.factorErr
 }
 
 func (n *treasuryNode) NowBlock(context.Context) (*api.BlockExtention, error) {
@@ -66,17 +86,23 @@ func (n *treasuryNode) TRC20BalanceAtHead(_ context.Context, contract, holder st
 	return big.NewInt(n.tokens), n.tokenErr
 }
 
-func (n *treasuryNode) SimulateTRC20Transfer(_ context.Context, _, _ string, data []byte) error {
+func (n *treasuryNode) SimulateTRC20Transfer(_ context.Context, _, _ string, data []byte) (Energy, error) {
 	n.simulations++
-	if n.simulate == nil {
-		return nil
-	}
 	// transfer(address,uint256): the recipient is the first word's last 20 bytes.
 	recipient, err := tronaddress.NewTronAddressFromBytes(append([]byte{0x41}, data[16:36]...))
 	if err != nil {
-		return err
+		return Energy{}, err
 	}
-	return n.simulate(recipient.String())
+	n.recipients = append(n.recipients, recipient.String())
+	if n.simulate != nil {
+		if err := n.simulate(recipient.String()); err != nil {
+			return Energy{}, err
+		}
+	}
+	if n.energy == nil {
+		return stubEnergy, nil
+	}
+	return n.energy(recipient.String()), nil
 }
 
 func (f adoptionFixture) treasuryWorker(t *testing.T, store *Store, node Node) *Worker {

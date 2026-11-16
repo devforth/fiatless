@@ -260,6 +260,9 @@ func (s *Store) ReleaseUnsignedClaim(
 // The deferral of a claim whose cycle its deadline or a stop cut before signing finished.
 const SigningInterruptedCode = "signing_interrupted"
 
+// The deferral of a claim whose network fee at today's price is above what the lane may sign.
+const FeeAboveLimitCode = "network_fee_above_limit"
+
 // Signing again gave bytes this network already holds (uq_signed_transaction_intents_network_bytes): nothing new to send.
 func IsSameSignedBytes(err error) bool {
 	var databaseError *pgconn.PgError

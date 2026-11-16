@@ -38,26 +38,53 @@ func (n *NodeRPC) NowBlock(ctx context.Context) (*api.BlockExtention, error) {
 var ErrTransferRefused = errors.New("the token refuses the transfer")
 
 // A revert is ErrTransferRefused, and so is any return but true that no Transfer log of the amount backs.
-func (n *NodeRPC) SimulateTRC20Transfer(ctx context.Context, owner, contract string, data []byte) error {
+func (n *NodeRPC) SimulateTRC20Transfer(ctx context.Context, owner, contract string, data []byte) (Energy, error) {
 	if n == nil || n.client == nil {
-		return errors.New("Tron node client is not connected")
+		return Energy{}, errors.New("Tron node client is not connected")
 	}
 	from, err := tronaddress.NewTronAddressFromBase58(owner)
 	if err != nil {
-		return fmt.Errorf("decode the simulated sender: %w", err)
+		return Energy{}, fmt.Errorf("decode the simulated sender: %w", err)
 	}
 	token, err := tronaddress.NewTronAddressFromBase58(contract)
 	if err != nil {
-		return fmt.Errorf("decode the simulated token: %w", err)
+		return Energy{}, fmt.Errorf("decode the simulated token: %w", err)
 	}
 	extension, err := n.client.TriggerConstantContractContext(ctx, from, token, hex.EncodeToString(data))
 	if err != nil {
-		return fmt.Errorf("simulate the TRC-20 transfer: %w", err)
+		return Energy{}, fmt.Errorf("simulate the TRC-20 transfer: %w", err)
 	}
 	if err := SimulationOutcome(extension); err != nil {
-		return err
+		return Energy{}, err
 	}
-	return VerifySimulatedTRC20Transfer(extension, from, token, data)
+	if err := VerifySimulatedTRC20Transfer(extension, from, token, data); err != nil {
+		return Energy{}, err
+	}
+	// A delegate call runs in the token's own context, so at its factor; any other call runs at its callee's.
+	foreign := slices.ContainsFunc(extension.GetInternalTransactions(), func(call *core.InternalTransaction) bool {
+		to := call.GetTransferToAddress()
+		return len(to) < 20 || !bytes.Equal(to[len(to)-20:], token.Bytes()[1:])
+	})
+	return Energy{Used: extension.GetEnergyUsed(), Penalty: extension.GetEnergyPenalty(), Foreign: foreign}, nil
+}
+
+// In 1/10000; java-tron catches it up to this maintenance period before answering.
+func (n *NodeRPC) EnergyFactor(ctx context.Context, contract string) (int64, error) {
+	if n == nil || n.client == nil {
+		return 0, errors.New("Tron node client is not connected")
+	}
+	token, err := tronaddress.NewTronAddressFromBase58(contract)
+	if err != nil {
+		return 0, fmt.Errorf("decode the token: %w", err)
+	}
+	info, err := n.client.GetRawClient().GetContractInfo(ctx, &api.BytesMessage{Value: token.Bytes()})
+	if err != nil {
+		return 0, fmt.Errorf("read the token's energy factor: %w", err)
+	}
+	if info.GetSmartContract() == nil {
+		return 0, errors.New("the Tron node holds no contract at the token's address")
+	}
+	return info.GetContractState().GetEnergyFactor(), nil
 }
 
 var (

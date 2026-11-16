@@ -927,7 +927,8 @@ Withdrawals are accepted but not claimed. Customer-visible.
    (`blockhash_unavailable`) or destination token account
    (`destination_token_account_unknown`), an XRPL destination's trust line
    (`trust_line_unavailable`), and the EVM estimate, a Tron token transfer's
-   simulation or the Solana, XRPL and Bitcoin dry run (item 9), including a
+   simulations and the energy prices and token factor it is priced at
+   (**PayoutsOverTheFeeLimit**), or the Solana, XRPL and Bitcoin dry run (item 9), including a
    price past the fee ceiling (`rpc_estimate_failed`). A dry run the node
    answers with "not now" waits the same way: Solana's cluster limits or an
    account in use, an XRPL `ter` or `tel` result (the fee under load, or
@@ -957,7 +958,10 @@ Withdrawals are accepted but not claimed. Customer-visible.
    `next_step`, and at INFO once it is back under. To send meanwhile, raise
    `XRPL_OUTBOUND_FEE_DROPS` to at least `floor_drops` and recreate the `api`
    (`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`;
-   a `restart` keeps the old environment file). What the
+   a `restart` keeps the old environment file). A Tron token payout whose
+   energy at today's price needs a fee limit above what this deployment may sign
+   waits unsigned as `network_fee_above_limit`, spending no attempt: see
+   **PayoutsOverTheFeeLimit**. What the
    node answers about the payout itself still spends the attempt: an unusable
    destination token account (one whose address only holds SOL someone sent it
    is not: the payout opens it, paying what its rent still lacks), an XRPL
@@ -1192,6 +1196,55 @@ Withdrawals are accepted but not claimed. Customer-visible.
 
     The check then lists none. A payout that failed meanwhile stays failed:
     the merchant creates a new one.
+
+### PayoutsOverTheFeeLimit
+
+A Tron TRC-20 payout waits unsigned because the fee limit its transfer needs at
+today's energy price is above what this deployment may sign.
+`fiatless_withdrawals_over_the_fee_limit{network_id}` counts them. Before it
+signs, the lane prices the payout: the dearer of its own simulation and the same
+transfer into a fresh address (a recipient that empties its balance first is
+written as a new holder), every opcode at the highest dynamic energy factor it
+can be charged before the payout expires, a 64th more for a nested call, times
+`getEnergyFee`. That factor is the token's own (`energy_factor` in the node's
+`/wallet/getcontractinfo`, absent when 0) after one maintenance period's rise
+(`getDynamicEnergyIncreaseFactor`), at most the chain's highest
+(`getDynamicEnergyMaxFactor`); a transfer that calls another contract is priced
+at the highest. Above `TRON_OUTBOUND_FEE_LIMIT_SUN`, or above
+`TRON_OUTBOUND_MAX_FEE_SUN` less 400 bytes of bandwidth at today's price, it is
+not signed: signed short, it would run out of energy, burn its whole limit and
+fail. It waits in `queued` with `last_error` `network_fee_above_limit`, spending
+no attempt and burning nothing, and is priced again at each retry, about every
+30 seconds. When even a new holder's figure is past the limit, the token's other
+due payouts wait beside it the same way, unclaimed, so payouts of other assets go
+out meanwhile. The merchant sees `waiting_reason` `network_unavailable`. The log
+says once per token, at WARN, "a Tron token payout needs a fee limit above what
+this deployment may sign at today's energy price" with `fee_limit_sun`,
+`limit_sun`, `energy_price_sun` and `next_step`, and at INFO once one fits
+again. Mainnet USDT, at the highest factor, needs 132,499 energy into a new
+holder, 13.25 TRX at 100 sun an energy, so the 15 TRX default covers it up to
+113 sun; USDD, at factor 0, needs 33,788 and is covered up to 443 sun. Tron's
+energy price was 210 sun from September 2024 to August 2025 and 420 sun before
+that.
+
+1. Read the price: `getEnergyFee` in the node's `/wallet/getchainparameters`.
+   Once it falls back, the payouts go out at their next retry.
+2. To send meanwhile, raise `TRON_OUTBOUND_FEE_LIMIT_SUN` to at least the logged
+   `fee_limit_sun`, and `TRON_OUTBOUND_MAX_FEE_SUN` to at least that plus 400000,
+   then recreate the `api`
+   (`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`;
+   a `restart` keeps the old environment file). Every payout then holds the
+   larger fee against the project's TRX balance and needs the treasury to hold
+   it beside the payout: see **WithdrawalsNotLeavingTheQueue**, item 2.
+3. To give one up instead, fail it with `fiatless fail-payout` once it was
+   requested an hour ago (**WithdrawalsNotLeavingTheQueue**, item 10). It signed
+   nothing, so the door takes it.
+
+A Super Representative vote that raises the energy price, the highest factor or
+its rise per period, and takes effect inside a payout's 60-second expiration,
+can still run that one payout out of energy: it burns its fee limit, inside its
+hold, and fails as `protocol_execution_failed`. The next payout is priced at the
+new figures.
 
 ### PayoutNotOnChain
 

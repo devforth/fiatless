@@ -19,9 +19,6 @@ var (
 	ErrTronTRC20PlanUnaffordable = errors.New("Tron TRC-20 sweep plan cannot fund its own fees")
 )
 
-// The TVM charges a storage write from zero 20,000 energy and a reset 5,000, before the dynamic energy factor.
-const tronWriteFromZeroEnergy = int64(15_000)
-
 // Shortfall funded by a TRX top-up: resource delegation would need staking and a reclaim lifecycle.
 func (s *Store) PlanTronTRC20Legs(
 	ctx context.Context,
@@ -102,7 +99,7 @@ func priceTronTRC20Plan(
 		energy = max(energy, newHolderEnergy)
 	// A token that refuses a new holder: the treasury's estimate plus one write from zero at the highest factor.
 	case errors.Is(err, tronoutbound.ErrTransferRefused):
-		allowance, err := tronPaddedEnergy(tronWriteFromZeroEnergy, prices.EnergyMaxFactor)
+		allowance, err := tronPaddedEnergy(tronoutbound.WriteFromZeroEnergy, prices.EnergyMaxFactor)
 		if err != nil {
 			return erc20PlanEvidence{}, err
 		}

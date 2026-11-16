@@ -1091,7 +1091,7 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 var networkBackPressureCodes = []string{
 	"rpc_estimate_failed", "reference_block_unavailable", "blockhash_unavailable", "destination_token_account_unknown",
 	"trust_line_unavailable", outbound.CheckpointUnavailableCode, "send_outcome_unknown", "node_not_ready",
-	"fee_below_node_floor", outbound.SigningInterruptedCode, "validated_ledger_unchanged",
+	"fee_below_node_floor", outbound.SigningInterruptedCode, "validated_ledger_unchanged", outbound.FeeAboveLimitCode,
 }
 
 func sqlStrings(values ...string) string { return "'" + strings.Join(values, "', '") + "'" }
