@@ -40,7 +40,9 @@ func (w *pacedLaneWorker) ProcessNext(ctx context.Context) error { return w.move
 func (w *pacedLaneWorker) SettleNext(ctx context.Context) error  { return w.move(ctx, "settlement") }
 
 func (w *pacedLaneWorker) TerminaliseExpired(ctx context.Context) error { return w.move(ctx, "expiry") }
-func (w *pacedLaneWorker) AdoptLanded(ctx context.Context) error        { return w.move(ctx, "reconciliation") }
+func (w *pacedLaneWorker) AdoptLanded(ctx context.Context) error {
+	return w.move(ctx, "reconciliation")
+}
 
 func (w *pacedLaneWorker) ReleaseUnpreparableSweeps(ctx context.Context) error {
 	return w.move(ctx, "unpreparable")
