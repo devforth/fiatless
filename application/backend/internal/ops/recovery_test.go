@@ -896,6 +896,77 @@ func TestAPayoutWhoseLastAttemptPaidAfterThePointSettlesOnItsTransfer(t *testing
 	}
 }
 
+// The schema's half: no exhausted exit fails a payout while a recovery is open; fail-payout still does.
+func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
+	f := newRecoveryFixture(t)
+	spent := uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, allowlist_revision, source, amount, raw_amount, destination_type,
+			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts
+		) VALUES (?, ?, ?, 1, 'treasury', 4, '4', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3)`,
+		spent, f.network, f.native, recoveryDestination)
+	fence, err := strconv.ParseInt(f.scalar(t, `SELECT lease_fencing_token::text FROM withdrawals WHERE id = ?`,
+		spent), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failAs := func(id uuid.UUID, code string) error {
+		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (struct{}, error) {
+			return struct{}{}, runtime.Transaction(func(tx *gorm.DB) error {
+				if code == outbound.AttemptsExhaustedCode {
+					return outbound.FailExhausted(tx, id, fence, "lane")
+				}
+				return tx.Exec(`
+					UPDATE withdrawals
+					   SET status = 'failed', failure_code = ?, failure_message = 'a test failure',
+					       failure_retryable = FALSE, last_error = ?, last_error_at = clock_timestamp(),
+					       next_attempt_at = NULL, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE id = ?`, code, code, id).Error
+			})
+		})
+		return err
+	}
+	accept := testutil.OpenRecoveryHold(t, f.db)
+	var status strings.Builder
+	if err := PrintRecoveryStatus(context.Background(), f.db, &status); err != nil {
+		t.Fatal(err)
+	}
+	for id, marked := range map[uuid.UUID]bool{spent: true, f.payout: false} {
+		var listed []string
+		for _, line := range strings.Split(status.String(), "\n") {
+			if strings.Contains(line, "  "+id.String()+"  ") {
+				listed = append(listed, line)
+			}
+		}
+		if len(listed) != 1 || strings.HasSuffix(listed[0], "(every attempt spent: never claimed again)") != marked {
+			t.Errorf("recovery-status lists payout %s as %q, want it once, marked spent: %v", id, listed, marked)
+		}
+	}
+	for _, code := range []string{outbound.AttemptsExhaustedCode, "withdrawal_attempts_exhausted"} {
+		err := failAs(spent, code)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55000" ||
+			!strings.Contains(pgErr.Message, "keeps its last attempt while a point-in-time recovery is open") {
+			t.Fatalf("failing it %s during the recovery: %v, want the hold's refusal", code, err)
+		}
+	}
+	if err := failAs(f.payout, "failed_by_operator"); err != nil {
+		t.Fatalf("fail-payout's failure during the recovery: %v", err)
+	}
+	accept()
+	if err := failAs(spent, outbound.AttemptsExhaustedCode); err != nil {
+		t.Fatalf("the lane's exhausted exit once the recovery is accepted: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status || '/' || failure_code FROM withdrawals WHERE id = ?`,
+		spent); got != "failed/attempts_exhausted" {
+		t.Fatalf("after the accept the spent payout is %s", got)
+	}
+	// Only the move is held: a later recovery refuses no write that leaves a payout already failed as it was.
+	testutil.OpenRecoveryHold(t, f.db)
+	testutil.MustExec(t, f.db, `UPDATE withdrawals SET status = status WHERE id = ?`, spent)
+}
+
 // A database that does not say which cluster it is (a provider that hides pg_control_system, a standby): detection is
 // off and holds nothing, so recovery-begin is the guard there.
 func TestAnUnreadableDatabaseIdentityHoldsNothing(t *testing.T) {

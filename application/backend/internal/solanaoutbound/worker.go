@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -139,7 +140,7 @@ func (s *Store) RecoverExpired(
 		}
 		result := tx.Raw(`
 			SELECT withdrawal.id AS withdrawal_id, withdrawal.lease_fencing_token,
-			       (withdrawal.attempt_count >= withdrawal.max_attempts) AS exhausted
+			       `+sqlfrag.WithdrawalExhausted+` AS exhausted
 			  FROM withdrawals AS withdrawal
 			 WHERE withdrawal.blockchain_id IN ?
 			   AND withdrawal.status IN ('signing', 'broadcast', 'queued')
@@ -201,8 +202,7 @@ func (s *Store) RecoverExpired(
 			   -- A queued row is left to its own lane unless it has no attempts
 			   -- left: requeueing an already queued row every cycle is a busy
 			   -- loop, not a recovery.
-			   AND (withdrawal.status <> 'queued' OR
-			        withdrawal.attempt_count >= withdrawal.max_attempts)
+			   AND (withdrawal.status <> 'queued' OR `+sqlfrag.WithdrawalExhausted+`)
 			 ORDER BY withdrawal.last_attempt_at
 			 LIMIT 1
 			   FOR UPDATE OF withdrawal SKIP LOCKED

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -208,15 +209,14 @@ func (s *Store) resolveDead(
 			       intent.tx_hash,
 			       tron_intent.expiration,
 			       withdrawal.lease_fencing_token,
-			       (withdrawal.attempt_count >= withdrawal.max_attempts) AS exhausted
+			       `+sqlfrag.WithdrawalExhausted+` AS exhausted
 			  FROM tron_transaction_intents AS tron_intent
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.id = tron_intent.signed_transaction_intent_id
 			  JOIN withdrawals AS withdrawal
 			    ON withdrawal.id = tron_intent.withdrawal_id
 			 WHERE withdrawal.status IN ('signing', 'broadcast', 'queued')`+selector+`
-			   AND (withdrawal.status <> 'queued' OR
-			        withdrawal.attempt_count >= withdrawal.max_attempts)
+			   AND (withdrawal.status <> 'queued' OR `+sqlfrag.WithdrawalExhausted+`)
 			   -- The holds are its fence's: a re-claim that has not signed yet has none, and is RequeueStrandedClaims'.
 			   AND (withdrawal.status = 'queued' OR
 			        intent.withdrawal_fencing_token = withdrawal.lease_fencing_token)

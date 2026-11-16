@@ -20,14 +20,62 @@ import (
 func TestARestoredXRPLPayoutSettlesOnTheTransferThatPaidIt(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	var point time.Time
-	if err := f.db.Raw(`SELECT clock_timestamp()`).Row().Scan(&point); err != nil {
-		t.Fatal(err)
-	}
+	point := f.now(t)
 	restore := testutil.Dump(t, f.db)
 
-	// The old database pays it at sequence 7; the ledger validates it and the lane settles it.
-	execution := f.claim(t)
+	prepared, settled := f.payAtSequence7(t, f.claim(t))
+
+	restored := f.restoredAt(t, restore, point)
+	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
+	if _, err := restored.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
+		t.Fatalf("the restored lane claimed during the recovery: %v", err)
+	}
+	restored.matchAndAccept(t, prepared.TxHash, settled)
+}
+
+// A last attempt claimed before the point and paid after it is requeued while held, not failed, so it is matched.
+func TestARestoredXRPLPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp() WHERE id = ?`,
+		f.withdrawalID)
+	execution, err := f.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, crashLease)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	point := f.now(t)
+	restore := testutil.Dump(t, f.db)
+
+	prepared, settled := f.payAtSequence7(t, execution)
+
+	restored := f.restoredAt(t, restore, point)
+	restored.awaitLeaseExpiry(t)
+	if err := restored.recover(t); err != nil {
+		t.Fatalf("recover the stranded last attempt during the recovery: %v", err)
+	}
+	if got := restored.scalar(t, `
+		SELECT status || ' ' || COALESCE(failure_code, '-') || ' ' || attempt_count || '/' || max_attempts ||
+		       ' holds=' || (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id AND status = 'active')
+		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID); got != "queued - 1/1 holds=0" {
+		t.Fatalf("during the recovery the stranded last attempt is %s, want queued - 1/1 holds=0", got)
+	}
+	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
+	restored.matchAndAccept(t, prepared.TxHash, settled)
+}
+
+func (f *fixture) now(t *testing.T) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := f.db.Raw(`SELECT clock_timestamp()`).Row().Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
+// The old database signs the claim at sequence 7, the ledger validates it and its lane settles it.
+func (f *fixture) payAtSequence7(t *testing.T, execution *Execution) (PreparedTransaction, string) {
+	t.Helper()
+	ctx := context.Background()
 	prepared, err := f.store.PrepareSignedTransaction(ctx, execution.Lease, f.signer, f.request(7, 1000))
 	if err != nil {
 		t.Fatalf("sign: %v", err)
@@ -64,51 +112,64 @@ func TestARestoredXRPLPayoutSettlesOnTheTransferThatPaidIt(t *testing.T) {
 		"postings=network_fee:0.000012,principal:12.5 events=withdrawal.confirmed" {
 		t.Fatalf("premise: the old database settled %s", settled)
 	}
+	return prepared, settled
+}
 
-	restoredDB := restore(t)
+// The restored database, with a recovery begun at the point.
+func (f *fixture) restoredAt(t *testing.T, restore func(*testing.T) *gorm.DB, point time.Time) *fixture {
+	t.Helper()
 	restored := *f
-	restored.db = restoredDB
-	if restored.store, err = NewStore(restoredDB); err != nil {
+	restored.db = restore(t)
+	var err error
+	if restored.store, err = NewStore(restored.db); err != nil {
 		t.Fatal(err)
 	}
-	testutil.Replay(t, f.db, restoredDB, f.blockchainID, prepared.TxHash)
-	runtime := func(door func(*gorm.DB) error) error {
-		var err error
-		testutil.WithPostgresRole(t, restoredDB, testutil.PostgresRuntimeRole, func(db *gorm.DB) { err = door(db) })
-		return err
-	}
-	if err := runtime(func(db *gorm.DB) error {
-		_, err := ops.BeginRecovery(ctx, db, ops.BeginRecoveryRequest{
+	if err := restored.asDoor(t, func(db *gorm.DB) error {
+		_, err := ops.BeginRecovery(context.Background(), db, ops.BeginRecoveryRequest{
 			RecoveryPoint: point, Operator: "bob", Reason: "restored from the dump before the send"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restored.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
-		t.Fatalf("the restored lane claimed during the recovery: %v", err)
-	}
-	if err := runtime(func(db *gorm.DB) error {
+	return &restored
+}
+
+func (f *fixture) asDoor(t *testing.T, door func(*gorm.DB) error) error {
+	t.Helper()
+	var err error
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(db *gorm.DB) { err = door(db) })
+	return err
+}
+
+// The match door settles it as the old database did; once accepted the lane never sends it again.
+func (f *fixture) matchAndAccept(t *testing.T, txHash, settled string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := f.asDoor(t, func(db *gorm.DB) error {
 		_, err := ops.MatchRecoveredPayout(ctx, db, ops.MatchRecoveredPayoutRequest{
-			WithdrawalID: f.withdrawalID, TxHash: prepared.TxHash, Operator: "alice",
+			WithdrawalID: f.withdrawalID, TxHash: txHash, Operator: "alice",
 			Reason: "the old database's log shows sequence 7 sent it"})
 		return err
 	}); err != nil {
 		t.Fatalf("match: %v", err)
 	}
-	if got := restored.scalar(t, settledPayout, f.withdrawalID); got != settled {
+	if got := f.scalar(t, settledPayout, f.withdrawalID); got != settled {
 		t.Fatalf("the restored database settled %s, the old one %s", got, settled)
 	}
-	mustExec(t, restoredDB, `UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds)
+	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds)
 		+ interval '5 minutes 1 second' WHERE id IN (SELECT last_block_id FROM chain_sync_checkpoints)`)
-	mustExec(t, restoredDB, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),
 		node_heads_observed_at = clock_timestamp()`)
-	if err := runtime(func(db *gorm.DB) error {
+	if err := f.asDoor(t, func(db *gorm.DB) error {
 		_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
 		return err
 	}); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
-	if execution, err := restored.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
+	if execution, err := f.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("after the accept the lane claimed %v (%v): the payout would be sent again", execution, err)
+	}
+	if got := f.scalar(t, settledPayout, f.withdrawalID); got != settled {
+		t.Fatalf("after the accept the payout is %s, want %s", got, settled)
 	}
 }

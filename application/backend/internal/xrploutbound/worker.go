@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fiatless/internal/outbound"
+	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -62,7 +63,7 @@ func (s *Store) Recover(
 			SELECT withdrawal.id AS withdrawal_id, withdrawal.status,
 			       withdrawal.lease_fencing_token,
 			       COALESCE(landed.tx_hash, '') AS landed_hash,
-			       (withdrawal.attempt_count >= withdrawal.max_attempts) AS exhausted
+			       `+sqlfrag.WithdrawalExhausted+` AS exhausted
 			  FROM withdrawals AS withdrawal
 			  LEFT JOIN LATERAL (
 			      SELECT chain.tx_hash
@@ -95,8 +96,7 @@ func (s *Store) Recover(
 			       -- queued row every cycle is a busy loop, not a recovery.
 			    OR (xrpl_signed_send_is_provably_absent(
 			            withdrawal.id, withdrawal.blockchain_id)
-			        AND (withdrawal.status <> 'queued' OR
-			             withdrawal.attempt_count >= withdrawal.max_attempts))
+			        AND (withdrawal.status <> 'queued' OR `+sqlfrag.WithdrawalExhausted+`))
 			   )
 			 ORDER BY withdrawal.updated_at
 			 LIMIT 1

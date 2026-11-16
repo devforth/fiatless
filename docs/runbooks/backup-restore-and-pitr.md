@@ -254,7 +254,12 @@ did not know and the command for each step. Every door below records an
    lanes pay once the recovery is accepted. Check each against the old
    instance or the merchant; `fail-payout` fails one that must not go out (an
    hour after its request). No lane fails one as unsent while the recovery is
-   open, so one whose last attempt was paid after the point is still matched.
+   open, so one whose last attempt was paid after the point is still matched;
+   the database refuses such a failure too (`withdrawal <id> keeps its last
+   attempt while a point-in-time recovery is open`). One marked `every attempt
+   spent: never claimed again` is not paid after the accept: unless a transfer
+   matched it, it fails as unsent then, or, a Bitcoin payout that signed,
+   waits for an operator.
 3. **A deposit index floor on every network**:
    `recovery-index-floor -chain <uuid> -index <n>`, where `n` is the highest
    index handed out before the failure: the old instance's

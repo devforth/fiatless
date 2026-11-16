@@ -98,6 +98,52 @@ func TestADeadClaimOnItsLastAttemptIsClosedByTheExhaustionLane(t *testing.T) {
 	}
 }
 
+// While a recovery is open a dead last attempt waits queued, holding nothing, and fails once the recovery is accepted.
+func TestATronLastAttemptWaitsForTheRecoveryBeforeTheExhaustionLane(t *testing.T) {
+	for _, test := range []struct {
+		name, held string
+		last       func(*testing.T, adoptionFixture)
+	}{
+		{"its own send dead", "queued - expired_without_inclusion attempts=1 fence=1 lease=none ready",
+			func(t *testing.T, f adoptionFixture) {
+				prepared := f.signAccepted(t, 2*time.Second)
+				f.spendAttempts(t)
+				f.waitForExpiry(t, prepared.Expiration)
+			}},
+		{"claimed unsigned behind a dead send", "queued - " + outbound.StrandedClaimCode +
+			" attempts=2 fence=2 lease=none ready",
+			func(t *testing.T, f adoptionFixture) {
+				f.waitForExpiry(t, f.signAmbiguously(t, 2*time.Second).Expiration)
+				f.recoverAsRuntime(t)
+				mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count + 1,
+					next_attempt_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = ?`, f.withdrawalID)
+				if _, err := f.store.Claim(context.Background(), "tron-worker-that-died", f.networks(),
+					time.Second); err != nil {
+					t.Fatalf("the last claim: %v", err)
+				}
+				f.waitForClock(t, f.leaseExpiry(t, f.withdrawalID))
+			}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newAdoptionFixture(t)
+			test.last(t, f)
+			accept := testutil.OpenRecoveryHold(t, f.db)
+			f.recoverAsRuntime(t)
+			f.recoverAsRuntime(t)
+			if got := f.text(t, withdrawalState, f.withdrawalID); got != test.held || f.activeHolds(t) != 0 {
+				t.Fatalf("the last attempt during the recovery = %q holding %d, want %q holding none",
+					got, f.activeHolds(t), test.held)
+			}
+			accept()
+			f.recoverAsRuntime(t)
+			if got, want := f.text(t, `SELECT status || '/' || failure_code FROM withdrawals WHERE id = ?`,
+				f.withdrawalID), "failed/"+outbound.AttemptsExhaustedCode; got != want {
+				t.Fatalf("the last attempt after the accept = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 // Stops its caller at the reference-block read, as a deploy does, and answers once the caller gives up.
 type stoppingNode struct {
 	*treasuryNode

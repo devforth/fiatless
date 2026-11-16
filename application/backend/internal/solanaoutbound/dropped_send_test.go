@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"fiatless/internal/testutil"
 )
 
 // Acceptance is the node's promise to forward, not the cluster's to include.
@@ -82,6 +84,31 @@ func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing
 	}
 	if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
 		t.Fatalf("a failed withdrawal was recovered again: %v", err)
+	}
+}
+
+// While a recovery is open a dropped last send waits queued, holding nothing, and fails once the recovery is accepted.
+func TestADroppedSolanaSendWithNoAttemptsLeftWaitsForAnOpenRecovery(t *testing.T) {
+	f := newFixture(t)
+	f.accepted(t, 100_000, 100_100)
+	f.spendAttempts(t)
+	accept := testutil.OpenRecoveryHold(t, f.db)
+	if err := f.recover(t, 100_101, 100_101); err != nil {
+		t.Fatalf("recover the dropped last send during the recovery: %v", err)
+	}
+	if got := f.status(t) + " holds=" + f.activeHolds(t); got != "queued holds=0" {
+		t.Fatalf("during the recovery the dropped last send is %s, want queued holds=0", got)
+	}
+	if err := f.recover(t, 100_101, 100_101); !errors.Is(err, ErrStillLive) {
+		t.Fatalf("a second recovery pass during the recovery = %v, want ErrStillLive", err)
+	}
+	accept()
+	if err := f.recover(t, 100_101, 100_101); err != nil {
+		t.Fatalf("recover the dropped last send once the recovery is accepted: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status || ' ' || failure_code FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "failed attempts_exhausted" {
+		t.Fatalf("after the accept the payout is %s, want failed attempts_exhausted", got)
 	}
 }
 

@@ -257,7 +257,7 @@ func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 	return nil
 }
 
-// The restored database pays these once the recovery is accepted, unless a transfer matched them.
+// Paid once the recovery is accepted, unless a transfer matched them or every attempt is spent.
 func printRestoredPayouts(tx *gorm.DB, out io.Writer) error {
 	var payouts []struct {
 		ID          uuid.UUID `gorm:"column:id"`
@@ -265,10 +265,12 @@ func printRestoredPayouts(tx *gorm.DB, out io.Writer) error {
 		Status      string    `gorm:"column:status"`
 		Amount      string    `gorm:"column:amount"`
 		Destination string    `gorm:"column:destination_address"`
+		Spent       bool      `gorm:"column:spent"`
 	}
 	if err := tx.Raw(`
 		SELECT withdrawal.id, blockchain.name AS network, withdrawal.status,
-		       trim_scale(withdrawal.amount)::text || ' ' || coin.code AS amount, withdrawal.destination_address
+		       trim_scale(withdrawal.amount)::text || ' ' || coin.code AS amount, withdrawal.destination_address,
+		       withdrawal.attempt_count >= withdrawal.max_attempts AS spent
 		  FROM withdrawals AS withdrawal
 		  JOIN blockchains AS blockchain ON blockchain.id = withdrawal.blockchain_id
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
@@ -283,8 +285,12 @@ func printRestoredPayouts(tx *gorm.DB, out io.Writer) error {
 		fmt.Fprintln(out, "  none")
 	}
 	for _, payout := range payouts {
-		fmt.Fprintf(out, "  %s  %s  %s  %s to %s\n", payout.Network, payout.ID, payout.Status, payout.Amount,
-			payout.Destination)
+		spent := ""
+		if payout.Spent {
+			spent = "  (every attempt spent: never claimed again)"
+		}
+		fmt.Fprintf(out, "  %s  %s  %s  %s to %s%s\n", payout.Network, payout.ID, payout.Status, payout.Amount,
+			payout.Destination, spent)
 	}
 	return nil
 }

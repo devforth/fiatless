@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"fiatless/internal/testutil"
+
 	"github.com/google/uuid"
 )
 
@@ -320,6 +322,34 @@ func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 	}
 	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
 		t.Fatalf("second recovery pass = %v, want ErrNothingToRecover", err)
+	}
+}
+
+// While a recovery is open a dead last send waits queued, holding nothing, and fails once the recovery is accepted.
+func TestAnExhaustedSignedWithdrawalWaitsForAnOpenRecovery(t *testing.T) {
+	f := newFixture(t)
+	mustExec(t, f.db, `
+		UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp()
+		 WHERE id = ?`, f.withdrawalID)
+	f.park(t)
+	f.ingestThrough(t, closedAfter(1020))
+	accept := testutil.OpenRecoveryHold(t, f.db)
+	if err := f.recover(t); err != nil {
+		t.Fatalf("recover the dead last send during the recovery: %v", err)
+	}
+	if got := f.status(t) + " holds=" + f.activeHolds(t); got != "queued holds=0" {
+		t.Fatalf("during the recovery the dead last send is %s, want queued holds=0", got)
+	}
+	if err := f.recover(t); !errors.Is(err, ErrNothingToRecover) {
+		t.Fatalf("a second recovery pass during the recovery = %v, want ErrNothingToRecover", err)
+	}
+	accept()
+	if err := f.recover(t); err != nil {
+		t.Fatalf("close the exhausted withdrawal once the recovery is accepted: %v", err)
+	}
+	if got := f.scalar(t, `SELECT status || ' ' || failure_code FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "failed "+exhaustedCode {
+		t.Fatalf("after the accept the payout is %s, want failed %s", got, exhaustedCode)
 	}
 }
 
